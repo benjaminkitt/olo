@@ -1,4 +1,9 @@
 {
+  "spec.tables.display": "« Valeurs » affiche les résultats des formules. « Formules » affiche ce que vous avez saisi. Tables mémorise votre choix et le propose dans un menu si la fenêtre est étroite.",
+  "spec.tables.edit": "Choisissez un inspecteur pour le format des cellules, les graphiques, les réglages de la feuille ou l’historique. « Grille » revient à la feuille. Tables mémorise l’inspecteur choisi.",
+  "spec.tables.layout": "Dans « Feuille de calcul », placez l’inspecteur à droite ou masquez les outils et le résumé de la sélection. « Réinitialiser la disposition » rétablit les réglages par défaut. La barre d’outils disparaît si la fenêtre manque de hauteur.",
+  "spec.tables.formulas": "Dans « Feuille de calcul », choisissez une fonction rapide à afficher à côté de la barre de formule. Vous pouvez aussi y activer ou désactiver les suggestions de fonctions et la coloration des références.",
+  "spec.tables.print": "Dans « Page », réglez le format du papier, les marges, la zone d’impression et les en-têtes à répéter pour la feuille active.",
   "average-first.label": "Moyenne en premier",
   "colors.label": "Colorer les références",
   "count-first.label": "Nombre en premier",

@@ -1,4 +1,7 @@
 {
+  "spec.paint.tools": "Selecteer een rechthoek, een ellips of overeenkomende kleuren, of maak een selectie met de lasso. Verplaats de selectie of transformeer die via ‘Bewerken’. Met Escape hef je de selectie op.",
+  "spec.paint.width": "Met ‘Breedte’ stel je de diameter van de penseelstreken, de gum en de kloonstempel in. Met ‘Pixel’ schilder je altijd één pixel tegelijk. Paint onthoudt het gereedschap en de breedte.",
+  "spec.paint.layout": "Toon of verberg via ‘Voorinstellingen’ de gereedschapskist, de bewerkingsbalk en de kleuren boven ‘Lagen’. De opties passen zich aan het gekozen gereedschap aan.",
   "brush-presets.name": "Penseelvoorinstellingen",
   "canvas.name": "Afbeelding",
   "erase-menu.label": "Strakke rand",

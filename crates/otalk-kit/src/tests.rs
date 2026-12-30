@@ -2014,7 +2014,7 @@ fn private_windows_keep_the_manifest_title_and_use_only_preview_panels() {
         })
         .private(private);
         if preview {
-            desktop = desktop.preview();
+            desktop = desktop.private_preview();
             desktop.isolate_preview();
         }
         let mut hub = Hub::new(Arc::new(desktop.options), Proxy::new(|_| {}));
@@ -2022,10 +2022,11 @@ fn private_windows_keep_the_manifest_title_and_use_only_preview_panels() {
         let window = &hub.windows[&1];
         wait(window);
         let current = || lint::drawn(window, |cx| cx.window_title().to_string());
-        assert_eq!(current(), if private { "Board" } else { "privateMarker" });
+        let manifest = if preview { "Private Preview · Board" } else { "Board" };
+        assert_eq!(current(), if private { manifest } else { "privateMarker" });
         press(window, "otalk:change");
         wait(window);
-        assert_eq!(current(), if private { "Board" } else { "privateUpdated" });
+        assert_eq!(current(), if private { manifest } else { "privateUpdated" });
         if private {
             assert!(lint::nodes(window).is_empty());
             press(window, "otalk:open");

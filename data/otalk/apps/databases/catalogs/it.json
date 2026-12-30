@@ -1,4 +1,10 @@
 {
+  "spec.databases.views": "“Dati” mostra i record, “Schema” mostra le colonne e “Query” esegue il codice SQL. OTalk ricorda la vista. Il database nativo mantiene privati i valori delle righe e le credenziali.",
+  "spec.databases.return": "Scegli “Vista precedente” per alternare le ultime due viste. Usa “Fissa vista” nel menu “Vista” per tornare in seguito alla vista corrente.",
+  "spec.databases.layout": "In “Disposizione” trovi “Inserimento dati”, “Revisione schema” e “Area query”. Puoi anche nascondere gli strumenti, regolare la distanza tra le righe ed espandere l’editor.",
+  "spec.databases.records": "“Trova” cerca in tutta la tabella. Fai clic su una colonna per ordinare i record o doppio clic su una cella per modificarla. “Incolla” inserisce le righe in una transazione che puoi controllare prima di confermarla.",
+  "spec.databases.schema": "Le definizioni SQL appaiono accanto all’elenco delle colonne. “Relazioni” collega le tabelle tramite le chiavi. “Segui chiave” apre i record correlati.",
+  "spec.databases.sql": "Esegui il codice selezionato o una singola istruzione SQL. Ogni risultato conserva la query per passare da una pagina all’altra. Usa “Piano” per esaminare le scansioni e le ricerche negli indici di SQLite.",
   "browser.name": "Database",
   "compact-rows.label": "Righe compatte",
   "data-entry.label": "Inserimento dati",

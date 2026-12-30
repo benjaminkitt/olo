@@ -1,4 +1,9 @@
 {
+  "spec.tables.display": "“Valori” mostra i risultati delle formule. “Formule” mostra ciò che hai inserito. Tables ricorda la scelta e nelle finestre strette la sposta in un menu.",
+  "spec.tables.edit": "Scegli un pannello per il formato delle celle, i grafici, le impostazioni del foglio o la cronologia. Con “Griglia” torni al foglio. Tables ricorda il pannello scelto.",
+  "spec.tables.layout": "In “Foglio di lavoro” puoi spostare il pannello a destra o nascondere gli strumenti e il riepilogo della selezione. Per tornare alle impostazioni predefinite, scegli “Ripristina disposizione”. Nelle finestre basse la barra degli strumenti si nasconde.",
+  "spec.tables.formulas": "Scegli una funzione rapida in “Foglio di lavoro” per mostrarla accanto alla barra della formula. Nello stesso menu puoi attivare o disattivare i suggerimenti per le funzioni e i colori dei riferimenti.",
+  "spec.tables.print": "In “Pagina” imposti il formato della carta, i margini, l’area di stampa e le intestazioni da ripetere per il foglio corrente.",
   "average-first.label": "Prima la media",
   "colors.label": "Colora riferimenti",
   "count-first.label": "Prima il conteggio",

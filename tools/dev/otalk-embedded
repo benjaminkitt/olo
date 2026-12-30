@@ -665,7 +665,7 @@ class Embedded(rex.Desktop):
             width_limited = prefix + "view { if window.width >= 760 {" + code.rstrip() + "\n}\n"
             (source / "app.otalk").write_text(width_limited)
             self.build(stage, app, "preview-app")
-            self.find("Outdated", NEW)
+            self.find("Out of date", NEW)
             self.find(lambda n: "empty window" in (n.get("value") or ""), NEW)
             self.button("Create App", NEW, enabled=False)
             self.find("total", NEW, value="1")
@@ -674,7 +674,7 @@ class Embedded(rex.Desktop):
             self.button("Create App", NEW)
             self.find("total", NEW, value="1")
         rex.edit(source / "app.otalk", "count += 1", "count += 5")
-        self.find("Outdated", NEW)
+        self.find("Out of date", NEW)
         self.find(lambda n: any("Add one" in t and "failed" in t for t in (n.get("name") or "", n.get("value") or "")), NEW)
         self.button("Create App", NEW, enabled=False)
         self.click("Add one", NEW)

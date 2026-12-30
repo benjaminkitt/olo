@@ -6,5 +6,7 @@
   "keep-view.label": "이 보기 유지",
   "layout-menu.label": "레이아웃",
   "show-inspection.label": "검사 도구 보기",
-  "show-space.label": "여유 공간 표시"
+  "show-space.label": "여유 공간 표시",
+  "spec.tracker.options": "‘레이아웃’에서 ‘이 보기 유지’를 선택하면 다음에도 현재 보기로 열립니다. 같은 메뉴에서 ‘간결한 탐색 막대’를 선택하면 ‘앞으로’ 버튼이 숨겨집니다.",
+  "spec.tracker.status": "‘레이아웃’에서 선택한 항목 수와 여유 공간을 표시할 수 있습니다. 창이 좁아져도 항목 수는 계속 표시됩니다."
 }

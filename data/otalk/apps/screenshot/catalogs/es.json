@@ -33,6 +33,7 @@
   "seconds.content": "segundos",
   "settings.name": "Ajustes de captura",
   "show-recording.label": "Mostrar botón de grabación",
+  "spec.screenshot.presets": "Los preajustes cambian las opciones sin hacer una captura. Puedes mostrar u ocultar «Grabar» y elegir dónde aparece el estado de la captura.",
   "status-below.label": "Estado bajo los ajustes",
   "suggestion.label": "Usar nombre sugerido",
   "window-preset.label": "Ventana con borde"

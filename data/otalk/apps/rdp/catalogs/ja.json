@@ -15,6 +15,7 @@
   "show-tips.label": "サインインのヒントを表示",
   "size-label.content.case.0": "次回",
   "size-label.content.case.1": "サイズ",
+  "spec.rdp.layout": "接続前に「表示のみ」を選ぶと、接続先に入力が送られなくなります。「セッション」メニューでは、セッションバーの位置や、デスクトップのサイズとサインインのヒントを表示するかどうかも設定できます。",
   "view-only.label": "表示のみ",
   "viewer-mode.label": "コンパクト表示"
 }

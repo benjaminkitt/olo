@@ -1,4 +1,9 @@
 {
+  "spec.tables.display": "‘Waarden’ toont de uitkomsten van formules. ‘Formules’ toont wat je hebt ingevoerd. Tables onthoudt je keuze en zet deze opties in smalle vensters in een menu.",
+  "spec.tables.edit": "Kies een infovenster voor celopmaak, grafieken, werkbladinstellingen of geschiedenis. Met ‘Raster’ ga je terug naar het werkblad. Tables onthoudt welk infovenster je koos.",
+  "spec.tables.layout": "Via ‘Werkblad’ zet je het infovenster rechts of verberg je het gereedschap en de samenvatting van de selectie. Met ‘Indeling herstellen’ ga je terug naar de standaardinstellingen. In lage vensters verdwijnt de werkbalk.",
+  "spec.tables.formulas": "Kies in ‘Werkblad’ een snelle functie om die naast de formulebalk te tonen. Schakel daar ook ‘Functies voorstellen’ en ‘Verwijzingen kleuren’ in of uit.",
+  "spec.tables.print": "Kies in ‘Pagina’ voor het huidige werkblad het papier, de marges, het afdrukbereik en de koppen die op elke pagina terugkomen.",
   "average-first.label": "Gemiddelde eerst",
   "colors.label": "Verwijzingen kleuren",
   "count-first.label": "Aantal eerst",

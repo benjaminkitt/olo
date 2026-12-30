@@ -33,6 +33,7 @@
   "seconds.content": "秒",
   "settings.name": "スクリーンショット設定",
   "show-recording.label": "録画ボタンを表示",
+  "spec.screenshot.presets": "「プリセット」では撮影せずに設定だけを変更できます。録画ボタンの表示を切り替えたり、撮影状況の表示位置を選んだりできます。",
   "status-below.label": "設定の下に状況を表示",
   "suggestion.label": "候補の名前を使用",
   "window-preset.label": "枠付きウインドウ"

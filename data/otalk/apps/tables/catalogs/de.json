@@ -1,4 +1,9 @@
 {
+  "spec.tables.display": "„Werte“ zeigt die Ergebnisse der Formeln. „Formeln“ zeigt Ihre Eingaben. Tables merkt sich die Auswahl und bietet sie in schmalen Fenstern in einem Menü an.",
+  "spec.tables.edit": "Öffnen Sie den Inspektor für Zellformate, Diagramme, Tabelleneinstellungen oder den Verlauf. „Raster“ führt zurück zur Tabelle. Tables merkt sich den gewählten Inspektor.",
+  "spec.tables.layout": "Unter „Arbeitsblatt“ verschieben Sie den Inspektor nach rechts oder blenden die Werkzeuge und die Übersicht zur Auswahl aus. „Layout zurücksetzen“ stellt die Vorgaben wieder her. In niedrigen Fenstern verschwindet die Werkzeugleiste.",
+  "spec.tables.formulas": "Wählen Sie unter „Arbeitsblatt“ eine Schnellfunktion, damit sie neben der Formelleiste erscheint. Dort schalten Sie auch Funktionsvorschläge und die farbige Anzeige von Bezügen ein oder aus.",
+  "spec.tables.print": "Unter „Seite“ legen Sie für das aktuelle Blatt das Papier, die Ränder, den Druckbereich und die Kopfzeilen fest, die auf jeder Seite erscheinen sollen.",
   "average-first.label": "Mittelwert zuerst",
   "colors.label": "Bezüge farbig anzeigen",
   "count-first.label": "Anzahl zuerst",

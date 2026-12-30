@@ -17325,7 +17325,7 @@ Restore the host list and permissions from when you opened this panel?
 Hostliste und Berechtigungen auf den Stand beim Öffnen dieses Bereichs zurücksetzen?
 
 Rex will remove or replace saved addresses in all profiles. Vault copies can still work offline. To stop sharing first, pause access in the original OTalk profile and wait for “Access paused” in Host Sync.
-Rex entfernt oder ersetzt gespeicherte Adressen in allen Profilen. Tresorkopien können offline weiter nutzbar sein. Um die Freigabe vorher zu stoppen, setze den Zugriff im ursprünglichen OTalk-Profil aus und warte in der Host-Synchronisierung auf „Zugriff ausgesetzt“.
+Rex entfernt oder ersetzt gespeicherte Adressen in allen Profilen. Tresorkopien können offline weiter nutzbar sein. Um die Freigabe vorher zu stoppen, setzen Sie den Zugriff im ursprünglichen OTalk-Profil aus und warten Sie in der Host-Synchronisierung auf „Zugriff ausgesetzt“.
 
 Revert to Saved
 Letzte Version
@@ -46397,7 +46397,7 @@ Another program changed this file. Use Save As to keep both versions.
 Ein anderes Programm hat die Datei geändert. Mit „Speichern unter“ behalten Sie beide Versionen.
 
 Apps will lose access to this copy. You can restore the file from Removed in Font Book.
-Apps können diese Kopie dann nicht mehr verwenden. Unter „Entfernt“ kannst du die Datei wiederherstellen.
+Apps können diese Kopie dann nicht mehr verwenden. Unter „Entfernt“ können Sie die Datei wiederherstellen.
 
 Arrow
 Pfeil
@@ -46451,7 +46451,7 @@ Characters
 Zeichen
 
 Check the files in this folder. A copy remains under “{}”.
-Prüfe die Dateien in diesem Ordner. Eine Kopie liegt dort unter „{}“.
+Prüfen Sie die Dateien in diesem Ordner. Eine Kopie liegt dort unter „{}“.
 
 Check the value in “{}”.
 Prüfen Sie den Wert in „{}“.
@@ -46481,10 +46481,10 @@ Choose a CSV file up to 8 MiB.
 Wählen Sie eine CSV-Datei mit höchstens 8 MiB aus.
 
 Choose a TrueType or OpenType font for this account.
-Wähle eine TrueType- oder OpenType-Schrift für dieses Konto.
+Wählen Sie eine TrueType- oder OpenType-Schrift für dieses Konto.
 
 Choose a WAV file with up to 256 MiB of audio.
-Wähle eine WAV-Datei mit höchstens 256 MiB Audiodaten.
+Wählen Sie eine WAV-Datei mit höchstens 256 MiB Audiodaten.
 
 Choose a database in the file panel.
 Wählen Sie im Dateidialog eine Datenbank aus.
@@ -46514,13 +46514,13 @@ Choose a folder. “{}” is not a folder or is a link.
 Wählen Sie einen Ordner. „{}“ ist kein Ordner oder ist ein Verweis.
 
 Choose a font for your account. Font Book can only change files in its own folders.
-Wähle eine Schrift für dein Konto. Die Schriftsammlung kann nur Dateien in ihren eigenen Ordnern ändern.
+Wählen Sie eine Schrift für Ihr Konto. Die Schriftsammlung kann nur Dateien in ihren eigenen Ordnern ändern.
 
 Choose a font to preview without installing it.
-Wähle eine Schrift für die Vorschau. Sie wird dabei nicht installiert.
+Wählen Sie eine Schrift für die Vorschau. Sie wird dabei nicht installiert.
 
 Choose a mono or stereo PCM or 32-bit float WAV file.
-Wähle eine Mono- oder Stereo-WAV-Datei mit PCM oder 32-Bit-Gleitkommadaten.
+Wählen Sie eine Mono- oder Stereo-WAV-Datei mit PCM oder 32-Bit-Gleitkommadaten.
 
 Choose a name ending in “.{}”.
 Wählen Sie einen Namen mit der Endung „.{}“.
@@ -46535,7 +46535,7 @@ Choose a regular file or a folder.
 Wählen Sie eine reguläre Datei oder einen Ordner.
 
 Choose a regular font file up to 64 MiB.
-Wähle eine reguläre Schriftdatei mit höchstens 64 MiB.
+Wählen Sie eine reguläre Schriftdatei mit höchstens 64 MiB.
 
 Choose a still PNG image. Paint can’t edit animated PNGs.
 Wählen Sie ein PNG-Einzelbild. Paint kann keine animierten PNGs bearbeiten.
@@ -46547,7 +46547,7 @@ Choose a visible layer with opacity above zero to paint.
 Wählen Sie zum Malen eine sichtbare Ebene mit einer Deckkraft über null.
 
 Choose another name for the recording.
-Wähle einen anderen Namen für die Aufnahme.
+Wählen Sie einen anderen Namen für die Aufnahme.
 
 Choose folders with at most 64 levels of subfolders.
 Wählen Sie Ordner mit höchstens 64 Unterordnerebenen.
@@ -46571,7 +46571,7 @@ Clearing…
 Wird geleert …
 
 Click a character to copy it.
-Klicke auf ein Zeichen, um es zu kopieren.
+Klicken Sie auf ein Zeichen, um es zu kopieren.
 
 Click a shape to label it or click the page to add text.
 Klicken Sie zum Beschriften auf eine Form oder für freien Text auf die Seite.
@@ -46636,7 +46636,7 @@ Vergleich von „{}“ · {} MiB
 Constraints
 Bedingungen
 
-Copied {}
+Copied {} in Font Book
 {} kopiert
 
 Copy Row
@@ -46751,7 +46751,7 @@ Drag to draw an ellipse. Hold Shift for a circle.
 Ziehen Sie für eine Ellipse, mit gedrückter Umschalttaste für einen Kreis.
 
 Drag to select audio. Shift and the arrow keys adjust the selection.
-Ziehe über die Wellenform, um einen Bereich auszuwählen. Mit Umschalt und den Pfeiltasten änderst du die Auswahl.
+Ziehen Sie über die Wellenform, um einen Bereich auszuwählen. Mit Umschalt und den Pfeiltasten ändern Sie die Auswahl.
 
 Draw (otalk)
 Draw (otalk)
@@ -46907,7 +46907,7 @@ Font Book couldn’t change this font.
 Die Schriftsammlung konnte diese Schrift nicht ändern.
 
 Font Book couldn’t locate your account’s data folder.
-Die Schriftsammlung konnte den Datenordner deines Kontos nicht finden.
+Die Schriftsammlung konnte den Datenordner Ihres Kontos nicht finden.
 
 Font Book couldn’t open a file panel.
 Die Schriftsammlung konnte die Dateiauswahl nicht öffnen.
@@ -46916,10 +46916,10 @@ Font Book couldn’t open the confirmation window.
 Die Schriftsammlung konnte das Bestätigungsfenster nicht öffnen.
 
 Font Book will copy this file into your account’s fonts folder. The original stays where it is.
-Die Schriftsammlung kopiert die Datei in den Schriftenordner deines Kontos. Das Original bleibt am bisherigen Ort.
+Die Schriftsammlung kopiert die Datei in den Schriftenordner Ihres Kontos. Das Original bleibt am bisherigen Ort.
 
 Font Book will move this file back into your account’s fonts folder.
-Die Schriftsammlung verschiebt die Datei zurück in den Schriftenordner deines Kontos.
+Die Schriftsammlung verschiebt die Datei zurück in den Schriftenordner Ihres Kontos.
 
 Font Info
 Schriftinfo
@@ -46973,7 +46973,7 @@ Install Font…
 Schrift installieren …
 
 Install “{} {}” for your account?
-„{} {}“ für dein Konto installieren?
+„{} {}“ für Ihr Konto installieren?
 
 Integer
 Ganzzahl
@@ -47219,7 +47219,7 @@ Recalculate
 Neu berechnen
 
 Recording stopped at 256 MiB. Save this take before starting another.
-Die Aufnahme wurde bei 256 MiB angehalten. Sichere sie vor der nächsten Aufnahme.
+Die Aufnahme wurde bei 256 MiB angehalten. Sichern Sie sie vor der nächsten Aufnahme.
 
 Recording stopped because the audio could not be written fast enough.
 Die Aufnahme wurde angehalten, weil sich die Audiodaten nicht schnell genug schreiben ließen.
@@ -47246,7 +47246,7 @@ Remove Layer
 Ebene entfernen
 
 Remove “{} {}” from your account?
-„{} {}“ aus deinem Konto entfernen?
+„{} {}“ aus Ihrem Konto entfernen?
 
 Removed
 Entfernt
@@ -47267,7 +47267,7 @@ Restore Font…
 Schrift wiederherstellen …
 
 Restore “{} {}” to your account?
-„{} {}“ für dein Konto wiederherstellen?
+„{} {}“ für Ihr Konto wiederherstellen?
 
 Restoring recording…
 Aufnahme wird wiederhergestellt …
@@ -47462,7 +47462,7 @@ The destination already has a file with that name. Font Book left both files in 
 Am Ziel gibt es bereits eine Datei mit diesem Namen. Beide Dateien bleiben an ihrem bisherigen Ort.
 
 The destination changed. Choose the file again.
-Das Ziel hat sich geändert. Wähle die Datei erneut aus.
+Das Ziel hat sich geändert. Wählen Sie die Datei erneut aus.
 
 The destination no longer exists.
 Das Ziel ist nicht mehr vorhanden.
@@ -47498,7 +47498,7 @@ The file no longer exists.
 Die Datei ist nicht mehr vorhanden.
 
 The font file changed. Refresh the list and try again.
-Die Schriftdatei hat sich geändert. Aktualisiere die Liste und versuche es erneut.
+Die Schriftdatei hat sich geändert. Aktualisieren Sie die Liste und versuchen Sie es erneut.
 
 The item disappeared during comparison.
 Der Eintrag ist während des Vergleichs verschwunden.
@@ -47564,7 +47564,7 @@ This face has no matching character.
 Dieser Schriftschnitt enthält das Zeichen nicht.
 
 This file changed while it was opening. Choose it again.
-Die Datei hat sich beim Öffnen geändert. Wähle sie erneut aus.
+Die Datei hat sich beim Öffnen geändert. Wählen Sie sie erneut aus.
 
 This file doesn’t contain a readable TrueType or OpenType font.
 Die Datei enthält keine lesbare TrueType- oder OpenType-Schrift.
@@ -47600,7 +47600,7 @@ This table hides its row ID.
 Diese Tabelle verbirgt die Zeilen-ID.
 
 Try another name or collection.
-Versuche es mit einem anderen Namen oder einer anderen Sammlung.
+Versuchen Sie es mit einem anderen Namen oder einer anderen Sammlung.
 
 Type changed
 Typ geändert
@@ -47630,10 +47630,10 @@ Use one read-only query without parameters.
 Verwenden Sie eine Leseabfrage ohne Parameter.
 
 Use the .wav extension for a WAV file.
-Verwende die Endung .wav für eine WAV-Datei.
+Verwenden Sie die Endung .wav für eine WAV-Datei.
 
 Use the default microphone or open a WAV file.
-Nutze das Standardmikrofon oder öffne eine WAV-Datei.
+Nutzen Sie das Standardmikrofon oder öffnen Sie eine WAV-Datei.
 
 Value or formula
 Wert oder Formel
@@ -47723,7 +47723,7 @@ A workbook can contain up to 128 sheets.
 Eine Arbeitsmappe kann bis zu 128 Blätter enthalten.
 
 AAC export needs libfdk-aac. You can export a WAV file instead.
-Der AAC-Export benötigt libfdk-aac. Du kannst als WAV exportieren.
+Der AAC-Export benötigt libfdk-aac. Sie können als WAV exportieren.
 
 Above and Left of Selection
 Oberhalb und links der Auswahl
@@ -47972,7 +47972,7 @@ Both
 Beide
 
 Both copies were kept. Check “{}”. {}
-Beide Kopien wurden behalten. Prüfe „{}“. {}
+Beide Kopien wurden behalten. Prüfen Sie „{}“. {}
 
 Brush
 Pinsel
@@ -48092,34 +48092,34 @@ Choose Git File…
 Git-Datei wählen…
 
 Choose PNG, JPEG, WebP, TIFF, BMP or GIF for the exported image.
-Wähle für den Export PNG, JPEG, WebP, TIFF, BMP oder GIF.
+Wählen Sie für den Export PNG, JPEG, WebP, TIFF, BMP oder GIF.
 
 Choose Recordings Folder
 Aufnahmeordner wählen
 
 Choose UTF-8 text up to 8 MiB.
-Wähle UTF-8-Text bis 8 MiB.
+Wählen Sie UTF-8-Text bis 8 MiB.
 
 Choose WAV, FLAC, MP3, AAC, M4A or Ogg.
-Wähle WAV, FLAC, MP3, AAC, M4A oder Ogg.
+Wählen Sie WAV, FLAC, MP3, AAC, M4A oder Ogg.
 
 Choose a File in a Git Working Tree
 Datei im Git-Arbeitsbaum wählen
 
 Choose a GIMP palette with up to 64 colors.
-Wähle eine GIMP-Palette mit höchstens 64 Farben.
+Wählen Sie eine GIMP-Palette mit höchstens 64 Farben.
 
 Choose a PDF file.
-Wähle eine PDF-Datei.
+Wählen Sie eine PDF-Datei.
 
 Choose a Tables workbook to keep all sheets, formatting and charts.
 Wählen Sie eine Tables-Arbeitsmappe, um alle Blätter, Formatierungen und Diagramme zu behalten.
 
 Choose a UTF-8 patch.
-Wähle einen UTF-8-Patch.
+Wählen Sie einen UTF-8-Patch.
 
 Choose a UTF-8 text file.
-Wähle eine UTF-8-Textdatei.
+Wählen Sie eine UTF-8-Textdatei.
 
 Choose a Value
 Wert auswählen
@@ -48137,7 +48137,7 @@ Choose a column width from 16 to 2,048 points.
 Wählen Sie eine Spaltenbreite von 16 bis 2.048 Punkten.
 
 Choose a common ancestor first.
-Wähle zuerst einen gemeinsamen Vorgänger.
+Wählen Sie zuerst einen gemeinsamen Vorgänger.
 
 Choose a completion
 Ergänzung wählen
@@ -48146,25 +48146,25 @@ Choose a delimiter that gives at most 1,024 columns.
 Wählen Sie ein Trennzeichen für höchstens 1.024 Spalten.
 
 Choose a destination other than the opposite file.
-Wähle ein anderes Ziel als die gegenüberliegende Datei.
+Wählen Sie ein anderes Ziel als die gegenüberliegende Datei.
 
 Choose a destination within the sheet.
 Wählen Sie ein Ziel innerhalb des Blatts.
 
 Choose a different file for the image. This file holds your painting’s layers.
-Wähle eine andere Datei für das Bild. Diese Datei enthält die Ebenen deines Bildes.
+Wählen Sie eine andere Datei für das Bild. Diese Datei enthält die Ebenen Ihres Bildes.
 
 Choose a different file to keep the original workbook.
 Wählen Sie eine andere Datei, um die ursprüngliche Arbeitsmappe zu behalten.
 
 Choose a different name to keep your editable drawing.
-Wähle einen anderen Namen, um die bearbeitbare Zeichnung zu behalten.
+Wählen Sie einen anderen Namen, um die bearbeitbare Zeichnung zu behalten.
 
 Choose a file in a Git working tree.
-Wähle eine Datei in einem Git-Arbeitsbaum.
+Wählen Sie eine Datei in einem Git-Arbeitsbaum.
 
 Choose a file in this working tree.
-Wähle eine Datei in diesem Arbeitsbaum.
+Wählen Sie eine Datei in diesem Arbeitsbaum.
 
 Choose a file up to 24 MiB.
 Wählen Sie eine Datei mit höchstens 24 MiB.
@@ -48176,22 +48176,22 @@ Choose a highlight color.
 Wählen Sie eine Hervorhebungsfarbe.
 
 Choose a larger sheet or a smaller type size.
-Wähle größeres Papier oder eine kleinere Schriftgröße.
+Wählen Sie größeres Papier oder eine kleinere Schriftgröße.
 
 Choose a local Whisper model
 Lokales Whisper-Modell wählen
 
 Choose a local Whisper model in GGML format.
-Wähle ein lokales Whisper-Modell im GGML-Format.
+Wählen Sie ein lokales Whisper-Modell im GGML-Format.
 
 Choose a margin from 0 to 144 points.
 Wählen Sie einen Rand von 0 bis 144 Punkten.
 
 Choose a mono or stereo recording.
-Wähle eine Mono- oder Stereoaufnahme.
+Wählen Sie eine Mono- oder Stereoaufnahme.
 
 Choose a name ending in “.gpl”.
-Wähle einen Namen mit der Endung „.gpl“.
+Wählen Sie einen Namen mit der Endung „.gpl“.
 
 Choose a named range.
 Wählen Sie einen benannten Bereich.
@@ -48203,13 +48203,13 @@ Choose a pivot table to refresh.
 Wählen Sie eine Pivot-Tabelle zum Aktualisieren.
 
 Choose a recordings folder
-Wähle einen Aufnahmeordner
+Wählen Sie einen Aufnahmeordner
 
 Choose a row height from 12 to 1,024 points.
 Wählen Sie eine Zeilenhöhe von 12 bis 1.024 Punkten.
 
 Choose a shape to add it to this page.
-Wähle eine Form für diese Seite.
+Wählen Sie eine Form für diese Seite.
 
 Choose a smaller print area or fewer repeating headers.
 Wählen Sie einen kleineren Druckbereich oder weniger wiederholte Überschriften.
@@ -48221,31 +48221,31 @@ Choose a source with a header, data rows and the selected columns.
 Wählen Sie eine Quelle mit Kopfzeile, Datenzeilen und den gewählten Spalten.
 
 Choose a supported specimen edit.
-Wähle eine verfügbare Änderung der Schriftprobe.
+Wählen Sie eine verfügbare Änderung der Schriftprobe.
 
 Choose a unified patch for one file.
-Wähle einen Unified-Diff-Patch für eine Datei.
+Wählen Sie einen Unified-Diff-Patch für eine Datei.
 
 Choose a unique sheet name of up to 63 characters.
 Wählen Sie einen eindeutigen Blattnamen mit bis zu 63 Zeichen.
 
 Choose a valid operation and text range.
-Wähle eine gültige Aktion und einen gültigen Textbereich.
+Wählen Sie eine gültige Aktion und einen gültigen Textbereich.
 
 Choose a valid saved comparison.
-Wähle einen gültigen gespeicherten Vergleich.
+Wählen Sie einen gültigen gespeicherten Vergleich.
 
 Choose a visible pixel layer or mask.
-Wähle eine sichtbare Pixelebene oder Maske.
+Wählen Sie eine sichtbare Pixelebene oder Maske.
 
 Choose a visible, unlocked layer to draw.
-Wähle zum Zeichnen eine sichtbare, nicht gesperrte Ebene.
+Wählen Sie zum Zeichnen eine sichtbare, nicht gesperrte Ebene.
 
 Choose an audio file smaller than 256 MiB.
-Wähle eine Audiodatei unter 256 MiB.
+Wählen Sie eine Audiodatei unter 256 MiB.
 
 Choose an audio file to add as a track.
-Wähle eine Audiodatei für die neue Spur.
+Wählen Sie eine Audiodatei für die neue Spur.
 
 Choose at least one column to import.
 Wählen Sie mindestens eine Spalte zum Importieren.
@@ -48254,16 +48254,16 @@ Choose at least two rows and a column to sort by.
 Wählen Sie mindestens zwei Zeilen und eine Sortierspalte.
 
 Choose fewer files. Together they exceed 128 MiB.
-Wähle weniger Dateien. Zusammen sind sie größer als 128 MiB.
+Wählen Sie weniger Dateien. Zusammen sind sie größer als 128 MiB.
 
 Choose fewer groups or column labels for this pivot table.
 Wählen Sie weniger Gruppen oder Spaltenbezeichnungen für diese Pivot-Tabelle.
 
 Choose one or two files, two folders or a pair and their common ancestor.
-Wähle eine oder zwei Dateien, zwei Ordner oder zwei Dateien und ihren gemeinsamen Vorgänger.
+Wählen Sie eine oder zwei Dateien, zwei Ordner oder zwei Dateien und ihren gemeinsamen Vorgänger.
 
 Choose two separate folders.
-Wähle zwei getrennte Ordner.
+Wählen Sie zwei getrennte Ordner.
 
 Choose up to 128 repeating rows.
 Wählen Sie höchstens 128 Wiederholungszeilen.
@@ -48272,7 +48272,7 @@ Choose up to 32 repeating columns.
 Wählen Sie höchstens 32 Wiederholungsspalten.
 
 Choose up to {} font files at a time.
-Wähle höchstens {} Schriftdateien auf einmal.
+Wählen Sie höchstens {} Schriftdateien auf einmal.
 
 Class
 Klasse
@@ -48290,7 +48290,7 @@ Clear Recent Files
 Liste leeren
 
 Click for a corner or drag for a curve. Click the first point to close the path. Enter finishes an open path.
-Klicke für eine Ecke, ziehe für eine Kurve. Der erste Punkt schließt den Pfad. Die Eingabetaste lässt ihn offen.
+Klicken Sie für Ecken und ziehen Sie für Kurven. Ein Klick auf den ersten Punkt schließt den Pfad. Die Eingabetaste lässt ihn offen.
 
 Clip
 Übersteuert
@@ -48302,7 +48302,7 @@ Close Query Tab
 Abfrage-Tab schließen
 
 Close a query tab before opening another.
-Schließe zuerst einen Abfrage-Tab.
+Schließen Sie zuerst einen Abfrage-Tab.
 
 Close or Open Path
 Pfad schließen oder öffnen
@@ -48344,7 +48344,7 @@ Commit saves all operations together.
 Beim Bestätigen werden alle Vorgänge zusammen gespeichert.
 
 Commit this transaction before adding more changes.
-Bestätige die Transaktion, bevor du weitere Änderungen hinzufügst.
+Bestätigen Sie die Transaktion, bevor Sie weitere Änderungen hinzufügen.
 
 Committing changes…
 Änderungen werden übernommen…
@@ -48410,7 +48410,7 @@ Contrast
 Kontrast
 
 Convert SVG masks, clips and filters to paths before importing.
-Wandle SVG-Masken, Ausschnitte und Filter vor dem Import in Pfade um.
+Wandeln Sie SVG-Masken, Ausschnitte und Filter vor dem Import in Pfade um.
 
 Convert to Path
 In Pfad umwandeln
@@ -48437,19 +48437,19 @@ Copy Specimen
 Schriftprobe kopieren
 
 Copy a WAV recording first.
-Kopiere zuerst eine WAV-Aufnahme.
+Kopieren Sie zuerst eine WAV-Aufnahme.
 
 Copy a bitmap image first.
-Kopiere zuerst ein Rasterbild.
+Kopieren Sie zuerst ein Rasterbild.
 
 Copy drawing objects, an image or text to paste here.
-Kopiere Zeichenobjekte, ein Bild oder Text zum Einfügen.
+Kopieren Sie Zeichenobjekte, ein Bild oder Text zum Einfügen.
 
 Copy from “{}” to “{}”
 Von „{}“ nach „{}“ kopieren
 
 Copy these changes before closing.
-Kopiere die Änderungen vor dem Schließen.
+Kopieren Sie die Änderungen vor dem Schließen.
 
 Copy to Left
 Nach links kopieren
@@ -48623,13 +48623,13 @@ Distribute Vertically
 Vertikal verteilen
 
 Drag a node or handle. Double-click an edge to add a node or a node to change its handles.
-Ziehe einen Knoten oder Griff. Doppelklick auf eine Kante fügt einen Knoten ein, auf einen Knoten ändert er die Griffe.
+Ziehen Sie einen Knoten oder Griff. Ein Doppelklick auf eine Kante fügt einen Knoten ein, auf einen Knoten ändert er die Griffe.
 
 Drag a vertical guide. Hold Shift for a horizontal guide or Alt to remove one.
-Ziehe eine senkrechte Hilfslinie. Mit Umschalt wird sie waagerecht, mit Alt entfernst du sie.
+Ziehen Sie eine senkrechte Hilfslinie. Mit Umschalt wird sie waagerecht, mit Alt entfernen Sie sie.
 
 Drag around objects or Shift-click to select several.
-Ziehe einen Rahmen um mehrere Objekte oder klicke sie mit Umschalt an.
+Ziehen Sie einen Rahmen um mehrere Objekte oder klicken Sie sie mit Umschalt an.
 
 Draw Path
 Pfad zeichnen
@@ -48701,7 +48701,7 @@ Edit notes
 Notizen bearbeiten
 
 Edit or rasterize the text before painting on this layer.
-Bearbeite den Text oder rastere ihn, bevor du auf dieser Ebene malst.
+Bearbeiten Sie den Text oder rastern Sie ihn, bevor Sie auf dieser Ebene malen.
 
 Edit “{}”
 „{}“ bearbeiten
@@ -48710,7 +48710,7 @@ Effects
 Effekte
 
 Embed the linked images in the SVG before importing.
-Bette die verknüpften Bilder vor dem Import in die SVG-Datei ein.
+Betten Sie die verknüpften Bilder vor dem Import in die SVG-Datei ein.
 
 Encoding
 Zeichenkodierung
@@ -48719,16 +48719,16 @@ English
 Englisch
 
 Enter a branch, tag or commit.
-Gib einen Branch, ein Tag oder einen Commit ein.
+Geben Sie einen Branch, ein Tag oder einen Commit ein.
 
 Enter a column letter, such as B.
 Geben Sie einen Spaltenbuchstaben ein, etwa B.
 
 Enter a page size from 48 to 16384 pt.
-Gib eine Seitengröße von 48 bis 16384 pt ein.
+Geben Sie eine Seitengröße von 48 bis 16384 pt ein.
 
 Enter a server, port, database, username and password.
-Gib Server, Port, Datenbank, Benutzernamen und Passwort ein.
+Geben Sie Server, Port, Datenbank, Benutzernamen und Passwort ein.
 
 Enter a six-digit hexadecimal color, such as #486481.
 Geben Sie eine sechsstellige Hex-Farbe ein, etwa #486481.
@@ -48740,7 +48740,7 @@ Enter text to find.
 Geben Sie einen Suchtext ein.
 
 Enter text, a font and a size from 1 to 512 pixels.
-Gib Text ein und wähle eine Schrift und eine Größe von 1 bis 512 Pixeln.
+Geben Sie Text ein und wählen Sie eine Schrift und eine Größe von 1 bis 512 Pixeln.
 
 Equalizer
 Equalizer
@@ -48872,7 +48872,7 @@ Finish Path
 Pfad abschließen
 
 Finish the current operation first.
-Beende zuerst die laufende Aktion.
+Beenden Sie zuerst die laufende Aktion.
 
 Firewall
 Firewall
@@ -48929,7 +48929,7 @@ Font size
 Schriftgröße
 
 For AAC, use a standard sample rate between 8 and 48 kHz.
-Verwende für AAC eine übliche Abtastrate zwischen 8 und 48 kHz.
+Verwenden Sie für AAC eine übliche Abtastrate zwischen 8 und 48 kHz.
 
 For Excel, use sheet names up to 31 characters without brackets, slashes, colons, question marks or asterisks.
 Für Excel dürfen Blattnamen höchstens 31 Zeichen enthalten. Vermeiden Sie eckige Klammern, Schrägstriche, Doppelpunkte, Fragezeichen und Sternchen.
@@ -49124,7 +49124,7 @@ Install Fonts
 Schriften installieren
 
 Install {} font files for your account? The originals stay where they are.
-{} Schriftdateien für dein Konto installieren? Die Originale bleiben an ihrem Platz.
+{} Schriftdateien für Ihr Konto installieren? Die Originale bleiben an ihrem Platz.
 
 Integrity Check
 Integritätsprüfung
@@ -49292,7 +49292,7 @@ Move clip
 Clip verschieben
 
 Move the clip to a gap long enough to hold it.
-Verschiebe den Clip in eine ausreichend große Lücke.
+Verschieben Sie den Clip in eine ausreichend große Lücke.
 
 Move to Layer
 Auf Ebene verschieben
@@ -49433,13 +49433,13 @@ Open a copy of “{}” with your unsaved changes? The original file will stay u
 Eine Kopie von „{}“ mit den ungesicherten Änderungen öffnen? Die Originaldatei bleibt unverändert.
 
 Open or record audio first.
-Öffne eine Audiodatei oder starte eine Aufnahme.
+Öffnen Sie eine Audiodatei oder starten Sie eine Aufnahme.
 
 Open these comparison inputs?
 Diese Vergleichsquellen öffnen?
 
 Open two text files first.
-Öffne zuerst zwei Textdateien.
+Öffnen Sie zuerst zwei Textdateien.
 
 OpenDocument Spreadsheet…
 OpenDocument-Tabelle…
@@ -49481,13 +49481,13 @@ Page width
 Seitenbreite
 
 Paint and Font Book can use a temporary copy until you deactivate it or sign out.
-Paint und die Schriftsammlung können eine temporäre Kopie verwenden, bis du die Schrift deaktivierst oder dich abmeldest.
+Paint und die Schriftsammlung können eine temporäre Kopie verwenden, bis Sie die Schrift deaktivieren oder sich abmelden.
 
 Paint couldn’t copy the image to the clipboard.
 Paint konnte das Bild nicht in die Zwischenablage kopieren.
 
 Paint couldn’t save the palette. Choose another file.
-Paint konnte die Palette nicht speichern. Wähle eine andere Datei.
+Paint konnte die Palette nicht speichern. Wählen Sie eine andere Datei.
 
 Palette
 Palette
@@ -49541,7 +49541,7 @@ Pin View
 Ansicht anheften
 
 Pin up to three faces, then choose another family to compare. Pair uses the first pin for body text.
-Hefte bis zu drei Schriftschnitte an und wähle eine weitere Familie zum Vergleich. „Kombinieren“ verwendet den ersten Schnitt für den Fließtext.
+Heften Sie bis zu drei Schriftschnitte an und wählen Sie eine weitere Familie zum Vergleich. „Kombinieren“ verwendet den ersten Schnitt für den Fließtext.
 
 Pinned Faces
 Angeheftete Schnitte
@@ -49577,7 +49577,7 @@ Place Image…
 Bild platzieren…
 
 Place the text inside the canvas.
-Platziere den Text auf der Leinwand.
+Platzieren Sie den Text auf der Leinwand.
 
 Plan
 Plan
@@ -49793,7 +49793,7 @@ Remove track
 Spur entfernen
 
 Remove {} files from your account? You can restore them from Removed.
-{} Dateien aus deinem Konto entfernen? Unter „Entfernt“ kannst du sie wiederherstellen.
+{} Dateien aus Ihrem Konto entfernen? Unter „Entfernt“ können Sie sie wiederherstellen.
 
 Rename Column
 Spalte umbenennen
@@ -49811,7 +49811,7 @@ Rename track
 Spur umbenennen
 
 Reopen Olo Rex Client (otalk) with the same profile to reconnect this window.
-Öffne Olo Rex Client (otalk) mit demselben Profil erneut, um dieses Fenster wieder zu verbinden.
+Öffnen Sie Olo Rex Client (otalk) mit demselben Profil erneut, um dieses Fenster wieder zu verbinden.
 
 Repeat columns
 Spalten wiederholen
@@ -49862,7 +49862,7 @@ Restore Fonts…
 Schriften wiederherstellen…
 
 Restore {} font files to your account?
-{} Schriftdateien für dein Konto wiederherstellen?
+{} Schriftdateien für Ihr Konto wiederherstellen?
 
 Result {}
 Ergebnis {}
@@ -49874,7 +49874,7 @@ Review SQL…
 SQL prüfen…
 
 Review the schema changes and back up your database before running this migration.
-Prüfe die Schemaänderungen und sichere die Datenbank vor der Migration.
+Prüfen Sie die Schemaänderungen und sichern Sie die Datenbank vor der Migration.
 
 Revise
 Überarbeiten
@@ -49907,7 +49907,7 @@ Rule
 Regel
 
 Run a SELECT to see its rows. SQLite writes go to review.
-Führe SELECT aus, um Zeilen anzuzeigen. SQLite-Änderungen werden zur Prüfung vorgemerkt.
+Führen Sie SELECT aus, um Zeilen anzuzeigen. SQLite-Änderungen werden zur Prüfung vorgemerkt.
 
 SQL completion
 SQL-Vervollständigung
@@ -49988,10 +49988,10 @@ Save a Tables workbook to keep charts, rules, pivot settings and the print layou
 Speichern Sie die Datei als Tables-Arbeitsmappe, um Diagramme, Regeln, Pivot-Einstellungen und Drucklayout zu behalten.
 
 Save or discard your edits before switching comparisons.
-Sichere oder verwirf deine Änderungen vor dem Vergleichswechsel.
+Sichern oder verwerfen Sie Ihre Änderungen vor dem Vergleichswechsel.
 
 Save the result separately to keep both inputs and the common ancestor.
-Sichere das Ergebnis getrennt, um beide Quellen und den gemeinsamen Vorgänger zu behalten.
+Sichern Sie das Ergebnis getrennt, um beide Quellen und den gemeinsamen Vorgänger zu behalten.
 
 Saved Comparison
 Gespeicherter Vergleich
@@ -50021,16 +50021,16 @@ Search table
 Tabelle durchsuchen
 
 Select a family.
-Wähle eine Schriftfamilie.
+Wählen Sie eine Schriftfamilie.
 
 Select a shorter section to copy.
-Wähle zum Kopieren einen kürzeren Abschnitt.
+Wählen Sie zum Kopieren einen kürzeren Abschnitt.
 
 Select a shorter section to join.
-Wähle zum Verbinden einen kürzeren Abschnitt.
+Wählen Sie zum Verbinden einen kürzeren Abschnitt.
 
 Select a shorter section to remove silence.
-Wähle einen kürzeren Abschnitt, um Stille zu entfernen.
+Wählen Sie einen kürzeren Abschnitt, um Stille zu entfernen.
 
 Select a smaller range to fill.
 Wählen Sie einen kleineren Bereich zum Ausfüllen.
@@ -50042,7 +50042,7 @@ Select fewer cells to format.
 Wählen Sie weniger Zellen zum Formatieren.
 
 Select one SQL statement to run.
-Wähle eine SQL-Anweisung zum Ausführen.
+Wählen Sie eine SQL-Anweisung zum Ausführen.
 
 Selecting…
 Auswahl wird erstellt…
@@ -50084,7 +50084,7 @@ Sheet name
 Blattname
 
 Shorten the specimen or reduce the type size.
-Kürze die Schriftprobe oder verkleinere die Schrift.
+Kürzen Sie die Schriftprobe oder verkleinern Sie die Schrift.
 
 Show All Columns
 Alle Spalten einblenden
@@ -50150,7 +50150,7 @@ Sound Recorder couldn’t recognize this audio file.
 Der Audiorekorder erkennt diese Audiodatei nicht.
 
 Specimen edits appear here.
-Hier siehst du die Änderungen an der Schriftprobe.
+Hier sehen Sie die Änderungen an der Schriftprobe.
 
 Specimen text
 Probentext
@@ -50246,7 +50246,7 @@ Thai
 Thailändisch
 
 That playback stream has ended. Refresh the inputs.
-Die Wiedergabe ist beendet. Suche erneut nach Eingängen.
+Die Wiedergabe ist beendet. Suchen Sie erneut nach Eingängen.
 
 The AAC encoder couldn’t finish this recording.
 Der AAC-Encoder konnte die Aufnahme nicht abschließen.
@@ -50288,10 +50288,10 @@ The encoder couldn’t write all the audio samples.
 Der Encoder konnte nicht alle Audiodaten schreiben.
 
 The file changed. Check “{}” before exporting again.
-Die Datei wurde geändert. Prüfe „{}“ vor dem nächsten Export.
+Die Datei wurde geändert. Prüfen Sie „{}“ vor dem nächsten Export.
 
 The files changed on disk. Save a copy before refreshing.
-Die Dateien auf dem Datenträger wurden geändert. Sichere vor dem Aktualisieren eine Kopie.
+Die Dateien auf dem Datenträger wurden geändert. Sichern Sie vor dem Aktualisieren eine Kopie.
 
 The font collections file is full.
 Die Datei der Schriftsammlungen ist voll.
@@ -50342,7 +50342,7 @@ The schemas match.
 Die Schemata stimmen überein.
 
 The secure connection failed. Check the server name, certificate and sign-in details.
-Sichere Verbindung fehlgeschlagen. Prüfe Servernamen, Zertifikat und Anmeldedaten.
+Sichere Verbindung fehlgeschlagen. Prüfen Sie Servernamen, Zertifikat und Anmeldedaten.
 
 The selected group column is empty.
 Die gewählte Gruppenspalte ist leer.
@@ -50393,7 +50393,7 @@ This Sound Recorder project is damaged or incomplete.
 Dieses Audiorekorder-Projekt ist beschädigt oder unvollständig.
 
 This comparison changed. Read it again.
-Dieser Vergleich wurde geändert. Lies ihn erneut.
+Dieser Vergleich wurde geändert. Lesen Sie ihn erneut.
 
 This document is unavailable.
 Dieses Dokument ist nicht verfügbar.
@@ -50402,7 +50402,7 @@ This drawing exceeds the 32 MiB limit.
 Diese Zeichnung überschreitet die Grenze von 32 MiB.
 
 This encoder needs libsndfile 1.2 or later. You can export a WAV file instead.
-Dieser Encoder benötigt libsndfile 1.2 oder neuer. Du kannst als WAV exportieren.
+Dieser Encoder benötigt libsndfile 1.2 oder neuer. Sie können als WAV exportieren.
 
 This file has no supported audio track.
 Diese Datei enthält keine unterstützte Audiospur.
@@ -50411,7 +50411,7 @@ This font family is unavailable.
 Diese Schriftfamilie ist nicht verfügbar.
 
 This font has damaged tables. Open it in Font Info to review them.
-Diese Schrift enthält beschädigte Tabellen. Öffne „Schriftinfo“, um sie zu prüfen.
+Diese Schrift enthält beschädigte Tabellen. Öffnen Sie „Schriftinfo“, um sie zu prüfen.
 
 This project has no room for another take.
 In diesem Projekt ist kein Platz mehr für eine weitere Aufnahme.
@@ -50426,7 +50426,7 @@ This selection cannot take another effect.
 Auf diese Auswahl passt kein weiterer Effekt.
 
 This text layer is too large. Reduce the size or shorten the text.
-Diese Textebene ist zu groß. Verkleinere die Schrift oder kürze den Text.
+Diese Textebene ist zu groß. Verkleinern Sie die Schrift oder kürzen Sie den Text.
 
 This version is read-only.
 Diese Version ist schreibgeschützt.
@@ -50522,13 +50522,13 @@ Turkish
 Türkisch
 
 Two files have the same name or font data. Choose one copy.
-Zwei Dateien haben denselben Namen oder dieselben Schriftdaten. Wähle eine Kopie.
+Zwei Dateien haben denselben Namen oder dieselben Schriftdaten. Wählen Sie eine Kopie.
 
 Ukrainian
 Ukrainisch
 
 Undo this resolution to choose another version.
-Mache die Konfliktlösung rückgängig, um eine andere Version zu wählen.
+Machen Sie die Konfliktlösung rückgängig, um eine andere Version zu wählen.
 
 Unfinished edit
 Unfertige Änderung
@@ -50546,7 +50546,7 @@ Unique
 Eindeutig
 
 Unlock alpha or rasterize the text before moving selected pixels.
-Entsperre den Alphakanal oder rastere den Text, bevor du die ausgewählten Pixel verschiebst.
+Entsperren Sie den Alphakanal oder rastern Sie den Text, bevor Sie die ausgewählten Pixel verschieben.
 
 Unpin
 Lösen
@@ -50555,7 +50555,7 @@ Unpin Face
 Schriftschnitt lösen
 
 Unpin a face before adding another.
-Löse einen Schriftschnitt, bevor du einen weiteren anheftest.
+Lösen Sie einen Schriftschnitt, bevor Sie einen weiteren anheften.
 
 Unsaved documents are available.
 Es gibt ungesicherte Dokumente.
@@ -50570,7 +50570,7 @@ Updating database…
 Datenbank wird aktualisiert…
 
 Use .olorec for a Sound Recorder project.
-Verwende .olorec für ein Audiorekorder-Projekt.
+Verwenden Sie .olorec für ein Audiorekorder-Projekt.
 
 Use .olotables to keep every sheet and format. A plain sheet can also be saved as .csv.
 Mit .olotables bleiben alle Blätter und Formate erhalten. Ein einzelnes unformatiertes Blatt lässt sich auch als .csv speichern.
@@ -50603,7 +50603,7 @@ Use a .{} file name for this export.
 Verwenden Sie für diesen Export einen Dateinamen mit .{} am Ende.
 
 Use a pattern of at most 1,024 bytes.
-Verwende ein Muster mit höchstens 1.024 Bytes.
+Verwenden Sie ein Muster mit höchstens 1.024 Bytes.
 
 Use an .olotables name to save the workbook, or choose an export format.
 Speichern Sie die Arbeitsmappe mit der Endung .olotables oder wählen Sie ein Exportformat.
@@ -50612,7 +50612,7 @@ Use for Body
 Für Fließtext verwenden
 
 Use shorter filename filters.
-Verwende kürzere Dateinamensfilter.
+Verwenden Sie kürzere Dateinamensfilter.
 
 Use up to 144 points of margin, 128 rows and 32 columns.
 Verwenden Sie höchstens 144 Punkte Rand, 128 Zeilen und 32 Spalten.
@@ -50633,7 +50633,7 @@ Vertical Bar
 Senkrechter Strich
 
 Wait for Compare to finish aligning the text.
-Warte, bis der Text ausgerichtet ist.
+Warten Sie, bis der Text ausgerichtet ist.
 
 Web Application
 Webanwendung
@@ -50678,7 +50678,7 @@ Yes, No
 Ja, Nein
 
 Zoom in, then drag to pan.
-Vergrößere die Ansicht und ziehe zum Verschieben.
+Vergrößern Sie die Ansicht und ziehen Sie zum Verschieben.
 
 Zoom to Selection
 Auswahl vergrößern
@@ -50729,10 +50729,10 @@ Spuren
 {}… (insgesamt {} Byte)
 
 “{}” changed after it was opened. Review the comparison again.
-„{}“ wurde nach dem Öffnen geändert. Prüfe den Vergleich erneut.
+„{}“ wurde nach dem Öffnen geändert. Prüfen Sie den Vergleich erneut.
 
 “{}” is protected, linked or not a regular file. Save a copy elsewhere.
-„{}“ ist geschützt, verknüpft oder keine reguläre Datei. Sichere eine Kopie an einem anderen Ort.
+„{}“ ist geschützt, verknüpft oder keine reguläre Datei. Sichern Sie eine Kopie an einem anderen Ort.
 
 36 pt / 16 pt
 36 pt / 16 pt
@@ -50759,88 +50759,88 @@ Brush presets
 Pinselvorgaben
 
 Check the cell value.
-Prüfe den Zellenwert.
+Prüfen Sie den Zellenwert.
 
 Check the size and encoding of the imported values.
-Prüfe Größe und Zeichencodierung der importierten Werte.
+Prüfen Sie Größe und Zeichencodierung der importierten Werte.
 
 Choose Use Sample to keep a proof in your draft.
 Mit „Muster übernehmen“ wird die Schriftprobe im Entwurf gespeichert.
 
 Choose a BLOB.
-Wähle einen BLOB.
+Wählen Sie einen BLOB.
 
 Choose a UTF-8 SQL file.
-Wähle eine UTF-8-codierte SQL-Datei.
+Wählen Sie eine UTF-8-codierte SQL-Datei.
 
 Choose a column.
-Wähle eine Spalte.
+Wählen Sie eine Spalte.
 
 Choose a complete value.
-Wähle einen vollständigen Wert.
+Wählen Sie einen vollständigen Wert.
 
 Choose a destination column.
-Wähle eine Zielspalte.
+Wählen Sie eine Zielspalte.
 
 Choose a destination folder.
-Wähle einen Zielordner.
+Wählen Sie einen Zielordner.
 
 Choose a file action.
-Wähle einen Dateivorgang.
+Wählen Sie einen Dateivorgang.
 
 Choose a filter column.
-Wähle eine Filterspalte.
+Wählen Sie eine Filterspalte.
 
 Choose a nonempty cell.
-Wähle eine ausgefüllte Zelle.
+Wählen Sie eine ausgefüllte Zelle.
 
 Choose a read-only SELECT without locks or file operations.
-Wähle eine SELECT-Abfrage ohne Sperren oder Dateizugriffe.
+Wählen Sie eine SELECT-Abfrage ohne Sperren oder Dateizugriffe.
 
 Choose a read-only query.
-Wähle eine reine Leseabfrage.
+Wählen Sie eine reine Leseabfrage.
 
 Choose a relationship for this table.
-Wähle eine Beziehung dieser Tabelle.
+Wählen Sie eine Beziehung dieser Tabelle.
 
 Choose a row with a complete foreign key.
-Wähle eine Zeile mit vollständigem Fremdschlüssel.
+Wählen Sie eine Zeile mit vollständigem Fremdschlüssel.
 
 Choose a row.
-Wähle eine Zeile.
+Wählen Sie eine Zeile.
 
 Choose a search column.
-Wähle eine Suchspalte.
+Wählen Sie eine Suchspalte.
 
 Choose a single SELECT without session variables or escape sequences.
-Wähle eine einzelne SELECT-Abfrage ohne Sitzungsvariablen oder Escape-Sequenzen.
+Wählen Sie eine einzelne SELECT-Abfrage ohne Sitzungsvariablen oder Escape-Sequenzen.
 
 Choose a sort column.
-Wähle eine Sortierspalte.
+Wählen Sie eine Sortierspalte.
 
 Choose a table with at most 256 visible columns.
-Wähle eine Tabelle mit höchstens 256 sichtbaren Spalten.
+Wählen Sie eine Tabelle mit höchstens 256 sichtbaren Spalten.
 
 Choose a table, index or row change.
-Wähle eine Änderung an einer Tabelle, einem Index oder einer Zeile.
+Wählen Sie eine Änderung an einer Tabelle, einem Index oder einer Zeile.
 
 Choose a table.
-Wähle eine Tabelle.
+Wählen Sie eine Tabelle.
 
 Choose a width on the toolbar to adjust the brush.
 Wählen Sie die Pinselbreite in der Werkzeugleiste.
 
 Choose an editable column.
-Wähle eine bearbeitbare Spalte.
+Wählen Sie eine bearbeitbare Spalte.
 
 Choose an editable row.
-Wähle eine bearbeitbare Zeile.
+Wählen Sie eine bearbeitbare Zeile.
 
 Choose at most 256 columns.
-Wähle höchstens 256 Spalten.
+Wählen Sie höchstens 256 Spalten.
 
 Choose up to 256 columns.
-Wähle höchstens 256 Spalten.
+Wählen Sie höchstens 256 Spalten.
 
 Clean edge
 Kanten säubern
@@ -50867,7 +50867,7 @@ Editorial Pair
 Titel und Fließtext
 
 Enter a name.
-Gib einen Namen ein.
+Geben Sie einen Namen ein.
 
 Fine ink
 Feine Tusche
@@ -50876,10 +50876,10 @@ Generated columns are read-only.
 Generierte Spalten sind schreibgeschützt.
 
 Give each column a short, nonempty name.
-Gib jeder Spalte einen kurzen Namen.
+Geben Sie jeder Spalte einen kurzen Namen.
 
 Import a smaller batch of rows.
-Importiere weniger Zeilen auf einmal.
+Importieren Sie weniger Zeilen auf einmal.
 
 Index lookup
 Indexsuche
@@ -50897,10 +50897,10 @@ Make the window larger to see the computer and account.
 Vergrößern Sie das Fenster, um Computer und Konto zu sehen.
 
 Map at least one column.
-Ordne mindestens eine Spalte zu.
+Ordnen Sie mindestens eine Spalte zu.
 
 Map each destination column only once.
-Ordne jede Zielspalte nur einmal zu.
+Ordnen Sie jede Zielspalte nur einmal zu.
 
 Move the contents of {} before expanding the pivot table.
 Verschieben Sie den Inhalt von {}, bevor Sie die Pivot-Tabelle erweitern.
@@ -50909,25 +50909,25 @@ Open Rex
 Rex öffnen
 
 Open a database.
-Öffne eine Datenbank.
+Öffnen Sie eine Datenbank.
 
 Open the original SQLite table to inspect a large value.
-Öffne die ursprüngliche SQLite-Tabelle, um einen großen Wert zu untersuchen.
+Öffnen Sie die ursprüngliche SQLite-Tabelle, um einen großen Wert zu untersuchen.
 
 Open this Rex tool?
 Dieses Rex-Werkzeug öffnen?
 
 Paste fewer rows at a time.
-Füge weniger Zeilen auf einmal ein.
+Fügen Sie weniger Zeilen auf einmal ein.
 
 Paste up to 1 MiB at a time.
-Füge höchstens 1 MiB auf einmal ein.
+Fügen Sie höchstens 1 MiB auf einmal ein.
 
 Paste up to 1,024 rows and 256 columns at a time.
-Füge höchstens 1.024 Zeilen und 256 Spalten auf einmal ein.
+Fügen Sie höchstens 1.024 Zeilen und 256 Spalten auf einmal ein.
 
 PostgreSQL environment settings override this connection. Remove the overrides before connecting.
-PostgreSQL-Umgebungsvariablen überschreiben diese Verbindung. Entferne sie vor dem Verbinden.
+PostgreSQL-Umgebungsvariablen überschreiben diese Verbindung. Entfernen Sie sie vor dem Verbinden.
 
 Presets
 Vorgaben
@@ -50942,22 +50942,22 @@ Recovered copy of “{}”
 Wiederhergestellte Kopie von „{}“
 
 Refresh the row.
-Aktualisiere die Zeile.
+Aktualisieren Sie die Zeile.
 
 Remote Desktop needs a complete sign-in form and session bar.
 Der Remotedesktop benötigt ein vollständiges Anmeldeformular und eine Sitzungsleiste.
 
 Remove comments and use the server’s identifier quotes.
-Entferne Kommentare und setze Bezeichner in die vom Server erwarteten Anführungszeichen.
+Entfernen Sie Kommentare und setzen Sie Bezeichner in die vom Server erwarteten Anführungszeichen.
 
 Review Access…
 Zugriff prüfen…
 
 Select a BLOB or text value.
-Wähle einen BLOB oder Textwert.
+Wählen Sie einen BLOB oder Textwert.
 
 Select complete rows that haven’t been deleted.
-Wähle vollständige Zeilen, die noch nicht gelöscht wurden.
+Wählen Sie vollständige Zeilen, die noch nicht gelöscht wurden.
 
 Session Color…
 Sitzungsfarbe…
@@ -50993,7 +50993,7 @@ Temporary index
 Temporärer Index
 
 The backup took too long. Try again when the database is idle.
-Die Sicherung dauerte zu lange. Versuche es erneut, wenn die Datenbank nicht verwendet wird.
+Die Sicherung dauerte zu lange. Versuchen Sie es erneut, wenn die Datenbank nicht verwendet wird.
 
 The controls can connect to a database and run queries you choose.
 Sie können eine Verbindung zu einer Datenbank herstellen und ausgewählte Abfragen ausführen.
@@ -51017,7 +51017,7 @@ The controls show running programs and their resource use.
 Die Bedienelemente zeigen laufende Programme und deren Ressourcenverbrauch.
 
 The database is busy. Try the backup again.
-Die Datenbank ist belegt. Versuche die Sicherung erneut.
+Die Datenbank ist belegt. Versuchen Sie die Sicherung erneut.
 
 The file contains no rows.
 Die Datei enthält keine Zeilen.
@@ -51056,10 +51056,10 @@ The schema is too large to compare.
 Das Schema ist für den Vergleich zu groß.
 
 The table changed. Refresh the database.
-Die Tabelle wurde geändert. Aktualisiere die Datenbank.
+Die Tabelle wurde geändert. Aktualisieren Sie die Datenbank.
 
 The tables have no matching columns. Write an explicit data conversion before changing this schema.
-Die Tabellen haben keine gemeinsamen Spalten. Lege vor der Schemaänderung fest, wie die Daten umgewandelt werden.
+Die Tabellen haben keine gemeinsamen Spalten. Legen Sie vor der Schemaänderung fest, wie die Daten umgewandelt werden.
 
 This change would break a foreign key.
 Diese Änderung würde eine Fremdschlüsselbeziehung verletzen.
@@ -51074,7 +51074,7 @@ This edit isn’t available.
 Diese Änderung ist nicht verfügbar.
 
 This file is too large. Choose a smaller file.
-Die Datei ist zu groß. Wähle eine kleinere.
+Die Datei ist zu groß. Wählen Sie eine kleinere.
 
 This statement would change other rows.
 Diese Anweisung würde weitere Zeilen ändern.
@@ -51083,13 +51083,13 @@ Use Sample
 Muster übernehmen
 
 Use hexadecimal bytes in $blob.
-Verwende hexadezimale Bytes in $blob.
+Verwenden Sie hexadezimale Bytes in $blob.
 
 Use one statement of at most 32 KiB.
-Verwende eine einzelne Anweisung mit höchstens 32 KiB.
+Verwenden Sie eine einzelne Anweisung mit höchstens 32 KiB.
 
 Use one write without parameters or RETURNING.
-Verwende eine Schreibanweisung ohne Parameter und ohne RETURNING.
+Verwenden Sie eine Schreibanweisung ohne Parameter und ohne RETURNING.
 
 View Once
 Einmal ansehen
@@ -51104,10 +51104,10 @@ You can open, edit and save documents here. The app receives tool and display ch
 Sie können hier Dokumente öffnen, bearbeiten und speichern. Die App erhält nur Ihre Werkzeug- und Anzeigeauswahl.
 
 “{}” may open a terminal in this app’s own Rex profile. Shared preferences stay closed. The app can’t see your sessions or choices.
-„{}“ kann ein Terminal im eigenen Rex-Profil dieser App öffnen. Die gemeinsamen Einstellungen bleiben geschlossen. Die App sieht weder deine Sitzungen noch deine Auswahl.
+„{}“ kann ein Terminal im eigenen Rex-Profil dieser App öffnen. Die gemeinsamen Einstellungen bleiben geschlossen. Die App sieht weder Ihre Sitzungen noch Ihre Auswahl.
 
 “{}” opens shared desktop preferences and may open a terminal in this app’s own Rex profile. The app can’t see your hosts or choices.
-„{}“ öffnet die gemeinsamen Desktop-Einstellungen und ggf. ein Terminal im eigenen Rex-Profil dieser App. Die App sieht weder deine Hosts noch deine Auswahl.
+„{}“ öffnet die gemeinsamen Desktop-Einstellungen und kann im Rex-Profil dieser App ein Terminal öffnen. Die App sieht weder Ihre Hosts noch Ihre Auswahl.
 
 {n} layers
 one: {n} Ebene
@@ -51127,8 +51127,8 @@ Abfrage zum Ergebnis öffnen
 Open a SQLite database to run queries and review changes.
 Öffnen Sie eine SQLite-Datenbank, um Abfragen auszuführen und Änderungen zu prüfen.
 
-All windows now use version {}. To restore version {}, choose App Versions in Change App.
-Alle Fenster verwenden jetzt Version {}. Um Version {} wiederherzustellen, wählen Sie unter „App ändern“ den Eintrag „App-Versionen“.
+All windows now use version {}. To restore version {}, right-click the app’s title tab and choose “{}”.
+Alle Fenster verwenden jetzt Version {}. Um Version {} wiederherzustellen, klicken Sie mit der rechten Maustaste auf den Fenstertitel der App und wählen Sie „{}“.
 
 App Update
 App-Update
@@ -51191,13 +51191,13 @@ No update is available.
 Kein Update verfügbar.
 
 Olo combined changes to different lines in {}. Review the result before updating.
-Olo hat Änderungen an verschiedenen Zeilen in {} zusammengeführt. Prüfe das Ergebnis vor dem Aktualisieren.
+Olo hat Änderungen an verschiedenen Zeilen in {} zusammengeführt. Prüfen Sie das Ergebnis vor dem Update.
 
 Olo found local source edits. Review how they combine with the update.
 Olo hat lokale Änderungen am Quelltext gefunden. Prüfen Sie, wie sie sich mit dem Update zusammenführen lassen.
 
-Olo restored version {} and its layers. Choose Review Update in Change App to update again.
-Olo hat Version {} und ihre Ebenen wiederhergestellt. Um erneut zu aktualisieren, wählen Sie in „App ändern“ den Befehl „Update prüfen“.
+Olo restored version {} and its layers. To update again, right-click the app’s title tab and choose “{}”.
+Olo hat Version {} und ihre Ebenen wiederhergestellt. Um erneut zu aktualisieren, klicken Sie mit der rechten Maustaste auf den Fenstertitel der App und wählen Sie „{}“.
 
 Open Edit Source to see the whole file.
 Wählen Sie „Quelltext bearbeiten“, um die ganze Datei zu sehen.
@@ -51257,7 +51257,7 @@ The proposed app keeps local source edits. Native services may ask for approval 
 Die vorgeschlagene App behält Ihre lokalen Änderungen am Quelltext. Beim Öffnen fragen native Dienste eventuell nach Ihrer Zustimmung.
 
 The update asks for {}. You choose what to allow.
-Das Update fordert {} an. Du entscheidest, was du erlaubst.
+Das Update fordert {} an. Sie entscheiden, was Sie erlauben.
 
 The update includes this layer. You can turn it off and check the update again.
 Das Update enthält diese Ebene. Sie können sie deaktivieren und das Update erneut prüfen.
@@ -51269,7 +51269,7 @@ This app already has the version included with Olo. You can review earlier edits
 Die App ist bereits auf der mit Olo gelieferten Version. Frühere Änderungen finden Sie unter „Quelltext bearbeiten“.
 
 This app changed. Refresh the review before continuing.
-Diese App hat sich geändert. Aktualisiere die Übersicht, bevor du fortfährst.
+Diese App hat sich geändert. Aktualisieren Sie die Ansicht, bevor Sie fortfahren.
 
 This app’s publisher or original source has changed. Check its source before updating.
 Der Herausgeber oder der ursprüngliche Quelltext der App hat sich geändert. Prüfen Sie den Quelltext vor dem Update.
@@ -51292,8 +51292,8 @@ Ebene testen
 Update App?
 App aktualisieren?
 
-Update all open windows from version {} to {}? You can restore the previous version from Change App.
-Alle offenen Fenster von Version {} auf {} aktualisieren? Unter „App ändern“ können Sie die vorherige Version wiederherstellen.
+Update all open windows from version {} to {}? To go back later, right-click the app’s title tab and choose “{}”.
+Alle offenen Fenster von Version {} auf {} aktualisieren? Um später zurückzuwechseln, klicken Sie mit der rechten Maustaste auf den Fenstertitel der App und wählen Sie „{}“.
 
 Update to version {}
 Auf Version {} aktualisieren
@@ -51323,10 +51323,10 @@ Your app
 Ihre App
 
 Your documents stayed open.
-Deine Dokumente blieben geöffnet.
+Ihre Dokumente blieben geöffnet.
 
 You’re using version {}. Olo includes version {}. Review the changes here or choose Later to keep your version.
-Du verwendest Version {}. Olo enthält Version {}. Prüfe hier die Änderungen oder wähle „Später“, um deine Version zu behalten.
+Sie verwenden Version {}. Olo enthält Version {}. Prüfen Sie hier die Änderungen. Mit „Später“ behalten Sie Ihre Version.
 
 {} checks passed. No permissions changed.
 {} Prüfungen bestanden. Die Berechtigungen sind unverändert.
@@ -51352,8 +51352,8 @@ Als Bild einfügen
 Agent’s proposal
 Vorschlag des Agenten
 
-Answer the agent’s questions in the terminal. You can close this review and return to it from Change App.
-Beantworten Sie die Fragen des Agenten im Terminal. Sie können diese Prüfung schließen und unter „App ändern“ wieder öffnen.
+Answer the agent’s questions in the terminal. To reopen this review, right-click the app’s title tab and choose “{}”.
+Beantworten Sie die Fragen des Agenten im Terminal. Um diese Prüfung wieder zu öffnen, klicken Sie mit der rechten Maustaste auf den Fenstertitel der App und wählen Sie „{}“.
 
 Ask an Agent…
 Agenten fragen …
@@ -51733,7 +51733,7 @@ Olo will cancel any countdown. Existing screenshot previews stay open.
 Olo bricht einen laufenden Countdown ab. Bereits geöffnete Vorschauen von Bildschirmfotos bleiben offen.
 
 A pending schema change affects this table. In Review Changes, copy any edits you need. Undo later operations, then commit the schema change.
-Eine ausstehende Schemaänderung betrifft diese Tabelle. Kopiere unter „Änderungen prüfen“ die Bearbeitungen, die du brauchst. Widerrufe die späteren Vorgänge und bestätige dann die Schemaänderung.
+Eine ausstehende Schemaänderung betrifft diese Tabelle. Kopieren Sie unter „Änderungen prüfen“ die benötigten Änderungen. Widerrufen Sie spätere Vorgänge und bestätigen Sie dann die Schemaänderung.
 
 Commit this operation? You can’t undo it after it’s saved.
 Diesen Vorgang bestätigen? Nach dem Speichern lässt er sich nicht rückgängig machen.
@@ -51751,7 +51751,7 @@ Merging these layers would change the picture. Flatten Image keeps the visible p
 Das Vereinen dieser Ebenen würde das Bild verändern. „Bild auf eine Ebene reduzieren“ behält das sichtbare Bild bei und entfernt ausgeblendete Ebenen.
 
 This text is too long for one layer. Split it into shorter sections.
-Der Text ist zu lang für eine Ebene. Teile ihn in kürzere Abschnitte auf.
+Der Text ist zu lang für eine Ebene. Teilen Sie ihn in kürzere Abschnitte auf.
 
 This would split the pivot table. Insert or move rows or columns outside it.
 Das würde die Pivot-Tabelle teilen. Fügen Sie Zeilen oder Spalten außerhalb der Tabelle ein oder verschieben Sie sie dorthin.
@@ -51897,6 +51897,9 @@ Nicht eindeutig
 OTalk tried the same steps in both versions with sample data.
 OTalk hat in beiden Versionen dieselben Schritte mit Beispieldaten ausgeführt.
 
+OTalk tried extra steps in the proposed version using sample data.
+OTalk hat in der vorgeschlagenen Version weitere Schritte mit Beispieldaten ausprobiert.
+
 Base app
 Basis-App
 
@@ -51904,7 +51907,7 @@ Current app
 Aktuelle App
 
 The files changed on disk. Use Redo, then Save As before Compare Again.
-Die Dateien auf dem Datenträger wurden geändert. Wähle „Wiederholen“ und „Sichern unter …“ vor „Erneut vergleichen“.
+Die Dateien auf dem Datenträger wurden geändert. Wählen Sie „Wiederholen“ und „Sichern unter …“ vor „Erneut vergleichen“.
 
 What should change in {}?
 Was soll sich in {} ändern?
@@ -52146,13 +52149,13 @@ Check host identity
 Hostidentität prüfen
 
 Choose items here, then approve the selection in Passwords.
-Wähle hier Einträge aus und bestätige die Auswahl in Passwords.
+Wählen Sie hier Einträge aus und bestätigen Sie die Auswahl in Passwords.
 
 Connect to this host over SSH
 Über SSH mit diesem Host verbinden
 
 Create a secret or add items from Passwords.
-Erstelle ein Geheimnis oder füge Einträge aus Passwords hinzu.
+Erstellen Sie ein Geheimnis oder fügen Sie Einträge aus Passwords hinzu.
 
 Delete Entries?
 Einträge löschen?
@@ -52164,13 +52167,13 @@ Deleted entry
 Gelöschter Eintrag
 
 Deleting the selection also revokes its grants. Original items stay in Passwords. Offline hosts receive the change when they sync.
-Beim Löschen entziehst du auch den Zugriff auf die Auswahl. Die Originale bleiben in Passwords. Offline-Hosts übernehmen die Änderung bei der nächsten Synchronisierung.
+Beim Löschen entziehen Sie auch den Zugriff auf die Auswahl. Die Originale bleiben in Passwords. Offline-Hosts übernehmen die Änderung bei der nächsten Synchronisierung.
 
 Edit Secrets
 Geheimnisse bearbeiten
 
 Enter a secret value.
-Gib einen geheimen Wert ein.
+Geben Sie einen geheimen Wert ein.
 
 Keep the name within 256 bytes.
 Der Name darf höchstens 256 Byte lang sein.
@@ -52179,7 +52182,7 @@ Keep the secret value within 64 KiB.
 Der geheime Wert darf höchstens 64 KiB groß sein.
 
 Remove hidden control characters from the name.
-Entferne unsichtbare Steuerzeichen aus dem Namen.
+Entfernen Sie unsichtbare Steuerzeichen aus dem Namen.
 
 Entries {} · Hosts synced {}
 Einträge {} · Synchronisierte Hosts {}
@@ -52200,7 +52203,7 @@ Entry updated from Passwords
 Aus Passwords aktualisiert
 
 Entry {} of {}. Leave the value blank to keep it.
-Eintrag {} von {}. Lass das Feld leer, um den Wert zu behalten.
+Eintrag {} von {}. Lassen Sie das Feld leer, um den Wert zu behalten.
 
 Expired
 Abgelaufen
@@ -52230,7 +52233,7 @@ In memory
 Im Speicher
 
 Leave the value blank to keep it.
-Lass das Feld leer, um den Wert zu behalten.
+Lassen Sie das Feld leer, um den Wert zu behalten.
 
 Lifetime
 Gültigkeitsdauer
@@ -52251,7 +52254,7 @@ New Secret…
 Neues Geheimnis…
 
 New entries stay private until you share them.
-Neue Einträge bleiben privat, bis du sie freigibst.
+Neue Einträge bleiben privat, bis Sie sie freigeben.
 
 Next expiration
 Nächster Ablauf
@@ -52293,10 +52296,10 @@ Only this session receives the new grant.
 Nur diese Sitzung erhält die neue Freigabe.
 
 Open Olo Passwords to update linked entries.
-Öffne Olo Passwords, um verknüpfte Einträge zu aktualisieren.
+Öffnen Sie Olo Passwords, um verknüpfte Einträge zu aktualisieren.
 
 Programs can read these secrets without asking again. An offline host keeps access until the grant expires or the host receives your revocation.
-Programme können diese Geheimnisse ohne erneute Nachfrage lesen. Ein Offline-Host behält den Zugriff, bis die Freigabe abläuft oder er deinen Widerruf erhält.
+Programme können diese Geheimnisse ohne erneute Nachfrage lesen. Ein Offline-Host behält den Zugriff, bis die Freigabe abläuft oder er Ihren Widerruf erhält.
 
 Protected
 Geschützt
@@ -52332,7 +52335,7 @@ Secrets Vault
 Geheimnistresor
 
 Select one session or a group. You’ll review access before sharing.
-Wähle eine Sitzung oder eine Gruppe. Vor der Freigabe prüfst du den Zugriff.
+Wählen Sie eine Sitzung oder eine Gruppe. Vor der Freigabe prüfen Sie den Zugriff.
 
 Selected Entries
 Ausgewählte Einträge
@@ -52356,7 +52359,7 @@ Show Terminal
 Terminal anzeigen
 
 Some hosts still need to sync. Check Host Sync.
-Einige Hosts müssen noch synchronisiert werden. Prüfe die Host-Synchronisierung.
+Einige Hosts müssen noch synchronisiert werden. Prüfen Sie die Host-Synchronisierung.
 
 Storage unknown
 Speicherart unbekannt
@@ -52377,7 +52380,7 @@ This entry stays in this app’s vault.
 Dieser Eintrag bleibt im Tresor dieser App.
 
 This includes future sessions on every trusted host with the helper enabled, including hosts you add later.
-Dies gilt auch für künftige Sitzungen auf allen vertrauenswürdigen Hosts mit aktiviertem Hilfsprogramm, auch wenn du die Hosts später hinzufügst.
+Dies gilt für alle künftigen Sitzungen auf vertrauenswürdigen Hosts mit aktiviertem Hilfsprogramm, auch für Hosts, die Sie später hinzufügen.
 
 This includes future sessions on this host.
 Dies gilt auch für künftige Sitzungen auf diesem Host.
@@ -52392,13 +52395,13 @@ Unavailable session
 Sitzung nicht verfügbar
 
 Unlock Passwords to update linked entries.
-Entsperre Passwords, um verknüpfte Einträge zu aktualisieren.
+Entsperren Sie Passwords, um verknüpfte Einträge zu aktualisieren.
 
 Unlock Passwords to review linked entries before resuming access.
-Entsperre Passwords und prüfe die verknüpften Einträge, bevor du den Zugriff fortsetzt.
+Entsperren Sie Passwords und prüfen Sie die verknüpften Einträge, bevor Sie den Zugriff fortsetzen.
 
 Unlock the screen to use the vault.
-Entsperre den Bildschirm, um den Tresor zu verwenden.
+Entsperren Sie den Bildschirm, um den Tresor zu verwenden.
 
 Until revoked
 Bis zum Widerruf
@@ -52419,7 +52422,7 @@ Who can use these entries?
 Wer darf diese Einträge verwenden?
 
 You can manage this app’s private vault. Only you can add entries from Passwords. The app can’t read them or share them with Rex.
-Du kannst den privaten Tresor dieser App verwalten. Nur du kannst Einträge aus Passwords hinzufügen. Die App kann sie weder lesen noch für Rex freigeben.
+Sie können den privaten Tresor dieser App verwalten. Nur Sie können Einträge aus Passwords hinzufügen. Die App kann diese Einträge weder lesen noch für Rex freigeben.
 
 {} selected of {}
 {} von {} ausgewählt
@@ -52428,13 +52431,13 @@ Du kannst den privaten Tresor dieser App verwalten. Nur du kannst Einträge aus 
 {} · Änderungen ausstehend
 
 An entry or its access changed. Save a private copy of your changes, or close this window and choose Edit again.
-Ein Eintrag oder seine Zugriffsrechte haben sich geändert. Speichere eine private Kopie deiner Änderungen oder schließe dieses Fenster und wähle erneut „Bearbeiten“.
+Ein Eintrag oder seine Zugriffsrechte haben sich geändert. Speichern Sie eine private Kopie Ihrer Änderungen oder schließen Sie dieses Fenster und wählen Sie erneut „Bearbeiten“.
 
 An entry or its access changed. Close this window and choose Edit again to see the latest version.
-Ein Eintrag oder seine Zugriffsrechte haben sich geändert. Schließe das Fenster und wähle erneut „Bearbeiten“, um die aktuelle Version zu sehen.
+Ein Eintrag oder seine Zugriffsrechte haben sich geändert. Schließen Sie das Fenster und wählen Sie erneut „Bearbeiten“, um die aktuelle Version zu sehen.
 
 Check the name, the value and when sharing ends.
-Prüfe den Namen, den Wert und das Ende der Freigabe.
+Prüfen Sie den Namen, den Wert und das Ende der Freigabe.
 
 Couldn’t open or save the vault.
 Der Tresor konnte nicht geöffnet oder gespeichert werden.
@@ -52446,13 +52449,13 @@ Each new entry needs a value. These copies start with no access grants.
 Jeder neue Eintrag braucht einen Wert. Die Kopien haben zunächst keine Freigaben.
 
 Edit this entry in Passwords.
-Bearbeite diesen Eintrag in Passwords.
+Bearbeiten Sie diesen Eintrag in Passwords.
 
 Link to Vault
 Mit Tresor verknüpfen
 
 Link {} to Rex’s Secrets Vault? Rex will keep encrypted copies and follow changes. You choose which hosts can use them in Rex.
-{} mit dem Geheimnistresor von Rex verknüpfen? Rex speichert verschlüsselte Kopien und übernimmt Änderungen. In Rex wählst du die Hosts, die darauf zugreifen dürfen.
+{} mit dem Geheimnistresor von Rex verknüpfen? Rex speichert verschlüsselte Kopien und übernimmt Änderungen. In Rex wählen Sie die Hosts, die darauf zugreifen dürfen.
 
 Link {} to the Secrets Vault for OTalk app “{}”? Its private vault will keep encrypted copies and follow changes.
 {} mit dem Geheimnistresor der OTalk-App „{}“ verknüpfen? Ihr privater Tresor speichert verschlüsselte Kopien und übernimmt Änderungen.
@@ -52467,13 +52470,13 @@ That entry is already in the vault.
 Dieser Eintrag ist schon im Tresor.
 
 The host or session changed. Choose it again.
-Der Host oder die Sitzung hat sich geändert. Wähle das Ziel erneut.
+Der Host oder die Sitzung hat sich geändert. Wählen Sie das Ziel erneut.
 
 The selection changed. Review it and try again.
-Die Auswahl hat sich geändert. Prüfe sie und versuche es erneut.
+Die Auswahl hat sich geändert. Prüfen Sie die Auswahl und versuchen Sie es erneut.
 
 The sharing period ended before you approved it. Choose Review to set a new end time.
-Die Freigabezeit ist vor deiner Zustimmung abgelaufen. Wähle „Prüfen“, um eine neue Endzeit festzulegen.
+Die Freigabezeit ist vor Ihrer Zustimmung abgelaufen. Wählen Sie „Prüfen“, um eine neue Endzeit festzulegen.
 
 The selection is too large for the vault.
 Die Auswahl ist zu groß für den Tresor.
@@ -52482,10 +52485,10 @@ The vault refused this request.
 Der Tresor hat diese Anfrage abgelehnt.
 
 Unlock the login keyring to open the vault.
-Entsperre den Anmeldeschlüsselbund, um den Tresor zu öffnen.
+Entsperren Sie den Anmeldeschlüsselbund, um den Tresor zu öffnen.
 
 Wait for the current vault change to finish.
-Warte, bis die aktuelle Änderung am Tresor abgeschlossen ist.
+Warten Sie, bis die aktuelle Änderung am Tresor abgeschlossen ist.
 
 “{}” in “{}”
 „{}“ in „{}“
@@ -52506,7 +52509,7 @@ Days
 Tage
 
 Enter a number from 1 to {}.
-Gib eine Zahl von 1 bis {} ein.
+Geben Sie eine Zahl von 1 bis {} ein.
 
 Entry {} of {}.
 Eintrag {} von {}.
@@ -52558,7 +52561,7 @@ Resume Access
 Zugriff fortsetzen
 
 These hosts lose access when they next sync. Your grants stay in the vault.
-Diese Hosts verlieren den Zugriff bei der nächsten Synchronisierung. Deine Freigaben bleiben im Tresor.
+Diese Hosts verlieren den Zugriff bei der nächsten Synchronisierung. Ihre Freigaben bleiben im Tresor.
 
 Programs in these sessions can read entries covered by active grants again. This includes grants for all hosts. Linked entries need Passwords to be unlocked.
 Programme in diesen Sitzungen können die Einträge mit aktiver Freigabe wieder lesen. Das gilt auch für Freigaben für alle Hosts. Für verknüpfte Einträge muss Passwords entsperrt sein.
@@ -52573,16 +52576,16 @@ Pause vault access for “{}” ({}) in this profile and remove the address from
 Tresorzugriff für „{}“ ({}) in diesem Profil aussetzen und die Adresse aus allen Rex-Clients auf diesem Rechner entfernen? Rex wartet auf die Bestätigung des Hosts. Die Programme laufen weiter.
 
 Rex kept the address. Check the original host in Host Sync. Remove it when you see “Access paused”.
-Rex hat die Adresse behalten. Prüfe den ursprünglichen Host in der Host-Synchronisierung. Entferne ihn, sobald dort „Zugriff ausgesetzt“ steht.
+Rex hat die Adresse behalten. Prüfen Sie den ursprünglichen Host in der Host-Synchronisierung. Entfernen Sie ihn, sobald dort „Zugriff ausgesetzt“ steht.
 
 Remove “{}” ({}) from this desktop? Vault copies can still work offline. To stop sharing first, pause access in the original OTalk profile and wait for “Access paused” in Host Sync.
-„{}“ ({}) von diesem Desktop entfernen? Tresorkopien können offline weiter nutzbar sein. Um die Freigabe vorher zu stoppen, setze den Zugriff im ursprünglichen OTalk-Profil aus und warte in der Host-Synchronisierung auf „Zugriff ausgesetzt“.
+„{}“ ({}) von diesem Desktop entfernen? Tresorkopien können offline weiter nutzbar sein. Um die Freigabe vorher zu stoppen, setzen Sie den Zugriff im ursprünglichen OTalk-Profil aus und warten Sie in der Host-Synchronisierung auf „Zugriff ausgesetzt“.
 
 Check the SSH account and saved address. Reconnect the original server to sync.
-Prüfe das SSH-Konto und die gespeicherte Adresse. Verbinde zum Synchronisieren den ursprünglichen Server erneut.
+Prüfen Sie das SSH-Konto und die gespeicherte Adresse. Verbinden Sie zum Synchronisieren den ursprünglichen Server erneut.
 
 Check the host helper and use the OTalk profile that first synced this host.
-Prüfe das Hilfsprogramm auf dem Host und verwende das OTalk-Profil, das diesen Host zuerst synchronisiert hat.
+Prüfen Sie das Hilfsprogramm auf dem Host und verwenden Sie das OTalk-Profil, das diesen Host zuerst synchronisiert hat.
 
 {n} hosts
 one: {n} Host
@@ -52592,7 +52595,7 @@ The vault closed and cleared this draft.
 Der Tresor wurde geschlossen und dieser Entwurf gelöscht.
 
 Always Allow skips this question for fields you select in this app. You can revoke it in Review Access.
-Mit „Immer erlauben“ entfällt diese Frage für Felder, die du in dieser App auswählst. Unter „Zugriff prüfen“ kannst du die Erlaubnis widerrufen.
+Mit „Immer erlauben“ entfällt diese Frage für Felder, die Sie in dieser App auswählen. Unter „Zugriff prüfen…“ können Sie die Erlaubnis widerrufen.
 
 Link the Passwords fields I select
 Die von mir ausgewählten Felder aus Passwords verknüpfen
@@ -52610,16 +52613,16 @@ Linking selected fields…
 Ausgewählte Felder werden verknüpft…
 
 You’ve allowed links from Passwords. Review Access lets you change this.
-Du hast Verknüpfungen mit Passwords erlaubt. Unter „Zugriff prüfen“ kannst du das ändern.
+Sie haben Verknüpfungen mit Passwords erlaubt. Unter „Zugriff prüfen…“ können Sie das ändern.
 
 Paused after restore
 Nach Wiederherstellung ausgesetzt
 
 The host had a different copy. Review the grants before you resume access.
-Der Host hatte eine andere Kopie. Prüfe die Freigaben, bevor du den Zugriff fortsetzt.
+Der Host hatte eine andere Kopie. Prüfen Sie die Freigaben, bevor Sie den Zugriff fortsetzen.
 
 Rex paused access after a restore. Open Host Sync to review it.
-Rex hat den Zugriff nach einer Wiederherstellung ausgesetzt. Prüfe ihn unter „Host-Synchronisierung“.
+Rex hat den Zugriff nach einer Wiederherstellung ausgesetzt. Prüfen Sie ihn unter „Host-Synchronisierung“.
 
 This removes the selected entries from this app’s vault. Original items stay in Passwords.
 Die ausgewählten Einträge werden aus dem Tresor dieser App entfernt. Die Originale bleiben in Passwords.
@@ -52662,3 +52665,40 @@ Dieser Tresor ist nicht mehr verfügbar. Prüfen Sie die Tresorliste und versuch
 
 Passwords couldn’t sync these changes because two items have the same ID.
 Passwords konnte diese Änderungen nicht synchronisieren, weil zwei Objekte dieselbe ID haben.
+
+Private Preview
+Private Vorschau
+
+Open Private Preview
+Private Vorschau öffnen
+
+Copy fields from {n} records into a private preview of “{}”?
+one: Felder aus {n} Datensatz in eine private Vorschau von „{}“ kopieren?
+other: Felder aus {n} Datensätzen in eine private Vorschau von „{}“ kopieren?
+
+Draft {}
+Entwurf {}
+
+OTalk links only
+nur Verknüpfungen
+
+Only this draft runs. The isolated window keeps the copy in memory until you close it. It uses local IDs and sample text. It sends nothing and saves no changes.
+Nur dieser Entwurf läuft. Das isolierte Fenster hält die Kopie im Arbeitsspeicher, bis Sie es schließen. Es verwendet lokale IDs und Beispieltext. Es sendet nichts und speichert keine Änderungen.
+
+Apply this mapping to “{}”? It changes which records the app uses. Review access separately.
+Diese Zuordnung auf „{}“ anwenden? Sie ändert, welche Datensätze die App verwendet. Prüfen Sie den Zugriff separat.
+
+Apply Mapping
+Zuordnung anwenden
+
+OTalk update billing · In wide, short windows, Previous and Next stay above the list. Billing groups entries by start week, 100 per page. Clear or finish the draft to switch weeks.
+In breiten, niedrigen Fenstern bleiben „Zurück“ und „Weiter“ über der Liste. Billing gruppiert die Einträge nach der Woche, in der sie beginnen. Jede Seite zeigt bis zu 100 Einträge. Um die Woche zu wechseln, leeren Sie den Entwurf oder schließen Sie die Rechnung ab.
+
+OTalk update fieldbook · The calendar marks saved outings. Enter a site to see its dates. Press Alt+Down in Date, move with the arrow keys and press Enter. Escape cancels.
+Der Kalender markiert gespeicherte Exkursionen. Geben Sie einen Ort ein, um die zugehörigen Termine zu sehen. Drücken Sie im Feld „Datum“ Alt+Down, wählen Sie mit den Pfeiltasten ein Datum und bestätigen Sie mit Enter. Mit Escape brechen Sie ab.
+
+OTalk update fieldbook · Correct the species, count or note in place. If the saved sighting has changed, Fieldbook keeps your draft and disables Save Changes and Remove.
+Korrigieren Sie Art, Anzahl oder Notiz direkt im Eintrag. Hat sich die gespeicherte Sichtung geändert, behält Fieldbook Ihren Entwurf und deaktiviert „Änderungen sichern“ und „Entfernen“.
+
+OTalk update fieldbook · Press Ctrl+N for a new sighting. Press Enter in a field or Ctrl+S in a visible form to save.
+Drücken Sie Ctrl+N für eine neue Sichtung. Zum Sichern drücken Sie in einem Feld Enter oder bei sichtbarem Formular Ctrl+S.

@@ -1729,10 +1729,13 @@ fn an_answer_can_show_what_changes_after_a_click_without_saving_a_secret() -> an
     let ask = || otalk_tools::requests::ask_with_summary(&registry, "counter", "hint", base, None, "Give me a hint after my second press.");
     assert!(ask()?.is_none());
     let client = Client::new(root.path());
+    let hint = r#"if count == 1 { Button("Show hint", id: "hint", press: () => increment()) }
+            if count == 2 { Text("Press again to reach three.") }
+            // @anchor buttons"#;
     let edit = success(
         &client,
         json!({"version":1,"op":"batch","id":"edit","app":"counter","base":base,
-        "edits":[{"edit":"replace","path":"app.otalk","old":"// @anchor buttons","new":"if count == 2 { Text(\"Press again to reach three.\") }\n            // @anchor buttons"}]}),
+        "edits":[{"edit":"replace","path":"app.otalk","old":"// @anchor buttons","new":hint}]}),
     );
     assert_eq!(edit.result["valid"], true, "{}", edit.result);
     let send = |id: &str, summary: Value, example: Value| {
@@ -1743,14 +1746,17 @@ fn an_answer_can_show_what_changes_after_a_click_without_saving_a_secret() -> an
             }),
         )
     };
-    let words = json!("Press Add one twice to see the hint.");
+    let words = json!("Press Add one, then Show hint to reach two.");
     let press = json!({"op":"click","key":"add"});
-    let demo = json!({"width":330,"height":207,"steps":[press,press]});
+    let extra = json!({"op":"click","key":"hint"});
+    let demo = json!({"width":330,"height":207,"steps":[press],"draft_steps":[extra]});
     assert!(!send("no-words", Value::Null, demo.clone()).ok);
-    assert!(!send("rows", words.clone(), json!({"rows":{},"steps":[press]})).ok);
-    assert!(!send("long", words.clone(), json!({"steps":vec![press.clone();33]})).ok);
-    assert!(!send("large", words.clone(), json!({"steps":[{"op":"press","key":"a".repeat(8192)}]})).ok);
-    let missing = send("stale", words.clone(), json!({"steps":[press,{"op":"click","key":"missing"}]}));
+    assert!(!send("rows", words.clone(), json!({"rows":{},"draft_steps":[press]})).ok);
+    assert!(!send("no-steps", words.clone(), json!({"draft_steps":[]})).ok);
+    assert!(!send("long", words.clone(), json!({"steps":vec![press.clone();16],"draft_steps":vec![press.clone();17]})).ok);
+    let large = json!({"op":"press","key":"a".repeat(4096)});
+    assert!(!send("large", words.clone(), json!({"steps":[large],"draft_steps":[large]})).ok);
+    let missing = send("stale", words.clone(), json!({"steps":[press,extra]}));
     assert_eq!(serde_json::to_value(missing.error.unwrap())?["preview"], json!({"side":"before","list":"steps","index":1}));
     for (id, secret) in [
         ("secret", json!({"op":"fill","key":"code","text":"sample-code"})),
@@ -1762,25 +1768,37 @@ fn an_answer_can_show_what_changes_after_a_click_without_saving_a_secret() -> an
         assert_eq!(serde_json::to_value(&error)?["preview"]["index"], 0);
         assert!(error.message.contains("secret field") && !error.message.contains("sample-code"));
     }
+    let secret = json!({"op":"fill","key":"code","text":"sample-code"});
+    let rejected = send("draft-secret", words.clone(), json!({"steps":[press],"draft_steps":[extra,secret]})).error.unwrap();
+    assert_eq!(serde_json::to_value(&rejected)?["preview"], json!({"side":"after","list":"draft_steps","index":1}));
+    assert!(rejected.message.contains("secret field") && !rejected.message.contains("sample-code"));
     assert!(ask()?.is_none());
     let reply = send("answer", words.clone(), demo.clone());
     assert!(reply.ok && reply.result["applied"] == false, "{reply:?}");
     let answer = ask()?.unwrap();
     assert_eq!(answer.draft, edit.result["draft"]);
+    assert_eq!(serde_json::to_value(&answer.example)?, demo);
     let preview = Client::new(root.path()).review_proposal("counter", "hint", &answer, base, &Default::default(), Default::default())?.preview.unwrap();
+    assert_eq!(preview["before"]["steps"], json!([press]));
+    assert_eq!(preview["after"]["steps"], json!([press, extra]));
     for side in ["before", "after"] {
         assert_eq!(preview[side]["width"], 330.);
-        assert_eq!(preview[side]["steps"], json!([press, press]));
         assert_eq!(preview[side]["view"].to_string().contains("Press again to reach three."), side == "after");
     }
     let path = otalk_tools::requests::path(&registry, "counter", "hint")?;
     let mut altered: Value = serde_json::from_slice(&std::fs::read(&path)?)?;
     assert!(!altered.to_string().contains("sample-code"));
-    altered["reply"]["example"]["steps"] = json!([press]);
+    // The ordinary button reaches the same count, but the person saw a different click.
+    altered["reply"]["example"]["draft_steps"][0] = press;
+    std::fs::write(&path, serde_json::to_vec(&altered)?)?;
+    assert!(ask().is_err(), "changing the proposed click must retire the review");
+    assert_eq!(send("answer", words.clone(), demo.clone()).error.unwrap().code, "conflict");
+    altered["reply"]["example"]["draft_steps"][0] = extra;
+    altered["reply"]["example"]["steps"] = json!([]);
     std::fs::write(&path, serde_json::to_vec(&altered)?)?;
     assert!(ask().is_err(), "removing a press must retire the review");
     assert_eq!(send("answer", words, demo).error.unwrap().code, "conflict");
-    altered["reply"]["example"]["steps"][0]["op"] = json!("future-step");
+    altered["reply"]["example"]["draft_steps"][0]["op"] = json!("future-step");
     std::fs::write(&path, serde_json::to_vec(&altered)?)?;
     assert!(ask().is_err());
     assert!(otalk_tools::requests::ask(&registry, "counter", "next", base, None, "Try a second change.")?.is_none());

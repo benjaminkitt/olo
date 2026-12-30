@@ -117,13 +117,37 @@ choices. Use the actual keys, text and edits for the request.
 
     {"version":1,"id":"check","op":"update_plan","app":"$app","base":"$base","request":"$request","choices":{"$key":{"merge":"$merged"}},"edits":[],"submit":false}
 
+Use a new `check` edit for behavior the app should keep even with
+personal layers turned off. To revise an existing check, use its exact
+rule and name. OTalk updates it where it lives, including in an enabled
+layer.
+
 For example, someone upgrading Activity might want Network first in
 the list while the app still opens on Overview. Add this object to
 `edits` in both calls for that plan. Give the check a new name.
 A `check` edit takes one string of OTalk statements in `steps`.
-Compare takes an array of JSON actions in `example.steps`.
+Compare takes arrays of JSON actions in `example.steps` and `example.draft_steps`.
 
     {"edit":"check","rule":"activity.pages","name":"Put Network first and open Overview.","steps":"resize(876, 620)\nexpect screen.names(\"ListItem\").first == \"Network\"\nexpect screen.text(\"Activity\") == \"Overview\"\nresize(346, 220)\nclick(\"Network\")\nexpect screen.text(\"Activity\") == \"Network\""}
+
+If a personal layer puts Graphs first, its check belongs in the layer.
+Use a `replace` edit on the layer's path with an exact, unique `old`
+passage. Preserve the passage in `new` and append this block. If the
+layer already has a `// @checks` section, add only the check there.
+
+```otalk
+// @checks
+check activity.pages "Keep Graphs first and Memory second while opening on Overview." {
+    resize(900, 620)
+    expect screen.text("Activity") == "Overview"
+    expect screen.names("ListItem").first == "Graphs"
+    expect screen.names("ListItem")[1] == "Memory"
+    click("Graphs")
+    expect screen.text("Activity") == "Graphs"
+    click("Memory")
+    expect screen.text("Activity") == "Memory"
+}
+```
 
 With navigation visible, `screen.names("ListItem")` includes Activity's
 sections in order. For `Choices`, use `screen.names("Option")` to read
@@ -147,6 +171,12 @@ previews. For `Choices`, use the node's `key` and set `action` to
 `change`. Pass one zero-based index in `args`. Check `props.options`
 on both sides so the index selects the intended item.
 
+For Activity's `MonitorModel`, `change` takes a page name. This
+`example` opens Graphs on each side. Try the proposed version's
+**Layout** menu from the header of its preview.
+
+    {"width":900,"height":620,"steps":[{"op":"command","key":"browser","action":"change","args":["Graphs"]}]}
+
 In Tables with Selection analysis enabled on both sides, set `example`
 to this object. It clicks Count First and selects Data, the third option.
 
@@ -162,19 +192,27 @@ Reset works in both previews and neither pane connects to a terminal.
 
     {"version":1,"id":"colors","op":"update_plan","app":"rex","base":"$base","request":"$request","choices":{"disable/rex-swatches":"update"},"example":{"width":800,"height":480,"steps":[{"op":"command","key":"workspace","action":"change","args":["session:00000000000000000000000000000000"]},{"op":"command","key":"workspace","action":"change","args":["session-color:00000000000000000000000000000000:#773388"]},{"op":"click","key":"session-color"}]},"submit":false}
 
-Use 1 to 32 shared steps within 8 KiB. Both versions start with empty
-records and settings. Omit `width` and `height` for 800 × 600. Choose a
-size that shows the affected controls and stop before an action that
-only exists on one side. Never enter personal data or fill a secret
-field. Compare lets the user continue from the last step.
+Each version starts with fresh, empty simulated records. OTalk runs
+`example.steps` once on each, then continues the proposal with
+`example.draft_steps`. If only the proposal has Travel Size, put
+the click on that control in `draft_steps`. With no shared setup,
+omit `steps` or use `[]`. Mention the extra actions in the summary.
+
+Use 1 to 32 steps total. The entire example must fit in 8,192 bytes
+of JSON. Omit `width` and `height` for 800 × 600 or use whole points
+from 1 to 16,384. Leave out personal data, secret input, files, grants
+and network requests. Check `ReplyExample` in an older host’s `guide api`.
+If it lacks `draft_steps`, test only shared steps and explain the rest.
+Omit `example` on that host if unsupported or no shared steps remain.
 
 Explain which difference the person can try. For example, DeskCalc
 now translates calculation errors. In English the same error can look
 identical on both sides. A division by zero still lets the person try
 editing the expression in each version.
 
-If a step fails, check `diagnostics[].preview.side` and its zero-based
-`index` in `example.steps`. Inspect both views and their effects again.
+If a step fails, use `diagnostics[].preview.side`, `list` and the
+zero-based `index` to find it in `steps` or `draft_steps`. Inspect both
+views and their effects again.
 Only a valid plan can be submitted. To correct a failure, send
 the complete revised plan again with `submit: false` and a fresh ID.
 If the fix changes the tradeoff, explain it and wait for a new answer.

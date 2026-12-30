@@ -16,6 +16,7 @@
   "picker.name": "볼륨",
   "rescan.label": "다시 검사",
   "reset-display.label": "보기 초기화",
+  "spec.diskusage.display": "‘보기’에서 고리와 목록을 함께 표시하거나 하나만 표시할 수 있습니다. 고리를 몇 단계까지 표시할지 정하고 파일 수도 볼 수 있습니다. 목록을 먼저 표시하거나 ‘작은 수집기’를 사용할 수도 있습니다.",
   "start.label": "폴더 검사…",
   "stop.label": "중지",
   "three.label": "고리 3개",

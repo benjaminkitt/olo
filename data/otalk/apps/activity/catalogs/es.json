@@ -12,5 +12,6 @@
   "layout-menu.label": "Distribución",
   "legends.label": "Mostrar leyendas",
   "navigation.label": "Mostrar navegación",
-  "show-pulse.label": "Gráficos de red y CPU"
+  "show-pulse.label": "Gráficos de red y CPU",
+  "spec.activity.layout": "En «Distribución», elige las mediciones de «Vista general» y los controles que aparecen junto a la lista de procesos. «Restablecer distribución» recupera las opciones originales."
 }

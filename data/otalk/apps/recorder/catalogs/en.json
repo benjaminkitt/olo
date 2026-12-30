@@ -1,4 +1,7 @@
 {
+  "spec.recorder.tools": "Choose an editing panel. Tracks hides the panel. Changing panels leaves the scale alone. The same panel opens next time.",
+  "spec.recorder.layout": "In Presets, show or hide the ruler, marker flags and stereo channels. Move the transport above the tracks or hide the editing toolbar.",
+  "spec.recorder.presets": "In Presets, choose Flat, Speech or Field Recording. Adjust the settings in Effects and apply each effect to the audio you selected.",
   "channels.label": "Separate Stereo Channels",
   "compressor.content": "Compressor",
   "dialogue-tools.label": "Dialogue Tools",

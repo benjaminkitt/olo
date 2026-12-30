@@ -1,4 +1,7 @@
 {
+  "spec.recorder.tools": "Kies een bewerkingspaneel of kies ‘Sporen’ om het paneel te verbergen. De schaal van de golfvorm blijft gelijk als je van paneel wisselt. De volgende keer opent hetzelfde paneel.",
+  "spec.recorder.layout": "Toon of verberg via ‘Voorinstellingen’ de tijdliniaal, markeringsvlaggen en afzonderlijke stereokanalen. Zet de bediening boven de sporen of verberg de bewerkingsbalk.",
+  "spec.recorder.presets": "Kies in ‘Voorinstellingen’ voor ‘Vlak’, ‘Spraak’ of ‘Veldopname’. Stel elk effect in via ‘Effecten’ en pas het toe op het geselecteerde geluid.",
   "channels.label": "Stereokanalen apart tonen",
   "compressor.content": "Compressor",
   "dialogue-tools.label": "Dialooggereedschap",

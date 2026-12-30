@@ -1,4 +1,9 @@
 {
+  "spec.tables.display": "«Valores» muestra los resultados de las fórmulas. «Fórmulas» muestra lo que escribiste. Tables recuerda tu elección y la muestra en un menú cuando la ventana es estrecha.",
+  "spec.tables.edit": "Elige un inspector para los formatos de celda, los gráficos, los ajustes de la hoja o el historial. «Cuadrícula» vuelve a la hoja. Tables recuerda el inspector elegido.",
+  "spec.tables.layout": "En «Hoja de cálculo» puedes mover el inspector a la derecha u ocultar las herramientas y el resumen de la selección. «Restablecer disposición» recupera los ajustes predeterminados. En ventanas de poca altura se oculta la barra de herramientas.",
+  "spec.tables.formulas": "Elige una función rápida en «Hoja de cálculo» para mostrarla junto a la barra de fórmulas. Ahí también puedes activar o desactivar las sugerencias de funciones y los colores de las referencias.",
+  "spec.tables.print": "En «Página», configura el papel, los márgenes, el área de impresión y los encabezados que se repiten en cada página de la hoja actual.",
   "average-first.label": "Promedio primero",
   "colors.label": "Colorear referencias",
   "count-first.label": "Recuento primero",

@@ -16,6 +16,7 @@
   "picker.name": "Volumes",
   "rescan.label": "Opnieuw scannen",
   "reset-display.label": "Weergave herstellen",
+  "spec.diskusage.display": "Kies in ‘Weergave’ de ringen, de lijst of beide. Stel het aantal ringen in, toon het aantal bestanden, zet de lijst vooraan of kies ‘Compact verzamelvak’.",
   "start.label": "Map scannen…",
   "stop.label": "Stoppen",
   "three.label": "Drie ringen",

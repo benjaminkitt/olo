@@ -41,7 +41,9 @@ fn a_readout_translates_a_calculation_error_without_touching_the_expression() {
         let mut view = vm.render(480., 320.).unwrap();
         Catalog::default().translate(&mut view, vm.program());
         let readout = view.walk().find(|n| n.key == "answer").unwrap();
-        assert_eq!(readout.string("problem"), "Division par zéro");
+        let translated = olo_kit::words::tr("Can’t divide by zero");
+        assert_ne!(translated, "Can’t divide by zero");
+        assert_eq!(readout.string("problem"), translated);
         assert_eq!(readout.string("value"), readout.string("problem"));
         assert_eq!(readout.string("previous"), "Can’t divide by zero");
         assert_eq!(readout.children[0].text(), "Can’t divide by zero");

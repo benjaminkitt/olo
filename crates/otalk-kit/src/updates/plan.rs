@@ -5,7 +5,7 @@
 use anyhow::{Result, ensure};
 use olo_kit::tr;
 use otalk_package::{Choice, Conflict, Draft, Package, Proposal, Registry};
-use otalk_tools::requests::CheckedReply;
+use otalk_tools::{PreviewSide, requests::CheckedReply};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::{
@@ -68,7 +68,7 @@ impl Review {
         if self.pending() && self.problem.is_some() {
             lines.push(tr!("This proposal is out of date. Refresh the review before continuing.").to_owned());
         } else if self.pending() {
-            lines.push(tr!("Answer the agent’s questions in the terminal. You can close this review and return to it from Change App.").to_owned());
+            lines.push(tr!("Answer the agent’s questions in the terminal. To reopen this review, right-click the app’s title tab and choose “{}”.", tr!("Review Update…")));
         } else if let Some(summary) = self.proposal.as_ref().and_then(|reply| reply.summary.as_ref()) {
             lines.push(summary.clone());
         } else if self.needs_help() && self.layers.iter().any(|layer| layer.needs_check) {
@@ -322,7 +322,18 @@ impl Releases {
         };
         if !rollback && !review.pending() {
             let next = draft.as_ref().map_or(&self.newest, |draft| &draft.base);
-            review.highlights = next.release_notes(&installed.base, olo_kit::words::current().code);
+            let language = olo_kit::words::current().code;
+            review.highlights = next.release_notes(&installed.base, language);
+            // Olo can translate notes for a previously shipped package
+            // without changing its files. Match the published rules,
+            // the app and the full text. Leave personal edits alone.
+            if language != "en" && next.files.get("spec.md") == self.newest.files.get("spec.md") {
+                for note in &mut review.highlights {
+                    if let Some(text) = olo_kit::words::lookup_private(&format!("OTalk update {app} · {note}")) {
+                        *note = text.to_owned();
+                    }
+                }
+            }
         }
         if !rollback && draft.is_none() {
             review.changes = changed_files(&installed.base, &self.newest, stop);
@@ -378,26 +389,31 @@ impl Releases {
         Ok(review)
     }
 
-    pub(super) fn compare(&self, host: &dyn crate::TrustedHost, draft: &Draft, answer: Option<(String, CheckedReply)>, stop: &AtomicBool) -> Result<Box<[crate::Desktop; 2]>> {
+    pub(super) fn compare(
+        &self,
+        review_example: impl FnOnce() -> Result<otalk_check::Fixture>,
+        draft: &Draft,
+        answer: Option<(String, CheckedReply)>,
+        stop: &AtomicBool,
+    ) -> Result<Box<[crate::Desktop; 2]>> {
         let app = &self.newest.manifest.id;
         let active = self.registry.edit(app)?;
         ensure!(active.expected == draft.expected, stale());
         let example = answer.as_ref().and_then(|(_, reply)| reply.example.as_ref());
-        let sample = if let Some(example) = example { example.fixture()? } else { host.review_example()? };
-        let build = |side: &Draft| -> Result<crate::Desktop> {
+        let sample = if let Some(example) = example { example.fixture()? } else { review_example()? };
+        let build = |revision: &Draft, side: PreviewSide| -> Result<crate::Desktop> {
             ensure!(!stop.load(Ordering::Acquire), tr!("Review canceled."));
             let mut fixture = sample.clone();
-            let (program, imports) = otalk_tools::prepare_preview(&self.registry, side, &mut fixture)?;
-            let assets = side.effective()?.assets;
-            let steps = example.map(|e| e.steps.clone());
-            let clock = if let Some(example) = example {
+            let otalk_tools::PreparedPreview { program, dependencies: imports, effective } = otalk_tools::PreparedPreview::new(&self.registry, revision, &mut fixture)?;
+            let catalog = crate::PreviewCatalog::from_effective(revision, &effective, self.catalog_sources(&revision.base))?;
+            let (steps, clock) = if let Some(example) = example {
                 // update_plan checks a synthetic store without any personal settings.
                 fixture.settings.clear();
-                example.clock_after(fixture.clock)
+                (Some(example.sequence(side).into_owned()), example.clock_after(fixture.clock, side))
             } else {
-                fixture.clock
+                (None, fixture.clock)
             };
-            let label = &side.base.manifest.name;
+            let label = &revision.base.manifest.name;
             Ok(crate::Desktop::comparison("olo.otalk.update.preview", label, move |stop| {
                 if let Some(steps) = &steps {
                     let (app, _, drafts) = otalk_check::interactive_example_with_effects(program.clone(), &fixture, steps, &imports, stop)?;
@@ -407,10 +423,11 @@ impl Releases {
                 runtime.set_cancel(stop);
                 Ok((runtime, vec![]))
             })
-            .assets(assets)
+            .assets(effective.assets)
+            .preview_catalog(catalog)
             .clock(clock))
         };
-        let desktops = Box::new([build(&active)?, build(draft)?]);
+        let desktops = Box::new([build(&active, PreviewSide::Before)?, build(draft, PreviewSide::After)?]);
         ensure!(!stop.load(Ordering::Acquire), tr!("Review canceled."));
         // Neither pane runs until the UI embeds it. Another window can
         // cancel or revise this answer while the two programs compile.

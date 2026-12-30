@@ -1,4 +1,7 @@
 {
+  "spec.paint.tools": "可用矩形、椭圆或套索创建选区，也可按颜色选择。可移动选区，或在“编辑”菜单中对选区进行变换。按 Escape 取消选择。",
+  "spec.paint.width": "“宽度”设置笔触、橡皮擦和仿制图章的直径。“像素”工具始终只画一个像素。Paint 会记住所选工具和宽度。",
+  "spec.paint.layout": "在“预设”中可显示或隐藏工具箱、编辑快捷工具和图层上方的颜色。工具选项会随所选工具切换。",
   "brush-presets.name": "画笔预设",
   "canvas.name": "绘图",
   "erase-menu.label": "修整边缘",

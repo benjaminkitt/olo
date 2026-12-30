@@ -1,4 +1,7 @@
 {
+  "spec.recorder.tools": "Choisissez un panneau de montage. « Pistes » le masque. Changer de panneau ne modifie pas l’échelle. Le même panneau se rouvre la prochaine fois.",
+  "spec.recorder.layout": "Dans « Préréglages », affichez ou masquez la règle temporelle, les drapeaux des repères et les canaux stéréo. Placez les commandes de lecture et d’enregistrement au-dessus des pistes ou masquez la barre d’édition.",
+  "spec.recorder.presets": "Dans « Préréglages », choisissez « Neutre », « Voix » ou « Prise de son en extérieur ». Ajustez les réglages dans « Effets » et appliquez chaque effet à l’extrait sélectionné.",
   "channels.label": "Séparer les canaux stéréo",
   "compressor.content": "Compresseur",
   "dialogue-tools.label": "Outils de dialogue",

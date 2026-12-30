@@ -711,9 +711,14 @@ The review shows the agent’s summary when the checks pass. Choose
 **Compare** to try the result with example data, **Ask for a Revision…**
 to request another change or **Update…** to accept. An agent can
 open both examples at the feature you asked about, such as the session
-color picker in Rex. If the two examples won't fit side by side, choose
-**Current version** or **Proposed version** at the top. You can choose
-**Later** and reopen the review to find the same request or proposal.
+color picker in Rex. If the proposal adds a command, the agent can
+show its result in the proposed version alone. If the two examples
+won't fit side by side, choose
+**Current version** or **Proposed version** at the top. Look beside the
+version name for the app's menu. For example, try **Layout** in the
+Activity update. The other example keeps its own settings.
+
+Choose **Later** and reopen the review to find the same request or proposal.
 **Cancel Request** stops a pending request from accepting a reply.
 If Olo reloads while you write a revision request, the review returns
 with your instructions. You still decide when to send them.
@@ -970,9 +975,10 @@ attach a checked draft with `reply`. The embedded window watches for the
 reply. If needed, use **Check for Reply**. Read **Installed**, **Proposed**
 and the access notice. If the agent sent an explanation, you can read
 it under **Agent’s proposal** when you reopen the request, even without
-the terminal. When the agent includes steps, OTalk tries them in
-both versions with sample data. For example, you can see a new
-confirmation after choosing Discard without touching a saved entry.
+the terminal. When the agent sends an example, OTalk tries the shared
+steps in both versions with empty records. The proposal can then run
+a new command. For example, you can see the result of choosing
+**Traffic first** in Activity alongside the installed layout.
 **Show Details** lists changed files and checks. **Compare** opens
 both windows after the example steps so you can continue from there.
 OTalk fits both windows on the comparison screen. Without an example,
@@ -1004,10 +1010,11 @@ The agent edits a standalone starter in a separate folder beside the
 profile. Click the controls in **Preview** to try the app with example
 data. In narrow windows, switch between **Terminal** and **Preview**.
 The preview runs in a sandbox with simulated file panels. Protected
-fields show a placeholder. **Restart** resets the example data.
+fields show a placeholder. If the app defines a menu with `Commands`,
+try it beside **Preview**. **Restart** resets the example data.
 
 New App checks saved edits. If a change breaks a check, the last
-working preview stays on screen with an **Outdated** label. Ask the
+working preview stays on screen with an **Out of date** label. Ask the
 agent to fix the failure. The agent can run `preview-app` and use
 `submit-app` to offer a checked package. Review the preview, checks,
 collections and requested access. Changes to the package or its local

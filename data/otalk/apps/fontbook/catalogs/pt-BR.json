@@ -1,4 +1,7 @@
 {
+  "spec.fontbook.views": "Escolha “Amostra”, “Comparar”, “Combinar”, “Interface”, “Glifos” ou “Informações”. O Font Book mantém a exibição quando você redimensiona ou reabre a janela.",
+  "spec.fontbook.controls": "A prévia mostra exemplos de controles, a busca de glifos ou o nome do arquivo da fonte. Em janelas baixas, a barra de ferramentas fica oculta.",
+  "spec.fontbook.options": "O menu “Biblioteca” lembra se deve mostrar amostras, ferramentas e ações de fontes. Nele você também pode limitar as comparações a duas colunas.",
   "browser.name": "Biblioteca de fontes",
   "editorial-proof.label": "Título e corpo",
   "editorial.label": "Título e corpo",

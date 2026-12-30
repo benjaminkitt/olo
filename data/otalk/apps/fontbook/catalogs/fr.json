@@ -1,4 +1,7 @@
 {
+  "spec.fontbook.views": "Choisissez « Spécimen », « Comparer », « Associer », « Interface », « Glyphes » ou « Informations ». Font Book mémorise la vue quand vous redimensionnez ou rouvrez la fenêtre.",
+  "spec.fontbook.controls": "L’aperçu affiche les réglages de l’exemple, la recherche de glyphes ou le nom du fichier de police. Si la fenêtre manque de hauteur, la barre d’outils disparaît.",
+  "spec.fontbook.options": "« Bibliothèque » mémorise vos choix d’affichage pour les exemples, les outils et les actions sur les polices. Vous pouvez aussi y limiter la comparaison à deux colonnes.",
   "browser.name": "Bibliothèque de polices",
   "editorial-proof.label": "Titre et corps de texte",
   "editorial.label": "Titre et corps de texte",

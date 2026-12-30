@@ -1,4 +1,7 @@
 {
+  "spec.paint.tools": "Sélectionnez un rectangle, une ellipse ou des couleurs similaires, ou tracez une sélection au lasso. Déplacez la sélection ou utilisez « Édition » pour la transformer. Échap désélectionne tout.",
+  "spec.paint.width": "« Largeur » règle le diamètre des traits, de la gomme et du tampon de clonage. « Pixel » peint toujours un seul pixel. Paint mémorise l’outil et sa largeur.",
+  "spec.paint.layout": "Dans « Préréglages », affichez ou masquez la boîte à outils, les raccourcis d’édition et les couleurs au-dessus de « Calques ». Les options s’adaptent à l’outil sélectionné.",
   "brush-presets.name": "Préréglages de pinceau",
   "canvas.name": "Image",
   "erase-menu.label": "Bord net",

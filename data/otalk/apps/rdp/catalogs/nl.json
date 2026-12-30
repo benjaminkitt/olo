@@ -15,6 +15,7 @@
   "show-tips.label": "Aanmeldtips tonen",
   "size-label.content.case.0": "Volgende",
   "size-label.content.case.1": "Grootte",
+  "spec.rdp.layout": "Kies ‘Alleen kijken’ voordat je verbinding maakt om te voorkomen dat je invoer naar het externe bureaublad gaat. In het menu ‘Sessie’ kies je ook waar de sessiebalk staat en of je de bureaubladgrootte en aanmeldtips ziet.",
   "view-only.label": "Alleen kijken",
   "viewer-mode.label": "Compacte weergave"
 }

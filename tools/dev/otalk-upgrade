@@ -174,6 +174,39 @@ class Upgrade(Session):
         self.fill("Note", "Draft on the pier")
         self.capture("before", *self.expect("Estuary", "Draft on the pier"))
 
+    def compare_windows(self, pair, version):
+        # The comparison runs on its own desktop. Read the two processes
+        # named by Compare, never the active Hours window on the parent.
+        before, after = pair["processes"]
+        owner = self.pid
+        translated = json.loads((self.packages[version] / "catalogs/de.json").read_text())["new-entry.label"]
+        try:
+            words = (ROOT / "data/words/de.txt").read_text().splitlines()
+            for pid, side in ((before, "Before"), (after, "After")):
+                self.pid = pid
+                prefix = words[words.index(side) + 1]
+                end = time.monotonic() + 15
+                while True:
+                    try:
+                        trees = self.menu(tree=True)
+                        if len(trees) == 1 and any(n.get("name") == f"Hours version {version}" for n in trees[0]["nodes"]):
+                            self.wait_for_picture(trees[0]["surface"], end, side)
+                            break
+                    except (FileNotFoundError, ConnectionError, TimeoutError):
+                        pass
+                    if time.monotonic() >= end:
+                        raise TimeoutError(f"Missing Hours comparison window for {prefix}.")
+                    time.sleep(0.08)
+                tree = trees[0]
+                self.save(side.lower() + "-comparison", tree)
+                require(tree["title"].startswith(prefix + " · "), f"The tab does not identify {prefix}.")
+                labels = {n.get("name") for n in tree["nodes"]}
+                require(translated in labels, f"{prefix} lost the Hours translation.")
+                require(("Preview only" in labels) == (pid == after), "The comparison showed the wrong draft.")
+                require(all(text not in json.dumps(tree) for text in ("Estuary", "Draft on the pier")), "The live note is in a comparison.")
+        finally:
+            self.pid = owner
+
     def live(self, version):
         self.initial(version)
         base = self.client("discover")["revision"]
@@ -185,9 +218,14 @@ class Upgrade(Session):
         preview = self.client("preview", base=base, draft=draft)
         require("Preview only" in json.dumps(preview["result"]["after"]["view"]), "Missing preview label.")
         require("Draft on the pier" not in json.dumps(preview), "Live draft text appeared in the preview.")
-        side = self.cli("compare", "hours", draft)
+        self.env["OLO_LANGUAGE"] = "de"
+        try:
+            side = self.cli("compare", "hours", draft)
+        finally:
+            self.env["OLO_LANGUAGE"] = "en"
         try:
             self.save("side", side)
+            self.compare_windows(side, version)
             require(side["base"] == base and side["draft"] == draft, "Wrong revision in the comparison.")
             self.fill("Note", "Draft updated during preview")
             update = self.cli("update", self.packages[CURRENT])

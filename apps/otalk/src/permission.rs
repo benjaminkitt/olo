@@ -325,8 +325,9 @@ pub fn mapping(profile: &Profile, id: &str, draft: &str) -> Result<Value> {
     let source = only_mapping(&broker::load(profile, id, false)?, &proposal)?;
     let checked = otalk_tools::validate(&registry, &proposal)?;
     ensure!(checked.report.passed(), "The mapping did not pass its checks.");
-    let message = format!("Apply this mapping to “{id}”? It changes which records the app uses. Review access separately.\n\n{source}");
-    if !confirm(message, "Apply Mapping")? {
+    olo_kit::words::choose();
+    let message = tr!("Apply this mapping to “{}”? It changes which records the app uses. Review access separately.", id);
+    if !confirm(format!("{message}\n\n{source}"), olo_kit::words::en("Apply Mapping"))? {
         return Ok(json!({"changed":false}));
     }
     ensure!(registry.load(id, draft)? == proposal, "The proposal changed while you reviewed it.");

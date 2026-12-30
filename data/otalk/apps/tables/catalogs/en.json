@@ -1,4 +1,9 @@
 {
+  "spec.tables.display": "Values shows formula results. Formulas shows what you entered. Tables remembers this choice and puts it in a menu in narrow windows.",
+  "spec.tables.edit": "Choose an inspector for cell formats, charts, sheet settings or history. Grid returns to the sheet. Tables remembers the inspector.",
+  "spec.tables.layout": "Use Worksheet to move the inspector to the right or hide tools and the selection summary. Reset Layout restores the defaults. Short windows hide the toolbar.",
+  "spec.tables.formulas": "Choose a quick function in Worksheet to show it beside the formula bar. Turn function suggestions and reference colors on or off there.",
+  "spec.tables.print": "Page sets the paper, margins, print area and repeating headers for the current sheet.",
   "average-first.label": "Average First",
   "colors.label": "Color References",
   "count-first.label": "Count First",

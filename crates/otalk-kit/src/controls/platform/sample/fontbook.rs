@@ -12,7 +12,7 @@ pub(super) fn mark(n: &Node, mode: &str) -> Option<Mark> {
     use Mark::*;
     let editing = matches!(mode, "specimen" | "compare" | "pair" | "interface");
     Some(match n.kind.as_str() {
-        "FontFacePicker" => Group(vec![Text(style::UI_FONT.into()), Space, Field("Regular".into()), Field("400".into())]),
+        "FontFacePicker" => Group(vec![FieldLabel(style::UI_FONT.into()), Space, Field("Regular".into()), Field("400".into())]),
         "SpecimenRole" if editing => Field(tr(if mode == "interface" { "Interface" } else { "Heading" }).into()),
         "SpecimenEditor" if editing => Field(tr(if mode == "interface" { "Open Recent" } else { PANGRAM }).into()),
         "SpecimenSize" if editing => Field(olo_kit::tr!("{} pt", if mode == "interface" { 14 } else { 28 })),
@@ -145,6 +145,8 @@ impl Preview {
         let band = |top: f32, height: f32| slice(b, false, top, height.min((h - top).max(0.)));
         match *self {
             Self::Specimen => {
+                // The sample lines are centred in the proof's own sunken pane.
+                olo_kit::review::container(g, b);
                 line(g, band(0., 46.), tr(PANGRAM), 28., normal.clone());
                 line(g, band(46., 96.), "Aa Bb Gg", 64., normal.clone());
                 for (i, s) in ["ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz", "0123456789 & @ # % ? !"].into_iter().enumerate() {

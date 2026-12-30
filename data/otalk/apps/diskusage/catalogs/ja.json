@@ -16,6 +16,7 @@
   "picker.name": "ボリューム",
   "rescan.label": "再スキャン",
   "reset-display.label": "表示をリセット",
+  "spec.diskusage.display": "「表示」で「リングのみ」「リストのみ」「リングとリスト」から選べます。リングの段数やファイル数の表示を設定したり、リストを先に表示したり、コレクターを小さく表示したりできます。",
   "start.label": "フォルダーをスキャン…",
   "stop.label": "停止",
   "three.label": "リングを3段表示",

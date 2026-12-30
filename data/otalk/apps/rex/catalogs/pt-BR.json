@@ -1,4 +1,6 @@
 {
+  "spec.rex.reports": "“Diagnóstico” mostra as versões e as rotas dos hosts. O modo de desenvolvedor também mostra a política do servidor, as sessões e a contagem de quadros. Reabra “Diagnóstico” para atualizar os dados.",
+  "spec.rex.accent": "“Exibir ▸ Cor da sessão” altera a cor de destaque desta sessão em todas as janelas do Rex. “Redefinir” restaura as cores da área de trabalho.",
   "spec.rex.vault": "O cofre de segredos mantém os itens privados até você liberar o acesso. Escolha uma sessão, um host ou todos os hosts confiáveis e defina a duração.",
   "spec.rex.hosts": "“Ferramentas do host” mostra as opções do host selecionado. “Adicionar host” explica as etapas de configuração no seu idioma e avisa antes de encerrar qualquer sessão.",
   "view.label": "Exibir",

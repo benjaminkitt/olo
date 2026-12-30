@@ -36,9 +36,15 @@ pub(crate) struct Presentation<'a> {
     pub(crate) models: &'a DocumentModels,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Sample {
+    Illustration,
+    Interactive,
+}
+
 #[derive(Default)]
 pub(crate) struct Platform {
-    pub(crate) sample: bool,
+    pub(crate) sample: Option<Sample>,
     mixed: mixed::Mixed,
     primary: Option<String>,
     service_target: Option<(String, String)>,
@@ -599,8 +605,8 @@ impl Platform {
     }
 
     pub(super) fn element(&self, n: &Node, cx: &mut Cx<Window>) -> Element {
-        if self.sample
-            && let Some(illustration) = sample::model(n, cx)
+        if let Some(mode) = self.sample
+            && let Some(illustration) = sample::model(n, mode, cx)
         {
             return illustration;
         }

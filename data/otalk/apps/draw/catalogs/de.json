@@ -1,4 +1,7 @@
 {
+  "spec.draw.tools": "Klicken Sie mit gedrückter Umschalttaste (Shift) auf mehrere Objekte oder ziehen Sie einen Auswahlrahmen. Unter „Anordnen“ gruppieren Sie die Objekte und richten sie aus. Draw merkt sich Werkzeugoptionen wie „Quadrat“.",
+  "spec.draw.grid": "Draw speichert getrennt, ob Objekte am Raster oder an intelligenten Hilfslinien einrasten. Die Hilfslinien richten Kanten aus und sorgen für gleiche Abstände. In einer schmalen Kachel wählen Sie „Frei“, „Raster“, „Intelligent“ oder „Beides“.",
+  "spec.draw.layout": "Unter „Darstellung“ blenden Sie die Zeichenleiste, die Werkzeugpalette oder die Statusleiste aus. „Diagrammwerkzeuge“ wählt den Verbinder mit beiden Einrastoptionen. „Kurvenwerkzeuge“ wählt den Stift ohne Einrasten.",
   "actions.name": "Zeichenwerkzeuge",
   "add-page.content": "Seite hinzufügen",
   "axis.label": "Waagerecht oder senkrecht",

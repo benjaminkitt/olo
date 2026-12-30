@@ -33,6 +33,7 @@
   "seconds.content": "secondes",
   "settings.name": "Réglages de capture",
   "show-recording.label": "Afficher le bouton d’enregistrement",
+  "spec.screenshot.presets": "Les préréglages modifient les réglages sans lancer de capture. Affichez ou masquez le bouton « Enregistrer » et choisissez où afficher l’état de la capture.",
   "status-below.label": "État sous les réglages",
   "suggestion.label": "Utiliser le nom proposé",
   "window-preset.label": "Fenêtre avec bordure"

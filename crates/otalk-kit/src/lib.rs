@@ -34,6 +34,7 @@ use std::{
 
 pub use access::{AccessRequest, ReviewWindow};
 pub use author::preview_controls;
+pub use catalog::PreviewCatalog;
 use bridge::{Message, Snapshot, Window};
 pub use document_requests::DocumentRequest;
 use drafts::{Owner, Panel};
@@ -189,6 +190,13 @@ impl EmbeddedPreview {
         self.0.update(cx, Window::show_sample)
     }
 
+    /// Put the sample app’s Commands menu in its own header. Give each
+    /// visible pane a separate button ID. The child handles every choice
+    /// in its own worker without adding commands to the parent window.
+    pub fn commands<V: olo_kit::View>(&self, id: &'static str, room: f32, cx: &mut olo_kit::Cx<V>) -> Option<olo_kit::Element> {
+        self.0.update(cx, |window, cx| controls::keypad::sample_button(window, id, room, cx))
+    }
+
     pub fn body(&self) -> olo_kit::Element {
         Self::surface(Some(self), None)
     }
@@ -245,6 +253,7 @@ struct Options {
     assets: Option<assets::Source>,
     app_id: String,
     title: String,
+    preview_title: Option<&'static str>,
     size: (f32, f32),
     build: Build,
     clock: Option<(i64, std::time::Instant)>,
@@ -266,6 +275,8 @@ struct Options {
     rendered: Option<Rendered>,
     private: bool,
     preview: bool,
+    comparison: bool,
+    preview_catalog: Option<PreviewCatalog>,
     embedded: bool,
     timings: Option<PathBuf>,
 }
@@ -291,7 +302,26 @@ impl Desktop {
     /// Start a simulated comparison where the checked steps left it,
     /// including unfinished numbers and dates in this window.
     pub fn comparison(app_id: &str, title: &str, build: impl Fn(Arc<AtomicBool>) -> anyhow::Result<(Runtime, Vec<InputDraft>)> + Send + Sync + 'static) -> Self {
-        Self::with_builder(app_id, title, Arc::new(move |start| build(start.cancel))).preview()
+        let mut desktop = Self::with_builder(app_id, title, Arc::new(move |start| build(start.cancel))).preview();
+        desktop.options.comparison = true;
+        desktop
+    }
+
+    /// Keep the version visible at the start of a comparison tab, even
+    /// when the app changes its title or there’s no room for the full name.
+    pub fn comparison_side(mut self, side: otalk_tools::PreviewSide) -> Self {
+        self.options.preview_title = Some(match side {
+            otalk_tools::PreviewSide::Before => olo_kit::words::en("Before"),
+            otalk_tools::PreviewSide::After => olo_kit::words::en("After"),
+        });
+        self.preview()
+    }
+
+    /// Keep the private preview label in the desktop language. Only
+    /// the installed name can follow it, even if the draft sets a title.
+    pub fn private_preview(mut self) -> Self {
+        self.options.preview_title = Some(olo_kit::words::en("Private Preview"));
+        self.private(true).preview()
     }
 
     fn with_builder(app_id: &str, title: &str, build: Build) -> Self {
@@ -304,6 +334,7 @@ impl Desktop {
                 assets: None,
                 app_id: app_id.into(),
                 title: title.into(),
+                preview_title: None,
                 size: (700.0, 520.0),
                 build,
                 clock: None,
@@ -325,6 +356,8 @@ impl Desktop {
                 rendered: None,
                 private: false,
                 preview: false,
+                comparison: false,
+                preview_catalog: None,
                 embedded: false,
                 timings: None,
             },
@@ -522,6 +555,12 @@ impl Desktop {
     pub fn preview(mut self) -> Self {
         self.options.preview = true;
         self
+    }
+
+    /// Use the checked package’s captions without opening a profile.
+    pub fn preview_catalog(mut self, catalog: PreviewCatalog) -> Self {
+        self.options.preview_catalog = Some(catalog);
+        self.preview()
     }
 
     /// Prepare a synthetic preview for a trusted parent. Use
@@ -768,6 +807,14 @@ impl Desktop {
 }
 
 impl Options {
+    fn preview_label(&self) -> Option<&'static str> {
+        self.preview_title.map(olo_kit::words::tr)
+    }
+
+    fn window_title(&self, name: &str) -> String {
+        if let Some(label) = self.preview_label() { format!("{label} · {name}") } else { name.to_owned() }
+    }
+
     fn models_ready(&self) -> bool {
         self.document_models || self.added_models.load(std::sync::atomic::Ordering::Acquire)
     }
@@ -963,7 +1010,7 @@ impl Hub {
             options.document_files.reserve_tabs(id, kind, &saved.native);
         }
         let (w, h) = state.as_ref().map_or(options.size, |s| s.size);
-        let spec = WindowOptions::new(options.title.clone(), w, h).restore_key(id.to_string());
+        let spec = WindowOptions::new(options.window_title(&options.title), w, h).restore_key(id.to_string());
         let spec = match options.foundation {
             Foundation::Calculator => spec.min_size(216., 84.).floating(),
             Foundation::Files => spec.min_size(240., 160.),

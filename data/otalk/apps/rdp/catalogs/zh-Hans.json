@@ -15,6 +15,7 @@
   "show-tips.label": "显示登录提示",
   "size-label.content.case.0": "下次",
   "size-label.content.case.1": "大小",
+  "spec.rdp.layout": "连接前选择“仅查看”，就不会向远程桌面发送键盘或鼠标输入。在“会话”菜单中还可设置会话栏的位置，以及是否显示桌面大小和登录提示。",
   "view-only.label": "仅查看",
   "viewer-mode.label": "紧凑查看器"
 }

@@ -379,7 +379,9 @@ impl Request {
             if let Some(p) = &mut probe {
                 p.rendered();
             }
-            if let Some((profile, app)) = &self.options.authoring {
+            if let Some(preview) = &self.options.preview_catalog {
+                vm.catalog.refresh(|language| Ok(preview.load(language)));
+            } else if let Some((profile, app)) = &self.options.authoring {
                 vm.catalog.refresh(|language| Catalog::load(profile, app, &vm.revision, language, self.options.releases.as_deref()));
             }
             // The app and desktop can translate the same menu title differently.
@@ -497,11 +499,6 @@ impl Worker {
 
     pub(crate) fn build(options: &Options, id: u64, opening: Opening, before: Option<String>, stop: &Cancellation, notify: Notify, display: otalk_runtime::WindowDisplay) -> Result<Box<Self>> {
         let build = if matches!(opening, Opening::Window) { &options.build } else { &options.revisions.as_ref().context("No revision source is configured.")?.1 };
-        let catalog = if let (Some((profile, app)), Some(revision)) = (&options.authoring, &before) {
-            Catalog::for_window(|language| Catalog::load(profile, app, revision, language, options.releases.as_deref()))?
-        } else {
-            Catalog::default()
-        };
         let started = (options.timings.is_some() && !options.private && !options.preview).then(crate::timing::monotonic_us);
         let coordinated = matches!(opening, Opening::Coordinated(_));
         let pending = match opening {
@@ -521,6 +518,14 @@ impl Worker {
                 }
                 return Err(error);
             }
+        };
+        let catalog = if let Some(preview) = &options.preview_catalog {
+            preview.validate(vm.program())?;
+            Catalog::for_window(|language| Ok(preview.load(language)))?
+        } else if let (Some((profile, app)), Some(revision)) = (&options.authoring, &before) {
+            Catalog::for_window(|language| Catalog::load(profile, app, revision, language, options.releases.as_deref()))?
+        } else {
+            Catalog::default()
         };
         if let Some(base) = &options.native_base {
             let (registry, app) = options.installation.as_ref().context("This desktop view needs its installed app.")?;

@@ -12,5 +12,6 @@
   "layout-menu.label": "佈局",
   "legends.label": "顯示圖例",
   "navigation.label": "顯示導覽",
-  "show-pulse.label": "網路和 CPU 圖表"
+  "show-pulse.label": "網路和 CPU 圖表",
+  "spec.activity.layout": "在「佈局」中選擇「概覽」要顯示的讀數，以及程序清單旁要顯示的控制項。選擇「重設佈局」即可恢復預設選項。"
 }

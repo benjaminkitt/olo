@@ -12,5 +12,6 @@
   "layout-menu.label": "Disposizione",
   "legends.label": "Mostra legende",
   "navigation.label": "Mostra navigazione",
-  "show-pulse.label": "Grafici di rete e CPU"
+  "show-pulse.label": "Grafici di rete e CPU",
+  "spec.activity.layout": "In “Disposizione” scegli quali misurazioni mostrare in “Panoramica” e quali comandi affiancare all’elenco dei processi. Per tornare alle scelte iniziali, usa “Ripristina disposizione”."
 }

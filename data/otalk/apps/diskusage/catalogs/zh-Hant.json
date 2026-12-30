@@ -16,6 +16,7 @@
   "picker.name": "磁碟區",
   "rescan.label": "重新掃描",
   "reset-display.label": "重設顯示方式",
+  "spec.diskusage.display": "在「顯示」中選擇「僅圓環」、「僅列表」或「圓環與列表」。你也可以設定圓環層數、顯示檔案數、先顯示列表，或使用「精簡收集器」。",
   "start.label": "掃描資料夾…",
   "stop.label": "停止",
   "three.label": "三層圓環",

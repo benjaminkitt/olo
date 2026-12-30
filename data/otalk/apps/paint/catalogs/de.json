@@ -1,4 +1,7 @@
 {
+  "spec.paint.tools": "Wählen Sie einen Bereich mit dem Rechteck, der Ellipse oder dem Lasso aus. Mit „Farbauswahl“ markieren Sie Pixel mit passender Farbe. Verschieben Sie die Auswahl oder transformieren Sie sie unter „Bearbeiten“. Escape hebt die Auswahl auf.",
+  "spec.paint.width": "„Breite“ legt den Durchmesser für Pinselstriche, Radierer und Klonstempel fest. „Pixel“ malt immer nur einen Bildpunkt. Paint merkt sich Werkzeug und Breite.",
+  "spec.paint.layout": "Unter „Vorgaben“ blenden Sie die Werkzeugleiste, die Bearbeitungsleiste und die Farben über „Ebenen“ ein oder aus. Die Optionen richten sich nach dem gewählten Werkzeug.",
   "brush-presets.name": "Pinselvorgaben",
   "canvas.name": "Bild",
   "erase-menu.label": "Kanten säubern",

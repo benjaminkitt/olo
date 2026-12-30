@@ -23,8 +23,8 @@ use otalk_package::{Draft, Package, Registry};
 pub use client::Client;
 pub use protocol::{Edit, Event, Operation, PreviewList, PreviewPosition, PreviewSide, Problem, ReplyExample, Request, Response, ReviewKind, UpdateChoice, UpdateSide, VERSION, schema};
 pub use validation::{
-    Measurements, Validation, activate, activate_measured, activate_reviewed, activate_watched, activate_watched_measured, compile, compile_with_imports, dependencies, interfaces, prepare_preview,
-    prepare_trial, validate,
+    Measurements, PreparedPreview, Validation, activate, activate_measured, activate_reviewed, activate_watched, activate_watched_measured, compile, compile_with_imports, dependencies, interfaces,
+    prepare_preview, prepare_trial, validate,
 };
 
 /// The language name and the package ID are independent of the display name.

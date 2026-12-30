@@ -250,6 +250,17 @@ pub(crate) fn observe(vm: &mut Vm, name: Step, first: &str) -> Res {
                 if (role(&n.kind) || n.props.get("role").and_then(J::as_str) == Some(first)) && !n.label().is_empty() {
                     names.push(Value::text(n.label()));
                 }
+                // A resource tile normally takes its visible heading from
+                // its source. Keep an explicit caption when the app gave one.
+                if n.kind == "ResourceTile"
+                    && role("ResourceTile")
+                    && n.label().is_empty()
+                    && let Some(source) = n.props.get("source").and_then(J::as_str).filter(|s| !s.is_empty())
+                {
+                    vm.items(names.len() + 1)?;
+                    vm.charge(40 + source.len())?;
+                    names.push(Value::text(source));
+                }
                 if n.kind == "ToggleMatrix" {
                     toggle_matrix::names(vm, n, first, &mut names)?;
                 }

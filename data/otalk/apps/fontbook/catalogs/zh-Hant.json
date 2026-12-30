@@ -1,4 +1,7 @@
 {
+  "spec.fontbook.views": "選擇「字型樣張」、「比較」、「搭配」、「介面」、「字形」或「字型資訊」。調整視窗大小或重新開啟視窗時，Font Book 會保留你選擇的檢視。",
+  "spec.fontbook.controls": "預覽區會依檢視方式顯示範例控制項、字形搜尋欄或字型檔名。視窗高度不足時，工具列會自動隱藏。",
+  "spec.fontbook.options": "「字體庫」會記住是否顯示字體範例、字體工具及字體操作。也可以選擇「分兩欄比較」，讓預覽最多顯示兩欄。",
   "browser.name": "字型資料庫",
   "editorial-proof.label": "標題與內文",
   "editorial.label": "標題與內文",

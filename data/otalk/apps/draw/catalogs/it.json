@@ -1,4 +1,7 @@
 {
+  "spec.draw.tools": "Per selezionare più oggetti, tieni premuto Maiusc mentre fai clic oppure trascina. Usa “Disponi” per raggrupparli e allinearli. Draw ricorda le opzioni degli strumenti, come “Quadrato”.",
+  "spec.draw.grid": "Draw ricorda separatamente l’aggancio alla griglia e quello intelligente. Le guide intelligenti allineano i bordi e rendono uniformi le distanze. In un riquadro stretto scegli “Libero”, “Griglia”, “Intelligente” o “Entrambi”.",
+  "spec.draw.layout": "In “Vista” puoi nascondere la barra degli strumenti, la tavolozza o la barra di stato. “Strumenti per diagrammi” seleziona il connettore e attiva entrambi gli agganci. “Strumenti per curve” seleziona la penna e disattiva gli agganci.",
   "actions.name": "Strumenti di disegno",
   "add-page.content": "Aggiungi pagina",
   "axis.label": "Orizzontale o verticale",

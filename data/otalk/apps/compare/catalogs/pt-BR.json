@@ -1,4 +1,8 @@
 {
+  "spec.compare.mode": "Escolha “Arquivos”, “Pastas” ou “Imagens”. O Compare mantém sua escolha quando a barra de ferramentas vira um menu e quando você reabre o app.",
+  "spec.compare.views": "Edite ou mescle cópias de trabalho. Escolha “Unificada” para ver as diferenças em uma única exibição. Para imagens, escolha “Lado a lado”, “Revelar”, “Sobrepor”, “Alternar” ou “Diferença”.",
+  "spec.compare.layout": "Em “Layout”, empilhe os editores ou as imagens que estão lado a lado e coloque o resultado da mesclagem acima das origens. “Próxima visualização” alterna entre os modos de exibição de texto ou de imagem.",
+  "spec.compare.controls": "Em “Layout”, oculte as ferramentas, as origens ou a navegação. “Redefinir layout” restaura os controles e mantém a exibição atual.",
   "comparison.name": "Comparação",
   "image-view.name": "Exibição de imagens",
   "image-view.options.0": "Lado a lado",

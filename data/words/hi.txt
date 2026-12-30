@@ -46636,7 +46636,7 @@ Comparing “{}” · {} MiB
 Constraints
 बाधाएँ
 
-Copied {}
+Copied {} in Font Book
 {} कॉपी किया गया
 
 Copy Row
@@ -51127,8 +51127,8 @@ Open Result Query
 Open a SQLite database to run queries and review changes.
 क्वेरी चलाने और बदलाव जाँचने के लिए SQLite डेटाबेस खोलें।
 
-All windows now use version {}. To restore version {}, choose App Versions in Change App.
-अब सभी विंडो में संस्करण {} चल रहा है। संस्करण {} बहाल करने के लिए “ऐप बदलें” में “ऐप के संस्करण” चुनें।
+All windows now use version {}. To restore version {}, right-click the app’s title tab and choose “{}”.
+अब सभी विंडो में संस्करण {} चल रहा है। संस्करण {} बहाल करने के लिए ऐप की विंडो के शीर्षक पर राइट-क्लिक करें और “{}” चुनें।
 
 App Update
 ऐप का अपडेट
@@ -51196,8 +51196,8 @@ Olo ने {} की अलग-अलग पंक्तियों में �
 Olo found local source edits. Review how they combine with the update.
 Olo को सोर्स कोड में स्थानीय बदलाव मिले हैं। देखें कि ये अपडेट के साथ कैसे जुड़ेंगे।
 
-Olo restored version {} and its layers. Choose Review Update in Change App to update again.
-Olo ने संस्करण {} और उसकी परतें बहाल कर दी हैं। फिर से अपडेट करने के लिए “ऐप बदलें” में “अपडेट की समीक्षा करें” चुनें।
+Olo restored version {} and its layers. To update again, right-click the app’s title tab and choose “{}”.
+Olo ने संस्करण {} और उसकी परतें बहाल कर दी हैं। फिर से अपडेट करने के लिए ऐप की विंडो के शीर्षक पर राइट-क्लिक करें और “{}” चुनें।
 
 Open Edit Source to see the whole file.
 पूरी फ़ाइल देखने के लिए “स्रोत कोड संपादित करें” चुनें।
@@ -51292,8 +51292,8 @@ Try Layer
 Update App?
 ऐप अपडेट करें?
 
-Update all open windows from version {} to {}? You can restore the previous version from Change App.
-सभी खुली विंडो को संस्करण {} से {} पर अपडेट करें? आप “ऐप बदलें” से पिछला संस्करण बहाल कर सकते हैं।
+Update all open windows from version {} to {}? To go back later, right-click the app’s title tab and choose “{}”.
+सभी खुली विंडो को संस्करण {} से {} पर अपडेट करें? बाद में पिछले संस्करण पर लौटने के लिए ऐप की विंडो के शीर्षक पर राइट-क्लिक करें और “{}” चुनें।
 
 Update to version {}
 संस्करण {} पर अपडेट करें
@@ -51352,8 +51352,8 @@ Paste as Image
 Agent’s proposal
 एजेंट का प्रस्ताव
 
-Answer the agent’s questions in the terminal. You can close this review and return to it from Change App.
-टर्मिनल में एजेंट के सवालों के जवाब दें। आप समीक्षा बंद करके बाद में “ऐप बदलें” से इसे फिर खोल सकते हैं।
+Answer the agent’s questions in the terminal. To reopen this review, right-click the app’s title tab and choose “{}”.
+टर्मिनल में एजेंट के सवालों के जवाब दें। इस समीक्षा को फिर से खोलने के लिए ऐप की विंडो के शीर्षक पर राइट-क्लिक करें और “{}” चुनें।
 
 Ask an Agent…
 एजेंट से पूछें…
@@ -51896,6 +51896,9 @@ Inconclusive
 
 OTalk tried the same steps in both versions with sample data.
 OTalk ने नमूना डेटा के साथ दोनों संस्करणों में एक जैसे चरण आज़माए।
+
+OTalk tried extra steps in the proposed version using sample data.
+OTalk ने नमूना डेटा के साथ प्रस्तावित संस्करण में कुछ अतिरिक्त चरण आज़माए।
 
 Base app
 मूल ऐप
@@ -52662,3 +52665,40 @@ This vault is no longer available. Check the vault list and try again.
 
 Passwords couldn’t sync these changes because two items have the same ID.
 दो आइटम की आईडी एक जैसी है, इसलिए Passwords इन बदलावों को सिंक नहीं कर सका।
+
+Private Preview
+निजी पूर्वावलोकन
+
+Open Private Preview
+निजी पूर्वावलोकन खोलें
+
+Copy fields from {n} records into a private preview of “{}”?
+one: {n} रिकॉर्ड के फ़ील्ड “{}” के निजी पूर्वावलोकन में कॉपी करें?
+other: {n} रिकॉर्ड के फ़ील्ड “{}” के निजी पूर्वावलोकन में कॉपी करें?
+
+Draft {}
+ड्राफ़्ट {}
+
+OTalk links only
+सिर्फ़ लिंक
+
+Only this draft runs. The isolated window keeps the copy in memory until you close it. It uses local IDs and sample text. It sends nothing and saves no changes.
+सिर्फ़ यह ड्राफ़्ट चलता है। अलग विंडो बंद होने तक कॉपी मेमोरी में रहती है। विंडो स्थानीय आईडी और नमूना टेक्स्ट इस्तेमाल करती है। यह कुछ नहीं भेजती और कोई बदलाव नहीं सहेजती।
+
+Apply this mapping to “{}”? It changes which records the app uses. Review access separately.
+यह मैपिंग “{}” पर लागू करें? इससे ऐप के इस्तेमाल किए जाने वाले रिकॉर्ड बदल जाते हैं। ऐक्सेस की समीक्षा अलग से करें।
+
+Apply Mapping
+मैपिंग लागू करें
+
+OTalk update billing · In wide, short windows, Previous and Next stay above the list. Billing groups entries by start week, 100 per page. Clear or finish the draft to switch weeks.
+कम ऊँचाई वाली चौड़ी विंडो में “पिछला” और “अगला” सूची के ऊपर रहते हैं। Billing में हर प्रविष्टि उस हफ़्ते में दिखती है जिसमें काम शुरू हुआ था। हर पेज पर 100 प्रविष्टियाँ दिखती हैं। हफ़्ता बदलने के लिए मसौदा साफ़ करें या पूरा करें।
+
+OTalk update fieldbook · The calendar marks saved outings. Enter a site to see its dates. Press Alt+Down in Date, move with the arrow keys and press Enter. Escape cancels.
+कैलेंडर में सहेजे गए भ्रमण की तारीखों पर निशान होता है। किसी जगह का नाम डालकर वहाँ के भ्रमण की तारीखें देखें। “तारीख” में Alt+Down दबाएँ, तीर कुंजियों से तारीख चुनें और Enter दबाएँ। रद्द करने के लिए Escape दबाएँ।
+
+OTalk update fieldbook · Correct the species, count or note in place. If the saved sighting has changed, Fieldbook keeps your draft and disables Save Changes and Remove.
+प्रजाति, गिनती या नोट उसी जगह सुधारें। अगर इस बीच सहेजी गई प्रविष्टि बदल गई है, तो Fieldbook आपका मसौदा रखता है और “बदलाव सहेजें” व “हटाएँ” विकल्प बंद कर देता है।
+
+OTalk update fieldbook · Press Ctrl+N for a new sighting. Press Enter in a field or Ctrl+S in a visible form to save.
+देखे गए पक्षी की नई प्रविष्टि के लिए Ctrl+N दबाएँ। सहेजने के लिए किसी फ़ील्ड में Enter दबाएँ या फ़ॉर्म दिख रहा हो तो Ctrl+S दबाएँ।

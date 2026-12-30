@@ -316,10 +316,12 @@ fn changed_text(text: &mut String, lines: &super::PreviewLines, sample: [&str; 2
 }
 
 fn comparison(question: &str, draft: &serde_json::Value, lines: &super::PreviewLines, files: &str, reply: Option<&CheckedReply>) -> (String, std::ops::Range<usize>, [String; 2]) {
-    let example = reply.is_some_and(|r| r.example.is_some());
+    let example = reply.and_then(|r| r.example.as_ref());
     let mut alternatives = [None, None];
     let mut pair = sample(draft, lines, &mut alternatives);
-    if example && let [Some(before), Some(after)] = lines {
+    if example.is_some()
+        && let [Some(before), Some(after)] = lines
+    {
         // A click can take the two apps to different screens. Prefer
         // their distinct headings over the first navigation button.
         for (((page, other), label), alternative) in [(before, after), (after, before)].into_iter().zip(&mut pair).zip(&mut alternatives) {
@@ -366,8 +368,12 @@ fn comparison(question: &str, draft: &serde_json::Value, lines: &super::PreviewL
     if !unchecked.is_empty() {
         text.push_str(&format!("{}\n{}\n\n", tr!("OTalk skipped checks for disabled layers."), unchecked.join(", ")));
     }
-    if example {
-        text.push_str(tr!("OTalk tried the same steps in both versions with sample data."));
+    if let Some(example) = example {
+        text.push_str(if example.draft_steps.is_empty() {
+            tr!("OTalk tried the same steps in both versions with sample data.")
+        } else {
+            tr!("OTalk tried extra steps in the proposed version using sample data.")
+        });
         text.push_str("\n\n");
     }
     for (name, [before, after]) in changed_choices(lines) {
@@ -388,7 +394,7 @@ fn comparison(question: &str, draft: &serde_json::Value, lines: &super::PreviewL
     }
     // An action can hide a whole page without removing any of its tools.
     // Show the complete states, in order, under Show Details.
-    if !example {
+    if example.is_none() {
         changed_text(&mut text, lines, shown);
     }
     text.push_str(&format!("{}\n{question}", tr!("Your request")));
@@ -1237,8 +1243,9 @@ mod tests {
             json!({"view":View { nodes, ..Default::default() }})
         };
         let compare = |before, after| {
-            let example = otalk_tools::ReplyExample { width: Some(1080), height: Some(560), steps: vec![] };
-            let reply = CheckedReply { draft: "palette".into(), summary: None, example: Some(example) };
+            let steps = vec![otalk_check::Step::Click { key: "session-color".into() }];
+            let example = otalk_tools::ReplyExample { width: Some(1080), height: Some(560), steps, draft_steps: vec![] };
+            let reply = CheckedReply { draft: "palette".into(), summary: Some("Try the presets.".into()), example: Some(example) };
             let lines = preview_lines(&json!({"before":before,"after":after}));
             comparison("Add presets.", &json!({}), &lines, "palette.otalk", Some(&reply))
         };
@@ -1384,7 +1391,8 @@ mod tests {
             let after = side(if reorder { ["passwords", "new"] } else { ["new", "passwords"] }, &[15, 30, 60, 90, 480], open);
             let lines = preview_lines(&json!({"before":before, "after":after}));
             let steps = vec![otalk_check::Step::Command { key: "workspace".into(), action: "change".into(), args: vec!["vault:open".into()] }];
-            let reply = CheckedReply { draft: "vault".into(), summary: Some("Try the vault.".into()), example: Some(otalk_tools::ReplyExample { width: None, height: None, steps }) };
+            let example = otalk_tools::ReplyExample { width: None, height: None, steps, draft_steps: vec![] };
+            let reply = CheckedReply { draft: "vault".into(), summary: Some("Try the vault.".into()), example: Some(example) };
             comparison("Change the vault.", &json!({"valid":true}), &lines, "vault.otalk", Some(&reply))
         };
         let (text, overview, pair) = review(true, true);
@@ -1434,10 +1442,12 @@ mod tests {
             otalk_check::preview(Arc::new(program), &Default::default(), &steps).unwrap()
         };
         let lines = preview_lines(&json!({"before":simulate("log"),"after":simulate("check")}));
-        let reply = CheckedReply { draft: "notes".into(), summary: Some("Choose Discard to see both options.".into()), example: Some(otalk_tools::ReplyExample { width: None, height: None, steps }) };
+        let example = otalk_tools::ReplyExample { width: None, height: None, steps, draft_steps: vec![] };
+        let reply = CheckedReply { draft: "notes".into(), summary: Some("Choose Discard to see both options.".into()), example: Some(example) };
         let (text, overview, pair) = comparison("Ask before discarding.", &json!({}), &lines, "app.otalk", Some(&reply));
         assert_eq!(pair, ["No entries this week.", "Discard this entry?"]);
-        assert!(text[overview.clone()].contains("same steps"));
+        assert!(text[overview.clone()].contains(tr!("OTalk tried the same steps in both versions with sample data.")));
+        assert!(!text[overview.clone()].contains(tr!("OTalk tried extra steps in the proposed version using sample data.")));
         let details = &text[overview.end..];
         assert!(details.contains("Previous\nWeek of    This week\nNo entries this week."), "{details}");
         assert!(details.contains("Keep Editing\nDiscard Entry"), "{details}");
@@ -1768,12 +1778,17 @@ mod tests {
         let agent = Client::new(root.path());
         let batch = agent.request(serde_json::from_value(json!({
             "version":1,"id":"label","op":"batch","app":"counter","base":receipt.revision,
-            "edits":[{"edit":"replace","path":"app.otalk","old":"name: \"total\"","new":"name: \"total\", id: \"number\""}]
+            "edits":[
+                {"edit":"replace","path":"app.otalk","old":"name: \"total\"","new":"name: \"total\", id: \"number\""},
+                {"edit":"replace","path":"app.otalk","old":"Button(\"Add one\",","new":"Button(\"Add one\", id: \"sample-add\","}
+            ]
         }))?);
         ensure!(batch.result["valid"] == true);
         let draft = batch.result["draft"].as_str().unwrap();
         let reply = agent.request(serde_json::from_value(json!({
-            "version":1,"id":"answer","op":"reply","app":"counter","base":receipt.revision,"draft":draft,"request":item["id"]
+            "version":1,"id":"answer","op":"reply","app":"counter","base":receipt.revision,"draft":draft,"request":item["id"],
+            "summary":"Compare the count before and after a press.",
+            "example":{"steps":[],"draft_steps":[{"op":"click","key":"sample-add"}]}
         }))?);
         ensure!(reply.ok);
         lint::until_drawn(&editor, "the checked reply", |a, cx| a.can_accept(cx));
@@ -1781,9 +1796,16 @@ mod tests {
         assert!(!buttons.iter().any(|n| n.name.as_deref() == Some("Copy Prompt")));
         assert!(buttons.iter().any(|n| n.name.as_deref() == Some("Choose Agent…") && n.enabled && !n.offscreen));
         let review = lint::drawn(&editor, |cx| {
-            cx.update_main_view(|a: &mut Author, _| {
-                assert!(!a.change_description().contains("app.otalk"));
-                assert!(a.results.contains("Changed files    app.otalk"));
+            cx.update_main_view(|a: &mut Author, cx| {
+                let overview = a.details.read(cx).text();
+                assert!(overview.contains(tr!("OTalk tried extra steps in the proposed version using sample data.")));
+                assert!(!overview.contains(tr!("OTalk tried the same steps in both versions with sample data.")));
+                assert!(!overview.contains("app.otalk"));
+                assert!(a.command("view-details", cx));
+                let details = a.details.read(cx).text();
+                assert!(details.contains("Changed files    app.otalk"));
+                assert!(details.contains("Before\ntotal    0\nAdd one") && details.contains("After\ntotal    1\nAdd one"), "{details}");
+                assert!(!details.contains("sample-add"));
                 a.changes.current().unwrap().id.clone()
             })
             .unwrap()
@@ -1915,10 +1937,18 @@ mod tests {
             app: "counter".into(),
             window: None,
             base: Some(receipt.revision.clone()),
-            operation: Operation::Reply { request: request["id"].as_str().unwrap().into(), draft: draft.into(), summary: Some("There’s a hint below the button.".into()), example: None },
+            operation: Operation::Reply {
+                request: request["id"].as_str().unwrap().into(),
+                draft: draft.into(),
+                summary: Some("There’s a hint below the button.".into()),
+                example: Some(otalk_tools::ReplyExample { width: None, height: None, steps: vec![otalk_check::Step::Advance { millis: 1 }], draft_steps: vec![] }),
+            },
         });
         assert!(reply.ok, "{reply:?}");
         lint::until_drawn(&editor, "a reply to the saved request", |a, _| a.request.is_none() && a.changes.mode == Mode::Reply);
+        let overview = lint::drawn(&editor, |cx| cx.update_main_view(|a: &mut Author, cx| a.details.read(cx).text().to_owned()).unwrap());
+        assert!(overview.contains(tr!("OTalk tried the same steps in both versions with sample data.")));
+        assert!(!overview.contains(tr!("OTalk tried extra steps in the proposed version using sample data.")));
         let display = details(&editor);
         assert!(display.contains("Installed") && display.contains("Each press adds one."), "{display}");
         assert!(display.contains("Agent’s proposal\nThere’s a hint below the button."), "{display}");

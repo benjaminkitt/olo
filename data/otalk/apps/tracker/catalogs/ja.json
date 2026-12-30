@@ -6,5 +6,7 @@
   "keep-view.label": "この表示を維持",
   "layout-menu.label": "レイアウト",
   "show-inspection.label": "確認ツールを表示",
-  "show-space.label": "空き容量を表示"
+  "show-space.label": "空き容量を表示",
+  "spec.tracker.options": "「この表示を維持」を選ぶと、次回も現在の表示で開きます。「ナビゲーターをコンパクトに表示」を選ぶと「進む」が隠れます。どちらも「レイアウト」にあります。",
+  "spec.tracker.status": "「レイアウト」で選択した項目の数と空き容量を表示できます。幅の狭いタイルでも項目数は表示されます。"
 }

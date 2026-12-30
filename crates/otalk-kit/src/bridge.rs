@@ -25,7 +25,10 @@ use serde_json::{Value, json};
 use crate::{
     Foundation, HubEvent, Offer, Options,
     access::{AccessRequest, Denied, Panel},
-    controls::{Controls, Props as _, keypad, platform::Platform},
+    controls::{
+        Controls, Props as _, keypad,
+        platform::{Platform, Sample},
+    },
     files::Cancellation,
     inputs::SavedInput,
     timing::{Capture, Jobs, Staging, monotonic_us},
@@ -275,7 +278,9 @@ impl Window {
         let jobs = options.timings.as_ref().filter(|_| !options.private && !options.preview).and_then(|dir| Jobs::start(dir.clone(), id));
         let to = cx.messenger();
         let mut controls = Controls::default();
-        controls.platform.sample = options.preview || options.embedded;
+        if options.preview || options.embedded {
+            controls.platform.sample = Some(if options.comparison || options.embedded { Sample::Interactive } else { Sample::Illustration });
+        }
         controls.platform.opening(options.foundation, id, snapshot.is_some(), olo_kit::restore::restarted());
         let mut window = Self {
             id,
@@ -477,7 +482,7 @@ impl Window {
         self.picture = None;
         self.capture = None;
         self.error = None;
-        cx.set_window_title(self.options.title.clone());
+        cx.set_window_title(self.options.window_title(&self.options.title));
         let mut again = false;
         self.edits = Edits::default();
         for queued in self.queue.drain(..) {
@@ -862,7 +867,11 @@ impl Window {
                 }
                 return;
             }
-            if previous != self.sample_size || done.result.is_err() || self.error.is_some() {
+            // The parent draws the menu button. Choices inside it come
+            // from the latest picture when the button opens.
+            let commands_changed =
+                done.result.as_ref().is_ok_and(|next| self.picture.as_ref().is_none_or(|old| old.revision != next.revision || keypad::sample_heading(&old.view) != keypad::sample_heading(&next.view)));
+            if commands_changed || previous != self.sample_size || done.result.is_err() || self.error.is_some() {
                 cx.emit(done.result.as_ref().map(|_| ()).map_err(Clone::clone));
             }
         }
@@ -1024,7 +1033,7 @@ impl Window {
         self.error = None;
         self.access.clear();
         self.gestures = gestures::Gestures::default();
-        cx.set_window_title(self.options.title.clone());
+        cx.set_window_title(self.options.window_title(&self.options.title));
         self.running = Some(Running { serial, turn: None, reply: None, progress: Self::progress_timer(serial, cx), checking: true, passive: false, cleanup: true });
         cx.invalidate();
     }
@@ -1062,7 +1071,7 @@ impl Window {
         if picture.sensitive && !self.sensitive {
             self.sensitive = true;
             agent::protect(cx, true);
-            cx.set_window_title(self.options.title.clone());
+            cx.set_window_title(self.options.window_title(&self.options.title));
             self.jobs = None;
             self.capture = None;
             self.options.protection.mark(self.id);
@@ -1218,10 +1227,18 @@ impl Window {
         self.gestures.sync(&picture.view);
         // The compositor publishes window titles even when the agent
         // tree is protected. A private window keeps its manifest title.
-        if !self.options.embedded && !self.options.private && !self.sensitive && !self.controls.platform.owns_title() {
-            let title = picture.view.nodes.iter().find(|n| n.kind == "Title").map_or(&*self.options.title, |n| n.string("text"));
-            if cx.window_title().as_ref() != title {
-                cx.set_window_title(title.to_owned());
+        if !self.options.embedded && !self.controls.platform.owns_title() {
+            let protected = self.options.private || self.sensitive;
+            if !protected || self.options.preview_title.is_some() {
+                let title = if protected { self.options.title.as_str() } else { picture.view.nodes.iter().find(|n| n.kind == "Title").map_or(&*self.options.title, |n| n.string("text")) };
+                let current = cx.window_title();
+                let unchanged = match self.options.preview_label() {
+                    Some(label) => current.strip_prefix(label).and_then(|s| s.strip_prefix(" · ")) == Some(title),
+                    None => current.as_ref() == title,
+                };
+                if !unchanged {
+                    cx.set_window_title(self.options.window_title(title));
+                }
             }
         }
         self.schedule_wake(picture.next_wake, cx);

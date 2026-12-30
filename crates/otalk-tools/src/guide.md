@@ -264,7 +264,10 @@ Control keys can also contain hyphens, as in `this-week`.
 
 For Activity, `screen.names("ListItem")` includes the section names
 in order when navigation is visible. `screen.names("Option")` gives
-the option labels of `Choices` controls. Check what the app shows
+the option labels of `Choices` controls. For the overview, check tile
+order with `screen.names("ResourceTile")`. A check can set an app’s
+`keep` with `given monitorStyle = "compute"`. Use `fixture.settings` only
+for declared settings. Check what the app shows
 without calling the app's private functions. See `otalk guide update`
 for an example that checks the first section and the page that opens.
 
@@ -377,14 +380,15 @@ who requested the change can review and apply that exact draft later.
 Use the optional `summary` to explain the result and answer the person's
 questions. Keep it to one line of plain text, up to 1,000 UTF-8 bytes.
 OTalk shows it under **Agent’s proposal** after the access notice.
-If a shared action reveals the change, include `example` alongside
-`summary`. Copy 1 to 32 successful shared preview steps to
-`example.steps`. You can set `example.width` and `example.height` in
-whole points. Keep the example within 8 KiB. OTalk starts both versions
-with empty records and checks the same inputs before saving the answer
-and again on review. Do not send personal data, secret fields or
-`draft_steps`. For a complete reply see `guide change`. Omit `example`
-to use the app’s usual sample records.
+An `example` requires a `summary`. Copy the successful preview steps.
+OTalk runs `example.steps` once on each version with empty records,
+then continues the proposal with `example.draft_steps`.
+Put a new command there and mention it in the summary. If nothing
+precedes it, omit `example.steps` or use `[]`. Use 1 to 32 steps in
+total and at most 8,192 bytes of JSON for the example. Optional `width`
+and `height` use whole points. Leave out personal data, secret input,
+files, grants and network requests. See `guide change` for checked
+replies and older hosts. Omit `example` for the usual sample records.
 Check that `result.applied` is false. The answered question leaves the
 pending `requests` list. The person can use **Compare** to try the
 examples or **Show Details** to see the changed files and checks.

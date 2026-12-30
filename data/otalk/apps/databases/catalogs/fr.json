@@ -1,4 +1,10 @@
 {
+  "spec.databases.views": "« Données » affiche les enregistrements, « Schéma » les colonnes et « Requête » exécute les instructions SQL. OTalk mémorise la vue. Les valeurs des lignes et les identifiants de connexion restent confidentiels dans la base de données native.",
+  "spec.databases.return": "« Vue précédente » permet d’alterner entre les deux dernières vues. Dans le menu « Présentation », épinglez une vue pour y revenir plus tard.",
+  "spec.databases.layout": "« Disposition » propose « Saisie des données », « Examen du schéma » et « Espace de requêtes ». Vous pouvez aussi y masquer les outils, régler l’espacement des lignes et agrandir l’éditeur.",
+  "spec.databases.records": "« Rechercher » parcourt toute la table. Cliquez sur une colonne pour trier les données. Cliquez deux fois sur une cellule pour la modifier. « Coller » regroupe les lignes dans une transaction à vérifier.",
+  "spec.databases.schema": "Consultez les définitions SQL à côté de la liste des colonnes. « Relations » relie les tables par leurs clés. « Suivre la clé » ouvre les enregistrements associés.",
+  "spec.databases.sql": "Exécutez la sélection ou une seule instruction SQL. Chaque résultat conserve sa requête pour passer d’une page à l’autre. « Plan » montre les parcours de tables et les recherches par index de SQLite.",
   "browser.name": "Base de données",
   "compact-rows.label": "Lignes compactes",
   "data-entry.label": "Saisie des données",

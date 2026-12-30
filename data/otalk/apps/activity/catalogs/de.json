@@ -12,5 +12,6 @@
   "layout-menu.label": "Anordnung",
   "legends.label": "Legenden anzeigen",
   "navigation.label": "Navigation anzeigen",
-  "show-pulse.label": "Netzwerk- und CPU-Diagramme"
+  "show-pulse.label": "Netzwerk- und CPU-Diagramme",
+  "spec.activity.layout": "Wählen Sie unter „Anordnung“, welche Messwerte in der Übersicht und welche Bedienelemente neben der Prozessliste erscheinen. „Anordnung zurücksetzen“ stellt die ursprüngliche Auswahl wieder her."
 }

@@ -348,12 +348,14 @@ fn build_preview(stage: &Stage, owner: Option<&Profile>, cancel: StopFlag) -> Re
     // The preview uses the checked package and its synthetic fixture.
     let program = checked.program.clone();
     let fixture = checked.fixture.clone();
+    let effective = package.effective(&[])?;
+    let catalog = otalk_kit::PreviewCatalog::base(&package, &effective, &program)?;
     let clock = fixture.clock;
     let size = (fixture.width as f32, fixture.height as f32);
     let key = format!("olo.otalk.preview.{}", stage.id);
     let desktop = otalk_kit::Desktop::cancellable(&key, &stage.name, move |stop| Ok(preview_runtime(program.clone(), &fixture, stop)?.0))
-        .assets(package.effective(&[])?.assets)
-        .preview()
+        .assets(effective.assets)
+        .preview_catalog(catalog)
         .clock(clock)
         .size(size.0, size.1);
     let verdict = (|| {

@@ -1,4 +1,7 @@
 {
+  "spec.paint.tools": "Seleziona un’area con il rettangolo, l’ellisse o il lazo oppure seleziona i colori corrispondenti. Sposta la selezione o trasformala dal menu “Modifica”. Premi Esc per deselezionare.",
+  "spec.paint.width": "“Larghezza” imposta il diametro del tratto, della gomma e del timbro clone. “Pixel” dipinge sempre un pixel alla volta. Paint ricorda lo strumento e la larghezza.",
+  "spec.paint.layout": "In “Predefiniti” puoi mostrare o nascondere la casella degli strumenti, i comandi di modifica e i colori sopra “Livelli”. Le opzioni cambiano in base allo strumento selezionato.",
   "brush-presets.name": "Pennelli predefiniti",
   "canvas.name": "Immagine",
   "erase-menu.label": "Bordo netto",

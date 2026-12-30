@@ -12,5 +12,6 @@
   "layout-menu.label": "Disposition",
   "legends.label": "Afficher les légendes",
   "navigation.label": "Afficher la navigation",
-  "show-pulse.label": "Graphiques du réseau et du processeur"
+  "show-pulse.label": "Graphiques du réseau et du processeur",
+  "spec.activity.layout": "Dans « Disposition », choisissez les mesures à afficher dans « Vue d’ensemble » et les commandes à placer près de la liste des processus. « Réinitialiser la disposition » rétablit les choix d’origine."
 }

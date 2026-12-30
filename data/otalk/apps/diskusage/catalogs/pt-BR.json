@@ -16,6 +16,7 @@
   "picker.name": "Volumes",
   "rescan.label": "Analisar novamente",
   "reset-display.label": "Redefinir exibição",
+  "spec.diskusage.display": "Em “Exibição”, escolha os anéis, a lista ou ambos. Defina o número de anéis, mostre a contagem de arquivos, coloque a lista primeiro ou use o “Coletor compacto”.",
   "start.label": "Analisar pasta…",
   "stop.label": "Parar",
   "three.label": "Três anéis",

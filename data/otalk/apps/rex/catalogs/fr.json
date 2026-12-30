@@ -1,4 +1,6 @@
 {
+  "spec.rex.reports": "« Diagnostics » affiche les versions des hôtes et les routes. Le mode développeur ajoute les règles du serveur, les sessions et le nombre de trames. Rouvrez « Diagnostics » pour actualiser ces données.",
+  "spec.rex.accent": "« Présentation » ▸ « Couleur de session… » change la couleur d’accent de cette session dans toutes les fenêtres de Rex. « Réinitialiser » rétablit les couleurs du bureau.",
   "spec.rex.vault": "Le coffre de secrets garde les entrées privées. Choisissez qui y aura accès (une session, un hôte ou tous les hôtes de confiance) et pour combien de temps.",
   "spec.rex.hosts": "« Outils de l’hôte » affiche les options de l’hôte sélectionné. « Ajouter un hôte » explique les étapes de configuration dans votre langue et vous prévient avant de fermer une session.",
   "view.label": "Présentation",

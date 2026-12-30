@@ -1,4 +1,7 @@
 {
+  "spec.fontbook.views": "Wählen Sie „Schriftprobe“, „Vergleichen“, „Kombinieren“, „Oberfläche“, „Glyphen“ oder „Schriftinfo“. Font Book behält die Ansicht bei, wenn Sie die Fenstergröße ändern oder das Fenster erneut öffnen.",
+  "spec.fontbook.controls": "Die Vorschau zeigt Beispiele für Bedienelemente, die Glyphensuche oder den Namen der Schriftdatei. In einem niedrigen Fenster verschwindet die Werkzeugleiste.",
+  "spec.fontbook.options": "Unter „Sammlung“ merkt sich Font Book, ob Schriftmuster, Werkzeuge und Schriftaktionen sichtbar sind. Dort können Sie Vergleiche auf zwei Spalten beschränken.",
   "browser.name": "Schriftsammlung",
   "editorial-proof.label": "Titel und Fließtext",
   "editorial.label": "Titel und Fließtext",

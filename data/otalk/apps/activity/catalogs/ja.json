@@ -12,5 +12,6 @@
   "layout-menu.label": "レイアウト",
   "legends.label": "凡例を表示",
   "navigation.label": "ナビゲーションを表示",
-  "show-pulse.label": "ネットワークとCPUのグラフ"
+  "show-pulse.label": "ネットワークとCPUのグラフ",
+  "spec.activity.layout": "「レイアウト」で「概要」に表示する測定値と、プロセス一覧の横に置くコントロールを選べます。「レイアウトをリセット」で最初の設定に戻ります。"
 }

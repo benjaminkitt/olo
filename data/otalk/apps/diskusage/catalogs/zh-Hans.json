@@ -16,6 +16,7 @@
   "picker.name": "卷",
   "rescan.label": "重新扫描",
   "reset-display.label": "重置显示设置",
+  "spec.diskusage.display": "在“显示”中选择“仅圆环”“仅列表”或“圆环和列表”。还可设置圆环层数、显示文件数、先显示列表或使用“精简收集器”。",
   "start.label": "扫描文件夹…",
   "stop.label": "停止",
   "three.label": "三层圆环",

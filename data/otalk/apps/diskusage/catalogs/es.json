@@ -16,6 +16,7 @@
   "picker.name": "Volúmenes",
   "rescan.label": "Volver a analizar",
   "reset-display.label": "Restablecer vista",
+  "spec.diskusage.display": "En «Vista», elige si quieres ver los anillos, la lista o ambos. Puedes ajustar el número de anillos, mostrar la cantidad de archivos, poner la lista primero o elegir «Colector compacto».",
   "start.label": "Analizar una carpeta…",
   "stop.label": "Detener",
   "three.label": "Tres anillos",

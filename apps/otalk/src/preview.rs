@@ -9,10 +9,11 @@ use anyhow::{Context, Result, ensure};
 use olo_protocol::{Client, Event, EventKind, Frame, Placement, Reply, Request, WindowId};
 use olo_screen_pane::screens::{self, LaunchIdentity};
 use otalk_check::{Fixture, Recorder, StopFlag};
+use otalk_kit::PreviewCatalog;
 use otalk_lang::{Inputs, Interface, Program, bindings::Control, library::library};
 use otalk_package::{Draft, Effective, MAX_ARCHIVE};
 use otalk_tools::{
-    ReplyExample,
+    PreviewSide, ReplyExample,
     requests::{CheckedReply, ReviewToken},
 };
 use serde::{Deserialize, Serialize};
@@ -63,21 +64,74 @@ struct Snapshot {
     fixture: Fixture,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     example: Option<ReplyExample>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    catalog: Option<PreviewCatalog>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Comparison {
+    #[serde(flatten)]
+    identity: LaunchIdentity,
+    // A consistency check for the two files. Older launches saved only their identity.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    snapshots_blake3: Option<[String; 2]>,
+}
+
+impl Comparison {
+    fn read(dir: &Path) -> Result<Self> {
+        Ok(serde_json::from_slice(&profile::read(&dir.join("screen.json"), 4096)?)?)
+    }
+
+    fn snapshot(&self, dir: &Path, side: PreviewSide) -> Result<(Snapshot, Arc<Program>)> {
+        let (file, index) = match side {
+            PreviewSide::Before => ("before.json", 0),
+            PreviewSide::After => ("after.json", 1),
+        };
+        let bytes = profile::read(&dir.join(file), LIMIT)?;
+        if let Some(expected) = &self.snapshots_blake3 {
+            ensure!(blake3::hash(&bytes).to_hex().as_str() == expected[index], "The snapshot does not match this comparison. Start Compare again.");
+        }
+        let snapshot: Snapshot = serde_json::from_slice(&bytes)?;
+        drop(bytes);
+        let program = snapshot.source.compile()?;
+        match (snapshot.version, &snapshot.catalog, self.snapshots_blake3.is_some()) {
+            (1..=3, None, false) => {}
+            (4, Some(catalog), true) => catalog.validate(&program)?,
+            _ => anyhow::bail!("The catalog does not match this comparison. Start Compare again."),
+        }
+        Ok((snapshot, program))
+    }
+}
+
+fn preview_catalog(draft: &Draft, effective: &Effective, program: &Program) -> Result<PreviewCatalog> {
+    let bundled = if draft.layers.is_empty() { None } else { otalk_examples::bundled_release(&draft.base.manifest.id)? };
+    let layers = otalk_examples::layers().into_iter().chain(otalk_examples::demo_layers());
+    let catalog = PreviewCatalog::new(draft, effective, bundled.as_ref(), layers)?;
+    catalog.validate(program)?;
+    Ok(catalog)
+}
+
+fn preview_side(side: &str) -> Result<PreviewSide> {
+    match side {
+        "before" => Ok(PreviewSide::Before),
+        "after" => Ok(PreviewSide::After),
+        _ => anyhow::bail!("Choose a comparison window."),
+    }
 }
 
 impl Snapshot {
-    fn clock(&self) -> Result<i64> {
+    fn clock(&self, side: PreviewSide) -> Result<i64> {
         let Some(example) = &self.example else { return Ok(self.fixture.clock) };
         // A checked reply runs on an empty fixture with this side's settings.
         let mut expected = example.fixture()?;
         expected.settings.clone_from(&self.fixture.settings);
         ensure!(expected == self.fixture, "The example data changed. Start Compare again.");
-        Ok(example.clock_after(self.fixture.clock))
+        Ok(example.clock_after(self.fixture.clock, side))
     }
 
-    fn interactive(&self, program: Arc<Program>, dependencies: &[Arc<Program>], cancel: StopFlag) -> Result<(otalk_sandbox::Runtime, Recorder, Vec<otalk_runtime::InputDraft>)> {
+    fn interactive(&self, side: PreviewSide, program: Arc<Program>, dependencies: &[Arc<Program>], cancel: StopFlag) -> Result<(otalk_sandbox::Runtime, Recorder, Vec<otalk_runtime::InputDraft>)> {
         match &self.example {
-            Some(example) => otalk_check::interactive_example_with_effects(program, &self.fixture, &example.steps, dependencies, cancel),
+            Some(example) => otalk_check::interactive_example_with_effects(program, &self.fixture, &example.sequence(side), dependencies, cancel),
             None => otalk_check::interactive(program, &self.fixture, dependencies).map(|(runtime, recorder)| (runtime, recorder, vec![])),
         }
     }
@@ -91,8 +145,8 @@ fn uses_pictures(program: &Program) -> bool {
 
 fn pictures(snapshot: &Snapshot, program: &Program, dir: &Path, side: &str) -> Result<BTreeMap<String, Vec<u8>>> {
     match (snapshot.version, snapshot.assets_blake3.as_deref(), snapshot.example.is_some()) {
-        (1, None, false) | (3, None, true) => Ok(BTreeMap::new()),
-        (2, Some(expected), false) | (3, Some(expected), true) if uses_pictures(program) => {
+        (1, None, false) | (3, None, true) | (4, None, _) => Ok(BTreeMap::new()),
+        (2, Some(expected), false) | (3, Some(expected), true) | (4, Some(expected), _) if uses_pictures(program) => {
             let bytes = profile::read(&dir.join(format!("{side}.assets")), MAX_ARCHIVE as u64)?;
             ensure!(blake3::hash(&bytes).to_hex().as_str() == expected, "The pictures do not match this comparison. Start Compare again.");
             Effective::read_preview_archive(&bytes)
@@ -101,39 +155,107 @@ fn pictures(snapshot: &Snapshot, program: &Program, dir: &Path, side: &str) -> R
     }
 }
 
-fn capture(p: &Profile, draft: &Draft, mut fixture: Fixture, example: Option<&ReplyExample>, side: &str, dir: &Path, cancel: &StopFlag) -> Result<Value> {
+struct Capture<'a> {
+    side: &'static str,
+    snapshot: Snapshot,
+    pictures: Option<&'a Draft>,
+    report: Value,
+}
+
+impl Capture<'_> {
+    fn save(mut self, dir: &Path) -> Result<(Value, String)> {
+        // Build only one picture archive at a time, after both replays pass.
+        let assets = if let Some(draft) = self.pictures { draft.effective()?.preview_archive()? } else { None };
+        if let Some(bytes) = &assets {
+            self.snapshot.assets_blake3 = Some(blake3::hash(bytes).to_hex().to_string());
+        }
+        let bytes = serde_json::to_vec(&self.snapshot)?;
+        ensure!(bytes.len() as u64 <= LIMIT, "The preview exceeds 32 MiB.");
+        if let Some(assets) = assets {
+            profile::export(&dir.join(format!("{}.assets", self.side)), &assets)?;
+        }
+        profile::export(&dir.join(format!("{}.json", self.side)), &bytes)?;
+        Ok((self.report, blake3::hash(&bytes).to_hex().to_string()))
+    }
+}
+
+fn capture<'a>(p: &Profile, draft: &'a Draft, mut fixture: Fixture, example: Option<&ReplyExample>, side: &'static str, cancel: &StopFlag) -> Result<Capture<'a>> {
     ensure!(!cancel.load(Ordering::Acquire), "Preview canceled.");
     let registry = p.registry();
-    let (program, dependencies) = otalk_tools::prepare_preview(&registry, draft, &mut fixture)?;
+    let otalk_tools::PreparedPreview { program, dependencies, effective } = otalk_tools::PreparedPreview::new(&registry, draft, &mut fixture)?;
     let resolved = dependencies.iter().map(|dep| Code::capture(dep, &dependencies)).collect::<Result<_>>()?;
-    let assets = if uses_pictures(&program) { draft.effective()?.preview_archive()? } else { None };
+    let pictures = (uses_pictures(&program) && !effective.assets.is_empty()).then_some(draft);
     let snapshot = Snapshot {
-        version: if example.is_some() {
-            3
-        } else if assets.is_some() {
-            2
-        } else {
-            1
-        },
-        title: format!("{} ({side})", draft.base.manifest.name),
+        version: 4,
+        catalog: Some(preview_catalog(draft, &effective, &program)?),
+        title: draft.base.manifest.name.clone(),
         source: Code::capture(&program, &dependencies)?,
         dependencies: resolved,
-        assets_blake3: assets.as_ref().map(|bytes| blake3::hash(bytes).to_hex().to_string()),
+        assets_blake3: None,
         fixture,
         example: example.cloned(),
     };
-    // Keep failed steps and any attempt to fill a secret out of the snapshot.
+    drop(effective);
     let initial = match example {
-        Some(example) => otalk_check::preview_example_with(program, &snapshot.fixture, &example.steps, &dependencies, cancel.clone())?,
+        Some(example) => otalk_check::preview_example_with(program, &snapshot.fixture, &example.sequence(preview_side(side)?), &dependencies, cancel.clone())?,
         None => otalk_check::preview_with(program, &snapshot.fixture, &[], &dependencies, cancel.clone())?,
     };
-    let bytes = serde_json::to_vec(&snapshot)?;
-    ensure!(bytes.len() as u64 <= LIMIT, "The preview exceeds 32 MiB.");
-    if let Some(assets) = assets {
-        profile::export(&dir.join(format!("{side}.assets")), &assets)?;
+    let report = json!({"effects":initial.effects,"controls":initial.view.walk().count()});
+    Ok(Capture { side, snapshot, pictures, report })
+}
+
+fn capture_pair(p: &Profile, live: &Draft, draft: &Draft, fixture: Fixture, example: Option<&ReplyExample>, dir: &Path, cancel: &StopFlag) -> Result<[(Value, String); 2]> {
+    // Both snapshots carry the example. A draft step could try to fill a
+    // secret, so check both sequences before writing either snapshot.
+    let before = capture(p, live, fixture.clone(), example, "before", cancel)?;
+    let after = capture(p, draft, fixture, example, "after", cancel)?;
+    ensure!(!cancel.load(Ordering::Acquire), "Preview canceled.");
+    Ok([before.save(dir)?, after.save(dir)?])
+}
+
+#[cfg(test)]
+fn legacy_snapshot(dir: &Path, side: &str, version: u32) -> Result<(Snapshot, Arc<Program>)> {
+    let path = dir.join(format!("{side}.json"));
+    let mut saved: Value = serde_json::from_slice(&profile::read(&path, LIMIT)?)?;
+    saved["version"] = json!(version);
+    saved["title"] = json!(format!("Counter ({side})"));
+    saved.as_object_mut().unwrap().remove("catalog");
+    if let Some(example) = saved.get_mut("example") {
+        example.as_object_mut().unwrap().remove("draft_steps");
     }
-    profile::export(&dir.join(format!("{side}.json")), &bytes)?;
-    Ok(json!({"effects":initial.effects,"controls":initial.view.walk().count()}))
+    profile::replace(&path, &serde_json::to_vec(&saved)?)?;
+    profile::replace(&dir.join("screen.json"), br#"{"pid":23,"started":45,"token":null}"#)?;
+    Comparison::read(dir)?.snapshot(dir, preview_side(side)?)
+}
+
+#[test]
+fn comparisons_reject_swapped_catalogs_even_when_the_source_matches() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let profile = Profile::new(Some(&dir.path().join("profile")))?;
+    let counter = |translation: &str| -> Result<Draft> {
+        let mut base = otalk_package::Package::create("counter", "Counter", "local")?;
+        let source = str::from_utf8(&base.files["app.otalk"])?.replace("Button(\"Add one\",", "Button(\"Add one\", id: \"add\",");
+        base.files.insert("app.otalk".into(), source.into_bytes());
+        base.files.insert("catalogs/en.json".into(), br#"{"add.label":"Add one"}"#.to_vec());
+        base.files.insert("catalogs/de.json".into(), serde_json::to_vec(&json!({"add.label":translation}))?);
+        profile.registry().propose(base)
+    };
+    let [(_, before), (_, after)] = capture_pair(&profile, &counter("Eins dazu")?, &counter("Um eins erhöhen")?, Fixture::default(), None, dir.path(), &Default::default())?;
+    let identity = LaunchIdentity { pid: 23, started: 45, token: Some([7; 16]) };
+    let saved = Comparison { identity, snapshots_blake3: Some([before, after]) };
+    profile::export(&dir.path().join("screen.json"), &serde_json::to_vec(&saved)?)?;
+    let comparison = Comparison::read(dir.path())?;
+    let (mut installed, _) = comparison.snapshot(dir.path(), PreviewSide::Before)?;
+    let (proposed, _) = comparison.snapshot(dir.path(), PreviewSide::After)?;
+    assert_eq!(installed.title, "Counter");
+    assert_eq!(proposed.title, "Counter");
+    assert_ne!(serde_json::to_value(&installed.catalog)?, serde_json::to_value(&proposed.catalog)?);
+    installed.catalog = proposed.catalog;
+    profile::replace(&dir.path().join("before.json"), &serde_json::to_vec(&installed)?)?;
+    assert!(comparison.snapshot(dir.path(), PreviewSide::Before).is_err());
+    // Close Preview still identifies the launch if a snapshot was damaged.
+    assert_eq!(identify(dir.path())?, identity);
+    Ok(())
 }
 
 #[test]
@@ -145,7 +267,7 @@ fn compare_skips_large_assets_that_cannot_appear_in_the_view() -> Result<()> {
     base.manifest.assets.push(name.clone());
     base.files.insert(name, vec![255; otalk_package::MAX_FILE]);
     let draft = profile.registry().propose(base)?;
-    capture(&profile, &draft, Fixture::default(), None, "before", dir.path(), &Default::default())?;
+    capture(&profile, &draft, Fixture::default(), None, "before", &Default::default())?.save(dir.path())?;
     assert!(dir.path().join("before.json").metadata()?.len() < 65536);
     assert!(!dir.path().join("before.assets").exists());
     Ok(())
@@ -168,12 +290,14 @@ fn compare_keeps_a_full_size_picture_out_of_the_json_and_checks_its_archive() ->
         base.files.insert(name.into(), bytes);
     }
     let draft = profile.registry().propose(base)?;
-    capture(&profile, &draft, Fixture::default(), None, "after", dir.path(), &Default::default())?;
+    capture(&profile, &draft, Fixture::default(), None, "after", &Default::default())?.save(dir.path())?;
     let snapshot: Snapshot = serde_json::from_slice(&profile::read(&dir.path().join("after.json"), 65536)?)?;
     let program = snapshot.source.compile()?;
     let files = pictures(&snapshot, &program, dir.path(), "after")?;
     assert_eq!(files.len(), 1);
     assert!(files["assets/art.png"] == png);
+    let (snapshot, program) = legacy_snapshot(dir.path(), "after", 2)?;
+    assert!(pictures(&snapshot, &program, dir.path(), "after")?["assets/art.png"] == png);
 
     let path = dir.path().join("after.assets");
     let mut bytes = profile::read(&path, MAX_ARCHIVE as u64)?;
@@ -195,11 +319,10 @@ fn a_program_without_preview_still_writes_and_reads_the_original_snapshot() -> R
     base.manifest.assets.push("assets/icon.png".into());
     base.files.insert("assets/icon.png".into(), b"\x89PNG\r\n\x1a\n".to_vec());
     let draft = profile.registry().propose(base)?;
-    capture(&profile, &draft, Fixture::default(), None, "before", dir.path(), &Default::default())?;
+    capture(&profile, &draft, Fixture::default(), None, "before", &Default::default())?.save(dir.path())?;
     assert!(!dir.path().join("before.assets").exists());
-    let snapshot: Snapshot = serde_json::from_slice(&profile::read(&dir.path().join("before.json"), 65536)?)?;
-    assert_eq!(snapshot.version, 1);
-    let program = snapshot.source.compile()?;
+    let (snapshot, program) = legacy_snapshot(dir.path(), "before", 1)?;
+    assert_eq!(snapshot.title, "Counter (before)");
     assert!(pictures(&snapshot, &program, dir.path(), "before")?.is_empty());
 
     // The old window wrote an effect after its last click. A fresh
@@ -208,7 +331,7 @@ fn a_program_without_preview_still_writes_and_reads_the_original_snapshot() -> R
     profile::private(&folder)?;
     let file = folder.join("before-effects.json");
     profile::export(&file, br#"[{"op":"notification","text":"Previous run"}]"#)?;
-    let (_app, recorder, _) = snapshot.interactive(program, &[], Default::default())?;
+    let (_app, recorder, _) = snapshot.interactive(PreviewSide::Before, program, &[], Default::default())?;
     watch_effects(file, recorder)?;
     assert_eq!(effects(&profile, "otalk-simple")?["before"], json!([]));
     Ok(())
@@ -220,34 +343,88 @@ fn both_preview_windows_resume_the_checked_example_and_record_the_next_click() -
 
     let dir = tempfile::tempdir()?;
     let profile = Profile::new(Some(&dir.path().join("profile")))?;
-    let example = ReplyExample { width: Some(904), height: Some(596), steps: vec![Step::Click { key: "add".into() }, Step::Advance { millis: 75 }] };
-    for side in ["before", "after"] {
+    let example = ReplyExample {
+        width: Some(904),
+        height: Some(596),
+        steps: vec![Step::Click { key: "add".into() }, Step::Advance { millis: 75 }],
+        draft_steps: vec![Step::Click { key: "again".into() }, Step::Advance { millis: 25 }],
+    };
+    let build = |side: &str| -> Result<Draft> {
         let mut base = otalk_package::Package::create("counter", "Counter", "local")?;
         base.manifest.access.push("notices".into());
-        let source = str::from_utf8(&base.files["app.otalk"])?
+        let mut source = str::from_utf8(&base.files["app.otalk"])?
             .replace("state count", "needs notices because \"Confirm each press.\"\n    state count")
             .replace("// @id increment", "on open { notify(\"Opened\") }\n    // @id increment")
             .replace("count += 1", &format!("count += 1; notify(\"{side} {{count}}\")"))
             .replace("Button(\"Add one\",", "Button(\"Add one\", id: \"add\",");
+        if side == "after" {
+            source = source.replace("// @anchor buttons", r#"if count == 1 { Button("Add again", id: "again", press: () => increment()) }"#);
+        }
         base.files.insert("app.otalk".into(), source.into_bytes());
-        let draft = profile.registry().propose(base)?;
-        let fixture = example.fixture()?;
-        let checked = capture(&profile, &draft, fixture.clone(), Some(&example), side, dir.path(), &Default::default())?;
+        profile.registry().propose(base)
+    };
+    let fixture = example.fixture()?;
+    let [(before, _), (after, _)] = capture_pair(&profile, &build("before")?, &build("after")?, fixture.clone(), Some(&example), dir.path(), &Default::default())?;
+    for (side, checked, presses, elapsed) in [("before", before, 1, 75), ("after", after, 2, 100)] {
+        let which = preview_side(side)?;
         let snapshot: Snapshot = serde_json::from_slice(&profile::read(&dir.path().join(format!("{side}.json")), LIMIT)?)?;
         let program = snapshot.source.compile()?;
         assert!(pictures(&snapshot, &program, dir.path(), side)?.is_empty());
-        assert_eq!(snapshot.clock()?, fixture.clock + 75);
-        let (mut app, recorder, _) = snapshot.interactive(program, &[], Default::default())?;
+        assert_eq!(snapshot.clock(which)?, fixture.clock + elapsed);
+        let (mut app, recorder, _) = snapshot.interactive(which, program, &[], Default::default())?;
+        assert_eq!(app.clock(), fixture.clock + elapsed);
         let updates = recorder.subscribe();
         updates.try_recv()?;
         app.open()?;
-        let view = app.render(680., 640.)?;
-        assert_eq!(app.state()["count"], 1);
+        let view = app.render(fixture.width, fixture.height)?;
+        assert_eq!(app.state()["count"], presses);
         assert_eq!(json!(recorder.snapshot()), checked["effects"]);
         let add = view.walk().find(|n| n.key == "add").unwrap();
         app.invoke(add.callbacks["press"], &[])?;
         updates.try_recv()?;
-        assert_eq!(recorder.snapshot(), [Notification { text: "Opened".into() }, Notification { text: format!("{side} 1") }, Notification { text: format!("{side} 2") }]);
+        let mut expected = vec![Notification { text: "Opened".into() }];
+        expected.extend((1..=presses + 1).map(|n| Notification { text: format!("{side} {n}") }));
+        assert_eq!(recorder.snapshot(), expected);
+
+        if side == "after" {
+            // Earlier v3 comparisons saved only the shared steps.
+            let (old, program) = legacy_snapshot(dir.path(), side, 3)?;
+            assert_eq!(old.clock(which)?, fixture.clock + 75);
+            let (app, _, _) = old.interactive(which, program, &[], Default::default())?;
+            assert_eq!(app.state()["count"], 1);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_draft_only_example_keeps_the_opening_view_and_never_saves_a_secret() -> Result<()> {
+    use otalk_check::Step;
+    let dir = tempfile::tempdir()?;
+    let profile = Profile::new(Some(&dir.path().join("profile")))?;
+    let mut base = otalk_package::Package::create("counter", "Counter", "local")?;
+    let live = profile.registry().propose(base.clone())?;
+    let source = str::from_utf8(&base.files["app.otalk"])?
+        .replace("Button(\"Add one\",", "Button(\"Add one\", id: \"add\",")
+        .replace("// @anchor buttons", r#"Field("", id: "code", name: "Code", secret: true)"#);
+    base.files.insert("app.otalk".into(), source.into_bytes());
+    let draft = profile.registry().propose(base)?;
+    let save = |step| {
+        let example = ReplyExample { width: None, height: None, steps: vec![], draft_steps: vec![step] };
+        capture_pair(&profile, &live, &draft, example.fixture()?, Some(&example), dir.path(), &Default::default())
+    };
+    let error = save(Step::Fill { key: "code".into(), text: "private input".into() }).unwrap_err().to_string();
+    assert!(error.contains("secret") && !error.contains("private input"), "{error}");
+    assert!(!dir.path().join("before.json").exists() && !dir.path().join("after.json").exists());
+    save(Step::Click { key: "add".into() })?;
+    for (side, count) in [("before", 0), ("after", 1)] {
+        let mut snapshot: Snapshot = serde_json::from_slice(&profile::read(&dir.path().join(format!("{side}.json")), LIMIT)?)?;
+        let which = preview_side(side)?;
+        assert_eq!(snapshot.clock(which)?, Fixture::default().clock);
+        let (app, _, _) = snapshot.interactive(which, snapshot.source.compile()?, &[], Default::default())?;
+        assert_eq!(app.state()["count"], count);
+        snapshot.fixture.clock += 1;
+        assert!(snapshot.clock(which).is_err());
     }
     Ok(())
 }
@@ -292,12 +469,9 @@ fn compare_honors_the_example_viewport_inside_the_work_area() -> Result<()> {
             "frame":{"x":0,"y":0,"width":620,"height":884}, "content":{"x":5,"y":26,"width":610,"height":853}, "least":[330,207]
         }))
     };
-    for (width, height, expected, stacked) in
-        [(360, 520, (360, 520), false), (904, 207, (904, 207), true), (1180, 360, (1180, 360), true), (1238, 385, (1238, 385), true), (1, 1, (320, 150), false), (16384, 16384, (614, 827), false)]
-    {
-        let fixture = Fixture { width: width.into(), height: height.into(), ..Fixture::default() };
+    let check = |area: Frame, fixture: &Fixture, expected: (i32, i32), stacked: Option<bool>| -> Result<()> {
         let mut placed = Vec::new();
-        arrange([7, 9], Some(example_size(&fixture)), |request| match request {
+        arrange([7, 9], Some(example_size(fixture)), |request| match request {
             Request::Arrangement => Ok(Reply::Arrangement { output: "preview".into(), area, windows: vec![window(9)?, window(7)?] }),
             Request::Place { id, frame } => {
                 placed.push((id, frame));
@@ -311,14 +485,38 @@ fn compare_honors_the_example_viewport_inside_the_work_area() -> Result<()> {
             assert!(frame.x >= area.x && frame.x + frame.width <= area.x + area.width);
             assert!(frame.y >= area.y && frame.y + frame.height <= area.y + area.height);
         }
-        if stacked {
+        if let Some(stacked) = stacked {
+            assert_eq!(before.y != after.y, stacked);
+        }
+        if before.y != after.y {
             let x = area.x + (area.width - before.width) / 2;
             assert_eq!((before.x, after.x), (x, x));
             assert!(before.y + before.height <= after.y);
         } else {
             assert!(before.x + before.width <= after.x);
         }
+        Ok(())
+    };
+    for (width, height, expected, stacked) in
+        [(360, 520, (360, 520), false), (904, 207, (904, 207), true), (1180, 360, (1180, 360), true), (1238, 385, (1238, 385), true), (1, 1, (320, 150), false), (16384, 16384, (614, 827), false)]
+    {
+        let fixture = Fixture { width: width.into(), height: height.into(), ..Fixture::default() };
+        check(area, &fixture, expected, Some(stacked))?;
     }
+
+    // Activity and Remote Desktop both used to open in their compact
+    // layouts even when the agent had checked a larger workspace.
+    for (w, h) in [(900, 540), (780, 520), (1280, 800), (1440, 900)] {
+        let fixture = Fixture { width: w.into(), height: h.into(), ..Fixture::default() };
+        let screen = comparison_screen(Some(example_size(&fixture)));
+        for (x, y) in [(184, 8), (8, 38)] {
+            let area = Frame { x, y, width: screen.width - x - 8, height: screen.height - y - 8 };
+            check(area, &fixture, (w, h), None)?;
+        }
+    }
+    let huge = comparison_screen(Some([65_535, 65_561]));
+    assert!(huge.width <= 3200 && huge.height <= 2000);
+    assert_eq!(comparison_screen(None), screens::Options::default());
     arrange([7, 9], None, |request| {
         let Request::Arrange { windows } = request else { anyhow::bail!("Expected two tiles.") };
         assert_eq!(windows, [Placement { id: 7, x: 0., y: 0., w: 0.5, h: 1. }, Placement { id: 9, x: 0.5, y: 0., w: 0.5, h: 1. }]);
@@ -340,20 +538,20 @@ pub fn selected(profile: &Profile, id: &str, draft_id: &str, selection: &Path) -
     let draft = otalk_tools::candidate(&registry, id, draft_id, base)?;
     let bytes = profile::read(selection, 8192)?;
     let mut fixture = crate::context::approved(profile, &live, &draft, &bytes)?;
-    let (program, dependencies) = otalk_tools::prepare_preview(&registry, &draft, &mut fixture)?;
+    let otalk_tools::PreparedPreview { program, dependencies, effective } = otalk_tools::PreparedPreview::new(&registry, &draft, &mut fixture)?;
     let saved = otalk_tools::candidate(&registry, id, draft_id, base)?;
     ensure!(saved.saved_stamp() == draft.saved_stamp() && saved == draft, "The draft changed. Review the selection again.");
-    let title = format!("{} (Private Preview)", live.base.manifest.name);
     let clock = fixture.clock;
     let size = otalk_kit::opening_size(&program);
+    let catalog = preview_catalog(&draft, &effective, &program)?;
     let key = format!("olo.otalk.preview.{}", profile.key);
-    let preview = otalk_kit::Desktop::new(&key, &title, move || {
+    let preview = otalk_kit::Desktop::new(&key, &live.base.manifest.name, move || {
         let (runtime, _) = otalk_check::interactive(program.clone(), &fixture, &dependencies)?;
         Ok(runtime)
     })
-    .assets(draft.effective()?.assets)
-    .preview()
-    .private(true)
+    .assets(effective.assets)
+    .preview_catalog(catalog)
+    .private_preview()
     .clock(clock)
     .size(size.0, size.1);
     // The approval and its record checks can outlast the compositor.
@@ -365,6 +563,35 @@ pub fn selected(profile: &Profile, id: &str, draft_id: &str, selection: &Path) -
 // The example describes the OTalk view. The kit also draws a menu in the client area.
 fn example_size(fixture: &Fixture) -> [i32; 2] {
     [fixture.width as i32, fixture.height as i32 + olo_kit::menu::BAR_HEIGHT as i32]
+}
+
+// The private desktop must fit the checked view twice. Otherwise a change
+// that depends on width can disappear when Compare opens. Leave room for
+// Deskbar on either axis, then use the actual work area and trims in arrange.
+fn comparison_screen(size: Option<[i32; 2]>) -> screens::Options {
+    use olo_kit::{metrics, palette::deco};
+    let mut options = screens::Options::default();
+    let Some([w, h]) = size else { return options };
+    let tiling = olo_protocol::TilingSettings::default();
+    let gap = tiling.gap as i32;
+    let margin = tiling.margin as i32 * 2;
+    let side = margin + metrics::DESKBAR_WIDTH as i32 + gap;
+    let top = margin + metrics::DESKBAR_ROW_HEIGHT as i32;
+    let width = w + 2 * deco::BORDER;
+    let height = h + 2 * deco::BORDER + deco::TAB_HEIGHT;
+    // Bound the buffers even for a maximum-size request. Keep the most
+    // example content, then choose the smaller of the two desktops.
+    let fit = |columns: i32, rows: i32| {
+        let x = (width * columns + side + gap * (columns - 1)).clamp(options.width, 3200);
+        let y = (height * rows + top + gap * (rows - 1)).clamp(options.height, 2000);
+        let view_w = w.min((x - side) / columns - 2 * deco::BORDER);
+        let view_h = h.min((y - top) / rows - 2 * deco::BORDER - deco::TAB_HEIGHT);
+        ((view_w * (view_h - olo_kit::menu::BAR_HEIGHT as i32), -(x * y)), x, y)
+    };
+    let (_, x, y) = fit(2, 1).max(fit(1, 2));
+    options.width = x;
+    options.height = y;
+    options
 }
 
 fn arrange(ids: [WindowId; 2], size: Option<[i32; 2]>, mut request: impl FnMut(Request) -> Result<Reply>) -> Result<()> {
@@ -516,19 +743,19 @@ pub(super) fn start_with_review(profile: &Profile, id: &str, draft_id: &str, rev
     profile::private(&root)?;
     let temp = tempfile::Builder::new().prefix("otalk-").rand_bytes(12).permissions(std::fs::Permissions::from_mode(0o700)).tempdir_in(&root)?;
     let name = temp.path().file_name().and_then(|p| p.to_str()).context("The preview needs a name.")?;
-    let before = capture(profile, &live, fixture.clone(), replay, "before", temp.path(), &cancel)?;
-    let after = capture(profile, &draft, fixture, replay, "after", temp.path(), &cancel)?;
+    let [(before, before_hash), (after, after_hash)] = capture_pair(profile, &live, &draft, fixture, replay, temp.path(), &cancel)?;
     if let Some(verify) = &guard {
         verify()?;
     } else {
         ensure!(profile.registry().status(id)?.revision == base, "The base changed. Request a fresh comparison.");
     }
     ensure!(!cancel.load(Ordering::Acquire), "Preview canceled.");
-    let display = screens::start(name, &screens::Options::default()).map_err(display_error)?;
+    let display = screens::start(name, &comparison_screen(size)).map_err(display_error)?;
     let identity = display.launch_identity();
     let open = (|| -> Result<[u32; 2]> {
         ensure!(!cancel.load(Ordering::Acquire), "Preview canceled.");
-        profile::export(&temp.path().join("screen.json"), &serde_json::to_vec(&identity)?)?;
+        let comparison = Comparison { identity, snapshots_blake3: Some([before_hash, after_hash]) };
+        profile::export(&temp.path().join("screen.json"), &serde_json::to_vec(&comparison)?)?;
         let exe = std::env::current_exe()?.into_os_string().into_string().map_err(|_| anyhow::anyhow!("Move otalk to a UTF-8 path."))?;
         let path = temp.path().to_str().context("Use a UTF-8 path for the profile.")?;
         let launch = |side: &str| display.run(&[exe.clone(), "_preview".into(), path.to_owned(), side.to_owned()]).map_err(display_error);
@@ -626,21 +853,22 @@ fn watch_effects(file: PathBuf, recorder: Recorder) -> Result<()> {
 }
 
 pub fn window(path: &Path, side: &str) -> Result<()> {
-    ensure!(matches!(side, "before" | "after"), "Choose a comparison window.");
+    let which = preview_side(side)?;
     let name = path.file_name().and_then(|p| p.to_str()).context("The screen has no name.")?;
     let session = screens::get(name).map_err(display_error)?;
+    let comparison = Comparison::read(path)?;
     ensure!(
-        session.launch_identity() == identify(path)?
+        session.launch_identity() == comparison.identity
             && session.running()
             && std::env::var("WAYLAND_DISPLAY").is_ok_and(|v| v == session.wayland_display)
             && std::env::var_os("OLO_SOCKET").as_deref() == Some(session.olo_socket.as_os_str()),
         "A preview runs only on the screen it was created for."
     );
-    let snapshot: Snapshot = serde_json::from_slice(&profile::read(&path.join(format!("{side}.json")), LIMIT)?)?;
-    let program = snapshot.source.compile()?;
+    let (mut snapshot, program) = comparison.snapshot(path, which)?;
+    let catalog = snapshot.catalog.take();
     let assets = pictures(&snapshot, &program, path, side)?;
     let dependencies = snapshot.dependencies.iter().map(Code::compile).collect::<Result<Vec<_>>>()?;
-    let clock = snapshot.clock()?;
+    let clock = snapshot.clock(which)?;
     // A large synthetic example must not allocate an equally large first buffer.
     let size = if snapshot.example.is_some() {
         let [width, height] = example_size(&snapshot.fixture);
@@ -651,14 +879,15 @@ pub fn window(path: &Path, side: &str) -> Result<()> {
     let file = path.join(format!("{side}-effects.json"));
     let instance = format!("olo.otalk.{name}.{side}");
     let title = snapshot.title.clone();
-    otalk_kit::Desktop::comparison(&instance, &title, move |stop| {
-        let (runtime, recorder, drafts) = snapshot.interactive(program.clone(), &dependencies, stop)?;
+    let preview = otalk_kit::Desktop::comparison(&instance, &title, move |stop| {
+        let (runtime, recorder, drafts) = snapshot.interactive(which, program.clone(), &dependencies, stop)?;
         watch_effects(file.clone(), recorder)?;
         Ok((runtime, drafts))
     })
     .assets(assets)
     .clock(clock)
-    .size(size.0, size.1)
-    .run();
+    .size(size.0, size.1);
+    let preview = if let Some(catalog) = catalog { preview.preview_catalog(catalog).comparison_side(which) } else { preview };
+    preview.run();
     Ok(())
 }

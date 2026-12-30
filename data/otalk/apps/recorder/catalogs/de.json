@@ -1,4 +1,7 @@
 {
+  "spec.recorder.tools": "Wählen Sie einen Bearbeitungsbereich. „Spuren“ blendet ihn aus. Beim Wechsel bleibt die Skalierung erhalten. Beim nächsten Öffnen sehen Sie wieder denselben Bereich.",
+  "spec.recorder.layout": "Unter „Voreinstellungen“ blenden Sie Zeitlineal, Markierungsfähnchen und Stereokanäle ein oder aus. Verschieben Sie die Wiedergabesteuerung über die Spuren oder blenden Sie die Bearbeitungsleiste aus.",
+  "spec.recorder.presets": "Wählen Sie unter „Voreinstellungen“ die Option „Neutral“, „Sprache“ oder „Außenaufnahme“. Passen Sie die Einstellungen unter „Effekte“ an und wenden Sie jeden Effekt auf den ausgewählten Tonabschnitt an.",
   "channels.label": "Stereokanäle getrennt anzeigen",
   "compressor.content": "Kompressor",
   "dialogue-tools.label": "Sprachwerkzeuge",

@@ -1,4 +1,10 @@
 {
+  "spec.databases.views": "‘Gegevens’ toont de records, ‘Schema’ de kolommen en ‘Query’ voert SQL uit. OTalk onthoudt de weergave. De systeemeigen database geeft de waarden in de rijen en je inloggegevens niet door aan OTalk.",
+  "spec.databases.return": "Kies ‘Vorige weergave’ om tussen de laatste twee weergaven te wisselen. In het menu ‘Weergave’ kun je een weergave vastzetten en er later naar terugkeren.",
+  "spec.databases.layout": "Kies in ‘Indeling’ voor ‘Gegevensinvoer’, ‘Schema nakijken’ of ‘Querywerkruimte’. Je kunt er ook hulpmiddelen verbergen, de afstand tussen de rijen aanpassen en de editor vergroten.",
+  "spec.databases.records": "‘Zoeken’ doorzoekt de hele tabel. Klik op een kolom om erop te sorteren. Dubbelklik op een cel om die te bewerken. Met ‘Plakken’ zet je de rijen in een transactie die je eerst kunt controleren.",
+  "spec.databases.schema": "Bekijk naast de kolommenlijst hoe de tabellen in SQL zijn gedefinieerd. ‘Relaties’ toont welke sleutels de tabellen verbinden. Met ‘Sleutel volgen’ open je de bijbehorende records.",
+  "spec.databases.sql": "Voer één opdracht of het geselecteerde deel van de SQL uit. Elk resultaat bewaart de query zodat je door de pagina’s kunt bladeren. ‘Plan’ laat zien welke tabellen SQLite doorzoekt en welke indexen het gebruikt.",
   "browser.name": "Database",
   "compact-rows.label": "Compacte rijen",
   "data-entry.label": "Gegevensinvoer",

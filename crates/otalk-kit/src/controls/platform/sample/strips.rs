@@ -10,6 +10,8 @@ pub(super) enum Mark {
     VectorTool(&'static str, &'static str, bool),
     BitmapTool(&'static str, &'static str, bool),
     Text(String),
+    /// A plain caption aligned with the text inside a field beneath it.
+    FieldLabel(String),
     Field(String),
     Entry(String),
     Hint(&'static str, &'static str),
@@ -35,7 +37,7 @@ impl Mark {
 
     fn width(&self) -> f32 {
         match self {
-            Self::Text(s) => measure(s) + 2. * m::TIGHT,
+            Self::Text(s) | Self::FieldLabel(s) => measure(s) + 2. * m::TIGHT,
             Self::Field(s) | Self::Entry(s) => (measure(s) + 2. * m::SPACING).max(48.),
             Self::Hint(..) => 48.,
             Self::Action(s) => (measure(s) + 2. * m::SPACING).max(42.),
@@ -74,12 +76,19 @@ impl Mark {
                 }
                 text(g, cell, glyph, center, true, ink);
             }
-            Self::Text(s) => {
-                text(g, cell, s, style::Align::Left, false, ink);
+            Self::Text(s) | Self::FieldLabel(s) => {
+                let area = if matches!(self, Self::FieldLabel(_)) { style::snap(g, cell.inset(px(1.))) } else { cell };
+                text(g, area, s, style::Align::Left, false, ink);
                 describe(g, cell, "Label", s, None);
             }
             Self::Action(s) => action(g, cell, p, s),
-            Self::NavigationAction(s) => action(g, cell, p, s.as_str()),
+            Self::NavigationAction(s) => {
+                use olo_kit::widgets::{ControlState, button_face};
+                let frame = style::snap(g, cell.inset(px(1.)));
+                button_face(g, frame, ControlState { enabled: true, ..Default::default() });
+                text(g, frame, s.as_str(), center, false, style::c(p.control_text));
+                describe(g, frame, "Button", s.as_str(), None);
+            }
             Self::Toggle(s, on) => toggle(g, cell, p, s, *on),
             Self::Field(s) | Self::Entry(s) => field(g, cell, p, s, None),
             Self::Hint(full, short) => field(g, cell, p, full, Some(short)),

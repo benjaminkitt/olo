@@ -388,7 +388,7 @@ impl Updater {
         let detail = if review.undo {
             tr!("Restore version {} and its layers in every window? Your documents stay in place.", review.to)
         } else {
-            tr!("Update all open windows from version {} to {}? You can restore the previous version from Change App.", review.from, review.to)
+            tr!("Update all open windows from version {} to {}? To go back later, right-click the app’s title tab and choose “{}”.", review.from, review.to, tr!("App Versions…"))
         };
         self.confirmation = Some(open_protected_alert_over(cx.window_id(), olo_kit::words::tr(title), "warning", &detail, &[button, "Cancel"], move |answer| {
             sender.send(Msg::Answer(epoch, answer == Some(0)));
@@ -411,7 +411,7 @@ impl Updater {
         self.working = true;
         let cancel = self.cancel.clone();
         let answer = self.review.as_ref().and_then(Review::answer);
-        cx.work(move || release.compare(host.as_ref(), &draft, answer, &cancel).map_err(|e| e.to_string()), Msg::Compared);
+        cx.work(move || release.compare(|| host.review_example(), &draft, answer, &cancel).map_err(|e| e.to_string()), Msg::Compared);
     }
 }
 
@@ -451,9 +451,9 @@ impl View for Updater {
                         self.error = false;
                         if let Some(review) = self.review.as_mut() {
                             review.description = if review.undo {
-                                tr!("Olo restored version {} and its layers. Choose Review Update in Change App to update again.", version)
+                                tr!("Olo restored version {} and its layers. To update again, right-click the app’s title tab and choose “{}”.", version, tr!("Review Update…"))
                             } else {
-                                tr!("All windows now use version {}. To restore version {}, choose App Versions in Change App.", version, review.from)
+                                tr!("All windows now use version {}. To restore version {}, right-click the app’s title tab and choose “{}”.", version, review.from, tr!("App Versions…"))
                             };
                         }
                         self.status = tr!("Your documents stayed open.").to_owned();
@@ -490,7 +490,7 @@ impl View for Updater {
                 match result {
                     Ok(desktops) => {
                         self.comparison = Some(comparison::Comparison::new(*desktops, self.epoch, cx));
-                        self.status = tr!("The comparison uses example data.").to_owned();
+                        self.status.clear();
                         self.error = false;
                     }
                     Err(error) => {

@@ -1,4 +1,7 @@
 {
+  "spec.draw.tools": "Para seleccionar varios objetos, mantén pulsada Mayús al hacer clic o arrastra el puntero. Usa «Organizar» para agruparlos y alinearlos. Draw recuerda las opciones de las herramientas, como «Cuadrado».",
+  "spec.draw.grid": "Draw recuerda por separado el ajuste a la cuadrícula y el ajuste inteligente. Las guías inteligentes alinean los bordes e igualan las distancias. En un mosaico estrecho, elige «Libre», «Cuadrícula», «Inteligente» o «Ambos».",
+  "spec.draw.layout": "En «Visualización» puedes ocultar la barra de herramientas, la paleta o la barra de estado. «Herramientas de diagrama» selecciona el conector y activa ambos ajustes. «Herramientas de curvas» selecciona la pluma y desactiva los ajustes.",
   "actions.name": "Herramientas de dibujo",
   "add-page.content": "Añadir página",
   "axis.label": "Horizontal o vertical",

@@ -12,5 +12,6 @@
   "layout-menu.label": "Indeling",
   "legends.label": "Legenda’s tonen",
   "navigation.label": "Navigatie tonen",
-  "show-pulse.label": "Netwerk- en CPU-grafieken"
+  "show-pulse.label": "Netwerk- en CPU-grafieken",
+  "spec.activity.layout": "Kies in ‘Indeling’ welke metingen je in ‘Overzicht’ ziet en welke knoppen en filters naast de proceslijst staan. Met ‘Indeling herstellen’ krijg je de oorspronkelijke instellingen terug."
 }

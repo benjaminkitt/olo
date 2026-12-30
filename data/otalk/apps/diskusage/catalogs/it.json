@@ -16,6 +16,7 @@
   "picker.name": "Volumi",
   "rescan.label": "Analizza di nuovo",
   "reset-display.label": "Ripristina vista",
+  "spec.diskusage.display": "In “Vista” scegli se mostrare gli anelli, l’elenco o entrambi. Puoi scegliere quanti anelli mostrare, visualizzare il numero di file, mettere l’elenco al primo posto o scegliere “Raccoglitore compatto”.",
   "start.label": "Analizza una cartella…",
   "stop.label": "Interrompi",
   "three.label": "Tre anelli",

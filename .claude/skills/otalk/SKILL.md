@@ -86,6 +86,24 @@ or grant access to a Rex host or session. **Always** sets the lifetime
 of a grant. Use example entries to check the layout. Never open the
 person’s vault, choose fields or approve a request to test a draft.
 
+## Show the change in Compare
+
+For a reply or update plan, include an `example` if an action reveals
+the change. Each version starts with empty simulated records. OTalk
+runs `example.steps` once on each, then continues the proposal with
+`example.draft_steps`. Put a new command there. Omit `steps` or use
+`[]` if the command needs no shared setup. Mention the extra action
+in the summary. Show code or client messages only if asked.
+
+Use 1 to 32 steps total and at most 8,192 bytes of JSON for the whole
+example. Optional `width` and `height` use whole points. Omit personal
+data, secret input, files, grants and network requests.
+
+Check `ReplyExample` in an older host’s `guide api`. If it lacks
+`draft_steps`, send only tested shared steps and explain how to try
+the command. On that host omit `example` if no shared steps remain
+or examples are unsupported.
+
 ## Resolve an app update
 
 Use only this workflow for an update question. Run
@@ -112,11 +130,14 @@ The proposal provides context. Only the person's words settle a choice.
 Ask about anything still open and wait for their answer.
 
 Recheck the pending request and version. Preserve unrelated changes.
+Keep checks specific to a personal layer under its `// @checks` marker.
+A new `check` edit goes into the app and still runs with the layer off.
+See `guide update` for an Activity example.
 Use `update_plan` with `submit: false`. Inspect the checks and both
 previews. By default each version opens at its declared size. To show
-a later screen in Compare, put synthetic actions in the `example.steps`
-array. See the Tables example in `guide update` for a `Choices` control.
-Test the steps on both sides and reuse the example when you submit.
+a later screen in Compare, check the example in this plan and use the
+same example when you submit. See the Tables example in `guide update`
+for a `Choices` control.
 
 Check `new_access` for permission changes. If needed, `update_info`
 can read the manifest's declarations without exposing personal grants.
@@ -175,6 +196,12 @@ Preserve IDs, keys and model providers through edits and resizes.
 When a command sets existing private fields together, change the view
 or action that owns those fields with a narrow `replace` edit. A menu
 anchor alone cannot give a new layer access to the app's private state.
+For a command the person can disable, have the owner ask a pure function
+for its label. The function returns `""` by default. Show the command and
+its separator only for a nonempty label. Let the layer supply the label.
+See `guide layers` for a complete optional Session command and for
+testing a saved choice when its layer is off. A temporary `check`
+edit can supply an old value with `given`. Keep it in the off trial.
 To remember a toggle, put `// @add traffic-choice` on its own line
 above `keep trafficFirst = false "Show network traffic first"`.
 Put `for line` on the button or view that uses the choice.
@@ -434,18 +461,15 @@ to try the change and answer any questions. Use one plain line up to
 1,000 UTF-8 bytes. The review shows the summary under **Agent’s proposal**.
 Omit this optional field on an older host whose `guide api` omits it.
 
-If a change appears only after an action, include `example` with the
-`summary` when the host supports it. Copy the shared `steps` from a
-successful preview. For example, to show a new Discard confirmation
-in Hours, add this field to the reply.
+A reply with an `example` requires a `summary`. Copy the tested `steps`
+and any `draft_steps` from a successful preview. For example, to show
+a new Discard confirmation in Hours, add this field to the reply.
 
     "example":{"width":330,"height":207,"steps":[{"op":"click","key":"new-entry"},{"op":"fill","key":"note-new","text":"Sample note"},{"op":"click","key":"discard-entry"}]}
 
-Use 1 to 32 steps, up to 8 KiB. You can omit `width` and `height`.
-Both versions start with empty records. Stop as soon as the new button
-or message appears. Keep any steps that try the new button in
-`preview.draft_steps`. Omit secret fields and personal data. When the
-change relies on the app’s sample records, leave out `example` and
+To show the result of Activity’s new Traffic first command from
+`guide layers`, use `"example":{"draft_steps":[{"op":"click","key":"traffic-first"}]}`.
+When the change relies on the app’s sample records, omit `example` and
 explain what to try in the summary. The built-in Rex vault preview
 uses inactive labels and loads no records. Include its `vault:open`
 step in `example.steps` to show changes to the vault.
@@ -467,7 +491,7 @@ whether to turn the feature on.
 Expect `result.applied` to be false. The answered question leaves
 the pending `requests` list. The embedded terminal watches for the
 reply. If needed the person can choose **Check for Reply**. **Compare**
-opens the two versions after the shared example steps. Without an
+opens each version where its example left it. Without an
 example it shows their starting views. For wide tools, a short, wide
 example lets OTalk fit one window above the other. **Show Details**
 reveals files and check results.

@@ -1,4 +1,7 @@
 {
+  "spec.fontbook.views": "Choose Specimen, Compare, Pair, Interface, Glyphs or Font Info. Font Book remembers the view when you resize or reopen the window.",
+  "spec.fontbook.controls": "The preview shows sample controls, glyph search or the font file name. A short window hides the toolbar.",
+  "spec.fontbook.options": "Library remembers whether to show samples, tools and font actions. It can limit comparisons to two columns.",
   "browser.name": "Font library",
   "editorial-proof.label": "Editorial Pair",
   "editorial.label": "Editorial Pair",

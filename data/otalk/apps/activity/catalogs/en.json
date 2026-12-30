@@ -12,5 +12,6 @@
   "layout-menu.label": "Layout",
   "legends.label": "Show Legends",
   "navigation.label": "Show Navigation",
-  "show-pulse.label": "Network and CPU Graphs"
+  "show-pulse.label": "Network and CPU Graphs",
+  "spec.activity.layout": "In Layout, choose the readings for Overview and which controls appear beside the process list. Reset Layout restores the original choices."
 }

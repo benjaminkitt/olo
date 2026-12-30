@@ -1,4 +1,8 @@
 {
+  "spec.compare.mode": "Kies ‘Bestanden’, ‘Mappen’ of ‘Afbeeldingen’. Compare onthoudt je keuze als de werkbalk plaatsmaakt voor een menu en als je de app opnieuw opent.",
+  "spec.compare.views": "Bewerk je werkkopieën, voeg ze samen of bekijk alle verschillen in één overzicht met ‘Gecombineerd’. Kies voor afbeeldingen ‘Naast elkaar’, ‘Onthul’, ‘Over elkaar’, ‘Wissel’ of ‘Verschil’.",
+  "spec.compare.layout": "Zet via ‘Indeling’ de twee tekstvensters of afbeeldingen onder elkaar en het samenvoegresultaat boven de bronnen. Met ‘Volgende weergave’ doorloop je de weergaven voor tekst of afbeeldingen.",
+  "spec.compare.controls": "Verberg de hulpmiddelen, bronnen of navigatie via ‘Indeling’. Met ‘Indeling herstellen’ haal je de bediening terug en behoud je de huidige weergave.",
   "comparison.name": "Vergelijking",
   "image-view.name": "Beeldweergave",
   "image-view.options.0": "Naast elkaar",

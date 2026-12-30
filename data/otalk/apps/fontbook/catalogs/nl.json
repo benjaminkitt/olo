@@ -1,4 +1,7 @@
 {
+  "spec.fontbook.views": "Kies ‘Letterproef’, ‘Vergelijken’, ‘Combineren’, ‘Interface’, ‘Gliefen’ of ‘Lettertype-info’. Font Book onthoudt de weergave als je de venstergrootte wijzigt of het venster opnieuw opent.",
+  "spec.fontbook.controls": "Het voorbeeld toont bedieningselementen om uit te proberen, een zoekveld voor gliefen of de bestandsnaam van het lettertype. In een laag venster verdwijnt de werkbalk.",
+  "spec.fontbook.options": "‘Bibliotheek’ onthoudt of je voorbeelden, gereedschap en lettertypeacties wilt zien. Je kunt er vergelijkingen ook beperken tot twee kolommen.",
   "browser.name": "Lettertypebibliotheek",
   "editorial-proof.label": "Kop en tekst",
   "editorial.label": "Kop en tekst",

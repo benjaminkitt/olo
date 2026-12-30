@@ -93,6 +93,18 @@ fn archived_workspaces_can_upgrade_and_rollback_without_trusting_a_modified_sour
             let registry = Registry::new(folder.path());
             let current = demo(id)?;
             assert_eq!(current.manifest.version, latest(id));
+            // A direct jump can include changes absent from the notes for
+            // the last release. A missing key in all catalogs evades parity checks.
+            let english = current.release_notes(&previous, "en");
+            for name in current.files.keys() {
+                if let Some(code) = name.strip_prefix("catalogs/").and_then(|n| n.strip_suffix(".json")).filter(|&code| code != "en") {
+                    let notes = current.release_notes(&previous, code);
+                    assert_eq!(notes.len(), english.len(), "{id} {version} in {code}");
+                    for (text, note) in english.iter().zip(notes) {
+                        assert_ne!(text, &note, "An English update note reached {id} {version} in {code}");
+                    }
+                }
+            }
             for (version, op) in [(&previous, "install"), (&current, "update")] {
                 registry.activate(&registry.propose(version.clone())?, op, proof)?;
                 let installed = registry.edit(id)?;

@@ -33,6 +33,7 @@
   "seconds.content": "초",
   "settings.name": "스크린샷 설정",
   "show-recording.label": "녹화 버튼 표시",
+  "spec.screenshot.presets": "‘프리셋’을 선택하면 화면을 캡처하지 않고 설정만 바뀝니다. ‘녹화…’ 버튼을 표시하거나 숨기고 캡처 상태를 표시할 위치를 선택할 수 있습니다.",
   "status-below.label": "설정 아래에 상태 표시",
   "suggestion.label": "제안된 이름 사용",
   "window-preset.label": "테두리가 있는 창"

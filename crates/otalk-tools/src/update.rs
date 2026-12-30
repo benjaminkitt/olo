@@ -13,7 +13,7 @@ use otalk_package::{Choice, Conflict, Draft, Package, Proposal, Registry};
 use serde_json::{Value, json};
 
 use crate::{
-    Edit, UpdateChoice, UpdateSide, changes, inspect, requests,
+    Edit, PreviewSide, UpdateChoice, UpdateSide, changes, inspect, requests,
     trial::Trial,
     validation::{self, Imports},
 };
@@ -228,20 +228,16 @@ fn check(trial: &Trial<'_>, live: &Draft, draft: &Draft, incoming: &Package, exa
     validation::require_pass(&report)?;
     let (before, after) = if let Some(example) = example {
         let fixture = example.fixture()?;
-        let run = |side, program, dependencies: &[_]| {
-            otalk_check::preview_example_with(program, &fixture, &example.steps, dependencies, trial.cancel.clone()).map_err(|error| {
-                let Some(step) = error.downcast_ref::<otalk_check::PreviewStepError>() else { return error };
-                let position = crate::PreviewPosition { side, list: crate::PreviewList::Steps, index: step.index };
-                error.context(position)
-            })
+        let run = |side: PreviewSide, program, dependencies: &[_]| {
+            otalk_check::preview_example_with(program, &fixture, &example.sequence(side), dependencies, trial.cancel.clone()).map_err(|error| side.step_error(example.steps.len(), error))
         };
-        (run(crate::PreviewSide::Before, old, &old_imports.programs)?, run(crate::PreviewSide::After, program, &imports.programs)?)
+        (run(PreviewSide::Before, old, &old_imports.programs)?, run(PreviewSide::After, program, &imports.programs)?)
     } else {
         let mut fixture = Fixture { clock: otalk_examples::CLOCK_MS, seed: otalk_examples::SEED, timezone: otalk_examples::ZONE.into(), ..Fixture::default() };
         if matches!(draft.base.manifest.id.as_str(), "hours" | "billing") {
             fixture.rows = otalk_examples::Profile::Atlas.rows()?;
         }
-        // Without shared steps each app opens at its own declared size.
+        // Without a saved example each app opens at its own declared size.
         fixture.width = old.about.width;
         fixture.height = old.about.height;
         let before = otalk_check::preview_with(old, &fixture, &[], &old_imports.programs, trial.cancel.clone())?;

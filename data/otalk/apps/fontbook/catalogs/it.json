@@ -1,4 +1,7 @@
 {
+  "spec.fontbook.views": "Scegli “Campione”, “Confronta”, “Abbina”, “Interfaccia”, “Glifi” o “Informazioni”. Font Book ricorda la vista quando ridimensioni o riapri la finestra.",
+  "spec.fontbook.controls": "L’anteprima mostra comandi di esempio, la ricerca dei glifi o il nome del file del carattere. Nelle finestre basse la barra degli strumenti resta nascosta.",
+  "spec.fontbook.options": "“Libreria” ricorda se mostrare gli esempi, gli strumenti e le azioni sui caratteri. Puoi anche limitare i confronti a due colonne.",
   "browser.name": "Libreria caratteri",
   "editorial-proof.label": "Titolo e testo",
   "editorial.label": "Titolo e testo",

@@ -6,5 +6,7 @@
   "keep-view.label": "Mantener esta vista",
   "layout-menu.label": "Diseño",
   "show-inspection.label": "Mostrar herramientas de inspección",
-  "show-space.label": "Mostrar espacio libre"
+  "show-space.label": "Mostrar espacio libre",
+  "spec.tracker.options": "«Mantener esta vista» vuelve a abrir la vista actual. «Navegador compacto» oculta «Adelante». Ambas opciones están en «Diseño».",
+  "spec.tracker.status": "En «Diseño» puedes mostrar la cantidad de elementos seleccionados y el espacio libre. En mosaicos estrechos se sigue mostrando la cantidad de elementos."
 }

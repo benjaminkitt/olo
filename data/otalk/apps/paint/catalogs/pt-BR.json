@@ -1,4 +1,7 @@
 {
+  "spec.paint.tools": "Use o retângulo, a elipse ou o laço para selecionar uma área ou selecione pixels de cores semelhantes. Mova a seleção ou transforme a área selecionada pelo menu “Editar”. Pressione Escape para limpar a seleção.",
+  "spec.paint.width": "“Largura” define o diâmetro dos traços, da borracha e do carimbo de clonagem. A ferramenta “Pixel” sempre pinta um pixel. O Paint lembra a ferramenta e a largura.",
+  "spec.paint.layout": "Em “Predefinições”, mostre ou oculte a caixa de ferramentas, os atalhos de edição e as cores acima de “Camadas”. As opções mudam conforme a ferramenta selecionada.",
   "brush-presets.name": "Pincéis predefinidos",
   "canvas.name": "Imagem",
   "erase-menu.label": "Borda nítida",

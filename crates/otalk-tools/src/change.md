@@ -215,19 +215,33 @@ language. Use a single plain line of at most 1,000 UTF-8 bytes.
 Verify that `result.applied` is false.
 The question leaves the pending `requests` list after a reply.
 
-If a shared action reveals the change, copy the successful preview’s
-`steps` into `example`. OTalk runs them on both versions for the
-review. For a new Discard confirmation in Hours, a reply could be
+If an action reveals the change, include a checked `example` and a
+`summary`. OTalk starts each version with empty records, runs
+`example.steps` once on both, then continues the proposal with
+`example.draft_steps`.
+For a new Discard confirmation in Hours, a reply could be
 
     {"version":1,"id":"explain","op":"reply","app":"hours","base":"$base","request":"$request","draft":"$draft","summary":"Start an entry, write a note and choose Discard. Keep Editing returns to the note.","example":{"width":330,"height":207,"steps":[{"op":"click","key":"new-entry"},{"op":"fill","key":"note-new","text":"Sample note"},{"op":"click","key":"discard-entry"}]}}
 
-Use a summary and 1 to 32 shared steps. The example can include
-`width` and `height` in points for the app view, excluding the menu.
-On a separate screen, Compare adjusts the size only when both windows
-need more room or the example is smaller than the window minimum.
-The example must fit in 8 KiB and starts with empty records. Keep
-personal data, secret fields and `draft_steps` out of the reply. Omit
-`example` to show the app’s usual opening sample.
+To show the result of a new command, put it in `draft_steps` and
+mention it in the summary. For the Traffic first layer in `guide layers`,
+preview the click first. If both views and their effects look right,
+send the same example. With no shared setup, omit `example.steps` or
+use `[]`.
+
+    {"version":1,"id":"traffic-view","op":"preview","app":"activity","base":"$base","draft":"$draft","steps":[],"draft_steps":[{"op":"click","key":"traffic-first"}]}
+    {"version":1,"id":"traffic-reply","op":"reply","app":"activity","base":"$base","request":"$request","draft":"$draft","summary":"Compare turns on Traffic first in the proposal so you can see network activity and memory use. Choose Layout ▸ Traffic first to switch back.","example":{"draft_steps":[{"op":"click","key":"traffic-first"}]}}
+
+Use 1 to 32 steps total and at most 8,192 bytes of JSON for the whole
+example. Keep personal data, secret input, files, permission requests
+and network access out of it. Optional `width` and `height` set the
+app view in whole points from 1 to 16,384, excluding the menu. Compare
+may adjust the size to fit both windows or meet their minimum size.
+
+On an older host, check `ReplyExample` in `guide api`. If it lacks `draft_steps`,
+send only checked shared steps and explain how to try the new command.
+Omit `example` if unsupported, if no steps remain or if the change needs
+the usual sample records. Show code only on request.
 
 To explain how to turn off a personal layer, name the layer and give
 the menu path. Right-click the title tab, choose **Change App ▸

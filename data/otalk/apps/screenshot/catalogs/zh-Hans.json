@@ -33,6 +33,7 @@
   "seconds.content": "秒",
   "settings.name": "截图设置",
   "show-recording.label": "显示录制按钮",
+  "spec.screenshot.presets": "选择预设只会更改设置，不会立即截图。你可以显示或隐藏“录制”按钮，也可以选择截图状态的显示位置。",
   "status-below.label": "在设置下方显示状态",
   "suggestion.label": "使用建议名称",
   "window-preset.label": "带边框的窗口"

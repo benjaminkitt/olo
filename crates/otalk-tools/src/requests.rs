@@ -64,7 +64,8 @@ impl CheckedReply {
 }
 
 pub(crate) fn check_example(example: &crate::ReplyExample) -> Result<()> {
-    ensure!((1..=32).contains(&example.steps.len()) && serde_json::to_vec(example)?.len() <= 8192, "Choose 1 to 32 shared preview steps within 8 KiB.");
+    let count = example.steps.len() + example.draft_steps.len();
+    ensure!((1..=32).contains(&count) && serde_json::to_vec(example)?.len() <= 8192, "Choose 1 to 32 preview steps in total and keep the example within 8 KiB.");
     Ok(())
 }
 

@@ -46636,7 +46636,7 @@ Comparando “{}” · {} MiB
 Constraints
 Restrições
 
-Copied {}
+Copied {} in Font Book
 {} copiado
 
 Copy Row
@@ -51127,8 +51127,8 @@ Abrir consulta do resultado
 Open a SQLite database to run queries and review changes.
 Abra um banco de dados SQLite para executar consultas e revisar alterações.
 
-All windows now use version {}. To restore version {}, choose App Versions in Change App.
-Todas as janelas agora usam a versão {}. Para restaurar a versão {}, escolha “Versões do app” em “Alterar app”.
+All windows now use version {}. To restore version {}, right-click the app’s title tab and choose “{}”.
+Todas as janelas agora usam a versão {}. Para restaurar a versão {}, clique com o botão direito no título da janela do app e escolha “{}”.
 
 App Update
 Atualização do app
@@ -51196,8 +51196,8 @@ Olo mesclou alterações em linhas diferentes de {}. Confira o resultado antes d
 Olo found local source edits. Review how they combine with the update.
 O Olo encontrou alterações locais no código-fonte. Confira como elas se combinam com a atualização.
 
-Olo restored version {} and its layers. Choose Review Update in Change App to update again.
-O Olo restaurou a versão {} e suas camadas. Para atualizar novamente, escolha “Revisar atualização” em “Alterar app”.
+Olo restored version {} and its layers. To update again, right-click the app’s title tab and choose “{}”.
+O Olo restaurou a versão {} e suas camadas. Para atualizar novamente, clique com o botão direito no título da janela do app e escolha “{}”.
 
 Open Edit Source to see the whole file.
 Escolha “Editar código-fonte” para ver o arquivo inteiro.
@@ -51292,8 +51292,8 @@ Testar camada
 Update App?
 Atualizar o app?
 
-Update all open windows from version {} to {}? You can restore the previous version from Change App.
-Atualizar todas as janelas abertas da versão {} para a {}? Você pode restaurar a versão anterior em “Alterar app”.
+Update all open windows from version {} to {}? To go back later, right-click the app’s title tab and choose “{}”.
+Atualizar todas as janelas abertas da versão {} para a {}? Para voltar à versão anterior, clique com o botão direito no título da janela do app e escolha “{}”.
 
 Update to version {}
 Atualizar para a versão {}
@@ -51352,8 +51352,8 @@ Colar como imagem
 Agent’s proposal
 Proposta do agente
 
-Answer the agent’s questions in the terminal. You can close this review and return to it from Change App.
-Responda às perguntas do agente no terminal. Você pode fechar esta revisão e retomá-la em “Alterar app”.
+Answer the agent’s questions in the terminal. To reopen this review, right-click the app’s title tab and choose “{}”.
+Responda às perguntas do agente no terminal. Para retomar esta revisão, clique com o botão direito no título da janela do app e escolha “{}”.
 
 Ask an Agent…
 Consultar um agente…
@@ -51896,6 +51896,9 @@ Inconclusivo
 
 OTalk tried the same steps in both versions with sample data.
 O OTalk testou as mesmas etapas nas duas versões com dados de exemplo.
+
+OTalk tried extra steps in the proposed version using sample data.
+O OTalk testou etapas adicionais na versão proposta com dados de exemplo.
 
 Base app
 App base
@@ -52662,3 +52665,40 @@ Este cofre não está mais disponível. Confira a lista de cofres e tente novame
 
 Passwords couldn’t sync these changes because two items have the same ID.
 O Passwords não conseguiu sincronizar estas alterações porque dois itens têm o mesmo ID.
+
+Private Preview
+Prévia privada
+
+Open Private Preview
+Abrir prévia privada
+
+Copy fields from {n} records into a private preview of “{}”?
+one: Copiar os campos de {n} registro para uma prévia privada de “{}”?
+other: Copiar os campos de {n} registros para uma prévia privada de “{}”?
+
+Draft {}
+Rascunho {}
+
+OTalk links only
+apenas vínculos
+
+Only this draft runs. The isolated window keeps the copy in memory until you close it. It uses local IDs and sample text. It sends nothing and saves no changes.
+Apenas este rascunho é executado. A janela isolada mantém a cópia na memória até você fechá-la. Ela usa IDs locais e texto de exemplo. Não envia nada nem salva alterações.
+
+Apply this mapping to “{}”? It changes which records the app uses. Review access separately.
+Aplicar este mapeamento a “{}”? Ele altera quais registros o app usa. Revise o acesso separadamente.
+
+Apply Mapping
+Aplicar mapeamento
+
+OTalk update billing · In wide, short windows, Previous and Next stay above the list. Billing groups entries by start week, 100 per page. Clear or finish the draft to switch weeks.
+Em janelas largas e baixas, “Anterior” e “Próximo” ficam acima da lista. O Billing agrupa os lançamentos pela semana em que começaram, com 100 por página. Para mudar de semana, limpe ou conclua o rascunho.
+
+OTalk update fieldbook · The calendar marks saved outings. Enter a site to see its dates. Press Alt+Down in Date, move with the arrow keys and press Enter. Escape cancels.
+O calendário marca as saídas de campo salvas. Digite o local para ver as datas das visitas. Em “Data”, pressione Alt+Down, escolha o dia com as setas e pressione Enter. Para cancelar, pressione Escape.
+
+OTalk update fieldbook · Correct the species, count or note in place. If the saved sighting has changed, Fieldbook keeps your draft and disables Save Changes and Remove.
+Corrija a espécie, a contagem ou a anotação no próprio registro. Se a observação salva mudou, o Fieldbook mantém seu rascunho e desativa “Salvar alterações” e “Remover”.
+
+OTalk update fieldbook · Press Ctrl+N for a new sighting. Press Enter in a field or Ctrl+S in a visible form to save.
+Pressione Ctrl+N para registrar uma nova observação. Para salvar, pressione Enter em um campo ou Ctrl+S com o formulário visível.

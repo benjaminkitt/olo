@@ -16,6 +16,7 @@
   "picker.name": "Volumes",
   "rescan.label": "Réanalyser",
   "reset-display.label": "Réinitialiser l’affichage",
+  "spec.diskusage.display": "Dans « Affichage », choisissez les anneaux, la liste ou les deux. Réglez le nombre d’anneaux, affichez le nombre de fichiers, placez la liste en premier ou choisissez « Collecteur compact ».",
   "start.label": "Analyser un dossier…",
   "stop.label": "Arrêter",
   "three.label": "Trois anneaux",

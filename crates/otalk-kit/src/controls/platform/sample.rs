@@ -1,12 +1,15 @@
 //! A preview can show how a proposed set of parts fits together without
-//! mounting an editor. Only drawing instructions survive this conversion.
-//! There are no callbacks, document handles or service requests in a sample.
+//! mounting an editor. The drawings hold no callbacks, document handles
+//! or service requests. A comparison can put the simulated app's section
+//! chooser beside the drawing.
 
+mod activity;
 mod compare;
 mod databases;
 mod draw;
 mod fontbook;
 mod inspectors;
+mod login;
 mod paint;
 mod recorder;
 mod strips;
@@ -30,12 +33,14 @@ type Rect = Bounds<Pixels>;
 enum Piece {
     Stack(bool, Vec<Self>),
     Strip(Vec<Mark>),
+    Bar(Vec<Mark>),
     Toolbar { labels: Vec<&'static str>, menu: bool },
     Options(Vec<Mark>),
     Rail(Vec<Mark>),
-    Navigation(Vec<Section>, Section),
+    Navigation(Vec<Section>, Section, Option<u16>),
     RexNavigator(Vec<Detail>),
     Tiles(usize, Vec<Self>),
+    MonitorPage(Box<Self>),
     Panel(Vec<Detail>, u16),
     Art(Scene),
 }
@@ -52,11 +57,12 @@ enum Scene {
     Specimen(fontbook::Preview),
     Folder(bool),
     Processes(usize),
-    Reading(&'static str, String, bool, Vec<&'static str>),
+    Facts(olo_activity::ExampleDetail),
+    Reading(&'static str, String, bool, Vec<&'static str>, Option<activity::Tile>),
     Disk,
     Usage,
     Desktop,
-    Login,
+    Login(login::Preview),
     Console,
     Vault { source: bool, rex: bool },
 }
@@ -102,6 +108,10 @@ fn label(n: &Node) -> &'static str {
 }
 
 fn reading(keys: &[&str], plot: bool) -> Scene {
+    reading_with_tile(keys, plot, None)
+}
+
+fn reading_with_tile(keys: &[&str], plot: bool, tile_info: Option<activity::Tile>) -> Scene {
     let tile = keys.first().copied().unwrap_or("CPU");
     let keys = match tile {
         "CPU" => &["cpu", "cpu-system", "cpu-iowait"][..],
@@ -123,7 +133,7 @@ fn reading(keys: &[&str], plot: bool) -> Scene {
             "psi-io" | "psi-io-full" => tr("I/O pressure"),
             _ => tr("Activity"),
         };
-        return Scene::Reading(name, tr("Unavailable").into(), false, vec![]);
+        return Scene::Reading(name, tr("Unavailable").into(), false, vec![], None);
     };
     let mut value = main.values[60];
     let name = match main.key {
@@ -152,7 +162,11 @@ fn reading(keys: &[&str], plot: bool) -> Scene {
         _ => tr(main.name),
     };
     let sources = keys.iter().take(8).filter_map(|&k| example_series(k).map(|s| s.key)).collect();
-    Scene::Reading(name, main.format(value), plot, sources)
+    Scene::Reading(name, main.format(value), plot, sources, tile_info)
+}
+
+fn navigation_width(n: &Node) -> f32 {
+    n.children.iter().take(256).find(|part| part.kind == "MonitorNavigation" && visible(part)).and_then(|part| part.number("width")).unwrap_or(olo_activity::SIDEBAR_WIDTH).clamp(132., 296.)
 }
 
 fn navigation(n: &Node) -> Piece {
@@ -161,7 +175,10 @@ fn navigation(n: &Node) -> Piece {
     if let Some(names) = n.props.get("sections").and_then(Value::as_array) {
         order.sort_by_key(|s| names.iter().take(32).position(|v| v.as_str().is_some_and(|k| k.eq_ignore_ascii_case(s.name()))).unwrap_or(usize::MAX));
     }
-    Piece::Navigation(order, selected)
+    // A ReadingGrid has the same wide sidebar and narrow layout as Overview.
+    // Keep the legacy browser's compact navigator in the small gallery.
+    let width = n.children.iter().take(256).any(|part| part.kind == "ReadingGrid" && visible(part)).then(|| navigation_width(n) as u16);
+    Piece::Navigation(order, selected, width)
 }
 
 // The older browser supplies a section and an order, with no child parts.
@@ -169,33 +186,24 @@ fn browser(n: &Node) -> Piece {
     let side = navigation(n);
     let card = |key: &str| Piece::Art(reading(&[key], true));
     let processes = || Piece::Art(Scene::Processes(6));
+    let detail = |names: &[&str]| names.iter().filter_map(|name| activity::detail(name).map(Piece::Art)).collect();
     let body = match n.string("section") {
-        "Processes" | "Supervisor" => vec![processes()],
-        "Memory" => vec![card("Memory"), card("cached")],
-        "CPU" => vec![card("CPU"), card("cpu-user"), card("load")],
-        "Network" => vec![card("Network"), processes()],
-        "Disks" => vec![card("Disks"), card("disk-write")],
-        "GPU" => vec![card("GPU"), card("gpu-memory"), processes()],
-        "Sensors" => vec![card("battery"), card("temperature")],
+        "Processes" => vec![processes()],
+        "Supervisor" => detail(&["SupervisorStatus", "SupervisorFindings", "BackgroundJobs"]),
+        "Displays" => detail(&["DisplayFrames", "FrameCapture"]),
+        "Inputs" => detail(&["PointerReports", "TouchpadReports", "InputCounts"]),
+        "AI" => detail(&["CommandSuggestions", "SuggestionLatency", "SuggestionTraining"]),
+        "System" => detail(&["ComputerInfo", "ResourcePressure", "KernelSettings"]),
         "Graphs" => vec![card("CPU"), card("Memory"), card("Network")],
-        "Displays" | "Inputs" | "AI" | "System" => vec![Piece::Art(fact(n.string("section")))],
+        "CPU" => detail(&["ProcessorUse", "ProcessorCores", "SystemLoad"]),
+        "Memory" => detail(&["MemoryUse", "CompressedSwap", "MemoryPressure", "MemoryCounters"]),
+        "Disks" => detail(&["DriveActivity", "VolumeSpace", "StoragePressure"]),
+        "Network" => detail(&["NetworkLinks", "NetworkPrograms", "NetworkConnections"]),
+        "GPU" => detail(&["GraphicsLoad", "GraphicsReadings", "GraphicsPrograms"]),
+        "Sensors" => detail(&["BatteryLevel", "FanSpeeds", "SensorReadings"]),
         _ => vec![Piece::Tiles(3, ["CPU", "Memory", "Network", "Disks", "GPU", "Sensors"].map(card).into()), processes()],
     };
-    Piece::Stack(true, vec![side, Piece::Stack(false, body)])
-}
-
-fn fact(key: &str) -> Scene {
-    let (name, value) = match key {
-        "Displays" => (tr("Display"), "60 Hz"),
-        "Inputs" => (tr("Input"), "998/s"),
-        "AI" => (tr("Latency"), "16 ms"),
-        "IdleStates" => (tr("Idle"), "62%"),
-        "MemoryPressure" => (tr("Memory pressure"), "0.4%"),
-        "FanSpeeds" => (tr("Sensors"), "1120 rpm"),
-        "SupervisorStatus" => (tr("Supervisor"), tr("On")),
-        _ => (tr("Computer"), "Olo"),
-    };
-    Scene::Reading(name, value.to_owned(), false, vec![])
+    Piece::Stack(true, vec![side, activity::page(body)])
 }
 
 struct Layout<'a> {
@@ -238,6 +246,8 @@ impl Layout<'_> {
             "FolderCount" => Mark::Text("4".into()),
             "FolderFreeSpace" => Mark::Text("48 GB".into()),
             "ProcessSearch" => Mark::Text(tr("Search").into()),
+            "ProcessFilters" => Mark::Group(["Everyone", "Any State", "All Kinds"].map(|name| Mark::Field(tr(name).into())).into()),
+            "ProcessTree" => Mark::Toggle(tr("Tree"), false),
             "InspectProcess" => Mark::Text(tr("Inspect").into()),
             "QuitProcess" => Mark::Text(tr("Quit").into()),
             "ForceQuitProcess" => Mark::Text(tr("Force Quit").into()),
@@ -288,7 +298,7 @@ impl Layout<'_> {
             }
             "FolderView" | "FolderItems" => Scene::Folder(self.mode == "icons"),
             "RemoteScreen" | "RemoteDisplay" | "CapturePreview" => Scene::Desktop,
-            "DisplayLogin" => Scene::Login,
+            "DisplayLogin" => Scene::Login(login::Preview::new(n, self.root)),
             "TerminalLayout" => return Some(vault::workspace(n)),
             "VaultModel" | "RexVault" => return Some(vault::example(n)),
             "VolumePicker" | "UsageRings" | "UsageMap" => Scene::Disk,
@@ -299,32 +309,21 @@ impl Layout<'_> {
                 0 => 6,
                 r => r.min(12),
             }),
-            "ProcessList" | "SupervisorFindings" | "BackgroundJobs" | "NetworkPrograms" | "GraphicsPrograms" => Scene::Processes(8),
-            "ResourceValue" | "ResourceTile" => reading(&[n.string("source")], kind == "ResourceTile" && n.props.get("graph").is_none_or(|g| g != false)),
+            "ProcessList" => Scene::Processes(olo_activity::EXAMPLE_PROCESSES.len()),
+            "ResourceValue" => reading(&[n.string("source")], false),
+            "ResourceTile" => {
+                let enabled = |key: &str| !n.props.contains_key(key) || n.flag(key);
+                let source = n.string("source");
+                let tile = activity::Tile::new(source, enabled("caption"), enabled("legend"));
+                reading_with_tile(&[source], enabled("graph"), tile)
+            }
             "ResourceGraph" => {
                 let keys = n.props.get("sources").and_then(Value::as_array).into_iter().flatten().take(8).filter_map(Value::as_str).collect::<Vec<_>>();
                 reading(&keys, true)
             }
-            "ProcessorUse" => reading(&["CPU"], true),
-            "ProcessorCores" => reading(&["cpu0", "cpu1", "cpu2", "cpu3"], true),
             "GraphCollection" => return group(["CPU", "Memory", "Network"].map(|s| Piece::Art(reading(&[s], true))).into(), false),
-            "MemoryUse" => reading(&["Memory"], true),
-            "MemoryCounters" => reading(&["cached"], false),
-            "NetworkLinks" | "NetworkConnections" => reading(&["Network"], true),
-            "DriveActivity" | "VolumeSpace" => reading(&["Disks"], true),
-            "ProcessorSpeeds" => reading(&["cpu-freq"], false),
-            "SystemLoad" => reading(&["load"], false),
-            "CompressedSwap" => reading(&["swap"], false),
-            "StoragePressure" => reading(&["psi-io"], false),
-            "GraphicsLoad" => reading(&["GPU"], true),
-            "GraphicsReadings" => reading(&["gpu-memory"], false),
-            "DisplayFrames" | "FrameCapture" => fact("Displays"),
-            "PointerReports" | "TouchpadReports" | "InputCounts" => fact("Inputs"),
-            "CommandSuggestions" | "SuggestionLatency" | "SuggestionTraining" => fact("AI"),
-            "SensorReadings" => reading(&["temperature"], true),
-            "BatteryLevel" => reading(&["battery"], true),
-            "ResourcePressure" => reading(&["psi-cpu"], false),
-            "ComputerInfo" | "KernelSettings" | "SupervisorStatus" | "FanSpeeds" | "MemoryPressure" | "IdleStates" => fact(kind),
+            // The example GPU exposes only its memory counter.
+            "GraphicsReadings" if n.props.get("memory").is_some_and(|v| v == false) => return None,
             "VectorPalette" | "BitmapToolbox" => {
                 let tools = children().take(32).filter_map(|child| self.mark(child)).collect::<Vec<_>>();
                 return (!tools.is_empty()).then_some(Piece::Rail(tools));
@@ -341,6 +340,11 @@ impl Layout<'_> {
                 return (!cells.is_empty()).then_some(Piece::Tiles(cols, cells));
             }
             _ => {
+                if self.root.kind == "MonitorModel"
+                    && let Some(scene) = activity::detail(kind)
+                {
+                    return Some(Piece::Art(scene));
+                }
                 if let Some(m) = self.mark(n) {
                     let mut marks = Vec::new();
                     m.append(&mut marks);
@@ -403,16 +407,30 @@ impl Layout<'_> {
                         parts.push(part)
                     }
                 }
-                if matches!(kind, "MonitorModel" | "ComparisonArea") && parts.len() > 1 {
+                if (kind == "MonitorModel" && !parts.is_empty()) || (kind == "ComparisonArea" && parts.len() > 1) {
+                    let column = |items| if kind == "MonitorModel" { activity::page(items) } else { Piece::Stack(false, items) };
                     if let Some(index) = parts.iter().position(|part| matches!(part, Piece::Panel(..) | Piece::Navigation(..))) {
                         let side = parts.remove(index);
-                        let column = Piece::Stack(false, parts);
-                        return group(if index == 0 { vec![side, column] } else { vec![column, side] }, true);
+                        if parts.is_empty() {
+                            return Some(side);
+                        }
+                        let body = column(parts);
+                        return group(if index == 0 { vec![side, body] } else { vec![body, side] }, true);
                     }
-                    return group(parts, false);
+                    return Some(column(parts));
                 }
                 if parts.len() == 1 {
-                    return parts.pop();
+                    let part = parts.pop()?;
+                    if matches!(kind, "FolderNavigator" | "FolderStatus" | "ProcessTools" | "ProcessActions")
+                        && let Piece::Strip(mut marks) = part
+                    {
+                        // Tracker puts the count and free space at opposite ends in the chosen order.
+                        if kind == "FolderStatus" && marks.len() == 2 {
+                            marks.insert(1, Mark::Space);
+                        }
+                        return Some(Piece::Bar(marks));
+                    }
+                    return Some(part);
                 }
                 return group(parts, across);
             }
@@ -431,14 +449,6 @@ fn slice(b: Rect, across: bool, offset: f32, length: f32) -> Rect {
 
 fn well(g: &Painter, b: Rect) -> Rect {
     style::inset(g, style::inset(g, b, 1.), 2.)
-}
-
-fn tile_columns(max: usize, count: usize, width: f32, height: f32) -> usize {
-    // A short gallery needs room for a sparkline below each title and
-    // a process row below the tiles. Let more tiles share each row.
-    let cell = if height < 7. * m::CONTROL_HEIGHT { 84. } else { 110. };
-    let fitting = ((width + m::TIGHT) / (cell + m::TIGHT)) as usize;
-    fitting.max(1).min(max).min(count)
 }
 
 fn text(g: &mut Painter, b: Rect, value: &str, align: style::Align, bold: bool, ink: Hsla) {
@@ -486,12 +496,21 @@ impl Piece {
         match self {
             Self::Art(scene) => scene.paint(g, b, p),
             Self::Strip(items) => strips::paint(g, b, p, items),
+            Self::Bar(items) => {
+                // Leave the folder or process list at full width. Only the bars need an inset.
+                let row = slice(b, true, m::SPACING, (f32::from(b.size.width) - 2. * m::SPACING).max(0.));
+                // Give one-line status labels their own height and keep
+                // a full gap below them, including when only the count fits.
+                let (top, height) =
+                    if items.iter().all(|mark| matches!(mark, Mark::Text(_) | Mark::Space)) { (m::TOOLBAR_HEIGHT - m::SPACING - m::LABEL_ROW, m::LABEL_ROW) } else { (m::TIGHT, m::CONTROL_HEIGHT) };
+                strips::paint(g, slice(row, false, top, height), p, items);
+            }
             Self::Toolbar { labels, menu } => strips::toolbar(g, slice(b, false, m::TIGHT, m::CONTROL_HEIGHT), p, labels, *menu),
             Self::Options(items) => {
                 strips::controls(g, b, p, items);
             }
             Self::Rail(items) => strips::rail(g, b, p, items),
-            Self::Navigation(items, current) => {
+            Self::Navigation(items, current, _) => {
                 // Use the same top and row height as the neighbouring tile.
                 let pane = well(g, b);
                 olo_kit::review::own_grid(g, pane);
@@ -516,27 +535,14 @@ impl Piece {
                     g.agent(olo_kit::agent::Node { role: "ListItem", name: Some(title.into()), selected: Some(active), enabled: false, bounds: row, ..Default::default() });
                 }
             }
-            Self::Tiles(max, items) => {
-                let w = f32::from(b.size.width);
-                let cols = tile_columns(*max, items.len(), w, f32::from(b.size.height));
-                let rows = items.len().div_ceil(cols);
-                let h = f32::from(b.size.height);
-                let gap = m::TIGHT;
-                let dx = (w + m::TIGHT) / cols as f32;
-                let dy = (h + gap) / rows as f32;
-                for (i, card) in items.iter().enumerate() {
-                    let row = slice(b, false, (i / cols) as f32 * dy, dy - gap);
-                    let rect = slice(row, true, (i % cols) as f32 * dx, dx - m::TIGHT);
-                    olo_kit::review::own_grid(g, rect);
-                    card.paint(g, rect, p);
-                }
-            }
+            Self::MonitorPage(body) => activity::paint_page(g, activity::area(b, body), p, body),
+            Self::Tiles(max, items) => activity::tiles(g, b, p, *max, items),
             Self::Panel(items, _) | Self::RexNavigator(items) => inspectors::paint(g, b, p, items),
             Self::Stack(across, items) => {
                 let len = f32::from(if *across { b.size.width } else { b.size.height });
-                if let [cards @ Self::Tiles(..), Self::Art(Scene::Processes(_))] = items.as_slice()
+                if let [cards @ Self::Tiles(max, tiles), Self::Art(Scene::Processes(_))] = items.as_slice()
                     && !*across
-                    && len < 5. * m::LIST_ROW + m::SECTION
+                    && activity::fold_processes(b, *max, tiles.len())
                 {
                     cards.paint(g, b, p);
                     return;
@@ -549,6 +555,7 @@ impl Piece {
                 // workspace also folds the pair of source editors.
                 let result_only = !*across && len <= 196. && items.iter().any(|c| matches!(c, Self::Art(Scene::Comparison(compare::Preview::Merge))));
                 let visible = items.iter().filter(|c| match c {
+                    Self::Navigation(_, _, Some(side)) if *across => olo_activity::section_layout(len, f32::from(*side)).0,
                     Self::Panel(_, required) if *across => len >= f32::from(*required),
                     Self::Rail(marks) if *across => strips::rail_width(marks, b) > 0.,
                     Self::Stack(_, pair) if result_only => !pair.iter().all(|child| matches!(child, Self::Art(Scene::Comparison(compare::Preview::Left | compare::Preview::Right)))),
@@ -558,17 +565,20 @@ impl Piece {
                     Self::Panel(..) if *across => (len * 0.32).min(208.),
                     // A narrow Rex example still needs room for a translated vault button.
                     Self::RexNavigator(_) if *across => (len * 0.32).clamp(128., 208.),
-                    Self::Navigation(..) if *across => (len * 0.30).min(134.),
+                    Self::Navigation(_, _, width) if *across => width.map_or((len * 0.30).min(134.), f32::from),
                     Self::Rail(marks) if *across => strips::rail_width(marks, b),
                     Self::Strip(marks) if *across => strips::width(marks),
                     Self::Options(marks) if !*across => strips::control_height(b, marks),
-                    Self::Toolbar { .. } if !*across => m::TOOLBAR_HEIGHT,
-                    // A sunken field needs space above the next strip or grid.
+                    Self::Bar(_) | Self::Toolbar { .. } if !*across => m::TOOLBAR_HEIGHT,
+                    // Leave room between a raised button or field and the next row.
                     Self::Strip(marks) if !*across => {
-                        let followed = !items.last().is_some_and(|last| std::ptr::eq(part, last));
-                        if followed && marks.iter().any(|m| matches!(m, Mark::Field(_) | Mark::Entry(_) | Mark::Hint(..))) { m::CONTROL_HEIGHT + m::TIGHT } else { m::CONTROL_HEIGHT }
+                        if marks.iter().any(|m| matches!(m, Mark::Action(_) | Mark::Field(_) | Mark::Entry(_) | Mark::Hint(..))) {
+                            m::CONTROL_HEIGHT + m::TIGHT
+                        } else {
+                            m::CONTROL_HEIGHT
+                        }
                     }
-                    Self::Art(Scene::Reading(_, _, false, _)) if !*across && items.len() > 1 => m::LIST_ROW,
+                    Self::Art(Scene::Reading(_, _, false, _, None)) if !*across && items.len() > 1 => m::LIST_ROW,
                     part if !*across && items.len() > 1 => part.sql_lines().map_or(0., |lines| (m::LIST_ROW * lines as f32 + m::TIGHT).min(len * 0.46)),
                     _ => 0.,
                 };
@@ -594,8 +604,8 @@ impl Piece {
                 // when the process table also needs a heading and a row.
                 let weight = |part: &Self| match part {
                     Self::Tiles(max, cards) if !*across => {
-                        let cols = tile_columns(*max, cards.len(), f32::from(b.size.width), f32::from(b.size.height));
-                        (cards.len().div_ceil(cols) as f32 * 0.8).max(1.)
+                        let columns = activity::columns(b, *max, cards.len());
+                        (cards.len().div_ceil(columns) as f32 * 0.8).max(1.)
                     }
                     // A result has nine lines including conflict markers.
                     // Leave room for the three lines in each source too.
@@ -618,7 +628,9 @@ impl Piece {
                     } else {
                         fit(c, &mut left)
                     };
-                    c.paint(g, slice(b, *across, next, size), p);
+                    // Footer controls need the extra room above them instead.
+                    let inset = if !*across && matches!(c, Self::Strip(_)) && items.last().is_some_and(|last| std::ptr::eq(c, last)) { (size - m::CONTROL_HEIGHT).max(0.) } else { 0. };
+                    c.paint(g, slice(b, *across, next + inset, size - inset), p);
                     next += size;
                 }
             }
@@ -648,6 +660,9 @@ fn rows(g: &mut Painter, b: Rect, p: &Palette, cells: &[&[&str]], columns: GridC
     let step = (width - start) / (cols - usize::from(select)) as f32;
     let height = f32::from(b.size.height);
     let visible = if select { rows } else { rows.min((height / row) as usize) };
+    // In a short sheet, shrink the heading and data rows together. Use
+    // the normal heading whenever the workbook can fit full-height cells.
+    let row = if select && height < row + (rows - 1) as f32 * m::CONTROL_HEIGHT { height / rows as f32 } else { row };
     olo_kit::review::own_grid(g, b);
     // A right edge and the next left edge can round a pixel apart at
     // 1.5×. Use each snapped boundary for both neighbours.
@@ -835,25 +850,15 @@ fn diagram(g: &mut Painter, b: Rect, p: &Palette) {
 }
 
 fn trace(g: &mut Painter, b: Rect, p: &Palette, keys: &[&str]) {
-    if b.size.height < px(6.) || b.size.width < px(6.) {
+    if b.size.height < px(m::TIGHT) || b.size.width < px(m::TIGHT) {
         return;
     }
     let signals = || keys.iter().filter_map(|&key| example_series(key));
     let ceiling = signals().map(|s| s.ceiling).fold(1., f64::max);
     for (j, s) in signals().enumerate() {
-        let ink = match s.key {
-            "memory" | "gpu-memory" => p.hue(Hue::Purple),
-            "net-rx" => p.hue(Hue::Teal),
-            "disk-read" => p.hue(Hue::Brown),
-            "gpu-busy" => p.hue(Hue::Pink),
-            "battery" => p.hue(Hue::Green),
-            "temperature" => p.hue(Hue::Orange),
-            "cpu-iowait" | "disk-write" | "swap" => olo_kit::palette::mix(style::neutral_bar_rgba(p), p.document_text, 0.5),
-            "cpu-system" | "cached" | "net-tx" | "battery-power" => style::neutral_bar_rgba(p),
-            _ => p.hue([Hue::Blue, Hue::Teal, Hue::Purple, Hue::Orange, Hue::Pink, Hue::Brown, Hue::Green, Hue::Gray][j % 8]),
-        };
+        let ink = activity::ink(p, s.key, j);
         let points = std::array::from_fn::<_, 61, _>(|i| (i as f64, (s.values[i] / ceiling) as f32));
-        charts::paint_trace(g, b, &points, 60., 60., style::c(ink), j == 0);
+        charts::paint_trace(g, b, &points, 60., 60., ink, j == 0);
     }
 }
 
@@ -869,14 +874,18 @@ fn processes(g: &mut Painter, b: Rect, p: &Palette, count: usize) {
 
 impl Scene {
     fn paint(&self, g: &mut Painter, b: Rect, p: &Palette) {
-        let reading = matches!(self, Self::Reading(_, _, false, _));
+        let reading = matches!(self, Self::Reading(_, _, false, _, None));
         let ink = style::c(if reading { p.panel_text } else { p.document_text });
         let blue = style::c(p.hue(Hue::Blue));
         let row = m::LIST_ROW;
-        let raw = b;
-        let b = if reading {
+        let b = if reading || matches!(self, Self::Login(_)) {
             b
         } else {
+            // When translated actions wrap, a short tile may fit only the
+            // heading. Skip the well too if it would frame an empty strip.
+            if b.size.width.min(b.size.height) < px(m::LABEL_ROW) {
+                return;
+            }
             let b = style::inset(g, b, 1.);
             style::sunken(g, b, p, false);
             let b = style::inset(g, b, 2.);
@@ -886,7 +895,6 @@ impl Scene {
         if b.size.width < px(8.) || b.size.height < px(8.) {
             return;
         }
-        let room = (f32::from(b.size.height) / row) as usize;
         let left = style::Align::Left;
         let right = style::Align::Right;
         let center = style::Align::Center;
@@ -897,6 +905,7 @@ impl Scene {
             Self::Records(columns, compact) => data_grid(g, b, p, columns, compact),
             Self::Sql(lines, schema) => sql(g, b, p, lines, schema),
             Self::Processes(count) => processes(g, b, p, count),
+            Self::Facts(ref card) => activity::facts(g, b, p, card),
             Self::Usage => grid(g, b, p, &[&[tr("Folders"), tr("Size")], &[tr("Pictures"), "42 GB"], &[tr("Music"), "30 GB"], &[tr("Documents"), "18 GB"], &[tr("Other"), "10 GB"]], false),
             Self::Comparison(ref preview) => preview.paint(g, b, p),
             Self::Vault { source, rex } => vault::entries(g, b, p, source, rex),
@@ -984,19 +993,23 @@ impl Scene {
                     if icons_only { text(g, slice(slot, false, row, row), s, center, false, ink) } else { text(g, slice(slot, true, 22., w - 22.), s, left, false, ink) }
                 }
             }
-            Self::Reading(title, ref value, plot, ref series) => {
+            Self::Reading(title, ref value, plot, ref series, ref tile) => {
                 let h = f32::from(b.size.height);
                 let mut top = 0.;
                 if h >= m::LABEL_ROW {
-                    let w = f32::from(raw.size.width) - 4.;
-                    let head = slice(slice(b, false, 0., row.min(h)), true, f32::from(raw.left() - b.left()) + 2., w);
-                    g.agent(olo_kit::agent::Node { role: if plot { "Graph" } else { "Status" }, name: Some(title.into()), value: Some(value.clone().into()), bounds: b, ..Default::default() });
+                    // Start the icon and caption on the same snapped edge.
+                    // If even a sparkline cannot fit, center the heading.
+                    let w = f32::from(b.size.width);
+                    let line = if h < row + m::TIGHT { h } else { row };
+                    let head = slice(b, false, 0., line);
+                    describe(g, b, if plot { "Graph" } else { "Status" }, title, Some(value));
                     let value_width = f32::from(style::text_width(value.clone(), style::SMALL_SIZE, style::ui_font(FontWeight::NORMAL))) + m::SPACING;
                     let title_width = f32::from(style::text_width(title, style::SMALL_SIZE, style::ui_font(FontWeight::BOLD)));
                     let show = w >= value_width + title_width + 8.;
                     let stacked = !show && h >= 3. * row && w >= value_width;
-                    top = if stacked { 2. * row } else { row };
-                    text(g, slice(head, true, 0., if show { w - value_width } else { w }), title, left, true, ink);
+                    top = if stacked { 2. * row } else { line };
+                    let offset = tile.as_ref().map_or(0., |t| t.icon(g, head, title_width + value_width, show));
+                    text(g, slice(head, true, offset, (if show { w - value_width } else { w }) - offset), title, left, true, ink);
                     if show {
                         text(g, head, value, right, false, ink)
                     }
@@ -1004,8 +1017,14 @@ impl Scene {
                         text(g, slice(head, false, row, row), value, left, false, ink)
                     }
                 }
-                if plot && h > top {
-                    trace(g, slice(b, false, top, h - top), p, series)
+                if h > top {
+                    let mut area = slice(b, false, top, h - top);
+                    if let Some(t) = tile {
+                        area = t.details(g, area, p, series, plot);
+                    }
+                    if plot {
+                        trace(g, area, p, series)
+                    }
                 }
             }
             Self::Disk => {
@@ -1019,6 +1038,11 @@ impl Scene {
             }
             Self::Desktop => {
                 picture(g, b, p, 1, false, false);
+                // In a short tile only the wallpaper fits. Keep the inset
+                // around the miniature window when its graph is visible.
+                if b.size.height < px(2. * m::LIST_ROW) || b.size.width < px(2. * m::LIST_ROW) {
+                    return;
+                }
                 let mut window = Rect::from_corners(point(b.left() + b.size.width * 0.18, b.top() + b.size.height * 0.14), point(b.left() + b.size.width * 0.78, b.top() + b.size.height * 0.73));
                 style::fill_rect(g, window, style::c(p.panel_background));
                 style::frame_rect(g, window, style::c(p.control_border));
@@ -1027,25 +1051,12 @@ impl Scene {
                     trace(g, window, p, &["cpu"])
                 }
             }
-            Self::Login => {
-                let width = f32::from(b.size.width).min(260.);
-                let block = slice(b, true, (f32::from(b.size.width) - width) * 0.5, width);
-                let top = (f32::from(b.size.height) - 4. * row).max(0.) * 0.5;
-                for (i, (field, value)) in [(tr("Computer"), "studio.example"), (tr("Account"), "demo"), (tr("Password"), "••••••")].into_iter().take(room).enumerate() {
-                    let band = slice(block, false, top + i as f32 * row, row);
-                    let split = (width * 0.48).round();
-                    text(g, slice(band, true, 0., split), field, right, true, ink);
-                    text(g, slice(band, true, split, width - split), value, left, false, ink);
-                }
-                if room >= 4 {
-                    text(g, slice(block, false, top + 3. * row, row), tr("Connect"), center, true, style::secondary_on(p, p.document_background))
-                }
-            }
+            Self::Login(ref form) => form.paint(g, b, p),
         }
     }
 }
 
-pub(super) fn model(n: &Node, cx: &mut Cx<Window>) -> Option<Element> {
+pub(super) fn model(n: &Node, mode: Sample, cx: &mut Cx<Window>) -> Option<Element> {
     let caption = match n.kind.as_str() {
         "CopyScreenshot" => Some("Copy"),
         "TakeScreenshot" => Some("Take Screenshot"),
@@ -1081,13 +1092,21 @@ pub(super) fn model(n: &Node, cx: &mut Cx<Window>) -> Option<Element> {
     } else {
         None
     };
+    let navigation = if mode == Sample::Interactive { activity::Navigation::take(n, &mut body) } else { None };
+    let (body, section) = match navigation {
+        Some(nav) => (None, Some(nav.build(n, body, cx))),
+        None => (Some(body), None),
+    };
     let title = match n.string("name") {
         _ if matches!(n.kind.as_str(), "VaultModel" | "RexVault") => label(n).to_owned(),
         name if !name.is_empty() && name.len() <= 128 && !name.chars().any(char::is_control) => name.to_owned(),
         _ => label(n).to_owned(),
     };
     let example = tr("Example");
-    let key = style::key((&body, &search, &title, example));
+    let width = f32::from(cx.viewport_size().width);
+    // Align Screenshot’s heading with the first control in the next column.
+    let control_row = search.is_some() || n.kind == "CapturePreview";
+    let key = style::key((&body, &search, &title, example, width.to_bits(), control_row));
     let name = title.clone();
     let picture = canvas(move |g, b| {
         let p = theme::palette();
@@ -1096,10 +1115,14 @@ pub(super) fn model(n: &Node, cx: &mut Cx<Window>) -> Option<Element> {
         if h < m::LABEL_ROW || w < m::LABEL_ROW {
             return;
         }
-        let mut bar = if search.is_some() { m::CONTROL_HEIGHT } else { m::LIST_ROW }.min(h);
+        let mut bar = if control_row { m::CONTROL_HEIGHT } else { m::LIST_ROW }.min(h);
+        // Activity and Tracker fill the window. Inset only the heading,
+        // counting the space a panel already gave it and the 4 pt in text().
+        let inset = |outside: f32| (m::WINDOW_INSET - outside.max(0.) - 4.).max(2.);
         // Match the terminal prompt inside its snapped border at each scale.
-        let left = if matches!(body, Piece::Art(Scene::Console)) { f32::from(well(g, b).left() - b.left()) } else { 2. };
-        let heading = slice(slice(b, false, 0., bar), true, left, w - left - 2.);
+        let left = if matches!(body, Some(Piece::Art(Scene::Console))) { f32::from(well(g, b).left() - b.left()) } else { inset(f32::from(b.left())) };
+        let right = inset(width - f32::from(b.right()));
+        let heading = slice(slice(b, false, 0., bar), true, left, (w - left - right).max(0.));
         let reserve = f32::from(style::text_width(example, style::SMALL_SIZE, style::ui_font(FontWeight::NORMAL))) + m::SPACING;
         text(g, heading, example, style::Align::Right, false, style::secondary_text(&p));
         let mut room = f32::from(heading.size.width) - reserve;
@@ -1117,7 +1140,9 @@ pub(super) fn model(n: &Node, cx: &mut Cx<Window>) -> Option<Element> {
         if room >= m::LABEL_ROW {
             text(g, slice(heading, true, 0., room), &title, style::Align::Left, true, style::c(p.panel_text));
         }
-        if h > bar {
+        if h > bar
+            && let Some(body) = &body
+        {
             body.paint(g, slice(b, false, bar, h - bar), &p)
         }
     })
@@ -1125,6 +1150,9 @@ pub(super) fn model(n: &Node, cx: &mut Cx<Window>) -> Option<Element> {
     .absolute()
     .inset_0();
     let mut item = div().relative().min_h_0().min_w_0().flex_1().overflow_hidden().agent("Image", name).agent_value(example).agent_clickable(false).child(picture);
+    if let Some(section) = section {
+        item = item.flex().flex_col().pt(px(m::LIST_ROW)).child(section);
+    }
     // Rex's layout fills the window. Leave room for the example heading
     // below the menu and for the last caption or button above the frame.
     let mut dialog = vault::sharing_example(n);
@@ -1161,7 +1189,7 @@ mod tests {
             state old = false
             state page = "Overview"
             view {
-                Panel {
+                Panel(pad: 0) {
                     Toolbar {
                         Button("Grid", id: "grid", press: () => both = false)
                         Button("Readings", id: "readings", press: () => showMonitor = true)
@@ -1232,7 +1260,17 @@ mod tests {
             assert!(cx.update_main_view(|w: &mut super::Window, cx| w.command("otalk:readings", cx)).unwrap());
         });
         lint::until_drawn(window, "the monitor illustration", |_, cx| cx.agent_nodes().iter().any(|n| n.role == "Image" && n.name.as_ref().is_some_and(|v| v.as_str() == tr("Activity"))));
+        let (width, ink) = lint::drawn(window, |cx| (f32::from(cx.viewport_size().width), olo_kit::review::drawn_text(cx)));
+        let title = ink.iter().find(|t| t.label == tr("Activity")).unwrap();
+        let example = ink.iter().find(|t| t.label == tr("Example")).unwrap();
+        assert!(title.rect.left() >= super::m::WINDOW_INSET - 1. && width - example.rect.right() >= super::m::WINDOW_INSET - 1.);
         let sections = lint::drawn(window, |cx| agent::tree(cx).nodes.into_iter().filter(|n| matches!(n.role.as_str(), "Graph" | "Status")).collect::<Vec<_>>());
+        // Graphs and values share one page margin, including when the
+        // surrounding app has no panel padding of its own.
+        for section in &sections {
+            let margin = width - (section.x + section.width);
+            assert!((olo_kit::widgets::dashboard::GAP - 0.5..=super::m::WINDOW_INSET).contains(&margin), "{section:?}");
+        }
         let labels = sections.iter().filter_map(|n| n.name.as_deref()).collect::<Vec<_>>();
         assert_eq!(labels, [tr("Network"), "CPU", tr("Memory")]);
         assert!(sections.windows(2).all(|w| w[0].y + w[0].height <= w[1].y));

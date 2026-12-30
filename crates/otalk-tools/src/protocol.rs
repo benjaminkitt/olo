@@ -1,7 +1,7 @@
 //! Wire version 1. The request ID belongs to the caller. A draft ID refers
 //! to immutable edits on one revision, including edits that failed to compile.
 
-use std::collections::BTreeMap;
+use std::{borrow::Cow, collections::BTreeMap};
 
 use otalk_check::{Expectation, Fixture, Step};
 use schemars::{JsonSchema, schema_for};
@@ -29,14 +29,19 @@ pub struct Request {
     pub operation: Operation,
 }
 
-/// A short demonstration on the empty preview fixture. Both builds
-/// receive the same input. The review never opens a personal document.
+/// A short demonstration on an empty preview fixture. Both versions run
+/// the shared steps, then the draft can try controls it adds.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ReplyExample {
     pub width: Option<u16>,
     pub height: Option<u16>,
+    /// Replay these steps on both versions.
+    #[serde(default)]
     pub steps: Vec<Step>,
+    /// Continue on the draft. Both lists together take 1 to 32 steps.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub draft_steps: Vec<Step>,
 }
 
 impl ReplyExample {
@@ -54,9 +59,14 @@ impl ReplyExample {
         Ok(fixture)
     }
 
-    /// The first interactive frame continues from the last simulated input.
-    pub fn clock_after(&self, start: i64) -> i64 {
-        self.steps.iter().fold(start, |time, step| match step {
+    /// Replay each side in one pass so the draft keeps the shared state.
+    pub fn sequence(&self, side: PreviewSide) -> Cow<'_, [Step]> {
+        side.sequence(&self.steps, &self.draft_steps)
+    }
+
+    /// The first interactive frame continues from this side's last input.
+    pub fn clock_after(&self, start: i64, side: PreviewSide) -> i64 {
+        self.steps.iter().chain(side.suffix(&self.draft_steps)).fold(start, |time, step| match step {
             Step::Advance { millis } | Step::Hold { millis, .. } => time.saturating_add(*millis),
             _ => time,
         })
@@ -87,8 +97,7 @@ pub enum Operation {
         #[serde(default)]
         edits: Vec<Edit>,
         summary: Option<String>,
-        /// Replay the same inputs before and after the update. Compare
-        /// opens at the resulting screen in both versions.
+        /// Compare opens each version at the end of its example steps.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         example: Option<ReplyExample>,
         #[serde(default)]
@@ -102,8 +111,8 @@ pub enum Operation {
         /// host's checks and permission notice.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         summary: Option<String>,
-        /// Optional shared preview steps to show a change that appears
-        /// after an interaction. Supply a summary explaining how to try it.
+        /// Show how the app changes after an interaction. Include a
+        /// summary explaining how to try the example.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         example: Option<ReplyExample>,
     },
@@ -258,6 +267,37 @@ pub enum Edit {
 pub enum PreviewSide {
     Before,
     After,
+}
+
+impl PreviewSide {
+    fn suffix(self, draft_steps: &[Step]) -> &[Step] {
+        match self {
+            Self::Before => &[],
+            Self::After => draft_steps,
+        }
+    }
+
+    pub(crate) fn sequence<'a>(self, steps: &'a [Step], draft_steps: &'a [Step]) -> Cow<'a, [Step]> {
+        let suffix = self.suffix(draft_steps);
+        if suffix.is_empty() {
+            Cow::Borrowed(steps)
+        } else if steps.is_empty() {
+            Cow::Borrowed(suffix)
+        } else {
+            Cow::Owned([steps, suffix].concat())
+        }
+    }
+
+    /// The replay counts from zero across both lists. The caller needs
+    /// the index in the list that supplied the failing step.
+    pub(crate) fn step_error(self, shared: usize, error: anyhow::Error) -> anyhow::Error {
+        let Some(step) = error.downcast_ref::<otalk_check::PreviewStepError>() else { return error };
+        let (list, index) = match (self, step.index.checked_sub(shared)) {
+            (Self::After, Some(index)) => (PreviewList::DraftSteps, index),
+            _ => (PreviewList::Steps, step.index),
+        };
+        error.context(PreviewPosition { side: self, list, index })
+    }
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema)]

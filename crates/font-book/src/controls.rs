@@ -494,7 +494,7 @@ impl Workspace {
                 .on_click(cx.listener(move |v, _, cx| {
                     clipboard::write(ClipboardItem::new_string(ch.to_string()));
                     v.marked = Some(ch);
-                    v.notice = Some(tr!("Copied {}", preview::unicode(ch)));
+                    v.notice = Some(words::fill(words::tr_keyed("Copied {} in Font Book", "Copied {}"), &[&preview::unicode(ch)]));
                     cx.invalidate();
                 }));
                 row = row.child(glyph);

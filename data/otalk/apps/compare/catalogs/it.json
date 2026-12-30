@@ -1,4 +1,8 @@
 {
+  "spec.compare.mode": "Scegli “File”, “Cartelle” o “Immagini”. Compare ricorda la scelta quando la barra degli strumenti si riduce a un menu e quando riapri l’app.",
+  "spec.compare.views": "Scegli “Modifica” o “Unisci” per lavorare sulle copie oppure “Unificata” per vedere le differenze in un unico testo. Per le immagini scegli “Affiancata”, “Rivela”, “Sovrapponi”, “Alterna” o “Differenza”.",
+  "spec.compare.layout": "In “Disposizione” puoi disporre in verticale i due editor o le due immagini e mostrare il risultato dell’unione sopra le origini. Con “Vista successiva” scorri a rotazione le viste del testo o delle immagini.",
+  "spec.compare.controls": "In “Disposizione” puoi nascondere gli strumenti, le origini o la navigazione. “Ripristina disposizione” mostra di nuovo i comandi e mantiene la vista corrente.",
   "comparison.name": "Confronto",
   "image-view.name": "Vista immagini",
   "image-view.options.0": "Affiancata",

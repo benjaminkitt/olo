@@ -1,4 +1,6 @@
 {
+  "spec.rex.reports": "Diagnostics shows host versions and routes. Developer mode adds server policy, sessions and frame counts. Reopen to refresh.",
+  "spec.rex.accent": "View ▸ Session Color changes this session’s accent in every Rex window. Reset restores the desktop colors.",
   "spec.rex.vault": "Secrets Vault keeps entries private until you approve access. Choose a session, a host or all trusted hosts, then choose how long access lasts.",
   "spec.rex.hosts": "Host Tools follows the selected host. Add Host explains the setup steps in your language and warns before ending any sessions.",
   "view.label": "View",

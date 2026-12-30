@@ -6,5 +6,7 @@
   "keep-view.label": "Mantieni questa vista",
   "layout-menu.label": "Disposizione",
   "show-inspection.label": "Mostra strumenti di ispezione",
-  "show-space.label": "Mostra spazio libero"
+  "show-space.label": "Mostra spazio libero",
+  "spec.tracker.options": "“Mantieni questa vista” riapre la vista corrente. “Navigatore compatto” nasconde “Avanti”. Trovi entrambe le opzioni in “Disposizione”.",
+  "spec.tracker.status": "In “Disposizione” puoi mostrare il numero di elementi selezionati e lo spazio libero. Nei riquadri stretti resta visibile il numero di elementi."
 }

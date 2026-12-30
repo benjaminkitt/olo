@@ -1,4 +1,8 @@
 {
+  "spec.compare.mode": "Elige «Archivos», «Carpetas» o «Imágenes». Compare recuerda tu elección cuando la barra de herramientas se reduce a un menú y cuando vuelves a abrir la aplicación.",
+  "spec.compare.views": "Edita o fusiona las copias de trabajo, o muestra las diferencias en la vista «Unificada». Para las imágenes, elige «En paralelo», «Revelar», «Superponer», «Alternar» o «Diferencia».",
+  "spec.compare.layout": "En «Disposición», puedes apilar los editores o las imágenes y colocar el resultado de la fusión encima de los originales. «Vista siguiente» recorre las vistas de texto o de imágenes.",
+  "spec.compare.controls": "En «Disposición», puedes ocultar las herramientas, los orígenes o la navegación. «Restablecer disposición» recupera los controles y conserva la vista actual.",
   "comparison.name": "Comparación",
   "image-view.name": "Vista de imágenes",
   "image-view.options.0": "En paralelo",

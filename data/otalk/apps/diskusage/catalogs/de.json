@@ -16,6 +16,7 @@
   "picker.name": "Volumes",
   "rescan.label": "Neu untersuchen",
   "reset-display.label": "Ansicht zurücksetzen",
+  "spec.diskusage.display": "Wählen Sie unter „Ansicht“ die Ringe, die Liste oder beides. Legen Sie die Zahl der Ringebenen fest, blenden Sie die Dateianzahl ein, stellen Sie die Liste voran oder wählen Sie „Kompakter Sammler“.",
   "start.label": "Ordner untersuchen …",
   "stop.label": "Stoppen",
   "three.label": "Drei Ringe",

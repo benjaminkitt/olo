@@ -86,6 +86,61 @@ fn an_update_can_show_the_same_session_color_chooser_before_and_after() -> Resul
 }
 
 #[test]
+fn an_update_can_try_a_new_layout_control_after_shared_navigation() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let registry = Registry::new(temp.path());
+    let client = Client::new(temp.path());
+    let live = activate(&registry, &registry.propose(activity()?)?, "install")?;
+    let base = &live.revision;
+    requests::ask(&registry, APP, QUESTION, base, None, "Show Processes with the filters hidden.")?;
+    let send = |id: &str, message: Value| call(&client, APP, base, QUESTION, id, message);
+    let io = json!({"op":"click","key":"io"});
+    let alone = send("only-after", json!({"op":"update_plan","example":{"draft_steps":[io]}}))?;
+    assert_eq!(alone.result["valid"], true, "{alone:?}");
+    let preview = &alone.result["preview"];
+    assert_eq!(preview["before"]["steps"], json!([]));
+    assert_eq!(preview["after"]["steps"], json!([io]));
+    let overview = preview["after"]["view"].to_string();
+    assert!(overview.contains("disk-tile") && !overview.contains("cpu-tile"));
+
+    let processes = json!({"op":"command","key":"browser","action":"change","args":["Processes"]});
+    let filters = json!({"op":"click","key":"filters"});
+    let example = json!({"width":900,"height":620,"steps":[processes],"draft_steps":[filters]});
+    let plan = json!({"op":"update_plan","example":example,"summary":"The Processes page keeps the list and hides the filters.","submit":true});
+    let mut bad = plan.clone();
+    let field = r#"Field("", id: "code", name: "Code", secret: true)
+        MonitorModel(page,"#;
+    bad["edits"] = json!([{"edit":"replace","path":"app.otalk","old":"MonitorModel(page,","new":field}]);
+    bad["example"]["draft_steps"] = json!([filters,{"op":"fill","key":"code","text":"private-74321"}]);
+    let failed = send("secret", bad)?;
+    assert_eq!(failed.result["submitted"], false, "{failed:?}");
+    let diagnostic = &failed.result["diagnostics"][0];
+    assert_eq!(diagnostic["preview"], json!({"side":"after","list":"draft_steps","index":1}), "{failed:?}");
+    assert!(diagnostic["message"].as_str().unwrap().contains("secret field"));
+    assert!(requests::update_answer(&registry, APP, QUESTION, base)?.is_none());
+
+    let submitted = send("answer", plan.clone())?;
+    assert_eq!(submitted.result["submitted"], true, "{submitted:?}");
+    assert_eq!(submitted.result["new_access"], json!([]));
+    let preview = &submitted.result["preview"];
+    assert_eq!(preview["before"]["steps"], json!([processes]));
+    assert_eq!(preview["after"]["steps"], json!([processes, filters]));
+    let page = preview["after"]["view"].to_string();
+    assert!(page.contains("process-list") && !page.contains("process-filters"));
+    let (_, saved) = requests::update_answer(&registry, APP, QUESTION, base)?.unwrap();
+    assert_eq!(serde_json::to_value(saved.example)?, example);
+
+    let path = requests::path(&registry, APP, QUESTION)?;
+    let mut item: Value = serde_json::from_slice(&std::fs::read(&path)?)?;
+    item["reply"]["example"]["draft_steps"][0]["key"] = json!("actions");
+    std::fs::write(path, serde_json::to_vec(&item)?)?;
+    assert_eq!(send("answer", plan)?.error.unwrap().code, "conflict");
+    assert!(requests::with_update_answer(&registry, APP, QUESTION, base, |_, _| -> Result<()> { panic!("Approved a different click") }).is_err());
+    assert_eq!(registry.status(APP)?, live);
+    Ok(())
+}
+
+#[test]
 fn repairing_a_removed_target_keeps_unrelated_source_and_layer_settings() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let registry = Registry::new(temp.path());

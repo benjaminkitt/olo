@@ -46636,7 +46636,7 @@ Comparaison de « {} » · {} Mio
 Constraints
 Contraintes
 
-Copied {}
+Copied {} in Font Book
 {} copié
 
 Copy Row
@@ -51127,8 +51127,8 @@ Ouvrir la requête du résultat
 Open a SQLite database to run queries and review changes.
 Ouvrez une base de données SQLite pour exécuter des requêtes et examiner les modifications.
 
-All windows now use version {}. To restore version {}, choose App Versions in Change App.
-Toutes les fenêtres utilisent maintenant la version {}. Pour restaurer la version {}, choisissez « Versions de l’app » dans « Modifier l’app ».
+All windows now use version {}. To restore version {}, right-click the app’s title tab and choose “{}”.
+Toutes les fenêtres utilisent maintenant la version {}. Pour rétablir la version {}, faites un clic droit sur le titre de la fenêtre de l’app et choisissez « {} ».
 
 App Update
 Mise à jour de l’app
@@ -51196,8 +51196,8 @@ Olo a fusionné les modifications de différentes lignes dans {}. Vérifiez le r
 Olo found local source edits. Review how they combine with the update.
 Olo a détecté des modifications locales du code source. Vérifiez leur intégration à la mise à jour.
 
-Olo restored version {} and its layers. Choose Review Update in Change App to update again.
-Olo a restauré la version {} et ses calques. Pour relancer la mise à jour, choisissez « Examiner la mise à jour » dans « Modifier l’app ».
+Olo restored version {} and its layers. To update again, right-click the app’s title tab and choose “{}”.
+Olo a restauré la version {} et ses calques. Pour relancer la mise à jour, faites un clic droit sur le titre de la fenêtre de l’app et choisissez « {} ».
 
 Open Edit Source to see the whole file.
 Choisissez « Modifier le code source » pour voir tout le fichier.
@@ -51292,8 +51292,8 @@ Essayer le calque
 Update App?
 Mettre à jour l’app ?
 
-Update all open windows from version {} to {}? You can restore the previous version from Change App.
-Mettre à jour toutes les fenêtres ouvertes de la version {} à la version {} ? Vous pourrez rétablir la version précédente dans « Modifier l’app ».
+Update all open windows from version {} to {}? To go back later, right-click the app’s title tab and choose “{}”.
+Mettre à jour toutes les fenêtres ouvertes de la version {} à la version {} ? Pour revenir en arrière, faites un clic droit sur le titre de la fenêtre de l’app et choisissez « {} ».
 
 Update to version {}
 Mettre à jour vers la version {}
@@ -51352,8 +51352,8 @@ Coller comme image
 Agent’s proposal
 Proposition de l’agent
 
-Answer the agent’s questions in the terminal. You can close this review and return to it from Change App.
-Répondez aux questions de l’agent dans le terminal. Vous pouvez fermer cette fenêtre et reprendre l’examen depuis « Modifier l’app ».
+Answer the agent’s questions in the terminal. To reopen this review, right-click the app’s title tab and choose “{}”.
+Répondez aux questions de l’agent dans le terminal. Pour reprendre cet examen, faites un clic droit sur le titre de la fenêtre de l’app et choisissez « {} ».
 
 Ask an Agent…
 Demander à un agent…
@@ -51896,6 +51896,9 @@ Sans conclusion
 
 OTalk tried the same steps in both versions with sample data.
 OTalk a effectué les mêmes étapes dans les deux versions avec des données d’exemple.
+
+OTalk tried extra steps in the proposed version using sample data.
+OTalk a effectué des étapes supplémentaires dans la version proposée avec des données d’exemple.
 
 Base app
 Application de base
@@ -52662,3 +52665,40 @@ Ce coffre n’est plus disponible. Vérifiez la liste des coffres et réessayez.
 
 Passwords couldn’t sync these changes because two items have the same ID.
 Passwords n’a pas pu synchroniser ces modifications, car deux éléments ont le même identifiant.
+
+Private Preview
+Aperçu privé
+
+Open Private Preview
+Ouvrir l’aperçu privé
+
+Copy fields from {n} records into a private preview of “{}”?
+one: Copier les champs de {n} enregistrement dans un aperçu privé de « {} » ?
+other: Copier les champs de {n} enregistrements dans un aperçu privé de « {} » ?
+
+Draft {}
+Brouillon {}
+
+OTalk links only
+liens uniquement
+
+Only this draft runs. The isolated window keeps the copy in memory until you close it. It uses local IDs and sample text. It sends nothing and saves no changes.
+Seul ce brouillon s’exécute. La fenêtre isolée garde la copie en mémoire jusqu’à sa fermeture. Elle utilise des identifiants locaux et du texte d’exemple. Elle n’envoie rien et n’enregistre aucune modification.
+
+Apply this mapping to “{}”? It changes which records the app uses. Review access separately.
+Appliquer cette correspondance à « {} » ? Elle change les enregistrements que l’app utilise. Vérifiez les accès séparément.
+
+Apply Mapping
+Appliquer la correspondance
+
+OTalk update billing · In wide, short windows, Previous and Next stay above the list. Billing groups entries by start week, 100 per page. Clear or finish the draft to switch weeks.
+Dans une fenêtre large et peu haute, « Précédent » et « Suivant » restent au-dessus de la liste. Billing regroupe les entrées par semaine de début, à raison de 100 par page. Pour changer de semaine, effacez ou finalisez le brouillon.
+
+OTalk update fieldbook · The calendar marks saved outings. Enter a site to see its dates. Press Alt+Down in Date, move with the arrow keys and press Enter. Escape cancels.
+Le calendrier indique les sorties enregistrées. Saisissez un site pour voir les dates de vos visites. Dans « Date », appuyez sur Alt+Down, utilisez les flèches puis validez avec Entrée. Échap annule la sélection.
+
+OTalk update fieldbook · Correct the species, count or note in place. If the saved sighting has changed, Fieldbook keeps your draft and disables Save Changes and Remove.
+Corrigez directement l’espèce, le nombre ou la note. Si l’observation enregistrée a changé, Fieldbook conserve votre brouillon et désactive « Enregistrer les modifications » et « Retirer ».
+
+OTalk update fieldbook · Press Ctrl+N for a new sighting. Press Enter in a field or Ctrl+S in a visible form to save.
+Appuyez sur Ctrl+N pour créer une observation. Pour enregistrer, appuyez sur Entrée dans un champ ou sur Ctrl+S quand le formulaire est visible.

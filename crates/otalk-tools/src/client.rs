@@ -12,7 +12,7 @@ use otalk_package::{Draft, Receipt, Registry};
 use serde_json::{Value, json};
 
 use crate::{
-    Event, Operation, PreviewList, PreviewPosition, PreviewSide, Problem, Request, Response, VERSION,
+    Event, Operation, PreviewPosition, PreviewSide, Problem, Request, Response, VERSION,
     changes::{self, Changes},
     inspect::{self, Inspection},
     mapping::{self, Catalog},
@@ -58,7 +58,7 @@ struct Activity {
 
 enum Script<'a> {
     Preview { steps: &'a [Step], draft_steps: &'a [Step] },
-    Example(&'a [Step]),
+    Example(&'a crate::ReplyExample),
 }
 
 /// Clones share cancellation and events. One-shot clients in the same profile
@@ -621,45 +621,24 @@ impl Client {
 
     fn reply_example(&self, live: &Draft, proposed: &Draft, example: &crate::ReplyExample, cancel: StopFlag) -> Result<Value> {
         let fixture = example.fixture()?;
-        self.preview(live, Some(proposed), &fixture, Script::Example(&example.steps), cancel)
+        self.preview(live, Some(proposed), &fixture, Script::Example(example), cancel)
     }
 
     fn preview(&self, live: &Draft, proposed: Option<&Draft>, fixture: &Fixture, script: Script<'_>, cancel: StopFlag) -> Result<Value> {
         let (steps, draft_steps) = match script {
             Script::Preview { steps, draft_steps } => (steps, draft_steps),
-            Script::Example(steps) => (steps, &[][..]),
+            Script::Example(example) => (example.steps.as_slice(), example.draft_steps.as_slice()),
         };
         let run = if matches!(script, Script::Example(_)) { otalk_check::preview_example_with } else { preview_with };
         ensure!(draft_steps.is_empty() || proposed.is_some(), "Supply a draft to use draft_steps.");
-        let render = |draft: &Draft, sequence: &[Step], side: PreviewSide| -> Result<_> {
+        let render = |draft: &Draft, side: PreviewSide| -> Result<_> {
             let mut inputs = fixture.clone();
             let (program, dependencies) = validation::prepare_preview(&self.registry, draft, &mut inputs)?;
-            run(program, &inputs, sequence, &dependencies, cancel.clone()).map_err(|error| {
-                let Some(step) = error.downcast_ref::<PreviewStepError>() else { return error };
-                let (list, index) = match step.index.checked_sub(steps.len()) {
-                    None => (PreviewList::Steps, step.index),
-                    Some(index) => (PreviewList::DraftSteps, index),
-                };
-                error.context(PreviewPosition { side, list, index })
-            })
+            let sequence = side.sequence(steps, draft_steps);
+            run(program, &inputs, &sequence, &dependencies, cancel.clone()).map_err(|error| side.step_error(steps.len(), error))
         };
-        let before = render(live, steps, PreviewSide::Before)?;
-        let after = proposed
-            .map(|draft| {
-                // One replay keeps the draft's state and enforces the limits
-                // across both lists. Report positions in the caller's list.
-                let combined;
-                let sequence = if draft_steps.is_empty() {
-                    steps
-                } else if steps.is_empty() {
-                    draft_steps
-                } else {
-                    combined = [steps, draft_steps].concat();
-                    &combined
-                };
-                render(draft, sequence, PreviewSide::After)
-            })
-            .transpose()?;
+        let before = render(live, PreviewSide::Before)?;
+        let after = proposed.map(|draft| render(draft, PreviewSide::After)).transpose()?;
         Ok(json!({"before":before,"after":after}))
     }
 }

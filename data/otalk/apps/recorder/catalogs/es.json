@@ -1,4 +1,7 @@
 {
+  "spec.recorder.tools": "Elige un panel de edición. «Pistas» oculta el panel. Al cambiar de panel se conserva la escala. La próxima vez se abrirá el mismo panel.",
+  "spec.recorder.layout": "En «Preajustes» puedes mostrar u ocultar la regla de tiempo, las banderas de marcadores y los canales estéreo. También puedes colocar los controles de reproducción encima de las pistas u ocultar la barra de edición.",
+  "spec.recorder.presets": "En «Preajustes», elige «Plano», «Voz» o «Grabación de campo». Ajusta las opciones en «Efectos» y aplica cada efecto al audio seleccionado.",
   "channels.label": "Separar canales estéreo",
   "compressor.content": "Compresor",
   "dialogue-tools.label": "Herramientas de diálogo",

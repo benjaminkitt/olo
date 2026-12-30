@@ -1,4 +1,7 @@
 {
+  "spec.fontbook.views": "Elige «Muestra», «Comparar», «Combinar», «Interfaz», «Glifos» o «Información». Font Book recuerda la vista cuando cambias el tamaño de la ventana o vuelves a abrirla.",
+  "spec.fontbook.controls": "La vista previa muestra controles de ejemplo, la búsqueda de glifos o el nombre del archivo de la fuente. En ventanas de poca altura se oculta la barra de herramientas.",
+  "spec.fontbook.options": "«Biblioteca» recuerda si quieres ver las muestras, las herramientas y las acciones de fuentes. También puedes limitar las comparaciones a dos columnas.",
   "browser.name": "Biblioteca de fuentes",
   "editorial-proof.label": "Título y cuerpo",
   "editorial.label": "Título y cuerpo",

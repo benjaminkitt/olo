@@ -1,4 +1,8 @@
 {
+  "spec.compare.mode": "Choisissez « Fichiers », « Dossiers » ou « Images ». Compare conserve votre choix quand la barre d’outils se transforme en menu et quand vous rouvrez l’app.",
+  "spec.compare.views": "Modifiez ou fusionnez des copies de travail, ou affichez les différences en vue unifiée. Pour les images, choisissez « Côte à côte », « Révéler », « Superposer », « Alterner » ou « Différence ».",
+  "spec.compare.layout": "Dans « Disposition », empilez les deux éditeurs ou les deux images et placez le résultat de la fusion au-dessus des sources. « Vue suivante » fait défiler les vues du texte ou des images.",
+  "spec.compare.controls": "Dans « Disposition », masquez les outils, les sources ou la navigation. « Réinitialiser la disposition » rétablit les commandes sans changer de vue.",
   "comparison.name": "Comparaison",
   "image-view.name": "Vue des images",
   "image-view.options.0": "Côte à côte",

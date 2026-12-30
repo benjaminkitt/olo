@@ -1,4 +1,10 @@
 {
+  "spec.databases.views": "«Datos» muestra los registros, «Esquema» muestra las columnas y «Consulta» ejecuta sentencias SQL. OTalk recuerda la vista. La base de datos nativa mantiene en privado los valores de las filas y las credenciales.",
+  "spec.databases.return": "Elige «Vista anterior» para alternar entre las dos últimas vistas. En el menú «Vista» puedes fijar una vista para volver a ella más tarde.",
+  "spec.databases.layout": "En «Disposición» puedes elegir «Introducción de datos», «Revisión del esquema» o «Área de consultas». También puedes ocultar herramientas, ajustar el espacio entre filas y ampliar el editor.",
+  "spec.databases.records": "«Buscar» recorre toda la tabla. Haz clic en una columna para ordenar los registros o doble clic en una celda para editarla. «Pegar» agrupa las filas en una transacción para que las revises.",
+  "spec.databases.schema": "Consulta las definiciones SQL junto a la lista de columnas. «Relaciones» muestra cómo se vinculan las tablas mediante claves. «Seguir clave» abre los registros relacionados.",
+  "spec.databases.sql": "Ejecuta la selección o una sola sentencia SQL. Cada resultado conserva su consulta para que puedas pasar de página. Usa «Plan» para ver cómo SQLite recorre las tablas y busca en los índices.",
   "browser.name": "Base de datos",
   "compact-rows.label": "Filas compactas",
   "data-entry.label": "Introducción de datos",

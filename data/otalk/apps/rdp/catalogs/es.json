@@ -15,6 +15,7 @@
   "show-tips.label": "Mostrar ayuda de inicio de sesión",
   "size-label.content.case.0": "Próxima",
   "size-label.content.case.1": "Tamaño",
+  "spec.rdp.layout": "Antes de conectarte, elige «Solo ver» para impedir que se envíen pulsaciones y movimientos del puntero al equipo remoto. En «Sesión» también puedes elegir la posición de la barra y si se muestran el tamaño del escritorio y la ayuda de inicio de sesión.",
   "view-only.label": "Solo ver",
   "viewer-mode.label": "Visor compacto"
 }

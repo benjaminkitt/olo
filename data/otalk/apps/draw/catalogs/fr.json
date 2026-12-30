@@ -1,4 +1,7 @@
 {
+  "spec.draw.tools": "Pour sélectionner plusieurs objets, cliquez en maintenant Maj ou encadrez les objets en faisant glisser le pointeur. Utilisez « Organiser » pour les grouper et les aligner. Draw mémorise les options des outils, comme « Carré ».",
+  "spec.draw.grid": "Draw mémorise séparément le magnétisme de la grille et celui des repères intelligents. Ces repères alignent les bords et égalisent les espacements. Dans une fenêtre étroite, choisissez « Libre », « Grille », « Intelligent » ou « Les deux ».",
+  "spec.draw.layout": "« Présentation » permet de masquer la barre d’outils, la palette ou la barre d’état. « Outils de diagramme » active le connecteur avec les deux modes de magnétisme. « Outils de courbe » active la plume sans magnétisme.",
   "actions.name": "Outils de dessin",
   "add-page.content": "Ajouter une page",
   "axis.label": "Horizontal ou vertical",

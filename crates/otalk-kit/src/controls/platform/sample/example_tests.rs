@@ -1,4 +1,83 @@
 #[test]
+fn activity_preview_wraps_the_selected_readings_and_follows_the_tile_labels() -> anyhow::Result<()> {
+    use crate::{Desktop, Hub};
+    use olo_kit::{Proxy, View as _, agent, lint, px, size, style, words::tr};
+    use otalk_lang::{Inputs, compile};
+    use std::sync::Arc;
+
+    let _lint = lint::Lint::new();
+    let app = r#"app Notebook {
+        state rendering = false
+        state captions = true
+        state legends = true
+        view {
+            Panel(pad: 0) {
+                Toolbar {
+                    Button("Rendering", id: "render", press: () => rendering = true)
+                    Button("Captions", id: "captions", press: () => captions = !captions)
+                    Button("Legends", id: "legends", press: () => legends = !legends)
+                }
+                MonitorModel("Overview", ["Overview", "GPU", "CPU", "Memory"], id: "monitor") {
+                    MonitorNavigation()
+                    ReadingGrid(columns: 3) {
+                        if rendering { ResourceTile("GPU", caption: captions, legend: legends) }
+                        ResourceTile("CPU", caption: captions, legend: legends)
+                        ResourceTile("Memory", caption: captions, legend: legends)
+                    }
+                    BusyProcesses(rows: 6)
+                }
+            }
+        }
+    }"#;
+    let program = Arc::new(compile(Inputs { app, ..Default::default() }).map_err(|e| anyhow::anyhow!(e.show()))?);
+    let mut desktop = Desktop::new("olo.otalk.preview", "Notebook", move || Ok(otalk_runtime::Runtime::new(program.clone())?))
+        .preview()
+        .size(900., 412.)
+        .access(|| panic!("The picture requested access"), |_| panic!("The picture opened the permission panel"));
+    desktop.isolate_preview();
+    let mut hub = Hub::new(Arc::new(desktop.options), Proxy::new(|_| {}));
+    hub.open(None);
+    let window = &hub.windows[&1];
+    let choose = |key: &'static str| {
+        lint::drawn(window, move |cx| {
+            cx.update_main_view(|w: &mut super::Window, cx| {
+                assert!(w.controls.platform.state(cx).is_null());
+                assert!(w.command(key, cx));
+            })
+            .unwrap();
+        });
+    };
+    let graphs = || lint::drawn(window, |cx| agent::tree(cx).nodes.into_iter().filter(|n| n.role == "Graph" && !n.offscreen).collect::<Vec<_>>());
+    lint::until_drawn(window, "CPU and Memory", |_, cx| cx.agent_nodes().iter().filter(|n| n.role == "Graph").count() == 2);
+    assert_eq!(graphs().iter().filter_map(|n| n.name.as_deref()).collect::<Vec<_>>(), ["CPU", tr("Memory")]);
+    choose("otalk:render");
+    let labels = |caption: bool, legend: bool| {
+        lint::until_drawn(window, "the selected GPU details", move |_, cx| {
+            let key = format!("{} {}", tr("Busy"), style::percent(18., 1));
+            let has = |s: &str| cx.agent_nodes().iter().any(|n| n.role == "Label" && n.name.as_ref().is_some_and(|v| v.as_str() == s) && !n.enabled && !n.clickable);
+            cx.agent_nodes().iter().filter(|n| n.role == "Graph").count() == 3 && has("Integrated graphics · Example") == caption && has(&key) == legend
+        });
+    };
+    labels(true, true);
+    let cards = graphs();
+    assert_eq!(cards.iter().filter_map(|n| n.name.as_deref()).collect::<Vec<_>>(), ["GPU", "CPU", tr("Memory")]);
+    assert!(cards.iter().all(|n| !n.enabled && !n.clickable && n.value.is_some()));
+    assert!(cards[0].y == cards[1].y && cards[0].x + cards[0].width <= cards[1].x);
+    assert!(cards[2].x == cards[0].x && cards[2].y >= cards[0].y + cards[0].height);
+    choose("otalk:captions");
+    labels(false, true);
+    choose("otalk:legends");
+    labels(false, false);
+    lint::drawn(window, |cx| cx.resize_window(size(px(360.), px(220.))));
+    lint::until_drawn(window, "the narrow overview", |_, cx| !cx.resize_pending() && cx.viewport_size().width == px(360.));
+    let narrow = graphs();
+    assert_eq!(narrow.iter().filter_map(|n| n.name.as_deref()).collect::<Vec<_>>(), ["GPU", "CPU", tr("Memory")]);
+    assert!(narrow.windows(2).all(|w| w[0].y + w[0].height <= w[1].y));
+    window.close();
+    Ok(())
+}
+
+#[test]
 fn a_checked_tables_example_shows_count_first_and_the_pivot_controls_in_the_preview() -> anyhow::Result<()> {
     use crate::{Desktop, Hub};
     use olo_kit::{Proxy, View as _, agent, lint, words::tr};
@@ -324,6 +403,114 @@ fn a_personal_vault_keeps_the_requested_order_when_switching_pages() -> anyhow::
         };
         assert!(expected.windows(2).all(|pair| pair[0].y + pair[0].height <= pair[1].y), "{key} {nodes:?}");
         assert!(!new.enabled && !history.clickable && !search.clickable);
+    }
+    window.close();
+    Ok(())
+}
+
+#[test]
+fn the_remote_desktop_preview_shows_the_chosen_sign_in_options_without_live_inputs() -> anyhow::Result<()> {
+    use crate::{Desktop, Hub};
+    use olo_kit::{
+        Proxy, agent, lint, metrics as m,
+        words::{label_name, tr},
+    };
+    use otalk_check::{Fixture, Step};
+    use std::{path::Path, sync::Arc};
+
+    let _lint = lint::Lint::new();
+    let package = otalk_package::Package::open(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/otalk/apps/rdp"))?;
+    let program = Arc::new(package.effective(&[])?.compile(&[])?);
+    for (width, height, viewer, tips) in [(780., 520., false, true), (780., 520., true, false), (360., 260., true, true)] {
+        let program = program.clone();
+        let fixture = Fixture { width: f64::from(width), height: f64::from(height), ..Default::default() };
+        let mut steps = vec![];
+        if viewer {
+            steps.push(Step::Click { key: "view-only".into() });
+        }
+        if !tips {
+            steps.push(Step::Click { key: "show-tips".into() });
+        }
+        let mut desktop = Desktop::cancellable("olo.otalk.preview", "Remote Desktop", move |stop| otalk_check::interactive_example(program.clone(), &fixture, &steps, &[], stop))
+            .size(width, height + m::MENU_BAR_HEIGHT)
+            .preview()
+            .access(|| panic!("The preview requested access"), |_| panic!("The preview opened the permission panel"));
+        desktop.isolate_preview();
+        let mut hub = Hub::new(Arc::new(desktop.options), Proxy::new(|_| {}));
+        hub.open(None);
+        let window = &hub.windows[&1];
+        lint::until_drawn(window, "the sign-in example", |w, _| w.component_node("sign-in").is_some());
+        let nodes = lint::drawn(window, |cx| agent::tree(cx).nodes);
+        let find = |role: &str, name: &str| nodes.iter().find(|n| !n.offscreen && n.role == role && n.name.as_deref() == Some(name));
+        let inputs = [("TextInput", "Computer:"), ("TextInput", "Username:"), ("PasswordInput", "Password:")].map(|(role, label)| find(role, label_name(tr(label))).expect("empty field"));
+        let connect = find("Button", tr(if viewer { "Connect to View" } else { "Connect" })).expect("disabled connection command");
+        for part in inputs.into_iter().chain([connect]) {
+            assert!(!part.enabled && !part.clickable && !part.focused && part.value.is_none(), "{part:?}");
+        }
+        assert!(inputs.windows(2).all(|pair| pair[0].x == pair[1].x && pair[0].y + pair[0].height < pair[1].y));
+        assert!(inputs[2].y + inputs[2].height < connect.y);
+        assert_eq!(find("Label", tr("Remote Desktop")).is_some(), height >= 360.);
+        assert_eq!(find("Label", tr("Use the account and Remote Desktop password on the other computer.")).is_some(), tips && height >= 360.);
+        window.close();
+    }
+    Ok(())
+}
+
+#[test]
+fn activity_comparison_shows_the_notebooks_own_readings_for_each_page() -> anyhow::Result<()> {
+    use crate::{Desktop, Hub};
+    use olo_kit::{MouseButton, Proxy, lint, point, px, style, words::tr};
+    use std::{path::Path, sync::Arc};
+
+    let _lint = lint::Lint::new();
+    let package = otalk_package::Package::open(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/otalk/apps/activity"))?;
+    let program = Arc::new(package.effective(&[])?.compile(&[])?);
+    let mut desktop = Desktop::comparison("olo.otalk.preview", "Activity", move |stop| {
+        let (app, _, drafts) = otalk_check::interactive_example_with_effects(program.clone(), &Default::default(), &[], &[], stop)?;
+        Ok((app, drafts))
+    })
+    .size(900., 620.);
+    desktop.isolate_preview();
+    let mut hub = Hub::new(Arc::new(desktop.options), Proxy::new(|_| {}));
+    hub.open(None);
+    let window = &hub.windows[&1];
+    lint::until_drawn(window, "the Activity sidebar", |_, cx| cx.agent_nodes().iter().any(|n| n.role == "ListItem" && n.clickable));
+
+    let check = |page: &'static str, names: &[&str], expected: &[(&str, String)]| {
+        let target = lint::nodes(window).into_iter().find(|n| n.role == "ListItem" && n.name.as_deref() == Some(tr(page)) && !n.offscreen).unwrap();
+        let at = point(px(target.x + target.width / 2.), px(target.y + target.height / 2.));
+        for down in [true, false] {
+            lint::drawn(window, move |cx| cx.headless_button(at, MouseButton::Left, down)).recv_timeout(lint::DRAWN_GUARD).unwrap();
+        }
+        lint::until_drawn(window, page, move |_, cx| cx.agent_nodes().iter().any(|n| n.role == "ListItem" && n.selected == Some(true) && n.name.as_ref().is_some_and(|s| s.as_str() == tr(page))));
+        let nodes = lint::nodes(window);
+        let readings = nodes.iter().filter(|n| !n.offscreen && matches!(n.role.as_str(), "Heading" | "Status" | "Graph")).collect::<Vec<_>>();
+        for name in names {
+            assert_eq!(readings.iter().filter(|n| n.name.as_deref() == Some(*name)).count(), 1, "{page} should show {name} once, {readings:?}");
+        }
+        for (name, value) in expected {
+            assert!(readings.iter().any(|n| n.name.as_deref() == Some(*name) && n.value.as_deref() == Some(value.as_str())), "Missing {name} in {page}, {readings:?}");
+        }
+        assert!(readings.iter().all(|n| !n.enabled && !n.clickable));
+        assert!(!nodes.iter().any(|n| n.role == "Cell" && n.name.as_deref() == Some(tr("Processes"))), "{page} showed the whole process list");
+    };
+    check("Supervisor", &[tr("Supervisor"), tr("Finding"), tr("Lowered")], &[(tr("Finding"), tr("Nothing found").into())]);
+    check("CPU", &[tr("CPU"), tr("Cores"), "CPU 1", "CPU 4"], &[("CPU 4", style::percent(48., 1))]);
+    check("Memory", &[tr("Memory Pressure"), "MemAvailable"], &[("MemTotal", olo_kit::files::format_size(8_u64 << 30))]);
+    check("Disks", &[tr("Disks"), tr("Volumes")], &[(tr("Free"), olo_kit::files::format_size(221_000_000_000))]);
+    check("Network", &[tr("Network"), tr("Connections"), "Atlas (103)"], &[(tr("Program"), "Atlas".into())]);
+    check("GPU", &[tr("GPU"), tr("Memory on the GPU"), "Map Studio (101)"], &[]);
+    check("Displays", &["DP-1", "eDP-1", "DP-2"], &[(tr("Capture debug information"), tr("Off").into())]);
+    check("Inputs", &[tr("Pointer"), tr("Touchpad"), tr("What You Did")], &[(tr("Clicks"), style::integer(42_u32)), (tr("Keys"), style::integer(310_u32))]);
+    check("AI", &[tr("Command Suggestions"), tr("Latency"), tr("Learning")], &[(tr("Latency"), olo_kit::tr!("{} µs", 2)), (tr("Taken"), style::integer(4_311_u64))]);
+    check("Sensors", &[tr("Battery"), tr("Temperature")], &[(tr("Fans"), tr("Unavailable").into())]);
+    check("System", &[tr("This Computer")], &[(tr("Kernel"), "Linux".into())]);
+    check("CPU", &[tr("CPU"), tr("Cores")], &[]);
+    lint::drawn(window, |cx| cx.resize_window(olo_kit::size(px(360.), px(220.))));
+    lint::until_drawn(window, "the narrow section menu", |_, cx| !cx.resize_pending() && cx.agent_nodes().iter().any(|n| n.role == "ComboBox"));
+    let compact = lint::nodes(window);
+    for name in ["CPU", "Cores", "Load"] {
+        assert!(compact.iter().any(|n| !n.offscreen && matches!(n.role.as_str(), "Graph" | "Heading") && n.name.as_deref() == Some(tr(name))), "{name} in {compact:?}");
     }
     window.close();
     Ok(())

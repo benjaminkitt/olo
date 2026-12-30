@@ -69,17 +69,33 @@ impl Comparison {
                 continue;
             }
             let mut slot = div().flex_1().min_w_0().min_h_0().flex().flex_col().gap(px(m::TIGHT));
-            if single {
-                let side = cx.msg_with(|i: &usize| Msg::ShowSide(*i));
+            // Keep both wells level, including when only the proposal
+            // has a menu. The button belongs to this side’s sandbox.
+            let mut header = div().flex().items_center().flex_shrink_0().h(px(m::CONTROL_HEIGHT)).gap(px(m::SPACING));
+            let button_room = if single {
+                let choose = cx.msg_with(|i: &usize| Msg::ShowSide(*i));
                 let segments = labels.map(Segment::new);
-                if olo_kit::widgets::segmented_width(&segments) <= room {
-                    slot = slot.child(SegmentedControl::new("preview-side", segments, self.selected).on_choose(side));
+                let width = olo_kit::widgets::segmented_width(&segments);
+                if width + m::SPACING + m::BUTTON_MIN_WIDTH <= room {
+                    header = header.child(SegmentedControl::new("preview-side", segments, self.selected).on_choose(choose));
+                    room - width - m::SPACING
                 } else {
-                    slot = slot.child(MenuField::new("preview-side", labels.into_iter().map(olo_kit::words::of).collect(), self.selected).name("Version").on_change(side));
+                    let field = MenuField::new("preview-side", labels.into_iter().map(olo_kit::words::of).collect(), self.selected).name("Version");
+                    let width = field.natural_width();
+                    header = header.child(field.width(width).on_change(choose));
+                    room - width - m::SPACING
                 }
             } else {
-                slot = slot.child(StringView::new(labels[index]).bold(true).height(m::LABEL_ROW));
+                header = header.child(StringView::new(labels[index]).bold(true).height(m::CONTROL_HEIGHT));
+                (room - m::SPACING) / 4.
+            };
+            let id = if index == 0 { "current-commands" } else { "proposed-commands" };
+            if side.visible
+                && let Some(button) = side.pane.commands(id, button_room, cx)
+            {
+                header = header.child(button);
             }
+            slot = slot.child(header);
             if side.visible {
                 slot = slot.child(side.pane.body());
             } else {
@@ -94,6 +110,8 @@ impl Comparison {
             }
             area = area.child(slot);
         }
+        let notice =
+            if example.is_some_and(|ex| !ex.draft_steps.is_empty()) { tr!("OTalk tried extra steps in the proposed version using sample data.") } else { tr!("The comparison uses example data.") };
         let close = Button::new("Stop Comparing").on_click(cx.msg_with(|_| Msg::Compare));
         div()
             .size_full()
@@ -102,6 +120,6 @@ impl Comparison {
             .gap(px(m::SPACING))
             .p(px(m::WINDOW_INSET))
             .child(area)
-            .child(div().flex().flex_shrink_0().items_center().gap(px(m::SPACING)).child(div().flex_1().min_w_0().child(StringView::new("The comparison uses example data.").wrap(true))).child(close))
+            .child(div().flex().flex_shrink_0().items_center().gap(px(m::SPACING)).child(div().flex_1().min_w_0().child(StringView::new(notice).wrap(true))).child(close))
     }
 }

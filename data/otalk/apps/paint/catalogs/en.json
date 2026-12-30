@@ -1,4 +1,7 @@
 {
+  "spec.paint.tools": "Select a rectangle, ellipse, lasso or matching colors. Move the selection or transform it from Edit. Escape clears it.",
+  "spec.paint.width": "Width sets the diameter for strokes, the eraser and the clone stamp. Pixel always paints one pixel. Paint remembers the tool and width.",
+  "spec.paint.layout": "Presets shows or hides the toolbox, editing shortcuts and colors above Layers. Tool options follow the selected tool.",
   "brush-presets.name": "Brush presets",
   "canvas.name": "Painting",
   "erase-menu.label": "Clean edge",

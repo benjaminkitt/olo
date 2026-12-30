@@ -1,4 +1,7 @@
 {
+  "spec.draw.tools": "Klik met Shift ingedrukt of sleep om meerdere objecten te selecteren. Groepeer ze en lijn ze uit via ‘Schikken’. Draw onthoudt gereedschapsopties zoals ‘Vierkant’.",
+  "spec.draw.grid": "Draw onthoudt de instellingen ‘Uitlijnen op raster’ en ‘Slimme hulplijnen’ afzonderlijk. De hulplijnen helpen je randen uit te lijnen en afstanden gelijk te maken. Kies in een smalle tegel ‘Vrij’, ‘Raster’, ‘Slim’ of ‘Beide’.",
+  "spec.draw.layout": "Verberg de werkbalk, het palet of de statusbalk via ‘Weergave’. ‘Diagramgereedschap’ kiest ‘Verbindingslijn’ en schakelt beide vormen van uitlijning in. ‘Krommegereedschap’ kiest ‘Pen’ en schakelt de uitlijning uit.",
   "actions.name": "Tekengereedschappen",
   "add-page.content": "Pagina toevoegen",
   "axis.label": "Horizontaal of verticaal",

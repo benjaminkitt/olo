@@ -49,6 +49,21 @@ still belongs to the layer. To set two existing private fields such as
 Remote Desktop's resolution and scale together, use a focused `replace`
 in the view that owns them. Keep the anchor available for other layers.
 
+For an optional command, add a pure function at a new `@id` in the
+owner's module. Return an empty label by default. In that same module,
+show the button and separator only when the label has text. Give the
+button a stable ID and keep its callback in the owner. In one batch,
+make these edits and add a personal layer that supplies the label with
+`@replace`. Keep the new rule and its checks in the layer. The module's
+edits must also work on their own with the layer turned off. The
+Remote Desktop example below shows both files.
+
+Try a second draft with the layer disabled. Check the original menu
+and actions. If a saved choice names a layout the layer added, make
+the owner fall back to its normal layout while the choice is missing.
+Try Reset, then reopen the app. In your summary, name the layer and
+mention any helper left in the base app.
+
 Use `@extend` on a function when you need its current result. Keep its
 signature and call `base(...)` with its arguments. For instance, an
 extension of Rex's `session-swatches` can return
@@ -87,8 +102,9 @@ check activity.traffic "Keep the traffic view after reopening." {
     restart()
     expect screen.has("traffic-network")
     expect screen.has("traffic-ram")
+    given monitorStyle = "compute"
     click("traffic-first")
-    expect screen.has("cpu-tile")
+    expect screen.names("ResourceTile") == ["CPU", "Memory"]
 }
 ```
 
@@ -117,3 +133,86 @@ this second draft using the original controls. For DeskCalc, for
 example, try the person's existing Half Result command with the new
 command disabled. Send only the original enabled draft in `reply`.
 `plan_layer` sees installed layers. Use the batch above for a new one.
+
+For a preset such as Rendering, extend `overview-tiles` and call
+`base(style, captions, legend)` in the `else` branch. This keeps the
+other presets intact. Have the app treat a saved `"rendering"` as
+`"all"` when the layer’s label is empty.
+
+Test that fallback in the second batch only. After disabling the
+Rendering layer, append this edit to `edits`. Give `steps` as one string.
+
+    {"edit":"check","rule":"activity.layout","name":"Show All Readings when the saved Rendering layout is unavailable.","steps":"given monitorStyle = \"rendering\"\nexpect !screen.has(\"rendering\")\nexpect screen.checked(\"all-readings\")\nexpect screen.names(\"ResourceTile\") == [\"CPU\", \"Memory\", \"Network\", \"Disks\", \"GPU\", \"Sensors\"]\nclick(\"io\")\nrestart()\nexpect screen.names(\"ResourceTile\") == [\"Network\", \"Disks\"]\nclick(\"defaults\")\nrestart()\nexpect screen.checked(\"all-readings\")"}
+
+Give that batch this `expect` array so OTalk verifies that the check
+catches the missing fallback in the original app.
+
+    [{"rule":"activity.layout","name":"Show All Readings when the saved Rendering layout is unavailable.","assertion":"screen.checked(\"all-readings\")"}]
+
+## Add an optional Session command to Remote Desktop
+
+In Remote Desktop 2, start one batch with two `replace` edits to
+`app.otalk`. Put this helper before `view sessionCommands`.
+
+```otalk
+// @id watch-screen-label
+fn watchScreenLabel() -> Text for line rdp.layout {
+    ""
+}
+// @end
+```
+
+Insert this block before `// @anchor display-menu-end` and keep the
+anchor. The callback can set the existing fields because it lives in
+their module. The separator disappears with the command.
+
+```otalk
+        if watchScreenLabel() != "" {
+            Line()
+            Button(watchScreenLabel(), id: "watch-screen", disabled: active, press: () => {
+                viewOnly = true
+                fit = true
+                barAtTop = true
+                showTips = false
+            })
+        }
+```
+
+In that batch, write `layers/watch-screen.otalk` with this content.
+
+```otalk
+// @layer {"id":"watch-screen","name":"Watch Screen","app":"rdp","origin":"local","version":1,"host":[1,1],"base":[2,2]}
+// @replace watch-screen-label
+fn watchScreenLabel() -> Text for lines rdp.layout, rdp.watch_screen {
+    "Watch Screen"
+}
+// @spec
+- Before connecting, choose Session ▸ Watch Screen for View Only, Fit to window and a top bar without sign-in tips. Your resolution stays the same. {rdp.watch_screen}
+// @checks
+check rdp.watch_screen "Choose a viewing layout before connecting." {
+    expect screen.has("watch-screen")
+    click("Actual pixels")
+    click("watch-screen")
+    expect screen.checked("view-only")
+    expect screen.checked("Fit to window")
+    expect screen.checked("bar-top")
+    expect !screen.has("sign-in-tips")
+    expect screen.text("display") == "idle"
+}
+
+check rdp.watch_screen "Keep Watch Screen visible but disabled while connected." {
+    given phase = "connected"
+    expect screen.has("watch-screen")
+    expect !screen.enabled("watch-screen")
+    expect screen.text("display") == "connected"
+}
+```
+
+Both entries in `expect` use the rule `rdp.watch_screen` and the first
+assertion `screen.has("watch-screen")`. Copy the two distinct check names.
+The second check sets the phase in memory. It never opens a connection.
+Use `click("Actual pixels")` in saved checks. In the client, send
+the `scale` command with index 1 to start both versions at actual
+size. Only the proposal switches to Fit to window.
+
+    {"version":1,"id":"watch-test","op":"preview","app":"rdp","base":"$base","draft":"$draft","fixture":{"width":780,"height":520},"steps":[{"op":"command","key":"scale","action":"change","args":[1]}],"draft_steps":[{"op":"click","key":"watch-screen"}]}

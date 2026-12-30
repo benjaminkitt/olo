@@ -1,4 +1,7 @@
 {
+  "spec.fontbook.views": "可选择“字体样张”“对比”“搭配”“界面”“字形”或“字体信息”。调整窗口大小或重新打开窗口后，Font Book 仍会保留当前视图。",
+  "spec.fontbook.controls": "预览区会显示示例控件、字形搜索框或字体文件名。窗口高度不足时，工具栏会自动隐藏。",
+  "spec.fontbook.options": "“字体库”菜单会记住是否显示字体示例、字体工具和字体操作。选择“分两列比较”可将对比视图限制为两列。",
   "browser.name": "字体库",
   "editorial-proof.label": "标题和正文",
   "editorial.label": "标题和正文",

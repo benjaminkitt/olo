@@ -33,6 +33,7 @@
   "seconds.content": "segundos",
   "settings.name": "Configurações de captura",
   "show-recording.label": "Mostrar botão de gravação",
+  "spec.screenshot.presets": "Escolha uma opção em “Predefinições” para mudar os ajustes sem capturar a tela. Mostre ou oculte o botão “Gravar” e escolha onde exibir o status da captura.",
   "status-below.label": "Status abaixo das configurações",
   "suggestion.label": "Usar nome sugerido",
   "window-preset.label": "Janela com borda"

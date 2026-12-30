@@ -1,4 +1,6 @@
 {
+  "spec.rex.reports": "“Diagnostica” mostra le versioni e i percorsi degli host. La modalità sviluppatore aggiunge le regole del server, le sessioni e i conteggi delle righe e delle immagini nell’ultimo fotogramma. Riapri “Diagnostica” per aggiornare i dati.",
+  "spec.rex.accent": "“Vista” ▸ “Colore sessione…” cambia il colore di risalto della sessione corrente in tutte le finestre di Rex. “Reimposta” ripristina i colori del desktop.",
   "spec.rex.vault": "Le voci della cassaforte dei segreti restano private finché non dai accesso. Scegli una sessione, un host o tutti gli host fidati e la durata.",
   "spec.rex.hosts": "“Strumenti dell’host” mostra le opzioni dell’host selezionato. “Aggiungi host” spiega i passaggi di configurazione nella tua lingua e ti avvisa prima di chiudere qualsiasi sessione.",
   "view.label": "Vista",

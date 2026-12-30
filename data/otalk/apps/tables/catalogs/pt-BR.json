@@ -1,4 +1,9 @@
 {
+  "spec.tables.display": "“Valores” mostra os resultados das fórmulas. “Fórmulas” mostra o que você digitou. O Tables lembra sua escolha e mostra essas opções em um menu nas janelas estreitas.",
+  "spec.tables.edit": "Escolha um inspetor para formatos de célula, gráficos, configurações da planilha ou histórico. Use “Grade” para voltar à planilha. O Tables lembra o inspetor escolhido.",
+  "spec.tables.layout": "Em “Planilha”, mova o inspetor para a direita ou oculte as ferramentas e o resumo da seleção. “Redefinir layout” restaura as opções padrão. Em janelas baixas, a barra de ferramentas fica oculta.",
+  "spec.tables.formulas": "Escolha uma função rápida em “Planilha” para que ela apareça ao lado da barra de fórmulas. No mesmo menu, ative ou desative as sugestões de funções e as cores das referências.",
+  "spec.tables.print": "Em “Página”, defina o papel, as margens, a área de impressão e os cabeçalhos que se repetem em cada página da planilha atual.",
   "average-first.label": "Média primeiro",
   "colors.label": "Colorir referências",
   "count-first.label": "Contagem primeiro",

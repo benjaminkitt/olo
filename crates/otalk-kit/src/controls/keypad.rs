@@ -3,11 +3,11 @@
 use super::{Node, Props as _, Window, gestures};
 use crate::inputs::Inputs;
 use olo_kit::{
-    ClickEvent, Cx, Element, FontWeight, InteractiveElement as _, KeyDownEvent, Menu, MouseButton, MouseDownEvent, ParentElement as _, Styled as _, ViewRef, WindowCx, agent, canvas, control_canvas,
-    div, menu,
+    ClickEvent, Corner, Cx, Element, FontWeight, InteractiveElement as _, IntoElement as _, KeyDownEvent, Menu, MouseButton, MouseDownEvent, ParentElement as _, Styled as _, ViewRef, WindowCx, agent,
+    canvas, control_canvas, div, menu, metrics as m,
     palette::{self, Palette, Rgba},
     px, style, theme,
-    widgets::TextField,
+    widgets::{Button, TextField},
 };
 use otalk_lang::library::{MAX_CONTEXT_ITEMS, valid_context_label};
 use otalk_runtime::View;
@@ -141,6 +141,75 @@ pub(crate) fn shortcut(w: &mut Window, event: &KeyDownEvent, cx: &mut Cx<Window>
     enabled_edit(&w.controls.inputs.menu(cx), &command) && w.controls.inputs.command(&command, cx)
 }
 
+// Both popups dispatch app commands to the view that opened them. Only
+// the window's context menu has an additional set of host commands.
+fn command_listener(w: &Window, node: &Node, cx: &Cx<Window>, host: impl Fn(&mut Window, &str, &mut Cx<Window>) + 'static) -> impl Fn(&str, &mut WindowCx) + 'static {
+    let parent = node.key.clone();
+    let caption = gestures::caption(node).to_owned();
+    let revision = w.revision_id();
+    let available = items(node).filter_map(|n| Some((n.key.clone(), gestures::caption(n).to_owned(), n.flag("selected"), event(n)?))).collect::<Vec<_>>();
+    cx.listener(move |w: &mut Window, command: &str, cx| {
+        let Some(current) = w.component_view().and_then(View::command_menu) else { return };
+        if w.revision_id() != revision || current.key != parent || gestures::caption(current) != caption {
+            return;
+        }
+        if let Some(key) = command.strip_prefix("otalk:") {
+            let Some((_, label, selected, event)) = available.iter().find(|(id, ..)| id == key) else { return };
+            if !items(current).any(|n| n.kind == "Button" && n.key == key) {
+                return;
+            }
+            let item = gestures::PopupButton { parent: parent.clone(), kind: "Commands", caption: caption.clone(), tab: None, label: label.clone().into(), selected: *selected, event };
+            w.invoke_guarded(key, event, vec![], gestures::Guard::Button(Box::new(item)), cx);
+        } else {
+            host(w, command, cx);
+        }
+    })
+}
+
+/// The parent only needs to redraw the button when this changes.
+pub(crate) fn sample_heading(view: &View) -> Option<(&str, &str, bool)> {
+    let node = view.command_menu()?;
+    let mut buttons = items(node).filter(|item| item.kind == "Button").peekable();
+    buttons.peek()?;
+    Some((node.key.as_str(), gestures::caption(node), buttons.any(|button| event(button).is_some())))
+}
+
+/// A comparison pane can expose only its simulated app's Commands.
+/// The parent supplies a distinct button ID for each side.
+pub(crate) fn sample_button(w: &Window, id: &'static str, room: f32, cx: &mut Cx<Window>) -> Option<Element> {
+    // Button::max_width reserves the two insets and 12 pt of text.
+    if !room.is_finite() || room < 2. * m::CONTROL_PAD + 12. {
+        return None;
+    }
+    let (parent, caption, enabled) = sample_heading(w.component_view()?)?;
+    let parent = parent.to_owned();
+    let caption = caption.to_owned();
+    let revision = w.revision_id();
+    let mut button = Button::new(caption.clone()).menu();
+    // Only a plain button can fit a long caption and keep the full tip.
+    if button.natural_width() > room {
+        button = Button::new(caption.clone()).max_width(room);
+    }
+    let open = cx.listener(move |w: &mut Window, click: &ClickEvent, cx| {
+        if !click.standard_click() {
+            return;
+        }
+        cx.stop_propagation();
+        let Some(current) = w.component_view().and_then(View::command_menu) else { return };
+        if w.revision_id() != revision || current.key != parent || gestures::caption(current) != caption {
+            return;
+        }
+        let popup = append_commands(Menu::new(caption.clone()), current);
+        if !popup.items.iter().any(|item| matches!(item, menu::MenuItem::Action(action) if action.enabled)) {
+            return;
+        }
+        let choose = command_listener(w, current, cx, |_, _, _| {});
+        let bounds = cx.listener_bounds();
+        menu::popup(cx, popup, bounds, Corner::BottomLeft, choose);
+    });
+    Some(button.id(id).enabled(enabled).on_click(open).into_element())
+}
+
 pub(crate) fn context(w: &mut Window, commands_key: &str, at: olo_kit::Point<olo_kit::Pixels>, cx: &mut Cx<Window>) {
     let Some(view) = w.component_view() else { return };
     let Some(node) = view.command_menu().filter(|n| n.key == commands_key) else { return };
@@ -155,8 +224,6 @@ pub(crate) fn context(w: &mut Window, commands_key: &str, at: olo_kit::Point<olo
     {
         entry.focus(cx);
     }
-    let parent = node.key.clone();
-    let caption = gestures::caption(node).to_owned();
     let original = menu(node, &w.controls.inputs, cx);
     // In DeskCalc and Screenshot this popup is the app's only menu.
     // Keep host commands separate from the app's own button IDs.
@@ -166,21 +233,8 @@ pub(crate) fn context(w: &mut Window, commands_key: &str, at: olo_kit::Point<olo
         popup = shown.append(popup, None);
     }
     let field = focused(w, cx);
-    let revision = w.revision_id();
-    let available = items(node).filter_map(|n| Some((n.key.clone(), gestures::caption(n).to_owned(), n.flag("selected"), event(n)?))).collect::<Vec<_>>();
-    let choose = cx.listener(move |w: &mut Window, command: &str, cx| {
-        let Some(current) = w.component_view().and_then(View::command_menu) else { return };
-        if w.revision_id() != revision || current.key != parent || gestures::caption(current) != caption {
-            return;
-        }
-        if let Some(key) = command.strip_prefix("otalk:") {
-            let Some((_, label, selected, event)) = available.iter().find(|(id, ..)| id == key) else { return };
-            if !items(current).any(|n| n.kind == "Button" && n.key == key) {
-                return;
-            }
-            let item = gestures::PopupButton { parent: parent.clone(), kind: "Commands", caption: caption.clone(), tab: None, label: label.clone().into(), selected: *selected, event };
-            w.invoke_guarded(key, event, vec![], gestures::Guard::Button(Box::new(item)), cx);
-        } else if let Some(shown) = &changes
+    let choose = command_listener(w, node, cx, move |w, command, cx| {
+        if let Some(shown) = &changes
             && command.starts_with("authoring:")
             && let Some(now) = w.popup_changes(cx)
             && let Some(command) = shown.current_command(command, &now)

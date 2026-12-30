@@ -33,6 +33,7 @@
   "seconds.content": "secondi",
   "settings.name": "Impostazioni istantanea",
   "show-recording.label": "Mostra pulsante di registrazione",
+  "spec.screenshot.presets": "In “Preimpostazioni” puoi cambiare le opzioni senza scattare un’istantanea. Puoi mostrare o nascondere il pulsante “Registra” e scegliere dove visualizzare lo stato della cattura.",
   "status-below.label": "Stato sotto le impostazioni",
   "suggestion.label": "Usa nome suggerito",
   "window-preset.label": "Finestra con bordo"

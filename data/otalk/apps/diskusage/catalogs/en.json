@@ -16,6 +16,7 @@
   "picker.name": "Volumes",
   "rescan.label": "Rescan",
   "reset-display.label": "Reset Display",
+  "spec.diskusage.display": "Display chooses the rings, the list or both. Set the ring depth, show file counts, move the list first or use a compact Collector.",
   "start.label": "Scan a Folder…",
   "stop.label": "Stop",
   "three.label": "Three Rings",

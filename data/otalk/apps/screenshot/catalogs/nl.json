@@ -33,6 +33,7 @@
   "seconds.content": "seconden",
   "settings.name": "Instellingen voor schermafbeeldingen",
   "show-recording.label": "Opnameknop tonen",
+  "spec.screenshot.presets": "Met ‘Voorinstellingen’ wijzig je de instellingen zonder een schermafbeelding te maken. Toon of verberg de knop ‘Opnemen’ en kies waar de status van de opname verschijnt.",
   "status-below.label": "Status onder de instellingen",
   "suggestion.label": "Voorgestelde naam gebruiken",
   "window-preset.label": "Venster met rand"

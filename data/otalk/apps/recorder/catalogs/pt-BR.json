@@ -1,4 +1,7 @@
 {
+  "spec.recorder.tools": "Escolha um painel de edição. Para ocultar o painel, escolha “Faixas”. A troca de painel mantém a escala. Na próxima vez, o mesmo painel será aberto.",
+  "spec.recorder.layout": "Em “Predefinições”, mostre ou oculte a régua de tempo, os sinalizadores de marcadores e os canais estéreo. Mova os controles de gravação e reprodução para cima das faixas ou oculte a barra de edição.",
+  "spec.recorder.presets": "Em “Predefinições”, escolha “Neutro”, “Fala” ou “Gravação de campo”. Ajuste as configurações em “Efeitos” e aplique cada efeito ao trecho de áudio selecionado.",
   "channels.label": "Separar canais estéreo",
   "compressor.content": "Compressor",
   "dialogue-tools.label": "Ferramentas de diálogo",

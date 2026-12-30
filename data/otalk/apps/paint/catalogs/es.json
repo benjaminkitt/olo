@@ -1,4 +1,7 @@
 {
+  "spec.paint.tools": "Selecciona un área rectangular o elíptica, usa el lazo o selecciona los colores que coincidan. Mueve la selección o transfórmala desde «Edición». Pulsa Escape para quitar la selección.",
+  "spec.paint.width": "«Ancho» fija el diámetro de los trazos, la goma y el tampón de clonar. «Píxel» siempre pinta un solo píxel. Paint recuerda la herramienta y el ancho.",
+  "spec.paint.layout": "En «Preajustes» puedes mostrar u ocultar la caja de herramientas, los atajos de edición y los colores que aparecen sobre «Capas». Las opciones cambian según la herramienta seleccionada.",
   "brush-presets.name": "Preajustes de pincel",
   "canvas.name": "Imagen",
   "erase-menu.label": "Perfilar borde",

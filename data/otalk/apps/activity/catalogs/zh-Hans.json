@@ -12,5 +12,6 @@
   "layout-menu.label": "布局",
   "legends.label": "显示图例",
   "navigation.label": "显示导航",
-  "show-pulse.label": "网络和 CPU 图表"
+  "show-pulse.label": "网络和 CPU 图表",
+  "spec.activity.layout": "在“布局”中选择“概览”要显示的读数和进程列表旁要显示的控件。选择“重置布局”可恢复最初的设置。"
 }

@@ -1,4 +1,6 @@
 {
+  "spec.rex.reports": "‘Diagnostiek’ toont de versies en routes van de host. In de ontwikkelaarsmodus zie je ook het serverbeleid, de sessies en het aantal frames. Open ‘Diagnostiek’ opnieuw om de gegevens te vernieuwen.",
+  "spec.rex.accent": "Met ‘Weergave’ ▸ ‘Sessiekleur…’ wijzig je de accentkleur van deze sessie in alle vensters van Rex. Met ‘Terugzetten’ herstel je de kleuren van het bureaublad.",
   "spec.rex.vault": "Gegevens in de geheimenkluis blijven privé tot je toegang geeft. Kies één sessie, één host of alle vertrouwde hosts en stel de duur van de toegang in.",
   "spec.rex.hosts": "‘Hosthulpmiddelen’ toont de opties voor de geselecteerde host. ‘Host toevoegen’ legt de stappen uit in je eigen taal en waarschuwt je voordat er een sessie wordt beëindigd.",
   "view.label": "Weergave",

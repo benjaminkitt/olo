@@ -1,4 +1,8 @@
 {
+  "spec.compare.mode": "Wählen Sie „Dateien“, „Ordner“ oder „Bilder“. Compare behält Ihre Wahl bei, wenn die Werkzeugleiste zu einem Menü wird und wenn Sie die App erneut öffnen.",
+  "spec.compare.views": "Bearbeiten Sie Arbeitskopien oder führen Sie sie zusammen. „Vereint“ zeigt die Unterschiede in einer gemeinsamen Textansicht. Für Bilder wählen Sie „Paar“, „Aufdecken“, „Überlagern“, „Blinken“ oder „Differenz“.",
+  "spec.compare.layout": "Unter „Anordnung“ können Sie die beiden Editoren oder Bilder untereinander anzeigen und das Ergebnis der Zusammenführung über die Quellen setzen. Mit „Nächste Ansicht“ wechseln Sie der Reihe nach durch die Textansichten oder die Bildansichten.",
+  "spec.compare.controls": "Blenden Sie unter „Anordnung“ die Werkzeuge, Quellen oder Navigation aus. „Anordnung zurücksetzen“ blendet die Bedienelemente wieder ein und behält die aktuelle Ansicht bei.",
   "comparison.name": "Vergleich",
   "image-view.name": "Bildansicht",
   "image-view.options.0": "Paar",

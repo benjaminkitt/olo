@@ -1,4 +1,10 @@
 {
+  "spec.databases.views": "“浏览”显示记录，“架构”显示列，“查询”运行 SQL。OTalk 会记住当前视图。原生数据库组件不会把行数据或登录凭据传给 OTalk。",
+  "spec.databases.return": "选择“上一视图”可在最近使用的两个视图之间切换。也可在“视图”菜单中选择“固定视图”，方便以后返回。",
+  "spec.databases.layout": "“布局”提供“数据录入”“架构检查”和“查询工作区”三种布局。你还可以隐藏数据库工具、调整行距或展开 SQL 编辑器。",
+  "spec.databases.records": "“查找”会搜索整张表。点击列标题可排序，双击单元格可编辑。“粘贴”会将各行放入同一事务，供你在提交前检查。",
+  "spec.databases.schema": "查看列清单旁的 SQL 定义。“关系”显示各表通过哪些键关联。选择“按键跳转”可打开相关记录。",
+  "spec.databases.sql": "可运行选中的 SQL 代码或单条 SQL 语句。每组结果都会保留对应的查询，方便翻页。选择“执行计划”可查看 SQLite 如何扫描表和使用索引查找记录。",
   "browser.name": "数据库",
   "compact-rows.label": "紧凑行",
   "data-entry.label": "数据录入",
