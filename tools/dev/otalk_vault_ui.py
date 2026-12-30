@@ -54,7 +54,7 @@ class VaultUi:
         def focused():
             windows = self.s.screen()
             for w in windows:
-                if w["title"] == title and w.get("focused") and w.get("content") and not w.get("settling"):
+                if w["title"] == title and w.get("focused") and w.get("content") and not w.get("settling") and not w.get("popups"):
                     return w, windows
 
         window, windows = wait(title, focused)
@@ -85,7 +85,9 @@ class VaultUi:
         wait(window["title"] + " to close", lambda: all(w["id"] != window["id"] for w in self.s.screen()))
 
     def popup(self, window, name):
-        wait(name, lambda: any(w["id"] == window["id"] and w.get("popups") and not w.get("focused")
+        # ListWindows keeps the owner active while its menu takes the keyboard.
+        wait(name, lambda: any(w.get("popups") and w.get("focused") and not w.get("settling")
+                               and all(w[k] == window[k] for k in ("id", "pid", "surface"))
                                for w in self.s.screen()))
         redacted(self.s.menu(tree=True))
 
