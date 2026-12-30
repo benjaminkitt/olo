@@ -108,6 +108,8 @@ pub enum PreviewEvent {
 pub enum Msg {
     /// Something loaded, of the item of that generation.
     Loaded(u64, Update),
+    LoadedText(u64, Arc<TextRows>, String),
+    Matches(u64, String, Vec<(usize, usize, usize)>),
     Sharper(u64, u64, Option<load::FilePicture>),
     /// Loading that item has taken a while: say so.
     Slow(u64),
@@ -284,15 +286,132 @@ pub struct PreviewView {
 /// A place in a text: its line, a byte in it.
 type TextAt = (usize, usize);
 
-/// A text's lines (shared: drawn and told to agents each frame without
-/// a copy), their token classes, and how many characters its longest
-/// line has (counted once, not each time the text is laid out).
-type TextRows = (Vec<SharedString>, Vec<Vec<(u32, u32, crate::text::Tok)>>, usize);
+/// The lines stay whole for selection, copying and agents. For a long
+/// line of fixed-width text, the painter only needs the visible columns.
+#[derive(Clone)]
+pub struct TextRows {
+    lines: Vec<SharedString>,
+    spans: Vec<crate::text::Spans>,
+    longest: usize,
+    columns: HashMap<usize, Columns>,
+}
+
+/// ASCII uses byte offsets directly. For other fixed-width characters
+/// keep one byte offset per block, so a scroll never walks the line.
+#[derive(Clone)]
+struct Columns {
+    len: usize,
+    blocks: Vec<usize>,
+    long_words: Vec<(usize, usize)>,
+}
+
+fn in_word(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+impl Columns {
+    const LONG: usize = 4096;
+    const BLOCK: usize = 128;
+
+    fn for_line(line: &str, len: usize) -> Option<Self> {
+        if len < Self::LONG {
+            return None;
+        }
+        let ascii = len == line.len();
+        // Noto Sans Mono has no kern or ligature substitutions for these
+        // letters. Leave marks, right-to-left scripts and fallback faces
+        // to the whole-line shaper.
+        let ts = olo_kit::text_system();
+        let font = ts.resolve_font(&style::mono_font(FontWeight::NORMAL));
+        let size = px(style::MONO_SIZE);
+        let advance = ts.ch_advance(font, size).ok()?;
+        let mut checked = [false; 0x530];
+        let mut blocks = Vec::new();
+        let mut long_words = Vec::new();
+        let mut word = 0;
+        for (i, (byte, ch)) in line.char_indices().enumerate() {
+            if ch.is_ascii_control() {
+                return None;
+            }
+            if !ch.is_ascii() {
+                if !matches!(ch, '\u{c0}'..='\u{24f}' | '\u{370}'..='\u{482}' | '\u{48a}'..='\u{52f}') {
+                    return None;
+                }
+                let known = &mut checked[ch as usize];
+                if !*known && (!ch.is_alphabetic() || ts.advance(font, size, ch).ok()?.width != advance) {
+                    return None;
+                }
+                *known = true;
+            }
+            if !ascii && i % Self::BLOCK == 0 {
+                blocks.push(byte);
+            }
+            // A double-click can select a single word several MiB long.
+            if !in_word(ch) {
+                if byte - word >= Self::LONG {
+                    long_words.push((word, byte));
+                }
+                word = byte + ch.len_utf8();
+            }
+        }
+        if line.len() - word >= Self::LONG {
+            long_words.push((word, line.len()));
+        }
+        Some(Self { len, blocks, long_words })
+    }
+
+    fn byte(&self, line: &str, column: usize) -> usize {
+        if column >= self.len {
+            return line.len();
+        }
+        if self.blocks.is_empty() {
+            return column;
+        }
+        let from = self.blocks[column / Self::BLOCK];
+        from + line[from..].char_indices().nth(column % Self::BLOCK).unwrap().0
+    }
+
+    fn column(&self, line: &str, byte: usize) -> usize {
+        if self.blocks.is_empty() {
+            return byte;
+        }
+        let block = self.blocks.partition_point(|&b| b <= byte) - 1;
+        block * Self::BLOCK + line[self.blocks[block]..byte].chars().count()
+    }
+}
 
 fn text_rows(t: &mut crate::text::Text) -> Arc<TextRows> {
     let lines: Vec<SharedString> = std::mem::take(&mut t.lines).into_iter().map(SharedString::from).collect();
-    let longest = lines.iter().map(|l| l.chars().count()).max().unwrap_or(0);
-    Arc::new((lines, std::mem::take(&mut t.spans), longest))
+    let mut longest = 0;
+    let mut columns = HashMap::new();
+    for (i, line) in lines.iter().enumerate() {
+        let len = line.chars().count();
+        longest = longest.max(len);
+        if let Some(row) = Columns::for_line(line, len) {
+            columns.insert(i, row);
+        }
+    }
+    Arc::new(TextRows { lines, spans: std::mem::take(&mut t.spans), longest, columns })
+}
+
+impl TextRows {
+    fn visible(&self, row: usize, advance: f32, origin: Pixels, view: Bounds<Pixels>) -> std::ops::Range<usize> {
+        let line = &self.lines[row];
+        let Some(columns) = self.columns.get(&row) else { return 0..line.len() };
+        // Keep one extra cell each side for ink across a cell edge.
+        let first = ((f32::from(view.left() - origin) / advance).floor() as usize).saturating_sub(1);
+        let end = (f32::from(view.right() - origin) / advance).ceil() as usize + 1;
+        columns.byte(line, first)..columns.byte(line, end)
+    }
+
+    fn ranges(&self, row: usize, bytes: std::ops::Range<usize>, advance: f32, font_size: f32) -> smallvec::SmallVec<[std::ops::Range<Pixels>; 2]> {
+        let line = &self.lines[row];
+        if let Some(columns) = self.columns.get(&row) {
+            let at = |byte| px(columns.column(line, byte) as f32 * advance);
+            return smallvec::smallvec![at(bytes.start)..at(bytes.end)];
+        }
+        PreviewView::shape_text_line(line, font_size).x_ranges(bytes)
+    }
 }
 
 impl PreviewView {
@@ -461,7 +580,10 @@ impl PreviewView {
         let to = cx.messenger();
         let worker = std::thread::Builder::new().name("quicklook".into()).spawn(move || {
             load::load(&item, want, &cancel, &mut |u| {
-                to.send(Msg::Loaded(generation, u));
+                to.send(match u {
+                    Update::Body(Body::Text(mut t)) => Msg::LoadedText(generation, text_rows(&mut t), t.note),
+                    _ => Msg::Loaded(generation, u),
+                });
             })
         });
         match worker {
@@ -547,7 +669,12 @@ impl PreviewView {
     /// for `generation`, ignoring stale updates.
     pub fn show_body(&mut self, generation: u64, body: Body, cx: &mut Cx<Self>) {
         if generation == self.generation {
-            self.apply(Update::Body(body), cx);
+            match body {
+                Body::Text(mut t) if t.lines.iter().any(|line| line.len() >= Columns::LONG) => {
+                    cx.work(move || (text_rows(&mut t), t.note), move |(rows, note)| Msg::LoadedText(generation, rows, note));
+                }
+                _ => self.apply(Update::Body(body), cx),
+            }
         }
     }
 
@@ -559,7 +686,7 @@ impl PreviewView {
         }
     }
 
-    fn apply_body(&mut self, mut b: Body, source: Option<load::PictureStamp>, cx: &mut Cx<Self>) {
+    fn apply_body(&mut self, mut b: Body, source: Option<load::PictureStamp>, prepared: Option<Arc<TextRows>>, cx: &mut Cx<Self>) {
         if self.shown_path.as_ref() != Some(&self.item.path) {
             self.start_afresh(cx);
             self.shown_path = Some(self.item.path.clone());
@@ -570,7 +697,7 @@ impl PreviewView {
         self.more_pixels = false;
         self.clear_plain_text();
         match &mut b {
-            Body::Text(t) => self.text = Some(text_rows(t)),
+            Body::Text(t) => self.text = Some(prepared.unwrap_or_else(|| text_rows(t))),
             Body::Listing { items, .. } => self.items = Some(Arc::new(std::mem::take(items))),
             Body::Rich { blocks, .. } => {
                 let (blocks, generation, base) = (Arc::new(std::mem::take(blocks)), self.generation, self.item.path.parent().map(Path::to_owned));
@@ -632,8 +759,8 @@ impl PreviewView {
 
     fn apply(&mut self, u: Update, cx: &mut Cx<Self>) {
         match u {
-            Update::Body(body) => self.apply_body(body, None, cx),
-            Update::Picture(load::FilePicture { image, full, note, source }) => self.apply_body(Body::Image { image, full, note }, Some(source), cx),
+            Update::Body(body) => self.apply_body(body, None, None, cx),
+            Update::Picture(load::FilePicture { image, full, note, source }) => self.apply_body(Body::Image { image, full, note }, Some(source), None, cx),
             // A PDF's first page, as a picture (Ben, 2026-11-07: Quick
             // Look showed a PDF as its icon; pages are the Viewer's, its
             // Open with Viewer).
@@ -667,9 +794,11 @@ impl PreviewView {
                 }
             }
             Update::Page(..) => {}
-            Update::Highlighted(mut t) => {
-                if let Some(Body::Text(old)) = &mut self.body {
-                    self.text = Some(text_rows(&mut t));
+            Update::Highlighted(t) => {
+                if let Some(Body::Text(old)) = &mut self.body
+                    && let Some(rows) = &mut self.text
+                {
+                    Arc::make_mut(rows).spans = t.spans;
                     old.note = t.note;
                 }
             }
@@ -1227,8 +1356,8 @@ impl PreviewView {
                 }
                 Body::Text(_) => {
                     // (Its lines are with the view that draws them.)
-                    let lines = self.text.as_ref().map_or(&[][..], |t| t.0.as_slice());
-                    let longest = self.text.as_ref().map_or(40, |t| t.2);
+                    let lines = self.text.as_ref().map_or(&[][..], |t| t.lines.as_slice());
+                    let longest = self.text.as_ref().map_or(40, |t| t.longest);
                     let h = (lines.len() as f32 * TEXT_ROW + 2.0 * m::SPACING).clamp(200.0, max_h);
                     // As `text_view` lays it out: the gutter, the room
                     // either side of a line, and the scroll bar beside
@@ -1393,6 +1522,18 @@ impl View for PreviewView {
             Msg::Loaded(generation, u) => {
                 if generation == self.generation {
                     self.apply(u, cx);
+                }
+            }
+            Msg::LoadedText(generation, rows, note) => {
+                if generation == self.generation {
+                    self.apply_body(Body::Text(crate::text::Text { note, ..Default::default() }), None, Some(rows), cx);
+                    cx.invalidate();
+                }
+            }
+            Msg::Matches(generation, q, found) => {
+                if generation == self.generation && q == self.query && self.text.is_some() {
+                    self.set_matches(found, cx);
+                    cx.invalidate();
                 }
             }
             Msg::Sharper(generation, picture, copy) => {
@@ -1791,11 +1932,11 @@ impl PreviewView {
             Some(Body::Text(_)) => {}
             _ => return String::new(),
         }
-        let (Some(lines), Some(sel)) = (&self.text, self.text_sel) else { return String::new() };
+        let (Some(rows), Some(sel)) = (&self.text, self.text_sel) else { return String::new() };
         let (a, b) = if sel.0 <= sel.1 { sel } else { (sel.1, sel.0) };
         let mut out = String::new();
         // (Only the lines there are: an empty file's first line was read.)
-        for (i, line) in lines.0.iter().enumerate().take(b.0.saturating_add(1)).skip(a.0) {
+        for (i, line) in rows.lines.iter().enumerate().take(b.0.saturating_add(1)).skip(a.0) {
             let from = if i == a.0 { a.1.min(line.len()) } else { 0 };
             let to = if i == b.0 { b.1.min(line.len()) } else { line.len() };
             out.push_str(line.get(from..to.max(from)).unwrap_or(""));
@@ -1820,10 +1961,10 @@ impl PreviewView {
             Some(Body::Text(_)) => {}
             _ => return,
         }
-        let Some(lines) = &self.text else { return };
+        let Some(rows) = &self.text else { return };
         // (Nothing to select in a text of no lines.)
-        let Some(last) = lines.0.len().checked_sub(1) else { return };
-        self.text_sel = Some(((0, 0), (last, lines.0[last].len())));
+        let Some(last) = rows.lines.len().checked_sub(1) else { return };
+        self.text_sel = Some(((0, 0), (last, rows.lines[last].len())));
         cx.invalidate();
     }
 
@@ -1883,22 +2024,37 @@ impl PreviewView {
             cx.invalidate();
             return;
         }
-        let mut found = Vec::new();
-        if let Some(lines) = &self.text
+        self.text_current = None;
+        self.text_matches = Arc::default();
+        if let Some(rows) = self.text.clone()
             && !q.is_empty()
         {
-            for (i, line) in lines.0.iter().enumerate() {
-                let low = line.to_lowercase();
-                // (Where lower case keeps every byte where it was.)
-                if low.len() == line.len() {
-                    found.extend(low.match_indices(&q).map(|(a, m)| (i, a, a + m.len())));
-                }
+            if rows.longest >= Columns::LONG {
+                let generation = self.generation;
+                cx.work(move || (Self::matches(&rows, &q), q), move |(found, q)| Msg::Matches(generation, q, found));
+            } else {
+                self.set_matches(Self::matches(&rows, &q), cx);
             }
         }
+        cx.invalidate();
+    }
+
+    fn matches(rows: &TextRows, q: &str) -> Vec<(usize, usize, usize)> {
+        let mut found = Vec::new();
+        for (i, line) in rows.lines.iter().enumerate() {
+            let low = line.to_lowercase();
+            // Where lower case keeps every byte where it was.
+            if low.len() == line.len() {
+                found.extend(low.match_indices(q).map(|(a, m)| (i, a, a + m.len())));
+            }
+        }
+        found
+    }
+
+    fn set_matches(&mut self, found: Vec<(usize, usize, usize)>, cx: &mut Cx<Self>) {
         self.text_matches = Arc::new(found);
         self.text_current = (!self.text_matches.is_empty()).then_some(0);
         self.show_text_match(cx);
-        cx.invalidate();
     }
 
     pub fn find_step(&mut self, back: bool, cx: &mut Cx<Self>) {
@@ -1929,11 +2085,19 @@ impl PreviewView {
         self.text_sel = Some(((line, a), (line, b)));
         let view = self.text_scroll.bounds().size;
         let x = self.text_scroll.offset().x;
-        if let Some(text) = self.text.as_ref().and_then(|rows| rows.0.get(line)) {
-            let shaped = Self::shape_text_line(text, self.text_size);
-            self.text_width = self.text_width.max(f32::from(shaped.width));
+        if let Some(rows) = &self.text
+            && let Some(text) = rows.lines.get(line)
+        {
             // A match can cross several runs in a mixed-direction line.
-            let spans = shaped.x_ranges(a..b);
+            let spans = if let Some(columns) = rows.columns.get(&line) {
+                let (_, advance) = text_columns(rows.lines.len(), self.text_size);
+                self.text_width = self.text_width.max(columns.len as f32 * advance);
+                rows.ranges(line, a..b, advance, self.text_size)
+            } else {
+                let shaped = Self::shape_text_line(text, self.text_size);
+                self.text_width = self.text_width.max(f32::from(shaped.width));
+                shaped.x_ranges(a..b)
+            };
             if let (Some(first), Some(last)) = (spans.first(), spans.last()) {
                 let left = px(self.text_left) + first.start;
                 let right = px(self.text_left) + last.end;
@@ -1973,8 +2137,8 @@ impl PreviewView {
         if !matches!(self.body, Some(Body::Text(_))) {
             return None;
         }
-        let lines = self.text.as_ref()?;
-        let n = lines.0.len();
+        let rows = self.text.as_ref()?;
+        let n = rows.lines.len();
         if n == 0 {
             return None;
         }
@@ -1985,22 +2149,31 @@ impl PreviewView {
         }
         let row = row as usize;
         if row >= n {
-            return Some((n - 1, lines.0[n - 1].len()));
+            return Some((n - 1, rows.lines[n - 1].len()));
         }
-        let line = &lines.0[row];
-        Some((row, Self::shape_text_line(line, self.text_size).closest_index_for_x(at.x - left)))
+        let line = &rows.lines[row];
+        let index = if let Some(columns) = rows.columns.get(&row) {
+            let (_, advance) = text_columns(n, self.text_size);
+            columns.byte(line, (f32::from(at.x - left) / advance - 0.5).ceil() as usize)
+        } else {
+            Self::shape_text_line(line, self.text_size).closest_index_for_x(at.x - left)
+        };
+        Some((row, index))
     }
 
     fn text_press(&mut self, e: &MouseDownEvent, cx: &mut Cx<Self>) {
         let Some(at) = self.text_at(cx.listener_bounds().origin, e.position) else { return };
-        let Some(lines) = self.text.clone() else { return };
-        let line = &lines.0[at.0];
+        let Some(rows) = self.text.clone() else { return };
+        let line = &rows.lines[at.0];
         match e.click_count {
             2 => {
                 // The word: letters, digits and underscores.
-                let word = |c: char| c.is_alphanumeric() || c == '_';
-                let a = line[..at.1].char_indices().rev().take_while(|(_, c)| word(*c)).last().map_or(at.1, |(i, _)| i);
-                let b = line[at.1..].char_indices().find(|(_, c)| !word(*c)).map_or(line.len(), |(i, _)| at.1 + i);
+                let indexed = rows.columns.get(&at.0).and_then(|row| row.long_words.iter().copied().find(|&(a, b)| a <= at.1 && at.1 <= b));
+                let (a, b) = indexed.unwrap_or_else(|| {
+                    let a = line[..at.1].char_indices().rev().take_while(|(_, c)| in_word(*c)).last().map_or(at.1, |(i, _)| i);
+                    let b = line[at.1..].char_indices().find(|(_, c)| !in_word(*c)).map_or(line.len(), |(i, _)| at.1 + i);
+                    (a, b)
+                });
                 self.text_sel = Some(((at.0, a), (at.0, b)));
             }
             n if n >= 3 => self.text_sel = Some(((at.0, 0), (at.0, line.len()))),
@@ -2029,11 +2202,11 @@ impl PreviewView {
     }
 
     fn text_view(&mut self, cx: &mut Cx<Self>) -> Element {
-        let Some(lines) = self.text.clone() else { return div().into_any_element() };
+        let Some(rows) = self.text.clone() else { return div().into_any_element() };
         let p = theme::palette();
         let (font_size, row_height) = (self.text_size, self.row_height());
-        let longest = lines.2;
-        let (gutter, char_w) = text_columns(lines.0.len(), font_size);
+        let longest = rows.longest;
+        let (gutter, char_w) = text_columns(rows.lines.len(), font_size);
         // The first layout sets the limit for the first arrow keys.
         // Measure one screen of possible fallback glyphs. Painting uses
         // the same window's cache and measures later rows as they appear.
@@ -2041,14 +2214,17 @@ impl PreviewView {
             self.text_width = longest as f32 * char_w;
             let first = (-f32::from(self.text_scroll.offset().y) / row_height).floor() as usize;
             let count = (f32::from(cx.viewport_size().height) / row_height).ceil() as usize;
-            for line in lines.0.iter().skip(first).take(count.saturating_add(1)).filter(|line| !line.is_ascii()) {
+            for (i, line) in rows.lines.iter().enumerate().skip(first).take(count.saturating_add(1)) {
+                if rows.columns.contains_key(&i) || line.is_ascii() {
+                    continue;
+                }
                 self.text_width = self.text_width.max(f32::from(Self::shape_text_line(line, font_size).width));
             }
         }
         let line_width = (longest as f32 * char_w).max(self.text_width);
         let content_w = gutter + line_width + 2.0 * GUTTER_PAD;
         let tell = cx.messenger();
-        let rows = lines.0.len();
+        let row_count = rows.lines.len();
         self.text_left = gutter + GUTTER_PAD;
         let (active, sel) = (self.active, self.text_sel.map(|s| if s.0 <= s.1 { s } else { (s.1, s.0) }));
         // What Find found, but the one shown (it's the selection).
@@ -2062,17 +2238,24 @@ impl PreviewView {
             let dim = style::disabled_text(&p);
             g.paint_quad(olo_kit::fill(Bounds::new(b.origin, size(px(gutter), b.size.height)), gutter_bg));
             let first = ((f32::from(view.top() - b.top()) / row_height).floor().max(0.0)) as usize;
-            let last = (((f32::from(view.bottom() - b.top())) / row_height).ceil().max(0.0) as usize).min(rows);
+            let last = (((f32::from(view.bottom() - b.top())) / row_height).ceil().max(0.0) as usize).min(row_count);
             let left = b.left() + px(gutter + GUTTER_PAD);
             // Found, in view, behind its text.
             if !found.is_empty() {
                 let ink = style::c(p.hue(olo_theme::Hue::Yellow)).opacity(0.45);
-                let from = found.partition_point(|m| m.0 < first);
-                for (_, &(i, a, z)) in found.iter().enumerate().skip(from).take_while(|(_, m)| m.0 < last).filter(|&(k, _)| Some(k) != current) {
-                    let shaped = Self::shape_text_line(&lines.0[i], font_size);
-                    let top = b.top() + px(i as f32 * row_height);
-                    for span in shaped.x_ranges(a..z) {
-                        style::fill_rect(g, Bounds::from_corners(point(left + span.start, top), point(left + span.end, top + px(row_height))), ink);
+                for row in first..last {
+                    let visible = rows.visible(row, char_w, left, view);
+                    let from = found.partition_point(|&(i, _, end)| (i, end) <= (row, visible.start));
+                    let top = b.top() + px(row as f32 * row_height);
+                    for (k, &(i, a, z)) in found.iter().enumerate().skip(from) {
+                        if i != row || a >= visible.end {
+                            break;
+                        }
+                        if Some(k) != current {
+                            for span in rows.ranges(i, a..z, char_w, font_size) {
+                                style::fill_rect(g, Bounds::from_corners(point(left + span.start, top), point(left + span.end, top + px(row_height))), ink);
+                            }
+                        }
                     }
                 }
             }
@@ -2081,16 +2264,15 @@ impl PreviewView {
             if let Some((a, z)) = sel {
                 let ink = style::selection_behind(&p, active);
                 for i in first.max(a.0)..last.min(z.0 + 1) {
-                    let line = &lines.0[i];
-                    let shaped = Self::shape_text_line(line, font_size);
+                    let line = &rows.lines[i];
                     let from = if i == a.0 { a.1.min(line.len()) } else { 0 };
                     let to = if i == z.0 { z.1.min(line.len()) } else { line.len() };
                     let top = b.top() + px(i as f32 * row_height);
-                    for span in shaped.x_ranges(from..to) {
+                    for span in rows.ranges(i, from..to, char_w, font_size) {
                         style::fill_rect(g, Bounds::from_corners(point(left + span.start, top), point(left + span.end, top + px(row_height))), ink);
                     }
                     if i < z.0 {
-                        let end = left + shaped.x_for_index(to);
+                        let end = left + rows.columns.get(&i).map_or_else(|| Self::shape_text_line(line, font_size).x_for_index(to), |columns| px(columns.len as f32 * char_w));
                         style::fill_rect(g, Bounds::from_corners(point(end, top), point(end + px(char_w), top + px(row_height))), ink);
                     }
                 }
@@ -2098,17 +2280,29 @@ impl PreviewView {
             // The rows' glyphs in one place in the scene's order, not a
             // place found for each (half the time of drawing them).
             let widest = g.paint_layer(view, |g| {
-                let (lines, spans, _) = &*lines;
                 let mut widest = line_width;
                 for i in first..last {
                     let cy = b.top() + px(i as f32 * row_height + row_height / 2.0);
                     style::label(g, b.left() + px(gutter - GUTTER_PAD), cy, Align::Right, (i + 1).to_string(), font_size, font.clone(), dim);
-                    let line = &lines[i];
+                    let line = &rows.lines[i];
                     if line.is_empty() {
                         continue;
                     }
-                    let runs = code_runs(line, spans.get(i).map_or(&[][..], Vec::as_slice), &p, &font);
-                    let at = style::label_runs(g, b.left() + px(gutter + GUTTER_PAD), cy, Align::Left, line.clone(), font_size, &runs);
+                    let visible = rows.visible(i, char_w, left, view);
+                    if visible.is_empty() {
+                        let width = px(rows.columns[&i].len as f32 * char_w);
+                        let at = Bounds::new(point(left, cy - px(row_height / 2.0)), size(width, px(row_height)));
+                        agent::record(g, agent::Node::label(line.clone(), at));
+                        continue;
+                    }
+                    let text = if visible.len() == line.len() { line.clone() } else { SharedString::new(&line[visible.clone()]) };
+                    let start = rows.columns.get(&i).map_or(0, |columns| columns.column(line, visible.start));
+                    let runs = code_runs(&text, visible.start, rows.spans.get(i).map_or(&[][..], Vec::as_slice), &p, &font);
+                    let mut at = style::label_runs(g, left + px(start as f32 * char_w), cy, Align::Left, text, font_size, &runs);
+                    if let Some(columns) = rows.columns.get(&i) {
+                        at.origin.x = left;
+                        at.size.width = px(columns.len as f32 * char_w);
+                    }
                     widest = widest.max(f32::from(at.size.width));
                     agent::record(g, agent::Node::label(line.clone(), at));
                 }
@@ -2117,16 +2311,16 @@ impl PreviewView {
             // A fallback font can have a wider advance. Use rows already
             // shaped for display so a large file needs no extra layout pass.
             if widest > line_width + 0.5 {
-                tell.send(Msg::TextWidth(lines.clone(), font_size, widest));
+                tell.send(Msg::TextWidth(rows.clone(), font_size, widest));
             }
         })
         .w(px(content_w))
-        .h(px(rows as f32 * row_height));
+        .h(px(row_count as f32 * row_height));
         let scroller = div()
             .id("ql-text-rows")
             .min_w_full()
             .w(px(content_w))
-            .h(px(rows as f32 * row_height))
+            .h(px(row_count as f32 * row_height))
             .cursor(olo_kit::CursorStyle::IBeam)
             .on_mouse_down(MouseButton::Left, cx.listener(|v: &mut PreviewView, e: &MouseDownEvent, cx| v.text_press(e, cx)))
             .on_mouse_move(cx.listener(|v: &mut PreviewView, e: &MouseMoveEvent, cx| v.text_moved(e, cx)))
@@ -2248,12 +2442,17 @@ impl PreviewView {
 
 /// A line of code's runs: its token classes' colours (byte ranges), the
 /// rest the document's text colour.
-fn code_runs(line: &str, spans: &[(u32, u32, crate::text::Tok)], p: &olo_theme::Palette, font: &olo_kit::Font) -> Vec<TextRun> {
+fn code_runs(line: &str, start: usize, spans: &[(u32, u32, crate::text::Tok)], p: &olo_theme::Palette, font: &olo_kit::Font) -> Vec<TextRun> {
     let run = |len: usize, tok: crate::text::Tok| TextRun { len, font: font.clone(), color: style::c(p.syntax(tok)), background_color: None, underline: None, strikethrough: None, size: None };
     let mut out = Vec::new();
     let mut at = 0;
-    for &(a, b, tok) in spans {
-        let (a, b) = (a as usize, (b as usize).min(line.len()));
+    let first = spans.partition_point(|&(_, to, _)| to as usize <= start);
+    for &(a, b, tok) in &spans[first..] {
+        let a = (a as usize).saturating_sub(start);
+        if a >= line.len() {
+            break;
+        }
+        let b = (b as usize).saturating_sub(start).min(line.len());
         if a > at && line.is_char_boundary(at) && line.is_char_boundary(a) {
             out.push(run(a - at, crate::text::Tok::Plain));
             at = a;
@@ -3237,7 +3436,7 @@ mod tests {
     /// Click the word where the row places it on screen. A hidden match
     /// can still be copied, so checking the selection alone misses it.
     fn click_text_edge(window: &olo_kit::WindowHandle<PreviewView>, end: bool) {
-        use olo_kit::lint::{DRAWN_GUARD, drawn};
+        use olo_kit::lint::drawn;
         let row = drawn(window, |cx| cx.agent_nodes().into_iter().find(|n| n.role == "Label" && n.name.as_ref().is_some_and(|s| s.starts_with("start ")))).expect("the first line");
         let clip = row.clip.expect("the text viewport");
         let x = if end {
@@ -3247,13 +3446,17 @@ mod tests {
             assert!(row.bounds.left() >= clip.left() - px(0.5), "start of line at {:?}, viewport {clip:?}", row.bounds);
             row.bounds.left() + px(12.0)
         };
-        let at = point(x, row.bounds.center().y);
+        double_click(window, point(x, row.bounds.center().y));
+        assert_eq!(ask(window, |v, cx| v.selected_text(cx)), if end { "endword" } else { "start" });
+    }
+
+    fn double_click(window: &olo_kit::WindowHandle<PreviewView>, at: Point<Pixels>) {
+        use olo_kit::lint::{DRAWN_GUARD, drawn};
         for clicks in [1, 2] {
             for down in [true, false] {
                 drawn(window, move |cx| cx.headless_clicks(at, MouseButton::Left, down, Default::default(), clicks)).recv_timeout(DRAWN_GUARD).unwrap();
             }
         }
-        assert_eq!(ask(window, |v, cx| v.selected_text(cx)), if end { "endword" } else { "start" });
     }
 
     #[test]
@@ -3281,6 +3484,54 @@ mod tests {
         olo_kit::lint::until_drawn(&window, "Find to select line 45", |v, cx| v.selected_text(cx) == "45");
         check_line();
         window.close();
+    }
+
+    #[test]
+    fn a_resized_single_line_reaches_its_last_word() {
+        let _lint = olo_kit::lint::Lint::new();
+        for glyph in ["x", "Ä"] {
+            let word = glyph.repeat(100_000);
+            let source = format!("start {word} endword");
+            let line = source.clone();
+            let window = olo_kit::open_window(olo_kit::WindowOptions::new("Preview", 720.0, 560.0), move |cx| {
+                let mut v = PreviewView::new_pending(made_up("row.txt"), 1, false, cx);
+                v.show_body(1, text(std::iter::once(line)), cx);
+                v
+            });
+            olo_kit::lint::until_drawn(&window, "the single line", |v, _| v.has_text());
+            ask(&window, |_, cx| cx.resize_window(size(px(573.0), px(240.0))));
+            olo_kit::lint::settle(&window);
+            ask(&window, |v, cx| {
+                v.text_scroll.set_offset(cx, point(-v.text_scroll.max_offset().width, px(0.0)));
+            });
+            let row = olo_kit::lint::drawn(&window, |cx| cx.agent_nodes().into_iter().find(|n| n.role == "Label" && n.name.as_ref().is_some_and(|s| s.starts_with("start ")))).unwrap();
+            assert!(row.name.as_ref().map(SharedString::as_str) == Some(source.as_str()), "the agent lost part of the line");
+            let right = row.clip.unwrap().right();
+            assert!((right - row.bounds.right() - px(GUTTER_PAD)).abs() < px(2.0), "the line ends at {:?}, the view at {right:?}", row.bounds.right());
+            let check_word = || {
+                let middle = olo_kit::lint::drawn(&window, |cx| {
+                    let row = cx.agent_nodes().into_iter().find(|n| n.role == "Label" && n.name.as_ref().is_some_and(|s| s.starts_with("start "))).unwrap();
+                    point(row.clip.unwrap().center().x, row.bounds.center().y)
+                });
+                double_click(&window, middle);
+                assert!(ask(&window, |v, cx| v.selected_text(cx)) == word, "double-click lost part of the word");
+            };
+            check_word();
+            click_text_edge(&window, true);
+            ask(&window, |v, cx| {
+                v.open_find(cx);
+                v.find.as_ref().unwrap().update(cx, |f, cx| f.replace_all("start", cx));
+            });
+            olo_kit::lint::until_drawn(&window, "the match at the beginning", |v, cx| v.selected_text(cx) == "start");
+            click_text_edge(&window, false);
+            check_word();
+            let copy = ask(&window, |v, cx| {
+                v.select_all(cx);
+                v.selected_text(cx)
+            });
+            assert!(copy == source, "the selection omitted part of the line");
+            window.close();
+        }
     }
 
     #[test]
