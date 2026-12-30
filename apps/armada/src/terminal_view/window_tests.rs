@@ -444,6 +444,80 @@ fn super_click_opens_a_link_whole_and_nothing_else() {
     window.close();
 }
 
+#[test]
+fn a_host_rewrap_never_moves_a_drag_selection_to_different_text() {
+    let _lint = olo_kit::lint::Lint::new();
+    let window = olo_kit::open_window(WindowOptions::new("Selection", 640., 400.), |cx| Place { term: cx.new_view(|_| TerminalView::new(None, None)) });
+    olo_kit::lint::settle(&window);
+    ask(&window, |t, cx| {
+        let mut term = olo_rex_vt::GhosttyTerminal::new(40, 10).unwrap();
+        term.vt_write(b"apples pears peaches berries\r\ngrapes plums");
+        t.install_agent(term, Some("run"), cx);
+        t.resize_answered(cx);
+    });
+    let selected = || ask(&window, |t, _| (t.drawn.borrow().term.selection_text().ok().flatten(), t.selection_flag().get()));
+    let drag = |col, row| {
+        ask(&window, move |t, cx| {
+            t.drag_move(&MouseMoveEvent { position: cell(t, col, row), pressed_button: Some(MouseButton::Left), modifiers: Modifiers::default() }, cx);
+        });
+    };
+    ask(&window, |t, cx| t.mouse_down(&press(cell(t, 0, 1), false), cx));
+    drag(5, 1);
+    let before = selected();
+    assert_eq!(before, (Some("grapes".into()), true));
+    ask(&window, |t, cx| t.resize_copy(20, 10, cx));
+    let wrapped = selected();
+    // The pointer follows the same last letter onto the third row.
+    drag(5, 2);
+    for after in [wrapped, selected()] {
+        assert!(after == before || after == (None, false), "the selection changed to {after:?}");
+    }
+    window.close();
+}
+
+#[test]
+fn a_finished_scroll_leaves_the_whole_row_over_the_same_word() {
+    use olo_kit::{ScrollDelta, ScrollKind, ScrollWheelEvent, TouchPhase};
+    let _lint = olo_kit::lint::Lint::new();
+    let window = olo_kit::open_window(WindowOptions::new("Scroll", 640., 400.), |cx| Place { term: cx.new_view(|_| TerminalView::new(None, None)) });
+    let history: String = (0..300).map(|i| format!("line{i:03}\r\n")).collect();
+    ask(&window, move |t, cx| t.load_content(history.as_bytes(), cx));
+    let word = |offset: f32| {
+        ask(&window, move |t, cx| {
+            let mut click = press(cell(t, 2, 4), false);
+            click.position.y += px(t.metrics.as_ref().unwrap().cell.1 * offset);
+            click.click_count = 2;
+            t.mouse_down(&click, cx);
+            t.drawn.borrow().term.selection_text().ok().flatten()
+        })
+    };
+    let scroll = |kind, touch_phase, rows| {
+        ask(&window, move |t, cx| {
+            let delta = ScrollDelta::Pixels(point(px(0.), px(t.metrics.as_ref().unwrap().cell.1 * rows)));
+            t.wheel(&ScrollWheelEvent { position: cell(t, 2, 4), delta, touch_phase, kind, ..Default::default() }, cx);
+        });
+    };
+    let start = std::time::Instant::now();
+    ask(&window, move |t, _| t.redraw_time = Some(start));
+    for kind in [ScrollKind::Fingers, ScrollKind::Wheel] {
+        let before = word(0.);
+        if kind == ScrollKind::Fingers {
+            scroll(kind, TouchPhase::Started, 3.5);
+            scroll(kind, TouchPhase::Ended, 0.);
+        } else {
+            scroll(kind, TouchPhase::Moved, 3.5);
+            ask(&window, move |t, cx| {
+                t.redraw_time = Some(start + Duration::from_millis(300));
+                t.message(TermMsg::Wake, cx);
+            });
+        }
+        let top = word(-0.25);
+        assert!(top.is_some() && top != before, "{kind:?} did not scroll from {before:?}");
+        assert_eq!(top, word(0.25), "{kind:?} left two lines in one row");
+    }
+    window.close();
+}
+
 /// The scroll bar's layer lies over the whole well and takes only what is on the bar: a
 /// press and drag anywhere else selects in the terminal, and the wheel scrolls it, through
 /// the window as a person's pointer goes; a drag of the bar's thumb scrolls the history
