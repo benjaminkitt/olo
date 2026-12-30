@@ -10093,6 +10093,9 @@ Jobs List
 Join
 加入
 
+Join…
+加入…
+
 Journal
 日志
 
@@ -18598,6 +18601,48 @@ Spare
 Speaker
 扬声器
 
+the receiver couldn't be reached ({})
+无法连接接收器（{}）
+
+the receiver was reached and didn't answer
+已连接接收器，但未收到响应
+
+that isn't the code it shows
+与显示的代码不符
+
+too many tries: it takes no more for {} seconds
+尝试次数过多，请等待 {} 秒
+
+it has as many senders paired as it keeps
+接收器已达到配对发送器数量上限
+
+it refused (HomeKit's error {})
+接收器拒绝了请求（HomeKit 错误 {}）
+
+what answered isn't the receiver that was paired with
+响应的设备与已配对的接收器不符
+
+it doesn't know this computer any more: pair with it again
+接收器不再识别这台电脑，请重新配对
+
+it shows another code now: pair with it again
+接收器显示了新代码，请重新配对
+
+it answered with something that isn't pairing's ({})
+收到的响应与配对无关（{}）
+
+it answered with an error ({})
+接收器返回错误（{}）
+
+the receiver gave no ID or key. Pair by address with olo-airplay pair NAME --at older:HOST:PORT
+接收器未提供 ID 或密钥。请使用以下命令按地址配对：olo-airplay pair NAME --at older:HOST:PORT
+
+paired, but the pairing couldn't be kept: {}
+配对成功，但无法保存。{}
+
+its pairing here can't be read: pair with it again
+无法读取配对信息，请重新配对
+
 Speaker amp {}
 扬声器功放 {}
 
@@ -19950,6 +19995,90 @@ The displays turn off after {}, before the screen saver can lock the screen.
 
 The displays’ settings are Olo’s own again, from when you leave Rescue.
 退出救援模式后，显示器将重新使用 Olo 的原有设置。
+
+Join “{}”
+加入“{}”
+
+Certificate:
+证书：
+
+Private key:
+私钥：
+
+Optional, e.g. example.edu
+可选，例如 example.edu
+
+Choose a CA Certificate
+选择 CA 证书
+
+Choose Your Certificate
+选择您的证书
+
+Choose Your Private Key
+选择您的私钥
+
+System certificates
+系统证书
+
+A certificate file
+证书文件
+
+Don’t verify
+不验证
+
+Television
+电视
+
+Rescue is on another display.
+Rescue 显示在另一台显示器上。
+
+Rescue is on {}.
+Rescue 显示在“{}”上。
+
+{} isn’t installed
+未安装 {}
+
+app_server didn’t return the settings
+app_server 未返回设置
+
+Couldn’t reset the display settings. {}
+无法重置显示设置。{}
+
+Opening {}. Changes take effect when you leave Rescue.
+正在打开“{}”。更改将在退出 Rescue 后生效。
+
+Couldn’t open Preferences. {}
+无法打开偏好设置。{}
+
+{} ({}) was made to quit.
+已强制退出 {}（{}）。
+
+{} ({}) was asked to quit.
+已请求 {}（{}）退出。
+
+{} ({}) has already quit.
+{}（{}）已退出。
+
+Couldn’t end {} ({}). {}
+无法结束 {}（{}）。{}
+
+The shell didn’t start. {}
+无法启动 shell。{}
+
+End Keyboard Capture
+停止捕获键盘
+
+Rescue hides your windows and uses safe display, keyboard and pointer settings until you leave. Press {} to return to Rescue.
+退出 Rescue 前，窗口会隐藏，显示器、键盘和指针将使用安全设置。按 {} 返回 Rescue。
+
+When you leave Rescue, Olo restores the default resolution, scale, arrangement and colors on each display. Brightness stays the same.
+退出 Rescue 时，Olo 会恢复每台显示器的默认分辨率、缩放比例、排列和颜色。亮度保持不变。
+
+Every program ends, and you return to the login screen.
+所有程序将退出，您会返回登录屏幕。
+
+The computer restarts now. Anything not saved is lost.
+电脑将立即重新启动。未保存的更改会丢失。
 
 The export failed: {}
 导出失败：{}
@@ -41118,6 +41247,66 @@ Take a screenshot first.
 
 Taking a screenshot…
 正在截屏…
+
+Capture active window
+截取活动窗口
+
+Include window border
+包含窗口边框
+
+Include mouse pointer
+包含鼠标指针
+
+PNG image
+PNG 图像
+
+JPEG image
+JPEG 图像
+
+BMP image
+BMP 图像
+
+TIFF image
+TIFF 图像
+
+WebP image
+WebP 图像
+
+Discarding…
+正在丢弃…
+
+Dismiss
+关闭
+
+Couldn’t take a screenshot.
+无法截取屏幕。
+
+Couldn’t save the screenshot.
+无法保存屏幕截图。
+
+Couldn’t copy the screenshot.
+无法拷贝屏幕截图。
+
+Settings changed. Recording is still paused.
+设置已更改。录制仍处于暂停状态。
+
+Settings changed. Recording continues.
+设置已更改。录制继续。
+
+Allow Keyboard Shortcuts?
+允许使用键盘快捷键吗？
+
+“{}” wants these shortcuts to work even when you’re using another app.
+“{}”希望在您使用其他应用时也能使用这些快捷键。
+
+An app wants these shortcuts to work even when you’re using another app.
+某个应用希望在您使用其他应用时也能使用这些快捷键。
+
+Keys in use
+按键已被占用
+
+No keys
+未设置按键
 
 0 for a free port
 输入 0 自动选择空闲端口

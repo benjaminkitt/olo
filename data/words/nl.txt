@@ -10168,6 +10168,9 @@ Lijst met jobs
 Join
 Deelnemen
 
+Join…
+Deelnemen…
+
 Journal
 Logboek
 
@@ -18702,6 +18705,48 @@ Reserve
 Speaker
 Luidspreker
 
+the receiver couldn't be reached ({})
+de ontvanger is niet bereikbaar ({})
+
+the receiver was reached and didn't answer
+de ontvanger is bereikbaar maar reageert niet
+
+that isn't the code it shows
+de code komt niet overeen met de getoonde code
+
+too many tries: it takes no more for {} seconds
+te veel pogingen. Wacht {} seconden
+
+it has as many senders paired as it keeps
+de ontvanger heeft het maximale aantal gekoppelde zenders bereikt
+
+it refused (HomeKit's error {})
+de ontvanger heeft het verzoek geweigerd (HomeKit-fout {})
+
+what answered isn't the receiver that was paired with
+een andere ontvanger dan de gekoppelde heeft gereageerd
+
+it doesn't know this computer any more: pair with it again
+de ontvanger herkent deze computer niet meer. Koppel opnieuw
+
+it shows another code now: pair with it again
+de ontvanger toont een andere code. Koppel opnieuw
+
+it answered with something that isn't pairing's ({})
+de reactie hoort niet bij het koppelen ({})
+
+it answered with an error ({})
+de ontvanger meldt een fout ({})
+
+the receiver gave no ID or key. Pair by address with olo-airplay pair NAME --at older:HOST:PORT
+de ontvanger gaf geen ID of sleutel. Koppel via het adres met olo-airplay pair NAME --at older:HOST:PORT
+
+paired, but the pairing couldn't be kept: {}
+koppelen is gelukt, maar opslaan is mislukt. {}
+
+its pairing here can't be read: pair with it again
+de koppelingsgegevens zijn onleesbaar. Koppel opnieuw
+
 Speaker amp {}
 Luidsprekerversterker {}
 
@@ -20063,6 +20108,90 @@ De schermen gaan na {} uit, voordat de schermbeveiliging het scherm kan vergrend
 
 The displays’ settings are Olo’s own again, from when you leave Rescue.
 Bij het verlaten van de herstelmodus krijgen de schermen weer de standaardinstellingen van Olo.
+
+Join “{}”
+Verbinden met ‘{}’
+
+Certificate:
+Certificaat:
+
+Private key:
+Privésleutel:
+
+Optional, e.g. example.edu
+Optioneel, bijv. example.edu
+
+Choose a CA Certificate
+Een CA-certificaat kiezen
+
+Choose Your Certificate
+Uw certificaat kiezen
+
+Choose Your Private Key
+Uw privésleutel kiezen
+
+System certificates
+Systeemcertificaten
+
+A certificate file
+Certificaatbestand
+
+Don’t verify
+Niet verifiëren
+
+Television
+Televisie
+
+Rescue is on another display.
+Rescue staat op een ander beeldscherm.
+
+Rescue is on {}.
+Rescue staat op {}.
+
+{} isn’t installed
+{} is niet geïnstalleerd
+
+app_server didn’t return the settings
+app_server heeft geen instellingen teruggegeven
+
+Couldn’t reset the display settings. {}
+Kan de beeldscherminstellingen niet herstellen. {}
+
+Opening {}. Changes take effect when you leave Rescue.
+{} wordt geopend. Wijzigingen gelden zodra u Rescue verlaat.
+
+Couldn’t open Preferences. {}
+Kan Voorkeuren niet openen. {}
+
+{} ({}) was made to quit.
+{} ({}) is geforceerd gestopt.
+
+{} ({}) was asked to quit.
+{} ({}) is gevraagd te stoppen.
+
+{} ({}) has already quit.
+{} ({}) is al gestopt.
+
+Couldn’t end {} ({}). {}
+Kan {} ({}) niet stoppen. {}
+
+The shell didn’t start. {}
+Kan de shell niet starten. {}
+
+End Keyboard Capture
+Toetsenbordovername stoppen
+
+Rescue hides your windows and uses safe display, keyboard and pointer settings until you leave. Press {} to return to Rescue.
+Rescue verbergt uw vensters en gebruikt veilige instellingen voor beeldscherm, toetsenbord en aanwijzer tot u Rescue verlaat. Druk op {} om terug te gaan naar Rescue.
+
+When you leave Rescue, Olo restores the default resolution, scale, arrangement and colors on each display. Brightness stays the same.
+Zodra u Rescue verlaat, herstelt Olo de standaardresolutie, schaal, indeling en kleuren van elk beeldscherm. De helderheid blijft gelijk.
+
+Every program ends, and you return to the login screen.
+Alle programma’s worden afgesloten en u keert terug naar het aanmeldscherm.
+
+The computer restarts now. Anything not saved is lost.
+De computer start nu opnieuw op. Niet-opgeslagen wijzigingen gaan verloren.
 
 The export failed: {}
 Exporteren mislukt: {}
@@ -41536,6 +41665,66 @@ Maak eerst een schermafbeelding.
 
 Taking a screenshot…
 Schermafbeelding maken…
+
+Capture active window
+Actief venster vastleggen
+
+Include window border
+Vensterrand opnemen
+
+Include mouse pointer
+Muisaanwijzer opnemen
+
+PNG image
+PNG-afbeelding
+
+JPEG image
+JPEG-afbeelding
+
+BMP image
+BMP-afbeelding
+
+TIFF image
+TIFF-afbeelding
+
+WebP image
+WebP-afbeelding
+
+Discarding…
+Bezig met verwerpen…
+
+Dismiss
+Sluiten
+
+Couldn’t take a screenshot.
+Kan geen schermafbeelding maken.
+
+Couldn’t save the screenshot.
+Kan de schermafbeelding niet bewaren.
+
+Couldn’t copy the screenshot.
+Kan de schermafbeelding niet kopiëren.
+
+Settings changed. Recording is still paused.
+Instellingen gewijzigd. Opname blijft gepauzeerd.
+
+Settings changed. Recording continues.
+Instellingen gewijzigd. Opname gaat door.
+
+Allow Keyboard Shortcuts?
+Sneltoetsen toestaan?
+
+“{}” wants these shortcuts to work even when you’re using another app.
+‘{}’ wil deze sneltoetsen ook gebruiken wanneer u in een andere app werkt.
+
+An app wants these shortcuts to work even when you’re using another app.
+Een app wil deze sneltoetsen ook gebruiken wanneer u in een andere app werkt.
+
+Keys in use
+Al in gebruik
+
+No keys
+Geen toetsen
 
 0 for a free port
 0 voor een vrije poort

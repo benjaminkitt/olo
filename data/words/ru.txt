@@ -10318,6 +10318,9 @@ Jobs List
 Join
 Присоединиться
 
+Join…
+Присоединиться…
+
 Journal
 Журнал
 
@@ -18910,6 +18913,48 @@ Spare
 Speaker
 Колонка
 
+the receiver couldn't be reached ({})
+приёмник недоступен ({})
+
+the receiver was reached and didn't answer
+приёмник доступен, но не отвечает
+
+that isn't the code it shows
+код не совпадает с указанным на экране
+
+too many tries: it takes no more for {} seconds
+слишком много попыток. Подождите {} с
+
+it has as many senders paired as it keeps
+достигнут предел подключённых передатчиков
+
+it refused (HomeKit's error {})
+приёмник отклонил запрос (ошибка HomeKit {})
+
+what answered isn't the receiver that was paired with
+ответил другой приёмник, а не сопряжённый
+
+it doesn't know this computer any more: pair with it again
+приёмник больше не узнаёт этот компьютер. Выполните сопряжение заново
+
+it shows another code now: pair with it again
+на приёмнике другой код. Выполните сопряжение заново
+
+it answered with something that isn't pairing's ({})
+ответ не относится к сопряжению ({})
+
+it answered with an error ({})
+приёмник сообщил об ошибке ({})
+
+the receiver gave no ID or key. Pair by address with olo-airplay pair NAME --at older:HOST:PORT
+приёмник не передал ни ID, ни ключ. Для сопряжения по адресу выполните olo-airplay pair NAME --at older:HOST:PORT
+
+paired, but the pairing couldn't be kept: {}
+сопряжение выполнено, но сохранить его не удалось. {}
+
+its pairing here can't be read: pair with it again
+не удалось прочитать данные сопряжения. Выполните сопряжение заново
+
 Speaker amp {}
 Усилитель динамика {}
 
@@ -20289,6 +20334,90 @@ The displays turn off after {}, before the screen saver can lock the screen.
 
 The displays’ settings are Olo’s own again, from when you leave Rescue.
 При выходе из режима восстановления экраны вернутся к настройкам Olo.
+
+Join “{}”
+Подключение к «{}»
+
+Certificate:
+Сертификат:
+
+Private key:
+Закрытый ключ:
+
+Optional, e.g. example.edu
+Необязательно, например example.edu
+
+Choose a CA Certificate
+Выбор сертификата центра сертификации
+
+Choose Your Certificate
+Выбор личного сертификата
+
+Choose Your Private Key
+Выбор закрытого ключа
+
+System certificates
+Системные сертификаты
+
+A certificate file
+Файл сертификата
+
+Don’t verify
+Не проверять
+
+Television
+Телевизор
+
+Rescue is on another display.
+Rescue открыт на другом экране.
+
+Rescue is on {}.
+Rescue открыт на экране «{}».
+
+{} isn’t installed
+{} не установлен
+
+app_server didn’t return the settings
+app_server не вернул настройки
+
+Couldn’t reset the display settings. {}
+Не удалось сбросить настройки экранов. {}
+
+Opening {}. Changes take effect when you leave Rescue.
+Открывается «{}». Изменения вступят в силу после выхода из Rescue.
+
+Couldn’t open Preferences. {}
+Не удалось открыть настройки. {}
+
+{} ({}) was made to quit.
+{} ({}) принудительно завершён.
+
+{} ({}) was asked to quit.
+Процессу {} ({}) отправлен запрос на завершение.
+
+{} ({}) has already quit.
+{} ({}) уже завершён.
+
+Couldn’t end {} ({}). {}
+Не удалось завершить {} ({}). {}
+
+The shell didn’t start. {}
+Не удалось запустить оболочку. {}
+
+End Keyboard Capture
+Отключить захват клавиатуры
+
+Rescue hides your windows and uses safe display, keyboard and pointer settings until you leave. Press {} to return to Rescue.
+До выхода из Rescue окна скрыты, а для экранов, клавиатуры и указателя действуют безопасные настройки. Чтобы вернуться в Rescue, нажмите {}.
+
+When you leave Rescue, Olo restores the default resolution, scale, arrangement and colors on each display. Brightness stays the same.
+После выхода из Rescue Olo восстановит стандартное разрешение, масштаб, расположение и цвета всех экранов. Яркость не изменится.
+
+Every program ends, and you return to the login screen.
+Все программы завершат работу, и вы вернётесь на экран входа.
+
+The computer restarts now. Anything not saved is lost.
+Компьютер будет перезагружен сейчас. Несохранённые изменения будут потеряны.
 
 The export failed: {}
 Не удалось экспортировать: {}
@@ -42372,6 +42501,66 @@ Take a screenshot first.
 
 Taking a screenshot…
 Создание снимка экрана…
+
+Capture active window
+Снять активное окно
+
+Include window border
+Включить рамку окна
+
+Include mouse pointer
+Включить указатель мыши
+
+PNG image
+Изображение PNG
+
+JPEG image
+Изображение JPEG
+
+BMP image
+Изображение BMP
+
+TIFF image
+Изображение TIFF
+
+WebP image
+Изображение WebP
+
+Discarding…
+Удаление…
+
+Dismiss
+Закрыть
+
+Couldn’t take a screenshot.
+Не удалось сделать снимок экрана.
+
+Couldn’t save the screenshot.
+Не удалось сохранить снимок экрана.
+
+Couldn’t copy the screenshot.
+Не удалось скопировать снимок экрана.
+
+Settings changed. Recording is still paused.
+Настройки изменены. Запись всё ещё на паузе.
+
+Settings changed. Recording continues.
+Настройки изменены. Запись продолжается.
+
+Allow Keyboard Shortcuts?
+Разрешить сочетания клавиш?
+
+“{}” wants these shortcuts to work even when you’re using another app.
+Приложение «{}» хочет использовать эти сочетания клавиш, даже когда вы работаете в другом приложении.
+
+An app wants these shortcuts to work even when you’re using another app.
+Приложение хочет использовать эти сочетания клавиш, даже когда вы работаете в другом приложении.
+
+Keys in use
+Клавиши заняты
+
+No keys
+Не назначено
 
 0 for a free port
 0 для свободного порта

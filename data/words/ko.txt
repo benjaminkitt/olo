@@ -10093,6 +10093,9 @@ Jobs List
 Join
 연결
 
+Join…
+연결…
+
 Journal
 저널
 
@@ -18598,6 +18601,48 @@ Spare
 Speaker
 스피커
 
+the receiver couldn't be reached ({})
+수신기에 연결할 수 없음({})
+
+the receiver was reached and didn't answer
+수신기에 연결했지만 응답이 없음
+
+that isn't the code it shows
+표시된 코드와 일치하지 않음
+
+too many tries: it takes no more for {} seconds
+시도 횟수가 너무 많습니다. {}초 후에 다시 시도하세요
+
+it has as many senders paired as it keeps
+수신기에 페어링할 수 있는 송신기 수가 한도에 도달함
+
+it refused (HomeKit's error {})
+수신기가 요청을 거부함(HomeKit 오류 {})
+
+what answered isn't the receiver that was paired with
+페어링한 수신기와 다른 기기가 응답함
+
+it doesn't know this computer any more: pair with it again
+수신기가 이 컴퓨터를 인식하지 못합니다. 다시 페어링하세요
+
+it shows another code now: pair with it again
+다른 코드가 표시됩니다. 다시 페어링하세요
+
+it answered with something that isn't pairing's ({})
+페어링과 무관한 응답을 받음({})
+
+it answered with an error ({})
+수신기가 오류를 반환함({})
+
+the receiver gave no ID or key. Pair by address with olo-airplay pair NAME --at older:HOST:PORT
+수신기가 ID나 키를 제공하지 않았습니다. 주소로 페어링하려면 다음 명령을 실행하세요. olo-airplay pair NAME --at older:HOST:PORT
+
+paired, but the pairing couldn't be kept: {}
+페어링에 성공했지만 저장할 수 없습니다. {}
+
+its pairing here can't be read: pair with it again
+페어링 정보를 읽을 수 없습니다. 다시 페어링하세요
+
 Speaker amp {}
 스피커 앰프 {}
 
@@ -19950,6 +19995,90 @@ The displays turn off after {}, before the screen saver can lock the screen.
 
 The displays’ settings are Olo’s own again, from when you leave Rescue.
 복구 모드에서 나가면 Olo의 기존 디스플레이 설정으로 돌아갑니다.
+
+Join “{}”
+“{}”에 연결
+
+Certificate:
+인증서:
+
+Private key:
+개인 키:
+
+Optional, e.g. example.edu
+선택 사항, 예: example.edu
+
+Choose a CA Certificate
+CA 인증서 선택
+
+Choose Your Certificate
+내 인증서 선택
+
+Choose Your Private Key
+내 개인 키 선택
+
+System certificates
+시스템 인증서
+
+A certificate file
+인증서 파일
+
+Don’t verify
+확인 안 함
+
+Television
+TV
+
+Rescue is on another display.
+Rescue가 다른 디스플레이에 열려 있습니다.
+
+Rescue is on {}.
+Rescue가 {}에 열려 있습니다.
+
+{} isn’t installed
+{}이(가) 설치되어 있지 않습니다
+
+app_server didn’t return the settings
+app_server가 설정을 반환하지 않았습니다
+
+Couldn’t reset the display settings. {}
+디스플레이 설정을 재설정할 수 없습니다. {}
+
+Opening {}. Changes take effect when you leave Rescue.
+{} 여는 중. 변경 사항은 Rescue를 종료하면 적용됩니다.
+
+Couldn’t open Preferences. {}
+환경설정을 열 수 없습니다. {}
+
+{} ({}) was made to quit.
+{}({}) 프로세스를 강제 종료했습니다.
+
+{} ({}) was asked to quit.
+{}({}) 프로세스에 종료를 요청했습니다.
+
+{} ({}) has already quit.
+{}({}) 프로세스가 이미 종료되었습니다.
+
+Couldn’t end {} ({}). {}
+{}({}) 프로세스를 종료할 수 없습니다. {}
+
+The shell didn’t start. {}
+셸을 시작할 수 없습니다. {}
+
+End Keyboard Capture
+키보드 캡처 종료
+
+Rescue hides your windows and uses safe display, keyboard and pointer settings until you leave. Press {} to return to Rescue.
+Rescue를 종료할 때까지 창이 가려지고 디스플레이, 키보드, 포인터에 안전한 설정이 적용됩니다. Rescue로 돌아가려면 {} 키를 누르세요.
+
+When you leave Rescue, Olo restores the default resolution, scale, arrangement and colors on each display. Brightness stays the same.
+Rescue를 종료하면 Olo가 각 디스플레이의 해상도, 배율, 배치, 색상을 기본값으로 되돌립니다. 밝기는 그대로 유지됩니다.
+
+Every program ends, and you return to the login screen.
+모든 프로그램이 종료되고 로그인 화면으로 돌아갑니다.
+
+The computer restarts now. Anything not saved is lost.
+지금 컴퓨터를 재시동합니다. 저장하지 않은 변경 사항은 사라집니다.
 
 The export failed: {}
 내보내기 실패: {}
@@ -41118,6 +41247,66 @@ Take a screenshot first.
 
 Taking a screenshot…
 스크린샷을 찍는 중…
+
+Capture active window
+활성 창 캡처
+
+Include window border
+창 테두리 포함
+
+Include mouse pointer
+마우스 포인터 포함
+
+PNG image
+PNG 이미지
+
+JPEG image
+JPEG 이미지
+
+BMP image
+BMP 이미지
+
+TIFF image
+TIFF 이미지
+
+WebP image
+WebP 이미지
+
+Discarding…
+버리는 중…
+
+Dismiss
+닫기
+
+Couldn’t take a screenshot.
+스크린샷을 찍을 수 없습니다.
+
+Couldn’t save the screenshot.
+스크린샷을 저장할 수 없습니다.
+
+Couldn’t copy the screenshot.
+스크린샷을 복사할 수 없습니다.
+
+Settings changed. Recording is still paused.
+설정을 변경했습니다. 녹화는 일시 정지 상태입니다.
+
+Settings changed. Recording continues.
+설정을 변경했습니다. 녹화를 계속합니다.
+
+Allow Keyboard Shortcuts?
+키보드 단축키를 허용하시겠습니까?
+
+“{}” wants these shortcuts to work even when you’re using another app.
+“{}” 앱이 다른 앱을 사용하는 중에도 이 단축키를 사용하려고 합니다.
+
+An app wants these shortcuts to work even when you’re using another app.
+앱이 다른 앱을 사용하는 중에도 이 단축키를 사용하려고 합니다.
+
+Keys in use
+이미 사용 중
+
+No keys
+지정 안 됨
 
 0 for a free port
 0을 입력하면 빈 포트 자동 선택

@@ -3362,6 +3362,7 @@ Job {} was canceled
 Jobs
 Jobs List
 Join
+Join…
 Journal
 Judged
 Jul
@@ -6197,6 +6198,20 @@ Space only
 Spanish
 Spare
 Speaker
+the receiver couldn't be reached ({})
+the receiver was reached and didn't answer
+that isn't the code it shows
+too many tries: it takes no more for {} seconds
+it has as many senders paired as it keeps
+it refused (HomeKit's error {})
+what answered isn't the receiver that was paired with
+it doesn't know this computer any more: pair with it again
+it shows another code now: pair with it again
+it answered with something that isn't pairing's ({})
+it answered with an error ({})
+the receiver gave no ID or key. Pair by address with olo-airplay pair NAME --at older:HOST:PORT
+paired, but the pairing couldn't be kept: {}
+its pairing here can't be read: pair with it again
 Speaker amp {}
 Speed
 Speed & Resources
@@ -6648,6 +6663,34 @@ The device didn’t connect.
 The disk is full.
 The displays turn off after {}, before the screen saver can lock the screen.
 The displays’ settings are Olo’s own again, from when you leave Rescue.
+Join “{}”
+Certificate:
+Private key:
+Optional, e.g. example.edu
+Choose a CA Certificate
+Choose Your Certificate
+Choose Your Private Key
+System certificates
+A certificate file
+Don’t verify
+Television
+Rescue is on another display.
+Rescue is on {}.
+{} isn’t installed
+app_server didn’t return the settings
+Couldn’t reset the display settings. {}
+Opening {}. Changes take effect when you leave Rescue.
+Couldn’t open Preferences. {}
+{} ({}) was made to quit.
+{} ({}) was asked to quit.
+{} ({}) has already quit.
+Couldn’t end {} ({}). {}
+The shell didn’t start. {}
+End Keyboard Capture
+Rescue hides your windows and uses safe display, keyboard and pointer settings until you leave. Press {} to return to Rescue.
+When you leave Rescue, Olo restores the default resolution, scale, arrangement and colors on each display. Brightness stays the same.
+Every program ends, and you return to the login screen.
+The computer restarts now. Anything not saved is lost.
 The export failed: {}
 The fans' profile isn't in force yet: {}
 The fingerprint couldn’t be removed.
@@ -13704,6 +13747,26 @@ Saved and copied to the clipboard
 Saved. Couldn’t copy to the clipboard.
 Take a screenshot first.
 Taking a screenshot…
+Capture active window
+Include window border
+Include mouse pointer
+PNG image
+JPEG image
+BMP image
+TIFF image
+WebP image
+Discarding…
+Dismiss
+Couldn’t take a screenshot.
+Couldn’t save the screenshot.
+Couldn’t copy the screenshot.
+Settings changed. Recording is still paused.
+Settings changed. Recording continues.
+Allow Keyboard Shortcuts?
+“{}” wants these shortcuts to work even when you’re using another app.
+An app wants these shortcuts to work even when you’re using another app.
+Keys in use
+No keys
 0 for a free port
 A pairing invitation is open on this computer.
 Activation pending. The running server still uses another build.

@@ -83,7 +83,7 @@ fn choose(ui: &Ui) -> impl Fn() + Clone + 'static {
 
 pub fn backgrounds_ui(ui: &mut Ui, st: &mut BackgroundsState) {
     let s = ui.s.clone();
-    let names: Vec<SharedString> = (1..=s.workspace_count).map(|i| format!("Workspace {i}").into()).collect();
+    let names: Vec<SharedString> = (1..=s.workspace_count).map(|i| olo_kit::tr!("Workspace {}", i).into()).collect();
     st.workspace = st.workspace.min(names.len().saturating_sub(1));
     let pick = ui.on_view(|v, i: &usize, cx: &mut Cx<PanelView>| {
         if let Some(st) = state_of(v) {

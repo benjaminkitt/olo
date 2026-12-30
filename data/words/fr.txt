@@ -10168,6 +10168,9 @@ Liste des tâches
 Join
 Rejoindre
 
+Join…
+Rejoindre…
+
 Journal
 Journal
 
@@ -18702,6 +18705,48 @@ Réserve
 Speaker
 Enceinte
 
+the receiver couldn't be reached ({})
+impossible de joindre le récepteur ({})
+
+the receiver was reached and didn't answer
+le récepteur est accessible mais ne répond pas
+
+that isn't the code it shows
+le code ne correspond pas à celui affiché
+
+too many tries: it takes no more for {} seconds
+trop de tentatives. Attendez {} secondes
+
+it has as many senders paired as it keeps
+le récepteur a atteint le nombre maximal d’émetteurs jumelés
+
+it refused (HomeKit's error {})
+le récepteur a refusé la demande (erreur HomeKit {})
+
+what answered isn't the receiver that was paired with
+le récepteur qui a répondu n’est pas celui qui a été jumelé
+
+it doesn't know this computer any more: pair with it again
+le récepteur ne reconnaît plus cet ordinateur. Jumelez-les à nouveau
+
+it shows another code now: pair with it again
+le récepteur affiche un autre code. Recommencez le jumelage
+
+it answered with something that isn't pairing's ({})
+la réponse ne concerne pas le jumelage ({})
+
+it answered with an error ({})
+le récepteur a renvoyé une erreur ({})
+
+the receiver gave no ID or key. Pair by address with olo-airplay pair NAME --at older:HOST:PORT
+le récepteur n’a fourni ni identifiant ni clé. Jumelez-le par adresse avec olo-airplay pair NAME --at older:HOST:PORT
+
+paired, but the pairing couldn't be kept: {}
+le jumelage a réussi, mais il n’a pas pu être enregistré. {}
+
+its pairing here can't be read: pair with it again
+impossible de lire les données de jumelage. Recommencez le jumelage
+
 Speaker amp {}
 Ampli de haut-parleur {}
 
@@ -20063,6 +20108,90 @@ Les écrans s’éteignent après {}, avant que l’économiseur puisse verrouil
 
 The displays’ settings are Olo’s own again, from when you leave Rescue.
 Les réglages des écrans redeviennent ceux d’Olo, dès que vous quittez Rescue.
+
+Join “{}”
+Se connecter à « {} »
+
+Certificate:
+Certificat :
+
+Private key:
+Clé privée :
+
+Optional, e.g. example.edu
+Facultatif, par ex. example.edu
+
+Choose a CA Certificate
+Choisir un certificat d’autorité
+
+Choose Your Certificate
+Choisir votre certificat
+
+Choose Your Private Key
+Choisir votre clé privée
+
+System certificates
+Certificats du système
+
+A certificate file
+Fichier de certificat
+
+Don’t verify
+Ne pas vérifier
+
+Television
+Téléviseur
+
+Rescue is on another display.
+Rescue est ouvert sur un autre écran.
+
+Rescue is on {}.
+Rescue est ouvert sur {}.
+
+{} isn’t installed
+{} n’est pas installé
+
+app_server didn’t return the settings
+app_server n’a pas renvoyé les réglages
+
+Couldn’t reset the display settings. {}
+Impossible de réinitialiser les réglages des écrans. {}
+
+Opening {}. Changes take effect when you leave Rescue.
+Ouverture de {}. Les modifications prendront effet à la fermeture de Rescue.
+
+Couldn’t open Preferences. {}
+Impossible d’ouvrir les préférences. {}
+
+{} ({}) was made to quit.
+La fermeture de {} ({}) a été forcée.
+
+{} ({}) was asked to quit.
+Une demande de fermeture a été envoyée à {} ({}).
+
+{} ({}) has already quit.
+{} ({}) est déjà fermé.
+
+Couldn’t end {} ({}). {}
+Impossible de fermer {} ({}). {}
+
+The shell didn’t start. {}
+Impossible de démarrer le shell. {}
+
+End Keyboard Capture
+Arrêter la capture du clavier
+
+Rescue hides your windows and uses safe display, keyboard and pointer settings until you leave. Press {} to return to Rescue.
+Rescue masque vos fenêtres et utilise des réglages sûrs pour les écrans, le clavier et le pointeur jusqu’à votre départ. Appuyez sur {} pour revenir à Rescue.
+
+When you leave Rescue, Olo restores the default resolution, scale, arrangement and colors on each display. Brightness stays the same.
+Quand vous quitterez Rescue, Olo rétablira la résolution, l’échelle, la disposition et les couleurs par défaut de chaque écran. La luminosité restera la même.
+
+Every program ends, and you return to the login screen.
+Tous les programmes se fermeront et vous reviendrez à l’écran de connexion.
+
+The computer restarts now. Anything not saved is lost.
+L’ordinateur va redémarrer maintenant. Les modifications non enregistrées seront perdues.
 
 The export failed: {}
 L’export a échoué : {}
@@ -22184,7 +22313,7 @@ Two upgrades are ready: a new build of Olo ({}{}), and {} from GitHub, made {} (
 Deux mises à jour sont prêtes : une nouvelle compilation d’Olo ({}{}), et {} depuis GitHub, publiée {} ({} à télécharger). Laquelle voulez-vous ? Vos fenêtres restent ouvertes dans les deux cas.
 
 Type
-Taper
+Type
 
 Type It
 Saisir
@@ -41536,6 +41665,66 @@ Faites d’abord une capture d’écran.
 
 Taking a screenshot…
 Capture de l’écran…
+
+Capture active window
+Capturer la fenêtre active
+
+Include window border
+Inclure la bordure de la fenêtre
+
+Include mouse pointer
+Inclure le pointeur de la souris
+
+PNG image
+Image PNG
+
+JPEG image
+Image JPEG
+
+BMP image
+Image BMP
+
+TIFF image
+Image TIFF
+
+WebP image
+Image WebP
+
+Discarding…
+Abandon en cours…
+
+Dismiss
+Fermer
+
+Couldn’t take a screenshot.
+Impossible de prendre une capture d’écran.
+
+Couldn’t save the screenshot.
+Impossible d’enregistrer la capture d’écran.
+
+Couldn’t copy the screenshot.
+Impossible de copier la capture d’écran.
+
+Settings changed. Recording is still paused.
+Réglages modifiés. L’enregistrement reste en pause.
+
+Settings changed. Recording continues.
+Réglages modifiés. L’enregistrement continue.
+
+Allow Keyboard Shortcuts?
+Autoriser les raccourcis clavier ?
+
+“{}” wants these shortcuts to work even when you’re using another app.
+« {} » souhaite que ces raccourcis fonctionnent même quand vous utilisez une autre application.
+
+An app wants these shortcuts to work even when you’re using another app.
+Une application souhaite que ces raccourcis fonctionnent même quand vous utilisez une autre application.
+
+Keys in use
+Touches déjà utilisées
+
+No keys
+Aucune touche
 
 0 for a free port
 0 pour un port libre

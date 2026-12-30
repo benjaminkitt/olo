@@ -830,13 +830,12 @@ const SHEET_DIVIDER: f32 = 132.0;
 
 /// The sheet for joining `net` (one per network: an open one comes forward).
 fn open_sheet(link: &'static Link, device: String, net: Network) {
-    let title = format!("Join “{}”", net.ssid);
+    let title = olo_kit::tr!("Join “{}”", net.ssid);
     // (As tall as its rows: they come and go with the method chosen.)
     let options = WindowOptions { fixed: true, ..WindowOptions::new(title, SHEET_WIDTH, 200.0).dialog() };
     olo_kit::open_window(options, move |cx| {
         cx.activate_window();
-        let field = |cx: &mut Cx<EnterpriseForm>, hint: &str, password: bool| {
-            let hint = hint.to_owned();
+        let field = |cx: &mut Cx<EnterpriseForm>, hint: &'static str, password: bool| {
             let f = olo_kit::widgets::text_field(cx, |f| f.hint(hint).password(password));
             cx.subscribe(&f, |form: &mut EnterpriseForm, e: &TextFieldEvent, cx| match e {
                 TextFieldEvent::Entered => form.join(cx),
@@ -947,13 +946,13 @@ impl View for EnterpriseForm {
         col = col.child(StringView::new(olo_kit::tr!("“{}” is an enterprise network.", self.net.ssid)));
         let eaps: Vec<SharedString> = nm::Eap::ALL.iter().map(|e| SharedString::from(e.name())).collect();
         col = col.child(MenuField::new("ent-eap", eaps, self.eap).label("Security:").divider(SHEET_DIVIDER).on_change(set(cx, |f, i| f.eap = i)));
-        let file_row = |label: &str, path: Option<&std::path::Path>, which: u8, cx: &mut Cx<Self>| {
-            let name = path.and_then(|p| p.file_name()).map_or("None".into(), |n| n.to_string_lossy().into_owned());
+        let file_row = |label: &'static str, path: Option<&std::path::Path>, which: u8, cx: &mut Cx<Self>| {
+            let name = path.and_then(|p| p.file_name()).map_or_else(|| olo_kit::words::tr("None").to_owned(), |n| n.to_string_lossy().into_owned());
             div()
                 .flex()
                 .flex_row()
                 .items_center()
-                .child(div().w(px(SHEET_DIVIDER)).flex_shrink_0().child(StringView::new(label.to_owned())))
+                .child(div().w(px(SHEET_DIVIDER)).flex_shrink_0().child(StringView::new(label)))
                 .child(div().flex_1().child(StringView::new(name).dim(path.is_none())))
                 .child(Button::new("Choose…").on_click(cx.listener(move |f: &mut EnterpriseForm, _: &ClickEvent, cx| f.choose(which, cx))))
         };
@@ -970,7 +969,7 @@ impl View for EnterpriseForm {
             col = col.child(TextControl::new(cx, &self.password).label("Password:").divider(SHEET_DIVIDER));
         }
         col = col.child(TextControl::new(cx, &self.anonymous).label("Anonymous identity:").divider(SHEET_DIVIDER));
-        let cas: Vec<SharedString> = ["System certificates", "A certificate file", "Don't verify"].into_iter().map(SharedString::from).collect();
+        let cas: Vec<SharedString> = ["System certificates", "A certificate file", "Don’t verify"].into_iter().map(SharedString::from).collect();
         col = col.child(MenuField::new("ent-ca", cas, self.ca).label("CA certificate:").divider(SHEET_DIVIDER).on_change(set(cx, |f, i| f.ca = i)));
         if self.ca == 1 {
             col = col.child(file_row("", self.ca_file.as_deref(), 0, cx));

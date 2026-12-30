@@ -10168,6 +10168,9 @@ Jobs List
 Join
 जुड़ें
 
+Join…
+जुड़ें…
+
 Journal
 जर्नल
 
@@ -18702,6 +18705,48 @@ Spare
 Speaker
 स्पीकर
 
+the receiver couldn't be reached ({})
+रिसीवर से संपर्क नहीं हो सका ({})
+
+the receiver was reached and didn't answer
+रिसीवर से संपर्क हुआ लेकिन उसने जवाब नहीं दिया
+
+that isn't the code it shows
+कोड दिखाए गए कोड से मेल नहीं खाता
+
+too many tries: it takes no more for {} seconds
+बहुत बार कोशिश की गई। {} सेकंड प्रतीक्षा करें
+
+it has as many senders paired as it keeps
+रिसीवर से अधिकतम संख्या में प्रेषक जुड़ चुके हैं
+
+it refused (HomeKit's error {})
+रिसीवर ने अनुरोध अस्वीकार किया (HomeKit त्रुटि {})
+
+what answered isn't the receiver that was paired with
+जवाब किसी दूसरे रिसीवर ने दिया, जोड़े गए रिसीवर ने नहीं
+
+it doesn't know this computer any more: pair with it again
+रिसीवर अब इस कंप्यूटर को नहीं पहचानता। फिर से जोड़ें
+
+it shows another code now: pair with it again
+रिसीवर अब दूसरा कोड दिखा रहा है। फिर से जोड़ें
+
+it answered with something that isn't pairing's ({})
+जवाब पेयरिंग से संबंधित नहीं है ({})
+
+it answered with an error ({})
+रिसीवर ने त्रुटि बताई ({})
+
+the receiver gave no ID or key. Pair by address with olo-airplay pair NAME --at older:HOST:PORT
+रिसीवर ने आईडी या कुंजी नहीं दी। पते से जोड़ने के लिए चलाएँ olo-airplay pair NAME --at older:HOST:PORT
+
+paired, but the pairing couldn't be kept: {}
+पेयरिंग हुई, लेकिन उसे सेव नहीं किया जा सका। {}
+
+its pairing here can't be read: pair with it again
+पेयरिंग की जानकारी नहीं पढ़ी जा सकी। फिर से जोड़ें
+
 Speaker amp {}
 स्पीकर ऐम्प {}
 
@@ -20063,6 +20108,90 @@ The displays turn off after {}, before the screen saver can lock the screen.
 
 The displays’ settings are Olo’s own again, from when you leave Rescue.
 बचाव मोड छोड़ने पर डिस्प्ले फिर Olo की सेटिंग इस्तेमाल करेंगे।
+
+Join “{}”
+“{}” से जुड़ें
+
+Certificate:
+प्रमाणपत्र:
+
+Private key:
+निजी कुंजी:
+
+Optional, e.g. example.edu
+वैकल्पिक, जैसे example.edu
+
+Choose a CA Certificate
+CA प्रमाणपत्र चुनें
+
+Choose Your Certificate
+अपना प्रमाणपत्र चुनें
+
+Choose Your Private Key
+अपनी निजी कुंजी चुनें
+
+System certificates
+सिस्टम के प्रमाणपत्र
+
+A certificate file
+प्रमाणपत्र फ़ाइल
+
+Don’t verify
+पुष्टि न करें
+
+Television
+टेलीविज़न
+
+Rescue is on another display.
+Rescue दूसरे डिस्प्ले पर खुला है।
+
+Rescue is on {}.
+Rescue {} पर खुला है।
+
+{} isn’t installed
+{} इंस्टॉल नहीं है
+
+app_server didn’t return the settings
+app_server ने सेटिंग नहीं लौटाईं
+
+Couldn’t reset the display settings. {}
+डिस्प्ले सेटिंग रीसेट नहीं की जा सकीं। {}
+
+Opening {}. Changes take effect when you leave Rescue.
+{} खोला जा रहा है। Rescue से बाहर निकलने पर बदलाव लागू होंगे।
+
+Couldn’t open Preferences. {}
+वरीयताएँ नहीं खोली जा सकीं। {}
+
+{} ({}) was made to quit.
+{} ({}) को बलपूर्वक बंद किया गया।
+
+{} ({}) was asked to quit.
+{} ({}) को बंद होने का अनुरोध भेजा गया।
+
+{} ({}) has already quit.
+{} ({}) पहले ही बंद हो चुका है।
+
+Couldn’t end {} ({}). {}
+{} ({}) को बंद नहीं किया जा सका। {}
+
+The shell didn’t start. {}
+शेल शुरू नहीं हुआ। {}
+
+End Keyboard Capture
+कीबोर्ड कैप्चर बंद करें
+
+Rescue hides your windows and uses safe display, keyboard and pointer settings until you leave. Press {} to return to Rescue.
+जब तक आप Rescue से बाहर नहीं निकलते, आपकी विंडो छिपी रहेंगी और डिस्प्ले, कीबोर्ड और पॉइंटर की सुरक्षित सेटिंग इस्तेमाल होंगी। Rescue में लौटने के लिए {} दबाएँ।
+
+When you leave Rescue, Olo restores the default resolution, scale, arrangement and colors on each display. Brightness stays the same.
+Rescue से बाहर निकलने पर Olo हर डिस्प्ले का डिफ़ॉल्ट रिज़ॉल्यूशन, स्केल, लेआउट और रंग बहाल करेगा। चमक नहीं बदलेगी।
+
+Every program ends, and you return to the login screen.
+सभी प्रोग्राम बंद हो जाएँगे और आप लॉगिन स्क्रीन पर लौट आएँगे।
+
+The computer restarts now. Anything not saved is lost.
+कंप्यूटर अब रीस्टार्ट होगा। सेव नहीं किए गए बदलाव खो जाएँगे।
 
 The export failed: {}
 निर्यात विफल: {}
@@ -41536,6 +41665,66 @@ Take a screenshot first.
 
 Taking a screenshot…
 स्क्रीनशॉट लिया जा रहा है…
+
+Capture active window
+सक्रिय विंडो कैप्चर करें
+
+Include window border
+विंडो का बॉर्डर शामिल करें
+
+Include mouse pointer
+माउस पॉइंटर शामिल करें
+
+PNG image
+PNG इमेज
+
+JPEG image
+JPEG इमेज
+
+BMP image
+BMP इमेज
+
+TIFF image
+TIFF इमेज
+
+WebP image
+WebP इमेज
+
+Discarding…
+हटाया जा रहा है…
+
+Dismiss
+हटाएँ
+
+Couldn’t take a screenshot.
+स्क्रीनशॉट नहीं लिया जा सका।
+
+Couldn’t save the screenshot.
+स्क्रीनशॉट सेव नहीं किया जा सका।
+
+Couldn’t copy the screenshot.
+स्क्रीनशॉट कॉपी नहीं किया जा सका।
+
+Settings changed. Recording is still paused.
+सेटिंग बदली गईं। रिकॉर्डिंग अब भी रुकी है।
+
+Settings changed. Recording continues.
+सेटिंग बदली गईं। रिकॉर्डिंग जारी है।
+
+Allow Keyboard Shortcuts?
+कीबोर्ड शॉर्टकट की अनुमति दें?
+
+“{}” wants these shortcuts to work even when you’re using another app.
+“{}” चाहता है कि जब आप किसी दूसरे ऐप का इस्तेमाल करें तब भी ये शॉर्टकट काम करें।
+
+An app wants these shortcuts to work even when you’re using another app.
+एक ऐप चाहता है कि जब आप किसी दूसरे ऐप का इस्तेमाल करें तब भी ये शॉर्टकट काम करें।
+
+Keys in use
+कुंजियाँ पहले से उपयोग में हैं
+
+No keys
+कोई कुंजी नहीं
 
 0 for a free port
 खाली पोर्ट के लिए 0

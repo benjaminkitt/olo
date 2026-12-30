@@ -7424,7 +7424,7 @@ Form
 フォーム
 
 Format:
-フォーマット:
+形式:
 
 Formats
 フォーマット
@@ -10092,6 +10092,9 @@ Jobs List
 
 Join
 参加
+
+Join…
+参加…
 
 Journal
 ジャーナル
@@ -18598,6 +18601,48 @@ Spare
 Speaker
 スピーカー
 
+the receiver couldn't be reached ({})
+受信機に接続できませんでした（{}）
+
+the receiver was reached and didn't answer
+受信機に接続できましたが、応答がありませんでした
+
+that isn't the code it shows
+表示されているコードと一致しません
+
+too many tries: it takes no more for {} seconds
+試行回数が多すぎます。{}秒お待ちください
+
+it has as many senders paired as it keeps
+受信機にペアリングできる送信機の数が上限に達しています
+
+it refused (HomeKit's error {})
+受信機が要求を拒否しました（HomeKitエラー{}）
+
+what answered isn't the receiver that was paired with
+ペアリングした受信機とは異なる機器が応答しました
+
+it doesn't know this computer any more: pair with it again
+受信機がこのコンピュータを認識しません。もう一度ペアリングしてください
+
+it shows another code now: pair with it again
+別のコードが表示されています。もう一度ペアリングしてください
+
+it answered with something that isn't pairing's ({})
+ペアリングとは異なる応答がありました（{}）
+
+it answered with an error ({})
+受信機がエラーを返しました（{}）
+
+the receiver gave no ID or key. Pair by address with olo-airplay pair NAME --at older:HOST:PORT
+受信機からIDも鍵も届きませんでした。アドレスでペアリングするには次のコマンドを実行します。olo-airplay pair NAME --at older:HOST:PORT
+
+paired, but the pairing couldn't be kept: {}
+ペアリングに成功しましたが保存できませんでした。{}
+
+its pairing here can't be read: pair with it again
+ペアリング情報を読み込めません。もう一度ペアリングしてください
+
 Speaker amp {}
 スピーカーアンプ {}
 
@@ -19950,6 +19995,90 @@ The displays turn off after {}, before the screen saver can lock the screen.
 
 The displays’ settings are Olo’s own again, from when you leave Rescue.
 復旧モードを終了すると、ディスプレイ設定はOloの標準に戻ります。
+
+Join “{}”
+「{}」に接続
+
+Certificate:
+証明書:
+
+Private key:
+秘密鍵:
+
+Optional, e.g. example.edu
+任意（例：example.edu）
+
+Choose a CA Certificate
+CA証明書を選択
+
+Choose Your Certificate
+自分の証明書を選択
+
+Choose Your Private Key
+自分の秘密鍵を選択
+
+System certificates
+システムの証明書
+
+A certificate file
+証明書ファイル
+
+Don’t verify
+検証しない
+
+Television
+テレビ
+
+Rescue is on another display.
+Rescueは別のディスプレイに表示されています。
+
+Rescue is on {}.
+Rescueは「{}」に表示されています。
+
+{} isn’t installed
+{}がインストールされていません
+
+app_server didn’t return the settings
+app_serverから設定が返されませんでした
+
+Couldn’t reset the display settings. {}
+ディスプレイ設定をリセットできませんでした。{}
+
+Opening {}. Changes take effect when you leave Rescue.
+「{}」を開きます。変更はRescueを終了すると適用されます。
+
+Couldn’t open Preferences. {}
+環境設定を開けませんでした。{}
+
+{} ({}) was made to quit.
+{}（{}）を強制終了しました。
+
+{} ({}) was asked to quit.
+{}（{}）に終了を要求しました。
+
+{} ({}) has already quit.
+{}（{}）はすでに終了しています。
+
+Couldn’t end {} ({}). {}
+{}（{}）を終了できませんでした。{}
+
+The shell didn’t start. {}
+シェルを起動できませんでした。{}
+
+End Keyboard Capture
+キーボードのキャプチャを終了
+
+Rescue hides your windows and uses safe display, keyboard and pointer settings until you leave. Press {} to return to Rescue.
+Rescueを終了するまでウィンドウを隠し、ディスプレイ、キーボード、ポインタに安全な設定を使用します。Rescueに戻るには{}を押してください。
+
+When you leave Rescue, Olo restores the default resolution, scale, arrangement and colors on each display. Brightness stays the same.
+Rescueを終了すると、各ディスプレイの解像度、拡大率、配置、色が初期設定に戻ります。明るさは変わりません。
+
+Every program ends, and you return to the login screen.
+すべてのプログラムを終了し、ログイン画面に戻ります。
+
+The computer restarts now. Anything not saved is lost.
+今すぐコンピュータを再起動します。保存していない変更は失われます。
 
 The export failed: {}
 書き出しに失敗しました：{}
@@ -41118,6 +41247,66 @@ Take a screenshot first.
 
 Taking a screenshot…
 スクリーンショットを撮影中…
+
+Capture active window
+アクティブなウィンドウを撮影
+
+Include window border
+ウィンドウの枠を含める
+
+Include mouse pointer
+マウスポインタを含める
+
+PNG image
+PNG画像
+
+JPEG image
+JPEG画像
+
+BMP image
+BMP画像
+
+TIFF image
+TIFF画像
+
+WebP image
+WebP画像
+
+Discarding…
+破棄中…
+
+Dismiss
+閉じる
+
+Couldn’t take a screenshot.
+スクリーンショットを撮影できませんでした。
+
+Couldn’t save the screenshot.
+スクリーンショットを保存できませんでした。
+
+Couldn’t copy the screenshot.
+スクリーンショットをコピーできませんでした。
+
+Settings changed. Recording is still paused.
+設定を変更しました。録画は一時停止中です。
+
+Settings changed. Recording continues.
+設定を変更しました。録画は続行中です。
+
+Allow Keyboard Shortcuts?
+キーボードショートカットを許可しますか？
+
+“{}” wants these shortcuts to work even when you’re using another app.
+「{}」は、ほかのアプリを使用中でもこれらのショートカットを使えるようにすることを求めています。
+
+An app wants these shortcuts to work even when you’re using another app.
+あるアプリが、ほかのアプリを使用中でもこれらのショートカットを使えるようにすることを求めています。
+
+Keys in use
+使用中
+
+No keys
+未設定
 
 0 for a free port
 0 で空きポートを自動選択

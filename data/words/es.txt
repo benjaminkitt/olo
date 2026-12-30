@@ -10168,6 +10168,9 @@ Lista de trabajos
 Join
 Unirse
 
+Join…
+Unirse…
+
 Journal
 Diario
 
@@ -18702,6 +18705,48 @@ Reserva
 Speaker
 Altavoz
 
+the receiver couldn't be reached ({})
+no se pudo contactar con el receptor ({})
+
+the receiver was reached and didn't answer
+el receptor está disponible, pero no responde
+
+that isn't the code it shows
+el código no coincide con el que aparece en pantalla
+
+too many tries: it takes no more for {} seconds
+demasiados intentos. Espera {} segundos
+
+it has as many senders paired as it keeps
+el receptor ya tiene el máximo de emisores enlazados
+
+it refused (HomeKit's error {})
+el receptor rechazó la solicitud (error {} de HomeKit)
+
+what answered isn't the receiver that was paired with
+respondió un receptor distinto del enlazado
+
+it doesn't know this computer any more: pair with it again
+el receptor ya no reconoce este equipo. Vuelve a enlazarlo
+
+it shows another code now: pair with it again
+el receptor muestra otro código. Vuelve a enlazarlo
+
+it answered with something that isn't pairing's ({})
+la respuesta no corresponde al enlace ({})
+
+it answered with an error ({})
+el receptor devolvió un error ({})
+
+the receiver gave no ID or key. Pair by address with olo-airplay pair NAME --at older:HOST:PORT
+el receptor no envió un ID ni una clave. Enlázalo por dirección con olo-airplay pair NAME --at older:HOST:PORT
+
+paired, but the pairing couldn't be kept: {}
+se completó el enlace, pero no se pudo guardar. {}
+
+its pairing here can't be read: pair with it again
+no se pueden leer los datos del enlace. Vuelve a enlazar el receptor
+
 Speaker amp {}
 Amplificador de altavoz {}
 
@@ -20063,6 +20108,90 @@ Las pantallas se apagan tras {}, antes de que el salvapantallas pueda bloquear l
 
 The displays’ settings are Olo’s own again, from when you leave Rescue.
 Los ajustes de las pantallas vuelven a ser los de Olo, desde que salgas de Rescue.
+
+Join “{}”
+Conectarse a «{}»
+
+Certificate:
+Certificado:
+
+Private key:
+Clave privada:
+
+Optional, e.g. example.edu
+Opcional, p. ej., example.edu
+
+Choose a CA Certificate
+Elegir un certificado de CA
+
+Choose Your Certificate
+Elegir tu certificado
+
+Choose Your Private Key
+Elegir tu clave privada
+
+System certificates
+Certificados del sistema
+
+A certificate file
+Archivo de certificado
+
+Don’t verify
+No verificar
+
+Television
+Televisor
+
+Rescue is on another display.
+Rescue está en otra pantalla.
+
+Rescue is on {}.
+Rescue está en {}.
+
+{} isn’t installed
+{} no está instalado
+
+app_server didn’t return the settings
+app_server no devolvió los ajustes
+
+Couldn’t reset the display settings. {}
+No se pudieron restablecer los ajustes de pantalla. {}
+
+Opening {}. Changes take effect when you leave Rescue.
+Abriendo {}. Los cambios se aplicarán cuando salgas de Rescue.
+
+Couldn’t open Preferences. {}
+No se pudieron abrir las preferencias. {}
+
+{} ({}) was made to quit.
+Se forzó el cierre de {} ({}).
+
+{} ({}) was asked to quit.
+Se pidió a {} ({}) que se cerrara.
+
+{} ({}) has already quit.
+{} ({}) ya se cerró.
+
+Couldn’t end {} ({}). {}
+No se pudo cerrar {} ({}). {}
+
+The shell didn’t start. {}
+No se pudo iniciar el intérprete de órdenes. {}
+
+End Keyboard Capture
+Finalizar la captura del teclado
+
+Rescue hides your windows and uses safe display, keyboard and pointer settings until you leave. Press {} to return to Rescue.
+Rescue oculta las ventanas y usa ajustes seguros de pantalla, teclado y puntero hasta que salgas. Pulsa {} para volver a Rescue.
+
+When you leave Rescue, Olo restores the default resolution, scale, arrangement and colors on each display. Brightness stays the same.
+Cuando salgas de Rescue, Olo restablecerá la resolución, la escala, la disposición y los colores predeterminados de cada pantalla. El brillo no cambiará.
+
+Every program ends, and you return to the login screen.
+Se cerrarán todos los programas y volverás a la pantalla de inicio de sesión.
+
+The computer restarts now. Anything not saved is lost.
+El equipo se reiniciará ahora. Se perderán los cambios sin guardar.
 
 The export failed: {}
 La exportación falló: {}
@@ -22184,7 +22313,7 @@ Two upgrades are ready: a new build of Olo ({}{}), and {} from GitHub, made {} (
 Hay dos actualizaciones listas: una nueva compilación de Olo ({}{}) y {} de GitHub, de {} ({} para descargar). ¿Cuál quieres? Tus ventanas siguen abiertas en ambos casos.
 
 Type
-Escribir
+Tipo
 
 Type It
 Escribirla
@@ -41536,6 +41665,66 @@ Primero haz una captura de pantalla.
 
 Taking a screenshot…
 Capturando la pantalla…
+
+Capture active window
+Capturar la ventana activa
+
+Include window border
+Incluir el borde de la ventana
+
+Include mouse pointer
+Incluir el puntero del ratón
+
+PNG image
+Imagen PNG
+
+JPEG image
+Imagen JPEG
+
+BMP image
+Imagen BMP
+
+TIFF image
+Imagen TIFF
+
+WebP image
+Imagen WebP
+
+Discarding…
+Descartando…
+
+Dismiss
+Descartar
+
+Couldn’t take a screenshot.
+No se pudo capturar la pantalla.
+
+Couldn’t save the screenshot.
+No se pudo guardar la captura de pantalla.
+
+Couldn’t copy the screenshot.
+No se pudo copiar la captura de pantalla.
+
+Settings changed. Recording is still paused.
+Ajustes cambiados. La grabación sigue en pausa.
+
+Settings changed. Recording continues.
+Ajustes cambiados. La grabación continúa.
+
+Allow Keyboard Shortcuts?
+¿Permitir los atajos de teclado?
+
+“{}” wants these shortcuts to work even when you’re using another app.
+«{}» quiere que estos atajos funcionen aunque estés usando otra aplicación.
+
+An app wants these shortcuts to work even when you’re using another app.
+Una aplicación quiere que estos atajos funcionen aunque estés usando otra aplicación.
+
+Keys in use
+Teclas en uso
+
+No keys
+Sin teclas
 
 0 for a free port
 0 para un puerto libre

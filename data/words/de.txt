@@ -10168,6 +10168,9 @@ Jobliste
 Join
 Beitreten
 
+Join…
+Beitreten …
+
 Journal
 Journal
 
@@ -18702,6 +18705,48 @@ Reserve
 Speaker
 Lautsprecher
 
+the receiver couldn't be reached ({})
+der Empfänger war nicht erreichbar ({})
+
+the receiver was reached and didn't answer
+der Empfänger ist erreichbar, antwortet aber nicht
+
+that isn't the code it shows
+der Code stimmt nicht mit dem angezeigten Code überein
+
+too many tries: it takes no more for {} seconds
+zu viele Versuche. Bitte {} Sekunden warten
+
+it has as many senders paired as it keeps
+der Empfänger hat die Höchstzahl gekoppelter Sender erreicht
+
+it refused (HomeKit's error {})
+der Empfänger hat die Anfrage abgelehnt (HomeKit-Fehler {})
+
+what answered isn't the receiver that was paired with
+es hat ein anderer Empfänger geantwortet als der gekoppelte
+
+it doesn't know this computer any more: pair with it again
+der Empfänger kennt diesen Computer nicht mehr. Koppeln Sie ihn erneut
+
+it shows another code now: pair with it again
+der Empfänger zeigt einen neuen Code an. Koppeln Sie ihn erneut
+
+it answered with something that isn't pairing's ({})
+die Antwort gehört nicht zur Kopplung ({})
+
+it answered with an error ({})
+der Empfänger meldet einen Fehler ({})
+
+the receiver gave no ID or key. Pair by address with olo-airplay pair NAME --at older:HOST:PORT
+der Empfänger hat weder ID noch Schlüssel gesendet. Koppeln Sie ihn über seine Adresse mit olo-airplay pair NAME --at older:HOST:PORT
+
+paired, but the pairing couldn't be kept: {}
+die Kopplung war erfolgreich, konnte aber nicht gespeichert werden. {}
+
+its pairing here can't be read: pair with it again
+die gespeicherten Kopplungsdaten können nicht gelesen werden. Koppeln Sie den Empfänger erneut
+
 Speaker amp {}
 Lautsprecherverstärker {}
 
@@ -20063,6 +20108,90 @@ Die Bildschirme schalten sich nach {} aus, bevor der Bildschirmschoner den Bilds
 
 The displays’ settings are Olo’s own again, from when you leave Rescue.
 Die Bildschirmeinstellungen sind wieder Olos eigene, ab dem Verlassen von Rescue.
+
+Join “{}”
+Mit „{}“ verbinden
+
+Certificate:
+Zertifikat:
+
+Private key:
+Privater Schlüssel:
+
+Optional, e.g. example.edu
+Optional, z. B. example.edu
+
+Choose a CA Certificate
+CA-Zertifikat auswählen
+
+Choose Your Certificate
+Eigenes Zertifikat auswählen
+
+Choose Your Private Key
+Eigenen privaten Schlüssel auswählen
+
+System certificates
+Systemzertifikate
+
+A certificate file
+Zertifikatsdatei
+
+Don’t verify
+Nicht überprüfen
+
+Television
+Fernseher
+
+Rescue is on another display.
+Rescue ist auf einem anderen Bildschirm geöffnet.
+
+Rescue is on {}.
+Rescue ist auf {} geöffnet.
+
+{} isn’t installed
+{} ist nicht installiert
+
+app_server didn’t return the settings
+app_server hat keine Einstellungen zurückgegeben
+
+Couldn’t reset the display settings. {}
+Die Bildschirmeinstellungen konnten nicht zurückgesetzt werden. {}
+
+Opening {}. Changes take effect when you leave Rescue.
+{} wird geöffnet. Änderungen werden beim Verlassen von Rescue wirksam.
+
+Couldn’t open Preferences. {}
+Die Einstellungen konnten nicht geöffnet werden. {}
+
+{} ({}) was made to quit.
+{} ({}) wurde sofort beendet.
+
+{} ({}) was asked to quit.
+{} ({}) wurde zum Beenden aufgefordert.
+
+{} ({}) has already quit.
+{} ({}) ist bereits beendet.
+
+Couldn’t end {} ({}). {}
+{} ({}) konnte nicht beendet werden. {}
+
+The shell didn’t start. {}
+Die Shell konnte nicht gestartet werden. {}
+
+End Keyboard Capture
+Tastaturübernahme beenden
+
+Rescue hides your windows and uses safe display, keyboard and pointer settings until you leave. Press {} to return to Rescue.
+Rescue blendet Ihre Fenster aus und verwendet sichere Einstellungen für Bildschirm, Tastatur und Zeiger, bis Sie Rescue verlassen. Mit {} kehren Sie zu Rescue zurück.
+
+When you leave Rescue, Olo restores the default resolution, scale, arrangement and colors on each display. Brightness stays the same.
+Wenn Sie Rescue verlassen, stellt Olo für alle Bildschirme die Standardwerte für Auflösung, Skalierung, Anordnung und Farben wieder her. Die Helligkeit bleibt gleich.
+
+Every program ends, and you return to the login screen.
+Alle Programme werden beendet und Sie kehren zum Anmeldebildschirm zurück.
+
+The computer restarts now. Anything not saved is lost.
+Der Computer startet jetzt neu. Nicht gespeicherte Änderungen gehen verloren.
 
 The export failed: {}
 Der Export ist fehlgeschlagen: {}
@@ -41536,6 +41665,66 @@ Nehmen Sie zuerst ein Bildschirmfoto auf.
 
 Taking a screenshot…
 Bildschirmfoto wird aufgenommen…
+
+Capture active window
+Aktives Fenster aufnehmen
+
+Include window border
+Fensterrahmen einschließen
+
+Include mouse pointer
+Mauszeiger einschließen
+
+PNG image
+PNG-Bild
+
+JPEG image
+JPEG-Bild
+
+BMP image
+BMP-Bild
+
+TIFF image
+TIFF-Bild
+
+WebP image
+WebP-Bild
+
+Discarding…
+Wird verworfen …
+
+Dismiss
+Schließen
+
+Couldn’t take a screenshot.
+Das Bildschirmfoto konnte nicht aufgenommen werden.
+
+Couldn’t save the screenshot.
+Das Bildschirmfoto konnte nicht gespeichert werden.
+
+Couldn’t copy the screenshot.
+Das Bildschirmfoto konnte nicht kopiert werden.
+
+Settings changed. Recording is still paused.
+Einstellungen geändert. Aufnahme bleibt pausiert.
+
+Settings changed. Recording continues.
+Einstellungen geändert. Aufnahme läuft weiter.
+
+Allow Keyboard Shortcuts?
+Tastenkürzel erlauben?
+
+“{}” wants these shortcuts to work even when you’re using another app.
+„{}“ möchte diese Tastenkürzel auch dann verwenden, wenn Sie in einer anderen App arbeiten.
+
+An app wants these shortcuts to work even when you’re using another app.
+Eine App möchte diese Tastenkürzel auch dann verwenden, wenn Sie in einer anderen App arbeiten.
+
+Keys in use
+Bereits belegt
+
+No keys
+Keine Tasten
 
 0 for a free port
 0 für einen freien Port

@@ -138,7 +138,7 @@ try:
         """The keys pressed: Olo Rescue's process, once it shows."""
         press(CTRL, SHIFT, SUPER, BACKSPACE)
         pid = until("Olo Rescue", lambda: next((pid for pid, name in request(type="layer_clients")["clients"] if name == "olo-rescue"), None))
-        node(pid, "Button", "Leave Rescue")
+        node(pid, "Button", "Rescue verlassen" if case == "layout" else "Leave Rescue")
         return pid
 
     def rescue_is_on():
@@ -224,6 +224,15 @@ try:
             assert rescue_is_on()
         # (app_server answers once it has done all that the end brought.)
         assert rescue_is_on() and rescues() == []
+        raise SystemExit
+
+    if case == "layout":
+        assert os.getpid() == 1, "not in a PID namespace of its own"
+        pid = rescue()
+        left = node(pid, "ColumnHeader", "ID")["x"]
+        for name in ("Neu beginnen", "Abmelden …", "Neu starten …"):
+            button = node(pid, "Button", name)
+            assert not button.get("offscreen") and button["x"] + button["width"] <= left, (left, button)
         raise SystemExit
 
     if case == "processes":

@@ -10168,6 +10168,9 @@ Lista de jobs
 Join
 Ingressar
 
+Join…
+Ingressar…
+
 Journal
 Diário
 
@@ -18702,6 +18705,48 @@ Reserva
 Speaker
 Alto-falante
 
+the receiver couldn't be reached ({})
+não foi possível acessar o receptor ({})
+
+the receiver was reached and didn't answer
+o receptor está acessível, mas não responde
+
+that isn't the code it shows
+o código não corresponde ao que aparece na tela
+
+too many tries: it takes no more for {} seconds
+muitas tentativas. Aguarde {} segundos
+
+it has as many senders paired as it keeps
+o receptor atingiu o limite de transmissores emparelhados
+
+it refused (HomeKit's error {})
+o receptor recusou a solicitação (erro {} do HomeKit)
+
+what answered isn't the receiver that was paired with
+um receptor diferente do que foi emparelhado respondeu
+
+it doesn't know this computer any more: pair with it again
+o receptor não reconhece mais este computador. Emparelhe novamente
+
+it shows another code now: pair with it again
+o receptor mostra outro código. Emparelhe novamente
+
+it answered with something that isn't pairing's ({})
+a resposta não corresponde ao emparelhamento ({})
+
+it answered with an error ({})
+o receptor retornou um erro ({})
+
+the receiver gave no ID or key. Pair by address with olo-airplay pair NAME --at older:HOST:PORT
+o receptor não forneceu ID nem chave. Emparelhe pelo endereço com olo-airplay pair NAME --at older:HOST:PORT
+
+paired, but the pairing couldn't be kept: {}
+o emparelhamento foi concluído, mas não pôde ser salvo. {}
+
+its pairing here can't be read: pair with it again
+não foi possível ler os dados de emparelhamento. Emparelhe novamente
+
 Speaker amp {}
 Amplificador do alto-falante {}
 
@@ -20063,6 +20108,90 @@ As telas desligam após {}, antes que o protetor de tela possa bloquear a tela.
 
 The displays’ settings are Olo’s own again, from when you leave Rescue.
 Ao sair do modo de recuperação, as telas voltarão a usar os ajustes padrão do Olo.
+
+Join “{}”
+Conectar a “{}”
+
+Certificate:
+Certificado:
+
+Private key:
+Chave privada:
+
+Optional, e.g. example.edu
+Opcional, por exemplo, example.edu
+
+Choose a CA Certificate
+Escolher um certificado de AC
+
+Choose Your Certificate
+Escolher seu certificado
+
+Choose Your Private Key
+Escolher sua chave privada
+
+System certificates
+Certificados do sistema
+
+A certificate file
+Arquivo de certificado
+
+Don’t verify
+Não verificar
+
+Television
+Televisor
+
+Rescue is on another display.
+O Rescue está em outra tela.
+
+Rescue is on {}.
+O Rescue está em {}.
+
+{} isn’t installed
+{} não está instalado
+
+app_server didn’t return the settings
+app_server não retornou os ajustes
+
+Couldn’t reset the display settings. {}
+Não foi possível redefinir os ajustes de tela. {}
+
+Opening {}. Changes take effect when you leave Rescue.
+Abrindo {}. As alterações entrarão em vigor quando você sair do Rescue.
+
+Couldn’t open Preferences. {}
+Não foi possível abrir as preferências. {}
+
+{} ({}) was made to quit.
+{} ({}) foi encerrado à força.
+
+{} ({}) was asked to quit.
+Foi solicitado que {} ({}) fosse encerrado.
+
+{} ({}) has already quit.
+{} ({}) já foi encerrado.
+
+Couldn’t end {} ({}). {}
+Não foi possível encerrar {} ({}). {}
+
+The shell didn’t start. {}
+Não foi possível iniciar o shell. {}
+
+End Keyboard Capture
+Encerrar a captura do teclado
+
+Rescue hides your windows and uses safe display, keyboard and pointer settings until you leave. Press {} to return to Rescue.
+O Rescue oculta as janelas e usa ajustes seguros de tela, teclado e ponteiro até você sair. Pressione {} para voltar ao Rescue.
+
+When you leave Rescue, Olo restores the default resolution, scale, arrangement and colors on each display. Brightness stays the same.
+Quando você sair do Rescue, o Olo restaurará a resolução, a escala, a disposição e as cores padrão de cada tela. O brilho permanecerá igual.
+
+Every program ends, and you return to the login screen.
+Todos os programas serão encerrados e você voltará à tela de início de sessão.
+
+The computer restarts now. Anything not saved is lost.
+O computador será reiniciado agora. As alterações não salvas serão perdidas.
 
 The export failed: {}
 Falha na exportação: {}
@@ -41536,6 +41665,66 @@ Faça uma captura de tela primeiro.
 
 Taking a screenshot…
 Capturando a tela…
+
+Capture active window
+Capturar a janela ativa
+
+Include window border
+Incluir a borda da janela
+
+Include mouse pointer
+Incluir o ponteiro do mouse
+
+PNG image
+Imagem PNG
+
+JPEG image
+Imagem JPEG
+
+BMP image
+Imagem BMP
+
+TIFF image
+Imagem TIFF
+
+WebP image
+Imagem WebP
+
+Discarding…
+Descartando…
+
+Dismiss
+Dispensar
+
+Couldn’t take a screenshot.
+Não foi possível capturar a tela.
+
+Couldn’t save the screenshot.
+Não foi possível salvar a captura de tela.
+
+Couldn’t copy the screenshot.
+Não foi possível copiar a captura de tela.
+
+Settings changed. Recording is still paused.
+Ajustes alterados. A gravação continua pausada.
+
+Settings changed. Recording continues.
+Ajustes alterados. A gravação continua.
+
+Allow Keyboard Shortcuts?
+Permitir atalhos de teclado?
+
+“{}” wants these shortcuts to work even when you’re using another app.
+“{}” quer que estes atalhos funcionem mesmo quando você estiver usando outro aplicativo.
+
+An app wants these shortcuts to work even when you’re using another app.
+Um aplicativo quer que estes atalhos funcionem mesmo quando você estiver usando outro aplicativo.
+
+Keys in use
+Teclas em uso
+
+No keys
+Sem teclas
 
 0 for a free port
 0 para usar uma porta livre

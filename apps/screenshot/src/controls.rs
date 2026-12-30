@@ -222,11 +222,11 @@ impl View for Controls {
         let (recording, paused, busy) = (self.going.recording, self.going.paused, self.busy);
         let ms = self.going.recorded_now();
         let time_text = match busy {
-            Some(Busy::Stopping) => "Saving…".to_owned(),
-            Some(Busy::Discarding) => "Discarding…".to_owned(),
-            Some(Busy::Restarting) => "Restarting…".to_owned(),
+            Some(Busy::Stopping) => olo_kit::words::tr("Saving…").to_owned(),
+            Some(Busy::Discarding) => olo_kit::words::tr("Discarding…").to_owned(),
+            Some(Busy::Restarting) => olo_kit::words::tr("Restarting…").to_owned(),
             None if recording => clock(ms),
-            None => "Starting…".to_owned(),
+            None => olo_kit::words::tr("Starting…").to_owned(),
         };
         // Room for the clock at its widest (its digits are tabular): it
         // doesn't move the buttons as it counts. What's being done (or
