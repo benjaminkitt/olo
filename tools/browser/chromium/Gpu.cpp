@@ -106,6 +106,13 @@ void configure(CefRefPtr<CefCommandLine> line)
     // Ozone Wayland passes this node to its GPU process. The GL-EGL backend
     // of ANGLE uses the resulting GBM device for the native EGL display too.
     line->AppendSwitchWithValue("ozone-platform", "wayland");
+    // These pages have no native Wayland window. Ozone's per-window
+    // scale would replace the kit scale from GetScreenInfo with 1.
+    auto disabled = line->GetSwitchValue("disable-features").ToString();
+    if (!disabled.empty())
+        disabled += ',';
+    line->RemoveSwitch("disable-features");
+    line->AppendSwitchWithValue("disable-features", disabled + "WaylandFractionalScaleV1");
     line->AppendSwitchWithValue("render-node-override", selected.path);
     line->AppendSwitchWithValue("use-angle", "gl-egl");
     line->AppendSwitch("disable-software-rasterizer");

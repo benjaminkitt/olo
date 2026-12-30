@@ -14,8 +14,16 @@ backend = runpy.run_path(HERE / "backend-check")
 desktop = backend["desktop"]
 Family = runpy.run_path(HERE / "fault-check")["Family"]
 
+# A resize can leave the old page visible. Give each scale a different
+# background so the check waits for a new frame from the selected engine.
+BACKGROUNDS = {1: (21, 43, 49), 1.25: (26, 49, 59), 1.5: (22, 59, 66), 1.75: (32, 57, 78), 2: (40, 63, 81)}
 PAGE = """<!doctype html><meta charset=utf-8><title>West ridge</title>
-<style>body { margin: 56px; background: #152b31; color: white; font: 19px sans-serif }</style>
+<style>body { margin: 56px; color: white; font: 19px sans-serif }
+""" + "\n".join(
+    f"@media (resolution: {scale}dppx) {{ body {{ background: rgb{rgb} }} }}"
+    for scale, rgb in BACKGROUNDS.items()
+) + """
+</style>
 <h1>West ridge</h1><p>Press N to turn the page.</p>
 <script>
 let count = 0
@@ -80,7 +88,7 @@ def exercise(desk, root, package, pictures, https, gpu, engine):
         for scale in (1, 1.25, 1.5, 1.75, 2, 1):
             desk.command("scale", scale)
             desk.wait_appearance("light", scale)
-            desk.wait_page_colour((21, 43, 49), gpu=gpu)
+            desk.wait_page_colour(BACKGROUNDS[scale], gpu=gpu)
             print("West ridge visible at", scale, flush=True)
         desk.key(49)
         desk.wait_title("North ridge")
