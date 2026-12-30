@@ -6,6 +6,70 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-29
 
+### Host Sync shows how access survives a restart
+
+*19:03*
+
+The host shown here needs one desktop connection after a restart. The optional protected service can restore host grants while the desktop is offline. Session grants end when the Rex server restarts.
+
+![Host Sync shows how access survives a restart](2026-12-29/190306-host-sync-shows-how-access-survives-a-restart.png)
+
+### A sharing deadline passes during review
+
+*19:03*
+
+Rex closes the expired review without granting access. The dialog keeps the session and duration. Review sets a new deadline.
+
+![A sharing deadline passes during review](2026-12-29/190306-a-sharing-deadline-passes-during-review.png)
+
+### Share two entries with one Rex session
+
+*19:03*
+
+Share For shows when the selected session’s access will end. The unit follows the number as you type. Choose Review to check the destination and entries.
+
+![Share two entries with one Rex session](2026-12-29/190306-share-two-entries-with-one-rex-session.png)
+
+### Link several fields from Passwords
+
+*19:03*
+
+Filter the list and select several fields together. Passwords asks for approval. Choose Always Allow to skip that question the next time you select fields in this app.
+
+![Link several fields from Passwords](2026-12-29/190305-link-several-fields-from-passwords.png)
+
+### Secrets Vault opens beside the Rex terminal
+
+*19:03*
+
+All hosts and sessions in this OTalk Rex profile share one vault. The button sits beside Add Host and moves below it in a narrow sidebar.
+
+![Secrets Vault opens beside the Rex terminal](2026-12-29/190305-secrets-vault-opens-beside-the-rex-terminal.png)
+
+### Browser keeps the address when the GPU stops
+
+*19:03*
+
+When Ladybird loses the GPU as a tab opens, Browser keeps the address and offers Reload. A desktop session requires GPU rendering.
+
+![Browser keeps the address when the GPU stops](2026-12-29/190305-browser-keeps-the-address-when-the-gpu-stops.png)
+
+### Ethernet has an address but no default route
+
+*19:03*
+
+Network shows that Wi-Fi is carrying traffic. Repair Ethernet asks NetworkManager to restore the route. Olo can retry on an active DHCP connection without interrupting Wi-Fi.
+
+![Ethernet has an address but no default route](2026-12-29/190305-ethernet-has-an-address-but-no-default-route.png)
+
+### Screenshot follows a language change after Cancel
+
+*19:03*
+
+The folder menu and the capture status now switch languages with the rest of the window. Cancel leaves the proposed filename and destination alone.
+
+![Screenshot follows a language change after Cancel](2026-12-29/190305-screenshot-follows-a-language-change-after-cance.png)
+
 ### A match under Quick Look’s Find bar
 
 *18:32*
