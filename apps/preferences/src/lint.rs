@@ -218,6 +218,7 @@ fn an_empty_app_rules_table_can_highlight_both_settings_by_their_headings() {
     let (w, h) = panel.design();
     let window = olo_kit::open_window(WindowOptions::new(panel.window_title(), w, h).fits_content(), move |cx| PanelView::new(panel, settings, cx));
     click(&window, "Tab", "App Rules");
+    olo_kit::lint::settle(&window);
     for name in ["Always float", "Open on"] {
         let shown = olo_kit::words::tr(name);
         assert!(
@@ -256,7 +257,8 @@ fn the_pointer_menu_keeps_its_theme_while_appearance_reopens() {
     use std::{fs, sync::mpsc};
 
     let mut lint = Lint::new();
-    let icons = std::env::temp_dir().join(format!("olo-pointer-themes-{}", std::process::id()));
+    let scratch = test_dir::new("olo-pointer-themes-");
+    let icons = scratch.path().join("icons");
     fs::create_dir_all(icons.join("studio/cursors")).unwrap();
     fs::write(icons.join("studio/index.theme"), "[Icon Theme]\nName=Studio Pointer\n").unwrap();
     let folder = icons.clone();
@@ -286,7 +288,6 @@ fn the_pointer_menu_keeps_its_theme_while_appearance_reopens() {
     let during_refresh = pointer_shown();
     resume.send(()).unwrap();
     worker.join().unwrap();
-    fs::remove_dir_all(icons).unwrap();
     assert_eq!(during_refresh.as_deref(), Some("Studio Pointer"));
 }
 
@@ -1944,6 +1945,5 @@ fn opening_language_leaves_other_programs_alone() {
     assert_eq!(fs::read_to_string(&path).unwrap(), "LANG=it_IT.UTF-8\nLANGUAGE=\"en_US:en\"\n");
 }
 
-#[cfg(target_os = "linux")]
 #[path = "../../../tools/dev/test_dir.rs"]
 mod test_dir;
