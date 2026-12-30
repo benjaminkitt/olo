@@ -2386,9 +2386,6 @@ Asked by “{}” from {}.
 Asked by “{}”.
 「{}」が要求しました。
 
-Asked now:
-使用中のサーバー:
-
 Asking
 入力待ち
 
@@ -5379,6 +5376,9 @@ Czech
 
 DNS
 DNS
+
+DNS Servers by Connection
+接続ごとの DNS サーバ
 
 DNS servers:
 DNSサーバー:

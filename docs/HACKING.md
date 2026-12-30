@@ -5624,6 +5624,11 @@ it.
   code point. If neither hint fits, the field stays blank. Rest the
   pointer on an ordinary field to read the full hint. A field's name
   still identifies it to agents.
+  Pass a literal hint through as `&'static str` so the field can look it
+  up again when the language changes. Calling `words::of_text` first
+  left the Ethernet panel's DNS and MTU hints in the original language.
+  Check the painted text with `review::drawn_lines`. An empty field's
+  value stays empty in the control tree.
 - **A key that types is typed where the keyboard is, before anything
   above that text sees it** (`olo_interface`'s key dispatch,
   `typed_by`). A press goes down to what has the keyboard
@@ -13403,9 +13408,11 @@ lint at a time).
   item of a list at a time. A control bound with plain `ui.edit` isn't
   probed (an action, or a choice the defaults can't name: keyboard
   profiles). `cargo ui-lint` draws every resettable panel again with
-  every box's Reset showing. A section's title row is as tall as its
-  Reset link whether the link shows or not (`settings_section`,
-  `windows::heading`), so the box's first change moves nothing below it.
+  every box's Reset showing. A section's title row reserves room for
+  Reset before the first edit (`settings_section`, `windows::heading`).
+  Use `Ui::field_section` for a form like Network's DNS panel. Its
+  heading has the height of a field so the first baseline interval
+  matches the others.
   Probes can't do this for Keyboard Profile. Its defaults are its own
   platform's, and each of its controls also saves a copy of the profile
   (`profile_changed`), so a Reset made of probes cleared the whole saved
@@ -13697,9 +13704,10 @@ lint at a time).
     `wired ipv6` for a link with an IPv6 gateway and `wired local` for
     a link that needs no repair. Use `wired restored` to return to
     the healthy state.
-  - **DNS** (`dns.rs`): servers and search domains for every link, a menu
-    of public resolvers (Cloudflare, Google, Quad9, with their IPv6
-    addresses) to start from, and what each link asks now.
+  - **DNS** (`dns.rs`) sets servers and search domains for all connections.
+    The menu includes Cloudflare, Google and Quad9 with IPv6 addresses.
+    **DNS Servers by Connection** shows the applied addresses while
+    you edit the fields. A returning adapter gets its own row again.
   - **Hosts** (`hosts_tab.rs`): /etc/hosts's entries (address, names,
     comment, on or off), the machine's own (localhost) dim and not
     editable; Add, Remove, the fields edit the entry chosen, Save writes
@@ -13713,6 +13721,9 @@ lint at a time).
     hardware address. A different permanent address gets a separate row.
     Check IPv4 and IPv6 separately for the assignment method, addresses,
     router, DNS servers, internet access, default route and route priority.
+    NetworkManager can retain a successful Internet check after a route
+    disappears. In that case Details says “Last check passed” for that
+    address family. The other family can still have a working route.
     An absolute DHCP lease expiration appears in local time.
 
   What needs root goes through **`olo-net-admin`** (crates/system,

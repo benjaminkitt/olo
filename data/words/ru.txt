@@ -2413,9 +2413,6 @@ Asked by “{}” from {}.
 Asked by “{}”.
 Запрошено «{}».
 
-Asked now:
-Сейчас запрошено:
-
 Asking
 Ждёт ответа
 
@@ -5505,6 +5502,9 @@ Czech
 
 DNS
 DNS
+
+DNS Servers by Connection
+DNS-серверы по подключениям
 
 DNS servers:
 DNS-серверы:

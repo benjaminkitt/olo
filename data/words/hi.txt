@@ -2395,9 +2395,6 @@ Asked by “{}” from {}.
 Asked by “{}”.
 “{}” ने माँगा।
 
-Asked now:
-अभी अनुरोधित:
-
 Asking
 पूछ रहा है
 
@@ -5421,6 +5418,9 @@ Czech
 
 DNS
 DNS
+
+DNS Servers by Connection
+हर कनेक्शन के DNS सर्वर
 
 DNS servers:
 DNS सर्वर:

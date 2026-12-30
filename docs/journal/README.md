@@ -6,6 +6,62 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### DNS servers line up by connection
+
+*14:55*
+
+The French DNS page groups the addresses under “Serveurs DNS par connexion” and lines them up with the fields above. The translated hints explain the network default and give an example search domain.
+
+![DNS servers line up by connection](2026-12-30/145512-dns-servers-line-up-by-connection.png)
+
+### The old DNS list sat out of line
+
+*14:55*
+
+On the French DNS page, the three server addresses started to the left of the fields above. The list had a plain label and wide gaps between connections.
+
+![The old DNS list sat out of line](2026-12-30/145511-the-old-dns-list-sat-out-of-line.png)
+
+### German hints in Ethernet settings
+
+*14:55*
+
+The dock’s DHCP address and router remain visible below the missing route warning. The empty DNS and MTU fields now show “Aus dem Netzwerk” and “Automatisch”.
+
+![German hints in Ethernet settings](2026-12-30/145511-german-hints-in-ethernet-settings.png)
+
+### Details separates the last check from the current route
+
+*14:55*
+
+“Last check passed” now describes the earlier result. Ethernet still has its DHCP lease for 192.168.1.20/24 and the router address 192.168.1.1, but no default IPv4 route.
+
+![Details separates the last check from the current route](2026-12-30/145511-details-separates-the-last-check-from-the-curren.png)
+
+### Details used to report full access after a route disappeared
+
+*14:55*
+
+NetworkManager’s previous connectivity check had passed. Details still showed “Full” for IPv4 internet access even though the default route was gone.
+
+![Details used to report full access after a route disappeared](2026-12-30/145511-details-used-to-report-full-access-after-a-route.png)
+
+### Wi-Fi answered for Ethernet’s IP address
+
+*14:55*
+
+Service Order names both adapters involved in the address conflict. It offers Open Doctor… and leaves out Repair Ethernet while the conflict persists.
+
+![Wi-Fi answered for Ethernet’s IP address](2026-12-30/145510-wi-fi-answered-for-ethernet-s-ip-address.png)
+
+### Service Order explains the switch to Wi-Fi
+
+*14:55*
+
+Ethernet stays first in the list, but the checkmark shows that Wi-Fi is in use. Open Doctor… and Repair Ethernet sit beside the message about the missing route on enp3s0.
+
+![Service Order explains the switch to Wi-Fi](2026-12-30/145510-service-order-explains-the-switch-to-wi-fi.png)
+
 ### Use Studio while Cove waits
 
 *14:03*

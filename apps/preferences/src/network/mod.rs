@@ -1420,7 +1420,7 @@ fn details(ui: &mut Ui, st: &mut State, status: &Status, extra: &Extra) {
     }
 }
 
-fn detail_rows(ui: &mut Ui, divider: f32, rows: Vec<(&'static str, String)>) {
+fn detail_rows(ui: &mut Ui, divider: f32, rows: Vec<(impl Into<SharedString>, String)>) {
     let lines = rows.into_iter().map(|(label, value)| {
         div()
             .flex()

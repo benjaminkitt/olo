@@ -2395,9 +2395,6 @@ Demandé par « {} » depuis {}.
 Asked by “{}”.
 Demandé par « {} ».
 
-Asked now:
-Demandé maintenant :
-
 Asking
 Demande
 
@@ -5421,6 +5418,9 @@ Tchèque
 
 DNS
 DNS
+
+DNS Servers by Connection
+Serveurs DNS par connexion
 
 DNS servers:
 Serveurs DNS :

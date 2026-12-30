@@ -2386,9 +2386,6 @@ Asked by “{}” from {}.
 Asked by “{}”.
 ‘{}’이(가) 요청했습니다.
 
-Asked now:
-지금 요청한 값:
-
 Asking
 입력 대기
 
@@ -5379,6 +5376,9 @@ Czech
 
 DNS
 DNS
+
+DNS Servers by Connection
+연결별 DNS 서버
 
 DNS servers:
 DNS 서버:

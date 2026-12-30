@@ -2386,9 +2386,6 @@ Asked by “{}” from {}.
 Asked by “{}”.
 由“{}”请求。
 
-Asked now:
-当前请求值：
-
 Asking
 等待输入
 
@@ -5379,6 +5376,9 @@ Czech
 
 DNS
 DNS
+
+DNS Servers by Connection
+各连接的 DNS 服务器
 
 DNS servers:
 DNS 服务器：

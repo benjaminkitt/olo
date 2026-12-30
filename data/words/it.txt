@@ -2395,9 +2395,6 @@ Richiesto da “{}” da {}.
 Asked by “{}”.
 Richiesto da “{}”.
 
-Asked now:
-Server in uso:
-
 Asking
 Chiede
 
@@ -5421,6 +5418,9 @@ Ceco
 
 DNS
 DNS
+
+DNS Servers by Connection
+Server DNS per connessione
 
 DNS servers:
 Server DNS:

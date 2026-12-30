@@ -2395,9 +2395,6 @@ Angefragt von „{}“ aus {}.
 Asked by “{}”.
 Angefragt von „{}“.
 
-Asked now:
-Jetzt gefragt:
-
 Asking
 Fragt
 
@@ -5421,6 +5418,9 @@ Tschechisch
 
 DNS
 DNS
+
+DNS Servers by Connection
+DNS-Server je Verbindung
 
 DNS servers:
 DNS-Server:

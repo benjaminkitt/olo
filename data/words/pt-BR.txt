@@ -2395,9 +2395,6 @@ Pedido por “{}” a partir de {}.
 Asked by “{}”.
 Pedido por “{}”.
 
-Asked now:
-Servidores em uso:
-
 Asking
 Perguntando
 
@@ -5421,6 +5418,9 @@ Tcheco
 
 DNS
 DNS
+
+DNS Servers by Connection
+Servidores DNS por conexão
 
 DNS servers:
 Servidores DNS:

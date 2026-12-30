@@ -2395,9 +2395,6 @@ Gevraagd door ‘{}’ vanuit {}.
 Asked by “{}”.
 Gevraagd door ‘{}’.
 
-Asked now:
-Gebruikte servers:
-
 Asking
 Vraagt
 
@@ -5421,6 +5418,9 @@ Tsjechisch
 
 DNS
 DNS
+
+DNS Servers by Connection
+DNS-servers per verbinding
 
 DNS servers:
 DNS-servers:

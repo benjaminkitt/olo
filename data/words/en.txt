@@ -793,7 +793,6 @@ Asked by
 Asked by “{}” from {} in {}.
 Asked by “{}” from {}.
 Asked by “{}”.
-Asked now:
 Asking
 Asking GitHub for Olo's releases…
 Asking Olo Rex Client…
@@ -1791,6 +1790,7 @@ Cyan
 Cycles
 Czech
 DNS
+DNS Servers by Connection
 DNS servers:
 DSL
 Daemon

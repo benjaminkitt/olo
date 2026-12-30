@@ -304,26 +304,31 @@ impl<'a, 'b, 'c> Ui<'a, 'b, 'c> {
 
     /// A ruled heading with the same Undo and Reset behavior as a box.
     pub fn settings_section(&mut self, title: &'static str, build: impl FnOnce(&mut Self)) {
-        self.section(title, None, build);
+        self.section(title, m::SMALL_BUTTON_HEIGHT, None, build);
+    }
+
+    /// Align the heading with a column of full-height fields. The first
+    /// field then has the same baseline spacing as the ones below it.
+    pub fn field_section(&mut self, title: &'static str, build: impl FnOnce(&mut Self)) {
+        self.section(title, m::CONTROL_HEIGHT, None, build);
     }
 
     /// [`Ui::settings_section`] with a Reset of its own, there while
     /// `resets`: for settings whose defaults aren't Olo's, or that change
     /// others as they are set, which a box's probes would take for its own.
     pub fn settings_section_with_reset(&mut self, title: &'static str, resets: bool, back: fn(&mut Settings), build: impl FnOnce(&mut Self)) {
-        self.section(title, Some(OwnReset { shows: resets, back }), build);
+        self.section(title, m::SMALL_BUTTON_HEIGHT, Some(OwnReset { shows: resets, back }), build);
     }
 
-    fn section(&mut self, title: &'static str, own: Option<OwnReset>, build: impl FnOnce(&mut Self)) {
+    fn section(&mut self, title: &'static str, row_height: f32, own: Option<OwnReset>, build: impl FnOnce(&mut Self)) {
         use olo_kit::widgets::{TextButton, heading, separator};
 
         let (items, probes) = self.group_items(title, build);
         let resets = own.map_or_else(|| changed(&probes), |own| own.shows);
         let title_text = olo_kit::words::of(title);
-        // (As tall as its Reset link, shown or not: the link came with the
-        // first change in the box and pushed all below it 4 points down,
-        // under the pointer that made the change.)
-        let mut row = div().flex().flex_row().items_center().min_h(px(m::SMALL_BUTTON_HEIGHT)).gap(px(m::STACK)).child(heading(title_text.clone())).child(div().flex_1().min_w_0().child(separator()));
+        // Reserve room for Reset before the first edit so the control
+        // under the pointer stays in place when the link appears.
+        let mut row = div().flex().flex_row().items_center().min_h(px(row_height)).gap(px(m::STACK)).child(heading(title_text.clone())).child(div().flex_1().min_w_0().child(separator()));
         if self.enabled && (resets || every_reset()) && !probes.is_empty() {
             let name = olo_kit::tr!("Reset of “{}”", title_text);
             row = row.child(TextButton::new("Reset").id(format!("reset-{title}")).on_click(move |_, _| {

@@ -224,6 +224,37 @@ fn ethernet_keeps_edits_only_for_the_same_dock_and_connection() {
 }
 
 #[test]
+fn dns_keeps_the_applied_addresses_beside_their_connections_while_editing() {
+    crate::test_language::in_locale("en", "UTC", &[("OLO_NM_BUS", "")], || {
+        let _lint = Lint::new();
+        let mut wired = adapter("enp3s0", Kind::Ethernet, 20);
+        let mut wifi = adapter("wlan0", Kind::Wifi, 42);
+        wired.device.dns = vec!["192.0.2.1".into()];
+        wifi.device.dns = vec!["2001:db8::2".into()];
+        let (window, _) = show("DNS", snapshot(vec![wired.clone(), wifi.clone()], Some("wlan0")));
+        enter(&window, "DNS servers", "192.0.2.44");
+        window.with(|cx| {
+            olo_kit::words::set("fr");
+            cx.refresh();
+        });
+        update(&window, snapshot(vec![wifi.clone()], Some("wlan0")));
+        assert!(!names(&window, "Label").iter().any(|s| s == "enp3s0:"));
+        update(&window, snapshot(vec![wifi.clone(), wired], Some("wlan0")));
+        let labels = names(&window, "Label");
+        for row in [["enp3s0:", "192.0.2.1"], ["wlan0:", "2001:db8::2"]] {
+            assert!(labels.windows(2).any(|pair| pair == row), "{labels:?}");
+        }
+        assert!(nodes(&window).iter().any(|n| n.role == "TextInput" && n.value.as_deref() == Some("192.0.2.44")));
+        assert!(!labels.iter().any(|s| s == "192.0.2.44"));
+        let mut down = snapshot(vec![wifi], Some("wlan0"));
+        down.extra.conf.dns.servers = vec!["192.0.2.44".into()];
+        update(&window, down);
+        assert!(names(&window, "Label").windows(2).any(|pair| pair == ["wlan0:", "192.0.2.44"]));
+        window.close();
+    });
+}
+
+#[test]
 fn details_show_the_live_wifi_address_and_each_familys_route() {
     crate::test_language::in_locale("en", "UTC", &[("OLO_NM_BUS", "")], || {
         let _lint = Lint::new();

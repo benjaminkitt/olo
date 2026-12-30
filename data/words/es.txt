@@ -2395,9 +2395,6 @@ Lo pidió «{}» desde {}.
 Asked by “{}”.
 Lo pidió «{}».
 
-Asked now:
-Preguntado ahora:
-
 Asking
 Preguntando
 
@@ -5421,6 +5418,9 @@ Checo
 
 DNS
 DNS
+
+DNS Servers by Connection
+Servidores DNS por conexión
 
 DNS servers:
 Servidores DNS:
