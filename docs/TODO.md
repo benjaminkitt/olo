@@ -19655,10 +19655,6 @@ spaces when another filter changes. Four tests, each failing on main
   for the release guest and a separate scratch folder for the
   Armada Core and graphical suites.
 - **P3 · Review follow-ups across Deskbar, Bluetooth, Supervisor, Activity, Pins, Host Files, Backup, `#222`, PR `#237`, PR `#238`, `#241`, `#221`, and Browser (`apps/deskbar`, `apps/preferences`, `apps/supervisor`, `apps/activity`, `apps/greeter`, `apps/tracker`, `apps/armada`, `apps/browser`, `crates/system`, `crates/protocol`, `crates/app_server`, `crates/armada-core`, `crates/remote-desktop`, `crates/watch`, `crates/kit`, `tools/browser`, `data/words`):** (a) Deskbar and Bluetooth. Consider warning before disconnecting the last keyboard or pointing device. (d) Browser `#241`. On an Intel and NVIDIA laptop, check that startup, scrolling and video on the Intel desktop leave `/dev/nvidia0` closed. Verify GPU buffer sharing on each desktop GPU and compare scrolling CPU use on release builds.
-- **Jato release checks (P3).** Check stale `.rmeta` timestamps
-  when switching `JATO_DISABLE=1` on and off. The test runner
-  strips this variable for release checks. If a large diagnostic
-  is cut off again, compare Jato's own log with the captured file.
 - **Window server, Kit and sign-in follow-ups (P3).**
   - Support `xdg_toplevel.show_window_menu` for apps that draw their
     own frames.
@@ -20860,11 +20856,13 @@ spaces when another filter changes. Four tests, each failing on main
     page is available. Check the window that stays on screen after
     its drawing thread panics and the terminal that jumps when
     a banner changes its height.
-  - [ ] An agent kept off the Token Pool still goes through it where it
-    is Claude Code (and likely Codex): the pool's client switch wrote
-    its proxy into the harness's own settings, which the harness reads
-    back (the first builder, 2026-12-08; from the code, to be proved
-    by the live tool's guard).
+  - [ ] An agent with Token Manager turned off can still read
+    the saved proxy. Claude Code 2.1.358 now takes a per-run
+    override, including with `--bare` or a final JSON settings
+    argument. When `--settings` ends with a filename, Claude
+    reads the file and can still use the account’s proxy.
+    Codex 0.180.0 reads the saved proxy again at startup.
+    Keep the account settings and any custom proxy intact.
   - [x] Claude Code’s transcript must be a regular file. Armada
     can still read it from a linked project folder. It refuses
     to select, import or back up a transcript that is itself
@@ -21368,7 +21366,10 @@ spaces when another filter changes. Four tests, each failing on main
     a bracketed paste. `oa send` at startup queued the message and
     delivered it once. A burst of unbracketed text and Return
     within 3 ms left a multiline draft even in standalone Codex
-    after startup.
+    after startup. When an empty Codex prompt finishes connecting,
+    Armada sends a line typed during the wait as a bracketed paste
+    followed by Return. This worked for `continue` and `続けて`.
+    Leading shortcuts such as `?` and `/` stay keys.
     **The lead's own run of `1b13c41ec`, 12:25 to 12:28 UTC:** its
     tests 94 passed, none failed; `own-conversation` live, PASS for
     Codex on the mock and for the real Antigravity, each pair started
@@ -21422,11 +21423,9 @@ spaces when another filter changes. Four tests, each failing on main
     startup, resume, first message and project trust checks.
     Verify other permission questions on a real Pi. Until
     then, avoid describing Pi as tested in the README or app.
-  - [ ] **An alert stays where it opened when its window moves under
-    it** (builder-2, picturing ARMADA-HOST-4 B's Unlock alert): it
-    opens centred over its parent, and isn't set over it again when
-    the parent is tiled again or laid out again after a change of
-    scale. app_server's; on ARMADA-HOST-6's list.
+  - [x] An alert follows its parent when the window moves, is
+    tiled or zoomed, or changes size at a new display scale. An
+    alert moved by its own tab stays where it was put.
   - [ ] **A builder that ends its turn with nothing owed to it sits
     idle unseen.** builder-3 wrote "I'm starting ARMADA-HOST-16 now"
     and ended its turn at 06:34 UTC; the lead read that as going on;
@@ -22207,8 +22206,6 @@ spaces when another filter changes. Four tests, each failing on main
     Rex that this start opened that tab. A label alone is not proof.
   - Decide how to handle a person moving the selection back between
     approval arrows on a CLI that combines redraws.
-  - Follow up with the Jato maintainer about reusing a stale test
-    binary after restoring a source file.
 - **Preferences controls and text in small windows** (November 28
   Rex review, `opus-look` and `agy-look`).
   - Review the reset controls. Use Default restores the Keep It
@@ -32041,6 +32038,21 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Jato metadata and test output.**~~ With Jato 0.23.3, all
+  thirteen checks alternating `JATO_DISABLE=1` and normal builds
+  agreed with clean Cargo builds. Four incompatible changes failed
+  as expected. Both Jato modes kept every byte of a 14 MiB test
+  failure and reported the next test. Olo’s release runner also
+  keeps an unfinished line while a child holds the pipe open.
+- ~~**Restoring original test code.**~~ Jato ran the changed
+  tests in `olo-agent-context` after a timestamp-preserving edit
+  and reused the original results after undo. In a smaller check,
+  a live run after undo executed the original test.
+- ~~**Rex host settings.**~~ The Tweaks panel shows the SSH
+  reload warning under the host’s name. When Rex can’t read
+  a host’s settings, the title follows the desktop language.
+  The host name and SSH output stay as supplied.
 
 - ~~**Resuming a Codex conversation with different settings.**~~
   Armada runs Codex with `--no-daemon`. For a conversation
