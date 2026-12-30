@@ -6,6 +6,70 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### Room for the comment menu
+
+*03:28*
+
+Armada leaves space between the time, the menu button and the first line of the comment.
+
+![Room for the comment menu](2026-12-30/032814-room-for-the-comment-menu.png)
+
+### Resolved pin counts at 125 percent
+
+*03:28*
+
+Armada shows the complete count beside Resolved. Comment counts line up with the folded pin titles.
+
+![Resolved pin counts at 125 percent](2026-12-30/032814-resolved-pin-counts-at-125-percent.png)
+
+### A Deskbar tip beside Workspace 1
+
+*03:28*
+
+The tip opens beside the bar so it leaves the app buttons available.
+
+![A Deskbar tip beside Workspace 1](2026-12-30/032814-a-deskbar-tip-beside-workspace-1.png)
+
+### Two apps on a 320-point Deskbar
+
+*03:28*
+
+Deskbar tightens the gaps to keep both app buttons beside Background. The tray and clock stay the same size.
+
+![Two apps on a 320-point Deskbar](2026-12-30/032814-two-apps-on-a-320-point-deskbar.png)
+
+### Audio details in Spanish
+
+*03:28*
+
+Viewer translates the field labels and the message about the missing sound server. The title and tags come from the file.
+
+![Audio details in Spanish](2026-12-30/032814-audio-details-in-spanish.png)
+
+### StyledEdit’s ruler at 125 percent
+
+*03:28*
+
+The ruler numbers clear both edges and the line meets the ruler in a tab group.
+
+![StyledEdit’s ruler at 125 percent](2026-12-30/032814-stylededit-s-ruler-at-125-percent.png)
+
+### The first letter in Rename Tab
+
+*03:28*
+
+The caret leaves the suggested name visible when you clear the field in Rex.
+
+![The first letter in Rename Tab](2026-12-30/032814-the-first-letter-in-rename-tab.png)
+
+### An English shortcut search in Japanese
+
+*03:28*
+
+Palette finds Select to the End of the Document by its English name and shows the command and category in Japanese.
+
+![An English shortcut search in Japanese](2026-12-30/032814-an-english-shortcut-search-in-japanese.png)
+
 ### Viewer explains why a PDF cannot open
 
 *02:28*
