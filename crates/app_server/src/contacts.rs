@@ -17,10 +17,11 @@
 //! with `EVIOCGMTSLOTS`, the kernel's latest, which leaves the events to
 //! libinput, and says it on when it changed.
 
+#[cfg(feature = "udev")]
+use std::{collections::HashMap, os::fd::RawFd, path::Path};
 use std::{
-    collections::HashMap,
-    os::fd::{AsRawFd, OwnedFd, RawFd},
-    path::{Path, PathBuf},
+    os::fd::{AsRawFd, OwnedFd},
+    path::PathBuf,
 };
 
 use olo_protocol::touchpad::{PadAxes, TouchContact};

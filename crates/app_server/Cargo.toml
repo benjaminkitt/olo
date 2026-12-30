@@ -70,7 +70,9 @@ wayland-scanner = "0.31"
 [dependencies.smithay]
 workspace = true
 # backend_libei: remote control (remote.rs).
-features = ["desktop", "wayland_frontend", "backend_libei"]
+# The shared capture, color and display code uses GL and DRM even
+# when neither the nested nor the device backend is selected.
+features = ["desktop", "wayland_frontend", "backend_libei", "backend_drm", "renderer_gl"]
 
 [features]
 default = ["egl", "winit", "udev"]
@@ -80,16 +82,14 @@ udev = [
   "smithay/backend_libinput",
   "dep:input",
   "smithay/backend_udev",
-  "smithay/backend_drm",
   "smithay/backend_gbm",
   "smithay/backend_vulkan",
   "smithay/backend_egl",
   "smithay/backend_session_libseat",
-  "smithay/renderer_gl",
   "smithay/renderer_pixman",
   "smithay/renderer_multi",
 ]
-winit = ["smithay/backend_winit", "smithay/backend_drm"]
+winit = ["smithay/backend_winit"]
 renderer_sync = []
 debug = []
 profile-with-tracy-mem = []
