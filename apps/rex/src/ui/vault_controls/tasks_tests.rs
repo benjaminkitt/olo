@@ -19,6 +19,28 @@ fn settled(window: &WindowHandle<Desk>) {
     });
 }
 
+fn test_vault(rt: &tokio::runtime::Runtime) -> WindowHandle<Desk> {
+    let items = ["Cedar", "Rowan"].map(|name| Item { id: name.into(), name: name.into(), source: Source::Custom, grants: vec![Grant { scope: Scope::Everywhere, until: None }] });
+    let passwords = [("Mail", "North"), ("Build", "South")].map(|(name, account)| vault::Password { id: name.into(), name: name.into(), vault: "Work".into(), username: account.into() });
+    let client = vault::test_picker(rt.handle().clone(), Status { ready: true, items: items.into(), ..Default::default() }, passwords.into());
+    olo_kit::open_window(WindowOptions::new("Secrets Vault", 820., 514.), move |cx| {
+        let layout = Layout {
+            rex: true,
+            link_at_bottom: true,
+            tools: vec![Tool::Passwords, Tool::Access, Tool::History, Tool::Share, Tool::Revoke],
+            pages: vec![Page::Entries, Page::Access, Page::History],
+            sections: vec![VaultSection::Search, VaultSection::Tools, VaultSection::Entries, VaultSection::Status],
+            accounts: true,
+            source: false,
+            minutes: vec![15, 60],
+            all_hosts: true,
+            always: false,
+            custom: true,
+        };
+        Desk(Surface { pane: cx.new_view(|cx| Vault::new(layout, client, None, cx)) })
+    })
+}
+
 #[test]
 fn changing_tabs_and_layers_keeps_only_the_visible_selection_and_refreshes_the_open_picker() {
     if !crate::ui::client_tests::isolated(std::thread::current().name().unwrap(), true) {
@@ -26,25 +48,7 @@ fn changing_tabs_and_layers_keeps_only_the_visible_selection_and_refreshes_the_o
     }
     let _lint = Lint::new();
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).build().unwrap();
-    let items = ["Cedar", "Rowan"].map(|name| Item { id: name.into(), name: name.into(), source: Source::Custom, grants: vec![Grant { scope: Scope::Everywhere, until: None }] });
-    let passwords = [("Mail", "North"), ("Build", "South")].map(|(name, account)| vault::Password { id: name.into(), name: name.into(), vault: "Work".into(), username: account.into() });
-    let client = vault::test_picker(rt.handle().clone(), Status { ready: true, items: items.into(), ..Default::default() }, passwords.into());
-    let window = olo_kit::open_window(WindowOptions::new("Secrets Vault", 820., 514.), move |cx| {
-        let layout = Layout {
-            rex: true,
-            link_at_bottom: true,
-            tools: vec![Tool::Passwords, Tool::Access, Tool::History],
-            pages: vec![Page::Entries, Page::Access, Page::History],
-            sections: vec![VaultSection::Search, VaultSection::Tools, VaultSection::Entries, VaultSection::Status],
-            accounts: true,
-            source: false,
-            minutes: vec![],
-            all_hosts: false,
-            always: false,
-            custom: false,
-        };
-        Desk(Surface { pane: cx.new_view(|cx| Vault::new(layout, client, None, cx)) })
-    });
+    let window = test_vault(&rt);
     settled(&window);
     window.update(|desk, cx| {
         assert!(desk.0.command("vault-tool-SelectAll", cx));
@@ -113,5 +117,57 @@ fn changing_tabs_and_layers_keeps_only_the_visible_selection_and_refreshes_the_o
     });
     drawn(&picker, |_| ());
     picker.close();
+    window.close();
+}
+
+#[test]
+fn the_share_dialog_keeps_its_fields_in_place_as_the_number_changes() {
+    if !crate::ui::client_tests::isolated_in(std::thread::current().name().unwrap(), true, Some("en")) {
+        return;
+    }
+    let _lint = Lint::new();
+    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).build().unwrap();
+    let window = test_vault(&rt);
+    settled(&window);
+    let share = drawn(&window, |cx| {
+        cx.update_main_view(|desk: &mut Desk, cx| {
+            assert!(desk.0.command("vault-tool-SelectAll", cx));
+            assert!(desk.0.command("vault-tool-Share", cx));
+            desk.0.pane.read(cx).dialog.as_ref().unwrap().window.clone()
+        })
+        .unwrap()
+    });
+    until_drawn(&share, "the sharing destinations", |v, _| v.filter.is_none());
+    let mut original = None;
+    for (unit, singular, plural) in [(0, "minute", "minutes"), (1, "hour", "hours"), (2, "day", "days")] {
+        share.update(move |v, cx| {
+            v.lifetime = Some(Choice::Custom);
+            v.unit = unit;
+            cx.invalidate();
+        });
+        for (number, expected) in [("1", singular), ("2", plural)] {
+            // Use the field's change event. The owner must repaint the menu as the person types.
+            share.update(move |v, cx| v.duration.update(cx, |field, cx| field.replace_all(number, cx)));
+            let bounds = drawn(&share, move |cx| {
+                // The test can measure its own controls. The protected window publishes none of them.
+                assert!(agent::tree(cx).nodes.is_empty());
+                let nodes = cx.agent_nodes();
+                let find = |role: &str, name: &str| {
+                    let mut matches = nodes.iter().filter(|n| n.role == role && n.name.as_ref().is_some_and(|s| s.as_str() == name));
+                    let node = matches.next().unwrap_or_else(|| panic!("Missing {name}"));
+                    assert!(matches.next().is_none() && !node.bounds.is_empty());
+                    node
+                };
+                let lifetime = find("ComboBox", "Share For");
+                let amount = find("PasswordInput", "Number");
+                let units = find("ComboBox", "Units");
+                assert!(amount.value.is_none());
+                assert_eq!(units.value.as_ref().map(|v| v.as_str()), Some(expected));
+                [lifetime.bounds, amount.bounds, units.bounds]
+            });
+            assert_eq!(bounds, *original.get_or_insert(bounds), "{number} {expected}");
+        }
+    }
+    share.close();
     window.close();
 }

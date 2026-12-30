@@ -221,12 +221,6 @@ impl Vault {
         self.confirm(title, detail.to_owned(), approve, (host_count, names), Action::SetHosts { ids, permitted }, cx);
     }
 
-    pub(super) fn custom_minutes(&self, cx: &Cx<Self>) -> Result<u64, String> {
-        let factor = [1_u64, 60, 1440][self.unit];
-        let limit = 525600 / factor;
-        self.duration.read(cx).text().trim().parse::<u64>().ok().filter(|n| (1..=limit).contains(n)).map(|n| n * factor).ok_or_else(|| tr!("Enter a number from 1 to {}.", style::integer(limit)))
-    }
-
     fn accept(&mut self, cx: &mut Cx<Self>) {
         match self.page {
             Page::Passwords => {

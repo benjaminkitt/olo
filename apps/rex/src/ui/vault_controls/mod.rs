@@ -328,7 +328,7 @@ impl Vault {
                 v.list.focus(cx);
             }
         });
-        let duration = text_field(cx, |field| field.name("Lifetime").no_controls().private_input().keeps_enter());
+        let duration = text_field(cx, |field| field.name("Number").no_controls().private_input().keeps_enter());
         cx.subscribe(&duration, |v, event: &TextFieldEvent, cx| {
             if v.page == Page::Target && v.lifetime == Some(Choice::Custom) {
                 match event {

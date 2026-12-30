@@ -21,9 +21,20 @@ impl Choice {
 }
 
 impl Vault {
+    fn amount(&self, cx: &Cx<Self>) -> Option<u64> {
+        self.duration.read(cx).text().trim().parse().ok()
+    }
+
     pub(super) fn minutes(&self, choice: Choice, cx: &Cx<Self>) -> Result<Option<u64>, String> {
         match choice {
-            Choice::Custom => self.custom_minutes(cx).map(Some),
+            Choice::Custom => {
+                let factor = [1_u64, 60, 1440][self.unit];
+                let limit = 525600 / factor;
+                let Some(n) = self.amount(cx).filter(|n| (1..=limit).contains(n)) else {
+                    return Err(tr!("Enter a number from 1 to {}.", style::integer(limit)));
+                };
+                Ok(Some(n * factor))
+            }
             Choice::Preset(n) => Ok(Some(n)),
             Choice::Always => Ok(None),
         }
@@ -37,7 +48,6 @@ impl Vault {
         let mut menu = widgets::MenuField::new("vault-lifetime", options.iter().map(|v| v.caption().into()).collect(), selected)
             .opens_below()
             .empty("Choose…")
-            .name("Lifetime")
             .opener(&self.lifetime_menu)
             .enabled(self.job.is_none() && self.question.is_none() && self.status.ready);
         if self.layout.always {
@@ -63,11 +73,12 @@ impl Vault {
         let valid = self.lifetime.map(|choice| self.minutes(choice, cx));
         let mut controls = div().flex().flex_wrap().w_full().gap(px(m::SPACING)).items_center().child(self.lifetime_picker(cx).label("Share For"));
         if self.lifetime == Some(Choice::Custom) {
-            let unit = widgets::MenuField::new("vault-time-units", vec!["Minutes".into(), "Hours".into(), "Days".into()], self.unit)
-                .name("Lifetime")
+            let units = [("{n} minute", "{n} minutes"), ("{n} hour", "{n} hours"), ("{n} day", "{n} days")];
+            let unit = widgets::MenuField::units("vault-time-units", &units, self.unit, self.amount(cx).unwrap_or_default())
+                .name("Units")
                 .enabled(self.job.is_none() && self.question.is_none())
                 .on_change(cx.listener(|v, index: &usize, cx| {
-                    if *index < 3 && v.page == Page::Target && v.lifetime == Some(Choice::Custom) && !agent::invoking() {
+                    if *index < 3 && v.page == Page::Target && v.lifetime == Some(Choice::Custom) && v.question.is_none() && v.job.is_none() && v.permitted() && !agent::invoking() {
                         v.unit = *index;
                         v.error = None;
                         cx.invalidate();

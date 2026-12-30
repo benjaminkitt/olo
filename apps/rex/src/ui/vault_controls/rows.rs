@@ -329,7 +329,8 @@ impl Projection {
                         ids => words::count(ids.len() as u64, "{n} entry", "{n} entries"),
                     };
                     let audience = audit.scope.as_ref().map(|s| scope_name(status, s)).unwrap_or_default();
-                    add(Key::Audit(audit.revision, audit.scope.clone(), std::mem::discriminant(&audit.action)), [format!("{action}  {subject}"), time(audit.at), audience]);
+                    let change = if subject.is_empty() { action.to_owned() } else { format!("{action} · {subject}") };
+                    add(Key::Audit(audit.revision, audit.scope.clone(), std::mem::discriminant(&audit.action)), [change, time(audit.at), audience]);
                 }
             }
         }

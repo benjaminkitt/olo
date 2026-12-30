@@ -472,7 +472,7 @@ impl Vault {
                 cx.set_window_title(words::of("Secrets Vault"));
             }
             self.search_label(cx);
-            self.duration.update(cx, |field, cx| field.set_name("Lifetime", cx));
+            self.duration.update(cx, |field, cx| field.set_name("Number", cx));
             self.rebuild(cx);
         }
         if self.parent.is_some() {

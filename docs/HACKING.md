@@ -27082,6 +27082,12 @@ is a new line, `#` a comment.
 - **A sentence with parts**: `tr!("Updated {} ago", when)` (the
   catalog's translation may order them, `{1}` before `{0}`);
   **one that counts**: `words::count(n, "{n} window", "{n} windows")`.
+- For a unit picker beside a number field, use
+  `MenuField::units(id, &[("{n} day", "{n} days")], selected, number)`.
+  Both patterns use `{n}`. The field already shows the number, so the
+  menu shows only the unit. It reserves room for every form in the
+  current language. In Rex, typing 1, 2 or 5 in Share For changes the
+  Russian word for minutes without moving the menu.
 - **What an app paints itself** (`style::label`) is its own to ask
   for: `tr!("…")`. The kit doesn't translate at the paint, where a
   width measured from the English would no longer fit.

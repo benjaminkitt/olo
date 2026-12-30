@@ -935,6 +935,23 @@ pub fn grouped_count(n: u64, one: &'static str, other: &'static str) -> String {
     count_with_digits(n, one, other, &crate::numbers::integer(n))
 }
 
+/// The unit next to a number field. Both patterns use `{n}` because
+/// the field already shows the number. Keep the other forms for sizing.
+pub fn unit_forms(n: u64, one: &'static str, other: &'static str) -> (String, Vec<String>) {
+    let counting = current().counting;
+    let samples: &[u64] = match counting {
+        Counting::Other => &[],
+        Counting::OneOther | Counting::UpToOneOther => &[1, 2],
+        Counting::Slavic => &[1, 2, 5],
+    };
+    let label = |number| count_in(number, one, other, "").trim().to_owned();
+    let shown = label(n);
+    said(&shown);
+    let form = counting.form(n);
+    let others = samples.iter().copied().filter(|&sample| counting.form(sample) != form).map(label).collect();
+    (shown, others)
+}
+
 fn count_with_digits(n: u64, one: &'static str, other: &'static str, digits: &str) -> String {
     let out = count_in(n, one, other, digits);
     said(&out);
