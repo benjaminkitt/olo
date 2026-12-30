@@ -1239,6 +1239,38 @@ async fn an_unclear_claim_is_made_again_before_any_other() {
     assert!(state.made.lock().unwrap().iter().all(|m| m.0 == "org-a"));
 }
 
+/// Signing in again can leave the organization to the next profile read.
+/// If that read fails, the provider may still have spent the first request.
+#[ignore = "live: Token Manager, real processes and sockets"]
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unclear_claim_survives_a_failed_profile_read_after_sign_in() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let state = claims_state();
+    let grants = [("a", "ga")];
+    let answer: Answer = Arc::new(|_, _, n| if n == 1 { (503, json!({"error": "busy"})) } else { (200, json!({"result": "reset"})) });
+    let available = Arc::new(AtomicBool::new(false));
+    let profile = available.clone();
+    let fake = claims_fake(state.clone(), grants.to_vec(), Duration::ZERO, answer).route(
+        "/api/oauth/profile",
+        get(move || {
+            let ready = profile.load(Ordering::SeqCst);
+            async move { if ready { (StatusCode::OK, axum::Json(json!({"organization": {"uuid":"org-a"}}))) } else { (StatusCode::SERVICE_UNAVAILABLE, axum::Json(json!({}))) } }
+        }),
+    );
+    let (s, _, _) = out_of_quota(&["a"], &grants, fake).await;
+    s.pool.lock().unwrap().account_mut("a").unwrap().email = Some("pat@example.invalid".into());
+    assert!(s.redeem("a").await.is_err());
+    let said = gateway::SignedInAs { email: Some("Pat@example.invalid".into()), org: None, plan: None, separate: true };
+    assert!(s.reauth_as("a", cred("again"), said).is_some());
+    assert!(s.redeem("a").await.is_err());
+    assert_eq!(state.made.lock().unwrap().len(), 1);
+    available.store(true, Ordering::SeqCst);
+    s.redeem("a").await.unwrap();
+    let made = state.made.lock().unwrap();
+    assert_eq!(made.len(), 2);
+    assert!(made[0] == made[1], "the retry asked the provider for a second reset");
+}
+
 /// One account, two grants that would let the request through: the first
 /// refused (nothing spent), the second is claimed (Codex's review: the
 /// search ended at the first).

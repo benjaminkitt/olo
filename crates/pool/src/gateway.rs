@@ -2664,14 +2664,17 @@ impl Shared {
                     return Err(another());
                 }
                 if let Some(a) = p.account_mut(id) {
-                    // A Claude claim without a valid org could never have been
-                    // sent upstream; drop any stale pending marker too.
-                    a.end_claim();
+                    // The first request may have reached Claude before a
+                    // new sign-in left the organization to a profile read.
+                    if !had_pending {
+                        a.end_claim();
+                    }
                     a.redeem_tried = Some(now());
                 }
                 drop(p);
                 self.touch();
-                return Err(Claimed::NotNow(/* words */ "This account's Claude organization isn't known: sign in again.".into()));
+                let msg = /* words */ "This account's Claude organization isn't known: sign in again.".into();
+                return Err(if had_pending { Claimed::Unclear(msg) } else { Claimed::NotNow(msg) });
             }
         } else if provider == Provider::Antigravity {
             self.ensure_agy_project(id, &mut cred, self.like(id).as_ref(), 0).await;
