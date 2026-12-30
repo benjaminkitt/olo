@@ -20855,13 +20855,12 @@ spaces when another filter changes. Four tests, each failing on main
     page is available. Check the window that stays on screen after
     its drawing thread panics and the terminal that jumps when
     a banner changes its height.
-  - [ ] An agent with Token Manager turned off can still read
-    the saved proxy. Claude Code 2.1.358 now takes a per-run
-    override, including with `--bare` or a final JSON settings
-    argument. When `--settings` ends with a filename, Claude
-    reads the file and can still use the account’s proxy.
-    Codex 0.180.0 reads the saved proxy again at startup.
-    Keep the account settings and any custom proxy intact.
+  - [x] Keep the account's proxy settings when Token Manager is
+    off for an agent. Claude Code accepts a per-run override for
+    inline settings, including with `--bare`. If its final
+    `--settings` names a file or Codex can reload the saved
+    proxy, Armada and `oa` warn and let the agent start
+    (`6c34bbf69`).
   - [x] Claude Code’s transcript must be a regular file. Armada
     can still read it from a linked project folder. It refuses
     to select, import or back up a transcript that is itself
@@ -31763,13 +31762,15 @@ people.
   sees), and on Ben for the delegation drop-in's root step.
 
 - **4K screenshots on a private hardware seat.** Check capture
-  across two rendering GPUs, a delayed fence waking an idle
-  compositor and time spent waiting with and without exported
-  fences. The private Fedora guest reused the 4K pixel buffer
-  and texture. The mirrored image had 192 pixels of padding on
-  each side. All 45 samples matched across deferred, synchronous
+  across two rendering GPUs and measure the wait with and without
+  exported fences. The private Fedora guest reused the 4K pixel
+  buffer and texture. The mirrored image had 192 pixels of padding
+  on each side. All 45 samples matched across deferred, synchronous
   and second-adapter captures. Both adapters shared a renderer.
-  Every exported fence was already readable when registered.
+  In a separate guest test, VGem delayed a real 4K capture fence.
+  The compositor answered a display request while it waited.
+  Releasing the fence woke it once before the timeout. All 15
+  samples in the three images matched.
 
 - **The ignored tests that need Ben** (2026-11-08: every other one has
   run to a verdict, each listed with how and its result in
@@ -31972,6 +31973,15 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**An agent could still use Token Manager after it was turned
+  off.**~~ Armada and `oa` explain when Codex or Claude Code may
+  still follow an account proxy. The agent starts, and the launch
+  record keeps the reason without saving proxy values. Tests used
+  synthetic files and checked the warnings in English and German.
+- ~~**Advanced cut “Next start” short at 1.25×.**~~ The title now
+  has one more point for rounding. A test checks the letters the
+  window actually draws.
 
 - ~~**AirPods and a second removal during Play.**~~ Taking a bud
   back out while one player starts no longer starts the others.
