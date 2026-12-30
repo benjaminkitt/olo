@@ -1958,7 +1958,7 @@ pub fn run_udev(running: std::sync::Arc<std::sync::atomic::AtomicBool>) -> ExitC
                 // their own EGL (Mesa's kmsro), whose render node is this one.
                 match DrmNode::from_dev_id(device_id).map_err(DeviceAddError::DrmNode).and_then(|node| state.device_added(node, path)) {
                     Ok(()) => {}
-                    Err(err) => warn!("Primary GPU {device_id} has no displays of its own: {err}"),
+                    Err(err) => warn!("Couldn't initialize {}: {err}", path.display()),
                 }
             }
 
@@ -1979,17 +1979,15 @@ pub fn run_udev(running: std::sync::Arc<std::sync::atomic::AtomicBool>) -> ExitC
                     error!("Skipping device {device_id}: {err}");
                 }
             }
-            let shm_formats = match state.backend_data.gpus.single_renderer(&primary_gpu) {
-                Ok(r) => r.shm_formats(),
+            #[cfg_attr(not(feature = "egl"), allow(unused_mut))]
+            let mut renderer = match state.backend_data.gpus.single_renderer(&primary_gpu) {
+                Ok(renderer) => renderer,
                 Err(err) => {
-                    error!("Nothing can render on {primary_gpu}: {err}");
+                    error!("Can't start the desktop without a working renderer on {primary_gpu}: {err}");
                     return Err(());
                 }
             };
-            state.shm_state.update_formats(shm_formats);
-
-            #[cfg_attr(not(feature = "egl"), allow(unused_mut))]
-            let mut renderer = state.backend_data.gpus.single_renderer(&primary_gpu).unwrap();
+            state.shm_state.update_formats(renderer.shm_formats());
 
             #[cfg(feature = "debug")]
             {
@@ -2573,6 +2571,10 @@ enum DeviceAddError {
     DrmNode(CreateDrmNodeError),
     #[error("Failed to add device to GpuManager: {0}")]
     AddNode(egl::Error),
+    #[error("Couldn't start OpenGL ES on {0}: {1}")]
+    Renderer(DrmNode, String),
+    #[error("Couldn't watch the DRM device: {0}")]
+    Watch(String),
     #[error("The device has no render node")]
     NoRenderNode,
     #[error("Primary GPU is missing")]
@@ -3064,26 +3066,27 @@ impl AnvilState<UdevData> {
         let (drm, notifier) = DrmDevice::new(fd.clone(), !keep).map_err(DeviceAddError::DrmDevice)?;
         let gbm = GbmDevice::new(fd).map_err(DeviceAddError::GbmDevice)?;
 
-        let registration_token = self
-            .handle
-            .insert_source(notifier, move |event, metadata, data: &mut AnvilState<_>| match event {
-                DrmEvent::VBlank(crtc) => {
-                    profiling::scope!("vblank", &format!("{crtc:?}"));
-                    if let Some(backend) = data.backend_data.backends.get_mut(&node) {
-                        retry_ctm(backend, crtc);
-                        if backend.surfaces.get(&crtc).is_some_and(|s| s.color_pending)
-                            && let Err(e) = set_connector_color(backend, crtc)
-                        {
-                            warn!(%e, "HDR signal");
+        let watch = || {
+            self.handle
+                .insert_source(notifier, move |event, metadata, data: &mut AnvilState<_>| match event {
+                    DrmEvent::VBlank(crtc) => {
+                        profiling::scope!("vblank", &format!("{crtc:?}"));
+                        if let Some(backend) = data.backend_data.backends.get_mut(&node) {
+                            retry_ctm(backend, crtc);
+                            if backend.surfaces.get(&crtc).is_some_and(|s| s.color_pending)
+                                && let Err(e) = set_connector_color(backend, crtc)
+                            {
+                                warn!(%e, "HDR signal");
+                            }
                         }
+                        data.frame_finish(node, crtc, metadata);
                     }
-                    data.frame_finish(node, crtc, metadata);
-                }
-                DrmEvent::Error(error) => {
-                    error!("{:?}", error);
-                }
-            })
-            .unwrap();
+                    DrmEvent::Error(error) => {
+                        error!("{:?}", error);
+                    }
+                })
+                .map_err(|err| DeviceAddError::Watch(err.to_string()))
+        };
 
         let mut software = false;
         let mut try_initialize_gpu = || {
@@ -3133,6 +3136,24 @@ impl AnvilState<UdevData> {
             })
             .ok_or(DeviceAddError::PrimaryGpuMissing)?;
 
+        // Smithay creates the GLES renderer on first use. It can reject a
+        // registered EGL display if the driver lacks a required extension.
+        let render = render_node.unwrap_or(self.backend_data.primary_gpu);
+        let ready = self.backend_data.gpus.single_renderer(&render).map_err(|err| DeviceAddError::Renderer(render, err.to_string())).and_then(|mut renderer| {
+            let formats = renderer.as_mut().egl_context().dmabuf_render_formats().iter().filter(|format| render_node.is_some() || format.modifier == Modifier::Linear).copied().collect::<FormatSet>();
+            Ok((formats, watch()?))
+        });
+        let (render_formats, registration_token) = ready.inspect_err(|err| {
+            let UdevData { gpus, backends, .. } = &mut self.backend_data;
+            release_renderer(render_node, backends.values().map(|device| device.render_node), |render| {
+                gpus.as_mut().remove_node(render);
+                // If the watch failed, also drop the renderer holding the device open.
+                if matches!(err, DeviceAddError::Watch(_)) {
+                    let _ = gpus.devices();
+                }
+            });
+        })?;
+
         let framebuffer_exporter = GbmFramebufferExporter::new(gbm.clone(), render_node.into());
 
         // A GPU that isn't the one apps draw with (a hybrid laptop's
@@ -3148,10 +3169,6 @@ impl AnvilState<UdevData> {
             info!(device = ?node, "can't render: the primary GPU composes its displays");
         }
         let color_formats = if std::env::var("ANVIL_DISABLE_10BIT").is_ok() || second { SUPPORTED_FORMATS_8BIT_ONLY } else { SUPPORTED_FORMATS };
-        let mut renderer = self.backend_data.gpus.single_renderer(&render_node.unwrap_or(self.backend_data.primary_gpu)).unwrap();
-        let render_formats =
-            renderer.as_mut().egl_context().dmabuf_render_formats().iter().filter(|format| render_node.is_some() || format.modifier == Modifier::Linear).copied().collect::<FormatSet>();
-
         let drm_output_manager = DrmOutputManager::new(drm, allocator, framebuffer_exporter, Some(gbm), color_formats.iter().copied(), render_formats);
 
         self.backend_data.backends.insert(
