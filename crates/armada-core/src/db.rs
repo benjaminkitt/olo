@@ -441,6 +441,9 @@ pub(crate) fn clear_choice_key(agent_id: &str) -> String {
 const FILL_FIRST: &str = "activity_fill_first";
 const FILL_NEXT: &str = "activity_fill_next";
 const FILL_END: &str = "activity_fill_end";
+/// The first event a host that predates the writer flag appended since the last
+/// check. Its sequence still orders the events when the clock has changed.
+const FILL_LATE: &str = "activity_fill_late";
 
 /// Events read for Activity in one of the reading's steps ([`Db::fill_activity_step`]): one
 /// transaction, the database's lock held for it alone.
@@ -460,7 +463,8 @@ const TEXT_OF: &str = "activity_text_of";
 
 /// How many items there are of an act, of an agent, by a who that isn't one (the name the
 /// words stored for searching have; empty where they have none, or an agent's handle is it).
-pub type ActCounts = HashMap<(String, Option<String>, String), u32>;
+/// Keep each writer's ID in the key across changes of agent.
+pub type ActCounts = HashMap<(String, Option<String>, String, Option<String>), u32>;
 
 /// What [`Db::count_activity_older`] counted, of each tree, for everyone and of what each
 /// person archived: up to which seq, and how many. Kept till one of the events counted changes
@@ -524,8 +528,31 @@ fn init_activity_text(c: &Connection) -> Result<(Vec<(i64, i64)>, i64), DbError>
     // (Each its own query: as one, SQLite reads a whole index for them.)
     let first: Option<i64> = tx.query_row("SELECT MIN(seq) FROM events", [], |r| r.get(0))?;
     let last: Option<i64> = tx.query_row("SELECT MAX(seq) FROM events", [], |r| r.get(0))?;
+    let late = meta(FILL_LATE)?.and_then(|v| v.parse::<i64>().ok());
+    if late.is_some() {
+        tx.execute("DELETE FROM daemon_meta WHERE key = ?1", params![FILL_LATE])?;
+    }
     if let (Some(first), Some(last)) = (first, last) {
-        let checked = if made { None } else { meta(TEXT_CHECKED)?.and_then(|v| v.parse::<i64>().ok()) };
+        let mut checked = if made { None } else { meta(TEXT_CHECKED)?.and_then(|v| v.parse::<i64>().ok()) };
+        if let Some(start) = late.map(|seq| seq.max(first)).filter(|&seq| seq <= last) {
+            // A previous read may still be in progress. Keep its place and
+            // extend its end to cover writes since the interruption.
+            for key in [FILL_FIRST, FILL_NEXT] {
+                tx.execute("INSERT OR IGNORE INTO daemon_meta(key, value) VALUES(?1, ?2)", params![key, start.to_string()])?;
+            }
+            tx.execute("INSERT INTO daemon_meta(key, value) VALUES(?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value", params![FILL_END, last.to_string()])?;
+            // An intermediate release may have checked for searchable words
+            // before the event had a classification. Cover that gap once.
+            if checked.is_some_and(|seq| seq >= start) {
+                checked = Some(start - 1);
+                let before = spanned(&todo);
+                todo.retain_mut(|(lo, hi)| {
+                    *hi = (*hi).min(start - 1);
+                    *lo <= *hi
+                });
+                of -= before - spanned(&todo);
+            }
+        }
         let from = checked.map_or(first, |c| c + 1).max(first);
         if from <= last {
             todo.insert(0, (from, last));
@@ -1935,14 +1962,29 @@ impl Db {
                 let run = run_after(before.as_ref(), handle, &payload);
                 (Some(run.n), run.from, run.by, run.by_from)
             }
+            // A job normally names its requester only by handle. Record its ID
+            // for Watch and Activity while the job still belongs to that
+            // agent. Pruning removes both in the same transaction.
+            _ if matches!(kind, EventKind::JobStarted | EventKind::JobAsking | EventKind::JobFinished) && agent_id.is_none() && handle.is_some_and(|h| !h.starts_with('@')) => {
+                let job = payload.get("job_id").and_then(|id| id.as_str());
+                let requester = c
+                    .prepare_cached(
+                        "SELECT a.agent_id FROM jobs j JOIN agents a ON a.tree_id = j.tree_id AND a.handle = ?3 AND a.pruned = 0
+                     WHERE j.tree_id = ?1 AND j.job_id = ?2 AND CASE WHEN json_valid(j.record_json)
+                     THEN json_extract(j.record_json, '$.requested_by') = ?3 END",
+                    )?
+                    .query_row(params![tree_id, job, handle], |r| r.get::<_, String>(0))
+                    .optional()?;
+                (None, None, requester, None)
+            }
             // (Between agents: who wrote it, for the list, whose handle is who it was written to.)
             Some((act::MESSAGE, _)) => (None, None, message_sender(tree_id, &payload), None),
             _ => (None, None, None, None),
         };
         let (act, act_key) = of.map_or((None, None), |(a, k)| (Some(a), Some(k)));
         c.execute(
-            "INSERT INTO events(ts, tree_id, agent_id, handle, kind, summary, payload_json, last_message, act, act_key, act_n, act_from, act_by, act_by_from)
-             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+            "INSERT INTO events(ts, tree_id, agent_id, handle, kind, summary, payload_json, last_message, act, act_key, act_n, act_from, act_by, act_by_from, act_checked)
+             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, 1)",
             params![ts, tree_id, agent_id, handle, kind_str, summary, payload_json, last_message, act, act_key, act_n, act_from, act_by, act_by_from],
         )?;
         let seq = c.last_insert_rowid() as u64;
@@ -2250,9 +2292,9 @@ impl Db {
         let named = "(e.act = 'people' OR e.handle IS NULL OR substr(e.handle, 1, 1) = '@')";
         let as_what = counted_as();
         let sql = format!(
-            "SELECT {as_what}, e.handle, COALESCE(t.who, ''), COUNT(*) FROM {of}
+            "SELECT {as_what}, e.handle, COALESCE(t.who, ''), {ACTIVITY_WRITER}, COUNT(*) FROM {of}
              LEFT JOIN activity_text t ON t.seq = e.seq AND {named}
-             WHERE e.tree_id = ?1 AND e.act IN {LISTED} AND e.seq >= ?2 AND e.seq < ?3 AND ?4 IS ?4 AND {NEWEST_ASKING} GROUP BY 1, 2, 3"
+             WHERE e.tree_id = ?1 AND e.act IN {LISTED} AND e.seq >= ?2 AND e.seq < ?3 AND ?4 IS ?4 AND {NEWEST_ASKING} GROUP BY 1, 2, 3, 4"
         );
         while from < below {
             let to = self.older_step(tree_id, from, below)?.unwrap_or(below);
@@ -2265,7 +2307,7 @@ impl Db {
             let mut stmt = c.prepare_cached(&sql)?;
             let mut rows = stmt.query(params![tree_id, from, to, archived_by])?;
             while let Some(r) = rows.next()? {
-                *counts.entry((r.get(0)?, r.get(1)?, r.get(2)?)).or_default() += r.get::<_, i64>(3)?.max(0) as u32;
+                *counts.entry((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)).or_default() += r.get::<_, i64>(4)?.max(0) as u32;
             }
             from = to;
         }
@@ -2300,6 +2342,25 @@ impl Db {
         let last: Option<i64> =
             c.prepare_cached("SELECT MAX(seq) FROM events WHERE tree_id = ?1 AND act_key = ?2 AND act = 'wants' AND seq < ?3")?.query_row(params![tree_id, key, seq as i64], |r| r.get(0))?;
         Ok(last.map(|s| s as u64))
+    }
+
+    /// Permanent IDs for the file, job and pin events on this page.
+    /// Only readers restricted to part of a project need this extra read.
+    pub(crate) fn activity_writers(&self, tree: &str, seqs: &[u64]) -> Result<HashMap<u64, String>, DbError> {
+        if seqs.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let c = self.read_conn();
+        let mut stmt = c.prepare_cached(&format!("SELECT e.seq, {ACTIVITY_WRITER} FROM json_each(?2) j JOIN events e ON e.seq = j.value WHERE e.tree_id = ?1"))?;
+        let rows = stmt.query_map(params![tree, serde_json::to_string(seqs)?], |r| Ok((r.get::<_, i64>(0)? as u64, r.get::<_, Option<String>>(1)?)))?;
+        let mut writers = HashMap::new();
+        for row in rows {
+            let (seq, writer) = row?;
+            if let Some(id) = writer {
+                writers.insert(seq, id);
+            }
+        }
+        Ok(writers)
     }
 
     /// Who each of events `seqs` is of, as a list's Who column says it (an agent's handle, a
@@ -5254,6 +5315,22 @@ fn init_schema(c: &Connection) -> Result<(), rusqlite::Error> {
     if !c.prepare("SELECT 1 FROM pragma_table_info('events') WHERE name = 'act_by_id'")?.exists([])? {
         c.execute_batch("ALTER TABLE events ADD COLUMN act_by_id TEXT")?;
     }
+    // An unlisted event can have a null classification even when the
+    // writer checked it. Only a writer that omits the new column needs a
+    // later pass. On installation, check the existing history once in the
+    // background. The first sequence is an index lookup.
+    if !c.prepare("SELECT 1 FROM pragma_table_info('events') WHERE name = 'act_checked'")?.exists([])? {
+        let tx = write_tx(c)?;
+        tx.execute_batch(&format!(
+            "ALTER TABLE events ADD COLUMN act_checked INTEGER;
+             CREATE TRIGGER activity_late AFTER INSERT ON events WHEN NEW.act_checked IS NULL
+             BEGIN
+                 INSERT OR IGNORE INTO daemon_meta(key, value) VALUES('{FILL_LATE}', NEW.seq);
+             END;
+             INSERT OR IGNORE INTO daemon_meta(key, value) SELECT '{FILL_LATE}', seq FROM events ORDER BY seq LIMIT 1;"
+        ))?;
+        tx.commit()?;
+    }
     // (Who changed a Status Board entry, a person or not, and how the host knew them:
     // ARMADA-HOST-7 part 2. An entry not changed since is said by no one's word.)
     if !c.prepare("SELECT 1 FROM pragma_table_info('board') WHERE name = 'updated_by_person'")?.exists([])? {
@@ -5353,7 +5430,8 @@ fn fill_candidates() -> String {
         .map(|kind| format!("'{}'", k(kind)))
         .collect();
     format!(
-        "SELECT seq, tree_id, handle, kind, payload_json, ts FROM events WHERE seq BETWEEN ?1 AND ?2 AND (kind IN ({}) OR (kind = '{}' AND payload_json LIKE '%quota_exhausted%') OR (kind = '{}' AND payload_json LIKE '%failed%') OR (kind IN ({}) AND payload_json LIKE '%\"by_person\"%')) ORDER BY seq",
+        "SELECT seq, tree_id, handle, kind, payload_json, ts, act IS NOT NULL FROM events
+         WHERE seq BETWEEN ?1 AND ?2 AND (act IN ('pin', 'pin_changed') OR (act IS NULL AND (kind IN ({}) OR (kind = '{}' AND payload_json LIKE '%quota_exhausted%') OR (kind = '{}' AND payload_json LIKE '%failed%') OR (kind IN ({}) AND payload_json LIKE '%\"by_person\"%')))) ORDER BY seq",
         plain.join(", "),
         k(EventKind::StateChanged),
         k(EventKind::JobFinished),
@@ -5381,11 +5459,17 @@ fn fill_batch(c: &Connection, state: &mut FillState, lo: i64, hi: i64) -> rusqli
             .collect::<Result<_, _>>()?;
         state.terminals = Some(terminals);
     }
-    type Raw = (i64, String, Option<String>, String, String, i64);
-    let rows: Vec<Raw> = c.prepare_cached(&fill_candidates())?.query_map(params![lo, hi], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))?.collect::<Result<_, _>>()?;
-    let mut write = c.prepare_cached("UPDATE events SET act = ?2, act_key = ?3, act_n = ?4, act_from = ?5, act_by = ?6, act_by_from = ?7 WHERE seq = ?1")?;
+    type Raw = (i64, String, Option<String>, String, String, i64, bool);
+    let rows: Vec<Raw> =
+        c.prepare_cached(&fill_candidates())?.query_map(params![lo, hi], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)))?.collect::<Result<_, _>>()?;
+    // A recovered pin change can extend a later run. Keep existing marks,
+    // including an explicit decision to leave one's own update unread.
+    let mut write = c.prepare_cached(
+        "UPDATE events SET act = ?2, act_key = ?3, act_n = ?4, act_from = ?5, act_by = ?6, act_by_from = ?7
+        WHERE seq = ?1 AND (act IS NULL OR act_n IS NOT ?4 OR act_from IS NOT ?5 OR act_by IS NOT ?6 OR act_by_from IS NOT ?7)",
+    )?;
     let mut seen = c.prepare_cached("INSERT OR IGNORE INTO activity_marks(seq, person, tree_id, seen_at, archived) VALUES(?1, ?2, ?3, ?4, 0)")?;
-    for (seq, tree, handle, kind, payload, ts) in rows {
+    for (seq, tree, handle, kind, payload, ts, classified) in rows {
         let Ok(kind) = serde_json::from_str::<EventKind>(&kind) else { continue };
         let payload: serde_json::Value = serde_json::from_str(&payload).unwrap_or(serde_json::Value::Null);
         if kind == EventKind::AgentExited && handle.as_ref().is_some_and(|h| state.terminals.as_ref().is_some_and(|t| t.contains(&(tree.clone(), h.clone())))) {
@@ -5411,6 +5495,9 @@ fn fill_batch(c: &Connection, state: &mut FillState, lo: i64, hi: i64) -> rusqli
         };
         let (n, from, by, by_from) = after.map_or((None, None, None, None), |a| (Some(a.n), a.from, a.by, a.by_from));
         write.execute(params![seq, act, key, n, from, by, by_from])?;
+        if classified {
+            continue;
+        }
         // (A person's: those between agents are read after, `Db::fill_messages_step`.)
         replies::message_said(c, seq, &tree, None, kind, &payload)?;
         if let Some(person) = payload.get("by_person").and_then(|v| v.as_str()).filter(|p| !p.is_empty())
@@ -5453,6 +5540,17 @@ impl BoardBy<'_> {
 /// What a list reaches back through, newest first, as SQL (a pin's changes and a turn's end
 /// apart: a pin's run is read by pin, a turn's end by agent; a person's doings, ARMADA-HOST-7).
 pub const LISTED: &str = "('file', 'pin', 'wants', 'agent', 'job', 'people')";
+
+/// File and pin events name their agent directly. Older sent files
+/// can also identify the sender by the delivery. Jobs keep the
+/// requester's ID in their Activity column, including job events
+/// that only Watch shows (no Activity category).
+const ACTIVITY_WRITER: &str = "CASE
+    WHEN e.act = 'job' OR e.act IS NULL THEN COALESCE(e.agent_id, e.act_by)
+    WHEN e.act = 'file' THEN COALESCE(e.agent_id, (
+        SELECT CASE WHEN json_valid(d.delivery_json) THEN json_extract(d.delivery_json, '$.from_agent_id') END
+        FROM deliveries d WHERE d.tree_id = e.tree_id AND d.item_id = e.act_key))
+    WHEN e.act IN ('pin','pin_changed') OR (e.act = 'wants' AND e.act_key GLOB 'pin-ask:*') THEN e.agent_id END";
 
 /// Of an approval, a question or a decision asked again, its newest asking alone, as a list
 /// has it: as SQL, of an event `e`.

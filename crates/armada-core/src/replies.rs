@@ -178,8 +178,8 @@ impl ArmadaEngine {
         }
     }
 
-    /// Whose messages agent `me` may read, in its project.
-    fn may_read(&self, me: &StoredAgent) -> Result<MayRead, DbError> {
+    /// Whose messages and job details agent `me` may read in its project.
+    pub(super) fn may_read(&self, me: &StoredAgent) -> Result<MayRead, DbError> {
         let tree = &me.manifest.tree_id;
         if self.tree_owner(tree).as_deref() == Some(me.manifest.handle.as_str()) {
             return Ok(MayRead::All);

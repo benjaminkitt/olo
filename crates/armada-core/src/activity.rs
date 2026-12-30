@@ -2523,20 +2523,31 @@ impl ArmadaEngine {
         // (A message from before replies, not read as one when these rows were, is among what
         // people did by its agent's name, which another agent can have by now: known by its
         // event.)
-        let (older, ends) = match &may {
+        let (older, ends, writers) = match &may {
             MayRead::All => Default::default(),
             MayRead::Of(_) => {
                 let of = |which: &dyn Fn(&&Row) -> bool| rows.iter().filter(which).map(|r| r.seq).collect::<Vec<_>>();
                 let older = self.db.messages_among(&of(&|r| r.message.is_none() && r.kind == ActivityKind::People))?;
                 let ends = self.db.message_ends(&of(&|r| r.message.is_some() || older.contains(&r.seq)))?;
-                (older, ends)
+                let writers = self.db.activity_writers(
+                    tree,
+                    &of(&|r| {
+                        matches!(r.kind, ActivityKind::File | ActivityKind::Pin | ActivityKind::Job)
+                            || (r.kind == ActivityKind::WantsYou && r.key.as_deref().is_some_and(|k| k.starts_with("pin-ask:")))
+                    }),
+                )?;
+                (older, ends, writers)
             }
         };
         rows.retain(|r| {
             if r.message.is_some() || older.contains(&r.seq) {
                 reaches(caller, r.kind) && (matches!(may, MayRead::All) || ends.get(&r.seq).is_some_and(|ends| may.message(ends)))
             } else {
-                sees(who, caller, lead.as_deref(), agents, r.kind, r.by.as_deref())
+                let writer = match &r.of {
+                    Of::Run { last: Some(last), .. } => last.by.agent_id.as_ref(),
+                    _ => writers.get(&r.seq),
+                };
+                sees(who, caller, lead.as_deref(), agents, r.kind, r.by.as_deref()) && written_below(&may, writer)
             }
         });
         let person = matches!(who, Who::Person).then(|| self.person_of(caller));
@@ -2864,7 +2875,10 @@ impl ArmadaEngine {
         }
         let (kept, gone) = older;
         for (key, n) in &kept {
-            let (act, handle, named) = key;
+            let (act, handle, named, writer) = key;
+            if !written_below(&may, writer.as_ref()) {
+                continue;
+            }
             let Some(kind) = kind_of_act(act) else { continue };
             let handle = handle.as_deref().filter(|h| !h.starts_with('@'));
             // (Counted by name: an agent's own are counted by its id, below.)
@@ -3316,7 +3330,13 @@ impl ArmadaEngine {
                 let ends = self.db.message_ends(&[seq]).map_err(dbe)?;
                 ends.get(&seq).is_some_and(|ends| super::replies::may_read_below(me, &agents).message(ends))
             } else {
-                ev.handle.as_deref().is_some_and(|h| !h.starts_with('@') && (h == mine || is_below(&agents, h, mine)))
+                let visible = ev.handle.as_deref().is_some_and(|h| !h.starts_with('@') && (h == mine || is_below(&agents, h, mine)));
+                if visible && (matches!(act_info, Some((act::FILE | act::JOB | act::PIN | act::PIN_CHANGED, _))) || ev.kind == EventKind::PinAsked) {
+                    let writers = self.db.activity_writers(tree, &[seq]).map_err(dbe)?;
+                    written_below(&super::replies::may_read_below(me, &agents), writers.get(&seq))
+                } else {
+                    visible
+                }
             };
             if !may {
                 return Err(("forbidden".into(), format!("`{mine}` may read only its own activity and that of agents below it")));
@@ -3822,6 +3842,15 @@ fn reaches(caller: &CallerContext, kind: ActivityKind) -> bool {
         ActivityKind::People => wire >= PEOPLE_ITEMS_WIRE,
         ActivityKind::Message => wire >= REPLIES_WIRE,
         _ => true,
+    }
+}
+
+/// A new agent or its parent cannot inherit an earlier agent's
+/// history by reusing its handle.
+fn written_below(may: &MayRead, writer: Option<&String>) -> bool {
+    match may {
+        MayRead::All => true,
+        MayRead::Of(ids) => writer.is_none_or(|id| ids.contains(id)),
     }
 }
 
@@ -10262,6 +10291,121 @@ mod tests {
         assert_eq!((page.total, page.items.len(), page.unseen), (3, 3, 0));
     }
 
+    /// A host from before Activity can still write files after an upgrade. The list
+    /// and search need those files too, with each reader's marks on the original rows.
+    #[test]
+    fn activity_finds_files_written_by_an_older_host_after_the_upgrade() {
+        let (eng, dir) = test_engine();
+        site(&eng);
+        let ana = person("ana");
+        let first = event(&eng, "b-1", EventKind::FileSent, "sent", serde_json::json!({ "item_id": "f-1", "name": "first.txt", "size": 3 }));
+        ask(&eng, &ana, Request::ActivityMark { tree_id: "site".into(), seqs: vec![first], seen: Some(true), archived: None, counted_to: None, unread: None }).unwrap();
+        let other = eng.db.append_event("other", None, None, EventKind::FileSent, "sent", serde_json::json!({ "item_id": "f-1", "name": "other.txt", "size": 3 }), None).unwrap();
+        eng.db.mark_activity("other", "ana", &[other.seq], Some(true), Some(true), None).unwrap();
+        let agent = eng.db.get_agent("site", "b-1").unwrap().agent_id;
+        let start = || ArmadaEngine::open_in(dir.join("state"), dir.join("armadad.sock"), dir.join("home"), "olo-agent-armada".into(), dir.join("run")).unwrap();
+        let finish = |e: &Arc<ArmadaEngine>| {
+            let mut state = crate::db::FillState::default();
+            while e.db.fill_activity_step(&mut state, 2).unwrap() {}
+            while e.db.fill_activity_text_step(2).unwrap() {}
+        };
+        let old_write = |e: &Arc<ArmadaEngine>, name: &str, ts: i64| {
+            e.db.with_conn(|c| {
+                let payload = serde_json::json!({ "item_id": name, "name": name, "size": 3 }).to_string();
+                c.execute(
+                    "INSERT INTO events(ts, tree_id, agent_id, handle, kind, summary, payload_json, last_message)
+                     VALUES(?1, 'site', ?2, 'b-1', '\"file_sent\"', 'sent', ?3, NULL)",
+                    rusqlite::params![ts, agent, payload],
+                )
+                .unwrap();
+                c.last_insert_rowid() as u64
+            })
+        };
+        // Older marks had no separate flag for deliberately keeping an item unread.
+        eng.db.with_conn(|c| c.execute_batch("DROP INDEX idx_activity_marks_kept; ALTER TABLE activity_marks DROP COLUMN unread;").unwrap());
+        let at = now_ms() - 20_000;
+        let middle = old_write(&eng, "mountain.txt", at);
+        let last = event(&eng, "b-1", EventKind::FileSent, "sent", serde_json::json!({ "item_id": "f-3", "name": "last.txt", "size": 3 }));
+        super::super::tests::ended(eng);
+        let again = start();
+        finish(&again);
+        let files = |e: &Arc<ArmadaEngine>, who: &CallerContext| list(e, who, &[ActivityKind::File], false).items.into_iter().map(|i| (i.seq, i.seen)).collect::<Vec<_>>();
+        assert_eq!(files(&again, &ana), [(last, false), (middle, false), (first, true)]);
+        assert_eq!(files(&again, &CallerContext::operator()), [(last, false), (middle, false), (first, false)]);
+        let page = search(&again, &ana, "mountain", None).unwrap();
+        assert_eq!(found(&page), [middle]);
+        assert_eq!(page.items[0].at_ms, at);
+        ask(&again, &ana, Request::ActivityMark { tree_id: "site".into(), seqs: vec![middle], seen: Some(true), archived: None, counted_to: None, unread: None }).unwrap();
+        let late = old_write(&again, "valley.txt", at - 1);
+        super::super::tests::ended(again);
+        let next = start();
+        finish(&next);
+        assert_eq!(files(&next, &ana), [(late, false), (last, false), (middle, true), (first, true)]);
+        assert_eq!(found(&search(&next, &ana, "valley", None).unwrap()), [late]);
+        let elsewhere = next.db.activity_row("other", "ana", other.seq).unwrap().unwrap();
+        assert!(elsewhere.seen && elsewhere.archived);
+        super::super::tests::ended(next);
+        let idle = start();
+        assert_eq!(idle.db.activity_filling(), None);
+        assert_eq!(files(&idle, &person("kim")), [(late, false), (last, false), (middle, false), (first, false)]);
+        super::super::tests::ended(idle);
+    }
+
+    /// This database had Activity and search before a rollback. An intermediate
+    /// host indexed past the missed change. A second rollback interrupts the
+    /// repair and adds another file.
+    #[test]
+    fn an_interrupted_activity_upgrade_keeps_a_pin_run_and_finds_late_files() {
+        let dir = super::super::tests::short_test_dir("old");
+        std::fs::create_dir_all(dir.join("state")).unwrap();
+        let previous = rusqlite::Connection::open(dir.join("state/armada.db")).unwrap();
+        previous
+            .execute_batch(
+                r#"
+            CREATE TABLE events(seq INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, tree_id TEXT NOT NULL,
+                agent_id TEXT, handle TEXT, kind TEXT NOT NULL, summary TEXT NOT NULL, payload_json TEXT NOT NULL, last_message TEXT,
+                act TEXT, act_key TEXT, act_n INTEGER, act_from INTEGER, act_by TEXT, act_by_from INTEGER);
+            INSERT INTO events VALUES
+                (40,510,'site','one','b-1','"pin_changed"','changed','{"name":"build","count":1}',NULL,'pin_changed','build',1,NULL,'b-1',NULL),
+                (41,520,'site','two','b-2','"pin_changed"','changed','{"name":"build","count":3}',NULL,NULL,NULL,NULL,NULL,NULL,NULL),
+                (42,530,'site','one','b-1','"pin_changed"','changed','{"name":"build","count":1}',NULL,'pin_changed','build',2,40,'b-1',40),
+                (43,540,'site','one','b-1','"file_sent"','sent','{"item_id":"old","name":"harbor.txt","size":4}',NULL,NULL,NULL,NULL,NULL,NULL,NULL);
+            CREATE TABLE activity_marks(seq INTEGER NOT NULL, person TEXT NOT NULL, tree_id TEXT NOT NULL, seen_at INTEGER,
+                archived INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (seq,person));
+            INSERT INTO activity_marks VALUES(40,'ana','site',515,0);
+            CREATE TABLE activity_text(seq INTEGER PRIMARY KEY, tree_id TEXT NOT NULL, who TEXT NOT NULL, who_key TEXT NOT NULL, words TEXT NOT NULL);
+            CREATE TABLE daemon_meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+            INSERT INTO daemon_meta VALUES('activity_text_checked','43');
+        "#,
+            )
+            .unwrap();
+        drop(previous);
+        let (first, dir) = super::super::tests::test_engine_in(dir);
+        site(&first);
+        assert!(first.db.fill_activity_step(&mut crate::db::FillState::default(), 2).unwrap());
+        first.db.with_conn(|c| {
+            c.execute_batch(
+                r#"
+            INSERT INTO events(ts,tree_id,agent_id,handle,kind,summary,payload_json,last_message)
+            VALUES(500,'site','two','b-2','"file_sent"','sent','{"item_id":"late","name":"harbor-late.txt","size":3}',NULL);
+        "#,
+            )
+            .unwrap()
+        });
+        super::super::tests::ended(first);
+        let again = ArmadaEngine::open_in(dir.join("state"), dir.join("armadad.sock"), dir.join("home"), "olo-agent-armada".into(), dir.join("run")).unwrap();
+        assert_eq!(again.db.activity_filling(), Some((2, 5)));
+        let mut state = crate::db::FillState::default();
+        while again.db.fill_activity_step(&mut state, 2).unwrap() {}
+        while again.db.fill_activity_text_step(2).unwrap() {}
+        let run = again.db.pin_run("site", "ana", "build").unwrap().unwrap();
+        assert_eq!((run.head.seq, run.from, run.total, run.unseen, run.unseen_from, run.by_from), (42, 40, 5, 4, Some(41), 42));
+        assert_eq!(found(&search(&again, &person("ana"), "harbor", None).unwrap()), [44, 43]);
+        let events = again.db.list_events_since("site", 40, &[EventKind::FileSent], 10).unwrap();
+        assert_eq!(events.iter().map(|e| (e.seq, e.ts, e.agent_id.as_deref())).collect::<Vec<_>>(), [(43, 540, Some("one")), (44, 500, Some("two"))]);
+        super::super::tests::ended(again);
+    }
+
     /// A host's database from before Activity's columns lists its events as a new one does
     /// once this build has read its history, after it answers, a step at a time: a file, a
     /// stop on a failure, a terminal's end (none), a decision a person asked (theirs, seen
@@ -11412,6 +11556,105 @@ mod tests {
         super::super::tests::ended(eng);
     }
 
+    #[test]
+    fn a_job_in_watch_keeps_its_command_from_siblings_and_replacements() {
+        let (eng, _dir) = test_engine();
+        site(&eng);
+        let mut job: JobRecord = serde_json::from_value(serde_json::json!({
+            "job_id":"job-1", "tree_id":"site", "requested_by":"b-2", "name":"build", "command":["make","release"],
+            "cwd":"/srv/site", "output_path":_dir.join("build.log"), "status":"running", "created_at":1, "started_at":1,
+        }))
+        .unwrap();
+        for kind in [EventKind::JobStarted, EventKind::JobAsking, EventKind::JobAsking, EventKind::JobFinished] {
+            if kind == EventKind::JobAsking {
+                job.asking = !job.asking;
+            } else if kind == EventKind::JobFinished {
+                job.status = JobStatus::Succeeded;
+                job.finished_at = Some(2);
+            }
+            eng.db.save_job(&job).unwrap();
+            eng.db.append_event("site", None, Some("b-2"), kind, "build", serde_json::to_value(&job).unwrap(), None).unwrap();
+        }
+        let visible = |who: &str| {
+            let caller = CallerContext { wire: Some(olo_armada_proto::WIRE_LEVEL), ..agent_caller(&eng, "site", who) };
+            let request = Request::Watch {
+                tree_id: "site".into(),
+                since: Some(0),
+                role_cursor: None,
+                kinds: vec![EventKind::JobStarted, EventKind::JobAsking, EventKind::JobFinished],
+                timeout_secs: 0,
+                limit: 10,
+                ack_seq: None,
+                auto_ack: false,
+                handles: vec![],
+                full: false,
+            };
+            let ResponseData::Events { events, .. } = ask(&eng, &caller, request).unwrap() else { panic!() };
+            assert_eq!(events.len(), 4);
+            let seen: Vec<JobRecord> = events.into_iter().map(|e| serde_json::from_value(e.payload).unwrap()).collect();
+            assert_eq!((seen[1].asking, seen[2].asking, seen[3].status), (true, false, JobStatus::Succeeded));
+            seen.iter().map(|j| !j.command.is_empty() || !j.cwd.is_empty() || j.output_path.is_some()).collect::<Vec<_>>()
+        };
+        assert_eq!(visible("b-1"), [true; 4]);
+        let sibling = visible("c-1");
+        let mut manifest = eng.db.get_agent("site", "b-2").unwrap().manifest;
+        manifest.parent_handle = Some("c-1".into());
+        ask(&eng, &CallerContext::operator(), Request::AgentPrune { tree_id: "site".into(), handle: "b-2".into(), agent_id: None }).unwrap();
+        ask(&eng, &CallerContext::operator(), Request::AgentUpsert { manifest, start_now: false }).unwrap();
+        assert_eq!(visible("lead"), [true; 4]);
+        assert_eq!([sibling, visible("b-2"), visible("c-1")], [[false; 4]; 3]);
+        super::super::tests::ended(eng);
+    }
+
+    #[test]
+    fn file_job_and_pin_history_stays_with_the_agent_that_wrote_it() {
+        let (eng, _dir) = test_engine();
+        site(&eng);
+        let rows = |label: &str| {
+            let file = event(&eng, "b-2", EventKind::FileSent, "sent", serde_json::json!({ "item_id": label, "name": label, "size": 3 }));
+            let pin = event(&eng, "b-2", EventKind::PinAdded, "pin", serde_json::json!({ "name": label, "title": label }));
+            let job: JobRecord = serde_json::from_value(serde_json::json!({
+                "job_id":label, "tree_id":"site", "requested_by":"b-2", "name":label, "command":["false"], "cwd":"/srv/site",
+                "status":"failed", "exit_code":1, "created_at":1, "started_at":1, "finished_at":2
+            }))
+            .unwrap();
+            eng.db.save_job(&job).unwrap();
+            // The job runner writes the requesting handle and the job ID.
+            let end = eng.emit("site", None, Some("b-2"), EventKind::JobFinished, "job failed".into(), serde_json::to_value(job).unwrap(), None).unwrap();
+            [file, pin, end.seq]
+        };
+        let read = |name: &str| CallerContext { wire: Some(olo_armada_proto::WIRE_LEVEL), ..agent_caller(&eng, "site", name) };
+        let kinds = &[ActivityKind::File, ActivityKind::Job, ActivityKind::Pin];
+        let listed = |who: &CallerContext| found(&list(&eng, who, kinds, false));
+        let old = rows("earlier");
+        assert_eq!(listed(&read("b-1")).len(), 3);
+        assert!(listed(&read("c-1")).is_empty());
+        let person = person("ana");
+        ask(&eng, &person, Request::ActivityMark { tree_id: "site".into(), seqs: old.to_vec(), seen: Some(true), archived: None, counted_to: None, unread: None }).unwrap();
+
+        let mut next = eng.db.get_agent("site", "b-2").unwrap().manifest;
+        next.parent_handle = Some("c-1".into());
+        for request in [Request::AgentPrune { tree_id: "site".into(), handle: "b-2".into(), agent_id: None }, Request::AgentUpsert { manifest: next, start_now: false }] {
+            ask(&eng, &CallerContext::operator(), request).unwrap();
+        }
+        let current = rows("current");
+        for who in [&read("b-2"), &read("c-1")] {
+            assert_eq!(listed(who), current.into_iter().rev().collect::<Vec<_>>(), "a new agent inherited someone else's history");
+            assert!(search(&eng, who, "earlier", None).unwrap().items.is_empty());
+            let show = Request::ActivityShow { tree_id: "site".into(), seqs: old.to_vec() };
+            let ResponseData::ActivityShown(shown) = ask(&eng, who, show).unwrap() else { panic!() };
+            assert_eq!(shown.missing, old);
+            for seq in old {
+                assert!(ask(&eng, who, Request::ActivityDetail { tree_id: "site".into(), seq }).unwrap_err().contains("forbidden"));
+            }
+        }
+        assert_eq!(listed(&read("lead")).len(), 6);
+        let page = list(&eng, &person, kinds, false);
+        assert_eq!(page.items.len(), 6);
+        assert!(page.items.iter().all(|item| item.seen == old.contains(&item.seq)));
+        super::super::tests::ended(eng);
+    }
+
     /// What a stall's notice quotes of an agent since removed is not for the agent above
     /// another made in its name: neither the screen, the words nor who wrote them, in Watch, the
     /// list or the preview. The project's lead reads them still, and that other agent's own
@@ -11644,6 +11887,27 @@ mod tests {
         eng.db.with_conn(|c| c.execute("UPDATE events SET ts = 1 WHERE seq = ?1", [old as i64]).unwrap());
         assert_eq!(eng.db.purge_retention("site", 2).unwrap().0, 1);
         assert_eq!(count("kind:files"), (ACTIVITY_REACH + 3, 2, 1, 1, ACTIVITY_REACH, 0), "removed by its age");
+        // A replacement must not inherit the older file in the filter count.
+        let manifest = eng.db.get_agent("site", "b-2").unwrap().manifest;
+        ask(&eng, &CallerContext::operator(), Request::AgentPrune { tree_id: "site".into(), handle: "b-2".into(), agent_id: None }).unwrap();
+        ask(&eng, &CallerContext::operator(), Request::AgentUpsert { manifest, start_now: false }).unwrap();
+        assert_eq!(count("kind:files").1, 2);
+        let files = Request::ActivitySearch {
+            tree_id: "site".into(),
+            find: ActivityFind::parse("kind:files", now_ms(), |_| 0).unwrap(),
+            kinds: Vec::new(),
+            archived: false,
+            before_seq: None,
+            limit: 0,
+            news_after: None,
+            sort: None,
+            skip: 0,
+            counts: true,
+            fresh: Vec::new(),
+        };
+        let ResponseData::Activity(page) = ask(&eng, &agent_caller(&eng, "site", "b-2"), files).unwrap() else { panic!() };
+        assert!(page.counts.unwrap().kinds.iter().all(|(kind, _)| *kind != ActivityKind::File));
+        assert!(page.items.is_empty());
         super::super::tests::ended(eng);
     }
 
