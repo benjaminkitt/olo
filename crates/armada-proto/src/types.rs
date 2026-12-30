@@ -218,6 +218,10 @@ impl SetBy {
     }
 }
 
+/// The CLI prints the launch warning in English. Armada translates it.
+pub const CODEX_POOL_WARNING: &str = /* words */ "Token Manager was off for this agent at launch. Codex may still use it through this account’s proxy settings.";
+pub const CLAUDE_POOL_WARNING: &str = /* words */ "Token Manager was off for this agent at launch. Claude Code may still use this account’s proxy unless the settings file overrides it.";
+
 /// What an agent started with, of what is changed for its next start (its model, Token
 /// Manager): what a view's `restart_pending` compares with.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -236,6 +240,14 @@ pub struct StartedWith {
     pub reported_model: Option<String>,
     #[serde(default)]
     pub allow_token_pool: bool,
+    /// Token Manager was off for the agent, but the account's Codex settings
+    /// still named its proxy when this run started.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub codex_pool_proxy: bool,
+    /// Claude Code had a saved Token Manager proxy and a final settings
+    /// file whose own proxy choice Armada leaves to Claude.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub claude_pool_file: bool,
     /// Codex: this run had a background server of its own (`--no-daemon`), never the
     /// account's shared one, which holds a conversation for up to a minute after its
     /// screen ends (false for a run of an older daemon's, which may have had it).
@@ -275,6 +287,18 @@ pub struct StartedWith {
     /// shows is a person's or Auto Approve's.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub reviewer: bool,
+}
+
+impl StartedWith {
+    pub fn pool_warning(&self) -> Option<&'static str> {
+        if self.codex_pool_proxy {
+            Some(CODEX_POOL_WARNING)
+        } else if self.claude_pool_file {
+            Some(CLAUDE_POOL_WARNING)
+        } else {
+            None
+        }
+    }
 }
 
 /// Why a Codex run was started without Olo Agent Armada's hooks

@@ -10531,7 +10531,8 @@ impl ArmadaEngine {
             let account = (manifest.cli == CliKind::Codex).then(|| crate::harness::CodexAccount::in_start(&own, crate::folder_brings::By::Run, &codex_in_run));
             let picker_keys = account.as_ref().map(|account| crate::harness::codex_picker_keys_in_start(manifest, &codex_in_run, account, &own));
             let bypass_pool = !managed && crate::folder_brings::claude_pool_proxy(&own, &store.home, manifest);
-            (brings, account, picker_keys, bypass_pool)
+            let codex_pool_proxy = !managed && manifest.cli == CliKind::Codex && !manifest.policy.allow_token_pool && crate::folder_brings::codex_pool_proxy(&own, &codex_in_run);
+            (brings, account, picker_keys, bypass_pool, codex_pool_proxy)
         };
         // A mount can stall while we read the project's settings. Let
         // the pool change accounts, then check admission again before
@@ -10670,7 +10671,7 @@ impl ArmadaEngine {
         // empty one is none, never `--model ""`.)
         settle_model(&mut stored.manifest.model)?;
         codex_effort::validate(&stored.manifest, stored.manifest.effort)?;
-        let (brings, mut codex_account, codex_picker_keys, bypass_pool) = prepared.unwrap_or_else(|| read_settings(&stored.manifest));
+        let (brings, mut codex_account, codex_picker_keys, bypass_pool, codex_pool_proxy) = prepared.unwrap_or_else(|| read_settings(&stored.manifest));
         // (Its rules, each harness its own way, with no turn spent on them: `RulesArg`. Where
         // its way can't be used, they go with the first prompt the daemon types in its run.)
         let mut rules = hooks::agent_rules(&self.state_dir, &stored.agent_id, stored.manifest.cli, self.is_handle_tree_lead(&stored.manifest.tree_id, &stored.manifest.handle));
@@ -10715,6 +10716,7 @@ impl ArmadaEngine {
         // is passed: see `hooks`. What its last run's said is no longer its.)
         let mut no_hooks = None;
         let mut connectors_by_env = false;
+        let mut claude_pool_file = false;
         let mut codex_defaults_said: Option<String> = None;
         // (Codex: whether its run is given the daemon's hooks, with Codex's check of hooks off
         // (H1), and whether its own reviewer decides its commands; and, where the flag can't
@@ -10733,13 +10735,14 @@ impl ArmadaEngine {
         if stored.manifest.cli == CliKind::Claude {
             let exe = self.agent_init.lock().unwrap_or_else(|e| e.into_inner()).clone();
             // (Everything after the program: its flags wherever they stand.)
-            let (flags, why, setting) = hooks::claude_flags_for_start(&argv[1..], &hooks::hook_command(exe.as_deref(), CliKind::Claude), stored.manifest.policy.account_mcp, bypass_pool);
+            let (flags, why, setting, file) = hooks::claude_flags_for_start(&argv[1..], &hooks::hook_command(exe.as_deref(), CliKind::Claude), stored.manifest.policy.account_mcp, bypass_pool);
             argv.truncate(1);
             argv.extend(flags);
             // (No hooks: nothing says its rules as its session starts.)
             rules_by_message = why.is_some();
             no_hooks = why;
             connectors_by_env = !setting;
+            claude_pool_file = file;
         }
         self.forget_hooks(&(tree_id.to_owned(), handle.to_owned()));
         // (Nor what was kept of its last run: its folder's trust, its prompt seen, what auto
@@ -11068,6 +11071,8 @@ impl ArmadaEngine {
             effort: stored.manifest.effort,
             reported_model: None,
             allow_token_pool: !managed && stored.manifest.policy.allow_token_pool,
+            codex_pool_proxy,
+            claude_pool_file,
             own_server: stored.manifest.cli == CliKind::Codex,
             codex_update_check_disabled: stored.manifest.cli == CliKind::Codex,
             codex_default_keys: codex_picker_keys,
@@ -25841,6 +25846,63 @@ open('reply','wb').write(s.makefile('rb').readline())
         assert!(!pty.is_alive());
     }
 
+    #[test]
+    fn a_codex_opt_out_warns_only_for_the_saved_token_manager_proxy_and_still_launches() {
+        let (eng, dir) = test_engine();
+        let home = dir.join("home/.codex");
+        let other = dir.join("other");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        let fake = write_fake_script(
+            &dir,
+            "account-codex",
+            r#"#!/bin/sh
+[ -n "$OLO_ARMADA_AGENT" ] || exit 0
+[ "$1" != --dangerously-bypass-hook-trust ] || [ "$2" != --version ] || exit 0
+if [ "$HOME" = "$PWD/home" ]; then
+    printf '%s' "${CODEX_HOME:-$HOME/.codex}" > "$OLO_ARMADA_AGENT.part"
+    mv "$OLO_ARMADA_AGENT.part" "$OLO_ARMADA_AGENT.started"
+fi
+"#,
+        );
+        eng.agy_auth.override_cli(CliKind::Codex, fake);
+        let bundle = "SSL_CERT_FILE=/sample/olo/pool-ca-bundle.pem";
+        let proxy = "HTTPS_PROXY=http://127.0.0.1:49317";
+        let saved = format!("{proxy}\n{bundle}\nSAMPLE=do-not-report\n");
+        std::fs::write(home.join(".env"), &saved).unwrap();
+        for (name, allow, text, warn) in [
+            ("off", false, saved.as_str(), true),
+            ("on", true, saved.as_str(), false),
+            ("own", false, "HTTPS_PROXY=http://127.0.0.1:49317\nSSL_CERT_FILE=/sample/other.pem", false),
+            ("stale", false, "HTTPS_PROXY=http://other.invalid:8080\nSSL_CERT_FILE=/sample/olo/pool-ca-bundle.pem", false),
+            ("duplicate", false, "HTTPS_PROXY=http://127.0.0.1:49317\nHTTPS_PROXY=http://other.invalid:8080\nSSL_CERT_FILE=/sample/olo/pool-ca-bundle.pem", false),
+            ("relative", false, "export HTTPS_PROXY='http://127.0.0.1:49317'\nSSL_CERT_FILE=\"/sample/olo/pool-ca-bundle.pem\"", true),
+        ] {
+            let mut manifest = AgentManifest::minimal("t", name, CliKind::Codex, dir.to_string_lossy());
+            manifest.policy.allow_token_pool = allow;
+            let path = if matches!(name, "off" | "on") {
+                home.join(".env")
+            } else {
+                manifest.env.insert("CODEX_HOME".into(), "other".into());
+                other.join(".env")
+            };
+            std::fs::write(&path, text).unwrap();
+            let reply = ask(&eng, &CallerContext::operator(), Request::AgentUpsert { manifest, start_now: true });
+            assert!(reply.ok, "{name} reported {:?}", reply.error);
+            let marker = dir.join(format!("{name}.started"));
+            until("the Codex stand-in to start", 30, &|| marker.exists());
+            let actual = std::fs::read_to_string(marker).unwrap();
+            assert_eq!(dir.join(actual).join(".env"), path, "{name} started in another Codex home");
+            assert_eq!(std::fs::read_to_string(path).unwrap(), text);
+            assert!(!serde_json::to_string(&reply).unwrap().contains("do-not-report"));
+            let Some(ResponseData::Agent(agent)) = reply.data else { panic!("missing agent") };
+            let start = agent.lineage.started_with.unwrap();
+            assert_eq!(start.allow_token_pool, allow);
+            let record = serde_json::to_value(&start).unwrap();
+            assert_eq!(record.get("codex_pool_proxy").and_then(serde_json::Value::as_bool).unwrap_or(false), warn, "{name}");
+        }
+    }
+
     /// Claude Code loads the proxy from its settings after the PTY starts.
     #[test]
     fn a_claude_pool_opt_out_overrides_only_token_managers_proxy() {
@@ -25851,6 +25913,9 @@ open('reply','wb').write(s.makefile('rb').readline())
         let custom = dir.join("custom.json");
         let custom_text = r#"{"env":{"FIXTURE":"kept","HTTPS_PROXY":"http://127.0.0.1:49318"}}"#;
         std::fs::write(&custom, custom_text).unwrap();
+        let plain = dir.join("plain.json");
+        let plain_text = r#"{"env":{"FIXTURE":"kept"}}"#;
+        std::fs::write(&plain, plain_text).unwrap();
         // Report the route selected by Claude's user and command-line settings.
         // No proxy listens and no sign-in is needed.
         let fake = write_fake_script(
@@ -25872,10 +25937,11 @@ if home == Path(os.environ["HOME"]):
              for i, a in enumerate(args) if a.startswith("--settings=") or a == "--settings"]
     # Claude 2.1.358 reads the final value alone, including in bare mode.
     chosen = extra[-1] if extra else "{}"
-    added = json.loads(Path(chosen).read_text() if chosen == "custom.json" else chosen)
+    named = chosen in ("plain.json", "custom.json")
+    added = json.loads(Path(chosen).read_text() if named else chosen)
     env = settings["env"]
     env.update(added.get("env", {}))
-    no_hooks = "--bare" in args or len(extra) > 1
+    no_hooks = "--bare" in args or len(extra) > 1 or named
     extras = set(added) == {"env"} if no_hooks else "hooks" in added
     if extras and (name in ("default", "bare") or env.get("FIXTURE") == "kept"):
         proxy = env.get("HTTPS_PROXY", os.environ.get("HTTPS_PROXY"))
@@ -25894,7 +25960,10 @@ out.rename(name + ".route")
             ("bare-merged", false, "direct"),
             ("file-first", false, "direct"),
             ("bare-file-first", false, "direct"),
+            ("file-last", false, "custom"),
             ("bare-file-last", false, "custom"),
+            ("plain", false, "saved"),
+            ("bare-plain", false, "saved"),
             ("sources", false, "direct"),
             ("pooled", true, "saved"),
             ("own", false, "saved"),
@@ -25904,7 +25973,9 @@ out.rename(name + ".route")
             if !matches!(name, "default" | "bare") {
                 manifest.flags = vec!["--settings".into(), r#"{"env":{"FIXTURE":"kept"}}"#.into()];
             }
-            if name.ends_with("file-first") {
+            if name.ends_with("plain") {
+                manifest.flags = vec!["--settings".into(), "plain.json".into()];
+            } else if name.ends_with("file-first") {
                 manifest.flags.insert(0, "--settings=custom.json".into());
             } else if name.ends_with("file-last") {
                 manifest.flags.push("--settings=custom.json".into());
@@ -25925,6 +25996,11 @@ out.rename(name + ".route")
             assert_eq!(std::fs::read_to_string(result).unwrap(), expected, "{name}");
             assert_eq!(std::fs::read_to_string(&file).unwrap(), text, "{name} changed shared settings");
             assert_eq!(std::fs::read_to_string(&custom).unwrap(), custom_text, "{name} changed the custom file");
+            assert_eq!(std::fs::read_to_string(&plain).unwrap(), plain_text, "{name} changed the plain file");
+            let Some(ResponseData::Agent(agent)) = reply.data else { panic!("missing agent") };
+            let record = serde_json::to_value(agent.lineage.started_with.unwrap()).unwrap();
+            let warned = record.get("claude_pool_file").and_then(serde_json::Value::as_bool).unwrap_or(false);
+            assert_eq!(warned, name.ends_with("file-last") || name.ends_with("plain"), "{name}");
         }
     }
 

@@ -38575,6 +38575,15 @@ Vastgezet account
 Token Manager is off for this agent
 Token Manager staat uit voor deze agent
 
+Token Manager was off for this agent at launch. Codex may still use it through this account’s proxy settings.
+Bij het starten stond Token Manager voor deze agent uit. Door de proxyinstellingen van dit account kan Codex er toch gebruik van maken.
+
+Codex follows this account’s proxy settings.
+Codex volgt de proxyinstellingen van dit account.
+
+Token Manager was off for this agent at launch. Claude Code may still use this account’s proxy unless the settings file overrides it.
+Bij het starten stond Token Manager voor deze agent uit. Claude Code kan de proxy van dit account nog steeds gebruiken, tenzij het instellingenbestand iets anders voorschrijft.
+
 Check program settings and API keys
 Controleer de programma-instellingen en API-sleutels
 

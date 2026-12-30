@@ -38164,6 +38164,15 @@ Pinned account
 Token Manager is off for this agent
 이 에이전트는 Token Manager가 꺼져 있습니다
 
+Token Manager was off for this agent at launch. Codex may still use it through this account’s proxy settings.
+이 에이전트는 시작할 때 Token Manager를 사용하지 않도록 설정되어 있었습니다. 이 계정의 프록시 설정에 따라 Codex가 여전히 Token Manager를 사용할 수 있습니다.
+
+Codex follows this account’s proxy settings.
+Codex는 이 계정의 프록시 설정을 따릅니다.
+
+Token Manager was off for this agent at launch. Claude Code may still use this account’s proxy unless the settings file overrides it.
+이 에이전트는 시작할 때 Token Manager를 사용하지 않도록 설정되어 있었습니다. 설정 파일에 별도 지정이 없으면 Claude Code가 이 계정의 프록시를 계속 사용할 수 있습니다.
+
 Check program settings and API keys
 프로그램 설정과 API 키 확인
 

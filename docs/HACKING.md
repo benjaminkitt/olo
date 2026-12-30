@@ -62737,21 +62737,23 @@ in it is a fixture, a demo or a painted stand-in):
     (`SessionLineage::started_with`), its view says `restart_pending`
     and the pane says so. Using Token Manager asks first, Cancel the
     default; it is a person's to turn on (an agent may turn it off, on
-    an agent below it, never on itself). The box is the agent's own
-    leave, changeable whether the host's pool serves its harness now or
-    not: the daemon starts it through the pool only when both say so,
-    and the words under the box say what its next start does, as the
-    host's pool stands, the main window telling the window the pool
-    and its programs each time it reads them (`pool_standing`): through
-    the pool; to a pool with no account turned on for it ("…: they
-    fail until it has one"); or with its own sign-in, because no pool
-    runs there, Providers has its program sign in on its own, the pool
-    serves no such program (Antigravity, Pi), or the box is off. They
-    said the pool was used on a host where none ran (the lead's live
-    run, 2026-12-08). Use Token Manager's question says the same of the
-    next start. The audit names who changed
-    what, an agent too. `oa assist --message --model --token-manager` is
-    the same request.
+    an agent below it, never on itself).
+    The daemon routes a start through Token Manager only when the
+    agent and the host both allow it. Advanced shows what the host
+    currently offers and warns when the pool has no enabled account.
+    The audit records who changed the setting. `oa assist --message
+    --model --token-manager` makes the same request.
+
+    A client can still load an account-wide proxy at startup. If
+    Token Manager is off for the agent, Armada warns when Codex can
+    reload Olo’s proxy from its own settings. Claude Code normally
+    accepts an override for the run. If its last `--settings` names
+    a file, Armada leaves the file to Claude and warns that the
+    account’s proxy may apply. The launch still proceeds. Neither
+    case changes the account settings. `StartedWith` records two
+    flags without proxy values. The agent tab and details explain
+    the warning in the display language. `oa` reports it in English
+    and keeps structured output separate.
 - **Change Harness or Model…** is on an agent’s row menu and the Agent
   menu. The sheet asks the host for a preview before the person
   confirms. At Next Start saves the model and effort without stopping

@@ -6,6 +6,38 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### The full Next start heading at 1.25×
+
+*11:20*
+
+One point of extra room keeps the last letters visible when the heading falls between device pixels.
+
+![The full Next start heading at 1.25×](2026-12-30/112022-the-full-next-start-heading-at-1-25.png)
+
+### The Advanced heading at 1.25× before the fix
+
+*11:20*
+
+The title ends at “Next sta…” despite the space to its right.
+
+![The Advanced heading at 1.25× before the fix](2026-12-30/112022-the-advanced-heading-at-1-25-before-the-fix.png)
+
+### Claude Code can use a settings file
+
+*11:20*
+
+Advanced explains the account setting when the last settings argument names a file. Armada leaves the file and the account settings intact.
+
+![Claude Code can use a settings file](2026-12-30/112022-claude-code-can-use-a-settings-file.png)
+
+### Codex can still use the account’s proxy
+
+*11:20*
+
+The agent tab flags Token Manager. Startup settings explain why a saved proxy can still apply after the agent starts.
+
+![Codex can still use the account’s proxy](2026-12-30/112021-codex-can-still-use-the-account-s-proxy.png)
+
 ### Sound can try a playback profile
 
 *11:09*

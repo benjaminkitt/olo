@@ -38575,6 +38575,15 @@ Cuenta fijada
 Token Manager is off for this agent
 Token Manager está desactivado para este agente
 
+Token Manager was off for this agent at launch. Codex may still use it through this account’s proxy settings.
+Al iniciarse, este agente tenía Token Manager desactivado. Codex aún podría usarlo por la configuración del proxy de esta cuenta.
+
+Codex follows this account’s proxy settings.
+Codex usa la configuración del proxy de esta cuenta.
+
+Token Manager was off for this agent at launch. Claude Code may still use this account’s proxy unless the settings file overrides it.
+Al iniciarse, este agente tenía Token Manager desactivado. Claude Code aún podría usar el proxy de esta cuenta, salvo que el archivo de ajustes indique otra cosa.
+
 Check program settings and API keys
 Comprobar los ajustes del programa y las claves de API
 

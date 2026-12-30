@@ -38575,6 +38575,15 @@ Festes Konto
 Token Manager is off for this agent
 Token Manager ist für diesen Agenten ausgeschaltet
 
+Token Manager was off for this agent at launch. Codex may still use it through this account’s proxy settings.
+Für diesen Agenten war Token Manager beim Start ausgeschaltet. Codex kann ihn über die Proxy-Einstellungen dieses Kontos trotzdem nutzen.
+
+Codex follows this account’s proxy settings.
+Codex verwendet die Proxy-Einstellungen dieses Kontos.
+
+Token Manager was off for this agent at launch. Claude Code may still use this account’s proxy unless the settings file overrides it.
+Für diesen Agenten war Token Manager beim Start ausgeschaltet. Claude Code kann den Proxy dieses Kontos weiterhin nutzen, sofern die Einstellungsdatei nichts anderes vorgibt.
+
 Check program settings and API keys
 Programmeinstellungen und API-Schlüssel prüfen
 

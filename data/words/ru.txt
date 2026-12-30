@@ -39397,6 +39397,15 @@ Pinned account
 Token Manager is off for this agent
 Token Manager выключен для этого агента
 
+Token Manager was off for this agent at launch. Codex may still use it through this account’s proxy settings.
+При запуске для этого агента был отключён Token Manager. Из-за настроек прокси этой учётной записи Codex всё же может его использовать.
+
+Codex follows this account’s proxy settings.
+Codex использует настройки прокси этой учётной записи.
+
+Token Manager was off for this agent at launch. Claude Code may still use this account’s proxy unless the settings file overrides it.
+При запуске для этого агента был отключён Token Manager. Claude Code всё ещё может использовать прокси этой учётной записи, если в файле настроек не указано иное.
+
 Check program settings and API keys
 Проверьте настройки программы и ключи API
 
