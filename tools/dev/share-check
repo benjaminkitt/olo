@@ -377,8 +377,16 @@ def main():
         window = wait("the window", 20, lambda: next((w for w in windows() if w["app_id"] == "olo.terminal"), None))
         if not window:
             sys.exit("share-check: the terminal's window didn't come")
-        time.sleep(1.5)  # (Drawn, and still.)
-        window = next(w for w in windows() if w["id"] == window["id"])
+        window_id = window["id"]
+
+        def settled():
+            current = next((w for w in windows() if w["id"] == window_id), None)
+            if current and not current.get("settling") and (size := current.get("content")) and min(size["width"], size["height"]) > 0:
+                return current
+
+        window = wait("the terminal to finish drawing", 20, settled)
+        if not window:
+            sys.exit("share-check: the terminal window did not reach its final size")
         # (Device pixels: the session's screen is SCREEN of them, at 2×.)
         of_window = (window["content"]["width"] * 2, window["content"]["height"] * 2)
         of_screen = SCREEN
