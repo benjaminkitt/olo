@@ -20,7 +20,7 @@ use olo_complete::{
     train::Tuned,
 };
 use olo_kit::{
-    ParentElement as _, SharedString, Styled as _, style, theme,
+    ParentElement as _, SharedString, Styled as _, style,
     widgets::{Button, CheckBox, StringView},
 };
 use olo_sync::Mutex;
@@ -260,8 +260,7 @@ pub fn ui(ui: &mut Ui) {
             ui.note(text);
         }
         if let Some(e) = error {
-            let p = theme::palette();
-            ui.add(StringView::new(SharedString::from(e)).color(style::c(p.failure)).wrap(true));
+            ui.add(StringView::new(SharedString::from(e)).color(crate::form::problem_ink()).wrap(true));
         }
         if matches!(shell, Shell::Other(_) | Shell::OldBrush) {
             // (Set in where its check box's words begin, as the note over
