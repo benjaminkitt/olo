@@ -2959,6 +2959,9 @@ Ignore the touchpad while the pointing stick is used
 Ignore the touchpad while typing
 Ignored ({})
 Image
+{} image, {} × {}
+SVG drawing, {} × {}
+Edited image, {} × {}
 Immediately
 Immediately needs a small helper that only the administrator can install. Until it’s installed, Immediately restarts or shuts down as Restart and Shut Down do.
 Import
@@ -5522,6 +5525,7 @@ Pin it as the main window, or let it go
 Pin “{}” Removed
 Pinch to zoom
 Pink
+Pinned
 Pins
 Pipe
 Place
@@ -6120,6 +6124,7 @@ Room:
 Root on {} didn’t accept your keys
 Rotate Left
 Rotate Right
+Rotating…
 Rotate the tiles
 Rotate the tiles back
 Rotation:
@@ -7203,6 +7208,7 @@ The computer couldn’t be shut down: {}
 The computer couldn’t be restarted: {}
 The connection to the host ended first.
 The connection to this host ended.
+The connection to the Rex server closed.
 The copy is no longer available. Copy the picture again.
 The copy is whole. What stayed is in “{}”.
 The daemon refused.

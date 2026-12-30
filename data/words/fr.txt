@@ -8952,6 +8952,15 @@ Ignorés ({})
 Image
 Image
 
+{} image, {} × {}
+Image {}, {} × {}
+
+SVG drawing, {} × {}
+Dessin SVG, {} × {}
+
+Edited image, {} × {}
+Image modifiée, {} × {}
+
 Immediately
 Immédiatement
 
@@ -16702,6 +16711,9 @@ Pincer pour zoomer
 Pink
 Rose
 
+Pinned
+Épinglées
+
 Pins
 Épingles
 
@@ -18498,6 +18510,9 @@ Faire pivoter à gauche
 
 Rotate Right
 Faire pivoter à droite
+
+Rotating…
+Rotation en cours…
 
 Rotate the tiles
 Faire pivoter les tuiles
@@ -21765,6 +21780,9 @@ La connexion à l’hôte s’est terminée avant.
 
 The connection to this host ended.
 La connexion à cet hôte s’est terminée.
+
+The connection to the Rex server closed.
+La connexion au serveur Rex a été fermée.
 
 The copy is no longer available. Copy the picture again.
 La copie n’est plus disponible. Copiez à nouveau l’image.

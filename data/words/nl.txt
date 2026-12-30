@@ -8952,6 +8952,15 @@ Genegeerd ({})
 Image
 Afbeelding
 
+{} image, {} × {}
+{}-afbeelding, {} × {}
+
+SVG drawing, {} × {}
+SVG-tekening, {} × {}
+
+Edited image, {} × {}
+Bewerkte afbeelding, {} × {}
+
 Immediately
 Onmiddellijk
 
@@ -16702,6 +16711,9 @@ Knijpen om te zoomen
 Pink
 Roze
 
+Pinned
+Vastgemaakt
+
 Pins
 Pins
 
@@ -18498,6 +18510,9 @@ Linksom draaien
 
 Rotate Right
 Rechtsom draaien
+
+Rotating…
+Bezig met draaien…
 
 Rotate the tiles
 Tegels draaien
@@ -21765,6 +21780,9 @@ De verbinding met de host eindigde eerst.
 
 The connection to this host ended.
 De verbinding met deze host is beëindigd.
+
+The connection to the Rex server closed.
+De verbinding met de Rex-server is verbroken.
 
 The copy is no longer available. Copy the picture again.
 De kopie is niet meer beschikbaar. Kopieer de afbeelding opnieuw.

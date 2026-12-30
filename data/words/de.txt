@@ -8952,6 +8952,15 @@ Ignoriert ({})
 Image
 Bild
 
+{} image, {} × {}
+{}-Bild, {} × {}
+
+SVG drawing, {} × {}
+SVG-Zeichnung, {} × {}
+
+Edited image, {} × {}
+Bearbeitetes Bild, {} × {}
+
 Immediately
 Sofort
 
@@ -16702,6 +16711,9 @@ Zum Zoomen zusammenziehen
 Pink
 Rosa
 
+Pinned
+Angeheftet
+
 Pins
 Pins
 
@@ -18498,6 +18510,9 @@ Links drehen
 
 Rotate Right
 Rechts drehen
+
+Rotating…
+Wird gedreht …
 
 Rotate the tiles
 Kacheln drehen
@@ -21765,6 +21780,9 @@ Die Verbindung zum Host endete vorher.
 
 The connection to this host ended.
 Die Verbindung zu diesem Host wurde beendet.
+
+The connection to the Rex server closed.
+Die Verbindung zum Rex-Server wurde beendet.
 
 The copy is no longer available. Copy the picture again.
 Die Kopie ist nicht mehr verfügbar. Kopieren Sie das Bild erneut.

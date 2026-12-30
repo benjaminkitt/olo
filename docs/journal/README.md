@@ -6,6 +6,46 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### Viewer describes a drawing in German
+
+*12:43*
+
+Viewer keeps the filename Open.svg. The accessible image description gives the drawing type in German and the size, 480 × 314.
+
+![Viewer describes a drawing in German](2026-12-30/124331-viewer-describes-a-drawing-in-german.png)
+
+### The picture size in Quick Look after a turn
+
+*12:43*
+
+The Japanese caption and the image’s accessible name both give the saved size of 1380 × 2100 pixels.
+
+![The picture size in Quick Look after a turn](2026-12-30/124331-the-picture-size-in-quick-look-after-a-turn.png)
+
+### Quick Look turns a picture in German
+
+*12:43*
+
+“Wird gedreht …” appears while the edit is being saved. The file keeps its name, Open.png.
+
+![Quick Look turns a picture in German](2026-12-30/124331-quick-look-turns-a-picture-in-german.png)
+
+### The pinned notice stays visible
+
+*12:43*
+
+Closing the group dismissed its other two notifications. The German label “Angeheftet” identifies the one that stayed.
+
+![The pinned notice stays visible](2026-12-30/124331-the-pinned-notice-stays-visible.png)
+
+### Rex names the disconnected host in German
+
+*12:43*
+
+Rex translates the notice and leaves the sample host name “Open {0} 東京” intact.
+
+![Rex names the disconnected host in German](2026-12-30/124331-rex-names-the-disconnected-host-in-german.png)
+
 ### Armada uses the host’s terminal size on first display
 
 *12:08*

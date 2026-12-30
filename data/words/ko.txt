@@ -8884,6 +8884,15 @@ Ignored ({})
 Image
 이미지
 
+{} image, {} × {}
+{} 이미지, {} × {}
+
+SVG drawing, {} × {}
+SVG 그림, {} × {}
+
+Edited image, {} × {}
+편집한 이미지, {} × {}
+
 Immediately
 즉시
 
@@ -16573,6 +16582,9 @@ Pinch to zoom
 Pink
 분홍
 
+Pinned
+고정됨
+
 Pins
 핀
 
@@ -18366,6 +18378,9 @@ Rotate Left
 
 Rotate Right
 우측으로 회전
+
+Rotating…
+회전 중…
 
 Rotate the tiles
 타일 회전
@@ -21615,6 +21630,9 @@ The connection to the host ended first.
 
 The connection to this host ended.
 이 호스트와의 연결이 끊겼습니다.
+
+The connection to the Rex server closed.
+Rex 서버와의 연결이 종료되었습니다.
 
 The copy is no longer available. Copy the picture again.
 복사한 내용을 더 이상 사용할 수 없습니다. 사진을 다시 복사하세요.

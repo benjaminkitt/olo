@@ -4178,7 +4178,7 @@ Close All
 すべて閉じる
 
 Close All from {}
-{}のウィンドウをすべて閉じる
+{}の通知をすべて閉じる
 
 Close File Manager
 ファイルマネージャを閉じる
@@ -8884,6 +8884,15 @@ Ignored ({})
 Image
 画像
 
+{} image, {} × {}
+{}画像、{} × {}
+
+SVG drawing, {} × {}
+SVG図形、{} × {}
+
+Edited image, {} × {}
+編集済みの画像、{} × {}
+
 Immediately
 すぐに
 
@@ -9644,13 +9653,13 @@ Stopped waiting.
 待機を中止しました。
 
 Allow for 15 Minutes
-15 分間許可
+15分間許可
 
 Allow for an Hour
-1 時間許可
+1時間許可
 
 Allow for 24 Hours
-24 時間許可
+24時間許可
 
 Deny Access
 アクセスを拒否
@@ -9770,7 +9779,7 @@ Access listed by the publisher
 発行元が記載したアクセス権
 
 Review {} at line {}
-{1} 行目の {0} を確認
+{1}行目の {0} を確認
 
 Results
 結果
@@ -16573,6 +16582,9 @@ Pinch to zoom
 Pink
 ピンク
 
+Pinned
+固定済み
+
 Pins
 ピン
 
@@ -18366,6 +18378,9 @@ Rotate Left
 
 Rotate Right
 右に回転
+
+Rotating…
+回転中…
 
 Rotate the tiles
 タイルを回転
@@ -21615,6 +21630,9 @@ The connection to the host ended first.
 
 The connection to this host ended.
 このホストへの接続が終了しました。
+
+The connection to the Rex server closed.
+Rex サーバーとの接続が終了しました。
 
 The copy is no longer available. Copy the picture again.
 コピーした内容はもう使えません。画像をもう一度コピーしてください。
@@ -38339,7 +38357,7 @@ Cut off: start it again
 {}件がログアウトで切断
 
 {} disconnected
-{} 件切断済み
+{}件切断済み
 
 Decision
 判断待ち

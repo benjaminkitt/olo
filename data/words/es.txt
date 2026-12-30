@@ -8952,6 +8952,15 @@ Ignorados ({})
 Image
 Imagen
 
+{} image, {} × {}
+Imagen {}, {} × {}
+
+SVG drawing, {} × {}
+Dibujo SVG, {} × {}
+
+Edited image, {} × {}
+Imagen editada, {} × {}
+
 Immediately
 Inmediatamente
 
@@ -16702,6 +16711,9 @@ Pellizcar para ampliar
 Pink
 Rosa
 
+Pinned
+Fijadas
+
 Pins
 Pines
 
@@ -18498,6 +18510,9 @@ Girar a la izquierda
 
 Rotate Right
 Girar a la derecha
+
+Rotating…
+Girando…
 
 Rotate the tiles
 Rotar el mosaico
@@ -21765,6 +21780,9 @@ La conexión con el host terminó antes.
 
 The connection to this host ended.
 La conexión con este host terminó.
+
+The connection to the Rex server closed.
+Se cerró la conexión con el servidor de Rex.
 
 The copy is no longer available. Copy the picture again.
 La copia ya no está disponible. Vuelve a copiar la imagen.

@@ -96,6 +96,8 @@ pub struct FilePicture {
     pub full: [f32; 2],
     pub note: String,
     pub source: PictureStamp,
+    /// The decoder's format and original pixels before resizing. An SVG has its own drawing size.
+    pub raster: Option<(String, [u32; 2])>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -464,7 +466,7 @@ fn image_from((file, leaf): (File, Leaf), path: &Path, max: u32) -> Result<Updat
     let img = if w.max(h) > max { img.resize(max, max, image::imageops::FilterType::Triangle) } else { img };
     let size = [img.width() as usize, img.height() as usize];
     let image = Arc::new(Bitmap::from_rgba_unmultiplied(size, img.to_rgba8().as_raw()).in_p3(p3));
-    Ok(Update::Picture(FilePicture { image, full: [w as f32, h as f32], note: format!("{kind} image, {w} × {h}"), source }))
+    Ok(Update::Picture(FilePicture { image, full: [w as f32, h as f32], note: format!("{kind} image, {w} × {h}"), source, raster: Some((kind, [w, h])) }))
 }
 
 fn svg(path: &Path, max: u32) -> Result<Update, String> {
@@ -528,7 +530,7 @@ fn svg(path: &Path, max: u32) -> Result<Update, String> {
     let mut pixmap = resvg::tiny_skia::Pixmap::new(w.max(1), h.max(1)).ok_or_else(|| tr("This drawing is empty.").to_owned())?;
     resvg::render(&tree, resvg::tiny_skia::Transform::from_scale(k, k), &mut pixmap.as_mut());
     let image = Arc::new(Bitmap::from_rgba_premultiplied([pixmap.width() as usize, pixmap.height() as usize], pixmap.take()));
-    Ok(Update::Picture(FilePicture { image, full: [size.width(), size.height()], note: format!("SVG drawing, {} × {}", size.width().round(), size.height().round()), source }))
+    Ok(Update::Picture(FilePicture { image, full: [size.width(), size.height()], note: format!("SVG drawing, {} × {}", size.width().round(), size.height().round()), source, raster: None }))
 }
 
 struct LinkedImage {

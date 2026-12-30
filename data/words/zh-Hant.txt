@@ -4178,7 +4178,7 @@ Close All
 全部關閉
 
 Close All from {}
-關閉 {} 的所有視窗
+關閉 {} 的所有通知
 
 Close File Manager
 關閉檔案管理器
@@ -8883,6 +8883,15 @@ Ignored ({})
 
 Image
 影像
+
+{} image, {} × {}
+{} 影像，{} × {}
+
+SVG drawing, {} × {}
+SVG 圖形，{} × {}
+
+Edited image, {} × {}
+已編輯的影像，{} × {}
 
 Immediately
 立即
@@ -16573,6 +16582,9 @@ Pinch to zoom
 Pink
 粉紅
 
+Pinned
+已釘選
+
 Pins
 釘選
 
@@ -18366,6 +18378,9 @@ Rotate Left
 
 Rotate Right
 向右旋轉
+
+Rotating…
+正在旋轉…
 
 Rotate the tiles
 旋轉平鋪塊
@@ -21615,6 +21630,9 @@ The connection to the host ended first.
 
 The connection to this host ended.
 與此主機的連線已結束。
+
+The connection to the Rex server closed.
+與 Rex 伺服器的連線已關閉。
 
 The copy is no longer available. Copy the picture again.
 副本已無法使用。請重新複製圖片。
