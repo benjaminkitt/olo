@@ -1938,7 +1938,7 @@ impl<B: Backend + 'static> AnvilState<B> {
                 Reply::Frames {
                     displays: self.backend_data.frames(),
                     capture: crate::frames::capture(),
-                    pointer: self.pointer_track.health(),
+                    pointer: self.pointer_track.health(self.clock.now().into()),
                     touch,
                     inputs: self.input_counts.activity(std::time::Instant::now()),
                     wheel: self.last_wheel.as_ref().map(|(n, at)| olo_protocol::WheelNotch { ago_ms: at.elapsed().as_millis() as u64, ..n.clone() }),
