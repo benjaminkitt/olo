@@ -13,7 +13,7 @@ app Draft {
         if let file = choose_place("draft.txt") {
             if let error = save_text(text, to: file) { status = error }
             else { status = "Saved" }
-        } else { status = "Save cancelled" }
+        } else { status = "Save canceled" }
     }
     view {
         Panel {

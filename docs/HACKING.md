@@ -2856,8 +2856,8 @@ the Book: a worker with progress, a child view, a drawing, a menu.)
   group of tabs, moves to another workspace (`move_to_workspace`, or
   `go_with` for a parent put away) or to its app's workspace
   (`place_on_app_workspace`), and when the parent is placed or
-  recentred (`recentre_children`). A drag, resize, tile or Zoom by the
-  person moves no child, and a child the person moved isn't recentred
+  recentered (`recentre_children`). A drag, resize, tile or Zoom by the
+  person moves no child, and a child the person moved isn't recentered
   but still goes to its parent's workspace. A window moved to another
   display's workspace takes its children: those still where they were
   put are centered over it there, those the person moved keep their
