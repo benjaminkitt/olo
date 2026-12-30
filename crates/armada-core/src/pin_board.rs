@@ -75,7 +75,10 @@ fn as_sentence(text: &str) -> String {
 impl ArmadaEngine {
     /// Refused, in words, where this host has no project `tree_id`: nothing is kept for one.
     pub(super) fn pin_project(&self, tree_id: &str) -> Result<(), Refusal> {
-        self.db.get_tree(tree_id).map(|_| ()).map_err(|_| ("not_found".into(), format!("This host has no project `{tree_id}`.")))
+        self.db.get_tree(tree_id).map(|_| ()).map_err(|e| match e {
+            DbError::NotFound(_) => ("not_found".into(), format!("This host has no project `{tree_id}`.")),
+            e => e.refusal(),
+        })
     }
 
     /// `pin` (one of `pins`, its project's, or a new one) put where `arrange` says and looking
@@ -464,6 +467,48 @@ mod tests {
 
     fn code(reply: RpcReply) -> String {
         if reply.ok { "ok".to_owned() } else { reply.error_code.unwrap_or_default() }
+    }
+
+    fn open_resolved(eng: &Arc<ArmadaEngine>, reader: &CallerContext) {
+        let open = Request::PinFold { tree_id: "t".into(), names: vec![], fold: Some(false), ids: vec![], mine: true, bands: vec![String::new()] };
+        assert_eq!(code(ask(eng, reader, open)), "ok");
+    }
+
+    #[test]
+    fn an_empty_pin_name_cannot_remove_the_projects_personal_folds() {
+        let (eng, _dir) = test_engine();
+        let ana = person("ana");
+        open_resolved(&eng, &ana);
+        let before = eng.db.pin_bands("t").unwrap();
+        assert_eq!(before.len(), 1);
+        let removed = ask(&eng, &ana, Request::PinRemove { tree_id: "t".into(), name: String::new() });
+        assert_eq!(eng.db.pin_bands("t").unwrap(), before);
+        assert_eq!(code(removed), "invalid_request");
+    }
+
+    #[test]
+    fn an_appended_band_precedes_resolved_in_both_the_reply_and_the_next_listing() {
+        let (eng, _dir) = test_engine();
+        let ana = person("ana");
+        open_resolved(&eng, &ana);
+        let bands = |op| match ask(&eng, &ana, Request::PinBands { tree_id: "t".into(), ask: op }).data {
+            Some(ResponseData::PinBands(bands)) => bands,
+            other => panic!("expected the project's bands, got {other:?}"),
+        };
+        let added = bands(PinBandAsk::Add { name: "Next".into(), before: None, after: None, folded: false });
+        assert_eq!(added, bands(PinBandAsk::List));
+        assert_eq!(added.iter().map(|b| b.name.as_str()).collect::<Vec<_>>(), ["Next", olo_armada_proto::pin_board::RESOLVED_BAND]);
+    }
+
+    #[test]
+    fn an_unreadable_project_is_not_a_missing_project_when_adding_a_band() {
+        let (eng, _dir) = test_engine();
+        let sql = rusqlite::Connection::open(eng.db.path()).unwrap();
+        assert_eq!(sql.execute("UPDATE trees SET manifest_json = 'bad json' WHERE tree_id = 't'", []).unwrap(), 1);
+        let add = PinBandAsk::Add { name: "Next".into(), before: None, after: None, folded: false };
+        let reply = ask(&eng, &person("ana"), Request::PinBands { tree_id: "t".into(), ask: add });
+        assert_eq!(code(reply), "db_error");
+        assert!(eng.db.pin_bands("t").unwrap().is_empty());
     }
 
     /// Pin `plan` of `site` set with `board`, and nothing else of it but `title`.
