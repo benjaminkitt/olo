@@ -1973,6 +1973,50 @@ mod tests {
         assert_eq!(shell.attached(&replay, &shell.shared()), Some(std::path::PathBuf::from("/var/tmp/olo-said")));
     }
 
+    #[test]
+    fn a_newer_directory_report_wins_after_a_synchronized_title() {
+        let shell = Shell::start("read -r line");
+        let here = super::said::here();
+        assert!(!here.user.is_empty() && !here.host.is_empty(), "the test needs USER and a hostname");
+        let root = super::test_dir::new("terminal-mixed-report-");
+        let first = root.path().join("draft");
+        let last = root.path().join("draft ");
+        std::fs::create_dir(&first).unwrap();
+        std::fs::create_dir(&last).unwrap();
+        let title = format!("\x1b]2;{}@{}:{}\x07", here.user, here.host, first.display());
+        let report = format!("\x1b]7;file://{}%20\x07", first.display());
+        for sync in [false, true] {
+            for directory_last in [false, true] {
+                let (daemon, mut term) = shell.daemon();
+                let mut feed = super::io::Feeder::default();
+                if sync {
+                    feed.feed(&mut term, &daemon, b"\x1b[?2026h", &mut Vec::new());
+                }
+                let (items, expected) = if directory_last { ([&title, &report], &last) } else { ([&report, &title], &first) };
+                for item in items {
+                    for part in item.as_bytes().chunks(3) {
+                        feed.feed(&mut term, &daemon, part, &mut Vec::new());
+                    }
+                }
+                if sync {
+                    assert!(feed.deadline().is_some(), "a directory report ended the synchronized frame");
+                    feed.feed(&mut term, &daemon, b"\x1b[?2026l", &mut Vec::new());
+                }
+                let replay = super::replay_of(&mut term, None, &daemon);
+                assert_eq!(shell.attached(&replay, &shell.shared()).as_ref(), Some(expected), "sync={sync}, directory_last={directory_last}");
+            }
+        }
+        // A later title from this shell still counts. A report from a
+        // different host cannot supersede it, even on timeout.
+        let (daemon, mut term) = shell.daemon();
+        let mut feed = super::io::Feeder::default();
+        let frame = format!("\x1b[?2026h{title}{report}{title}\x1b]7;file://elsewhere.invalid/tmp\x07");
+        feed.feed(&mut term, &daemon, frame.as_bytes(), &mut Vec::new());
+        feed.flush(&mut term, &daemon);
+        let replay = super::replay_of(&mut term, None, &daemon);
+        assert_eq!(shell.attached(&replay, &shell.shared()), Some(first));
+    }
+
     /// A newer title than its OSC 7 (a brush prompt saying it by both, then
     /// by its title): the replay says where it is now, never the older.
     #[test]
