@@ -907,14 +907,30 @@ if [ -n "${ARMADA_LINT_CUT_OFF:-}" ]; then
       echo "armada-lint: b-docs's sockets weren't found in a folder of this daemon's, to cut it off" >&2
     else
       for n in 1 2 3 4; do
-        rm -rf -- "${run:?}"
-        # (Made again, then removed again: the fourth time it is cut off.)
-        if [ "$n" -lt 4 ] && ! given 8 120 test -S "$run/d.sock"; then
+        # Remove both sockets at once. The daemon can replace the first
+        # while rm is still removing the second.
+        if ! gone=$(mktemp -d -- "$run.gone.XXXXXX") || ! mv -T -- "$run" "$gone"; then
+          [ -z "$gone" ] || rmdir -- "$gone"
           unmet=$((unmet + 1))
-          echo "armada-lint: b-docs's sockets weren't made again after removal $n in $held_for, so it isn't cut off" >&2
+          echo "armada-lint: couldn't move b-docs's sockets on removal $n" >&2
           break
         fi
-        sleep 0.5
+        rm -f -- "$gone/d.sock" "$gone/k.sock"
+        rmdir -- "$gone"
+        # Wait for the daemon to finish the repair, or report the cut-off.
+        if ! given 8 120 /usr/bin/python3 -I -c '
+import json, pathlib, subprocess, sys
+oa, folder, turn = sys.argv[1:]
+if turn != "4" and not all((pathlib.Path(folder) / name).is_socket() for name in ("d.sock", "k.sock")):
+    sys.exit(1)
+reply = subprocess.check_output([oa, "agent", "show", "website", "b-docs", "--json"], timeout=8)
+agent = json.loads(reply)["data"]["data"]
+sys.exit(bool(agent.get("cut_off")) != (turn == "4"))
+' "$host/oa" "$run" "$n"; then
+          unmet=$((unmet + 1))
+          echo "armada-lint: b-docs didn't reach the expected state after removal $n in $held_for" >&2
+          break
+        fi
       done
     fi
   fi

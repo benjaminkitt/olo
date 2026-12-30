@@ -9,9 +9,9 @@
 //! 3. `quic-bridge` binds an ephemeral UDP port with an ephemeral FIPS 204 ML-DSA-87
 //!    certificate & CNSA 2.0 `olo_pqc::tls::strict_server_config`, prints a single
 //!    JSON handshake line `{ "port", "cert_sha384", "token", "auth_level" }` to stdout.
-//! 4. Client dials UDP QUIC directly, sends the ephemeral token, and multiplexes
-//!    RPC streams + a live `ServerPush` stream directly into the persistent
-//!    local `olo-armadad` daemon (auto-starting it in-process if needed).
+//! 4. The client sends the token on each QUIC stream. The bridge
+//!    forwards requests and live events through the running daemon’s
+//!    Unix socket.
 
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;

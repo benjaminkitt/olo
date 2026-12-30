@@ -188,7 +188,8 @@ def apps(home):
         ("Token Manager on a host", ["olo-pool"], {"OLO_POOL_DEMO": "moved", "OLO_POOL_DEMO_HOST": "build"}, False),
         # (Made-up results: nothing is connected to.)
         ("Speed Test", ["olo-speedtest"], {"OLO_SPEEDTEST_DEMO": "1"}, False),
-        ("Logs", ["olo-logs"], {}, False),
+        # With no file Logs would read the host account's journal.
+        ("Logs", ["olo-logs", os.path.join(home, "notes.txt")], {}, False),
         # (Made-up people and messages: no phone, no service.)
         ("Phone", ["olo-phone"], {"OLO_PHONE_DEMO": "1"}, False),
         ("Passwords", ["olo-passwords"], {"OLO_PASSWORDS_KEYFILE": os.path.join(home, ".pw-key")}, False),
@@ -203,6 +204,7 @@ def apps(home):
         # a made-up tree: "@armada" starts it, tools/dev/armada-lint. The app has no
         # demo data of its own: what is linted is what a person sees.)
         ("Armada", ["olo-armada"], {"OLO_ARMADA_STATE_DIR": os.path.join(home, ".armada-lint"), "OLO_ARMADA_SOCK": os.path.join(home, ".armada-lint", "armadad.sock"), "@armada": "1"}, False),
+        ("Armada's Helm", ["olo-armada"], {"OLO_ARMADA_STATE_DIR": os.path.join(home, ".armada-lint"), "OLO_ARMADA_SOCK": os.path.join(home, ".armada-lint", "armadad.sock"), "@armada": "1"}, False),
         # (And with an agent cut off from the daemon: its row, the sidebar's line over the
         # agents' list, which gives way to it in a short window, and its item in Activity.)
         ("Armada's Agent Cut Off", ["olo-armada"], {"OLO_ARMADA_STATE_DIR": os.path.join(home, ".armada-lint"), "OLO_ARMADA_SOCK": os.path.join(home, ".armada-lint", "armadad.sock"), "@armada": "cut-off"}, False),
@@ -1878,6 +1880,20 @@ def tiled(name, pid, wid, part):
     return "the tiling hang guard expired while app_server still owed a settled frame"
 
 
+def open_helm(pid):
+    """Use Go > Helm and wait for its return command before reviewing the window."""
+    deadline = Deadline(8, 120, pid)
+    if not (ask_app(pid, {"invoke": "helm"}, bound=deadline) or {}).get("ok"):
+        return "Armada could not open Helm"
+    while True:
+        menus = ask_app(pid, {"menus": True}, bound=deadline) or {}
+        if any(item.get("command") == "project" for item in menus.get("entries", [])):
+            return None
+        if deadline.reached():
+            return "Helm did not offer Go > Project"
+        time.sleep(0.05)
+
+
 def armada_away(name, pid, server, daemon, notes=None, within=40, waited=None):
     """None once Olo Agent Armada is on the host its entry seeded: not on its "Can't Reach"
     page (Try Again, Set Up Host… and Manage Hosts… together, which nothing else shows),
@@ -2207,6 +2223,8 @@ def lint_one(spec, slot, master, screen, scales, show_review, work, all_themes=F
             return 1, 0, lines, 0, None
         notes = []
         away = armada and armada_away(name, pid, server, armada, notes)
+        if not away and app == "Armada's Helm":
+            away = open_helm(pid)
         if away:
             return 1, 0, [f"{app}{where}: not linted: {away}"], 0, None
         if not layers and (unsettled := stand(name, pid, startup_windows(argv))):
