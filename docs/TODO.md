@@ -19822,6 +19822,25 @@ spaces when another filter changes. Four tests, each failing on main
 
 #### Features and enhancements
 
+- **Passwords editor layout and built-in fields** (2026-11-24).
+  Decide which built-in labels and remove buttons to keep on logins
+  and other items. A private key can be removed while the item keeps
+  its public fields. Preserve that case and custom fields.
+  Review the proposal to pin Cancel and Add or Save 16 pt from the
+  bottom of the pane. Let Notes take the space above Tags, down to
+  60 pt, before the form starts to scroll.
+
+- **Rex file transfers and helper compatibility.**
+  - Let Tracker address remote names outside UTF-8 without losing any
+    bytes. Rex currently counts and skips names it cannot represent.
+  - Consider negotiating `fs rename --default-mode` with older helpers.
+    Rex currently requires a matching helper build. If the supported
+    targets ever ship different features, record each target’s file
+    and sync capabilities separately. Both use the same selection today.
+  - For a folder move across filesystems, verify every copied entry
+    against its source before offering to remove the original. Rex
+    currently leaves the original remote folder in place.
+
 - **Activity messages and references.** The agents service can
   forward a shared minder's escalations with `follow --escalations`
   (`ff91be384`, `CAP_ESCALATION`). The Rex desktop follows tabs.
@@ -20126,7 +20145,6 @@ spaces when another filter changes. Four tests, each failing on main
 - **P3 (privacy enhancement follow-up, design review, `apps/phone/src/service.rs:2567,2602,2887-2900` & `apps/chrome/extension/background.js:547`) · Private `Check for Codes` to Phone from an incognito tab:** Phone currently places the reported host in agent-code notifications and appends host/title to `actions.jsonl`, so `#203` keeps incognito `Check for Codes` local to Passwords; add an end-to-end non-persisting private Phone request path if wanted.
 - **P3 (privacy enhancement follow-up, design review, `apps/chrome/extension/background.js:1078-1158`) · Incognito download progress on Deskbar:** `#203` filters `d.incognito` from `tellDownloads`/`tellHeld`/finished notifications so private download URLs never reach native host or notification history; optional future design could show anonymous Deskbar progress with no URL and no notification.
 - **P3 (UX design item, design review, `apps/browser`) · Reload during a stalled initial load could restart the requested address directly:** Today Stop then Reload retries a stalled initial load; consider letting Reload during an initial load restart the requested address in one key as other browsers do (separate behavioral design change).
-- **P3 (deferred from Armada saved pictures FIX 1, code review, `apps/armada/src/picture_window.rs:339-344,372-378`, `crates/kit/src/menu.rs`) · Right-clicking a saved picture whose file was externally deleted shows stale `"Show in Folder"` in the already-open popup:** Because `olo-kit`'s `menu::context_menu` takes a static `Menu` snapshot and right-click must not block on filesystem I/O, an external deletion only flips the button to `"Save"` once the async check finishes; if `olo-kit` gains live item updates for an open popup (or designer prefers a different interaction), update the open popup when `Checked` returns.
 
 - **1Password support across all Olo features
   (issue #131, medium priority, after the upcoming release).** On
@@ -22872,10 +22890,10 @@ spaces when another filter changes. Four tests, each failing on main
   - Opus visual #17 (before this change): "Text used as buttons, in two colours: 'Mark All Read' (grey text in the Unread band) and 'Cleared (0)' (blue text in the status bar). Olo's controls are bevelled buttons and menus; these are web links, and they don't even share a colour role. Move them to Edit ▸ Mark All Read and View ▸ Show Cleared, or make them small bevelled buttons." (With nothing cleared the link is gone now; the kit's `LinkButton` drawn disabled is still a link's blue.)
   - Opus visual #10: "Three button heights for the same actions: toast 19.5pt; Cards 19pt; History row and 'Clear All' 23.5pt. Use one height everywhere: the house 23pt." (Toast and cards keep `Button::small`, the same height in both; a toast of regular buttons doesn't fit two of Screenshot's.)
 - **Agents service follow-ups from the Update 11 reviews.**
-  - If Rex opens a tab but its `session.new_window` reply never
-    arrives, the service still lacks the tab and pane IDs after the
-    30-second timeout. Find a way to verify which start opened the tab
-    before recovering it. A label alone cannot establish ownership.
+  - If the Rex connection closes during a start, both replies
+    disappear or an older server never answers, the agents service
+    can still lack the tab and pane IDs. Recovery needs proof from
+    Rex that this start opened that tab. A label alone is not proof.
   - Decide how to handle a person moving the selection back between
     approval arrows on a CLI that combines redraws.
   - Check directory replacement between the context cleanup check and
@@ -22912,15 +22930,6 @@ spaces when another filter changes. Four tests, each failing on main
   The private examples cover wrapped keys, tall panes and quoted
   legends. Compare the actual box with those examples when a capture
   is available.
-
-- **Rex `files_sock` / `russh` non-critical follow-ups (`astra-fb9dc7fe83` & `astra-27ff885900`, 2026-11-27/28; reviewer's words / Lead-deferred):**
-  - "Close an abandoned open when confirmation arrives" (`vendor/russh/src/client/encrypted.rs:503` channel open leak on cancellation before confirmation; defer until Agent Screens `vendor/russh` lands — pre-`exec` `CloseWhenLetGo` guard arming in `crates/rex/src/ssh.rs` is already done).
-  - "Record the capability per target build and use it on both paths" (`apps/rex/build.rs` global `OLO_REX_LINK_SYNC` vs per-target `fs`/`sync` capability).
-  - Non-UTF-8 remote filenames in `fs list` / `stat` / Tracker `RexPath` (`astra-27ff885900` #8): carry raw/encoded remote entry names instead of lossy UTF-8 so non-UTF-8 entries cannot collide or point at another file.
-  - Lexical `..` normalization in `fs_op::try_resolve_path` vs kernel `..` symlink traversal in `rex-link/src/sync.rs` (`astra-27ff885900` #10): align both paths when traversing `..` through a symlinked directory.
-  - Non-blocking Unix socket `connect()` with bounded timeout in Tracker (`astra-27ff885900` #26): avoid blocking a worker thread if Rex's accept queue stalls.
-  - Rolling-upgrade capability negotiation for `fs rename --default-mode` (`astra-27ff885900` #29): advertise/check `--default-mode` support explicitly when talking to older remote `olo-rex-link` binaries.
-  - Per-entry verified remote removal manifest for cross-filesystem remote directory moves (currently cross-fs remote folder moves copy safely and leave the remote source directory untouched rather than recursively deleting from root-only metadata).
 
 - **Rex server limits (the Host window's tweak): left by its reviews**
   (2026-11-27).
@@ -22994,9 +23003,6 @@ spaces when another filter changes. Four tests, each failing on main
     and the goal clock keeps redrawing.
 - **Minder recovery and compatibility.** Follow up on
   `astra-f26f167d2d` and `astra-1e7b7e0aeb`.
-  - The integration tests for a minder exiting during launch and
-    a lead watching during detachment still rely on fixed delays.
-    Check those sequences with explicit signals.
   - Check the minder Stop labels and the listed workers in the
     Activity demo at each scale.
 
@@ -24346,31 +24352,6 @@ spaces when another filter changes. Four tests, each failing on main
   each command against the stand-in store (never a real account), and
   HACKING's `op` section saying what's supported.
 
-- **Passwords' editor: an item's built-in fields as fixed labels**
-  (Opus's look at the SSH key editor, 2026-11-24, older than it): "The
-  key is what defines an SSH Key item, but its row is built like a
-  user-added field. The name `private key` is in an editable text box,
-  there is a `−` remove button … make it a fixed label, `Private Key:`,
-  in the label column, in the same style as `Title:`. Remove its `−`
-  button. The value field can then run to x 910 like the Title field".
-  The same holds for a login's username and password (1Password's
-  built-in fields can't be renamed or removed): one change for every
-  category's built-in fields. And from its second look: the editor's
-  form scrolls as a whole when it outgrows the pane, its fields 14
-  points narrower for the scroller and its Cancel and Add cut off at the
-  foot ("Pin Cancel/Add to the pane's bottom with a 16 pt margin … Make
-  the Notes text box the part that stretches: it takes whatever height
-  is left between the Notes heading and Tags, with a 60 pt minimum …
-  Show a scroller only when Notes would go below 60 pt"); and the list
-  keeps the item chosen before New Item highlighted while the new one is
-  made ("clear the list's selection while New Item's form is open, or
-  show no highlight in the list until the item is added").
-  And from the look at its Files section (2026-11-24): after a Save
-  panel closes, the list "is drawn in the paler, unfocused selection
-  colour, but the list still has its blue focus ring … When the Save
-  panel closes, give focus back to whatever had it, and draw the
-  selection to match"; and its rows (a field's, a file's) take no
-  keyboard focus, though a click on one acts.
 
 - **Antigravity background tasks after a turn.** Status reports
   `waiting_on: own_run` when the footer lists running tasks. Decide
@@ -33067,6 +33048,45 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Rex file paths and canceled connections.**~~ Rex closes an
+  abandoned SSH channel when its confirmation arrives (`36213bf99`).
+  Tracker bounds the wait for a Rex connection and lets Stop interrupt
+  it (`2d0ceccd4`, `94f301216`). The host resolves links before
+  stepping to a parent directory. Tracker, Quick Look and the desktop
+  bridge preserve those steps. Folder view keeps unresolved parents
+  out of lists of child folders. A file name that cannot be represented
+  in a Rex address is counted and skipped. A literal replacement
+  character stays accessible. A folder named `~` under home keeps its
+  own title. Checks covered two files that used to share one address,
+  two different files above a directory link, older host replies and
+  the root and nested folders at five display scales.
+  See `e0def69e7`.
+- ~~**A tab opens but Rex loses its reply.**~~ With Rex API revision
+  26 the agents service gives each start a fresh key. If the reply
+  takes a second it can ask once more on the same connection and
+  keep the confirmed tab and pane IDs. Both replies share the
+  original 30-second deadline. An older server gets one request.
+  When neither answer establishes what happened, `olo agent start`
+  asks the caller to check the session before trying again.
+- ~~**Minder launch and detachment tests.**~~ The tests wait for the
+  new worker or minder to start before they interrupt the assignment.
+  The lead detaches a worker after the service accepts the watch.
+  See `4dadb74fa`.
+- ~~**Keyboard focus in Passwords.**~~ Tab reaches an item’s fields and
+  the attachments stored on this computer. Space copies a field.
+  Return opens a link or the Save panel for a file. Cancel takes the
+  keyboard back to the file. A pointer click leaves the item list’s
+  focus and selection color intact. New Item clears the old highlight
+  until the editor closes. The SSH key editor keeps the private key’s
+  required name. The key and title line up, and the examples for the
+  title and tags follow the display language.
+  See `77153a7fd`.
+- ~~**Armada’s saved-picture menu.**~~ If another program removes
+  a saved picture, the file check dismisses the old Show in Folder
+  menu. The picture window offers Save. An unchanged result leaves
+  the menu open, and a late result cannot dismiss a newer popup.
+  See `a6ceec429`.
 
 - ~~**American English throughout Olo.**~~ Olo uses Color,
   Canceled and the same American spellings in menus, installer
