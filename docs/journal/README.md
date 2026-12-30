@@ -6,6 +6,38 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-29
 
+### Whole dots in an idle password field
+
+*17:59*
+
+The long value in Masked ends on the same dot as the 35-dot reference. Editing still scrolls through the entire value.
+
+![Whole dots in an idle password field](2026-12-29/175906-whole-dots-in-an-idle-password-field.png)
+
+### After a Rex service update
+
+*17:59*
+
+The saved limits are out of date. You can apply them again or use Put Back to remove the override.
+
+![After a Rex service update](2026-12-29/175906-after-a-rex-service-update.png)
+
+### Replacing a sign-in with a reset pending
+
+*17:59*
+
+The question identifies the account and names the request that Replace would discard.
+
+![Replacing a sign-in with a reset pending](2026-12-29/175906-replacing-a-sign-in-with-a-reset-pending.png)
+
+### An unanswered reset before account removal
+
+*17:59*
+
+Token Manager explains what happens to the request. Cancel keeps both the account and the request.
+
+![An unanswered reset before account removal](2026-12-29/175906-an-unanswered-reset-before-account-removal.png)
+
 ### Moving a fixed panel
 
 *17:43*
