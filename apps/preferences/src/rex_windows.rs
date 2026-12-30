@@ -111,13 +111,23 @@ pub fn app_gone() {
     MOVE.tell(|| MoveMsg::Gone);
 }
 
+const OTHER_RELEASE: &str = "Olo Rex Client and Preferences are of different releases. Quit both and open them again.";
+
+fn problem(page: Page) -> Option<String> {
+    match rex_live::said(page) {
+        Some(rex_live::Said::Problem(title, _)) if title == "not understood" => Some(words::tr(OTHER_RELEASE).into()),
+        Some(rex_live::Said::Problem(title, why)) => Some(why.unwrap_or(title)),
+        _ => None,
+    }
+}
+
 /// Why a window has no page to draw: the app hasn't answered yet, isn't
 /// running, or is of another build than this window. `needs`: what the
 /// app does for this window, said where none runs.
 fn no_page(other: bool, page: Page, needs: &'static str) -> Element {
     let p = theme::palette();
     let why = if other || rex_live::from_before(page) {
-        "Olo Rex Client and Preferences are of different releases. Quit both and open them again."
+        OTHER_RELEASE
     } else if !rex_live::there() && rex_live::otalk() {
         rex_live::REOPEN
     } else if !rex_live::there() {
@@ -233,6 +243,7 @@ impl View for AccountWindow {
             Of::Said(page) => div().w_full().bg(style::c(theme::palette().panel_background)).child(account_panel::render_account_panel(
                 &page.stands,
                 &page.shown,
+                problem(Page::Account),
                 cx.msg_with(|what: &AccountDo| AccountMsg::Do(what.clone())),
             )),
             said => no_page(matches!(said, Of::Other), Page::Account, "Olo Rex Client isn’t running. It asks the host how its account stands: open it, and this fills in."),
@@ -593,13 +604,7 @@ impl View for ReposWindow {
             to_clone,
             set_up_only,
             failed_line,
-            match rex_live::said(Page::Repos) {
-                Some(rex_live::Said::Problem(title, _)) if title == "not understood" => {
-                    Some(words::tr("Olo Rex Client and Preferences are of different releases. Quit both and open them again.").into())
-                }
-                Some(rex_live::Said::Problem(title, why)) => Some(why.unwrap_or(title)),
-                _ => None,
-            },
+            problem(Page::Repos),
             cx.msg_with(|_: &()| ReposMsg::Chosen),
             cx.msg_with(move |what: &ReposDo| ReposMsg::Do(what.clone(), shown.key.clone())),
         ))
@@ -729,7 +734,7 @@ impl View for RepoForm {
                     return;
                 }
                 let Of::Said(page) = rex_live::repos() else {
-                    self.problem = Some(words::tr("Olo Rex Client isn’t running").into());
+                    self.problem = Some(rex_live::disconnected());
                     cx.invalidate();
                     return;
                 };

@@ -404,7 +404,7 @@ fn lamp(lamp: Lamp) -> Element {
     }
 }
 
-pub fn render_account_panel(host: &HostStands, shown: &Shown, on_do: impl Fn(&AccountDo, &mut WindowCx) + 'static) -> Element {
+pub fn render_account_panel(host: &HostStands, shown: &Shown, problem: Option<String>, on_do: impl Fn(&AccountDo, &mut WindowCx) + 'static) -> Element {
     let on_do: Rc<dyn Fn(&AccountDo, &mut WindowCx)> = Rc::new(on_do);
     // (One width for the window's buttons: one column down its right,
     // and the foot's two at its two edges.)
@@ -640,7 +640,13 @@ pub fn render_account_panel(host: &HostStands, shown: &Shown, on_do: impl Fn(&Ac
         })
         .child(div().flex_1())
         .child(lead);
-    page.push(div().w_full().flex().flex_col().gap(px(m::SPACING)).child(separator()).child(foot).into_element());
+    // A refusal before work starts belongs to the whole request.
+    // Keep the permissions and the buttons in place above it.
+    let refusal = problem.map(|text| {
+        let p = olo_kit::theme::palette();
+        StringView::new(text).small(true).color(style::c(olo_theme::readable(p.failure, p.panel_background, 5.5))).wrap(true)
+    });
+    page.push(div().w_full().flex().flex_col().gap(px(m::SPACING)).child(separator()).child(foot).children(refusal).into_element());
 
     div().w_full().flex().flex_col().gap(px(m::SPACING + m::TIGHT)).p(px(m::WINDOW_INSET)).children(page)
 }

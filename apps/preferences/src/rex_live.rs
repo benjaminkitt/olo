@@ -168,6 +168,10 @@ pub(crate) fn otalk() -> bool {
 
 pub(crate) const REOPEN: &str = "Reopen Olo Rex Client (otalk) with the same profile to reconnect this window.";
 
+pub(super) fn disconnected() -> String {
+    olo_kit::words::tr(if otalk() { REOPEN } else { "Olo Rex Client isn’t running" }).to_owned()
+}
+
 fn live() -> olo_sync::MutexGuard<'static, Live> {
     LIVE.get_or_init(|| {
         let mut live = Live::default();
@@ -373,7 +377,7 @@ fn gone(epoch: u64) {
         // again of one that comes back. A move is the app's to show again:
         // its window closes with the server's.)
         if let Some((id, form)) = live.saving_repo.take() {
-            form.send(crate::rex_windows::RepoFormMsg::Answered(id, Some(olo_kit::words::tr("Olo Rex Client isn’t running").into())));
+            form.send(crate::rex_windows::RepoFormMsg::Answered(id, Some(disconnected())));
         }
         *live = Live {
             epoch: live.epoch,
@@ -676,7 +680,7 @@ pub fn window_closed(page: Page) {
         return;
     }
     match page {
-        Page::Account => (live.account, live.account_asked, live.account_request) = (Of::Nothing, None, None),
+        Page::Account => select_account(&mut live, None),
         Page::Carry => (live.carry, live.carry_asked) = (Of::Nothing, None),
         Page::Setup => live.setup = Of::Nothing,
         Page::Move => (live.moving, live.move_asked) = (Of::Nothing, None),
@@ -732,13 +736,22 @@ pub fn account() -> Of<olo_rex_panels::account::Page> {
     live().account.clone()
 }
 
+// A refresh keeps the last refusal. A different account cannot
+// inherit the message or any reply that is still on its way.
+fn select_account(live: &mut Live, key: Option<&str>) {
+    if live.account_asked.as_deref() != key || key.is_none() {
+        live.account = Of::Nothing;
+        live.account_asked = key.map(str::to_owned);
+        live.account_request = None;
+        live.said.remove(&Page::Account);
+        live.asks.retain(|_, page| *page != Page::Account);
+    }
+}
+
 /// The host whose account its window is of from now.
 pub fn show_account(key: &str) {
     let mut live = live();
-    if live.account_asked.as_deref() != Some(key) {
-        live.account = Of::Nothing;
-    }
-    live.account_asked = Some(key.to_owned());
+    select_account(&mut live, Some(key));
     if live.demo.is_some() {
         live.account = live.demo_windows.pages.account.get(&live.demo_windows.account).cloned().map_or(Of::Nothing, |page| Of::Said(Box::new(page)));
         return;
@@ -829,13 +842,13 @@ pub fn save_repo(repos: Vec<olo_rex_client::repos::Repo>, form: olo_kit::Messeng
             page.repos = repos;
             return Ok(None);
         }
-        return Err(olo_kit::words::tr("Olo Rex Client isn’t running").into());
+        return Err(disconnected());
     }
     let list = serde_json::to_value(ReposAsk::Set(repos)).map_err(|_| olo_kit::words::tr("Couldn’t keep the repositories").to_owned())?;
     live.next += 1;
     let id = live.next;
     if !live.client.as_ref().is_some_and(|client| client.say(&Ask::Do { id, what: Do::Repos(list) })) {
-        return Err(olo_kit::words::tr("Olo Rex Client isn’t running").into());
+        return Err(disconnected());
     }
     live.saving_repo = Some((id, form));
     Ok(Some(id))
@@ -958,6 +971,9 @@ pub fn ask(page: Page, what: Do) {
     let id = live.next;
     live.said.remove(&page);
     live.taken.retain(|taken| *taken != page);
+    if page == Page::Account {
+        live.asks.retain(|_, previous| *previous != Page::Account);
+    }
     if live.asks.len() >= 64 {
         let oldest = live.asks.keys().copied().min();
         if let Some(oldest) = oldest {
@@ -967,8 +983,7 @@ pub fn ask(page: Page, what: Do) {
     live.asks.insert(id, page);
     let sent = live.client.as_ref().is_some_and(|client| client.say(&Ask::Do { id, what }));
     if !sent {
-        let why = if otalk() { REOPEN } else { "Olo Rex Client isn’t running" };
-        live.said.insert(page, Said::Problem(olo_kit::words::tr(why).into(), None));
+        live.said.insert(page, Said::Problem(disconnected(), None));
     }
 }
 
@@ -1741,12 +1756,10 @@ mod tests {
         assert!(matches!(backup_restore(), Of::Said(r) if r.host_name == "Updated"));
     }
 
-    #[test]
-    fn a_refused_repository_stays_in_the_form_until_rex_accepts_the_retry() {
+    fn private_rex_window() -> Option<(olo_kit::lint::Lint, super::Client, impl FnMut() -> super::Ask)> {
         use super::*;
-        use crate::rex_windows::{RepoForm, RepoFormMsg, repo_form_options};
-        use olo_kit::{KeyDownEvent, Keystroke, lint};
-        use std::{io::BufRead, os::unix::net::UnixListener, sync::mpsc, time::Duration};
+        use olo_kit::lint;
+        use std::{io::BufRead, os::unix::net::UnixListener};
 
         let mut profile = None;
         if lint::own_program_with(std::thread::current().name().unwrap(), |cmd| {
@@ -1757,16 +1770,97 @@ mod tests {
                 .env("TMPDIR", root)
                 .env("XDG_RUNTIME_DIR", root)
                 .env("OLO_SOCKET", root.join("no-display"))
+                .env("OLO_REX_MANAGE_SOCK", root.join("no-rex"))
                 .env("OLO_PREFS_DEMO_REX", "ordinary")
                 .env("OLO_LANGUAGE", "en")
                 .env("OLO_DATA", std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data"));
         })
         .is_some()
         {
-            return;
+            return None;
         }
-        let _lint = lint::Lint::new();
+        let lint = lint::Lint::new();
         crate::set_for_tests(crate::lint::fresh_prefs());
+        let path = std::env::current_dir().unwrap().join("save.sock");
+        let listener = UnixListener::bind(&path).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let client = Client::connect_at(&path, |_| {}, || {}).unwrap();
+        let (peer, _) = listener.accept().unwrap();
+        peer.set_read_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
+        let mut asks = std::io::BufReader::new(peer).lines();
+        Some((lint, client, move || serde_json::from_str(&asks.next().unwrap().unwrap()).unwrap()))
+    }
+
+    // A wrapped refusal can make the dialog taller. Read its controls
+    // after the headless display has applied that size.
+    fn settled_nodes<V: olo_kit::View>(window: &olo_kit::WindowHandle<V>) -> Vec<olo_kit_base::commands::UiNode> {
+        olo_kit::lint::settle(window);
+        olo_kit::lint::nodes(window)
+    }
+
+    #[test]
+    fn a_setup_refusal_stays_with_the_requested_account() {
+        use super::*;
+        use crate::rex_windows::{AccountMsg, AccountWindow, account_options};
+        use olo_kit::{lint, point, px};
+
+        let Some((_lint, client, mut next)) = private_rex_window() else { return };
+        made_up_state(Page::Account, "new");
+        let window = olo_kit::open_window(account_options(), |cx| AccountWindow::of("dev-box", cx));
+        let setup = || {
+            let nodes = settled_nodes(&window);
+            let button = nodes.iter().find(|n| n.role == "Button" && n.enabled && !n.offscreen && n.name.as_deref().is_some_and(|s| s.starts_with("Set Up "))).expect("Set Up");
+            point(px(button.x + button.width / 2.), px(button.y + button.height / 2.))
+        };
+        let at = setup();
+        let Of::Said(mut page) = account() else { panic!("expected the demo account") };
+        let epoch = {
+            let mut live = live();
+            assert_eq!(live.demo.take(), Some(true));
+            live.client = Some(client);
+            live.epoch
+        };
+        let mut submit = || {
+            lint::drawn(&window, move |cx| cx.headless_click(at)).recv_timeout(lint::DRAWN_GUARD).unwrap();
+            let Ask::Do { id, what: Do::Account(value) } = next() else { panic!("expected Account") };
+            assert!(matches!(serde_json::from_value(value), Ok(AccountDo::RunOn { host, items }) if host == "dev-box" && !items.is_empty()));
+            id
+        };
+        let visible = |message: &'static str| {
+            window.messenger().send(AccountMsg::Changed);
+            settled_nodes(&window).iter().any(|n| !n.offscreen && n.name.as_deref() == Some(message))
+        };
+        const CHANGED: &str = "The host or its connection changed. Choose the host again.";
+        let first = submit();
+        heard(epoch, Tell::Failed { id: first, title: CHANGED.into(), why: None });
+        heard(epoch, Tell::Account(serde_json::to_value(&page).unwrap()));
+        assert!(visible(CHANGED));
+        assert_eq!(setup(), at, "a refusal moved Set Up under the pointer");
+        let retry = submit();
+        assert!(!visible(CHANGED));
+        heard(epoch, Tell::Failed { id: retry, title: "not understood".into(), why: Some("unknown variant".into()) });
+        heard(epoch, Tell::Failed { id: first, title: CHANGED.into(), why: None });
+        const OTHER_RELEASE: &str = "Olo Rex Client and Preferences are of different releases. Quit both and open them again.";
+        assert!(visible(OTHER_RELEASE));
+
+        let pending = submit();
+        show_account("other");
+        page.shown.key = "other".into();
+        heard(epoch, Tell::Account(serde_json::to_value(page).unwrap()));
+        heard(epoch, Tell::Failed { id: pending, title: CHANGED.into(), why: None });
+        assert!(!visible(CHANGED) && !visible(OTHER_RELEASE));
+        window.close();
+    }
+
+    #[test]
+    fn a_refused_repository_stays_in_the_form_until_rex_accepts_the_retry() {
+        use super::*;
+        use crate::rex_windows::{RepoForm, RepoFormMsg, repo_form_options};
+        use olo_kit::{KeyDownEvent, Keystroke, lint};
+        use std::{sync::mpsc, time::Duration};
+
+        let Some((_lint, client, mut next)) = private_rex_window() else { return };
+        set_profile(olo_rex_manage::Profile::Otalk(71));
         let window = olo_kit::open_window(repo_form_options(), |cx| RepoForm::made_up(None, cx));
         const URL: &str = "git@example.invalid:personal/work.git";
         const WAIT: Duration = Duration::from_secs(5);
@@ -1774,15 +1868,6 @@ mod tests {
         lint::drawn(&window, move |cx| cx.headless_key_event(KeyDownEvent { keystroke: key, is_held: false })).recv_timeout(WAIT).unwrap();
         let typed = |cx: &mut olo_kit::WindowCx| olo_kit::agent::tree(cx).nodes.iter().any(|n| n.role == "TextInput" && n.value.as_deref() == Some(URL));
         assert!(lint::drawn(&window, typed));
-        // Keep the demo's list. The only client is connected to this
-        // private socket, so the form can submit without a Rex service.
-        let path = std::env::current_dir().unwrap().join("save.sock");
-        let listener = UnixListener::bind(&path).unwrap();
-        listener.set_nonblocking(true).unwrap();
-        let client = Client::connect_at(&path, |_| {}, || {}).unwrap();
-        let (peer, _) = listener.accept().unwrap();
-        peer.set_read_timeout(Some(WAIT)).unwrap();
-        let mut asks = std::io::BufReader::new(peer).lines();
         let epoch = {
             let mut live = live();
             assert_eq!(live.demo.take(), Some(true));
@@ -1791,7 +1876,7 @@ mod tests {
         };
         let mut submit = || {
             window.messenger().send(RepoFormMsg::Done(true));
-            let Ask::Do { id, what: Do::Repos(value) } = serde_json::from_str(&asks.next().unwrap().unwrap()).unwrap() else { panic!("expected Set") };
+            let Ask::Do { id, what: Do::Repos(value) } = next() else { panic!("expected Set") };
             let ReposAsk::Set(repos) = serde_json::from_value(value).unwrap() else { panic!("expected a repository list") };
             assert_eq!(repos.last().unwrap().url, URL);
             id
@@ -1802,17 +1887,22 @@ mod tests {
             assert_eq!(rx.recv_timeout(WAIT), Ok(true), "the form closed or discarded the repository");
         };
         let buttons = || {
-            lint::drawn(&window, |cx| {
-                let nodes = olo_kit::agent::tree(cx).nodes;
-                let positions = ["Cancel", "Add"].map(|name| {
-                    let button = nodes.iter().find(|n| n.role == "Button" && n.name.as_deref() == Some(name)).unwrap();
-                    (button.x, button.y)
-                });
-                let saving = nodes.iter().any(|n| n.name.as_deref() == Some("Saving…"));
-                (positions, saving)
-            })
+            let nodes = settled_nodes(&window);
+            let positions = ["Cancel", "Add"].map(|name| {
+                let button = nodes.iter().find(|n| n.role == "Button" && n.name.as_deref() == Some(name)).unwrap();
+                (button.x, button.y)
+            });
+            let saving = nodes.iter().any(|n| n.name.as_deref() == Some("Saving…"));
+            (positions, saving)
         };
         let before = buttons();
+        // If this profile goes away, opening the desktop client would
+        // leave the form disconnected.
+        let client = live().client.take();
+        window.messenger().send(RepoFormMsg::Done(true));
+        assert!(settled_nodes(&window).iter().any(|n| !n.offscreen && n.name.as_deref() == Some(REOPEN)));
+        still_typed();
+        live().client = client;
         let first = submit();
         let waiting = buttons();
         heard(epoch, Tell::Failed { id: first, title: "Couldn’t keep the repositories".into(), why: Some("Choose another folder".into()) });
