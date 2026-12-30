@@ -240,8 +240,14 @@ pub(super) struct Shared {
     /// A token request handed to the compositor where its input occurred.
     token_origins: HashMap<u32, LaunchInput>,
     /// Buffers waiting for an activation to name the compositor and
-    /// workspace. Requests on other windows keep moving.
-    awaiting_picture: HashMap<u32, VecDeque<Msg>>,
+    /// workspace. Requests on other windows keep moving; those on a buffer
+    /// or a region a waiting request names wait behind it (`dispatch`).
+    /// One queue, in the program's order: windows can share a region.
+    awaiting_picture: VecDeque<Msg>,
+    /// The surfaces with requests there.
+    awaiting_surfaces: HashSet<u32>,
+    /// Every object the requests in `awaiting_picture` name.
+    awaiting_names: HashSet<u32>,
     pictured_launches: HashSet<u32>,
 }
 
@@ -905,7 +911,7 @@ impl Client {
 
     /// Requests of the program's waiting to be handed out.
     pub fn held_back(&self) -> usize {
-        self.shared.inbox.len() + self.shared.awaiting_picture.values().map(VecDeque::len).sum::<usize>()
+        self.shared.inbox.len() + self.shared.awaiting_picture.len()
     }
 
     /// Time until a launch expires while a buffer is waiting.
@@ -913,7 +919,9 @@ impl Client {
         if self.shared.awaiting_picture.is_empty() || !self.ready() {
             return None;
         }
-        self.shared.launches.iter().map(|launch| launch.expires.saturating_duration_since(Instant::now())).min()
+        // (With no launch left, the last one expired just after `settle`
+        // looked: nothing else would wake the proxy to send the picture.)
+        self.shared.launches.iter().map(|launch| launch.expires.saturating_duration_since(Instant::now())).min().or(Some(Duration::ZERO))
     }
 
     /// Say what the app_servers said, hand out what the program asked
@@ -932,7 +940,7 @@ impl Client {
                 break;
             }
             if !self.shared.awaiting_picture.is_empty() {
-                let ready: Vec<_> = self.shared.awaiting_picture.keys().copied().filter(|s| !self.could_launch_elsewhere(*s)).collect();
+                let ready: Vec<_> = self.shared.awaiting_surfaces.iter().copied().filter(|s| !self.could_launch_elsewhere(*s)).collect();
                 for surface in ready {
                     self.unhold_picture(surface);
                 }
@@ -1017,17 +1025,24 @@ impl Client {
                 self.shared.pictured_launches.remove(&msg.id);
                 // An unseen window can close while a launch is pending. Let
                 // the compositor dispose of its queued callbacks and buffer.
-                if let Some(mut waiting) = self.shared.awaiting_picture.remove(&msg.id) {
-                    waiting.retain(|m| iface.requests[m.op as usize].name != "commit");
-                    self.shared.pictured_launches.insert(msg.id);
+                if self.shared.awaiting_surfaces.contains(&msg.id) {
+                    self.shared.awaiting_picture.retain(|m| m.id != msg.id || iface.requests[m.op as usize].name != "commit");
+                    let surface = msg.id;
                     self.shared.inbox.push_front(msg);
-                    self.prepend(waiting);
+                    self.unhold_picture(surface);
                     return;
                 }
-            } else if self.shared.awaiting_picture.contains_key(&msg.id) || (desc.name == "attach" && msg.uint(0) != 0 && self.could_launch_elsewhere(msg.id)) {
-                self.shared.awaiting_picture.entry(msg.id).or_default().push_back(msg);
+            } else if self.shared.awaiting_surfaces.contains(&msg.id) || (desc.name == "attach" && msg.uint(0) != 0 && self.could_launch_elsewhere(msg.id)) {
+                self.shared.awaiting_surfaces.insert(msg.id);
+                self.hold(msg);
                 return;
             }
+        } else if matches!(iface.name, "wl_buffer" | "wl_region") && self.shared.awaiting_names.contains(&msg.id) {
+            // A waiting request names this buffer or region: destroyed now,
+            // its id could be another object's by the time that request is
+            // sent, and a region changed now would change what was set.
+            self.hold(msg);
+            return;
         }
         let child = msg.new_id().and_then(|n| self.shared.kinds.get(&n).copied());
         if msg.id >= SERVER_START && desc.is_destructor {
@@ -1089,15 +1104,22 @@ impl Client {
         (role.iface.name == "xdg_toplevel" && !has_parent && s.current.buffer.is_none_or(|b| b == 0)).then_some(o.seq)
     }
 
-    fn prepend(&mut self, mut messages: VecDeque<Msg>) {
-        messages.append(&mut self.shared.inbox);
-        self.shared.inbox = messages;
+    /// This request waits for a new window's launch.
+    fn hold(&mut self, msg: Msg) {
+        self.shared.awaiting_names.extend(msg.args.iter().filter_map(|a| if let Arg::Object(o) = a { Some(*o) } else { None }));
+        self.shared.awaiting_picture.push_back(msg);
     }
 
+    /// This window waits no longer. Everything waiting is handed out again
+    /// in the program's order: what still has to wait does so again.
     fn unhold_picture(&mut self, surface: u32) {
         self.shared.pictured_launches.insert(surface);
-        if let Some(waiting) = self.shared.awaiting_picture.remove(&surface) {
-            self.prepend(waiting);
+        if self.shared.awaiting_surfaces.contains(&surface) {
+            self.shared.awaiting_surfaces.clear();
+            self.shared.awaiting_names.clear();
+            let mut waiting = std::mem::take(&mut self.shared.awaiting_picture);
+            waiting.append(&mut self.shared.inbox);
+            self.shared.inbox = waiting;
         }
     }
 
@@ -2011,6 +2033,113 @@ mod tests {
         let activation = new_screen.log.iter().position(|(_, _, name, msg)| *name == "activate" && msg.str(0) == b"screen-launch").unwrap();
         let first = new_screen.log.iter().position(|(id, _, name, _)| *name == "attach" && *id == dest).unwrap();
         assert!(activation < first);
+    }
+
+    #[test]
+    fn waiting_windows_that_share_a_region_are_sent_in_order() {
+        // The token names one of two waiting windows, either of them; with
+        // no launch left, the other goes on as well.
+        for named in [15, 18] {
+            let mut rig = Rig::new(1);
+            let (comp, wm, pool, surf, xdg, tl, buf) = (rig.kinds[&3], rig.kinds[&5], rig.kinds[&9], rig.kinds[&10], rig.kinds[&11], rig.kinds[&12], rig.kinds[&13]);
+            let reg = comp.requests[request(comp, "create_region") as usize].child_interface.unwrap();
+            let activation = ifs::global(b"xdg_activation_v1").unwrap();
+            rig.kinds.extend([(14, activation), (21, buf), (22, buf), (23, reg)]);
+            let bind = vec![Arg::Uint(6), Arg::Str(Some(b"xdg_activation_v1".to_vec())), Arg::Uint(1), Arg::NewId(14)];
+            rig.down.send(Msg::new(2, request(rig.kinds[&2], "bind"), bind));
+            flush_and_read(&mut rig.client, &mut rig.down, &mut [&mut rig.srv1]);
+            rig.client.register_launch(b"launch".to_vec(), None).unwrap();
+            for s in [15, 18] {
+                rig.kinds.extend([(s, surf), (s + 1, xdg), (s + 2, tl)]);
+                rig.down.send(Msg::new(3, request(comp, "create_surface"), vec![Arg::NewId(s)]));
+                rig.down.send(Msg::new(5, request(wm, "get_xdg_surface"), vec![Arg::NewId(s + 1), Arg::Object(s)]));
+                rig.down.send(Msg::new(s + 1, request(xdg, "get_toplevel"), vec![Arg::NewId(s + 2)]));
+                rig.down.send(Msg::new(s, request(surf, "commit"), vec![]));
+            }
+            flush_and_read(&mut rig.client, &mut rig.down, &mut [&mut rig.srv1]);
+            let events = drain_down(&mut rig.down, &rig.kinds);
+            for s in [15, 18] {
+                let serial = events.iter().find(|e| e.0 == s + 1 && e.2 == "configure").unwrap().3.uint(0);
+                rig.down.send(Msg::new(s + 1, request(xdg, "ack_configure"), vec![Arg::Uint(serial)]));
+            }
+            for b in [21, 22] {
+                rig.down.send(Msg::new(9, request(pool, "create_buffer"), vec![Arg::NewId(b), Arg::Int(0), Arg::Int(8), Arg::Int(8), Arg::Int(32), Arg::Uint(0)]));
+            }
+            rig.down.send(Msg::new(3, request(comp, "create_region"), vec![Arg::NewId(23)]));
+            for (s, b) in [(15, 21), (18, 22)] {
+                rig.down.send(Msg::new(s, request(surf, "attach"), vec![Arg::Object(b), Arg::Int(0), Arg::Int(0)]));
+                rig.down.send(Msg::new(s, request(surf, "set_opaque_region"), vec![Arg::Object(23)]));
+                rig.down.send(Msg::new(s, request(surf, "commit"), vec![]));
+            }
+            rig.down.send(Msg::new(23, request(reg, "destroy"), vec![]));
+            flush_and_read(&mut rig.client, &mut rig.down, &mut [&mut rig.srv1]);
+            assert!([15, 18].iter().all(|s| !rig.srv1.attached.contains_key(s)), "both pictures wait for the launch");
+
+            rig.srv1.log.clear();
+            rig.down.send(Msg::new(14, request(activation, "activate"), vec![Arg::Str(Some(b"launch".to_vec())), Arg::Object(named)]));
+            for _ in 0..2 {
+                flush_and_read(&mut rig.client, &mut rig.down, &mut [&mut rig.srv1]);
+            }
+            let sent: Vec<_> = rig.srv1.log.iter().filter(|(id, ..)| [15, 18, 23].contains(id)).map(|&(id, _, name, _)| (id, name)).collect();
+            let window = |s| [(s, "attach"), (s, "set_opaque_region"), (s, "commit")];
+            assert_eq!(sent, [&window(15)[..], &window(18), &[(23, "destroy")]].concat(), "the token named {named}");
+        }
+    }
+
+    /// A new window's first picture can wait for its launch while the
+    /// program goes on. The regions and buffers the waiting requests name
+    /// must last until then: Chrome destroys a region as soon as it has set
+    /// it, and gave the freed id to a buffer. `set_opaque_region` then named
+    /// a `wl_buffer`, which app_server ends the program for. What the
+    /// program makes meanwhile takes ids past the waiting frame callback's,
+    /// which app_server refuses unless the gap is filled.
+    #[test]
+    fn a_waiting_picture_keeps_its_buffer_region_and_callback_ids() {
+        let mut rig = Rig::new(1);
+        let (comp, wm, pool, surf, xdg, tl, buf) = (rig.kinds[&3], rig.kinds[&5], rig.kinds[&9], rig.kinds[&10], rig.kinds[&11], rig.kinds[&12], rig.kinds[&13]);
+        let reg = comp.requests[request(comp, "create_region") as usize].child_interface.unwrap();
+        let callback = ifs::display().requests[0].child_interface.unwrap();
+        rig.client.register_launch(b"launch".to_vec(), None).unwrap();
+        // Surface 14 with its xdg_surface and toplevel, buffer 17, opaque
+        // region 18, frame callback 19, and a region (20) made after them.
+        rig.kinds.extend([(14, surf), (15, xdg), (16, tl), (17, buf), (18, reg), (19, callback), (20, reg)]);
+        rig.down.send(Msg::new(3, request(comp, "create_surface"), vec![Arg::NewId(14)]));
+        rig.down.send(Msg::new(5, request(wm, "get_xdg_surface"), vec![Arg::NewId(15), Arg::Object(14)]));
+        rig.down.send(Msg::new(15, request(xdg, "get_toplevel"), vec![Arg::NewId(16)]));
+        rig.down.send(Msg::new(14, request(surf, "commit"), vec![]));
+        flush_and_read(&mut rig.client, &mut rig.down, &mut [&mut rig.srv1]);
+        let serial = drain_down(&mut rig.down, &rig.kinds).iter().find(|e| e.0 == 15 && e.2 == "configure").unwrap().3.uint(0);
+        rig.srv1.log.clear();
+
+        let rect = |op: &str, w: i32| Msg::new(18, request(reg, op), vec![Arg::Int(0), Arg::Int(0), Arg::Int(w), Arg::Int(8)]);
+        rig.down.send(Msg::new(15, request(xdg, "ack_configure"), vec![Arg::Uint(serial)]));
+        rig.down.send(Msg::new(9, request(pool, "create_buffer"), vec![Arg::NewId(17), Arg::Int(0), Arg::Int(8), Arg::Int(8), Arg::Int(32), Arg::Uint(0)]));
+        rig.down.send(Msg::new(3, request(comp, "create_region"), vec![Arg::NewId(18)]));
+        rig.down.send(rect("add", 8));
+        rig.down.send(Msg::new(14, request(surf, "attach"), vec![Arg::Object(17), Arg::Int(0), Arg::Int(0)]));
+        rig.down.send(Msg::new(14, request(surf, "set_opaque_region"), vec![Arg::Object(18)]));
+        // (A region changed after it was set leaves what was set as it is.)
+        rig.down.send(rect("subtract", 4));
+        rig.down.send(Msg::new(18, request(reg, "destroy"), vec![]));
+        rig.down.send(Msg::new(14, request(surf, "frame"), vec![Arg::NewId(19)]));
+        rig.down.send(Msg::new(14, request(surf, "commit"), vec![]));
+        rig.down.send(Msg::new(17, request(buf, "destroy"), vec![]));
+        rig.down.send(Msg::new(3, request(comp, "create_region"), vec![Arg::NewId(20)]));
+        flush_and_read(&mut rig.client, &mut rig.down, &mut [&mut rig.srv1]);
+        assert!(!rig.srv1.attached.contains_key(&14), "the first picture waits for the launch");
+        let freed = |rig: &mut Rig| drain_down(&mut rig.down, &rig.kinds).iter().filter(|e| e.2 == "delete_id").map(|e| e.3.uint(0)).collect::<Vec<_>>();
+        let early = freed(&mut rig);
+        assert!(early.is_empty(), "the program was given back ids its waiting picture names: {early:?}");
+
+        // The launch ends without naming this window.
+        rig.client.shared.launches.clear();
+        assert_eq!(rig.client.launch_timeout(), Some(Duration::ZERO), "the proxy would sleep with the picture waiting");
+        for _ in 0..2 {
+            flush_and_read(&mut rig.client, &mut rig.down, &mut [&mut rig.srv1]);
+        }
+        let sent: Vec<_> = rig.srv1.log.iter().filter(|(id, ..)| [14, 17, 18].contains(id)).map(|&(id, _, name, _)| (id, name)).collect();
+        assert_eq!(sent, [(18, "add"), (14, "attach"), (14, "set_opaque_region"), (18, "subtract"), (18, "destroy"), (14, "frame"), (14, "commit"), (17, "destroy")]);
+        assert_eq!(freed(&mut rig), [18, 17], "the program gets both ids back, and keeps the callback's");
     }
 
     fn flush_and_read(client: &mut Client, down_peer: &mut Conn, servers: &mut [&mut FakeServer]) {

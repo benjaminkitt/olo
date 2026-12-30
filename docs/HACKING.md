@@ -9088,7 +9088,9 @@ for a 3-second `sleep`.
   window's surface tree and shared globals/seat/regions there, destroys
   the window's objects on the old app_server behind a `wl_display.sync`
   gate, fills any client-id gap left on the main connection before
-  sending a higher new id there, brings newly attached buffers to the
+  sending a higher new id there (a new window's first picture, held for
+  its launch, leaves one too, and what is asked of a buffer or a region
+  that picture names is held behind it), brings newly attached buffers to the
   side from their recipes on first attach, transfers new popups and
   subsurfaces to their parent's connection, and merges pointer and
   keyboard input from all connections onto the program's one `wl_seat`
