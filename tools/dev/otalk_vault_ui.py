@@ -131,16 +131,20 @@ class VaultUi:
         # Protected dialogs intentionally export no button nodes. Verify
         # the owning binary, active title and frame before each real click.
         window = self.window(title, parent=parent)
-        box = window["content"]
-        assert box["width"] > distance and box["height"] > 56
         # Two reviews can put Share at the same point. A new window
         # guards against a second click under a stationary pointer.
         # Approach from inside this dialog and check its owner again.
         wid = window["id"]
         self.s.ipc("synthetic", events=[dict(type="move_on", window=wid, x=8, y=8)])
-        redacted(self.s.menu(tree_after_input=True))
+        after = self.s.menu(tree_after_input=True)
+        redacted(after)
+        assert isinstance(after.get("trees"), list), "The app did not finish processing the pointer move"
+        assert not any(t["surface"] == window["surface"] and t.get("nodes") for t in after["trees"]), "A protected window exposed controls"
         self.s.wait_for_picture(window["surface"], time.monotonic() + 5, title)
-        assert self.window(title, parent=parent, expected=window)["content"] == box
+        # The translated title can arrive a frame before the resized
+        # dialog. Measure only after the compositor has the new picture.
+        box = self.window(title, parent=parent, expected=window)["content"]
+        assert box["width"] > distance and box["height"] > 56
         self.s.ipc("synthetic", events=[
             dict(type="move_on", window=wid, x=box["width"]-distance, y=box["height"]-29),
             dict(type="button_on", window=wid, button=0x110, pressed=True),
@@ -181,6 +185,8 @@ class VaultUi:
         for code, text in (("de", translated), ("en", title)):
             settings = self.s.ipc("get_settings")["settings"]
             self.s.ipc("set_settings", settings=dict(settings, language=code))
+            self.window(text, parent=parent, expected=window)
+            self.s.wait_for_picture(window["surface"], time.monotonic() + 5, text)
             self.window(text, parent=parent, expected=window)
             assert self.stamp() == before, "Changing language wrote to the vault"
 
