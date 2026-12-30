@@ -865,7 +865,7 @@ impl Picker {
         let p = theme::palette();
         let font = style::ui_font(FontWeight::NORMAL);
         let bold = style::ui_font(FontWeight::BOLD);
-        let dim = style::disabled_text(&p);
+        let dim = style::secondary_on(&p, p.document_background);
         // Inside the well's frame, where the lines scroll: what it cuts
         // at its top and foot is scrolled out of sight, as a scroll
         // view's (a group's heading puts the rows half a cell off).
