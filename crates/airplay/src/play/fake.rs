@@ -16,6 +16,7 @@ use std::{
 use ::plist::Value;
 
 use super::{events::request, lists as pl};
+use crate::cast::fake::HANG;
 use crate::pairing::{self, Cipher, Post as _, hap::derive};
 
 pub struct Tv {
@@ -120,7 +121,7 @@ pub(crate) fn fetch(address: &str) -> Option<(Vec<u8>, Vec<u8>, String)> {
     let (host, path) = address.strip_prefix("http://")?.split_once('/')?;
     let get = |range: &str| -> Option<(String, Vec<u8>)> {
         let mut stream = TcpStream::connect(host).ok()?;
-        stream.set_read_timeout(Some(Duration::from_secs(5))).ok()?;
+        stream.set_read_timeout(Some(HANG)).ok()?;
         stream.write_all(format!("GET /{path} HTTP/1.1\r\nHost: {host}\r\n{range}\r\n").as_bytes()).ok()?;
         stream.shutdown(Shutdown::Write).ok()?;
         let mut all = Vec::new();
@@ -139,7 +140,9 @@ pub(crate) fn fetch(address: &str) -> Option<(Vec<u8>, Vec<u8>, String)> {
 
 fn ask_the_time(port: u16) -> bool {
     let Ok(socket) = UdpSocket::bind("127.0.0.1:0") else { return false };
-    let _ = socket.set_read_timeout(Some(Duration::from_secs(2)));
+    if socket.set_read_timeout(Some(HANG)).is_err() {
+        return false;
+    }
     let mut question = [0u8; 32];
     (question[0], question[1]) = (0x80, 0xd2);
     question[24..32].copy_from_slice(&[1, 2, 3, 4, 5, 6, 7, 8]);

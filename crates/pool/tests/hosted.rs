@@ -616,7 +616,9 @@ async fn a_pool_is_shown_and_managed_over_its_socket() {
     let path = dir.path().join("pool-host.sock");
     let mut saved = Saved::default();
     account(&mut saved, "a", "work@example.com", "secret-refresh", 1);
-    let shared = Shared::new(saved, Some(Store::with_key(dir.path().join("pool.vault"), [3; 32])), Upstreams::fake("http://127.0.0.1:9"), || {});
+    let vault = dir.path().join("pool.vault");
+    let store = || Store::with_key(vault.clone(), [3; 32]);
+    let shared = Shared::new(saved, Some(store()), Upstreams::fake("http://127.0.0.1:9"), || {});
     shared.set_runtime(tokio::runtime::Handle::current());
     host::serve_at(shared.clone(), path.clone()).unwrap();
     let asked = |a: Ask| {
@@ -659,6 +661,15 @@ async fn a_pool_is_shown_and_managed_over_its_socket() {
     shown.show(&seen);
     assert_eq!(shown.snapshot().account("a").map(|a| a.name.clone()).as_deref(), Some("Work Max"));
     assert!(!shown.serves(Provider::Claude));
+
+    drop(watch);
+    // The listener still holds the pool. Finish the queued removal
+    // before its saver can recreate the private directory after cleanup.
+    let removed = tokio::task::block_in_place(|| {
+        shared.keep(Duration::from_secs(20)).unwrap();
+        store().read().unwrap()
+    });
+    assert!(vault.is_file() && removed.accounts.is_empty() && removed.credentials.is_empty(), "the account removal had not reached the private vault");
 }
 
 /// `Ask::Stop` flushes pending vault writes BEFORE retiring `drain`, so

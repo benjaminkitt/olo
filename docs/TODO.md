@@ -19678,7 +19678,7 @@ spaces when another filter changes. Four tests, each failing on main
   lead can already read the whole project.
 - **Rex key labels (P3).** Decide whether sequence hints and the
   key recorder should use the Hyper mark ✦ for Rex’s keys.
-- **P3 · Localization, Flat Icons, Visual Polish, Tooling, and New Test Hygiene / Flakes (`data/words`, `data/themes/flat`, `tools/dev`, workspace tests):** (a) Translate the remaining GUI messages. Keep commands, service diagnostics, app-supplied labels, filenames and host data as supplied; (c) The Jato 0.23 proposals cover `test-threads` measurements and environment hashes across workers. (d) Proposed coverage includes a single button under a Passwords field, outgoing Deskbar signals, all four edges of a Flat page icon, Telegram video length and Screenshot sibling file modes. A window that reconnects can reclaim its place for 60 s (`layout.rs:99`). Check the tests that rely on that limit and revisit the remaining load reports (`apps/rex/src/bridge.rs:1789`, `crates/airplay` `a_film_played_to_its_end`).
+- **P3 · Localization, Flat Icons, Visual Polish, Tooling, and New Test Hygiene / Flakes (`data/words`, `data/themes/flat`, `tools/dev`, workspace tests):** (a) Translate the remaining GUI messages. Keep commands, service diagnostics, app-supplied labels, filenames and host data as supplied; (c) The Jato 0.23 proposals cover `test-threads` measurements and environment hashes across workers. (d) Proposed coverage includes a single button under a Passwords field, outgoing Deskbar signals, all four edges of a Flat page icon, Telegram video length and Screenshot sibling file modes. A window that reconnects can reclaim its place for 60 s (`layout.rs:99`). Check the tests that rely on that limit.
 
 #### Features and enhancements
 
@@ -21362,19 +21362,14 @@ spaces when another filter changes. Four tests, each failing on main
     Lands after ARMADA-HOST-1 D, whose `engine.rs` it meets. Later,
     with ARMADA-HOST-15 C: an Antigravity record naming the agent's
     own rules folder is a stronger witness than its working folder.
-  - [ ] **A Codex agent is said idle at its start screen, and a Return
-    typed then is lost** (seen by builder-3, 2026-12-08, in
-    `own-conversation`: the daemon said Codex idle 0.7 s after its
-    start; the words typed then stood in its field and its Return did
-    nothing). A lead's or a person's message sent in an agent's first
-    second goes the same road, and after ARMADA-HOST-1 D a message
-    typed and not taken is kept and never typed again, so it would
-    stand in the field until a person pressed Return. With
-    ARMADA-HOST-1 C2 (Codex's first start): when Codex is ready to be
-    typed into, read from its screen, and a case that sends at once.
-    builder-3's account, with the screens and times:
-    `/var/tmp/olo-builder-3/h17/codex-first-return.md` (the same
-    build's `oa send` 0.86 s after a start got through, one run).
+  - [x] **The first Return in Codex.** Armada waits for the folder
+    or the agents hint below the field (`c3023afcf`). On a private
+    mock, Codex 0.180.0 took text at the first Idle notice and
+    Return 400 ms later. It also took an immediate Return after
+    a bracketed paste. `oa send` at startup queued the message and
+    delivered it once. A burst of unbracketed text and Return
+    within 3 ms left a multiline draft even in standalone Codex
+    after startup.
     **The lead's own run of `1b13c41ec`, 12:25 to 12:28 UTC:** its
     tests 94 passed, none failed; `own-conversation` live, PASS for
     Codex on the mock and for the real Antigravity, each pair started
@@ -22184,8 +22179,6 @@ spaces when another filter changes. Four tests, each failing on main
     - Tracker, small window (Opus #17): "When only one column fits, let it fill the width with its scroll bar flush right"; "Hide the horizontal scroll bar until a second column opens"; "a minimum window height that shows at least 6 rows".
     - Deskbar (Opus #18, #19): menu shortcuts "with no spaces: "⌥⌘Space", "⌘F3", "⌃⌘Q"" and U+2303 for Control, a separator before "Lock Screen"; the tray's four icons "as 16 pt Olo isometric icons".
     - Small items (Opus #20): "Keyboard Shortcuts" needs its "…"; Display's four pop-ups "all four 112 pt"; Date & Time's 28-pt tab inset to 12; a web-document icon for .html; tone hands "16 pt glyphs in 22 pt squares, on a sunken white strip".
-    - Verify the Emoji Picker’s warm-up sizes in the running window,
-      including later pages and skin tones (Astra #26).
     - Consider showing a card for an unreadable PDF in Viewer, as
       for a damaged picture. It could include the icon, filename,
       reason and Show in Tracker.
@@ -22223,13 +22216,6 @@ spaces when another filter changes. Four tests, each failing on main
   - Decide whether an idle text field should shorten a long value
     with an ellipsis. While someone edits it, the field scrolls
     with the caret.
-- **Left by the Clear All button's code review** (Astra 6.2,
-  `/var/tmp/olo-reviews/astra-caa7a86644/astra-review.md`: its 27 were
-  each answered with a test in the change; not confirmed by a further
-  review, the change having had its two). To try by hand when next
-  there: a Deskbar reload within a receipt's eight seconds (its 13);
-  an older notifications service beside a new Deskbar during an
-  upgrade (its 17: Clear is withheld where cards carry no `instance`).
 - **Inbox hover color.** Decide whether to darken the pale
   background behind a button on a white card. The button's icon
   already darkens when the pointer reaches it.
@@ -22258,7 +22244,7 @@ spaces when another filter changes. Four tests, each failing on main
     decision in the bridge skill.
 
 
-- **Auto Approve on another desktop and pointer input in a chooser.**
+- **Auto Approve and input from another Rex client.**
   A brief Rex command can send a key that the program never
   echoes. Older clients can do the same, as can another desktop
   without permission to control Rex. API revision 31 reports
@@ -22266,9 +22252,6 @@ spaces when another filter changes. Four tests, each failing on main
   server to report accepted input per pane without its contents,
   and to reject an automatic Return if input arrived after the
   last check. Connecting or reading must leave the timer alone.
-  Check wheel and drag behavior on private Claude Code and Codex
-  screens. Make the test programs reproduce the moves that affect
-  the answer
   (Astra, 2026-11-27, `astra-e95bcee5e0`).
 
 
@@ -23372,12 +23355,9 @@ spaces when another filter changes. Four tests, each failing on main
     Account ends the current task and clears the host's setup
     queue. Decide whether Stop in Repositories should end only
     the clone or also clear that queue.
-  - **Window state.** Check a live reload with Preferences open
-    on a Rex host. The saved state restores the host, search and
-    Permissions page in isolation. With Cascade, opening Hosts
-    and Ports from Rex puts the Preferences tab over the first
-    four menu titles in Rex. Decide whether to change that
-    placement. Check for overlap with list headings separately.
+  - **Window placement.** With Cascade, opening Hosts and Ports
+    from Rex puts the Preferences tab over the first four menu
+    titles in Rex. Decide whether to change that placement.
   - **Host setup.** Check the remaining host settings without
     systemd. The Rex service limits already report when systemd
     is unavailable. Check which other changes reach running
@@ -32049,6 +32029,44 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Deskbar’s Clear All receipt during an upgrade.**~~ After a
+  Deskbar reload, Undo restored the two notifications that Clear All
+  had removed. Without Undo, the receipt expired on its original
+  eight-second timer. Deskbar withheld Clear All on cards in the
+  older service’s format until the cards carried instance IDs.
+- ~~**Emoji Picker lost the keyboard after a click.**~~ Choosing
+  a category or skin tone keeps Search ready for typing. The
+  arrow keys and Page Down move through the grid. Return inserts
+  the selected emoji and Escape closes the picker.
+- ~~**Token Manager left a test folder behind.**~~ The socket
+  test now waits until the account removal reaches the private
+  vault. It verifies that no account or credentials remain.
+
+- ~~**Emoji Picker on later pages.**~~ With the Noto Color Emoji
+  font used by Agent Screens, the picker prepared each grid glyph
+  at the size it drew. We checked all 1,923 choices at five scales
+  and all six skin tone settings at 1×.
+- ~~**Rex host preferences after a reload.**~~ A private desktop
+  kept the selected host, Permissions page and search through
+  four reloads. The Add Host tab cleared the host list headings.
+- ~~**Wheel and drag input in Rex permission choosers.**~~ Codex
+  0.180.0 and Claude Code 2.1.358 kept the selected answer when
+  the wheel turned or a drag began on No. Both test programs
+  used to move the mark as soon as the button went down. They
+  now keep it in place. Claude Code declines a click on No when
+  the button comes up without a drag. The private Rex desktop
+  reproduced both drag failures and passed with the correction.
+- ~~**Rex and AirPlay tests under load.**~~ The simulated Rex desktop
+  now signals when it has the input and waits for the test to interrupt
+  it. A late observer still sees a completed lookup. AirPlay’s simulated
+  receiver uses the playback test’s time limit for its clock reply and
+  both film requests.
+- ~~**Cancel Job during an Armada reconnect.**~~ Armada keeps
+  the last job list visible and disables Cancel Job in the menu
+  and window. The checks covered a single selection and two jobs
+  in the same project. With a host connected, Return dismissed
+  the question. Cancel Job sent the selected job ID.
 
 - ~~**Armada checks under load.**~~ The Codex effort and native
   goal tests can pause for redraws on a private clock. The QUIC

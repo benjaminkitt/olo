@@ -23,3 +23,6 @@ emoji = { version = "0.2.1", default-features = false, features = ["en"] }
 serde.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
+
+[dev-dependencies]
+olo-kit = { workspace = true, features = ["lint"] }
