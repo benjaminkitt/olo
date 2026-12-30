@@ -20916,10 +20916,12 @@ spaces when another filter changes. Four tests, each failing on main
     its own auto mode unless the person chose another mode.
   - [x] Jato `9e5bdb9` fixed the shared index lock across PID
     namespaces. Its regression passed ten times.
-  - [ ] **Claude Code’s fullscreen warning.** On December 8 every
-    live agent showed “Claude Code's fullscreen renderer has
-    repeatedly failed”. Check whether a current private run still
-    shows the warning and whether it affects the displayed text.
+  - [x] **Claude Code’s fullscreen warning.** None of 24 private
+    Armada sessions with Claude Code 2.1.358 showed the warning.
+    Each of the 18 sessions that answered displayed its final
+    reply. Six waited for a permission decision. A standalone
+    run entered the alternate screen and displayed the mock reply
+    without the warning.
   - [x] Claude Code’s account connectors stay off unless a person
     turns them on for that agent. A brief blank screen does not
     dismiss an approval request. The daemon refuses to start
@@ -23819,6 +23821,16 @@ spaces when another filter changes. Four tests, each failing on main
   Korean, Chinese simplified and traditional, Arabic, Hindi, Russian
   at least), each checked in the layout lint at every scale (words
   are longer in German: nothing cut).
+  **Checked again on December 30, 2026.** English and twelve
+  translations ship. The earlier counts include filenames, sample
+  data and text from other programs. Language & Region sets the
+  language without a new login. Calendar and Weather use local
+  dates. Chrome translates its download notices. Phone and Weather
+  translate the text they prepare for Copy. See Done for Terminal,
+  Tracker, Activity Monitor, Olo Doctor and the earlier Preferences
+  and shortcut fixes. The Localization item tracks remaining GUI
+  messages. Arabic, right-to-left layout and which app names to
+  translate remain separate decisions.
   **So far** (2026-11-18; HACKING.md, "Words in the person's
   language"): the kit's layer (`olo_kit::words`: catalogs by the
   English, literals handed to widgets translated with nothing said,
@@ -32028,6 +32040,50 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Language changes in Rex and Terminal.**~~ Rex keeps the
+  search term and updates the filter name and hint. In a bottom
+  third, the empty result fits below the filters. The Stop menu
+  and confirmation count commands and agents separately. Terminal
+  translates six dialog titles, the swatches and the Keep It Going
+  instructions.
+- ~~**Olo Doctor’s passphrase field.**~~ Filename, Comment and
+  Passphrase line up in Spanish and Russian, including a narrow tile.
+- ~~**Emoji Picker category headings.**~~ The headings use the
+  secondary text color on the document background. At full Night
+  Light tint, measured contrast rose from 2.86 to 4.85.
+- ~~**Unnecessary draws on an idle software display.**~~ After
+  removing the GPU warm-up pixel on software displays, no frames
+  were drawn in twelve four-second samples. The compositor still
+  checks for pending callbacks. The cost of checking an open
+  menu is tracked separately.
+
+- ~~**The manual steps in Olo Doctor.**~~ The first step counts
+  the items that need review. The next page shows the fields,
+  actions and instructions in the chosen language. Configuration
+  lines, commands, paths and fingerprints stay as supplied.
+- ~~**Activity and transcripts in Rex.**~~ The view menu keeps the
+  active choice checked. The empty search keeps the query. A paused
+  transcript shows how many new entries arrived, and the button to
+  follow it again uses the same language as the rest of the window.
+- ~~**Addresses and commands in Folder View.**~~ An address that
+  does not exist on a host produces a translated message with the
+  path and host unchanged. Folder menus and the warning before
+  permanent deletion use the desktop language.
+- ~~**Calendar before the first question.**~~ The assistant explains
+  which events it receives and how to confirm a proposed addition or
+  change on its card. The explanation follows the desktop language.
+- ~~**Search options in Terminal.**~~ Find translates the four
+  checkboxes. The labels for whole words, case, direction and
+  wrapping still correspond to the selected search options.
+- ~~**Passwords without a sync account.**~~ The account picker
+  explains that items stay on this computer. The status line and
+  Edit history name an item restored by `op` in the selected
+  language. The item title and command response stay unchanged.
+- ~~**DiskBackup confirmations.**~~ DiskBackup and Preferences
+  translate the size limit and say when the next backup will run.
+  The warning keeps the destination name and uses the same words as
+  the Back Up Now button.
 
 - ~~**Armada marks on large Activity lists.**~~ When you mark many
   changed pins, Armada now groups the rows by pin and sends the
