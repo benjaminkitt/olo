@@ -768,10 +768,12 @@ pub fn bare_meta_rect(o: Point<Pixels>, m: &Message, laid: &Laid) -> Bounds<Pixe
     Bounds { origin: pt(o, *mp), size: size(px(time_pill_width(m, g)), px(g.h + 4.0)) }
 }
 
-/// Primary visible bounding box advertised for agent accessibility (`ListItem`)
-/// so `item_bounds(o, m, laid).center()` always falls inside `contains`.
-pub fn item_bounds(o: Point<Pixels>, m: &Message, laid: &Laid) -> Bounds<Pixels> {
-    match laid.shape {
+/// Give agents one visible target whose center hits the message.
+/// A sticker or a service notice can scroll out while its time or
+/// reactions are still on screen.
+pub fn item_bounds(o: Point<Pixels>, m: &Message, laid: &Laid, viewport: Bounds<Pixels>) -> Option<Bounds<Pixels>> {
+    let shown = |r: Bounds<Pixels>| viewport.intersects(&r).then(|| viewport.intersect(&r));
+    let primary = match laid.shape {
         Shape::Bare => {
             if let Some(r) = laid.media {
                 r.at(o)
@@ -782,7 +784,8 @@ pub fn item_bounds(o: Point<Pixels>, m: &Message, laid: &Laid) -> Bounds<Pixels>
             }
         }
         Shape::Bubble | Shape::Service => laid.bubble.at(o),
-    }
+    };
+    shown(primary).or_else(|| (laid.shape == Shape::Bare).then(|| bare_meta_rect(o, m, laid)).and_then(shown)).or_else(|| laid.reactions.iter().find_map(|(r, ..)| shown(r.at(o))))
 }
 
 /// Emit painted hit-region edges not already covered by [`hit_rects`] (which
@@ -1492,6 +1495,32 @@ mod tests {
     }
 
     #[test]
+    fn a_visible_part_of_a_message_has_an_agent_click_target() {
+        let look = Look::of(&olo_kit::theme::palette());
+        let o = point(px(16.0), px(40.0));
+        for message in [
+            Message { id: 1, media: Some(Media::Sticker { emoji: "🎉".into(), animated: false, w: 128, h: 140 }), ..Message::default() },
+            Message {
+                id: 2,
+                service: Some("Ann pinned a message".into()),
+                reactions_are_possible: true,
+                reactions: vec![olo_tg::Reaction { emoji: "👍".into(), count: 1, mine: false, custom_id: None }],
+                ..Message::default()
+            },
+        ] {
+            let laid = lay(&message, Place { first: true, last: true, many: true }, &look, 320.0, "8:10 PM", None, true);
+            let pill = if message.id == 1 { bare_meta_rect(o, &message, &laid) } else { laid.reactions[0].0.at(o) };
+            let viewport = Bounds::from_corners(point(px(0.), pill.center().y), point(px(360.), pill.bottom() + px(60.)));
+            let listed = item_bounds(o, &message, &laid, viewport).expect("the last pill is still visible");
+            assert!(listed.origin.y >= viewport.origin.y && listed.bottom() <= viewport.bottom(), "offscreen agent target {listed:?} in {viewport:?}");
+            assert!(contains(o, &message, &laid, listed.center()));
+            if message.id == 2 {
+                assert!(matches!(hit_at(o, &message, &laid, listed.center()), Some(Hit::Reaction(_))));
+            }
+        }
+    }
+
+    #[test]
     fn bare_narrow_wide_stickers_and_big_emoji_subrects_and_item_bounds() {
         let look = Look::of(&olo_kit::theme::palette());
         let o = point(px(16.0), px(40.0));
@@ -1508,7 +1537,7 @@ mod tests {
         for m in &cases {
             let laid = lay(m, Place { first: true, last: true, many: true }, &look, 360.0, "12:34 PM", None, true);
             assert_eq!(laid.shape, Shape::Bare);
-            let ib = item_bounds(o, m, &laid);
+            let ib = item_bounds(o, m, &laid, Bounds { origin: o, size: size(px(360.0), px(laid.height)) }).unwrap();
             assert!(contains(o, m, &laid, ib.center()), "item_bounds center must hit for bare message id={}", m.id);
             let meta = bare_meta_rect(o, m, &laid);
             assert!(contains(o, m, &laid, meta.center()), "timestamp pill center must hit for bare message id={}", m.id);

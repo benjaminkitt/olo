@@ -3693,15 +3693,18 @@ if the number cannot fit. Plain digits in names and the middle
 cut in a filename keep their usual rules. This does not change wrapping.
 The measured width follows the visible rows, and links in the cut text have no hit area. Shape when
 what's shown changes, keep it, paint it each frame: shaping is the cost.
-`person::picture` is someone's photograph, or their initials on a
-color of their own, round; `person::nobody` a head and shoulders for
-someone with no name known (a number); `person::color(id, dark)` the
-color (seven, bright for fills, with an ink to write their name in);
-`person::id_of(words)` an id from a number or an address, the same
-every time. Where who is here matters more than a picture (Agent
-Armada's people on its agents), `person::mark` is a person's **mark**:
-the first letter or digit of their handle, a capital, on a hue of the
-look's own, round, `MARK_ROW` (16 pt: a list's row, an item),
+`person::picture` draws a circular photo or initials on a colored
+background. For a name beside it, `person::picture_on_line` returns
+the baseline of the initials. Beside a photo, it centers a plain label
+vertically. Telegram uses that baseline in its contact list.
+`person::nobody` draws a head and shoulders when only a number is
+available. `person::id_of(words)` derives a stable ID from a number
+or address. `person::color(id, dark)` returns one of seven background
+colors and a matching text color.
+
+Armada uses `person::mark` to identify the person behind an agent.
+It draws the first letter or digit of the handle in a circle,
+capitalizing letters. Choose `MARK_ROW` (16 pt) for a list item,
 `MARK_HEAD` (20: a head) or `MARK_LIST` (24) across, on the 4-point
 grid so it lands on whole device pixels at 1.25× and 1.75× too. Its hue
 is the handle's (`hue_of`: the same on every host and in every look),

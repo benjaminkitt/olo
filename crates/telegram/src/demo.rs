@@ -821,11 +821,11 @@ fn handle(demo: &Arc<Mutex<Demo>>, cmd: Cmd) {
         }
         Cmd::Fetch(pic) => match pic {
             Pic::Avatar(_) => {}
-            Pic::Thumb(chat, id) | Pic::File(chat, id) if d.animated_sticker(chat, id) => match d.heart(matches!(pic, Pic::File(..))) {
+            Pic::Thumb(chat, id, _) | Pic::File(chat, id, _) if d.animated_sticker(chat, id) => match d.heart(matches!(pic, Pic::File(..))) {
                 Some(path) => d.emit(Event::Fetched { pic, path }),
                 None => d.emit(Event::FetchFailed { pic, why: "The demo couldn’t make its sticker.".into() }),
             },
-            Pic::Thumb(chat, id) | Pic::File(chat, id) => {
+            Pic::Thumb(chat, id, _) | Pic::File(chat, id, _) => {
                 let px = d.msgs.get(&chat).and_then(|v| v.iter().find(|m| m.id == id)).and_then(|m| m.media.as_ref()).and_then(|m| m.pixels());
                 match px.and_then(|(w, h)| d.picture(chat, id, w, h)) {
                     Some(path) => d.emit(Event::Fetched { pic, path }),
@@ -833,7 +833,7 @@ fn handle(demo: &Arc<Mutex<Demo>>, cmd: Cmd) {
                 }
             }
         },
-        Cmd::SaveFile { chat, id, to } => {
+        Cmd::SaveFile { chat, id, to, .. } => {
             let px = d.msgs.get(&chat).and_then(|v| v.iter().find(|m| m.id == id)).and_then(|m| m.media.as_ref()).and_then(|m| m.pixels());
             let ok = match px.and_then(|(w, h)| d.picture(chat, id, w, h)) {
                 Some(p) => std::fs::copy(p, &to).is_ok(),

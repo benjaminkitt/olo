@@ -3,7 +3,7 @@
 //! have been loaded, its topics, who is typing, the folders, and our
 //! messages still on their way.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use olo_tg::{Chat, ChatId, Doing, Folder, Message, MsgId, Pending, Topic};
 
@@ -15,6 +15,8 @@ pub struct Thread {
     pub more: bool,
     /// Asked for a page and waiting.
     pub loading: bool,
+    /// Messages received or edited since the pending page was requested.
+    changed: HashSet<MsgId>,
     /// Has had its first page.
     pub loaded: bool,
     /// Ours being sent: shown after the rest, by their local id.
@@ -29,6 +31,9 @@ impl Thread {
     }
 
     pub fn put(&mut self, m: Message) {
+        if self.loading {
+            self.changed.insert(m.id);
+        }
         self.msgs.insert(m.id, m);
         self.version += 1;
     }
@@ -65,6 +70,9 @@ pub struct Store {
     /// again, are gone (left, deleted) and go from the list, whatever
     /// the cache from before said of them.
     pub live: std::collections::HashSet<ChatId>,
+    /// A queued arrival can follow its deletion. Channel IDs have their
+    /// own number space, while a peerless deletion covers ordinary chats.
+    removed: HashSet<(Option<ChatId>, MsgId)>,
 }
 
 impl Store {
@@ -105,32 +113,76 @@ impl Store {
         self.threads.entry((chat, topic)).or_default()
     }
 
+    /// Cached rows and jumps to a quote fill gaps. Neither finishes a
+    /// concurrent request for the latest or the previous page.
+    pub fn fill(&mut self, chat: ChatId, msgs: Vec<Message>, around: Option<bool>) {
+        let t = self.threads.entry((chat, None)).or_default();
+        if around.is_none() && t.loaded {
+            return;
+        }
+        if let Some(more) = around {
+            if msgs.first().is_some_and(|m| t.oldest().is_none_or(|id| m.id < id)) {
+                t.more = more;
+            }
+        }
+        for m in msgs {
+            if !removed(&self.removed, chat, m.id) {
+                t.msgs.entry(m.id).or_insert(m);
+            }
+        }
+        t.loaded = true;
+        t.version += 1;
+    }
+
+    pub fn history_ended(&mut self, chat: ChatId, topic: Option<MsgId>, older: bool) {
+        let t = self.thread(chat, topic);
+        t.loading = false;
+        // Live messages and pending sends can arrive before the first page.
+        t.loaded |= !t.msgs.is_empty() || !t.pending.is_empty();
+        if older || t.msgs.is_empty() {
+            // Avoid repeating a failed request whenever the top is visible.
+            t.more = false;
+        } else if !t.changed.is_empty() {
+            // A superseded page leaves the oldest live row as the next anchor.
+            t.more = t.oldest().is_some_and(|id| id > 1);
+        }
+        t.changed.clear();
+    }
+
     /// A page of messages has come.
     pub fn page(&mut self, chat: ChatId, topic: Option<MsgId>, msgs: Vec<Message>, more: bool, latest: bool) {
-        let t = self.thread(chat, topic);
+        let t = self.threads.entry((chat, topic)).or_default();
         if latest {
-            // The latest page replaces what was cached, keeping older pages.
             let first = msgs.first().map(|m| m.id);
-            if let Some(first) = first {
-                t.msgs.retain(|&id, _| id < first);
-            }
-            if t.msgs.is_empty() {
+            // A confirmed empty page supersedes the entire saved page.
+            // A send still on its way lives separately in `pending`.
+            t.msgs.retain(|&id, _| first.is_some_and(|f| id < f) || t.changed.contains(&id));
+            if !first.zip(t.oldest()).is_some_and(|(current, oldest)| oldest < current) {
                 t.more = more;
             }
         } else {
             t.more = more;
         }
         for m in msgs {
-            t.msgs.insert(m.id, m);
+            if !t.changed.contains(&m.id) && !removed(&self.removed, chat, m.id) {
+                t.msgs.insert(m.id, m);
+            }
         }
+        t.changed.clear();
         t.loading = false;
         t.loaded = true;
         t.version += 1;
     }
 
-    /// A message has come (new or edited): into its chat's thread, and
-    /// its topic's.
+    pub fn was_deleted(&self, chat: ChatId, id: MsgId) -> bool {
+        removed(&self.removed, chat, id)
+    }
+
+    /// Put a new or edited message in its chat and its topic.
     pub fn message(&mut self, m: Message) {
+        if self.was_deleted(m.chat, m.id) {
+            return;
+        }
         if let Some(t) = self.threads.get_mut(&(m.chat, m.topic))
             && m.topic.is_some()
         {
@@ -142,6 +194,7 @@ impl Store {
     }
 
     pub fn deleted(&mut self, chat: Option<ChatId>, ids: &[MsgId]) {
+        self.removed.extend(ids.iter().map(|&id| (chat, id)));
         for ((c, _), t) in self.threads.iter_mut() {
             let matches = match chat {
                 Some(x) => x == *c,
@@ -168,26 +221,30 @@ impl Store {
         }
     }
 
-    /// Ours is in Telegram (or failed): out of the pending ones.
-    pub fn sent(&mut self, local: u64, msg: Option<Message>) {
+    pub fn confirmed(&mut self, local: u64) {
         for t in self.threads.values_mut() {
             let before = t.pending.len();
-            match &msg {
-                Some(_) => t.pending.retain(|p| p.pending.is_none_or(|(l, _)| l != local)),
-                None => {
-                    for p in &mut t.pending {
-                        if p.pending.is_some_and(|(l, _)| l == local) {
-                            p.pending = Some((local, Pending::Failed));
-                        }
-                    }
-                }
-            }
-            if t.pending.len() != before || msg.is_none() {
+            t.pending.retain(|p| p.pending.is_none_or(|(l, _)| l != local));
+            if t.pending.len() != before {
                 t.version += 1;
             }
         }
+    }
+
+    /// Ours is in Telegram (or failed): out of the pending ones.
+    pub fn sent(&mut self, local: u64, msg: Option<Message>) {
         if let Some(m) = msg {
+            self.confirmed(local);
             self.message(m);
+        } else {
+            for t in self.threads.values_mut() {
+                for p in &mut t.pending {
+                    if p.pending.is_some_and(|(l, _)| l == local) {
+                        p.pending = Some((local, Pending::Failed));
+                        t.version += 1;
+                    }
+                }
+            }
         }
     }
 
@@ -208,6 +265,10 @@ impl Store {
             (n, _) => olo_kit::tr!("{} people are typing…", n),
         })
     }
+}
+
+fn removed(ids: &HashSet<(Option<ChatId>, MsgId)>, chat: ChatId, id: MsgId) -> bool {
+    ids.contains(&(Some(chat), id)) || (!olo_tg::is_channel_peer(chat) && ids.contains(&(None, id)))
 }
 
 #[cfg(test)]
@@ -260,6 +321,73 @@ mod tests {
         assert_eq!(s.thread(7, None).all().map(|m| m.id).collect::<Vec<_>>(), [3, 4, 5, 6, 7]);
         s.deleted(Some(7), &[4]);
         assert_eq!(s.thread(7, None).msgs.len(), 4);
+    }
+
+    #[test]
+    fn an_empty_latest_page_clears_acknowledged_messages_but_keeps_pending_sends() {
+        let mut store = Store::default();
+        let m = |id| Message { id, chat: 7, ..Message::default() };
+        store.page(7, None, vec![m(5), m(6)], true, true);
+        store.page(7, None, vec![], false, false);
+        assert_eq!(store.thread(7, None).all().count(), 2, "an empty older page only ends pagination");
+        store.pending(Message { pending: Some((8, Pending::Sending)), ..m(0) });
+        store.page(7, None, vec![], false, true);
+        let thread = store.thread(7, None);
+        assert_eq!(thread.all().map(|m| m.pending).collect::<Vec<_>>(), [Some((8, Pending::Sending))]);
+        assert!(!thread.more);
+    }
+
+    #[test]
+    fn a_late_page_keeps_arrivals_edits_and_deletions_during_the_read() {
+        let mut store = Store::default();
+        let m = |id, text: &str| Message { id, text: text.into(), chat: 7, ..Message::default() };
+        let old = vec![m(5, "first"), m(6, "second")];
+        store.page(7, None, old.clone(), false, true);
+        store.thread(7, None).loading = true;
+        store.message(m(5, "edited"));
+        store.deleted(None, &[6]);
+        store.message(m(7, "new"));
+        store.page(7, None, old, false, true);
+        assert_eq!(store.thread(7, None).all().map(|m| m.text.as_str()).collect::<Vec<_>>(), ["edited", "new"]);
+        store.thread(7, None).loading = true;
+        store.message(m(8, "just arrived"));
+        store.page(7, None, vec![], false, true);
+        assert_eq!(store.thread(7, None).all().map(|m| m.id).collect::<Vec<_>>(), [8]);
+    }
+
+    #[test]
+    fn a_superseded_page_leaves_live_and_pending_rows_visible_and_history_readable() {
+        let mut store = Store::default();
+        let m = |id| Message { id, chat: 7, ..Message::default() };
+        store.thread(7, None).loading = true;
+        store.pending(Message { pending: Some((8, Pending::Sending)), ..m(0) });
+        store.message(m(42));
+        store.history_ended(7, None, false);
+        let t = store.thread(7, None);
+        assert!(t.loaded && !t.loading && t.more, "the view cannot show the live rows and ask for earlier history");
+        assert_eq!(t.all().map(|m| m.id).collect::<Vec<_>>(), [42, 0]);
+        t.loading = true;
+        store.page(7, None, vec![m(41)], false, false);
+        assert_eq!(store.thread(7, None).all().map(|m| m.id).collect::<Vec<_>>(), [41, 42, 0]);
+
+        store.pending(Message { chat: 8, pending: Some((9, Pending::Sending)), ..Message::default() });
+        store.history_ended(8, None, false);
+        let pending = store.thread(8, None);
+        assert!(pending.loaded && !pending.more && pending.all().count() == 1);
+    }
+
+    #[test]
+    fn a_delayed_new_cannot_restore_a_deleted_message() {
+        let mut store = Store::default();
+        let channel = -1_001_234_567_890;
+        let m = |chat| Message { id: 42, chat, ..Message::default() };
+        store.thread(7, None);
+        store.thread(channel, None);
+        store.deleted(None, &[42]);
+        store.message(m(7));
+        store.message(m(channel));
+        assert!(store.thread(7, None).msgs.is_empty());
+        assert!(store.thread(channel, None).msgs.contains_key(&42));
     }
 
     #[test]
