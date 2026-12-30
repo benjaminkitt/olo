@@ -760,19 +760,19 @@ fn signing_in_defers_recovery_but_keeps_the_original_child_deadline() {
     change.synced(db, &run, Some("saved.txt".into())).unwrap();
     let reading = |remaining| {
         let now = eng.clock_ms();
-        let clock = Clock { now, since: now-60_000 };
-        owner.observe(db, clock, &["account"], vec![Sample {
-            period: Period::Week, remaining, source: Source::Native, observed: now,
-            bucket: "account".into(), spawn: 0, reset: None,
-        }], false).unwrap();
+        let clock = Clock { now, since: now - 60_000 };
+        owner.observe(db, clock, &["codex"], vec![Sample { period: Period::Week, remaining, source: Source::Native, observed: now, bucket: "codex".into(), spawn: 0, reset: None }], false).unwrap();
         clock
     };
-    change.choose(db, &eng.pool.roster(cli).unwrap().accounts, &["account".into()], reading(0.)).unwrap();
-    change.drain_children(db, now, |tree, handle| {
-        eng.ptys.get(tree, handle).map(|p| (p.run, p.pty_id.clone()))
-    }).unwrap();
-    let requests = |tree, handle| db.list_inbox(tree, handle, false).unwrap().into_iter()
-        .filter(|m| m.body == "Please wrap up your work and jobs now, write a handoff in this conversation, run `oa ack-drain`, and pause work.").count();
+    change.choose(db, &eng.pool.roster(cli).unwrap().accounts, &["codex".into()], reading(0.)).unwrap();
+    change.drain_children(db, now, |tree, handle| eng.ptys.get(tree, handle).map(|p| (p.run, p.pty_id.clone()))).unwrap();
+    let requests = |tree, handle| {
+        db.list_inbox(tree, handle, false)
+            .unwrap()
+            .into_iter()
+            .filter(|m| m.body == "Please wrap up your work and jobs now, write a handoff in this conversation, run `oa ack-drain`, and pause work.")
+            .count()
+    };
     assert_eq!((requests("t", "api"), requests("t", "qa"), requests("other", "api")), (1, 1, 0));
     let deadline = now + 600_000;
     assert_eq!(change.stop_due(), Some(deadline));
@@ -796,10 +796,20 @@ fn signing_in_defers_recovery_but_keeps_the_original_child_deadline() {
         assert_eq!(eng.jobs.wait_job(&job.job_id, 10).unwrap().status, olo_armada_proto::JobStatus::Cancelled);
         assert!(eng.jobs.list_slots().iter().find(|s| s.name == "proof").unwrap().held_by.is_empty());
         assert!(db.list_inbox("other", "api", false).unwrap().is_empty());
+        // Let the account worker handle both the roster and any selection
+        // it requested while the sign-in still owes the app its reply.
+        let waiting = eng.clone();
+        eng.sign_ins.between_release_and_reply(move || {
+            let stop = crate::pool::managed::Cancel::new().unwrap();
+            assert_eq!(waiting.wait_mode_writer(cli, &stop), Err(crate::pool::managed::State::Busy));
+            assert!(!Change::resume_saved(&waiting.db, cli).unwrap().unwrap().installed(), "recovered before the sign-in reply");
+        });
     });
-    until("recovered quota on the same account", 10, &|| saved().installed());
-    let reply = ask(&eng, &CallerContext::operator(), Request::AgentStop {
-        tree_id: "other".into(), handle: "api".into(), tree_subtree: false,
-    });
+    // The two worker replies cover any selection queued by the sign-in
+    // finishing. No later quota reading or clock tick should be necessary.
+    let stop = crate::pool::managed::Cancel::new().unwrap();
+    let ready = eng.wait_mode_writer(cli, &stop);
+    assert!(saved().installed(), "the sign-in reply lost the quota recovery wake: {ready:?}");
+    let reply = ask(&eng, &CallerContext::operator(), Request::AgentStop { tree_id: "other".into(), handle: "api".into(), tree_subtree: false });
     assert!(reply.ok, "{:?}", reply.error);
 }

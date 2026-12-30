@@ -196,6 +196,8 @@ impl Lease {
         let mut book = self.engine.sign_ins.0.lock().unwrap();
         self.released = Some(book.live.remove(&self.program));
         book.replying.push(self.program);
+        // Verify the roster in sign-in order. Try Again can start another
+        // sign-in before the previous reply has finished.
         self.engine.login_finished(self.program, roster.ok());
     }
 }
@@ -210,10 +212,17 @@ impl Drop for Lease {
         if let Some(at) = book.replying.iter().position(|p| *p == self.program) {
             book.replying.swap_remove(at);
         }
+        // A selection made while the reply was pending could not take
+        // its permit. The last reply must wake it even if the children's
+        // deadline has already passed and no quota check is due.
+        let released = !book.live.contains_key(&self.program) && !book.replying.contains(&self.program);
         if book.pending && book.idle() {
             self.engine.ptys.wake_forker();
         }
         drop(book);
+        if released {
+            self.engine.login_replied(self.program);
+        }
         self.engine.account_view_changed();
         if let Some(s) = session && let Some(recheck) = s.recheck.lock().unwrap().take() {
             recheck();
@@ -376,12 +385,7 @@ impl ArmadaEngine {
             terminal.child.take();
             lease.release();
             #[cfg(test)]
-            {
-                let between = lease.engine.sign_ins.0.lock().unwrap().between.take();
-                if let Some(between) = between {
-                    between()
-                }
-            }
+            lease.engine.sign_ins.before_reply();
             terminal.dispose(result);
             let (step, words) = if matches!(result, Kind::Added) { (AccountStep::Added, "Account added.") } else { (AccountStep::NotAdded, "No account added.") };
             lease.engine.account_news(program, &olo_armada_proto::new_id(), step, words);
@@ -810,6 +814,12 @@ impl Sessions {
     pub(super) fn between_release_and_reply(&self, then: impl FnOnce() + Send + 'static) {
         self.0.lock().unwrap().between = Some(Box::new(then));
     }
+    fn before_reply(&self) {
+        let between = self.0.lock().unwrap().between.take();
+        if let Some(between) = between {
+            between()
+        }
+    }
     // Runs `then` once the next help of agy has exited and been reaped,
     // before the sign-in that asked it goes on.
     pub(super) fn when_help_ended(&self, then: impl FnOnce() + Send + 'static) {
@@ -836,8 +846,10 @@ impl ArmadaEngine {
         let session =
             Arc::new(Session { owner: user, key: Zeroizing::new([0; wire::KEY_BYTES]), events, stop: false.into(), pool: Mutex::new(Some(pool)), visit: Mutex::default(), recheck: Mutex::default() });
         assert!(self.sign_ins.0.lock().unwrap().live.insert(program, session).is_none());
-        let _lease = Lease { engine: self.clone(), program, released: None };
+        let mut lease = Lease { engine: self.clone(), program, released: None };
         run(peer, daemon);
+        lease.release();
+        self.sign_ins.before_reply();
     }
 }
 
