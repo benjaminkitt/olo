@@ -431,7 +431,7 @@ fn change_account(shared: &Arc<Shared>, change: AccountChange, confirmation: Opt
         // They leave them here if the response has no `taken` list.
         Err(ChangeError::TransferUncertain) => return json!({"transfer_uncertain": true}),
         Err(ref why @ ChangeError::Confirm(ref need)) => json!({"error": why.to_string(), "confirm_reset": need}),
-        Err(ChangeError::Refused(why)) => json!({"error": why}),
+        Err(why @ (ChangeError::Refused(_) | ChangeError::HandingOver | ChangeError::Claiming(_))) => json!({"error": why.to_string()}),
     };
     if taking {
         refusal["not_taken"] = true.into();

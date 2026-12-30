@@ -60,6 +60,10 @@ impl std::fmt::Debug for ResetConfirmation {
 pub enum ChangeError {
     Refused(String),
     Confirm(ResetConfirmation),
+    /// A separate sign-in still belongs to the copy that resumes work.
+    HandingOver,
+    /// A reset still has this account in use.
+    Claiming(String),
     /// The receiver changed its accounts and could still save them.
     TransferUncertain,
 }
@@ -74,6 +78,8 @@ impl std::fmt::Display for ChangeError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Refused(why) => f.write_str(why),
+            Self::HandingOver => f.write_str(STOPPING),
+            Self::Claiming(_) => f.write_str(/* words */ "Token Manager is claiming a reset credit for this account. Try again when it’s done."),
             Self::Confirm(_) => f.write_str(/* words */ "This account has an unanswered reset request. Confirm before discarding it."),
             Self::TransferUncertain => f.write_str(/* words */ "Saving Token Manager’s accounts is taking longer than it should."),
         }
@@ -360,6 +366,7 @@ struct Writes {
     active: usize,
     finishing: bool,
     closed: bool,
+    resume_sign_ins: Vec<Box<dyn FnOnce() + Send>>,
     // The pipe can close before the reader finishes its last record.
     predecessor: Option<std::thread::JoinHandle<()>>,
 }
@@ -406,7 +413,15 @@ impl Drop for LastSave {
                 let _ = self.shared.save.send(Save::Now);
             }
         }
+        let pending = std::mem::take(&mut writes.resume_sign_ins);
         self.shared.idle.notify_all();
+        drop(writes);
+        drop(pool);
+        if !self.shared.drain.retired() {
+            for resume in pending {
+                resume();
+            }
+        }
     }
 }
 
@@ -1584,6 +1599,31 @@ impl Shared {
         self.take_sign_in_confirmed(target, new, credential, said, None, newest).map_err(|why| why.to_string())
     }
 
+    /// Wait for this account’s reset to finish without holding the
+    /// sign-in worker or the window. The normal sign-in checks run again.
+    pub fn resume_sign_in_after_claim(&self, id: &str, resume: impl FnOnce() + Send + 'static) -> bool {
+        let lock = self.lock_for(&format!("redeem:{id}"));
+        self.spawn(async move {
+            drop(lock.lock().await);
+            resume();
+        })
+    }
+
+    /// A sign-in finished after the last save. If the upgrade fails,
+    /// let this copy try again. The launch may already have finished.
+    pub fn resume_sign_in_on_failed_upgrade(&self, resume: impl FnOnce() + Send + 'static) {
+        let mut writes = self.writes.lock().unwrap();
+        if self.drain.retired() {
+            return;
+        }
+        if writes.closed {
+            writes.resume_sign_ins.push(Box::new(resume));
+        } else {
+            drop(writes);
+            resume();
+        }
+    }
+
     pub fn take_sign_in_confirmed(
         self: &Arc<Self>,
         target: Option<&str>,
@@ -1594,7 +1634,7 @@ impl Shared {
         newest: impl FnOnce(&str) -> bool,
     ) -> Result<Option<(String, String, bool)>, ChangeError> {
         let _work = crate::ownership::admit(new.provider)?;
-        let _edit = self.editing()?;
+        let _edit = self.editing().map_err(|_| ChangeError::HandingOver)?;
         let taken = {
             let mut p = self.pool.lock().unwrap();
             if !p.loaded {
@@ -1793,9 +1833,9 @@ impl Shared {
 
     /// Keep a claim on its original account until the provider replies.
     /// An unanswered claim on disk alone must not block signing in again.
-    fn can_replace(&self, p: &Pool, id: &str) -> Result<(), String> {
+    fn can_replace(&self, p: &Pool, id: &str) -> Result<(), ChangeError> {
         if p.account(id).is_some_and(|a| a.redeeming.is_some()) && self.lock_for(&format!("redeem:{id}")).try_lock().is_err() {
-            return Err(/* words */ "Token Manager is claiming a reset credit for this account. Try again when it’s done.".into());
+            return Err(ChangeError::Claiming(id.to_owned()));
         }
         Ok(())
     }
