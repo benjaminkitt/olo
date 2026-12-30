@@ -1249,7 +1249,7 @@ mod tests {
             let mut target = target(sock.clone(), false);
             target.unmanaged = unmanaged(&support);
             let window = open_window(WindowOptions::new("Add MCP Server", 606.0, 1.0).dialog().fits_content(), move |cx| Editor::new(target, Task::Add, cx));
-            ask(&window, |editor, cx| {
+            window.update(|editor, cx| {
                 editor.name.update(cx, |f, cx| f.set_text("issues", cx));
                 editor.url.update(cx, |f, cx| f.set_text("https://issues.example/mcp", cx));
                 editor.message(Event::Apply, cx);
