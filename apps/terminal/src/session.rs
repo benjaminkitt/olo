@@ -877,6 +877,11 @@ fn spawn_feeder(rx: mpsc::Receiver<Chunk>, source: Source, wake: impl Fn() + Sen
                     Chunk::Detached => break None,
                 }
             };
+            // The window can still ask where to open another tab or
+            // record a folder for Undo. Another process can own this
+            // number as soon as the old shell has been reaped.
+            shared.pid.store(0, Ordering::Relaxed);
+            *shared.pty.lock().unwrap() = None;
             exited(code);
         })
         .expect("shell output thread");
@@ -1213,6 +1218,33 @@ mod tests {
             assert_eq!(session.cwd().as_deref(), Some(root.path()));
             assert_eq!(session.foreground_cwd().as_deref(), Some(root.path()));
         }
+    }
+
+    #[test]
+    fn closing_a_shell_cannot_save_a_reused_process_directory_for_undo() {
+        let (closed, notice) = mpsc::channel();
+        let proxy = olo_kit_base::Proxy::new(move |message| {
+            if let Ok(event) = message.downcast::<Message>()
+                && let TermEvent::Exited(code) = event.1
+            {
+                let _ = closed.send(code);
+            }
+        });
+        let link = Link::test_offline();
+        // Keep the number valid even after the shell goes away, as it
+        // would be if another program got the same PID.
+        let attach = Start::Attach { id: 17, pid: Some(std::process::id() as libc::pid_t), cwd: None };
+        let mut session = Session::start(proxy, &link, Size { cols: 80, rows: 4 }, (8, 16), crate::colors::Scheme::light(), attach);
+        assert_eq!(session.cwd(), Some(std::env::current_dir().unwrap()));
+        link.forget(session.id);
+        let status = notice.recv_timeout(WAKE_GUARD).expect("no shell exit");
+        // The window may still be handling a New Tab when it hears
+        // about the exit. Then it asks for the old folder for Undo.
+        let next = session.new_shell_here();
+        session.exited = Some(status);
+        assert!(session.cwd().is_none());
+        assert!(session.foreground_cwd().is_none());
+        assert!(matches!(next, Start::Spawn { cwd: None, .. }));
     }
 
     #[test]
