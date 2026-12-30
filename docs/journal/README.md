@@ -6,6 +6,38 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### Stopping a group of Rex tabs
+
+*06:51*
+
+Rex lists the two subagents and the command before stopping them. Return and Escape both choose Cancel.
+
+![Stopping a group of Rex tabs](2026-12-30/065124-stopping-a-group-of-rex-tabs.png)
+
+### Reviewing access before a host resumes
+
+*06:51*
+
+Three entries have six grants on this computer. Check the session and expiry of each grant before resuming access.
+
+![Reviewing access before a host resumes](2026-12-30/065124-reviewing-access-before-a-host-resumes.png)
+
+### A 24-minute share with Studio
+
+*06:51*
+
+The destination and end time stay visible as you set the duration. Review shows which entries you are about to share.
+
+![A 24-minute share with Studio](2026-12-30/065124-a-24-minute-share-with-studio.png)
+
+### Editing two Secrets Vault entries
+
+*06:51*
+
+Next and Back keep both edits until you save. Leave the value blank to keep the existing secret.
+
+![Editing two Secrets Vault entries](2026-12-30/065123-editing-two-secrets-vault-entries.png)
+
 ### Passwords explains local storage in French
 
 *06:09*
