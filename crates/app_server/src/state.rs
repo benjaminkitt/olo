@@ -1395,6 +1395,27 @@ impl<BackendData: Backend> XdgActivationHandler for AnvilState<BackendData> {
             return;
         }
         if !fresh && !handed && !launched && desktop.is_none() && !self.is_our_program(&surface) {
+            // A menu command can close the popup and raise an existing
+            // panel in the same Wayland batch. The popup's idle callback
+            // returns the keyboard. Recheck the original request after it,
+            // with the same input deadline and one-use rule.
+            if let Some(client) = maker
+                && surface.client().is_some_and(|target| target.id() == client)
+                && let Some((input, _)) = token_data.serial
+                && self.menus.defer_activation(&client, input)
+            {
+                let generation = self.menus.generation();
+                self.handle.insert_idle(move |state| {
+                    if state.menus.generation() == generation
+                        && state.menus.activation_returned(&client, input)
+                        && surface.is_alive()
+                        && let Some(data) = state.xdg_activation_state.data_for_token(&token).cloned()
+                    {
+                        state.request_activation(token, data, surface);
+                    }
+                });
+                return;
+            }
             tracing::info!(app = ?launch_app_id(&surface), token_app = ?token_data.app_id, "activation request ignored (no recent input)");
             return;
         }

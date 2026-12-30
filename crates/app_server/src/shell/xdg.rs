@@ -851,6 +851,7 @@ struct MenuPress<C> {
     client: C,
     input: Serial,
     returned: Option<Serial>,
+    deferred: bool,
     at: std::time::Instant,
 }
 
@@ -886,7 +887,7 @@ impl<F, C: PartialEq> MenuBook<F, C> {
     // generates a newer enter serial before the app can raise its panel.
     // Remember the exact input we delivered, only for that return.
     pub(crate) fn press(&mut self, client: C, input: Serial) {
-        self.press = Some(MenuPress { client, input, returned: None, at: std::time::Instant::now() });
+        self.press = Some(MenuPress { client, input, returned: None, deferred: false, at: std::time::Instant::now() });
     }
 
     fn returned(&mut self, owner: &C, enter: Serial) {
@@ -898,6 +899,21 @@ impl<F, C: PartialEq> MenuBook<F, C> {
         } else {
             self.press = None;
         }
+    }
+
+    /// The popup has gone but its idle callback has yet to return the
+    /// keyboard. Only the input delivered to this menu may wait for it.
+    pub(crate) fn defer_activation(&mut self, client: &C, input: Serial) -> bool {
+        let Some(press) = &mut self.press else { return false };
+        if !self.gone.as_ref().is_some_and(|(g, owner)| *g == self.generation && owner == client) || press.deferred || press.returned.is_some() || press.client != *client || press.input != input {
+            return false;
+        }
+        press.deferred = true;
+        true
+    }
+
+    pub(crate) fn activation_returned(&self, client: &C, input: Serial) -> bool {
+        self.press.as_ref().is_some_and(|p| p.deferred && p.returned.is_some() && p.client == *client && p.input == input)
     }
 
     pub(crate) fn take_activation(&mut self, client: &C, input: Serial, enter: Serial) -> bool {

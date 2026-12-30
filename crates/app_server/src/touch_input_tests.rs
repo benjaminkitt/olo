@@ -28,6 +28,7 @@ use wayland_protocols::wp::pointer_constraints::zv1::client::{
     zwp_pointer_constraints_v1::{Lifetime, ZwpPointerConstraintsV1},
 };
 use wayland_protocols::wp::pointer_gestures::zv1::client::{zwp_pointer_gesture_swipe_v1 as swipe, zwp_pointer_gestures_v1::ZwpPointerGesturesV1};
+use wayland_protocols::xdg::activation::v1::client::{xdg_activation_token_v1, xdg_activation_v1::XdgActivationV1};
 use wayland_protocols::xdg::decoration::zv1::client::{
     zxdg_decoration_manager_v1::ZxdgDecorationManagerV1,
     zxdg_toplevel_decoration_v1::{self, ZxdgToplevelDecorationV1},
@@ -167,6 +168,9 @@ struct Client {
     swiping: Option<(u32, f64)>,
     swipes: Vec<(u32, f64, bool)>,
     keyboard: Option<wl_keyboard::WlKeyboard>,
+    activation_global: Option<(wl_registry::WlRegistry, u32)>,
+    activation_token: Option<String>,
+    key_press: Option<u32>,
     command_global: Option<(wl_registry::WlRegistry, u32)>,
     pending_command: Option<(wl_surface::WlSurface, u32, u32, bool, bool)>,
     command_focus: Option<wl_surface::WlSurface>,
@@ -233,6 +237,7 @@ impl Dispatch<wl_registry::WlRegistry, ()> for Client {
             c.outputs.remove(&name);
         } else if let wl_registry::Event::Global { name, interface, version } = event {
             match interface.as_str() {
+                "xdg_activation_v1" => c.activation_global = Some((registry.clone(), name)),
                 "olo_key_cancel_v1" => c.command_global = Some((registry.clone(), name)),
                 "ext_session_lock_manager_v1" => c.locker = Some(registry.bind(name, 1, qh, ())),
                 "wl_output" => {
@@ -318,6 +323,9 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for Client {
                 c.command_focus = None;
             }
             wl_keyboard::Event::Key { serial, key, state, .. } => {
+                if state == wayland_client::WEnum::Value(wl_keyboard::KeyState::Pressed) {
+                    c.key_press = Some(serial);
+                }
                 if let Some((surface, expected, code, control, shift)) = c.pending_command.take() {
                     assert_eq!(c.command_focus.as_ref(), Some(&surface));
                     assert_eq!((serial, key), (expected, code));
@@ -398,6 +406,17 @@ struct LayerFrame;
 impl Dispatch<wl_callback::WlCallback, LayerFrame> for Client {
     fn event(c: &mut Self, _: &wl_callback::WlCallback, _: wl_callback::Event, _: &LayerFrame, _: &Connection, _: &QueueHandle<Self>) {
         c.layer_frames += 1;
+    }
+}
+
+delegate_noop!(Client: ignore XdgActivationV1);
+
+impl Dispatch<xdg_activation_token_v1::XdgActivationTokenV1, ()> for Client {
+    fn event(c: &mut Self, request: &xdg_activation_token_v1::XdgActivationTokenV1, event: xdg_activation_token_v1::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+        if let xdg_activation_token_v1::Event::Done { token } = event {
+            c.activation_token = Some(token);
+            request.destroy();
+        }
     }
 }
 
@@ -669,6 +688,55 @@ fn releasing_a_kde_frame_keeps_only_the_frame_xdg_still_asks_for() {
             frames.push(window.decorated());
         }
         assert_eq!(frames, [false, true], "a minimized window dropped its frame and the other kept its XDG frame");
+    });
+}
+
+#[test]
+fn a_menu_press_can_raise_its_panel_once_as_the_popup_closes() {
+    isolated("input_handler::touch_input_tests::a_menu_press_can_raise_its_panel_once_as_the_popup_closes", || {
+        let mut rig = Rig::start();
+        let mut app = Window::framed(&mut rig, 0);
+        let owner = rig.state.all_windows().pop().unwrap();
+        let qh = app.queue.handle();
+        let (registry, name) = app.client.activation_global.as_ref().unwrap();
+        let activation: XdgActivationV1 = registry.bind(*name, 1, &qh, ());
+
+        // An existing panel on the same Wayland connection as the workspace.
+        let panel = app.client.compositor.as_ref().unwrap().create_surface(&qh, ());
+        let xdg = app.client.shell.as_ref().unwrap().get_xdg_surface(&panel, &qh, panel.clone());
+        let top = xdg.get_toplevel(&qh, ());
+        top.set_app_id(owner.app_id());
+        panel.commit();
+        app.sync(&mut rig);
+        app.sync(&mut rig);
+        rig.state.focus_window(&owner);
+        let menu = app.open_menu(&mut rig);
+        assert_eq!(app.client.command_focus.as_ref(), Some(&menu.surface));
+        rig.state.press_physical(&[57]); // Space
+        app.sync(&mut rig);
+
+        let serial = app.client.key_press.expect("Space reached the popup");
+        let workspace = app._surface.clone();
+        let mut token = |target: &wl_surface::WlSurface| {
+            let request = activation.get_activation_token(&qh, ());
+            request.set_serial(serial, app.client.seat.as_ref().unwrap());
+            request.set_surface(target);
+            request.commit();
+            app.sync(&mut rig);
+            app.client.activation_token.take().unwrap()
+        };
+        let first = token(&panel);
+        let second = token(&workspace);
+
+        // One flush puts the activation between popup destruction and
+        // the idle callback that returns the keyboard to the workspace.
+        menu.destroy();
+        activation.activate(first, &panel);
+        app.sync(&mut rig);
+        assert_eq!(app.client.command_focus.as_ref(), Some(&panel), "the panel should get the keyboard");
+        activation.activate(second, &workspace);
+        app.sync(&mut rig);
+        assert_eq!(app.client.command_focus.as_ref(), Some(&panel), "a second token spent the same Space press");
     });
 }
 
