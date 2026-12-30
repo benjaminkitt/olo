@@ -22504,8 +22504,20 @@ This host’s daemon is older than archiving jobs: update Olo there.
 This host’s daemon is older than the Jobs view: update Olo there to see a job’s output here.
 此主机的守护进程版本早于作业视图：请在该主机上更新 Olo，以便在这里查看作业输出。
 
-This host’s daemon is older than this app and can’t list folders. Update it with Hosts… ▸ Set Up Host, or type the folder’s path.
-此主机的守护进程比此应用旧，无法列出文件夹。请通过“主机… ▸ 设置主机”更新它，或输入文件夹的路径。
+This host’s older version of Armada can’t list folders. Choose {} to update Armada or type the folder’s path.
+此主机上的 Armada 版本过旧，无法列出文件夹。请选择“{}”更新 Armada，或输入文件夹路径。
+
+Use a separate admin account on this host’s SSH address.
+请在此主机的 SSH 地址上使用单独的管理员账户。
+
+Choose the SSH agent or Olo Passwords.
+请选择 SSH 代理或 Olo Passwords。
+
+cannot connect to {}: invalid socket path
+无法连接 {}：套接字路径无效
+
+the daemon closed its socket
+守护进程已关闭套接字。
 
 This host’s daemon names who holds it, not what each runs or since when: update Olo there for more.
 此主机的守护进程只说明由谁持有，不说明各自运行什么或从何时开始：请在该主机上更新 Olo 以查看更多。
@@ -22513,11 +22525,11 @@ This host’s daemon names who holds it, not what each runs or since when: updat
 This host’s kernel refused the new file-watch limits, as it does inside a container.
 此主机的内核拒绝了新的文件监视限制，在容器内就是如此。
 
-This host’s olo-armadad is older, and can’t say what removing {} takes away: update it (Hosts…, Update…) to remove agents here.
-此主机的 olo-armadad 版本较旧，无法说明移除 {} 会带走什么：请更新它（Hosts…，Update…）以在此移除智能体。
+This host’s older version of Armada can’t list what removing {} would delete. Choose {} to update Armada.
+此主机上的 Armada 版本过旧，无法列出移除 {} 时会删除的内容。请选择“{}”更新 Armada。
 
-This host’s olo-armadad is older, and takes no files: update it (Hosts…, Update…) to paste files.
-此主机的 olo-armadad 版本较旧，不接收文件：请更新它（Hosts…，Update…）以粘贴文件。
+Choose {} to update Armada before pasting files on this host.
+在此主机上粘贴文件前，请选择“{}”更新 Armada。
 
 This is the recommended profile for this touchpad.
 这是此触控板的推荐配置。

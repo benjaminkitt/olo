@@ -22504,8 +22504,20 @@ This host’s daemon is older than archiving jobs: update Olo there.
 This host’s daemon is older than the Jobs view: update Olo there to see a job’s output here.
 このホストのデーモンはジョブ表示より古いバージョンです。ここでジョブの出力を見るには、ホストのOloをアップデートしてください。
 
-This host’s daemon is older than this app and can’t list folders. Update it with Hosts… ▸ Set Up Host, or type the folder’s path.
-このホストのデーモンはこのアプリより古いため、フォルダを一覧できません。ホスト… ▸ ホストを設定 でアップデートするか、フォルダのパスを入力してください。
+This host’s older version of Armada can’t list folders. Choose {} to update Armada or type the folder’s path.
+このホストの Armada はバージョンが古いため、フォルダーの一覧を表示できません。{} を選んで Armada を更新するか、フォルダーのパスを入力してください。
+
+Use a separate admin account on this host’s SSH address.
+このホストの SSH アドレスで別の管理者アカウントを使ってください。
+
+Choose the SSH agent or Olo Passwords.
+SSH エージェントまたは Olo Passwords を選んでください。
+
+cannot connect to {}: invalid socket path
+{} に接続できません：ソケットのパスが無効です
+
+the daemon closed its socket
+デーモンがソケットを閉じました。
 
 This host’s daemon names who holds it, not what each runs or since when: update Olo there for more.
 このホストのデーモンは保持者を示しますが、それぞれが実行している内容や開始時刻は示しません。詳しく見るにはホストのOloをアップデートしてください。
@@ -22513,11 +22525,11 @@ This host’s daemon names who holds it, not what each runs or since when: updat
 This host’s kernel refused the new file-watch limits, as it does inside a container.
 コンテナー内と同じく、このホストのカーネルは新しいファイル監視の上限を拒否しました。
 
-This host’s olo-armadad is older, and can’t say what removing {} takes away: update it (Hosts…, Update…) to remove agents here.
-このホストの olo-armadad は古く、{} を削除すると何がなくなるかを示せません。ここでエージェントを削除するには更新してください（Hosts…、Update…）。
+This host’s older version of Armada can’t list what removing {} would delete. Choose {} to update Armada.
+このホストの Armada はバージョンが古いため、{} を取り除くと何が削除されるかを表示できません。{} を選んで Armada を更新してください。
 
-This host’s olo-armadad is older, and takes no files: update it (Hosts…, Update…) to paste files.
-このホストの olo-armadad は古く、ファイルを受け付けません。ファイルを貼り付けるには更新してください（Hosts…、Update…）。
+Choose {} to update Armada before pasting files on this host.
+このホストにファイルを貼り付ける前に、{} を選んで Armada を更新してください。
 
 This is the recommended profile for this touchpad.
 このタッチパッドに推奨されるプロファイルです。

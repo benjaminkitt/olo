@@ -2030,6 +2030,29 @@ mod clipboard {
     }
 
     #[test]
+    fn an_older_host_refuses_the_paste_and_names_the_update_command() {
+        let _lint = olo_kit::lint::Lint::new();
+        let (w, mut host, _dir) = window("old-paste", &["a"]);
+        let writer = start(&w);
+        assert_eq!(host.attaches(1), 1);
+        host.snapshot(0, "a", "ready", 1);
+        answered_all(&w);
+        let reply = ask(&w, |app, cx| {
+            let mut status = crate::projects::test_host::status(true);
+            status.files = false;
+            app.status = Some(status);
+            let ticket = app.terminal.update(cx, |t, cx| t.reserve_paste(cx));
+            app.file_reply(ticket, cx).unwrap()
+        });
+        reply(Clipboard::Picture { mime: "image/png".into(), bytes: vec![4, 5] });
+        let (message, failed) = ask(&w, |app, _| app.toast.clone()).expect("the file was refused");
+        let menu = olo_kit::words::menu_path(&["Armada", "Set Up This Host Again…"]);
+        assert!(failed && message.contains(&menu), "{message}");
+        assert!(host.uploads.try_recv().is_err() && writer.try_recv().is_err());
+        w.close();
+    }
+
+    #[test]
     fn return_waits_for_the_uploaded_path_and_is_discarded_on_failure() {
         use olo_armada_proto::files::FileAnswer;
         use std::io::{Read as _, Write as _};

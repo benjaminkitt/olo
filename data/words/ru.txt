@@ -22966,8 +22966,20 @@ This host’s daemon is older than archiving jobs: update Olo there.
 This host’s daemon is older than the Jobs view: update Olo there to see a job’s output here.
 Демон этого хоста старше вида заданий: обновите Olo на нём, чтобы видеть здесь вывод заданий.
 
-This host’s daemon is older than this app and can’t list folders. Update it with Hosts… ▸ Set Up Host, or type the folder’s path.
-Демон этого хоста старше этого приложения и не умеет показывать папки. Обновите его через «Хосты… ▸ Настроить хост» или введите путь к папке.
+This host’s older version of Armada can’t list folders. Choose {} to update Armada or type the folder’s path.
+Старая версия Armada на этом хосте не может показать список папок. Выберите {}, чтобы обновить Armada, или введите путь к папке.
+
+Use a separate admin account on this host’s SSH address.
+Используйте отдельную учётную запись администратора по SSH-адресу этого хоста.
+
+Choose the SSH agent or Olo Passwords.
+Выберите агент SSH или Olo Passwords.
+
+cannot connect to {}: invalid socket path
+не удаётся подключиться к {}: неверный путь к сокету
+
+the daemon closed its socket
+Служба закрыла свой сокет.
 
 This host’s daemon names who holds it, not what each runs or since when: update Olo there for more.
 Демон этого хоста называет тех, кто удерживает, но не то, что каждый выполняет, и не с какого времени: обновите Olo на нём, чтобы видеть больше.
@@ -22975,11 +22987,11 @@ This host’s daemon names who holds it, not what each runs or since when: updat
 This host’s kernel refused the new file-watch limits, as it does inside a container.
 Ядро этого хоста отклонило новые лимиты на отслеживание файлов, как оно делает внутри контейнера.
 
-This host’s olo-armadad is older, and can’t say what removing {} takes away: update it (Hosts…, Update…) to remove agents here.
-olo-armadad на этом хосте старее и не может сказать, что уйдёт при удалении {}: обновите его (Hosts…, Update…), чтобы удалять агентов здесь.
+This host’s older version of Armada can’t list what removing {} would delete. Choose {} to update Armada.
+Старая версия Armada на этом хосте не может показать, какие данные будут удалены вместе с агентом {}. Выберите {}, чтобы обновить Armada.
 
-This host’s olo-armadad is older, and takes no files: update it (Hosts…, Update…) to paste files.
-olo-armadad на этом хосте старее и не принимает файлы: обновите его (Hosts…, Update…), чтобы вставлять файлы.
+Choose {} to update Armada before pasting files on this host.
+Прежде чем вставлять файлы на этом хосте, выберите {} для обновления Armada.
 
 This is the recommended profile for this touchpad.
 Рекомендуемый профиль для этой сенсорной панели.

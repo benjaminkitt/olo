@@ -6043,6 +6043,22 @@ mod tests {
     const HANG_GUARD: Duration = Duration::from_secs(60);
 
     #[test]
+    fn an_invalid_admin_choice_reports_the_reason_in_german() {
+        use crate::elevation::{Failure, Payload};
+        if !crate::projects::test_host::alone_in("de", "host_setup::tests::an_invalid_admin_choice_reports_the_reason_in_german") {
+            return;
+        }
+        olo_kit::words::set("de");
+        let host: HostEntry = serde_json::from_value(serde_json::json!({"id":"here", "label":"Here", "address":"local"})).unwrap();
+        let payload = Payload { helper: &[], helper_sha256: "", plugin: &[], plugin_sha256: "" };
+        // Auto is unsupported here. Both refusals come before a key or host lookup.
+        for (address, expected) in [("admin@elsewhere.invalid", "separates Administratorkonto"), ("admin@localhost", "Wählen Sie den SSH-Agenten")] {
+            let Err(Failure::Admin(why)) = elevation_admin(&host, address, &SshAuth::Auto, payload) else { panic!("expected an admin choice refusal") };
+            assert!(why.contains(expected), "{why}");
+        }
+    }
+
+    #[test]
     fn setup_checks_the_service_account_and_retries_only_missing_programs() {
         let mut probe = sample_probe(false);
         let mut steps = vec![];

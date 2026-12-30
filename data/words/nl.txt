@@ -22658,8 +22658,20 @@ De daemon van deze host is ouder dan het archiveren van jobs: werk Olo daar bij.
 This host’s daemon is older than the Jobs view: update Olo there to see a job’s output here.
 De daemon van deze host is ouder dan de jobweergave: werk Olo daar bij om hier de uitvoer van een job te zien.
 
-This host’s daemon is older than this app and can’t list folders. Update it with Hosts… ▸ Set Up Host, or type the folder’s path.
-De daemon van deze host is ouder dan deze app en kan geen mappen tonen. Werk hem bij met Hosts… ▸ Host instellen, of typ het pad van de map.
+This host’s older version of Armada can’t list folders. Choose {} to update Armada or type the folder’s path.
+De oudere versie van Armada op deze host kan geen mappen weergeven. Kies {} om Armada bij te werken of typ het pad naar de map.
+
+Use a separate admin account on this host’s SSH address.
+Gebruik een apart beheerdersaccount op het SSH-adres van deze host.
+
+Choose the SSH agent or Olo Passwords.
+Kies de SSH-agent of Olo Passwords.
+
+cannot connect to {}: invalid socket path
+kan geen verbinding maken met {}: ongeldig socketpad
+
+the daemon closed its socket
+De daemon heeft zijn socket gesloten.
 
 This host’s daemon names who holds it, not what each runs or since when: update Olo there for more.
 De daemon van deze host zegt wie hem vasthoudt, maar niet wat elk uitvoert of sinds wanneer: werk Olo daar bij voor meer.
@@ -22667,11 +22679,11 @@ De daemon van deze host zegt wie hem vasthoudt, maar niet wat elk uitvoert of si
 This host’s kernel refused the new file-watch limits, as it does inside a container.
 De kernel van deze host weigerde de nieuwe limieten voor bestandsbewakingen, zoals hij dat in een container doet.
 
-This host’s olo-armadad is older, and can’t say what removing {} takes away: update it (Hosts…, Update…) to remove agents here.
-De olo-armadad van deze host is ouder en kan niet zeggen wat het verwijderen van {} meeneemt: werk hem bij (Hosts…, Update…) om hier agents te verwijderen.
+This host’s older version of Armada can’t list what removing {} would delete. Choose {} to update Armada.
+De oudere versie van Armada op deze host kan niet tonen wat er verloren zou gaan als u {} verwijdert. Kies {} om Armada bij te werken.
 
-This host’s olo-armadad is older, and takes no files: update it (Hosts…, Update…) to paste files.
-De olo-armadad van deze host is ouder en neemt geen bestanden aan: werk hem bij (Hosts…, Update…) om bestanden te plakken.
+Choose {} to update Armada before pasting files on this host.
+Kies {} om Armada bij te werken voordat u op deze host bestanden plakt.
 
 This is the recommended profile for this touchpad.
 Dit is het aanbevolen profiel voor dit touchpad.

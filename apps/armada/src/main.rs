@@ -13994,6 +13994,24 @@ mod tree_rows {
         ask(&dialog, |_, _| ());
         let said = read(olo_kit::lint::nodes(&dialog));
         assert!(said.iter().any(|s| s.contains(&shown)), "the row isn't in German: {said:?}");
+        // The local transport supplies English diagnostics. Keep the path exactly as it arrived.
+        for (reason, translated) in [
+            ("cannot connect to /var/tmp/Alpha β: invalid socket path", "keine Verbindung zu /var/tmp/Alpha β: ungültiger Socket-Pfad"),
+            ("the daemon closed its socket", "Der Daemon hat seinen Socket geschlossen."),
+        ] {
+            ask(&dialog, move |view, cx| {
+                view.connection_changed(
+                    crate::host_dialog::HostsConnection {
+                        active_host_id: Some("here".into()),
+                        states: std::collections::HashMap::from([("here".into(), host_dialog::HostState::Unreachable(reason.into()))]),
+                        ..Default::default()
+                    },
+                    cx,
+                )
+            });
+            let lines = read(olo_kit::lint::nodes(&dialog));
+            assert!(lines.iter().any(|s| s.contains(translated)), "missing {translated} in {lines:?}");
+        }
         dialog.close();
     }
 
