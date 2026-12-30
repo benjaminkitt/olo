@@ -950,6 +950,11 @@ pub struct ToldGrant {
 pub struct State {
     pub reg: SubagentRegistry,
     pub log: SubagentEventLog,
+    /// The last complete batch of events in the journal. The ring
+    /// contains the pending suffix, even when a write fails.
+    journal_seq: u64,
+    /// A partial append must be replaced before appending again.
+    repair_journal: bool,
     pub live: HashMap<String, Live>,
     pub sessions: HashMap<String, Sess>,
     /// Connections being answered now.
@@ -3421,13 +3426,6 @@ impl Service {
             let mut event = event;
             event.seq = seq;
             st.reg.event_seq = seq;
-            if let Ok(mut line) = serde_json::to_string(&event) {
-                use std::io::Write as _;
-                line.push('\n');
-                if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&self.paths.events) {
-                    let _ = f.write_all(line.as_bytes());
-                }
-            }
             // (Followers that asked: told of an escalation as it is
             // written, under the same lock, so a follower's order is the
             // log's.)
@@ -3441,11 +3439,9 @@ impl Service {
         Some(seq)
     }
 
-    /// Writes an event down and tells who waits: in that order. An event
-    /// a watcher has been told is in the log's file already (one line
-    /// appended, there whatever becomes of this process), so a service
-    /// killed the moment after goes on from that event's number and
-    /// never says it twice.
+    /// Put the event in order and wake the writer and watchers. A
+    /// reply must wait for its cursor to reach the journal before it
+    /// leaves the service.
     pub fn record(&self, event: SubagentEvent) -> u64 {
         self.record_turn(event, None, None)
     }
@@ -3487,14 +3483,6 @@ impl Service {
                     live.unconfirmed = false;
                     live.confirm_in_flight = None;
                 }
-                // (Under the lock: the file's lines are in the log's order.)
-                if let Ok(mut line) = serde_json::to_string(&event) {
-                    use std::io::Write as _;
-                    line.push('\n');
-                    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&self.paths.events) {
-                        let _ = f.write_all(line.as_bytes());
-                    }
-                }
             }
             seq
         };
@@ -3506,7 +3494,7 @@ impl Service {
     /// Atomically validates that a confirmation task was not superseded
     /// (`check_gen == generation`, `event_gen == expected_event_gen`, and any
     /// approval/trust prompt is still unsuppressed) under the SAME lock that
-    /// pushes and appends the event. Returns `Some(seq)` if recorded.
+    /// records the event. Returns `Some(seq)` if recorded.
     fn record_confirmed(&self, id: &str, generation: u64, expected_event_gen: u64, cls: &ScreenClassification, boxed: Option<&LookedBox>, event: SubagentEvent) -> Option<u64> {
         let seq = {
             let mut st = self.lock();
@@ -3538,13 +3526,6 @@ impl Service {
                     event.seq = seq;
                     live.latest_event = Some(event.clone());
                     live.latest_event_gen = live.event_gen;
-                    if let Ok(mut line) = serde_json::to_string(&event) {
-                        use std::io::Write as _;
-                        line.push('\n');
-                        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&self.paths.events) {
-                            let _ = f.write_all(line.as_bytes());
-                        }
-                    }
                 } else if seq > 0 && live.latest_event.as_ref().is_none_or(|e| e.seq <= seq) {
                     // Duplicate confirmation (e.g., after handover when `live.latest_event`
                     // started as None): populate the live cache with the original `seq` and
@@ -6491,22 +6472,31 @@ impl Service {
         olo_rex_link::agents::wire::is_isolated_agents_dir(std::env::var_os("OLO_REX_AGENTS_DIR").as_deref())
     }
 
-    /// Writes the registry whenever there is something of it to write,
-    /// until it is told to stop (a service at its end: its last write
-    /// is `serve`'s own, after this task is over). One write at a time
-    /// with the others that write it (`write_lock`), so what is written
-    /// last is what is newest. (An event's line is written as it is
-    /// recorded, `record`.)
+    /// The background writer coalesces changes and retries a failed
+    /// save three times. Further changes can wake it after a pause.
+    /// A command that needs a durable reply still saves directly.
     async fn writer(self: Arc<Self>, mut stop: tokio::sync::oneshot::Receiver<()>) {
+        let mut failures = 0usize;
         loop {
             tokio::select! {
                 biased;
                 _ = &mut stop => return,
-                _ = self.save.notified() => {
-                    if let Err(e) = self.write(true).await {
-                        logged!("olo agents: background registry save failed: {e}");
-                    }
+                _ = self.save.notified() => {}
+            }
+            if let Err(e) = self.write(true).await {
+                logged!("olo agents: background save failed: {e}");
+                let pauses = [100, 400, 1600, 5000];
+                let pause = pauses[failures.min(pauses.len() - 1)];
+                failures = failures.saturating_add(1);
+                tokio::select! {
+                    _ = &mut stop => return,
+                    _ = tokio::time::sleep(Duration::from_millis(pause)) => {}
                 }
+                if failures < pauses.len() {
+                    self.saved();
+                }
+            } else {
+                failures = 0;
             }
         }
     }
@@ -6523,16 +6513,78 @@ impl Service {
         self.write_with_commit(false, &[], true).await
     }
 
-    /// Compacts `events.jsonl` when larger than `threshold` bytes without
-    /// losing concurrent appends:
-    /// 1. Snapshot `st.log` in memory up to `snap_seq` (brief lock).
-    /// 2. Write and `sync_all()` the snapshot off-lock to a private
-    ///    `create_new(true).mode(0o600)` temp file (with collision retry and
-    ///    unlink-only-if-created guard).
-    /// 3. Catch up any concurrent appends off-lock (flushing and `sync_all()`
-    ///    off-lock in up to 5 passes), holding `self.lock()` ONLY for the
-    ///    microsecond tail-empty check and `fs::rename(&tmp, &paths.events)`
-    ///    (zero `sync_all()` under `self.lock()`).
+    /// The registry and outgoing event replies both pass this point
+    /// on a blocking worker holding the same writer permit. No journal
+    /// I/O or serialization runs under the service state lock.
+    fn append_events(&self, through: u64) -> std::io::Result<()> {
+        use std::io::Write as _;
+        use std::os::unix::fs::{FileExt as _, OpenOptionsExt as _};
+        let (since, repair) = {
+            let st = self.lock();
+            if st.journal_seq >= through {
+                return Ok(());
+            }
+            (st.journal_seq, st.repair_journal)
+        };
+        let f = std::fs::OpenOptions::new().create(true).read(true).append(true).mode(0o600).custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW).open(&self.paths.events)?;
+        let meta = f.metadata()?;
+        if !meta.is_file() {
+            return Err(std::io::Error::other("the agents event log isn't a regular file"));
+        }
+        let mut last = [0];
+        if meta.len() > 0 {
+            f.read_exact_at(&mut last, meta.len() - 1)?;
+        }
+        let tail = {
+            let st = self.lock();
+            if repair || (meta.len() > 0 && last != [b'\n']) || (meta.len() == 0 && since != 0) || st.log.oldest_seq() > since.saturating_add(1) { None } else { Some(st.log.after_seq(since)) }
+        };
+        let Some(tail) = tail else {
+            // Keep only complete events from the bounded ring. Its
+            // oldest sequence tells a watcher about any gap.
+            drop(f);
+            return self.compact_events_if_needed(0);
+        };
+        let Some(to) = tail.last().map(|ev| ev.seq).filter(|&n| n >= through) else {
+            return Err(std::io::Error::other("the requested event isn't in the agents log"));
+        };
+        let mut writer = std::io::BufWriter::new(f);
+        self.lock().repair_journal = true;
+        for event in &tail {
+            serde_json::to_writer(&mut writer, event)?;
+            writer.write_all(b"\n")?;
+        }
+        writer.flush()?;
+        writer.get_ref().sync_data()?;
+        let mut st = self.lock();
+        st.journal_seq = to;
+        st.repair_journal = false;
+        Ok(())
+    }
+
+    async fn journal_through(self: &Arc<Self>, seq: u64) -> std::io::Result<()> {
+        if self.lock().journal_seq >= seq {
+            return Ok(());
+        }
+        let record = async {
+            let permit = self.write_lock.clone().lock_owned().await;
+            if self.lock().journal_seq >= seq {
+                return Ok(());
+            }
+            let service = self.clone();
+            tokio::task::spawn_blocking(move || {
+                let _held = permit;
+                service.append_events(seq)
+            })
+            .await
+            .map_err(|e| std::io::Error::other(format!("event writer failed: {e}")))?
+        };
+        tokio::time::timeout(Duration::from_secs(5), record).await.map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "the agents event log is still being saved"))?
+    }
+
+    /// Compaction runs on the same writer as appends. It catches up
+    /// with events recorded during the first sync. Any later events
+    /// stay in the ring for the next append.
     fn compact_events_if_needed(&self, threshold: u64) -> std::io::Result<()> {
         self.compact_events_with_hook(threshold, || {})
     }
@@ -6543,7 +6595,7 @@ impl Service {
         use std::sync::atomic::{AtomicU64, Ordering};
         static COMPACT_SEQ: AtomicU64 = AtomicU64::new(1);
 
-        if !std::fs::metadata(&self.paths.events).is_ok_and(|m| m.len() > threshold) {
+        if threshold > 0 && !std::fs::metadata(&self.paths.events).is_ok_and(|m| m.len() > threshold) {
             return Ok(());
         }
         let (mut snap_seq, snap_events) = self.lock().log.snapshot();
@@ -6590,32 +6642,21 @@ impl Service {
         f.sync_all()?;
         after_snapshot();
 
-        // Catch up any concurrent appends off-lock, then perform only the
-        // microsecond atomic `rename` under `self.lock()` once the tail is empty
-        // (ZERO `sync_all()` while holding `self.lock()`).
-        for _ in 0..5 {
-            let tail = {
-                let st = self.lock();
-                if st.log.has_gap(snap_seq) {
-                    return Ok(());
-                }
-                let tail = st.log.after_seq(snap_seq);
-                if tail.is_empty() {
-                    drop(f);
-                    std::fs::rename(&tmp, &self.paths.events)?;
-                    guard.armed = false;
-                    return Ok(());
-                }
-                tail
-            };
-            for ev in &tail {
-                let mut line = serde_json::to_string(ev).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
-                line.push('\n');
-                f.write_all(line.as_bytes())?;
-                snap_seq = snap_seq.max(ev.seq);
-            }
+        let tail = self.lock().log.after_seq(snap_seq);
+        for event in &tail {
+            serde_json::to_writer(&mut f, event)?;
+            f.write_all(b"\n")?;
+            snap_seq = event.seq;
+        }
+        if !tail.is_empty() {
             f.sync_all()?;
         }
+        drop(f);
+        std::fs::rename(&tmp, &self.paths.events)?;
+        guard.armed = false;
+        let mut st = self.lock();
+        st.journal_seq = snap_seq;
+        st.repair_journal = false;
         Ok(())
     }
 
@@ -6701,6 +6742,7 @@ impl Service {
             if let Some(ms) = slow {
                 std::thread::sleep(Duration::from_millis(ms));
             }
+            service.append_events(reg.event_seq).map_err(|e| std::io::Error::new(e.kind(), format!("couldn't save the agents event log: {e}")))?;
             for entry in unfinished.into_values() {
                 service.recover_start(&mut reg, entry)?;
             }
@@ -7200,9 +7242,6 @@ impl Service {
                 tokio::select! {
                     _ = self.wait_retiring() => return,
                     note = async { told.as_mut().expect("guarded").recv().await }, if told.is_some() => {
-                        if !self.scope_stands(&scope).await {
-                            return;
-                        }
                         if matches!(note, Err(broadcast::error::RecvError::Closed)) {
                             told = None;
                             continue;
@@ -7213,6 +7252,13 @@ impl Service {
                             last_told = now;
                             notes
                         };
+                        if !notes.is_empty() && let Err(e) = self.journal_through(last_told).await {
+                            logged!("olo agents: cannot forward an unsaved escalation: {e}");
+                            return;
+                        }
+                        if !self.scope_stands(&scope).await {
+                            return;
+                        }
                         for note in notes {
                             if write.write_all((serde_json::to_string(&note).unwrap_or_default() + "\n").as_bytes()).await.is_err() {
                                 return;
@@ -7294,7 +7340,7 @@ impl Service {
         // gathered into a line that has no end (Astra, round 2). Its receipt
         // is read only after the answer, `RECEIPT_ACK`.)
         let mut sent = [0u8; 64];
-        let answer = if req.op == "tell-routed" {
+        let mut answer = if req.op == "tell-routed" {
             tokio::select! {
                 biased;
                 _ = lines.read(&mut sent) => None,
@@ -7309,6 +7355,17 @@ impl Service {
         } else {
             Some(self.answer(&req, &caller).await)
         };
+        if let Some(reply) = answer.as_mut()
+            && reply.ok
+            && (waits || req.op == "escalate")
+            && let Some(seq) = reply.data["cursor"].as_u64()
+            && let Err(e) = self.journal_through(seq).await
+        {
+            if let Some(token) = reply.data["receipt"].as_u64() {
+                self.receipt_lost(token);
+            }
+            *reply = Response::err(&req.op, format!("the service could not save this event: {e}"), 1);
+        }
         // End mutation accounting (`st.doing` / `st.active_watches`) as soon as
         // the operation itself finishes, BEFORE writing the reply over the client
         // socket, and bound reply delivery so a stalled client reader can NEVER
@@ -7560,8 +7617,52 @@ impl MinderStateDisk {
 }
 
 fn load_events(paths: &Paths, start_seq: u64) -> SubagentEventLog {
-    let events: Vec<SubagentEvent> = std::fs::read_to_string(&paths.events).map(|all| all.lines().filter_map(|l| serde_json::from_str(l).ok()).collect()).unwrap_or_default();
-    let log = SubagentEventLog::restored(events, start_seq);
+    use olo_rex_link::agents::events::MAX_EVENT_LOG;
+    use std::io::{BufRead as _, Read as _};
+    use std::os::unix::fs::OpenOptionsExt as _;
+
+    // A partial UTF-8 character must affect only its own line. Keep
+    // memory proportional to the ring, even after a long gap between
+    // compactions. Older logs can contain out-of-order rows.
+    let mut events = std::collections::BTreeMap::new();
+    let mut skipped = 0usize;
+    let load = (|| -> std::io::Result<()> {
+        let file = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(&paths.events)?;
+        if !file.metadata()?.is_file() {
+            return Err(std::io::Error::other("the agents event log isn't a regular file"));
+        }
+        let mut input = std::io::BufReader::new(file);
+        let mut row = Vec::new();
+        loop {
+            row.clear();
+            if (&mut input).take(16 << 20).read_until(b'\n', &mut row)? == 0 {
+                break;
+            }
+            if !row.ends_with(b"\n") {
+                input.skip_until(b'\n')?;
+                skipped += 1;
+                continue;
+            }
+            let Ok(event) = serde_json::from_slice::<SubagentEvent>(&row) else {
+                skipped += 1;
+                continue;
+            };
+            events.entry(event.seq).or_insert(event);
+            if events.len() > MAX_EVENT_LOG {
+                events.pop_first();
+            }
+        }
+        Ok(())
+    })();
+    if let Err(e) = load
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        logged!("olo agents: couldn't read the event log: {e}");
+    }
+    if skipped != 0 {
+        logged!("olo agents: skipped {skipped} incomplete or invalid event log rows");
+    }
+    let log = SubagentEventLog::restored(events.into_values().collect(), start_seq);
     // (`OLO_REX_AGENTS_TEST_RING`: a ring of so many, for a test that rolls
     // it with a few events.)
     match std::env::var("OLO_REX_AGENTS_TEST_RING").ok().filter(|_| Service::test_env_allowed()).and_then(|v| v.parse::<usize>().ok()) {
@@ -8148,7 +8249,15 @@ pub async fn serve(server: PathBuf, paths: Paths, signals: Option<std::os::fd::O
     // handovers or restarts even if the same child asks an identical prompt first.
     reg.service_gen = reg.service_gen.saturating_add(1);
     let minder_disk = MinderStateDisk::load_from(&paths.dir.join("minder-state.json"));
-    let log = load_events(&paths, reg.event_seq.max(minder_disk.max_seen_seq()));
+    let history = paths.clone();
+    let cursor = reg.event_seq.max(minder_disk.max_seen_seq());
+    let log = match tokio::task::spawn_blocking(move || load_events(&history, cursor)).await {
+        Ok(log) => log,
+        Err(e) => {
+            logged!("olo agents: the event reader stopped: {e}");
+            return ServeExit::exit(1);
+        }
+    };
     let _ = std::fs::remove_file(&paths.socket);
     let mut listener = match UnixListener::bind(&paths.socket) {
         Ok(listener) => listener,
@@ -8230,6 +8339,8 @@ pub async fn serve(server: PathBuf, paths: Paths, signals: Option<std::os::fd::O
         paths: paths.clone(),
         st: Mutex::new(State {
             reg,
+            journal_seq: log.latest_seq(),
+            repair_journal: false,
             log,
             live: HashMap::new(),
             sessions: HashMap::new(),
@@ -9326,6 +9437,8 @@ mod box_tests {
             st: Mutex::new(State {
                 reg: SubagentRegistry::default(),
                 log: SubagentEventLog::default(),
+                journal_seq: 0,
+                repair_journal: false,
                 live: HashMap::new(),
                 sessions: HashMap::new(),
                 clients: 0,
@@ -9786,6 +9899,7 @@ mod box_tests {
         assert!(off.ok, "{off:?}");
         // An older service could append a delayed start notification
         // after the lead detached the worker. Replay that journal.
+        service.write_now().await.unwrap();
         let mut events: Vec<SubagentEvent> = std::fs::read_to_string(&service.paths.events).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
         let mut late = events.iter().find(|e| e.minding.as_ref().is_some_and(|m| m["action"] == "added")).unwrap().clone();
         late.seq = events.last().unwrap().seq + 1;
@@ -10628,6 +10742,102 @@ mod box_tests {
         assert!(format_calls.load(std::sync::atomic::Ordering::SeqCst) <= 3, "stationary survey wait made too many RPCs: {}", format_calls.load(std::sync::atomic::Ordering::SeqCst));
     }
 
+    #[tokio::test]
+    async fn a_failed_save_retries_the_last_answer_without_more_terminal_output() {
+        let mock = spawn_mock_service("retry-last", Arc::new(|_, _, _| Box::pin(async { Ok(json!({})) }))).await;
+        let service = &mock.service;
+        let gate = service.write_lock.clone().lock_owned().await;
+        std::fs::create_dir(&service.paths.events).unwrap();
+        let seq = service.record(service.event_of(&test_entry("sa-last", "last"), SubagentLiveState::Done, Some("finished".into()), "answer".into()));
+        let (stop, receiver) = tokio::sync::oneshot::channel();
+        let repair = async {
+            // The writer queues first. Take its permit once the first
+            // attempt fails, then restore storage without another event.
+            drop(gate);
+            let after = service.write_lock.lock().await;
+            assert!(!service.paths.registry.exists());
+            std::fs::remove_dir(&service.paths.events).unwrap();
+            drop(after);
+            while !service.paths.registry.exists() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            stop.send(()).unwrap();
+        };
+        tokio::time::timeout(Duration::from_secs(3), async {
+            tokio::join!(biased; service.clone().writer(receiver), repair);
+        })
+        .await
+        .expect("retry the private write");
+        assert_eq!(SubagentRegistry::read_from(&service.paths.registry).unwrap().event_seq, seq);
+        assert_eq!(load_events(&service.paths, 0).last_state_of("sa-last").unwrap().summary.as_deref(), Some("finished"));
+    }
+
+    #[tokio::test]
+    async fn an_unwritable_event_log_cannot_advance_the_saved_cursor() {
+        let mock = spawn_mock_service("journal", Arc::new(|_, _, _| Box::pin(async { Ok(json!({})) }))).await;
+        let service = &mock.service;
+        let paths = &service.paths;
+        let child = test_entry("sa-journal", "journal");
+        let first = service.record(service.event_of(&child, SubagentLiveState::Working, None, "first".into()));
+        service.write_now().await.unwrap();
+        // Replace the journal alone. The registry and its directory
+        // still accept writes, as they would after a log file error.
+        let saved = paths.events.with_extension("saved");
+        std::fs::rename(&paths.events, &saved).unwrap();
+        std::fs::create_dir(&paths.events).unwrap();
+        let second = service.record(service.event_of(&child, SubagentLiveState::Done, Some("finished".into()), "second".into()));
+        assert!(second > first);
+        assert!(service.write_now().await.is_err(), "the service reported a save without the final answer");
+        assert_eq!(SubagentRegistry::read_from(&paths.registry).unwrap().event_seq, first);
+        std::fs::remove_dir(&paths.events).unwrap();
+        std::fs::rename(saved, &paths.events).unwrap();
+        service.write_now().await.unwrap();
+        service.write_now().await.unwrap();
+        let cursor = SubagentRegistry::read_from(&paths.registry).unwrap().event_seq;
+        assert_eq!(cursor, second);
+        let restored = load_events(paths, cursor).after_seq(0);
+        assert_eq!(restored.iter().map(|e| e.seq).collect::<Vec<_>>(), [first, second]);
+        assert_eq!(restored[1].summary.as_deref(), Some("finished"));
+
+        // A previous writer stopped partway through the next line.
+        // The next complete event still has to replay exactly once.
+        let mut damaged = std::fs::OpenOptions::new().append(true).open(&paths.events).unwrap();
+        std::io::Write::write_all(&mut damaged, b"{\"seq\":99}\n{\"summary\":\"\xc3").unwrap();
+        drop(damaged);
+        let recovered = load_events(paths, cursor);
+        assert_eq!(recovered.after_seq(0).iter().map(|e| e.seq).collect::<Vec<_>>(), [first, second], "a torn UTF-8 character discarded earlier answers");
+        let third = service.record(service.event_of(&child, SubagentLiveState::Working, None, "again".into()));
+        service.write_now().await.unwrap();
+        assert_eq!(load_events(paths, third).after_seq(0).iter().map(|e| e.seq).collect::<Vec<_>>(), [first, second, third]);
+
+        // Hold the writer behind another save while more than an entire
+        // ring arrives. The client must learn that it missed some events.
+        let held = service.write_lock.clone().lock_owned().await;
+        let blocked = service.write_now();
+        tokio::pin!(blocked);
+        tokio::select! {
+            biased;
+            _ = &mut blocked => panic!("the private save should still be queued"),
+            _ = tokio::task::yield_now() => {}
+        }
+        let mut last = third;
+        for i in 0..2005 {
+            last = service.record(service.event_of(&child, SubagentLiveState::Working, Some(i.to_string()), format!("progress-{i}")));
+        }
+        drop(held);
+        tokio::time::timeout(Duration::from_secs(5), blocked).await.expect("save the retained events").unwrap();
+        service.write_now().await.unwrap();
+        let on_disk = load_events(paths, SubagentRegistry::read_from(&paths.registry).unwrap().event_seq);
+        let events = on_disk.after_seq(third);
+        assert!(on_disk.has_gap(third));
+        assert_eq!(events.len(), 2000);
+        assert_eq!(events.last().unwrap().seq, last);
+        assert!(events.windows(2).all(|pair| pair[0].seq + 1 == pair[1].seq));
+        let lines = std::fs::read_to_string(&paths.events).unwrap();
+        let seqs: Vec<_> = lines.lines().map(|l| serde_json::from_str::<SubagentEvent>(l).unwrap().seq).collect();
+        assert!(seqs.windows(2).all(|pair| pair[0] < pair[1]), "a retry duplicated a saved event");
+    }
+
     /// Addendum Items 2 & 3:
     /// (a) `compact_events_if_needed` preserves all events including those present in memory,
     ///     leaves zero temp files behind, and `reap_stale_temps` removes abandoned temp files.
@@ -10669,6 +10879,7 @@ mod box_tests {
         let mut ev1 = mock.service.event_of(&entry, SubagentLiveState::Idle, Some("first".into()), "k1".into());
         ev1.event = "idle".into();
         let s1 = mock.service.record(ev1);
+        mock.service.journal_through(s1).await.unwrap();
         // Append `ev2` MID-COMPACTION (after initial snapshot + `sync_all()`, before catch-up + rename!)
         // so removing the catch-up loop would deterministically lose `s2`!
         let mut s2 = 0u64;
@@ -13546,7 +13757,10 @@ mod box_tests {
         let later = service.record(service.event_of(&test_entry("sa-other", "other"), SubagentLiveState::Working, None, "w".into())).to_string();
         let args = ["worker", "--since", &later, "--on", "approval", "--watcher", "private-desktop", "--timeout", "1", "--json"];
         let request = Request { proto: PROTO, op: "watch".into(), session: "sess-1".into(), block: "block:blk-lead".into(), args: args.map(str::to_owned).to_vec(), ..Default::default() };
-        for confirm in [false, true] {
+        for (unwritable, confirm) in [(true, false), (false, false), (false, true)] {
+            if unwritable {
+                std::fs::create_dir(&service.paths.events).unwrap();
+            }
             let (proxy, host) = tokio::net::UnixStream::pair().unwrap();
             let (pipe, mut desktop) = tokio::net::UnixStream::pair().unwrap();
             desktop.write_all(format!("{WATCH_RELAY} {}\n", serde_json::to_string(&request).unwrap()).as_bytes()).await.unwrap();
@@ -13577,8 +13791,14 @@ mod box_tests {
                 reader.read_line(&mut response).await.unwrap();
                 let delivery: WatchDelivery = serde_json::from_str(&response).unwrap();
                 let data = &delivery.answer.data;
+                if unwritable {
+                    assert!(!delivery.held && !delivery.answer.ok && delivery.answer.code == 1, "{delivery:?}");
+                    std::fs::remove_dir(&service.paths.events).unwrap();
+                    return;
+                }
                 assert!(delivery.held && delivery.answer.ok && data["id"] == "sa-w" && data["standing"] == true, "{delivery:?}");
                 assert!(data.get("receipt").is_none());
+                assert!(load_events(&service.paths, 0).last_state_of("sa-w").is_some(), "the reply preceded its journal record");
                 if confirm {
                     reader.get_mut().get_mut().write_all(WATCH_RECEIVED).await.unwrap();
                     finished.await;

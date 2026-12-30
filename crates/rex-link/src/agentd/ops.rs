@@ -3614,13 +3614,6 @@ impl Service {
                             let seq = st.log.push_beside(event.clone());
                             event.seq = seq;
                             st.reg.event_seq = seq;
-                            if let Ok(mut line) = serde_json::to_string(&event) {
-                                use std::io::Write as _;
-                                line.push('\n');
-                                if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&self.paths.events) {
-                                    let _ = f.write_all(line.as_bytes());
-                                }
-                            }
                             let pair = (me.id.clone(), agent.id.clone());
                             let prev = st.minding_seen.insert(pair.clone(), seq);
                             let mut clears = None;
@@ -4611,13 +4604,6 @@ impl Service {
                                                     live.latest_event = Some(stored.clone());
                                                     live.latest_event_gen = live.event_gen;
                                                 }
-                                                if let Ok(mut line) = serde_json::to_string(&stored) {
-                                                    use std::io::Write as _;
-                                                    line.push('\n');
-                                                    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&self.paths.events) {
-                                                        let _ = f.write_all(line.as_bytes());
-                                                    }
-                                                }
                                             }
                                             ev.seq = committed_seq.max(st.log.latest_seq());
                                             if let Some(prev) = super::service::record_watcher_seen_locked(&mut st, wk.clone(), entry.id.clone(), committed_seq) {
@@ -4637,6 +4623,7 @@ impl Service {
                                         }
                                     };
                                     if pushed_new {
+                                        self.saved();
                                         self.changed.notify_waiters();
                                     }
                                     if earlier_sibling {

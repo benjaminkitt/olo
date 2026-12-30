@@ -56,7 +56,8 @@ pub struct SubagentEvent {
     pub minding: Option<Value>,
 }
 
-const MAX_EVENT_LOG: usize = 2000;
+/// Number of events retained both in memory and on journal replay.
+pub const MAX_EVENT_LOG: usize = 2000;
 
 /// Monotonic ring buffer of child subagent state transitions so back-to-back
 /// `olo agent watch --all --since CURSOR` calls never lose an event.
