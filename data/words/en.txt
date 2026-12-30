@@ -5444,6 +5444,8 @@ Resuming the backup
 Return
 Reused Password
 Revert
+Restore the host list and permissions from when you opened this panel?
+Rex will remove or replace saved addresses in all profiles. Vault copies can still work offline. To stop sharing first, pause access in the original OTalk profile and wait for “Access paused” in Host Sync.
 Revert to Saved
 Revert to Saved…
 Revert to the last saved version of “{}”?
@@ -13381,7 +13383,7 @@ Refresh Sessions
 Remote host
 Remote {} → {}
 Remove Host…
-Remove “{}” ({}) from saved hosts? This disconnects the host and removes its grants. Its programs keep running.
+Remove “{}” ({}) and its desktop permissions? Rex disconnects this address in every profile. Programs keep running. Copies from another vault may still work.
 Rename Pane…
 Repeat Character Search
 Repeat Search
@@ -14632,7 +14634,7 @@ Opening the file panel…
 Opening “{}”…
 Outline
 Paint
-Paint can open images up to 4,096 pixels per side with up to 32 MiB of layer pixels.
+Paint can open images up to 4,096 pixels per side with up to 36 MiB of layer pixels.
 Paint couldn’t find the file.
 Paint couldn’t finish replacing the file. Check “{}” in the same folder.
 Paint couldn’t restore this painting.
@@ -16340,3 +16342,174 @@ Tab Width
 “{}” was written for version {}. Ask the agent to check it with version {}.
 “{}” was written for versions {} through {}. Ask the agent to check it with version {}.
 The agent can adapt your changes, keep the parts you want or leave them out. You approve the result.
+The app changed. Copy your edits before discarding this draft.
+Resume Request…
+Help me turn “{}” back on in version {}. Adapt it if needed and check that my other changes still work.
+Access…
+Add Selected…
+Add from Passwords
+Add from Passwords…
+All Entries
+All hosts
+All sessions
+All trusted hosts and sessions
+Always
+Check host identity
+Choose items here, then approve the selection in Passwords.
+Connect to this host over SSH
+Create a secret or add items from Passwords.
+Delete Entries?
+Deleted
+Deleted entry
+Deleting the selection also revokes its grants. Original items stay in Passwords. Offline hosts receive the change when they sync.
+Edit Secrets
+Enter a secret value.
+Keep the name within 256 bytes.
+Keep the secret value within 64 KiB.
+Remove hidden control characters from the name.
+Entries {} · Hosts synced {}
+Entry added
+Entry deleted
+Entry edited
+Entry shared
+Entry updated from Passwords
+Entry {} of {}. Leave the value blank to keep it.
+Expired
+Expires
+Grant revoked
+Helper disabled
+Host Sync
+Host disabled
+Host enabled
+How long should access last?
+In memory
+Leave the value blank to keep it.
+Lifetime
+Linked updates paused
+List selection
+Loading Passwords…
+New Secret
+New Secret…
+New entries stay private until you share them.
+Next expiration
+No changes yet
+No expiration
+No hosts
+No items available from Passwords
+No matching grants
+No matching sessions or hosts
+No secrets yet
+Not shared
+Offline
+One host
+One session
+Only this session receives the new grant.
+Open Olo Passwords to update linked entries.
+Programs can read these secrets without asking again. An offline host keeps access until the grant expires or the host receives your revocation.
+Protected
+Protected hosts can restore grants for all sessions after a restart. In-memory hosts need one desktop connection. Grants for individual sessions end when Rex restarts.
+Revoke all access to the selection? Offline hosts apply the change when they sync.
+Revoke the selected grants? Other grants still apply. Offline hosts receive the change when they sync.
+Revoked
+Search access
+Search entries
+Search history
+Search hosts
+Secret value
+Secrets Vault
+Select one session or a group. You’ll review access before sharing.
+Selected Entries
+Share Secrets
+Share Secrets?
+Share the selection with this destination?
+Share with
+Share with All Hosts
+Show Terminal
+Some hosts still need to sync. Check Host Sync.
+Storage unknown
+Sync status
+Sync failed
+Sync pending
+Synced
+This entry stays in this app’s vault.
+This includes future sessions on every trusted host with the helper enabled, including hosts you add later.
+This includes future sessions on this host.
+Type of change
+Unavailable host
+Unavailable session
+Unlock Passwords to update linked entries.
+Unlock Passwords to review linked entries before resuming access.
+Unlock the screen to use the vault.
+Until revoked
+Update the host helper
+Updated from Passwords
+Updating the vault…
+Waiting for approval in Passwords…
+Who can use these entries?
+You can manage this app’s private vault. Only you can add entries from Passwords. The app can’t read them or share them with Rex.
+{} selected of {}
+{} · Changes pending
+An entry or its access changed. Save a private copy of your changes, or close this window and choose Edit again.
+An entry or its access changed. Close this window and choose Edit again to see the latest version.
+Check the name, the value and when sharing ends.
+Couldn’t open or save the vault.
+Couldn’t verify the encrypted vault.
+Each new entry needs a value. These copies start with no access grants.
+Edit this entry in Passwords.
+Link to Vault
+Link {} to Rex’s Secrets Vault? Rex will keep encrypted copies and follow changes. You choose which hosts can use them in Rex.
+Link {} to the Secrets Vault for OTalk app “{}”? Its private vault will keep encrypted copies and follow changes.
+Linked password
+Removed host {}
+That entry is already in the vault.
+The host or session changed. Choose it again.
+The selection changed. Review it and try again.
+The sharing period ended before you approved it. Choose Review to set a new end time.
+The selection is too large for the vault.
+The vault refused this request.
+Unlock the login keyring to open the vault.
+Wait for the current vault change to finish.
+“{}” in “{}”
+Add Another
+Custom…
+Minutes
+Hours
+Days
+Enter a number from 1 to {}.
+Entry {} of {}.
+Remove Entry
+{n} entries
+{n} grants
+{n} selected fields
+Edit {n} Custom Entries…
+Pause Access…
+Resume Access…
+Pause pending
+Access paused
+Access resumed
+Pause Access?
+Resume Access?
+Pause Access
+Resume Access
+These hosts lose access when they next sync. Your grants stay in the vault.
+Programs in these sessions can read entries covered by active grants again. This includes grants for all hosts. Linked entries need Passwords to be unlocked.
+Pause and Remove
+Pause vault access for “{}” ({})? Rex can’t sync now. The original host can use its copies until they expire or it syncs.
+Pause vault access for “{}” ({}) in this profile and remove the address from all Rex clients here? Rex waits for the host to confirm. Programs keep running.
+Rex kept the address. Check the original host in Host Sync. Remove it when you see “Access paused”.
+Remove “{}” ({}) from this desktop? Vault copies can still work offline. To stop sharing first, pause access in the original OTalk profile and wait for “Access paused” in Host Sync.
+Check the SSH account and saved address. Reconnect the original server to sync.
+Check the host helper and use the OTalk profile that first synced this host.
+{n} hosts
+The vault closed and cleared this draft.
+Always Allow skips this question for fields you select in this app. You can revoke it in Review Access.
+Link the Passwords fields I select
+Passwords will ask again the next time you link fields. Existing links and host access stay as they are.
+Couldn’t remember this choice. No fields were linked.
+Link Selected
+Linking selected fields…
+You’ve allowed links from Passwords. Review Access lets you change this.
+Paused after restore
+The host had a different copy. Review the grants before you resume access.
+Rex paused access after a restore. Open Host Sync to review it.
+This removes the selected entries from this app’s vault. Original items stay in Passwords.

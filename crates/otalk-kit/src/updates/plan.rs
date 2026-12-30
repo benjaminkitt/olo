@@ -382,22 +382,15 @@ impl Releases {
         let app = &self.newest.manifest.id;
         let active = self.registry.edit(app)?;
         ensure!(active.expected == draft.expected, stale());
-        let example = if let Some((id, reply)) = answer {
-            let base = draft.expected.as_deref().ok_or_else(|| anyhow::anyhow!(stale()))?;
-            let Some((current, saved)) = otalk_tools::requests::update_answer(&self.registry, app, &id, base)? else { anyhow::bail!(stale()) };
-            ensure!(current == *draft && current.saved_stamp() == draft.saved_stamp() && saved == reply, stale());
-            reply.example
-        } else {
-            None
-        };
-        let sample = if let Some(example) = &example { example.fixture()? } else { host.review_example()? };
+        let example = answer.as_ref().and_then(|(_, reply)| reply.example.as_ref());
+        let sample = if let Some(example) = example { example.fixture()? } else { host.review_example()? };
         let build = |side: &Draft| -> Result<crate::Desktop> {
             ensure!(!stop.load(Ordering::Acquire), tr!("Review cancelled."));
             let mut fixture = sample.clone();
             let (program, imports) = otalk_tools::prepare_preview(&self.registry, side, &mut fixture)?;
             let assets = side.effective()?.assets;
-            let steps = example.as_ref().map(|e| e.steps.clone());
-            let clock = if let Some(example) = &example {
+            let steps = example.map(|e| e.steps.clone());
+            let clock = if let Some(example) = example {
                 // update_plan checks a synthetic store without any personal settings.
                 fixture.settings.clear();
                 example.clock_after(fixture.clock)
@@ -405,20 +398,29 @@ impl Releases {
                 fixture.clock
             };
             let label = &side.base.manifest.name;
-            Ok(crate::Desktop::cancellable("olo.otalk.update.preview", label, move |stop| {
+            Ok(crate::Desktop::comparison("olo.otalk.update.preview", label, move |stop| {
                 if let Some(steps) = &steps {
-                    return otalk_check::interactive_example(program.clone(), &fixture, steps, &imports, stop);
+                    let (app, _, drafts) = otalk_check::interactive_example_with_effects(program.clone(), &fixture, steps, &imports, stop)?;
+                    return Ok((app, drafts));
                 }
                 let (mut runtime, _) = otalk_check::interactive(program.clone(), &fixture, &imports)?;
                 runtime.set_cancel(stop);
-                Ok(runtime)
+                Ok((runtime, vec![]))
             })
             .assets(assets)
-            .preview()
             .clock(clock))
         };
         let desktops = Box::new([build(&active)?, build(draft)?]);
-        ensure!(Some(self.registry.status(app)?.revision) == draft.expected, stale());
+        ensure!(!stop.load(Ordering::Acquire), tr!("Review cancelled."));
+        // Neither pane runs until the UI embeds it. Another window can
+        // cancel or revise this answer while the two programs compile.
+        if let Some((id, reply)) = answer {
+            let base = draft.expected.as_deref().ok_or_else(|| anyhow::anyhow!(stale()))?;
+            let Some((current, saved)) = otalk_tools::requests::update_answer(&self.registry, app, &id, base)? else { anyhow::bail!(stale()) };
+            ensure!(current == *draft && current.saved_stamp() == draft.saved_stamp() && saved == reply, stale());
+        } else {
+            ensure!(Some(self.registry.status(app)?.revision) == draft.expected, stale());
+        }
         Ok(desktops)
     }
 

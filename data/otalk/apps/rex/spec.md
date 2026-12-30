@@ -9,6 +9,7 @@ Work in local and remote terminals. Each window keeps its own view of the worksp
 - Tabs and Status work independently. Changing them leaves the terminal and its programs in place. {rex.chrome}
 - Close saves your place. Done finishes setup. Next grants no access. Open Split starts a local agent. You send the prompt. {rex.setup}
 
+- Secrets Vault keeps entries private until you approve access. Choose a session, a host or all trusted hosts, then choose how long access lasts. {rex.vault}
 - Sessions lists hosts and tabs. Activity shows [program icons](activityPaneMap) beside pane names. On the map, a line under a pane means it’s minimized. {rex.navigator}
 - The cursor has [square](cursorRounded) corners and [moves immediately](cursorGlide). A bar or underline is [2](cursorThickness) pixels thick. {rex.panes}
 - The status line shows where the terminal is running, its folder and size, and the host services that are available. {rex.status}

@@ -291,16 +291,61 @@ fn forget(hosts: &mut Vec<olo_protocol::RexHost>, expected: &olo_protocol::RexHo
 async fn remove(win: WinId, choice: Choice, permit: Permit) -> Answer {
     let record = saved::read_record(&choice).await?;
     let destination = format!("{} · {}", record.id, record.endpoint.trim());
-    let question = olo_kit::tr!("Remove “{}” ({}) from saved hosts? This disconnects the host and removes its grants. Its programs keep running.", choice.label, destination);
-    confirm(win, &permit, "Remove Host", &question, "Remove Host").await?;
+    let inspect = || crate::vault::removal(&choice.key).map_err(crate::vault::Failure::caption);
+    let copy = inspect()?;
+    let needs_pause = copy.as_ref().filter(|c| !c.paused || c.pending);
+    let pending = || olo_kit::tr!("Rex kept the address. Check the original host in Host Sync. Remove it when you see “Access paused”.").to_string();
+    let (question, verb) = match needs_pause {
+        Some(c) if !c.connected && c.paused => return Err(pending()),
+        Some(c) if !c.connected => {
+            (olo_kit::tr!("Pause vault access for “{}” ({})? Rex can’t sync now. The original host can use its copies until they expire or it syncs.", c.name, destination), "Pause Access")
+        }
+        Some(c) => (
+            olo_kit::tr!(
+                "Pause vault access for “{}” ({}) in this profile and remove the address from all Rex clients here? Rex waits for the host to confirm. Programs keep running.",
+                c.name,
+                destination
+            ),
+            "Pause and Remove",
+        ),
+        None => (
+            olo_kit::tr!(
+                "Remove “{}” ({}) and its desktop permissions? Rex disconnects this address in every profile. Programs keep running. Copies from another vault may still work.",
+                choice.label,
+                destination
+            ),
+            "Remove Host",
+        ),
+    };
+    confirm(win, &permit, "Remove Host", &question, verb).await?;
+    if !choice.current(Operation::Remove) || inspect()? != copy {
+        return Err(GONE.into());
+    }
+    if let Some(target) = needs_pause {
+        permit.begin()?;
+        let result = target.revoke().await;
+        let current = inspect()?;
+        if current.as_ref().is_some_and(|c| c.id == target.id && c.paused && (c.pending || !target.connected)) {
+            return Err(pending());
+        }
+        result.map_err(crate::vault::Failure::caption)?;
+    }
     if !choice.current(Operation::Remove) {
         return Err(GONE.into());
     }
     let mut notices = changes();
     let key = choice.key;
+    let key_for_check = key.clone();
     let (tx, rx) = oneshot::channel();
     if !olo_kit::settings::update(move |settings| {
-        let _ = tx.send(forget(&mut settings.rex.hosts, &record, &permit));
+        // A second window can resume sharing while this request waits
+        // for the settings service. Keep the address until the copy is clear.
+        let ready = crate::vault::removal(&key_for_check).map_err(crate::vault::Failure::caption).and_then(|now| match (copy.as_ref(), now.as_ref()) {
+            (None, None) => Ok(()),
+            (Some(was), Some(current)) if was.id == current.id && current.paused && !current.pending => Ok(()),
+            _ => Err(GONE.into()),
+        });
+        let _ = tx.send(ready.and_then(|()| forget(&mut settings.rex.hosts, &record, &permit)));
     }) {
         return Err("Couldn’t reach the desktop settings service.".into());
     }

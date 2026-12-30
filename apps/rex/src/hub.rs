@@ -3711,6 +3711,7 @@ impl HubState {
 
     pub fn bump_topology(&mut self) {
         self.topology_rev = self.topology_rev.wrapping_add(1);
+        crate::vault::hosts_changed();
     }
 
     pub(crate) fn set_local_host_label(&mut self, label: &str) {
@@ -5709,6 +5710,7 @@ impl RexHub {
 
         let rt = HubRuntime::new(rt, state.clone());
         let hub = Arc::new(Self { state, rt, notify, inner });
+        crate::vault::start(&hub);
 
         // (The bridge — its links and the `olo` command — and the helper Rex
         // runs on this computer, written out on an IO worker: nothing of it
@@ -6533,6 +6535,7 @@ impl RexHub {
         if !crate::shared::settled(rex) {
             return;
         }
+        crate::vault::saved_hosts(rex);
         self.follow_going(rex);
         let alternate = crate::alternate::profile().is_some();
         if !alternate {
@@ -7094,6 +7097,7 @@ impl RexHub {
     pub fn set_host_helper(&self, on: bool) {
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         st.settings.host_helper = on;
+        crate::vault::hosts_changed();
         st.settings.save();
         self.inner.ssh_pool.set_helper((on && crate::link::carried()).then_some(crate::link::ID));
     }
@@ -9205,6 +9209,9 @@ impl RexHub {
             } else {
                 None
             };
+            if wake_kind == Some(true) {
+                crate::vault::hosts_changed();
+            }
             match wake_kind {
                 Some(true) => inner.screens_service.wake_host_follower(&inner.rt_handle, &host_key, inst_id),
                 Some(false) => inner.screens_service.wake_host_if_parked(&inner.rt_handle, &host_key, inst_id),
@@ -9710,6 +9717,7 @@ impl RexHubInner {
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let is = st.settings.helper_hosts.get(host_key).is_some_and(|word| word == "off");
         if off != is {
+            crate::vault::hosts_changed();
             if off {
                 st.settings.helper_hosts.insert(host_key.to_owned(), "off".to_owned());
             } else {
@@ -9774,6 +9782,7 @@ impl RexHubInner {
             }
         };
         if let Some(inst_id) = matched {
+            crate::vault::hosts_changed();
             if newly_installed {
                 self.screens_service.wake_host_follower(&self.rt_handle, host_key, inst_id);
             } else if already_there {

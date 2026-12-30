@@ -1,0 +1,107 @@
+// Only opaque keys and colors cross the workspace boundary.
+keep sessionAccents: Map<Text, Text> limit 256 "Window colors for the last 256 sessions you customized"
+state sessionKey = ""
+state editingAccent = false
+state waitingForSession = false
+state accentRequest = ""
+
+fn validSessionKey(key: Text) -> Bool for line rex.accent {
+    key.count == 32 && key.chars.all(c => (c >= "0" && c <= "9") || (c >= "a" && c <= "f"))
+}
+
+action receiveSession(key: Text) for line rex.accent {
+    if !key.is_empty && !validSessionKey(key) { return }
+    if sessionKey != key { editingAccent = false }
+    if waitingForSession && !key.is_empty { editingAccent = true; waitingForSession = false }
+    sessionKey = key
+    accentRequest = ""
+}
+
+fn sessionAccent() -> Color? for line rex.accent {
+    if sessionKey.is_empty { return none }
+    read_color(sessionAccents[sessionKey] ?? "")
+}
+
+// @id session-window-style
+view sessionWindowStyle(chosen: Color) for line rex.accent {
+    WindowStyle(accent: chosen)
+}
+// @end
+
+action rememberAccent(key: Text, hex: Text) for line rex.accent {
+    if !validSessionKey(key) || (sessionAccents[key] ?? "") == hex { return }
+    if hex.is_empty { sessionAccents.remove(key) }
+    else if validInk(hex) { sessionAccents[key] = hex }
+}
+
+// Changes from another window never send a second request.
+action receiveAccent(value: Text) for line rex.accent {
+    if value.count != 33 && value.count != 40 { return }
+    if value.slice(from: 32, to: 33) != ":" { return }
+    rememberAccent(value.take(32), value.drop(33))
+    if accentRequest == value { accentRequest = "" }
+}
+
+action setAccent(key: Text, hex: Text) for line rex.accent {
+    if key != sessionKey || !validSessionKey(key) || (!hex.is_empty && !validInk(hex)) { return }
+    rememberAccent(key, hex)
+    accentRequest = "{key}:{hex}"
+}
+
+action closeAccent() for line rex.accent {
+    waitingForSession = false
+    editingAccent = false
+}
+
+action toggleAccent() for line rex.accent {
+    if sessionKey.is_empty { return }
+    quickOpen = false
+    hostPage = ""
+    pauseSetup()
+    editingAccent = !editingAccent
+}
+
+record SessionSwatch { name: Text, hex: Text }
+
+// @id session-swatches
+fn sessionSwatches() -> List<SessionSwatch> for line rex.accent { [] }
+// @end
+
+// @id session-colors
+view accentEditor() for line rex.accent {
+    let key = sessionKey
+    let color = sessionAccent() ?? theme.accent
+    Panel(density: .compact) {
+        Row(gap: 6, align: .center) {
+            ColorPicker(color, plane: true, id: "session-wheel", name: "Session hue and saturation",
+                change: c => setAccent(key, c.hex))
+            if window.roomy && !window.short {
+                ColorPicker(color, id: "session-rgb", name: "Session RGB channels",
+                    change: c => setAccent(key, c.hex))
+            }
+            Column(grow: 1, gap: 6) {
+                Row(gap: 6, align: .center) {
+                    if !window.narrow { Text("Session Color", id: "session-heading", emphasis: true) }
+                    Text(color.hex, id: "session-hex", mono: true, fill: color, color: swatchText(color.hex), pad_x: 3)
+                }
+                let samples = sessionSwatches()
+                if window.roomy && !window.short && !samples.is_empty {
+                    ActionBar(density: .compact, position: .start) {
+                        for i, sample in samples.take(3) {
+                            if validInk(sample.hex) {
+                                Button(sample.name, id: "session-swatch-{i}", selected: color.hex == sample.hex,
+                                    press: () => setAccent(key, sample.hex))
+                            }
+                        }
+                    }
+                }
+                ActionBar(density: .compact, position: .start) {
+                    Button("Reset", id: "session-reset", disabled: sessionAccent() == none,
+                        press: () => setAccent(key, ""))
+                    Button("Done", id: "session-done", press: closeAccent)
+                }
+            }
+        }
+    }
+}
+// @end

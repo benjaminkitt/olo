@@ -18,10 +18,17 @@ pub struct Editor {
     pub app: String,
 }
 
+fn screen(started: serde_json::Value) -> Result<String> {
+    Ok(started["screen"].as_str().context("The comparison has no screen.")?.to_string())
+}
+
 impl TrustedHost for Editor {
     fn compare(&self, draft: &str) -> Result<String> {
-        let started = preview::start(&self.profile, &self.app, draft)?;
-        Ok(started["screen"].as_str().context("The comparison has no screen.")?.to_string())
+        screen(preview::start(&self.profile, &self.app, draft)?)
+    }
+
+    fn compare_reviewed(&self, reply: &otalk_tools::requests::CheckedReply, token: &otalk_tools::requests::ReviewToken, cancel: otalk_check::StopFlag) -> Result<String> {
+        screen(preview::start_with_review(&self.profile, &self.app, &reply.draft, Some((reply, token)), cancel)?)
     }
 
     fn review_example(&self) -> Result<otalk_check::Fixture> {

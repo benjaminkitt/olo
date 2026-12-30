@@ -34,6 +34,12 @@ pub(super) struct SavedDate {
     unconfirmed: bool,
 }
 
+impl SavedDate {
+    pub(super) fn unfinished(cursor: String) -> Self {
+        Self { cursor, month_focus: false, accepted: None, pending: None, baseline: None, cleared: true, unconfirmed: true }
+    }
+}
+
 pub(super) struct Picker {
     month: MonthPicker,
     focus: FocusHandle,

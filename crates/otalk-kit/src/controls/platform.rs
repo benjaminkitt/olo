@@ -4,7 +4,8 @@
 
 pub(crate) use documents::component as document;
 pub(crate) use models::{DocumentModels, DocumentSurface, primary_document};
-pub(crate) use services::service_model;
+pub(crate) use sample::vault_choices;
+pub(crate) use services::{rex_vault, service_model};
 pub(crate) use tabs::Reply as DocumentReply;
 pub(crate) use themes::Target as ThemeTarget;
 mod documents;
@@ -307,6 +308,9 @@ impl Platform {
         let request_capture = self.take_capture_request();
         self.layout_error = None;
         let Some(n) = root.filter(|n| !models.pending(&n.key)) else {
+            if let Some(Session::Terminal(pane)) = &self.session {
+                pane.retire_vault(cx);
+            }
             self.service_target = None;
             self.remove_display(cx);
             if host == Foundation::RemoteDisplay {
@@ -352,6 +356,12 @@ impl Platform {
             self.session = Some(match host {
                 Foundation::Rex => {
                     let workspace = olo_rex::TerminalSurface::new(cx, saved.and_then(|s| s.get("workspace")?.as_str()), self.workspace.take());
+                    let owner = id.clone();
+                    workspace.on_vault_review(cx, move |w, origin, _| {
+                        if w.controls.platform.binding.as_ref().is_some_and(|id| Arc::ptr_eq(id, &owner)) {
+                            w.review_rex_vault(origin);
+                        }
+                    });
                     workspace.subscribe(cx, move |w, e, cx| Self::forward(w, &id, e, cx));
                     Session::Terminal(workspace)
                 }
@@ -576,7 +586,7 @@ impl Platform {
         .flatten()
     }
 
-    pub(super) fn element(&self, n: &Node, cx: &Cx<Window>) -> Element {
+    pub(super) fn element(&self, n: &Node, cx: &mut Cx<Window>) -> Element {
         if self.sample
             && let Some(illustration) = sample::model(n, cx)
         {
@@ -617,6 +627,10 @@ impl Platform {
         };
         let frame = div().flex().flex_col().flex_1().min_h_0().min_w_0().overflow_hidden().child(body);
         if self.tabs().is_some() && self.mixed.guards_keys() { mixed::Mixed::track_editor(frame, cx) } else { frame }
+    }
+
+    pub(crate) fn has_vault(&self) -> bool {
+        self.mixed.has_vault()
     }
 
     pub(crate) fn menus(&self, cx: &mut WindowCx) -> Vec<Menu> {
@@ -730,6 +744,9 @@ impl Platform {
 
     pub(crate) fn suspend(&mut self, cx: &mut WindowCx) -> bool {
         let suspended = self.mixed.suspend(cx);
+        if let Some(Session::Terminal(pane)) = &self.session {
+            pane.retire_vault(cx);
+        }
         if matches!(self.session, Some(Session::RemoteDisplay(_))) {
             self.remove_display(cx);
         }

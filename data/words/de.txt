@@ -16426,6 +16426,12 @@ Wiederverwendetes Passwort
 Revert
 Verwerfen
 
+Restore the host list and permissions from when you opened this panel?
+Hostliste und Berechtigungen auf den Stand beim Öffnen dieses Bereichs zurücksetzen?
+
+Rex will remove or replace saved addresses in all profiles. Vault copies can still work offline. To stop sharing first, pause access in the original OTalk profile and wait for “Access paused” in Host Sync.
+Rex entfernt oder ersetzt gespeicherte Adressen in allen Profilen. Tresorkopien können offline weiter nutzbar sein. Um die Freigabe vorher zu stoppen, setze den Zugriff im ursprünglichen OTalk-Profil aus und warte in der Host-Synchronisierung auf „Zugriff ausgesetzt“.
+
 Revert to Saved
 Letzte Version
 
@@ -24494,7 +24500,7 @@ Elsewhere
 Anderswo
 
 Not shown
-Nicht angezeigt
+Nicht sichtbar
 
 olo-termd isn’t running.
 olo-termd läuft nicht.
@@ -40541,8 +40547,8 @@ Entfernt {} → {}
 Remove Host…
 Host entfernen …
 
-Remove “{}” ({}) from saved hosts? This disconnects the host and removes its grants. Its programs keep running.
-„{}“ ({}) aus den gespeicherten Hosts entfernen? Die Verbindung zum Host wird getrennt und seine Berechtigungen werden entzogen. Die Programme auf dem Host laufen weiter.
+Remove “{}” ({}) and its desktop permissions? Rex disconnects this address in every profile. Programs keep running. Copies from another vault may still work.
+„{}“ ({}) und die zugehörigen Desktop-Berechtigungen entfernen? Rex trennt die Verbindung zu dieser Adresse in allen Profilen. Die Programme laufen weiter. Kopien aus einem anderen Tresor können weiter nutzbar sein.
 
 Rename Pane…
 Bereich umbenennen …
@@ -44294,8 +44300,8 @@ Umriss
 Paint
 Paint
 
-Paint can open images up to 4,096 pixels per side with up to 32 MiB of layer pixels.
-Paint kann Bilder mit bis zu 4.096 Pixeln pro Seite und insgesamt 32 MiB an Ebenendaten öffnen.
+Paint can open images up to 4,096 pixels per side with up to 36 MiB of layer pixels.
+Paint kann Bilder mit bis zu 4.096 Pixeln pro Seite und insgesamt 36 MiB an Ebenendaten öffnen.
 
 Paint couldn’t find the file.
 Paint konnte die Datei nicht finden.
@@ -49424,3 +49430,521 @@ Tabbreite
 
 The agent can adapt your changes, keep the parts you want or leave them out. You approve the result.
 Der Agent kann Ihre Änderungen anpassen, die gewünschten Teile behalten oder sie weglassen. Sie entscheiden, ob Sie das Ergebnis genehmigen.
+
+The app changed. Copy your edits before discarding this draft.
+Die App wurde geändert. Kopieren Sie Ihre Änderungen, bevor Sie den Entwurf verwerfen.
+
+Resume Request…
+Anfrage fortsetzen …
+
+Help me turn “{}” back on in version {}. Adapt it if needed and check that my other changes still work.
+Hilf mir, „{}“ in Version {} wieder zu aktivieren. Passe die Ebene bei Bedarf an und prüfe, ob meine anderen Änderungen noch funktionieren.
+
+Access…
+Zugriff…
+
+Add Selected…
+Auswahl hinzufügen…
+
+Add from Passwords
+Aus Passwords hinzufügen
+
+Add from Passwords…
+Aus Passwords hinzufügen…
+
+All Entries
+Alle Einträge
+
+All hosts
+Alle Hosts
+
+All sessions
+Alle Sitzungen
+
+All trusted hosts and sessions
+Alle vertrauenswürdigen Hosts und Sitzungen
+
+Always
+Immer
+
+Check host identity
+Hostidentität prüfen
+
+Choose items here, then approve the selection in Passwords.
+Wähle hier Einträge aus und bestätige die Auswahl in Passwords.
+
+Connect to this host over SSH
+Über SSH mit diesem Host verbinden
+
+Create a secret or add items from Passwords.
+Erstelle ein Geheimnis oder füge Einträge aus Passwords hinzu.
+
+Delete Entries?
+Einträge löschen?
+
+Deleted
+Gelöscht
+
+Deleted entry
+Gelöschter Eintrag
+
+Deleting the selection also revokes its grants. Original items stay in Passwords. Offline hosts receive the change when they sync.
+Beim Löschen entziehst du auch den Zugriff auf die Auswahl. Die Originale bleiben in Passwords. Offline-Hosts übernehmen die Änderung bei der nächsten Synchronisierung.
+
+Edit Secrets
+Geheimnisse bearbeiten
+
+Enter a secret value.
+Gib einen geheimen Wert ein.
+
+Keep the name within 256 bytes.
+Der Name darf höchstens 256 Byte lang sein.
+
+Keep the secret value within 64 KiB.
+Der geheime Wert darf höchstens 64 KiB groß sein.
+
+Remove hidden control characters from the name.
+Entferne unsichtbare Steuerzeichen aus dem Namen.
+
+Entries {} · Hosts synced {}
+Einträge {} · Synchronisierte Hosts {}
+
+Entry added
+Hinzugefügt
+
+Entry deleted
+Gelöscht
+
+Entry edited
+Bearbeitet
+
+Entry shared
+Freigegeben
+
+Entry updated from Passwords
+Aus Passwords aktualisiert
+
+Entry {} of {}. Leave the value blank to keep it.
+Eintrag {} von {}. Lass das Feld leer, um den Wert zu behalten.
+
+Expired
+Abgelaufen
+
+Expires
+Läuft ab
+
+Grant revoked
+Freigabe widerrufen
+
+Helper disabled
+Hilfsprogramm deaktiviert
+
+Host Sync
+Host-Synchronisierung
+
+Host disabled
+Host deaktiviert
+
+Host enabled
+Host aktiviert
+
+How long should access last?
+Wie lange soll der Zugriff gelten?
+
+In memory
+Im Speicher
+
+Leave the value blank to keep it.
+Lass das Feld leer, um den Wert zu behalten.
+
+Lifetime
+Gültigkeitsdauer
+
+Linked updates paused
+Verknüpfte Aktualisierungen pausiert
+
+List selection
+Auswahl
+
+Loading Passwords…
+Passwords wird geladen…
+
+New Secret
+Neues Geheimnis
+
+New Secret…
+Neues Geheimnis…
+
+New entries stay private until you share them.
+Neue Einträge bleiben privat, bis du sie freigibst.
+
+Next expiration
+Nächster Ablauf
+
+No changes yet
+Noch keine Änderungen
+
+No expiration
+Unbefristet
+
+No hosts
+Keine Hosts
+
+No items available from Passwords
+Keine Einträge aus Passwords verfügbar
+
+No matching grants
+Keine passenden Freigaben
+
+No matching sessions or hosts
+Keine passenden Sitzungen oder Hosts
+
+No secrets yet
+Noch keine Geheimnisse
+
+Not shared
+Nicht freigegeben
+
+Offline
+Offline
+
+One host
+Ein Host
+
+One session
+Eine Sitzung
+
+Only this session receives the new grant.
+Nur diese Sitzung erhält die neue Freigabe.
+
+Open Olo Passwords to update linked entries.
+Öffne Olo Passwords, um verknüpfte Einträge zu aktualisieren.
+
+Programs can read these secrets without asking again. An offline host keeps access until the grant expires or the host receives your revocation.
+Programme können diese Geheimnisse ohne erneute Nachfrage lesen. Ein Offline-Host behält den Zugriff, bis die Freigabe abläuft oder er deinen Widerruf erhält.
+
+Protected
+Geschützt
+
+Protected hosts can restore grants for all sessions after a restart. In-memory hosts need one desktop connection. Grants for individual sessions end when Rex restarts.
+Geschützte Hosts können Freigaben für alle Sitzungen nach einem Neustart wiederherstellen. Hosts mit flüchtigem Speicher brauchen einmal eine Desktopverbindung. Einzelfreigaben für Sitzungen enden beim Neustart von Rex.
+
+Revoke all access to the selection? Offline hosts apply the change when they sync.
+Jeden Zugriff auf die Auswahl entziehen? Offline-Hosts übernehmen die Änderung bei der Synchronisierung.
+
+Revoke the selected grants? Other grants still apply. Offline hosts receive the change when they sync.
+Ausgewählte Freigaben widerrufen? Andere Freigaben bleiben gültig. Offline-Hosts erhalten die Änderung bei der Synchronisierung.
+
+Revoked
+Widerrufen
+
+Search access
+Freigaben durchsuchen
+
+Search entries
+Einträge durchsuchen
+
+Search history
+Verlauf durchsuchen
+
+Search hosts
+Hosts durchsuchen
+
+Secret value
+Geheimer Wert
+
+Secrets Vault
+Geheimnistresor
+
+Select one session or a group. You’ll review access before sharing.
+Wähle eine Sitzung oder eine Gruppe. Vor der Freigabe prüfst du den Zugriff.
+
+Selected Entries
+Ausgewählte Einträge
+
+Share Secrets
+Geheimnisse freigeben
+
+Share Secrets?
+Geheimnisse freigeben?
+
+Share the selection with this destination?
+Auswahl für dieses Ziel freigeben?
+
+Share with
+Freigeben für
+
+Share with All Hosts
+Für alle Hosts freigeben
+
+Show Terminal
+Terminal anzeigen
+
+Some hosts still need to sync. Check Host Sync.
+Einige Hosts müssen noch synchronisiert werden. Prüfe die Host-Synchronisierung.
+
+Storage unknown
+Speicherart unbekannt
+
+Sync status
+Sync-Status
+
+Sync failed
+Synchronisierung fehlgeschlagen
+
+Sync pending
+Synchronisierung ausstehend
+
+Synced
+Synchronisiert
+
+This entry stays in this app’s vault.
+Dieser Eintrag bleibt im Tresor dieser App.
+
+This includes future sessions on every trusted host with the helper enabled, including hosts you add later.
+Dies gilt auch für künftige Sitzungen auf allen vertrauenswürdigen Hosts mit aktiviertem Hilfsprogramm, auch wenn du die Hosts später hinzufügst.
+
+This includes future sessions on this host.
+Dies gilt auch für künftige Sitzungen auf diesem Host.
+
+Type of change
+Änderung
+
+Unavailable host
+Host nicht verfügbar
+
+Unavailable session
+Sitzung nicht verfügbar
+
+Unlock Passwords to update linked entries.
+Entsperre Passwords, um verknüpfte Einträge zu aktualisieren.
+
+Unlock Passwords to review linked entries before resuming access.
+Entsperre Passwords und prüfe die verknüpften Einträge, bevor du den Zugriff fortsetzt.
+
+Unlock the screen to use the vault.
+Entsperre den Bildschirm, um den Tresor zu verwenden.
+
+Until revoked
+Bis zum Widerruf
+
+Update the host helper
+Hilfsprogramm auf dem Host aktualisieren
+
+Updated from Passwords
+Aus Passwords aktualisiert
+
+Updating the vault…
+Tresor wird aktualisiert…
+
+Waiting for approval in Passwords…
+Warte auf Bestätigung in Passwords…
+
+Who can use these entries?
+Wer darf diese Einträge verwenden?
+
+You can manage this app’s private vault. Only you can add entries from Passwords. The app can’t read them or share them with Rex.
+Du kannst den privaten Tresor dieser App verwalten. Nur du kannst Einträge aus Passwords hinzufügen. Die App kann sie weder lesen noch für Rex freigeben.
+
+{} selected of {}
+{} von {} ausgewählt
+
+{} · Changes pending
+{} · Änderungen ausstehend
+
+An entry or its access changed. Save a private copy of your changes, or close this window and choose Edit again.
+Ein Eintrag oder seine Zugriffsrechte haben sich geändert. Speichere eine private Kopie deiner Änderungen oder schließe dieses Fenster und wähle erneut „Bearbeiten“.
+
+An entry or its access changed. Close this window and choose Edit again to see the latest version.
+Ein Eintrag oder seine Zugriffsrechte haben sich geändert. Schließe das Fenster und wähle erneut „Bearbeiten“, um die aktuelle Version zu sehen.
+
+Check the name, the value and when sharing ends.
+Prüfe den Namen, den Wert und das Ende der Freigabe.
+
+Couldn’t open or save the vault.
+Der Tresor konnte nicht geöffnet oder gespeichert werden.
+
+Couldn’t verify the encrypted vault.
+Der verschlüsselte Tresor konnte nicht überprüft werden.
+
+Each new entry needs a value. These copies start with no access grants.
+Jeder neue Eintrag braucht einen Wert. Die Kopien haben zunächst keine Freigaben.
+
+Edit this entry in Passwords.
+Bearbeite diesen Eintrag in Passwords.
+
+Link to Vault
+Mit Tresor verknüpfen
+
+Link {} to Rex’s Secrets Vault? Rex will keep encrypted copies and follow changes. You choose which hosts can use them in Rex.
+{} mit dem Geheimnistresor von Rex verknüpfen? Rex speichert verschlüsselte Kopien und übernimmt Änderungen. In Rex wählst du die Hosts, die darauf zugreifen dürfen.
+
+Link {} to the Secrets Vault for OTalk app “{}”? Its private vault will keep encrypted copies and follow changes.
+{} mit dem Geheimnistresor der OTalk-App „{}“ verknüpfen? Ihr privater Tresor speichert verschlüsselte Kopien und übernimmt Änderungen.
+
+Linked password
+Verknüpftes Passwort
+
+Removed host {}
+Entfernter Host {}
+
+That entry is already in the vault.
+Dieser Eintrag ist schon im Tresor.
+
+The host or session changed. Choose it again.
+Der Host oder die Sitzung hat sich geändert. Wähle das Ziel erneut.
+
+The selection changed. Review it and try again.
+Die Auswahl hat sich geändert. Prüfe sie und versuche es erneut.
+
+The sharing period ended before you approved it. Choose Review to set a new end time.
+Die Freigabezeit ist vor deiner Zustimmung abgelaufen. Wähle „Prüfen“, um eine neue Endzeit festzulegen.
+
+The selection is too large for the vault.
+Die Auswahl ist zu groß für den Tresor.
+
+The vault refused this request.
+Der Tresor hat diese Anfrage abgelehnt.
+
+Unlock the login keyring to open the vault.
+Entsperre den Anmeldeschlüsselbund, um den Tresor zu öffnen.
+
+Wait for the current vault change to finish.
+Warte, bis die aktuelle Änderung am Tresor abgeschlossen ist.
+
+“{}” in “{}”
+„{}“ in „{}“
+
+Add Another
+Weiteren Eintrag hinzufügen
+
+Custom…
+Benutzerdefiniert…
+
+Minutes
+Minuten
+
+Hours
+Stunden
+
+Days
+Tage
+
+Enter a number from 1 to {}.
+Gib eine Zahl von 1 bis {} ein.
+
+Entry {} of {}.
+Eintrag {} von {}.
+
+Remove Entry
+Eintrag entfernen
+
+{n} entries
+one: {n} Eintrag
+other: {n} Einträge
+
+{n} grants
+one: {n} Freigabe
+other: {n} Freigaben
+
+{n} selected fields
+one: {n} ausgewähltes Feld
+other: {n} ausgewählte Felder
+
+Edit {n} Custom Entries…
+one: {n} eigenen Eintrag bearbeiten…
+other: {n} eigene Einträge bearbeiten…
+
+Pause Access…
+Zugriff aussetzen…
+
+Resume Access…
+Zugriff fortsetzen…
+
+Pause pending
+Pause ausstehend
+
+Access paused
+Zugriff ausgesetzt
+
+Access resumed
+Zugriff fortgesetzt
+
+Pause Access?
+Zugriff aussetzen?
+
+Resume Access?
+Zugriff fortsetzen?
+
+Pause Access
+Zugriff aussetzen
+
+Resume Access
+Zugriff fortsetzen
+
+These hosts lose access when they next sync. Your grants stay in the vault.
+Diese Hosts verlieren den Zugriff bei der nächsten Synchronisierung. Deine Freigaben bleiben im Tresor.
+
+Programs in these sessions can read entries covered by active grants again. This includes grants for all hosts. Linked entries need Passwords to be unlocked.
+Programme in diesen Sitzungen können die Einträge mit aktiver Freigabe wieder lesen. Das gilt auch für Freigaben für alle Hosts. Für verknüpfte Einträge muss Passwords entsperrt sein.
+
+Pause and Remove
+Aussetzen und entfernen
+
+Pause vault access for “{}” ({})? Rex can’t sync now. The original host can use its copies until they expire or it syncs.
+Tresorzugriff für „{}“ ({}) aussetzen? Rex kann jetzt nicht synchronisieren. Der ursprüngliche Host kann seine Kopien bis zum Ablauf oder zur nächsten Synchronisierung verwenden.
+
+Pause vault access for “{}” ({}) in this profile and remove the address from all Rex clients here? Rex waits for the host to confirm. Programs keep running.
+Tresorzugriff für „{}“ ({}) in diesem Profil aussetzen und die Adresse aus allen Rex-Clients auf diesem Rechner entfernen? Rex wartet auf die Bestätigung des Hosts. Die Programme laufen weiter.
+
+Rex kept the address. Check the original host in Host Sync. Remove it when you see “Access paused”.
+Rex hat die Adresse behalten. Prüfe den ursprünglichen Host in der Host-Synchronisierung. Entferne ihn, sobald dort „Zugriff ausgesetzt“ steht.
+
+Remove “{}” ({}) from this desktop? Vault copies can still work offline. To stop sharing first, pause access in the original OTalk profile and wait for “Access paused” in Host Sync.
+„{}“ ({}) von diesem Desktop entfernen? Tresorkopien können offline weiter nutzbar sein. Um die Freigabe vorher zu stoppen, setze den Zugriff im ursprünglichen OTalk-Profil aus und warte in der Host-Synchronisierung auf „Zugriff ausgesetzt“.
+
+Check the SSH account and saved address. Reconnect the original server to sync.
+Prüfe das SSH-Konto und die gespeicherte Adresse. Verbinde zum Synchronisieren den ursprünglichen Server erneut.
+
+Check the host helper and use the OTalk profile that first synced this host.
+Prüfe das Hilfsprogramm auf dem Host und verwende das OTalk-Profil, das diesen Host zuerst synchronisiert hat.
+
+{n} hosts
+one: {n} Host
+other: {n} Hosts
+
+The vault closed and cleared this draft.
+Der Tresor wurde geschlossen und dieser Entwurf gelöscht.
+
+Always Allow skips this question for fields you select in this app. You can revoke it in Review Access.
+Mit „Immer erlauben“ entfällt diese Frage für Felder, die du in dieser App auswählst. Unter „Zugriff prüfen“ kannst du die Erlaubnis widerrufen.
+
+Link the Passwords fields I select
+Die von mir ausgewählten Felder aus Passwords verknüpfen
+
+Passwords will ask again the next time you link fields. Existing links and host access stay as they are.
+Passwords fragt beim nächsten Verknüpfen von Feldern erneut nach. Bestehende Verknüpfungen und Hostzugriffe bleiben erhalten.
+
+Couldn’t remember this choice. No fields were linked.
+Die Auswahl konnte nicht gespeichert werden. Es wurden keine Felder verknüpft.
+
+Link Selected
+Auswahl verknüpfen
+
+Linking selected fields…
+Ausgewählte Felder werden verknüpft…
+
+You’ve allowed links from Passwords. Review Access lets you change this.
+Du hast Verknüpfungen mit Passwords erlaubt. Unter „Zugriff prüfen“ kannst du das ändern.
+
+Paused after restore
+Nach Wiederherstellung ausgesetzt
+
+The host had a different copy. Review the grants before you resume access.
+Der Host hatte eine andere Kopie. Prüfe die Freigaben, bevor du den Zugriff fortsetzt.
+
+Rex paused access after a restore. Open Host Sync to review it.
+Rex hat den Zugriff nach einer Wiederherstellung ausgesetzt. Prüfe ihn unter „Host-Synchronisierung“.
+
+This removes the selected entries from this app’s vault. Original items stay in Passwords.
+Die ausgewählten Einträge werden aus dem Tresor dieser App entfernt. Die Originale bleiben in Passwords.

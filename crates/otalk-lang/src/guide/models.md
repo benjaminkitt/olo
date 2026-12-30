@@ -58,6 +58,82 @@ the service, choose **Revoke Access…** and confirm **Revoke**.
 Revoking document controls hides them. Allowing access again lets
 the person resume editing unsaved work.
 
+## A private vault
+
+An installed app can keep a vault of its own. The controls below let the
+person create and edit private entries, add items from Olo Passwords and
+review changes. The app chooses the commands, their order and which
+columns fit. Use one VaultModel per window. Include VaultEntries and
+VaultStatus once each. Put the rows in the order you want. VaultSearch
+shares the heading when it comes first and fits. Put it after VaultEntries
+to search below the list. Omitting it clears any active search.
+
+Group actions in one VaultTools. Choose from `new`, `passwords`, `edit`,
+`delete`, `sync` and `history`, at most once each. Move `select-all`,
+`select-none` or `invert` from **More** to the toolbar by including
+those actions too. The selection stays private. Include PasswordPicker
+for `passwords`. It configures a separate page that opens when the person
+chooses **Add from Passwords…**.
+
+```otalk
+app MyVault {
+    title "Work Secrets"
+    icon "key"
+
+    view {
+        Panel {
+            VaultModel(id: "work", grow: 1) {
+                VaultSearch()
+                VaultTools {
+                    VaultAction("new")
+                    VaultAction("passwords")
+                    VaultAction("edit")
+                    VaultAction("delete")
+                    VaultAction("history")
+                }
+                VaultEntries(source: !window.narrow)
+                VaultStatus()
+                PasswordPicker(account: true)
+            }
+        }
+    }
+}
+```
+
+The person approves this model separately from linking Passwords fields.
+Only the native picker can request a link. **Always Allow** in Passwords
+skips the next question for fields the person selects in this installed
+app and profile. They can revoke it in **Review Access** without breaking
+existing links. No callback receives names, selections or values. A preview
+opens no vault. Closing an editor discards unsubmitted changes. Keep the
+controls outside scripted buttons and drag targets.
+
+Use `VaultNavigation(pages: ["entries", "history"])` to put the
+entry list and its history on separate tabs. Include
+`VaultAction("history")` inside `VaultTools`. Each tab besides entries
+needs a matching action. Check the order with
+`screen.names("VaultPage")`. A compact window shows the same choices
+in a menu. Share and Add from Passwords have separate dialogs. Closing
+them keeps the list filter and selection.
+
+The installed Rex app adds RexVault to TerminalLayout. VaultLink opens
+or raises a separate window. Its button follows Add Host in the Sessions
+sidebar and wraps below it if needed. Use `VaultLink(position: "top")`
+for a button above the list selectors. Replace `vault-tabs` to order the
+entries, access, hosts and history tabs. The `vault-plan` layer target sets the
+command order and duration presets. The `workspace-vault` target includes
+VaultScope and VaultLifetime. With `custom: true`, VaultLifetime also
+accepts minutes, hours or days up to one year. The person chooses a
+lifetime below the destination list. Opening or leaving the vault
+sends `vault:open` or `vault:close` through TerminalLayout. Pass that state
+to `RexVault(preview: …)` to choose which window the sample shows.
+The flag cannot open a real vault or select a row.
+
+The app can offer all hosts and Always,
+but neither is selected automatically. A person chooses the destination
+and lifetime and confirms the grant in a protected window. A personal
+VaultModel cannot share entries with Rex hosts.
+
 ## Document controls
 
 Each `DocumentModel` has a unique `id`, `provider`, `mode` and

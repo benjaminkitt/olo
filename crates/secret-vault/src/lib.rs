@@ -24,6 +24,7 @@ pub use store::Vault;
 
 pub const MAX_SEALED_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_SECRET_BYTES: usize = 64 * 1024;
+pub const MAX_NAME_BYTES: usize = 256;
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Error {
@@ -109,10 +110,16 @@ pub fn session_key(instance_id: &str, session_id: &str) -> Result<String> {
 }
 
 fn text(value: &str) -> Result<()> {
-    if value.is_empty() || value.len() > 256 || value.trim() != value || value.chars().any(|c| c.is_control() || matches!(c, '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')) {
+    if value.is_empty() || value.len() > MAX_NAME_BYTES || value.trim() != value || value.chars().any(|c| c.is_control() || matches!(c, '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')) {
         return Err(Error::Invalid);
     }
     Ok(())
+}
+
+/// A caller can flag a bad name before submitting a batch. The vault
+/// repeats the check for every new or edited entry before it writes.
+pub fn check_entry_name(name: &str) -> Result<()> {
+    text(name)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]

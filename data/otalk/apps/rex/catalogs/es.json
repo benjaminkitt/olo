@@ -1,4 +1,5 @@
 {
+  "spec.rex.vault": "La bóveda de secretos mantiene las entradas privadas hasta que das acceso. Elige una sesión, un host o todos los hosts de confianza y la duración.",
   "spec.rex.hosts": "«Herramientas del host» muestra las opciones del host seleccionado. «Añadir host» explica los pasos de configuración en tu idioma y te avisa antes de cerrar cualquier sesión.",
   "view.label": "Visualización",
   "session-color.label": "Color de la sesión…",
@@ -288,7 +289,7 @@
   "host-guidance.content.case.10": "Compara los códigos de ambos dispositivos antes de aceptar una invitación.",
   "host-guidance.content.case.11": "Elige el agente que usa Olo Rex Client para las conexiones SSH.",
   "host-guidance.content.case.12": "Guarda cada cuenta de inicio de sesión como un host aparte.",
-  "host-guidance.content.case.13": "Al eliminar un host guardado, se desconecta y se eliminan sus permisos.",
+  "host-guidance.content.case.13": "Al quitar una dirección se eliminan sus permisos de escritorio. Revisa el acceso a la bóveda en Sincronización de hosts.",
   "host-guidance.content.case.14": "Un servicio de escucha acepta conexiones sin iniciar sesión. Revisa «Acceso de dispositivos» antes de compartir este servidor.",
   "host-guidance.content.case.15": "Algunos cambios de política requieren reiniciar. Revisa antes las sesiones abiertas en «Servidor en ejecución».",
   "host-guidance.content.case.16": "La política del dispositivo limita el acceso remoto. Consulta los servicios afectados en «Acceso de dispositivos».",

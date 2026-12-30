@@ -16339,6 +16339,12 @@ Reused Password
 Revert
 還原
 
+Restore the host list and permissions from when you opened this panel?
+要將主機列表和權限還原為打開此面板時的狀態嗎？
+
+Rex will remove or replace saved addresses in all profiles. Vault copies can still work offline. To stop sharing first, pause access in the original OTalk profile and wait for “Access paused” in Host Sync.
+Rex 會在所有設定檔中移除或替換已儲存的位址。保險庫副本可能仍可離線使用。如要先停止共享，請在原本的 OTalk 設定檔中暫停存取，等到「主機同步」顯示「已暫停存取」後再移除。
+
 Revert to Saved
 還原到已儲存版本
 
@@ -40150,8 +40156,8 @@ Remote {} → {}
 Remove Host…
 移除主機…
 
-Remove “{}” ({}) from saved hosts? This disconnects the host and removes its grants. Its programs keep running.
-要從已儲存的主機中移除「{}」（{}）嗎？這會中斷主機連線並撤銷對它的授權。主機上的程式會繼續執行。
+Remove “{}” ({}) and its desktop permissions? Rex disconnects this address in every profile. Programs keep running. Copies from another vault may still work.
+要移除「{}」（{}）及其桌面權限嗎？Rex 會在所有設定檔中中斷與此位址的連線。程式會繼續執行，其他保險庫的副本可能仍可使用。
 
 Rename Pane…
 重新命名窗格…
@@ -43903,8 +43909,8 @@ Outline
 Paint
 Paint
 
-Paint can open images up to 4,096 pixels per side with up to 32 MiB of layer pixels.
-Paint 可開啟寬度和高度均不超過 4,096 像素的影像。所有圖層的像素資料總量不得超過 32 MiB。
+Paint can open images up to 4,096 pixels per side with up to 36 MiB of layer pixels.
+Paint 可開啟寬度和高度均不超過 4,096 像素的影像。所有圖層的像素資料總量不得超過 36 MiB。
 
 Paint couldn’t find the file.
 Paint 找不到這個檔案。
@@ -49026,3 +49032,516 @@ Tab Width
 
 The agent can adapt your changes, keep the parts you want or leave them out. You approve the result.
 代理程式可以調整你的變更，保留你想要的部分，或將這些變更排除在更新之外。由你決定是否核准結果。
+
+The app changed. Copy your edits before discarding this draft.
+App 已變更。捨棄這份草稿前，請先複製你修改的內容。
+
+Resume Request…
+繼續處理要求…
+
+Help me turn “{}” back on in version {}. Adapt it if needed and check that my other changes still work.
+請幫我在版本 {1} 中重新啟用「{0}」。如有需要，請做適當調整，並確認我做的其他變更仍然有效。
+
+Access…
+存取權限…
+
+Add Selected…
+加入所選項目…
+
+Add from Passwords
+從 Passwords 加入
+
+Add from Passwords…
+從 Passwords 加入…
+
+All Entries
+所有項目
+
+All hosts
+所有主機
+
+All sessions
+所有工作階段
+
+All trusted hosts and sessions
+所有信任的主機和工作階段
+
+Always
+一律允許
+
+Check host identity
+確認主機身分
+
+Choose items here, then approve the selection in Passwords.
+請在此選取項目，再到 Passwords 確認。
+
+Connect to this host over SSH
+透過 SSH 連線到此主機
+
+Create a secret or add items from Passwords.
+建立機密或從 Passwords 加入項目。
+
+Delete Entries?
+刪除項目？
+
+Deleted
+已刪除
+
+Deleted entry
+已刪除的項目
+
+Deleting the selection also revokes its grants. Original items stay in Passwords. Offline hosts receive the change when they sync.
+刪除所選項目也會撤銷其存取權限。原始項目仍保留在 Passwords 中。離線主機會在下次同步時收到變更。
+
+Edit Secrets
+編輯機密
+
+Enter a secret value.
+請輸入機密值。
+
+Keep the name within 256 bytes.
+名稱不可超過 256 位元組。
+
+Keep the secret value within 64 KiB.
+機密值不可超過 64 KiB。
+
+Remove hidden control characters from the name.
+請移除名稱中隱藏的控制字元。
+
+Entries {} · Hosts synced {}
+項目 {} · 已同步主機 {}
+
+Entry added
+已新增
+
+Entry deleted
+已刪除
+
+Entry edited
+已編輯
+
+Entry shared
+已分享
+
+Entry updated from Passwords
+已從 Passwords 更新
+
+Entry {} of {}. Leave the value blank to keep it.
+第 {} 項，共 {} 項。將值留空可保留原值。
+
+Expired
+已到期
+
+Expires
+到期時間
+
+Grant revoked
+已撤銷授權
+
+Helper disabled
+輔助程式已停用
+
+Host Sync
+主機同步
+
+Host disabled
+主機已停用
+
+Host enabled
+主機已啟用
+
+How long should access last?
+允許存取多久？
+
+In memory
+僅記憶體
+
+Leave the value blank to keep it.
+將值留空可保留原值。
+
+Lifetime
+有效期限
+
+Linked updates paused
+已暫停更新連結的項目
+
+List selection
+選取
+
+Loading Passwords…
+正在載入 Passwords…
+
+New Secret
+新增機密
+
+New Secret…
+新增機密…
+
+New entries stay private until you share them.
+新項目只有在你主動分享後才會開放存取。
+
+Next expiration
+下次到期時間
+
+No changes yet
+尚無變更
+
+No expiration
+無期限
+
+No hosts
+沒有主機
+
+No items available from Passwords
+Passwords 中沒有可用項目
+
+No matching grants
+沒有相符的授權
+
+No matching sessions or hosts
+沒有相符的工作階段或主機
+
+No secrets yet
+尚無機密
+
+Not shared
+未分享
+
+Offline
+離線
+
+One host
+一部主機
+
+One session
+一個工作階段
+
+Only this session receives the new grant.
+僅將新權限授予此工作階段。
+
+Open Olo Passwords to update linked entries.
+請開啟 Olo Passwords 更新連結的項目。
+
+Programs can read these secrets without asking again. An offline host keeps access until the grant expires or the host receives your revocation.
+程式可以讀取這些機密，無須再次詢問。離線主機仍可存取，直到授權到期或主機收到你的撤銷通知。
+
+Protected
+受保護
+
+Protected hosts can restore grants for all sessions after a restart. In-memory hosts need one desktop connection. Grants for individual sessions end when Rex restarts.
+受保護的主機可在重新啟動後還原所有工作階段共用的授權。僅存於記憶體的主機需要重新連接桌面一次。個別工作階段的授權會在 Rex 重新啟動時終止。
+
+Revoke all access to the selection? Offline hosts apply the change when they sync.
+撤銷所選項目的所有存取權？離線主機會在同步時套用變更。
+
+Revoke the selected grants? Other grants still apply. Offline hosts receive the change when they sync.
+撤銷所選授權？其他授權仍然有效。離線主機會在同步時收到變更。
+
+Revoked
+已撤銷
+
+Search access
+搜尋存取權限
+
+Search entries
+搜尋項目
+
+Search history
+搜尋歷史記錄
+
+Search hosts
+搜尋主機
+
+Secret value
+機密值
+
+Secrets Vault
+機密保險庫
+
+Select one session or a group. You’ll review access before sharing.
+請選取一個工作階段或群組。分享前可檢查存取權限。
+
+Selected Entries
+所選項目
+
+Share Secrets
+分享機密
+
+Share Secrets?
+分享機密？
+
+Share the selection with this destination?
+要與此對象分享所選項目嗎？
+
+Share with
+分享對象
+
+Share with All Hosts
+與所有主機分享
+
+Show Terminal
+顯示終端機
+
+Some hosts still need to sync. Check Host Sync.
+部分主機尚未同步。請查看「主機同步」。
+
+Storage unknown
+儲存方式不明
+
+Sync status
+同步狀態
+
+Sync failed
+同步失敗
+
+Sync pending
+等待同步
+
+Synced
+已同步
+
+This entry stays in this app’s vault.
+此項目會留在本應用程式的保險庫中。
+
+This includes future sessions on every trusted host with the helper enabled, including hosts you add later.
+包含所有已啟用輔助程式的信任主機日後建立的工作階段，也包含你日後加入的主機。
+
+This includes future sessions on this host.
+包含此主機日後建立的工作階段。
+
+Type of change
+變更內容
+
+Unavailable host
+主機無法使用
+
+Unavailable session
+工作階段無法使用
+
+Unlock Passwords to update linked entries.
+請解鎖 Passwords 以更新連結的項目。
+
+Unlock Passwords to review linked entries before resuming access.
+請先解鎖 Passwords 並檢查連結的項目，再恢復存取。
+
+Unlock the screen to use the vault.
+請解鎖螢幕後使用保險庫。
+
+Until revoked
+直到撤銷
+
+Update the host helper
+更新主機輔助程式
+
+Updated from Passwords
+已從 Passwords 更新
+
+Updating the vault…
+正在更新保險庫…
+
+Waiting for approval in Passwords…
+正在等待 Passwords 核准…
+
+Who can use these entries?
+誰能使用這些項目？
+
+You can manage this app’s private vault. Only you can add entries from Passwords. The app can’t read them or share them with Rex.
+你可以管理此應用程式的私人保險庫。只有你能從 Passwords 加入項目。應用程式無法讀取這些項目，也無法與 Rex 分享。
+
+{} selected of {}
+已選取 {} 項，共 {} 項
+
+{} · Changes pending
+{} · 有待同步的變更
+
+An entry or its access changed. Save a private copy of your changes, or close this window and choose Edit again.
+某個項目或其存取權限已變更。請將變更儲存為私人副本，或關閉此視窗並重新選取「編輯」。
+
+An entry or its access changed. Close this window and choose Edit again to see the latest version.
+某個項目或其存取權限已變更。請關閉此視窗並重新選取「編輯」以查看最新版本。
+
+Check the name, the value and when sharing ends.
+請檢查名稱、值和分享結束時間。
+
+Couldn’t open or save the vault.
+無法開啟或儲存保險庫。
+
+Couldn’t verify the encrypted vault.
+無法驗證加密的保險庫。
+
+Each new entry needs a value. These copies start with no access grants.
+每個新項目都需要填入值。這些副本在建立時沒有任何存取授權。
+
+Edit this entry in Passwords.
+請在 Passwords 編輯此項目。
+
+Link to Vault
+連結到保險庫
+
+Link {} to Rex’s Secrets Vault? Rex will keep encrypted copies and follow changes. You choose which hosts can use them in Rex.
+將 {} 連結到 Rex 的機密保險庫？Rex 會儲存加密的副本並同步後續變更。你可以在 Rex 選擇允許存取的主機。
+
+Link {} to the Secrets Vault for OTalk app “{}”? Its private vault will keep encrypted copies and follow changes.
+將 {} 連結到 OTalk 應用程式「{}」的機密保險庫？應用程式的私人保險庫會儲存加密的副本並同步後續變更。
+
+Linked password
+連結的密碼
+
+Removed host {}
+已移除的主機 {}
+
+That entry is already in the vault.
+保險庫中已有這個項目。
+
+The host or session changed. Choose it again.
+主機或工作階段已變更，請重新選取。
+
+The selection changed. Review it and try again.
+所選項目已變更，請確認後再試一次。
+
+The sharing period ended before you approved it. Choose Review to set a new end time.
+你尚未核准，分享期限就已結束。請選取「檢查」以設定新的結束時間。
+
+The selection is too large for the vault.
+所選內容超過保險庫容量。
+
+The vault refused this request.
+保險庫已拒絕此要求。
+
+Unlock the login keyring to open the vault.
+請解鎖登入鑰匙圈以開啟保險庫。
+
+Wait for the current vault change to finish.
+請等候保險庫完成目前的變更。
+
+“{}” in “{}”
+「{}」（位於「{}」）
+
+Add Another
+繼續加入
+
+Custom…
+自訂…
+
+Minutes
+分鐘
+
+Hours
+小時
+
+Days
+天
+
+Enter a number from 1 to {}.
+請輸入 1 到 {} 之間的數字。
+
+Entry {} of {}.
+第 {} 項，共 {} 項。
+
+Remove Entry
+移除項目
+
+{n} entries
+other: {n} 個項目
+
+{n} grants
+other: {n} 項授權
+
+{n} selected fields
+other: {n} 個所選欄位
+
+Edit {n} Custom Entries…
+other: 編輯 {n} 個自訂項目…
+
+Pause Access…
+暫停存取…
+
+Resume Access…
+恢復存取…
+
+Pause pending
+等待暫停
+
+Access paused
+已暫停存取
+
+Access resumed
+已恢復存取
+
+Pause Access?
+暫停存取？
+
+Resume Access?
+恢復存取？
+
+Pause Access
+暫停存取
+
+Resume Access
+恢復存取
+
+These hosts lose access when they next sync. Your grants stay in the vault.
+這些主機將於下次同步時失去存取權。授權仍保留在保險庫中。
+
+Programs in these sessions can read entries covered by active grants again. This includes grants for all hosts. Linked entries need Passwords to be unlocked.
+這些工作階段中的程式可再次讀取授權仍有效的項目，包含分享給所有主機的項目。存取連結的項目需要解鎖 Passwords。
+
+Pause and Remove
+暫停並移除
+
+Pause vault access for “{}” ({})? Rex can’t sync now. The original host can use its copies until they expire or it syncs.
+要暫停「{}」（{}）存取保險庫嗎？Rex 目前無法同步。原主機在副本到期或下次同步之前，仍可使用這些副本。
+
+Pause vault access for “{}” ({}) in this profile and remove the address from all Rex clients here? Rex waits for the host to confirm. Programs keep running.
+要在此設定檔中暫停「{}」（{}）存取保險庫，並從本機所有 Rex 用戶端移除此位址嗎？Rex 會等待主機確認。程式會繼續執行。
+
+Rex kept the address. Check the original host in Host Sync. Remove it when you see “Access paused”.
+Rex 保留了此位址。請在「主機同步」中查看原主機，等到顯示「已暫停存取」後再移除。
+
+Remove “{}” ({}) from this desktop? Vault copies can still work offline. To stop sharing first, pause access in the original OTalk profile and wait for “Access paused” in Host Sync.
+要從此桌面移除「{}」（{}）嗎？保險庫副本可能仍可離線使用。如要先停止共享，請在原本的 OTalk 設定檔中暫停存取，等到「主機同步」顯示「已暫停存取」後再移除。
+
+Check the SSH account and saved address. Reconnect the original server to sync.
+請檢查 SSH 帳號和儲存的位址。若要同步，請重新連線至原伺服器。
+
+Check the host helper and use the OTalk profile that first synced this host.
+請檢查主機輔助程式，並使用最早同步此主機的 OTalk 設定檔。
+
+{n} hosts
+other: {n} 部主機
+
+The vault closed and cleared this draft.
+保險庫已關閉，並已清除此草稿。
+
+Always Allow skips this question for fields you select in this app. You can revoke it in Review Access.
+選擇「永遠允許」後，你在此 App 中選取欄位時將不再看到這個問題。你可以在「檢查存取權限」中撤銷許可。
+
+Link the Passwords fields I select
+連結我選取的 Passwords 欄位
+
+Passwords will ask again the next time you link fields. Existing links and host access stay as they are.
+下次連結欄位時，Passwords 會再次詢問。現有的連結和主機存取權限維持不變。
+
+Couldn’t remember this choice. No fields were linked.
+無法儲存這項選擇。未連結任何欄位。
+
+Link Selected
+連結所選項目
+
+Linking selected fields…
+正在連結所選欄位…
+
+You’ve allowed links from Passwords. Review Access lets you change this.
+你已允許連結 Passwords 中的欄位。可在「檢查存取權限」中更改這項設定。
+
+Paused after restore
+還原後已暫停
+
+The host had a different copy. Review the grants before you resume access.
+主機上的副本不同。請先檢查已授予的權限，再恢復存取。
+
+Rex paused access after a restore. Open Host Sync to review it.
+還原後，Rex 已暫停存取。請開啟「主機同步」進行檢查。
+
+This removes the selected entries from this app’s vault. Original items stay in Passwords.
+將從此 App 的保險庫中移除所選項目。原始項目仍保留在 Passwords 中。

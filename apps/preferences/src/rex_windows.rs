@@ -493,6 +493,13 @@ pub fn open_repos(parent: Option<WindowId>) -> WindowId {
     REPOS.open(parent, repos_options, |cx| ReposWindow::new(cx), || ReposMsg::Changed)
 }
 
+/// A link to the form may need to open Repositories behind it. Leave
+/// the keyboard with the form if Repositories is already open.
+pub(super) fn open_repo_link(parent: Option<WindowId>, which: Option<usize>) {
+    let existing = REPOS.0.lock().unwrap_or_else(|e| e.into_inner()).as_ref().filter(|w| w.is_open()).map(|w| w.id());
+    open_repo_form(existing.unwrap_or_else(|| open_repos(parent)), which);
+}
+
 /// The form for a new repository (`which`: none) or for the one at that
 /// place in the list, over the repositories' window.
 pub fn open_repo_form(parent: WindowId, which: Option<usize>) {

@@ -1,0 +1,124 @@
+//! Keep the affected destination visible while choosing how long to share.
+//! The review uses that row's identity and a fixed deadline.
+
+use super::*;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Choice {
+    Preset(u64),
+    Custom,
+    Always,
+}
+
+impl Choice {
+    fn caption(self) -> String {
+        match self {
+            Self::Preset(n) => lifetime(Some(n)),
+            Self::Custom => tr!("Custom…").to_owned(),
+            Self::Always => lifetime(None),
+        }
+    }
+}
+
+impl Vault {
+    pub(super) fn minutes(&self, choice: Choice, cx: &Cx<Self>) -> Result<Option<u64>, String> {
+        match choice {
+            Choice::Custom => self.custom_minutes(cx).map(Some),
+            Choice::Preset(n) => Ok(Some(n)),
+            Choice::Always => Ok(None),
+        }
+    }
+
+    fn lifetime_picker(&self, cx: &Cx<Self>) -> widgets::MenuField {
+        let options: Vec<_> = self.layout.minutes.iter().copied().map(Choice::Preset).chain(self.layout.custom.then_some(Choice::Custom)).chain(self.layout.always.then_some(Choice::Always)).collect();
+        // A dropdown starts without a choice. Never put Always under the
+        // pointer or select it as a fallback when a layer changes presets.
+        let selected = options.iter().position(|&o| Some(o) == self.lifetime).unwrap_or(widgets::NONE_CHOSEN);
+        let mut menu = widgets::MenuField::new("vault-lifetime", options.iter().map(|v| v.caption().into()).collect(), selected)
+            .opens_below()
+            .empty("Choose…")
+            .name("Lifetime")
+            .opener(&self.lifetime_menu)
+            .enabled(self.job.is_none() && self.question.is_none() && self.status.ready);
+        if self.layout.always {
+            menu = menu.parted([options.len() - 1]);
+        }
+        menu.on_change(cx.listener(move |v, index: &usize, cx| {
+            if v.page != Page::Target || v.question.is_some() || v.job.is_some() || !v.permitted() || agent::invoking() {
+                return;
+            }
+            let Some(choice) = options.get(*index).copied() else { return };
+            v.lifetime = Some(choice);
+            v.error = None;
+            cx.invalidate();
+            if choice == Choice::Custom {
+                v.duration.focus(cx);
+            } else {
+                v.list.focus(cx);
+            }
+        }))
+    }
+
+    pub(super) fn sharing_footer(&mut self, room: f32, cx: &mut Cx<Self>) -> Element {
+        let valid = self.lifetime.map(|choice| self.minutes(choice, cx));
+        let mut controls = div().flex().flex_wrap().w_full().gap(px(m::SPACING)).items_center().child(self.lifetime_picker(cx).label("Share For"));
+        if self.lifetime == Some(Choice::Custom) {
+            let unit = widgets::MenuField::new("vault-time-units", vec!["Minutes".into(), "Hours".into(), "Days".into()], self.unit)
+                .name("Lifetime")
+                .enabled(self.job.is_none() && self.question.is_none())
+                .on_change(cx.listener(|v, index: &usize, cx| {
+                    if *index < 3 && v.page == Page::Target && v.lifetime == Some(Choice::Custom) && !agent::invoking() {
+                        v.unit = *index;
+                        v.error = None;
+                        cx.invalidate();
+                    }
+                }));
+            let width = style::text_width_app("888888", style::PLAIN_SIZE, &style::ui_font(FontWeight::NORMAL)).ceil() + 2. * m::TEXT_INSET;
+            let amount = TextControl::new(cx, &self.duration).width(width.max(72.));
+            controls = controls.child(div().flex().flex_shrink_0().items_center().gap(px(m::TIGHT)).child(amount).child(unit));
+        }
+        let mut footer = div().flex().flex_col().w_full().flex_shrink_0().min_w_0().gap(px(m::SPACING)).child(controls);
+        if !matches!(valid, Some(Ok(Some(_)))) {
+            self.estimate.at(None, cx, |_, _| {});
+        }
+        let problem = self.error.clone().or_else(|| self.status.error.map(Failure::caption));
+        if let Some(error) = problem {
+            return footer.child(StringView::private_lines(error, 3).color(style::c(theme::palette().failure)));
+        }
+        if self.job.is_some() || self.status.busy {
+            return footer.child(self.status(false));
+        }
+        let at = now();
+        let hint = match valid {
+            Some(Ok(Some(minutes))) => {
+                self.estimate.by(Instant::now() + Duration::from_secs(60 - at % 60), cx);
+                tr!("Until {}", rows::time(at + minutes * 60))
+            }
+            Some(Ok(None)) => tr!("Until revoked").to_owned(),
+            Some(Err(message)) if !self.duration.read(cx).text().trim().is_empty() => {
+                return footer.child(StringView::private_lines(message, 2).color(style::c(theme::palette().failure)));
+            }
+            _ => String::new(),
+        };
+        let count = words::count(self.entries.len() as u64, "{n} entry", "{n} entries");
+        let selected = self.selected().next().map(|row| row.cells[0].as_str());
+        let detail = match selected {
+            Some(target) => format!("{count} · {target}"),
+            None if !hint.is_empty() => count,
+            None => self.status_line(),
+        };
+        // Only measure the public expiration. Private text wraps in the
+        // remaining space without caching a host or session name.
+        let selection = StringView::private_lines(detail, 2).dim(true);
+        if hint.is_empty() {
+            return footer.child(selection);
+        }
+        let width = style::text_width_app(&hint, style::PLAIN_SIZE, &style::ui_font(FontWeight::NORMAL)).ceil() + 2.;
+        let end = StringView::private_lines(hint, 2);
+        if width > room * 0.5 {
+            return footer.child(selection).child(end);
+        }
+        footer = footer.child(div().flex().items_start().gap(px(m::SPACING)).child(div().flex_1().min_w_0().child(selection)).child(div().w(px(width)).flex_shrink_0().child(end)));
+        footer
+    }
+}

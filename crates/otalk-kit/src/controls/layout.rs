@@ -544,6 +544,7 @@ fn fills(n: &Node) -> bool {
             | "FolderModel"
             | "MonitorModel"
             | "DisplayModel"
+            | "VaultModel"
             | "UsageModel"
             | "RemoteDisplay"
             | "TerminalLayout"
@@ -899,7 +900,11 @@ impl Controls {
                     let commands = shallow && children(n).next().is_some_and(|first| first.kind == "Toolbar") && children(n).any(fills);
                     // Native editors already space their controls and reserve
                     // the edge of a canvas, table or waveform for scrolling.
-                    let editor = matches!(flow.density, Density::Compact) && children(n).any(|c| platform::document(&c.kind));
+                    // A Workspace puts the editor inside its document pane.
+                    let editor = matches!(flow.density, Density::Compact)
+                        && children(n).any(|c| {
+                            platform::document(&c.kind) || kind == "Workspace" && c.kind == "Pane" && c.string("kind") == "document" && children(c).any(|part| platform::document(&part.kind))
+                        });
                     let inset = if editor || commands { m::SPACING } else { inset };
                     panel_inset = inset;
                     if n.number("pad").is_none() {

@@ -39,6 +39,7 @@ icons!(
     "info",
     "insert-table",
     "installer",
+    "key",
     "language",
     "list-bullets",
     "list-numbers",

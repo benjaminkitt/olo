@@ -366,6 +366,7 @@ impl Controls {
             | Control::UsageModel
             | Control::FolderModel
             | Control::DisplayModel
+            | Control::VaultModel
             | Control::MonitorModel => self.platform.element(n, cx),
             Control::RexHostTool | Control::RexSessionTool | Control::RexSetupTool => self.platform.rex_tool(n, cx),
             Control::UsagePath
@@ -376,6 +377,17 @@ impl Controls {
             | Control::UsageDetails
             | Control::UsageGuide
             | Control::UsageCollector
+            | Control::RexVault
+            | Control::VaultNavigation
+            | Control::VaultTools
+            | Control::VaultLink
+            | Control::VaultAction
+            | Control::VaultSearch
+            | Control::VaultEntries
+            | Control::VaultStatus
+            | Control::PasswordPicker
+            | Control::VaultScope
+            | Control::VaultLifetime
             | Control::RexSessionColor
             | Control::PaneHeaderAction
             | Control::MinimizedPaneAction

@@ -118,6 +118,7 @@ impl NavigationItem {
 pub struct Navigator {
     mode: Option<NavigationList>,
     items: [NavigationItem; 2],
+    pub(super) vault: Option<vault_controls::Layout>,
 }
 
 impl Navigator {
@@ -132,7 +133,11 @@ impl Navigator {
             "focus" | "restore" => None,
             _ => return None,
         };
-        Some(Self { mode, items })
+        Some(Self { mode, items, vault: None })
+    }
+
+    pub fn set_vault(&mut self, layout: vault_controls::Layout) {
+        self.vault = Some(layout);
     }
 
     /// Focus can hide either list. Restore follows the last list the user chose.
@@ -164,6 +169,7 @@ impl Navigator {
             let clear = NavigationAction::new("Show All", "activity.clear_filters");
             Self {
                 mode: None,
+                vault: None,
                 items: [
                     NavigationItem::new("Sessions", "sessions", "terminal", NavigationList::HostTree, hosts).unwrap(),
                     NavigationItem::new("Activity", "activity", "pulse", NavigationList::ActivityList, clear).unwrap(),
@@ -178,12 +184,13 @@ pub(super) struct Rail<'a> {
     width: f32,
     header: Element,
     item: &'a NavigationItem,
+    vault: bool,
 }
 
 impl<'a> Rail<'a> {
     pub(super) fn independent(navigator: &'a Navigator, width: f32, priority: bool, cx: &olo_kit::Cx<RexWindow>) -> Self {
         let item = &navigator.items[navigator.index(SidebarMode::Activity)];
-        Self { width, header: activity_window::header(width, priority, cx), item }
+        Self { width, header: activity_window::header(width, priority, cx), item, vault: false }
     }
 
     pub(super) fn new(model: Option<&'a Navigator>, mode: SidebarMode, width: f32, waiting: usize, cx: &olo_kit::Cx<RexWindow>) -> Self {
@@ -218,8 +225,16 @@ impl<'a> Rail<'a> {
         .absolute()
         .inset_0();
         // The segment labels share a baseline with the tab strip.
-        let header = div().relative().w_full().h(px(widgets::STRIP_HEIGHT)).flex_shrink_0().pt(px(8.0)).px(px(m::SPACING)).flex().flex_row().items_start().child(rule).child(segments);
-        Self { width, header, item: &navigator.items[selected] }
+        let mut header = div().relative().w_full().h(px(widgets::STRIP_HEIGHT)).flex_shrink_0().pt(px(8.0)).px(px(m::SPACING)).flex().flex_row().items_start().child(rule).child(segments);
+        let link = navigator.vault.as_ref().filter(|_| vault_controls::permitted());
+        if link.is_some_and(|layout| !layout.link_at_bottom) {
+            header = div().flex().flex_col().w_full().flex_shrink_0().child(div().flex().px(px(m::SPACING)).py(px(8.)).child(Self::vault_button(width, cx))).child(widgets::separator()).child(header);
+        }
+        Self { width, header, item: &navigator.items[selected], vault: link.is_some_and(|layout| layout.link_at_bottom) }
+    }
+
+    fn vault_button(width: f32, cx: &olo_kit::Cx<RexWindow>) -> Button {
+        Button::new("Secrets Vault").id("nav-vault").max_width(width - 2. * m::SPACING).on_click(cx.listener(|w, _: &ClickEvent, cx| w.open_vault(cx)))
     }
 
     pub(super) fn list(&self) -> NavigationList {
@@ -232,7 +247,10 @@ impl<'a> Rail<'a> {
     }
 
     fn footer(&self, cx: &olo_kit::Cx<RexWindow>) -> Option<Element> {
-        let action = self.item.action.as_ref().filter(|a| a.owner == NavigationList::HostTree)?;
+        let action = self.item.action.as_ref().filter(|a| a.owner == NavigationList::HostTree);
+        if action.is_none() && !self.vault {
+            return None;
+        }
         let rule = canvas(|g, b| {
             let p = theme::palette();
             style::hline(g, b.left(), b.right(), b.top(), style::shade(&p, p.panel_background, 1.25));
@@ -249,9 +267,15 @@ impl<'a> Rail<'a> {
                 .py(px(8.0))
                 .flex()
                 .flex_row()
+                .flex_wrap()
                 .items_center()
+                .gap_x(px(m::SPACING))
+                .gap_y(px(m::TIGHT))
                 .child(rule)
-                .child(Button::new(action.label.clone()).max_width(self.width - 2.0 * m::SPACING).on_click(cx.msg_with(|_: &ClickEvent| WinMsg::Command("app.add_host".into())))),
+                .children(
+                    action.map(|action| Button::new(action.label.clone()).max_width(self.width - 2.0 * m::SPACING).on_click(cx.msg_with(|_: &ClickEvent| WinMsg::Command("app.add_host".into())))),
+                )
+                .children(self.vault.then(|| Self::vault_button(self.width, cx))),
         )
     }
 

@@ -1,4 +1,5 @@
 {
+  "spec.rex.vault": "Le coffre de secrets garde les entrées privées. Choisissez qui y aura accès (une session, un hôte ou tous les hôtes de confiance) et pour combien de temps.",
   "spec.rex.hosts": "« Outils de l’hôte » affiche les options de l’hôte sélectionné. « Ajouter un hôte » explique les étapes de configuration dans votre langue et vous prévient avant de fermer une session.",
   "view.label": "Présentation",
   "session-color.label": "Couleur de session…",
@@ -288,7 +289,7 @@
   "host-guidance.content.case.10": "Comparez les codes sur les deux appareils avant d’accepter une invitation.",
   "host-guidance.content.case.11": "Choisissez l’agent qu’Olo Rex Client utilise pour les connexions SSH.",
   "host-guidance.content.case.12": "Pour utiliser un autre compte, enregistrez-le comme un hôte distinct.",
-  "host-guidance.content.case.13": "Supprimer un hôte enregistré le déconnecte et retire ses autorisations.",
+  "host-guidance.content.case.13": "Retirer une adresse supprime ses autorisations sur ce bureau. Vérifiez l’accès au coffre dans « Synchronisation des hôtes ».",
   "host-guidance.content.case.14": "Un point d’écoute accepte les connexions sans authentification. Vérifiez « Accès à l’appareil » avant de partager ce serveur.",
   "host-guidance.content.case.15": "Modifier certaines règles exige un redémarrage. Vérifiez d’abord les sessions ouvertes dans « Serveur en cours d’exécution ».",
   "host-guidance.content.case.16": "Les règles de l’appareil limitent l’accès à distance. Consultez « Accès à l’appareil » pour voir les services concernés.",

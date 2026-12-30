@@ -74,7 +74,7 @@ macro_rules! standalone {
 
 standalone!(
     "mixer", "departures", "quiz", "convert",
-    "rex": translated => ["menus.otalk", "navigation.otalk", "panes.otalk", "status.otalk", "preferences.otalk", "commands.otalk", "keys.otalk", "hosts.otalk", "themes.otalk", "quick-terminal.otalk", "diagnostics.otalk", "session.otalk"],
+    "rex": translated => ["menus.otalk", "navigation.otalk", "panes.otalk", "status.otalk", "preferences.otalk", "commands.otalk", "keys.otalk", "hosts.otalk", "themes.otalk", "quick-terminal.otalk", "diagnostics.otalk", "session.otalk", "vault.otalk"],
     "calculator": translated,
     "pantry" => ["recipes.otalk"],
     "fieldbook" => ["survey.otalk"],
@@ -133,6 +133,21 @@ pub fn matches_demo_base(id: &str, base: &Package) -> Result<bool> {
         ("rex", 2) => package!(@from "../history/rex-v2", "app.otalk", "checks.otalk", "spec.md",
             "menus.otalk", "navigation.otalk", "panes.otalk", "status.otalk", "preferences.otalk", "commands.otalk",
             "keys.otalk", "hosts.otalk", "themes.otalk", "quick-terminal.otalk", "diagnostics.otalk"),
+        ("rex", 4) => workspace!(
+            "../history/rex-v4",
+            "menus.otalk",
+            "navigation.otalk",
+            "panes.otalk",
+            "status.otalk",
+            "preferences.otalk",
+            "commands.otalk",
+            "keys.otalk",
+            "hosts.otalk",
+            "themes.otalk",
+            "quick-terminal.otalk",
+            "diagnostics.otalk",
+            "session.otalk"
+        ),
         ("rex", 3) => package!(@from "../history/rex-v3", "app.otalk", "checks.otalk", "spec.md",
             "menus.otalk", "navigation.otalk", "panes.otalk", "status.otalk", "preferences.otalk", "commands.otalk",
             "keys.otalk", "hosts.otalk", "themes.otalk", "quick-terminal.otalk", "diagnostics.otalk", "session.otalk"),

@@ -16426,6 +16426,12 @@ Reused Password
 Revert
 बदलाव लौटाएँ
 
+Restore the host list and permissions from when you opened this panel?
+होस्ट की सूची और अनुमतियाँ वैसी ही कर दें जैसी इस पैनल को खोलते समय थीं?
+
+Rex will remove or replace saved addresses in all profiles. Vault copies can still work offline. To stop sharing first, pause access in the original OTalk profile and wait for “Access paused” in Host Sync.
+Rex सभी प्रोफ़ाइलों में सहेजे गए पते हटाएगा या बदलेगा। तिजोरी की कॉपियाँ ऑफ़लाइन भी काम कर सकती हैं। पहले शेयर करना बंद करने के लिए मूल OTalk प्रोफ़ाइल में पहुँच रोकें और होस्ट सिंक में “पहुँच रुकी है” दिखने तक इंतज़ार करें।
+
 Revert to Saved
 सहेजे संस्करण पर लौटें
 
@@ -40541,8 +40547,8 @@ Remote {} → {}
 Remove Host…
 होस्ट हटाएँ…
 
-Remove “{}” ({}) from saved hosts? This disconnects the host and removes its grants. Its programs keep running.
-सहेजे गए होस्ट से “{}” ({}) हटाएँ? इससे होस्ट का कनेक्शन टूट जाएगा और उसकी अनुमतियाँ हट जाएँगी। उसके प्रोग्राम चलते रहेंगे।
+Remove “{}” ({}) and its desktop permissions? Rex disconnects this address in every profile. Programs keep running. Copies from another vault may still work.
+“{}” ({}) और उसकी डेस्कटॉप अनुमतियाँ हटाएँ? Rex सभी प्रोफ़ाइल में इस पते का कनेक्शन बंद कर देगा। प्रोग्राम चलते रहेंगे। दूसरी तिजोरी की कॉपियाँ अब भी काम कर सकती हैं।
 
 Rename Pane…
 पैनल का नाम बदलें…
@@ -44294,8 +44300,8 @@ Outline
 Paint
 Paint
 
-Paint can open images up to 4,096 pixels per side with up to 32 MiB of layer pixels.
-Paint में चित्र की चौड़ाई और ऊँचाई 4,096 पिक्सेल तक हो सकती हैं। सभी परतों के पिक्सेल डेटा की कुल सीमा 32 MiB है।
+Paint can open images up to 4,096 pixels per side with up to 36 MiB of layer pixels.
+Paint में चित्र की चौड़ाई और ऊँचाई 4,096 पिक्सेल तक हो सकती हैं। सभी परतों के पिक्सेल डेटा की कुल सीमा 36 MiB है।
 
 Paint couldn’t find the file.
 Paint को फ़ाइल नहीं मिली।
@@ -49424,3 +49430,521 @@ Tab Width
 
 The agent can adapt your changes, keep the parts you want or leave them out. You approve the result.
 एजेंट आपके बदलावों को ढाल सकता है, आपकी पसंद के हिस्से रख सकता है या उन्हें छोड़ सकता है। नतीजे को मंज़ूरी आप देते हैं।
+
+The app changed. Copy your edits before discarding this draft.
+ऐप बदल गया है। इस ड्राफ़्ट को हटाने से पहले अपने बदलाव कॉपी कर लें।
+
+Resume Request…
+अनुरोध जारी रखें…
+
+Help me turn “{}” back on in version {}. Adapt it if needed and check that my other changes still work.
+“{}” को संस्करण {} में फिर से चालू करने में मेरी मदद करें। ज़रूरत हो तो इसे बदलें और जाँचें कि मेरे बाकी बदलाव अब भी काम करते हैं।
+
+Access…
+पहुँच…
+
+Add Selected…
+चुने हुए आइटम जोड़ें…
+
+Add from Passwords
+Passwords से जोड़ें
+
+Add from Passwords…
+Passwords से जोड़ें…
+
+All Entries
+सभी प्रविष्टियाँ
+
+All hosts
+सभी होस्ट
+
+All sessions
+सभी सत्र
+
+All trusted hosts and sessions
+सभी भरोसेमंद होस्ट और सत्र
+
+Always
+हमेशा
+
+Check host identity
+होस्ट की पहचान जाँचें
+
+Choose items here, then approve the selection in Passwords.
+यहाँ आइटम चुनें, फिर Passwords में अपने चयन को मंज़ूरी दें।
+
+Connect to this host over SSH
+SSH से इस होस्ट से जुड़ें
+
+Create a secret or add items from Passwords.
+कोई गोपनीय प्रविष्टि बनाएँ या Passwords से आइटम जोड़ें।
+
+Delete Entries?
+प्रविष्टियाँ मिटाएँ?
+
+Deleted
+मिटाया गया
+
+Deleted entry
+मिटाई गई प्रविष्टि
+
+Deleting the selection also revokes its grants. Original items stay in Passwords. Offline hosts receive the change when they sync.
+चुनी हुई प्रविष्टियाँ मिटाने पर उनकी अनुमतियाँ भी हट जाएँगी। मूल आइटम Passwords में रहेंगे। ऑफ़लाइन होस्ट को अगली बार सिंक होने पर बदलाव मिलेगा।
+
+Edit Secrets
+गोपनीय प्रविष्टियाँ बदलें
+
+Enter a secret value.
+गोपनीय मान दर्ज करें।
+
+Keep the name within 256 bytes.
+नाम 256 बाइट से ज़्यादा लंबा नहीं हो सकता।
+
+Keep the secret value within 64 KiB.
+गोपनीय मान 64 KiB से ज़्यादा नहीं हो सकता।
+
+Remove hidden control characters from the name.
+नाम से छिपे हुए कंट्रोल कैरेक्टर हटाएँ।
+
+Entries {} · Hosts synced {}
+प्रविष्टियाँ {} · सिंक हुए होस्ट {}
+
+Entry added
+जोड़ा
+
+Entry deleted
+हटाया
+
+Entry edited
+संपादन
+
+Entry shared
+साझा किया
+
+Entry updated from Passwords
+Passwords से अपडेट
+
+Entry {} of {}. Leave the value blank to keep it.
+प्रविष्टि {} (कुल {})। पुराना मान रखने के लिए इसे खाली छोड़ें।
+
+Expired
+अवधि समाप्त
+
+Expires
+समाप्ति
+
+Grant revoked
+अनुमति रद्द
+
+Helper disabled
+सहायक बंद है
+
+Host Sync
+होस्ट सिंक
+
+Host disabled
+होस्ट बंद है
+
+Host enabled
+होस्ट चालू है
+
+How long should access last?
+पहुँच कितनी देर के लिए दें?
+
+In memory
+मेमोरी में
+
+Leave the value blank to keep it.
+पुराना मान रखने के लिए इसे खाली छोड़ें।
+
+Lifetime
+अवधि
+
+Linked updates paused
+लिंक की गई प्रविष्टियों के अपडेट रुके हैं
+
+List selection
+चयन
+
+Loading Passwords…
+Passwords लोड हो रहा है…
+
+New Secret
+नई गोपनीय प्रविष्टि
+
+New Secret…
+नई गोपनीय प्रविष्टि…
+
+New entries stay private until you share them.
+नई प्रविष्टियाँ आपके साझा करने तक निजी रहती हैं।
+
+Next expiration
+अगली समाप्ति
+
+No changes yet
+अभी कोई बदलाव नहीं
+
+No expiration
+कोई समय सीमा नहीं
+
+No hosts
+कोई होस्ट नहीं
+
+No items available from Passwords
+Passwords से कोई आइटम उपलब्ध नहीं है
+
+No matching grants
+कोई मिलती हुई अनुमति नहीं
+
+No matching sessions or hosts
+कोई मिलता हुआ सत्र या होस्ट नहीं
+
+No secrets yet
+अभी कोई गोपनीय प्रविष्टि नहीं
+
+Not shared
+साझा नहीं किया
+
+Offline
+ऑफ़लाइन
+
+One host
+एक होस्ट
+
+One session
+एक सत्र
+
+Only this session receives the new grant.
+नई अनुमति केवल इस सत्र को मिलेगी।
+
+Open Olo Passwords to update linked entries.
+लिंक की गई प्रविष्टियाँ अपडेट करने के लिए Olo Passwords खोलें।
+
+Programs can read these secrets without asking again. An offline host keeps access until the grant expires or the host receives your revocation.
+प्रोग्राम दोबारा पूछे बिना ये गोपनीय प्रविष्टियाँ पढ़ सकते हैं। ऑफ़लाइन होस्ट की पहुँच तब तक बनी रहती है जब तक अनुमति की अवधि खत्म न हो जाए या होस्ट को आपकी ओर से अनुमति रद्द करने की सूचना न मिल जाए।
+
+Protected
+सुरक्षित
+
+Protected hosts can restore grants for all sessions after a restart. In-memory hosts need one desktop connection. Grants for individual sessions end when Rex restarts.
+सुरक्षित होस्ट रीस्टार्ट के बाद सभी सत्रों की अनुमतियाँ बहाल कर सकते हैं। केवल मेमोरी में रखने वाले होस्ट को डेस्कटॉप से एक बार जुड़ना होगा। अलग-अलग सत्रों की अनुमतियाँ Rex के रीस्टार्ट पर समाप्त हो जाती हैं।
+
+Revoke all access to the selection? Offline hosts apply the change when they sync.
+चुनी हुई प्रविष्टियों की सभी अनुमतियाँ रद्द करें? ऑफ़लाइन होस्ट सिंक होने पर बदलाव लागू करेंगे।
+
+Revoke the selected grants? Other grants still apply. Offline hosts receive the change when they sync.
+चुनी हुई अनुमतियाँ रद्द करें? बाकी अनुमतियाँ बनी रहेंगी। ऑफ़लाइन होस्ट को सिंक होने पर बदलाव मिलेगा।
+
+Revoked
+रद्द की गई
+
+Search access
+अनुमतियाँ खोजें
+
+Search entries
+प्रविष्टियाँ खोजें
+
+Search history
+इतिहास में खोजें
+
+Search hosts
+होस्ट खोजें
+
+Secret value
+गोपनीय मान
+
+Secrets Vault
+गोपनीय तिजोरी
+
+Select one session or a group. You’ll review access before sharing.
+एक सत्र या समूह चुनें। साझा करने से पहले आप अनुमतियाँ जाँच सकेंगे।
+
+Selected Entries
+चुनी हुई प्रविष्टियाँ
+
+Share Secrets
+गोपनीय प्रविष्टियाँ साझा करें
+
+Share Secrets?
+गोपनीय प्रविष्टियाँ साझा करें?
+
+Share the selection with this destination?
+चुनी हुई प्रविष्टियाँ यहाँ साझा करें?
+
+Share with
+इनके साथ साझा करें
+
+Share with All Hosts
+सभी होस्ट के साथ साझा करें
+
+Show Terminal
+टर्मिनल दिखाएँ
+
+Some hosts still need to sync. Check Host Sync.
+कुछ होस्ट अभी सिंक नहीं हुए हैं। होस्ट सिंक जाँचें।
+
+Storage unknown
+संग्रह का तरीका अज्ञात
+
+Sync status
+सिंक की स्थिति
+
+Sync failed
+सिंक विफल
+
+Sync pending
+सिंक बाकी है
+
+Synced
+सिंक हो गया
+
+This entry stays in this app’s vault.
+यह प्रविष्टि इस ऐप की तिजोरी में रहेगी।
+
+This includes future sessions on every trusted host with the helper enabled, including hosts you add later.
+इसमें सहायक चालू रखने वाले सभी भरोसेमंद होस्ट के आने वाले सत्र भी शामिल हैं। बाद में जोड़े गए ऐसे होस्ट भी शामिल होंगे।
+
+This includes future sessions on this host.
+इस होस्ट के आने वाले सत्र भी शामिल हैं।
+
+Type of change
+बदलाव
+
+Unavailable host
+होस्ट उपलब्ध नहीं है
+
+Unavailable session
+सत्र उपलब्ध नहीं है
+
+Unlock Passwords to update linked entries.
+लिंक की गई प्रविष्टियाँ अपडेट करने के लिए Passwords अनलॉक करें।
+
+Unlock Passwords to review linked entries before resuming access.
+पहुँच बहाल करने से पहले Passwords अनलॉक करके लिंक की गई प्रविष्टियाँ जाँचें।
+
+Unlock the screen to use the vault.
+तिजोरी का इस्तेमाल करने के लिए स्क्रीन अनलॉक करें।
+
+Until revoked
+रद्द होने तक
+
+Update the host helper
+होस्ट का सहायक अपडेट करें
+
+Updated from Passwords
+Passwords से अपडेट हुआ
+
+Updating the vault…
+तिजोरी अपडेट हो रही है…
+
+Waiting for approval in Passwords…
+Passwords में मंज़ूरी की प्रतीक्षा है…
+
+Who can use these entries?
+इन प्रविष्टियों का इस्तेमाल कौन कर सकता है?
+
+You can manage this app’s private vault. Only you can add entries from Passwords. The app can’t read them or share them with Rex.
+आप इस ऐप की निजी तिजोरी संभाल सकते हैं। केवल आप ही Passwords से प्रविष्टियाँ जोड़ सकते हैं। ऐप उन्हें न तो पढ़ सकता है और न ही Rex के साथ साझा कर सकता है।
+
+{} selected of {}
+{} चुने गए (कुल {})
+
+{} · Changes pending
+{} · बदलाव बाकी हैं
+
+An entry or its access changed. Save a private copy of your changes, or close this window and choose Edit again.
+किसी प्रविष्टि या उसकी पहुँच की अनुमतियों में बदलाव हुआ है। अपने बदलावों की एक निजी प्रति सहेजें या यह विंडो बंद करके फिर से “संपादित करें” चुनें।
+
+An entry or its access changed. Close this window and choose Edit again to see the latest version.
+किसी प्रविष्टि या उसकी पहुँच की अनुमतियों में बदलाव हुआ है। नया संस्करण देखने के लिए विंडो बंद करके फिर से “संपादित करें” चुनें।
+
+Check the name, the value and when sharing ends.
+नाम, मान और साझा करने की अवधि जाँचें।
+
+Couldn’t open or save the vault.
+तिजोरी खोली या सहेजी नहीं जा सकी।
+
+Couldn’t verify the encrypted vault.
+एन्क्रिप्ट की गई तिजोरी की पुष्टि नहीं हो सकी।
+
+Each new entry needs a value. These copies start with no access grants.
+हर नई प्रविष्टि के लिए एक मान ज़रूरी है। इन प्रतियों के लिए शुरू में पहुँच की कोई अनुमति नहीं दी जाती।
+
+Edit this entry in Passwords.
+यह प्रविष्टि Passwords में बदलें।
+
+Link to Vault
+तिजोरी से लिंक करें
+
+Link {} to Rex’s Secrets Vault? Rex will keep encrypted copies and follow changes. You choose which hosts can use them in Rex.
+{} को Rex की गोपनीय तिजोरी से लिंक करें? Rex एन्क्रिप्ट की गई प्रतियाँ रखेगा और बदलाव लागू करेगा। आप Rex में चुनेंगे कि किन होस्ट को पहुँच मिले।
+
+Link {} to the Secrets Vault for OTalk app “{}”? Its private vault will keep encrypted copies and follow changes.
+{} को OTalk ऐप “{}” की गोपनीय तिजोरी से लिंक करें? उसकी निजी तिजोरी एन्क्रिप्ट की गई प्रतियाँ रखेगी और बदलाव लागू करेगी।
+
+Linked password
+लिंक किया गया पासवर्ड
+
+Removed host {}
+हटाया गया होस्ट {}
+
+That entry is already in the vault.
+यह प्रविष्टि पहले ही तिजोरी में है।
+
+The host or session changed. Choose it again.
+होस्ट या सत्र बदल गया है। इसे दोबारा चुनें।
+
+The selection changed. Review it and try again.
+चयन बदल गया है। इसे जाँचकर दोबारा कोशिश करें।
+
+The sharing period ended before you approved it. Choose Review to set a new end time.
+आपकी मंज़ूरी से पहले ही साझा करने की अवधि खत्म हो गई। समाप्ति का नया समय तय करने के लिए “जाँचें” चुनें।
+
+The selection is too large for the vault.
+चुने हुए आइटम तिजोरी में नहीं समा सकते।
+
+The vault refused this request.
+तिजोरी ने यह अनुरोध अस्वीकार कर दिया।
+
+Unlock the login keyring to open the vault.
+तिजोरी खोलने के लिए लॉगिन कीरिंग अनलॉक करें।
+
+Wait for the current vault change to finish.
+तिजोरी में मौजूदा बदलाव पूरा होने दें।
+
+“{}” in “{}”
+“{}” (“{}” में)
+
+Add Another
+एक और जोड़ें
+
+Custom…
+अपनी अवधि…
+
+Minutes
+मिनट
+
+Hours
+घंटे
+
+Days
+दिन
+
+Enter a number from 1 to {}.
+1 से {} तक कोई संख्या भरें।
+
+Entry {} of {}.
+प्रविष्टि {} (कुल {})।
+
+Remove Entry
+प्रविष्टि हटाएँ
+
+{n} entries
+one: {n} प्रविष्टि
+other: {n} प्रविष्टियाँ
+
+{n} grants
+one: {n} अनुमति
+other: {n} अनुमतियाँ
+
+{n} selected fields
+one: {n} चुना हुआ फ़ील्ड
+other: {n} चुने हुए फ़ील्ड
+
+Edit {n} Custom Entries…
+one: {n} कस्टम प्रविष्टि बदलें…
+other: {n} कस्टम प्रविष्टियाँ बदलें…
+
+Pause Access…
+पहुँच रोकें…
+
+Resume Access…
+पहुँच बहाल करें…
+
+Pause pending
+रोकना बाकी है
+
+Access paused
+पहुँच रुकी है
+
+Access resumed
+पहुँच बहाल हुई
+
+Pause Access?
+पहुँच रोकें?
+
+Resume Access?
+पहुँच बहाल करें?
+
+Pause Access
+पहुँच रोकें
+
+Resume Access
+पहुँच बहाल करें
+
+These hosts lose access when they next sync. Your grants stay in the vault.
+अगली बार सिंक होने पर इन होस्ट की पहुँच रुक जाएगी। आपकी अनुमतियाँ तिजोरी में रहेंगी।
+
+Programs in these sessions can read entries covered by active grants again. This includes grants for all hosts. Linked entries need Passwords to be unlocked.
+इन सत्रों के प्रोग्राम मान्य अनुमतियों वाली प्रविष्टियाँ फिर से पढ़ सकेंगे। सभी होस्ट की अनुमतियाँ भी शामिल हैं। लिंक की गई प्रविष्टियों के लिए Passwords अनलॉक करें।
+
+Pause and Remove
+रोकें और हटाएँ
+
+Pause vault access for “{}” ({})? Rex can’t sync now. The original host can use its copies until they expire or it syncs.
+“{}” ({}) की तिजोरी तक पहुँच रोकें? Rex अभी सिंक नहीं कर सकता। मूल होस्ट अपनी कॉपियों का इस्तेमाल उनकी अवधि खत्म होने या अगले सिंक तक कर सकता है।
+
+Pause vault access for “{}” ({}) in this profile and remove the address from all Rex clients here? Rex waits for the host to confirm. Programs keep running.
+इस प्रोफ़ाइल में “{}” ({}) की तिजोरी तक पहुँच रोकें और इस कंप्यूटर के सभी Rex क्लाइंट से पता हटाएँ? Rex होस्ट की पुष्टि का इंतज़ार करेगा। प्रोग्राम चलते रहेंगे।
+
+Rex kept the address. Check the original host in Host Sync. Remove it when you see “Access paused”.
+Rex ने पता रखा है। होस्ट सिंक में मूल होस्ट जाँचें। जब “पहुँच रुकी है” दिखे, तब उसे हटाएँ।
+
+Remove “{}” ({}) from this desktop? Vault copies can still work offline. To stop sharing first, pause access in the original OTalk profile and wait for “Access paused” in Host Sync.
+इस डेस्कटॉप से “{}” ({}) हटाएँ? तिजोरी की कॉपियाँ ऑफ़लाइन भी काम कर सकती हैं। पहले शेयर करना बंद करने के लिए मूल OTalk प्रोफ़ाइल में पहुँच रोकें और होस्ट सिंक में “पहुँच रुकी है” दिखने तक इंतज़ार करें।
+
+Check the SSH account and saved address. Reconnect the original server to sync.
+SSH खाता और सहेजा गया पता जाँचें। सिंक करने के लिए मूल सर्वर से फिर कनेक्ट करें।
+
+Check the host helper and use the OTalk profile that first synced this host.
+होस्ट हेल्पर जाँचें और उस OTalk प्रोफ़ाइल का इस्तेमाल करें जिसने इस होस्ट को पहली बार सिंक किया था।
+
+{n} hosts
+one: {n} होस्ट
+other: {n} होस्ट
+
+The vault closed and cleared this draft.
+तिजोरी बंद हो गई और यह ड्राफ़्ट मिट गया।
+
+Always Allow skips this question for fields you select in this app. You can revoke it in Review Access.
+“हमेशा अनुमति दें” चुनने पर इस ऐप में आपके चुने हुए फ़ील्ड के लिए यह सवाल दोबारा नहीं पूछा जाएगा। आप “ऐक्सेस की समीक्षा करें” में अनुमति वापस ले सकते हैं।
+
+Link the Passwords fields I select
+मेरे चुने हुए Passwords फ़ील्ड लिंक करें
+
+Passwords will ask again the next time you link fields. Existing links and host access stay as they are.
+अगली बार फ़ील्ड लिंक करते समय Passwords फिर पूछेगा। मौजूदा लिंक और होस्ट का ऐक्सेस नहीं बदलेंगे।
+
+Couldn’t remember this choice. No fields were linked.
+यह विकल्प सेव नहीं हो सका। कोई फ़ील्ड लिंक नहीं हुआ।
+
+Link Selected
+चुने हुए लिंक करें
+
+Linking selected fields…
+चुने हुए फ़ील्ड लिंक किए जा रहे हैं…
+
+You’ve allowed links from Passwords. Review Access lets you change this.
+आपने Passwords से लिंक करने की अनुमति दी है। इसे “ऐक्सेस की समीक्षा करें” में बदल सकते हैं।
+
+Paused after restore
+बहाल करने के बाद पहुँच रुकी है
+
+The host had a different copy. Review the grants before you resume access.
+होस्ट पर दूसरी कॉपी थी। पहुँच बहाल करने से पहले अनुमतियाँ जाँचें।
+
+Rex paused access after a restore. Open Host Sync to review it.
+डेटा बहाल करने के बाद Rex ने पहुँच रोक दी। इसे जाँचने के लिए “होस्ट सिंक” खोलें।
+
+This removes the selected entries from this app’s vault. Original items stay in Passwords.
+चुनी हुई प्रविष्टियाँ इस ऐप की तिजोरी से हटा दी जाएँगी। मूल आइटम Passwords में रहेंगे।

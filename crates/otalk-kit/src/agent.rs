@@ -561,8 +561,7 @@ impl View for Session {
         let width = self.layout.widths(window).0;
         let compact = f32::from(cx.viewport_size().height) < 435.;
         let choosing = self.pane.is_none() && !self.editing;
-        let gap = if choosing && !compact { m::SPACING } else { m::TIGHT };
-        let mut body = div().size_full().flex().flex_col().gap(px(gap));
+        let mut body = div().size_full().flex().flex_col().gap(px(m::TIGHT));
         let free = !self.placing && !self.opening;
         let name = if self.editing { "Prompt" } else { self.harness.map_or("Choose an Agent", Harness::name) };
         let mut head = row().child(div().flex_1().min_w_0().child(StringView::new(name).height(BAR).bold(true).cut(true)));

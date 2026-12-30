@@ -1,4 +1,5 @@
 {
+  "spec.rex.vault": "在你授權前，機密保險庫中的項目僅供自己查看。選擇一個工作階段、一部主機或所有受信任的主機，然後設定存取期限。",
   "spec.rex.hosts": "「主機工具」會隨所選的主機切換。「新增主機」會用你的語言說明設定步驟，並在結束任何工作階段前提出警告。",
   "view.label": "檢視",
   "session-color.label": "工作階段顏色…",
@@ -288,7 +289,7 @@
   "host-guidance.content.case.10": "接受邀請前，請核對兩台裝置上的驗證碼。",
   "host-guidance.content.case.11": "選擇 Olo Rex Client 建立 SSH 連線時使用的代理程式。",
   "host-guidance.content.case.12": "若要用其他帳號登入，請為該帳號另存一筆主機資料。",
-  "host-guidance.content.case.13": "移除已儲存的主機時，會中斷連線並撤銷該主機的權限。",
+  "host-guidance.content.case.13": "移除位址也會清除其桌面權限。請在「主機同步」中查看保險庫存取權限。",
   "host-guidance.content.case.14": "有一個監聽器允許使用者在未登入時連線。共享這部伺服器前，請檢查「裝置存取」。",
   "host-guidance.content.case.15": "部分政策變更需要重新啟動才會生效。請先在「執行中的伺服器」查看已開啟的工作階段。",
   "host-guidance.content.case.16": "裝置政策限制了遠端存取。請在「裝置存取」查看受影響的服務。",

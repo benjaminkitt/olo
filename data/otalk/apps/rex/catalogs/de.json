@@ -1,4 +1,5 @@
 {
+  "spec.rex.vault": "Die Einträge im Geheimnistresor bleiben privat, bis du Zugriff gewährst. Wähle eine Sitzung, einen Host oder alle vertrauten Hosts und die Zugriffsdauer.",
   "spec.rex.hosts": "Die „Host-Werkzeuge“ beziehen sich auf den ausgewählten Host. „Host hinzufügen“ erklärt die Einrichtungsschritte in Ihrer Sprache und warnt Sie, bevor Sitzungen beendet werden.",
   "view.label": "Ansicht",
   "session-color.label": "Sitzungsfarbe…",
@@ -288,7 +289,7 @@
   "host-guidance.content.case.10": "Vergleichen Sie vor der Annahme der Einladung die Codes auf beiden Geräten.",
   "host-guidance.content.case.11": "Wählen Sie den SSH-Agenten für Olo Rex Client.",
   "host-guidance.content.case.12": "Speichern Sie ein anderes Anmeldekonto als eigenen Host.",
-  "host-guidance.content.case.13": "Beim Entfernen des Hosts trennt Rex die Verbindung und löscht die Berechtigungen.",
+  "host-guidance.content.case.13": "Beim Entfernen einer Adresse löscht Rex deren Desktop-Berechtigungen. Prüfe den Tresorzugriff in der Host-Synchronisierung.",
   "host-guidance.content.case.14": "Ein Dienst nimmt Verbindungen ohne Anmeldung an. Prüfen Sie vor der Freigabe den Gerätezugriff.",
   "host-guidance.content.case.15": "Einige Richtlinien gelten erst nach einem Neustart. Prüfen Sie vorher die offenen Sitzungen unter „Laufender Server“.",
   "host-guidance.content.case.16": "Die Geräterichtlinie schränkt den Fernzugriff ein. Unter „Gerätezugriff“ sehen Sie die betroffenen Dienste.",

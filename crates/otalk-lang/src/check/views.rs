@@ -66,6 +66,9 @@ impl Checker<'_> {
                 ("resolution", K::Text(size)) if matches!(el.control, Control::RemoteDisplay | Control::DisplayModel) && !library::REMOTE_RESOLUTIONS.contains(&size.as_ref()) => {
                     self.say(v.at, "Choose 1280x800, 1600x900 or 1920x1080 for `RemoteDisplay`.");
                 }
+                ("position", K::Text(edge)) if el.control == Control::VaultLink && !matches!(edge.as_ref(), "bottom" | "top") => {
+                    self.say(v.at, "Choose `bottom` or `top` for `VaultLink`.");
+                }
                 ("mode", K::Text(mode))
                     if matches!(
                         el.control,

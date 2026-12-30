@@ -16339,6 +16339,12 @@ Reused Password
 Revert
 元に戻す
 
+Restore the host list and permissions from when you opened this panel?
+ホストの一覧と権限を、このパネルを開いたときの状態に戻しますか？
+
+Rex will remove or replace saved addresses in all profiles. Vault copies can still work offline. To stop sharing first, pause access in the original OTalk profile and wait for “Access paused” in Host Sync.
+Rex はすべてのプロファイルで保存済みのアドレスを削除または置き換えます。保管庫のコピーはオフラインでも使える場合があります。先に共有を停止するには、元の OTalk プロファイルでアクセスを一時停止し、「ホストの同期」に「アクセスを一時停止中」と表示されるまで待ってください。
+
 Revert to Saved
 保存済みの版に戻す
 
@@ -40150,8 +40156,8 @@ Remote {} → {}
 Remove Host…
 ホストを削除…
 
-Remove “{}” ({}) from saved hosts? This disconnects the host and removes its grants. Its programs keep running.
-保存済みホストから「{}」（{}）を削除しますか？ ホストとの接続を切り、付与した権限を取り消します。ホスト上のプログラムは実行を続けます。
+Remove “{}” ({}) and its desktop permissions? Rex disconnects this address in every profile. Programs keep running. Copies from another vault may still work.
+「{}」（{}）とそのデスクトップ権限を削除しますか？ Rex はすべてのプロファイルでこのアドレスへの接続を切ります。プログラムは実行を続けます。他の保管庫のコピーは引き続き使える場合があります。
 
 Rename Pane…
 ペインの名前を変更…
@@ -43903,8 +43909,8 @@ Outline
 Paint
 Paint
 
-Paint can open images up to 4,096 pixels per side with up to 32 MiB of layer pixels.
-Paint で開ける画像は、縦横ともに 4,096 ピクセルまでです。全レイヤーのピクセルデータは合計 32 MiB までです。
+Paint can open images up to 4,096 pixels per side with up to 36 MiB of layer pixels.
+Paint で開ける画像は、縦横ともに 4,096 ピクセルまでです。全レイヤーのピクセルデータは合計 36 MiB までです。
 
 Paint couldn’t find the file.
 Paint でファイルが見つかりませんでした。
@@ -49026,3 +49032,516 @@ Tab Width
 
 The agent can adapt your changes, keep the parts you want or leave them out. You approve the result.
 エージェントは変更内容を調整したり、必要な部分を残したり、更新から除いたりできます。結果を承認するかどうかはあなたが決めます。
+
+The app changed. Copy your edits before discarding this draft.
+アプリが変更されました。この下書きを破棄する前に、編集内容をコピーしてください。
+
+Resume Request…
+リクエストを再開…
+
+Help me turn “{}” back on in version {}. Adapt it if needed and check that my other changes still work.
+「{}」をバージョン {} でもう一度有効にしたいです。必要に応じて調整し、ほかの変更が引き続き機能することを確認してください。
+
+Access…
+アクセス…
+
+Add Selected…
+選択項目を追加…
+
+Add from Passwords
+Passwords から追加
+
+Add from Passwords…
+Passwords から追加…
+
+All Entries
+すべての項目
+
+All hosts
+すべてのホスト
+
+All sessions
+すべてのセッション
+
+All trusted hosts and sessions
+信頼するすべてのホストとセッション
+
+Always
+常に許可
+
+Check host identity
+ホストの識別情報を確認
+
+Choose items here, then approve the selection in Passwords.
+ここで項目を選び、Passwords で選択内容を承認してください。
+
+Connect to this host over SSH
+このホストに SSH で接続
+
+Create a secret or add items from Passwords.
+シークレットを作成するか、Passwords から項目を追加してください。
+
+Delete Entries?
+項目を削除しますか？
+
+Deleted
+削除済み
+
+Deleted entry
+削除した項目
+
+Deleting the selection also revokes its grants. Original items stay in Passwords. Offline hosts receive the change when they sync.
+選択項目を削除するとアクセス許可も取り消されます。Passwords の元の項目は残ります。オフラインのホストには次の同期時に反映されます。
+
+Edit Secrets
+シークレットを編集
+
+Enter a secret value.
+シークレットの値を入力してください。
+
+Keep the name within 256 bytes.
+名前は 256 バイト以内にしてください。
+
+Keep the secret value within 64 KiB.
+シークレットの値は 64 KiB 以内にしてください。
+
+Remove hidden control characters from the name.
+名前から非表示の制御文字を削除してください。
+
+Entries {} · Hosts synced {}
+項目 {} 件 · 同期済みホスト {} 台
+
+Entry added
+追加
+
+Entry deleted
+削除
+
+Entry edited
+編集
+
+Entry shared
+共有
+
+Entry updated from Passwords
+Passwords から更新
+
+Entry {} of {}. Leave the value blank to keep it.
+{} 件目（全 {} 件）。値を変更しない場合は空欄にしてください。
+
+Expired
+期限切れ
+
+Expires
+有効期限
+
+Grant revoked
+許可の取り消し
+
+Helper disabled
+ヘルパーが無効
+
+Host Sync
+ホストの同期
+
+Host disabled
+ホストが無効
+
+Host enabled
+ホストが有効
+
+How long should access last?
+アクセスを許可する期間を選んでください。
+
+In memory
+メモリ内
+
+Leave the value blank to keep it.
+値を変更しない場合は空欄にしてください。
+
+Lifetime
+有効期間
+
+Linked updates paused
+リンクした項目の更新を一時停止中
+
+List selection
+選択
+
+Loading Passwords…
+Passwords を読み込み中…
+
+New Secret
+新規シークレット
+
+New Secret…
+新規シークレット…
+
+New entries stay private until you share them.
+新しい項目は共有するまで非公開です。
+
+Next expiration
+次の有効期限
+
+No changes yet
+変更はまだありません
+
+No expiration
+無期限
+
+No hosts
+ホストがありません
+
+No items available from Passwords
+Passwords から追加できる項目がありません
+
+No matching grants
+該当するアクセス許可がありません
+
+No matching sessions or hosts
+該当するセッションやホストがありません
+
+No secrets yet
+シークレットはまだありません
+
+Not shared
+未共有
+
+Offline
+オフライン
+
+One host
+1 台のホスト
+
+One session
+1 つのセッション
+
+Only this session receives the new grant.
+このセッションだけに新たにアクセスを許可します。
+
+Open Olo Passwords to update linked entries.
+Olo Passwords を開いてリンクした項目を更新してください。
+
+Programs can read these secrets without asking again. An offline host keeps access until the grant expires or the host receives your revocation.
+プログラムは再確認なしでこれらのシークレットを読み取れます。オフラインのホストは、許可の期限が切れるか、取り消しの通知を受け取るまでアクセスできます。
+
+Protected
+保護あり
+
+Protected hosts can restore grants for all sessions after a restart. In-memory hosts need one desktop connection. Grants for individual sessions end when Rex restarts.
+保護されたホストは再起動後に全セッション向けの許可を復元できます。メモリ内だけで保持するホストはデスクトップとの再接続が一度必要です。個別のセッションへの許可は Rex の再起動時に終了します。
+
+Revoke all access to the selection? Offline hosts apply the change when they sync.
+選択項目へのアクセスをすべて取り消しますか？オフラインのホストには次の同期時に反映されます。
+
+Revoke the selected grants? Other grants still apply. Offline hosts receive the change when they sync.
+選択した許可を取り消しますか？ほかの許可は有効なままです。オフラインのホストには次の同期時に反映されます。
+
+Revoked
+取り消し済み
+
+Search access
+アクセス許可を検索
+
+Search entries
+項目を検索
+
+Search history
+履歴を検索
+
+Search hosts
+ホストを検索
+
+Secret value
+シークレットの値
+
+Secrets Vault
+シークレット保管庫
+
+Select one session or a group. You’ll review access before sharing.
+セッションまたはグループを選んでください。共有前にアクセスの範囲を確認できます。
+
+Selected Entries
+選択した項目
+
+Share Secrets
+シークレットを共有
+
+Share Secrets?
+シークレットを共有しますか？
+
+Share the selection with this destination?
+選択項目をこの相手と共有しますか？
+
+Share with
+共有先
+
+Share with All Hosts
+すべてのホストと共有
+
+Show Terminal
+ターミナルを表示
+
+Some hosts still need to sync. Check Host Sync.
+未同期のホストがあります。「ホストの同期」を確認してください。
+
+Storage unknown
+保存方式が不明
+
+Sync status
+同期状況
+
+Sync failed
+同期失敗
+
+Sync pending
+同期待ち
+
+Synced
+同期済み
+
+This entry stays in this app’s vault.
+この項目はこのアプリの保管庫に残ります。
+
+This includes future sessions on every trusted host with the helper enabled, including hosts you add later.
+ヘルパーが有効で信頼するすべてのホストの今後のセッションも対象です。後から追加するホストも含みます。
+
+This includes future sessions on this host.
+このホストで今後作成するセッションも対象です。
+
+Type of change
+変更内容
+
+Unavailable host
+利用できないホスト
+
+Unavailable session
+利用できないセッション
+
+Unlock Passwords to update linked entries.
+Passwords のロックを解除してリンクした項目を更新してください。
+
+Unlock Passwords to review linked entries before resuming access.
+アクセスを再開する前に、Passwords のロックを解除してリンクした項目を確認してください。
+
+Unlock the screen to use the vault.
+保管庫を使うには画面のロックを解除してください。
+
+Until revoked
+取り消すまで
+
+Update the host helper
+ホストのヘルパーを更新
+
+Updated from Passwords
+Passwords から更新済み
+
+Updating the vault…
+保管庫を更新中…
+
+Waiting for approval in Passwords…
+Passwords での承認待ち…
+
+Who can use these entries?
+これらの項目を誰に許可しますか？
+
+You can manage this app’s private vault. Only you can add entries from Passwords. The app can’t read them or share them with Rex.
+このアプリ専用の保管庫を管理できます。Passwords から項目を追加できるのはあなただけです。アプリは項目を読み取ったり Rex と共有したりできません。
+
+{} selected of {}
+{} 件選択（全 {} 件）
+
+{} · Changes pending
+{} · 変更の反映待ち
+
+An entry or its access changed. Save a private copy of your changes, or close this window and choose Edit again.
+項目またはアクセス許可が変更されました。変更内容を非公開のコピーとして保存するか、このウィンドウを閉じてもう一度「編集」を選んでください。
+
+An entry or its access changed. Close this window and choose Edit again to see the latest version.
+項目またはアクセス許可が変更されました。最新の内容を確認するには、このウィンドウを閉じてもう一度「編集」を選んでください。
+
+Check the name, the value and when sharing ends.
+名前、値、共有の終了時刻を確認してください。
+
+Couldn’t open or save the vault.
+保管庫を開くか保存することができませんでした。
+
+Couldn’t verify the encrypted vault.
+暗号化された保管庫を検証できませんでした。
+
+Each new entry needs a value. These copies start with no access grants.
+新しい項目にはそれぞれ値が必要です。作成時のコピーにはアクセス許可がありません。
+
+Edit this entry in Passwords.
+この項目は Passwords で編集してください。
+
+Link to Vault
+保管庫にリンク
+
+Link {} to Rex’s Secrets Vault? Rex will keep encrypted copies and follow changes. You choose which hosts can use them in Rex.
+{} を Rex のシークレット保管庫にリンクしますか？Rex は暗号化したコピーを保存し、変更を反映します。利用できるホストは Rex で選択します。
+
+Link {} to the Secrets Vault for OTalk app “{}”? Its private vault will keep encrypted copies and follow changes.
+{} を OTalk アプリ「{}」のシークレット保管庫にリンクしますか？専用の保管庫に暗号化したコピーを保存し、変更を反映します。
+
+Linked password
+リンクしたパスワード
+
+Removed host {}
+削除済みのホスト {}
+
+That entry is already in the vault.
+その項目はすでに保管庫にあります。
+
+The host or session changed. Choose it again.
+ホストまたはセッションが変わりました。選び直してください。
+
+The selection changed. Review it and try again.
+選択内容が変わりました。確認してからやり直してください。
+
+The sharing period ended before you approved it. Choose Review to set a new end time.
+承認する前に共有期間が終了しました。「確認」を選んで新しい終了時刻を設定してください。
+
+The selection is too large for the vault.
+選択したデータが保管庫の容量を超えています。
+
+The vault refused this request.
+保管庫が要求を拒否しました。
+
+Unlock the login keyring to open the vault.
+保管庫を開くにはログインキーリングのロックを解除してください。
+
+Wait for the current vault change to finish.
+保管庫への変更が完了するまでお待ちください。
+
+“{}” in “{}”
+「{}」（「{}」内）
+
+Add Another
+さらに追加
+
+Custom…
+カスタム…
+
+Minutes
+分
+
+Hours
+時間
+
+Days
+日
+
+Enter a number from 1 to {}.
+1 から {} までの数値を入力してください。
+
+Entry {} of {}.
+{} 件目（全 {} 件）。
+
+Remove Entry
+項目を削除
+
+{n} entries
+other: 項目 {n} 件
+
+{n} grants
+other: アクセス許可 {n} 件
+
+{n} selected fields
+other: 選択したフィールド {n} 件
+
+Edit {n} Custom Entries…
+other: カスタム項目 {n} 件を編集…
+
+Pause Access…
+アクセスを一時停止…
+
+Resume Access…
+アクセスを再開…
+
+Pause pending
+一時停止待ち
+
+Access paused
+アクセスを一時停止中
+
+Access resumed
+アクセスを再開しました
+
+Pause Access?
+アクセスを一時停止しますか？
+
+Resume Access?
+アクセスを再開しますか？
+
+Pause Access
+アクセスを一時停止
+
+Resume Access
+アクセスを再開
+
+These hosts lose access when they next sync. Your grants stay in the vault.
+次回の同期でこれらのホストからアクセスできなくなります。許可は保管庫に残ります。
+
+Programs in these sessions can read entries covered by active grants again. This includes grants for all hosts. Linked entries need Passwords to be unlocked.
+アクセスが許可された項目をこれらのセッションのプログラムが再び読み取れるようになります。全ホスト向けの許可も含みます。リンクした項目には Passwords のロック解除が必要です。
+
+Pause and Remove
+一時停止して削除
+
+Pause vault access for “{}” ({})? Rex can’t sync now. The original host can use its copies until they expire or it syncs.
+「{}」（{}）の保管庫へのアクセスを一時停止しますか？ 現在、Rex は同期できません。元のホストでは、有効期限が切れるか次に同期するまでコピーを使えます。
+
+Pause vault access for “{}” ({}) in this profile and remove the address from all Rex clients here? Rex waits for the host to confirm. Programs keep running.
+このプロファイルで「{}」（{}）の保管庫へのアクセスを一時停止し、このコンピューターのすべての Rex クライアントからアドレスを削除しますか？ Rex はホストの確認を待ちます。プログラムは実行を続けます。
+
+Rex kept the address. Check the original host in Host Sync. Remove it when you see “Access paused”.
+Rex はアドレスを残しました。「ホストの同期」で元のホストを確認し、「アクセスを一時停止中」と表示されたら削除してください。
+
+Remove “{}” ({}) from this desktop? Vault copies can still work offline. To stop sharing first, pause access in the original OTalk profile and wait for “Access paused” in Host Sync.
+このデスクトップから「{}」（{}）を削除しますか？ 保管庫のコピーはオフラインでも使える場合があります。先に共有を停止するには、元の OTalk プロファイルでアクセスを一時停止し、「ホストの同期」に「アクセスを一時停止中」と表示されるまで待ってください。
+
+Check the SSH account and saved address. Reconnect the original server to sync.
+SSH アカウントと保存したアドレスを確認してください。同期するには元のサーバーに再接続してください。
+
+Check the host helper and use the OTalk profile that first synced this host.
+ホストのヘルパーを確認し、このホストを最初に同期した OTalk プロファイルを使ってください。
+
+{n} hosts
+other: ホスト {n} 台
+
+The vault closed and cleared this draft.
+保管庫が閉じ、この下書きは消去されました。
+
+Always Allow skips this question for fields you select in this app. You can revoke it in Review Access.
+「常に許可」を選ぶと、このアプリで選択したフィールドについての確認が省略されます。「アクセスを確認」で許可を取り消せます。
+
+Link the Passwords fields I select
+選択した Passwords のフィールドをリンクする
+
+Passwords will ask again the next time you link fields. Existing links and host access stay as they are.
+次にフィールドをリンクするときに Passwords が再度確認します。既存のリンクとホストのアクセス権は変わりません。
+
+Couldn’t remember this choice. No fields were linked.
+選択を保存できませんでした。フィールドはリンクされていません。
+
+Link Selected
+選択項目をリンク
+
+Linking selected fields…
+選択したフィールドをリンク中…
+
+You’ve allowed links from Passwords. Review Access lets you change this.
+Passwords とのリンクを許可しています。「アクセスを確認」で変更できます。
+
+Paused after restore
+復元後に一時停止
+
+The host had a different copy. Review the grants before you resume access.
+ホストには別のコピーがありました。アクセスを再開する前に許可内容を確認してください。
+
+Rex paused access after a restore. Open Host Sync to review it.
+復元後に Rex がアクセスを一時停止しました。「ホストの同期」で確認してください。
+
+This removes the selected entries from this app’s vault. Original items stay in Passwords.
+このアプリの保管庫から選択した項目を削除します。元の項目は Passwords に残ります。

@@ -16339,6 +16339,12 @@ Reused Password
 Revert
 되돌리기
 
+Restore the host list and permissions from when you opened this panel?
+호스트 목록과 권한을 이 패널을 열었을 때의 상태로 되돌릴까요?
+
+Rex will remove or replace saved addresses in all profiles. Vault copies can still work offline. To stop sharing first, pause access in the original OTalk profile and wait for “Access paused” in Host Sync.
+Rex가 모든 프로필에서 저장된 주소를 제거하거나 바꿉니다. 금고 사본은 오프라인에서도 사용할 수 있습니다. 먼저 공유를 중단하려면 원래 OTalk 프로필에서 접근을 일시 정지하고 호스트 동기화에 “접근 일시 정지됨”이 표시될 때까지 기다리세요.
+
 Revert to Saved
 저장된 버전으로 되돌리기
 
@@ -40150,8 +40156,8 @@ Remote {} → {}
 Remove Host…
 호스트 제거…
 
-Remove “{}” ({}) from saved hosts? This disconnects the host and removes its grants. Its programs keep running.
-저장된 호스트에서 ‘{}’({}) 항목을 제거할까요? 호스트 연결을 끊고 부여한 권한을 취소합니다. 호스트의 프로그램은 계속 실행됩니다.
+Remove “{}” ({}) and its desktop permissions? Rex disconnects this address in every profile. Programs keep running. Copies from another vault may still work.
+“{}”({})과 데스크톱 권한을 제거할까요? Rex가 모든 프로필에서 이 주소의 연결을 끊습니다. 프로그램은 계속 실행됩니다. 다른 금고의 사본은 계속 사용할 수 있습니다.
 
 Rename Pane…
 패널 이름 변경…
@@ -43903,8 +43909,8 @@ Outline
 Paint
 Paint
 
-Paint can open images up to 4,096 pixels per side with up to 32 MiB of layer pixels.
-Paint에서는 가로와 세로가 각각 4,096픽셀 이하이고 모든 레이어의 픽셀 데이터 합계가 32 MiB 이하인 이미지를 열 수 있습니다.
+Paint can open images up to 4,096 pixels per side with up to 36 MiB of layer pixels.
+Paint에서는 가로와 세로가 각각 4,096픽셀 이하이고 모든 레이어의 픽셀 데이터 합계가 36 MiB 이하인 이미지를 열 수 있습니다.
 
 Paint couldn’t find the file.
 Paint에서 파일을 찾을 수 없습니다.
@@ -49026,3 +49032,516 @@ Tab Width
 
 The agent can adapt your changes, keep the parts you want or leave them out. You approve the result.
 에이전트가 변경 사항을 조정하거나 원하는 부분을 유지하거나 제외할 수 있습니다. 결과를 승인할지는 직접 결정합니다.
+
+The app changed. Copy your edits before discarding this draft.
+앱이 변경되었습니다. 이 초안을 버리기 전에 편집한 내용을 복사하세요.
+
+Resume Request…
+요청 재개…
+
+Help me turn “{}” back on in version {}. Adapt it if needed and check that my other changes still work.
+“{}” 기능을 버전 {}에서 다시 켤 수 있도록 도와주세요. 필요하면 수정하고 제가 변경한 다른 기능도 계속 작동하는지 확인해 주세요.
+
+Access…
+접근…
+
+Add Selected…
+선택 항목 추가…
+
+Add from Passwords
+Passwords에서 추가
+
+Add from Passwords…
+Passwords에서 추가…
+
+All Entries
+모든 항목
+
+All hosts
+모든 호스트
+
+All sessions
+모든 세션
+
+All trusted hosts and sessions
+신뢰하는 모든 호스트와 세션
+
+Always
+항상
+
+Check host identity
+호스트 신원 확인
+
+Choose items here, then approve the selection in Passwords.
+여기서 항목을 선택한 다음 Passwords에서 승인하세요.
+
+Connect to this host over SSH
+SSH로 이 호스트에 연결
+
+Create a secret or add items from Passwords.
+비밀을 만들거나 Passwords에서 항목을 추가하세요.
+
+Delete Entries?
+항목을 삭제할까요?
+
+Deleted
+삭제됨
+
+Deleted entry
+삭제한 항목
+
+Deleting the selection also revokes its grants. Original items stay in Passwords. Offline hosts receive the change when they sync.
+선택한 항목을 삭제하면 접근 권한도 취소됩니다. 원본은 Passwords에 남습니다. 오프라인 호스트에는 다음 동기화 때 반영됩니다.
+
+Edit Secrets
+비밀 편집
+
+Enter a secret value.
+비밀 값을 입력하세요.
+
+Keep the name within 256 bytes.
+이름은 256바이트 이하로 입력하세요.
+
+Keep the secret value within 64 KiB.
+비밀 값은 64KiB 이하로 입력하세요.
+
+Remove hidden control characters from the name.
+이름에서 숨겨진 제어 문자를 제거하세요.
+
+Entries {} · Hosts synced {}
+항목 {}개 · 동기화한 호스트 {}개
+
+Entry added
+추가
+
+Entry deleted
+삭제
+
+Entry edited
+편집
+
+Entry shared
+공유
+
+Entry updated from Passwords
+Passwords에서 업데이트
+
+Entry {} of {}. Leave the value blank to keep it.
+{}번째 항목(총 {}개). 값을 유지하려면 비워 두세요.
+
+Expired
+만료됨
+
+Expires
+만료 시간
+
+Grant revoked
+권한 취소
+
+Helper disabled
+도우미 꺼짐
+
+Host Sync
+호스트 동기화
+
+Host disabled
+호스트 꺼짐
+
+Host enabled
+호스트 켜짐
+
+How long should access last?
+얼마 동안 접근을 허용할까요?
+
+In memory
+메모리
+
+Leave the value blank to keep it.
+값을 유지하려면 비워 두세요.
+
+Lifetime
+유효 기간
+
+Linked updates paused
+연결된 항목 업데이트 일시 정지
+
+List selection
+선택
+
+Loading Passwords…
+Passwords 불러오는 중…
+
+New Secret
+새 비밀
+
+New Secret…
+새 비밀…
+
+New entries stay private until you share them.
+새 항목은 직접 공유하기 전까지 비공개입니다.
+
+Next expiration
+다음 만료 시간
+
+No changes yet
+아직 변경 사항 없음
+
+No expiration
+기한 없음
+
+No hosts
+호스트 없음
+
+No items available from Passwords
+Passwords에서 추가할 항목 없음
+
+No matching grants
+일치하는 권한 없음
+
+No matching sessions or hosts
+일치하는 세션이나 호스트 없음
+
+No secrets yet
+아직 비밀 없음
+
+Not shared
+공유 안 함
+
+Offline
+오프라인
+
+One host
+호스트 하나
+
+One session
+세션 하나
+
+Only this session receives the new grant.
+이 세션에만 새 권한을 부여합니다.
+
+Open Olo Passwords to update linked entries.
+연결된 항목을 업데이트하려면 Olo Passwords를 여세요.
+
+Programs can read these secrets without asking again. An offline host keeps access until the grant expires or the host receives your revocation.
+프로그램은 다시 묻지 않고 이 비밀을 읽을 수 있습니다. 오프라인 호스트는 권한이 만료되거나 사용자의 권한 취소 통지를 받을 때까지 접근할 수 있습니다.
+
+Protected
+보호됨
+
+Protected hosts can restore grants for all sessions after a restart. In-memory hosts need one desktop connection. Grants for individual sessions end when Rex restarts.
+보호된 호스트는 재시작 후 모든 세션에 부여한 권한을 복원할 수 있습니다. 메모리만 사용하는 호스트는 데스크톱에 한 번 연결해야 합니다. 개별 세션 권한은 Rex가 재시작되면 종료됩니다.
+
+Revoke all access to the selection? Offline hosts apply the change when they sync.
+선택한 항목의 접근 권한을 모두 취소할까요? 오프라인 호스트에는 동기화할 때 반영됩니다.
+
+Revoke the selected grants? Other grants still apply. Offline hosts receive the change when they sync.
+선택한 권한을 취소할까요? 다른 권한은 유지됩니다. 오프라인 호스트에는 동기화할 때 반영됩니다.
+
+Revoked
+취소됨
+
+Search access
+접근 권한 검색
+
+Search entries
+항목 검색
+
+Search history
+기록 검색
+
+Search hosts
+호스트 검색
+
+Secret value
+비밀 값
+
+Secrets Vault
+비밀 금고
+
+Select one session or a group. You’ll review access before sharing.
+세션 하나 또는 그룹을 선택하세요. 공유하기 전에 접근 범위를 검토합니다.
+
+Selected Entries
+선택한 항목
+
+Share Secrets
+비밀 공유
+
+Share Secrets?
+비밀을 공유할까요?
+
+Share the selection with this destination?
+선택한 항목을 이 대상과 공유할까요?
+
+Share with
+공유 대상
+
+Share with All Hosts
+모든 호스트와 공유
+
+Show Terminal
+터미널 보기
+
+Some hosts still need to sync. Check Host Sync.
+동기화가 필요한 호스트가 있습니다. 호스트 동기화를 확인하세요.
+
+Storage unknown
+저장 방식 알 수 없음
+
+Sync status
+동기화 상태
+
+Sync failed
+동기화 실패
+
+Sync pending
+동기화 대기 중
+
+Synced
+동기화됨
+
+This entry stays in this app’s vault.
+이 항목은 이 앱의 금고에 남습니다.
+
+This includes future sessions on every trusted host with the helper enabled, including hosts you add later.
+도우미가 켜진 모든 신뢰하는 호스트의 향후 세션도 포함됩니다. 나중에 추가하는 호스트도 포함됩니다.
+
+This includes future sessions on this host.
+이 호스트에서 나중에 만드는 세션도 포함됩니다.
+
+Type of change
+변경 내용
+
+Unavailable host
+사용할 수 없는 호스트
+
+Unavailable session
+사용할 수 없는 세션
+
+Unlock Passwords to update linked entries.
+연결된 항목을 업데이트하려면 Passwords 잠금을 해제하세요.
+
+Unlock Passwords to review linked entries before resuming access.
+접근을 재개하기 전에 Passwords 잠금을 해제하고 연결된 항목을 확인하세요.
+
+Unlock the screen to use the vault.
+금고를 사용하려면 화면 잠금을 해제하세요.
+
+Until revoked
+취소할 때까지
+
+Update the host helper
+호스트 도우미 업데이트
+
+Updated from Passwords
+Passwords에서 업데이트됨
+
+Updating the vault…
+금고 업데이트 중…
+
+Waiting for approval in Passwords…
+Passwords에서 승인 대기 중…
+
+Who can use these entries?
+누가 이 항목을 사용할 수 있나요?
+
+You can manage this app’s private vault. Only you can add entries from Passwords. The app can’t read them or share them with Rex.
+이 앱의 전용 금고를 관리할 수 있습니다. 사용자만 Passwords에서 항목을 추가할 수 있습니다. 앱은 이 항목을 읽거나 Rex와 공유할 수 없습니다.
+
+{} selected of {}
+{}개 선택(총 {}개)
+
+{} · Changes pending
+{} · 변경 사항 대기 중
+
+An entry or its access changed. Save a private copy of your changes, or close this window and choose Edit again.
+항목이나 해당 항목의 접근 권한이 변경되었습니다. 변경 사항을 비공개 사본으로 저장하거나 이 창을 닫고 “편집”을 다시 선택하세요.
+
+An entry or its access changed. Close this window and choose Edit again to see the latest version.
+항목이나 해당 항목의 접근 권한이 변경되었습니다. 최신 버전을 보려면 이 창을 닫고 “편집”을 다시 선택하세요.
+
+Check the name, the value and when sharing ends.
+이름, 값, 공유 종료 시간을 확인하세요.
+
+Couldn’t open or save the vault.
+금고를 열거나 저장하지 못했습니다.
+
+Couldn’t verify the encrypted vault.
+암호화된 금고를 확인하지 못했습니다.
+
+Each new entry needs a value. These copies start with no access grants.
+새 항목마다 값이 필요합니다. 사본을 만들 때는 접근 권한이 부여되지 않습니다.
+
+Edit this entry in Passwords.
+Passwords에서 이 항목을 편집하세요.
+
+Link to Vault
+금고에 연결
+
+Link {} to Rex’s Secrets Vault? Rex will keep encrypted copies and follow changes. You choose which hosts can use them in Rex.
+{} 항목을 Rex의 비밀 금고에 연결할까요? Rex는 암호화된 사본을 보관하고 변경 사항을 반영합니다. Rex에서 접근을 허용할 호스트를 선택하세요.
+
+Link {} to the Secrets Vault for OTalk app “{}”? Its private vault will keep encrypted copies and follow changes.
+{} 항목을 OTalk 앱 “{}”의 비밀 금고에 연결할까요? 앱의 전용 금고에 암호화된 사본을 보관하고 변경 사항을 반영합니다.
+
+Linked password
+연결된 암호
+
+Removed host {}
+삭제된 호스트 {}
+
+That entry is already in the vault.
+이미 금고에 있는 항목입니다.
+
+The host or session changed. Choose it again.
+호스트나 세션이 변경되었습니다. 대상을 다시 선택하세요.
+
+The selection changed. Review it and try again.
+선택 항목이 바뀌었습니다. 확인한 후 다시 시도하세요.
+
+The sharing period ended before you approved it. Choose Review to set a new end time.
+승인하기 전에 공유 기간이 끝났습니다. “검토”를 선택해 새 종료 시간을 설정하세요.
+
+The selection is too large for the vault.
+선택한 항목이 금고에 저장하기에는 너무 큽니다.
+
+The vault refused this request.
+금고에서 이 요청을 거부했습니다.
+
+Unlock the login keyring to open the vault.
+금고를 열려면 로그인 키링의 잠금을 해제하세요.
+
+Wait for the current vault change to finish.
+금고의 변경 사항이 적용될 때까지 기다려 주세요.
+
+“{}” in “{}”
+“{}”(“{}”에 있음)
+
+Add Another
+하나 더 추가
+
+Custom…
+직접 설정…
+
+Minutes
+분
+
+Hours
+시간
+
+Days
+일
+
+Enter a number from 1 to {}.
+1부터 {} 사이의 숫자를 입력하세요.
+
+Entry {} of {}.
+{}번째 항목(총 {}개).
+
+Remove Entry
+항목 제거
+
+{n} entries
+other: 항목 {n}개
+
+{n} grants
+other: 권한 {n}개
+
+{n} selected fields
+other: 선택한 필드 {n}개
+
+Edit {n} Custom Entries…
+other: 사용자 지정 항목 {n}개 편집…
+
+Pause Access…
+접근 일시 정지…
+
+Resume Access…
+접근 재개…
+
+Pause pending
+일시 정지 대기 중
+
+Access paused
+접근 일시 정지됨
+
+Access resumed
+접근 재개됨
+
+Pause Access?
+접근을 일시 정지할까요?
+
+Resume Access?
+접근을 재개할까요?
+
+Pause Access
+접근 일시 정지
+
+Resume Access
+접근 재개
+
+These hosts lose access when they next sync. Your grants stay in the vault.
+다음 동기화 때 이 호스트의 접근이 중단됩니다. 권한은 금고에 남습니다.
+
+Programs in these sessions can read entries covered by active grants again. This includes grants for all hosts. Linked entries need Passwords to be unlocked.
+이 세션의 프로그램은 권한이 유효한 항목을 다시 읽을 수 있습니다. 모든 호스트에 부여한 권한도 포함됩니다. 연결한 항목을 사용하려면 Passwords 잠금을 해제해야 합니다.
+
+Pause and Remove
+일시 정지 후 제거
+
+Pause vault access for “{}” ({})? Rex can’t sync now. The original host can use its copies until they expire or it syncs.
+“{}”({})의 금고 접근을 일시 정지할까요? 지금은 Rex가 동기화할 수 없습니다. 원래 호스트에서는 사본이 만료되거나 다음에 동기화할 때까지 사본을 사용할 수 있습니다.
+
+Pause vault access for “{}” ({}) in this profile and remove the address from all Rex clients here? Rex waits for the host to confirm. Programs keep running.
+이 프로필에서 “{}”({})의 금고 접근을 일시 정지하고 이 컴퓨터의 모든 Rex 클라이언트에서 주소를 제거할까요? Rex는 호스트의 확인을 기다립니다. 프로그램은 계속 실행됩니다.
+
+Rex kept the address. Check the original host in Host Sync. Remove it when you see “Access paused”.
+Rex가 주소를 유지했습니다. 호스트 동기화에서 원래 호스트를 확인하세요. “접근 일시 정지됨”이 표시되면 제거하세요.
+
+Remove “{}” ({}) from this desktop? Vault copies can still work offline. To stop sharing first, pause access in the original OTalk profile and wait for “Access paused” in Host Sync.
+이 데스크톱에서 “{}”({})을 제거할까요? 금고 사본은 오프라인에서도 사용할 수 있습니다. 먼저 공유를 중단하려면 원래 OTalk 프로필에서 접근을 일시 정지하고 호스트 동기화에 “접근 일시 정지됨”이 표시될 때까지 기다리세요.
+
+Check the SSH account and saved address. Reconnect the original server to sync.
+SSH 계정과 저장된 주소를 확인하세요. 동기화하려면 원래 서버에 다시 연결하세요.
+
+Check the host helper and use the OTalk profile that first synced this host.
+호스트 도우미를 확인하고 이 호스트를 처음 동기화한 OTalk 프로필을 사용하세요.
+
+{n} hosts
+other: 호스트 {n}개
+
+The vault closed and cleared this draft.
+금고가 닫히고 이 초안이 지워졌습니다.
+
+Always Allow skips this question for fields you select in this app. You can revoke it in Review Access.
+“항상 허용”을 선택하면 이 앱에서 직접 선택한 필드에 대해 다시 묻지 않습니다. “접근 권한 검토”에서 허용을 취소할 수 있습니다.
+
+Link the Passwords fields I select
+내가 선택한 Passwords 필드 연결
+
+Passwords will ask again the next time you link fields. Existing links and host access stay as they are.
+다음에 필드를 연결할 때 Passwords에서 다시 묻습니다. 기존 연결과 호스트 접근 권한은 그대로 유지됩니다.
+
+Couldn’t remember this choice. No fields were linked.
+선택을 저장하지 못했습니다. 연결된 필드가 없습니다.
+
+Link Selected
+선택 항목 연결
+
+Linking selected fields…
+선택한 필드 연결 중…
+
+You’ve allowed links from Passwords. Review Access lets you change this.
+Passwords에서 연결을 허용했습니다. “접근 권한 검토”에서 변경할 수 있습니다.
+
+Paused after restore
+복원 후 일시 정지됨
+
+The host had a different copy. Review the grants before you resume access.
+호스트에 다른 사본이 있었습니다. 접근을 재개하기 전에 부여한 권한을 확인하세요.
+
+Rex paused access after a restore. Open Host Sync to review it.
+복원 후 Rex에서 접근을 일시 정지했습니다. “호스트 동기화”에서 확인하세요.
+
+This removes the selected entries from this app’s vault. Original items stay in Passwords.
+이 앱의 금고에서 선택한 항목을 삭제합니다. 원본은 Passwords에 남습니다.

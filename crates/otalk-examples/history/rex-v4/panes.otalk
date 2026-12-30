@@ -1,0 +1,49 @@
+// @id workspace-panes
+fn movedCorner(corner: Text, event: Text) -> Text for line rex.panes {
+    match event {
+        "floats:top_left" => "top_left"
+        "floats:top_right" => "top_right"
+        "floats:bottom_left" => "bottom_left"
+        "floats:bottom_right" => "bottom_right"
+        _ => corner
+    }
+}
+
+view workspacePanes(tabs: Bool, below: Bool, corner: Text) for line rex.panes {
+    WorkspaceArea(id: "terminals") {
+        if tabs {
+            TabStrip(orientation: if below { "below" } else { "preference" }, new_tab: true, child_tabs: true, icons: true, id: "session-tabs", name: "Session tabs")
+        }
+        Breadcrumbs(id: "pane-path")
+        FindBar(id: "pane-search")
+        let corners = ["top_left", "top_right", "bottom_left", "bottom_right"]
+        paneButtons()
+        taskbarButtons()
+        PaneGrid(
+            corner: if corners.contains(corner) { corner } else { "bottom_right" },
+            empty: "client.tab.new", cursor_thickness: cursorThickness,
+            cursor_rounded: cursorRounded, cursor_glide: cursorGlide, id: "pane-grid")
+    }
+}
+// @end
+
+// @id pane-header-actions
+view paneButtons() for line rex.panes {
+    PaneHeaderAction("pane.zoom")
+    PaneHeaderAction("pane.float")
+    PaneHeaderAction("pane.minimize_floating")
+    PaneHeaderAction("pane.split.right")
+    PaneHeaderAction("pane.split.down")
+    PaneHeaderAction("pane.close")
+}
+// @end
+
+// @id minimized-pane-actions
+view taskbarButtons() for line rex.panes {
+    MinimizedPaneAction("restore_all")
+    MinimizedPaneAction("top_left")
+    MinimizedPaneAction("top_right")
+    MinimizedPaneAction("bottom_left")
+    MinimizedPaneAction("bottom_right")
+}
+// @end

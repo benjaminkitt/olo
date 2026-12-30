@@ -56,6 +56,32 @@ fn a_focused_terminal_waits_for_its_screen_and_drops_early_keys() {
 }
 
 #[test]
+fn tab_reaches_add_host_without_typing_into_the_terminal() {
+    let Some((desk, _)) = shell("tab_reaches_add_host_without_typing_into_the_terminal") else { return };
+    desk.hub.state.lock().unwrap().settings.sidebar_mode = SidebarMode::Sessions;
+    drawn(&desk.window, |cx| cx.headless_active(true));
+    olo_kit::lint::until_drawn(&desk.window, "a focused terminal", |v: &mut RexWindow, cx| v.focus.is_focused(cx) && v.terminal_focus.is_some());
+    let mut writes = desk.hub.test_terminal_writes("work");
+    desk.key("tab");
+    assert_eq!(writes(), [json!(["S", "B", "\t"])]);
+    desk.run("client.sidebar.filter.focus");
+    let at_footer =
+        || drawn(&desk.window, |cx| cx.agent_nodes().iter().any(|n| n.focused && n.role == "Button" && n.name.as_ref().is_some_and(|name| name.as_str() == olo_kit::words::tr("Add Host…"))));
+    for _ in 0..16 {
+        desk.key("tab");
+        if at_footer() {
+            break;
+        }
+    }
+    assert!(at_footer(), "Tab did not reach Add Host");
+    desk.key("shift-tab");
+    assert!(!at_footer());
+    desk.key("tab");
+    assert!(at_footer());
+    assert!(writes().is_empty(), "Navigating the sidebar sent keys to the shell");
+}
+
+#[test]
 fn tab_reaches_try_again_and_space_returns_to_the_same_terminal() {
     let Some((desk, block)) = shell("tab_reaches_try_again_and_space_returns_to_the_same_terminal") else { return };
     drawn(&desk.window, |cx| cx.headless_active(true));

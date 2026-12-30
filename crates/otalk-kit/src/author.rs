@@ -74,6 +74,7 @@ pub(crate) fn open(profile: &Path, app: &str, title: &str, command: &str, restor
             tab,
             info: Value::Null,
             installed: None,
+            published: None,
             safe_start: None,
             choose: [0; 4],
             files: vec![],
@@ -127,6 +128,7 @@ pub(crate) enum Kind {
 }
 
 pub(crate) enum Msg {
+    Installed(String),
     LayerDetails,
     Done(Kind, u64, Box<Response>, Option<Work>, Option<String>),
     Host(changes::Finish),
@@ -153,6 +155,7 @@ pub(crate) struct Author {
     tab: usize,
     info: Value,
     installed: Option<String>,
+    published: Option<String>,
     safe_start: Option<String>,
     choose: [usize; 4],
     files: Vec<String>,
@@ -217,6 +220,33 @@ impl Author {
             move |(r, s, safe)| Msg::Done(kind, generation, Box::new(r), s, safe),
         );
         cx.invalidate();
+    }
+
+    // The editor can hear about its own Apply before the reply arrives.
+    // Finish that request first. Repeated notices for one revision are free.
+    fn follow_installation(&mut self, cx: &mut Cx<Self>) {
+        if self.request.is_some() || self.changes.active() || self.manager.naming() {
+            return;
+        }
+        let Some(revision) = self.published.take() else { return };
+        if self.installed.as_ref() == Some(&revision) {
+            return;
+        }
+        self.valid = false;
+        self.draft = None;
+        self.changes.retire_preview();
+        if self.dirty() {
+            // Keep the text, selection and base together until Discard.
+            self.status = tr!("The app changed. Copy your edits before discarding this draft.").into();
+            cx.invalidate();
+            return;
+        }
+        if self.manager.pending() {
+            self.tab = 2;
+        }
+        self.manager.reset();
+        self.retire_edits();
+        self.ask(Operation::Discover, Kind::Load, cx);
     }
 
     fn changed(&mut self, cx: &mut Cx<Self>) {
@@ -289,12 +319,13 @@ impl Author {
                     self.work = saved;
                 }
                 if self.work.base.is_some() && self.work.base != response.revision && self.dirty() {
-                    self.status = "The app changed. Copy your edits before discarding this draft.".into();
+                    self.status = tr!("The app changed. Copy your edits before discarding this draft.").into();
                 } else {
                     self.work.base = response.revision;
                     self.status = if self.dirty() { "Recovered draft" } else { tr!("Installed source") }.into();
                 }
                 self.rules = result["text"].as_object().into_iter().flat_map(|map| map.keys().cloned()).collect();
+                let selected = self.layers.get(self.choose[2]).cloned();
                 self.layers = items(&result["layers"]).filter_map(|l| l["id"].as_str().map(str::to_owned)).collect();
                 self.files = items(&result["files"]).filter_map(Value::as_str).filter(|f| f.ends_with(".otalk") || *f == "spec.md").map(str::to_owned).collect();
                 self.files.extend(self.layers.iter().map(|id| format!("layers/{id}.otalk")));
@@ -304,7 +335,7 @@ impl Author {
                     }
                 }
                 self.choose[0] = self.files.iter().position(|f| f == &self.work.path).unwrap_or_default();
-                self.choose[2] = self.choose[2].min(self.layers.len().saturating_sub(1));
+                self.choose[2] = selected.and_then(|id| self.layers.iter().position(|item| *item == id)).unwrap_or_default();
                 self.info = result;
                 self.choose_rule();
                 self.read(cx);
@@ -623,6 +654,7 @@ impl Author {
             "review-access"
                 | "send-request"
                 | "ask-change"
+                | "ask-layer"
                 | "ask-rex"
                 | "ask-local"
                 | "revise-request"
@@ -890,6 +922,21 @@ fn preview_nodes(view: &otalk_runtime::View) -> impl Iterator<Item = (&otalk_run
             if n.flag("away") || n.flag("hidden") || n.flag("secret") {
                 continue;
             }
+            if matches!(n.kind.as_str(), "VaultModel" | "RexVault") {
+                // The sidebar link stays visible on the terminal page. Only
+                // describe its public position, never a private field.
+                if n.kind == "RexVault" {
+                    let link = n.children.iter().find(|c| c.kind == "VaultLink" && !c.flag("away") && !c.flag("hidden") && !c.flag("secret"));
+                    if let Some(link) = link {
+                        let edge = if link.string("position") == "top" { tr!("Top") } else { tr!("Bottom") };
+                        return Some((if n.flag("preview") { n } else { link }, tr!("Secrets Vault"), edge.to_owned()));
+                    }
+                    if !n.flag("preview") {
+                        continue;
+                    }
+                }
+                return Some((n, tr!("Secrets Vault"), String::new()));
+            }
             stack.extend(n.children.iter().rev());
             let name = n.string("name");
             let mut words = match n.kind.as_str() {
@@ -944,6 +991,7 @@ fn preview_nodes(view: &otalk_runtime::View) -> impl Iterator<Item = (&otalk_run
 struct PreviewPage {
     lines: Vec<String>,
     heading: Option<usize>,
+    choices: Vec<(&'static str, Vec<String>)>,
 }
 
 type PreviewLines = [Option<PreviewPage>; 2];
@@ -976,6 +1024,9 @@ fn preview_lines(result: &Value) -> PreviewLines {
                     line.push_str(&format!(" × {count}"));
                 }
             }
+            if matches!(node.kind.as_str(), "VaultModel" | "RexVault") {
+                page.choices.extend(crate::controls::platform::vault_choices(node));
+            }
             page.lines.push(line);
         }
         Some(page)
@@ -983,7 +1034,21 @@ fn preview_lines(result: &Value) -> PreviewLines {
 }
 
 fn preview_text(lines: &PreviewLines, headings: [&str; 2]) -> String {
-    headings.into_iter().zip(lines).filter_map(|(heading, page)| Some(format!("{heading}\n{}", page.as_ref()?.lines.join("\n")))).collect::<Vec<_>>().join("\n\n")
+    headings
+        .into_iter()
+        .zip(lines)
+        .filter_map(|(heading, page)| {
+            let page = page.as_ref()?;
+            let mut text = format!("{heading}\n{}", page.lines.join("\n"));
+            for (name, options) in &page.choices {
+                if !options.is_empty() {
+                    text.push_str(&format!("\n{name}    {}", options.join(" · ")));
+                }
+            }
+            Some(text)
+        })
+        .collect::<Vec<_>>()
+        .join("\n\n")
 }
 
 fn preview(result: &Value) -> String {
@@ -1020,6 +1085,7 @@ impl View for Author {
 
     fn message(&mut self, message: Msg, cx: &mut Cx<Self>) {
         match message {
+            Msg::Installed(revision) => self.published = Some(revision),
             Msg::LayerDetails => {
                 self.manager.details = !self.manager.details;
                 self.refresh(cx);
@@ -1099,6 +1165,9 @@ impl View for Author {
                 self.command(name, cx);
             }
             _ => {}
+        }
+        if self.published.is_some() {
+            self.follow_installation(cx);
         }
     }
 
@@ -1255,6 +1324,8 @@ impl View for Author {
         let mut footer = div().flex().flex_shrink_0().items_center().gap(px(m::TIGHT)).child(div().flex_1().min_w_0().child(StringView::new(status).cut(true)));
         if ready && self.manager.naming() {
             footer = footer.child(Button::new("Cancel").on_click(cx.msg_with(|_| Msg::Command("cancel-layer")))).child(Button::new("Review").on_click(cx.msg_with(|_| Msg::Command("review-name"))));
+        } else if let Some(label) = self.layer_request_label() {
+            footer = footer.child(Button::new(label).on_click(cx.msg_with(|_| Msg::Command("ask-layer"))));
         } else if ready {
             footer = footer.child(Button::new("Check").enabled(self.manager.can_check()).on_click(cx.msg_with(|_| Msg::Command("check"))));
             if width >= 445.0 {
@@ -1311,6 +1382,53 @@ mod tests {
         let [before, after] = preview_lines(&serde_json::json!({"before":{"view":view}}));
         assert_eq!(before.unwrap().lines, ["Ring × 2", "Ring", "Ring", "Ring"]);
         assert!(after.is_none());
+    }
+
+    #[test]
+    fn an_update_refreshes_the_open_layer_list_without_rebasing_an_edit() -> anyhow::Result<()> {
+        use olo_kit::lint::{self, Lint};
+
+        let _lint = Lint::new();
+        let root = tempfile::tempdir()?;
+        let registry = Registry::new(root.path());
+        let mut package = Package::create("counter", "Counter", "local")?;
+        let mut draft = registry.propose(package.clone())?;
+        let guide = otalk_tools::guide("start");
+        let layer = guide.split_once("```otalk\n").unwrap().1.split_once("```").unwrap().0.replace("$app", "counter");
+        draft.put(otalk_package::Layer::parse(&layer)?)?;
+        otalk_tools::activate(&registry, &draft, "install")?;
+        let editor = open(root.path(), "counter", "Counter", "otalk-layers", None, None);
+        let command = |key: &'static str| lint::drawn(&editor, move |cx| cx.update_main_view(|a: &mut Author, cx| a.command(key, cx)).unwrap());
+        let wait = || lint::until_drawn(&editor, "the layer list", |a, _| a.request.is_none());
+        wait();
+        package.manifest.version = 2;
+        let mut update = registry.propose(package)?;
+        update.toggle("hint", false)?;
+        let second = otalk_tools::activate(&registry, &update, "update")?;
+        editor.messenger().send(Msg::Installed(second.revision.clone()));
+        lint::until_drawn(&editor, "the disabled layer", |a, _| a.request.is_none() && a.disabled("hint"));
+        assert!(command("toggle"));
+        wait();
+        assert!(!command("check") && !command("apply"));
+        assert!(command("cancel-layer"));
+
+        // The next installation arrives while a new layer is open.
+        assert!(command("new-layer"));
+        let original = lint::drawn(&editor, |cx| cx.update_main_view(|a: &mut Author, cx| a.source.read(cx).text().to_owned()).unwrap());
+        let restored = otalk_tools::activate(&registry, &registry.rollback("counter")?, "restore")?;
+        editor.messenger().send(Msg::Installed(restored.revision.clone()));
+        lint::drawn(&editor, move |cx| {
+            cx.update_main_view(|a: &mut Author, cx| {
+                assert!(a.dirty());
+                assert_eq!(a.source.read(cx).text(), original);
+                assert_eq!(a.work.base.as_deref(), Some(second.revision.as_str()));
+                assert!(!a.command("apply", cx));
+            })
+            .unwrap();
+        });
+        assert_eq!(registry.status("counter")?.revision, restored.revision);
+        editor.close();
+        Ok(())
     }
 
     #[test]

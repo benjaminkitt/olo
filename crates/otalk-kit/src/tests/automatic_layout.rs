@@ -2436,9 +2436,23 @@ const COMPONENTS: &str = r#"app Components {
             DatabaseBrowser("browse", change: s => label=s)
             FontBrowser("specimen", change: s => label=s)
             PaintCanvas("brush/5", change: s => label=s)
+            VaultModel(id: "private") {
+                VaultTools { VaultAction("new"); VaultAction("passwords") }
+                VaultSearch()
+                VaultEntries(source: true)
+                VaultStatus()
+                PasswordPicker(account: true)
+            }
             TerminalTool("devices")
             TerminalTool("quick-apply", data: to_text(label), name: "Apply")
             TerminalLayout(navigation: "sessions", setup: "welcome", resume: "welcome", session_color: "", change: s => label=s) {
+                RexVault(preview: true) {
+                    VaultLink()
+                    VaultEntries()
+                    VaultStatus()
+                    VaultScope(all_hosts: true)
+                    VaultLifetime([15, 60], always: true, custom: true)
+                }
                 Navigator(mode: "sessions") {
                     NavigationItem("Sessions", key: "sessions", icon: "terminal") { HostTree(preview_rows: 2); NavigationAction("Add Host…", command: "app.add_host") }
                     NavigationItem("Activity", key: "activity", icon: "pulse") { ActivityList(preview_rows: 4, minimap: true) }

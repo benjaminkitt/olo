@@ -34,7 +34,10 @@ code that has no layer marker.
 
 Read each target's `operations` list. The older `operation` field only
 identifies the original marker. An empty list means a new layer has
-no available directive there.
+no available directive there. If a target lists several `declarations`,
+read the whole block from `// @id` through `// @end`. A replacement
+must keep every declaration in order. For example, Rex's
+`workspace-panes` contains both `movedCorner` and `workspacePanes`.
 
 * At an `@anchor`, insert code with `// @before ID` or `// @after ID`.
   Keep the anchor and the existing controls.
@@ -57,13 +60,13 @@ the extension or make a focused edit in the source that owns the state.
 
 ## Write a personal layer
 
-This example adds a named color preset to Rex versions 3 and 4.
+This example adds a named color preset to Rex versions 3 through 5.
 Choose the header's app and version from the outline. A layer's
 `version` is its own version. Its `base` lists the earliest and latest
 app versions you tested. The request's `base` is a revision string.
 The client protocol stays at version 1.
 
-    // @layer {"id":"lagoon","name":"Lagoon","app":"rex","version":1,"origin":"local","host":[1,1],"base":[3,4]}
+    // @layer {"id":"lagoon","name":"Lagoon","app":"rex","version":1,"origin":"local","host":[1,1],"base":[3,5]}
     // @extend session-swatches
     fn sessionSwatches() -> List<SessionSwatch> for lines rex.accent, rex.lagoon {
         base().with(SessionSwatch(name: "Lagoon", hex: "#136d76"))
@@ -176,15 +179,20 @@ review. For a new Discard confirmation in Hours, a reply could be
     {"version":1,"id":"explain","op":"reply","app":"hours","base":"$base","request":"$request","draft":"$draft","summary":"Start an entry, write a note and choose Discard. Keep Editing returns to the note.","example":{"width":330,"height":207,"steps":[{"op":"click","key":"new-entry"},{"op":"fill","key":"note-new","text":"Sample note"},{"op":"click","key":"discard-entry"}]}}
 
 Use a summary and 1 to 32 shared steps. The example can include
-`width` and `height` in points. It must fit in 8 KiB and starts with
-empty records. Keep personal data, secret fields and `draft_steps` out
-of the reply. Omit `example` to show the app’s usual opening sample.
+`width` and `height` in points for the app view, excluding the menu.
+On a separate screen, Compare adjusts the size only when both windows
+need more room or the example is smaller than the window minimum.
+The example must fit in 8 KiB and starts with empty records. Keep
+personal data, secret fields and `draft_steps` out of the reply. Omit
+`example` to show the app’s usual opening sample.
 
 To explain how to turn off a personal layer, name the layer and give
 the menu path. Right-click the title tab, choose **Change App ▸
 Manage Layers…** and select the layer. Choose **Disable**, review
 the other features, then choose **Check** and **Apply**. A game has
-**Change Game**. Use **Enable** to turn the feature back on.
+**Change Game**. Use **Enable** to turn the feature back on. If it
+was written for an older version, **Ask an Agent…** opens a change
+request. Follow `guide layers` to adapt the disabled feature.
 
     {"version":1,"id":"answer","op":"reply","app":"$app","base":"$base","request":"$request","draft":"$draft","summary":"Choose Lagoon from Session Color to change the current session’s accent."}
 

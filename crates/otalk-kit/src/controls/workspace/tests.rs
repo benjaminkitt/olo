@@ -48,7 +48,7 @@ fn shipped_workspace_declares_every_preference_and_command_surface() {
 #[test]
 fn a_session_style_layer_can_color_the_border_and_menu_without_overriding_keyboard_focus() {
     let layer = otalk_package::Layer::parse(
-        r##"// @layer {"id":"ocean","name":"Ocean","app":"rex","origin":"local","version":1,"host":[1,1],"base":[3,4]}
+        r##"// @layer {"id":"ocean","name":"Ocean","app":"rex","origin":"local","version":1,"host":[1,1],"base":[3,5]}
 // @replace session-window-style
 view sessionWindowStyle(chosen: Color) for line rex.accent {
     WindowStyle(menu_highlight: chosen, active_border: read_color("#105959") ?? chosen)
@@ -487,6 +487,66 @@ fn individual_pane_actions_share_the_existing_layout_and_reject_unknown_commands
     let mut invalid = one(&tree, "WorkspaceArea").unwrap().clone();
     invalid.children.iter_mut().find(|n| n.kind == "PaneHeaderAction").unwrap().props.insert("command".into(), "host.account".into());
     assert!(area(&invalid).is_err());
+}
+
+#[test]
+fn vault_navigation_changes_the_sample_without_selecting_a_live_destination() {
+    let package = Package::open(std::path::Path::new("../../data/otalk/apps/rex")).unwrap();
+    let program = package.effective(&[]).unwrap().compile(&[]).unwrap();
+    let mut vm = otalk_runtime::Runtime::new(std::sync::Arc::new(program)).unwrap();
+    vm.open().unwrap();
+    vm.advance(0).unwrap();
+    let mut rendered = vm.render(960., 600.).unwrap();
+    let initial = rendered.walk().find(|n| n.key == "workspace").unwrap();
+    assert!(!one(initial, "RexVault").unwrap().flag("preview"));
+    let live = Description::read(initial).unwrap().layout.navigator;
+    let edge = |placement: Option<&str>| {
+        let mut workspace = initial.clone();
+        let vault = workspace.children.iter_mut().find(|n| n.kind == "RexVault").unwrap();
+        let link = vault.children.iter_mut().find(|n| n.kind == "VaultLink").unwrap();
+        assert_eq!(link.string("position"), "bottom");
+        link.props.remove("position");
+        if let Some(position) = placement {
+            link.props.insert("position".into(), position.into());
+        }
+        Description::read(&workspace).map(|d| d.layout.navigator)
+    };
+    assert_eq!(edge(None).unwrap(), live);
+    assert_ne!(edge(Some("top")).unwrap(), live);
+    assert!(edge(Some("middle")).is_err());
+    for (event, visible) in [("vault:open", true), ("vault:close", false)] {
+        let change = rendered.walk().find(|n| n.key == "workspace").unwrap().callbacks["change"];
+        vm.invoke(change, &[event.to_owned().into()]).unwrap();
+        rendered = vm.render(960., 600.).unwrap();
+        let workspace = rendered.walk().find(|n| n.key == "workspace").unwrap();
+        assert_eq!(one(workspace, "RexVault").unwrap().flag("preview"), visible);
+        assert!(Description::read(workspace).unwrap().layout.navigator == live);
+    }
+}
+
+#[test]
+fn a_vault_layout_cannot_supply_credentials_a_destination_or_approval() {
+    let workspace = evaluated();
+    let root = one(&workspace, "RexVault").unwrap();
+    assert!(Description::read(&workspace).is_ok());
+    for (kind, property) in [("PasswordPicker", "item"), ("VaultScope", "session"), ("VaultLifetime", "selected"), ("VaultEntries", "value")] {
+        let mut altered = workspace.clone();
+        let vault = altered.children.iter_mut().find(|n| n.kind == "RexVault").unwrap();
+        let control = vault.children.iter_mut().find(|n| n.kind == kind).unwrap();
+        control.props.insert(property.into(), "from the app".into());
+        assert!(Description::read(&altered).is_err());
+    }
+    let mut local = root.clone();
+    local.kind = "VaultModel".into();
+    local.props.remove("preview");
+    let read = |n: &Node| super::super::platform::service_model(n).unwrap();
+    assert!(read(&local).is_err(), "a personal vault requested the terminal's sharing controls");
+    local.children.retain(|n| !matches!(n.kind.as_str(), "VaultScope" | "VaultLifetime" | "VaultLink" | "VaultNavigation"));
+    let tools = local.children.iter_mut().find(|n| n.kind == "VaultTools").unwrap();
+    tools.children.retain(|n| matches!(n.string("action"), "new" | "passwords" | "edit" | "delete"));
+    assert!(read(&local).is_ok());
+    local.callbacks.insert("change".into(), 0);
+    assert!(read(&local).is_err(), "a callback could capture a private choice");
 }
 
 #[test]

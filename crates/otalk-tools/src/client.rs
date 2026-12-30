@@ -194,6 +194,26 @@ impl Client {
         self.review_saved(app, &reply.draft, base, Some((request, reply)), opening, cancel)
     }
 
+    /// Bind an interactive comparison to the exact answer the editor showed.
+    /// Recheck around screen startup without holding a file lock while
+    /// opening the windows. A withdrawal must also retire an opening screen.
+    pub fn preview_guard<'a>(&'a self, draft: &'a Draft, reply: &'a CheckedReply, review: &'a ReviewToken) -> Result<impl Fn() -> Result<()> + 'a> {
+        let app = &draft.base.manifest.id;
+        let (request, _) = review.question.as_ref().context("Open the checked reply before comparing it.")?;
+        let (changes, path, bytes) = self.read_edits(app, &draft.id)?;
+        let mut current = ReviewToken::new(draft, &changes)?;
+        current.bind(&self.registry, draft, request, reply)?;
+        ensure!(&current == review, "The reply changed. Refresh the review.");
+        let verify = move || {
+            self.registry.with_saved(draft, || {
+                ensure!(read(&path)? == bytes, "The reply changed. Refresh the review.");
+                review.check_question(&self.registry, app)
+            })
+        };
+        verify()?;
+        Ok(verify)
+    }
+
     fn review_saved(&self, app: &str, draft: &str, base: &str, answer: Option<(&str, &CheckedReply)>, opening: &Fixture, cancel: StopFlag) -> Result<crate::requests::Review> {
         let live = self.registry.edit(app)?;
         ensure!(live.expected.as_deref() == Some(base), "The app changed. Read its current revision.");
@@ -678,6 +698,8 @@ mod tests {
         let reply = crate::requests::ask_with_summary(registry, "counter", "label-id", &first.revision, None, "Give the number a stable ID.")?.unwrap();
         let inspect = || client.review_proposal("counter", "label-id", &reply, &first.revision, &Fixture::default(), StopFlag::default());
         let review = inspect()?;
+        let saved = registry.load("counter", draft)?;
+        let preview = client.preview_guard(&saved, &reply, &review.token)?;
         // Hold the vote on this thread until the pending change arrives.
         enum Vote {
             Cancel(Client),
@@ -715,7 +737,9 @@ mod tests {
         let stale = client.apply_reviewed(Request { id: "stale".into(), ..request.clone() }, &review.token, StopFlag::default());
         assert_eq!(stale.error.unwrap().code, "rejected");
         assert_eq!(registry.status("counter")?.revision, first.revision);
+        assert!(preview().is_err());
         save(&edits, &original)?;
+        preview()?;
         let question = crate::requests::path(registry, "counter", "label-id")?;
         let original = read(&question)?;
         let mut altered: Value = serde_json::from_slice(&original)?;
@@ -726,6 +750,7 @@ mod tests {
         assert_eq!(fs::read_to_string(home.path().join("decision"))?, "false");
         assert_eq!(changed.error.unwrap().code, "rejected");
         assert_eq!(registry.status("counter")?.revision, first.revision);
+        assert!(preview().is_err());
         save(&question, &original)?;
         let refreshed = inspect()?;
         assert_eq!(refreshed.token, review.token);
@@ -733,6 +758,7 @@ mod tests {
         assert!(retry.ok, "{retry:?}");
         assert_eq!(retry.result["decision"]["draft"], draft);
         assert_ne!(registry.status("counter")?.revision, first.revision);
+        assert!(preview().is_err());
         Ok(())
     }
 

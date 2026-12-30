@@ -26,6 +26,8 @@ pub(crate) struct Question {
     saved: bool,
     #[serde(default)]
     local: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    layer: Option<String>,
 }
 
 pub(crate) struct Actions {
@@ -36,6 +38,7 @@ pub(crate) struct Actions {
 struct Screen {
     name: String,
     draft: String,
+    review: Option<String>,
     host: Arc<dyn TrustedHost>,
 }
 
@@ -193,21 +196,38 @@ fn short(s: &str) -> String {
     if end < s.len() { format!("{}…", &first[..end]) } else { first.to_owned() }
 }
 
+fn changed_choices(lines: &super::PreviewLines) -> impl Iterator<Item = (&'static str, [&[String]; 2])> {
+    let [before, after] = lines.each_ref().map(|p| p.as_ref().map_or(&[][..], |page| page.choices.as_slice()));
+    before.iter().zip(after).filter_map(|((name, old), (other, new))| (name == other && old != new).then_some((*name, [old.as_slice(), new.as_slice()])))
+}
+
 fn sample(draft: &serde_json::Value, lines: &super::PreviewLines) -> [String; 2] {
     let plan = &draft["summary"]["layers_plan"];
     let layers = |k: &str| {
         let names = super::items(&plan[k]).filter_map(serde_json::Value::as_str).collect::<Vec<_>>();
         if names.is_empty() { tr!("Base app").to_owned() } else { short(&names.join(", ")) }
     };
-    let [before, after] = lines.each_ref().map(|side| side.as_ref().map_or(&[][..], |page| page.lines.as_slice()));
-    if before == after {
-        return if plan["before"] != plan["after"] { [layers("before"), layers("after")] } else { [tr!("Current app").to_owned(), tr!("The example shows the same text.").to_owned()] };
+    let mut pair = lines.each_ref().map(|side| side.as_ref().map_or(&[][..], |page| page.lines.as_slice()));
+    if pair[0] == pair[1] {
+        let Some((_, choices)) = changed_choices(lines).next() else {
+            return if plan["before"] != plan["after"] { [layers("before"), layers("after")] } else { Default::default() };
+        };
+        pair = choices;
     }
+    let [before, after] = pair;
     // A new button between two existing controls must not look as if
     // it replaced the next one. Include a shared neighbour when it fits.
     let start = before.iter().zip(after).take_while(|(a, b)| a == b).count();
     let end = before[start..].iter().rev().zip(after[start..].iter().rev()).take_while(|(a, b)| a == b).count();
     let changes = [&before[start..before.len() - end], &after[start..after.len() - end]];
+    // A swap or two additions around the same choice can fit in full.
+    // Showing only the first change would suggest a replacement.
+    if changes.iter().all(|items| (1..=3).contains(&items.len())) && changes[0].iter().any(|item| changes[1].contains(item)) {
+        let labels = changes.map(|items| items.join(" · "));
+        if labels.iter().all(|line| line.chars().count() <= 40 && !line.contains('\n')) {
+            return labels;
+        }
+    }
     if changes.iter().any(|items| items.is_empty()) {
         let context = if start > 0 { before.get(start - 1) } else { before.get(before.len() - end) };
         if let Some(label) = context {
@@ -284,7 +304,7 @@ fn comparison(question: &str, draft: &serde_json::Value, lines: &super::PreviewL
         }
     }
     let [old, new] = pair;
-    let mut text = format!("{}    {old}\n{}    {new}\n\n", tr!("Installed"), tr!("Proposed"));
+    let mut text = if old.is_empty() && new.is_empty() { String::new() } else { format!("{}    {old}\n{}    {new}\n\n", tr!("Installed"), tr!("Proposed")) };
     let start = text.len();
     let summary = &draft["summary"];
     let unchecked = super::items(&summary["unchecked_layers"]).filter_map(serde_json::Value::as_str).collect::<Vec<_>>();
@@ -310,6 +330,19 @@ fn comparison(question: &str, draft: &serde_json::Value, lines: &super::PreviewL
         text.push_str(tr!("OTalk tried the same steps in both versions with sample data."));
         text.push_str("\n\n");
     }
+    for (name, [before, after]) in changed_choices(lines) {
+        let mut reordered = true;
+        for (title, side, other) in [(tr!("Added items"), after, before), (tr!("Removed items"), before, after)] {
+            let items: Vec<_> = side.iter().filter(|s| !other.contains(s)).cloned().collect();
+            if !items.is_empty() {
+                text.push_str(&format!("{name} · {title}\n{}\n\n", items.join(" · ")));
+                reordered = false;
+            }
+        }
+        if reordered {
+            text.push_str(&format!("{name} · {}\n\n", tr!("Reordered")));
+        }
+    }
     if let Some(words) = reply.and_then(|r| r.summary.as_deref()) {
         text.push_str(&format!("{}\n{words}\n\n", tr!("Agent’s proposal")));
     }
@@ -328,22 +361,42 @@ fn comparison(question: &str, draft: &serde_json::Value, lines: &super::PreviewL
 }
 
 impl Author {
-    fn can_ask(&self) -> bool {
-        self.changes.actions.is_some() && self.work.base.is_some() && !self.dirty() && !self.manager.pending() && self.request.is_none()
+    fn can_start_request(&self) -> bool {
+        self.changes.actions.is_some() && self.work.base.is_some() && !self.dirty() && self.request.is_none()
     }
 
-    fn compare_target(&self) -> Option<&str> {
+    fn can_ask(&self) -> bool {
+        self.can_start_request() && !self.manager.pending()
+    }
+
+    pub(super) fn layer_request_label(&self) -> Option<&'static str> {
+        if self.tab != 3 || !self.can_start_request() || self.changes.active() || self.older_layer().is_none() {
+            return None;
+        }
+        Some(if self.work.question.is_some() { "Resume Request…" } else { "Ask an Agent…" })
+    }
+
+    fn requested_layer(&self) -> Option<usize> {
+        let id = self.work.question.as_ref()?.layer.as_ref()?;
+        self.layers.iter().position(|layer| layer == id)
+    }
+
+    fn compare_target(&self) -> Option<(&str, Option<&Review>)> {
         if self.changes.active() {
-            self.changes.current().map(|review| review.reply.draft.as_str())
+            self.changes.current().map(|review| (review.reply.draft.as_str(), Some(review)))
         } else if self.valid {
-            self.draft.as_deref()
+            self.draft.as_deref().map(|draft| (draft, None))
         } else {
             None
         }
     }
 
+    fn owns_screen(&self, screen: &Screen) -> bool {
+        self.compare_target().is_some_and(|(draft, review)| draft == screen.draft && review.map(|r| r.id.as_str()) == screen.review.as_deref())
+    }
+
     pub(super) fn retire_stale_preview(&mut self) {
-        if self.changes.screen.as_ref().is_some_and(|s| Some(s.draft.as_str()) != self.compare_target()) {
+        if self.changes.screen.as_ref().is_some_and(|s| !self.owns_screen(s)) {
             self.changes.retire_preview();
         }
     }
@@ -377,7 +430,8 @@ impl Author {
         let Some(base) = self.work.base.clone() else { return };
         self.changes.detach();
         let rule = (self.tab == 1).then(|| self.rules.get(self.choose[1]).cloned()).flatten();
-        let question = self.work.question.get_or_insert_with(|| Question { request: ChangeRequest { id: request_id(), base: base.clone(), rule, text: String::new() }, saved: false, local: false });
+        let question =
+            self.work.question.get_or_insert_with(|| Question { request: ChangeRequest { id: request_id(), base: base.clone(), rule, text: String::new() }, saved: false, local: false, layer: None });
         if question.request.base != base {
             question.request.base = base;
             question.request.id = request_id();
@@ -565,6 +619,21 @@ impl Author {
         }
         let host = actions.host.clone();
         match command {
+            "ask-layer" if self.layer_request_label().is_some() => {
+                if self.work.question.is_some() {
+                    self.manager.reset();
+                    return self.change_command("ask-change", cx);
+                }
+                let Some((id, _, _, version)) = self.older_layer() else { return false };
+                let Some(base) = self.work.base.clone() else { return false };
+                let text = tr!("Help me turn “{}” back on in version {}. Adapt it if needed and check that my other changes still work.", self.manager.label(id), version);
+                let request = ChangeRequest { id: request_id(), base, rule: None, text };
+                self.work.question = Some(Question { request, saved: false, local: false, layer: Some(id.to_owned()) });
+                self.manager.reset();
+                self.results.clear();
+                self.changes.original = None;
+                self.edit_question(cx);
+            }
             "ask-change" if self.changes.editing() => self.changes.page.focus(cx),
             "view-question" if self.changes.embedded() && self.changes.mode == Mode::Waiting => {
                 self.changes.show_question = !self.changes.show_question;
@@ -618,6 +687,7 @@ impl Author {
             }
             "check-reply" if self.can_ask() && self.work.question.as_ref().is_some_and(|q| q.saved) => return self.check_reply(host, false, cx),
             "defer-change" | "cancel-change" if self.changes.active() => {
+                let layer = self.requested_layer();
                 let cancelled = command == "cancel-change" && self.changes.editing();
                 if cancelled {
                     self.work.question = self.changes.original.take();
@@ -637,7 +707,12 @@ impl Author {
                     return true;
                 }
                 self.results.clear();
-                self.tab = 1;
+                if let Some(index) = layer {
+                    self.choose[2] = index;
+                    self.tab = 2;
+                } else {
+                    self.tab = 1;
+                }
                 self.status = if cancelled {
                     "Edit cancelled."
                 } else if empty {
@@ -649,15 +724,20 @@ impl Author {
                 self.refresh(cx);
             }
             "compare-windows" if self.changes.screen.is_none() => {
-                let Some(draft) = self.compare_target().map(str::to_owned) else { return false };
+                let Some((draft, reviewed)) = self.compare_target() else { return false };
+                let draft = draft.to_owned();
+                let review = reviewed.map(|r| r.id.clone());
+                let answer = reviewed.map(|r| (r.reply.clone(), r.token.clone()));
                 self.trusted_job(tr!("Opening the preview windows…"), cx, move |_, cancel| {
-                    let name = match host.compare(&draft) {
+                    let opened = match answer {
+                        Some((reply, token)) => host.compare_reviewed(&reply, &token, cancel),
+                        None => host.compare(&draft),
+                    };
+                    let name = match opened {
                         Ok(name) => name,
                         Err(error) => return Ok(Answer::CompareFailed(error.to_string())),
                     };
-                    let screen = Screen { name, draft, host };
-                    ensure!(!cancel.load(Ordering::Relaxed), tr!("Preview cancelled."));
-                    Ok(Answer::Screen(screen))
+                    Ok(Answer::Screen(Screen { name, draft, review, host }))
                 });
             }
             "stop-preview" => {
@@ -704,6 +784,7 @@ impl Author {
         let cancelled = self.changes.running.take().is_some_and(|flag| flag.load(Ordering::Relaxed));
         match finish.result {
             Ok(Answer::Applied(response)) => {
+                let layer = self.requested_layer().filter(|_| response.error.is_none());
                 if response.error.is_none() {
                     let close = self.changes.standalone && !self.dirty();
                     self.work.question = None;
@@ -721,14 +802,19 @@ impl Author {
                     self.changes.compared = false;
                 }
                 self.done(Kind::Apply, self.generation, *response, None, cx);
+                if let Some(index) = layer {
+                    self.choose[2] = index;
+                    self.tab = 2;
+                }
                 return;
             }
-            Ok(Answer::Screen(screen)) if !cancelled && self.compare_target() == Some(screen.draft.as_str()) => {
+            Ok(Answer::Screen(screen)) if !cancelled && self.owns_screen(&screen) => {
                 self.status = tr!("Preview open").into();
                 self.changes.screen = Some(screen);
                 self.tab = 3;
             }
             Ok(Answer::Screen(_)) => self.status = tr!("Preview cancelled.").into(),
+            Ok(Answer::CompareFailed(_)) if cancelled => self.status = tr!("Preview cancelled.").into(),
             Ok(Answer::CompareFailed(error)) => {
                 self.status = tr!("Couldn’t open the preview windows. {}", error);
             }
@@ -896,22 +982,28 @@ impl Author {
             }
             companion = companion.child(title);
         } else if let Some(review) = self.changes.current() {
-            let mut pair = div().flex().gap(px(m::TIGHT)).flex_shrink_0();
-            let stack = workspace.companion_width(cx) < 480.;
-            if stack {
-                pair = pair.flex_col();
-            }
-            for (label, value) in [tr!("Installed"), tr!("Proposed")].into_iter().zip(&review.sample) {
-                let item = div().min_w_0().child(StringView::new(format!("{label}    {value}")).cut(true));
-                pair = pair.child(if stack { item } else { item.flex_1() });
-            }
             let title = div()
                 .flex()
                 .items_center()
                 .flex_shrink_0()
                 .child(div().flex_1().child(StringView::new("Review").bold(true).height(m::CONTROL_HEIGHT + 4.)))
                 .child(self.details_button(cx).height(m::CONTROL_HEIGHT + 4.));
-            companion = companion.child(title).child(pair);
+            companion = companion.child(title);
+            if review.sample.iter().any(|s| !s.is_empty()) {
+                let [old, new] = &review.sample;
+                let labels = [StringView::new(format!("{}    {old}", tr!("Installed"))), StringView::new(format!("{}    {new}", tr!("Proposed")))];
+                let width = workspace.companion_width(cx);
+                let beside = width >= 480. && labels.iter().all(|line| line.lines_at((width - m::TIGHT) * 0.5) == 1);
+                let mut pair = div().flex().gap(px(m::TIGHT)).flex_shrink_0();
+                if !beside {
+                    pair = pair.flex_col();
+                }
+                for label in labels {
+                    let item = div().min_w_0().child(label.cut(true));
+                    pair = pair.child(if beside { item.flex_1() } else { item });
+                }
+                companion = companion.child(pair);
+            }
         }
         companion = if waiting && !self.changes.show_question {
             let well = olo_kit::canvas(|g, b| {
@@ -1053,7 +1145,7 @@ mod tests {
 
     #[test]
     fn a_long_example_shows_the_change_above_the_shared_controls() {
-        let entries = |name: &str| Some(super::super::PreviewPage { lines: [vec!["Same".into(); 20], vec![name.to_owned(); 2], vec![format!("{name} total")]].concat(), heading: None });
+        let entries = |name: &str| Some(super::super::PreviewPage { lines: [vec!["Same".into(); 20], vec![name.to_owned(); 2], vec![format!("{name} total")]].concat(), ..Default::default() });
         let lines = [entries("Monday"), entries("Atlas")];
         let (text, start, _) = comparison("Group by project.", &json!({}), &lines, "app.otalk", None);
         assert!(text[start].starts_with("Removed items\nMonday total\n\nAdded items\nAtlas total\n\nYour request"));
@@ -1063,7 +1155,8 @@ mod tests {
 
     #[test]
     fn adding_a_command_keeps_the_next_control_out_of_the_replacement_pair() {
-        let calc = |extras: &[&str]| Some(super::super::PreviewPage { lines: ["Basic", "Degrees"].iter().chain(extras).chain(["Display"].iter()).map(|s| s.to_string()).collect(), heading: None });
+        let calc =
+            |extras: &[&str]| Some(super::super::PreviewPage { lines: ["Basic", "Degrees"].iter().chain(extras).chain(["Display"].iter()).map(|s| s.to_string()).collect(), ..Default::default() });
         let original = calc(&[]);
         let extended = calc(&["Add 20%", "Remove 20% tax"]);
         let draft = json!({"summary":{"layers_plan":{"before":[],"after":["tax-twenty"]}}});
@@ -1149,6 +1242,52 @@ mod tests {
     }
 
     #[test]
+    fn a_vault_review_shows_the_swapped_buttons_and_only_the_new_durations() {
+        use otalk_runtime::{Node, View};
+
+        let node = |kind: &str, props, children| Node { kind: kind.into(), props: serde_json::from_value(props).unwrap(), children, ..Default::default() };
+        let side = |commands: [&str; 2], minutes: &[u32], open| {
+            let tools = commands.into_iter().chain(["share", "access", "revoke"]).map(|action| node("VaultAction", json!({"action":action}), vec![])).collect();
+            let parts = vec![
+                node("VaultTools", json!({}), tools),
+                node("VaultEntries", json!({"name":"private name", "value":"private entry"}), vec![]),
+                node("VaultLifetime", json!({"minutes":minutes, "always":true, "custom":true}), vec![]),
+            ];
+            let vault = node("RexVault", json!({"preview":open}), parts);
+            json!({"view":View { nodes:vec![vault], ..Default::default() }})
+        };
+        let review = |open, reorder| {
+            let before = side(["new", "passwords"], &[15, 60, 480], open);
+            let after = side(if reorder { ["passwords", "new"] } else { ["new", "passwords"] }, &[15, 30, 60, 90, 480], open);
+            let lines = preview_lines(&json!({"before":before, "after":after}));
+            let steps = vec![otalk_check::Step::Command { key: "workspace".into(), action: "change".into(), args: vec!["vault:open".into()] }];
+            let reply = CheckedReply { draft: "vault".into(), summary: Some("Try the vault.".into()), example: Some(otalk_tools::ReplyExample { width: None, height: None, steps }) };
+            comparison("Change the vault.", &json!({"valid":true}), &lines, "vault.otalk", Some(&reply))
+        };
+        let (text, overview, pair) = review(true, true);
+        assert_eq!(pair, ["New Secret… · Add from Passwords…", "Add from Passwords… · New Secret…"]);
+        assert!(text[overview.clone()].contains("Share For · Added items\n30 minutes · 90 minutes"), "{text}");
+        assert!(!text[overview.clone()].contains("15 minutes"));
+        assert!(text[overview.end..].contains("15 minutes · 30 minutes · 1 hour · 90 minutes · 8 hours · Custom… · Always"));
+        assert!(!text.contains("private"));
+        let (_, _, durations) = review(true, false);
+        assert_eq!(durations, ["1 hour", "30 minutes · 1 hour · 90 minutes"]);
+        let (closed, _, _) = review(false, true);
+        assert!(!closed.contains("minutes") && !closed.contains("New Secret") && !closed.contains("private"));
+        // A terminal example can move the link without opening the vault.
+        let at = |position: &str| {
+            let link = node("VaultLink", json!({"position":position}), vec![]);
+            let private = node("VaultEntries", json!({"name":"private name"}), vec![]);
+            let vault = node("RexVault", json!({"preview":false}), vec![link, private]);
+            json!({"view":View { nodes:vec![vault], ..Default::default() }})
+        };
+        let lines = preview_lines(&json!({"before":at("bottom"),"after":at("top")}));
+        let (summary, _, position) = comparison("Move the link.", &json!({"valid":true}), &lines, "vault.otalk", None);
+        assert!(position[0].contains("Bottom") && position[1].contains("Top"), "{position:?}");
+        assert!(summary.contains("Secrets Vault") && !summary.contains("private"));
+    }
+
+    #[test]
     fn a_review_names_the_screen_reached_after_discard_and_preserves_control_order_in_details() {
         let steps = vec![otalk_check::Step::Click { key: "discard".into() }];
         let simulate = |to: &str| {
@@ -1200,6 +1339,10 @@ mod tests {
             ensure!(!self.unavailable.load(Ordering::Acquire), "No preview screen.");
             self.changes.send(draft.into())?;
             Ok("preview-one".into())
+        }
+
+        fn compare_reviewed(&self, reply: &CheckedReply, _: &requests::ReviewToken, _: otalk_check::StopFlag) -> Result<String> {
+            self.compare(&format!("reply:{}", reply.draft))
         }
 
         fn stop_preview(&self, screen: &str) -> Result<()> {
@@ -1378,8 +1521,8 @@ mod tests {
         // A reply that arrives after the edit must not claim the second draft.
         lint::drawn(&editor, move |cx| {
             cx.update_main_view(|a: &mut Author, cx| {
-                assert_ne!(a.compare_target(), Some(first.as_str()));
-                let screen = Screen { name: "late".into(), draft: first, host };
+                assert_ne!(a.compare_target().map(|(id, _)| id), Some(first.as_str()));
+                let screen = Screen { name: "late".into(), draft: first, review: None, host };
                 a.request = Some("late".into());
                 a.finished(Finish { id: "late".into(), result: Ok(Answer::Screen(screen)) }, cx);
                 assert!(a.changes.screen.is_none());
@@ -1517,6 +1660,72 @@ mod tests {
     }
 
     #[test]
+    fn an_older_layer_stays_off_until_its_checked_adaptation_is_accepted() -> Result<()> {
+        let _lint = Lint::new();
+        let root = tempfile::tempdir()?;
+        let registry = Registry::new(root.path());
+        let mut package = Package::create("counter", "Counter", "local")?;
+        package.manifest.version = 2;
+        let mut installed = registry.propose(package)?;
+        let guide = otalk_tools::guide("start");
+        let hint = guide.split_once("```otalk\n").unwrap().1.split_once("```").unwrap().0.replace("$app", "counter");
+        installed.put(otalk_package::Layer::parse(&hint)?)?;
+        installed.disabled.insert("hint".into());
+        let receipt = otalk_tools::activate(&registry, &installed, "install")?;
+
+        let (send, observe) = mpsc::channel();
+        let host = Arc::new(Local { registry: registry.clone(), changes: send, unavailable: false.into() });
+        let actions = Actions { host, hub: Proxy::new(|_| {}) };
+        let editor = super::super::open(root.path(), "counter", "Counter", "otalk-layers", None, Some(actions));
+        let command = |key: &'static str| lint::drawn(&editor, move |cx| cx.update_main_view(|a: &mut Author, cx| a.command(key, cx)).unwrap());
+        let wait = || lint::until_drawn(&editor, "the layer review", |a, _| a.request.is_none());
+        wait();
+        assert!(command("toggle"));
+        wait();
+        assert!(!command("check") && !command("apply"));
+        assert!(command("ask-layer"));
+        assert!(requests::pending(&registry, "counter")?["requests"].as_array().unwrap().is_empty());
+        assert!(observe.try_recv().is_err());
+        assert!(command("ask-local") && command("send-request"));
+        wait();
+        let item = &requests::pending(&registry, "counter")?["requests"][0];
+        assert_eq!(item["base"], receipt.revision);
+        let text = item["text"].as_str().unwrap();
+        assert!(text.contains("Hint") && text.contains('2') && !text.contains(".otalk"));
+        let agent = Client::new(root.path());
+        let batch = agent.request(serde_json::from_value(json!({
+            "version":1,"id":"adapt","op":"batch","app":"counter","base":receipt.revision,
+            "edits":[{"edit":"replace","path":"layers/hint.otalk","old":"\"base\":[1,1]","new":"\"base\":[1,2]"},{"edit":"toggle","layer":"hint","enabled":true}],
+            "expect":[{"rule":"countHint","name":"Read the hint","assertion":"screen.has(\"Each press adds one.\")"}]
+        }))?);
+        assert_eq!(batch.result["valid"], true, "{batch:?}");
+        let reply = agent.request(serde_json::from_value(json!({
+            "version":1,"id":"answer","op":"reply","app":"counter","base":receipt.revision,"draft":batch.result["draft"],"request":item["id"]
+        }))?);
+        assert!(reply.ok, "{reply:?}");
+        lint::until_drawn(&editor, "the checked proposal", |a, cx| a.can_accept(cx));
+        assert_eq!(registry.status("counter")?.revision, receipt.revision);
+        lint::drawn(&editor, |cx| {
+            cx.update_main_view(|a: &mut Author, cx| {
+                let id = a.changes.current().unwrap().id.clone();
+                a.accept_review(&id, cx);
+            })
+            .unwrap()
+        });
+        wait();
+        assert!(!registry.status("counter")?.disabled.contains("hint"));
+        for disabled in [true, false] {
+            for action in ["toggle", "check", "apply"] {
+                assert!(command(action), "{action}");
+                wait();
+            }
+            assert_eq!(registry.status("counter")?.disabled.contains("hint"), disabled);
+        }
+        editor.close();
+        Ok(())
+    }
+
+    #[test]
     fn a_local_answer_requires_explicit_acceptance_after_preview_and_defer() -> Result<()> {
         let _lint = Lint::new();
         let root = tempfile::tempdir()?;
@@ -1568,9 +1777,21 @@ mod tests {
         assert!(display.contains("Installed") && display.contains("Each press adds one."), "{display}");
         assert!(display.contains("Agent’s proposal\nThere’s a hint below the button."), "{display}");
         assert!(display.lines().take(5).any(|s| s.starts_with("Proposed")));
+        // Cancel before the worker can deliver its new screen. Compare
+        // must still be available on the same checked reply.
+        lint::drawn(&editor, |cx| {
+            cx.update_main_view(|a: &mut Author, cx| {
+                assert!(a.command("compare-windows", cx));
+                assert!(a.command("cancel", cx));
+            })
+            .unwrap()
+        });
+        wait(&editor);
+        assert_eq!(observe.try_recv()?, format!("reply:{draft}"));
+        assert_eq!(observe.recv_timeout(std::time::Duration::from_secs(5))?, "preview-one");
         assert!(command(&editor, "compare-windows"));
         wait(&editor);
-        assert_eq!(observe.try_recv()?, draft);
+        assert_eq!(observe.try_recv()?, format!("reply:{draft}"));
         assert!(command(&editor, "stop-preview"));
         wait(&editor);
         assert_eq!(observe.try_recv()?, "preview-one");

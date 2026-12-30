@@ -7,8 +7,33 @@ Layers…**. For a game choose **Change Game ▸ Manage Layers…**.
 Select the layer by name. Choose **Disable**, check which other
 features will keep running, then choose **Check** and **Apply**.
 To turn it back on, choose **Enable** and repeat the review. The
-person can do this without a new request. Disabling a layer keeps
-its saved code. Use `guide calculator` for a DeskCalc result command.
+person can do this without a new request for a compatible layer.
+Disabling a layer keeps its saved code. Use `guide calculator` for a
+DeskCalc result command.
+
+## Bring back a feature after an update
+
+If **Enable** shows an older version, **Ask an Agent…** opens an
+editable change request. A request from this screen uses the ordinary
+`batch`, `preview` and `reply` workflow in `guide change`. For a pending
+App Update question use `guide update` instead.
+
+Check the named request and current revision. Match the feature
+by name in `outline` and confirm that it is off. If several match,
+check the ID before proceeding. Read its existing layer and the
+targets it changes. Keep its ID, origin, settings and checks. Ask
+before changing anything else, including a required feature that
+is off or any access the app needs.
+
+In one draft, adapt the existing layer for the current app, adjust
+its header’s `base` range to the versions it supports and add
+`{"edit":"toggle","layer":"$id","enabled":true}` to the same batch.
+Only enabled layers run their checks. Include the expected differences
+on the old version as described in `guide change`. Check that the
+feature works and that the other features still run. Review
+`summary.layers_plan`, `new_access` and `recheck_access` before
+returning a proposal. Explain any permissions the person needs to
+review. Leave acceptance and access decisions to them.
 
 ## Choose a place for the layer
 

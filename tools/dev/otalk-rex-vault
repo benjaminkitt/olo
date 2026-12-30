@@ -1,0 +1,497 @@
+#!/usr/bin/python3
+r"""Check Secrets Vault in a disposable desktop with two real Rex terminals.
+
+Run this command from the Olo checkout with a private Rex server binary.
+
+/usr/bin/python3 -IB tools/dev/otalk-rex-vault --desktop-dir "$work/desktop" \
+    --passwords-test "$work/tests/olo-passwords" --server-bin /path/to/rex \
+    --out "$work/proof"
+
+Export the programs first if needed. The desktop must carry its Rex helper.
+
+work=$(mktemp -d /var/tmp/olo-vault.XXXXXXXX)
+unset OLO_REX_LINK_SKIP
+/usr/bin/python3 -IB - "$work" <<'PY'
+import json, runpy, subprocess, sys
+from pathlib import Path
+out = Path(sys.argv[1])
+export = runpy.run_path("tools/dev/dev-artifacts")
+packages = ("app_server", "olo-session", "olo-lock", "olo-bus", "olo-secrets",
+            "olo-passwords", "olo-palette", "olo-otalk")
+flags = [arg for package in packages for arg in ("-p", package)]
+export["export_executables"](["jato", "dev", "build", "--locked", *flags],
+    out / "desktop", ["olo-app-server", *packages[1:-1], "otalk"], cwd=Path.cwd())
+report = subprocess.check_output(["jato", "dev", "test", "--locked", "--no-run",
+    "-p", "olo-passwords", "--bin", "olo-passwords", "--export-executables", out / "tests"])
+[(_, binary)] = export["exported_tests"](json.loads(report), out / "tests")
+binary.rename(out / "tests/olo-passwords")
+PY
+
+Only the synthetic profile inside the sandbox receives Passwords approvals.
+Requires Linux, bubblewrap and a working private tsession. Never builds or
+installs a program. Keep the two executable directories separate.
+"""
+
+import argparse
+import contextlib
+import json
+import os
+from pathlib import Path
+import runpy
+import secrets
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+
+ROOT = Path(__file__).resolve().parents[2]
+BIN = Path("/target/debug")
+DESK = Path("/work/desk")
+OUT = Path("/out")
+RUN = Path("/src/tools/dev/otalk-rex-vault")
+ENDPOINT = "unix:///work/rex.sock"
+PROGRAMS = ("otalk", "olo-app-server", "olo-session", "olo-lock", "olo-bus", "olo-passwords", "olo-secrets", "olo-palette")
+UI = RUN.parent / "otalk_vault_ui.py"
+LINKED = {"Build server", "Staging database", "GitHub (work)", "Bank"}
+
+
+def check(condition, message):
+    if not condition:
+        raise RuntimeError(message)
+
+
+def wait(label, read):
+    end = time.monotonic() + 25
+    while time.monotonic() < end:
+        try:
+            if result := read():
+                return result
+        except (ConnectionError, FileNotFoundError, json.JSONDecodeError):
+            pass
+        time.sleep(.075)
+    raise TimeoutError("Waiting for " + label)
+
+
+def sandbox():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--desktop-dir", type=Path, required=True, help="directory of exported desktop programs")
+    parser.add_argument("--passwords-test", type=Path, required=True, help="exported olo-passwords test program")
+    parser.add_argument("--server-bin", type=Path, required=True, help="private Rex server and CLI executable")
+    parser.add_argument("--out", type=Path, required=True, help="new directory for the synthetic check results")
+    args = parser.parse_args()
+    uid = os.getuid()
+    check(uid and not sys.flags.optimize, "Use an ordinary account and run Python without -O.")
+    check(os.access("/usr/bin/bwrap", os.X_OK), "This test needs bubblewrap.")
+    programs = {BIN / name: args.desktop_dir / name for name in PROGRAMS}
+    programs.update({Path("/src/fixture"): args.passwords_test, Path("/usr/bin/rex"): args.server_bin})
+    for file in programs.values():
+        check(file.is_file() and os.access(file, os.X_OK) and file.stat().st_uid == uid and not file.stat().st_mode & 0o6022,
+              f"Expected a private executable owned by the current user at {file}.")
+    check(not args.passwords_test.samefile(args.desktop_dir / "olo-passwords"), "Specify the Passwords test executable from a separate export.")
+    out = args.out.absolute()
+    out.mkdir(mode=0o700)
+    with tempfile.TemporaryDirectory(dir="/var/tmp", prefix="olo-vault-") as name:
+        root = Path(name)
+        for child in ("home", "tmp", "run", "data", "config", "cache", "state"):
+            (root / child).mkdir(mode=0o700)
+        (root / "passwd").write_text(f"tester:x:{uid}:{os.getgid()}:Tester:/work/home:/bin/bash\n")
+        cmd = ["/usr/bin/bwrap", "--die-with-parent", "--unshare-all", "--new-session",
+               "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--dir", "/var/tmp",
+               "--dir", f"/run/user/{uid}", "--bind", root, "/work", "--bind", out, OUT,
+               "--ro-bind", root / "passwd", "/etc/passwd", "--symlink", "usr/bin", "/bin"]
+        for path in ("/usr/lib", "/usr/lib64", "/usr/share", "/etc/ld.so.cache", "/etc/localtime", "/etc/fonts", "/etc/vulkan", "/etc/os-release"):
+            cmd.extend(["--ro-bind-try", path, path])
+        for lib in ("lib", "lib64"):
+            if Path("/usr", lib).is_dir():
+                cmd.extend(["--symlink", "usr/" + lib, "/" + lib])
+        for exe in ("python3", "env", "bash", "sh", "false", "true", "sleep", "ls", "head", "uname", "dirname", "readlink", "mkdir", "cat", "grep"):
+            path = Path("/usr/bin", exe)
+            programs[path] = path
+        for dst, src in programs.items():
+            cmd.extend(["--ro-bind", src.resolve(strict=True), dst])
+        for script in ("otalk-rex-vault", "otalk_vault_ui.py", "otalk", "otalk-rex", "tsession", "tsession-paths", "dev-build"):
+            cmd.extend(["--ro-bind", ROOT / "tools/dev" / script, RUN.parent / script])
+        for path in ("data", ".claude/skills/otalk", "crates/otalk-tools/tests/hours.jsonl"):
+            cmd.extend(["--ro-bind", ROOT / path, Path("/src", path)])
+        for version in range(1, 5):
+            path = Path("crates/otalk-examples/history", f"rex-v{version}")
+            cmd.extend(["--ro-bind", ROOT / path, Path("/src") / path])
+        cmd.extend(["--chdir", "/work", "--", "/usr/bin/python3", "-IB", RUN, "inside"])
+        env = dict(HOME="/work/home", LANG="C.UTF-8", PATH="/target/debug:/usr/bin:/bin", SHELL="/bin/bash",
+                   TMPDIR="/work/tmp", XDG_RUNTIME_DIR="/work/run", XDG_STATE_HOME="/work/state",
+                   XDG_CONFIG_HOME="/work/config", XDG_CACHE_HOME="/work/cache", XDG_DATA_HOME="/work/data",
+                   OLO_REX_AGENTS_DIR="/work/agents", OLO_KEYCHAIN_SOCKET="/work/keychain.sock", OLO_DATA="/src/data",
+                   OLO_POOL_PORT="0", OLO_POOL_PROXY_PORT="0", REX_SERVER_SOCKET=ENDPOINT, DBUS_SYSTEM_BUS_ADDRESS="unix:path=/work/no-bus",
+                   CARGO_TARGET_DIR="/target", TSESSION_TREE_ONLY="1", OLO_OTALK_EXTERNAL_REX="1",
+                   OLO_NO_SOUND="1", OLO_LANGUAGE="en", OLO_SECRETS_KEYFILE="/work/secrets.key", OLO_SECRETS_SERVE="1",
+                   OLO_SECRETS_STORE="/work/secrets.store", OLO_1PASSWORD_DATA="/work/absent", OLO_1PASSWORD_SOCKET="/work/absent",
+                   OLO_PAM_CONFDIR="/work/pam", OLO_PAM_SERVICE="private")
+        with subprocess.Popen(cmd, env=env, stdin=subprocess.DEVNULL) as child:
+            try:
+                check(child.wait(timeout=480) == 0, f"The private vault check failed. See {out}.")
+            finally:
+                if child.poll() is None:
+                    child.kill()
+                    child.wait(timeout=10)
+
+
+def terminal(name):
+    """Read only from a process descended from this server's terminal."""
+    check(name in ("Studio", "Private") and os.environ.get("REX_BLOCK"), "Expected a private Rex terminal.")
+    bridge = Path(os.environ["XDG_STATE_HOME"]) / "olo/rex/bin/olo"
+    samples = dict(runpy.run_path(str(UI))["SAMPLES"])
+
+    def query(*args):
+        return subprocess.run([bridge, "vault", *args], capture_output=True, stdin=subprocess.DEVNULL, timeout=6)
+
+    with socket.socket(socket.AF_UNIX) as listener:
+        listener.bind("/work/" + name)
+        listener.listen()
+        listener.settimeout(480)
+        while True:
+            link, _ = listener.accept()
+            with link:
+                link.settimeout(10)
+                replacement = link.makefile("rb").readline(128).rstrip(b"\n")
+                try:
+                    result = query("list")
+                    records = json.loads(result.stdout) if not result.returncode else []
+                    rows = {}
+                    for entry in records:
+                        read = query("read", entry["id"])
+                        label = entry["name"]
+                        check(label not in rows and read.returncode == 0 and read.stdout, "An entry had no readable value.")
+                        if label in samples:
+                            rows[label] = "custom" if read.stdout == samples[label].encode() else "changed"
+                        else:
+                            rows[label] = ("rotated" if read.stdout == replacement else
+                                           "original" if read.stdout == b"correct horse battery staple" else "changed")
+                    link.sendall(json.dumps(rows if result.returncode == 0 else None).encode() + b"\n")
+                except (FileNotFoundError, subprocess.TimeoutExpired):
+                    link.sendall(b"null\n")
+
+
+class Exercise:
+    def __init__(self):
+        self.tools = runpy.run_path(str(RUN.parent / "otalk-rex"))
+        DESK.mkdir(mode=0o700)
+        self.s = self.tools["Desktop"](DESK, argparse.Namespace(client_case=[]))
+        self.s.pid = None
+        self.s.env.update(REX_SERVER_SOCKET=ENDPOINT, OLO_TEST_REX_PROFILE=str(self.s.profile), OLO_NO_WAYLAND_PROXY="1")
+        self.children = []
+        self.expected = secrets.token_hex(20)
+        self.driver = runpy.run_path(str(UI))
+
+    def start(self, command, **extra):
+        process = subprocess.Popen(command, env=dict(self.env, **extra), stdin=subprocess.DEVNULL,
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.children.append(process)
+        return process
+
+    def upgrades(self):
+        """Check a direct update from each Rex package that predates the vault."""
+        latest = ROOT / "data/otalk/apps/rex"
+        target = json.loads((latest / "manifest.json").read_bytes())["version"]
+        for version in range(1, 5):
+            profile = DESK / f"upgrade-{version}"
+            command = (self.s.program, "--profile", profile)
+            old = ROOT / "crates/otalk-examples/history" / f"rex-v{version}"
+            self.s.run(*command, "install", old)
+            before = json.loads(self.s.run(*command, "status", "rex"))
+            self.s.run(*command, "update", latest)
+            after = json.loads(self.s.run(*command, "status", "rex"))
+            check(before["version"] == version and after["version"] == target and before["revision"] != after["revision"]
+                  and not any(profile.rglob("secrets.vault")), f"The direct update from Rex {version} failed.")
+            with (OUT / "upgrades.jsonl").open("a") as proof:
+                print(json.dumps(dict(previous=version, latest=target)), file=proof)
+
+    def setup(self):
+        self.upgrades()
+        Path("/work/pam").mkdir()
+        Path("/work/pam/private").write_text("auth required pam_permit.so\naccount required pam_permit.so\n")
+        self.s.cli("demo", "rex", "--no-open")
+        self.s.kit("start", "2560x1600", "--owner", os.getpid(), "--scale", 1, "--session")
+        display = self.s.desktop()
+        check(display["OLO_SESSION"] == "1" and int(display["OLO_SESSION_PID"]) > 1
+              and display["DBUS_SESSION_BUS_ADDRESS"] == f"unix:path={DESK}/desks/{self.s.name}/bus"
+              and Path(display["XDG_RUNTIME_DIR"]) == DESK / "run"
+              and Path(display["HOME"]) == DESK / "desks" / self.s.name / "home"
+              and display["OLO_POOL_PORT"] == "0", "The desktop is not isolated.")
+        self.s.private_socket()
+        self.s.env["OLO_REX_MANAGE_SOCK"] = display["OLO_REX_MANAGE_SOCK"]
+        self.env = dict(self.s.env, **{k: v for k, v in display.items() if isinstance(v, str)})
+        self.env.update(REX_SERVER_SOCKET=ENDPOINT, OLO_KEYCHAIN_SOCKET="/work/keychain.sock", OLO_PASSWORDS_KEYFILE="/work/passwords.key",
+                        OLO_TEST_REX_PROFILE=str(self.s.profile), OLO_WORDS_SEEN="/work/vault-words", OLO_WORDS_UNSEEN="/work/vault-unseen")
+        self.env.pop("OLO_REX_LINK_LOCAL", None)
+        self.start([BIN / "olo-secrets"])
+        wait("the private keyring", lambda: json.loads((DESK / "run/olo-secrets.json").read_bytes())["serving"])
+        self.file = Path(display["XDG_CONFIG_HOME"]) / "olo/passwords.vault"
+        self.file.parent.mkdir(parents=True, exist_ok=True)
+        test = subprocess.run(["/src/fixture", "--exact", "vault::tests::fixture", "--ignored"],
+                              env=dict(self.env, OLO_FIXTURE_VAULT=str(self.file), OLO_FIXTURE_KEY="/work/passwords.key"),
+                              stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
+        check(not test.returncode and self.file.is_file() and Path("/work/passwords.key").is_file(),
+              "The Passwords test export could not write its synthetic fixture.")
+        self.passwords = self.start([BIN / "olo-passwords"])
+        self.click("Keep Only on This Computer")
+        wait("the synthetic Passwords list", lambda: self.node("Build server"))
+        self.invoke("close")
+        self.start_server()
+        self.open()
+
+    def start_server(self):
+        self.server = self.start([*self.tools["REX"], "server", "run", "--listen", ENDPOINT, "--restore=false", "--state-dir", "/work/rex-state"])
+        wait("the private Rex server", lambda: Path("/work/rex.sock").is_socket() and self.server.poll() is None)
+        for name in ("Studio", "Private"):
+            Path("/work", name).unlink(missing_ok=True)
+            options = dict(command=["/usr/bin/python3", "-IB", str(RUN), "terminal", name],
+                           shell="none", interactive=False, cwd="/work", exit={"on_completion": False})
+            layout = dict(block=dict(flavor="com.superlogical.terminal.shell", options=options))
+            self.tools["rpc"]("session.create", label=name, initial_windows=[dict(layout=layout)])
+            wait("Rex terminal " + name, Path("/work", name).is_socket)
+
+    def open(self):
+        self.client = self.start([BIN / "otalk", "--profile", self.s.profile, "open", "rex"])
+        self.s.pid = self.client.pid
+        wait("the OTalk workspace", lambda: any(w.get("content") for w in self.s.windows()))
+        self.ui = self.driver["VaultUi"](self.s, OUT)
+        self.ui.open()
+
+    def menu(self, **request):
+        previous, self.s.pid = self.s.pid, self.passwords.pid
+        try:
+            return self.s.menu(**request)
+        finally:
+            self.s.pid = previous
+
+    def invoke(self, command):
+        check(self.menu(invoke=command)["ok"], f"Passwords could not {command}.")
+
+    def node(self, text):
+        for tree in self.menu(tree=True):
+            if tree["active"]:
+                for node in tree["nodes"]:
+                    name = node.get("name", "")
+                    if not node.get("offscreen") and (name == text or name.startswith(text + "  ")):
+                        return tree, node
+
+    def click(self, text):
+        # A control tree can arrive before the first frame has settled
+        # or while the dialog is still moving into focus.
+        def ready():
+            window = self.focused()
+            target = self.node(text) if window else None
+            if target and target[0]["surface"] == window["surface"] and target[1].get("enabled"):
+                return window["content"], target[1]
+
+        box, node = wait("Passwords control " + text, ready)
+        self.s.kit("click", box["x"] + node["x"] + node["width"] / 2, box["y"] + node["y"] + node["height"] / 2)
+
+    def focused(self):
+        return next((w for w in self.s.screen() if w.get("pid") == self.passwords.pid and w.get("focused")
+                     and w.get("content") and not w.get("settling")), None)
+
+    def link(self, query, remember=False):
+        self.ui.linked(query)
+        window = wait("the private Passwords approval", self.focused)
+        box = window["content"]
+        check(window["title"] == "Passwords" and box["height"] < 270
+              and not any(t["nodes"] for t in self.menu(tree=True) if t.get("surface") == window["surface"]),
+              "Expected a native Passwords question with no agent controls.")
+        if remember:
+            self.s.kit("click", box["x"] + box["width"] - 171, box["y"] + box["height"] - 32)
+        else:
+            self.s.kit("key", 28)  # Return must decline a request.
+        wait("return from Passwords", lambda: not self.focused())
+        if remember:
+            self.ui.added()
+        else:
+            self.ui.cancelled()
+
+    def lock_during_review(self):
+        # app_server covers the display first. Wait for olo-lock to put
+        # its panel on that uniform background before sending any keys.
+        def panel():
+            frame = self.tools["DEV"]["save_frame"](self.s, DESK / "lock.png", box=(1040, 700, 1520, 1000))
+            return any(low != high for low, high in frame.getextrema())
+
+        self.ui.stale()
+        self.s.ipc("lock")
+        wait("the desktop to lock", lambda: self.s.ipc("power_status")["status"]["locked"])
+        wait("the screen lock panel", panel)
+        self.s.kit("key", 45)
+        self.s.kit("key", 28)
+        wait("the desktop to unlock", lambda: not self.s.ipc("power_status")["status"]["locked"])
+        self.ui.stale_result()
+        check(self.start([BIN / "olo-passwords"]).wait(timeout=10) == 0, "Passwords did not reopen.")
+        wait("the Passwords lock panel", lambda: self.focused() and self.node("Unlock"))
+        self.s.kit("key", 45)
+
+        def ready():
+            window, panel = self.focused(), self.node("Unlock")
+            return window and panel and panel[0]["surface"] == window["surface"] and panel[1].get("enabled")
+
+        wait("Passwords to accept the edit", ready)
+        self.s.kit("key", 28)
+        wait("the unlocked Passwords list", lambda: self.node("Build server"))
+        self.invoke("close")
+
+    def change(self, delete=False):
+        check(self.start([BIN / "olo-passwords"]).wait(timeout=10) == 0, "Passwords did not reopen.")
+        w = wait("Passwords", self.focused)
+        self.s.ipc("place", id=w["id"], frame=dict(w["frame"], x=70, y=74, width=1280, height=1020))
+        wait("the Passwords editor to fit", lambda: (self.focused() or {}).get("content", {}).get("height", 0) >= 920)
+        self.click("Staging database" if delete else "Build server")
+        stamp = self.file.stat().st_mtime_ns
+        if delete:
+            self.invoke("delete")
+            self.click("Delete")
+        else:
+            self.invoke("edit")
+            self.click("Password")
+            self.s.kit("key", 29, 30)
+            self.s.ipc("insert_text", text=self.expected)
+            self.click("Save")
+        wait("Passwords to save the edit", lambda: self.file.stat().st_mtime_ns != stamp)
+        self.invoke("close")
+
+    def read(self, terminal):
+        with socket.socket(socket.AF_UNIX) as link:
+            link.settimeout(12)
+            link.connect("/work/" + terminal)
+            link.sendall(self.expected.encode() + b"\n")
+            return json.loads(link.makefile("rb").readline(32768))
+
+    def expect(self, label, studio, private):
+        expected = [studio, private]
+
+        def matches():
+            return [self.read(name) for name in ("Studio", "Private")] == expected
+
+        wait(label, matches)
+        with (OUT / "observations.jsonl").open("a") as evidence:
+            print(json.dumps(dict(step=label, studio=len(studio), private=len(private))), file=evidence)
+
+    def restore_older_copy(self, entries):
+        """Restore both encrypted files while the host still has the newer grants."""
+        self.client.terminate()
+        self.client.wait(timeout=10)
+        [owner] = (self.s.profile / "rex/terminal/secrets-vault").iterdir()
+        check(owner.resolve().is_relative_to(DESK) and not owner.is_symlink(), "Expected the private test vault.")
+        paths = [owner / name for name in ("secrets.vault", "latest.vault")]
+        check(all(p.is_file() and not p.is_symlink() and p.stat().st_mode & 0o777 == 0o600 for p in paths), "Expected two private files.")
+        backup = [p.read_bytes() for p in paths]
+        self.open()
+        self.ui.pause()
+        self.expect("empty copies after pausing", {}, {})
+        self.ui.resume()
+        self.expect("explicit resume", entries, entries)
+        self.client.terminate()
+        self.client.wait(timeout=10)
+        for path, earlier in zip(paths, backup):
+            check(path.read_bytes() != earlier, "The newer vault did not commit.")
+            path.write_bytes(earlier)
+        self.open()
+        self.expect("restored desktop withdrew the divergent host copy", {}, {})
+        self.ui.resume()
+        self.expect("reviewed access after restoring the vault", entries, entries)
+
+    def exercise(self):
+        self.setup()
+        entries = {name: "custom" for name, _ in self.driver["SAMPLES"]}
+        self.ui.bulk()
+        self.lock_during_review()
+        self.ui.share()
+        self.expect("custom entries in Studio alone", entries, {})
+        # A renamed session keeps its existing grants. A review still on
+        # screen must close, so the person can see the current label.
+        self.ui.stale()
+        [session] = [s for s in self.tools["sessions"]() if s["label"] == "Studio"]
+        self.tools["rpc"]("session.set_label", session_id=session["session_id"], label="Studio Work")
+        self.ui.stale_result()
+        self.expect("same session after rename", entries, {})
+        self.link("Work")
+        self.expect("link cancelled", entries, {})
+        self.link("Work", remember=True)
+        self.expect("links still private by default", entries, {})
+        self.client.terminate()
+        self.client.wait(timeout=10)
+        self.open()
+        self.ui.linked("Bank")
+        self.ui.added()
+        self.expect("remembered link still private after reopening", entries, {})
+        self.ui.revoke_link_permission()
+        self.link("Mail")
+        self.expect("new approval required after revocation", entries, {})
+        self.ui.grant_check()
+        entries.update(dict.fromkeys(LINKED, "original"))
+        self.expect("whole-host grant", entries, entries)
+        self.restore_older_copy(entries)
+        self.ui.pause()
+        self.expect("paused before a Passwords change", {}, {})
+        self.ui.resume_review()
+        self.change()
+        self.ui.resume_changed()
+        self.expect("the changed source invalidated the pending review", {}, {})
+        self.ui.resume()
+        entries["Build server"] = "rotated"
+        self.expect("rotated field", entries, entries)
+        self.client.terminate()
+        self.client.wait(timeout=10)
+        self.change(delete=True)
+        self.expect("authorized offline reads", entries, entries)
+        self.open()
+        del entries["Staging database"]
+        self.expect("deleted source removed after reconnect", entries, entries)
+        self.server.terminate()
+        self.server.wait(timeout=10)
+        self.ui.revoke()
+        self.start_server()
+        self.expect("online and empty after offline revocation", {}, {})
+        self.ui.personal()
+
+    def close(self):
+        for process in reversed(self.children):
+            if process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=4)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait(timeout=4)
+        if (DESK / "desks" / self.s.name / "env.json").exists():
+            self.s.kit("stop")
+
+
+def main():
+    if Path(__file__).resolve() != RUN:
+        sandbox()
+        print("Rex Secrets Vault passed both private terminal checks.")
+        return
+    check(Path.cwd() == Path("/work") and os.environ.get("REX_SERVER_SOCKET") == ENDPOINT
+          and not Path("/home").exists() and not Path("/run/dbus/system_bus_socket").exists()
+          and not Path("/sys/class/net").exists() and os.environ.get("OLO_POOL_PORT") == "0",
+          "These commands need the private desktop.")
+    if sys.argv[1:2] == ["terminal"]:
+        terminal(sys.argv[2])
+        return
+    check(sys.argv[1:] == ["inside"], "Unknown private check.")
+    exercise = Exercise()
+    try:
+        exercise.exercise()
+    except Exception:
+        with contextlib.suppress(Exception):
+            exercise.s.kit("shot", OUT / "failure.png")
+        raise
+    finally:
+        exercise.close()
+
+
+if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+    try:
+        main()
+    except (OSError, ValueError, RuntimeError, AssertionError, subprocess.SubprocessError) as error:
+        sys.exit(f"Rex vault check failed. {error}")

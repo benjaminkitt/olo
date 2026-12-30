@@ -262,7 +262,7 @@ pub(super) fn session_color(n: &Node) -> String {
 
 impl Description {
     pub(super) fn read(n: &Node) -> Result<Self, String> {
-        children(n, &["Navigator", "WorkspaceArea", "StatusLine", "AppMenu", "KeyBindings", "CommandBrowser", "PreferenceBook", "ReportBook", "PaneContent", "RexSessionColor"])?;
+        children(n, &["Navigator", "RexVault", "WorkspaceArea", "StatusLine", "AppMenu", "KeyBindings", "CommandBrowser", "PreferenceBook", "ReportBook", "PaneContent", "RexSessionColor"])?;
         if let Some(request) = optional(n, "RexSessionColor")? {
             children(request, &[])?;
             let (key, color) = (request.string("session"), request.string("color"));
@@ -280,9 +280,16 @@ impl Description {
                 return Err("Use a display panel with buttons or terminal sheets in the setup pane.".into());
             }
         }
+        let mut rail = optional(n, "Navigator")?.map(navigator).transpose()?;
+        if let Some(vault) = optional(n, "RexVault")? {
+            let layout = super::platform::rex_vault(vault)?;
+            if let Some(rail) = &mut rail {
+                rail.set_vault(layout);
+            }
+        }
         let layout = TerminalLayout {
             resume: text(n, "resume"),
-            navigator: optional(n, "Navigator")?.map(navigator).transpose()?,
+            navigator: rail,
             panes: area(one(n, "WorkspaceArea")?)?,
             status: optional(n, "StatusLine")?.map(status).transpose()?,
             menus: n.children.iter().filter(|c| c.kind == "AppMenu").map(menu).collect::<Result<_, _>>()?,

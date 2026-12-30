@@ -424,7 +424,17 @@ impl Prefs {
         if panels.is_empty() && files.is_empty() {
             self.open_launcher(None);
         }
-        for p in &panels {
+        for (index, p) in panels.iter().enumerate() {
+            // Raising a panel requests an asynchronous activation token.
+            // When the last request opens a child, that token can arrive
+            // after the child opens and take the keyboard back.
+            if index + 1 == panels.len()
+                && let Some(panel) = Panel::from_arg(p)
+                && ((panel == Panel::Rex && tab.as_deref().is_some_and(rex::opens_window)) || (panel == Panel::Integrations && add_imap))
+                && self.window_of(panel).is_some()
+            {
+                continue;
+            }
             self.open(p);
         }
         // A tab alone: the panel opens on it (Deskbar's Ethernet menu:

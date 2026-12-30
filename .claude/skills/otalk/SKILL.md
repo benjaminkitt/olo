@@ -77,6 +77,15 @@ app that holds the records. Choose the row naming the caller. For
 example, in Hours the Billing row controls what Hours can read on
 Billing's behalf. See `guide data` for field limits.
 
+Secrets Vault separates opening a vault, linking fields and sharing.
+**Always Allow** for a vault covers that installed app across windows.
+In Passwords, **Always Allow** skips the link question only for fields
+the person selects in that app and profile. Revoking that choice leaves
+existing links and host access intact. Only the person can select fields
+or grant access to a Rex host or session. **Always** sets the lifetime
+of a grant. Use example entries to check the layout. Never open the
+person’s vault, choose fields or approve a request to test a draft.
+
 ## Resolve an app update
 
 Use only this workflow for an update question. Run
@@ -103,11 +112,12 @@ The proposal provides context. Only the person's words settle a choice.
 Ask about anything still open and wait for their answer.
 
 Recheck the pending request and version. Preserve unrelated changes.
-Use `update_plan` with `submit: false` and inspect its checks and
-preview. Each version opens at its declared size. If a change appears
-after an action, include an `example` with the same steps for both
-versions. Use synthetic values. Check both views, then include the
-same example in the submission so Compare opens there.
+Use `update_plan` with `submit: false`. Inspect the checks and both
+previews. By default each version opens at its declared size. To show
+a later screen in Compare, put synthetic actions in the `example.steps`
+array. See the Tables example in `guide update` for a `Choices` control.
+Test the steps on both sides and reuse the example when you submit.
+
 Check `new_access` for permission changes. If needed, `update_info`
 can read the manifest's declarations without exposing personal grants.
 Ask again if a new tradeoff appears. Submit only a valid
@@ -175,6 +185,34 @@ chooses the color roles. For menu and border only, set
 `accent` also changes focus rings. Use `guide rex` to simulate sessions
 and test Reset without connecting. For DeskCalc’s result menu, see
 `guide calculator` for a checked example using `result-commands`.
+
+For Secrets Vault in Rex 5, read `vault.otalk` first. Use `// @replace`
+on `vault-plan` to change its command list, columns or sharing durations.
+Put `"select-all"`, `"invert"` or `"select-none"` in `commands` to add
+selection buttons. The app’s loop gives each button a stable ID.
+One replacement can change both `commands` and `minutes`. Replace
+`workspace-vault` to rearrange sections or move the sidebar button.
+Keep `VaultNavigation(pages: vaultTabs(), id: "vault-pages")` there.
+For tab changes, replace `vault-tabs` and check the resulting order
+with `screen.names("VaultPage")`. Keep `"entries"` once. Entries opens
+first wherever you put its tab. Each other tab needs a matching
+command in `vault-plan`. See `guide VaultNavigation`.
+
+`VaultLink` opens or raises the profile’s separate Secrets Vault window.
+In Sessions its button follows Add Host and wraps onto a second line
+when needed. Set `position: "top"` to move it above the list selectors.
+Keep its `nav-vault` ID. The vault fits the columns offered by `vaultPlan()`
+to its own window, independently of the terminal’s width.
+Keep the controls for reviewing and revoking access. Use the
+`vault:open` example in `guide rex` for the vault controls. To compare
+the sidebar beside a terminal, send `vault:close` then `sessions` to
+`workspace`. Try 780 and 360 points to check wrapping. Check the proposed edge
+with `screen.names("VaultLink")`. Saved checks can use
+`screen.names("VaultAction")` and `screen.names("VaultDuration")`
+to verify the command and preset order. `VaultDuration` is a check
+role. Use `guide VaultLifetime` for the control. For another app,
+use `VaultModel` from `guide models`. Keep entry names and values
+out of app state, example steps, recorded effects and replies.
 
 In a saved check use `type("3-8")` to enter text in the focused field
 and `press("Enter")` to send a key. A preview uses `fill` with the
@@ -391,14 +429,19 @@ Both versions start with empty records. Stop as soon as the new button
 or message appears. Keep any steps that try the new button in
 `preview.draft_steps`. Omit secret fields and personal data. When the
 change relies on the app’s sample records, leave out `example` and
-explain what to try in the summary.
+explain what to try in the summary. The built-in Rex vault preview
+uses inactive labels and loads no records. Include its `vault:open`
+step in `example.steps` to show changes to the vault.
 
 When the person asks how to switch off a layer, give the direct
 route. Right-click the window’s title tab and choose **Change App ▸
 Manage Layers…** (**Change Game** for a game). Select the layer by
 its display name, choose **Disable**, review what stays on, then
 choose **Check** and **Apply**. Use **Enable** to bring it back.
-This works without asking an agent to edit the app again.
+If **Enable** shows an older version, **Ask an Agent…** opens a
+request to adapt the feature. See `guide layers` for that ordinary
+change request. The person still reviews the draft and decides
+whether to turn the feature on.
 
 ```jsonl
 {"version":1,"id":"answer","op":"reply","app":"$app","base":"$base","request":"$request","draft":"$draft","summary":"The counter’s total now has a stable control ID."}

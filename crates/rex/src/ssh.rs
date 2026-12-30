@@ -2659,6 +2659,17 @@ impl SshSessionPool {
         self.exec_io_kind(target, askpass, command, ExecKind::Command, false).await
     }
 
+    /// Open a command stream only on an existing, authenticated connection
+    /// to the same SSH account and key as the active Rex control connection.
+    pub async fn exec_io_connected(&self, target: &SshTarget, expected: &Verified, command: &str) -> Result<Pin<Box<dyn AsyncReadWrite + Send>>, RexError> {
+        let (mut channel, handle) = self.session_with_handle_timeout(target, None, SSH_OPEN_TIMEOUT, false).await?;
+        if handle.verified.as_ref() != Some(expected) {
+            return Err(RexError::SshRefused("The active SSH connection changed.".into()));
+        }
+        channel.exec_and_confirm(command, SSH_OPEN_TIMEOUT, "remote SSH server refused exec").await?;
+        Ok(channel.into_exec_stream(ExecKind::Command))
+    }
+
     async fn exec_io_kind(
         &self,
         target: &SshTarget,

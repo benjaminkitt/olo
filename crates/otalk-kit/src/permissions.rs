@@ -15,7 +15,7 @@ use std::sync::{Arc, Weak};
 mod tests;
 
 pub(crate) struct Access {
-    owner: crate::drafts::Owner,
+    owner: Option<crate::drafts::Owner>,
     app: String,
     host: Arc<dyn TrustedHost>,
     options: Vec<Permission>,
@@ -55,7 +55,16 @@ pub(crate) enum Msg {
 }
 
 pub(crate) fn open(title: &str, host: Arc<dyn TrustedHost>, owner: crate::drafts::Owner, parent: Option<olo_kit::WindowId>, remembered: RememberedAccess) -> WindowHandle<Access> {
-    let spec = WindowOptions { fixed: true, ..WindowOptions::new(format!("{title} · {}", tr!("Access")), 480., 1.).dialog().fits_content().restore_key("otalk-access") };
+    panel(title, host, Some(owner), parent, remembered)
+}
+
+pub(crate) fn open_for_vault(title: &str, host: Arc<dyn TrustedHost>, parent: olo_kit::WindowId, remembered: RememberedAccess) -> WindowHandle<Access> {
+    panel(title, host, None, Some(parent), remembered)
+}
+
+fn panel(title: &str, host: Arc<dyn TrustedHost>, owner: Option<crate::drafts::Owner>, parent: Option<olo_kit::WindowId>, remembered: RememberedAccess) -> WindowHandle<Access> {
+    let spec = WindowOptions { fixed: true, ..WindowOptions::new(format!("{title} · {}", tr!("Access")), 480., 1.).dialog().fits_content() };
+    let spec = if owner.is_some() { spec.restore_key("otalk-access") } else { spec.closes_with_parent() };
     let app = title.to_owned();
     let build = move |cx: &mut Cx<Access>| {
         let mut access = Access {
@@ -85,6 +94,9 @@ pub(crate) fn open(title: &str, host: Arc<dyn TrustedHost>, owner: crate::drafts
 }
 
 fn grant_label(key: &str, label: &str) -> String {
+    if key == "passwords:link-selected" {
+        return tr!("Link the Passwords fields I select").to_owned();
+    }
     // Connection labels contain a destination and a fingerprint. Keep
     // them out of the word catalog as well as the agent tree.
     if key.starts_with("rdp:v1:view:") {
@@ -210,6 +222,8 @@ impl Access {
             tr!("Olo will disconnect sessions using this permission and ask again next time.")
         } else if grant.key.starts_with("rex:open:") {
             tr!("Olo will ask before opening this tool again. Existing windows stay open.")
+        } else if grant.key == "passwords:link-selected" {
+            tr!("Passwords will ask again the next time you link fields. Existing links and host access stay as they are.")
         } else if grant.key == "activity:live" {
             tr!("Olo will stop live monitoring and close the process inspectors.")
         } else if grant.key == "capture:preview" {
@@ -316,7 +330,7 @@ impl View for Access {
     }
 
     fn save_state(&mut self, _: &mut Cx<Self>) -> Option<String> {
-        serde_json::to_string(&crate::drafts::Panel::Access(self.owner)).ok()
+        serde_json::to_string(&crate::drafts::Panel::Access(self.owner?)).ok()
     }
 
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {

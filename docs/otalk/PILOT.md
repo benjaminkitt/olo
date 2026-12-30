@@ -312,8 +312,8 @@ disappears, refresh the inputs and select it again.
 
 Click **Record**. If the meter shows **Clip**, lower **Input gain** and
 click **Clear Clipping**. **Pause** and **Resume** skip a break. **Stop**
-adds the take as a track. Each take can hold 256 MiB. Recording is disabled
-on test desktops.
+adds the take as a track. Recording stops at 256 MiB per take, about
+46 minutes in mono or 23 in stereo. Recording is disabled on test desktops.
 
 Drag across a passage and press Space to hear it. Use **Edit ▸ Trim to
 Selection** to keep that passage. To add another voice, click where it
@@ -324,7 +324,9 @@ should start and choose **File ▸ Add Audio Track…**. Balance the tracks in
 **File ▸ Export Audio…** writes the mix as WAV, FLAC, MP3, Ogg, AAC or M4A.
 Choose **Selection only** for an excerpt. M4A preserves the exact length.
 Raw AAC adds encoder padding. Compressed formats need libsndfile or
-libfdk-aac.
+libfdk-aac. A rendered mix can hold 134,217,728 frames, about 46 minutes
+at 48 kHz. For a longer project, export one selection at a time.
+Earlier versions can’t reopen a project with a take larger than 256 MiB.
 
 **Sound ▸ Transcribe…** needs a local Whisper GGML model and audio at 8 kHz
 or higher. Pick the model for each job. Click a phrase in **Transcript** to
@@ -403,7 +405,9 @@ Stopping leaves completed copies in place. If an input changes while
 you're reviewing the preview, compare the folders again before copying.
 
 Confirm writes with **Apply…** and **Apply Changes**. Compare keeps a
-backup beside each file it replaces. **File ▸ Save Comparison…** saves
+backup beside each file it replaces. Later scans show these copies as
+**Backup** and skip them during synchronization. Rename a backup to
+include it in the next comparison. **File ▸ Save Comparison…** saves
 paths and settings in an `.olocompare` file. Reopen it with
 **Open Comparison…**. If a file changes while you have edits or Redo
 steps, save a copy before refreshing to keep your version.
@@ -496,8 +500,14 @@ one-pixel pencil and sets nearest-neighbor resizing.
 **File ▸ Save** keeps layers, masks and editable text in `.olopaint`.
 **File ▸ Export Image…** combines visible layers. Paint opens and exports
 PNG, JPEG, WebP, TIFF, BMP and GIF. It opens files up to 48 MiB.
-The limit is 4,096 pixels per side. Up to 16 layers and their masks
-share 32 MiB of pixels, counted in 64 × 64 tiles.
+Each side can be up to 4,096 pixels. A canvas can have up to 2,048
+tiles of 64 × 64 pixels. Paint allows up to 16 layers and up to 6,144
+tile positions across the layers and their masks.
+
+A 3,840 × 2,160 photo uses 2,040 positions. You can add a transparent
+layer for annotations and a mask. Paint shares tiles that are entirely
+clear, white or black. Other tiles share a 36 MiB budget. Paint counts
+a duplicated layer separately because the file stores both copies.
 
 The **Ink and wash** OTalk layer extends `brush-plan`. Its **Broad wash**
 preset selects a 49 px airbrush.
@@ -538,6 +548,25 @@ Choose **Hosts ▸ Add Host…** to add another computer. Select a remote
 host before choosing **Hosts ▸ Set Up This Host’s Account…**.
 **View ▸ Host Tools** opens the tools in this OTalk profile. The
 separate Rex client can stay closed.
+
+Choose **Secrets Vault** beside or below **Add Host…**. Rex opens
+one vault window for the profile. Press Ctrl+Tab to switch between
+Entries, Access, Host Sync and History. In a small window a menu
+replaces the tabs.
+
+**New Secret…** stores a private entry. **Add from Passwords…** links fields you select
+in Olo Passwords. **Always Allow** skips the link question next time.
+You still select the fields. To share entries, select multiple rows,
+right-click and choose **Share…**. Choose one session, all sessions on a host or
+all trusted hosts, then choose a duration or **Always**. Review the
+destination before approving. Adding an entry alone gives no terminal
+access.
+
+Check **Host Sync** before disconnecting. A synced host can supply
+approved entries while your desktop is offline. Expiration works
+offline too. Revoking or changing an entry takes effect on a disconnected
+host when it next syncs. See [the Rex vault guide](rex/README.md#secrets-vault)
+for restart options and how to check access.
 
 **Get Started** walks through appearance, agent integration, importing
 settings and pairing. Close saves your place. Next never grants access,
@@ -887,6 +916,13 @@ The Results tab lists changed layers it skipped. To check one, enable
 it in Manage Layers and choose **Check**. You can discard the draft
 after checking if you want the layer to stay off.
 
+A feature you left off during an app update may still need work.
+If **Enable** shows the older version, choose **Ask an Agent…**.
+Review the request and edit it before sending. If you already have
+a request, **Resume Request…** opens it. The feature stays off
+until you accept a checked proposal. You can turn it off again
+in **Manage Layers…**.
+
 These two menus need the matching Olo Palette and Deskbar. If either
 menu is missing, focus Hours, open Olo’s **Command Palette**, type “Ask
 for a Change” and choose the command for Hours. You can keep Rex running.
@@ -938,7 +974,9 @@ the terminal. When the agent includes steps, OTalk tries them in
 both versions with sample data. For example, you can see a new
 confirmation after choosing Discard without touching a saved entry.
 **Show Details** lists changed files and checks. **Compare** opens
-both sample windows at the start so you can try the change yourself.
+both windows after the example steps so you can continue from there.
+OTalk fits both windows on the comparison screen. Without an example,
+each window starts with the app’s usual sample data.
 **Accept** applies the reviewed
 change and closes a separate review window. If you started in **Edit
 Source…**, the editor stays open. If the draft changes, review it again.

@@ -45,6 +45,7 @@ app Rex {
 
     state hostFlags: List<Text> = []
     state hostPage = ""
+    state vaultPreview = false
 
     action receiveHosts(event: Text) for line rex.hosts {
         if event == "hosts:close" { hostPage = ""; return }
@@ -66,7 +67,11 @@ app Rex {
         if index >= 0 && index < pages.count { hostPage = pages[index] }
     }
 
-    action receive(event: Text) for lines rex.layout, rex.setup, rex.chrome, rex.hosts, rex.panes, rex.colors, rex.quick, rex.accent {
+    action receive(event: Text) for lines rex.layout, rex.setup, rex.chrome, rex.hosts, rex.panes, rex.colors, rex.quick, rex.accent, rex.vault {
+        if event == "vault:open" || event == "vault:close" {
+            vaultPreview = event == "vault:open"
+            return
+        }
         if event == "session-colors" {
             quickOpen = false
             hostPage = ""
@@ -171,7 +176,7 @@ app Rex {
         if layout.navigation == "focus" { select(previous) } else { select("focus") }
     }
 
-    view for lines rex.layout, rex.focus, rex.chrome, rex.setup, rex.hosts, rex.panes, rex.colors, rex.quick, rex.accent {
+    view for lines rex.layout, rex.focus, rex.chrome, rex.setup, rex.hosts, rex.panes, rex.colors, rex.quick, rex.accent, rex.vault {
         if let chosen = sessionAccent() { sessionWindowStyle(chosen) }
         Commands("View", id: "view") {
             Button(if layout.navigation == "focus" { "Show Sidebar" } else { "Focus" },
@@ -227,6 +232,7 @@ app Rex {
                     PaneContent("setup", id: "guide-pane") { setupPage() }
                 }
                 workspaceNavigator(layout.navigation)
+                workspaceVault(vaultPreview)
                 workspacePanes(layout.tabs, tabsBelow, floatingCorner)
                 if layout.status { workspaceStatus() }
                 workspaceMenus()

@@ -8,6 +8,7 @@ mod playfield;
 pub(crate) mod rows;
 mod stepper;
 pub(crate) mod toggle_matrix;
+mod vault;
 mod workspace;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -514,8 +515,10 @@ fn populate(vm: &mut Vm, m: &mut Machine, views: HashMap<String, Value>) -> Res<
 pub fn close(vm: &mut Vm) -> Res<()> {
     let Some(mut node) = builder(vm)?.stack.pop() else { return stop("The view closed a missing container.") };
     composites::expand(vm, &mut node)?;
-    if node.kind == "Workspace" {
-        workspace::arrange(vm, &mut node)?;
+    match node.kind.as_str() {
+        "Workspace" => workspace::arrange(vm, &mut node)?,
+        "VaultModel" | "RexVault" => vault::check(&node)?,
+        _ => {}
     }
     let b = builder(vm)?;
     if let Some(parent) = b.stack.last_mut() {

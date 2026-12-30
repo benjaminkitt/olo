@@ -1,4 +1,5 @@
 {
+  "spec.rex.vault": "Gegevens in de geheimenkluis blijven privé tot je toegang geeft. Kies één sessie, één host of alle vertrouwde hosts en stel de duur van de toegang in.",
   "spec.rex.hosts": "‘Hosthulpmiddelen’ toont de opties voor de geselecteerde host. ‘Host toevoegen’ legt de stappen uit in je eigen taal en waarschuwt je voordat er een sessie wordt beëindigd.",
   "view.label": "Weergave",
   "session-color.label": "Sessiekleur…",
@@ -288,7 +289,7 @@
   "host-guidance.content.case.10": "Vergelijk de codes op beide apparaten voordat u de uitnodiging accepteert.",
   "host-guidance.content.case.11": "Kies de agent die Olo Rex Client voor SSH-verbindingen gebruikt.",
   "host-guidance.content.case.12": "Sla een ander aanmeldaccount op als afzonderlijke host.",
-  "host-guidance.content.case.13": "Als u een opgeslagen host verwijdert, verbreekt Rex de verbinding en verwijdert het de hostrechten.",
+  "host-guidance.content.case.13": "Als u een adres verwijdert, vervallen de bureaubladrechten. Controleer de toegang tot de kluis in Hostsynchronisatie.",
   "host-guidance.content.case.14": "Een luisterdienst accepteert verbindingen zonder aanmelding. Controleer ‘Toegang tot het apparaat’ voordat u deze server deelt.",
   "host-guidance.content.case.15": "Sommige beleidswijzigingen vereisen een herstart. Controleer eerst de open sessies bij ‘Actieve server’.",
   "host-guidance.content.case.16": "Het apparaatbeleid beperkt de toegang op afstand. Bij ‘Toegang tot het apparaat’ ziet u voor welke diensten dit geldt.",

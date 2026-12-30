@@ -1,6 +1,6 @@
 ---
 name: olo-rex-bridge
-description: Read this before using any `olo` command on a Rex host or handling a `rex-agent://`, `rex-screen://` or `rex://` reference. Send a message with `olo agent tell` and check whether it arrived. Never type into another agent's pane. Use `olo agent` to manage named Rex child tabs running Claude Code, Codex, Antigravity or a command. If the project calls for native subagents, use the current harness even in a Rex terminal. This skill also covers opening links or local pages in the person's browser (`olo open`), file transfers (`olo send`, `olo get`), Olo Passwords (`olo op read`), notifications, the clipboard and graphical apps (`olo screen`).
+description: Read this before using any `olo` command on a Rex host or handling a `rex-agent://`, `rex-screen://` or `rex://` reference. Send a message with `olo agent tell` and check whether it arrived. Never type into another agent's pane. Use `olo agent` to manage named Rex child tabs running Claude Code, Codex, Antigravity or a command. If the project calls for native subagents, use the current harness even in a Rex terminal. This skill also covers opening links or local pages in the person's browser (`olo open`), file transfers (`olo send`, `olo get`), OTalk Secrets Vault (`olo vault`), Olo Passwords (`olo op read`), notifications, the clipboard and graphical apps (`olo screen`).
 ---
 
 # The Olo desktop, from this host
@@ -15,15 +15,13 @@ if it had run here:
 account's own already had that name; the command itself is
 `~/.claude/skills/olo-rex-bridge/olo`.)
 
-It works in a Rex session that is open in Olo's Rex, and only for what
-the person has allowed this host (Olo Rex Client ▸ Preferences… ▸ Hosts):
-a command that isn't allowed fails and says so (status 69, as when no
-Olo desktop is connected: then this host isn't open in Olo's Rex now, so
-say so).
+Desktop commands need a connected Olo desktop and permission for this
+host in Olo Rex Client ▸ Preferences… ▸ Hosts. If a desktop command
+returns status 69, check the connection and permission.
 
-**`olo agent` is the exception: it needs no desktop.** The children of
-your tab are this host's own (below): started, read, answered and
-stopped by this host, whether or not an Olo desktop is connected.
+`olo agent` manages child tabs on this host. `olo vault` reads entries
+that the person shared with this session. Both work while the desktop
+is offline.
 
 ## What is here
 
@@ -34,6 +32,7 @@ stopped by this host, whether or not an Olo desktop is connected.
 | Watch, answer, approve or stop agents in your Rex child tabs | `olo agent watch`, `send`, `approve`, `stop` | Subagents in Rex |
 | Show the person a link, or a page of a server you run here | `olo open URL` | Desktop integration commands |
 | Use a graphical app or a browser yourself | `olo screen …` | Desktop integration commands |
+| Use an entry shared with this session | `olo vault list`, `olo vault read ID` | OTalk Secrets Vault |
 | Read a secret from the person's Olo Passwords | `olo op read op://…` | Desktop integration commands |
 | Move files to or from the desktop; a notification; the clipboard | `olo send`, `olo get`, `olo sync`, `olo notify`, `olo clipboard` | Desktop integration commands |
 | See whether Remote Desktop is on and who is connected; disconnect it or turn it off | `olo remote-desktop status`, `disconnect`, `off` | Desktop integration commands |
@@ -587,6 +586,32 @@ rex do olo.ui -C "$client" -s "$session" -b "$REX_BLOCK" --args '{"request":"{\"
   when its program exits. **Save a Copy…** writes a local `.otpanel`
   file. Opening that file with `olo ui open FILE.otpanel` creates a new
   panel for the calling program.
+
+## OTalk Secrets Vault
+
+Use the vault only for work the person authorized. Run these commands
+inside the Rex session that received access.
+
+- `olo vault list` returns a JSON array with each granted entry's `id`,
+  `name` and `last_read_at`. The time is Unix seconds or `null` if the
+  host has no recent read by this session.
+- Pipe `olo vault read ID` directly to a program that accepts the value
+  on standard input. The command adds no newline and refuses a terminal
+  or file. Never print a value, put it in a command line or include it
+  in a message, transcript or log.
+
+The host checks the calling process and its Rex terminal on every
+request. A session grant covers that session's tabs. A host grant
+covers every session on this host. The person can also grant access
+on every host. Expired entries disappear even while the desktop is
+offline. Changes on the desktop take effect here at the next sync.
+
+By default the host keeps its copy encrypted in memory. After Rex or
+the host restarts, reconnect the desktop to sync again. If an
+administrator enabled the protected service, grants for all sessions
+can resume without the desktop. A grant for one session always ends
+when Rex restarts. If access fails (status 69), tell the person which
+task needs it. `olo op` asks for a separate approval on the desktop.
 
 ## Desktop integration commands
 

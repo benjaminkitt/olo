@@ -6,12 +6,12 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Result, bail, ensure};
 use otalk_lang::Program;
-use otalk_runtime::{InputAction, InputFocus, Node, View};
+use otalk_runtime::{InputAction, InputDraft, InputFocus, Node, View};
 use otalk_sandbox::Runtime;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::{Proposal, StopFlag, host::isolated};
+use crate::{Proposal, Recorder, StopFlag, host::isolated};
 
 /// Test data supplied by the caller. There is no lookup by profile or by window ID.
 /// An in-context caller must project its data through the person's grants first.
@@ -185,19 +185,40 @@ fn perform(app: &mut Runtime, fixture: &Fixture, view: &View, mut action: InputA
 }
 
 pub fn preview_with(program: Arc<Program>, fixture: &Fixture, steps: &[Step], others: &[Arc<Program>], cancel: StopFlag) -> Result<Preview> {
-    replay_with(program, fixture, steps, others, cancel, Replay::Inspect).map(|(_, preview)| preview)
+    replay_with(program, fixture, steps, others, cancel, Replay::Inspect).map(|replay| replay.preview(fixture))
 }
 
 /// A saved example must never send a value to a secret field. A callback
 /// could otherwise include the input in a later diagnostic or effect.
 pub fn preview_example_with(program: Arc<Program>, fixture: &Fixture, steps: &[Step], others: &[Arc<Program>], cancel: StopFlag) -> Result<Preview> {
-    replay_with(program, fixture, steps, others, cancel, Replay::Example).map(|(_, preview)| preview)
+    replay_with(program, fixture, steps, others, cancel, Replay::Example).map(|replay| replay.preview(fixture))
 }
 
 /// Open a fresh comparison at a saved example. The app stays in its
 /// simulated store and file panel after the last step.
 pub fn interactive_example(program: Arc<Program>, fixture: &Fixture, steps: &[Step], others: &[Arc<Program>], cancel: StopFlag) -> Result<Runtime> {
-    replay_with(program, fixture, steps, others, cancel, Replay::Interactive).map(|(app, _)| app)
+    interactive_example_with_effects(program, fixture, steps, others, cancel).map(|(app, _, _)| app)
+}
+
+/// Replay into the same simulated store that will handle later clicks.
+/// Keep the recorder attached so its first subscriber sees the example too.
+pub fn interactive_example_with_effects(program: Arc<Program>, fixture: &Fixture, steps: &[Step], others: &[Arc<Program>], cancel: StopFlag) -> Result<(Runtime, Recorder, Vec<InputDraft>)> {
+    let replay = replay_with(program, fixture, steps, others, cancel, Replay::Interactive)?;
+    Ok((replay.app, replay.recording, replay.drafts))
+}
+
+struct Replayed {
+    app: Runtime,
+    recording: Recorder,
+    drafts: Vec<InputDraft>,
+    view: View,
+    steps: Vec<Step>,
+}
+
+impl Replayed {
+    fn preview(self, fixture: &Fixture) -> Preview {
+        Preview { view: self.view, effects: self.recording.take(), steps: self.steps, width: fixture.width, height: fixture.height }
+    }
 }
 
 enum Replay {
@@ -206,7 +227,7 @@ enum Replay {
     Interactive,
 }
 
-fn replay_with(program: Arc<Program>, fixture: &Fixture, steps: &[Step], others: &[Arc<Program>], cancel: StopFlag, mode: Replay) -> Result<(Runtime, Preview)> {
+fn replay_with(program: Arc<Program>, fixture: &Fixture, steps: &[Step], others: &[Arc<Program>], cancel: StopFlag, mode: Replay) -> Result<Replayed> {
     validate(fixture, steps)?;
     ensure!(!cancel.load(Ordering::Relaxed), "The preview was cancelled.");
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -308,7 +329,8 @@ fn replay_with(program: Arc<Program>, fixture: &Fixture, steps: &[Step], others:
     ensure!(!cancel.load(Ordering::Relaxed), "The preview was cancelled.");
     ensure!(Instant::now() < deadline, "The preview timed out.");
     prepare_controls(&mut view.nodes, true);
-    Ok((app, Preview { view, effects: recording.take(), steps: inputs, width: fixture.width, height: fixture.height }))
+    let drafts = if matches!(mode, Replay::Interactive) { focus.into_drafts() } else { vec![] };
+    Ok(Replayed { app, recording, drafts, view, steps: inputs })
 }
 
 /// Evaluate setting ranges and effect text in the same clean environment as a check.

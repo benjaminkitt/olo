@@ -2,6 +2,19 @@
 //! mounting an editor. Only drawing instructions survive this conversion.
 //! There are no callbacks, document handles or service requests in a sample.
 
+mod compare;
+mod databases;
+mod draw;
+mod fontbook;
+mod inspectors;
+mod paint;
+mod recorder;
+mod strips;
+mod tables;
+mod vault;
+
+use self::{inspectors::Detail, strips::Mark};
+pub(crate) use vault::choices as vault_choices;
 use super::*;
 use olo_activity::{Section, example_series};
 use olo_kit::{
@@ -17,31 +30,26 @@ type Rect = Bounds<Pixels>;
 enum Piece {
     Stack(bool, Vec<Self>),
     Strip(Vec<Mark>),
+    Toolbar { labels: Vec<&'static str>, menu: bool },
+    Options(Vec<Mark>),
     Rail(Vec<Mark>),
     Navigation(Vec<Section>, Section),
+    RexNavigator(Vec<Detail>),
     Tiles(usize, Vec<Self>),
-    Panel(Vec<&'static str>),
+    Panel(Vec<Detail>, u16),
     Art(Scene),
-}
-
-#[derive(Hash)]
-enum Mark {
-    Icon(&'static str),
-    Tool(&'static str, bool),
-    Text(String),
-    Line,
-    Space,
 }
 
 #[derive(Hash)]
 enum Scene {
     Drawing,
-    Painting(u8, bool),
+    Painting(u8, bool, bool),
     Sheet(bool),
-    Wave(bool, bool, bool),
-    Difference,
-    Records,
-    Specimen,
+    Wave(bool, bool, bool, WaveScale),
+    Comparison(compare::Preview),
+    Records(bool, bool),
+    Sql(usize, bool),
+    Specimen(fontbook::Preview),
     Folder(bool),
     Processes(usize),
     Reading(&'static str, String, bool, Vec<&'static str>),
@@ -50,6 +58,14 @@ enum Scene {
     Desktop,
     Login,
     Console,
+    Vault { source: bool, rex: bool },
+}
+
+#[derive(Hash, Clone, Copy)]
+enum WaveScale {
+    Linear,
+    Peak,
+    Quiet,
 }
 
 fn visible(n: &Node) -> bool {
@@ -80,58 +96,8 @@ fn label(n: &Node) -> &'static str {
         "DisplayModel" | "RemoteDisplay" => tr("Remote Desktop"),
         "UsageModel" | "UsageMap" | "VolumePicker" => tr("DiskUsage"),
         "TerminalLayout" => tr("Terminal"),
+        "VaultModel" | "RexVault" => tr("Secrets Vault"),
         _ => tr("Screenshot"),
-    }
-}
-
-// Use the same vocabulary as the live palette. An unrecognised tool
-// can never supply an icon path or execute its command.
-fn tool(n: &Node, current: &str) -> Mark {
-    let id = n.string("tool");
-    let glyph = match id {
-        "brush" | "airbrush" => "✎",
-        "pixel" => "▪",
-        "pen" | "nodes" => "⌘",
-        "erase" => "▱",
-        "line" | "straight" => "╱",
-        "box" | "rectangle" | "square" => "□",
-        "ellipse" | "circle" => "○",
-        "diamond" => "◇",
-        "arrow" => "↗",
-        "elbow" => "↳",
-        "text" => "T",
-        "select" => "↖",
-        "pan" | "move" => "↔",
-        "fill" => "◆",
-        "pick" => "◩",
-        "guides" => "┼",
-        _ => "·",
-    };
-    Mark::Tool(glyph, id == current)
-}
-
-fn panel(n: &Node) -> &'static str {
-    match n.kind.as_str() {
-        "TableNavigator" => tr("Tables"),
-        "MonitorNavigation" => tr("Activity"),
-        "FontPanel" | "FontList" => tr("Font Book"),
-        "AudioInspector" => tr("Sound Recorder"),
-        "VectorLayers" | "LayerList" => tr("Layers"),
-        "BitmapPanel" | "VectorPanel" => match n.string("section") {
-            "layers" => tr("Layers"),
-            "brush" => tr("Brush"),
-            "color" => tr("Color"),
-            "history" => tr("History"),
-            "pages" => tr("Page"),
-            _ => tr("Properties"),
-        },
-        "VectorColors" | "CellColors" | "BitmapSwatches" | "InkPalette" | "BitmapInks" => tr("Color"),
-        "VectorType" | "CellTypography" | "LayerText" => tr("Text"),
-        "VectorGeometry" | "ArtboardSize" | "CellDimensions" => tr("Size"),
-        "RecordingSource" | "StereoInput" => tr("Input"),
-        "BrushHardness" | "BrushOpacity" | "BrushSpacing" => tr("Brush"),
-        "SheetHistory" | "BitmapHistory" | "VectorHistory" | "AudioHistory" => tr("History"),
-        _ => tr("Properties"),
     }
 }
 
@@ -241,27 +207,28 @@ struct Layout<'a> {
 
 impl Layout<'_> {
     fn mark(&self, n: &Node) -> Option<Mark> {
+        // Use the public vocabulary of the provider, including when its
+        // controls appear in a new app or a mixed workspace.
+        let mark = match self.provider {
+            "draw" => draw::mark(n, self.mode),
+            "recorder" => recorder::mark(n, self.mode),
+            "tables" => tables::mark(n, self.mode),
+            "compare" => compare::mark(n, self.mode),
+            "databases" => databases::mark(n, self.mode),
+            "fontbook" => fontbook::mark(n, self.mode),
+            "paint" => paint::mark(n, self.mode),
+            _ => None,
+        };
+        if mark.is_some() {
+            return mark;
+        }
         Some(match n.kind.as_str() {
             "ToolButton" => Mark::Icon(super::models::preview_icon(self.provider, n.string("command"), n.string("icon"))?),
             "Line" => Mark::Line,
             "Space" => Mark::Space,
-            "CellAddress" => Mark::Text("C1".into()),
-            "FormulaBar" => Mark::Text("=A1*B1".into()),
-            "FormulaAction" => Mark::Text("ƒx".into()),
             "VectorWidth" => Mark::Text("3 pt".into()),
-            "VectorStroke" | "BitmapInkMenu" => Mark::Tool("■", false),
-            "VectorFill" => Mark::Tool("◩", false),
-            "VectorZoom" | "AudioZoom" | "ImageZoom" | "BitmapZoom" => Mark::Text("100%".into()),
-            "VectorDimensions" | "BitmapDimensions" | "RemoteDimensions" => Mark::Text("960 × 600".into()),
-            "RecordButton" => Mark::Tool("●", false),
-            "PlaybackButton" => Mark::Tool("▶", false),
-            "StopButton" => Mark::Tool("■", false),
-            "PauseRecording" => Mark::Tool("Ⅱ", false),
-            "RepeatPlayback" => Mark::Tool("↻", false),
-            "PlaybackSpeed" => Mark::Text("1×".into()),
-            "RecordingStatus" => Mark::Text("00:05 / 00:12".into()),
-            "SheetTabs" => Mark::Text(format!("{} 1", tr("Sheet"))),
-            "ArtboardPicker" | "PageNavigation" => Mark::Text(format!("{} 1", tr("Page"))),
+            "RemoteDimensions" => Mark::Text("960 × 600".into()),
+            "ArtboardPicker" => Mark::Field(format!("{} 1", tr("Page"))),
             "FolderHome" => Mark::Icon("folder"),
             "FolderBack" => Mark::Tool("←", false),
             "FolderForward" => Mark::Tool("→", false),
@@ -270,17 +237,13 @@ impl Layout<'_> {
             "FolderLocation" | "UsagePath" => Mark::Text(tr("Home").into()),
             "FolderCount" => Mark::Text("4".into()),
             "FolderFreeSpace" => Mark::Text("48 GB".into()),
-            "ProcessSearch" | "FontSearch" | "TableFilter" => Mark::Text(tr("Search").into()),
+            "ProcessSearch" => Mark::Text(tr("Search").into()),
             "InspectProcess" => Mark::Text(tr("Inspect").into()),
             "QuitProcess" => Mark::Text(tr("Quit").into()),
             "ForceQuitProcess" => Mark::Text(tr("Force Quit").into()),
-            "ComparisonSource" => Mark::Text(if n.string("side") == "left" { "A.txt" } else { "B.txt" }.into()),
-            "SwapSources" => Mark::Tool("⇄", false),
-            "ChangeNavigation" => Mark::Text("↑   1 / 2   ↓".into()),
             "ConnectedComputer" => Mark::Text("studio.example".into()),
             "DisconnectButton" => Mark::Text(tr("Disconnect").into()),
-            "WorkbookTitle" | "VectorFileStatus" | "BitmapTitle" | "ConnectionPicker" => Mark::Text(tr("Untitled").into()),
-            "SelectionSummary" => Mark::Text("Σ 48".into()),
+            "VectorFileStatus" | "BitmapTitle" => Mark::Text(tr("Untitled").into()),
             _ => return None,
         })
     }
@@ -298,17 +261,36 @@ impl Layout<'_> {
             "VectorCanvas" | "VectorPage" => Scene::Drawing,
             "PaintCanvas" | "BitmapSurface" => {
                 let width = self.mode.split_once('/').and_then(|(_, s)| s.parse::<u8>().ok()).unwrap_or(5);
-                Scene::Painting(width.clamp(1, 49), selected == "erase")
+                // Pixel remembers the previous brush width but always draws one pixel.
+                let width = if selected == "pixel" { 1 } else { width.clamp(1, 49) };
+                Scene::Painting(width, selected == "erase", selected == "airbrush")
             }
             "SheetEditor" | "SheetGrid" => Scene::Sheet(n.flag("formulas") || self.mode == "formulas"),
-            "WaveEditor" | "TrackTimeline" => Scene::Wave(n.flag("ruler"), n.flag("markers"), n.flag("channels")),
-            "ComparisonView" | "DiffEditor" | "DiffLines" => Scene::Difference,
-            "DatabaseBrowser" | "DataGrid" => Scene::Records,
-            "FontBrowser" | "FontProof" => Scene::Specimen,
-            "FolderView" | "FolderItems" | "FolderEntries" => Scene::Folder(self.mode == "icons"),
-            "RemoteScreen" | "RemoteDisplay" | "CapturePreview" | "ComparedImage" => Scene::Desktop,
+            "WaveEditor" | "TrackTimeline" => {
+                let scale = match selected {
+                    "auto" => WaveScale::Peak,
+                    "quiet" => WaveScale::Quiet,
+                    _ => WaveScale::Linear,
+                };
+                let [ruler, markers, channels] = ["ruler", "markers", "channels"].map(|key| !n.props.contains_key(key) || n.flag(key));
+                Scene::Wave(ruler, markers, channels, scale)
+            }
+            "ComparisonView" | "DiffEditor" | "DiffLines" | "FolderEntries" | "ComparedImage" => {
+                let mode = if self.mode.is_empty() { "files" } else { self.mode };
+                Scene::Comparison(compare::scene(n, mode)?)
+            }
+            "DatabaseBrowser" | "DataGrid" => Scene::Records(n.string("source") == "columns" || self.mode == "schema", n.flag("compact")),
+            "SqlEditor" => Scene::Sql(n.number("lines").unwrap_or(5.).clamp(1., 16.) as usize, false),
+            "SchemaDefinition" => Scene::Sql(4, true),
+            "FontBrowser" | "FontProof" => {
+                let mode = if self.mode.is_empty() { "specimen" } else { self.mode };
+                Scene::Specimen(fontbook::scene(n, mode)?)
+            }
+            "FolderView" | "FolderItems" => Scene::Folder(self.mode == "icons"),
+            "RemoteScreen" | "RemoteDisplay" | "CapturePreview" => Scene::Desktop,
             "DisplayLogin" => Scene::Login,
-            "TerminalLayout" => Scene::Console,
+            "TerminalLayout" => return Some(vault::workspace(n)),
+            "VaultModel" | "RexVault" => return Some(vault::example(n)),
             "VolumePicker" | "UsageRings" | "UsageMap" => Scene::Disk,
             "UsageList" => Scene::Usage,
             "ActivityBrowser" => return Some(browser(n)),
@@ -343,27 +325,12 @@ impl Layout<'_> {
             "BatteryLevel" => reading(&["battery"], true),
             "ResourcePressure" => reading(&["psi-cpu"], false),
             "ComputerInfo" | "KernelSettings" | "SupervisorStatus" | "FanSpeeds" | "MemoryPressure" | "IdleStates" => fact(kind),
-            "VectorPalette" | "BitmapToolbox" => return Some(Piece::Rail(children().take(32).map(|c| tool(c, selected)).collect())),
+            "VectorPalette" | "BitmapToolbox" => {
+                let tools = children().take(32).filter_map(|child| self.mark(child)).collect::<Vec<_>>();
+                return (!tools.is_empty()).then_some(Piece::Rail(tools));
+            }
             "VectorInspector" | "BitmapInspector" | "SheetInspector" | "ComparisonInspector" | "AudioInspector" | "TableNavigator" | "FontPanel" | "FontList" => {
-                if kind == "FontPanel" || kind == "FontList" {
-                    return Some(Piece::Panel(vec![tr("Families"), "Noto Sans", "Noto Serif", "Noto Mono"]));
-                }
-                if kind == "TableNavigator" {
-                    return Some(Piece::Panel(vec![tr("Tables"), "flowers", "species"]));
-                }
-                let mut items = Vec::new();
-                for child in children().take(16) {
-                    items.push(panel(child));
-                    if matches!(child.kind.as_str(), "VectorPanel" | "BitmapPanel") {
-                        items.extend(child.children.iter().filter(|c| visible(c)).take(8).map(panel));
-                        break;
-                    }
-                }
-                if items.is_empty() {
-                    items.push(panel(n))
-                }
-                items.dedup();
-                return Some(Piece::Panel(items));
+                return self.inspector(n, depth);
             }
             "ReadingGrid" => {
                 let cols = match n.usize("columns") {
@@ -375,7 +342,9 @@ impl Layout<'_> {
             }
             _ => {
                 if let Some(m) = self.mark(n) {
-                    return Some(Piece::Strip(vec![m]));
+                    let mut marks = Vec::new();
+                    m.append(&mut marks);
+                    return (!marks.is_empty()).then_some(Piece::Strip(marks));
                 }
                 let across = matches!(
                     kind,
@@ -401,24 +370,27 @@ impl Layout<'_> {
                 );
                 let mut parts = Vec::new();
                 // The native split shows one tab at a time.
-                let mut family_panel = false;
+                let family_panel = children().find(|c| c.kind == "FontPanel" && c.string("page") == "families").or_else(|| children().find(|c| c.kind == "FontPanel"));
                 for c in children() {
                     if self.remaining == 0 {
                         break;
                     }
-                    if c.kind == "FontPanel" && std::mem::replace(&mut family_panel, true) {
+                    if c.kind == "FontPanel" && !family_panel.is_some_and(|p| std::ptr::eq(p, c)) {
                         continue;
                     }
                     if c.kind == "FolderNavigator" && n.props.get("navigator").is_some_and(|v| v == false) {
                         continue;
                     }
-                    if c.kind == "ToolStrip" && !c.string("scope").is_empty() {
+                    if c.kind == "ToolStrip" && !c.string("scope").is_empty() && !(kind == "VectorPickers" && c.string("scope") == "selection") {
                         continue;
                     }
                     if c.kind == "DisplayLogin" && n.string("value") == "connected" {
                         continue;
                     }
                     if kind == "DisplayModel" && n.string("value") != "connected" && c.kind != "DisplayLogin" {
+                        continue;
+                    }
+                    if self.provider == "databases" && matches!(c.kind.as_str(), "DatabaseStart" | "RelationshipInspector" | "TransactionReview") {
                         continue;
                     }
                     if c.kind == "TableNavigator" && n.props.get("show_tables").is_some_and(|a| a == false) {
@@ -432,7 +404,7 @@ impl Layout<'_> {
                     }
                 }
                 if matches!(kind, "MonitorModel" | "ComparisonArea") && parts.len() > 1 {
-                    if let Some(index) = parts.iter().position(|part| matches!(part, Piece::Panel(_) | Piece::Navigation(..))) {
+                    if let Some(index) = parts.iter().position(|part| matches!(part, Piece::Panel(..) | Piece::Navigation(..))) {
                         let side = parts.remove(index);
                         let column = Piece::Stack(false, parts);
                         return group(if index == 0 { vec![side, column] } else { vec![column, side] }, true);
@@ -486,47 +458,39 @@ fn icon_middle(g: &Painter, row: Rect) -> Pixels {
     style::baseline_at(g, row.center().y, style::SMALL_SIZE) - px(style::SMALL_SIZE * style::CAP_HEIGHT * 0.5)
 }
 
-fn marks(g: &mut Painter, b: Rect, p: &Palette, items: &[Mark], across: bool) {
-    let extent = f32::from(if across { b.size.width } else { b.size.height });
-    let pitch = m::CONTROL_HEIGHT;
-    let mut next = 0.;
-    for m in items {
-        let width = match m {
-            Mark::Text(s) => f32::from(style::text_width(s.clone(), style::SMALL_SIZE, style::ui_font(FontWeight::NORMAL))) + m::SPACING,
-            Mark::Space | Mark::Line => m::TIGHT,
-            _ => pitch,
-        };
-        if next + width > extent {
-            break;
-        }
-        let cell = slice(b, across, next, width);
-        next += width;
-        match m {
-            Mark::Space => {}
-            Mark::Line => style::vline(g, cell.center().x, cell.top() + px(4.), cell.bottom() - px(4.), style::c(p.control_border)),
-            Mark::Icon(icon) => {
-                icons::paint(g, style::snap_centred(g, cell.center(), 16., 16.), icon);
-            }
-            Mark::Tool(glyph, on) => {
-                if *on {
-                    style::fill_rect(g, style::snap(g, cell.inset(px(m::TIGHT * 0.5))), style::c(p.list_selected_background))
-                }
-                text(g, cell, glyph, style::Align::Center, true, style::c(if *on { p.list_selected_item_text } else { p.panel_text }));
-            }
-            Mark::Text(s) => text(g, slice(cell, true, 2., width - 4.), s, style::Align::Left, false, style::c(p.panel_text)),
-        }
-    }
+fn measure(label: &str) -> f32 {
+    f32::from(style::text_width(label.to_owned(), style::SMALL_SIZE, style::ui_font(FontWeight::NORMAL))).ceil()
+}
+
+// Accessible previews expose the same inert sample that the person sees.
+// They can't focus a field or activate an example command.
+fn describe(g: &mut Painter, bounds: Rect, role: &'static str, label: &str, value: Option<&str>) {
+    g.agent(olo_kit::agent::Node { role, name: Some(label.to_owned().into()), value: value.map(|s| s.to_owned().into()), bounds, enabled: false, clickable: false, ..Default::default() });
 }
 
 impl Piece {
+    // The query editor and its Run controls share one row. Its preferred
+    // height comes from the requested line count, even inside a Row.
+    fn sql_lines(&self) -> Option<usize> {
+        match self {
+            Self::Art(Scene::Sql(lines, _)) => Some(*lines),
+            Self::Stack(true, parts) => parts.iter().find_map(Self::sql_lines),
+            _ => None,
+        }
+    }
+
     fn paint(&self, g: &mut Painter, b: Rect, p: &Palette) {
         if b.size.width < px(8.) || b.size.height < px(8.) {
             return;
         }
         match self {
             Self::Art(scene) => scene.paint(g, b, p),
-            Self::Strip(items) => marks(g, b, p, items, true),
-            Self::Rail(items) => marks(g, b, p, items, false),
+            Self::Strip(items) => strips::paint(g, b, p, items),
+            Self::Toolbar { labels, menu } => strips::toolbar(g, slice(b, false, m::TIGHT, m::CONTROL_HEIGHT), p, labels, *menu),
+            Self::Options(items) => {
+                strips::controls(g, b, p, items);
+            }
+            Self::Rail(items) => strips::rail(g, b, p, items),
             Self::Navigation(items, current) => {
                 // Use the same top and row height as the neighbouring tile.
                 let pane = well(g, b);
@@ -567,18 +531,7 @@ impl Piece {
                     card.paint(g, rect, p);
                 }
             }
-            Self::Panel(items) => {
-                let row = m::LIST_ROW;
-                let ink = style::c(p.panel_text);
-                let column = slice(b, true, 2., f32::from(b.size.width) - 4.);
-                for (i, s) in items.iter().enumerate() {
-                    let top = i as f32 * row;
-                    if b.size.height < px(top + row) {
-                        break;
-                    }
-                    text(g, slice(column, false, top, row), s, style::Align::Left, i == 0, ink);
-                }
-            }
+            Self::Panel(items, _) | Self::RexNavigator(items) => inspectors::paint(g, b, p, items),
             Self::Stack(across, items) => {
                 let len = f32::from(if *across { b.size.width } else { b.size.height });
                 if let [cards @ Self::Tiles(..), Self::Art(Scene::Processes(_))] = items.as_slice()
@@ -592,30 +545,49 @@ impl Piece {
                 if *across && items.iter().all(|part| matches!(part, Self::Art(Scene::Reading(..)))) {
                     olo_kit::review::own_grid(g, b);
                 }
+                // When a merge has only room for the result, the live
+                // workspace also folds the pair of source editors.
+                let result_only = !*across && len <= 196. && items.iter().any(|c| matches!(c, Self::Art(Scene::Comparison(compare::Preview::Merge))));
+                let visible = items.iter().filter(|c| match c {
+                    Self::Panel(_, required) if *across => len >= f32::from(*required),
+                    Self::Rail(marks) if *across => strips::rail_width(marks, b) > 0.,
+                    Self::Stack(_, pair) if result_only => !pair.iter().all(|child| matches!(child, Self::Art(Scene::Comparison(compare::Preview::Left | compare::Preview::Right)))),
+                    _ => true,
+                });
                 let extent = |part: &Self| match part {
-                    Self::Panel(_) if *across => (len * 0.24).min(140.),
+                    Self::Panel(..) if *across => (len * 0.32).min(208.),
+                    // A narrow Rex example still needs room for a translated vault button.
+                    Self::RexNavigator(_) if *across => (len * 0.32).clamp(128., 208.),
                     Self::Navigation(..) if *across => (len * 0.30).min(134.),
-                    Self::Rail(_) if *across => m::CONTROL_HEIGHT,
-                    Self::Strip(_) if !*across => m::CONTROL_HEIGHT,
+                    Self::Rail(marks) if *across => strips::rail_width(marks, b),
+                    Self::Strip(marks) if *across => strips::width(marks),
+                    Self::Options(marks) if !*across => strips::control_height(b, marks),
+                    Self::Toolbar { .. } if !*across => m::TOOLBAR_HEIGHT,
+                    // A sunken field needs space above the next strip or grid.
+                    Self::Strip(marks) if !*across => {
+                        let followed = !items.last().is_some_and(|last| std::ptr::eq(part, last));
+                        if followed && marks.iter().any(|m| matches!(m, Mark::Field(_) | Mark::Entry(_))) { m::CONTROL_HEIGHT + m::TIGHT } else { m::CONTROL_HEIGHT }
+                    }
                     Self::Art(Scene::Reading(_, _, false, _)) if !*across && items.len() > 1 => m::LIST_ROW,
+                    part if !*across && items.len() > 1 => part.sql_lines().map_or(0., |lines| (m::LIST_ROW * lines as f32 + m::TIGHT).min(len * 0.46)),
                     _ => 0.,
                 };
                 // Fold side and status controls before taking the space
                 // needed to see the drawing, grid or readings.
-                let count = items.iter().filter(|c| extent(c) == 0.).count();
+                let count = visible.clone().filter(|c| extent(c) == 0.).count();
                 let gap = if count > 1 && len > count as f32 * m::CONTROL_HEIGHT { m::TIGHT } else { 0. };
                 let available = len - gap * count.saturating_sub(1) as f32;
                 let budget = if count == 0 { available } else { (available - 2. * m::CONTROL_HEIGHT).max(0.) };
                 let fit = |c: &Self, left: &mut f32| {
                     let size = extent(c);
-                    if size > *left || (matches!(c, Self::Panel(_) | Self::Navigation(..)) && size < 60.) {
+                    if size > *left || (matches!(c, Self::Panel(..) | Self::Navigation(..)) && size < 60.) {
                         return 0.;
                     }
                     *left -= size;
                     size
                 };
                 let mut left = budget;
-                for c in items {
+                for c in visible.clone() {
                     fit(c, &mut left);
                 }
                 // Keep a sparkline visible in every row of a reading grid
@@ -625,15 +597,18 @@ impl Piece {
                         let cols = tile_columns(*max, cards.len(), f32::from(b.size.width), f32::from(b.size.height));
                         (cards.len().div_ceil(cols) as f32 * 0.8).max(1.)
                     }
+                    // A result has nine lines including conflict markers.
+                    // Leave room for the three lines in each source too.
+                    Self::Art(Scene::Comparison(compare::Preview::Merge)) if !*across => 8. / 3.,
                     Self::Stack(false, rows) if !*across && rows.len() > 1 => (rows.len() as f32 * 0.8).max(1.),
                     _ => 1.,
                 };
-                let total = items.iter().filter(|c| extent(c) == 0.).map(weight).sum::<f32>();
+                let total = visible.clone().filter(|c| extent(c) == 0.).map(weight).sum::<f32>();
                 let flex = (available - budget + left) / total.max(1.);
                 let mut left = budget;
                 let mut next = 0.;
                 let mut started = false;
-                for c in items {
+                for c in visible {
                     let size = if extent(c) == 0. {
                         if started {
                             next += gap
@@ -652,58 +627,150 @@ impl Piece {
 }
 
 fn grid(g: &mut Painter, b: Rect, p: &Palette, cells: &[&[&str]], select: bool) {
+    rows(g, b, p, cells, if select { GridColumns::Sheet } else { GridColumns::List }, m::LIST_ROW);
+}
+
+enum GridColumns {
+    List,
+    Sheet,
+    Records,
+    Schema,
+}
+
+fn rows(g: &mut Painter, b: Rect, p: &Palette, cells: &[&[&str]], columns: GridColumns, row: f32) {
+    let select = matches!(columns, GridColumns::Sheet);
+    let mut cursor = None;
     let rows = cells.len();
     let cols = cells[0].len();
     let width = f32::from(b.size.width);
-    let row = m::LIST_ROW;
     let line = style::c(olo_kit::palette::mix(p.document_background, p.document_text, 0.2));
-    let nums = select && width >= 144.;
-    let start = if nums { m::CONTROL_HEIGHT } else { 0. };
-    let step = (width - start) / (cols - usize::from(nums)) as f32;
-    let visible = rows.min((f32::from(b.size.height) / row) as usize);
+    let start = if select { tables::gutter(width) } else { 0. };
+    let step = (width - start) / (cols - usize::from(select)) as f32;
+    let height = f32::from(b.size.height);
+    let visible = if select { rows } else { rows.min((height / row) as usize) };
     olo_kit::review::own_grid(g, b);
+    // A right edge and the next left edge can round a pixel apart at
+    // 1.5×. Use each snapped boundary for both neighbours.
+    let mut top = b.top();
     for (i, values) in cells.iter().take(visible).enumerate() {
-        let band = slice(b, false, i as f32 * row, row);
+        let end = if select && i > 0 { row + (height - row) * i as f32 / (rows - 1) as f32 } else { (i + 1) as f32 * row };
+        let bottom = style::snap_coord(g, b.top() + px(end));
+        let mut left = b.left();
         for (j, value) in values.iter().enumerate() {
-            if select && !nums && j == 0 {
+            if select && j == 0 && start == 0. {
                 continue;
             }
-            let (x, w) = if nums && j == 0 { (0., start) } else { (start + step * (j - usize::from(nums)) as f32, step) };
-            let cell = slice(band, true, x, w);
+            // Databases gives spare width to the text column between id and value.
+            let end = match (&columns, j) {
+                (GridColumns::Records, 0) => step.min(2. * m::CONTROL_HEIGHT),
+                (GridColumns::Records, 1) => width - step.min(2. * m::CONTROL_HEIGHT),
+                _ => start + step * (j + 1 - usize::from(select)) as f32,
+            };
+            let right = style::snap_coord(g, b.left() + px(end));
+            let cell = Rect::from_corners(point(left, top), point(right, bottom));
+            left = right;
             let header = i == 0 || (j == 0 && select);
             let current = select && i == 1 && j == 3;
+            let selected = current || select && ((i == 0 && j == 3) || (i == 1 && j == 0));
             if header || current {
-                style::fill_rect(g, cell, style::c(if current { p.list_selected_background } else { p.panel_background }))
+                style::fill_rect(g, cell, style::c(if selected { p.list_selected_background } else { p.panel_background }))
             }
-            let ink = if header {
-                p.panel_text
-            } else if current {
+            let ink = if selected {
                 p.list_selected_item_text
+            } else if header {
+                p.panel_text
             } else {
                 p.document_text
             };
-            let align = if select && header {
-                style::Align::Center
-            } else if j > 0 && !header {
-                style::Align::Right
-            } else {
-                style::Align::Left
+            let align = match columns {
+                GridColumns::Sheet if header => style::Align::Center,
+                GridColumns::Records if j != 1 => style::Align::Right,
+                GridColumns::Records | GridColumns::Schema => style::Align::Left,
+                _ if j > 0 && !header => style::Align::Right,
+                _ => style::Align::Left,
             };
-            text(g, cell, value, align, header, style::c(ink));
+            if !value.is_empty() {
+                text(g, cell, value, align, header && (!select || selected), style::c(ink));
+            }
+            if cell.size.width >= px(m::LABEL_ROW) {
+                if header {
+                    if !value.is_empty() {
+                        g.agent(olo_kit::agent::Node {
+                            role: if i == 0 { "ColumnHeader" } else { "RowHeader" },
+                            name: Some((*value).to_owned().into()),
+                            selected: select.then_some(selected),
+                            bounds: cell,
+                            ..Default::default()
+                        });
+                    }
+                } else {
+                    let name = if select { format!("{}{}", cells[0][j], values[0]) } else { cells[0][j].to_owned() };
+                    g.agent(olo_kit::agent::Node {
+                        role: "Cell",
+                        name: Some(name.into()),
+                        value: (!value.is_empty()).then(|| (*value).to_owned().into()),
+                        row: Some(i - 1),
+                        selected: select.then_some(current),
+                        bounds: cell,
+                        ..Default::default()
+                    });
+                }
+            }
             if current {
-                style::frame_rect(g, cell, style::c(p.keyboard_navigation))
+                cursor = Some(cell);
             }
             if j > 0 {
                 style::vline(g, cell.left(), cell.top(), cell.bottom(), line)
             }
         }
-        if b.bottom() - band.bottom() >= px(m::TIGHT) {
-            style::hline_above(g, band.left(), band.right(), band.bottom(), line);
+        if b.bottom() - bottom >= px(m::TIGHT) {
+            style::hline_above(g, b.left(), b.right(), bottom, line);
+        }
+        top = bottom;
+    }
+    // Draw the selection last so the grid lines leave all four edges intact.
+    if let Some(cell) = cursor {
+        let color = style::c(p.keyboard_navigation);
+        style::frame_rect(g, cell, color);
+        if cell.size.width >= px(2. * m::TIGHT) {
+            let grip = Rect::from_corners(point(cell.right() - px(m::TIGHT), cell.bottom() - px(m::TIGHT)), cell.bottom_right());
+            style::fill_rect(g, grip, color);
         }
     }
 }
 
-fn picture(g: &mut Painter, b: Rect, p: &Palette, stroke: u8, erase: bool) {
+fn data_grid(g: &mut Painter, b: Rect, p: &Palette, columns: bool, compact: bool) {
+    let step = if compact { m::LIST_ROW } else { m::CONTROL_HEIGHT + m::TIGHT };
+    if columns {
+        let primary = olo_kit::tr!("Primary key {}", 1);
+        let schema: &[&[&str]] = &[&[tr("Column"), tr("Type"), tr("Constraints"), tr("Default")], &["id", "INTEGER", &primary, ""], &["name", "TEXT", "NOT NULL", ""], &["value", "INTEGER", "", ""]];
+        rows(g, b, p, schema, GridColumns::Schema, step);
+    } else {
+        rows(g, b, p, &[&["id", "name", "value"], &["1", "Iris", "24"], &["2", "Viola", "13"], &["3", "Aster", "21"]], GridColumns::Records, step);
+    }
+}
+
+fn sql(g: &mut Painter, b: Rect, p: &Palette, lines: usize, schema: bool) {
+    let sample: &[&str] = if schema {
+        &["CREATE TABLE flowers (", "  id INTEGER PRIMARY KEY,", "  name TEXT NOT NULL REFERENCES species(name),", "  value INTEGER);"]
+    } else if lines == 1 {
+        &["SELECT id, name, value FROM flowers ORDER BY id;"]
+    } else {
+        &["SELECT id, name, value", "FROM flowers ORDER BY id;"]
+    };
+    let room = (f32::from(b.size.height) / m::LIST_ROW) as usize;
+    let font = style::mono_font(FontWeight::NORMAL);
+    for (i, &s) in sample.iter().take(room.min(lines)).enumerate() {
+        let line = slice(b, false, i as f32 * m::LIST_ROW, m::LIST_ROW);
+        if line.size.width < px(m::LABEL_ROW + 2. * m::SPACING) {
+            break;
+        }
+        style::label_fit(g, line.left() + px(m::SPACING), line.center().y, style::Align::Left, s, style::SMALL_SIZE, font.clone(), style::c(p.document_text), line.size.width - px(2. * m::SPACING));
+        describe(g, line, "Label", s, None);
+    }
+}
+
+fn picture(g: &mut Painter, b: Rect, p: &Palette, stroke: u8, erase: bool, airbrush: bool) {
     let pos = |x: f32, y: f32| point(b.left() + b.size.width * x, b.top() + b.size.height * y);
     let paint = |h| style::c(p.hue(h));
     style::fill_rect(g, b, paint(Hue::Blue).opacity(0.13));
@@ -720,12 +787,21 @@ fn picture(g: &mut Painter, b: Rect, p: &Palette, stroke: u8, erase: bool) {
             g.paint_path(path, paint(shade).opacity(0.84))
         }
     }
-    style::fill_rect(g, Rect::from_corners(pos(0., 0.72), b.bottom_right()), paint(Hue::Blue).opacity(0.42));
-    let mut path = PathBuilder::stroke(px(f32::from(stroke).min(size * 0.11)));
-    path.move_to(pos(0.08, 0.77));
-    path.cubic_bezier_to(pos(0.90, 0.85), pos(0.27, 0.61), pos(0.51, 1.04));
-    if let Ok(path) = path.build_for_frame() {
-        g.paint_path(path, if erase { style::c(p.document_background) } else { paint(Hue::Purple) });
+    // Keep the sample ink visible over the water in dark and night modes.
+    let water = if p.is_dark() { style::c(olo_kit::palette::mix(p.hue(Hue::Blue), p.document_text, 0.35)) } else { paint(Hue::Blue).opacity(0.42) };
+    style::fill_rect(g, Rect::from_corners(pos(0., 0.72), b.bottom_right()), water);
+    let width = f32::from(stroke).min(size * 0.13);
+    let color = if erase { style::c(p.document_background) } else { style::c([34, 78, 162, 255]) };
+    // A soft brush leaves a feathered edge, while ink at 1 px stays thin.
+    let passes = if airbrush { 6 } else { 1 };
+    for i in 0..passes {
+        let radius = width * (1. - i as f32 / passes as f32);
+        let mut path = PathBuilder::stroke(px(radius));
+        path.move_to(pos(0.08, 0.77));
+        path.cubic_bezier_to(pos(0.90, 0.85), pos(0.27, 0.61), pos(0.51, 1.04));
+        if let Ok(path) = path.build_for_frame() {
+            g.paint_path(path, if airbrush { color.opacity(0.18) } else { color });
+        }
     }
 }
 
@@ -741,6 +817,13 @@ fn diagram(g: &mut Painter, b: Rect, p: &Palette) {
         style::fill_rect(g, cell, color.opacity(0.18));
         style::frame_rect(g, cell, color);
         text(g, cell, label, style::Align::Center, true, style::c(p.document_text));
+        if label == "A" && w > px(112.) && h > px(64.) {
+            for corner in [cell.origin, cell.top_right(), cell.bottom_left(), cell.bottom_right()] {
+                let grip = style::snap_centred(g, corner, 5., 5.);
+                style::fill_rect(g, grip, style::c(p.document_background));
+                style::frame_rect(g, grip, style::c(p.keyboard_navigation));
+            }
+        }
         if x < 0.7 {
             let ink = style::c(p.document_text);
             g.paint_segment(pos(x + 0.22, 0.5), pos(x + 0.34, 0.5), px(1.5), false, ink);
@@ -800,38 +883,23 @@ impl Scene {
             style::fill_rect(g, b, style::c(p.document_background));
             b
         };
-        let line = |i: usize| slice(b, false, i as f32 * row, row);
+        if b.size.width < px(8.) || b.size.height < px(8.) {
+            return;
+        }
         let room = (f32::from(b.size.height) / row) as usize;
         let left = style::Align::Left;
         let right = style::Align::Right;
         let center = style::Align::Center;
         match *self {
             Self::Drawing => diagram(g, b, p),
-            Self::Painting(width, erase) => picture(g, b, p, width, erase),
-            Self::Sheet(formulas) => {
-                let amounts = if formulas { ["=A1*B1", "=A2*B2", "=A3*B3", "=A4*B4"] } else { ["48", "42", "27", "55"] };
-                grid(
-                    g,
-                    b,
-                    p,
-                    &[
-                        &["", "A", "B", "C"],
-                        &["1", "12", "4", amounts[0]],
-                        &["2", "7", "6", amounts[1]],
-                        &["3", "9", "3", amounts[2]],
-                        &["4", "11", "5", amounts[3]],
-                        &["5", "", "", ""],
-                        &["6", "", "", ""],
-                        &["7", "", "", ""],
-                        &["8", "", "", ""],
-                    ],
-                    true,
-                );
-            }
-            Self::Records => grid(g, b, p, &[&["id", tr("Name"), tr("Value")], &["1", "Iris", "24"], &["2", "Viola", "13"], &["3", "Aster", "21"]], false),
+            Self::Painting(width, erase, airbrush) => picture(g, b, p, width, erase, airbrush),
+            Self::Sheet(formulas) => tables::sheet(g, b, p, formulas),
+            Self::Records(columns, compact) => data_grid(g, b, p, columns, compact),
+            Self::Sql(lines, schema) => sql(g, b, p, lines, schema),
             Self::Processes(count) => processes(g, b, p, count),
             Self::Usage => grid(g, b, p, &[&[tr("Folders"), tr("Size")], &[tr("Pictures"), "42 GB"], &[tr("Music"), "30 GB"], &[tr("Documents"), "18 GB"], &[tr("Other"), "10 GB"]], false),
-            Self::Difference => grid(g, b, p, &[&["A.txt", "B.txt"], &["1   128", "1   128"], &["2   − 256", "2   + 512"], &["3   512", "3   512"]], false),
+            Self::Comparison(ref preview) => preview.paint(g, b, p),
+            Self::Vault { source, rex } => vault::entries(g, b, p, source, rex),
             Self::Console => {
                 let height = f32::from(b.size.height);
                 let inset = (height - row).clamp(0., m::TEXT_INSET);
@@ -842,44 +910,55 @@ impl Scene {
                     style::label_fit(g, band.left() + px(4.), band.center().y, left, *s, style::SMALL_SIZE, font.clone(), ink, band.size.width - px(8.));
                 }
             }
-            Self::Wave(ruler, markers, stereo) => {
-                let offset = if ruler && room >= 3 {
-                    let head = slice(line(0), true, f32::from(raw.left() - b.left()) + 2., f32::from(raw.size.width) - 4.);
-                    text(g, head, "0:00", left, false, ink);
-                    if b.size.width > px(96.) {
-                        text(g, head, "0:12", right, false, ink)
-                    }
-                    row
+            Self::Wave(ruler, markers, stereo, scale) => {
+                // Sound Recorder labels markers above the tracks and time below them.
+                olo_kit::review::own_grid(g, b);
+                let height = f32::from(b.size.height);
+                let width = f32::from(b.size.width);
+                let marker = width * (5. / 12.);
+                let offset = if markers && height >= 168. {
+                    let label = slice(slice(b, false, 0., m::CONTROL_HEIGHT), true, marker, width - marker);
+                    text(g, label, tr("Welcome"), left, false, ink);
+                    m::CONTROL_HEIGHT
                 } else {
                     0.
                 };
-                let n = if stereo { 2 } else { 1 };
-                let width = f32::from(b.size.width);
-                let step = (f32::from(b.size.height) - offset) / (n as f32);
-                for lane in 0..n {
-                    let y = b.top() + px(offset + (lane as f32 + 0.5) * step);
-                    for i in 1..((width * 0.5) as usize).min(2048) {
-                        let t = i as f32 * 2. / width;
-                        let x = b.left() + px(2. * i as f32);
-                        let level = 0.04 + 0.44 * (t * 11.5).sin().abs() * (t * 107. + lane as f32).cos().abs();
-                        let height = px(level * step);
-                        style::vline(g, x, y - height, y + height, blue);
+                let bottom = if ruler && height >= 80. {
+                    let foot = slice(b, false, height - m::CONTROL_HEIGHT, m::CONTROL_HEIGHT);
+                    text(g, foot, "00:00.000", left, false, ink);
+                    if width >= 2. * (measure("00:12.000") + 2. * m::TIGHT) {
+                        text(g, foot, "00:12.000", right, false, ink);
                     }
-                }
-                if markers {
-                    style::vline(g, b.left() + b.size.width * 0.42, b.top() + px(offset), b.bottom(), style::c(p.hue(Hue::Orange)))
-                }
+                    height - m::CONTROL_HEIGHT
+                } else {
+                    height
+                };
+                let n = if stereo && bottom - offset >= 86. { 2 } else { 1 };
+                let step = (bottom - offset) / n as f32;
+                // Match Sound Recorder. The waveform and marker are data,
+                // so only the ruler, labels and controls take part in layout review.
+                olo_kit::review::unrecorded(g, |g| {
+                    for lane in 0..n {
+                        let y = b.top() + px(offset + (lane as f32 + 0.5) * step);
+                        for i in 1..((width * 0.5) as usize).min(2048) {
+                            let t = i as f32 * 2. / width;
+                            let x = b.left() + px(2. * i as f32);
+                            let level = 0.04 + 0.44 * (t * 11.5).sin().abs() * (t * 107. + lane as f32).cos().abs();
+                            let level = match scale {
+                                WaveScale::Linear => level * 0.72,
+                                WaveScale::Peak => level,
+                                WaveScale::Quiet => (level * 0.48).sqrt(),
+                            };
+                            let height = px(level * step);
+                            style::vline(g, x, y - height, y + height, blue);
+                        }
+                    }
+                    if markers {
+                        style::vline(g, b.left() + px(marker), b.top(), b.top() + px(bottom), style::c(p.hue(Hue::Orange)))
+                    }
+                });
             }
-            Self::Specimen => {
-                let size = (f32::from(b.size.height) * 0.38).min(f32::from(b.size.width) * 0.34).min(82.);
-                if size >= style::SMALL_SIZE {
-                    let family = style::ui_font(FontWeight::BOLD);
-                    style::label_fit(g, b.center().x, b.center().y, center, "Aa", size, family, ink, b.size.width - px(4.));
-                }
-                if room >= 5 {
-                    text(g, slice(b, false, f32::from(b.size.height) - row, row), "Aa Bb Cc 0123", center, false, ink)
-                }
-            }
+            Self::Specimen(ref preview) => preview.paint(g, b, p),
             Self::Folder(icons_only) => {
                 let across = if icons_only { (f32::from(b.size.width) / 96.).floor().clamp(1., 4.) as usize } else { 1 };
                 let pitch = if icons_only { row * 2. } else { row };
@@ -939,7 +1018,7 @@ impl Scene {
                 }
             }
             Self::Desktop => {
-                picture(g, b, p, 1, false);
+                picture(g, b, p, 1, false, false);
                 let mut window = Rect::from_corners(point(b.left() + b.size.width * 0.18, b.top() + b.size.height * 0.14), point(b.left() + b.size.width * 0.78, b.top() + b.size.height * 0.73));
                 style::fill_rect(g, window, style::c(p.panel_background));
                 style::frame_rect(g, window, style::c(p.control_border));
@@ -966,7 +1045,7 @@ impl Scene {
     }
 }
 
-pub(super) fn model(n: &Node, _cx: &Cx<Window>) -> Option<Element> {
+pub(super) fn model(n: &Node, cx: &mut Cx<Window>) -> Option<Element> {
     let caption = match n.kind.as_str() {
         "CopyScreenshot" => Some("Copy"),
         "TakeScreenshot" => Some("Take Screenshot"),
@@ -985,14 +1064,30 @@ pub(super) fn model(n: &Node, _cx: &Cx<Window>) -> Option<Element> {
         return Some(StringView::new(tr("Example")).dim(true).small(true).into_element());
     }
 
+    // The open vault has its own window and title. Preview that window
+    // without the terminal's navigator, even in a narrow or focused layout.
+    let n = if n.kind == "TerminalLayout" { n.children.iter().take(32).find(|c| c.kind == "RexVault" && visible(c) && c.flag("preview")).unwrap_or(n) } else { n };
     let mut layout = Layout { root: n, provider: n.string("provider"), mode: n.string("mode"), remaining: 256 };
-    let body = layout.piece(n, 0)?;
+    let mut body = layout.piece(n, 0)?;
+    let pages = vault::pages(n);
+    let selected = pages.iter().position(|p| *p == olo_rex::vault_controls::Page::Entries);
+    // Only a leading search field belongs in the page heading. Keep a
+    // field placed elsewhere at the position chosen by the app.
+    let search = if selected.is_some()
+        && let Piece::Stack(false, rows) = &mut body
+        && matches!(rows.first(), Some(Piece::Strip(items)) if matches!(items.as_slice(), [Mark::Entry(_)]))
+    {
+        Some(rows.remove(0))
+    } else {
+        None
+    };
     let title = match n.string("name") {
+        _ if matches!(n.kind.as_str(), "VaultModel" | "RexVault") => label(n).to_owned(),
         name if !name.is_empty() && name.len() <= 128 && !name.chars().any(char::is_control) => name.to_owned(),
         _ => label(n).to_owned(),
     };
     let example = tr("Example");
-    let key = style::key((&body, &title, example));
+    let key = style::key((&body, &search, &title, example));
     let name = title.clone();
     let picture = canvas(move |g, b| {
         let p = theme::palette();
@@ -1001,14 +1096,26 @@ pub(super) fn model(n: &Node, _cx: &Cx<Window>) -> Option<Element> {
         if h < m::LABEL_ROW || w < m::LABEL_ROW {
             return;
         }
-        let bar = m::LIST_ROW.min(h);
+        let mut bar = if search.is_some() { m::CONTROL_HEIGHT } else { m::LIST_ROW }.min(h);
         // Match the terminal prompt inside its snapped border at each scale.
         let left = if matches!(body, Piece::Art(Scene::Console)) { f32::from(well(g, b).left() - b.left()) } else { 2. };
         let heading = slice(slice(b, false, 0., bar), true, left, w - left - 2.);
         let reserve = f32::from(style::text_width(example, style::SMALL_SIZE, style::ui_font(FontWeight::NORMAL))) + m::SPACING;
         text(g, heading, example, style::Align::Right, false, style::secondary_text(&p));
-        if w > reserve + m::LABEL_ROW {
-            text(g, slice(heading, true, 0., f32::from(heading.size.width) - reserve), &title, style::Align::Left, true, style::c(p.panel_text));
+        let mut room = f32::from(heading.size.width) - reserve;
+        if let Some(field @ Piece::Strip(items)) = &search {
+            let name = f32::from(style::text_width(title.clone(), style::SMALL_SIZE, style::ui_font(FontWeight::BOLD))).ceil() + m::SPACING;
+            let start = name + m::TIGHT;
+            if room - start >= strips::width(items) {
+                field.paint(g, slice(heading, true, start, room - start), &p);
+                room = name;
+            } else if h >= bar + m::CONTROL_HEIGHT {
+                field.paint(g, slice(b, false, bar, m::CONTROL_HEIGHT), &p);
+                bar += m::CONTROL_HEIGHT;
+            }
+        }
+        if room >= m::LABEL_ROW {
+            text(g, slice(heading, true, 0., room), &title, style::Align::Left, true, style::c(p.panel_text));
         }
         if h > bar {
             body.paint(g, slice(b, false, bar, h - bar), &p)
@@ -1018,6 +1125,20 @@ pub(super) fn model(n: &Node, _cx: &Cx<Window>) -> Option<Element> {
     .absolute()
     .inset_0();
     let mut item = div().relative().min_h_0().min_w_0().flex_1().overflow_hidden().agent("Image", name).agent_value(example).agent_clickable(false).child(picture);
+    // Rex's layout fills the window. Leave room for the example heading
+    // below the menu and for the last caption or button above the frame.
+    let dialog = vault::sharing_example(n);
+    if let Some(selected) = selected.filter(|_| pages.len() > 1) {
+        item = vault::navigation(&n.key, pages, selected, item, dialog.is_some(), cx);
+    } else if matches!(n.kind.as_str(), "TerminalLayout" | "RexVault" | "VaultModel") {
+        item = item.mx(px(m::SPACING)).mt(px(m::TIGHT));
+        if dialog.is_none() {
+            item = item.mb(px(m::SPACING));
+        }
+    }
+    if let Some(dialog) = dialog {
+        item = div().flex().flex_col().flex_1().min_h_0().min_w_0().child(item).child(dialog);
+    }
     item.style().align_self = Some(olo_kit::AlignSelf::Stretch);
     Some(item)
 }
@@ -1129,3 +1250,6 @@ mod tests {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod example_tests;

@@ -47,6 +47,7 @@ pub fn accepts_terminal_link(raw: &str) -> Result<bool, String> {
     olo_rex::HostedRex::accepts_link(raw)
 }
 pub use opening::opening_size;
+use otalk_runtime::InputDraft;
 use otalk_sandbox::{PendingWindow, Runtime};
 use serde_json::Value;
 
@@ -59,7 +60,12 @@ pub struct WindowStart {
     pub display: Option<otalk_runtime::WindowDisplay>,
 }
 
-type Build = Arc<dyn Fn(WindowStart) -> anyhow::Result<Runtime> + Send + Sync>;
+type Build = Arc<dyn Fn(WindowStart) -> anyhow::Result<(Runtime, Vec<InputDraft>)> + Send + Sync>;
+
+fn ordinary_builder<R: Into<Runtime>>(build: impl Fn(WindowStart) -> anyhow::Result<R> + Send + Sync + 'static) -> Build {
+    Arc::new(move |start| Ok((build(start)?.into(), Vec::new())))
+}
+
 type Import = Arc<dyn Fn(u64, &mut Runtime) -> anyhow::Result<()> + Send + Sync>;
 type Rendered = Arc<dyn Fn(&str, bool) + Send + Sync>;
 
@@ -88,6 +94,10 @@ pub struct Permission {
 /// The kit runs these calls outside the editor and app loopers.
 pub trait TrustedHost: Send + Sync {
     fn compare(&self, draft: &str) -> anyhow::Result<String>;
+    /// An answer includes the host's receipt for the question and saved edits.
+    fn compare_reviewed(&self, _reply: &otalk_tools::requests::CheckedReply, _token: &otalk_tools::requests::ReviewToken, _cancel: otalk_check::StopFlag) -> anyhow::Result<String> {
+        anyhow::bail!("This host cannot open a checked reply.")
+    }
     /// Use the same example records as Compare, even when someone has
     /// edited their local copy of those records.
     fn review_example(&self) -> anyhow::Result<otalk_check::Fixture> {
@@ -275,6 +285,16 @@ impl Desktop {
 
     /// Supply the measured size and palette when building the first window.
     pub fn with_start<R: Into<Runtime>>(app_id: &str, title: &str, build: impl Fn(WindowStart) -> anyhow::Result<R> + Send + Sync + 'static) -> Self {
+        Self::with_builder(app_id, title, ordinary_builder(build))
+    }
+
+    /// Start a simulated comparison where the checked steps left it,
+    /// including unfinished numbers and dates in this window.
+    pub fn comparison(app_id: &str, title: &str, build: impl Fn(Arc<AtomicBool>) -> anyhow::Result<(Runtime, Vec<InputDraft>)> + Send + Sync + 'static) -> Self {
+        Self::with_builder(app_id, title, Arc::new(move |start| build(start.cancel))).preview()
+    }
+
+    fn with_builder(app_id: &str, title: &str, build: Build) -> Self {
         Self {
             options: Options {
                 releases: None,
@@ -285,7 +305,7 @@ impl Desktop {
                 app_id: app_id.into(),
                 title: title.into(),
                 size: (700.0, 520.0),
-                build: Arc::new(move |start| build(start).map(Into::into)),
+                build,
                 clock: None,
                 drafts: None,
                 document_files: native::Files::default(),
@@ -334,6 +354,9 @@ impl Desktop {
     /// Prepare the installed terminal profile before the UI starts.
     pub fn terminal_profile(mut self, dir: &std::path::Path, quick: bool, force_window: bool, link: Option<&str>) -> anyhow::Result<Self> {
         anyhow::ensure!(self.options.foundation == Foundation::Rex && !self.options.private && !self.options.preview, "Only an installed terminal app can open this profile.");
+        if self.options.native_base.as_ref().is_some_and(|base| base.manifest.id == "rex") {
+            olo_rex::vault_controls::set_rex_access(self.options.remembered.clone());
+        }
         self.terminal = Some(olo_rex::HostedRex::prepare(dir)?);
         olo_rex::TerminalSurface::prepare_session_colors(dir);
         self.quick = quick;
@@ -383,7 +406,7 @@ impl Desktop {
     /// A candidate can prepare while the current window is still editing.
     /// Cancelling its build leaves that window's VM running.
     pub fn cancellable_revisions<R: Into<Runtime>>(mut self, path: impl Into<PathBuf>, build: impl Fn(Arc<AtomicBool>) -> anyhow::Result<R> + Send + Sync + 'static) -> Self {
-        self.options.revisions = Some((path.into(), Arc::new(move |start| build(start.cancel).map(Into::into))));
+        self.options.revisions = Some((path.into(), ordinary_builder(move |start| build(start.cancel))));
         self.options.installation = None;
         self
     }
@@ -392,7 +415,7 @@ impl Desktop {
     /// changes in a private window with no authoring controls. Ordinary
     /// windows can start an empty process while the publisher saves.
     pub fn sandboxed_revisions(mut self, registry: &otalk_package::Registry, app: &str, build: impl Fn(WindowStart) -> anyhow::Result<Runtime> + Send + Sync + 'static) -> anyhow::Result<Self> {
-        self.options.revisions = Some((registry.active_path(app)?, Arc::new(build)));
+        self.options.revisions = Some((registry.active_path(app)?, ordinary_builder(build)));
         self.options.installation = Some((registry.clone(), app.into()));
         Ok(self)
     }
@@ -759,6 +782,7 @@ enum HubEvent {
     Compared(Vec<PathBuf>, usize, olo_kit::ExpectedWindow),
     New,
     Author(Owner, String, Option<String>),
+    VaultAccess(u64, olo_rex::vault_controls::ReviewOrigin),
     RestoreDialog(Box<Panel>),
     UpdateNotice,
     AccessChanged,
@@ -1145,12 +1169,32 @@ impl Hub {
                 "otalk-access" => self.access(owner, activation),
                 _ => self.author(&command, None, activation),
             },
+            HubEvent::VaultAccess(id, origin) => {
+                if self.options.foundation == Foundation::Rex
+                    && !self.options.private
+                    && self.options.authoring.is_some()
+                    && self.windows.get(&id).is_some_and(|w| w.is_open())
+                    && let Some(parent) = origin.parent()
+                    && let Some(host) = self.options.trusted.clone()
+                {
+                    if let Some(window) = self.access.as_ref().filter(|w| w.is_open()) {
+                        Self::bring_forward(window, None);
+                    } else {
+                        let window = permissions::open_for_vault(&bridge::model_access::requester(&self.options), host, parent, self.options.remembered.clone());
+                        origin.attach(window.clone());
+                        self.access = Some(window);
+                    }
+                }
+            }
             HubEvent::RestoreDialog(dialog) => match *dialog {
                 Panel::Update(owner, resume) => self.review(owner, Some(resume), None),
                 Panel::Access(owner) => self.access(owner, None),
                 Panel::Ask(_) => {}
             },
             HubEvent::AccessChanged => {
+                if self.options.foundation == Foundation::Rex {
+                    olo_rex::vault_controls::rex_access_changed();
+                }
                 for window in self.windows.values() {
                     window.messenger().send(Message::AccessChanged);
                 }
@@ -1283,6 +1327,12 @@ impl Hub {
         if let Some(choice) = self.decision.take() {
             for window in self.windows.values() {
                 window.messenger().send(Message::Decision(self.turn, result.clone()));
+            }
+            if result.is_ok()
+                && let Some(revision) = choice.revision
+                && let Some(editor) = self.author.as_ref().filter(|window| window.is_open())
+            {
+                editor.messenger().send(author::Msg::Installed(revision));
             }
             if let Some(broker) = choice.broker {
                 if let Some(ready) = broker.ready {

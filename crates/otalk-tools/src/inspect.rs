@@ -342,13 +342,13 @@ impl<'a> Inspection<'a> {
             }
         };
         let base = &self.draft.base;
-        let declarations = self.program.declarations.iter().zip(&self.index.definitions).map(|(decl, def)| (decl.id.as_str(), (decl, def))).collect::<BTreeMap<_, _>>();
+        let declarations = self.index.definitions.iter().map(|def| (def.id.as_str(), def)).collect::<BTreeMap<_, _>>();
         let anchors = self.effective.source.lines().filter_map(|l| l.trim().strip_prefix("// @anchor ")).collect::<BTreeSet<_>>();
         let mut private = None;
         let mut points = Vec::new();
         let mut total = 0;
         for (path, bytes) in &base.files {
-            if !path.ends_with(".otalk") || files::is_checks(path) {
+            if path != files::APP && (!files::is_name(path) || files::is_checks(path)) {
                 continue;
             }
             let module = std::str::from_utf8(bytes)?;
@@ -370,9 +370,12 @@ impl<'a> Inspection<'a> {
                     }
                     continue;
                 };
-                let declaration = declarations.get(id).copied();
-                let def = declaration.map(|(_, def)| def);
-                let body = def.and_then(|d| snippet(&self.effective, &d.at)).unwrap_or_default();
+                let def = declarations.get(id).copied();
+                let members = if op == "after" { &[][..] } else { self.effective.layer_declarations(&self.program, id) };
+                let body = match members {
+                    [first, .., last] => first.at.to(last.at).of(&self.program.source),
+                    _ => def.and_then(|d| snippet(&self.effective, &d.at)).unwrap_or_default(),
+                };
                 let context = if op == "after" { containers.last().map(|(_, code)| *code) } else { None };
                 if !matches(id) && !matches(body) && !matches(path) && !context.is_some_and(matches) {
                     continue;
@@ -389,18 +392,27 @@ impl<'a> Inspection<'a> {
                     if anchors.contains(id) {
                         operations.extend(["before", "after"]);
                     }
-                } else if let Some((decl, _)) = declaration {
+                } else {
                     let history = self.effective.history.get(id).map(Vec::as_slice).unwrap_or_default();
                     if let Some(layer) = history.last().and_then(|change| change.layer.as_deref()) {
                         point["current_layer"] = json!(layer);
                     }
                     let replaced = history.iter().any(|c| matches!(c.operation.as_str(), "replace" | "setting"));
-                    match (decl.kind, decl.target) {
-                        ("setting", Target::Global(_)) if !replaced => operations.push("setting"),
-                        ("fn" | "view" | "action" | "task", Target::Function(f))
-                            if ![self.program.view, self.program.menus, self.program.busy].contains(&Some(f)) && self.program.can_call_across_layers(f) =>
-                        {
-                            if !private.get_or_insert_with(|| self.program.functions_using_private_state()).contains(&f) {
+                    let callable = |d: &otalk_lang::index::Declaration| match (d.kind, d.target) {
+                        ("fn" | "view" | "action" | "task", Target::Function(f)) => {
+                            ![self.program.view, self.program.menus, self.program.busy].contains(&Some(f)) && self.program.can_call_across_layers(f)
+                        }
+                        _ => false,
+                    };
+                    match members {
+                        [d] if d.kind == "setting" && !replaced => operations.push("setting"),
+                        [first, ..] if members.iter().all(callable) => {
+                            if members.len() > 1 {
+                                point["declarations"] = json!(members.iter().map(|d| &d.name).collect::<Vec<_>>());
+                                point["hint"] = json!("Read this entire @id block and keep every declaration in order. A replacement covers them all. A base call would reach only the first.");
+                            } else if let Target::Function(f) = first.target
+                                && !private.get_or_insert_with(|| self.program.functions_using_private_state()).contains(&f)
+                            {
                                 operations.push("extend");
                                 point["extend_requires"] = json!(if self.program.funcs[f as usize].inputs.is_empty() { "base()" } else { "base(...)" });
                             }
@@ -408,6 +420,7 @@ impl<'a> Inspection<'a> {
                                 operations.push("replace");
                             }
                         }
+                        [] => point["hint"] = json!("Edit the source file directly. This block has no matching layer declaration."),
                         _ => {}
                     }
                 }
@@ -463,7 +476,15 @@ impl<'a> Inspection<'a> {
             .take(12)
             .map(|line| json!({"id":line.id,"text":line.words().chars().take(240).collect::<String>()}))
             .collect::<Vec<_>>();
-        let layers = self.draft.layers.iter().map(|layer| json!({"id":layer.info().id,"enabled":!self.draft.disabled.contains(&layer.info().id)})).collect::<Vec<_>>();
+        let layers = self
+            .draft
+            .layers
+            .iter()
+            .map(|layer| {
+                let info = layer.info();
+                json!({"id":info.id,"name":info.name,"base":info.base,"enabled":!self.draft.disabled.contains(&info.id)})
+            })
+            .collect::<Vec<_>>();
         let checks = self
             .index
             .checks

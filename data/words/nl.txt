@@ -16426,6 +16426,12 @@ Hergebruikt wachtwoord
 Revert
 Terugdraaien
 
+Restore the host list and permissions from when you opened this panel?
+De hostlijst en machtigingen herstellen zoals ze waren toen u dit paneel opende?
+
+Rex will remove or replace saved addresses in all profiles. Vault copies can still work offline. To stop sharing first, pause access in the original OTalk profile and wait for “Access paused” in Host Sync.
+Rex verwijdert of vervangt opgeslagen adressen in alle profielen. Kopieën uit de kluis kunnen offline bruikbaar blijven. Als u eerst wilt stoppen met delen, pauzeer dan de toegang in het oorspronkelijke OTalk-profiel en wacht in Hostsynchronisatie op “Toegang gepauzeerd”.
+
 Revert to Saved
 Opgeslagen versie terugzetten
 
@@ -40541,8 +40547,8 @@ Extern {} → {}
 Remove Host…
 Host verwijderen…
 
-Remove “{}” ({}) from saved hosts? This disconnects the host and removes its grants. Its programs keep running.
-‘{}’ ({}) uit de opgeslagen hosts verwijderen? De verbinding met de host wordt verbroken en de verleende rechten worden ingetrokken. De programma’s op de host blijven actief.
+Remove “{}” ({}) and its desktop permissions? Rex disconnects this address in every profile. Programs keep running. Copies from another vault may still work.
+“{}” ({}) en de bijbehorende bureaubladrechten verwijderen? Rex verbreekt in elk profiel de verbinding met dit adres. Programma’s blijven draaien. Kopieën uit een andere kluis kunnen bruikbaar blijven.
 
 Rename Pane…
 Paneel hernoemen…
@@ -44294,8 +44300,8 @@ Omtrek
 Paint
 Paint
 
-Paint can open images up to 4,096 pixels per side with up to 32 MiB of layer pixels.
-Paint kan afbeeldingen openen van maximaal 4.096 pixels per zijde, met in totaal maximaal 32 MiB aan pixelgegevens voor alle lagen.
+Paint can open images up to 4,096 pixels per side with up to 36 MiB of layer pixels.
+Paint kan afbeeldingen openen van maximaal 4.096 pixels per zijde, met in totaal maximaal 36 MiB aan pixelgegevens voor alle lagen.
 
 Paint couldn’t find the file.
 Paint kon het bestand niet vinden.
@@ -49424,3 +49430,521 @@ Tabbladbreedte
 
 The agent can adapt your changes, keep the parts you want or leave them out. You approve the result.
 De agent kan je wijzigingen aanpassen, de gewenste onderdelen behouden of ze weglaten. Jij beslist of je het resultaat goedkeurt.
+
+The app changed. Copy your edits before discarding this draft.
+De app is gewijzigd. Kopieer je wijzigingen voordat je dit concept weggooit.
+
+Resume Request…
+Verzoek hervatten…
+
+Help me turn “{}” back on in version {}. Adapt it if needed and check that my other changes still work.
+Help me om ‘{}’ weer in te schakelen in versie {}. Pas de laag zo nodig aan en controleer of mijn andere wijzigingen nog werken.
+
+Access…
+Toegang…
+
+Add Selected…
+Selectie toevoegen…
+
+Add from Passwords
+Toevoegen uit Passwords
+
+Add from Passwords…
+Toevoegen uit Passwords…
+
+All Entries
+Alle vermeldingen
+
+All hosts
+Alle hosts
+
+All sessions
+Alle sessies
+
+All trusted hosts and sessions
+Alle vertrouwde hosts en sessies
+
+Always
+Altijd
+
+Check host identity
+Identiteit van host controleren
+
+Choose items here, then approve the selection in Passwords.
+Kies hier de gegevens en bevestig de selectie in Passwords.
+
+Connect to this host over SSH
+Via SSH verbinden met deze host
+
+Create a secret or add items from Passwords.
+Maak een geheim aan of voeg gegevens uit Passwords toe.
+
+Delete Entries?
+Vermeldingen verwijderen?
+
+Deleted
+Verwijderd
+
+Deleted entry
+Verwijderde vermelding
+
+Deleting the selection also revokes its grants. Original items stay in Passwords. Offline hosts receive the change when they sync.
+Als je de selectie verwijdert, trek je ook de toegangsrechten in. De originelen blijven in Passwords staan. Offline hosts ontvangen de wijziging wanneer ze synchroniseren.
+
+Edit Secrets
+Geheimen bewerken
+
+Enter a secret value.
+Voer een geheime waarde in.
+
+Keep the name within 256 bytes.
+De naam mag maximaal 256 bytes lang zijn.
+
+Keep the secret value within 64 KiB.
+De geheime waarde mag maximaal 64 KiB groot zijn.
+
+Remove hidden control characters from the name.
+Verwijder verborgen stuurtekens uit de naam.
+
+Entries {} · Hosts synced {}
+Vermeldingen {} · Hosts gesynchroniseerd {}
+
+Entry added
+Toegevoegd
+
+Entry deleted
+Verwijderd
+
+Entry edited
+Bewerkt
+
+Entry shared
+Gedeeld
+
+Entry updated from Passwords
+Bijgewerkt vanuit Passwords
+
+Entry {} of {}. Leave the value blank to keep it.
+Vermelding {} van {}. Laat het veld leeg om de huidige waarde te behouden.
+
+Expired
+Verlopen
+
+Expires
+Verloopt
+
+Grant revoked
+Toegang ingetrokken
+
+Helper disabled
+Hulpprogramma uitgeschakeld
+
+Host Sync
+Hostsynchronisatie
+
+Host disabled
+Host uitgeschakeld
+
+Host enabled
+Host ingeschakeld
+
+How long should access last?
+Hoe lang moet de toegang gelden?
+
+In memory
+In geheugen
+
+Leave the value blank to keep it.
+Laat de waarde leeg om de huidige waarde te behouden.
+
+Lifetime
+Geldigheidsduur
+
+Linked updates paused
+Gekoppelde updates gepauzeerd
+
+List selection
+Selectie
+
+Loading Passwords…
+Passwords laden…
+
+New Secret
+Nieuw geheim
+
+New Secret…
+Nieuw geheim…
+
+New entries stay private until you share them.
+Nieuwe vermeldingen blijven privé tot je ze deelt.
+
+Next expiration
+Volgende vervaldatum
+
+No changes yet
+Nog geen wijzigingen
+
+No expiration
+Onbeperkt
+
+No hosts
+Geen hosts
+
+No items available from Passwords
+Geen gegevens uit Passwords beschikbaar
+
+No matching grants
+Geen overeenkomende rechten
+
+No matching sessions or hosts
+Geen overeenkomende sessies of hosts
+
+No secrets yet
+Nog geen geheimen
+
+Not shared
+Niet gedeeld
+
+Offline
+Offline
+
+One host
+Eén host
+
+One session
+Eén sessie
+
+Only this session receives the new grant.
+Alleen deze sessie krijgt de nieuwe toegang.
+
+Open Olo Passwords to update linked entries.
+Open Olo Passwords om gekoppelde vermeldingen bij te werken.
+
+Programs can read these secrets without asking again. An offline host keeps access until the grant expires or the host receives your revocation.
+Programma’s kunnen deze geheimen lezen zonder opnieuw toestemming te vragen. Een offline host behoudt toegang totdat het toegangsrecht verloopt of de host je intrekking ontvangt.
+
+Protected
+Beveiligd
+
+Protected hosts can restore grants for all sessions after a restart. In-memory hosts need one desktop connection. Grants for individual sessions end when Rex restarts.
+Na een herstart kunnen beveiligde hosts de rechten voor alle sessies herstellen. Hosts met opslag in het geheugen moeten één keer verbinding maken met het bureaublad. Rechten voor één sessie vervallen bij een herstart van Rex.
+
+Revoke all access to the selection? Offline hosts apply the change when they sync.
+Alle toegang tot de selectie intrekken? Offline hosts passen de wijziging toe bij de volgende synchronisatie.
+
+Revoke the selected grants? Other grants still apply. Offline hosts receive the change when they sync.
+De geselecteerde rechten intrekken? Andere rechten blijven geldig. Offline hosts ontvangen de wijziging bij de volgende synchronisatie.
+
+Revoked
+Ingetrokken
+
+Search access
+Rechten zoeken
+
+Search entries
+Vermeldingen zoeken
+
+Search history
+Geschiedenis doorzoeken
+
+Search hosts
+Hosts zoeken
+
+Secret value
+Geheime waarde
+
+Secrets Vault
+Geheimenkluis
+
+Select one session or a group. You’ll review access before sharing.
+Kies één sessie of een groep. Je controleert de toegang voordat je de gegevens deelt.
+
+Selected Entries
+Gekozen vermeldingen
+
+Share Secrets
+Geheimen delen
+
+Share Secrets?
+Geheimen delen?
+
+Share the selection with this destination?
+Selectie delen met deze bestemming?
+
+Share with
+Delen met
+
+Share with All Hosts
+Delen met alle hosts
+
+Show Terminal
+Terminal tonen
+
+Some hosts still need to sync. Check Host Sync.
+Sommige hosts moeten nog synchroniseren. Bekijk Hostsynchronisatie.
+
+Storage unknown
+Opslag onbekend
+
+Sync status
+Synchronisatie
+
+Sync failed
+Synchronisatie mislukt
+
+Sync pending
+Synchronisatie in afwachting
+
+Synced
+Gesynchroniseerd
+
+This entry stays in this app’s vault.
+Deze vermelding blijft in de kluis van deze app.
+
+This includes future sessions on every trusted host with the helper enabled, including hosts you add later.
+Dit geldt ook voor toekomstige sessies op alle vertrouwde hosts met het hulpprogramma ingeschakeld, ook op hosts die je later toevoegt.
+
+This includes future sessions on this host.
+Dit geldt ook voor toekomstige sessies op deze host.
+
+Type of change
+Wijziging
+
+Unavailable host
+Host niet beschikbaar
+
+Unavailable session
+Sessie niet beschikbaar
+
+Unlock Passwords to update linked entries.
+Ontgrendel Passwords om gekoppelde vermeldingen bij te werken.
+
+Unlock Passwords to review linked entries before resuming access.
+Ontgrendel Passwords en controleer de gekoppelde vermeldingen voordat je de toegang hervat.
+
+Unlock the screen to use the vault.
+Ontgrendel het scherm om de kluis te gebruiken.
+
+Until revoked
+Tot intrekking
+
+Update the host helper
+Hulpprogramma op host bijwerken
+
+Updated from Passwords
+Bijgewerkt vanuit Passwords
+
+Updating the vault…
+Kluis bijwerken…
+
+Waiting for approval in Passwords…
+Wachten op goedkeuring in Passwords…
+
+Who can use these entries?
+Wie mag deze vermeldingen gebruiken?
+
+You can manage this app’s private vault. Only you can add entries from Passwords. The app can’t read them or share them with Rex.
+Je kunt de privékluis van deze app beheren. Alleen jij kunt vermeldingen uit Passwords toevoegen. De app kan ze niet lezen of met Rex delen.
+
+{} selected of {}
+{} van {} geselecteerd
+
+{} · Changes pending
+{} · Openstaande wijzigingen
+
+An entry or its access changed. Save a private copy of your changes, or close this window and choose Edit again.
+Een vermelding of de toegangsrechten ervoor zijn gewijzigd. Sla een privékopie van je wijzigingen op of sluit dit venster en kies opnieuw “Bewerken”.
+
+An entry or its access changed. Close this window and choose Edit again to see the latest version.
+Een vermelding of de toegangsrechten ervoor zijn gewijzigd. Sluit het venster en kies opnieuw “Bewerken” om de nieuwste versie te zien.
+
+Check the name, the value and when sharing ends.
+Controleer de naam, de waarde en het einde van de toegang.
+
+Couldn’t open or save the vault.
+De kluis kon niet worden geopend of opgeslagen.
+
+Couldn’t verify the encrypted vault.
+De versleutelde kluis kon niet worden geverifieerd.
+
+Each new entry needs a value. These copies start with no access grants.
+Elke nieuwe vermelding heeft een waarde nodig. De kopieën hebben eerst geen toegangsrechten.
+
+Edit this entry in Passwords.
+Bewerk deze vermelding in Passwords.
+
+Link to Vault
+Aan kluis koppelen
+
+Link {} to Rex’s Secrets Vault? Rex will keep encrypted copies and follow changes. You choose which hosts can use them in Rex.
+{} koppelen aan de geheimenkluis van Rex? Rex bewaart versleutelde kopieën en volgt wijzigingen. Je kiest in Rex welke hosts ze mogen gebruiken.
+
+Link {} to the Secrets Vault for OTalk app “{}”? Its private vault will keep encrypted copies and follow changes.
+{} koppelen aan de geheimenkluis van de OTalk-app ‘{}’? De privékluis bewaart versleutelde kopieën en volgt wijzigingen.
+
+Linked password
+Gekoppeld wachtwoord
+
+Removed host {}
+Verwijderde host {}
+
+That entry is already in the vault.
+Deze vermelding staat al in de kluis.
+
+The host or session changed. Choose it again.
+De host of sessie is gewijzigd. Kies de bestemming opnieuw.
+
+The selection changed. Review it and try again.
+De selectie is gewijzigd. Controleer die en probeer het opnieuw.
+
+The sharing period ended before you approved it. Choose Review to set a new end time.
+De deelperiode is vóór je goedkeuring verstreken. Kies “Controleren” om een nieuwe eindtijd in te stellen.
+
+The selection is too large for the vault.
+De selectie is te groot voor de kluis.
+
+The vault refused this request.
+De kluis heeft dit verzoek geweigerd.
+
+Unlock the login keyring to open the vault.
+Ontgrendel de aanmeldsleutelbos om de kluis te openen.
+
+Wait for the current vault change to finish.
+Wacht tot de huidige wijziging in de kluis klaar is.
+
+“{}” in “{}”
+‘{}’ in ‘{}’
+
+Add Another
+Nog een toevoegen
+
+Custom…
+Aangepast…
+
+Minutes
+Minuten
+
+Hours
+Uren
+
+Days
+Dagen
+
+Enter a number from 1 to {}.
+Voer een getal van 1 tot en met {} in.
+
+Entry {} of {}.
+Vermelding {} van {}.
+
+Remove Entry
+Vermelding verwijderen
+
+{n} entries
+one: {n} vermelding
+other: {n} vermeldingen
+
+{n} grants
+one: {n} toegangsrecht
+other: {n} toegangsrechten
+
+{n} selected fields
+one: {n} geselecteerd veld
+other: {n} geselecteerde velden
+
+Edit {n} Custom Entries…
+one: {n} eigen vermelding bewerken…
+other: {n} eigen vermeldingen bewerken…
+
+Pause Access…
+Toegang pauzeren…
+
+Resume Access…
+Toegang hervatten…
+
+Pause pending
+Pauzeren in afwachting
+
+Access paused
+Toegang gepauzeerd
+
+Access resumed
+Toegang hervat
+
+Pause Access?
+Toegang pauzeren?
+
+Resume Access?
+Toegang hervatten?
+
+Pause Access
+Toegang pauzeren
+
+Resume Access
+Toegang hervatten
+
+These hosts lose access when they next sync. Your grants stay in the vault.
+Deze hosts verliezen toegang bij de volgende synchronisatie. Je rechten blijven in de kluis staan.
+
+Programs in these sessions can read entries covered by active grants again. This includes grants for all hosts. Linked entries need Passwords to be unlocked.
+Programma’s in deze sessies kunnen vermeldingen met actieve toegangsrechten weer lezen. Dit geldt ook voor rechten voor alle hosts. Ontgrendel Passwords voor gekoppelde vermeldingen.
+
+Pause and Remove
+Pauzeren en verwijderen
+
+Pause vault access for “{}” ({})? Rex can’t sync now. The original host can use its copies until they expire or it syncs.
+Toegang tot de kluis voor “{}” ({}) pauzeren? Rex kan nu niet synchroniseren. De oorspronkelijke host kan de kopieën gebruiken tot ze verlopen of de host weer synchroniseert.
+
+Pause vault access for “{}” ({}) in this profile and remove the address from all Rex clients here? Rex waits for the host to confirm. Programs keep running.
+Toegang tot de kluis voor “{}” ({}) in dit profiel pauzeren en het adres uit alle Rex-clients op deze computer verwijderen? Rex wacht op bevestiging van de host. Programma’s blijven draaien.
+
+Rex kept the address. Check the original host in Host Sync. Remove it when you see “Access paused”.
+Rex heeft het adres behouden. Controleer de oorspronkelijke host in Hostsynchronisatie. Verwijder de host zodra u “Toegang gepauzeerd” ziet.
+
+Remove “{}” ({}) from this desktop? Vault copies can still work offline. To stop sharing first, pause access in the original OTalk profile and wait for “Access paused” in Host Sync.
+“{}” ({}) van dit bureaublad verwijderen? Kopieën uit de kluis kunnen offline bruikbaar blijven. Als u eerst wilt stoppen met delen, pauzeer dan de toegang in het oorspronkelijke OTalk-profiel en wacht in Hostsynchronisatie op “Toegang gepauzeerd”.
+
+Check the SSH account and saved address. Reconnect the original server to sync.
+Controleer het SSH-account en het opgeslagen adres. Maak opnieuw verbinding met de oorspronkelijke server om te synchroniseren.
+
+Check the host helper and use the OTalk profile that first synced this host.
+Controleer het hulpprogramma op de host en gebruik het OTalk-profiel dat deze host als eerste heeft gesynchroniseerd.
+
+{n} hosts
+one: {n} host
+other: {n} hosts
+
+The vault closed and cleared this draft.
+De kluis is gesloten en heeft dit concept gewist.
+
+Always Allow skips this question for fields you select in this app. You can revoke it in Review Access.
+Met ‘Altijd toestaan’ sla je deze vraag over voor de velden die je in deze app kiest. Je kunt de toestemming intrekken via ‘Toegang controleren’.
+
+Link the Passwords fields I select
+De velden uit Passwords koppelen die ik kies
+
+Passwords will ask again the next time you link fields. Existing links and host access stay as they are.
+Passwords vraagt het opnieuw wanneer je weer velden koppelt. Bestaande koppelingen en toegang voor hosts blijven ongewijzigd.
+
+Couldn’t remember this choice. No fields were linked.
+Je keuze kon niet worden opgeslagen. Er zijn geen velden gekoppeld.
+
+Link Selected
+Selectie koppelen
+
+Linking selected fields…
+Geselecteerde velden koppelen…
+
+You’ve allowed links from Passwords. Review Access lets you change this.
+Je hebt koppelingen uit Passwords toegestaan. Je kunt dit wijzigen via ‘Toegang controleren’.
+
+Paused after restore
+Gepauzeerd na herstel
+
+The host had a different copy. Review the grants before you resume access.
+De host had een andere kopie. Controleer de machtigingen voordat je de toegang hervat.
+
+Rex paused access after a restore. Open Host Sync to review it.
+Rex heeft de toegang na herstel gepauzeerd. Open ‘Hostsynchronisatie’ om de toegang te controleren.
+
+This removes the selected entries from this app’s vault. Original items stay in Passwords.
+Dit verwijdert de geselecteerde vermeldingen uit de kluis van deze app. De oorspronkelijke items blijven in Passwords.

@@ -446,6 +446,57 @@ fn model_permissions(root: &std::path::Path) -> anyhow::Result<olo_kit::app_acce
 }
 
 #[test]
+fn workspace_hiding_a_vault_after_cancel_cannot_turn_on_its_controls() -> anyhow::Result<()> {
+    let _lint = Lint::new();
+    let root = tempfile::tempdir()?;
+    let mut options = personal(
+        root.path(),
+        r#"app Budget {
+            state shown = true
+            view for line countUp {
+                Panel {
+                    Button("Switch", id:"toggle", press:()=>shown = !shown)
+                    if shown {
+                        VaultModel(id:"ledger", grow:1) {
+                            VaultTools { VaultAction("new") }
+                            VaultEntries()
+                            VaultStatus()
+                        }
+                    }
+                }
+            }
+        }"#,
+    )?;
+    // Keep a real, empty permission store in this test profile. Cancel
+    // both questions so the vault and desktop keyring never open.
+    let access = model_permissions(root.path())?;
+    Arc::get_mut(&mut options).unwrap().remembered = access.clone();
+    let mut hub = Hub::new(options, Proxy::new(|_| {}));
+    hub.open(None);
+    let w = &hub.windows[&1];
+    let gate = |shown: bool| {
+        wait(w);
+        let nodes = lint::nodes(w);
+        assert_eq!(nodes.iter().any(|node| node.role == "Button" && node.name.as_deref() == Some(olo_kit::tr!("Review Access…"))), shown);
+        assert!(!nodes.iter().any(|node| node.name.as_deref() == Some(olo_kit::tr!("New Secret…"))));
+    };
+    gate(true);
+    press_gate(w);
+    answer(false);
+    gate(true);
+    press(w, "otalk:toggle");
+    gate(false);
+    press(w, "otalk:toggle");
+    gate(true);
+    press_gate(w);
+    answer(false);
+    gate(true);
+    assert!(access.list().is_empty());
+    w.close();
+    Ok(())
+}
+
+#[test]
 fn changing_scale_keeps_the_sign_in_form_but_another_display_starts_empty() -> anyhow::Result<()> {
     let _lint = Lint::new();
     let root = tempfile::tempdir()?;
@@ -564,9 +615,21 @@ fn workspace_remembers_a_provider_across_editors_and_revocation_keeps_the_unsave
         sample.open(None);
         let window = &sample.windows[&1];
         wait(window);
-        assert!(
-            !on(window, |w, cx| w.command("show-formulas", cx) || cx.agent_nodes().iter().any(|n| n.role == "Cell" || n.name.as_ref().is_some_and(|s| s.as_ref() == olo_kit::tr!("Review Access…"))))
-        );
+        on(window, |w, cx| {
+            assert!(!w.command("show-formulas", cx));
+            for node in cx.agent_nodes() {
+                assert!(!node.name.as_ref().is_some_and(|s| s.as_ref() == olo_kit::tr!("Review Access…")));
+                // The preview can describe its example cells. They cannot
+                // receive input or display the value from the live sheet.
+                if node.role == "Cell" {
+                    assert!(!node.enabled && !node.clickable && !node.focused);
+                    assert!(!node.value.as_ref().is_some_and(|s| s.as_ref() == "6127"));
+                    if node.name.as_ref().is_some_and(|s| s.as_ref() == "A1") {
+                        assert!(node.value.as_ref().is_some_and(|s| s.as_ref() == "12"));
+                    }
+                }
+            }
+        });
         window.close();
     }
 

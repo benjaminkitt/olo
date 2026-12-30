@@ -242,7 +242,7 @@ impl Updater {
         }
         panel = panel.child(header);
         let label = if pending {
-            if review.problem.is_some() { "Review with an agent" } else { "Waiting for your agent" }
+            if embedded || review.problem.is_some() { "Review with an agent" } else { "Waiting for your agent" }
         } else if answered {
             "Agent’s proposal"
         } else if review.needs_help() {

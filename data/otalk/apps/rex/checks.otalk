@@ -6,6 +6,21 @@ check rex.layout "A new window follows the saved layout." {
     expect screen.checked("Tabs")
 }
 
+check rex.vault "Keep the vault and the current terminal available after resizing." {
+    expect screen.count("nav-vault") == 1
+    expect screen.names("VaultPage").contains("entries")
+    expect screen.count("vault-entries") == 1
+    expect screen.count("vault-share") == 1
+    expect screen.count("vault-revoke") == 1
+    resize(360, 220)
+    expect screen.count("workspace") == 1
+    expect screen.count("vault-picker") == 1
+    expect screen.count("vault-lifetime") == 1
+    resize(940, 670)
+    expect screen.count("vault-scope") == 1
+    expect screen.count("pane-grid") == 1
+}
+
 check rex.accent "Choose and reset the window color without leaving the session." {
     given sessionKey = "1234567890abcdef1234567890abcdef"
     click("session-color")

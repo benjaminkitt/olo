@@ -13,6 +13,7 @@ use otalk_lang::{
     Inputs, Interface, Program,
     emit::Op,
     files::{self, APP, CHECKS},
+    index::Declaration,
     lex::{self, Tok},
 };
 use serde::{Deserialize, Serialize};
@@ -96,6 +97,8 @@ pub struct Effective {
     pub layer_access: BTreeMap<String, Vec<String>>,
     #[serde(skip)]
     origins: Origins,
+    #[serde(skip)]
+    active_blocks: BTreeMap<String, Range<usize>>,
     #[serde(skip)]
     originals: BTreeMap<String, Arc<str>>,
     #[serde(skip)]
@@ -539,6 +542,37 @@ fn preview_png(name: &str, bytes: &[u8]) -> bool {
 }
 
 impl Effective {
+    /// The next layer edits the current body. Earlier bodies renamed for
+    /// base(...) share the same marker but stay outside that edit.
+    pub fn layer_declarations<'a>(&self, program: &'a Program, id: &str) -> &'a [Declaration] {
+        let Some(block) = self.active_blocks.get(id) else { return &[] };
+        let mut block = block.clone();
+        // The composer inserts code at anchors after rendering the bodies.
+        for (&at, (end, _)) in &self.insertions {
+            if at >= block.end {
+                break;
+            }
+            if at < block.start {
+                block.start += end - at;
+            }
+            block.end += end - at;
+        }
+        let index = |at: usize| program.declarations.partition_point(|d| (d.at.start as usize) < at);
+        let members = &program.declarations[index(block.start)..index(block.end)];
+        let Some(first) = members.first() else { return &[] };
+        if members.iter().any(|d| d.at.end as usize > block.end) {
+            return &[];
+        }
+        // The source index assigns the ID to the last declaration. The
+        // composer validates a layer against the first one instead.
+        let Some(text) = self.source.get(block) else { return &[] };
+        let Ok((_, name)) = declaration(text, first.kind == "setting") else { return &[] };
+        if name.at.of(text) != first.name {
+            return &[];
+        }
+        members
+    }
+
     /// Pack the pictures from the base and enabled layers for one side of Compare.
     pub fn preview_archive(mut self) -> Result<Option<Vec<u8>>> {
         self.assets.retain(|name, bytes| preview_png(name, bytes));
@@ -783,14 +817,18 @@ impl Package {
             if let Some(id) = line.trim().strip_prefix("// @id ") {
                 let block = &blocks[id];
                 append(&mut merged, line);
-                for (body, origin) in block.earlier.iter().map(|(b, o)| (b, o)).chain(std::iter::once((&block.body, &block.origin))) {
-                    let start = merged.len();
-                    append(&mut merged, body);
+                let mut emit = |body: &str, origin: &Option<Body>| {
+                    let start = append(&mut merged, body);
                     if let Some(origin) = origin {
                         origins.mark(start, merged.len(), Some(&origin.layer));
                         origin.emit(start, merged.len(), &mut runs);
                     }
+                    start..merged.len()
+                };
+                for (body, origin) in &block.earlier {
+                    emit(body, origin);
                 }
+                result.active_blocks.insert(id.to_owned(), emit(&block.body, &block.origin));
                 trailing = block.origin.as_ref();
                 inside = true;
             } else {

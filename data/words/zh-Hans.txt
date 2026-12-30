@@ -16339,6 +16339,12 @@ Reused Password
 Revert
 还原
 
+Restore the host list and permissions from when you opened this panel?
+要将主机列表和权限恢复到打开此面板时的状态吗？
+
+Rex will remove or replace saved addresses in all profiles. Vault copies can still work offline. To stop sharing first, pause access in the original OTalk profile and wait for “Access paused” in Host Sync.
+Rex 将移除或替换所有配置文件中保存的地址。保险库副本可能仍可离线使用。如需先停止共享，请在原来的 OTalk 配置文件中暂停访问，等到“主机同步”显示“访问已暂停”后再移除。
+
 Revert to Saved
 还原到已保存版本
 
@@ -40150,8 +40156,8 @@ Remote {} → {}
 Remove Host…
 移除主机…
 
-Remove “{}” ({}) from saved hosts? This disconnects the host and removes its grants. Its programs keep running.
-要从已保存的主机中移除“{}”（{}）吗？这会断开主机连接并撤销对它的授权。主机上的程序将继续运行。
+Remove “{}” ({}) and its desktop permissions? Rex disconnects this address in every profile. Programs keep running. Copies from another vault may still work.
+要移除“{}”（{}）及其桌面权限吗？Rex 会在所有配置文件中断开与此地址的连接。程序将继续运行，其他保险库的副本可能仍可使用。
 
 Rename Pane…
 重命名窗格…
@@ -43903,8 +43909,8 @@ Outline
 Paint
 Paint
 
-Paint can open images up to 4,096 pixels per side with up to 32 MiB of layer pixels.
-Paint 可打开宽度和高度均不超过 4,096 像素的图像。所有图层的像素数据总量不能超过 32 MiB。
+Paint can open images up to 4,096 pixels per side with up to 36 MiB of layer pixels.
+Paint 可打开宽度和高度均不超过 4,096 像素的图像。所有图层的像素数据总量不能超过 36 MiB。
 
 Paint couldn’t find the file.
 Paint 找不到此文件。
@@ -49026,3 +49032,516 @@ Tab Width
 
 The agent can adapt your changes, keep the parts you want or leave them out. You approve the result.
 智能体可以调整你的更改，保留你想要的部分，或将这些更改排除在更新之外。由你决定是否批准结果。
+
+The app changed. Copy your edits before discarding this draft.
+应用已更改。丢弃此草稿前，请先复制你的修改内容。
+
+Resume Request…
+继续处理请求…
+
+Help me turn “{}” back on in version {}. Adapt it if needed and check that my other changes still work.
+请帮我在版本 {1} 中重新启用“{0}”。如有需要，请做相应调整，并确认我的其他改动仍然有效。
+
+Access…
+访问权限…
+
+Add Selected…
+添加所选项…
+
+Add from Passwords
+从 Passwords 添加
+
+Add from Passwords…
+从 Passwords 添加…
+
+All Entries
+所有条目
+
+All hosts
+所有主机
+
+All sessions
+所有会话
+
+All trusted hosts and sessions
+所有受信任的主机和会话
+
+Always
+始终允许
+
+Check host identity
+核实主机身份
+
+Choose items here, then approve the selection in Passwords.
+在此选择条目，然后在 Passwords 中确认。
+
+Connect to this host over SSH
+通过 SSH 连接到此主机
+
+Create a secret or add items from Passwords.
+创建机密或从 Passwords 添加条目。
+
+Delete Entries?
+删除条目？
+
+Deleted
+已删除
+
+Deleted entry
+已删除的条目
+
+Deleting the selection also revokes its grants. Original items stay in Passwords. Offline hosts receive the change when they sync.
+删除所选条目也会撤销其访问权限。原始条目仍保留在 Passwords 中。离线主机将在下次同步时收到更改。
+
+Edit Secrets
+编辑机密
+
+Enter a secret value.
+请输入机密值。
+
+Keep the name within 256 bytes.
+名称不能超过 256 字节。
+
+Keep the secret value within 64 KiB.
+机密值不能超过 64 KiB。
+
+Remove hidden control characters from the name.
+请移除名称中隐藏的控制字符。
+
+Entries {} · Hosts synced {}
+条目 {} · 已同步主机 {}
+
+Entry added
+已添加
+
+Entry deleted
+已删除
+
+Entry edited
+已编辑
+
+Entry shared
+已共享
+
+Entry updated from Passwords
+已从 Passwords 更新
+
+Entry {} of {}. Leave the value blank to keep it.
+第 {} 项，共 {} 项。将值留空可保留原值。
+
+Expired
+已过期
+
+Expires
+到期时间
+
+Grant revoked
+已撤销授权
+
+Helper disabled
+助手已停用
+
+Host Sync
+主机同步
+
+Host disabled
+主机已停用
+
+Host enabled
+主机已启用
+
+How long should access last?
+允许访问多长时间？
+
+In memory
+仅内存
+
+Leave the value blank to keep it.
+将值留空可保留原值。
+
+Lifetime
+有效期
+
+Linked updates paused
+已暂停更新关联条目
+
+List selection
+选择
+
+Loading Passwords…
+正在加载 Passwords…
+
+New Secret
+新建机密
+
+New Secret…
+新建机密…
+
+New entries stay private until you share them.
+新条目只在你主动共享后才可供他人访问。
+
+Next expiration
+下次到期时间
+
+No changes yet
+暂无更改
+
+No expiration
+无期限
+
+No hosts
+没有主机
+
+No items available from Passwords
+Passwords 中没有可用条目
+
+No matching grants
+没有匹配的授权
+
+No matching sessions or hosts
+没有匹配的会话或主机
+
+No secrets yet
+暂无机密
+
+Not shared
+未共享
+
+Offline
+离线
+
+One host
+一台主机
+
+One session
+一个会话
+
+Only this session receives the new grant.
+仅向此会话授予新权限。
+
+Open Olo Passwords to update linked entries.
+请打开 Olo Passwords 更新关联条目。
+
+Programs can read these secrets without asking again. An offline host keeps access until the grant expires or the host receives your revocation.
+程序可以读取这些机密，无需再次询问。离线主机仍可访问，直到授权到期或主机收到你的撤销通知。
+
+Protected
+受保护
+
+Protected hosts can restore grants for all sessions after a restart. In-memory hosts need one desktop connection. Grants for individual sessions end when Rex restarts.
+受保护的主机可在重启后恢复对所有会话的授权。仅在内存中保存数据的主机需重新连接桌面一次。单个会话的授权在 Rex 重启时终止。
+
+Revoke all access to the selection? Offline hosts apply the change when they sync.
+撤销所选条目的所有访问权限？离线主机将在同步时应用更改。
+
+Revoke the selected grants? Other grants still apply. Offline hosts receive the change when they sync.
+撤销所选授权？其他授权仍然有效。离线主机将在同步时收到更改。
+
+Revoked
+已撤销
+
+Search access
+搜索访问权限
+
+Search entries
+搜索条目
+
+Search history
+搜索历史记录
+
+Search hosts
+搜索主机
+
+Secret value
+机密值
+
+Secrets Vault
+机密保险库
+
+Select one session or a group. You’ll review access before sharing.
+请选择一个会话或一组会话。共享前可以核对访问权限。
+
+Selected Entries
+所选条目
+
+Share Secrets
+共享机密
+
+Share Secrets?
+共享机密？
+
+Share the selection with this destination?
+与此目标共享所选条目？
+
+Share with
+共享对象
+
+Share with All Hosts
+与所有主机共享
+
+Show Terminal
+显示终端
+
+Some hosts still need to sync. Check Host Sync.
+部分主机尚未同步。请查看“主机同步”。
+
+Storage unknown
+存储方式未知
+
+Sync status
+同步状态
+
+Sync failed
+同步失败
+
+Sync pending
+等待同步
+
+Synced
+已同步
+
+This entry stays in this app’s vault.
+此条目保留在本应用的保险库中。
+
+This includes future sessions on every trusted host with the helper enabled, including hosts you add later.
+包括所有已启用助手的受信任主机今后创建的会话，也包括你以后添加的主机。
+
+This includes future sessions on this host.
+包括此主机今后创建的会话。
+
+Type of change
+更改内容
+
+Unavailable host
+主机不可用
+
+Unavailable session
+会话不可用
+
+Unlock Passwords to update linked entries.
+请解锁 Passwords 以更新关联条目。
+
+Unlock Passwords to review linked entries before resuming access.
+请先解锁 Passwords 并检查关联条目，再恢复访问。
+
+Unlock the screen to use the vault.
+请解锁屏幕后使用保险库。
+
+Until revoked
+直到撤销
+
+Update the host helper
+更新主机助手
+
+Updated from Passwords
+已从 Passwords 更新
+
+Updating the vault…
+正在更新保险库…
+
+Waiting for approval in Passwords…
+正在等待 Passwords 批准…
+
+Who can use these entries?
+谁可以使用这些条目？
+
+You can manage this app’s private vault. Only you can add entries from Passwords. The app can’t read them or share them with Rex.
+你可以管理此应用的专用保险库。只有你可以从 Passwords 添加条目。应用无法读取这些条目，也不能与 Rex 共享。
+
+{} selected of {}
+已选 {} 项，共 {} 项
+
+{} · Changes pending
+{} · 有待同步的更改
+
+An entry or its access changed. Save a private copy of your changes, or close this window and choose Edit again.
+某个条目或其访问权限已更改。请将更改保存为私密副本，或关闭此窗口并重新选择“编辑”。
+
+An entry or its access changed. Close this window and choose Edit again to see the latest version.
+某个条目或其访问权限已更改。请关闭此窗口并重新选择“编辑”以查看最新版本。
+
+Check the name, the value and when sharing ends.
+请检查名称、值和共享结束时间。
+
+Couldn’t open or save the vault.
+无法打开或保存保险库。
+
+Couldn’t verify the encrypted vault.
+无法验证加密的保险库。
+
+Each new entry needs a value. These copies start with no access grants.
+每个新条目都需要填写值。这些副本在创建时没有任何访问授权。
+
+Edit this entry in Passwords.
+请在 Passwords 中编辑此条目。
+
+Link to Vault
+关联到保险库
+
+Link {} to Rex’s Secrets Vault? Rex will keep encrypted copies and follow changes. You choose which hosts can use them in Rex.
+将 {} 关联到 Rex 的机密保险库？Rex 将保存加密副本并同步后续更改。你可以在 Rex 中选择允许访问的主机。
+
+Link {} to the Secrets Vault for OTalk app “{}”? Its private vault will keep encrypted copies and follow changes.
+将 {} 关联到 OTalk 应用“{}”的机密保险库？该应用的专用保险库将保存加密副本并同步后续更改。
+
+Linked password
+关联的密码
+
+Removed host {}
+已移除的主机 {}
+
+That entry is already in the vault.
+保险库中已有该条目。
+
+The host or session changed. Choose it again.
+主机或会话已更改。请重新选择。
+
+The selection changed. Review it and try again.
+所选条目已更改。请核对后重试。
+
+The sharing period ended before you approved it. Choose Review to set a new end time.
+你尚未批准，共享期限就已结束。请选择“检查”来设置新的结束时间。
+
+The selection is too large for the vault.
+所选内容超出保险库容量。
+
+The vault refused this request.
+保险库已拒绝此请求。
+
+Unlock the login keyring to open the vault.
+请解锁登录密钥环以打开保险库。
+
+Wait for the current vault change to finish.
+请等待本次保险库更改完成。
+
+“{}” in “{}”
+“{}”（位于“{}”）
+
+Add Another
+继续添加
+
+Custom…
+自定义…
+
+Minutes
+分钟
+
+Hours
+小时
+
+Days
+天
+
+Enter a number from 1 to {}.
+请输入 1 到 {} 之间的数字。
+
+Entry {} of {}.
+第 {} 项，共 {} 项。
+
+Remove Entry
+移除条目
+
+{n} entries
+other: {n} 个条目
+
+{n} grants
+other: {n} 项授权
+
+{n} selected fields
+other: {n} 个所选字段
+
+Edit {n} Custom Entries…
+other: 编辑 {n} 个自定义条目…
+
+Pause Access…
+暂停访问…
+
+Resume Access…
+恢复访问…
+
+Pause pending
+等待暂停
+
+Access paused
+访问已暂停
+
+Access resumed
+已恢复访问
+
+Pause Access?
+暂停访问？
+
+Resume Access?
+恢复访问？
+
+Pause Access
+暂停访问
+
+Resume Access
+恢复访问
+
+These hosts lose access when they next sync. Your grants stay in the vault.
+这些主机将在下次同步时失去访问权限。授权仍保存在保险库中。
+
+Programs in these sessions can read entries covered by active grants again. This includes grants for all hosts. Linked entries need Passwords to be unlocked.
+这些会话中的程序可以再次读取授权仍有效的条目，包括向所有主机共享的条目。要访问关联条目，需要解锁 Passwords。
+
+Pause and Remove
+暂停并移除
+
+Pause vault access for “{}” ({})? Rex can’t sync now. The original host can use its copies until they expire or it syncs.
+要暂停“{}”（{}）对保险库的访问吗？Rex 目前无法同步。在副本过期或下次同步前，原主机仍可使用这些副本。
+
+Pause vault access for “{}” ({}) in this profile and remove the address from all Rex clients here? Rex waits for the host to confirm. Programs keep running.
+要在此配置文件中暂停“{}”（{}）对保险库的访问，并从本机的所有 Rex 客户端移除该地址吗？Rex 会等待主机确认。程序将继续运行。
+
+Rex kept the address. Check the original host in Host Sync. Remove it when you see “Access paused”.
+Rex 保留了该地址。请在“主机同步”中查看原主机，等到显示“访问已暂停”后再移除它。
+
+Remove “{}” ({}) from this desktop? Vault copies can still work offline. To stop sharing first, pause access in the original OTalk profile and wait for “Access paused” in Host Sync.
+要从此桌面移除“{}”（{}）吗？保险库副本可能仍可离线使用。如需先停止共享，请在原来的 OTalk 配置文件中暂停访问，等到“主机同步”显示“访问已暂停”后再移除。
+
+Check the SSH account and saved address. Reconnect the original server to sync.
+请检查 SSH 账户和保存的地址。重新连接原服务器后即可同步。
+
+Check the host helper and use the OTalk profile that first synced this host.
+请检查主机助手，并使用最早同步此主机的 OTalk 配置文件。
+
+{n} hosts
+other: {n} 台主机
+
+The vault closed and cleared this draft.
+保险库已关闭，并清除了此草稿。
+
+Always Allow skips this question for fields you select in this app. You can revoke it in Review Access.
+选择“始终允许”后，你在此应用中选择字段时将不再看到这个问题。你可以在“检查访问权限”中撤销许可。
+
+Link the Passwords fields I select
+关联我选择的 Passwords 字段
+
+Passwords will ask again the next time you link fields. Existing links and host access stay as they are.
+下次关联字段时，Passwords 会再次询问。现有的关联和主机访问权限保持不变。
+
+Couldn’t remember this choice. No fields were linked.
+无法保存此选择。未关联任何字段。
+
+Link Selected
+关联所选项
+
+Linking selected fields…
+正在关联所选字段…
+
+You’ve allowed links from Passwords. Review Access lets you change this.
+你已允许关联 Passwords 中的字段。可在“检查访问权限”中更改此设置。
+
+Paused after restore
+还原后已暂停
+
+The host had a different copy. Review the grants before you resume access.
+主机上的副本不同。请先检查已授予的权限，再恢复访问。
+
+Rex paused access after a restore. Open Host Sync to review it.
+还原后，Rex 已暂停访问。请打开“主机同步”进行检查。
+
+This removes the selected entries from this app’s vault. Original items stay in Passwords.
+将从此应用的保险库中移除所选条目。原始条目仍保留在 Passwords 中。

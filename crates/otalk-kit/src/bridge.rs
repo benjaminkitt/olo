@@ -1097,6 +1097,13 @@ impl Window {
                     olo_kit::app_menu::on_about(cx, move |_| {
                         target.send(Message::About);
                     });
+                } else if self.options.preview {
+                    // The desktop's About alert can launch Preferences.
+                    let title = self.options.title.clone();
+                    olo_kit::app_menu::on_about(cx, move |cx| {
+                        let message = olo_kit::tr!("Olo Desktop, version {}", env!("CARGO_PKG_VERSION"));
+                        olo_kit::widgets::open_alert(cx, &title, "application", &message, &["OK"], |_, _| {});
+                    });
                 } else {
                     olo_kit::app_menu::clear_about(cx);
                 }
@@ -1198,6 +1205,13 @@ impl Window {
             cx.set_active_border(color("active_border").or(accent));
         }
         self.controls.previews = picture.previews.clone();
+        if self.options.preview
+            && self.picture.is_none()
+            && saved.is_none()
+            && let Some(worker) = &mut self.worker
+        {
+            self.controls.inputs.seed_example(std::mem::take(&mut worker.preview_inputs));
+        }
         self.controls.sync(&picture.view, &picture.owner, saved.as_deref(), serial, cx);
         self.draft_loss |= self.controls.inputs.take_draft_loss();
         self.sync_capture_edits(cx);
@@ -1653,14 +1667,73 @@ impl Window {
     }
 
     fn menus(&self, cx: &mut Cx<Self>) -> Vec<Menu> {
+        let mut menus = self.app_menus(cx);
+        // A private window does not export commands to the tab menu.
+        // Offer the trusted host's fixed choices inside the window.
+        if self.controls.platform.has_vault()
+            && !self.access.shown()
+            && !self.cleaning()
+            && self.options.trusted.is_some()
+            && let Some(mut source) = self.authoring_menus().into_iter().find(|m| m.find_action("otalk-access").is_some())
+        {
+            let title = olo_kit::tr!("Change App");
+            if !menus.iter().any(|menu| menu.title == title) {
+                source.items.retain(|item| matches!(item, menu::MenuItem::Action(action) if !menus.iter().any(|m| m.find_action(&action.command).is_some())));
+                if !source.items.is_empty() {
+                    source.title = title.into();
+                    menus.push(source);
+                }
+            }
+        }
+        menus
+    }
+
+    pub(crate) fn review_vault(&mut self, cx: &mut Cx<Self>) {
+        if !agent::invoking() && self.controls.platform.has_vault() && self.options.trusted.is_some() && !self.cleaning() && !self.closing && cx.is_window_shown() {
+            self.command("otalk-access", cx);
+        }
+    }
+
+    pub(crate) fn review_rex_vault(&self, origin: &olo_rex::vault_controls::ReviewOrigin) {
+        // The terminal may be minimized. Only the vault that received
+        // the click can supply a live review window.
+        if self.options.foundation == Foundation::Rex && self.options.trusted.is_some() && !self.cleaning() && !self.closing && origin.parent().is_some() {
+            self.hub.send(HubEvent::VaultAccess(self.id, origin.clone()));
+        }
+    }
+
+    fn file_menu(&self) -> Menu {
+        let mut file = Menu::new("File").app_items(None);
+        if !self.options.preview {
+            return file.item("New Window", "new-window");
+        }
+        // The shortcuts sheet launches the desktop palette. Only enable
+        // About once the preview has installed its own handler.
+        for item in &mut file.items {
+            if let menu::MenuItem::Action(action) = item {
+                action.enabled = action.command == olo_kit::app_menu::ABOUT && self.picture.is_some();
+            }
+        }
+        file
+    }
+
+    fn app_menus(&self, cx: &mut Cx<Self>) -> Vec<Menu> {
         if !self.access.shown() && !self.cleaning() {
             let mut native = self.controls.platform.menus(cx);
-            // A pending service cannot contribute any of its commands.
-            // Keep the app's File and Edit menus available while the
-            // user reviews access or switches to another model.
-            if native.is_empty() && self.options.models_ready() && self.picture.as_ref().is_some_and(|p| p.view.command_menu().is_some()) {
-                native.push(Menu::new("File").app_items(None).item("New Window", "new-window").close_quit());
-                native.push(self.controls.inputs.menu(cx));
+            // A preview or pending service has no native menus. Only
+            // DeskCalc and Screenshot use the popup as their entire menu.
+            if native.is_empty()
+                && let Some(picture) = &self.picture
+                && let Some(commands) = picture.view.command_menu()
+            {
+                if barless(self.options.foundation) {
+                    return vec![keypad::menu(commands, &self.controls.inputs, cx)];
+                }
+                let mut bar = vec![self.file_menu(), self.controls.inputs.menu(cx)];
+                keypad::extend_menus(&mut bar, commands, picture.command_title.as_deref());
+                // An app can also add commands to File. Keep Quit last.
+                bar[0] = std::mem::take(&mut bar[0]).close_quit();
+                return bar;
             }
             if !native.is_empty() {
                 // A mixed editor can offer New for its own document.
@@ -1696,11 +1769,8 @@ impl Window {
                 }
                 return native;
             }
-            if let Some(commands) = self.picture.as_ref().and_then(|p| p.view.command_menu()) {
-                return vec![keypad::menu(commands, &self.controls.inputs, cx)];
-            }
         }
-        let mut menus = vec![Menu::new("File").app_items(None).item("New Window", "new-window").close_quit()];
+        let mut menus = vec![self.file_menu().close_quit()];
         if !self.access.shown() && !self.cleaning() {
             let undo = self.history_event("undo").is_some();
             let redo = self.history_event("redo").is_some();
@@ -1935,8 +2005,12 @@ impl Window {
     }
 }
 
+fn barless(foundation: Foundation) -> bool {
+    matches!(foundation, Foundation::Calculator | Foundation::Capture)
+}
+
 fn viewport(cx: &Cx<Window>, foundation: Foundation) -> (f32, f32) {
-    let bar = if matches!(foundation, Foundation::Calculator | Foundation::Capture) { 0. } else { menu::BAR_HEIGHT };
+    let bar = if barless(foundation) { 0. } else { menu::BAR_HEIGHT };
     let size = cx.viewport_size();
     (f32::from(size.width), (f32::from(size.height) - bar).max(1.0))
 }
@@ -1996,7 +2070,7 @@ impl View for Window {
             let root = root.child(self.menu_row(cx));
             if let Some(tabs) = self.controls.platform.tabs() { root.children(tabs.notice(cx)).children(tabs.strip(cx)) } else { root }
         } else {
-            let mut root = if matches!(self.options.foundation, Foundation::Calculator | Foundation::Capture) {
+            let mut root = if barless(self.options.foundation) {
                 menu::offer(self, cx, |w, cx| w.menus(cx));
                 menu::offer_context(self, cx, |w, _| w.authoring_menus());
                 root
@@ -2408,6 +2482,9 @@ impl View for Window {
         if self.options.embedded {
             return self.controls.inputs.command(command, cx);
         }
+        if self.controls.platform.has_vault() && command.starts_with("otalk-") && agent::invoking() {
+            return false;
+        }
         if !self.closing
             && self.component_view().is_some()
             && let Some(tabs) = self.controls.platform.tabs_mut()
@@ -2418,6 +2495,7 @@ impl View for Window {
         match command {
             "quit" => olo_kit::close_all_and_quit(),
             "close" => cx.request_close(),
+            "new-window" if self.options.preview => return false,
             "new-window" => self.hub.send(HubEvent::New),
             "otalk-new-app" if !self.options.private && !self.sensitive && !self.options.preview && self.options.authoring.is_some() => {
                 let Some(host) = self.options.trusted.clone() else { return false };

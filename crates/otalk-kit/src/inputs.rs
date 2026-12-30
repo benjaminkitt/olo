@@ -183,6 +183,22 @@ struct Input {
 }
 
 impl Inputs {
+    pub(crate) fn seed_example(&mut self, drafts: Vec<otalk_runtime::InputDraft>) {
+        // Use the normal field identity and bounds. A resize can hide an
+        // entry until a later frame. The model already saw its callback.
+        for draft in drafts {
+            let role = if draft.date_cursor.is_some() { Role::DatePicker } else { Role::Stepper };
+            let field = SavedField {
+                identity: Some(Identity { origin: draft.origin, role }),
+                date: draft.date_cursor.map(|day| Box::new(date_picker::SavedDate::unfinished(day))),
+                selection: draft.text.len()..draft.text.len(),
+                draft: Some(draft.text),
+                ..Default::default()
+            };
+            self.detached.keep(&draft.key, u64::MAX, 0, Cow::Owned(field), None);
+        }
+    }
+
     pub(crate) fn update(&mut self, view: &View, saved: Option<&Snapshot>, serial: u64, cx: &mut Cx<Window>) {
         // Retry keeps the old fields editable while the replacement worker
         // checks access. Their current text, selection and focus take precedence.

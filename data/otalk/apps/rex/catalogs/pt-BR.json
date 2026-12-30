@@ -1,4 +1,5 @@
 {
+  "spec.rex.vault": "O cofre de segredos mantém os itens privados até você liberar o acesso. Escolha uma sessão, um host ou todos os hosts confiáveis e defina a duração.",
   "spec.rex.hosts": "“Ferramentas do host” mostra as opções do host selecionado. “Adicionar host” explica as etapas de configuração no seu idioma e avisa antes de encerrar qualquer sessão.",
   "view.label": "Exibir",
   "session-color.label": "Cor da sessão…",
@@ -288,7 +289,7 @@
   "host-guidance.content.case.10": "Compare os códigos nos dois dispositivos antes de aceitar um convite.",
   "host-guidance.content.case.11": "Escolha o agente que o Olo Rex Client usa nas conexões SSH.",
   "host-guidance.content.case.12": "Salve cada conta de login como um host separado.",
-  "host-guidance.content.case.13": "Remover um host salvo encerra a conexão e revoga as permissões dele.",
+  "host-guidance.content.case.13": "Remover um endereço apaga as permissões dele no ambiente de trabalho. Verifique o acesso ao cofre em Sincronização de hosts.",
   "host-guidance.content.case.14": "Um serviço de escuta aceita conexões sem exigir login. Confira “Acesso de dispositivos” antes de compartilhar este servidor.",
   "host-guidance.content.case.15": "Algumas mudanças de política exigem reiniciar o servidor. Confira antes as sessões abertas em “Servidor em execução”.",
   "host-guidance.content.case.16": "A política do dispositivo restringe o acesso remoto. Veja os serviços afetados em “Acesso de dispositivos”.",

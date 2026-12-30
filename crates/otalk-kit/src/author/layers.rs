@@ -285,6 +285,17 @@ impl Author {
         Some(lines.join("\n"))
     }
 
+    pub(super) fn older_layer(&self) -> Option<(&str, u64, u64, u64)> {
+        let Edit::Toggle { layer, enabled: true } = self.manager.proposal.as_ref()? else { return None };
+        if !self.manager.blocked || !self.disabled(layer) {
+            return None;
+        }
+        let range = &items(&self.info["layers"]).find(|item| item["id"] == *layer)?["base"];
+        let version = self.info["manifest"]["version"].as_u64()?;
+        let last = range[1].as_u64()?;
+        (last < version).then_some((layer, range[0].as_u64()?, last, version))
+    }
+
     pub(super) fn planned(&mut self, plan: &Value) {
         let Some(edit) = &self.manager.proposal else { return };
         let summary = match edit {
@@ -299,7 +310,21 @@ impl Author {
         self.manager.blocked = items(&plan["conflicts"]).next().is_some();
         self.manager.overview = self.toggle_overview(edit, plan);
         self.manager.details = false;
-        self.status = if self.manager.blocked { tr!("Resolve the conflicts first.") } else { tr!("Choose Check to test this change.") }.into();
+        self.status = if let Some((id, first, last, version)) = self.older_layer() {
+            let name = self.manager.label(id);
+            let explanation = if first == last {
+                tr!("“{}” was written for version {}. Ask the agent to check it with version {}.", name, last, version)
+            } else {
+                tr!("“{}” was written for versions {} through {}. Ask the agent to check it with version {}.", name, first, last, version)
+            };
+            self.manager.overview = Some(format!("{explanation}\n\n{}", self.layer()));
+            tr!("Review with an agent")
+        } else if self.manager.blocked {
+            tr!("Resolve the conflicts first.")
+        } else {
+            tr!("Choose Check to test this change.")
+        }
+        .into();
         self.results = format!("{summary}\n\n{}", describe(plan));
         self.tab = 3;
     }

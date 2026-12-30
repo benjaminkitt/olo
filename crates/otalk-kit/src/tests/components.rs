@@ -300,6 +300,55 @@ fn native_commands_follow_the_source_menu_even_when_the_app_translates_it_differ
 }
 
 #[test]
+fn comparison_windows_keep_editing_and_app_commands_in_their_own_menus() {
+    let _lint = Lint::new();
+    let desktop = Desktop::comparison("olo.otalk-test", "Notes (before)", |stop| {
+        let app = r#"app Notes {
+            state count = 0
+            view {
+                Commands(if count == 0 { "View" } else { "File" }) {
+                    Button("Show Count", id: "copy", press: () => count += 1)
+                }
+                Panel {
+                    Field("Draft", name: "Note", focus: true, change: text => {})
+                    Text("{count}", name: "Count")
+                }
+            }
+        }"#;
+        let program = compile(Inputs { app, ..Default::default() }).map_err(|e| anyhow::anyhow!(e.show()))?;
+        let (vm, _, drafts) = otalk_check::interactive_example_with_effects(Arc::new(program), &Default::default(), &[], &[], stop)?;
+        Ok((vm, drafts))
+    });
+    let mut hub = Hub::new(Arc::new(desktop.options), Proxy::new(|_| {}));
+    hub.open(None);
+    let window = &hub.windows[&1];
+    wait(window);
+    press(window, "select-all");
+    on(window, |w, cx| {
+        let menus = w.menus(cx);
+        let findings = olo_kit::app_menu::review(&menus);
+        assert!(findings.is_empty(), "{findings:?}");
+        let menu = |title: &str| menus.iter().find(|m| m.title == title).unwrap();
+        assert!(menu("File").find_action("about-app").unwrap().enabled);
+        assert!(!menu("File").find_action("keyboard-shortcuts").unwrap().enabled);
+        assert!(!w.command("new-window", cx));
+        assert!(menu("Edit").find_action("copy").unwrap().enabled);
+        assert!(menu("View").find_action("otalk:copy").unwrap().enabled);
+    });
+    press(window, "otalk:copy");
+    wait(window);
+    assert_eq!(read(window, "Count"), "1");
+    on(window, |w, cx| {
+        let menus = w.menus(cx);
+        let findings = olo_kit::app_menu::review(&menus);
+        assert!(findings.is_empty(), "{findings:?}");
+        assert!(menus[0].find_action("otalk:copy").is_some());
+        assert!(menus[0].find_action("quit").unwrap().enabled);
+    });
+    window.close();
+}
+
+#[test]
 fn command_menu_opens_from_the_keyboard_and_only_runs_a_current_direct_button() {
     let _lint = Lint::new();
     let hub = sample(ACTIONS);
@@ -499,6 +548,78 @@ impl View for Host {
         assert!(!command.starts_with("otalk:"), "Preview command escaped to the parent");
         false
     }
+}
+
+#[test]
+fn checked_examples_keep_unfinished_fields_in_comparison_windows_and_update_panes() {
+    use otalk_check::Step::{Expect, Fill};
+
+    let _lint = Lint::new();
+    let example = || {
+        Desktop::comparison("olo.otalk-dates", "Visits", |stop| {
+            let app = r#"app Visits {
+                state count = 3
+                state day: Date? = date(2028,1,31)
+                state edits = 0
+                view { Column(gap:8) {
+                    Field("", name:"Note", focus:true, change:t=>{})
+                    Stepper(count, id:"count", name:"Count", from:1, to:999, edit:n=>{ edits+=1; if let v=n { count=v } })
+                    DatePicker(day, id:"day", name:"Visit", change:d=>{ day=d; edits+=1 })
+                    Field("sample marker", name:"Password", secret:true, change:t=>edits+=1)
+                    Button("Save", kind:.main, press:()=>edits+=1)
+                    Text("{edits}", name:"Edits")
+                } }
+            }"#;
+            let program = compile(Inputs { app, ..Default::default() }).map_err(|e| anyhow::anyhow!(e.show()))?;
+            let steps = [
+                Fill { key: "count".into(), text: "1000".into() },
+                Fill { key: "day".into(), text: "2028-02-30".into() },
+                Expect { key: "count".into(), text: "1000".into() },
+                Expect { key: "day".into(), text: "2028-02-30".into() },
+            ];
+            let (vm, _, drafts) = otalk_check::interactive_example_with_effects(Arc::new(program), &Default::default(), &steps, &[], stop)?;
+            Ok((vm, drafts))
+        })
+    };
+    fn check<V: View>(window: &WindowHandle<V>, standalone: bool) {
+        let nodes = lint::nodes(window);
+        assert!(!nodes.iter().any(|n| n.role == "PasswordInput" || n.value.as_deref() == Some("sample marker")));
+        assert_eq!(node(window, "TextInput", "Note").focused, standalone);
+        assert_eq!(lint::drawn(window, |cx| cx.has_default_button()), standalone);
+        assert_eq!(node(window, "TextInput", "Count").value.as_deref(), Some("1000"));
+        assert!(!node(window, "Button", "Increase Count").enabled);
+        assert_eq!(node(window, "TextInput", "Visit").value.as_deref(), Some("2028-02-30"));
+        assert_eq!(node(window, "Label", "Edits").value.as_deref(), Some("2"));
+    }
+
+    let mut hub = Hub::new(Arc::new(example().options), Proxy::new(|_| {}));
+    hub.open(None);
+    let window = &hub.windows[&1];
+    wait(window);
+    check(window, true);
+    type_key(window, "tab");
+    press(window, "select-all");
+    on(window, |_, cx| cx.headless_text_input(TextInputEvent::Insert("8".into())));
+    wait(window);
+    assert_eq!(read(window, "Count"), "8");
+    assert!(node(window, "Button", "Increase Count").enabled);
+    assert_eq!(read(window, "Visit"), "2028-02-30");
+    assert_eq!(read(window, "Edits"), "3");
+    window.close();
+
+    let host = olo_kit::open_window(WindowOptions::new("App Update", 640., 500.), move |cx| {
+        let preview = example().embed(
+            |_: &mut Host, result, cx| {
+                assert!(result.is_ok(), "{result:?}");
+                cx.invalidate();
+            },
+            cx,
+        );
+        Host { preview, shown: false }
+    });
+    lint::until_drawn(&host, "the update example", |v, _| v.shown);
+    check(&host, false);
+    host.close();
 }
 
 #[test]

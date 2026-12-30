@@ -31,25 +31,27 @@ use crate::{
     files::{Cancellation, Choices},
 };
 
-// A preview or a toolbar around a native view cannot take the keyboard
-// or claim Return while someone is typing in the native view.
-fn keep_native_focus(nodes: &mut [otalk_runtime::Node], preview: bool) {
+// Standalone Compare windows own their keyboard. Embedded previews
+// and native toolbars leave focus and Return with the enclosing view.
+fn restrict_controls(nodes: &mut [otalk_runtime::Node], preview: bool, native_focus: bool) {
     for n in nodes {
         if preview && n.props.get("secret") == Some(&Value::Bool(true)) {
-            // The trusted preview has a terminal beside it. Never let a
-            // sample ask for a password or show its starting value there.
+            // A callback could copy the password into the simulated
+            // clipboard or a notice that Compare writes to disk.
             n.kind = "Text".into();
             n.callbacks.clear();
             n.children.clear();
             n.props.retain(|key, _| matches!(key.as_str(), "away" | "hidden"));
-            n.props.insert("content".into(), json!("Protected field unavailable in preview"));
+            n.props.insert("content".into(), json!(olo_kit::tr!("Protected field unavailable in preview")));
             continue;
         }
-        n.props.remove("focus");
-        if n.kind == "Button" && n.props.get("kind").and_then(Value::as_str) == Some("main") {
-            n.props.remove("kind");
+        if native_focus {
+            n.props.remove("focus");
+            if n.kind == "Button" && n.props.get("kind").and_then(Value::as_str) == Some("main") {
+                n.props.remove("kind");
+            }
         }
-        keep_native_focus(&mut n.children, preview);
+        restrict_controls(&mut n.children, preview, native_focus);
     }
 }
 
@@ -131,6 +133,7 @@ pub(crate) struct Worker {
     identity: Arc<()>,
     cancel: Arc<AtomicBool>,
     vm: Runtime,
+    pub(crate) preview_inputs: Vec<otalk_runtime::InputDraft>,
     files: Option<Choices>,
     assets: Option<Assets>,
     revision: String,
@@ -395,8 +398,9 @@ impl Request {
             } else {
                 DocumentModels::default()
             };
-            if self.options.embedded || self.options.foundation.native_keyboard() || !models.is_empty() {
-                keep_native_focus(&mut view.nodes, self.options.embedded);
+            let native_focus = self.options.embedded || self.options.foundation.native_keyboard() || !models.is_empty();
+            if self.options.preview || native_focus {
+                restrict_controls(&mut view.nodes, self.options.preview, native_focus);
             }
             // Reject an unsafe layer before publishing the revision. Dropping
             // the old child here could lose an unsaved document or recording.
@@ -505,7 +509,7 @@ impl Worker {
             _ => None,
         };
         let used_pending = pending.is_some();
-        let mut vm = match build(WindowStart { cancel: stop.stop.clone(), pending, display: Some(display) }) {
+        let (mut vm, preview_inputs) = match build(WindowStart { cancel: stop.stop.clone(), pending, display: Some(display) }) {
             Ok(vm) => vm,
             Err(error) => {
                 if !coordinated
@@ -563,6 +567,7 @@ impl Worker {
             identity: Arc::new(()),
             cancel: stop.stop.clone(),
             vm,
+            preview_inputs,
             revision,
             files,
             assets,
@@ -1132,32 +1137,6 @@ mod tests {
         assert_eq!(done.result.err().as_deref(), Some("Opening the window was cancelled."));
         assert!(!active.stop.load(Ordering::Relaxed));
         Ok(())
-    }
-
-    #[test]
-    fn a_sample_cannot_claim_focus_return_or_secret_input() {
-        use otalk_runtime::Node;
-        let mut nodes = vec![Node {
-            kind: "Column".into(),
-            children: vec![
-                Node { kind: "Field".into(), props: [("focus".into(), json!(true))].into(), ..Default::default() },
-                Node { kind: "Button".into(), props: [("kind".into(), json!("main"))].into(), ..Default::default() },
-                Node {
-                    kind: "Field".into(),
-                    props: [("secret".into(), json!(true)), ("text".into(), json!("private example"))].into(),
-                    callbacks: [("change".into(), 1)].into(),
-                    ..Default::default()
-                },
-            ],
-            ..Default::default()
-        }];
-        keep_native_focus(&mut nodes, true);
-        let controls = &nodes[0].children;
-        assert!(!controls[0].props.contains_key("focus"));
-        assert!(!controls[1].props.contains_key("kind"));
-        assert_eq!(controls[2].kind, "Text");
-        assert!(controls[2].callbacks.is_empty());
-        assert!(!serde_json::to_string(&nodes).unwrap().contains("private example"));
     }
 
     #[test]

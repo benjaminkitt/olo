@@ -104,7 +104,9 @@ layers and checks. Use only the conflict keys the client returned.
   Substitute its exact layer ID. These are extra choices. Disabling a
   layer also turns off active dependents. Ask about that effect first.
   Keep disabled layers off. Omit tests and edits for any layer that
-  will be off.
+  will be off. Turning an older layer off preserves its old version
+  range. If the person wants it back later, **Enable** in **Manage
+  Layers…** offers to ask an agent to adapt it.
 * The client processes choices before `edits`. Use `write`, `replace`
   or `check` only on an existing script, specification, catalog or
   enabled layer. Keep layer headers intact. Preserve checks for
@@ -118,7 +120,8 @@ choices. Use the actual keys, text and edits for the request.
 For example, someone upgrading Activity might want Network first in
 the list while the app still opens on Overview. Add this object to
 `edits` in both calls for that plan. Give the check a new name.
-`steps` is a single string containing the statements inside the check.
+A `check` edit takes one string of OTalk statements in `steps`.
+Compare takes an array of JSON actions in `example.steps`.
 
     {"edit":"check","rule":"activity.pages","name":"Put Network first and open Overview.","steps":"resize(876, 620)\nexpect screen.names(\"ListItem\").first == \"Network\"\nexpect screen.text(\"Activity\") == \"Overview\"\nresize(346, 220)\nclick(\"Network\")\nexpect screen.text(\"Activity\") == \"Network\""}
 
@@ -139,10 +142,23 @@ person.
 ## Show the change in Compare
 
 If the opening screen hides the change, add an `example` to both
-`update_plan` requests. For example, when someone chooses to turn off
-an older Rex swatches layer, show both color pickers. The session key
-and purple accent are synthetic. Reset works in both previews and
-neither pane connects to a terminal.
+`update_plan` requests. Follow `view.nodes` and `children` in both
+previews. For `Choices`, use the node's `key` and set `action` to
+`change`. Pass one zero-based index in `args`. Check `props.options`
+on both sides so the index selects the intended item.
+
+In Tables with Selection analysis enabled on both sides, set `example`
+to this object. It clicks Count First and selects Data, the third option.
+
+    {"width":904,"height":596,"steps":[{"op":"click","key":"count-first"},{"op":"command","key":"inspector","action":"change","args":[2]}]}
+
+Look up callback types by control kind with `"$otalk" guide Choices`.
+For JSON fields, find `Step` in `"$otalk" guide api`. See `Choices` in
+`"$otalk" guide change` for more examples. Keep using `update_plan` here.
+
+When someone chooses to turn off an older Rex swatches layer, show
+both color pickers. The session key and purple accent are synthetic.
+Reset works in both previews and neither pane connects to a terminal.
 
     {"version":1,"id":"colors","op":"update_plan","app":"rex","base":"$base","request":"$request","choices":{"disable/rex-swatches":"update"},"example":{"width":800,"height":480,"steps":[{"op":"command","key":"workspace","action":"change","args":["session:00000000000000000000000000000000"]},{"op":"command","key":"workspace","action":"change","args":["session-color:00000000000000000000000000000000:#773388"]},{"op":"click","key":"session-color"}]},"submit":false}
 

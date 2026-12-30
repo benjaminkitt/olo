@@ -58,7 +58,7 @@ impl Desktop {
             .elements
             .iter()
             .filter_map(|e| Control::from_index(e.element))
-            .any(|control| matches!(control.name(), "DocumentModel" | "FolderModel" | "UsageModel" | "VolumePicker" | "MonitorModel" | "DisplayModel" | "CapturePreview"))
+            .any(|control| matches!(control.name(), "DocumentModel" | "FolderModel" | "UsageModel" | "VolumePicker" | "MonitorModel" | "DisplayModel" | "VaultModel" | "CapturePreview"))
     }
 
     pub fn document_models(mut self, host: Foundation) -> Self {
@@ -126,6 +126,7 @@ fn name(id: &str) -> &'static str {
         "rdp" => "Remote Desktop",
         "diskusage" => "DiskUsage",
         "screenshot" => "Screenshot",
+        "vault" => "Secrets Vault",
         _ => "",
     }
 }
@@ -136,6 +137,7 @@ fn provider(node: &Node) -> &str {
         "FolderModel" => "tracker",
         "MonitorModel" => "activity",
         "DisplayModel" => "rdp",
+        "VaultModel" => "vault",
         "UsageModel" | "VolumePicker" => "diskusage",
         "CapturePreview" => "screenshot",
         _ => "",
@@ -268,7 +270,7 @@ impl Access {
                 }
                 _ => continue,
             };
-            if name(id).is_empty() || key.len() > 512 || epoch != remembered.epoch(&access_key(id)) {
+            if id == "vault" || name(id).is_empty() || key.len() > 512 || epoch != remembered.epoch(&access_key(id)) {
                 continue;
             }
             // Earlier releases stored no slot for a service. Resume only
@@ -299,7 +301,7 @@ impl Access {
     }
 
     pub(super) fn has_models(&self) -> bool {
-        self.active.all().any(|(_, p)| matches!(p.kind.as_str(), "DocumentModel" | "DisplayModel"))
+        self.active.all().any(|(_, p)| matches!(p.kind.as_str(), "DocumentModel" | "DisplayModel" | "VaultModel"))
     }
     pub(super) fn primary_blocked(&self) -> bool {
         self.blocked
@@ -457,7 +459,7 @@ impl Window {
             return state;
         }
         if !self.model_access.temporary.is_empty() {
-            state["modelGrants"] = Value::Array(self.model_access.temporary.iter().map(|((id, key), epoch)| json!([id, key, epoch])).collect());
+            state["modelGrants"] = Value::Array(self.model_access.temporary.iter().filter(|((id, _), _)| id != "vault").map(|((id, key), epoch)| json!([id, key, epoch])).collect());
         }
         if self.model_access.blocked
             && let Some(held) = self.suspended.as_ref()
@@ -540,6 +542,7 @@ impl Window {
             "diskusage" => tr!("The controls can show local folders and file details."),
             "rdp" => tr!("The controls can connect to a remote desktop you choose."),
             "screenshot" => tr!("The controls can request a screenshot."),
+            "vault" => tr!("You can manage this app’s private vault. Only you can add entries from Passwords. The app can’t read them or share them with Rex."),
             _ => tr!("You can open, edit and save documents here. The app receives tool and display choices only."),
         };
         let mut message = format!("{prompt}\n\n{consequence}");

@@ -1,4 +1,5 @@
 {
+  "spec.rex.vault": "Le voci della cassaforte dei segreti restano private finché non dai accesso. Scegli una sessione, un host o tutti gli host fidati e la durata.",
   "spec.rex.hosts": "“Strumenti dell’host” mostra le opzioni dell’host selezionato. “Aggiungi host” spiega i passaggi di configurazione nella tua lingua e ti avvisa prima di chiudere qualsiasi sessione.",
   "view.label": "Vista",
   "session-color.label": "Colore sessione…",
@@ -288,7 +289,7 @@
   "host-guidance.content.case.10": "Confronta i codici sui due dispositivi prima di accettare un invito.",
   "host-guidance.content.case.11": "Scegli l’agente che Olo Rex Client usa per le connessioni SSH.",
   "host-guidance.content.case.12": "Per usare un altro account, salvalo come host separato.",
-  "host-guidance.content.case.13": "Se rimuovi un host salvato, lo disconnetti e revochi i suoi permessi.",
+  "host-guidance.content.case.13": "La rimozione di un indirizzo cancella le sue autorizzazioni sul desktop. Controlla l’accesso alla cassaforte in Sincronizzazione host.",
   "host-guidance.content.case.14": "Un punto di ascolto accetta connessioni senza autenticazione. Verifica “Accesso dei dispositivi” prima di condividere il server.",
   "host-guidance.content.case.15": "Alcune modifiche ai criteri richiedono un riavvio. Controlla prima le sessioni aperte in “Server in esecuzione”.",
   "host-guidance.content.case.16": "I criteri del dispositivo limitano l’accesso remoto. Consulta “Accesso dei dispositivi” per vedere quali servizi sono coinvolti.",

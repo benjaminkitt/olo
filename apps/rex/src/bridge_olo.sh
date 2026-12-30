@@ -69,6 +69,20 @@ helper() {
 	fi
 	[ -n "$link" ] && [ -x "$link" ]
 }
+# `olo vault` is local to this Rex server. Older helpers run unknown
+# commands as programs, so probe with their existing --version switch.
+if [ "$OLO_BRIDGE_CMD" = vault ]; then
+	if helper && [ "$("$link" --version --vault 2>/dev/null)" = "olo-rex-link vault 1" ]; then
+		exec "$link" vault "$@"
+	fi
+	# On this computer the app puts its carried helper in its cache.
+	local_link=$(ls -t "${XDG_CACHE_HOME:-$HOME/.cache}"/olo/rex-link/olo-rex-link-*-"$(uname -m)" 2>/dev/null | head -n 1)
+	if [ -x "$local_link" ] && [ "$("$local_link" --version --vault 2>/dev/null)" = "olo-rex-link vault 1" ]; then
+		exec "$local_link" vault "$@"
+	fi
+	echo "olo vault: connect this host to an updated OTalk desktop and sync the Secrets Vault" >&2
+	exit 69
+fi
 if [ "$OLO_BRIDGE_CMD" = agent ]; then
 	if helper && "$link" agent --protocol >/dev/null 2>&1; then
 		exec "$link" agent "$@"

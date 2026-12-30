@@ -67,7 +67,7 @@ pub(super) struct Row {
 
 impl Row {
     fn from_new(item: NewItem) -> Result<Self> {
-        text(&item.name)?;
+        check_entry_name(&item.name)?;
         check_value(item.value.expose())?;
         match (&item.source, &item.capability) {
             (Source::Custom, None) => {}
@@ -91,7 +91,7 @@ impl Row {
         }
         let mut changed = false;
         if let Some(name) = update.name {
-            text(&name)?;
+            check_entry_name(&name)?;
             changed |= self.name != name;
             self.name = name;
         }

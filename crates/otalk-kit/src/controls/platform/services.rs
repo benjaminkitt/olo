@@ -13,6 +13,7 @@ pub(super) fn provider(kind: &str) -> Option<&'static str> {
         "FolderModel" => "tracker",
         "MonitorModel" => "activity",
         "DisplayModel" => "rdp",
+        "VaultModel" => "vault",
         "UsageModel" | "VolumePicker" => "diskusage",
         "CapturePreview" | "CaptureDestination" | "CaptureCaption" | "CaptureActions" | "CopyScreenshot" | "ScreenRecording" | "TakeScreenshot" | "SaveScreenshot" => "screenshot",
         _ => return None,
@@ -38,12 +39,24 @@ pub(crate) fn service_model(node: &Node) -> Option<Result<Arc<Part>>> {
     Some(read(node, id).map(Arc::new))
 }
 
+pub(crate) fn rex_vault(node: &Node) -> Result<olo_rex::vault_controls::Layout, String> {
+    let tree = read(node, "vault").map_err(|e| e.to_string())?;
+    olo_rex::vault_controls::Layout::read(&tree)
+}
+
 fn read(node: &Node, id: &str) -> Result<Part> {
     let kind = node.kind.as_str();
+    if id == "vault" {
+        ensure!(
+            node.callbacks.is_empty() && node.props.keys().all(|key| matches!(key.as_str(), "grow" | "id") || kind == "RexVault" && key == "preview"),
+            "Vault controls cannot read or send values."
+        );
+    }
     ensure!(node.callbacks.keys().all(|k| k == "change") && !node.flag("away") && !node.flag("hidden") && !node.flag("disabled"), "Keep {kind} visible and attach only its change handler.");
     for (k, v) in &node.props {
         let ok = match (kind, k.as_str()) {
             (_, "id" | "name" | "value") => v.as_str().is_some_and(|s| s.len() <= 1024 && !s.chars().any(char::is_control)),
+            ("RexVault", "preview") => v.is_boolean(),
             (_, "grow") => v.as_f64().is_some_and(|g| (0.0..=1000.0).contains(&g)),
             (_, "hidden" | "away" | "disabled") => v == false,
             ("FolderModel", "mode") => matches!(v.as_str(), Some("list" | "icons" | "mini" | "columns")),
@@ -73,6 +86,9 @@ fn read(node: &Node, id: &str) -> Result<Part> {
             },
             "Place UsageRings and UsageList together inside UsageSplit."
         ),
+        "VaultModel" => {
+            olo_rex::vault_controls::Layout::read(&tree).map_err(anyhow::Error::msg)?;
+        }
         "MonitorModel" => olo_activity::validate_monitor(&tree).map_err(anyhow::Error::msg)?,
         _ => {}
     }
@@ -85,13 +101,17 @@ fn read_part<'a>(node: &'a Node, provider: &str, count: &mut usize, seen: &mut H
     let kind = node.kind.as_str();
     if level > 0 {
         ensure!(node.callbacks.is_empty(), "{kind} belongs to the native service. Put callbacks on the model.");
-        ensure!(provider == "activity" || seen.insert(kind), "Use {kind} once per service.");
+        ensure!(provider == "activity" || kind == "VaultAction" || seen.insert(kind), "Use {kind} once per service.");
         for (name, value) in &node.props {
             let ok = match (kind, name.as_str()) {
                 (_, "id") => value.as_str().is_some_and(|s| s.len() <= 256 && !s.chars().any(char::is_control)),
                 ("RemoteScreen", "view_only") | ("FolderLocation", "editable") | ("FolderItems", "fixed") | ("FolderCount", "selection") | ("UsageList", "files") | ("UsageCollector", "compact") => {
                     value.is_boolean()
                 }
+                ("VaultLink", "position") | ("VaultAction", "action") => value.is_string(),
+                ("VaultEntries", "source") | ("PasswordPicker", "account") | ("VaultScope", "all_hosts") | ("VaultLifetime", "always" | "custom") => value.is_boolean(),
+                ("VaultNavigation", "pages") => value.as_array().is_some_and(|a| (1..=4).contains(&a.len()) && a.iter().all(|v| v.is_string())),
+                ("VaultLifetime", "minutes") => value.as_array().is_some_and(|a| !a.is_empty() && a.len() <= 8),
                 ("UsageRings", "depth") => value.as_i64().is_some_and(|i| (1..=5).contains(&i)),
                 _ => {
                     provider == "activity"
@@ -108,6 +128,9 @@ fn read_part<'a>(node: &'a Node, provider: &str, count: &mut usize, seen: &mut H
         }
     }
     let allowed: &[&str] = match kind {
+        "VaultModel" => &["VaultNavigation", "VaultTools", "VaultEntries", "VaultSearch", "VaultStatus", "PasswordPicker"],
+        "RexVault" => &["VaultLink", "VaultNavigation", "VaultTools", "VaultEntries", "VaultSearch", "VaultStatus", "PasswordPicker", "VaultScope", "VaultLifetime"],
+        "VaultTools" => &["VaultAction"],
         "FolderModel" => &["FolderItems", "FolderNavigator", "FolderStatus"],
         "FolderNavigator" => &["FolderBack", "FolderForward", "FolderUp", "FolderHome", "FolderLocation", "FolderRefresh", "FolderQuickLook", "FolderInfo"],
         "FolderStatus" => &["FolderCount", "FolderFreeSpace"],

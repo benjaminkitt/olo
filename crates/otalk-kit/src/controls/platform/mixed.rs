@@ -17,6 +17,7 @@ use std::{
 pub(super) struct Mixed {
     documents: BTreeMap<String, Page>,
     services: BTreeMap<String, Box<Platform>>,
+    vault: Option<(String, olo_rex::vault_controls::Surface)>,
     approved: BTreeMap<String, Option<u64>>,
     closing: Rc<Cell<bool>>,
     last: RefCell<Option<Owner>>,
@@ -81,9 +82,49 @@ impl Mixed {
         }
     }
 
+    fn close_vault(&mut self, cx: &mut WindowCx) {
+        if let Some((_, vault)) = self.vault.take() {
+            vault.dismiss(cx);
+        }
+    }
+
+    pub(super) fn has_vault(&self) -> bool {
+        self.vault.is_some()
+    }
+
+    fn sync_vault(&mut self, frame: Presentation<'_>, cx: &mut Cx<Window>) {
+        let options = frame.options;
+        let target = frame.models.all().find(|(key, tree)| tree.kind == "VaultModel" && frame.models.get(key).is_some());
+        let Some(((key, tree), (profile, id))) = target
+            .zip(options.authoring.as_ref())
+            .filter(|(_, (_, id))| !options.private && !options.preview && !options.embedded && options.installation.as_ref().is_some_and(|(_, owner)| owner == id))
+        else {
+            self.close_vault(cx);
+            return;
+        };
+        let Ok(layout) = olo_rex::vault_controls::Layout::read(tree) else {
+            self.close_vault(cx);
+            return;
+        };
+        if let Some((active, vault)) = &self.vault
+            && active == key
+            && !frame.changed
+        {
+            vault.configure(&layout, cx);
+            return;
+        }
+        self.close_vault(cx);
+        let path = profile.join(id).join("secrets-vault");
+        self.vault = olo_rex::vault_controls::Surface::local(layout, path, id.clone(), options.remembered.clone(), cx).map(|surface| {
+            surface.on_review(cx, Window::review_vault);
+            (key.to_owned(), surface)
+        });
+    }
+
     pub(super) fn sync(&mut self, view: &View, frame: Presentation<'_>, cx: &mut Cx<Window>) {
         let Presentation { host, models, saved, .. } = frame;
         self.resume_hidden(frame, cx);
+        self.sync_vault(frame, cx);
         // Keep clean models too while switching between pages. Reclaim
         // an unused slot when an app cycles through many different ids.
         for (key, page) in &mut self.documents {
@@ -163,13 +204,17 @@ impl Mixed {
         self.services.values().find_map(|s| s.binding.as_ref().filter(|b| Arc::ptr_eq(b, id)).and(s.service_target.as_ref()).map(|(k, t)| (k.as_str(), t.as_str())))
     }
 
-    pub(super) fn element(&self, node: &Node, models: &DocumentModels, cx: &Cx<Window>) -> Option<Element> {
+    pub(super) fn element(&self, node: &Node, models: &DocumentModels, cx: &mut Cx<Window>) -> Option<Element> {
         if node.kind == "DocumentModel" && models.get(&node.key).is_some() {
             let Some(page) = self.documents.get(&node.key).filter(|p| p.visible && p.surface.matches(node)) else {
                 return Some(olo_kit::widgets::inline_error("Save the open documents before replacing this editor.".to_owned()));
             };
             let frame = olo_kit::div().flex().flex_col().flex_1().min_h_0().min_w_0().overflow_hidden().child(page.surface.element());
             return Some(Self::track_editor(frame, cx));
+        }
+        if node.kind == "VaultModel" {
+            let (_, vault) = self.vault.as_ref().filter(|(key, _)| key == &node.key)?;
+            return Some(olo_kit::div().flex().flex_col().flex_1().min_h_0().min_w_0().overflow_hidden().child(vault.element()));
         }
         let id = services::provider(&node.kind)?;
         let platform = self.services.get(id)?;
@@ -266,6 +311,7 @@ impl Mixed {
     }
 
     pub(super) fn suspend(&mut self, cx: &mut WindowCx) -> bool {
+        self.close_vault(cx);
         *self.last.get_mut() = None;
         if !self.documents.is_empty() || !self.services.is_empty() {
             olo_kit::menu::put_away(cx);
@@ -309,6 +355,7 @@ impl Mixed {
     }
 
     pub(super) fn close(&mut self, cx: &mut WindowCx) {
+        self.close_vault(cx);
         *self.last.get_mut() = None;
         for (_, p) in std::mem::take(&mut self.documents) {
             p.surface.close(cx)
@@ -320,6 +367,9 @@ impl Mixed {
     }
 
     pub(super) fn access_changed(&self, cx: &mut WindowCx) {
+        if let Some((_, vault)) = &self.vault {
+            vault.access_changed(cx);
+        }
         for service in self.services.values() {
             service.access_changed(cx);
         }
@@ -372,6 +422,6 @@ impl Mixed {
     }
 
     pub(super) fn guards_keys(&self) -> bool {
-        self.documents.values().any(|p| p.visible) || !self.services.is_empty()
+        self.vault.is_some() || self.documents.values().any(|p| p.visible) || !self.services.is_empty()
     }
 }

@@ -2093,6 +2093,45 @@ fields, caller and layer. Changing a mapping, choosing a destination,
 overwriting a file and publishing a draft still require their own
 decisions. A service grant cannot resolve any of them.
 
+### Private vault controls
+
+Use [`VaultModel`](../crates/otalk-lang/src/guide/models.md#a-private-vault)
+for an installed app. OTalk arranges the tools, search, columns, picker
+and status. The native host binds the app and profile, checks the
+permission epoch and keeps the editor outside the VM. The kit's
+`private_input()` keeps a field out of the text service and clipboard
+history. In a masked private field it also preserves pasted line endings.
+Use `StringView::private_lines` for private text that must stay out of
+the word audit. Keep the entire live vault out of agent trees. Check
+the layout with synthetic entries in a preview.
+
+Use `VaultNavigation` to put a vault’s pages in the order the app
+declares. The native view measures the translated tabs and uses a
+menu if they don’t fit. `screen.names("VaultPage")` reports only
+that order. A saved check must state its expected result independently
+of the app function under test. Personal vaults can offer entries and
+history. Rex adds access and host sync. The Passwords picker and
+sharing dialog each own a private list and a filter. Both keep the
+entry list in the parent window. A lock retires open dialogs and
+clears saved filters and drafts, even after a quick unlock.
+
+[`olo-secret-vault`](../crates/secret-vault/src/lib.rs) owns the
+encrypted files, batch edits, grant rules and host snapshots. Use its
+blocking API on a worker. The OTalk host supplies the owner and key.
+Passwords resolves its own approved fields. The Rex bridge receives a
+filtered replacement and checks the live Rex session for reads. See
+the [Rex guide](otalk/rex/README.md#secrets-vault) for consent and offline
+behavior and [the private service exercise](../crates/rex-link/systemd/README.md)
+for restart tests without a system installation.
+
+Run [`tools/dev/otalk-rex-vault`](../tools/dev/otalk-rex-vault) with
+matching desktop programs and a Passwords test executable. The header
+lists the build selections. It creates an isolated desktop, keyring,
+Passwords store and Rex server. It checks both terminals after each
+approval, change and revocation. A restored desktop must pause a host
+whose receipt belongs to a different history, even when the revision
+numbers agree. Use a separate protected guest for real boot tests.
+
 ### Review an OTalk upgrade
 
 Keep the exact manifest, modules, assets, rules, checks and catalogs

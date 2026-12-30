@@ -253,6 +253,41 @@ pub(crate) fn observe(vm: &mut Vm, name: Step, first: &str) -> Res {
                 if n.kind == "ToggleMatrix" {
                     toggle_matrix::names(vm, n, first, &mut names)?;
                 }
+                // Only the app's declared options belong to the check.
+                // The protected view owns the selection and any grants.
+                if n.kind == "VaultLink" && role("VaultLink") {
+                    let edge = n.props.get("position").and_then(J::as_str).unwrap_or("bottom");
+                    vm.items(names.len() + 1)?;
+                    vm.charge(40 + edge.len())?;
+                    names.push(Value::text(edge));
+                }
+                if n.kind == "VaultAction"
+                    && role("VaultAction")
+                    && let Some(action) = n.props.get("action").and_then(J::as_str)
+                {
+                    vm.items(names.len() + 1)?;
+                    vm.charge(40 + action.len())?;
+                    names.push(Value::text(action));
+                }
+                if n.kind == "VaultNavigation" && role("VaultPage") {
+                    let pages = n.props.get("pages").and_then(J::as_array).map(Vec::as_slice).unwrap_or_default();
+                    vm.items(names.len() + pages.len())?;
+                    vm.spend(pages.len())?;
+                    for page in pages.iter().filter_map(J::as_str) {
+                        vm.charge(40 + page.len())?;
+                        names.push(Value::text(page));
+                    }
+                }
+                if n.kind == "VaultLifetime" && role("VaultDuration") {
+                    let minutes = n.props.get("minutes").and_then(J::as_array).map(Vec::as_slice).unwrap_or_default();
+                    let options = ["custom", "always"].into_iter().filter(|&flag| n.props.get(flag) == Some(&J::Bool(true)));
+                    let count = minutes.len() + options.clone().count();
+                    vm.items(names.len() + count)?;
+                    vm.spend(count)?;
+                    vm.charge(60 * count)?;
+                    names.extend(minutes.iter().filter_map(J::as_u64).map(|n| Value::text(n.to_string())));
+                    names.extend(options.map(Value::text));
+                }
                 // Flat lists, section menus and choices expose their entries
                 // as labels on a single node. Use the same order as click.
                 if role(if n.kind == "Choices" { "Option" } else { "ListItem" }) {
@@ -552,6 +587,15 @@ pub struct InputFocus {
 // A generated position can belong to different fields in conditional branches.
 type FieldKey = (String, Option<(u32, u32)>);
 
+/// A comparison keeps unfinished text separate from the app's model.
+/// A date also keeps the day where its month picker will reopen.
+pub struct InputDraft {
+    pub key: String,
+    pub origin: Option<(u32, u32)>,
+    pub text: String,
+    pub date_cursor: Option<String>,
+}
+
 struct CountDraft {
     text: String,
     invalid: bool,
@@ -733,6 +777,17 @@ fn selected_row(list: &Node) -> Option<&Node> {
 }
 
 impl InputFocus {
+    /// A comparison takes over unfinished edits after the last simulated
+    /// action. Keyboard focus and open menus belong to the real window.
+    pub fn into_drafts(self) -> Vec<InputDraft> {
+        let counts = self.counts.into_iter().map(|((key, origin), draft)| InputDraft { key, origin, text: draft.text, date_cursor: None });
+        let dates = self.dates.into_iter().filter_map(|((key, origin), entry)| {
+            let (text, cursor) = entry.into_invalid()?;
+            Some(InputDraft { key, origin, text, date_cursor: Some(cursor) })
+        });
+        counts.chain(dates).collect()
+    }
+
     fn active_list(&self) -> Option<&str> {
         if let Some(FocusTarget::List(key)) = &self.target { Some(key) } else { None }
     }
@@ -1850,7 +1905,7 @@ impl Node {
         })
     }
 
-    fn unavailable(&self) -> bool {
+    pub(crate) fn unavailable(&self) -> bool {
         ["hidden", "away", "disabled", "secret"].iter().any(|&key| self.props.get(key) == Some(&J::Bool(true)))
     }
 

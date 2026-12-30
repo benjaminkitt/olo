@@ -2099,6 +2099,69 @@ fn resultCommands() -> List<ResultCommand> for line calculator.keys {{
 }
 
 #[test]
+fn outline_reports_whole_layer_blocks_and_keeps_mixed_source_editable() -> anyhow::Result<()> {
+    let profile = tempfile::tempdir()?;
+    let registry = otalk_package::Registry::new(profile.path());
+    let mut app = otalk_package::Package::create("meter", "Meter", "local")?;
+    let module = r#"// @id adjustment
+fn adjustment() -> Int for line countUp { 0 }
+// @end
+// @id grouped
+record Measure { amount: Int }
+fn measure() -> Measure for line countUp { Measure(amount: 6) }
+view reading() for line countUp { Text("{measure().amount + adjustment()}", id: "reading") }
+// @end
+// @id pair
+/// The heading appears above the count.
+fn heading() -> Text for line countUp { "Meter" }
+view label(message: Text) for line countUp { Text(message, id: "caption") }
+// @end
+"#;
+    app.files.insert("display.otalk".into(), module.as_bytes().to_vec());
+    let source = str::from_utf8(&app.files["app.otalk"])?.replace("// @anchor buttons", "reading()\n            label(heading())\n            // @anchor buttons");
+    app.files.insert("app.otalk".into(), source.into_bytes());
+    let mut installed = registry.propose(app)?;
+    installed.put(otalk_package::Layer::parse(
+        r#"// @layer {"id":"earlier","name":"Earlier","app":"meter","origin":"local","version":1,"host":[1,1],"base":[1,1]}
+// @after buttons
+Text("Earlier")
+// @extend adjustment
+fn adjust() -> Int for line countUp { base() + 1 }
+"#,
+    )?)?;
+    let live = otalk_tools::activate(&registry, &installed, "install")?;
+    let client = Client::new(profile.path());
+    let outline = success(&client, json!({"version":1,"id":"find","op":"outline","app":"meter","base":live.revision,"query":"display.otalk"})).result;
+    let points = outline["targets"].as_array().unwrap();
+    let point = |name: &str| points.iter().find(|p| p["target"] == name).unwrap();
+    assert_eq!(point("grouped")["operations"], json!([]));
+    assert_eq!(point("adjustment")["operations"], json!(["extend", "replace"]));
+    assert_eq!(point("pair")["declarations"], json!(["heading", "label"]));
+    assert_eq!(point("pair")["operations"], json!(["replace"]));
+    let body = point("pair")["source"].as_str().unwrap().replace("\"Meter\"", "\"Total\"");
+    let layer = format!(
+        r#"// @layer {{"id":"caption","name":"Caption","app":"meter","origin":"local","version":1,"host":[1,1],"base":[1,1]}}
+// @replace pair
+{body}
+"#
+    );
+    let draft = success(
+        &client,
+        json!({"version":1,"id":"edit","op":"batch","app":"meter","base":live.revision,"edits":[
+        {"edit":"replace","path":"display.otalk","old":"amount: 6","new":"amount: 7"},
+        {"edit":"write","path":"layers/caption.otalk","text":layer}]}),
+    )
+    .result;
+    assert_eq!(draft["valid"], true, "{}", draft["diagnostics"]);
+    success(
+        &client,
+        json!({"version":1,"id":"see","op":"preview","app":"meter","base":live.revision,"draft":draft["draft"],
+        "draft_steps":[{"op":"expect","key":"reading","text":"8"},{"op":"expect","key":"caption","text":"Total"}]}),
+    );
+    Ok(())
+}
+
+#[test]
 fn outline_omits_extension_through_a_private_helper() -> anyhow::Result<()> {
     let profile = tempfile::tempdir()?;
     let registry = otalk_package::Registry::new(profile.path());
@@ -2150,6 +2213,28 @@ fn an_author_can_find_the_session_color_hook_without_scanning_terminal_history()
     let mut changed = req;
     changed["base"] = json!("older");
     assert_eq!(call(&client, changed).error.unwrap().code, "conflict");
+    Ok(())
+}
+
+#[test]
+fn a_vault_layer_can_check_its_command_order_and_lifetimes_without_opening_a_vault() -> anyhow::Result<()> {
+    let profile = tempfile::tempdir()?;
+    let registry = otalk_package::Registry::new(profile.path());
+    let live = otalk_tools::activate(&registry, &registry.propose(otalk_examples::demo("rex")?)?, "install")?;
+    let client = Client::new(profile.path());
+    let text = guide("rex");
+    let layer = text.lines().skip_while(|l| !l.trim_start().starts_with("// @layer")).take_while(|l| l.starts_with("    ")).map(|l| &l[4..]).collect::<Vec<_>>().join("\n");
+    let example = text.lines().find(|line| line.contains("\"id\":\"short\"")).unwrap();
+    let mut request: Value = serde_json::from_str(&example.replace("\"$source\"", &json!(layer).to_string()).replace("$base", &live.revision))?;
+    let valid = success(&client, request.clone()).result;
+    assert_eq!(valid["valid"], true, "{} {}", valid["issues"], valid["diagnostics"]);
+    request["id"] = json!("lost");
+    request["edits"][0]["text"] = json!(layer.replace("60, 90, 480", "60, 480"));
+    let lost = success(&client, request).result;
+    assert_eq!(lost["valid"], false, "The saved check missed a removed duration.");
+    let failed = lost["report"]["evidence"].as_array().unwrap().iter().find(|e| e["status"] == "failed").unwrap();
+    assert!(failed["assertion"].as_str().unwrap().contains("VaultDuration"));
+    assert_eq!(registry.status("rex")?.revision, live.revision);
     Ok(())
 }
 

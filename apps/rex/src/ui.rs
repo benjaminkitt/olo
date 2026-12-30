@@ -77,6 +77,7 @@ mod migration;
 pub(crate) mod migration_review;
 pub(crate) use migration::SOURCES as MIGRATION_SOURCES;
 pub mod navigation_rail;
+pub mod vault_controls;
 mod notice;
 mod notification;
 pub(crate) mod preferences;
@@ -4675,6 +4676,20 @@ impl RexWindow {
             return;
         }
 
+        // Sidebar controls bubble keys to this workspace. Tab and
+        // Shift+Tab belong to the kit here. Return and Space must not
+        // reach a running shell behind a focused control either.
+        let key = &e.keystroke;
+        if matches!(key.key.as_str(), "tab" | "enter" | "space")
+            && !key.modifiers.control
+            && !key.modifiers.alt
+            && !key.modifiers.platform
+            && crate::alternate::profile().is_some()
+            && !self.focus.is_focused(cx)
+        {
+            return;
+        }
+
         // Guard embedded Agent Screen BEFORE Copy Mode, custom keymaps, menu-bar
         // terminal shortcuts, and Shift-scroll so hidden-terminal actions (`⌘V`,
         // `⌘F`, `⌘K`, Copy Mode, splits) NEVER fire behind a visible screen
@@ -8246,6 +8261,7 @@ impl Drop for RexWindow {
         wins().map.remove(&self.id);
         if self.role == WinRole::Workspace {
             files::picker::changed();
+            vault_controls::configure(self.id, None);
             activity_window::close(self.id);
         }
         if self.presentation.pinned.is_some() {

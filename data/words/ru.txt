@@ -16600,6 +16600,12 @@ Reused Password
 Revert
 Восстановить
 
+Restore the host list and permissions from when you opened this panel?
+Восстановить список узлов и разрешения, действовавшие при открытии этой панели?
+
+Rex will remove or replace saved addresses in all profiles. Vault copies can still work offline. To stop sharing first, pause access in the original OTalk profile and wait for “Access paused” in Host Sync.
+Rex удалит или заменит сохранённые адреса во всех профилях. Копии из сейфа могут работать и без подключения. Чтобы сначала прекратить общий доступ, приостановите его в исходном профиле OTalk и дождитесь сообщения «Доступ приостановлен» в разделе «Синхронизация узлов».
+
 Revert to Saved
 Вернуть сохранённую версию
 
@@ -41323,8 +41329,8 @@ Remote {} → {}
 Remove Host…
 Удалить узел…
 
-Remove “{}” ({}) from saved hosts? This disconnects the host and removes its grants. Its programs keep running.
-Удалить «{}» ({}) из сохранённых узлов? Соединение с узлом закроется, а его разрешения будут отозваны. Программы на узле продолжат работу.
+Remove “{}” ({}) and its desktop permissions? Rex disconnects this address in every profile. Programs keep running. Copies from another vault may still work.
+Удалить «{}» ({}) и его разрешения на рабочем столе? Rex отключит этот адрес во всех профилях. Программы продолжат работу. Копии из другого сейфа могут остаться доступными.
 
 Rename Pane…
 Переименовать панель…
@@ -45076,8 +45082,8 @@ Outline
 Paint
 Paint
 
-Paint can open images up to 4,096 pixels per side with up to 32 MiB of layer pixels.
-Paint открывает изображения с шириной и высотой до 4096 пикселей. Общий объём данных пикселей всех слоёв не должен превышать 32 МиБ.
+Paint can open images up to 4,096 pixels per side with up to 36 MiB of layer pixels.
+Paint открывает изображения с шириной и высотой до 4096 пикселей. Общий объём данных пикселей всех слоёв не должен превышать 36 МиБ.
 
 Paint couldn’t find the file.
 В Paint не удалось найти файл.
@@ -50220,3 +50226,531 @@ Tab Width
 
 The agent can adapt your changes, keep the parts you want or leave them out. You approve the result.
 Агент может адаптировать ваши изменения, сохранить нужные части или исключить их. Вы решаете, одобрить ли результат.
+
+The app changed. Copy your edits before discarding this draft.
+Приложение изменилось. Скопируйте свои правки, прежде чем удалить этот черновик.
+
+Resume Request…
+Возобновить запрос…
+
+Help me turn “{}” back on in version {}. Adapt it if needed and check that my other changes still work.
+Помоги мне снова включить «{}» в версии {}. При необходимости адаптируй этот слой и проверь, что остальные мои изменения по-прежнему работают.
+
+Access…
+Доступ…
+
+Add Selected…
+Добавить выбранное…
+
+Add from Passwords
+Добавить из Passwords
+
+Add from Passwords…
+Добавить из Passwords…
+
+All Entries
+Все записи
+
+All hosts
+Все узлы
+
+All sessions
+Все сеансы
+
+All trusted hosts and sessions
+Все доверенные узлы и сеансы
+
+Always
+Всегда
+
+Check host identity
+Проверить подлинность узла
+
+Choose items here, then approve the selection in Passwords.
+Выберите записи здесь и подтвердите выбор в Passwords.
+
+Connect to this host over SSH
+Подключиться к узлу по SSH
+
+Create a secret or add items from Passwords.
+Создайте секрет или добавьте записи из Passwords.
+
+Delete Entries?
+Удалить записи?
+
+Deleted
+Удалено
+
+Deleted entry
+Удалённая запись
+
+Deleting the selection also revokes its grants. Original items stay in Passwords. Offline hosts receive the change when they sync.
+При удалении записей доступ к ним отзывается. Оригиналы останутся в Passwords. Узлы без подключения получат изменения при синхронизации.
+
+Edit Secrets
+Изменить секреты
+
+Enter a secret value.
+Введите значение секрета.
+
+Keep the name within 256 bytes.
+Имя не должно превышать 256 байт.
+
+Keep the secret value within 64 KiB.
+Значение секрета не должно превышать 64 КиБ.
+
+Remove hidden control characters from the name.
+Удалите из имени скрытые управляющие символы.
+
+Entries {} · Hosts synced {}
+Записей {} · Узлов синхронизировано {}
+
+Entry added
+Добавление
+
+Entry deleted
+Удаление
+
+Entry edited
+Изменение
+
+Entry shared
+Открытие доступа
+
+Entry updated from Passwords
+Обновление из Passwords
+
+Entry {} of {}. Leave the value blank to keep it.
+Запись {} из {}. Оставьте поле пустым, чтобы сохранить значение.
+
+Expired
+Срок истёк
+
+Expires
+Срок действия
+
+Grant revoked
+Отзыв доступа
+
+Helper disabled
+Помощник отключён
+
+Host Sync
+Синхронизация узлов
+
+Host disabled
+Узел отключён
+
+Host enabled
+Узел включён
+
+How long should access last?
+На какой срок открыть доступ?
+
+In memory
+В памяти
+
+Leave the value blank to keep it.
+Оставьте поле пустым, чтобы сохранить значение.
+
+Lifetime
+Срок доступа
+
+Linked updates paused
+Обновление связанных записей приостановлено
+
+List selection
+Выделение
+
+Loading Passwords…
+Загрузка Passwords…
+
+New Secret
+Новый секрет
+
+New Secret…
+Новый секрет…
+
+New entries stay private until you share them.
+Новые записи видны только вам, пока вы не откроете к ним доступ.
+
+Next expiration
+Ближайшее истечение срока
+
+No changes yet
+Изменений пока нет
+
+No expiration
+Бессрочно
+
+No hosts
+Нет узлов
+
+No items available from Passwords
+Нет доступных записей в Passwords
+
+No matching grants
+Нет подходящих разрешений
+
+No matching sessions or hosts
+Нет подходящих сеансов или узлов
+
+No secrets yet
+Секретов пока нет
+
+Not shared
+Нет общего доступа
+
+Offline
+Не в сети
+
+One host
+Один узел
+
+One session
+Один сеанс
+
+Only this session receives the new grant.
+Новое разрешение получит только этот сеанс.
+
+Open Olo Passwords to update linked entries.
+Откройте Olo Passwords, чтобы обновить связанные записи.
+
+Programs can read these secrets without asking again. An offline host keeps access until the grant expires or the host receives your revocation.
+Программы могут читать эти секреты без повторного запроса. Узел без подключения сохраняет доступ, пока не истечёт срок разрешения или узел не получит ваше уведомление об отзыве.
+
+Protected
+Под защитой
+
+Protected hosts can restore grants for all sessions after a restart. In-memory hosts need one desktop connection. Grants for individual sessions end when Rex restarts.
+После перезапуска защищённые узлы могут восстановить общие разрешения для всех сеансов. Узлам с хранением в памяти нужно один раз подключиться к рабочему столу. Доступ отдельного сеанса заканчивается при перезапуске Rex.
+
+Revoke all access to the selection? Offline hosts apply the change when they sync.
+Отозвать весь доступ к выбранным записям? Узлы без подключения применят изменения при синхронизации.
+
+Revoke the selected grants? Other grants still apply. Offline hosts receive the change when they sync.
+Отозвать выбранные разрешения? Остальные останутся в силе. Узлы без подключения получат изменения при синхронизации.
+
+Revoked
+Отозвано
+
+Search access
+Поиск по разрешениям
+
+Search entries
+Поиск по записям
+
+Search history
+Поиск по истории
+
+Search hosts
+Поиск по узлам
+
+Secret value
+Значение секрета
+
+Secrets Vault
+Сейф секретов
+
+Select one session or a group. You’ll review access before sharing.
+Выберите сеанс или группу. Вы сможете проверить права перед выдачей доступа.
+
+Selected Entries
+Выбранные записи
+
+Share Secrets
+Открыть доступ к секретам
+
+Share Secrets?
+Открыть доступ к секретам?
+
+Share the selection with this destination?
+Открыть выбранные записи этому получателю?
+
+Share with
+Кому открыть доступ
+
+Share with All Hosts
+Открыть доступ всем узлам
+
+Show Terminal
+Показать терминал
+
+Some hosts still need to sync. Check Host Sync.
+Не все узлы синхронизированы. Откройте раздел «Синхронизация узлов».
+
+Storage unknown
+Способ хранения неизвестен
+
+Sync status
+Синхронизация
+
+Sync failed
+Сбой синхронизации
+
+Sync pending
+Ожидание синхронизации
+
+Synced
+Синхронизировано
+
+This entry stays in this app’s vault.
+Запись останется в сейфе этого приложения.
+
+This includes future sessions on every trusted host with the helper enabled, including hosts you add later.
+Доступ получат и будущие сеансы на всех доверенных узлах с включённым помощником, в том числе на тех, которые вы добавите позже.
+
+This includes future sessions on this host.
+Доступ получат и будущие сеансы на этом узле.
+
+Type of change
+Изменение
+
+Unavailable host
+Узел недоступен
+
+Unavailable session
+Сеанс недоступен
+
+Unlock Passwords to update linked entries.
+Разблокируйте Passwords, чтобы обновить связанные записи.
+
+Unlock Passwords to review linked entries before resuming access.
+Перед возобновлением доступа разблокируйте Passwords и проверьте связанные записи.
+
+Unlock the screen to use the vault.
+Разблокируйте экран, чтобы пользоваться сейфом.
+
+Until revoked
+До отзыва
+
+Update the host helper
+Обновить помощник узла
+
+Updated from Passwords
+Обновлено из Passwords
+
+Updating the vault…
+Обновление сейфа…
+
+Waiting for approval in Passwords…
+Ожидание подтверждения в Passwords…
+
+Who can use these entries?
+Кто может пользоваться этими записями?
+
+You can manage this app’s private vault. Only you can add entries from Passwords. The app can’t read them or share them with Rex.
+Вы можете управлять личным сейфом этого приложения. Только вы можете добавлять записи из Passwords. Приложение не может читать их или передавать Rex.
+
+{} selected of {}
+Выбрано {} из {}
+
+{} · Changes pending
+{} · Есть несинхронизированные изменения
+
+An entry or its access changed. Save a private copy of your changes, or close this window and choose Edit again.
+Изменилась запись или права доступа к ней. Сохраните личную копию изменений или закройте это окно и снова выберите «Изменить».
+
+An entry or its access changed. Close this window and choose Edit again to see the latest version.
+Изменилась запись или права доступа к ней. Закройте окно и снова выберите «Изменить», чтобы увидеть последнюю версию.
+
+Check the name, the value and when sharing ends.
+Проверьте имя, значение и срок доступа.
+
+Couldn’t open or save the vault.
+Не удалось открыть или сохранить сейф.
+
+Couldn’t verify the encrypted vault.
+Не удалось проверить зашифрованный сейф.
+
+Each new entry needs a value. These copies start with no access grants.
+Для каждой новой записи нужно значение. При создании копий разрешения на доступ не выдаются.
+
+Edit this entry in Passwords.
+Измените эту запись в Passwords.
+
+Link to Vault
+Связать с сейфом
+
+Link {} to Rex’s Secrets Vault? Rex will keep encrypted copies and follow changes. You choose which hosts can use them in Rex.
+Связать {} с сейфом секретов Rex? Rex сохранит зашифрованные копии и будет обновлять их при изменениях. Вы сами выберете в Rex узлы с доступом к ним.
+
+Link {} to the Secrets Vault for OTalk app “{}”? Its private vault will keep encrypted copies and follow changes.
+Связать {} с сейфом секретов приложения OTalk «{}»? Его личный сейф сохранит зашифрованные копии и будет обновлять их при изменениях.
+
+Linked password
+Связанный пароль
+
+Removed host {}
+Удалённый узел {}
+
+That entry is already in the vault.
+Эта запись уже есть в сейфе.
+
+The host or session changed. Choose it again.
+Узел или сеанс изменился. Выберите его заново.
+
+The selection changed. Review it and try again.
+Выбор изменился. Проверьте его и повторите попытку.
+
+The sharing period ended before you approved it. Choose Review to set a new end time.
+Срок доступа истёк до вашего подтверждения. Выберите «Проверить», чтобы задать новое время окончания доступа.
+
+The selection is too large for the vault.
+Выбрано слишком много данных для этого сейфа.
+
+The vault refused this request.
+Сейф отклонил запрос.
+
+Unlock the login keyring to open the vault.
+Чтобы открыть сейф, разблокируйте связку ключей для входа.
+
+Wait for the current vault change to finish.
+Дождитесь завершения текущего изменения в сейфе.
+
+“{}” in “{}”
+«{}» в «{}»
+
+Add Another
+Добавить ещё
+
+Custom…
+Свой срок…
+
+Minutes
+Минуты
+
+Hours
+Часы
+
+Days
+Дни
+
+Enter a number from 1 to {}.
+Введите число от 1 до {}.
+
+Entry {} of {}.
+Запись {} из {}.
+
+Remove Entry
+Убрать запись
+
+{n} entries
+one: {n} запись
+few: {n} записи
+many: {n} записей
+other: {n} записи
+
+{n} grants
+one: {n} разрешение
+few: {n} разрешения
+many: {n} разрешений
+other: {n} разрешения
+
+{n} selected fields
+one: {n} выбранное поле
+few: {n} выбранных поля
+many: {n} выбранных полей
+other: {n} выбранного поля
+
+Edit {n} Custom Entries…
+one: Изменить {n} свою запись…
+few: Изменить {n} свои записи…
+many: Изменить {n} своих записей…
+other: Изменить {n} своей записи…
+
+Pause Access…
+Приостановить доступ…
+
+Resume Access…
+Возобновить доступ…
+
+Pause pending
+Пауза ожидает синхронизации
+
+Access paused
+Доступ приостановлен
+
+Access resumed
+Доступ возобновлён
+
+Pause Access?
+Приостановить доступ?
+
+Resume Access?
+Возобновить доступ?
+
+Pause Access
+Приостановить доступ
+
+Resume Access
+Возобновить доступ
+
+These hosts lose access when they next sync. Your grants stay in the vault.
+Эти узлы потеряют доступ при следующей синхронизации. Разрешения останутся в сейфе.
+
+Programs in these sessions can read entries covered by active grants again. This includes grants for all hosts. Linked entries need Passwords to be unlocked.
+Программы этих сеансов снова смогут читать записи с действующими разрешениями, в том числе для всех узлов. Для связанных записей разблокируйте Passwords.
+
+Pause and Remove
+Приостановить и удалить
+
+Pause vault access for “{}” ({})? Rex can’t sync now. The original host can use its copies until they expire or it syncs.
+Приостановить доступ к сейфу для «{}» ({})? Сейчас Rex не может выполнить синхронизацию. Исходный узел может использовать копии до истечения срока их действия или следующей синхронизации.
+
+Pause vault access for “{}” ({}) in this profile and remove the address from all Rex clients here? Rex waits for the host to confirm. Programs keep running.
+Приостановить доступ к сейфу для «{}» ({}) в этом профиле и удалить адрес из всех клиентов Rex на этом компьютере? Rex дождётся подтверждения от узла. Программы продолжат работу.
+
+Rex kept the address. Check the original host in Host Sync. Remove it when you see “Access paused”.
+Rex сохранил адрес. Проверьте исходный узел в разделе «Синхронизация узлов». Удалите его, когда увидите «Доступ приостановлен».
+
+Remove “{}” ({}) from this desktop? Vault copies can still work offline. To stop sharing first, pause access in the original OTalk profile and wait for “Access paused” in Host Sync.
+Удалить «{}» ({}) с этого рабочего стола? Копии из сейфа могут работать и без подключения. Чтобы сначала прекратить общий доступ, приостановите его в исходном профиле OTalk и дождитесь сообщения «Доступ приостановлен» в разделе «Синхронизация узлов».
+
+Check the SSH account and saved address. Reconnect the original server to sync.
+Проверьте учётную запись SSH и сохранённый адрес. Для синхронизации снова подключитесь к исходному серверу.
+
+Check the host helper and use the OTalk profile that first synced this host.
+Проверьте вспомогательную программу на узле и используйте профиль OTalk, который первым синхронизировал этот узел.
+
+{n} hosts
+one: {n} узел
+few: {n} узла
+many: {n} узлов
+other: {n} узла
+
+The vault closed and cleared this draft.
+Сейф закрылся и удалил этот черновик.
+
+Always Allow skips this question for fields you select in this app. You can revoke it in Review Access.
+Если выбрать «Всегда разрешать», этот вопрос больше не появится для полей, которые вы выберете в этом приложении. Отозвать разрешение можно в разделе «Проверить доступ».
+
+Link the Passwords fields I select
+Связывать выбранные мной поля из Passwords
+
+Passwords will ask again the next time you link fields. Existing links and host access stay as they are.
+В следующий раз при связывании полей Passwords снова запросит разрешение. Существующие связи и доступ хостов не изменятся.
+
+Couldn’t remember this choice. No fields were linked.
+Не удалось сохранить выбор. Поля не связаны.
+
+Link Selected
+Связать выбранные
+
+Linking selected fields…
+Связывание выбранных полей…
+
+You’ve allowed links from Passwords. Review Access lets you change this.
+Вы разрешили связывать поля из Passwords. Изменить решение можно в разделе «Проверить доступ».
+
+Paused after restore
+Приостановлено после восстановления
+
+The host had a different copy. Review the grants before you resume access.
+На узле была другая копия. Перед возобновлением доступа проверьте выданные разрешения.
+
+Rex paused access after a restore. Open Host Sync to review it.
+После восстановления Rex приостановил доступ. Проверьте его в разделе «Синхронизация узлов».
+
+This removes the selected entries from this app’s vault. Original items stay in Passwords.
+Выбранные записи будут удалены из сейфа этого приложения. Исходные записи останутся в Passwords.

@@ -73,7 +73,7 @@ fn current_demos_require_a_matching_id_and_complete_package() -> Result<()> {
 
 fn latest(id: &str) -> u32 {
     match id {
-        "rex" => 4,
+        "rex" => 5,
         "calculator" | "activity" | "tracker" | "diskusage" | "screenshot" => 3,
         "compare" | "databases" | "draw" | "fontbook" | "paint" | "recorder" | "tables" => 3,
         _ => 2,
@@ -151,6 +151,44 @@ check {rule} "Find the display in {name}" {{ expect screen.has("{field}") }}
 
 fn proof(source: &Effective) -> Result<Proof> {
     Ok(Proof::new(&source.compile(&[])?))
+}
+
+#[test]
+fn upgrading_rex_keeps_a_custom_navigator_and_the_session_colors_layer() -> Result<()> {
+    let folder = tempfile::tempdir()?;
+    let registry = Registry::new(folder.path());
+    let history = Path::new(env!("CARGO_MANIFEST_DIR")).join("history");
+    let mut install = registry.propose(Package::open(history.join("rex-v4"))?)?;
+    let original = Layer::parse(&std::fs::read_to_string(history.join("layers/rex-swatches-v2.otalk"))?)?;
+    let navigator = std::fs::read_to_string(history.join("rex-v4/navigation.otalk"))?
+        .replace("// @id workspace-navigator", "// @replace workspace-navigator")
+        .replace("// @end", "")
+        .replace("HostTree(preview_rows: 4)", "HostTree(preview_rows: 2)");
+    let personal = Layer::parse(&format!(
+        r#"// @layer {{"app":"rex","id":"my-rail","name":"My lists","origin":"local","version":1,"host":[1,1],"base":[4,5]}}
+{navigator}
+"#
+    ))?;
+    install.put(original.clone())?;
+    install.put(personal.clone())?;
+    registry.activate(&install, "install", proof)?;
+    let mut update = registry.propose(demo("rex")?)?;
+    let (_, source) = otalk_examples::demo_layers().into_iter().find(|(id, _)| *id == "rex-swatches").unwrap();
+    update.put(Layer::parse(source)?)?;
+    registry.activate(&update, "update", proof)?;
+    let current = registry.edit("rex")?;
+    assert!(current.layers.contains(&personal));
+    let program = std::sync::Arc::new(current.effective()?.compile(&[])?);
+    let checks = otalk_check::Runner::default().run(program.clone(), &Default::default());
+    assert!(checks.passed(), "{:?}", checks.evidence);
+    let mut app = otalk_runtime::Runtime::new(program)?;
+    app.open()?;
+    let view = app.render(1080., 700.)?;
+    assert!(view.walk().any(|n| n.kind == "HostTree" && n.props["preview_rows"] == 2));
+    assert!(view.walk().any(|n| n.kind == "VaultLink"));
+    registry.activate(&registry.rollback("rex")?, "rollback", proof)?;
+    assert_eq!(registry.edit("rex")?.layers, [original, personal]);
+    Ok(())
 }
 
 #[test]

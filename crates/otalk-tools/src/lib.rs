@@ -53,6 +53,14 @@ pub fn guide(topic: &str) -> String {
         "calculator" | "deskcalc" => include_str!("calculator.md").into(),
         "documents" => include_str!("documents.md").into(),
         "rex" => include_str!("rex.md").into(),
+        role if role.eq_ignore_ascii_case("VaultPage") => format!(
+            "Use screen.names(\"VaultPage\") in a check for the declared tab order. The control is VaultNavigation. In Rex, replace vault-tabs to change the order.\n\n{}",
+            otalk_lang::guide::look_up("VaultNavigation")
+        ),
+        role if role.eq_ignore_ascii_case("VaultDuration") => format!(
+            "Use screen.names(\"VaultDuration\") in a check for the minute choices, then `custom` and `always` when offered. The control is VaultLifetime.\n\n{}",
+            otalk_lang::guide::look_up("VaultLifetime")
+        ),
         "api" => serde_json::to_string_pretty(&schema()).expect("schema"),
         "start" | "" => concat!(include_str!("guide.md"), "\n", include_str!("calculator.md")).into(),
         "language" => otalk_lang::guide::whole(),

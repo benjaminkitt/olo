@@ -174,6 +174,16 @@ impl TerminalSurface {
         cx.subscribe(&self.0, change);
     }
 
+    /// Only the private window can request a review. The app's change
+    /// handler receives the open and close events separately.
+    pub fn on_vault_review<V: View>(&self, cx: &mut olo_kit::Cx<V>, review: impl Fn(&mut V, &vault_controls::ReviewOrigin, &mut olo_kit::Cx<V>) + 'static) {
+        cx.subscribe(&self.0, review);
+    }
+
+    pub fn retire_vault(&self, cx: &WindowCx) {
+        vault_controls::configure(self.0.read(cx).id, None);
+    }
+
     pub fn element(&self) -> Element {
         self.0.element()
     }
@@ -224,6 +234,7 @@ impl TerminalSurface {
             let navigation = if navigation == "focus" || navigator.is_none() { "focus" } else { navigator.as_ref().and_then(|n| n.mode()).unwrap_or(navigation) };
             if p.presentation.navigator != navigator || p.presentation.panes != panes || p.presentation.status_parts != status || p.presentation.menus.as_ref() != menus.as_slice() {
                 if p.presentation.navigator != navigator {
+                    vault_controls::configure(p.id, navigator.as_ref().and_then(|n| n.vault.as_ref()));
                     activity_window::configure(p.id, navigator.as_ref());
                 }
                 p.presentation.navigator = navigator;
@@ -331,6 +342,7 @@ impl TerminalSurface {
     }
 
     pub fn close(&self, cx: &mut WindowCx) {
+        self.retire_vault(cx);
         self.0.update(cx, |p, cx| p.window_closing(cx));
     }
 
@@ -347,6 +359,7 @@ impl TerminalSurface {
     }
 
     pub fn prepare_upgrade(&self, cx: &mut WindowCx) {
+        self.retire_vault(cx);
         self.0.update(cx, |p, cx| p.release_screen(cx));
     }
 }

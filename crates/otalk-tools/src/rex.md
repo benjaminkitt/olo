@@ -41,6 +41,95 @@ its color.
   `RexSetupTool("setup")` or `RexSessionTool("colors")`.
   Only the person can open a tool by choosing it in that app.
 
+## Arrange Secrets Vault
+
+Rex 5 opens one Secrets Vault window for the profile. Its `VaultLink`
+button follows Add Host in the Sessions sidebar. At narrow widths the
+button wraps below Add Host. In `outline`, find the target in
+`vault.otalk` and read it before editing. To move the button above
+the list selectors, replace `workspace-vault` and set
+`VaultLink(position: "top", id: "nav-vault")`. Keep the other controls.
+Check `screen.names("VaultLink") == ["top"]` and preview a wide window.
+Omitting `position` keeps the button in the footer.
+
+* Replace `vault-tabs` to change the order returned by `vaultTabs()`.
+  Keep `"entries"` once. The other choices are `"access"`, `"hosts"`
+  and `"history"`. Keep the corresponding commands in `vault-plan`.
+  The window opens on Entries wherever its tab sits. Check the new
+  order with `screen.names("VaultPage")`. In a small window the tabs
+  become a menu. Ctrl+Tab still switches pages.
+* Replace `vault-plan` to change the order of commands, columns
+  or sharing durations. Keep the signature of `vaultPlan`, express
+  presets in minutes and keep `access` and `revoke` with `share`.
+  To put selection buttons first, prepend `"select-all"`, `"invert"`
+  or `"select-none"` to `commands`. The same plan sets `minutes`.
+  Keep existing choices and avoid duplicate commands and durations.
+* Replace `workspace-vault` to arrange the private list, search,
+  tools, status, Passwords picker and sharing choices. Keep the
+  signature of `workspaceVault` and the control IDs. For example,
+  move `VaultTools` below `VaultEntries` to put commands at the bottom.
+  Keep `VaultNavigation(pages: vaultTabs(), id: "vault-pages")` so
+  layers can arrange tabs independently of the list.
+  When the preview returns a workspace, follow its `children`
+  to inspect the controls inside it.
+
+Use this step in a preview or a reply example to see the proposed layout.
+
+    {"op":"command","key":"workspace","action":"change","args":["vault:open"]}
+
+For the terminal sidebar with Add Host visible, use both steps in order.
+
+    {"op":"command","key":"workspace","action":"change","args":["vault:close"]}
+    {"op":"command","key":"workspace","action":"change","args":["sessions"]}
+
+The vault events report when the window opens or closes. Sending them
+cannot open the installed vault or grant access. The preview draws
+example labels and inactive controls. Inspect
+the order of the actions and check the `minutes`, `custom` and `always`
+properties of `vault-lifetime`. A preset is an option. The user still
+chooses a destination and approves the duration before sharing.
+Share and Add from Passwords each open a private dialog above the list.
+Access shows every grant. Access… on the toolbar limits that view to
+the selected entries. Host Sync holds Sync Now and the pause controls.
+
+Saved checks can read the declared command order with
+`screen.names("VaultAction")`. Use `screen.names("VaultDuration")` for
+minute counts as text, followed by `custom` and `always` when offered.
+The control that supplies this check role is `VaultLifetime`. Run
+`otalk guide VaultLifetime` for its arguments.
+These lists contain no vault entries, selections or grants.
+
+This Rex 5 layer puts Passwords first and adds two durations. Check
+the installed plan before replacing it so you keep any other changes.
+
+    // @layer {"id":"short-shares","name":"Short shares","app":"rex","version":1,"origin":"local","host":[1,1],"base":[5,5]}
+    // @replace vault-plan
+    fn vaultPlan() -> VaultPlan for lines rex.vault, rex.shortShares {
+        VaultPlan(
+            commands: ["passwords", "new", "share", "access", "revoke", "edit", "delete", "sync", "hosts", "history"],
+            minutes: [15, 30, 60, 90, 480, 1440, 10080],
+            source: true,
+            account: true)
+    }
+    // @spec
+    - Put Passwords first and offer 30 or 90 minutes when sharing. {rex.shortShares}
+    // @checks
+    check rex.shortShares "Check the vault commands and sharing durations." {
+        expect screen.names("VaultAction").take(2) == ["passwords", "new"]
+        resize(360, 220)
+        expect screen.names("VaultDuration") == ["15", "30", "60", "90", "480", "1440", "10080", "custom", "always"]
+    }
+
+On an unmodified Rex 5 the first check fails at the new command order.
+In `batch`, name that exact assertion in `expect`. As in `guide change`,
+replace `$base` and send the whole layer as `$source`.
+
+    {"version":1,"id":"short","op":"batch","app":"rex","base":"$base","edits":[{"edit":"write","path":"layers/short-shares.otalk","text":"$source"}],"expect":[{"rule":"rex.shortShares","name":"Check the vault commands and sharing durations.","assertion":"screen.names(\"VaultAction\").take(2) == [\"passwords\", \"new\"]"}]}
+
+For a separate installed app, use `VaultModel` from `guide models`.
+Each installation gets its own store. A script cannot read entry
+values or give a terminal access to another app's vault.
+
 ## Opening a Rex tool
 
 **Open Rex** opens the named tool once. **Always Allow** remembers
