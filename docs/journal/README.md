@@ -6,6 +6,22 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### When a host cannot start Agent Screens
+
+*08:15*
+
+Preferences names the missing libraries in the host’s own words and explains how to check again in German.
+
+![When a host cannot start Agent Screens](2026-12-30/081514-when-a-host-cannot-start-agent-screens.png)
+
+### A saved port in Rex Preferences
+
+*08:15*
+
+The German description says who set up the forward, when Rex restores it and how to remove it. It leaves the command `olo forward` intact.
+
+![A saved port in Rex Preferences](2026-12-30/081514-a-saved-port-in-rex-preferences.png)
+
 ### Three Token Manager windows at 1280 × 800
 
 *07:53*

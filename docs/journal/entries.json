@@ -1895,4 +1895,6 @@
 ,{"time": "2026-12-30T07:53:14", "title": "Agent Screens menus in French", "caption": "The Screen menu uses French for the actions and keeps the host’s name, Open.", "image": "2026-12-30/075314-agent-screens-menus-in-french.png"}
 ,{"time": "2026-12-30T07:53:14", "title": "When an account move stops", "caption": "Rex wraps the German heading for a long host name. The original copy error sits above the choices to undo the move or try again.", "image": "2026-12-30/075314-when-an-account-move-stops.png"}
 ,{"time": "2026-12-30T07:53:14", "title": "Three Token Manager windows at 1280 × 800", "caption": "Accounts, Activity and Service each fit in one horizontal third. Both gaps measure eight points.", "image": "2026-12-30/075314-three-token-manager-windows-at-1280-800.png"}
+,{"time": "2026-12-30T08:15:14", "title": "A saved port in Rex Preferences", "caption": "The German description says who set up the forward, when Rex restores it and how to remove it. It leaves the command `olo forward` intact.", "image": "2026-12-30/081514-a-saved-port-in-rex-preferences.png"}
+,{"time": "2026-12-30T08:15:14", "title": "When a host cannot start Agent Screens", "caption": "Preferences names the missing libraries in the host’s own words and explains how to check again in German.", "image": "2026-12-30/081514-when-a-host-cannot-start-agent-screens.png"}
 ]
