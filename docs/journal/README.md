@@ -6,6 +6,70 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### Read Weather’s forecast scale
+
+*08:51*
+
+The hour labels, temperatures and legend use the same ink as other chart labels. The red line marks the current time.
+
+![Read Weather’s forecast scale](2026-12-30/085118-read-weather-s-forecast-scale.png)
+
+### See the first week after leaving a long month
+
+*08:51*
+
+Selecting September 1 in the sixth row of August opens September with that day visible. You can still scroll away from it.
+
+![See the first week after leaving a long month](2026-12-30/085118-see-the-first-week-after-leaving-a-long-month.png)
+
+### Telegram uses the desktop language for chat details
+
+*08:51*
+
+The channel keeps its name. Telegram shows the subscriber count and controls for notifications, pinning and archiving in German.
+
+![Telegram uses the desktop language for chat details](2026-12-30/085118-telegram-uses-the-desktop-language-for-chat-deta.png)
+
+### Keep the same search when switching languages
+
+*08:51*
+
+StyledEdit keeps Find and Save in the fields. The labels, checkboxes and Replace All button switch to German.
+
+![Keep the same search when switching languages](2026-12-30/085118-keep-the-same-search-when-switching-languages.png)
+
+### Rex shows how many commands are waiting
+
+*08:51*
+
+The request and queue count follow the desktop language. The host name, folder and command stay as the remote session sent them.
+
+![Rex shows how many commands are waiting](2026-12-30/085118-rex-shows-how-many-commands-are-waiting.png)
+
+### Read an otalk package in German
+
+*08:51*
+
+The overview translates the headings and sizes. It keeps the publisher, package ID, filenames and checksum exactly as the package gives them.
+
+![Read an otalk package in German](2026-12-30/085118-read-an-otalk-package-in-german.png)
+
+### Preview a package source in OS Updates
+
+*08:51*
+
+The Add Repository window names the three sources in the selected language. Preview checks an address or Copr project before you add it.
+
+![Preview a package source in OS Updates](2026-12-30/085118-preview-a-package-source-in-os-updates.png)
+
+### Token Manager shows when a saved reset expires
+
+*08:51*
+
+The German confirmation names the account, gives the expiration date and explains that claiming a reset uses one of those saved on the account.
+
+![Token Manager shows when a saved reset expires](2026-12-30/085117-token-manager-shows-when-a-saved-reset-expires.png)
+
 ### When a host cannot start Agent Screens
 
 *08:15*
