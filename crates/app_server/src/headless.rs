@@ -1021,6 +1021,58 @@ fn schedule_frames(data: &mut HeadlessData, at: std::time::Instant) {
     data.frame_timer = token.ok().map(|t| (t, at));
 }
 
+/// A timed commit can be blocked before it can wake the display.
+/// Check even covered windows, their popups and subsurfaces. Leave
+/// throttled callbacks and FIFO barriers to the usual repaint path.
+fn waiting_for_frame(state: &AnvilState<HeadlessData>, output: &Output) -> bool {
+    use smithay::{
+        desktop::utils::with_surfaces_surface_tree,
+        input::pointer::CursorImageStatus,
+        wayland::{
+            commit_timing::CommitTimerBarrierStateUserData,
+            compositor::{SurfaceAttributes, SurfaceData},
+            fifo::FifoBarrierCachedState,
+        },
+    };
+
+    // A preview or share can show a window outside the space.
+    if state.overview.is_some()
+        || state.captures.live()
+        || state.captures.pending()
+        || !state.ipc.pending_screenshots.is_empty()
+        || state.ipc.recording.is_some()
+        || state.lock.locked()
+        || state.veil.is_some()
+        || state.snap.is_some()
+        || !state.glides.is_empty()
+        || state.round.is_some()
+        || crate::wallpaper::coming(output)
+        || crate::render::mirror_source(output).is_some()
+    {
+        return true;
+    }
+    let mut waiting = false;
+    let mut check = |_: &wl_surface::WlSurface, states: &SurfaceData| {
+        waiting = waiting
+            || !states.cached_state.get::<SurfaceAttributes>().current().frame_callbacks.is_empty()
+            || states.cached_state.get::<FifoBarrierCachedState>().current().barrier.is_some()
+            || states.data_map.get::<CommitTimerBarrierStateUserData>().is_some_and(|timer| timer.lock().unwrap().next_deadline().is_some());
+    };
+    for window in state.space.elements() {
+        window.with_surfaces(&mut check);
+    }
+    for layer in smithay::desktop::layer_map_for_output(output).layers() {
+        layer.with_surfaces(&mut check);
+    }
+    if let CursorImageStatus::Surface(surface) = &state.cursor_status {
+        with_surfaces_surface_tree(surface, &mut check);
+    }
+    if let Some(icon) = &state.dnd_icon {
+        with_surfaces_surface_tree(&icon.surface, &mut check);
+    }
+    waiting
+}
+
 /// Draw the screens due; when the next is due.
 fn frames_due(state: &mut AnvilState<HeadlessData>) -> std::time::Instant {
     let now = std::time::Instant::now();
@@ -1039,10 +1091,22 @@ fn frames_due(state: &mut AnvilState<HeadlessData>) -> std::time::Instant {
             tracing::debug!(output = screen.output.name(), "frame skipped: the GPU is still drawing the last one");
             continue;
         }
+        let screen = &state.backend_data.screens[i];
+        let awake = state.keeps_awake();
+        // A wake always gets a full look. So does the safety check,
+        // measured from the last full look, not the last timer tick.
+        if screen.asleep
+            && !awake
+            && let Some(check) = screen.looked.map(|last| last + crate::render::IDLE_SAFETY)
+            && check > now + Duration::from_micros(500)
+            && let Some(delay) = crate::render::software_rest(&screen.output, || waiting_for_frame(state, &screen.output))
+        {
+            state.backend_data.screens[i].due = (now + delay).min(check);
+            continue;
+        }
+        let screen = &mut state.backend_data.screens[i];
         let was_asleep = std::mem::replace(&mut screen.asleep, false);
         screen.looked = Some(now);
-        // (Something of ours moving: it doesn't rest.)
-        let awake = state.keeps_awake();
         let t = std::time::Instant::now();
         RESTING_LOOK.set(was_asleep);
         let rendered = render_frame(state, i, frame);

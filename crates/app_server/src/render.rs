@@ -808,6 +808,17 @@ pub fn rest_for() -> std::time::Duration {
     })
 }
 
+/// A software display needs no uploads between frames. Keep checking
+/// the clients at the usual interval without gathering an idle scene.
+pub(crate) fn software_rest(output: &Output, waiting: impl FnOnce() -> bool) -> Option<std::time::Duration> {
+    if !WARM.with_borrow(|w| w.software) || waiting() {
+        return None;
+    }
+    // Advance the same clock as a full look, even on a quiet display.
+    let _ = keep_warm(output, false);
+    Some(rest_for())
+}
+
 /// A resting display's look when nothing at all is due (`rest_for`).
 pub const IDLE_SAFETY: std::time::Duration = std::time::Duration::from_secs(10);
 
