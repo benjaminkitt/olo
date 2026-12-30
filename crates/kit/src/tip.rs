@@ -390,7 +390,13 @@ fn on_side(element: Element, key: SharedString, text: SharedString, side: TipPla
 /// window, whose tip says `text` and which is at `anchor` (in the
 /// window).
 pub fn hover(cx: &mut WindowCx, key: impl Into<SharedString>, text: impl Into<SharedString>, anchor: Bounds<Pixels>, hovered: bool) {
-    hover_body(cx, key.into(), Body::text(crate::words::of(text)), anchor, Place { at: anchor, side: TipPlace::Below, rests: false }, hovered);
+    hover_beside(cx, key, text, anchor, anchor, TipPlace::Below, hovered);
+}
+
+/// A text tip for `anchor` that opens at another edge, such as the
+/// side of Deskbar. It takes no pointer input.
+pub fn hover_beside(cx: &mut WindowCx, key: impl Into<SharedString>, text: impl Into<SharedString>, anchor: Bounds<Pixels>, beside: Bounds<Pixels>, side: TipPlace, hovered: bool) {
+    hover_body(cx, key.into(), Body::text(crate::words::of(text)), anchor, Place { at: beside, side, rests: false }, hovered);
 }
 
 /// [`hover`], the tip a card: `card` (shared, so it isn't copied as the

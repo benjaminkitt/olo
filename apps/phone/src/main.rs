@@ -106,7 +106,7 @@ fn main() -> ExitCode {
             Ok(())
         }),
         "--read" if !arg(1).is_empty() => conversations(|all| {
-            let Some(t) = find(&all, &arg(1)) else { return Err(format!("no conversation “{}” (--conversations lists them)", arg(1))) };
+            let Some(t) = find(&all, &arg(1))? else { return Err(format!("no conversation “{}” (--conversations lists them)", arg(1))) };
             if json {
                 out!("{}", serde_json::to_string_pretty(t).unwrap_or_default());
                 return Ok(());
@@ -118,15 +118,27 @@ fn main() -> ExitCode {
             Ok(())
         }),
         "--send" | "--reply" if !arg(2).is_empty() => {
-            // (A conversation's name stands for its key.)
-            let to = match ask(&Request::Conversations) {
-                Ok(r) => find(&r.conversations.unwrap_or_default(), &arg(1)).map_or_else(|| arg(1), |t| t.key.clone()),
-                Err(_) => arg(1),
-            };
-            done(ask(&Request::Send { to, text: rest(2) }))
+            let to = arg(1);
+            done(ask(&Request::Conversations).and_then(|r| {
+                let threads = r.conversations.unwrap_or_default();
+                let target = to.trim();
+                let address = if target.contains('@') || olo_system::phone::pbap::number(target).is_some() {
+                    target
+                } else {
+                    let Some(t) = find(&threads, target)? else { return Err(format!("no conversation “{target}”")) };
+                    t.address.as_str()
+                };
+                // An older service will interpret an address matching
+                // another conversation’s saved key as that recipient.
+                if olo_phone::needs_country_code(&threads, address, std::iter::empty()) {
+                    return Err("Use the full phone number, including the country code.".into());
+                }
+                let address = olo_system::phone::pbap::number(address).unwrap_or_else(|| address.to_owned());
+                ask(&Request::Send { to: address, text: rest(2) })
+            }))
         }
         "--mark-read" if !arg(1).is_empty() => conversations(|all| {
-            let Some(t) = find(&all, &arg(1)) else { return Err(format!("no conversation “{}”", arg(1))) };
+            let Some(t) = find(&all, &arg(1))? else { return Err(format!("no conversation “{}”", arg(1))) };
             ask(&Request::MarkRead { key: t.key.clone() }).map(|_| ())
         }),
         "--contacts" => match ask(&Request::Contacts { query: rest(1) }) {
@@ -302,14 +314,26 @@ fn conversations(with: impl FnOnce(Vec<Conversation>) -> Result<(), String>) -> 
     }
 }
 
-/// A conversation by its key, else by its name (any case), else by its
-/// number however it's written.
-fn find<'a>(all: &'a [Conversation], which: &str) -> Option<&'a Conversation> {
-    let digits = |s: &str| s.chars().filter(char::is_ascii_digit).collect::<String>();
-    all.iter()
-        .find(|t| t.key == which)
-        .or_else(|| all.iter().find(|t| t.name.eq_ignore_ascii_case(which)))
-        .or_else(|| all.iter().find(|t| digits(which).len() >= 5 && digits(&t.address).ends_with(&digits(which))))
+/// Exact keys come first. A number or email denotes the address
+/// itself, and a name must identify one conversation.
+fn find<'a>(all: &'a [Conversation], which: &str) -> Result<Option<&'a Conversation>, String> {
+    let which = which.trim();
+    let unique = |matches: &dyn Fn(&Conversation) -> bool| {
+        let mut rows = all.iter().filter(|t| matches(t));
+        let first = rows.next();
+        if rows.next().is_some() {
+            return Err(format!("more than one conversation matches “{which}”. Use a key from --conversations."));
+        }
+        Ok(first)
+    };
+    if let Some(t) = unique(&|t| t.key == which)? {
+        return Ok(Some(t));
+    }
+    if which.contains('@') || olo_system::phone::pbap::number(which).is_some() {
+        let key = olo_phone::conversation_key(all, which, std::iter::empty());
+        return unique(&|t| t.key == key);
+    }
+    unique(&|t| t.name.eq_ignore_ascii_case(which))
 }
 
 fn one_line(s: &str, most: usize) -> String {

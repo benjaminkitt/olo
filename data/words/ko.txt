@@ -9634,6 +9634,9 @@ Italian
 Italic
 기울임꼴
 
+Board Item
+항목
+
 Item
 항목
 
@@ -17605,6 +17608,21 @@ Installing backup service on {}…
 Preparing {}’s Google Drive…
 {}의 Google Drive 준비 중…
 
+{} isn’t connected to Olo. Connect it in {}.
+{} 계정이 Olo에 연결되지 않았습니다. {}에서 계정을 연결하세요.
+
+Olo can’t access Google Drive for {}. Sign in again in {} and allow access.
+Olo가 {} 계정의 Google Drive에 접근할 수 없습니다. {}에서 다시 로그인하고 접근을 허용하세요.
+
+Olo couldn’t read the Google Drive sign-in for {} from the keyring. Sign in again in {}.
+Olo가 키링에서 {} 계정의 Google Drive 로그인 정보를 읽지 못했습니다. {}에서 다시 로그인하세요.
+
+Passwords couldn’t provide the key for the existing backup in Google Drive ({}).
+Passwords가 Google Drive에 있는 기존 백업의 키를 제공하지 못했습니다({}).
+
+None of the keys named “{}” in Passwords could open the existing backup in Google Drive.
+Passwords에서 이름이 ‘{}’인 키로는 Google Drive에 있는 기존 백업을 열 수 없었습니다.
+
 Connecting {} directly to Google Drive…
 {}을(를) Google Drive에 직접 연결하는 중…
 
@@ -20703,6 +20721,9 @@ That host’s Rex server can’t be looked after from here: it isn’t reached o
 
 That is the official Olo repository.
 공식 Olo 저장소입니다.
+
+Use the full phone number, including the country code.
+국가 번호를 포함한 전체 전화번호를 입력하세요.
 
 That isn't a telephone number or an address.
 전화번호나 주소 형식이 아닙니다.
@@ -27646,6 +27667,9 @@ other: {n}시간 전
 {n} in other projects
 other: 다른 프로젝트에 {n}개
 
+{n} board items
+other: 항목 {n}개
+
 {n} items
 other: 항목 {n}개
 
@@ -32247,6 +32271,9 @@ All fields match.
 
 Merge {n} Items
 other: 항목 {n}개 병합
+
+Merged {n} items into “{}”.
+other: 항목 {n}개를 ‘{}’에 병합했습니다.
 
 Preview
 미리보기

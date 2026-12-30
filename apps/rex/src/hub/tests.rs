@@ -3701,6 +3701,31 @@ mod stop_lifecycle {
     }
 
     #[test]
+    fn a_kitty_release_from_the_input_field_does_not_claim_a_new_question() {
+        let hub = RexHub::test_offline(|_| {});
+        let (ctrl, _wire) = hub.rt.block_on(hub.test_requests());
+        let key = approval_pane(&hub, "stop-key-up", ctrl);
+        let pane = Pane { hub, key };
+        let mut writes = pane.hub.test_terminal_writes(&pane.key.host_key);
+        assert!(!pane.redraw(REST));
+        pane.block().lock().unwrap().terminal.vt_write(b"\x1b[>11u");
+        let press = || pane.hub.send_rex_key(&pane.key, crate::keymap::parse_send_key("ctrl+r").unwrap(), None).unwrap();
+        let held = press();
+        assert_eq!(writes()[0][2]["action"], "press");
+        assert!(pane.redraw(QUESTION));
+        held.finish(&pane.hub);
+        let up = writes();
+        assert_eq!(up.len(), 1);
+        assert_eq!(up[0][2]["action"], "release");
+        assert_eq!(up[0][2]["text"], "");
+        assert!(pane.redraw(QUESTION), "a key pressed earlier claimed the new question");
+        let fresh = press();
+        assert!(!pane.redraw(QUESTION), "a new press should leave the question to the person");
+        fresh.finish(&pane.hub);
+        assert!(!pane.redraw(QUESTION));
+    }
+
+    #[test]
     fn typing_as_the_choices_appear_leaves_the_question_to_the_person() {
         let pane = Pane::new("stop-before-choices");
         let mut writes = pane.hub.test_terminal_writes(&pane.key.host_key);
@@ -5455,7 +5480,7 @@ fn minded_subagent_dispatch_detach_race_apc_and_bridge_end_to_end() {
     let status = |state: &str, msg: &str| StatusUpdate::parse("program_status_changed", &json!({ "id": "agy", "record": { "state": state, "msg": msg } })).unwrap();
     let agent_frame = |entry: crate::subagents::NativeSubagent| {
         serde_json::to_string(&olo_rex_link::agents::wire::Frame::Agent {
-            agent: Box::new(olo_rex_link::agents::wire::AgentView { entry, state: olo_rex_link::agents::SubagentLiveState::Working, summary: None }),
+            agent: Box::new(olo_rex_link::agents::wire::AgentView { entry, state: olo_rex_link::agents::SubagentLiveState::Working, summary: None, codex_turn: false }),
         })
         .unwrap()
     };
@@ -5635,7 +5660,7 @@ fn minded_subagent_stale_blocked_snapshot_visibility_follower_and_timer_regressi
     let status = |state: &str, msg: &str| StatusUpdate::parse("program_status_changed", &json!({ "id": "agy", "record": { "state": state, "msg": msg } })).unwrap();
     let clear_status = || StatusUpdate::parse("program_status_removed", &json!({ "ids": ["agy"] })).unwrap();
     let frame_with_state = |entry: crate::subagents::NativeSubagent, live: olo_rex_link::agents::SubagentLiveState| {
-        serde_json::to_string(&olo_rex_link::agents::wire::Frame::Agent { agent: Box::new(olo_rex_link::agents::wire::AgentView { entry, state: live, summary: None }) }).unwrap()
+        serde_json::to_string(&olo_rex_link::agents::wire::Frame::Agent { agent: Box::new(olo_rex_link::agents::wire::AgentView { entry, state: live, summary: None, codex_turn: false }) }).unwrap()
     };
     let detach_frame = |id: &str| frame_with_state(mk_test_subagent(id, "win-lead", None, false, None, None, Some(id)), olo_rex_link::agents::SubagentLiveState::Working);
 
@@ -5805,8 +5830,9 @@ fn minded_subagent_stale_blocked_snapshot_visibility_follower_and_timer_regressi
                     entry: mk_test_subagent("m1", "win-lead", None, true, None, Some("minder"), Some("shared")),
                     state: olo_rex_link::agents::SubagentLiveState::Working,
                     summary: None,
+                    codex_turn: false,
                 },
-                olo_rex_link::agents::wire::AgentView { entry: same_entry, state: olo_rex_link::agents::SubagentLiveState::WaitingApproval, summary: None },
+                olo_rex_link::agents::wire::AgentView { entry: same_entry, state: olo_rex_link::agents::SubagentLiveState::WaitingApproval, summary: None, codex_turn: false },
             ],
         })
         .unwrap();

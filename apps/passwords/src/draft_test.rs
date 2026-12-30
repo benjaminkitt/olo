@@ -1743,6 +1743,25 @@ fn a_merge_with_a_replaced_login_stops_waiting_for_its_details() {
 }
 
 #[test]
+fn a_merge_translates_the_count_and_keeps_the_resulting_title() {
+    let Some(main) = start_own(std::thread::current().name().unwrap(), [1000, 700]) else { return };
+    let one = new_login(&main, "Open", "one");
+    let two = new_login(&main, "Save", "two");
+    olo_kit::words::set("de");
+    {
+        let mut a = app();
+        a.select_many(vec![one, two], None);
+        a.command("merge");
+    }
+    click_everywhere(named("Button", "2 Objekte zusammenführen"));
+    until(&main, "the merge in Edit", |a| a.history.undo_label().contains("zusammenführen"));
+    let a = app();
+    let title = &a.items.iter().find(|i| i.state == ItemState::Active).unwrap().title;
+    assert!(matches!(title.as_str(), "Open" | "Save"));
+    assert_eq!(status(&a), format!("2 Objekte zu „{title}“ zusammengeführt."));
+}
+
+#[test]
 fn a_merge_keeps_its_destination_when_sync_reorders_the_vaults() {
     let Some(main) = start_own(std::thread::current().name().unwrap(), [1000, 700]) else { return };
     let one = new_login(&main, "travel", "one");

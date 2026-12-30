@@ -1350,7 +1350,7 @@ Agents
 Agenten
 
 Agents & Jobs
-Agenten & Aufträge
+Agenten & Jobs
 
 Agents Sidebar
 Agenten-Seitenleiste
@@ -9707,6 +9707,9 @@ Italienisch
 Italic
 Kursiv
 
+Board Item
+Eintrag
+
 Item
 Objekt
 
@@ -17729,6 +17732,21 @@ Backup-Dienst wird auf {} installiert…
 Preparing {}’s Google Drive…
 Google Drive für {} wird vorbereitet…
 
+{} isn’t connected to Olo. Connect it in {}.
+{} ist nicht mit Olo verbunden. Verbinden Sie das Konto unter {}.
+
+Olo can’t access Google Drive for {}. Sign in again in {} and allow access.
+Olo kann für {} nicht auf Google Drive zugreifen. Melden Sie sich unter {} erneut an und erlauben Sie den Zugriff.
+
+Olo couldn’t read the Google Drive sign-in for {} from the keyring. Sign in again in {}.
+Olo konnte die Google Drive-Anmeldedaten für {} nicht aus dem Schlüsselbund lesen. Melden Sie sich unter {} erneut an.
+
+Passwords couldn’t provide the key for the existing backup in Google Drive ({}).
+Passwords konnte den Schlüssel für die vorhandene Sicherung in Google Drive nicht bereitstellen ({}).
+
+None of the keys named “{}” in Passwords could open the existing backup in Google Drive.
+Keiner der Schlüssel namens „{}“ in Passwords konnte die vorhandene Sicherung in Google Drive öffnen.
+
 Connecting {} directly to Google Drive…
 {} wird direkt mit Google Drive verbunden…
 
@@ -19214,7 +19232,7 @@ Show Screens
 Bildschirme zeigen
 
 Show Shortcuts
-Kurzbefehle zeigen
+Tastenkürzel anzeigen
 
 Show Sidebar
 Seitenleiste zeigen
@@ -20838,6 +20856,9 @@ Der Rex-Server dieses Hosts kann von hier aus nicht verwaltet werden: Er wird ni
 That is the official Olo repository.
 Das ist das offizielle Olo-Repository.
 
+Use the full phone number, including the country code.
+Geben Sie die vollständige Telefonnummer mit Landesvorwahl ein.
+
 That isn't a telephone number or an address.
 Das ist keine Telefonnummer und keine Adresse.
 
@@ -21898,7 +21919,7 @@ The shell has ended.
 Die Shell ist beendet.
 
 The shortcut you just gave keys can have a second, pressed after them: the first keys begin a group of shortcuts, the second picks one.
-Der Kurzbefehl, dem Sie gerade Tasten gegeben haben, kann eine zweite bekommen, die danach gedrückt wird: Die ersten Tasten beginnen eine Gruppe von Kurzbefehlen, die zweite wählt einen aus.
+Sie können dem Tastenkürzel eine zweite Taste hinzufügen. Die erste Tastenkombination öffnet eine Gruppe von Tastenkürzeln. Mit der zweiten Taste wählen Sie eines davon aus.
 
 The sign-in was declined — nothing imported.
 Die Anmeldung wurde abgelehnt — nichts importiert.
@@ -27884,6 +27905,10 @@ other: vor {n} Stunden
 one: {n} in einem anderen Projekt
 other: {n} in anderen Projekten
 
+{n} board items
+one: {n} Eintrag
+other: {n} Einträge
+
 {n} items
 one: {n} Objekt
 other: {n} Objekte
@@ -32613,6 +32638,10 @@ Alle Felder stimmen überein.
 Merge {n} Items
 one: {n} Objekt zusammenführen
 other: {n} Objekte zusammenführen
+
+Merged {n} items into “{}”.
+one: {n} Objekt zu „{}“ zusammengeführt.
+other: {n} Objekte zu „{}“ zusammengeführt.
 
 Preview
 Vorschau
@@ -37624,7 +37653,7 @@ Stop {} now?
 {} jetzt anhalten?
 
 {}. Armada will stop the agents and their jobs without waiting for the remaining handoffs.
-{}. Armada hält die Agenten und ihre Aufträge an, ohne auf die restlichen Übergaben zu warten.
+{}. Armada hält die Agenten und ihre Jobs an, ohne auf die restlichen Übergaben zu warten.
 
 Missing handoff
 Übergabe fehlt
@@ -37642,7 +37671,7 @@ Verify the current session
 Aktuelle Sitzung prüfen
 
 Job for {}
-Auftrag für {}
+Job für {}
 
 Clear the pin for {}/{}? Other pins will stay in place.
 Kontobindung für {}/{} lösen? Alle anderen Bindungen bleiben bestehen.
@@ -37687,10 +37716,10 @@ Armada asked {} to write a handoff and pause.
 Armada hat {} gebeten, eine Übergabe zu schreiben und zu pausieren.
 
 Armada is stopping {} and its jobs.
-Armada hält {} und die zugehörigen Aufträge an.
+Armada hält {} und die zugehörigen Jobs an.
 
 Armada is stopping {} and its jobs. {}.
-Armada hält {} und die zugehörigen Aufträge an. {}.
+Armada hält {} und die zugehörigen Jobs an. {}.
 
 Armada saved the sign-in and transcript for {}.
 Armada hat die Anmeldung und das Protokoll für {} gespeichert.
@@ -37708,7 +37737,7 @@ Armada couldn’t save the pause for {}. Check the database and retry.
 Armada konnte die Pause für {} nicht speichern. Prüfen Sie die Datenbank und versuchen Sie es erneut.
 
 Check the jobs, pins and locks for {}. Armada couldn’t verify that all work stopped.
-Prüfen Sie die Aufträge, Pins und Sperren von {}. Armada konnte nicht bestätigen, dass alle Arbeiten beendet sind.
+Prüfen Sie die Jobs, Pins und Sperren von {}. Armada konnte nicht bestätigen, dass alle Arbeiten beendet sind.
 
 Armada couldn’t change accounts for {}. Check Providers.
 Armada konnte das Konto für {} nicht wechseln. Prüfen Sie „Anbieter“.
@@ -37821,10 +37850,10 @@ Host unreachable
 Host unerreichbar
 
 Job failed
-Auftrag fehlgeschlagen
+Job fehlgeschlagen
 
 Job input
-Auftrag wartet
+Eingabe für Job
 
 Last connected {}
 Zuletzt verbunden {}
@@ -37869,7 +37898,7 @@ Open Agent
 Agent öffnen
 
 Open Job
-Auftrag öffnen
+Job öffnen
 
 Open Pin
 Pin öffnen
@@ -37935,7 +37964,7 @@ Update: {}
 {} wartet möglicherweise auf Eingaben
 
 {} working · {} idle · {} blocked · {} stopped · {} jobs running
-{} aktiv · {} bereit · {} blockiert · {} beendet · {} laufende Aufträge
+{} aktiv · {} bereit · {} blockiert · {} beendet · {} laufende Jobs
 
 Tiles
 Kacheln
@@ -38345,7 +38374,7 @@ Next lead
 Nächster Leitagent
 
 {} working · {} idle · {} blocked · {} stopped · 1 job running
-{} aktiv · {} bereit · {} blockiert · {} beendet · 1 laufender Auftrag
+{} aktiv · {} bereit · {} blockiert · {} beendet · 1 laufender Job
 
 Goal…
 Ziel …
@@ -39772,7 +39801,7 @@ Mute output
 Ausgang stummschalten
 
 Return edits the selected shortcut.
-Die Eingabetaste bearbeitet den gewählten Kurzbefehl.
+Mit der Eingabetaste ändern Sie das ausgewählte Tastenkürzel.
 
 Second key
 Zweite Taste

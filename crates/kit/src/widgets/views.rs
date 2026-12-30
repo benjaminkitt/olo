@@ -1139,7 +1139,9 @@ impl IntoElement for GroupHeading {
         let bold = style::ui_font(FontWeight::BOLD);
         let plain = style::ui_font(FontWeight::NORMAL);
         let name_w = f32::from(style::text_width(shown.clone(), style::SMALL_SIZE, bold.clone())).ceil();
-        let words_w = if self.words.is_empty() { 0.0 } else { GROUP_WORDS_GAP + f32::from(style::text_width(self.words.clone(), style::SMALL_SIZE, plain.clone())).ceil() };
+        // The label and the right edge snap separately. Allow a point for
+        // rounding so “1 pin” beside Resolved still fits at 1.25×.
+        let words_w = if self.words.is_empty() { 0.0 } else { GROUP_WORDS_GAP + f32::from(style::text_width(self.words.clone(), style::SMALL_SIZE, plain.clone())).ceil() + 1.0 };
         let w = BOX_LATCH + m::MARK_GAP + name_w + words_w;
         let (open, words, label) = (self.open, self.words.clone(), self.label.clone());
         let mut c = super::control(self.id.clone(), w, GROUP_HEADING, move |g, r, s| {

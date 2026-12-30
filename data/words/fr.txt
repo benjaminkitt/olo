@@ -9707,6 +9707,9 @@ Italien
 Italic
 Italique
 
+Board Item
+Élément
+
 Item
 Élément
 
@@ -17729,6 +17732,21 @@ Installation du service de sauvegarde sur {}…
 Preparing {}’s Google Drive…
 Préparation de Google Drive pour {}…
 
+{} isn’t connected to Olo. Connect it in {}.
+Le compte {} n’est pas connecté à Olo. Connectez-le dans {}.
+
+Olo can’t access Google Drive for {}. Sign in again in {} and allow access.
+Olo ne peut pas accéder à Google Drive pour le compte {}. Reconnectez-vous dans {} et autorisez l’accès.
+
+Olo couldn’t read the Google Drive sign-in for {} from the keyring. Sign in again in {}.
+Olo n’a pas pu lire les identifiants Google Drive de {} dans le trousseau. Reconnectez-vous dans {}.
+
+Passwords couldn’t provide the key for the existing backup in Google Drive ({}).
+Passwords n’a pas pu fournir la clé de la sauvegarde existante dans Google Drive ({}).
+
+None of the keys named “{}” in Passwords could open the existing backup in Google Drive.
+Aucune des clés nommées « {} » dans Passwords n’a permis d’ouvrir la sauvegarde existante dans Google Drive.
+
 Connecting {} directly to Google Drive…
 Connexion directe de {} à Google Drive…
 
@@ -20837,6 +20855,9 @@ Le serveur Rex de cet hôte ne peut pas être géré depuis ici : il n’est p
 
 That is the official Olo repository.
 C’est le dépôt officiel d’Olo.
+
+Use the full phone number, including the country code.
+Saisissez le numéro de téléphone complet, indicatif du pays compris.
 
 That isn't a telephone number or an address.
 Ce n’est ni un numéro de téléphone ni une adresse.
@@ -27884,6 +27905,10 @@ other: il y a {n} heures
 one: {n} dans un autre projet
 other: {n} dans d’autres projets
 
+{n} board items
+one: {n} élément
+other: {n} éléments
+
 {n} items
 one: {n} élément
 other: {n} éléments
@@ -32613,6 +32638,10 @@ Tous les champs correspondent.
 Merge {n} Items
 one: Fusionner {n} élément
 other: Fusionner {n} éléments
+
+Merged {n} items into “{}”.
+one: {n} élément fusionné dans « {} ».
+other: {n} éléments fusionnés dans « {} ».
 
 Preview
 Aperçu

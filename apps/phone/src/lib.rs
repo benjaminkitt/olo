@@ -14,7 +14,52 @@ pub mod service;
 #[allow(dead_code)]
 mod test_language;
 
-use olo_protocol::phone::PhoneState;
+use olo_protocol::phone::{Conversation, PhoneState};
+use olo_system::phone::pbap;
+
+/// An old conversation key can be the last ten digits of a longer
+/// number. Do not interpret a local address as that foreign number.
+pub fn needs_country_code<'a>(threads: &'a [Conversation], who: &str, contacts: impl Iterator<Item = &'a str>) -> bool {
+    let Some(number) = pbap::number(who) else { return false };
+    if number.starts_with('+') {
+        return false;
+    }
+    threads.iter().any(|t| t.key == number && pbap::key(&t.address) != number) || pbap::ambiguous_local(&number, threads.iter().map(|t| t.address.as_str()).chain(contacts))
+}
+
+/// Keep old keys as opaque references. It is the stored address that
+/// tells us where an incoming message belongs.
+pub fn conversation_key<'a>(threads: &'a [Conversation], address: &'a str, contacts: impl Iterator<Item = &'a str> + Clone) -> String {
+    let key = pbap::key(address);
+    let literal = pbap::number(address);
+    let mut similar = None;
+    let mut several = false;
+    for thread in threads {
+        if pbap::key(&thread.address) != key {
+            continue;
+        }
+        if pbap::number(&thread.address) == literal {
+            return thread.key.clone();
+        }
+        several |= similar.replace(thread).is_some();
+    }
+    if let Some(thread) = similar
+        && !several
+        && !needs_country_code(threads, address, contacts.clone())
+        && !pbap::ambiguous_local(&thread.address, threads.iter().map(|t| t.address.as_str()).chain(contacts).chain([address]))
+    {
+        return thread.key.clone();
+    }
+    if !threads.iter().any(|t| t.key == key) {
+        return key;
+    }
+    // An older history may already own this key for another address.
+    let mut next = literal.unwrap_or(key);
+    while threads.iter().any(|t| t.key == next) {
+        next.insert_str(0, "address:");
+    }
+    next
+}
 
 /// After an upgrade olo-session sends SIGURG to the programs it replaced:
 /// the service starts again as the new version (the browsers' hosts

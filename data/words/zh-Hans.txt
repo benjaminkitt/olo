@@ -9634,6 +9634,9 @@ Italian
 Italic
 斜体
 
+Board Item
+项目
+
 Item
 项目
 
@@ -17605,6 +17608,21 @@ Installing backup service on {}…
 Preparing {}’s Google Drive…
 正在为 {} 准备 Google Drive…
 
+{} isn’t connected to Olo. Connect it in {}.
+账号 {} 尚未连接到 Olo。请在{}中连接此账号。
+
+Olo can’t access Google Drive for {}. Sign in again in {} and allow access.
+Olo 无法访问账号 {} 的 Google Drive。请在{}中重新登录并允许访问。
+
+Olo couldn’t read the Google Drive sign-in for {} from the keyring. Sign in again in {}.
+Olo 无法从密钥环读取账号 {} 的 Google Drive 登录信息。请在{}中重新登录。
+
+Passwords couldn’t provide the key for the existing backup in Google Drive ({}).
+Passwords 无法提供 Google Drive 中现有备份的密钥（{}）。
+
+None of the keys named “{}” in Passwords could open the existing backup in Google Drive.
+Passwords 中名为“{}”的密钥都无法打开 Google Drive 中的现有备份。
+
 Connecting {} directly to Google Drive…
 正在将 {} 直接连接到 Google Drive…
 
@@ -20703,6 +20721,9 @@ That host’s Rex server can’t be looked after from here: it isn’t reached o
 
 That is the official Olo repository.
 这是 Olo 的官方仓库。
+
+Use the full phone number, including the country code.
+请输入包含国家或地区代码的完整电话号码。
 
 That isn't a telephone number or an address.
 这不是电话号码或地址。
@@ -27646,6 +27667,9 @@ other: {n} 小时前
 {n} in other projects
 other: 其他项目中有 {n} 个
 
+{n} board items
+other: {n} 项
+
 {n} items
 other: {n} 项
 
@@ -32247,6 +32271,9 @@ All fields match.
 
 Merge {n} Items
 other: 合并 {n} 个项目
+
+Merged {n} items into “{}”.
+other: 已将 {n} 个项目合并到“{}”。
 
 Preview
 预览

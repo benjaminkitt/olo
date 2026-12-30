@@ -6623,7 +6623,8 @@ fn reauth_locked(p: &mut Pool, id: &str, credential: Credential, discard: bool, 
     let a = p.account_mut(id)?;
     // An exact reimport can correct the organization while the retiring
     // copy renews this sign-in. Keep its login so that renewal still applies.
-    if !identical || was != a.email || discard || a.kept_on.is_some() {
+    let same_owner = was == a.email || hosted::same_account(a.provider, was.as_deref(), a.provider, a.email.as_deref());
+    if !identical || !same_owner || discard || a.kept_on.is_some() {
         a.login = crate::model::next_login(a.login);
     }
     // (Signed in anew here: this pool's own from now on, whichever pool
@@ -7796,7 +7797,7 @@ mod tests {
         let path = dir.path().join("pool.vault");
         let disk = Store::with_key(path.clone(), [7; 32]);
         let mut saved = Saved::default();
-        for id in ["access", "refresh", "workspace", "owner", "same"] {
+        for id in ["access", "refresh", "workspace", "owner", "same", "caps"] {
             let workspace = id == "workspace";
             let mut row = Account::new(id.into(), id.into(), if workspace { Provider::Codex } else { Provider::Claude });
             row.login = 1;
@@ -7828,11 +7829,12 @@ mod tests {
                 "workspace" => incoming.account_id = Some("different".into()),
                 "owner" => said.email = Some("other@example.invalid".into()),
                 "same" => said.org = Some("corrected".into()),
+                "caps" => said.email = Some("CAPS@example.invalid".into()),
                 _ => unreachable!(),
             }
             next.take_sign_in(Some(id), row.clone(), incoming.clone(), said, |_| true).unwrap().unwrap();
             assert!(disk.put_credential(id, prior, &rotated, row.login).unwrap());
-            expected.push((id, if id == "same" { rotated } else { incoming }));
+            expected.push((id, if matches!(id, "same" | "caps") { rotated } else { incoming }));
         }
         old.finished();
         drop(writing);

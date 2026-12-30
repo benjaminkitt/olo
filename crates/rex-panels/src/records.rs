@@ -326,6 +326,10 @@ pub struct RestoreConfirm {
     /// list the same files, even on the same host and snapshot.
     #[serde(default)]
     pub question: String,
+    #[serde(default)]
+    pub restore_here: bool,
+    #[serde(default)]
+    pub parent: Option<olo_diskbackup::restore::FolderId>,
     pub snapshot_id: String,
     pub snapshot_time: i64,
     pub existing: Vec<String>,

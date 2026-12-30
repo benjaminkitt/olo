@@ -4674,6 +4674,10 @@ impl RexWindow {
     }
 
     fn handle_terminal_key(&mut self, e: &KeyDownEvent, cx: &mut olo_kit::Cx<Self>) {
+        if new_tab::canceled(e, cx) {
+            cx.stop_propagation();
+            return;
+        }
         // Shortcut recorder inside Settings → Keybindings.
         if self.role != WinRole::Workspace {
             return;
@@ -4988,13 +4992,14 @@ impl RexWindow {
         let terminal = keymap::terminal_key(e, cx);
         let e = terminal.as_ref();
         let bytes = e.keystroke.key.len() + e.keystroke.key_char.as_ref().map_or(0, String::len);
-        if self.hold_tab_input(bytes, || new_tab::Input::Key(e.clone(), cmd), cx) {
+        let press = new_tab::Press::of(&e.keystroke, cx);
+        if self.hold_tab_input(bytes, || new_tab::Input::Key(e.clone(), cmd, press.clone()), cx) {
             cx.stop_propagation();
             return;
         }
         let Some(bk) = self.focused_block_key() else { return };
         for target in self.input_target_blocks(&bk) {
-            if new_tab::send_key(the_hub(), &target, e, cmd, None) {
+            if new_tab::send_key(the_hub(), &target, e, cmd, None, &press, cx) {
                 cx.stop_propagation();
             }
         }
@@ -8167,6 +8172,7 @@ impl View for RexWindow {
         if !active {
             files::cancel_press(cx);
             self.preedit = None;
+            self.leave_opening_tab(cx);
             self.cancel_keys(cx);
             self.copy_history = None;
             self.update_terminal_focus(None, cx);
@@ -11220,7 +11226,10 @@ fn activity_child_items(
                 Some(msg) if !msg.trim().is_empty() => format!("{} · {}", harness.as_deref().unwrap_or(row.entry.cli.chrome_name()), msg.trim()),
                 _ => what,
             };
-            (g.agent_activity, g.runs_agent() || g.agent_activity != AgentActivity::Idle, detail)
+            // An open Codex turn can leave the prompt onscreen between
+            // messages. An explicit program report still takes precedence.
+            let act = if g.agent_activity == AgentActivity::Idle && g.program_statuses.is_empty() && st.confirmed_codex_turn(&row.entry) { AgentActivity::Working } else { g.agent_activity };
+            (act, g.runs_agent() || act != AgentActivity::Idle, detail)
         } else {
             (AgentActivity::Idle, false, what)
         };
@@ -11586,7 +11595,8 @@ fn sidebar_native_child_row(
     // wants the person first, else its own state's word in English, else
     // Working or Idle; the word drawn is the person's language's.)
     let own_state = if ancestor_only || command { None } else { activity_state_word(child.act, child.running) };
-    let state_val = urgent_collapsed_status.as_ref().map(|(w, _)| w.as_str()).or_else(|| own_state.map(|(w, _)| w)).unwrap_or(if command || child.running { "Working" } else { "Idle" }).to_owned();
+    let working = if !child.row.entry.tab && child.row.entry.cli == crate::subagents::AgentCli::Codex { child.act == AgentActivity::Working } else { command || child.running };
+    let state_val = urgent_collapsed_status.as_ref().map(|(w, _)| w.as_str()).or_else(|| own_state.map(|(w, _)| w)).unwrap_or(if working { "Working" } else { "Idle" }).to_owned();
     let look = RowLook {
         title_size: sidebar_size.to_bits(),
         depth,
@@ -12460,6 +12470,95 @@ mod activity_tests {
         assert!(!st.matches_stop(&id, Some(1000), Some(LaunchIdentity { token: Some([1; 16]), ..shown }), 0, 0));
         assert!(!st.matches_stop(&id, Some(1000), None, 0, 0));
         assert!(st.matches_stop(&id, Some(1000), Some(shown), 0, 0));
+    }
+
+    #[test]
+    fn activity_follows_a_codex_answer_even_while_the_prompt_is_quiet() {
+        use olo_kit::lint::drawn;
+
+        let Some(desk) = client_tests::Desk::open("ui::activity_tests::activity_follows_a_codex_answer_even_while_the_prompt_is_quiet") else { return };
+        client_tests::select_copy_test_pane(&desk);
+        let pane = Arc::new(Mutex::new(crate::hub::BlockRuntime::new(96, 16, &TerminalTheme::default())));
+        {
+            let mut st = desk.hub.state.lock().unwrap();
+            st.settings.sidebar_mode = SidebarMode::Activity;
+            st.settings.activity_include_idle = true;
+            let session = st.hosts.get_mut("work").unwrap().sessions.get_mut("S").unwrap();
+            let mut child = session.windows[0].clone();
+            child.window_id = "child".into();
+            child.layers[0].blocks[0].block_id = "nested".into();
+            session.windows.push(child);
+            st.blocks.insert(BlockKey { host_key: "work".into(), session_id: "S".into(), block_id: "nested".into() }, pane.clone());
+        }
+        let prompt = |minutes| {
+            let mut p = pane.lock().unwrap();
+            let screen = format!(
+                "\x1b[2J\x1b[HOpenAI Codex\r\n• I will check.\r\n\r\n› Ask Codex to do anything\r\n  GPT-5.5 default · /work\r\n  Pursuing goal (3h {minutes}m) · 1 background terminal running"
+            );
+            p.terminal.vt_write(screen.as_bytes());
+            assert_eq!(p.recompute_activity(), AgentActivity::Idle);
+        };
+        let item = |filter| {
+            drawn(&desk.window, move |cx| {
+                cx.update_main_view(|v: &mut RexWindow, cx| {
+                    v.side_pane.set_collapsed(false);
+                    v.activity_state_filter = filter;
+                    v.message(WinMsg::Redraw, cx);
+                })
+                .unwrap();
+            });
+            drawn(&desk.window, |cx| cx.agent_nodes().into_iter().find(|n| n.role == "ListItem" && n.name.as_ref().is_some_and(|name| name.as_ref() == "Review")).map(|n| n.value.unwrap().to_string()))
+        };
+        let read = || {
+            let value = item(ActivityStateFilter::All).unwrap();
+            let state = value.split("; ").nth(1).unwrap();
+            assert_eq!(item(ActivityStateFilter::Working).is_some(), state == "Working", "{value}");
+            state.to_owned()
+        };
+        let follow = desk.hub.test_agent_follower("work");
+        let mut child = json!({
+            "id":"registered", "host_key":"", "session_id":"S", "window_id":"child", "block_id":"nested",
+            "parent_window_id":"W", "parent_block_id":"B", "title":"Review", "cli":"codex",
+            "model":"", "effort":"", "started_at":1000, "state":"working"
+        });
+        let snapshot = |agent: &Value| json!({"t":"snapshot", "proto":1, "cursor":1, "agents":[agent]}).to_string();
+        let update = |agent: &Value| json!({"t":"agent", "agent":agent}).to_string();
+        prompt(12);
+        let legacy = snapshot(&child);
+        follow(Some(&legacy));
+        let mut seen = vec![read()];
+        prompt(13);
+        seen.push(read());
+
+        // Only the private host observed this turn. The terminal has no new bytes.
+        child["codex_turn"] = json!(true);
+        follow(Some(&update(&child)));
+        seen.push(read());
+        child["state"] = json!("done");
+        child.as_object_mut().unwrap().remove("codex_turn");
+        follow(Some(&update(&child)));
+        seen.push(read());
+        child["codex_turn"] = json!(true);
+        child["state"] = json!("working");
+        follow(Some(&snapshot(&child)));
+        seen.push(read());
+        follow(None);
+        seen.push(read());
+
+        // Reconnecting to an older helper clears any prior evidence. A late
+        // update from the old connection belongs to the previous generation.
+        let new = desk.hub.test_agent_follower("work");
+        new(Some(&legacy));
+        follow(Some(&update(&child)));
+        seen.push(read());
+        new(Some(&update(&child)));
+        {
+            let mut p = pane.lock().unwrap();
+            p.program_statuses = vec![olo_rex_client::ProgramStatusRecord { state: "idle".into(), ..Default::default() }];
+            assert_eq!(p.recompute_activity(), AgentActivity::Idle);
+        }
+        seen.push(read());
+        assert_eq!(seen, ["Idle", "Idle", "Working", "Idle", "Working", "Idle", "Idle", "Idle"]);
     }
 
     #[test]

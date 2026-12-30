@@ -180,6 +180,10 @@ pub struct AgentView {
     pub state: SubagentLiveState,
     #[serde(default)]
     pub summary: Option<String>,
+    /// Rex shows a quiet Codex prompt as busy while the host sees an
+    /// open turn. A new child also starts in Working, with no such evidence.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub codex_turn: bool,
 }
 
 /// [`Request::caps`] of a `follow`: the follower is sent [`Told`] lines

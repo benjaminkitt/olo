@@ -9707,6 +9707,9 @@ Italiano
 Italic
 Corsivo
 
+Board Item
+Elemento
+
 Item
 Elemento
 
@@ -17729,6 +17732,21 @@ Installazione del servizio di backup su {}…
 Preparing {}’s Google Drive…
 Preparazione di Google Drive per {}…
 
+{} isn’t connected to Olo. Connect it in {}.
+L’account {} non è collegato a Olo. Collegalo in {}.
+
+Olo can’t access Google Drive for {}. Sign in again in {} and allow access.
+Olo non può accedere a Google Drive per l’account {}. Accedi di nuovo in {} e consenti l’accesso.
+
+Olo couldn’t read the Google Drive sign-in for {} from the keyring. Sign in again in {}.
+Olo non ha potuto leggere dal portachiavi i dati di accesso a Google Drive per {}. Accedi di nuovo in {}.
+
+Passwords couldn’t provide the key for the existing backup in Google Drive ({}).
+Passwords non ha potuto fornire la chiave del backup già presente in Google Drive ({}).
+
+None of the keys named “{}” in Passwords could open the existing backup in Google Drive.
+Nessuna delle chiavi chiamate “{}” in Passwords ha potuto aprire il backup già presente in Google Drive.
+
 Connecting {} directly to Google Drive…
 Connessione diretta di {} a Google Drive…
 
@@ -20837,6 +20855,9 @@ Il server Rex di quell’host non può essere gestito da qui: non viene raggiunt
 
 That is the official Olo repository.
 Questo è il repository ufficiale di Olo.
+
+Use the full phone number, including the country code.
+Inserisci il numero di telefono completo di prefisso internazionale.
 
 That isn't a telephone number or an address.
 Inserisci un numero di telefono o un indirizzo valido.
@@ -27884,6 +27905,10 @@ other: {n} ore fa
 one: {n} in un altro progetto
 other: {n} in altri progetti
 
+{n} board items
+one: {n} elemento
+other: {n} elementi
+
 {n} items
 one: {n} elemento
 other: {n} elementi
@@ -32613,6 +32638,10 @@ Tutti i campi corrispondono.
 Merge {n} Items
 one: Unisci {n} elemento
 other: Unisci {n} elementi
+
+Merged {n} items into “{}”.
+one: {n} elemento unito in “{}”.
+other: {n} elementi uniti in “{}”.
 
 Preview
 Anteprima

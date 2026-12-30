@@ -9707,6 +9707,9 @@ Italiano
 Italic
 Cursiva
 
+Board Item
+Elemento
+
 Item
 Elemento
 
@@ -17729,6 +17732,21 @@ Instalando el servicio de copias en {}…
 Preparing {}’s Google Drive…
 Preparando Google Drive para {}…
 
+{} isn’t connected to Olo. Connect it in {}.
+La cuenta {} no está conectada a Olo. Conéctala en {}.
+
+Olo can’t access Google Drive for {}. Sign in again in {} and allow access.
+Olo no puede acceder a Google Drive con la cuenta {}. Vuelve a iniciar sesión en {} y permite el acceso.
+
+Olo couldn’t read the Google Drive sign-in for {} from the keyring. Sign in again in {}.
+Olo no pudo leer en el llavero los datos de acceso a Google Drive de {}. Vuelve a iniciar sesión en {}.
+
+Passwords couldn’t provide the key for the existing backup in Google Drive ({}).
+Passwords no pudo proporcionar la clave de la copia de seguridad que ya existe en Google Drive ({}).
+
+None of the keys named “{}” in Passwords could open the existing backup in Google Drive.
+Ninguna de las claves llamadas «{}» en Passwords pudo abrir la copia de seguridad que ya existe en Google Drive.
+
 Connecting {} directly to Google Drive…
 Conectando {} directamente a Google Drive…
 
@@ -20837,6 +20855,9 @@ El servidor Rex de ese host no se puede gestionar desde aquí: no se accede a é
 
 That is the official Olo repository.
 Ese es el repositorio oficial de Olo.
+
+Use the full phone number, including the country code.
+Escribe el número de teléfono completo, incluido el código de país.
 
 That isn't a telephone number or an address.
 Eso no es un número de teléfono ni una dirección.
@@ -27884,6 +27905,10 @@ other: hace {n} horas
 one: {n} en otro proyecto
 other: {n} en otros proyectos
 
+{n} board items
+one: {n} elemento
+other: {n} elementos
+
 {n} items
 one: {n} elemento
 other: {n} elementos
@@ -32613,6 +32638,10 @@ Todos los campos coinciden.
 Merge {n} Items
 one: Combinar {n} elemento
 other: Combinar {n} elementos
+
+Merged {n} items into “{}”.
+one: Se combinó {n} elemento en «{}».
+other: Se combinaron {n} elementos en «{}».
 
 Preview
 Vista previa

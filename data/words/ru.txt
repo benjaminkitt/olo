@@ -9853,6 +9853,9 @@ Italian
 Italic
 Курсив
 
+Board Item
+Элемент
+
 Item
 Элемент
 
@@ -17977,6 +17980,21 @@ Installing backup service on {}…
 Preparing {}’s Google Drive…
 Подготовка Google Drive для {}…
 
+{} isn’t connected to Olo. Connect it in {}.
+Учётная запись {} не подключена к Olo. Подключите её в разделе {}.
+
+Olo can’t access Google Drive for {}. Sign in again in {} and allow access.
+У Olo нет доступа к Google Drive для учётной записи {}. Снова войдите в разделе {} и разрешите доступ.
+
+Olo couldn’t read the Google Drive sign-in for {} from the keyring. Sign in again in {}.
+Olo не удалось прочитать в связке ключей данные для входа в Google Drive для учётной записи {}. Снова войдите в разделе {}.
+
+Passwords couldn’t provide the key for the existing backup in Google Drive ({}).
+Приложению Passwords не удалось предоставить ключ от существующей резервной копии в Google Drive ({}).
+
+None of the keys named “{}” in Passwords could open the existing backup in Google Drive.
+Ни один из ключей с именем «{}» в Passwords не подошёл для открытия существующей резервной копии в Google Drive.
+
 Connecting {} directly to Google Drive…
 Прямое подключение {} к Google Drive…
 
@@ -21105,6 +21123,9 @@ That host’s Rex server can’t be looked after from here: it isn’t reached o
 
 That is the official Olo repository.
 Это официальный репозиторий Olo.
+
+Use the full phone number, including the country code.
+Введите полный номер телефона с кодом страны.
 
 That isn't a telephone number or an address.
 Это не номер телефона и не адрес.
@@ -28360,6 +28381,12 @@ few: {n} в других проектах
 many: {n} в других проектах
 other: {n} в других проектах
 
+{n} board items
+one: {n} элемент
+few: {n} элемента
+many: {n} элементов
+other: {n} элемента
+
 {n} items
 one: {n} элемент
 few: {n} элемента
@@ -33345,6 +33372,12 @@ one: Объединить {n} элемент
 few: Объединить {n} элемента
 many: Объединить {n} элементов
 other: Объединить {n} элемента
+
+Merged {n} items into “{}”.
+one: {n} запись объединена в «{}».
+few: {n} записи объединены в «{}».
+many: {n} записей объединено в «{}».
+other: {n} записи объединено в «{}».
 
 Preview
 Предпросмотр

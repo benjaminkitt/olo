@@ -1931,22 +1931,32 @@ impl TextField {
             }
             if text.is_empty() && !hint.is_empty() && marked.is_none() {
                 let ink = field.hint_ink(&palette);
+                // Keep one device pixel between the caret and the hint,
+                // even during the part of the blink when the caret is hidden.
+                let hint_gap = if focused && field.enabled && field.align != Align::Center { caret_w + px(1.0 / g.scale_factor()) } else { px(0.) };
                 let (x, align) = match field.align {
-                    Align::Left => (bounds.left(), style::Align::Left),
+                    Align::Left => (bounds.left() + hint_gap, style::Align::Left),
                     Align::Center => (bounds.center().x, style::Align::Center),
-                    Align::Right => (bounds.right(), style::Align::Right),
+                    Align::Right => (bounds.right() - hint_gap, style::Align::Right),
                 };
                 let font = style::ui_font(olo_interface::FontWeight::NORMAL);
-                let shown = if field.compact_hint.is_empty() {
-                    Some(&hint)
+                let room = (bounds.size.width - hint_gap).max(px(0.));
+                let private = field.password || field.secret;
+                if !field.compact_hint.is_empty() {
+                    let shown = [&hint, &field.compact_hint].into_iter().find(|text| style::text_width((*text).clone(), size_px, font.clone()) <= room);
+                    if shown != Some(&hint) && !private {
+                        g.note_cut(hint.clone(), bounds);
+                    }
+                    if let Some(shown) = shown {
+                        style::label(g, x, bounds.center().y, align, shown.clone(), size_px, font, ink);
+                    }
+                } else if hint_gap == px(0.) {
+                    style::label(g, x, bounds.center().y, align, hint.clone(), size_px, font, ink);
+                } else if private {
+                    let shown = style::fit(g, hint.clone(), size_px, &font, room);
+                    style::label(g, x, bounds.center().y, align, shown, size_px, font, ink);
                 } else {
-                    [&hint, &field.compact_hint].into_iter().find(|text| style::text_width((*text).clone(), size_px, font.clone()) <= bounds.size.width)
-                };
-                if shown != Some(&hint) && !bare && !field.password && !field.secret {
-                    g.note_cut(hint.clone(), bounds);
-                }
-                if let Some(shown) = shown {
-                    style::label(g, x, bounds.center().y, align, shown.clone(), size_px, font, ink);
+                    style::label_fit(g, x, bounds.center().y, align, hint.clone(), size_px, font, ink, room);
                 }
             }
             if focused && selected.is_empty() && caret_on {

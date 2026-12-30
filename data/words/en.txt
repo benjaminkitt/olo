@@ -3209,6 +3209,7 @@ It wrote nothing: it ended before it started.
 It’s in use now, in place of Olo’s own.
 Italian
 Italic
+Board Item
 Item
 Item:
 Items
@@ -5866,6 +5867,11 @@ Restore Files…
 Setting up backups on {}…
 Installing backup service on {}…
 Preparing {}’s Google Drive…
+{} isn’t connected to Olo. Connect it in {}.
+Olo can’t access Google Drive for {}. Sign in again in {} and allow access.
+Olo couldn’t read the Google Drive sign-in for {} from the keyring. Sign in again in {}.
+Passwords couldn’t provide the key for the existing backup in Google Drive ({}).
+None of the keys named “{}” in Passwords could open the existing backup in Google Drive.
 Connecting {} directly to Google Drive…
 Disconnecting Google Drive…
 Disconnected from Google Drive. Existing backups in Drive stay as they are.
@@ -6899,6 +6905,7 @@ That file isn’t a key Passwords can import: {}
 That host has no session to forward through. Connect to it and open a session first.
 That host’s Rex server can’t be looked after from here: it isn’t reached over SSH as an account.
 That is the official Olo repository.
+Use the full phone number, including the country code.
 That isn't a telephone number or an address.
 That isn’t a value.
 That isn’t one of the repository’s worktrees.
@@ -9213,6 +9220,7 @@ your own picture
 {n} hours
 {n} hours ago
 {n} in other projects
+{n} board items
 {n} items
 {n} items archived: they are under Archived.
 {n} items back in Activity.
@@ -10747,6 +10755,7 @@ Deleting other items with attached files can’t be undone.
 {n} identical fields kept once.
 All fields match.
 Merge {n} Items
+Merged {n} items into “{}”.
 Preview
 “{}” is a {} (merged into {}).
 “{}” has an attached document (“{}”). Keep the other items in the Archive if you still need that file.

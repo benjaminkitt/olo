@@ -29,6 +29,7 @@ pub enum Done {
     /// A backup finished: its versions are read again.
     Reload,
     /// This version put back as that: the person said which.
+    Checked(Version, Result<bool, String>),
     Run(RestoreMode, Version, PathBuf),
 }
 
@@ -98,10 +99,15 @@ impl VersionsWindow {
         if v.current || self.restoring.is_some() {
             return;
         }
+        let path = self.path.clone();
+        self.restoring = Some(Arc::new(AtomicBool::new(false)));
+        self.status = (olo_kit::words::tr("Checking selected files…").into(), false);
+        cx.invalidate();
+        cx.work(move || crate::restore::occupied(&path), move |result| Done::Checked(v, result));
+    }
+
+    fn ask_replace(&self, v: Version, cx: &mut Cx<Self>) {
         let name = self.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        if self.path.symlink_metadata().is_err() {
-            return self.run(RestoreMode::Replace, v, self.path.clone(), cx);
-        }
         let beside = self.path.with_file_name(crate::restore::beside(&name, v.mtime / 1_000_000_000));
         let message =
             olo_kit::tr!("“{}” is there now. Replace it with the version modified {}, or keep both (the restored one named with its time)?", name, crate::restore::when_said(v.mtime / 1_000_000_000));
@@ -139,7 +145,12 @@ impl VersionsWindow {
                     repo.refresh().map_err(|e| e.to_string())?;
                     let snaps = repo.snapshots().map_err(|e| e.to_string())?;
                     let (_, snap) = snaps.iter().find(|(id, _)| id.hex() == v.snapshot).ok_or("that snapshot isn’t kept any more")?;
-                    mode.restore(&repo, &snap.tree, &from, &mut to, &cancel, &progress).map_err(|e| e.to_string())
+                    mode.restore(&repo, &snap.tree, &from, &mut to, &cancel, &progress).map_err(|e| match e {
+                        olo_diskbackup::Error::Io(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                            olo_kit::words::tr("An item with that name already exists in the destination folder.").to_string()
+                        }
+                        other => other.to_string(),
+                    })
                 })();
                 done.store(true, Relaxed);
                 reporter.thread().unpark();
@@ -185,6 +196,20 @@ impl View for VersionsWindow {
                 }
             }
             Done::Reload => return self.reload(cx),
+            Done::Checked(v, result) => {
+                if self.restoring.take().is_some_and(|stop| stop.load(Relaxed)) {
+                    self.status = (olo_kit::words::tr("Stopped.").into(), false);
+                } else {
+                    match result {
+                        Ok(false) => return self.run(RestoreMode::New, v, self.path.clone(), cx),
+                        Ok(true) => {
+                            self.status = (String::new(), false);
+                            self.ask_replace(v, cx);
+                        }
+                        Err(why) => self.status = (why, true),
+                    }
+                }
+            }
             Done::Run(mode, v, to) => return self.run(mode, v, to, cx),
             Done::Restored(r) => {
                 self.restoring = None;
@@ -234,6 +259,23 @@ impl View for VersionsWindow {
 pub fn options(path: &std::path::Path) -> olo_kit::WindowOptions {
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     olo_kit::WindowOptions::new(olo_kit::tr!("Versions of {}", name), 600.0, 340.0).min_size(480.0, 240.0).keep_size("versions")
+}
+
+#[test]
+fn restore_destination_explains_a_failed_versions_check() {
+    let Some(_lint) = crate::restore::private_restore_window() else { return };
+    let dir = target::home().join("blocker");
+    std::fs::write(&dir, "file").unwrap();
+    let path = dir.join("missing.txt");
+    let window = olo_kit::open_window(options(&path), move |cx| {
+        let mut w = VersionsWindow::opening(path);
+        w.message(Done::Listed(Ok(vec![Version { snapshot: "11".repeat(32), time: 1, first: 1, size: 2, mtime: 1, current: false }])), cx);
+        w.restore(cx);
+        w
+    });
+    olo_kit::lint::until_drawn(&window, "the failed Versions check", |w, _| w.status.1);
+    let reason = olo_kit::lint::drawn(&window, |cx| cx.update_main_view(|w: &mut VersionsWindow, _| w.status.0.clone()).unwrap());
+    assert!(reason.contains("missing.txt"), "the error must identify the unchecked destination: {reason}");
 }
 
 #[test]

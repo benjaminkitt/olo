@@ -9707,6 +9707,9 @@ Italiano
 Italic
 Itálico
 
+Board Item
+Item
+
 Item
 Item
 
@@ -17729,6 +17732,21 @@ Instalando o serviço de backup em {}…
 Preparing {}’s Google Drive…
 Preparando o Google Drive de {}…
 
+{} isn’t connected to Olo. Connect it in {}.
+A conta {} não está conectada ao Olo. Conecte a conta em {}.
+
+Olo can’t access Google Drive for {}. Sign in again in {} and allow access.
+O Olo não tem acesso ao Google Drive da conta {}. Entre novamente em {} e permita o acesso.
+
+Olo couldn’t read the Google Drive sign-in for {} from the keyring. Sign in again in {}.
+O Olo não conseguiu ler no chaveiro os dados de acesso ao Google Drive da conta {}. Entre novamente em {}.
+
+Passwords couldn’t provide the key for the existing backup in Google Drive ({}).
+O Passwords não conseguiu fornecer a chave do backup que já existe no Google Drive ({}).
+
+None of the keys named “{}” in Passwords could open the existing backup in Google Drive.
+Nenhuma das chaves com o nome “{}” no Passwords conseguiu abrir o backup que já existe no Google Drive.
+
 Connecting {} directly to Google Drive…
 Conectando {} diretamente ao Google Drive…
 
@@ -20837,6 +20855,9 @@ O servidor Rex desse host não pode ser gerenciado daqui: ele não é acessado p
 
 That is the official Olo repository.
 Esse é o repositório oficial do Olo.
+
+Use the full phone number, including the country code.
+Digite o número de telefone completo, incluindo o código do país.
 
 That isn't a telephone number or an address.
 Informe um número de telefone ou um endereço válido.
@@ -27884,6 +27905,10 @@ other: há {n} horas
 one: {n} em outro projeto
 other: {n} em outros projetos
 
+{n} board items
+one: {n} item
+other: {n} itens
+
 {n} items
 one: {n} item
 other: {n} itens
@@ -32613,6 +32638,10 @@ Todos os campos coincidem.
 Merge {n} Items
 one: Mesclar {n} item
 other: Mesclar {n} itens
+
+Merged {n} items into “{}”.
+one: {n} item foi mesclado em “{}”.
+other: {n} itens foram mesclados em “{}”.
 
 Preview
 Prévia

@@ -56,6 +56,14 @@ impl Item {
         Arc::ptr_eq(&self.list, &other.list) && self.by == other.by && self.clip == other.clip && self.layer == other.layer
     }
 
+    // Combine the two whole-pixel moves before translating a fractional
+    // drawing. A distant row's offset can cancel its layer's scroll.
+    fn placement(&self, places: &[(Point<ScaledPixels>, Bounds<ScaledPixels>)]) -> (Point<ScaledPixels>, Bounds<ScaledPixels>) {
+        let (shift, layer_clip) = places.get(self.layer as usize).copied().unwrap_or(places[0]);
+        let clip = Bounds { origin: self.clip.origin + shift, size: self.clip.size }.intersect(&layer_clip);
+        (self.by + shift, clip)
+    }
+
     /// What shows of it, in its layer's coordinates.
     fn shown(&self) -> Bounds<ScaledPixels> {
         Bounds { origin: self.list.bounds.origin + self.by, size: self.list.bounds.size }.intersect(&self.clip)
@@ -1525,9 +1533,7 @@ fn moves_in(layers: &[Layer], places: &[(Point<ScaledPixels>, Bounds<ScaledPixel
 fn assemble(commit: &Commit, scrollers: &FxHashMap<u64, Scroller>, scene: &mut Scene, parts: Option<&[Bounds<ScaledPixels>]>) {
     let places = layer_places(&commit.layers, scrollers, commit.scale);
     for item in &commit.items {
-        let (shift, layer_clip) = places.get(item.layer as usize).copied().unwrap_or(places[0]);
-        let by = item.by + shift;
-        let mut clip = Bounds { origin: item.clip.origin + shift, size: item.clip.size }.intersect(&layer_clip);
+        let (by, mut clip) = item.placement(&places);
         if let Some(parts) = parts {
             let reach = Bounds { origin: item.list.bounds.origin + by, size: item.list.bounds.size }.intersect(&clip);
             match parts.iter().filter(|p| !reach.intersect(p).is_empty()).copied().reduce(|a, b| a.union(&b)) {
@@ -1586,9 +1592,8 @@ fn damage(before: &Commit, now: &Commit, scrollers: &FxHashMap<u64, Scroller>, i
     // Part `r` of an item's drawing (where it was painted), where it
     // shows in the window.
     let place = |item: &Item, r: Bounds<ScaledPixels>| {
-        let (shift, clip) = places.get(item.layer as usize).copied().unwrap_or(places[0]);
-        let shown = Bounds { origin: r.origin + item.by, size: r.size }.intersect(&item.clip);
-        Bounds { origin: shown.origin + shift, size: shown.size }.intersect(&clip)
+        let (by, clip) = item.placement(&places);
+        Bounds { origin: r.origin + by, size: r.size }.intersect(&clip)
     };
     let mut add = |r: Bounds<ScaledPixels>| {
         if !r.is_empty() {

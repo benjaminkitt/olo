@@ -8902,6 +8902,11 @@ it.
   card's paper and shadow.
 - For counts use `style::thousands(usize)`, `style::integer(n)` for larger
   unsigned values, or `words::grouped_count` for a count with a noun.
+  If two counts read the same in English but need different translations,
+  use `words::count_keyed`. Armada uses
+  `words::count_keyed("{n} board items", n, "1 item", "{n} items")`
+  so German can distinguish board entries (Einträge) from files
+  (Objekte). Older catalogs still use the plural forms for `{n} items`.
   The value chooses the plural form. Sort on that value and copy the text
   shown. Leave PIDs, ports, build numbers and settings such as MTU
   ungrouped. A size that rounds to 1,024 KB displays as 1.0 MB in English.
@@ -33789,6 +33794,16 @@ Shift+Enter `CSI 13;2u`, Alt+Enter `CSI 13;3u`, Shift+Tab `CSI 9;2u`,
 Escape `CSI 27u`. `olo agent send --key` presses the same keys through
 the server (`agents::pressed_key`, `block.event`).
 
+With kitty flag 2, a program asks for repeats and releases. Terminal
+saves the release with the tab that sent the press. A scroll or tab
+shortcut has no release to send. A tab losing focus releases its own
+keys. In Rex the client pairs a structured key with its original
+pane and input queue. Reconnecting or replacing the pane retires
+the key. A release carries no text and cannot claim a new approval
+question. `terminal_kitty_releases_follow_the_press_across_repeats_and_tab_changes`
+records Terminal's writes. The tests in `ui/client_tests/key_input.rs`
+check the events that Rex queues for the host.
+
 **Colors** (`src/colors.rs`, View ▸ Colors). Match Appearance,
 Always Light or Always Dark picks which of two schemes shows; Light
 Colors and Dark Colors each have "As in Themes" (the look's own: the
@@ -39456,8 +39471,12 @@ its foot's marks are a point wide at every scale (a part-covered row on
 their lower right at 1.25×, 1.5× and 1.75×), Previous's and Next's a
 point and a half toward the card's edge, on its inner margin
 (`inbox_mark_place`). The Kit centers each footer tip on its button
-below the stack. `inbox_foot_tip` wraps long translations within
-the bar’s four-point margins. Deskbar keeps the number and unit
+below the stack. In a column, if another row follows, Deskbar opens
+the tip beside the bar toward the desktop so the next controls stay
+visible. The workspace mode button follows the same rule. These text
+tips take no pointer input (`tip::hover_beside`). `inbox_foot_tip`
+wraps long translations within the bar’s four-point margins.
+Deskbar keeps the number and unit
 together in a Snooze duration. `inbox_clear_all_tip` names the
 number of notifications the button will clear.
 An application's row or button can be dragged to another place in its
@@ -39743,9 +39762,11 @@ edge. The roster from #89 still lets people find apps they left running.
   Background section below the workspaces. A row shows a Background
   menu beside the tray. Both say “No background apps” when empty.
   On a narrow row the clock shows just the time. Open the clock menu
-  for the date. If the label still won’t fit, the Background button
-  shows an application icon and an arrow. Deskbar makes room for as
-  many open apps as will fit before giving the menu its full label.
+  for the date. If the label won’t fit, Background shows an
+  application icon and an arrow, or the arrow alone. When another
+  open app would fit with less space around the Olo mark and between
+  buttons, Deskbar tightens those gaps. The clock, tray icons and
+  minimum width of an app button stay the same.
   Hover over a lone app icon to see its name.
   `windowless_teams` checks all workspaces on all displays before
   listing an app, once, in Deskbar's order. Choose Mail to open its
@@ -41399,6 +41420,18 @@ numbers its copy as Tracker does. For example, it adds " 2" before
 the extension, then " 3" if the second name is taken too.
 It reports the name it used for a single item. It never merges a
 restored folder into an existing one when you choose Keep Both.
+
+Restore Here can rebuild missing parent folders. DiskBackup prepares
+the missing part of the path beside its first missing folder and
+publishes that folder only if its name is still free. Recreated
+parents stay private and keep any tighter owner permissions from
+the backup. Restore To requires an existing folder, even if you
+picked the original location. DiskBackup checks the folder's device
+and inode before replacing an entry and keeps the folder open while
+it writes. Rex asks the host for the same identity in `CheckExists`.
+A service from before that field cannot detect a changed folder
+between the check and the answer. With Replace, an existing folder
+still receives the restored entries alongside its other contents.
 
 Measured (release, one thread, this machine, 2026-11-07;
 `tests/round_trip.rs`'s `throughput`, `OLO_DB_SRC` the folder): data/

@@ -9634,6 +9634,9 @@ Italian
 Italic
 斜体
 
+Board Item
+項目
+
 Item
 項目
 
@@ -17605,6 +17608,21 @@ Installing backup service on {}…
 Preparing {}’s Google Drive…
 {} の Google Drive を準備中…
 
+{} isn’t connected to Olo. Connect it in {}.
+{} は Olo に接続されていません。{} でこのアカウントを接続してください。
+
+Olo can’t access Google Drive for {}. Sign in again in {} and allow access.
+Olo は {} の Google Drive にアクセスできません。{} でもう一度ログインし、アクセスを許可してください。
+
+Olo couldn’t read the Google Drive sign-in for {} from the keyring. Sign in again in {}.
+Olo は {} の Google Drive のログイン情報をキーリングから読み取れませんでした。{} でもう一度ログインしてください。
+
+Passwords couldn’t provide the key for the existing backup in Google Drive ({}).
+Google Drive にあるバックアップの鍵を Passwords から取得できませんでした（{}）。
+
+None of the keys named “{}” in Passwords could open the existing backup in Google Drive.
+Passwords にある「{}」という名前の鍵では、どれを使っても Google Drive にあるバックアップを開けませんでした。
+
 Connecting {} directly to Google Drive…
 {} を Google Drive に直接接続中…
 
@@ -20703,6 +20721,9 @@ That host’s Rex server can’t be looked after from here: it isn’t reached o
 
 That is the official Olo repository.
 これはOloの公式リポジトリです。
+
+Use the full phone number, including the country code.
+国番号を含む電話番号を入力してください。
 
 That isn't a telephone number or an address.
 電話番号またはアドレスを入力してください。
@@ -27646,6 +27667,9 @@ other: {n}時間前
 {n} in other projects
 other: ほかのプロジェクトに {n} 個
 
+{n} board items
+other: {n}件
+
 {n} items
 other: {n}件
 
@@ -32247,6 +32271,9 @@ All fields match.
 
 Merge {n} Items
 other: {n}件を統合
+
+Merged {n} items into “{}”.
+other: {n}件の項目を「{}」に統合しました。
 
 Preview
 プレビュー

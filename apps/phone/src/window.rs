@@ -114,6 +114,8 @@ enum Shown {
     New(String),
     /// A contact's card (their name).
     Person(String),
+    /// Two contacts with the same name can have different numbers.
+    Contact { name: String, address: String },
     /// A number no contact has, to call or write to: a `tel:` link
     /// opened (a number in an event's notes).
     Number(String),
@@ -319,6 +321,7 @@ pub struct Phone {
     /// The number a `tel:` link opened the card at: in bold there, among
     /// the contact's others (Codex's look: which Call was the link's?).
     linked: Option<String>,
+    pending_open: Option<String>,
     search: Child<SearchField>,
     draft: Child<TextField>,
     side: SidePane,
@@ -328,6 +331,7 @@ pub struct Phone {
     front_for: Shown,
     list_scroll: ScrollHandle,
     people_scroll: ScrollHandle,
+    address_scroll: ScrollHandle,
     talk_scroll: ScrollHandle,
     /// The row under the pointer: which list, which row.
     hot: Option<(&'static str, usize)>,
@@ -489,12 +493,14 @@ impl Phone {
             tab: saved.tab,
             shown: saved.shown,
             linked: None,
+            pending_open: None,
             search,
             draft,
             side: SidePane::new(LIST, LIST_MIN).restored(saved.list_width, saved.list_hidden),
             front_for: Shown::Nothing,
             list_scroll: ScrollHandle::new(),
             people_scroll: ScrollHandle::new(),
+            address_scroll: ScrollHandle::new(),
             talk_scroll: ScrollHandle::new(),
             hot: None,
             sending: false,
@@ -614,6 +620,9 @@ impl Phone {
     }
 
     fn name_of(&self, address: &str) -> Option<String> {
+        if self.ambiguous_local(address) {
+            return None;
+        }
         let key = key_of(address);
         self.contacts.iter().find(|p| p.phones.iter().chain(&p.emails).any(|a| key_of(a) == key)).map(|p| p.name.clone())
     }
@@ -675,16 +684,38 @@ impl Phone {
         cx.invalidate();
     }
 
-    /// A message to `address`: its conversation if there is one, else a
-    /// new one.
-    /// The name of the contact `number` is one of the numbers of.
-    fn contact_with(&self, number: &str) -> Option<String> {
-        let key = key_of(number);
-        self.contacts.iter().find(|p| p.phones.iter().any(|n| key_of(n) == key)).map(|p| p.name.clone())
+    fn contact_numbers(&self) -> impl Iterator<Item = &str> + Clone {
+        self.contacts.iter().flat_map(|p| p.phones.iter().map(String::as_str))
     }
 
+    fn ambiguous_local(&self, address: &str) -> bool {
+        olo_phone::needs_country_code(&self.threads, address, self.contact_numbers())
+    }
+
+    fn contact_with(&self, number: &str) -> Option<Shown> {
+        if self.ambiguous_local(number) {
+            return None;
+        }
+        let key = key_of(number);
+        let mut people = self.contacts.iter().filter(|p| p.phones.iter().any(|n| key_of(n) == key));
+        let person = people.next()?;
+        people.next().is_none().then(|| Shown::Contact { name: person.name.clone(), address: number.to_owned() })
+    }
+
+    fn shown_contact(&self) -> Option<&Person> {
+        let (name, address) = match &self.shown {
+            Shown::Person(name) => (name, None),
+            Shown::Contact { name, address } => (name, Some(key_of(address))),
+            _ => return None,
+        };
+        let mut people = self.contacts.iter().filter(|p| p.name == *name && address.as_ref().is_none_or(|id| p.phones.iter().chain(&p.emails).any(|a| key_of(a) == *id)));
+        let first = people.next()?;
+        people.next().is_none().then_some(first)
+    }
+
+    /// A message to an address: its own conversation, or a new one.
     fn write_to(&mut self, address: &str, cx: &mut Cx<Self>) {
-        let key = key_of(address);
+        let key = olo_phone::conversation_key(&self.threads, address, self.contact_numbers());
         match self.threads.iter().find(|t| t.key == key).map(|t| t.key.clone()) {
             Some(key) => self.open_thread(&key, cx),
             None => {
@@ -746,12 +777,17 @@ impl Phone {
         if self.sending {
             return;
         }
+        if self.ambiguous_local(&to) {
+            self.trouble = Some(olo_kit::tr!("Use the full phone number, including the country code.").to_string());
+            cx.invalidate();
+            return;
+        }
         if from_draft {
             self.draft.update(cx, |f, cx| f.set_text("", cx));
         }
         (self.trouble, self.to_end) = (None, true);
         if self.demo {
-            let key = key_of(&to);
+            let key = olo_phone::conversation_key(&self.threads, &to, self.contact_numbers());
             let message = Message { handle: format!("demo-{}", when::now()), text, at: when::now(), outgoing: true, read: true };
             match self.threads.iter_mut().find(|t| t.key == key) {
                 Some(t) => t.messages.push(message),
@@ -863,7 +899,23 @@ impl View for Phone {
                 if state.music != self.state.music {
                     cx.invalidate();
                 }
-                let changed = self.seen_changes != Some(state.changes) || state.link != self.state.link || state.contacts != self.state.contacts || state.pid != self.state.pid;
+                let switched = !self.state.path.is_empty() && state.path != self.state.path;
+                if switched {
+                    // A saved key may name someone else on the next
+                    // phone. Leave the draft for an explicit choice.
+                    self.shown = Shown::Nothing;
+                    self.pending_open = None;
+                    self.linked = None;
+                    self.chosen.clear();
+                    self.chosen_from = None;
+                    self.threads.clear();
+                    self.contacts.clear();
+                    self.data += 1;
+                    if self.side.alone() && !self.side.collapsed() {
+                        self.side.show_pane();
+                    }
+                }
+                let changed = switched || self.seen_changes != Some(state.changes) || state.link != self.state.link || state.contacts != self.state.contacts || state.pid != self.state.pid;
                 self.state = state;
                 if changed {
                     self.seen_changes = Some(self.state.changes);
@@ -893,8 +945,20 @@ impl View for Phone {
                             self.to_end = true;
                         }
                         // A message just sent to someone new: theirs now.
+                        if let Some(who) = self.pending_open.take()
+                            && matches!(&self.shown, Shown::Thread(key) if key == &who)
+                        {
+                            match crate::find(&self.threads, &who) {
+                                Ok(Some(t)) => self.shown = Shown::Thread(t.key.clone()),
+                                Ok(None) if self.threads.is_empty() => self.pending_open = Some(who),
+                                // A cached list may predate the notification.
+                                // Keep the exact key until the selection changes.
+                                Ok(None) => {}
+                                Err(_) => self.shown = Shown::Nothing,
+                            }
+                        }
                         if let Shown::New(address) = &self.shown {
-                            let key = key_of(address);
+                            let key = olo_phone::conversation_key(&self.threads, address, self.contact_numbers());
                             if self.threads.iter().any(|t| t.key == key) {
                                 self.shown = Shown::Thread(key);
                             }
@@ -910,7 +974,7 @@ impl View for Phone {
                 if let Shown::Number(number) = &self.shown
                     && let Some(person) = self.contact_with(number)
                 {
-                    self.shown = Shown::Person(person);
+                    self.shown = person;
                 }
                 // More unread while the window isn't in front: its tab's
                 // red dot, until it's looked at (as Deskbar's is the app's).
@@ -952,14 +1016,19 @@ impl View for Phone {
                     self.linked = Some(key_of(&number));
                     self.tab = Tab::Contacts;
                     self.shown = match self.contact_with(&number) {
-                        Some(person) => Shown::Person(person),
+                        Some(person) => person,
                         None => Shown::Number(number),
                     };
                 }
                 if let Some(key) = args.iter().position(|a| a == "--open").and_then(|i| args.get(i + 1)).cloned() {
-                    match self.threads.iter().find(|t| t.key == key || t.name == key).map(|t| t.key.clone()) {
-                        Some(key) => self.open_thread(&key, cx),
-                        None => self.shown = Shown::Thread(key),
+                    self.pending_open = None;
+                    match crate::find(&self.threads, &key) {
+                        Ok(Some(t)) => self.open_thread(&t.key.clone(), cx),
+                        Ok(None) if !self.demo => {
+                            self.pending_open = Some(key.clone());
+                            self.shown = Shown::Thread(key);
+                        }
+                        _ => self.shown = Shown::Nothing,
                     }
                 }
             }
@@ -1013,7 +1082,14 @@ impl View for Phone {
             // or not.)
             c if c.starts_with("archive:") || c.starts_with("unarchive:") => {
                 let (on, which) = c.split_once(':').map(|(a, w)| (a == "archive", w)).unwrap_or((true, ""));
-                let keys: Vec<String> = which.split(',').filter_map(|w| self.threads.iter().find(|t| t.key == w.trim() || t.name == w.trim()).map(|t| t.key.clone())).collect();
+                let mut keys = Vec::new();
+                for who in which.split(',') {
+                    match crate::find(&self.threads, who) {
+                        Ok(Some(t)) => keys.push(t.key.clone()),
+                        Ok(None) => {}
+                        Err(_) => return false,
+                    }
+                }
                 if keys.is_empty() {
                     return false;
                 }
@@ -1069,10 +1145,8 @@ impl View for Phone {
             // an address; what to send in the one shown.)
             c if c.starts_with("open:") => {
                 let which = &c[5..];
-                match self.threads.iter().find(|t| t.key == which || t.name == which).map(|t| t.key.clone()) {
-                    Some(key) => self.open_thread(&key, cx),
-                    None => return false,
-                }
+                let Ok(Some(t)) = crate::find(&self.threads, which) else { return false };
+                self.open_thread(&t.key.clone(), cx);
             }
             c if c.starts_with("to:") => self.write_to(&c[3..], cx),
             c if c.starts_with("send:") => self.send(c[5..].trim().to_owned(), cx),
@@ -1090,6 +1164,9 @@ impl View for Phone {
         // one at a time.
         if self.shown != self.front_for {
             self.front_for = self.shown.clone();
+            if matches!(&self.shown, Shown::Person(_) | Shown::Contact { .. } | Shown::Number(_)) {
+                self.address_scroll.set_offset(cx, point(px(0.), px(0.)));
+            }
             if self.shown != Shown::Nothing {
                 self.side.show_rest();
             }
@@ -1123,7 +1200,7 @@ impl View for Phone {
         // it away (and, put away, a grip at the window's edge).
         if !self.side.alone() {
             let top = olo_kit::menu::BAR_HEIGHT;
-            window = window.child(side_divider(&self.side, lw, top, f32::from(vs.height) - top, "Conversations", cx.listener(|_: &mut Phone, _: &(), cx| cx.invalidate())));
+            window = window.child(side_divider(&self.side, lw, top, f32::from(vs.height) - top, olo_kit::words::tr("Conversations"), cx.listener(|_: &mut Phone, _: &(), cx| cx.invalidate())));
         }
         window.into_element()
     }
@@ -1245,39 +1322,29 @@ impl Phone {
     fn left(&mut self, width: f32, cx: &mut Cx<Self>) -> Element {
         let p = theme::palette();
         let unread: usize = self.threads.iter().map(Conversation::unread).sum();
-        // Which list: the kit's segmented control, what's unread as
-        // Messages' count.
-        // (As wide as the row leaves beside New, eight points from it:
-        // short of it, the room between read as left over.)
-        // (Both at the size controls are everywhere else: the band is
-        // sixty points tall, and the small ones looked squashed in it,
-        // as Ben said of the first picture.)
-        // (New as wide as its word needs, 64 points at least: a push
-        // button's usual 80 left the control too little in a pane at
-        // its narrowest.)
-        let new_width =
-            ((f32::from(style::text_width(olo_kit::words::of_text("New"), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL))) + 2.0 * m::CONTROL_PAD).max(NEW_LEAST) / 2.0).ceil() * 2.0;
-        let beside = new_width + 8.0;
-        let which = SegmentedControl::new("phone-list", [Segment::new("Messages").count(unread), Segment::new("Contacts")], if self.tab == Tab::Contacts { 1 } else { 0 })
-            .width(((width - 2.0 * m::SPACING - beside) / 2.0).floor() * 2.0)
-            .on_choose(cx.listener(|v: &mut Phone, i: &usize, cx| {
+        // Leave both tab labels whole in a narrow pane. If New
+        // cannot sit beside them, it shares the search row.
+        let new = Button::new("New").id("new-message").min_width(NEW_LEAST).enabled(self.state.paired() || self.demo).on_click(cx.listener(|v: &mut Phone, _: &ClickEvent, cx| {
+            v.command("new-message", cx);
+        }));
+        let segments = [Segment::new("Messages").count(unread), Segment::new("Contacts")];
+        let across = ((width - 2. * m::SPACING) / 2.).floor() * 2.;
+        let next = across - new.natural_width() - 8.;
+        let below = next < olo_kit::widgets::segmented_width(&segments);
+        let which = SegmentedControl::new("phone-list", segments, if self.tab == Tab::Contacts { 1 } else { 0 }).width(if below { across } else { next }).on_choose(cx.listener(
+            |v: &mut Phone, i: &usize, cx| {
                 v.tab = if *i == 1 { Tab::Contacts } else { Tab::Messages };
                 cx.invalidate();
-            }));
-        let tabs = div().flex().flex_row().items_center().child(which).child(div().flex_1()).child(
-            Button::new("New").id("new-message").min_width(NEW_LEAST).enabled(self.state.paired() || self.demo).on_click(cx.listener(|v: &mut Phone, _: &ClickEvent, cx| {
-                v.command("new-message", cx);
-            })),
-        );
-        // (The buttons in a band as tall as the conversation's header
-        // beside it; the search under.)
-        let top = div()
-            .flex()
-            .flex_col()
-            .px(px(m::SPACING))
-            .pb(px(m::SPACING))
-            .child(div().h(px(HEADER)).flex().flex_col().justify_center().child(tabs))
-            .child(div().h(px(m::CONTROL_HEIGHT)).child(&self.search));
+            },
+        ));
+        let tabs = div().flex().flex_row().items_center().child(which);
+        let search = div().h(px(m::CONTROL_HEIGHT));
+        let (tabs, search) = if below {
+            (tabs, search.flex().flex_row().gap(px(m::SPACING)).child(div().flex_1().min_w_0().h_full().child(&self.search)).child(new))
+        } else {
+            (tabs.child(div().flex_1()).child(new), search.child(&self.search))
+        };
+        let top = div().flex().flex_col().px(px(m::SPACING)).pb(px(m::SPACING)).child(div().h(px(HEADER)).flex().flex_col().justify_center().child(tabs)).child(search);
         let (handle, content) = match self.tab {
             Tab::Messages => (self.list_scroll.clone(), self.thread_rows(cx)),
             Tab::Contacts => (self.people_scroll.clone(), self.people_rows(cx)),
@@ -1293,7 +1360,7 @@ impl Phone {
                 g.paint_segment(point(cc.x - px(1.0), cc.y), point(cc.x + px(4.0), cc.y + px(5.0)), px(1.6), true, ink);
                 let title = olo_kit::words::tr("Archived Conversations");
                 style::label(g, b.origin.x + px(m::SPACING + 16.0), b.center().y, Align::Left, title, style::PLAIN_SIZE, style::ui_font(FontWeight::BOLD), ink);
-                agent::record(g, agent::Node::button("Back to Conversations", b));
+                agent::record(g, agent::Node::button(olo_kit::words::tr("Back to Conversations"), b));
             })
             .paint_key(0);
             div()
@@ -1654,6 +1721,7 @@ impl Phone {
             return div().p(px(m::SPACING)).child(StringView::new(words).dim(true).wrap(true)).into_element();
         }
         let lead = usize::from(direct.is_some());
+        let selected_contact = self.shown_contact().cloned();
         let (paint_list, pick_list) = (listed.clone(), listed.clone());
         let (paint_direct, pick_direct) = (direct.clone(), direct);
         let scroll = self.people_scroll.clone();
@@ -1670,7 +1738,7 @@ impl Phone {
                         let first = person.phones.first().or(person.emails.first()).cloned().unwrap_or_default();
                         let more = person.phones.len() + person.emails.len();
                         let under = if more > 1 { olo_kit::tr!("{} and {} more", first, more - 1) } else { first.clone() };
-                        let selected = matches!(&v.shown, Shown::Person(name) if *name == person.name);
+                        let selected = selected_contact.as_ref() == Some(person);
                         v.person_row(g, r, &person.name, &under, &first, selected, hot);
                     }
                 }
@@ -1683,7 +1751,9 @@ impl Phone {
                     match (person.phones.len() + person.emails.len(), person.phones.first().or(person.emails.first())) {
                         (1, Some(only)) => v.write_to(only, cx),
                         _ => {
-                            v.shown = Shown::Person(person.name);
+                            let address = person.phones.first().or(person.emails.first()).cloned().unwrap_or_default();
+                            v.linked = None;
+                            v.shown = Shown::Contact { name: person.name, address };
                             cx.invalidate();
                         }
                     }
@@ -1726,7 +1796,7 @@ impl Phone {
             return div().size_full().bg(ground).child(EmptyState::new(text).icon("phone").detail(detail).action("Connect a Phone…", settings)).into_element();
         }
         let content = match self.shown.clone() {
-            Shown::Person(name) => match self.contacts.iter().find(|p| p.name == name).cloned() {
+            Shown::Person(_) | Shown::Contact { .. } => match self.shown_contact().cloned() {
                 Some(person) => self.card(person, cx),
                 None => div().size_full().child(EmptyState::new("No such contact").icon("phone")).into_element(),
             },
@@ -1783,51 +1853,69 @@ impl Phone {
         let p = theme::palette();
         let dark = p.mode == olo_kit::palette::ThemeMode::Dark;
         let (who, first) = (person.name.clone(), person.phones.first().or(person.emails.first()).cloned().unwrap_or_default());
+        // Keep room for two addresses under the heading. In a short
+        // tile put the name beside the picture, clear of the Back arrow.
+        const FACE: f32 = 72.;
+        let notice = if self.state.link == Link::Ready { 0. } else { HEADER };
+        let room = f32::from(cx.viewport_size().height) - olo_kit::menu::BAR_HEIGHT - notice;
+        let tall = 4. * m::WINDOW_INSET + FACE + m::LABEL_ROW + m::TIGHT + 4. * m::SPACING + 2. * m::CONTROL_HEIGHT;
+        let compact = room < tall;
+        let side = if compact { 32. } else { FACE };
         let face = canvas(move |g, b: Bounds<Pixels>| {
-            let r = style::snap_centred(g, b.center(), 72.0, 72.0);
+            let r = style::snap_centred(g, b.center(), side, side);
             picture(g, r, &who, &first, dark);
         })
-        .w(px(72.0))
-        .h(px(72.0))
+        .w(px(side))
+        .h(px(side))
         .flex_shrink_0();
-        let mut ways = div().w_full().flex().flex_col().gap(px(m::SPACING));
+        let name = olo_kit::widgets::heading(person.name.clone()).cut(true);
+        let header = div().w_full().flex().flex_shrink_0().items_center().gap(px(m::SPACING));
+        let header = if compact {
+            let back = if self.side.alone() { m::CONTROL_HEIGHT + m::SPACING } else { 0. };
+            header.flex_row().pl(px(back)).child(face).child(div().flex_1().min_w_0().child(name))
+        } else {
+            header.flex_col().child(face).child(div().w_full().child(name.centred(true))).child(div().h(px(m::TIGHT)))
+        };
+        let mut ways = div().w_full().flex().flex_col().flex_shrink_0().gap(px(m::SPACING));
         for (i, address) in person.phones.iter().chain(&person.emails).enumerate() {
             let (to, number) = (address.clone(), address.clone());
             // (Among others only: alone, it's the one anyway.)
             let linked = person.phones.len() > 1 && i < person.phones.len() && self.linked.as_deref() == Some(key_of(address).as_str());
-            let mut way = div().flex().flex_row().items_center().gap(px(m::SPACING)).child(div().flex_1().min_w_0().child(StringView::new(address.clone()).cut(true).bold(linked)));
+            let mut way = div()
+                .flex()
+                .flex_row()
+                .min_h(px(m::CONTROL_HEIGHT))
+                .flex_shrink_0()
+                .items_center()
+                .gap(px(m::SPACING))
+                .child(div().flex_1().min_w_0().child(StringView::new(address.clone()).cut(true).bold(linked)));
             // (A number can be called too: through the phone, the call's
             // sound here.)
             if i < person.phones.len() {
-                way = way.child(Button::new("Call").id(format!("call-{i}")).small().on_click(cx.listener(move |v: &mut Phone, _: &ClickEvent, cx| {
+                way = way.child(Button::new("Call").id(format!("call-{i}")).on_click(cx.listener(move |v: &mut Phone, _: &ClickEvent, cx| {
                     v.command(&format!("call:{number}"), cx);
                 })));
             }
-            ways = ways.child(way.child(Button::new("Message").id(format!("message-{i}")).small().on_click(cx.listener(move |v: &mut Phone, _: &ClickEvent, cx| {
+            ways = ways.child(way.child(Button::new("Message").id(format!("message-{i}")).on_click(cx.listener(move |v: &mut Phone, _: &ClickEvent, cx| {
                 v.write_to(&to, cx);
             }))));
         }
-        let column = div()
-            .w(px(360.0))
-            .max_w_full()
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap(px(m::SPACING))
-            .child(face)
-            .child(olo_kit::widgets::heading(person.name.clone()))
-            .child(div().h(px(m::TIGHT)))
-            .child(ways);
+        let addresses = ScrollView::new(&self.address_scroll).border(false).auto_hide(true).vertical_bar_gap(m::TIGHT).background(style::card_paper(&p).0).child(ways);
+        let column = div().w(px(360.0)).max_w_full().h_full().min_h_0().flex().flex_col().gap(px(m::SPACING)).child(header).child(div().w_full().flex_1().min_h_0().child(addresses));
         div()
             .size_full()
             .relative()
             .flex()
             .flex_col()
             .items_center()
-            .pt(px(m::WINDOW_INSET * 3.0))
+            .pt(px(if compact { m::WINDOW_INSET } else { m::WINDOW_INSET * 3. }))
+            .pb(px(m::WINDOW_INSET))
             .px(px(m::WINDOW_INSET))
+            // The list has its own scroll position. Align addresses
+            // with their controls, independently of the contacts pane.
+            .child(canvas(olo_kit::review::own_grid).paint_key(0).absolute().inset_0())
             .child(column)
-            .children(self.back(cx).map(|b| div().absolute().left(px(8.0)).top(px(8.0)).child(b)))
+            .children(self.back(cx).map(|b| div().absolute().left(px(m::WINDOW_INSET)).top(px(m::WINDOW_INSET)).child(b)))
             .into_element()
     }
 
@@ -2251,7 +2339,7 @@ impl Phone {
                     // An arrow up.
                     let at = |dx: f32, dy: f32| point(cc.x + px(dx), cc.y + px(dy));
                     g.paint_segments(&[(at(0.0, 6.5), at(0.0, -6.0)), (at(-5.5, -0.5), at(0.0, -6.0)), (at(5.5, -0.5), at(0.0, -6.0))], px(2.0), true, white());
-                    let mut node = agent::Node::button(if sending { "Sending…" } else { "Send" }, r);
+                    let mut node = agent::Node::button(if sending { olo_kit::words::tr("Sending…") } else { olo_kit::words::tr("Send") }, r);
                     node.enabled = can_send;
                     agent::record(g, node);
                 })
@@ -2368,6 +2456,261 @@ mod tel_tests {
 #[cfg(test)]
 mod look_tests {
     use super::*;
+
+    #[test]
+    fn a_draft_cannot_follow_a_reused_key_to_another_phone() {
+        let mut lint = olo_kit::lint::Lint::new();
+        lint.tree_after(
+            &options(),
+            |cx| Phone::for_lint(cx, LintState::Nothing),
+            |v, cx| {
+                let first = PhoneState { path: "/test/first".into(), link: Link::Ready, ..Default::default() };
+                let row = |address: &str| Conversation { key: "2025550111".into(), address: address.into(), ..Default::default() };
+                v.message(Msg::State(first.clone()), cx);
+                v.message(Msg::Loaded(v.asked, Ok(vec![row("+442025550111")]), Vec::new()), cx);
+                assert!(v.command("open:2025550111", cx));
+                v.draft.update(cx, |f, cx| f.set_text("A", cx));
+                v.message(Msg::State(PhoneState { link: Link::Away, ..first.clone() }), cx);
+                v.message(Msg::State(first), cx);
+                assert_eq!(v.writing_to().unwrap().0, "+442025550111");
+                v.message(Msg::State(PhoneState { path: "/test/second".into(), link: Link::Ready, ..Default::default() }), cx);
+                v.message(Msg::Loaded(v.asked, Ok(vec![row("+12025550111")]), Vec::new()), cx);
+                v.command("send", cx);
+                assert!(v.threads[0].messages.is_empty());
+                assert!(!v.draft.read(cx).text().is_empty());
+                assert!(v.writing_to().is_none());
+            },
+        );
+    }
+
+    #[test]
+    fn opening_a_conversation_waits_for_its_first_nonempty_list() {
+        let mut lint = olo_kit::lint::Lint::new();
+        lint.tree_after(
+            &options(),
+            |cx| Phone::for_lint(cx, LintState::Nothing),
+            |v, cx| {
+                // Model the launch while the service has no matching
+                // row. All reads and refreshes use the synthetic lists.
+                let launch = |v: &mut Phone, cx: &mut Cx<Phone>, who: &str| {
+                    v.demo = false;
+                    v.message(Msg::Launch(vec!["--open".into(), who.into()]), cx);
+                    v.demo = true;
+                };
+                v.threads.clear();
+                v.message(Msg::State(PhoneState { path: "/test/first".into(), link: Link::Ready, ..Default::default() }), cx);
+                launch(v, cx, "Mira");
+                v.message(Msg::Loaded(v.asked, Ok(Vec::new()), Vec::new()), cx);
+                let person = Conversation { key: "2025550111".into(), name: "Mira".into(), address: "+12025550111".into(), ..Default::default() };
+                let later = Conversation { key: "3035550111".into(), name: "Jun".into(), address: "+13035550111".into(), ..Default::default() };
+                let request = v.asked;
+                let cached = || Msg::Loaded(request, Ok(vec![person.clone()]), Vec::new());
+                let current = || Msg::Loaded(request, Ok(vec![person.clone(), later.clone()]), Vec::new());
+                v.message(cached(), cx);
+                assert_eq!(v.writing_to().unwrap().0, person.address);
+
+                // A notification can arrive before its conversation
+                // appears in the service's saved list.
+                launch(v, cx, &later.key);
+                v.message(cached(), cx);
+                assert!(v.writing_to().is_none());
+                v.message(current(), cx);
+                assert_eq!(v.writing_to().unwrap().0, later.address);
+
+                v.message(cached(), cx);
+                launch(v, cx, &later.key);
+                assert!(v.command("open:2025550111", cx));
+                v.message(current(), cx);
+                assert_eq!(v.writing_to().unwrap().0, person.address);
+
+                v.message(cached(), cx);
+                launch(v, cx, &later.key);
+                v.message(Msg::State(PhoneState { path: "/test/second".into(), link: Link::Ready, ..Default::default() }), cx);
+                v.message(current(), cx);
+                assert!(v.writing_to().is_none());
+            },
+        );
+    }
+
+    #[test]
+    fn the_phone_window_never_guesses_a_conversation_by_name() {
+        let mut lint = olo_kit::lint::Lint::new();
+        lint.tree_after(
+            &options(),
+            |cx| Phone::for_lint(cx, LintState::Nothing),
+            |v, cx| {
+                v.threads = vec![
+                    Conversation { key: "2025550111".into(), name: "Mira".into(), address: "+12025550111".into(), ..Default::default() },
+                    Conversation { key: "3035550111".into(), name: "Mira".into(), address: "+13035550111".into(), ..Default::default() },
+                    Conversation { key: "4045550111".into(), name: "2025550111".into(), address: "+14045550111".into(), ..Default::default() },
+                ];
+                assert!(!v.command("open:Mira", cx));
+                assert!(!v.command("archive:Mira", cx));
+                assert!(v.archived.is_empty());
+                v.message(Msg::Launch(vec!["--open".into(), "Mira".into()]), cx);
+                assert!(v.thread().is_none());
+                v.threads.reverse();
+                assert!(v.command("open:2025550111", cx));
+                assert_eq!(v.writing_to().unwrap().0, "+12025550111");
+            },
+        );
+    }
+
+    #[test]
+    fn composing_to_an_international_number_does_not_reuse_a_different_country() {
+        let mut lint = olo_kit::lint::Lint::new();
+        lint.tree_after(
+            &options(),
+            |cx| Phone::for_lint(cx, LintState::Nothing),
+            |v, cx| {
+                v.threads = vec![Conversation { key: "2025550111".into(), name: "Mira".into(), address: "+12025550111".into(), ..Default::default() }];
+                assert!(v.command("to:+44 20 2555 0111", cx));
+                assert!(v.command("send:Meeting Friday", cx));
+                let thread = v.thread().unwrap();
+                assert_eq!(thread.address, "+44 20 2555 0111");
+                assert_eq!(thread.messages.last().unwrap().text, "Meeting Friday");
+                assert!(v.command("open:2025550111", cx));
+                assert!(v.thread().unwrap().messages.is_empty());
+                assert!(v.command("to:+44-20-2555-0111", cx));
+                assert_eq!(v.thread().unwrap().messages.len(), 1);
+            },
+        );
+    }
+
+    #[test]
+    fn a_contact_without_messages_can_make_a_local_recipient_ambiguous() {
+        let mut lint = olo_kit::lint::Lint::new();
+        lint.tree_after(
+            &options(),
+            |cx| Phone::for_lint(cx, LintState::Nothing),
+            |v, cx| {
+                v.threads = vec![Conversation { key: "2025550111".into(), address: "+12025550111".into(), ..Default::default() }];
+                v.contacts = vec![Person { name: "Jun".into(), phones: vec!["+442025550111".into()], ..Default::default() }];
+                assert!(v.command("to:2025550111", cx));
+                assert!(v.command("send:A", cx));
+                assert!(v.threads.iter().all(|t| t.messages.is_empty()));
+                assert!(v.trouble.is_some());
+                assert!(v.command("to:+12025550111", cx));
+                assert!(v.command("send:A", cx));
+                assert_eq!(v.threads[0].messages.len(), 1);
+            },
+        );
+    }
+
+    #[test]
+    fn an_ambiguous_local_number_keeps_the_draft_for_correction() {
+        crate::test_language::in_language("de", || {
+            let mut lint = olo_kit::lint::Lint::new();
+            let tree = lint.tree_after(
+                &options(),
+                |cx| Phone::for_lint(cx, LintState::Nothing),
+                |v, cx| {
+                    v.threads = vec![
+                        Conversation { key: "2025550111".into(), name: "Mira".into(), address: "+12025550111".into(), ..Default::default() },
+                        Conversation { key: "+442025550111".into(), name: "Jun".into(), address: "+442025550111".into(), ..Default::default() },
+                    ];
+                    assert!(v.command("to:(202) 555-0111", cx));
+                    v.draft.update(cx, |f, cx| f.set_text("A", cx));
+                    assert!(v.command("send", cx));
+                    assert!(v.threads.iter().all(|t| t.messages.is_empty()));
+                    assert!(!v.draft.read(cx).text().is_empty());
+                },
+            );
+            assert!(tree.iter().any(|node| node.name.as_deref().is_some_and(|s| s.contains("Landesvorwahl"))));
+            assert!(tree.iter().any(|n| n.role == "Button" && n.name.as_deref() == Some("Senden")));
+            assert!(tree.iter().any(|n| n.role == "Splitter" && n.name.as_deref() == Some("Unterhaltungen")));
+            let archive = lint.tree_after(
+                &options(),
+                |cx| Phone::for_lint(cx, LintState::Nothing),
+                |v, cx| {
+                    v.threads.clear();
+                    assert!(v.command("archive:show", cx));
+                },
+            );
+            assert!(archive.iter().any(|n| n.role == "Button" && n.name.as_deref() == Some("Zurück zu den Unterhaltungen")));
+        });
+    }
+
+    #[test]
+    fn the_russian_messages_tab_fits_beside_the_narrowest_contact_card() {
+        crate::test_language::in_language("ru", || {
+            let mut lint = olo_kit::lint::Lint::new();
+            let found = lint.window(&WindowOptions::new("Phone", LIST_MIN + TALK_LEAST, 220.), |cx| {
+                let mut phone = Phone::for_lint(cx, LintState::Contacts);
+                phone.threads.clear();
+                let name = "Mira at the Department of Geology and Environmental Studies, North Campus";
+                phone.contacts = vec![Person { name: name.into(), phones: vec!["+13035550111".into()], emails: (1..=8).map(|i| format!("mira{i}@example.invalid")).collect() }];
+                phone.shown = Shown::Contact { name: name.into(), address: "+13035550111".into() };
+                phone
+            });
+            assert!(!found.iter().any(|f| matches!(f.kind.as_str(), "text-cut" | "cramped" | "near-level" | "uneven-gaps")), "{found:#?}");
+        });
+    }
+
+    #[test]
+    fn a_second_contact_with_the_same_name_opens_the_chosen_addresses() {
+        use olo_kit::lint;
+        let _lint = lint::Lint::new();
+        for (width, height) in [(1254., 226.), (407., 753.)] {
+            let window = olo_kit::open_window(WindowOptions::new("Phone", width, height), |cx| {
+                let mut phone = Phone::for_lint(cx, LintState::Contacts);
+                phone.shown = Shown::Nothing;
+                phone.threads.clear();
+                phone.contacts = ["+12025550111", "+13035550111"].into_iter().map(|n| Person { name: "Mira".into(), phones: vec![n.into()], emails: vec![format!("{n}@example.invalid")] }).collect();
+                phone
+            });
+            lint::settle(&window);
+            let row = lint::nodes(&window).into_iter().find(|n| n.name.as_deref() == Some("Mira") && n.value.as_deref().is_some_and(|s| s.starts_with("+1303"))).unwrap();
+            let at = point(px(row.x + row.width / 2.), px(row.y + row.height / 2.));
+            lint::drawn(&window, move |cx| cx.headless_click(at)).recv_timeout(lint::HANG_GUARD).unwrap();
+            lint::settle(&window);
+            let tree = lint::nodes(&window);
+            assert!(tree.iter().any(|n| n.name.as_deref() == Some("+13035550111")));
+            assert!(!tree.iter().any(|n| n.name.as_deref() == Some("+12025550111")));
+            let buttons: Vec<_> = tree.iter().filter(|n| !n.offscreen && n.role == "Button" && n.name.as_deref() == Some(olo_kit::words::tr("Message"))).collect();
+            assert_eq!(buttons.len(), 2, "{width} by {height}");
+            assert!(buttons.iter().all(|n| n.height >= m::CONTROL_HEIGHT - 1. && n.y + n.height <= height));
+            assert!(tree.iter().any(|n| !n.offscreen && n.role == "Button" && n.name.as_deref() == Some(olo_kit::words::tr("Call")) && n.height >= m::CONTROL_HEIGHT - 1.));
+            let message = buttons[1];
+            let at = point(px(message.x + message.width / 2.), px(message.y + message.height / 2.));
+            lint::drawn(&window, move |cx| cx.headless_click(at)).recv_timeout(lint::HANG_GUARD).unwrap();
+            lint::settle(&window);
+            assert!(lint::nodes(&window).iter().any(|n| n.role == "Heading" && n.value.as_deref() == Some("+13035550111@example.invalid")));
+            window.close();
+        }
+    }
+
+    #[test]
+    fn a_long_contact_card_can_reach_its_last_address_by_keyboard() {
+        use olo_kit::lint;
+        const NAME: &str = "Mira at the Department of Geology and Environmental Studies, North Campus";
+        let _lint = lint::Lint::new();
+        let window = olo_kit::open_window(WindowOptions::new("Phone", 407., 226.), |cx| {
+            let mut phone = Phone::for_lint(cx, LintState::Contacts);
+            phone.threads.clear();
+            phone.contacts = vec![Person { name: NAME.into(), phones: vec!["+12025550111".into()], emails: (1..=8).map(|i| format!("mira{i}@example.invalid")).collect() }];
+            phone.shown = Shown::Contact { name: NAME.into(), address: "+12025550111".into() };
+            phone
+        });
+        lint::settle(&window);
+        let mut reached = false;
+        for _ in 0..18 {
+            lint::drawn(&window, |cx| cx.focus_next(false));
+            let tree = lint::nodes(&window);
+            let Some(button) = tree.iter().find(|n| n.focused && n.role == "Button" && n.name.as_deref() == Some(olo_kit::words::tr("Message"))) else { continue };
+            assert!(!button.offscreen && button.height >= m::CONTROL_HEIGHT - 1.);
+            if tree.iter().any(|n| n.name.as_deref() == Some("mira8@example.invalid") && !n.offscreen && n.y < button.y + button.height && n.y + n.height > button.y) {
+                assert!(tree.iter().any(|n| n.name.as_deref() == Some(NAME) && !n.offscreen));
+                reached = true;
+                break;
+            }
+        }
+        assert!(reached, "Tab never brought the last Message button into view");
+        lint::drawn(&window, |cx| cx.headless_key("space")).recv_timeout(lint::HANG_GUARD).unwrap();
+        lint::settle(&window);
+        assert!(lint::nodes(&window).iter().any(|n| n.role == "Heading" && n.value.as_deref() == Some("mira8@example.invalid")));
+        window.close();
+    }
 
     #[test]
     fn a_copied_conversation_and_the_code_button_follow_the_language() {

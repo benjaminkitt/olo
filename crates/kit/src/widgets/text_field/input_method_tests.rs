@@ -177,6 +177,62 @@ fn an_idle_password_field_stops_after_the_last_whole_dot() {
 }
 
 #[test]
+fn the_caret_leaves_the_first_letter_of_an_empty_fields_hint_visible() {
+    use crate::{lint, review, style};
+
+    let _lint = lint::Lint::new();
+    let window = crate::open_window(crate::WindowOptions::new("Rename Tab", 180., 28.), |cx| Form { field: text_field(cx, |f| f.name("Name").hint("olo-rex")), changes: 0 });
+    let ink = style::c(crate::theme::palette().navigation_base);
+    on(&window, Instant::now() + lint::DRAWN_GUARD, |form, cx| form.field.focus(cx));
+    for scale in [1., 1.25, 1.5, 1.75, 2.] {
+        lint::drawn(&window, move |cx| cx.set_headless_scale(scale));
+        lint::until_drawn(&window, "the name field's scale", move |_, cx| cx.scale_factor() == scale);
+        on(&window, Instant::now() + lint::DRAWN_GUARD, |form, cx| form.field.update(cx, |f, cx| f.set_selection(0..0, cx)));
+        let painted = lint::drawn(&window, review::drawn_parts);
+        let hint = painted.texts.iter().find(|t| t.label == "olo-rex").expect("the unnamed tab shows its program");
+        let caret = painted.fills.iter().find(|f| f.color == [ink.h, ink.s, ink.l, ink.a]).expect("the name field has the keyboard");
+        assert!((hint.left * scale).round() > (caret.rect.right() * scale).round(), "caret on the hint at {scale}×");
+    }
+    window.close();
+}
+
+#[test]
+fn an_empty_field_shortens_its_hint_only_while_the_caret_needs_room() {
+    use crate::{FontWeight, lint, review, style};
+    use olo_interface::{MouseButton, point, px, size};
+
+    const FULL: &str = "Find a font family or style";
+    const SHORT: &str = "Find";
+    let _lint = lint::Lint::new();
+    let window = crate::open_window(crate::WindowOptions::new("Fonts", 280., 28.), |cx| Form { field: text_field(cx, |f| f.name("Font search").hint(FULL).compact_hint(SHORT)), changes: 0 });
+    for scale in [1., 1.25, 1.5, 1.75, 2.] {
+        lint::drawn(&window, move |cx| cx.set_headless_scale(scale));
+        lint::until_drawn(&window, "the search field's scale", move |_, cx| cx.scale_factor() == scale);
+        let at = lint::drawn(&window, move |cx| {
+            // The full hint and caret fit side by side. One device pixel between them would put the hint over the edge.
+            let full = style::text_width(FULL, style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL));
+            let width = px(((f32::from(full) * scale).ceil() + style::line_pixels(scale)) / scale);
+            cx.resize_window(size(width, px(28.)));
+            point(width * 0.5, px(14.))
+        });
+        lint::until_drawn(&window, "the resized search field", |_, cx| !cx.resize_pending());
+        let check = |expected: &str| {
+            let lines = lint::drawn(&window, review::drawn_text);
+            assert_eq!(lines.iter().map(|t| t.label.as_str()).collect::<Vec<_>>(), [expected], "{scale}×");
+        };
+        check(FULL);
+        let deadline = Instant::now() + lint::DRAWN_GUARD;
+        for down in [true, false] {
+            on(&window, deadline, move |_, cx| cx.headless_button(at, MouseButton::Left, down)).recv_timeout(lint::DRAWN_GUARD).unwrap();
+        }
+        check(SHORT);
+        on(&window, deadline, |_, cx| cx.blur());
+        check(FULL);
+    }
+    window.close();
+}
+
+#[test]
 fn the_caret_fits_after_the_last_right_aligned_digit() {
     use crate::{lint, style};
 
