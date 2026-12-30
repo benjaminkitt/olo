@@ -21766,6 +21766,11 @@ spaces when another filter changes. Four tests, each failing on main
     - [x] Codex’s command approval names no tool. Armada
       leaves the tool blank.
 - **ARMADA-HOST-5 follow-ups to `oa wait` and `oa inbox`, 2026-12-07.**
+  - [x] With Claude Code 2.1.358 on a private mock, `oa wait`
+    returned two quick replies in order, once each. It did so
+    whether or not Armada saw the first turn start. After Escape
+    restored a draft, only the resubmitted prompt got a reply.
+    Both checks passed with Haiku 5.5 and Opus 5.6 selected.
   - [ ] Check whether Haiku and Opus use `oa inbox TREE ME --id ID`
     to verify the sender and the whole message after a tool result.
     With the local mock, Claude Code 2.1.358 received both in full.
