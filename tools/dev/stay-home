@@ -45,6 +45,7 @@ the build failed, or a program couldn't run or didn't end within its
 its folder.
 """
 import argparse
+import json
 import os
 import shlex
 import runpy
@@ -55,7 +56,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
 # The folders people have, each one empty and of the program's own here.
@@ -216,11 +217,26 @@ def run(folder, exe, root, log, repo=None, library=None):
     if library:
         env["OLO_TEST_CDYLIB"] = library
     began = time.monotonic()
-    with open(log, "wb") as out:
+    wrapped = command[0] == "/usr/bin/bwrap"
+    with open(log, "wb") as out, (tempfile.TemporaryFile(dir=root) if wrapped else nullcontext()) as report:
+        fds = ()
+        if report is not None:
+            fds = (report.fileno(),)
+            command[1:1] = ["--json-status-fd", str(report.fileno())]
         try:
-            status = subprocess.run(command, cwd=folder, env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, timeout=WITHIN).returncode
+            status = subprocess.run(command, cwd=folder, env=env, stdin=subprocess.DEVNULL, stdout=out,
+                                    stderr=subprocess.STDOUT, pass_fds=fds, timeout=WITHIN).returncode
         except subprocess.TimeoutExpired:
             status = None
+        if report is not None and status is not None:
+            # bwrap can report a PID before it mounts the test folders.
+            # Only a program that started has an exit code of its own.
+            report.seek(0)
+            try:
+                if not any(json.loads(line).get("exit-code") == status for line in report):
+                    raise OSError("bwrap did not report an exit code for the test program")
+            except ValueError as error:
+                raise OSError("invalid bwrap status") from error
     if repo is None:
         written = left(root)
     else:
@@ -275,6 +291,9 @@ def check(found, fallback="/var/tmp", repo=None):
                 written, status, took = run(folder, exe, root, log, repo, library)
             except OSError as e:
                 print(f"  could not run  {label}: {e}")
+                if log.exists():
+                    with log.open(errors="replace") as f:
+                        shutil.copyfileobj(f, sys.stdout)
                 stuck.append(label)
                 continue
             if written:
@@ -385,10 +404,11 @@ home = Path.home()
                 exe.write_text("#!/usr/bin/python3 -I\n" + script + "\n")
                 exe.chmod(0o700)
                 programs.append((name, t / "pkg", str(exe), None))
+            programs.append(("missing", t / "pkg", str(t / "missing"), None))
             result = check(programs, repo=t)
             if any((t / "target/tmp").iterdir()):
                 wrong.append("a test wrote through to the build folder")
-            if result != ({"changed": ["HOME/.bashrc", "HOME/.empty", "HOME/.new", "HOME/.profile", "HOME/src/olo"]}, ["failed"], []):
+            if result != ({"changed": ["HOME/.bashrc", "HOME/.empty", "HOME/.new", "HOME/.profile", "HOME/src/olo"]}, ["failed"], ["missing"]):
                 wrong.append(f"populated homes gave {result}")
         fallback = t / "fallback"
         private = t / "private"
