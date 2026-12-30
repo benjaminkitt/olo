@@ -202,7 +202,14 @@ impl Daemon {
 
     /// The fake reports `report` from its own process (its hook, as Claude Code runs one).
     fn says(&self, report: Value) {
-        self.harness_does(&format!("say '{report}'\n"));
+        self.says_in_order(&[report]);
+    }
+
+    // Keep one hook process per report. The test driver's round trip and
+    // the stand-in's wait for a new script do not belong between hooks.
+    fn says_in_order(&self, reports: &[Value]) {
+        let script: String = reports.iter().map(|report| format!("say '{report}'\n")).collect();
+        self.harness_does(&script);
     }
 
     /// A `claude` the agent runs inside its run (a nested one) reports `report`: under that
@@ -211,9 +218,14 @@ impl Daemon {
     /// hook's return is the proof it was sent: where the program can't be run, nothing is
     /// reported, and "nothing moved" would pass for "nothing sent".
     fn nested_says(&self, report: Value) {
+        self.nested_after(None, report);
+    }
+
+    fn nested_after(&self, first: Option<Value>, report: Value) {
         let sent = self.dir.join("fake/nested.sent");
         let _ = std::fs::remove_file(&sent);
-        self.harness_does(&format!("printf '%s' '{report}' > \"$D/nested.json\"\n(exec -a claude timeout 30 sh -c \"$HOOK\") < \"$D/nested.json\" > /dev/null && : > \"$D/nested.sent\"\n"));
+        let before = first.map(|r| format!("say '{r}'\n")).unwrap_or_default();
+        self.harness_does(&format!("{before}printf '%s' '{report}' > \"$D/nested.json\"\n(exec -a claude timeout 30 sh -c \"$HOOK\") < \"$D/nested.json\" > /dev/null && : > \"$D/nested.sent\"\n"));
         assert!(sent.exists(), "the nested claude's report was never sent (`timeout 30 sh -c HOOK` failed)");
     }
 
@@ -474,15 +486,13 @@ fn a_branch_is_followed_where_its_harness_says_both_halves() {
     // (As 2.1.339 says it: the one it was in ended, then the branch begun.)
     let y = "b1000000-0000-4000-8000-000000000002";
     d.branched(y, x, "plum, branched");
-    d.says(session_end(x));
-    d.says(session_start(y, "fork"));
+    d.says_in_order(&[session_end(x), session_start(y, "fork")]);
     let a = d.until("following its /branch", |a| a.lineage.conversation_id.as_deref() == Some(y));
     assert_eq!(left(&a).last(), Some(&(x.to_owned(), ConversationChange::Fork)));
     // (Each half a hook process of its own: heard the other way round, the same.)
     let z = "b2000000-0000-4000-8000-000000000003";
     d.branched(z, y, "plum, branched twice");
-    d.says(session_start(z, "fork"));
-    d.says(session_end(y));
+    d.says_in_order(&[session_start(z, "fork"), session_end(y)]);
     let a = d.until("following its second /branch", |a| a.lineage.conversation_id.as_deref() == Some(z));
     assert!(a.lineage.unsure.is_none() && d.events("conversation_to_choose").is_empty(), "a /branch asked: {:?}", a.lineage.unsure);
     let changed = d.events("conversation_changed");
@@ -524,19 +534,15 @@ fn a_branch_is_followed_where_its_harness_says_both_halves() {
     asked(v, "a fork after a nested claude's SessionEnd");
     let u = "f3000000-0000-4000-8000-000000000006";
     d.branched(u, z, "a turn between");
-    d.says(session_end(z));
-    d.says(turn_end(z));
-    d.says(session_start(u, "fork"));
+    d.says_in_order(&[session_end(z), turn_end(z), session_start(u, "fork")]);
     asked(u, "a fork with a turn's report between");
     let t = "f4000000-0000-4000-8000-000000000007";
     d.branched(t, w, "a branch of another");
-    d.says(session_end(z));
-    d.says(session_start(t, "fork"));
+    d.says_in_order(&[session_end(z), session_start(t, "fork")]);
     asked(t, "a branch of another conversation");
     let s = "f5000000-0000-4000-8000-000000000008";
     d.branched(s, z, "gone on in the background");
-    d.says(session_end(z));
-    d.nested_says(session_start(s, "fork"));
+    d.nested_after(Some(session_end(z)), session_start(s, "fork"));
     asked(s, "a fork begun in another program just after its harness's SessionEnd");
     assert_eq!(d.events("conversation_to_choose").len(), 5);
     assert_eq!(d.events("conversation_changed").len(), 3);

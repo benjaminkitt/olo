@@ -869,6 +869,16 @@ fn harness_fix2_session_list_keeps_foreign_history_separate() {
     assert_eq!(row.cli, Some(CliKind::Codex));
     assert_eq!(row.transcript_path.as_deref(), expected.to_str());
     assert!(rows.iter().any(|row| row.id == REPORTED && row.cli == Some(CliKind::Claude) && !row.reported));
+
+    // A bare ID from oa or an older app cannot identify either row.
+    let bare = choose(&eng, "b-1", Some(REPORTED));
+    assert_eq!(bare.error_code.as_deref(), Some("foreign_conversation"));
+    assert!(listed(&eng).iter().any(|row| row.id == RECORDED && row.current));
+    let picked = operator(&eng, Request::SessionUse { tree_id: "site".into(), handle: "b-1".into(), conversation_id: Some(REPORTED.into()), conversation_cli: row.cli });
+    assert!(picked.ok, "{picked:?}");
+    let now = listed(&eng);
+    assert!(now.iter().any(|row| row.id == REPORTED && row.cli == Some(CliKind::Codex) && row.current));
+    assert!(now.iter().any(|row| row.id == REPORTED && row.cli == Some(CliKind::Claude) && !row.current));
 }
 
 #[test]
@@ -3112,7 +3122,7 @@ fn harness_fix8_a_first_report_that_could_not_be_taken_is_not_lost() {
 #[test]
 fn harness_fix8_what_is_heard_before_a_start_saves_keeps_its_time_and_order() {
     let mut outcomes = Vec::new();
-    for case in ["a branch's two halves", "its end 3 s after its fork", "a tool's end between them"] {
+    for case in ["a branch's two halves", "its end 3 s after its fork", "a tool's end between them", "fork at the deadline", "fork delayed by load"] {
         let (eng, dir) = test_engine();
         let _stop = StopFixture(&eng);
         with_a_branch(&eng, &dir);
@@ -3126,20 +3136,33 @@ fn harness_fix8_what_is_heard_before_a_start_saves_keeps_its_time_and_order() {
             assert!(eng.start_hold.reached(60));
             let caller = harness_of_run(&eng);
             eng.hold_clock();
-            hooked(&eng, &caller, CliKind::Claude, branch_begins());
+            let end_first = matches!(case, "fork at the deadline" | "fork delayed by load");
+            let (first, second) = if end_first { (branch_leaves(), branch_begins()) } else { (branch_begins(), branch_leaves()) };
+            hooked(&eng, &caller, CliKind::Claude, first);
             match case {
                 "its end 3 s after its fork" => eng.turn_clock(3_000),
                 "a tool's end between them" => hooked(&eng, &caller, CliKind::Claude, tool_ends()),
+                "fork at the deadline" => eng.turn_clock(2_000),
+                "fork delayed by load" => eng.turn_clock(2_530),
                 _ => {}
             }
-            hooked(&eng, &caller, CliKind::Claude, branch_leaves());
+            hooked(&eng, &caller, CliKind::Claude, second);
             drop(held);
             let started = new.join().unwrap();
             assert!(started.ok, "{started:?}");
         });
         outcomes.push((case, started_again(&eng)));
     }
-    assert_eq!(outcomes, [("a branch's two halves", followed()), ("its end 3 s after its fork", asked_about()), ("a tool's end between them", asked_about())]);
+    assert_eq!(
+        outcomes,
+        [
+            ("a branch's two halves", followed()),
+            ("its end 3 s after its fork", asked_about()),
+            ("a tool's end between them", asked_about()),
+            ("fork at the deadline", followed()),
+            ("fork delayed by load", asked_about()),
+        ]
+    );
 }
 
 #[test]
