@@ -395,7 +395,7 @@ mod tests {
     use crate::{Db, VaultCrypto, vault::KEY_FILE};
 
     fn scratch() -> TestDir {
-        TestDir::at(std::env::temp_dir().join(format!("armada-vault-test-{}", olo_armada_proto::new_id())))
+        crate::engine::tests::short_test_dir("vault")
     }
 
     fn with_service<T>(store: &VaultStore, ask: impl FnOnce(UnixStream) -> T) -> T {

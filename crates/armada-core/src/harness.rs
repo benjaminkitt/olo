@@ -3906,8 +3906,7 @@ mod tests {
 
     #[test]
     fn codex_faster_model_guard_opens_only_its_config() {
-        let id = new_id();
-        let dir = crate::engine::tests::TestDir::at(std::env::temp_dir().join(format!("codex-keys-{}", &id[id.len() - 8..])));
+        let dir = crate::engine::tests::short_test_dir("codex-keys");
         let home = dir.join("dana");
         let cwd = home.join("projects/studio");
         let local = cwd.join(".codex/config.toml");

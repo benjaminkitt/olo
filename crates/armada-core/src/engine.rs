@@ -17246,8 +17246,7 @@ exec cat
 
     #[test]
     fn elevation_rpc_is_refused_to_agents_and_the_people_need_a_dedicated_system_host() {
-        let id = new_id();
-        let dir = TestDir::at(std::env::temp_dir().join(format!("ole-{}", &id[id.len() - 12..])));
+        let dir = short_test_dir("elevation");
         let run = dir.join("run");
         std::os::unix::fs::DirBuilderExt::mode(std::fs::DirBuilder::new().recursive(true), 0o700).create(&run).unwrap();
         let engine = ArmadaEngine::open_in(dir.join("state"), dir.join("armadad.sock"), dir.join("home"), "dana".into(), run).unwrap();
@@ -17538,38 +17537,43 @@ esac
 
     #[test]
     fn issue209_cold_and_broken_run_lists_do_not_hide_healthy_sources() {
-        use std::io::{BufRead as _, Write as _};
+        use std::io::{BufReader, Write as _};
+        use std::net::Shutdown;
+        use std::os::unix::net::UnixStream;
         use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
         let (engine, _dir) = test_engine();
         let kept = crate::screens::tests::stand_in_olo(&engine.home_dir);
         std::fs::write(kept.join("web.state"), "running").unwrap();
         let healthy = engine.endpoints.open(&engine, "t", "lead", "healthy-fixture", true).unwrap();
         let bad = engine.endpoints.open(&engine, "t", "builder", "bad-fixture", true).unwrap();
-        let peer = |endpoint: &crate::endpoints::Endpoint| {
-            let stream = std::os::unix::net::UnixStream::from(endpoint.take_supervised().unwrap().try_clone().unwrap());
-            stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
-            stream.set_write_timeout(Some(Duration::from_secs(10))).unwrap();
-            stream
+        // Each listing reads the account before asking either run.
+        // Give both stand-ins one deadline for the entire test.
+        let deadline = Instant::now() + Duration::from_secs(75);
+        let peer = |endpoint: &crate::endpoints::Endpoint| BufReader::new(UnixStream::from(endpoint.take_supervised().unwrap().try_clone().unwrap()));
+        let reply_to = |peer: &mut BufReader<UnixStream>, line: &str| {
+            let left = deadline.checked_duration_since(Instant::now()).expect("the run did not answer before the inventory deadline");
+            peer.get_ref().set_write_timeout(Some(left)).unwrap();
+            writeln!(peer.get_mut(), "{line}").unwrap();
         };
         let healthy_stream = peer(&healthy);
         let bad_stream = peer(&bad);
         let changes = AtomicBool::new(false);
         let result = std::thread::scope(|scope| {
+            let stop = healthy_stream.get_ref().try_clone().unwrap();
             let serving = scope.spawn(|| {
-                let mut reader = std::io::BufReader::new(&healthy_stream);
-                let mut line = String::new();
-                while reader.read_line(&mut line).is_ok_and(|n| n > 0) {
-                    let ask: olo_armada_pty::SuperviseAsk = serde_json::from_str(&line).unwrap();
-                    line.clear();
+                let mut healthy_stream = healthy_stream;
+                while let Some(line) = crate::endpoints::read_line_by(&mut healthy_stream, 16 * 1024 * 1024, deadline) {
+                    let ask: olo_armada_pty::SuperviseAsk = serde_json::from_slice(&line).unwrap();
                     let rows = if changes.load(AtomicOrdering::SeqCst) { r#"[{"name":"review","state":"running"}]"# } else { r#"[{"name":"qa","state":"running"}]"# };
                     let reply = olo_armada_pty::SuperviseAnswer { id: ask.id, code: 0, stdout: rows.into(), stderr: String::new() };
-                    writeln!(&healthy_stream, "{}", serde_json::to_string(&reply).unwrap()).unwrap();
+                    reply_to(&mut healthy_stream, &serde_json::to_string(&reply).unwrap());
                 }
+                let _ = healthy_stream.get_ref().shutdown(Shutdown::Both);
             });
             let broken = scope.spawn(|| {
-                let mut line = String::new();
-                std::io::BufReader::new(&bad_stream).read_line(&mut line).unwrap();
-                writeln!(&bad_stream, "not a supervisor reply").unwrap();
+                let mut bad_stream = bad_stream;
+                crate::endpoints::read_line_by(&mut bad_stream, 16 * 1024 * 1024, deadline).expect("the broken run was never asked");
+                reply_to(&mut bad_stream, "not a supervisor reply");
             });
             let initial = engine.inventory_for_request();
             broken.join().unwrap();
@@ -17581,6 +17585,8 @@ esac
             engine.screens_changed();
             let retired = engine.inventory_for_request();
             engine.endpoints.retire_run("t", "lead", healthy.spawn);
+            // A concurrent child can still hold a copy of the other end.
+            let _ = stop.shutdown(Shutdown::Read);
             serving.join().unwrap();
             (initial, changed, retired)
         });
@@ -25080,7 +25086,8 @@ done
             assert_eq!(plan.affected.len(),1);
             assert!(plan.affected[0].running);
             assert_eq!(plan.affected[0].jobs.as_slice(), std::slice::from_ref(&queued.job_id));
-            assert!(confirm(&plan.operation).ok);
+            let reply = confirm(&plan.operation);
+            assert!(reply.ok, "confirm the change in {mode}: {:?} {:?}", reply.error_code, reply.error);
             operation = Some(plan.operation);
         } else {
             reading(5.0);
@@ -25118,29 +25125,35 @@ done
         } else {
             if let Some(id) = &operation {
                 let offer = preview(serde_json::json!({"revision":1,"action":"stop_now","cli":"claude"}));
-                assert_eq!(offer.missing,1);
-                assert!(confirm(&offer.operation).ok);
+                assert_eq!(offer.missing, 1);
+                let reply = confirm(&offer.operation);
+                assert!(reply.ok, "confirm the stop in {mode}: {:?} {:?}", reply.error_code, reply.error);
                 assert!(!confirm(&offer.operation).ok);
-                until("the final save lost its reply",30,&|| eng.db.list_events_since("t",0,&[EventKind::StateChanged],100).unwrap()
-                    .iter().any(|e|e.payload["account_stop_blocked"]==true));
-                assert_eq!(eng.pool.roster(cli).unwrap().generation,4);
+                until("the final save lost its reply", 30, &|| eng.db.list_events_since("t", 0, &[EventKind::StateChanged], 100).unwrap().iter().any(|e| e.payload["account_stop_blocked"] == true));
+                assert_eq!(eng.pool.roster(cli).unwrap().generation, 4);
                 let list = operator(serde_json::json!({"revision":1,"action":"list"}));
                 let Some(ResponseData::ProviderAccounts(accounts)) = list.data else { panic!("no account list") };
-                let row = accounts.programs.iter().find(|row|row.cli==cli).unwrap();
+                let row = accounts.programs.iter().find(|row| row.cli == cli).unwrap();
                 assert!(row.fault);
                 assert!(matches!(row.actions.as_slice(), [olo_armada_proto::provider_accounts::Action::Retry]));
-                assert_eq!(row.change_id.as_ref(),Some(id));
-                let again = |token:&str| operator(serde_json::json!({"revision":1,"action":"retry","cli":"claude","operation":token}));
+                assert_eq!(row.change_id.as_ref(), Some(id));
+                let again = |token: &str| operator(serde_json::json!({"revision":1,"action":"retry","cli":"claude","operation":token}));
                 assert!(!again(&offer.operation).ok);
-                assert!(again(id).ok, "retry must finish the same save before switching");
+                let reply = again(id);
+                assert!(reply.ok, "retry must finish the same save before switching: {:?} {:?}", reply.error_code, reply.error);
             } else {
                 if mode == "switch" {
                     let now = eng.clock_ms();
                     let standby = Account { id: "000000000000000b", ..account };
-                    standby.observe(&eng.db, Clock { now, since: now - 60_000 }, &["account"], vec![Sample {
-                        period: Period::Week, source: Source::Native, bucket: "account".into(), remaining: 0.,
-                        observed: now, reset: Some(now + 900_000), spawn: 0,
-                    }], false).unwrap();
+                    standby
+                        .observe(
+                            &eng.db,
+                            Clock { now, since: now - 60_000 },
+                            &["account"],
+                            vec![Sample { period: Period::Week, source: Source::Native, bucket: "account".into(), remaining: 0., observed: now, reset: Some(now + 900_000), spawn: 0 }],
+                            false,
+                        )
+                        .unwrap();
                     reading(0.);
                 } else {
                     reading(1.);
