@@ -6,6 +6,14 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### The save prompt follows its document
+
+*06:35*
+
+When you tile or zoom a document, its save prompt moves with it. Drag the prompt by its own tab and it stays where you put it.
+
+![The save prompt follows its document](2026-12-30/063526-the-save-prompt-follows-its-document.png)
+
 ### When SSH keeps the old temporary folder
 
 *06:29*
