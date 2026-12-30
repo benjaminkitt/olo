@@ -2185,11 +2185,9 @@ impl View for Window {
             root
         };
         let mut root = self.gestures.watch(root, cx);
-        if !self.options.preview && !self.options.private && self.options.foundation.workspace().is_some() {
-            root = root.on_drop(cx.listener(|w: &mut Window, files: &ExternalPaths, cx| {
-                w.open_dropped_documents(files.paths().to_vec(), cx);
-            }));
-        } else if !self.options.preview && (self.handles("drop") || self.handles("open_file")) {
+        // Document drops carry the active tab's ID through View::drop_over.
+        // A second receiver here would accept files while that tab is paused.
+        if !self.options.preview && self.options.foundation.workspace().is_none() && (self.handles("drop") || self.handles("open_file")) {
             root = root.on_drop(cx.listener(|w: &mut Window, files: &ExternalPaths, cx| {
                 w.enqueue(Task::Files { paths: files.paths().to_vec(), dropped: true }, None, cx);
             }));

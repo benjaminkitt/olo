@@ -141,7 +141,7 @@ fn workspace_quit_from_an_auxiliary_window_asks_before_losing_an_edit() -> anyho
 
 #[test]
 fn workspace_drop_opens_the_exact_path_in_a_new_tab_and_keeps_both_documents_through_reload() -> anyhow::Result<()> {
-    use olo_kit::{DragAction, DropOffer, Dropped};
+    use olo_kit::{DragAction, DropOffer, Dropped, FileDropEvent};
     use std::{ffi::OsString, os::unix::ffi::OsStringExt};
     let _lint = Lint::new();
     let dir = tempfile::tempdir()?;
@@ -155,9 +155,19 @@ fn workspace_drop_opens_the_exact_path_in_a_new_tab_and_keeps_both_documents_thr
     on(w, |_, cx| cx.headless_text_input(TextInputEvent::Insert("27".into())));
     type_key(w, "enter");
     let first = on(w, |w, _| w.document_identity().unwrap());
+    // During an update the sheet stays visible. Refuse a browser transfer
+    // before its bytes can reach the cache or a different tab.
+    on(w, |w, cx| w.message(Message::Pause(1), cx));
+    let at = olo_kit::point(px(40.), px(80.));
+    let offer = DropOffer { types: vec![r#"application/octet-stream;name="Count.csv""#.into()], copy: true, ..Default::default() };
+    let (released, source) = FileDropEvent::receiving(at, "Count.csv".into());
+    for event in [FileDropEvent::Offered { offer, position: at }, released] {
+        lint::drawn(w, move |cx| cx.headless_drop(event)).recv_timeout(lint::HANG_GUARD)?;
+    }
+    on(w, |w, cx| w.message(Message::Decision(1, Ok(())), cx));
+    assert!(source.is_canceled(), "a paused sheet accepted the transfer");
     let uri = olo_kit::files::file_uri(&file);
     on(w, move |w, cx| {
-        let at = olo_kit::point(px(40.), px(80.));
         let offer = DropOffer { types: vec!["text/uri-list".into()], copy: true, move_: true, ..Default::default() };
         let accepted = w.drop_over(Some(&offer), at, cx).unwrap();
         assert_eq!(accepted.action, DragAction::Copy);
