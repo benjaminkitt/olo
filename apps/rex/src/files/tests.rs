@@ -9,6 +9,20 @@ fn names_in_the_same_folder_keep_their_spaces() {
 }
 
 #[test]
+fn quick_look_and_tracker_read_the_same_file_above_a_directory_link() {
+    let root = crate::test_dir::new("rex-link-parent-");
+    let folder = root.path();
+    std::fs::create_dir_all(folder.join("home/inbox")).unwrap();
+    std::os::unix::fs::symlink("home/inbox", folder.join("desk")).unwrap();
+    std::fs::write(folder.join("home/note"), b"from the linked folder").unwrap();
+    std::fs::write(folder.join("note"), b"unrelated sibling").unwrap();
+    let preview = preview::resolve("desk/../note", folder.to_str().unwrap(), None).unwrap();
+    assert_eq!(std::fs::read(&preview).unwrap(), b"from the linked folder");
+    let tracker = olo_kit_base::tracker::RexPath::new("dev-box", &preview);
+    assert_eq!(std::fs::read(&tracker.path).unwrap(), b"from the linked folder");
+}
+
+#[test]
 fn a_provider_is_not_a_shell_and_a_relay_is_not_local() {
     let b = BlockInfo { creator_name: "com.superlogical.fs".into(), ui: vec!["terminal".into()], ..Default::default() };
     assert!(!terminal(&b));

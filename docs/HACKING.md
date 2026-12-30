@@ -36049,6 +36049,15 @@ deferred so the Tracker can update the window back):
     empty state (Rex icon with red `×` badge, bold title, explanation, Try
     Again and Open Rex buttons) and the status bar reads `Not connected`
     instead of `0 items`.
+    Rex keeps each `..` after a directory name until the host follows
+    links. Armada checks those steps under the account's home directory.
+    `RexPath::local(path)` returns `Some` for an absolute desktop path
+    that `rex://local/` can name exactly. It returns `None` for relative
+    paths, names outside UTF-8 and the root folder named `~` or anything
+    below it. In a Rex URI, `/~/` means the account's home. Keep the
+    original path when conversion fails. A listing that skips an entry
+    counts it in `omitted_names`. The text listing prints the count on
+    standard error.
   - **Through Rex, never a second SSH connection**: Rex serves a same-UID
     (`SO_PEERCRED`, mode `0600`) Unix socket at
     `olo_kit_base::tracker::rex_files_socket()` (`apps/rex/src/files_sock.rs`)

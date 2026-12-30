@@ -13243,17 +13243,14 @@ fn parse_candidate_local_path(token: &str, home: Option<&std::path::Path>) -> Op
     if raw.is_empty() || raw.starts_with(olo_kit_base::tracker::REX_SCHEME) {
         return None;
     }
-    if let Some(rest) = raw.strip_prefix("file://") {
-        let path_part = rest.strip_prefix("localhost").unwrap_or(rest);
-        if path_part.starts_with('/') {
-            let p = olo_kit_base::tracker::RexPath::parse(&format!("rex://local{path_part}"))?.local_path()?;
-            return Some((p, true));
-        }
-        return None;
+    if raw.starts_with("file://") {
+        // In a file URI /~ names a folder at the root. A Rex URI reserves it for home.
+        let (host, path) = crate::links::parse_file_url(raw)?;
+        return matches!(host, "" | "localhost").then(|| (PathBuf::from(path), true));
     }
     if let Some(rest) = raw.strip_prefix("~/") {
         let h = home?;
-        return Some((h.join(rest), true));
+        return Some((h.join(rest.trim_start_matches('/')), true));
     }
     if raw.starts_with('/') {
         let p = PathBuf::from(raw);
@@ -13295,9 +13292,10 @@ pub(crate) fn rewrite_local_paths_for_remote(text: &str, home: Option<&std::path
         let unquoted = ['"', '\''].iter().find_map(|q| trimmed.strip_prefix(*q).and_then(|s| s.strip_suffix(*q))).unwrap_or(trimmed);
         if let Some((cand, _under_home)) = parse_candidate_local_path(unquoted, home)
             && !is_bare_system_dir(&cand)
+            && let Some(local) = olo_kit_base::tracker::RexPath::local(&cand)
             && exists(&cand)
         {
-            line_rewrites.push(Some(olo_kit_base::tracker::RexPath::local(&cand).to_uri()));
+            line_rewrites.push(Some(local.to_uri()));
         } else {
             all_lines_paths = false;
             break;
@@ -13345,7 +13343,8 @@ pub(crate) fn rewrite_local_paths_for_remote(text: &str, home: Option<&std::path
         let (core, trail_punct) = if let Some((cand, explicit)) = parse_candidate_local_path(inner, home)
             && exists(&cand)
         {
-            return (!is_bare_system_dir(&cand)).then(|| (format!("{lead_q}{}{trail_q}", olo_kit_base::tracker::RexPath::local(&cand).to_uri()), explicit));
+            let local = olo_kit_base::tracker::RexPath::local(&cand)?;
+            return (!is_bare_system_dir(&cand)).then(|| (format!("{lead_q}{}{trail_q}", local.to_uri()), explicit));
         } else {
             let trimmed = inner.trim_end_matches([',', ';', ')', ']', '.']);
             (trimmed, &inner[trimmed.len()..])
@@ -13355,7 +13354,8 @@ pub(crate) fn rewrite_local_paths_for_remote(text: &str, home: Option<&std::path
             && !is_bare_system_dir(&cand)
             && exists(&cand)
         {
-            return Some((format!("{lead_q}{}{trail_punct}{trail_q}", olo_kit_base::tracker::RexPath::local(&cand).to_uri()), explicit));
+            let local = olo_kit_base::tracker::RexPath::local(&cand)?;
+            return Some((format!("{lead_q}{}{trail_punct}{trail_q}", local.to_uri()), explicit));
         }
         None
     };
@@ -13440,6 +13440,20 @@ mod paste_tests {
             assert_eq!(meta.mode() & 0o077, 0);
             assert_eq!(std::fs::read(path).unwrap(), bytes);
         }
+    }
+
+    #[test]
+    fn a_paste_never_turns_a_literal_root_folder_or_raw_home_into_another_local_file() {
+        use std::os::unix::ffi::OsStrExt;
+        use std::path::Path;
+        let home = Path::new(std::ffi::OsStr::from_bytes(b"/home/dev\xff"));
+        for text in ["file:///~/notes", "/~/notes", "~/notes", "see ~/notes"] {
+            assert_eq!(rewrite_local_paths_for_remote(text, Some(home), |_| true), text);
+        }
+        let local = rewrite_local_paths_for_remote("file:///home/dev/desk/../note%20", None, |_| true);
+        assert_eq!(local, "rex://local/home/dev/desk/../note%20");
+        let doubled = rewrite_local_paths_for_remote("~//notes", Some(Path::new("/home/dev")), |_| true);
+        assert_eq!(doubled, "rex://local/home/dev/notes");
     }
 
     #[test]

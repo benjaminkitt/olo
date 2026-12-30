@@ -199,6 +199,28 @@ fn a_rex_listing_keeps_the_real_replacement_character_and_counts_unreadable_name
 }
 
 #[test]
+fn the_root_tilde_entry_cannot_open_home_but_a_tilde_inside_home_is_a_file() {
+    use serde_json::json;
+    let Some(listener) = private_rex() else { return };
+    for (path, resolved) in [("~", "/home/kim"), ("/", "/")] {
+        let listing = std::thread::spawn(move || rex::list(&fs::RexPath::new("Build", path), true));
+        assert!(pending(&listener, 10000));
+        let reply = json!({"ok":true, "resolved":resolved, "entries":[{"name":"~"}, {"name":"..foo"}]});
+        let request = answer(&listener, reply);
+        assert_eq!(request["path"], path);
+        let result = listing.join().unwrap().unwrap();
+        let paths: Vec<_> = result.entries.iter().map(|e| e.path.to_str().unwrap()).collect();
+        if path == "/" {
+            assert_eq!(paths, ["rex://Build/..foo"]);
+            assert_eq!(result.omitted_names, 1);
+        } else {
+            assert_eq!(paths, ["rex://Build/home/kim/~", "rex://Build/home/kim/..foo"]);
+            assert_eq!(result.omitted_names, 0);
+        }
+    }
+}
+
+#[test]
 fn a_broken_rex_link_shows_its_status_and_checks_the_host_again_on_open() {
     use serde_json::json;
     let Some(listener) = private_rex() else { return };
