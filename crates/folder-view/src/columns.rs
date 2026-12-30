@@ -441,7 +441,7 @@ impl FolderWin {
             "down" | "up" | "home" | "end" if shift => {
                 if let Some(next) = to {
                     self.begin_column_selection(k).1.move_to(next, true);
-                    self.panes.truncate(k);
+                    self.follow(k);
                     self.reveal_row(k, next, 0.0, cx);
                 }
             }
@@ -776,11 +776,13 @@ impl FolderWin {
             return;
         }
         match (press.button, press.row) {
-            (MouseButton::Left, _) if moved => {}
+            // Open a lone folder when the band ends, once the pointer has stopped moving.
+            (MouseButton::Left, None) if moved => self.follow(col),
+            (MouseButton::Left, Some(_)) if moved => {}
             (MouseButton::Left, Some(row)) if press.mods.control || press.mods.platform || press.mods.shift => {
                 self.begin_column_selection(col).1.click(row, mods(&press.mods));
                 self.active = col;
-                self.panes.truncate(col);
+                self.follow(col);
             }
             (MouseButton::Left, Some(row)) => self.choose(col, row),
             (MouseButton::Left, None) => {
@@ -959,7 +961,9 @@ impl FolderWin {
                 let e = self.column(k).1[row].clone();
                 let cell = Bounds { origin: point(px(m::CELL_INSET - m::TIGHT), px(m::TIGHT + row as f32 * m::LIST_ROW)), size: size(px(shown - m::CELL_INSET), px(m::LIST_ROW)) };
                 let l = items::layout_item(cell, &e.shown().name, items::Look::Mini, e.is_link);
-                Some(r.element(cx, &l, Point::default()))
+                let visible = handle.bounds().size.width;
+                let width = if visible > px(0.0) { visible.min(px(shown)) } else { px(shown) };
+                Some(r.element_within(cx, &l, Point::default(), Some(width - px(1.0))))
             }
             _ => None,
         };
@@ -1106,6 +1110,39 @@ fn draw_preview(g: &mut Painter, e: &Entry, rect: Bounds<Pixels>, shown: Bounds<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn right_enters_the_folder_left_selected_after_a_range_shrinks() {
+        use olo_kit::lint;
+
+        crate::test_language::in_language("en", || {
+            let _lint = lint::Lint::new();
+            let scratch = crate::test_dir::new("column-range-");
+            let root = scratch.path().to_owned();
+            let folder = root.join("Drafts");
+            std::fs::create_dir(&folder).unwrap();
+            std::fs::write(folder.join("Page"), "Draft").unwrap();
+            std::fs::write(root.join("Notes"), "Notes").unwrap();
+            let window = olo_kit::open_window(olo_kit::WindowOptions::new("Files", 420., 360.), move |cx| FolderWin::new(1, root, crate::ViewMode::Columns, false, cx));
+            lint::until_drawn(&window, "the folder and its sibling", |v, _| !v.loading && v.entries.len() == 2);
+            let press = |key: &'static str| lint::drawn(&window, move |cx| cx.headless_key(key)).recv_timeout(lint::DRAWN_GUARD).unwrap();
+            let current = || lint::drawn(&window, |cx| cx.update_main_view(|v: &mut FolderWin, _| v.current_dir()).unwrap());
+            let location = || lint::drawn(&window, |cx| cx.update_main_view(|v: &mut FolderWin, _| v.location()).unwrap());
+            press("home");
+            press("shift-down");
+            press("right");
+            assert_eq!(current(), scratch.path());
+            press("shift-up");
+            press("right");
+            assert_eq!(current(), folder);
+            press("left");
+            for (command, expected) in [("invert", scratch.path()), ("invert", folder.as_path()), ("select-all", scratch.path())] {
+                window.update(move |view, cx| view.run(command, cx));
+                assert_eq!(location(), expected, "{command}");
+            }
+            window.close();
+        });
+    }
 
     #[test]
     fn a_host_can_show_two_default_columns_without_clipping_their_labels() {

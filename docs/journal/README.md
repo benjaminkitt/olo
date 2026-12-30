@@ -6,6 +6,86 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### Follow the end of a long folder name
+
+*14:50*
+
+Columns view scrolls the name field as you type. The insertion point stays visible even near the end of a long name.
+
+![Follow the end of a long folder name](2026-12-30/145052-follow-the-end-of-a-long-folder-name.png)
+
+### Rename a file in a short Tracker window
+
+*14:50*
+
+Tracker brings the selected icon’s name into view when editing starts.
+
+![Rename a file in a short Tracker window](2026-12-30/145052-rename-a-file-in-a-short-tracker-window.png)
+
+### Agent Screens keeps the spaces around a word
+
+*14:50*
+
+The text field reports the entire line, including the spaces on either side of “Ready”. Setting the field once no longer types the word twice.
+
+![Agent Screens keeps the spaces around a word](2026-12-30/145052-agent-screens-keeps-the-spaces-around-a-word.png)
+
+### Undo a replacement in Find
+
+*14:50*
+
+One Undo brings back the selected word. It also removes the first letter typed over the selection.
+
+![Undo a replacement in Find](2026-12-30/145052-undo-a-replacement-in-find.png)
+
+### See the end of a long line
+
+*14:50*
+
+Turn off Wrap Lines with the last word selected. StyledEdit scrolls far enough to show the whole selection.
+
+![See the end of a long line](2026-12-30/145052-see-the-end-of-a-long-line.png)
+
+### Select the whole word in StyledEdit
+
+*14:50*
+
+A double-click on “café” includes the accent even when the file stores it as a separate character.
+
+![Select the whole word in StyledEdit](2026-12-30/145051-select-the-whole-word-in-stylededit.png)
+
+### Reopen the list in English
+
+*14:50*
+
+The kit recognizes the same columns after the language change. Memory stays on the left and CPU stays on the right.
+
+![Reopen the list in English](2026-12-30/145051-reopen-the-list-in-english.png)
+
+### Move a column in a German list
+
+*14:50*
+
+Moving the memory column to the left keeps its width and the sort order.
+
+![Move a column in a German list](2026-12-30/145051-move-a-column-in-a-german-list.png)
+
+### Battery options line up at 1.75×
+
+*14:50*
+
+The charging limit and its description keep the same left edge. The check mark stays in its own column.
+
+![Battery options line up at 1.75×](2026-12-30/145051-battery-options-line-up-at-1-75.png)
+
+### Power lines up radio labels at 1.25×
+
+*14:50*
+
+The first letter of each power mode now starts on the same pixel as the explanation underneath.
+
+![Power lines up radio labels at 1.25×](2026-12-30/145051-power-lines-up-radio-labels-at-1-25.png)
+
 ### Undo identifies the selected pair
 
 *13:31*

@@ -621,7 +621,25 @@ impl FolderWin {
     fn select_path(&mut self, p: &Path) {
         if let Some(i) = self.current().0.iter().position(|e| e.path == p) {
             self.begin_active_selection().1.select(i);
+            self.reveal_name(i);
         }
+    }
+
+    // The selection can be offscreen after a resize or a scroll.
+    // Reveal the editor even when the same column is still active.
+    pub(super) fn reveal_name(&mut self, row: usize) {
+        let column = if self.view == ViewMode::Columns {
+            self.col_focus = None;
+            self.active
+        } else {
+            0
+        };
+        self.show_row(column, row);
+    }
+
+    fn show_row(&mut self, column: usize, row: usize) {
+        self.show.retain(|&(k, _)| k != column);
+        self.show.push((column, row));
     }
 
     /// Restore an upgraded Column View's deepest open directory before restoring
@@ -791,8 +809,7 @@ impl FolderWin {
         let Some(&first) = rows.first() else { return paths.is_empty() };
         list.select(first);
         list.selected.extend(rows.iter().copied());
-        self.show.retain(|&(c, _)| c != k);
-        self.show.push((k, first));
+        self.show_row(k, first);
         self.follow(k);
         rows.len() == paths.len()
     }
@@ -814,13 +831,13 @@ impl FolderWin {
 
     /// Column view: the columns after column `k` follow what it has
     /// selected, as choosing does (a folder's column, else none).
-    fn follow(&mut self, k: usize) {
+    pub(super) fn follow(&mut self, k: usize) {
         if self.view != ViewMode::Columns {
             return;
         }
         let (_, entries, list) = self.column_at(k);
-        let folder = match list.selected.iter().collect::<Vec<_>>()[..] {
-            [&i] => entries.get(i).filter(|e| e.is_dir).map(|e| e.path.clone()),
+        let folder = match (list.selected.len(), list.selected.first()) {
+            (1, Some(&i)) => entries.get(i).filter(|e| e.is_dir).map(|e| e.path.clone()),
             _ => None,
         };
         match folder {
@@ -990,6 +1007,86 @@ mod tests {
             assert_ne!(rows[6].selected, Some(true));
             assert!(rows[7].name.as_deref().unwrap().contains("Z.zip.crdownload"));
             assert_eq!(selection.try_recv().unwrap(), (vec![image, document.clone()], Some(document), Some(text)));
+        });
+    }
+
+    #[test]
+    fn editing_a_selected_name_reveals_the_field_in_every_folder_view() {
+        use olo_kit::{lint, px, size};
+
+        crate::test_language::in_language("en", || {
+            let _lint = lint::Lint::new();
+            let mut hidden = Vec::new();
+            for mode in [ViewMode::Columns, ViewMode::Icons, ViewMode::MiniIcons, ViewMode::List] {
+                let dir = crate::test_dir::new("folder-edit-name-");
+                for name in ["Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot", "Golf", "Hotel", "Zeta"] {
+                    std::fs::write(dir.path().join(format!("{name}.txt")), b"").unwrap();
+                }
+                let path = dir.path().to_owned();
+                let window = olo_kit::open_window(olo_kit::WindowOptions::new("Files", 560., 380.), move |cx| FolderWin::new(1, path, mode, false, cx));
+                lint::until_drawn(&window, "nine files", |v, _| !v.loading && v.entries.len() == 9);
+                window.update(|v, cx| {
+                    v.sort = Some((SortKey::Name, true));
+                    v.resort();
+                    v.list.select(8);
+                    cx.invalidate();
+                });
+                lint::drawn(&window, |cx| cx.resize_window(size(px(240.), px(160.))));
+                lint::until_drawn(&window, "the smaller folder", |_, cx| !cx.resize_pending() && cx.viewport_size() == size(px(240.), px(160.)));
+                window.update(|v, cx| v.run("rename", cx));
+                lint::settle(&window);
+                let visible = |expected: &'static str| {
+                    lint::drawn(&window, move |cx| {
+                        cx.agent_nodes().into_iter().any(|n| {
+                            n.role == "TextInput"
+                                && n.focused
+                                && n.value.as_ref().is_some_and(|s| s.as_str() == expected)
+                                && !n.bounds.is_empty()
+                                && n.clip.is_none_or(|c| n.bounds.intersect(&c) == n.bounds)
+                        })
+                    })
+                };
+                if !visible("Zeta.txt") {
+                    hidden.push((mode, "selected name"));
+                }
+                const LONG: &str = "A long name that needs the field to scroll to its last letter.txt";
+                window.update(|v, cx| {
+                    v.editing.as_ref().unwrap().field.update(cx, |f, cx| {
+                        f.set_text(LONG, cx);
+                        f.caret_to_end(cx);
+                    });
+                    cx.invalidate();
+                });
+                lint::settle(&window);
+                if !visible(LONG) {
+                    hidden.push((mode, "long name"));
+                }
+                // The field can also move while a new name is still being typed.
+                for (w, h) in [(560., 380.), (240., 160.)] {
+                    lint::drawn(&window, move |cx| cx.resize_window(size(px(w), px(h))));
+                    lint::settle(&window);
+                }
+                if !visible(LONG) {
+                    hidden.push((mode, "resized while editing"));
+                }
+                let mut changes = Vec::new();
+                for i in 0..8 {
+                    let path = dir.path().join(format!("Earlier {i}"));
+                    std::fs::write(&path, b"").unwrap();
+                    changes.push(watch::Change::Item { dir: dir.path().to_owned(), entry: fs::entry(&path), path });
+                }
+                window.update(move |v, cx| {
+                    v.apply(&changes, cx);
+                    cx.invalidate();
+                });
+                lint::settle(&window);
+                if !visible(LONG) {
+                    hidden.push((mode, "new files above the editor"));
+                }
+                window.update(|v, cx| v.end_rename(false, cx));
+                window.close();
+            }
+            assert!(hidden.is_empty(), "Edit Name gave the keyboard to a hidden field in {hidden:?}");
         });
     }
 

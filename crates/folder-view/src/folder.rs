@@ -534,6 +534,7 @@ pub struct FolderWin {
     pub error: Option<String>,
     /// The item whose name is being edited in place.
     pub editing: Option<Rename>,
+    edit_row: Option<usize>,
     /// A click on an already-selected item's name starts editing it after
     /// a moment, unless a double-click (open) follows.
     pub pending_edit: Option<(PathBuf, Instant)>,
@@ -701,6 +702,7 @@ impl FolderWin {
             dirty: false,
             error: None,
             editing: None,
+            edit_row: None,
             pending_edit: None,
             panes: Vec::new(),
             active: 0,
@@ -2339,7 +2341,10 @@ impl FolderWin {
         }
         // A selection made in code (Show in Tracker, a new item, one put
         // back after a reload): into view, with some of what's around it.
-        if let Some(row) = self.take_show() {
+        let reveal = self.take_show();
+        if let Some(row) = reveal
+            && self.editing.is_none()
+        {
             let around = ((f32::from(self.scroll.bounds().size.height) / cell.1 / 2.0).floor() - 1.0).max(0.0);
             self.reveal_icon(row, around, cx);
         }
@@ -2353,7 +2358,14 @@ impl FolderWin {
             let e = &self.entries[i];
             let c = Bounds { origin: point(px(inset_x + (i % cols) as f32 * cell.0), px(inset + (i / cols) as f32 * cell.1)), size: size(px(cell.0), px(cell.1)) };
             let l = items::layout_item(c, &e.shown().name, look, e.is_link);
-            Some(r.element(cx, &l, Point::default()))
+            if reveal == Some(i) {
+                // A resize can add rows before the scroller knows its new
+                // limits. Reveal the name after layout. A whole icon can
+                // be taller than the view.
+                let field = l.field(px(0.0));
+                self.scroll.reveal_in_middle(cx, field.top() - px(m::TIGHT), field.bottom() + px(m::TIGHT));
+            }
+            Some(r.element_within(cx, &l, Point::default(), Some(c.right() - px(1.0))))
         });
         let ground = theme::palette().document_background;
         // The items a row of the grid at a time, each row drawn again only
@@ -2457,7 +2469,13 @@ impl FolderWin {
             let inset = px(m::CELL_INSET - m::TIGHT);
             let name = Bounds { origin: point(inset, px(0.0)), size: size(cell.size.width - inset, cell.size.height) };
             let l = items::layout_item(name, &e.shown().name, items::Look::Mini, e.is_link);
-            Some((row, r.element_within(cx, &l, Point::default(), Some(cell.size.width - px(1.0)))))
+            let scroll = self.list_model.scroll();
+            let visible = scroll.bounds().size.width;
+            let width = if visible > px(0.0) { cell.size.width.min(visible) } else { cell.size.width };
+            if reveal == Some(row) {
+                scroll.reveal_across(cx, cell.left(), cell.left() + width);
+            }
+            Some((row, r.element_within(cx, &l, Point::default(), Some(width - px(1.0)))))
         });
         // What something dragged over it would go into: a folder's row
         // framed, or the rows outlined (the folder shown), as the other
@@ -3628,13 +3646,17 @@ impl FolderWin {
                 });
                 return;
             }
-            "select-all" => {
+            "select-all" | "invert" => {
                 let (entries, list) = self.begin_active_selection();
-                list.select_all(entries.len());
-            }
-            "invert" => {
-                let (entries, list) = self.begin_active_selection();
-                list.invert(entries.len());
+                if cmd == "select-all" {
+                    list.select_all(entries.len());
+                } else {
+                    list.invert(entries.len());
+                }
+                if self.view == ViewMode::Columns {
+                    self.follow(self.active);
+                    self.record_location();
+                }
             }
             "view-icons" => self.set_view(ViewMode::Icons),
             "view-mini" => self.set_view(ViewMode::MiniIcons),
@@ -4171,7 +4193,29 @@ impl View for FolderWin {
         }
         self.surface = cx.surface_id().or(self.surface);
         let vs = cx.viewport_size();
-        self.size = (f32::from(vs.width).round() as u32, f32::from(vs.height).round() as u32);
+        let size = (f32::from(vs.width).round() as u32, f32::from(vs.height).round() as u32);
+        // When a resize or new files move the editor, reveal it once the
+        // scrollers know their new limits. Leave manual scrolling alone.
+        let previous = self.edit_row;
+        self.edit_row = self.editing.as_ref().and_then(|edit| {
+            let (entries, list) = self.current();
+            list.cursor().filter(|&row| entries.get(row).is_some_and(|entry| entry.path == edit.path))
+        });
+        if let (Some(edit), Some(row)) = (&self.editing, self.edit_row)
+            && (size != self.size || previous.is_some_and(|before| before != row))
+        {
+            let field = edit.field.downgrade();
+            let owner = cx.view_ref();
+            cx.after_flush(move |cx| {
+                owner.update(cx, move |v, cx| {
+                    if v.editing.as_ref().is_some_and(|r| r.field.downgrade() == field) && v.current().1.cursor() == Some(row) {
+                        v.reveal_name(row);
+                        cx.invalidate();
+                    }
+                });
+            });
+        }
+        self.size = size;
         let loc = self.location();
         if !self.path_said || self.shown_loc != loc {
             self.path_said = true;

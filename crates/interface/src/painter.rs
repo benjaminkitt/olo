@@ -109,6 +109,8 @@ pub(crate) struct Notes {
     /// The drawing looked at what can be seen of it: it's drawn again
     /// when that changes.
     pub(crate) by_visible: bool,
+    /// Device pixels used by a drawing that asked for its left padding.
+    pub(crate) left_padding: Option<f32>,
     /// What could be seen of it then.
     pub(crate) visible: Bounds<Pixels>,
     pub(crate) agent: Vec<crate::agent::Node>,
@@ -137,6 +139,7 @@ impl Notes {
     pub(crate) fn is_empty(&self) -> bool {
         !self.unfinished
             && !self.by_visible
+            && self.left_padding.is_none()
             && self.agent.is_empty()
             && self.cursors.is_empty()
             && self.edges.is_empty()
@@ -161,6 +164,7 @@ pub struct Painter<'a> {
     pub(crate) gfx: &'a mut Gfx,
     pub(crate) scene: &'a mut Scene,
     pub(crate) notes: &'a mut Notes,
+    pub(crate) layout: Option<(&'a crate::layout::Layout<crate::tree::NodeId>, crate::layout::LayoutId)>,
     content_mask_stack: Vec<ContentMask<Pixels>>,
     text_style_stack: Vec<TextStyleRefinement>,
     element_opacity: f32,
@@ -222,7 +226,21 @@ impl<'a> Painter<'a> {
         opacity: f32,
         text_style: Vec<TextStyleRefinement>,
     ) -> Self {
-        Painter { gfx, scene, notes, content_mask_stack: Vec::new(), text_style_stack: text_style, element_opacity: opacity, display_p3: false, visible, state, shift: Point::default(), moment: std::time::Duration::ZERO, lineage: Vec::new() }
+        Painter {
+            gfx,
+            scene,
+            notes,
+            layout: None,
+            content_mask_stack: Vec::new(),
+            text_style_stack: text_style,
+            element_opacity: opacity,
+            display_p3: false,
+            visible,
+            state,
+            shift: Point::default(),
+            moment: std::time::Duration::ZERO,
+            lineage: Vec::new(),
+        }
     }
 
     /// What the element being painted keeps from one drawing to the
@@ -237,6 +255,17 @@ impl<'a> Painter<'a> {
     /// Device pixels to a point on the window's display.
     pub fn scale_factor(&self) -> f32 {
         self.gfx.scale_factor
+    }
+
+    /// The canvas's left padding in points, rounded as layout placed it.
+    /// Use this to line up a painted label with a child in another row.
+    /// A change in the rounded inset redraws the canvas even if its
+    /// outer edges stay on the same pixels.
+    pub fn left_padding(&mut self) -> Pixels {
+        let Some((layout, id)) = self.layout else { return px(0.) };
+        let inset = layout.left_padding(id);
+        self.notes.left_padding = Some(inset);
+        px(inset / self.scale_factor())
     }
 
     /// The size of a rem, in points.

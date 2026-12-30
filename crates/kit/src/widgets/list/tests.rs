@@ -28,11 +28,8 @@ fn a_cell_is_where_its_column_is_shown() {
     let b = model.cell_bounds(&columns, 2, 1);
     assert_eq!((b.left(), b.top(), b.size.width, b.size.height), (px(220.0), px(2.0 * row), px(80.0), px(row)));
     // Moved first and widened by the person: Name follows it.
-    {
-        let mut m = model.0.borrow_mut();
-        m.order = vec!["Size".into(), "Name".into(), "Kind".into()];
-        m.widths.insert("Size".into(), 100.0);
-    }
+    model.set_column_order(&columns, &[1, 0, 2]);
+    model.0.borrow_mut().widths.insert(column_key(&columns, 1), 100.0);
     let b = model.cell_bounds(&columns, 0, 0);
     assert_eq!((b.left(), b.top(), b.size.width), (px(100.0), px(0.0), px(220.0)));
 }

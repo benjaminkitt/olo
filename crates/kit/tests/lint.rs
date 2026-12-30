@@ -3007,6 +3007,7 @@ fn ui_lint_a_menu_is_reviewed_when_asked_and_only_then() {
 #[derive(Default)]
 struct TakesFiles {
     got: Vec<std::path::PathBuf>,
+    moved: bool,
 }
 
 impl View for TakesFiles {
@@ -3014,8 +3015,10 @@ impl View for TakesFiles {
 
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {
         use olo_kit::InteractiveElement as _;
-        let takes = div().w(px(100.0)).h_full().on_drop(cx.listener(|v: &mut TakesFiles, paths: &olo_kit::ExternalPaths, _| v.got.extend(paths.paths().iter().cloned())));
-        div().size_full().flex().flex_row().child(takes).child(div().w(px(100.0)).h_full())
+        let takes = div().id("files").w(px(100.0)).h_full().on_drop(cx.listener(|v: &mut TakesFiles, paths: &olo_kit::ExternalPaths, _| v.got.extend(paths.paths().iter().cloned())));
+        let other = div().id("other").w(px(100.0)).h_full();
+        let row = div().size_full().flex().flex_row();
+        if self.moved { row.child(other.on_drop(|_, _| panic!("the next receiver got the previous drop"))).child(takes) } else { row.child(takes).child(other) }
     }
 }
 
@@ -3052,24 +3055,29 @@ fn ui_lint_a_picture_dropped_by_its_contents_is_handed_over_as_a_file() {
     let drop_at = |x: f32| {
         let at = point(px(x), px(50.0));
         let types = vec!["text/x-moz-url".to_owned(), "application/octet-stream;name=\"sun.png\"".to_owned(), "text/html".to_owned(), "text/plain;charset=utf-8".to_owned()];
-        let events = [
-            FileDropEvent::Offered { offer: DropOffer { types, copy: true, ..Default::default() }, position: at },
-            FileDropEvent::Entered { position: at, paths: Default::default() },
-            FileDropEvent::Pending { position: at },
-            FileDropEvent::Contents { position: at, name: "sun.png".into(), data: PICTURE.to_vec() },
-        ];
-        for event in events {
-            let told = ask(&window, move |_, cx| cx.headless_drop(event));
-            told.recv_timeout(std::time::Duration::from_secs(10)).expect("the window is told it");
+        let (released, send) = FileDropEvent::receiving(at, "sun.png".into());
+        let offer = DropOffer { types, copy: true, ..Default::default() };
+        for event in [FileDropEvent::Offered { offer, position: at }, FileDropEvent::Pending { position: at }, released] {
+            ask(&window, move |_, cx| cx.headless_drop(event)).recv_timeout(std::time::Duration::from_secs(10)).expect("drag queued");
         }
-        ask(&window, |_, _| ());
+        assert!(ask(&window, |_, cx| cx.drop_offer().is_none()), "the drag waited for the picture's bytes");
+        send
     };
     // Where nothing takes files: nothing saved, nothing handed over.
-    drop_at(150.0);
+    assert!(drop_at(150.0).send(PICTURE.to_vec().into()).is_err());
     assert!(ask(&window, |v, _| v.got.is_empty()), "handed a file where nothing takes files");
     assert!(std::fs::read_dir(&dropped).map_or(true, |mut d| d.next().is_none()), "saved where nothing takes files");
-    // On what takes files: handed over once it's saved (on a worker), as a file.
-    drop_at(50.0);
+    // The bar changes places before the source sends the picture.
+    // By then another picture is over the new receiver.
+    let send = drop_at(50.0);
+    ask(&window, |v, cx| {
+        v.moved = true;
+        cx.invalidate();
+    });
+    let offer = DropOffer { types: vec![r#"application/octet-stream;name="moon.png""#.into()], copy: true, ..Default::default() };
+    let event = FileDropEvent::Offered { offer, position: point(px(50.), px(50.)) };
+    ask(&window, move |_, cx| cx.headless_drop(event)).recv_timeout(std::time::Duration::from_secs(10)).expect("second drag queued");
+    send.send(PICTURE.to_vec().into()).expect("the original receiver still takes the picture");
     let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
     let got = loop {
         let got = ask(&window, |v, _| v.got.clone());
@@ -3081,6 +3089,7 @@ fn ui_lint_a_picture_dropped_by_its_contents_is_handed_over_as_a_file() {
     assert_eq!(got.len(), 1, "handed {got:?}");
     assert!(got[0].starts_with(&dropped) && got[0].file_name().is_some_and(|n| n == "sun.png"), "handed {got:?}");
     assert_eq!(std::fs::read(&got[0]).expect("the file handed over"), PICTURE);
+    assert!(ask(&window, |_, cx| cx.drop_offer().is_some_and(|o| o.has(r#"application/octet-stream;name="moon.png""#))), "the first picture ended the second drag");
     window.close();
 }
 

@@ -2708,7 +2708,7 @@ impl PlatformWindow for WaylandWindow {
         }
     }
 
-    fn set_drop_accept(&self, accept: Option<crate::DropAccept>) {
+    fn set_drop_accept(&self, accept: Option<crate::platform::DropTarget>) {
         let (client, surface) = {
             let state = self.borrow();
             (state.client.clone(), state.surface.id())

@@ -2031,7 +2031,12 @@ impl MenuPopup {
             }
             "left" if self.parent_menu.is_none() && self.bar_root.is_some() => self.step_bar(-1, cx),
             "left" | "escape" => {
-                self.close(cx);
+                if self.parent_menu.is_some() && !e.is_held && !e.keystroke.modifiers.modified() {
+                    self.close_sub(cx);
+                    cx.close_submenu();
+                } else {
+                    self.close(cx);
+                }
                 return;
             }
             "enter" | "space" => {
@@ -4078,6 +4083,92 @@ mod tests {
     /// been taken.
     fn asked<V: View, R: Send + 'static>(window: &olo_interface::WindowHandle<V>, f: impl FnOnce(&mut WindowCx) -> R + Send + 'static) -> R {
         crate::lint::on(window, f).expect("the window answers")
+    }
+
+    #[test]
+    fn queued_escapes_close_one_menu_each_and_stop_before_the_document() {
+        struct Document(olo_interface::FocusHandle, std::sync::mpsc::Sender<String>);
+        impl View for Document {
+            type Message = ();
+
+            fn body(&mut self, cx: &mut Cx<Self>) -> Element {
+                div().size_full().track_focus(&self.0).on_key_down(cx.listener(|doc: &mut Self, e: &KeyDownEvent, _| {
+                    doc.1.send(e.keystroke.key.clone()).unwrap();
+                }))
+            }
+        }
+
+        let _lint = crate::lint::Lint::new();
+        let (send, heard) = std::sync::mpsc::channel();
+        let document = send.clone();
+        let window = crate::open_window(crate::WindowOptions::new("Document", 320., 180.), move |cx| {
+            let focus = olo_interface::FocusHandle::new();
+            focus.focus(cx);
+            Document(focus, document)
+        });
+        crate::lint::drawn(&window, |_| ());
+        let open = || {
+            let choose = send.clone();
+            asked(&window, move |cx| {
+                let menu = Menu::new("View").submenu(Menu::new("Look").item("Light", "light"));
+                context_menu(cx, menu, Point::default(), move |id, _| choose.send(id.to_owned()).unwrap()).unwrap();
+            });
+            press(&window, &["down", "right"]);
+            assert_eq!(asked(&window, |cx| open_menus(cx).len()), 2);
+        };
+        const CASES: &[(&[&str], usize)] = &[(&["escape"], 1), (&["escape", "escape"], 0), (&["left", "escape"], 0), (&["escape", "escape", "escape"], 0)];
+        for &(keys, left) in CASES {
+            open();
+            // The display can have sent every press and release to the
+            // child before the looper takes the first one.
+            in_menu(&window, move |menu, cx| {
+                menu.sub
+                    .unwrap()
+                    .1
+                    .with(cx, |child| {
+                        for name in keys {
+                            child.headless_key(name).recv_timeout(HANG_GUARD).unwrap();
+                        }
+                    })
+                    .unwrap();
+            })
+            .unwrap();
+            assert_eq!(asked(&window, |cx| open_menus(cx).len()), left, "{keys:?}");
+            assert!(heard.try_recv().is_err(), "the menu chose a command or passed a key to the document");
+            asked(&window, put_away);
+        }
+
+        // A held key must not dismiss another level. A fresh press
+        // already sent to an old child cannot dismiss its replacement.
+        for reopen in [false, true] {
+            open();
+            in_menu(&window, move |menu, cx| {
+                let parent = LocalWindow::<MenuPopup>::of(cx).handle(cx);
+                menu.sub
+                    .unwrap()
+                    .1
+                    .with(cx, |child| {
+                        child.headless_key("escape").recv_timeout(HANG_GUARD).unwrap();
+                        if reopen {
+                            parent.update(|menu, cx| menu.enter_submenu(0, cx));
+                            child.headless_key("escape").recv_timeout(HANG_GUARD).unwrap();
+                        } else {
+                            let held = KeyDownEvent { is_held: true, ..key("escape") };
+                            child.headless_key_event(held).recv_timeout(HANG_GUARD).unwrap();
+                            child.headless_key("enter").recv_timeout(HANG_GUARD).unwrap();
+                        }
+                    })
+                    .unwrap();
+            })
+            .unwrap();
+            assert_eq!(asked(&window, |cx| open_menus(cx).len()), if reopen { 2 } else { 1 });
+            assert!(heard.try_recv().is_err());
+            asked(&window, put_away);
+        }
+        asked(&window, |cx| cx.headless_key("escape")).recv_timeout(HANG_GUARD).unwrap();
+        asked(&window, |_| ());
+        assert_eq!(heard.try_recv().unwrap(), "escape");
+        window.close();
     }
 
     #[test]

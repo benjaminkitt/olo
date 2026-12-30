@@ -101,6 +101,11 @@ impl<C: Copy> Layout<C> {
             .expect(EXPECT_MESSAGE);
     }
 
+    /// Layout rounds both edges of the padding in window coordinates.
+    pub(crate) fn left_padding(&self, id: LayoutId) -> f32 {
+        self.taffy.layout(id).expect(EXPECT_MESSAGE).padding.left
+    }
+
     /// Where a node is in what holds it, and its size and its content's,
     /// in points.
     pub(crate) fn placed(&self, id: LayoutId, scale_factor: f32) -> (Bounds<Pixels>, Size<Pixels>) {

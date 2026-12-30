@@ -69,7 +69,10 @@ impl View for Holder {
     fn body(&mut self, _: &mut Cx<Self>) -> Element {
         let page = div().child(&self.field);
         let page = if self.hidden { page.invisible() } else { page };
-        let well = self.well.as_ref().map(|well| div().w(px(80.0)).h(px(24.0)).track_focus(well));
+        let well = self.well.as_ref().map(|well| {
+            let control = div().w(px(80.)).h(px(24.)).track_focus(well);
+            if self.hidden { control.invisible() } else { control }
+        });
         div().size_full().flex().flex_col().child(div().w(px(80.0)).h(px(24.0)).track_focus(&self.fallback)).child(page).children(well).child(format!("Line {}", self.line)).into_element()
     }
 }
@@ -184,8 +187,14 @@ fn a_view_turned_off_waits_for_the_keyboard_without_being_made_again() {
         Holder { fallback, field: cx.new_view(|_| Field { on: false, bodies: counted }), hidden: false, well: None, line: 0 }
     });
     assert!(step(&window, &bodies, |_, _| {}).fallback, "nothing has the keyboard while the well isn't there");
-    let there = step(&window, &bodies, move |holder, cx| {
+    let hidden = step(&window, &bodies, move |holder, cx| {
         holder.well = Some(well);
+        holder.hidden = true;
+        cx.invalidate();
+    });
+    assert!(hidden.fallback, "the hidden well took the keyboard before it was shown");
+    let there = step(&window, &bodies, |holder, cx| {
+        holder.hidden = false;
         cx.invalidate();
     });
     assert!(!there.fallback, "the fallback kept the keyboard the well had asked for: {there:?}");

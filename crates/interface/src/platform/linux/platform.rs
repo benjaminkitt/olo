@@ -1,10 +1,5 @@
 use std::{env, rc::Rc, sync::Arc};
-use std::{
-    ffi::OsString,
-    fs::File,
-    io::Read as _,
-    os::fd::{AsRawFd, FromRawFd},
-};
+use std::{ffi::OsString, io::Read as _};
 
 use async_task::Runnable;
 use calloop::{LoopSignal, channel::Channel};
@@ -178,10 +173,9 @@ pub(super) fn get_xkb_compose_state(cx: &xkb::Context) -> Option<xkb::compose::S
     state
 }
 
-pub(super) unsafe fn read_fd(mut fd: filedescriptor::FileDescriptor) -> Result<Vec<u8>> {
-    let mut file = unsafe { File::from_raw_fd(fd.as_raw_fd()) };
+pub(super) fn read_fd(mut fd: filedescriptor::FileDescriptor) -> Result<Vec<u8>> {
     let mut buffer = Vec::new();
-    file.read_to_end(&mut buffer)?;
+    fd.read_to_end(&mut buffer)?;
     Ok(buffer)
 }
 

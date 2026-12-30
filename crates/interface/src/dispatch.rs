@@ -201,7 +201,7 @@ impl WindowCore {
         self.window_listeners
             .iter()
             .copied()
-            .find(|id| self.nodes.get(*id).and_then(|n| n.inter.as_ref()).is_some_and(|i| i.default_key && !i.disabled) && self.is_attached(*id) && !self.local_return(*id))
+            .find(|id| self.nodes.get(*id).and_then(|n| n.inter.as_ref()).is_some_and(|i| i.default_key && !i.disabled) && self.is_shown(*id) && !self.local_return(*id))
     }
 
     /// The path from the window's root down to a node.
@@ -459,36 +459,16 @@ impl WindowCx<'_> {
                 self.ask_drop();
             }
             FileDropEvent::Submit { position } => {
-                self.core.mouse = position;
-                self.update_hover();
-                self.end_drop();
-                let Some(paths) = self.core.dropping.take() else { return };
-                self.hand_files(self.core.hovered.clone(), &paths);
+                let target = self.end_file_drop(position);
+                if let (Some(id), Some(paths)) = (target, self.core.dropping.take()) {
+                    self.hand_files(id, &paths);
+                }
             }
-            // A file by its contents, dropped where the view didn't take
-            // it: saved on a worker for what takes files there, and
-            // handed to what takes them where it was dropped once it is
-            // (`crate::dropped`). Nothing is saved for nobody.
             FileDropEvent::Contents { position, name, data } => {
-                self.core.mouse = position;
-                self.update_hover();
-                self.end_drop();
-                self.core.dropping = None;
-                if self.file_taker(&self.core.hovered).is_none() {
-                    return;
-                }
-                let (looper, window) = (self.looper.handle(), self.core.id);
-                let saving = std::thread::Builder::new().name("olo-drop-save".into()).spawn(move || match crate::dropped::save(&name, &data) {
-                    Ok(path) => {
-                        let _ = looper.post(move |looper| {
-                            crate::window::with_window(looper, window, |cx| cx.hand_files(cx.core.nodes_at(position), &[path].into_iter().collect()));
-                        });
-                    }
-                    Err(err) => log::warn!("a file dropped by its contents, “{name}”, couldn't be saved: {err}"),
-                });
-                if let Err(err) = saving {
-                    log::warn!("a file dropped by its contents couldn't be saved: {err}");
-                }
+                self.receive_contents(position, name, async move { Some(std::sync::Arc::new(data)) });
+            }
+            FileDropEvent::Receiving { position, name, data } => {
+                self.receive_contents(position, name, async move { data.await.ok() });
             }
             FileDropEvent::Exited => {
                 self.core.dropping = None;
@@ -498,6 +478,7 @@ impl WindowCx<'_> {
             // What's dragged over it, whatever it is: the window's own
             // view says where it would take it (`View::drop_over`).
             FileDropEvent::Offered { offer, position } => {
+                self.core.dropping = None;
                 self.core.drop_offer = Some(offer);
                 self.core.drop_accept_sent = None;
                 self.core.mouse = position;
@@ -519,10 +500,52 @@ impl WindowCx<'_> {
         under.iter().copied().find(|id| self.core.nodes.get(*id).and_then(|n| n.inter.as_ref()).is_some_and(|i| !i.disabled && !i.file_drop.is_empty()))
     }
 
-    /// `paths` handed to the topmost of `under` that takes files, and to
-    /// nothing under it.
-    fn hand_files(&mut self, under: Vec<NodeId>, paths: &crate::ExternalPaths) {
-        let Some(id) = self.file_taker(&under) else { return };
+    /// The drag ends on release. Clear the receiver's outline even if
+    /// saving the file fails or the receiver declines it.
+    fn end_file_drop(&mut self, position: Point<Pixels>) -> Option<NodeId> {
+        self.core.mouse = position;
+        self.update_hover();
+        let target = self.file_taker(&self.core.hovered);
+        // A release can follow a refusal before the source hears it.
+        let refused = self.core.drop_accept_sent == Some(None);
+        self.end_drop();
+        if let Some(id) = target {
+            self.core.hovered.retain(|&over| over != id);
+            self.set_hovered(id, false);
+        }
+        target.filter(|_| !refused)
+    }
+
+    /// Remember which control took the drop before waiting for the source
+    /// to write its bytes. The pointer may already be on another control
+    /// by the time the cache has a file to hand over.
+    fn receive_contents(&mut self, position: Point<Pixels>, name: String, data: impl std::future::Future<Output = Option<std::sync::Arc<Vec<u8>>>> + 'static) {
+        self.core.dropping = None;
+        let Some(id) = self.end_file_drop(position) else { return };
+        let (looper, window) = (self.looper.handle(), self.core.id);
+        self.looper
+            .spawn_local(async move {
+                let Some(data) = data.await else { return };
+                let saving = std::thread::Builder::new().name("olo-drop-save".into()).spawn(move || match crate::dropped::save(&name, &data) {
+                    Ok(path) => {
+                        let _ = looper.post(move |looper| {
+                            crate::window::with_window(looper, window, |cx| {
+                                if cx.core.is_shown(id) && cx.file_taker(&[id]) == Some(id) {
+                                    cx.hand_files(id, &[path].into_iter().collect());
+                                }
+                            });
+                        });
+                    }
+                    Err(err) => log::warn!("a file dropped by its contents, “{name}”, couldn't be saved: {err}"),
+                });
+                if let Err(err) = saving {
+                    log::warn!("a file dropped by its contents couldn't be saved: {err}");
+                }
+            })
+            .detach();
+    }
+
+    fn hand_files(&mut self, id: NodeId, paths: &crate::ExternalPaths) {
         let listeners: SmallVec<[Listener<crate::ExternalPaths>; 1]> = self.core.nodes.get(id).and_then(|n| n.inter.as_ref()).map(|i| i.file_drop.clone()).unwrap_or_default();
         self.core.current = Some(id);
         for listener in listeners {
@@ -538,7 +561,22 @@ impl WindowCx<'_> {
         let Some(offer) = self.core.drop_offer.clone() else { return };
         let Some(view) = self.core.main_view.or(self.core.root_view) else { return };
         let at = self.core.mouse;
-        let Some(accept) = self.with_any_view(view, |v, id, cx| v.takes_drops().then(|| v.drop_over(id, Some(&offer), at, cx))).flatten() else { return };
+        let Some(accept) = self.with_any_view(view, |v, id, cx| {
+            use crate::platform::DropTarget;
+            if v.takes_drops() {
+                return v.drop_over(id, Some(&offer), at, cx).map(DropTarget::View);
+            }
+            if offer.from_us || !offer.copy || cx.file_taker(&cx.core.hovered).is_none() {
+                return None;
+            }
+            if !offer.paths.is_empty() {
+                return offer.paths.iter().any(|p| v.accepts_file_drop(p)).then(|| DropTarget::Files("text/uri-list".into()));
+            }
+            let mime = offer.types.iter().find(|t| crate::dropped::named_file(t).is_some_and(|name| v.accepts_file_drop(std::path::Path::new(&name))))?;
+            Some(DropTarget::Files(mime.clone()))
+        }) else {
+            return;
+        };
         if self.core.drop_accept_sent.as_ref() != Some(&accept) {
             self.core.drop_accept_sent = Some(accept.clone());
             self.on_display(move |window| window.set_drop_accept(accept));
