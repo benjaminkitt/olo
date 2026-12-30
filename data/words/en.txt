@@ -1381,6 +1381,14 @@ Column View
 Columns
 Command
 Command Center: unlock terminal
+Search the web
+Ask AI
+Type a web search after {}
+Type a question for AI after {}
+Search the web for “{}”
+Web browser
+Ask “{}”
+Press Return to ask the model in {}
 Command Palette
 Command Suggestions
 Command execution failed.
@@ -5019,6 +5027,8 @@ Open in Google Drive
 Open in New Window
 Open in Olo Rex Client
 Open in Terminal
+Calculator
+Web
 Open in Tracker
 Open in another app: press R
 Open it to see what it and this computer’s Rex server are.
@@ -6441,6 +6451,20 @@ Start Terminal Here
 Start Test
 Start after
 Start and Stop
+Move to the start of the line
+Move to the end of the line
+Select to the start of the line
+Select to the end of the line
+Move to the start of the document
+Move to the end of the document
+Select to the start of the document
+Select to the end of the document
+Move a word back
+Move a word on
+Select a word back
+Select a word on
+Delete to the start of the line
+Delete the word before
 Start or end of the document
 Start or end of the line
 Start the Agent
@@ -8389,6 +8413,8 @@ Zoom or unzoom
 Zoom or unzoom all windows on the display
 Zoom to Fill
 Zoom to Fit
+Zoom to 75%
+Zoom to 50%
 Zoom vertically
 __pycache__, .venv, .mypy_cache, .pytest_cache, .tox
 a PIN set

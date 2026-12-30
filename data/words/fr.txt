@@ -4178,6 +4178,30 @@ Commande
 Command Center: unlock terminal
 Command Center : déverrouillez le terminal
 
+Search the web
+Rechercher sur le Web
+
+Ask AI
+Interroger l’IA
+
+Type a web search after {}
+Saisissez votre recherche Web après {}
+
+Type a question for AI after {}
+Saisissez votre question pour l’IA après {}
+
+Search the web for “{}”
+Rechercher « {} » sur le Web
+
+Web browser
+Navigateur web
+
+Ask “{}”
+Demander « {} »
+
+Press Return to ask the model in {}
+Appuyez sur Retour pour interroger le modèle choisi dans {}
+
 Command Palette
 Palette de commandes
 
@@ -15163,6 +15187,12 @@ Ouvrir dans Olo Rex Client
 Open in Terminal
 Ouvrir dans Terminal
 
+Calculator
+Calculatrice
+
+Web
+Web
+
 Open in Tracker
 Ouvrir dans Tracker
 
@@ -19438,6 +19468,48 @@ Démarrer après
 
 Start and Stop
 Démarrage et arrêt
+
+Move to the start of the line
+Aller au début de la ligne
+
+Move to the end of the line
+Aller à la fin de la ligne
+
+Select to the start of the line
+Sélectionner jusqu’au début de la ligne
+
+Select to the end of the line
+Sélectionner jusqu’à la fin de la ligne
+
+Move to the start of the document
+Aller au début du document
+
+Move to the end of the document
+Aller à la fin du document
+
+Select to the start of the document
+Sélectionner jusqu’au début du document
+
+Select to the end of the document
+Sélectionner jusqu’à la fin du document
+
+Move a word back
+Reculer d’un mot
+
+Move a word on
+Avancer d’un mot
+
+Select a word back
+Sélectionner un mot en arrière
+
+Select a word on
+Sélectionner un mot en avant
+
+Delete to the start of the line
+Supprimer jusqu’au début de la ligne
+
+Delete the word before
+Supprimer le mot précédent
 
 Start or end of the document
 Début ou fin du document
@@ -25306,6 +25378,12 @@ Zoom pour remplir
 
 Zoom to Fit
 Zoom pour ajuster
+
+Zoom to 75%
+Zoom à 75 %
+
+Zoom to 50%
+Zoom à 50 %
 
 Zoom vertically
 Zoom vertical

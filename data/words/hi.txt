@@ -4178,6 +4178,30 @@ Command
 Command Center: unlock terminal
 Command Center: टर्मिनल अनलॉक करें
 
+Search the web
+वेब पर खोजें
+
+Ask AI
+AI से पूछें
+
+Type a web search after {}
+{} के बाद वेब पर खोजने के लिए शब्द लिखें
+
+Type a question for AI after {}
+{} के बाद AI के लिए सवाल लिखें
+
+Search the web for “{}”
+वेब पर “{}” खोजें
+
+Web browser
+वेब ब्राउज़र
+
+Ask “{}”
+“{}” पूछें
+
+Press Return to ask the model in {}
+{} में चुने गए मॉडल से पूछने के लिए Return दबाएँ
+
 Command Palette
 कमांड पैलेट
 
@@ -15163,6 +15187,12 @@ Olo Rex Client में खोलें
 Open in Terminal
 Terminal में खोलें
 
+Calculator
+कैलकुलेटर
+
+Web
+वेब
+
 Open in Tracker
 Tracker में खोलें
 
@@ -19438,6 +19468,48 @@ Start after
 
 Start and Stop
 शुरू और बंद
+
+Move to the start of the line
+पंक्ति की शुरुआत में जाएँ
+
+Move to the end of the line
+पंक्ति के अंत में जाएँ
+
+Select to the start of the line
+पंक्ति की शुरुआत तक चुनें
+
+Select to the end of the line
+पंक्ति के अंत तक चुनें
+
+Move to the start of the document
+दस्तावेज़ की शुरुआत में जाएँ
+
+Move to the end of the document
+दस्तावेज़ के अंत में जाएँ
+
+Select to the start of the document
+दस्तावेज़ की शुरुआत तक चुनें
+
+Select to the end of the document
+दस्तावेज़ के अंत तक चुनें
+
+Move a word back
+एक शब्द पीछे जाएँ
+
+Move a word on
+एक शब्द आगे जाएँ
+
+Select a word back
+एक शब्द पीछे तक चुनें
+
+Select a word on
+एक शब्द आगे तक चुनें
+
+Delete to the start of the line
+पंक्ति की शुरुआत तक मिटाएँ
+
+Delete the word before
+पिछला शब्द मिटाएँ
 
 Start or end of the document
 दस्तावेज़ की शुरुआत या अंत
@@ -25306,6 +25378,12 @@ Zoom to Fill
 
 Zoom to Fit
 फ़िट होने तक ज़ूम करें
+
+Zoom to 75%
+75% पर ज़ूम करें
+
+Zoom to 50%
+50% पर ज़ूम करें
 
 Zoom vertically
 लंबवत ज़ूम करें

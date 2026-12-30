@@ -4150,6 +4150,30 @@ Command
 Command Center: unlock terminal
 Command Center：解鎖終端機
 
+Search the web
+搜尋網頁
+
+Ask AI
+詢問 AI
+
+Type a web search after {}
+在 {} 後輸入網頁搜尋詞
+
+Type a question for AI after {}
+在 {} 後輸入要問 AI 的問題
+
+Search the web for “{}”
+在網路上搜尋「{}」
+
+Web browser
+網頁瀏覽器
+
+Ask “{}”
+詢問「{}」
+
+Press Return to ask the model in {}
+按 Return 鍵詢問在「{}」中選取的模型
+
 Command Palette
 指令面板
 
@@ -15064,6 +15088,12 @@ Open in Olo Rex Client
 Open in Terminal
 在 Terminal 中開啟
 
+Calculator
+計算機
+
+Web
+網頁
+
 Open in Tracker
 在 Tracker 中開啟
 
@@ -19329,6 +19359,48 @@ Start after
 
 Start and Stop
 啟動和停止
+
+Move to the start of the line
+移至行首
+
+Move to the end of the line
+移至行尾
+
+Select to the start of the line
+選取至行首
+
+Select to the end of the line
+選取至行尾
+
+Move to the start of the document
+移至文件開頭
+
+Move to the end of the document
+移至文件結尾
+
+Select to the start of the document
+選取至文件開頭
+
+Select to the end of the document
+選取至文件結尾
+
+Move a word back
+移至上一個字詞
+
+Move a word on
+移至下一個字詞
+
+Select a word back
+向左選取一個字詞
+
+Select a word on
+向右選取一個字詞
+
+Delete to the start of the line
+刪除至行首
+
+Delete the word before
+刪除上一個字詞
 
 Start or end of the document
 文件開頭或結尾
@@ -25173,6 +25245,12 @@ Zoom to Fill
 
 Zoom to Fit
 縮放以適應大小
+
+Zoom to 75%
+縮放至 75%
+
+Zoom to 50%
+縮放至 50%
 
 Zoom vertically
 垂直縮放

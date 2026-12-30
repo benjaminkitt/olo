@@ -4150,6 +4150,30 @@ Command
 Command Center: unlock terminal
 Command Center: 터미널 잠금 해제
 
+Search the web
+웹 검색
+
+Ask AI
+AI에 질문
+
+Type a web search after {}
+{} 뒤에 웹 검색어 입력
+
+Type a question for AI after {}
+{} 뒤에 AI에 할 질문 입력
+
+Search the web for “{}”
+웹에서 ‘{}’ 검색
+
+Web browser
+웹 브라우저
+
+Ask “{}”
+‘{}’ 질문하기
+
+Press Return to ask the model in {}
+Return을 눌러 {}에서 선택한 모델에 질문
+
 Command Palette
 명령 팔레트
 
@@ -15064,6 +15088,12 @@ Olo Rex Client에서 열기
 Open in Terminal
 Terminal에서 열기
 
+Calculator
+계산기
+
+Web
+웹
+
 Open in Tracker
 Tracker에서 열기
 
@@ -19329,6 +19359,48 @@ Start after
 
 Start and Stop
 시작과 중지
+
+Move to the start of the line
+줄의 처음으로 이동
+
+Move to the end of the line
+줄의 끝으로 이동
+
+Select to the start of the line
+줄의 처음까지 선택
+
+Select to the end of the line
+줄의 끝까지 선택
+
+Move to the start of the document
+문서의 처음으로 이동
+
+Move to the end of the document
+문서의 끝으로 이동
+
+Select to the start of the document
+문서의 처음까지 선택
+
+Select to the end of the document
+문서의 끝까지 선택
+
+Move a word back
+한 단어 뒤로 이동
+
+Move a word on
+한 단어 앞으로 이동
+
+Select a word back
+한 단어 뒤로 선택
+
+Select a word on
+한 단어 앞으로 선택
+
+Delete to the start of the line
+줄의 처음까지 삭제
+
+Delete the word before
+이전 단어 삭제
 
 Start or end of the document
 문서의 처음 또는 끝
@@ -25173,6 +25245,12 @@ Zoom to Fill
 
 Zoom to Fit
 화면에 맞춤
+
+Zoom to 75%
+75%로 확대/축소
+
+Zoom to 50%
+50%로 확대/축소
 
 Zoom vertically
 세로로 확대

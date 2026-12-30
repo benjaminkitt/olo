@@ -4178,6 +4178,30 @@ Befehl
 Command Center: unlock terminal
 Command Center: Terminal entsperren
 
+Search the web
+Im Web suchen
+
+Ask AI
+KI fragen
+
+Type a web search after {}
+Suchbegriff für das Web nach {} eingeben
+
+Type a question for AI after {}
+Frage an die KI nach {} eingeben
+
+Search the web for “{}”
+Im Web nach „{}“ suchen
+
+Web browser
+Webbrowser
+
+Ask “{}”
+„{}“ fragen
+
+Press Return to ask the model in {}
+Mit Return das Modell aus {} fragen
+
 Command Palette
 Befehlspalette
 
@@ -15163,6 +15187,12 @@ In Olo Rex Client öffnen
 Open in Terminal
 Im Terminal öffnen
 
+Calculator
+Rechner
+
+Web
+Web
+
 Open in Tracker
 In Tracker öffnen
 
@@ -19438,6 +19468,48 @@ Starten nach
 
 Start and Stop
 Start und Stopp
+
+Move to the start of the line
+Zum Zeilenanfang gehen
+
+Move to the end of the line
+Zum Zeilenende gehen
+
+Select to the start of the line
+Bis zum Zeilenanfang auswählen
+
+Select to the end of the line
+Bis zum Zeilenende auswählen
+
+Move to the start of the document
+Zum Dokumentanfang gehen
+
+Move to the end of the document
+Zum Dokumentende gehen
+
+Select to the start of the document
+Bis zum Dokumentanfang auswählen
+
+Select to the end of the document
+Bis zum Dokumentende auswählen
+
+Move a word back
+Ein Wort zurückgehen
+
+Move a word on
+Ein Wort vorgehen
+
+Select a word back
+Ein Wort rückwärts auswählen
+
+Select a word on
+Ein Wort vorwärts auswählen
+
+Delete to the start of the line
+Bis zum Zeilenanfang löschen
+
+Delete the word before
+Vorheriges Wort löschen
 
 Start or end of the document
 Dokumentanfang oder -ende
@@ -25306,6 +25378,12 @@ Füllend zoomen
 
 Zoom to Fit
 Passend zoomen
+
+Zoom to 75%
+Auf 75 % zoomen
+
+Zoom to 50%
+Auf 50 % zoomen
 
 Zoom vertically
 Vertikal zoomen

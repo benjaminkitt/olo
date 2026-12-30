@@ -4178,6 +4178,30 @@ Opdracht
 Command Center: unlock terminal
 Command Center: ontgrendel terminal
 
+Search the web
+Zoeken op het web
+
+Ask AI
+AI vragen
+
+Type a web search after {}
+Typ na {} een zoekopdracht voor het web
+
+Type a question for AI after {}
+Typ na {} een vraag voor AI
+
+Search the web for “{}”
+Op het web zoeken naar ‘{}’
+
+Web browser
+Webbrowser
+
+Ask “{}”
+‘{}’ vragen
+
+Press Return to ask the model in {}
+Druk op Return om het model uit {} te vragen
+
 Command Palette
 Opdrachtenpalet
 
@@ -15163,6 +15187,12 @@ In Olo Rex Client openen
 Open in Terminal
 In Terminal openen
 
+Calculator
+Rekenmachine
+
+Web
+Web
+
 Open in Tracker
 In Tracker openen
 
@@ -19438,6 +19468,48 @@ Starten na
 
 Start and Stop
 Starten en stoppen
+
+Move to the start of the line
+Naar het begin van de regel gaan
+
+Move to the end of the line
+Naar het einde van de regel gaan
+
+Select to the start of the line
+Selecteren tot het begin van de regel
+
+Select to the end of the line
+Selecteren tot het einde van de regel
+
+Move to the start of the document
+Naar het begin van het document gaan
+
+Move to the end of the document
+Naar het einde van het document gaan
+
+Select to the start of the document
+Selecteren tot het begin van het document
+
+Select to the end of the document
+Selecteren tot het einde van het document
+
+Move a word back
+Een woord teruggaan
+
+Move a word on
+Een woord vooruitgaan
+
+Select a word back
+Een woord terug selecteren
+
+Select a word on
+Een woord vooruit selecteren
+
+Delete to the start of the line
+Wissen tot het begin van de regel
+
+Delete the word before
+Vorig woord wissen
 
 Start or end of the document
 Begin of einde van het document
@@ -25306,6 +25378,12 @@ Vergroten om te vullen
 
 Zoom to Fit
 Passend maken
+
+Zoom to 75%
+Zoomen naar 75%
+
+Zoom to 50%
+Zoomen naar 50%
 
 Zoom vertically
 Verticaal zoomen

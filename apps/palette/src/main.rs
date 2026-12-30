@@ -354,7 +354,7 @@ impl Hub {
             Found::Context { front, items } => {
                 if std::mem::take(&mut self.opening) {
                     let shared = self.shared.clone();
-                    self.win = Some(olo_kit::open_window(overlay("Command Palette", "palette", None), move |cx| Palette::new(shared, front, items, cx)));
+                    self.win = Some(olo_kit::open_window(overlay(olo_kit::words::tr("Command Palette"), "palette", None), move |cx| Palette::new(shared, front, items, cx)));
                 }
             }
             found => {
@@ -470,6 +470,10 @@ enum Msg {
     Typed(u64, Option<Item>),
 }
 
+fn web_search(query: &str) -> Item {
+    Item::new(Kind::Web, olo_kit::tr!("Search the web for “{}”", query), Action::Search(query.to_owned())).icon("browser").subtitle(olo_kit::words::tr("Web browser"))
+}
+
 /// The slash commands: what's typed, what it does, its icon.
 const SLASH: [(&str, &str, &str); 2] = [("/ws", "Search the web", "browser"), ("/ask", "Ask AI", "ai")];
 
@@ -484,16 +488,20 @@ fn slash(query: &str) -> Option<Vec<Item>> {
     let (word, rest) = q.split_once(char::is_whitespace).map_or((q, ""), |(w, r)| (w, r.trim()));
     let command = SLASH.iter().find(|(c, ..)| *c == word);
     match command {
-        Some(("/ws", ..)) if !rest.is_empty() => Some(vec![Item::new(Kind::Web, format!("Search the web for “{rest}”"), Action::Search(rest.to_owned())).icon("browser").subtitle("Web browser")]),
+        Some(("/ws", ..)) if !rest.is_empty() => Some(vec![web_search(rest)]),
         Some(("/ask", ..)) if !rest.is_empty() => {
-            Some(vec![Item::new(Kind::Command, format!("Ask: “{rest}”"), Action::Ask(rest.to_owned())).icon("ai").subtitle("Return asks the model in Preferences ▸ AI")])
+            let panel = olo_kit::words::menu_path(&["Preferences", "AI"]);
+            Some(vec![Item::new(Kind::Command, olo_kit::tr!("Ask “{}”", rest), Action::Ask(rest.to_owned())).icon("ai").subtitle(olo_kit::tr!("Press Return to ask the model in {}", panel))])
         }
-        Some((c, what, icon)) => Some(vec![Item::new(Kind::Command, format!("{c} …"), Action::Fill(format!("{c} "))).icon(*icon).subtitle(format!("{what}: type what after it"))]),
+        Some((c, _, icon)) => {
+            let hint = if *c == "/ws" { olo_kit::tr!("Type a web search after {}", c) } else { olo_kit::tr!("Type a question for AI after {}", c) };
+            Some(vec![Item::new(Kind::Command, format!("{c} …"), Action::Fill(format!("{c} "))).icon(*icon).subtitle(hint)])
+        }
         None if rest.is_empty() && !word[1..].contains('/') => {
             let found: Vec<Item> = SLASH
                 .iter()
                 .filter(|(c, ..)| c.starts_with(word))
-                .map(|(c, what, icon)| Item::new(Kind::Command, c.to_string(), Action::Fill(format!("{c} "))).icon(*icon).subtitle(what.to_string()))
+                .map(|(c, what, icon)| Item::new(Kind::Command, c.to_string(), Action::Fill(format!("{c} "))).icon(*icon).subtitle(olo_kit::words::tr(what)))
                 .collect();
             (!found.is_empty()).then_some(found)
         }
@@ -693,8 +701,7 @@ impl Palette {
                 features.push(rows.get(n).copied());
             }
             if self.scope == Scope::Olo {
-                let q = query.trim().to_owned();
-                scored.push((i32::MIN, Item::new(Kind::Web, format!("Search the web for “{q}”"), Action::Search(q)).icon("browser").subtitle("Web browser")));
+                scored.push((i32::MIN, web_search(query.trim())));
                 features.push(None);
             }
         }
@@ -1137,7 +1144,7 @@ impl Palette {
             let detail_y = mid + px((style::PLAIN_SIZE - style::DETAIL_SIZE) * style::CAP_HEIGHT / 2.0);
             // Right side: the kind (on the subtitle's line), and keys
             // before it.
-            let label = if is_selected && self.command && matches!(item.action, Action::Open(_)) { tracker::LABEL } else { item.kind.label() };
+            let label = olo_kit::words::tr(if is_selected && self.command && matches!(item.action, Action::Open(_)) { tracker::LABEL } else { item.kind.label() });
             let small = style::ui_font(FontWeight::NORMAL);
             let kind = style::label(g, r.right() - px(8.0), detail_y, style::Align::Right, label, style::DETAIL_SIZE, small.clone(), dim);
             let mut right = kind.left() - px(m::SPACING);

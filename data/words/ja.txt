@@ -4150,6 +4150,30 @@ Command
 Command Center: unlock terminal
 Command Center：ターミナルのロックを解除
 
+Search the web
+ウェブを検索
+
+Ask AI
+AIに質問
+
+Type a web search after {}
+{} の後にウェブの検索語を入力
+
+Type a question for AI after {}
+{} の後にAIへの質問を入力
+
+Search the web for “{}”
+「{}」をウェブで検索
+
+Web browser
+ウェブブラウザー
+
+Ask “{}”
+「{}」と質問
+
+Press Return to ask the model in {}
+Returnで{}のモデルに質問
+
 Command Palette
 コマンドパレット
 
@@ -15064,6 +15088,12 @@ Olo Rex Clientで開く
 Open in Terminal
 Terminalで開く
 
+Calculator
+電卓
+
+Web
+ウェブ
+
 Open in Tracker
 Trackerで開く
 
@@ -19329,6 +19359,48 @@ Start after
 
 Start and Stop
 開始と停止
+
+Move to the start of the line
+行の先頭に移動
+
+Move to the end of the line
+行の末尾に移動
+
+Select to the start of the line
+行の先頭まで選択
+
+Select to the end of the line
+行の末尾まで選択
+
+Move to the start of the document
+書類の先頭に移動
+
+Move to the end of the document
+書類の末尾に移動
+
+Select to the start of the document
+書類の先頭まで選択
+
+Select to the end of the document
+書類の末尾まで選択
+
+Move a word back
+1単語前に移動
+
+Move a word on
+1単語後に移動
+
+Select a word back
+1単語前まで選択
+
+Select a word on
+1単語後まで選択
+
+Delete to the start of the line
+行の先頭まで削除
+
+Delete the word before
+前の単語を削除
 
 Start or end of the document
 書類の先頭または末尾
@@ -25173,6 +25245,12 @@ Zoom to Fill
 
 Zoom to Fit
 画面に合わせる
+
+Zoom to 75%
+75%にズーム
+
+Zoom to 50%
+50%にズーム
 
 Zoom vertically
 縦方向にズーム

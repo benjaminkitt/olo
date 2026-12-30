@@ -4234,6 +4234,30 @@ Command
 Command Center: unlock terminal
 Command Center: разблокируйте терминал
 
+Search the web
+Искать в интернете
+
+Ask AI
+Спросить ИИ
+
+Type a web search after {}
+Введите запрос для поиска в интернете после {}
+
+Type a question for AI after {}
+Введите вопрос для ИИ после {}
+
+Search the web for “{}”
+Искать «{}» в интернете
+
+Web browser
+Браузер
+
+Ask “{}”
+Спросить «{}»
+
+Press Return to ask the model in {}
+Нажмите Return, чтобы спросить модель из {}
+
 Command Palette
 Палитра команд
 
@@ -15361,6 +15385,12 @@ Open in Olo Rex Client
 Open in Terminal
 Открыть в Terminal
 
+Calculator
+Калькулятор
+
+Web
+Веб
+
 Open in Tracker
 Открыть в Tracker
 
@@ -19656,6 +19686,48 @@ Start after
 
 Start and Stop
 Запуск и остановка
+
+Move to the start of the line
+Перейти в начало строки
+
+Move to the end of the line
+Перейти в конец строки
+
+Select to the start of the line
+Выделить до начала строки
+
+Select to the end of the line
+Выделить до конца строки
+
+Move to the start of the document
+Перейти в начало документа
+
+Move to the end of the document
+Перейти в конец документа
+
+Select to the start of the document
+Выделить до начала документа
+
+Select to the end of the document
+Выделить до конца документа
+
+Move a word back
+Перейти на слово назад
+
+Move a word on
+Перейти на слово вперёд
+
+Select a word back
+Выделить слово назад
+
+Select a word on
+Выделить слово вперёд
+
+Delete to the start of the line
+Удалить до начала строки
+
+Delete the word before
+Удалить предыдущее слово
 
 Start or end of the document
 Начало или конец документа
@@ -25572,6 +25644,12 @@ Zoom to Fill
 
 Zoom to Fit
 Вписать в область
+
+Zoom to 75%
+Масштаб 75 %
+
+Zoom to 50%
+Масштаб 50 %
 
 Zoom vertically
 Развернуть по вертикали
