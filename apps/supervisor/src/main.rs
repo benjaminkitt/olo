@@ -2965,6 +2965,16 @@ mod look_tests {
             self.script.id() as i32
         }
 
+        // A build can pass Supervisor's batch class and idle I/O priority
+        // to the shell. Clear those before it starts jobs. Its nice stays.
+        fn clear_inherited_priority(&self) {
+            if priority::at_our_level(self.pid()).unwrap() {
+                let nice = priority::nice_of(self.pid()).unwrap();
+                assert!(priority::restore(self.pid(), &mut priority::left_behind()));
+                assert_eq!(priority::nice_of(self.pid()), Some(nice));
+            }
+        }
+
         /// The script at `path` run by it, else a program that waits: its
         /// pid. (Another such script does what is asked of this one from
         /// then on.)
@@ -3166,6 +3176,7 @@ mod look_tests {
                 (std::fs::File::from_raw_fd(master), std::fs::File::from_raw_fd(slave))
             };
             let mut shell = Shell::started(dir.path(), name, false, Some(slave));
+            shell.clear_inherited_priority();
             let job = shell.run(Some(&Shell::script(dir.path(), "tab-build")));
             (shell, master, job)
         };
@@ -3186,6 +3197,8 @@ mod look_tests {
         }
         scan.passed.push(terminal);
         let normal = priority::scheduling(first).unwrap();
+        assert!(!priority::at_our_level(first).unwrap(), "the selected build started lowered");
+        assert_eq!(priority::scheduling(second).unwrap(), normal, "the builds started with different priorities");
         let lowered = |pid| priority::scheduling(pid).unwrap() != normal;
         TerminalTab::publish(Some(a.pid())).unwrap();
         assert_eq!(TerminalTab::shell_for(terminal, start + 1), None);
@@ -3205,11 +3218,7 @@ mod look_tests {
     fn foreground_job(through_shell: bool) {
         let dir = fixtures::scratch("olo-supervisor-front-");
         let mut terminal = Shell::start(dir.path(), "my-terminal");
-        // A build can pass Supervisor's mark to this shell. Give the
-        // fixture its own starting class before it starts any jobs.
-        if priority::at_our_level(terminal.pid()).unwrap() {
-            assert!(priority::restore(terminal.pid(), &mut priority::left_behind()));
-        }
+        terminal.clear_inherited_priority();
         let other = if through_shell { terminal.run(Some(&Shell::script(dir.path(), "shell"))) } else { terminal.run_beside() };
         // The desktop's own Supervisor lowers rustc as soon as it starts.
         let compiler = "test-compiler";

@@ -15461,7 +15461,7 @@ mod tree_rows {
                     assert!(app.command("agent.copy_reference", cx));
                 })
             });
-            let nodes = olo_kit::lint::nodes(&window);
+            let nodes = olo_kit::lint::drawn(&window, |cx| olo_kit::agent::tree(cx).nodes);
             window.close();
             for name in ["Couldn’t be copied", "Send"] {
                 assert!(nodes.iter().any(|n| n.name.as_deref() == Some(name) && n.width > 0. && n.height > 0. && n.y + n.height <= MIN_HEIGHT), "{name} at {width}");

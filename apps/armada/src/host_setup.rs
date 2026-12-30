@@ -9513,8 +9513,15 @@ PROBE"#);
             panic!("the test VM found no free ports in three tries")
         }
 
+        // The build mount is gone when an exported test runs. Use the
+        // package directory that the test runner supplied at launch.
+        fn dev_tools() -> PathBuf {
+            let package = std::env::var_os("CARGO_MANIFEST_DIR").unwrap_or_else(|| env!("CARGO_MANIFEST_DIR").into());
+            Path::new(&package).join("../../tools/dev")
+        }
+
         fn vm_tool() -> PathBuf {
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/dev/armada-vm")
+            Self::dev_tools().join("armada-vm")
         }
 
         /// Where `tools/dev/armada-vm` keeps its machines and their key, as it chooses it:
@@ -9563,7 +9570,7 @@ PROBE"#);
         /// A container of `image`; `own_proc`: one whose /proc is whole (false: partly hidden,
         /// as Docker and Podman make one by default, where the kernel mounts no other).
         fn start_container(image: Image, tag: &str, own_proc: bool) -> Self {
-            let context = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/dev/armada-host");
+            let context = Self::dev_tools().join("armada-host");
             let (file, named) = match image {
                 Image::Fedora => ("Containerfile", "localhost/olo-armada-host-test"),
                 Image::Debian12 => ("Containerfile.debian", "localhost/olo-armada-host-test-debian"),
@@ -10303,15 +10310,26 @@ export HISTFILE=/dev/null
 export PS1='› '
 export PROMPT_COMMAND='
     printf "\033[J"
-    entry=$(fc -ln -1 2>/dev/null)
-    if [[ $entry == *"[Message from "*"; id "*"]"* ]]; then
-        header=${entry#*\[}
-        header=${header%%]*}
+    if [[ -n $header ]]; then
         printf "› [%s;\n  id %s]\n  Worked for <1s\n" "${header%; id *}" "${header##*; id }"
+        unset header
     fi
     printf "────────────────────────\n\n\n\n\n────────────────────────\n  ← for agents · ? for shortcuts\033[5A\r"
 '
-exec /bin/bash --noprofile --norc -i
+exec /bin/bash --noprofile --rcfile /dev/fd/3 -i 3<<'RC'
+# Save the sender at Return, while Readline still holds the whole paste.
+# Leave only the test command for Bash and its history.
+take_message() {
+    [[ $READLINE_LINE == "[Message from "*"; id "*"]"$'\n'* ]] || return
+    header=${READLINE_LINE%%$'\n'*}
+    header=${header:1:-1}
+    READLINE_LINE=${READLINE_LINE#*$'\n'}
+    READLINE_LINE=${READLINE_LINE%%$'\n[Olo Agent Armada:'*}
+}
+bind 'set enable-bracketed-paste on'
+bind -x '"\C-xm":take_message'
+bind '"\C-m":"\C-xm\C-j"'
+RC
 "#;
 
     /// What the vault and identity test runs in an agent's run, a line each: NAME:what.

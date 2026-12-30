@@ -378,11 +378,16 @@ enum Ask {
 static ASKS: OnceLock<Sender<Ask>> = OnceLock::new();
 
 impl Supervisor {
-    fn start<F: Fn(Status) + Send + 'static>(settings: PathBuf, state: PathBuf, shared: Arc<Shared<F>>) -> std::io::Result<Sender<Ask>> {
+    fn start<F: Fn(Status) + Send + 'static>(
+        settings: PathBuf,
+        state: PathBuf,
+        shared: Arc<Shared<F>>,
+        read: impl Fn(&std::path::Path) -> std::io::Result<olo_protocol::performance::PerformanceSettings> + Send + 'static,
+    ) -> std::io::Result<Sender<Ask>> {
         let (asks, asked) = channel();
         // The first status update queues Ask::Read along with later
         // changes. Opening performance.json can wait for a mounted home.
-        std::thread::Builder::new().name("deskbar-supervisor".into()).spawn(move || Self::follow(asked, &settings, &state, &shared))?;
+        std::thread::Builder::new().name("deskbar-supervisor".into()).spawn(move || Self::follow(asked, &settings, &state, &shared, read))?;
         Ok(asks)
     }
 
@@ -433,7 +438,13 @@ impl Supervisor {
 
     /// Do what is asked, in turn, with the settings at `settings` and the
     /// state at `state`, and publish the supervisor as it is after each.
-    fn follow<F: Fn(Status)>(asked: impl IntoIterator<Item = Ask>, settings: &std::path::Path, state: &std::path::Path, shared: &Shared<F>) {
+    fn follow<F: Fn(Status)>(
+        asked: impl IntoIterator<Item = Ask>,
+        settings: &std::path::Path,
+        state: &std::path::Path,
+        shared: &Shared<F>,
+        read: impl Fn(&std::path::Path) -> std::io::Result<olo_protocol::performance::PerformanceSettings>,
+    ) {
         use olo_protocol::performance::{PerformanceSettings, SupervisorState};
         let mut turned = 0;
         for ask in asked {
@@ -443,7 +454,7 @@ impl Supervisor {
                     tracing::warn!("supervisor settings: {e}");
                 }
             }
-            let now = Supervisor { turns: turned, ..Supervisor::read(PerformanceSettings::read_from(settings), &SupervisorState::load_from(state)) };
+            let now = Supervisor { turns: turned, ..Supervisor::read(read(settings), &SupervisorState::load_from(state)) };
             publish(shared, |s| s.supervisor = Some(now));
         }
     }
@@ -757,7 +768,7 @@ fn watch_status(send: impl Fn(Status) + Send + 'static) {
     let paired = olo_protocol::airplay::pairings_path();
     let installed = olo_xdg::find_program("olo-supervisor").is_some();
     let asks = if installed {
-        match Supervisor::start(perf.clone(), supervising.clone(), shared.clone()) {
+        match Supervisor::start(perf.clone(), supervising.clone(), shared.clone(), PerformanceSettings::read_from) {
             Ok(asks) => {
                 let _ = ASKS.set(asks.clone());
                 Some(asks)
@@ -1895,15 +1906,20 @@ mod tests {
 
     #[test]
     fn deskbar_starts_while_the_supervisor_waits_for_settings() {
-        use std::io::Write as _;
-        use std::os::unix::fs::OpenOptionsExt as _;
+        use olo_protocol::performance::PerformanceSettings;
 
         let dir = crate::test_dir::new("supervisor-start-");
         let settings = dir.path().join("performance.json");
         let state = dir.path().join("state.json");
-        let path = std::ffi::CString::new(settings.as_os_str().as_encoded_bytes()).unwrap();
-        // SAFETY: path is a terminated name in the private test directory.
-        assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
+        // A FIFO is rejected immediately. Hold the read as a slow home
+        // directory would, then let the worker read the real settings.
+        let (reading, began) = channel();
+        let (resume, waiting) = channel();
+        let read = move |path: &std::path::Path| {
+            reading.send(()).unwrap();
+            waiting.recv_timeout(Duration::from_secs(10)).expect("waiting for the settings file");
+            PerformanceSettings::read_from(path)
+        };
         let (ready, started) = channel();
         let (send, received) = channel();
         let shared = Arc::new(Mutex::new((Status::default(), None::<Status>, move |s: Status| {
@@ -1911,26 +1927,18 @@ mod tests {
         })));
         let first = settings.clone();
         let caller = std::thread::spawn(move || {
-            let asks = Supervisor::start(first.clone(), state.clone(), shared).unwrap();
-            Supervisor::changed(&asks, &first, &state);
+            let asks = Supervisor::start(first.clone(), state.clone(), shared, read).unwrap();
+            assert_eq!(Supervisor::changed(&asks, &first, &state), None);
             let _ = ready.send(asks);
         });
-        let deadline = std::time::Instant::now() + Duration::from_secs(10);
-        let mut writer = loop {
-            match std::fs::OpenOptions::new().write(true).custom_flags(libc::O_NONBLOCK).open(&settings) {
-                Ok(file) => break file,
-                Err(e) if e.raw_os_error() == Some(libc::ENXIO) && std::time::Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
-                Err(e) => panic!("waiting for the supervisor's settings reader: {e}"),
-            }
-        };
-        let running = started.recv_timeout(Duration::from_secs(4));
-        std::fs::remove_file(&settings).unwrap();
-        writer.write_all(br#"{"enabled":false}"#).unwrap();
-        drop(writer);
+        began.recv_timeout(Duration::from_secs(10)).expect("the supervisor did not ask for settings");
+        let _worker = started.recv_timeout(Duration::from_secs(4)).expect("the first settings read held up Deskbar");
+        assert!(received.try_recv().is_err());
+        std::fs::write(&settings, br#"{"enabled":true}"#).unwrap();
+        resume.send(()).unwrap();
         caller.join().unwrap();
-        let _worker = running.expect("the first settings read held up Deskbar");
         let status = received.recv_timeout(Duration::from_secs(10)).expect("the supervisor never published its first reading");
-        assert!(!status.supervisor.unwrap().on);
+        assert!(status.supervisor.unwrap().on);
     }
 
     /// A damaged settings file is no choice of the person's: the tray and
@@ -1971,7 +1979,7 @@ mod tests {
         for _ in 0..2 {
             shown.turn_by(Some(&asks));
         }
-        Supervisor::follow(asked.try_iter(), &path, &state, &shared);
+        Supervisor::follow(asked.try_iter(), &path, &state, &shared, PerformanceSettings::read_from);
         let mut seen = Vec::new();
         for mut now in std::mem::take(&mut *sent.lock().unwrap()) {
             now.keep_turned(&shown);
@@ -1985,7 +1993,7 @@ mod tests {
             PerformanceSettings::change_in(&path, |s| s.enabled = false).unwrap();
             Ask::Read
         });
-        Supervisor::follow(asked.try_iter().chain(edited), &path, &state, &shared);
+        Supervisor::follow(asked.try_iter().chain(edited), &path, &state, &shared, PerformanceSettings::read_from);
         for mut now in std::mem::take(&mut *sent.lock().unwrap()) {
             now.keep_turned(&shown);
             shown = now;
@@ -1995,7 +2003,7 @@ mod tests {
         std::fs::write(&path, "{").unwrap();
         shown.turn_by(Some(&asks));
         assert!(shown.on);
-        Supervisor::follow(asked.try_iter(), &path, &state, &shared);
+        Supervisor::follow(asked.try_iter(), &path, &state, &shared, PerformanceSettings::read_from);
         let mut now = sent.lock().unwrap().pop().expect("what came of the click");
         now.keep_turned(&shown);
         assert!(!now.on);
