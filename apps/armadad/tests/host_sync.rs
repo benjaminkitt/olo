@@ -36,7 +36,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use olo_armada_proto::activity::{ActivityKind, ActivityPage, ActivityTarget};
+use olo_armada_proto::activity::{ActivityKind, ActivityPage, ActivityTarget, ActivityWording};
 use olo_armada_proto::{
     AuthLevel, CallerContext, DaemonStatus, PieceSyncState, Request, ResponseData, RpcEnvelope, RpcReply, ServerPush, UserIdentity, WIRE_LEVEL,
     presence::{PRESENT_HEADER, Presenting},
@@ -625,8 +625,15 @@ fn an_official_daemon_replaces_a_forks_screens_of_its_tag_and_version_and_checks
                 let PieceSyncState::Failed { reason } = &hp.screens.sync else { panic!("case {case}: an install that left {why:?} was taken for done: {:?}", hp.screens) };
                 assert!(reason.contains(why), "case {case}: {reason}");
                 if !hp.screens.installed {
-                    assert!(notices[0].line.contains("Set Up Agent Screens"), "{}", notices[0].line);
-                    assert!(!notices[0].line.contains("Press Update"));
+                    // The tab checks whether this host has an installer before offering setup.
+                    let notice = notices[0];
+                    assert!(
+                        matches!(notice.wording.as_deref(), Some(ActivityWording::HostFailed { reason, .. })
+                        if reason == olo_armada_proto::release::SCREENS_MISSING),
+                        "case {case}: {notice:?}"
+                    );
+                    assert!(notice.line.contains("Agent Screens tab"), "{}", notice.line);
+                    assert!(!notice.line.contains("Set Up Agent Screens") && !notice.line.contains("Press Update"), "{}", notice.line);
                 }
                 assert_eq!(notices[0].kind, ActivityKind::WantsYou, "case {case}: {notices:?}");
                 assert!(notices[0].line.contains("failed") && notices[0].line.contains(why), "case {case}: {}", notices[0].line);
