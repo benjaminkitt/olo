@@ -47210,10 +47210,10 @@ The remote computer took too long to sign you in.
 リモートコンピューターへのサインインがタイムアウトしました。
 
 0 rows
-0 行
+0行
 
 1 face found
-書体が 1 件見つかりました
+書体が 1件見つかりました
 
 1 family
 1 ファミリー
@@ -47246,10 +47246,10 @@ A quoted field is missing its closing quote.
 フィールドを閉じる引用符がありません。
 
 A sheet can hold 524,288 fields and 8 MiB of CSV text.
-1 枚のシートには、最大 524,288 個のフィールドと 8 MiB の CSV テキストを保存できます。
+1枚のシートには、最大 524,288個のフィールドと 8 MiB の CSV テキストを保存できます。
 
 A sheet can hold 524,288 fields and 8 MiB of CSV or TSV text.
-1 枚のシートには、フィールドを最大 524,288 個、CSV または TSV 形式のテキストを最大 8 MiB 保存できます。
+1枚のシートには、フィールドを最大 524,288個、CSV または TSV 形式のテキストを最大 8 MiB 保存できます。
 
 Actual Pixels
 ピクセル等倍
@@ -47339,7 +47339,7 @@ Checking font…
 フォントを確認中…
 
 Checking {} items…
-{} 項目を確認中…
+{}項目を確認中…
 
 Choose Left
 左側を選択
@@ -47426,13 +47426,13 @@ Choose another name for the recording.
 録音に別の名前を付けてください。
 
 Choose folders with at most 64 levels of subfolders.
-サブフォルダが 64 階層以内のフォルダを選んでください。
+サブフォルダが 64階層以内のフォルダを選んでください。
 
 Choose one or two files or folders.
-ファイルかフォルダを 1 つまたは 2 つ選んでください。
+ファイルかフォルダを 1つまたは 2つ選んでください。
 
 Choose two files or two folders.
-ファイルを 2 つ、またはフォルダを 2 つ選んでください。
+ファイルを 2つ、またはフォルダを 2つ選んでください。
 
 Choosing a file…
 ファイルを選択中…
@@ -47477,16 +47477,16 @@ Compare as Images
 画像として比較
 
 Compare the selected pair of files.
-選択した 2 つのファイルを比較します。
+選択した 2つのファイルを比較します。
 
 Compare two files
-2 つのファイルを比較
+2つのファイルを比較
 
 Compare two folders
-2 つのフォルダを比較
+2つのフォルダを比較
 
 Compare two images
-2 枚の画像を比較
+2枚の画像を比較
 
 Comparing bytes · {} MiB
 バイトを比較中 · {} MiB
@@ -47501,7 +47501,7 @@ Comparing images…
 画像を比較中…
 
 Comparing line {}…
-{} 行目を比較中…
+{}行目を比較中…
 
 Comparing pixels · {}%
 ピクセルを比較中 · {}%
@@ -47690,10 +47690,10 @@ Enter a whole number.
 整数を入力してください。
 
 Enter one short SELECT statement.
-短い SELECT 文を 1 つ入力してください。
+短い SELECT 文を 1つ入力してください。
 
 Enter two hexadecimal digits per byte.
-1 バイトにつき 16 進数を 2 桁入力してください。
+1 バイトにつき 16 進数を 2桁入力してください。
 
 Exchange the left and right sides.
 左右を入れ替えます。
@@ -48167,7 +48167,7 @@ Row {}
 行 {}
 
 Rows {} to {}
-{} 行目から {} 行目まで
+{}行目から {}行目まで
 
 Run Query
 クエリを実行
@@ -48176,7 +48176,7 @@ Run a read-only SELECT or WITH statement.
 読み取り専用の SELECT 文または WITH 文を実行してください。
 
 Run one SELECT or WITH statement. Results appear here in pages of 64 rows.
-SELECT 文または WITH 文を 1 つ実行してください。結果はここに 64 行ずつ表示されます。
+SELECT 文または WITH 文を 1つ実行してください。結果はここに 64行ずつ表示されます。
 
 Running query…
 クエリを実行中…
@@ -48227,7 +48227,7 @@ Schema
 スキーマ
 
 See both images at the same scale and mark pixels that differ.
-2 枚の画像を同じ縮尺で表示し、異なるピクセルを確認します。
+2枚の画像を同じ縮尺で表示し、異なるピクセルを確認します。
 
 Select a range with an empty cell below it for the result.
 結果を表示する空のセルが直下にある範囲を選択してください。
@@ -48314,7 +48314,7 @@ Tables saves formulas in the CSV file. Other programs may evaluate them.
 Tables は数式を CSV ファイルに保存します。他のプログラムで数式が計算されることがあります。
 
 Tables supports 65,536 rows and 1,024 columns.
-Tables では最大 65,536 行、1,024 列を使用できます。
+Tables では最大 65,536行、1,024列を使用できます。
 
 Tables with triggers are read-only.
 トリガーのあるテーブルは読み取り専用です。
@@ -48410,16 +48410,16 @@ The table no longer exists.
 このテーブルは存在しません。
 
 The two images need more than 16 megapixels when aligned.
-2 枚の画像の位置を揃えると 1,600 万画素を超えます。
+2枚の画像の位置を揃えると 1,600万画素を超えます。
 
 These folders are too large. Compare a pair of subfolders instead.
-フォルダが大きすぎます。サブフォルダを 2 つ選んで比較してください。
+フォルダが大きすぎます。サブフォルダを 2つ選んで比較してください。
 
 This WAV file contains invalid samples.
 この WAV ファイルには無効なサンプルが含まれています。
 
 This affects all {} faces in the collection.
-コレクション内の全 {} 書体が対象です。
+コレクション内の全 {}書体が対象です。
 
 This change would affect other rows. SQLite rolled it back.
 他の行にも影響するため、SQLite が変更を取り消しました。
@@ -48455,7 +48455,7 @@ This file no longer exists.
 このファイルはもう存在しません。
 
 This page has 768 objects. Delete one to add another.
-このページには 768 個のオブジェクトがあります。追加するには一つ削除してください。
+このページには 768個のオブジェクトがあります。追加するには一つ削除してください。
 
 This table has more than 256 columns.
 このテーブルの列数は 256 を超えています。
@@ -48491,13 +48491,13 @@ Use INTEGER, REAL, TEXT, BLOB or NUMERIC.
 INTEGER、REAL、TEXT、BLOB、NUMERIC のいずれかを使ってください。
 
 Use at most 255 columns in addition to id.
-「id」以外の列は 255 列までにしてください。
+「id」以外の列は 255列までにしてください。
 
 Use at most 4 KiB per value and 8 KiB per row.
 値ごとに 4 KiB 以内、行ごとに 8 KiB 以内にしてください。
 
 Use one read-only query without parameters.
-パラメータのない読み取り専用クエリを 1 つ指定してください。
+パラメータのない読み取り専用クエリを 1つ指定してください。
 
 Use the .wav extension for a WAV file.
 WAV ファイルの拡張子は .wav にしてください。
@@ -48527,10 +48527,10 @@ name TEXT, price REAL
 名前 TEXT, 価格 REAL
 
 {} differ · {} skipped
-差分 {} 件 · 除外 {} 件
+差分 {}件 · 除外 {}件
 
 {} faces found
-書体が {} 件見つかりました
+書体が {}件見つかりました
 
 {} families
 {} ファミリー
@@ -48539,7 +48539,7 @@ name TEXT, price REAL
 {} グリフ
 
 {} of {} differ
-差分 {} 件 / 全 {} 件
+差分 {}件 / 全 {}件
 
 {} pixels differ
 {} ピクセルが異なります
@@ -48548,7 +48548,7 @@ name TEXT, price REAL
 {} を選択中。「トリム」で選択範囲だけを残します。
 
 {} skipped
-{} 件をスキップ
+{}件をスキップ
 
 {} · Modified
 {} · 変更あり
@@ -48563,7 +48563,7 @@ name TEXT, price REAL
 {}… · {} バイト
 
 “{}” is too large. Choose an image under 64 MiB and 16 megapixels.
-「{}」は大きすぎます。64 MiB 未満、1,600 万画素未満の画像を選んでください。
+「{}」は大きすぎます。64 MiB 未満、1,600万画素未満の画像を選んでください。
 
 Paint Background
 背景
@@ -48572,7 +48572,7 @@ Couldn’t open these items
 項目を開けませんでした
 
 Choose up to 32 items with absolute paths.
-絶対パスで指定した項目を 32 個まで選択してください。
+絶対パスで指定した項目を 32個まで選択してください。
 
 Closing…
 閉じています…
@@ -48722,10 +48722,10 @@ All weights
 すべてのウェイト
 
 Allow One Edit?
-1 回の編集を許可しますか？
+1回の編集を許可しますか？
 
 Allow One Read?
-1 回の読み取りを許可しますか？
+1回の読み取りを許可しますか？
 
 Alternates
 異体字
@@ -48974,7 +48974,7 @@ Choose a File in a Git Working Tree
 Git 作業ツリーのファイルを選択
 
 Choose a GIMP palette with up to 64 colors.
-64 色以下の GIMP パレットを選んでください。
+64色以下の GIMP パレットを選んでください。
 
 Choose a PDF file.
 PDFファイルを選択してください。
@@ -49127,10 +49127,10 @@ Choose fewer groups or column labels for this pivot table.
 ピボットテーブルのグループか列ラベルを減らしてください。
 
 Choose one or two files, two folders or a pair and their common ancestor.
-ファイルを 1 つか 2 つ、フォルダを 2 つ、またはファイル 2 つと共通の祖先を選択してください。
+ファイルを 1つか 2つ、フォルダを 2つ、またはファイル 2つと共通の祖先を選択してください。
 
 Choose two separate folders.
-別々のフォルダを 2 つ選択してください。
+別々のフォルダを 2つ選択してください。
 
 Choose up to 128 repeating rows.
 繰り返す行は128行以内にしてください。
@@ -49205,7 +49205,7 @@ Comma
 コンマ
 
 Commit all {} operations? You can’t undo them after they’re saved.
-{} 件の操作をすべてコミットしますか？保存すると取り消せません。
+{}件の操作をすべてコミットしますか？保存すると取り消せません。
 
 Commit saves all operations together.
 コミットすると、すべての操作がまとめて保存されます。
@@ -49259,7 +49259,7 @@ Conditional Color
 条件付きの色
 
 Conflict {} of {} · {} unresolved
-競合 {} / {} · 未解決 {} 件
+競合 {} / {} · 未解決 {}件
 
 Connect to Server
 サーバに接続
@@ -49466,7 +49466,7 @@ Discard all unsaved queries?
 未保存のクエリをすべて破棄しますか？
 
 Discard all {} pending operations?
-保留中の {} 件の操作をすべて破棄しますか？
+保留中の {}件の操作をすべて破棄しますか？
 
 Discard changes?
 変更を破棄しますか？
@@ -49679,7 +49679,7 @@ Export filtered rows
 絞り込んだ行を書き出す
 
 Exported {} rows.
-{} 行を書き出しました。
+{}行を書き出しました。
 
 Exporting audio…
 音声を書き出し中…
@@ -49961,7 +49961,7 @@ Import rows
 行を読み込む
 
 Import {} rows
-{} 行を読み込む
+{}行を読み込む
 
 Include names
 名前を含める
@@ -50057,7 +50057,7 @@ Line endings
 行末コード
 
 Line {}, column {} · {}
-{} 行目、{} 列目 · {}
+{}行目、{}列目 · {}
 
 Lining
 ライニング数字
@@ -50309,7 +50309,7 @@ Open these comparison inputs?
 比較対象を開きますか？
 
 Open two text files first.
-先にテキストファイルを 2 つ開いてください。
+先にテキストファイルを 2つ開いてください。
 
 OpenDocument Spreadsheet…
 OpenDocument 表計算…
@@ -50381,7 +50381,7 @@ Pasting objects…
 オブジェクトをペースト中…
 
 Patch context differs at line {}.
-{} 行目でパッチの前後の内容が異なります。
+{}行目でパッチの前後の内容が異なります。
 
 Pen
 ペン
@@ -50912,7 +50912,7 @@ Select fewer cells to format.
 書式を設定するセルを減らしてください。
 
 Select one SQL statement to run.
-実行する SQL 文を 1 つ選択してください。
+実行する SQL 文を 1つ選択してください。
 
 Selecting…
 選択中…
@@ -51110,7 +51110,7 @@ Text color
 文字色
 
 Text comparison supports 100,000 lines and 16 KiB per line.
-テキスト比較は 10 万行、1 行あたり 16 KiB までです。
+テキスト比較は 10万行、1行あたり 16 KiB までです。
 
 Thai
 タイ語
@@ -51146,7 +51146,7 @@ The destination folder is missing.
 保存先のフォルダがありません。
 
 The edit history is too large for one project.
-編集履歴が大きすぎて 1 つのプロジェクトに収まりません。
+編集履歴が大きすぎて 1つのプロジェクトに収まりません。
 
 The encoder couldn’t finish the audio file.
 エンコーダで音声ファイルを完成できませんでした。
@@ -51173,7 +51173,7 @@ The library already contains a copy of this font data.
 このフォントデータのコピーはすでにライブラリにあります。
 
 The merge exceeds 8 MiB or 10,000 conflicts.
-マージが 8 MiB または競合 10,000 件を超えています。
+マージが 8 MiB または競合 10,000件を超えています。
 
 The merged text exceeds 8 MiB.
 マージ結果が 8 MiB を超えています。
@@ -51572,16 +51572,16 @@ tracks
 {} は数値ではありません。
 
 {} of {} operations completed. “{}” · {}
-{} / {} 件が完了しました。「{}」· {}
+{} / {}件が完了しました。「{}」· {}
 
 {} operations
-{} 件の操作
+{}件の操作
 
 {} operations completed.
-{} 件の操作が完了しました。
+{}件の操作が完了しました。
 
 {} regions
-{} 領域
+{}領域
 
 {} tracks
 {} トラック
@@ -51593,7 +51593,7 @@ tracks
 {} · {} × {} · {} シート
 
 {}\n\n{} operations will run. Compare will keep backups for all {} files it replaces. Stopping leaves completed operations in place.
-{}\n\n{} 件の操作を実行します。置換する {} ファイルのバックアップを残します。停止しても完了済みの操作は取り消されません。
+{}\n\n{}件の操作を実行します。置換する {} ファイルのバックアップを残します。停止しても完了済みの操作は取り消されません。
 
 {}… ({} bytes in all)
 {}… (合計 {} バイト)
@@ -51683,13 +51683,13 @@ Choose a search column.
 検索する列を選択してください。
 
 Choose a single SELECT without session variables or escape sequences.
-セッション変数やエスケープシーケンスを含まない SELECT 文を 1 つ選んでください。
+セッション変数やエスケープシーケンスを含まない SELECT 文を 1つ選んでください。
 
 Choose a sort column.
 並べ替えに使う列を選択してください。
 
 Choose a table with at most 256 visible columns.
-表示される列が 256 列以下のテーブルを選んでください。
+表示される列が 256列以下のテーブルを選んでください。
 
 Choose a table, index or row change.
 テーブル、インデックス、行のいずれかの変更を選んでください。
@@ -51707,10 +51707,10 @@ Choose an editable row.
 編集できる行を選択してください。
 
 Choose at most 256 columns.
-選択できる列は最大 256 列です。
+選択できる列は最大 256列です。
 
 Choose up to 256 columns.
-選択できる列は最大 256 列です。
+選択できる列は最大 256列です。
 
 Clean edge
 輪郭消し
@@ -51767,7 +51767,7 @@ Make the window larger to see the computer and account.
 コンピューターとアカウントが見えるようにウィンドウを広げてください。
 
 Map at least one column.
-少なくとも 1 列を対応付けてください。
+少なくとも 1列を対応付けてください。
 
 Map each destination column only once.
 同じ列に複数の列を対応付けないでください。
@@ -51791,7 +51791,7 @@ Paste up to 1 MiB at a time.
 一度にペーストできるのは 1 MiB までです。
 
 Paste up to 1,024 rows and 256 columns at a time.
-一度にペーストできるのは 1,024 行、256 列までです。
+一度にペーストできるのは 1,024行、256列までです。
 
 PostgreSQL environment settings override this connection. Remove the overrides before connecting.
 PostgreSQL 環境変数がこの接続の設定を上書きしています。接続する前に上書き設定を削除してください。
@@ -51953,10 +51953,10 @@ Use hexadecimal bytes in $blob.
 $blob には 16 進数のバイトを使用してください。
 
 Use one statement of at most 32 KiB.
-32 KiB 以下の文を 1 つ使用してください。
+32 KiB 以下の文を 1つ使用してください。
 
 Use one write without parameters or RETURNING.
-パラメータと RETURNING を含まない書き込み文を 1 つ使用してください。
+パラメータと RETURNING を含まない書き込み文を 1つ使用してください。
 
 View Once
 今回のみ表示
@@ -52193,7 +52193,7 @@ You’re using version {}. Olo includes version {}. Review the changes here or c
 現在のバージョンは {} です。Olo にはバージョン {} が含まれます。ここで変更を確認するか、「あとで」を選んで現在のバージョンを使い続けられます。
 
 {} checks passed. No permissions changed.
-{} 件のチェックに合格しました。権限の変更はありません。
+{}件のチェックに合格しました。権限の変更はありません。
 
 Save the open documents before replacing this editor.
 このエディタを置き換える前に、開いている書類を保存してください。
@@ -52259,7 +52259,7 @@ Preparing the update for an agent…
 エージェントに渡す更新内容を準備しています…
 
 Review the proposal and compare the two versions. Nothing has changed yet.
-提案を確認し、2 つのバージョンを比較してください。まだ何も変更されていません。
+提案を確認し、2つのバージョンを比較してください。まだ何も変更されていません。
 
 Review with an agent
 エージェントと確認
@@ -52328,13 +52328,13 @@ Allow activity readings?
 アクティビティ情報の読み取りを許可しますか？
 
 Allow for 15 Minutes
-15 分間許可
+15分間許可
 
 Allow for 24 Hours
-24 時間許可
+24時間許可
 
 Allow for an Hour
-1 時間許可
+1時間許可
 
 Allow in This Window
 このウィンドウで許可
@@ -52493,7 +52493,7 @@ Take Now
 今すぐ撮影
 
 Taking the screenshot in {n} seconds.
-other: あと {n} 秒でスクリーンショットを撮影します。
+other: あと {n}秒でスクリーンショットを撮影します。
 
 Show a picture of the active window in this OTalk window?
 この OTalk ウィンドウにアクティブなウィンドウのスクリーンショットを表示しますか？
@@ -52535,7 +52535,7 @@ The app says “{}”
 アプリからの説明「{}」
 
 The countdown lasts {n} seconds.
-other: カウントダウンは {n} 秒です。
+other: カウントダウンは {n}秒です。
 
 This app requests no permissions.
 このアプリは権限を要求していません。
@@ -52604,16 +52604,16 @@ Discard this pending operation?
 保留中のこの操作を破棄しますか？
 
 Exported 1 row.
-1 行を書き出しました。
+1行を書き出しました。
 
 Import 1 row
-1 行を読み込む
+1行を読み込む
 
 Merging these layers would change the picture. Flatten Image keeps the visible picture and removes hidden layers.
 これらのレイヤーを結合すると画像が変わります。「画像を統合」を使うと見た目を保ったまま、非表示のレイヤーを削除できます。
 
 This text is too long for one layer. Split it into shorter sections.
-テキストが長すぎて 1 つのレイヤーに収まりません。短く分けてください。
+テキストが長すぎて 1つのレイヤーに収まりません。短く分けてください。
 
 This would split the pivot table. Insert or move rows or columns outside it.
 この操作を行うとピボットテーブルが分割されます。行や列の挿入や移動はテーブルの外で行ってください。
@@ -53039,7 +53039,7 @@ Remove hidden control characters from the name.
 名前から非表示の制御文字を削除してください。
 
 Entries {} · Hosts synced {}
-項目 {} 件 · 同期済みホスト {} 台
+項目 {}件 · 同期済みホスト {}台
 
 Entry added
 追加
@@ -53057,7 +53057,7 @@ Entry updated from Passwords
 Passwords から更新
 
 Entry {} of {}. Leave the value blank to keep it.
-{} 件目（全 {} 件）。値を変更しない場合は空欄にしてください。
+{}件目（全 {}件）。値を変更しない場合は空欄にしてください。
 
 Expired
 期限切れ
@@ -53141,10 +53141,10 @@ Offline
 オフライン
 
 One host
-1 台のホスト
+1台のホスト
 
 One session
-1 つのセッション
+1つのセッション
 
 Only this session receives the new grant.
 このセッションだけに新たにアクセスを許可します。
@@ -53276,7 +53276,7 @@ You can manage this app’s private vault. Only you can add entries from Passwor
 このアプリ専用の保管庫を管理できます。Passwords から項目を追加できるのはあなただけです。アプリは項目を読み取ったり Rex と共有したりできません。
 
 {} selected of {}
-{} 件選択（全 {} 件）
+{}件選択（全 {}件）
 
 {} · Changes pending
 {} · 変更の反映待ち
@@ -53363,22 +53363,22 @@ Enter a number from 1 to {}.
 1 から {} までの数値を入力してください。
 
 Entry {} of {}.
-{} 件目（全 {} 件）。
+{}件目（全 {}件）。
 
 Remove Entry
 項目を削除
 
 {n} entries
-other: 項目 {n} 件
+other: 項目 {n}件
 
 {n} grants
-other: アクセス許可 {n} 件
+other: アクセス許可 {n}件
 
 {n} selected fields
-other: 選択したフィールド {n} 件
+other: 選択したフィールド {n}件
 
 Edit {n} Custom Entries…
-other: カスタム項目 {n} 件を編集…
+other: カスタム項目 {n}件を編集…
 
 Pause Access…
 アクセスを一時停止…
@@ -53435,7 +53435,7 @@ Check the host helper and use the OTalk profile that first synced this host.
 ホストのヘルパーを確認し、このホストを最初に同期した OTalk プロファイルを使ってください。
 
 {n} hosts
-other: ホスト {n} 台
+other: ホスト {n}台
 
 The vault closed and cleared this draft.
 保管庫が閉じ、この下書きは消去されました。
@@ -53519,7 +53519,7 @@ Open Private Preview
 プライベートプレビューを開く
 
 Copy fields from {n} records into a private preview of “{}”?
-other: {n} 件のレコードのフィールドを「{}」のプライベートプレビューにコピーしますか？
+other: {n}件のレコードのフィールドを「{}」のプライベートプレビューにコピーしますか？
 
 Draft {}
 下書き {}
@@ -53537,7 +53537,7 @@ Apply Mapping
 マッピングを適用
 
 OTalk update billing · In wide, short windows, Previous and Next stay above the list. Billing groups entries by start week, 100 per page. Clear or finish the draft to switch weeks.
-幅が広く高さの低いウインドウでは、「前へ」と「次へ」が一覧の上に並びます。Billing は作業記録を開始日が属する週ごとにまとめ、1 ページに 100 件ずつ表示します。週を切り替えるには、下書きを消去するか、請求書を確定してください。
+幅が広く高さの低いウインドウでは、「前へ」と「次へ」が一覧の上に並びます。Billing は作業記録を開始日が属する週ごとにまとめ、1ページに 100件ずつ表示します。週を切り替えるには、下書きを消去するか、請求書を確定してください。
 
 OTalk update fieldbook · The calendar marks saved outings. Enter a site to see its dates. Press Alt+Down in Date, move with the arrow keys and press Enter. Escape cancels.
 カレンダーには観察記録を保存した日に印が付きます。観察地を入力すると、その場所での観察日がわかります。「日付」で Alt+Down を押し、矢印キーで日付を選んで Enter で確定します。Escape でキャンセルできます。
