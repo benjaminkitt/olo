@@ -52627,9 +52627,10 @@ so the app says how things stand and Preferences draws it:
   and closes; a failed host says why once; This computer has the one
   tab; the app ended, the server's window closes and the page says the
   app isn't running; the app back, the page fills in by itself and the
-  server's window does not come back. It prints each step, keeps a
-  picture of each (`/var/tmp/olo-rex-pane-check`, or the folder named),
-  and ends 0 on `PASS`. About 90 s; needs `jato dev build -p olo-rex -p
+  server's window does not come back. The check prints each step
+  and saves a picture in the new folder it prints at startup, or in
+  the folder you name. It exits 0 on `PASS`. Allow about 90 seconds.
+  Build the programs with `jato dev build -p olo-rex -p
   olo-preferences -p app_server`. Run it after any change to the manage
   socket, `rex_live`, or what either program does with a host's page
   (and no `jato` or `cargo` command in the checkout while it runs:

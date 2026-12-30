@@ -75,6 +75,7 @@ import runpy
 import json
 import os
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -104,9 +105,7 @@ def window_size(default):
     return WINDOW or default
 
 
-WORK = "/var/tmp/olo-readme-shots"
-HOME = os.path.join(WORK, "home")
-RUN = os.path.join(WORK, "run")
+PATHS = runpy.run_path(os.path.join(ROOT, "tools/dev/tsession-paths"))
 NAME = "readme"
 SIZE, SCALE = (3840, 2160), 2
 # The screen in points.
@@ -116,10 +115,12 @@ W, H = int(SIZE[0] / SCALE), int(SIZE[1] / SCALE)
 SCREEN_ENV = {}
 
 
-def env_for_screens(run_dir=RUN):
+def env_for_screens(run_dir=None):
     """olo-screen's environment: this tree's build first, the sample home,
     a runtime folder of the shots' own; nothing of the person's session."""
-    env = dict(os.environ, XDG_RUNTIME_DIR=run_dir, HOME=HOME, PATH=RELEASE + ":" + os.environ.get("PATH", ""))
+    env = dict(os.environ, XDG_RUNTIME_DIR=run_dir or RUN, HOME=HOME, PATH=RELEASE + ":" + os.environ.get("PATH", ""))
+    for k in ("XDG_STATE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "OLO_SCREENS_STATE", "OLO_SCREENS_STATE_FOR"):
+        env.pop(k, None)
     # Nor the host's Rex server and agents service: a Rex on the screen
     # finds no server and keeps its agents in the shots' own folder (as
     # every tsession: a build of the tree served the live socket once,
@@ -170,7 +171,7 @@ def software():
     sys.exit("readme-shots: no GPU here and no Mesa EGL to draw in software with (mesa's EGL vendor file)")
 
 
-def screen(*args, run_dir=RUN, name=NAME, check=False):
+def screen(*args, run_dir=None, name=NAME, check=False):
     """`olo-screen ARGS` on the shots' screen (NAME is put after the verb)."""
     argv = [os.path.join(RELEASE, "olo-screen"), args[0]]
     if args[0] not in ("list",):
@@ -1202,7 +1203,6 @@ SCENES = {
 
 
 def start():
-    shutil.rmtree(WORK, ignore_errors=True)
     os.makedirs(RUN, mode=0o700)
     subprocess.run([os.path.join(ROOT, "tools/dev/fixture-home"), HOME], check=True, capture_output=True, env=dict(os.environ, PATH="/usr/bin:" + os.environ.get("PATH", "")))
     # A document to show, and some of Olo's own pictures to show in it.
@@ -1252,14 +1252,24 @@ def start():
 
 
 def stop():
+    agents = os.path.join(WORK, "run-agents")
+    if os.path.isdir(agents):
+        screen("stop", run_dir=agents, name="research")
     screen("stop")
+    if not SCREEN_ENV.get("OLO_SOCKET"):
+        return
     # `olo-screen stop` can leave processes behind (docs/AGENT-NOTES.md):
     # end, by pid, what still has this screen's socket.
     mine = f"OLO_SOCKET={SCREEN_ENV.get('OLO_SOCKET', '-')}".encode()
     for pid in filter(str.isdigit, os.listdir("/proc")):
         try:
-            if mine in open(f"/proc/{pid}/environ", "rb").read().split(b"\0"):
-                os.kill(int(pid), 15)
+            fd = PATHS["pidfd_open"](int(pid))
+            try:
+                with open(f"/proc/{pid}/environ", "rb") as f:
+                    if mine in f.read().split(b"\0"):
+                        signal.pidfd_send_signal(fd, signal.SIGTERM)
+            finally:
+                os.close(fd)
         except OSError:
             pass
 
@@ -1296,11 +1306,20 @@ if __name__ == "__main__":
     unknown = [s for s in wanted if s not in SCENES]
     if unknown:
         sys.exit(f"no scene {unknown}; the scenes: {', '.join(SCENES)}")
-    start()
+    WORK = PATHS["check_root"](NAME, max_bytes=56)
+    HOME = os.path.join(WORK, "home")
+    RUN = os.path.join(WORK, "run")
     try:
+        start()
         for s in wanted:
             print(f"== {s}")
             SCENES[s]()
     finally:
-        # (OLO_SHOTS_KEEP: the work folder's pictures are looked at after.)
-        stop()
+        try:
+            if os.path.isdir(RUN):
+                stop()
+        finally:
+            if os.environ.get("OLO_SHOTS_KEEP"):
+                print(f"readme-shots: kept {WORK}")
+            else:
+                shutil.rmtree(WORK)
