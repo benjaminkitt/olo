@@ -59997,19 +59997,20 @@ in it is a fixture, a demo or a painted stand-in):
   started in another session (or, before ARMADA-HOST-15, an agent's
   sandbox's PID namespace) is seen by the lock its QEMU holds on its disk: `list` says
   "running in another session", and `down` leaves it to that session.
-  `OLO_ARMADA_RELEASED_DAEMON` names a release's static daemon (any:
-  run it against each a host can be on), for the test of a host updated
-  from it, which reads on the host what that release left (its runs'
-  mark, the keys link) and checks what this build does with that; it
-  says on standard error which it ran against (the file's SHA-256: every
-  release says its version is 0.1.0). The host is first set up as that
-  release's own Set Up left it: this build's steps, carrying the
-  release's daemon (each release to v2026.12.08 wrote this build's unit,
-  word for word), less `temp-clean`, which no release had (no release's
-  `oa` has `temp`), and with the releases' `install-sandbox` done as
-  they did it (bubblewrap, without which a release's daemon starts no
-  agent); it says both, and each plan's steps, on standard error. Then
-  this build's Set Up runs whole on it. The confined container's test
+  Set `OLO_ARMADA_RELEASED_DAEMON` to a release's static daemon
+  for the guest upgrade test. The test checks the running daemon's
+  SHA-256 before and after the update. Several releases report
+  version 0.1.0. The installed `oa --help` identifies the commands
+  available to that release. Set Up installs bubblewrap for older
+  releases and configures temporary file cleanup where `oa temp clean`
+  is available. A release with `oa project create` gets an explicit
+  project. Closing its terminal must leave the project intact. An
+  older release creates a separate tree for terminals. Its last
+  terminal takes the tree with it when it closes.
+  The run format in the host database determines whether the new
+  daemon can keep an existing shell. Both upgrade tests wait for
+  output from the attached terminal and check the reply with
+  `oa read`. The confined container's test
   makes its container on this computer, a machine named or not: where
   podman can make none there (an agent's session, whose account has no
   ids to map), it says `not tried:` with podman's words. Two people at one terminal
