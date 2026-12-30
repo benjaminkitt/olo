@@ -35395,6 +35395,30 @@ Esta conta mudou. O Mail não aplicou a sugestão.
 Back from snooze
 Lembrete da conversa adiada
 
+What needs my attention today?
+O que exige minha atenção hoje?
+
+Summarize this conversation
+Resuma esta conversa
+
+What’s unread, in short?
+Resuma as mensagens não lidas
+
+Who’s waiting for a reply from me?
+Quem está esperando uma resposta minha?
+
+Find my flight booking
+Encontre a reserva do meu voo
+
+Draft a reply to this
+Crie um rascunho de resposta
+
+Archive what’s been dealt with
+Arquive o que já foi resolvido
+
+Snooze the newsletters until the weekend
+Adie os boletins até o fim de semana
+
 Swiping
 Deslizar
 

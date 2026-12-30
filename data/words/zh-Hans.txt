@@ -35032,6 +35032,30 @@ This account changed. Mail didn’t apply the suggestion.
 Back from snooze
 稍后提醒的对话
 
+What needs my attention today?
+今天有哪些邮件需要我处理？
+
+Summarize this conversation
+总结这段对话
+
+What’s unread, in short?
+简要概括未读邮件
+
+Who’s waiting for a reply from me?
+谁在等我回复？
+
+Find my flight booking
+查找我的航班预订
+
+Draft a reply to this
+为这封邮件起草回复
+
+Archive what’s been dealt with
+归档已处理的邮件
+
+Snooze the newsletters until the weekend
+将邮件简报推迟到周末再提醒我
+
 Swiping
 轻扫
 

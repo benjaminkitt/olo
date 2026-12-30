@@ -35395,6 +35395,30 @@ Esta cuenta ha cambiado. Mail no ha aplicado la sugerencia.
 Back from snooze
 Recordatorio de conversación pospuesta
 
+What needs my attention today?
+¿Qué requiere mi atención hoy?
+
+Summarize this conversation
+Resume esta conversación
+
+What’s unread, in short?
+Resume lo que me queda por leer
+
+Who’s waiting for a reply from me?
+¿Quién espera una respuesta mía?
+
+Find my flight booking
+Busca la reserva de mi vuelo
+
+Draft a reply to this
+Redacta un borrador de respuesta
+
+Archive what’s been dealt with
+Archiva lo que ya está resuelto
+
+Snooze the newsletters until the weekend
+Pospón los boletines hasta el fin de semana
+
 Swiping
 Deslizar
 

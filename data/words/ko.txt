@@ -35032,6 +35032,30 @@ This account changed. Mail didn’t apply the suggestion.
 Back from snooze
 다시 알림 시간입니다
 
+What needs my attention today?
+오늘 확인해야 할 메일은 무엇인가요?
+
+Summarize this conversation
+이 대화를 요약해 주세요
+
+What’s unread, in short?
+읽지 않은 메일을 짧게 요약해 주세요
+
+Who’s waiting for a reply from me?
+누가 제 답장을 기다리고 있나요?
+
+Find my flight booking
+항공편 예약을 찾아 주세요
+
+Draft a reply to this
+이 메일에 보낼 답장 초안을 작성해 주세요
+
+Archive what’s been dealt with
+처리가 끝난 메일을 보관해 주세요
+
+Snooze the newsletters until the weekend
+뉴스레터를 주말까지 다시 알림으로 설정해 주세요
+
 Swiping
 쓸어넘기기
 

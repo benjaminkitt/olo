@@ -223,11 +223,11 @@ pub fn suggestions() -> Vec<String> {
     [
         "What needs my attention today?",
         "Summarize this conversation",
-        "What's unread, in short?",
-        "Who's waiting for a reply from me?",
+        "What’s unread, in short?",
+        "Who’s waiting for a reply from me?",
         "Find my flight booking",
         "Draft a reply to this",
-        "Archive what's been dealt with",
+        "Archive what’s been dealt with",
         "Snooze the newsletters until the weekend",
     ]
     .into_iter()

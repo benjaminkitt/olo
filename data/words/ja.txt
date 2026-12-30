@@ -35032,6 +35032,30 @@ This account changed. Mail didn’t apply the suggestion.
 Back from snooze
 スヌーズが終了しました
 
+What needs my attention today?
+今日対応が必要なメールは？
+
+Summarize this conversation
+この会話を要約して
+
+What’s unread, in short?
+未読メールを短くまとめて
+
+Who’s waiting for a reply from me?
+私の返信を待っている人は？
+
+Find my flight booking
+航空券の予約を探して
+
+Draft a reply to this
+このメールへの返信の下書きを作って
+
+Archive what’s been dealt with
+対応済みのメールをアーカイブして
+
+Snooze the newsletters until the weekend
+ニュースレターを週末までスヌーズして
+
 Swiping
 スワイプ
 

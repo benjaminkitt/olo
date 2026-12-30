@@ -35395,6 +35395,30 @@ This account changed. Mail didn’t apply the suggestion.
 Back from snooze
 बाद के लिए टाली गई बातचीत का रिमाइंडर
 
+What needs my attention today?
+आज मुझे किन बातों पर ध्यान देना चाहिए?
+
+Summarize this conversation
+इस बातचीत का सार बताओ
+
+What’s unread, in short?
+जो मेल नहीं पढ़े हैं, उनका सार बताओ
+
+Who’s waiting for a reply from me?
+किसे मेरे जवाब का इंतज़ार है?
+
+Find my flight booking
+मेरी उड़ान की बुकिंग ढूँढो
+
+Draft a reply to this
+इसके जवाब का ड्राफ़्ट बनाओ
+
+Archive what’s been dealt with
+जिन संदेशों पर काम हो गया है, उन्हें आर्काइव करो
+
+Snooze the newsletters until the weekend
+न्यूज़लेटर को सप्ताहांत तक के लिए टाल दो
+
 Swiping
 स्वाइप करना
 

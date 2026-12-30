@@ -35395,6 +35395,30 @@ Questo account è cambiato. Mail non ha applicato il suggerimento.
 Back from snooze
 Promemoria della conversazione posticipata
 
+What needs my attention today?
+Cosa richiede la mia attenzione oggi?
+
+Summarize this conversation
+Riassumi questa conversazione
+
+What’s unread, in short?
+Riassumi i messaggi non letti
+
+Who’s waiting for a reply from me?
+Chi aspetta una mia risposta?
+
+Find my flight booking
+Trova la prenotazione del mio volo
+
+Draft a reply to this
+Prepara una bozza di risposta
+
+Archive what’s been dealt with
+Archivia i messaggi già gestiti
+
+Snooze the newsletters until the weekend
+Posticipa le newsletter al fine settimana
+
 Swiping
 Gesti di scorrimento
 

@@ -35395,6 +35395,30 @@ Ce compte a changé. Mail n’a pas appliqué la suggestion.
 Back from snooze
 Rappel de conversation reportée
 
+What needs my attention today?
+Qu’est-ce qui demande mon attention aujourd’hui ?
+
+Summarize this conversation
+Résume cette conversation
+
+What’s unread, in short?
+Résume les messages non lus
+
+Who’s waiting for a reply from me?
+Qui attend une réponse de ma part ?
+
+Find my flight booking
+Retrouve ma réservation de vol
+
+Draft a reply to this
+Prépare une réponse à ce message
+
+Archive what’s been dealt with
+Archive les messages déjà traités
+
+Snooze the newsletters until the weekend
+Reporte les lettres d’information au week-end
+
 Swiping
 Balayage
 

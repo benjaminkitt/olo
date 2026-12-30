@@ -36121,6 +36121,30 @@ This account changed. Mail didn’t apply the suggestion.
 Back from snooze
 Напоминание об отложенной цепочке
 
+What needs my attention today?
+Что сегодня требует моего внимания?
+
+Summarize this conversation
+Подведи итог этой переписки
+
+What’s unread, in short?
+Кратко перескажи непрочитанные письма
+
+Who’s waiting for a reply from me?
+Кто ждёт от меня ответа?
+
+Find my flight booking
+Найди мою бронь авиабилета
+
+Draft a reply to this
+Подготовь черновик ответа на это письмо
+
+Archive what’s been dealt with
+Убери в архив письма по решённым вопросам
+
+Snooze the newsletters until the weekend
+Отложи рассылки до выходных
+
 Swiping
 Смахивание
 

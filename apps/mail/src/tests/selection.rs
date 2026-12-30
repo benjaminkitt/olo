@@ -151,6 +151,15 @@ fn the_assistant_cards_name_the_sender_and_keep_the_subject() {
     for line in ["Von: ada@example.com", "An: Charles Babbage", "„Your order has shipped“ archivieren", "Weiterleiten"] {
         assert!(labels.iter().any(|name| name == line), "{line}: {labels:?}");
     }
+    ask(&window, |mail, cx| {
+        mail.turns.clear();
+        cx.invalidate();
+    });
+    olo_kit::lint::settle(&window);
+    let empty = olo_kit::lint::nodes(&window);
+    for suggestion in ["Was braucht heute meine Aufmerksamkeit?", "Diese Unterhaltung zusammenfassen", "Meine Flugbuchung finden"] {
+        assert!(empty.iter().any(|n| n.name.as_deref() == Some(suggestion)), "missing {suggestion:?}");
+    }
     window.close();
 }
 

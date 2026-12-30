@@ -35395,6 +35395,30 @@ Dieses Konto hat sich geändert. Mail hat den Vorschlag nicht umgesetzt.
 Back from snooze
 Erinnerung an die zurückgestellte Unterhaltung
 
+What needs my attention today?
+Was braucht heute meine Aufmerksamkeit?
+
+Summarize this conversation
+Diese Unterhaltung zusammenfassen
+
+What’s unread, in short?
+Was ist noch ungelesen? Bitte kurz zusammenfassen.
+
+Who’s waiting for a reply from me?
+Wer wartet auf eine Antwort von mir?
+
+Find my flight booking
+Meine Flugbuchung finden
+
+Draft a reply to this
+Eine Antwort darauf entwerfen
+
+Archive what’s been dealt with
+Erledigte Nachrichten archivieren
+
+Snooze the newsletters until the weekend
+Newsletter bis zum Wochenende zurückstellen
+
 Swiping
 Wischen
 

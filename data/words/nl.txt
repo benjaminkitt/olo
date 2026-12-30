@@ -35395,6 +35395,30 @@ Dit account is gewijzigd. Mail heeft de suggestie niet toegepast.
 Back from snooze
 Herinnering aan uitgesteld gesprek
 
+What needs my attention today?
+Wat vraagt vandaag mijn aandacht?
+
+Summarize this conversation
+Vat dit gesprek samen
+
+What’s unread, in short?
+Vat de ongelezen berichten kort samen
+
+Who’s waiting for a reply from me?
+Wie wacht op een antwoord van mij?
+
+Find my flight booking
+Zoek mijn vluchtboeking
+
+Draft a reply to this
+Maak een conceptantwoord op dit bericht
+
+Archive what’s been dealt with
+Archiveer afgehandelde berichten
+
+Snooze the newsletters until the weekend
+Stel de nieuwsbrieven uit tot het weekend
+
 Swiping
 Vegen
 
