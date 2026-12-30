@@ -2284,8 +2284,11 @@ the Book: a worker with progress, a child view, a drawing, a menu.)
   ⌘] on a Mac, Alt+← and Alt+→ on Windows); and the mouse's back and
   forward buttons on the window's root
   (`MouseButton::Navigate(NavigationDirection::Back)`), each going where
-  its command goes. Passwords has it; Tracker keeps its own (its folders),
-  with the same keys. Where a place can go away while it is in the
+  its command goes. When sync assigns a new ID to an item or vault,
+  Passwords calls `History::remap` to update past and future visits.
+  It merges adjacent visits to the same place and keeps the current
+  place selected. Tracker keeps its own folder history with the same
+  keys. Where a place can go away while it is in the
   history (a tab closed, a host disconnected), `step(by, still)` and
   `can_step` pass over the places `still` says are gone (and keep them:
   a host comes back); `places` and `with_places` save a history and
