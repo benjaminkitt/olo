@@ -3669,7 +3669,17 @@ fn main() {
             Err(e) => fail(e),
         });
     }
-    let show = args.get(1).cloned();
+    // Keep the watch command readable by older copies. Only the
+    // internal launch forwarded to an open window carries the marker.
+    let mut args = args;
+    if let [command, target] = args.as_slice()
+        && command == "watch"
+        && let Some((key, _)) = target.rsplit_once(':')
+        && std::env::var("OLO_REX_WATCH_KEY").is_ok_and(|exact| exact == key)
+    {
+        args.push("--rex-key".into());
+    }
+    let show = viewer::Watch::from_launch(&args);
     if instance::forward(APP_ID, &args) {
         return;
     }

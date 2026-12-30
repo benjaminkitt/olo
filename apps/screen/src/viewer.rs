@@ -75,13 +75,45 @@ pub enum Selection {
     Host(String),
 }
 
+/// Rex already knows the host key. A missing key must not become a
+/// label when a delayed launch reaches the viewer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Watch {
+    spec: String,
+    by_key: bool,
+}
+
+impl Watch {
+    pub(super) fn from_launch(args: &[String]) -> Option<Self> {
+        Some(Self { spec: args.get(1)?.clone(), by_key: args.get(2).is_some_and(|v| v == "--rex-key") })
+    }
+
+    fn host<'a>(&self, hosts: &'a [RexHost], name: &str) -> Result<&'a RexHost, String> {
+        if !self.by_key {
+            return find_host_by_spec(hosts, name);
+        }
+        let mut matching = hosts.iter().filter(|h| h.key == name);
+        let host = matching.next().ok_or_else(|| format!("no Rex host named {name:?}"))?;
+        if matching.next().is_some() {
+            return Err(format!("host name {name:?} is ambiguous"));
+        }
+        Ok(host)
+    }
+}
+
+impl From<&str> for Watch {
+    fn from(spec: &str) -> Self {
+        Self { spec: spec.to_owned(), by_key: false }
+    }
+}
+
 /// Requested or restored target held until its authoritative source arrives
 /// (Finding 18: remote disconnect can never discard a pending local `watch` or
 /// restored local screen, and local discovery can never discard a pending remote
 /// target before Rex's initial snapshot).
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum PendingTarget {
-    Watch(String),
+    Watch(Watch),
     RestoredScreen(ScreenId),
     RestoredHost(String),
 }
@@ -89,7 +121,7 @@ enum PendingTarget {
 impl PendingTarget {
     fn is_remote(&self) -> bool {
         match self {
-            PendingTarget::Watch(spec) => spec.contains(':'),
+            PendingTarget::Watch(watch) => watch.spec.contains(':'),
             PendingTarget::RestoredScreen(id) => !id.is_local(),
             PendingTarget::RestoredHost(k) => k != LOCAL_HOST_KEY,
         }
@@ -129,6 +161,8 @@ struct Saved {
     /// resolved or explicitly superseded (Final pass B.10 / #18).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pending_watch: Option<String>,
+    #[serde(default)]
+    pending_watch_by_key: bool,
     /// Host sections folded by the user (`"local"` or `RexHost::key`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     collapsed_hosts: Vec<String>,
@@ -1734,7 +1768,7 @@ pub struct Viewer {
 }
 
 impl Viewer {
-    pub fn new(show: Option<String>, cx: &mut Cx<Viewer>) -> Viewer {
+    pub fn new(show: Option<Watch>, cx: &mut Cx<Viewer>) -> Viewer {
         let restored_raw = olo_kit::restored_state();
         let is_restored = restored_raw.is_some();
         let saved: Saved = restored_raw.and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
@@ -1756,7 +1790,7 @@ impl Viewer {
         // until their authoritative list arrives.
         let pending_target = if is_restored {
             if let Some(spec) = saved.pending_watch {
-                Some(PendingTarget::Watch(spec))
+                Some(PendingTarget::Watch(Watch { spec, by_key: saved.pending_watch_by_key }))
             } else if let Some(id) = saved.selected_id.or_else(|| saved.selected.map(ScreenId::local)) {
                 Some(PendingTarget::RestoredScreen(id))
             } else {
@@ -1768,7 +1802,9 @@ impl Viewer {
 
         let initial_local_selected = match &pending_target {
             Some(PendingTarget::RestoredScreen(id)) if id.is_local() && screens::valid_name(&id.name) && screens.iter().any(|x| x.name == id.name) => Some(Selection::Screen(id.clone())),
-            Some(PendingTarget::Watch(spec)) if !spec.contains(':') && screens::valid_name(spec) && screens.iter().any(|x| x.name == *spec) => Some(Selection::Screen(ScreenId::local(spec))),
+            Some(PendingTarget::Watch(Watch { spec, .. })) if !spec.contains(':') && screens::valid_name(spec) && screens.iter().any(|x| x.name == *spec) => {
+                Some(Selection::Screen(ScreenId::local(spec)))
+            }
             None => screens.first().map(|s| Selection::Screen(ScreenId::local(&s.name))),
             _ => None,
         };
@@ -1944,12 +1980,13 @@ impl Viewer {
     /// using exact host key -> exact label -> unique case-insensitive label
     /// strictly against already-enumerated local/remote lists (never filesystem
     /// probing ahead of `local_ready` — Final pass B.10 / #18, #32).
-    fn resolve_target(&self, spec: &str) -> Result<ScreenId, String> {
+    fn resolve_target(&self, watch: &Watch) -> Result<ScreenId, String> {
+        let spec = watch.spec.as_str();
         if let Some((host_spec, name)) = spec.rsplit_once(':') {
             if !screens::valid_name(name) {
                 return Err(format!("invalid screen name {name:?}"));
             }
-            let host = find_host_by_spec(&self.rex_hosts, host_spec)?;
+            let host = watch.host(&self.rex_hosts, host_spec)?;
             if host.screens.iter().any(|s| s.name == name) {
                 return Ok(ScreenId::host(&host.key, &host.label, name));
             }
@@ -1974,7 +2011,7 @@ impl Viewer {
     /// Choose `name` (from a forwarded `olo-screen watch [HOST:]NAME` launch),
     /// clearing secondary selections (Finding 7) and holding it pending if its
     /// source list hasn't arrived yet (Finding 18).
-    pub fn show(&mut self, name: Option<String>, cx: &mut Cx<Self>) {
+    pub fn show(&mut self, name: Option<Watch>, cx: &mut Cx<Self>) {
         if let Some(spec) = name {
             self.choice.clear_also();
             self.anchor = None;
@@ -2008,12 +2045,13 @@ impl Viewer {
     fn try_resolve_pending(&mut self, cx: &mut Cx<Self>) {
         let Some(target) = self.pending_target.clone() else { return };
         match &target {
-            PendingTarget::Watch(spec) => {
+            PendingTarget::Watch(watch) => {
+                let spec = &watch.spec;
                 if !target.is_remote() {
                     if !self.local_ready {
                         return;
                     }
-                    match self.resolve_target(spec) {
+                    match self.resolve_target(watch) {
                         Ok(id) => {
                             self.select_requested(id, cx);
                             self.pane.update(cx, |p, cx| p.set_tab(Tab::Live, cx));
@@ -2028,7 +2066,7 @@ impl Viewer {
                 if !self.rex_ready {
                     return;
                 }
-                match self.resolve_target(spec) {
+                match self.resolve_target(watch) {
                     Ok(id) => {
                         self.select_requested(id, cx);
                         self.pane.update(cx, |p, cx| p.set_tab(Tab::Live, cx));
@@ -2040,13 +2078,18 @@ impl Viewer {
                         // Retain pending remote target if the named host exists but is not
                         // yet connected (non-authoritative offline / connecting state).
                         if let Some((h_spec, _)) = spec.rsplit_once(':')
-                            && let Ok(h) = find_host_by_spec(&self.rex_hosts, h_spec)
+                            && let Ok(h) = watch.host(&self.rex_hosts, h_spec)
                             && !h.state.is_connected()
                         {
                             return;
                         }
                         // Authoritative miss or ambiguous host label: clear and report!
                         self.pending_target = None;
+                        // On a cold launch keep the first unrelated remote
+                        // screen from becoming the fallback selection.
+                        if watch.by_key && self.choice.shown().is_none() && self.has_remote_hosts() {
+                            self.select(Some(Selection::Host(LOCAL_HOST_KEY.into())), cx);
+                        }
                         self.alert(&format!("Couldn’t open “{spec}”: {err}"), cx);
                     }
                 }
@@ -2114,9 +2157,9 @@ impl Viewer {
                 _ => (None, None, None),
             },
         };
-        let pending_watch = match &self.pending_target {
-            Some(PendingTarget::Watch(spec)) => Some(spec.clone()),
-            _ => None,
+        let (pending_watch, pending_watch_by_key) = match &self.pending_target {
+            Some(PendingTarget::Watch(watch)) => (Some(watch.spec.clone()), watch.by_key),
+            _ => (None, false),
         };
         let scroll_y = self.pending_sidebar_scroll_y.unwrap_or_else(|| encode_sidebar_scroll_y(f32::from(self.sidebar_scroll.offset().y)));
         serde_json::to_string(&Saved {
@@ -2124,6 +2167,7 @@ impl Viewer {
             selected_id,
             selected_host,
             pending_watch,
+            pending_watch_by_key,
             collapsed_hosts: self.collapsed_hosts.iter().cloned().collect(),
             tab,
             hide_archived: !self.show_archived,
@@ -2742,7 +2786,7 @@ impl Viewer {
     fn told(&mut self, message: Box<dyn std::any::Any + Send>, cx: &mut Cx<Self>) {
         // Another start: `olo-screen [watch [HOST:]NAME]`.
         if let Some(launch) = message.downcast_ref::<olo_kit::instance::Launch>() {
-            self.show(launch.args.get(1).cloned(), cx);
+            self.show(Watch::from_launch(&launch.args), cx);
             return;
         }
         let Ok(msg) = message.downcast::<Msg>() else { return };
@@ -4597,11 +4641,19 @@ mod tests {
             v.show(Some("studio:qa".into()), cx);
             let remote = report(v, cx);
             v.show(Some("notes".into()), cx);
-            tell.send([local, remote, report(v, cx)]).unwrap();
+            // A forwarded Rex launch carries the original host key. An
+            // ordinary watch command may still use a label such as studio.
+            let launch = |key: &str| olo_kit::instance::Launch::new(vec!["watch".into(), format!("{key}:qa"), "--rex-key".into()], None);
+            v.told(Box::new(launch("h1")), cx);
+            let keyed = report(v, cx);
+            v.show(Some("notes".into()), cx);
+            v.told(Box::new(launch("studio")), cx);
+            tell.send([local, remote, keyed, report(v, cx)]).unwrap();
         });
         let notes = ScreenId::local("notes");
         let seen = got.recv_timeout(olo_kit::lint::DRAWN_GUARD).unwrap();
-        for (id, (chosen, visible, hidden)) in [ScreenId::local("qa"), ScreenId::host("h1", "studio", "qa"), notes.clone()].into_iter().zip(seen) {
+        let qa = ScreenId::host("h1", "studio", "qa");
+        for (id, (chosen, visible, hidden)) in [ScreenId::local("qa"), qa.clone(), qa, notes.clone()].into_iter().zip(seen) {
             assert!(hidden, "watch changed the saved filter");
             assert_eq!(chosen, [id.clone()]);
             let mut expected = vec![notes.clone()];

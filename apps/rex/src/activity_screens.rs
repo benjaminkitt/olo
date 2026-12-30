@@ -881,19 +881,42 @@ pub fn open_in_agent_screens(id: &ScreenId, window: crate::ui::WinId) {
     if crate::server::demo_mode() {
         return;
     }
-    let program = || std::env::current_exe().ok().map(|p| p.with_file_name("olo-screen")).filter(|p| p.is_file()).unwrap_or_else(|| std::path::PathBuf::from("olo-screen"));
+    let host = id.location.host_id().map(|key| {
+        let hub = crate::ui::the_hub();
+        let state = hub.state.lock().unwrap_or_else(|e| e.into_inner());
+        (key.to_owned(), state.hosts.get(key).map(|h| h.host_instance_id))
+    });
+    let program = move || {
+        let path = std::env::current_exe().ok().map(|p| p.with_file_name("olo-screen")).filter(|p| p.is_file()).unwrap_or_else(|| std::path::PathBuf::from("olo-screen"));
+        if let Some((key, instance)) = host {
+            let hub = crate::ui::the_hub();
+            let state = hub.state.lock().unwrap_or_else(|e| e.into_inner());
+            if !state.hosts.get(&key).is_some_and(|h| !h.is_local && Some(h.host_instance_id) == instance) {
+                return Err(io::Error::from(io::ErrorKind::NotConnected));
+            }
+        }
+        Ok(path)
+    };
     let failed = move |error: io::Error| crate::ui::Feedback::start(window).problem("Couldn’t open Agent Screens.", format!("Couldn’t launch Agent Screens: {error}"));
     if let Err(error) = launch_viewer(id, program, failed) {
         failed(error);
     }
 }
 
-fn launch_viewer(id: &ScreenId, program: impl FnOnce() -> std::path::PathBuf + Send + 'static, failed: impl FnOnce(io::Error) + Send + 'static) -> io::Result<()> {
+fn launch_viewer(id: &ScreenId, program: impl FnOnce() -> io::Result<std::path::PathBuf> + Send + 'static, failed: impl FnOnce(io::Error) + Send + 'static) -> io::Result<()> {
+    let key = id.location.host_id().map(str::to_owned);
     let target = match &id.location {
         ScreenLocation::Local => id.name.clone(),
         ScreenLocation::Host { host_id, .. } => format!("{host_id}:{}", id.name),
     };
-    let launch = move || match Command::new(program()).args(["watch", &target]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
+    let launch = move || match program().and_then(|path| {
+        let mut command = Command::new(path);
+        // An older viewer expects exactly one target after watch.
+        if let Some(key) = key {
+            command.env("OLO_REX_WATCH_KEY", key);
+        }
+        command.args(["watch", &target]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()
+    }) {
         Ok(mut child) => {
             let _ = child.wait();
         }
@@ -1581,7 +1604,7 @@ mod tests {
             let program = move || {
                 search.send(()).unwrap();
                 gate.recv_timeout(Duration::from_secs(10)).expect("waiting for the install folder");
-                absent
+                Ok(absent)
             };
             launch_viewer(&ScreenId::host("work", "Work", "qa"), program, move |e| failed.send(e.kind()).unwrap()).unwrap();
             done.send(()).unwrap();
@@ -1592,6 +1615,18 @@ mod tests {
         assert_eq!(failure.recv_timeout(Duration::from_secs(5)).unwrap(), io::ErrorKind::NotFound);
         caller.join().unwrap();
         available.expect("Rex was waiting for the install folder");
+
+        // The old viewer accepts exactly one watch target. A newer
+        // viewer also knows that the host portion came from a key.
+        use std::os::unix::fs::PermissionsExt;
+        let viewer = folder.path().join("viewer");
+        std::fs::write(&viewer, "#!/bin/sh\nprintf '%s\\n' \"$#\" \"$1\" \"$2\" \"$OLO_REX_WATCH_KEY\" > \"$0.args\"\n").unwrap();
+        std::fs::set_permissions(&viewer, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let (error, result) = mpsc::channel();
+        launch_viewer(&ScreenId::host("work", "Work", "qa"), move || Ok(viewer), move |e| error.send(e.kind()).unwrap()).unwrap();
+        // The launcher drops the error callback after waiting for the child.
+        assert_eq!(result.recv_timeout(Duration::from_secs(5)), Err(mpsc::RecvTimeoutError::Disconnected));
+        assert_eq!(std::fs::read_to_string(folder.path().join("viewer.args")).unwrap(), "2\nwatch\nwork:qa\nwork\n");
     }
 
     #[test]

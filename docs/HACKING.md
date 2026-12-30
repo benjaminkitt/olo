@@ -50544,6 +50544,13 @@ deliver the message. For a screen, use `olo screen --on` and check
 the title and contents before acting. See the
 [bridge guide](../apps/rex/src/bridge_skill.md).
 
+**Show Screen** passes `watch KEY:NAME` to Agent Screens so older
+viewers still accept it. Rex sets `OLO_REX_WATCH_KEY` for that launch.
+The viewer keeps the key when forwarding the request or restoring a
+pending launch. If the host disappears, a matching label cannot take
+its place. This check needs both apps updated. A user typing
+`olo-screen watch HOST:NAME` can still give a key or a label.
+
 **Archive Screen** works on the stopped screen in the listing. Agent
 Screens lists stopped screens and shows archived ones under View ▸
 Show Archived. Rex Activity leaves out stopped screens. A worker
