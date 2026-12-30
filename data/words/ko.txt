@@ -20921,7 +20921,7 @@ There’s no folder {} on this computer yet. It is made, with any folders above 
 이 컴퓨터에 아직 {} 폴더가 없습니다. 상위 폴더와 함께 만들어지고, 프로젝트는 그곳에서 작업합니다.
 
 There’s no folder {} on this host, and its Olo Agent Armada is older than this app: it can’t make one. Make the folder there, or update the host (Armada ▸ Set Up This Host Again…).
-이 호스트에 {} 폴더가 없고, 호스트의 Olo Agent Armada가 이 앱보다 오래되어 폴더를 만들 수 없습니다. 그곳에서 폴더를 만들거나 호스트를 업데이트하세요(Armada ▸ Set Up This Host Again…).
+이 호스트에 {} 폴더가 없고, 호스트의 Olo Agent Armada가 이 앱보다 오래되어 폴더를 만들 수 없습니다. 그곳에서 폴더를 만들거나 호스트를 업데이트하세요(Armada ▸ 이 호스트 다시 설정…).
 
 There’s no folder {} on {} yet. It is made, with any folders above it, and the project works there.
 {1}에 아직 {0} 폴더가 없습니다. 상위 폴더와 함께 만들어지고, 프로젝트는 그곳에서 작업합니다.
