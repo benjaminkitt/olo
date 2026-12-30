@@ -1362,10 +1362,19 @@ pub fn focus_block_from_cli(host_key: String, session_id: String, block_id: Stri
     show_target(Target::Pane(BlockKey { host_key, session_id, block_id }), None);
 }
 
-pub fn focus_session_from_cli(host_key: String, session_id: String) {
+pub enum LaunchTarget {
+    Opening,
+    Existing,
+}
+
+pub fn select_session_from_cli(host_key: String, session_id: String, target: LaunchTarget) {
     if let Some(w) = workspace() {
         w.messenger().send(WinMsg::SelectSession(host_key, session_id));
-        w.messenger().send(WinMsg::Raise);
+        // A new workspace opens in front already. A second activation
+        // can hide the host key question that opened alongside it.
+        if matches!(target, LaunchTarget::Existing) {
+            w.messenger().send(WinMsg::Raise);
+        }
     }
 }
 
@@ -9103,16 +9112,8 @@ fn render_single_pane(
                 // buttons, small actions beside what they act on. They
                 // were bevelled wells drawn here, which read as fields
                 // to type in.)
-                // (Quieter in a pane without the keyboard, as its title and
-                // marks are: the link's blue was the loudest thing there. In
-                // a dark look less so: faded on the dark head it went a
-                // medium-dark blue, the Neon look's R1 #9.)
-                let quiet_link = if theme::palette().mode == olo_theme::ThemeMode::Dark { 0.9 } else { 0.7 };
-                bar = bar.child(
-                    div()
-                        .opacity(if focused { 1.0 } else { quiet_link })
-                        .child(widgets::LinkButton::new(pp).beside(style::PLAIN_SIZE).id(format!("rex-ports-{}", bk.block_id)).on_click(move |_, _| olo_kit::app_menu::open_settings("rex/ports"))),
-                );
+                // The port stays clickable when another pane has the keyboard.
+                bar = bar.child(widgets::LinkButton::new(pp).beside(style::PLAIN_SIZE).id(format!("rex-ports-{}", bk.block_id)).on_click(move |_, _| olo_kit::app_menu::open_settings("rex/ports")));
             }
             if let Some(zp) = zoom_pill {
                 let z = bk_zoom.clone();
