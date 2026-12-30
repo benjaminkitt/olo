@@ -3455,6 +3455,13 @@ the Book: a worker with progress, a child view, a drawing, a menu.)
   ends, and `cx.captures_keyboard()` whether the window has it now. A
   window that isn't in front hasn't. The keys come as they are pressed:
   ⌘C is Super and C there. See "Keyboard capture".
+* When a shortcut opens or raises a dialog on the same looper, call
+  `LocalWindow::take_queued_keys(cx)` so it receives the keys behind
+  the shortcut. StyledEdit uses this for Find and Replace. On Escape or
+  a successful search, `cx.close_returning_text()` gives the original
+  field any letters already sent to the dialog. The field must still
+  have focus and be visible. Shortcuts, repeats and control keys stay
+  out of the document. Password fields and terminals take no text this way.
 * Activation. A focused app can bring a window forward with recent
   input. It can also pass the token from `cx.activation_token(done)` to
   another app, as when opening a link. Olo apps can ask directly or
@@ -21676,7 +21683,13 @@ certificate would change the fingerprint every device saved.
   when the screen changed, at most 30 times a second, and only while
   fewer than two frames (or the device's own window, if smaller) are
   taken and not yet acknowledged: the one waiting, the one being coded
-  and those sent. A still screen sends nothing. The coding thread
+  and those sent. A still screen sends another picture only on request.
+  After a Refresh Rect, resumed output or a decoder reset, the capture
+  thread starts a fresh capture of the same display. It uses
+  `Capture::begin_anew` so it can still hear Stop while it waits for
+  the new buffer size and formats. The next H.264 picture is a key
+  frame. IronRDP groups repeated refresh requests
+  (`DEFAULT_REDRAW_INTERVAL`). The coding thread
   encodes H.264 in full-range BT.709 for RDP's graphics pipeline
   (MS-RDPEGFX 3.3.8.3.1), AVC444 where the device offers it (luma
   alone) and AVC420 otherwise, one codec for the surface's life. It
@@ -21685,9 +21698,11 @@ certificate would change the fingerprint every device saved.
   of a still screen arrives. The two threads wait on one condition
   variable, and every change to what they wait for (a frame, EGFX
   ready, an acknowledgment, the end) is made under its lock. A device
-  without EGFX gets bitmaps; when the size changes, the connection is
-  activated again at the new size first. The pointer goes as its own
-  image.
+  without EGFX gets bitmaps. When the negotiated EGFX version or
+  flags rule out H.264, Olo declines that channel before confirming it
+  and sends bitmaps immediately. A bitmap connection reactivates at
+  the new size before sending a resized image. The pointer travels
+  separately.
 - **Sound.** While a device is in the person's session and “Play sound
   on the other device” is ticked, the computer's speakers are silent:
   the service adds an output of its own (`olo.remote-desktop`), makes it
@@ -21733,8 +21748,10 @@ certificate would change the fingerprint every device saved.
   follows the session's own display (`clipboard::watch_text`, which
   reads only text, at most 4 MiB, and gives a program 5 s to hand it
   over) and answers the device. Olo prefers Unicode (`CF_UNICODETEXT`).
-  For a client that only uses `CF_TEXT`, Olo can exchange ASCII in
-  either direction. It has no code page for other characters.
+  Olo also exchanges ASCII as `CF_TEXT`. If a device offers both
+  formats and reports that it can't supply Unicode, Olo requests
+  `CF_TEXT` once while the same copy is current. Olo has no code
+  page for other characters in this format.
   A clipboard reply carries neither the format nor a request ID. Olo
   asks for one copy at a time and keeps only the newest waiting offer.
   If the client never replies, further copies from that client wait
@@ -25381,6 +25398,12 @@ color, 3.5% of its size: `Fonts::thicken`): this computer's Noto Sans
 is one variable font, whose weights resvg doesn't set, so bold came
 out regular.
 
+If a slide calls for a missing font, Viewer and Quick Look use the
+system’s sans-serif font. If that alias points to a missing font too,
+`Fonts::from_database` looks for an Olo interface font. Measurement
+and drawing share this choice. The SVG quotes each family name so a
+comma in a name stays part of it.
+
 The slides are pages (`Body::Pages` with `every`): `PreviewView` shows
 them one under another, as wide as its view, scrolled
 (`pages_view`), a window opened for a deck sized to one of them
@@ -25940,11 +25963,12 @@ is still the one the worker took, and has the worker look again when it
 differs. When the worker can't look at a file that is there (`Err`), or
 the window can't look when the answer arrives, the window becomes
 read-only without an alert and keeps what it knew about the styles.
-After the answer the window does not follow the file while it has
-unsaved changes: two writers of one file are settled for the window, as
-they always were, and its Save replaces what another program wrote
-meanwhile. The stamp a save records is still taken after the write,
-which is left for Save All's `doc::Written`.
+If another window writes the file while this one has edits, StyledEdit
+keeps the draft and its Undo and Redo history. A worker checks the file
+identity. When it differs, Undo can still reach the earlier text, but
+that text no longer counts as saved. Save asks before replacing the
+newer file. Revert to Saved reads it after confirmation. A notification
+for an unchanged file leaves the saved revision alone.
 
 `DocView::may_run` decides whether a command may run now, and
 `DocView::run` asks it first, so a menu, a tool bar and an agent's
@@ -26374,9 +26398,15 @@ as they do here. RTF keeps a picture's description as Word writes it (a
 the Font menu (in submenus titled like a dictionary's guide words) and
 loads a face the first time a style names it, registering it as
 `se:Family:R|B|I|BI` with `style::add_document_font`; until then the UI
-font stands in. Find and Replace are Haiku's windows (case, wrap-around,
-backward, replace all), shared by every document; ⌘G finds again, ⌘H
-finds the selection, ⌘T replaces the same. `save_state` keeps every
+font stands in.
+
+Each document has its own Find and Replace windows. Find Again and
+Replace Same use the last search across documents. Find Selection
+starts a search for the selected text. Return uses the current fields,
+even before the default button redraws. An empty Find field leaves the
+dialog open. Escape closes it.
+
+`save_state` keeps every
 window, with unsaved text and styles, its selection and where it was
 scrolled to (`Editor::view`), through a reload.
 

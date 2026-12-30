@@ -1028,6 +1028,80 @@ fn the_group_is_ready_on_the_first_frame_back_on_its_workspace() {
 }
 
 #[test]
+fn an_editor_moved_to_another_workspace_joins_the_tabs_at_their_tile() {
+    isolated("input_handler::touch_input_tests::raise_group_tests::an_editor_moved_to_another_workspace_joins_the_tabs_at_their_tile", || {
+        use olo_protocol::Tile;
+        // The shortcut follows the window at once. Deskbar can leave it
+        // parked until the user switches to the destination workspace.
+        for (source, residents, follow) in [(1, 1, true), (2, 1, true), (3, 2, true), (1, 1, false), (2, 1, false)] {
+            let mut rig = Rig::start();
+            let mut app = Program::connect(&mut rig, "olo.test.editor", false);
+            app.heard.follow = true;
+            for _ in 0..source + residents {
+                app.open(&mut rig);
+                tick(&mut rig);
+            }
+            let mut press = |rig: &mut Rig, shortcut| {
+                rig.state.run_shortcut(shortcut, None);
+                for id in front(rig) {
+                    let w = window(rig, id);
+                    rig.state.glide_finish(&w);
+                }
+                // Resume tabs on the new workspace before the client
+                // receives its configure and commits at the new size.
+                tick(rig);
+                app.sync(rig);
+                app.sync(rig);
+                tick(rig);
+            };
+            press(&mut rig, Shortcut::Tile(Tile::Left));
+            for i in 0..residents {
+                if i > 0 {
+                    press(&mut rig, Shortcut::Workspace(0));
+                }
+                press(&mut rig, Shortcut::WindowToWorkspace(1));
+            }
+            press(&mut rig, Shortcut::Tile(if residents == 1 { Tile::Right } else { Tile::Bottom }));
+            let resident = focused(&rig).unwrap();
+            let destination = listed(&mut rig, resident);
+            assert!(destination.part.is_some());
+            assert_eq!(front(&rig).len(), residents);
+
+            press(&mut rig, Shortcut::Workspace(0));
+            let moving = focused(&rig).unwrap();
+            assert_eq!(front(&rig).len(), source);
+            let original = listed(&mut rig, moving);
+            assert_ne!(original.part, destination.part);
+            if follow {
+                press(&mut rig, Shortcut::WindowToWorkspace(1));
+            } else {
+                rig.request_ok(Request::MoveToWorkspace { id: moving, index: 1, output: None });
+                tick(&mut rig);
+                press(&mut rig, Shortcut::Workspace(1));
+            }
+            let joined = listed(&mut rig, moving);
+            assert_eq!((joined.workspace, focused(&rig), tabs(&rig, moving).len()), (1, Some(moving), residents + 1));
+            let check = |rig: &mut Rig, step| {
+                let now = listed(rig, resident);
+                assert_eq!((now.frame, now.part), (destination.frame, destination.part), "{source} to {residents}, follow={follow}, {step}");
+            };
+            check(&mut rig, "join");
+            assert_eq!((joined.frame, joined.part), (destination.frame, destination.part));
+            press(&mut rig, Shortcut::UndoArrangement);
+            assert_eq!(listed(&mut rig, moving).workspace, 0);
+            check(&mut rig, "undo");
+            press(&mut rig, Shortcut::Workspace(0));
+            let back = listed(&mut rig, moving);
+            assert_eq!((back.frame, back.part), (original.frame, original.part));
+            press(&mut rig, Shortcut::Workspace(1));
+            press(&mut rig, Shortcut::RedoArrangement);
+            check(&mut rig, "redo");
+            assert_eq!(listed(&mut rig, moving).part, destination.part);
+        }
+    });
+}
+
+#[test]
 fn a_new_or_restored_tab_takes_the_group_frame_before_its_first_paint() {
     isolated("input_handler::touch_input_tests::raise_group_tests::a_new_or_restored_tab_takes_the_group_frame_before_its_first_paint", || {
         let mut rig = Rig::start();

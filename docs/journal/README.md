@@ -6,6 +6,14 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### Viewer keeps slide text visible when a font is missing
+
+*15:35*
+
+This slide asks for five fonts. Viewer uses an Olo font for the three missing families and keeps Noto Sans Mono on the last line.
+
+![Viewer keeps slide text visible when a font is missing](2026-12-30/153533-viewer-keeps-slide-text-visible-when-a-font-is-m.png)
+
 ### Tables restores two unsaved workbooks on retry
 
 *15:30*
@@ -29,6 +37,30 @@ The values for the hardware address, interface and traffic now line up in one co
 The selected host’s address, names and “Office” comment fit without horizontal scrolling. The fields below line up beside the longer Russian labels.
 
 ![The Hosts table fits all four Russian headings](2026-12-30/153026-the-hosts-table-fits-all-four-russian-headings.png)
+
+### Undo after another window saves
+
+*15:22*
+
+Both tabs have the same file open. Undo brings back the draft’s earlier text. Save warns before replacing the newer version on disk.
+
+![Undo after another window saves](2026-12-30/152205-undo-after-another-window-saves.png)
+
+### Replace uses both current fields
+
+*15:22*
+
+Type a search, press Tab and enter a replacement. Return uses the new values even if the button has not redrawn.
+
+![Replace uses both current fields](2026-12-30/152205-replace-uses-both-current-fields.png)
+
+### Keep typing in Find
+
+*15:22*
+
+Opening Find again and selecting its text changes the query. StyledEdit leaves the document alone.
+
+![Keep typing in Find](2026-12-30/152205-keep-typing-in-find.png)
 
 ### DNS servers line up by connection
 

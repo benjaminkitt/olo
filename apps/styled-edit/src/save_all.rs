@@ -1360,7 +1360,7 @@ impl DocView {
     /// it be, and as the work starts, drawn or not.)
     pub(crate) fn check_watch(&mut self) {
         let Some(at) = &self.session_watch else { return };
-        let changed = self.documents != at.documents || self.doc.generation != at.generation || self.saves != at.saves || self.path != at.path;
+        let changed = self.documents != at.documents || self.doc.generation != at.generation || self.saves != at.saves || self.path != at.path || self.doc.edited() != at.unsaved;
         if self.work != Work::Idle || (changed && self.doc.edited()) {
             self.session_watch = None;
             to_hub(ToHub::Withdrew(self.id));
@@ -1683,7 +1683,7 @@ impl DocView {
     /// and the revision written. Its text, mode, selection and Undo stay
     /// as they are.
     fn adopt(&mut self, at: &Path, written: doc::Written, stamp: Stamp, revision: doc::Revision, cx: &mut Cx<Self>) {
-        self.change_waits = true;
+        self.change_waits = Some(crate::FileChange::Follow);
         self.stamps += 1;
         self.on_disk = stamp;
         self.identity = Some(written.identity);

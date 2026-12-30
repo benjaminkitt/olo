@@ -615,7 +615,7 @@ fn now() -> u64 {
 pub fn when(at: &str) -> Option<i64> {
     use chrono::TimeZone as _;
     let at = at.trim();
-    let (stamp, zone) = at.split_at(at.len().min(15));
+    let (stamp, zone) = at.split_at_checked(15)?;
     let naive = chrono::NaiveDateTime::parse_from_str(stamp, "%Y%m%dT%H%M%S").ok()?;
     match zone {
         "" => chrono::Local.from_local_datetime(&naive).earliest().map(|t| t.timestamp()),
@@ -1528,7 +1528,7 @@ impl Service {
             tracing::info!("phone: its other notifications are open");
         }
         let mut state = Others::default();
-        state.messages_elsewhere = self.session.is_some();
+        state.message_settings(self.session.is_some(), &self.settings);
         // What Calendar here reminds of at this moment (the small file
         // its service keeps: read when the phone's calendar reminds).
         state.reminded = crate::others::Reminded(Some(Box::new(|title| {
@@ -1593,7 +1593,7 @@ impl Service {
         let Some(o) = &mut self.others else { return };
         // (Text messages come whole another way while their session is
         // open: theirs aren't shown twice.)
-        o.state.messages_elsewhere = self.session.is_some();
+        o.state.message_settings(self.session.is_some(), &self.settings);
         let effects = match said {
             OthersSaid::Told(packet) => {
                 tracing::debug!("phone: told of a notification ({} bytes)", packet.len());
@@ -1748,17 +1748,18 @@ impl Service {
         if self.phone.as_ref().map(|p| p.path.as_str()) != Some(opened.phone.as_str()) {
             return;
         }
-        let (tx, generation) = (self.tx.clone(), self.generation);
+        let tx = self.tx.clone();
         match opened.channel {
             Channel::Messages => {
-                // (One session: another there, unasked for, is ended.)
-                if let Some(old) = self.session.take() {
-                    let _ = old.send(Cmd::Close);
-                }
+                // BlueZ can hand over another channel before the old one
+                // closes or ConnectProfile returns. Both can still report
+                // an error, which belongs to the previous generation.
+                self.end_session();
+                let generation = self.generation;
                 tracing::info!("phone: a channel to its messages is open ({})", if opened.stream.packets() { "packets: L2CAP" } else { "a stream: RFCOMM" });
                 let (cmds, heard) = mpsc::channel();
                 self.session = Some(cmds);
-                (self.opening, self.opening_until, self.let_go) = (false, None, false);
+                self.let_go = false;
                 self.channel_at = Some(Instant::now());
                 // Its end is waited for (asleep): a phone that closes the
                 // channel, or a link that goes under it, is known of at
@@ -1798,6 +1799,7 @@ impl Service {
                 });
             }
             Channel::Contacts => {
+                let generation = self.generation;
                 let _ = std::thread::Builder::new().name("phone-contacts".into()).spawn(move || {
                     if let Ok(contacts) = pbap::contacts(opened.stream) {
                         let _ = tx.send(Ev::Session(generation, FromSession::Contacts(contacts)));
@@ -3186,6 +3188,43 @@ mod tests {
     }
 
     #[test]
+    fn losing_the_previous_message_channel_leaves_its_replacement_ready() {
+        use super::*;
+        let (tx, events) = mpsc::channel();
+        let mut service = service(tx, Notifier::unconnected(), PhoneSettings::default());
+        service.phone = Some(link::Phone {
+            address: "test".into(),
+            path: "/test/phone".into(),
+            name: "Phone".into(),
+            kind: link::Kind::IPhone,
+            connected: true,
+            bredr_connected: Some(true),
+            contacts: false,
+            battery: None,
+        });
+        let channel = |socket: UnixStream| Ev::Opened(Opened { phone: "/test/phone".into(), channel: Channel::Messages, stream: Stream::adopt(socket.into()) });
+        let wait = Duration::from_secs(5);
+        // The first channel has yet to answer its OBEX connect request.
+        let (first, old) = UnixStream::pair().unwrap();
+        service.take(channel(first));
+        let (second, new) = UnixStream::pair().unwrap();
+        new.set_read_timeout(Some(wait)).unwrap();
+        new.set_write_timeout(Some(wait)).unwrap();
+        let phone = olo_system::phone::standin::Phone::default();
+        phone.0.lock().unwrap().messages_allowed = true;
+        let serving = std::thread::spawn(move || phone.serve_messages(new));
+        service.take(channel(second));
+        service.take(events.recv_timeout(wait).expect("the replacement did not open"));
+        assert_eq!(service.state.link, Link::Ready);
+
+        drop(old);
+        service.take(events.recv_timeout(wait).expect("the old channel did not close"));
+        assert_eq!(service.state.link, Link::Ready);
+        service.end_session();
+        serving.join().unwrap().unwrap();
+    }
+
+    #[test]
     fn a_held_send_and_a_notification_reply_stay_with_the_original_phone() {
         use super::*;
         let phone = |name: &str| link::Phone {
@@ -3224,6 +3263,39 @@ mod tests {
                 assert!(!reply.try_recv().unwrap().ok);
             }
         }
+    }
+
+    #[test]
+    fn texts_over_low_energy_follow_the_message_notification_settings() {
+        use super::*;
+        use olo_system::phone::ancs::{self, Answer, Category, Event, Notification, Told};
+        let mut service = service(mpsc::channel().0, Notifier::unconnected(), PhoneSettings::default());
+        let (a, b) = UnixStream::pair().unwrap();
+        service.others = Some(OthersLink {
+            generation: 1,
+            opened_at: Instant::now(),
+            heard: false,
+            sockets: [a, b].map(|s| Arc::new(std::fs::File::from(std::os::fd::OwnedFd::from(s)))),
+            state: Others::default(),
+            write: mpsc::channel().0,
+            notes: HashMap::new(),
+        });
+        let mut receive = |uid, app: &str, notify, show_text| {
+            let added = Told { event: Event::Added, silent: false, important: false, pre_existing: false, positive: false, negative: true, category: Category::Other, uid };
+            service.others_said(OthersSaid::Told(ancs::told_bytes(&added, 1)));
+            service.settings.notify = notify;
+            service.settings.show_text = show_text;
+            let text = Notification { uid, app: app.into(), title: "Jo".into(), subtitle: "Outing".into(), message: "Thursday".into(), ..Default::default() };
+            service.others_said(OthersSaid::Data(ancs::answer_bytes(&Answer::Notification(text))));
+            // Inspect the alert before the service hands it to the notifier.
+            let name = ancs::answer_bytes(&Answer::App(app.into(), "Test".into()));
+            service.others.as_mut().unwrap().state.data(&name, Instant::now())
+        };
+        assert!(receive(1, ancs::MESSAGES_APP, Notify::Nothing, true).is_empty());
+        let private = receive(2, ancs::MESSAGES_APP, Notify::Messages, false);
+        assert!(matches!(&private[..], [Effect::Show(s)] if s.title == "Jo" && s.body.is_empty()));
+        let other = receive(3, "test.calendar", Notify::Nothing, false);
+        assert!(matches!(&other[..], [Effect::Show(s)] if s.title == "Jo" && s.body == "Outing\nThursday"));
     }
 
     #[test]
@@ -3462,6 +3534,7 @@ mod tests {
         // (Without a zone: this computer's, whatever it is.)
         let local = when("20260812T100000").unwrap();
         assert!((local - 1_786_528_800).abs() <= 14 * 3600);
+        assert_eq!(when("20260812T10000é"), None);
         assert_eq!(when("yesterday"), None);
         assert_eq!(when(""), None);
         let now = 1_786_528_800;

@@ -4087,7 +4087,8 @@ impl<B: Backend + 'static> AnvilState<B> {
         self.last_display = Some(output.name());
         // (As kept: after fewer workspaces were asked for, one past the
         // last, which `showing` reads as the last.)
-        if self.showing_raw(output) == index {
+        let previous = self.showing_raw(output);
+        if previous == index {
             return;
         }
         // (Its slide, if it was sliding, is over: from here it shows the
@@ -4114,7 +4115,7 @@ impl<B: Backend + 'static> AnvilState<B> {
         // back, it is what was there, for its app's group.)
         let away: Vec<WindowElement> = leaving.iter().filter(|w| self.groupable(w)).cloned().collect();
         for w in &away {
-            self.groups.note_away(w);
+            self.groups.note_away(w, output, previous);
         }
         for w in &leaving {
             self.park(w);

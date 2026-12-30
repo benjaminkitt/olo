@@ -1,13 +1,12 @@
-//! A styled document: the text and runs of styles over it (byte lengths
-//! that add up to the text's), edited through [`Doc::edit`] (the editor's
-//! typing), plus undo. Positions and selections are bytes.
+//! StyledEdit measures positions, selections and style runs in UTF-8 bytes.
+//! Undo and Redo restore the text, styles and paragraphs together.
 //!
-//! On disk a styled document is a Rich Text or Markdown file, which holds
-//! its styles itself, or plain text. Only Wrap Lines and the header and
-//! footer go in small extended attributes beside a file, where the file
-//! system keeps them. The styles, paragraphs and alignment older builds
-//! kept in attributes beside plain text (as BeOS kept them in BFS
-//! attributes) are still read, and never written.
+//! Rich Text stores formatting, headers and footers in the file. Markdown
+//! keeps the formatting it can express. Plain text drops formatting.
+//! Wrap Lines is an optional file attribute. For text and Markdown files,
+//! StyledEdit also tries to save a small header and footer in an attribute.
+//! StyledEdit reads older attributes for styles, paragraphs and alignment.
+//! It never writes those attributes when saving a document.
 
 use std::{
     cell::Cell,
@@ -40,7 +39,7 @@ pub struct Style {
     pub italic: bool,
     pub underline: bool,
     pub strikeout: bool,
-    /// None is the document's text colour (black, or white in dark mode).
+    /// None uses the document's text color (black, or white in dark mode).
     pub color: Option<[u8; 3]>,
     /// Where the text links to (from an imported document; kept for
     /// exporting it again).
@@ -394,7 +393,7 @@ pub struct Doc {
     /// Layout caches and outstanding requests need a new generation even on Undo.
     pub generation: u64,
     revision: Revision,
-    /// None for unsaved drafts and when a write could not finish.
+    /// None for unsaved drafts, a failed write or a file replaced elsewhere.
     pub saved_revision: Option<Revision>,
     /// Whether every paragraph is set as plain text, once found (asked
     /// at every body, by the Language menu).
@@ -439,9 +438,8 @@ pub fn list_number(paras: &[Para], i: usize) -> usize {
     n
 }
 
-/// What each printed page shows above and below its text: left, centre
-/// and right parts, where `{page}` and `{pages}` stand for the page's
-/// number and how many there are (as `olo_richtext::Document` has them).
+/// The header and footer each have left, center and right sections.
+/// `{page}` gives the current page number and `{pages}` the page count.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Page {
     #[serde(default)]
@@ -1215,9 +1213,9 @@ impl Doc {
         Some(change)
     }
 
-    /// The styles of bytes `range` (one paragraph) as the editor's spans,
-    /// in `out`. `font` gives the face a style is drawn in; a span with no
-    /// colour of its own is in the text's.
+    /// Append the spans for `range` in one paragraph to `out`. The editor
+    /// uses `font` to select a face and the document's text color for any
+    /// span without a color of its own.
     pub fn spans(&self, range: Range<usize>, font: &mut dyn FnMut(&Style) -> Font, out: &mut Vec<Span>) {
         if range.is_empty() {
             // An empty line still needs a height (for the caret).

@@ -125,24 +125,25 @@ pub fn note_restored(grouping: &Grouping, tab_order: u64) {
     NEXT_TAB.fetch_max(tab_order + 1, Ordering::Relaxed);
 }
 
+/// Where a window last showed. An app uses the same group number
+/// on every workspace of a display.
+#[derive(Debug)]
+struct LastSeen {
+    window: WindowElement,
+    display: String,
+    workspace: u32,
+    group: Option<u64>,
+}
+
 /// What `sync_groups` saw last time.
 #[derive(Debug, Default)]
 pub struct Groups {
-    /// The groupable windows in the space.
-    seen: Vec<WindowElement>,
-    /// And the display each was on: a window that moved to another one
-    /// (put there, sent there) is new to that display's groups, so it
-    /// joins one there rather than leading it to where it was put.
-    seen_on: Vec<(WindowElement, String)>,
+    /// Keep a window's place while its workspace is away. A window
+    /// that moves there joins the tabs that already occupied the frame.
+    seen: Vec<LastSeen>,
     /// The groups on screen, each with its number (for agents) and its
     /// windows back to front.
     list: Vec<(u64, Vec<WindowElement>)>,
-    /// Ones of those away on another workspace (not hidden), and whether
-    /// each was in a group: back, they are still what was on screen, and
-    /// a window shown with them (Twitcher passing a hidden one) joins
-    /// them rather than leading. A workspace switch adds what it takes
-    /// off the screen before a turn has seen it (`note_away`).
-    away: Vec<(WindowElement, bool)>,
     /// Every window there was, to notice one closing.
     known: Vec<WindowElement>,
     /// Each app group's number (an app's on each display), kept while
@@ -173,9 +174,9 @@ impl Groups {
     /// it would had a turn come between. (A live test switched away 2 ms
     /// after a folder showed, and the act's new folders took it to where
     /// they had opened.)
-    pub(crate) fn note_away(&mut self, w: &WindowElement) {
-        if !self.seen.contains(w) && !self.away.iter().any(|(a, _)| a == w) {
-            self.away.push((w.clone(), false));
+    pub(crate) fn note_away(&mut self, w: &WindowElement, output: &Output, workspace: u32) {
+        if !self.seen.iter().any(|s| &s.window == w) {
+            self.seen.push(LastSeen { window: w.clone(), display: output.name(), workspace, group: None });
         }
     }
 
@@ -878,6 +879,10 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             self.dissolve_lone();
         }
         let (seen, groups) = self.current_groups();
+        // A mapped window belongs to the workspace its display shows.
+        // Its saved workspace can still be the one it left.
+        let shown: Vec<_> = if seen.is_empty() { Vec::new() } else { self.space.outputs().map(|o| (o.name(), self.showing(o))).collect() };
+        let workspace_on = |display: &str| shown.iter().find(|(d, _)| d == display).map_or(0, |(_, ws)| *ws);
         let before = std::mem::take(&mut self.groups);
         let resizing = self.resizing();
         let dragged = self.tab_drag.as_ref().map(|d| d.window.clone());
@@ -889,14 +894,14 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         // them where the group is, once the groups are all known.
         let mut fresh: Vec<WindowElement> = Vec::new();
         for ((key, display), g) in &groups {
-            // In this group, and on this display, before (not another
-            // display's group of the same app, or one it was put in there).
             let number_before = match key {
                 GroupKey::Id(n) => Some(*n),
                 GroupKey::App(app) => before.numbers.iter().find(|((a, d), _)| a == app && d == display).map(|(_, n)| *n),
             };
-            let was_member = |w: &WindowElement| number_before.is_some_and(|n| before.list.iter().any(|(m, g)| *m == n && g.contains(w))) || before.away.iter().any(|(a, m)| a == w && *m);
-            let was_seen = |w: &WindowElement| before.seen_on.iter().any(|(s, d)| s == w && d == display) || before.away.iter().any(|(a, _)| a == w);
+            let workspace = workspace_on(display);
+            let here = |s: &LastSeen| s.workspace == workspace && &s.display == display;
+            let previous = |w: &WindowElement| before.seen.iter().find(|s| &s.window == w && here(s));
+            let was_member = |w: &WindowElement| number_before.is_some_and(|n| previous(w).and_then(|s| s.group) == Some(n));
             // A tab without a buffer still belongs to the group, but its
             // empty geometry must never size the windows that are showing.
             let drawn = |w: &&WindowElement| !w.meta().no_buffer.get();
@@ -916,8 +921,12 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             // (Arranged by a command, where nothing auto-tiles: the tile
             // says where an auto-tiled group is.)
             let arranged = before.leads.as_ref().filter(drawn).filter(|l| tiled.is_empty() && pool.contains(l));
-            let leader =
-                arranged.or_else(|| pool.iter().rev().filter(leads).find(|w| was_member(w))).or_else(|| pool.iter().rev().filter(leads).find(|w| was_seen(w))).or_else(|| tiled.last()).unwrap_or(visible).clone();
+            let leader = arranged
+                .or_else(|| pool.iter().rev().filter(leads).find(|w| was_member(w)))
+                .or_else(|| pool.iter().rev().filter(leads).find(|w| previous(w).is_some()))
+                .or_else(|| tiled.last())
+                .unwrap_or(visible)
+                .clone();
             let joined = fresh.len();
             fresh.extend(g.iter().filter(|w| !was_member(w)).cloned());
             // One come into the group, from another or from none, other
@@ -955,7 +964,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             }
             // A window that needed more room than the group's tile has
             // left it: tiled, the group is its tile's size again.
-            let lost = number_before.is_some_and(|n| before.list.iter().any(|(m, was)| *m == n && was.iter().any(|w| !g.contains(w))));
+            let lost = number_before.is_some_and(|n| before.seen.iter().any(|s| s.group == Some(n) && here(s) && !g.contains(&s.window)));
             if lost && !resizing && self.back_to_tile(&leader) {
                 let Some(now) = self.space.element_geometry(&leader) else { continue };
                 frame = now;
@@ -1072,13 +1081,6 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                 self.space.relocate_element(w, frame.loc + Point::from((under * CASCADE, under * CASCADE)));
             }
         }
-        let away = before
-            .seen
-            .iter()
-            .map(|w| (w.clone(), before.list.iter().any(|(_, g)| g.contains(w))))
-            .chain(before.away.iter().cloned())
-            .filter(|(w, _)| w.alive() && self.space.element_location(w).is_none() && !w.meta().minimized.get())
-            .collect();
         // Only the turn it came back in counts as arriving.
         for w in self.space.elements() {
             w.meta().arrived.set(None);
@@ -1086,7 +1088,14 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         // A window put in a group by hand is one of it from now on, if it
         // made it in (else it may still: it is being placed).
         let joining = before.joining.into_iter().filter(|w| w.alive() && !list.iter().any(|(_, g)| g.contains(w))).collect();
-        let seen_on = seen.iter().map(|w| (w.clone(), self.group_display(w))).collect();
+        let mut last_seen = before.seen;
+        last_seen.retain(|s| s.window.alive() && self.space.element_location(&s.window).is_none() && !s.window.meta().minimized.get());
+        last_seen.extend(seen.into_iter().map(|window| {
+            let display = self.group_display(&window);
+            let workspace = workspace_on(&display);
+            let group = window.decoration().group;
+            LastSeen { window, display, workspace, group }
+        }));
         // Groups made or changed: auto-tiling looks again (a group is one
         // tile, its front window's; a window put in one by hand had let go
         // of its own tile and was neither tiled nor floating till
@@ -1097,7 +1106,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             self.bundles.changed();
             self.auto.changed();
         }
-        self.groups = Groups { seen, seen_on, list, away, known: all, numbers, joining, settling, leads: None };
+        self.groups = Groups { seen: last_seen, list, known: all, numbers, joining, settling, leads: None };
         // Its alerts and dialogs over a window new to its group, where the
         // group is (a new folder's alert stayed where the folder opened,
         // before it went into Tracker's group; one put in by hand was

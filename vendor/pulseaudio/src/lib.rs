@@ -26,7 +26,7 @@ pub use client::*;
 /// Attempts to determine the socket path from the runtime environment, checking
 /// the following locations in order:
 ///   - $PULSE_SERVER
-///   - $PULSE_RUNTIME_PATH/pulse/native
+///   - $PULSE_RUNTIME_PATH/native
 ///   - $XDG_RUNTIME_DIR/pulse/native
 ///
 /// Returns None if no socket can be found or if $PULSE_SERVER points to a
@@ -37,16 +37,8 @@ pub fn socket_path_from_env() -> Option<PathBuf> {
         .filter(|s| s.starts_with("unix:"))
         .map(|s| PathBuf::from(&s[5..]))
         .into_iter()
-        .chain(
-            std::env::var("PULSE_RUNTIME_PATH")
-                .ok()
-                .map(|s| PathBuf::from(s).join("pulse/native")),
-        )
-        .chain(
-            std::env::var("XDG_RUNTIME_DIR")
-                .ok()
-                .map(|s| PathBuf::from(s).join("pulse/native")),
-        );
+        .chain(std::env::var_os("PULSE_RUNTIME_PATH").map(|s| PathBuf::from(s).join("native")))
+        .chain(std::env::var("XDG_RUNTIME_DIR").ok().map(|s| PathBuf::from(s).join("pulse/native")));
 
     for path in paths {
         let stat = std::fs::metadata(&path).ok()?;

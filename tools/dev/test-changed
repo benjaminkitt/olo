@@ -120,6 +120,7 @@ live_helpers = {
     "apps/tracker/tests/reveal_several.rs": [("app_server", "olo-app-server"), ("olo-bus", "olo-bus")],
     "apps/tracker/tests/trash_from_others.rs": [("app_server", "olo-app-server"), ("olo-bus", "olo-bus")],
     "crates/app_server/tests/session_end.rs": [("olo-lock", "olo-lock")],
+    "crates/remote-desktop/src/display.rs": [("app_server", "olo-app-server")],
 }
 
 # Cargo passes each executable and its test arguments to the runner.

@@ -46,7 +46,11 @@ pub fn at_start() {
         return;
     }
     if let Some(path) = file(settings.map(|s| s.startup_chime).unwrap_or_default()) {
-        std::thread::spawn(move || play(&path));
+        std::thread::spawn(move || {
+            if let Err(e) = play(&path) {
+                tracing::warn!("the start-up sound: {e}");
+            }
+        });
     }
 }
 
@@ -54,14 +58,15 @@ pub fn at_start() {
 /// output's full volume, not at all muted. The output's volume is lent
 /// to it only where it must be (`olo_chime::level::lend`: a card's own
 /// volume set too low), and put back when it's done.
-fn play(path: &std::path::Path) {
+fn play(path: &std::path::Path) -> Result<(), String> {
     use olo_preview::audio;
     let lent = match audio::output() {
         Ok(o) => olo_chime::level::lend(o.level, o.muted, o.hardware).and_then(|level| audio::lend_output(level).map_err(|e| tracing::warn!("the start-up sound: {e}")).ok()),
         Err(_) => None,
     };
-    crate::sound::play_to_end_at(path, loudness());
+    let result = crate::sound::play_to_end_at(path, loudness());
     drop(lent);
+    result
 }
 
 /// How loud the chime's stream plays for an output: so that it comes
@@ -77,8 +82,13 @@ pub fn play_now(chime: StartupChime) -> i32 {
         eprintln!("olo-notifications: the start-up sound couldn't be written");
         return 1;
     };
-    play(&path);
-    0
+    match play(&path) {
+        Ok(()) => 0,
+        Err(e) => {
+            eprintln!("olo-notifications: {e}");
+            1
+        }
+    }
 }
 
 /// `--startup-level`: how the chime would play now, said and not played
