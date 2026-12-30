@@ -253,6 +253,36 @@ fn both_preview_windows_resume_the_checked_example_and_record_the_next_click() -
 }
 
 #[test]
+fn compare_waits_for_the_configured_edge_even_if_the_windows_would_fit() -> Result<()> {
+    use olo_protocol::{Settings, UsableArea, deskbar::Spot};
+    use std::{io::Write, net::Shutdown, os::unix::net::UnixStream};
+    let full = Frame { x: 0, y: 0, width: 1440, height: 900 };
+    let column = Frame { width: 1264, ..full };
+    let row = Frame { y: 28, height: 872, ..full };
+    let ready = |spot, folded, last: Option<Frame>| -> Result<bool> {
+        let mut settings = Settings::default();
+        settings.deskbar.place = Some(spot);
+        settings.deskbar.folded = folded;
+        let (stream, mut server) = UnixStream::pair()?;
+        server.set_write_timeout(Some(Duration::from_secs(3)))?;
+        let client = Client::from_connected_until(stream, Instant::now() + Duration::from_secs(3))?;
+        let room = |area| Reply::Event { event: Event::UsableAreasChanged { areas: vec![UsableArea { output: "HEADLESS-1".into(), area, free: Some(full), desktop_exclusions: vec![] }] } };
+        // The subscription sends the initial area before the settings reply.
+        for reply in [Reply::Ok, room(full), Reply::Settings { settings }].into_iter().chain(last.map(room)) {
+            writeln!(server, "{}", serde_json::to_string(&reply)?)?;
+        }
+        server.shutdown(Shutdown::Write)?;
+        Ok(wait_for_deskbar(client, [full.width, full.height]).is_ok())
+    };
+    assert!(!ready(Spot::TopRight, false, None)?);
+    assert!(ready(Spot::TopRight, false, Some(column))?);
+    assert!(ready(Spot::TopRight, true, None)?);
+    assert!(!ready(Spot::Top, false, Some(column))?);
+    assert!(ready(Spot::Top, false, Some(row))?);
+    Ok(())
+}
+
+#[test]
 fn compare_honors_the_example_viewport_inside_the_work_area() -> Result<()> {
     // Frontmost first. The Deskbar and tiling margins leave this much room.
     let area = Frame { x: 184, y: 8, width: 1248, height: 884 };
@@ -262,7 +292,9 @@ fn compare_honors_the_example_viewport_inside_the_work_area() -> Result<()> {
             "frame":{"x":0,"y":0,"width":620,"height":884}, "content":{"x":5,"y":26,"width":610,"height":853}, "least":[330,207]
         }))
     };
-    for (width, height, expected, stacked) in [(360, 520, (360, 520), false), (904, 207, (904, 207), true), (1, 1, (320, 150), false), (16384, 16384, (614, 827), false)] {
+    for (width, height, expected, stacked) in
+        [(360, 520, (360, 520), false), (904, 207, (904, 207), true), (1180, 360, (1180, 360), true), (1238, 385, (1238, 385), true), (1, 1, (320, 150), false), (16384, 16384, (614, 827), false)]
+    {
         let fixture = Fixture { width: width.into(), height: height.into(), ..Fixture::default() };
         let mut placed = Vec::new();
         arrange([7, 9], Some(example_size(&fixture)), |request| match request {
@@ -279,7 +311,13 @@ fn compare_honors_the_example_viewport_inside_the_work_area() -> Result<()> {
             assert!(frame.x >= area.x && frame.x + frame.width <= area.x + area.width);
             assert!(frame.y >= area.y && frame.y + frame.height <= area.y + area.height);
         }
-        assert!(if stacked { before.y + before.height <= after.y } else { before.x + before.width <= after.x });
+        if stacked {
+            let x = area.x + (area.width - before.width) / 2;
+            assert_eq!((before.x, after.x), (x, x));
+            assert!(before.y + before.height <= after.y);
+        } else {
+            assert!(before.x + before.width <= after.x);
+        }
     }
     arrange([7, 9], None, |request| {
         let Request::Arrange { windows } = request else { anyhow::bail!("Expected two tiles.") };
@@ -384,8 +422,59 @@ fn arrange(ids: [WindowId; 2], size: Option<[i32; 2]>, mut request: impl FnMut(R
     Ok(())
 }
 
-fn tile(display: &screens::Screen, pids: [u32; 2], size: Option<[i32; 2]>) -> Result<()> {
-    let deadline = Instant::now() + Duration::from_secs(15);
+// A screen without a shell has no reservation to wait for. The nested
+// session lists its services even before Deskbar has a layer surface.
+fn expects_deskbar(display: &screens::Screen, deadline: Instant) -> Result<bool> {
+    use olo_protocol::{
+        UnixDeadlineStream,
+        services::{self, Ask, Said, State},
+    };
+    use std::io::{BufReader, ErrorKind, Read, Write};
+    let runtime = display.olo_socket.parent().context("The comparison has no runtime folder.")?;
+    let path = services::socket_path(runtime, &display.wayland_display);
+    let mut session = match UnixDeadlineStream::connect_until(&path, deadline) {
+        Ok(session) => session,
+        Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::ConnectionRefused) => return Ok(false),
+        Err(error) => return Err(error.into()),
+    };
+    writeln!(session, "{}", serde_json::to_string(&Ask::List)?)?;
+    match serde_json::from_reader(BufReader::new(session.take(256 * 1024)))? {
+        Said::Services { services } => Ok(services.iter().any(|s| s.program == "olo-deskbar" && (s.state == State::Running || s.retry_pending))),
+        Said::Error { message } => anyhow::bail!(message),
+    }
+}
+
+// Place makes floating windows. If Deskbar arrives afterwards only
+// the window overlapping its corner moves. Its layer can exist before
+// its first buffer reserves the column. Subscribe for the actual area.
+fn wait_for_deskbar(mut client: Client, [width, height]: [i32; 2]) -> Result<()> {
+    use olo_protocol::deskbar::Spot;
+    client.subscribe_to(&[EventKind::UsableAreas, EventKind::Settings])?;
+    client.send(&Request::GetSettings)?;
+    let (mut room, mut bar) = (None, None);
+    loop {
+        match client.read()? {
+            Reply::Event { event: Event::UsableAreasChanged { areas } } => room = areas.into_iter().next(),
+            Reply::Settings { settings } | Reply::Event { event: Event::SettingsChanged { settings } } => bar = Some(settings.deskbar),
+            Reply::Error { message } => anyhow::bail!(message),
+            _ => continue,
+        }
+        let (Some(room), Some(bar)) = (&room, &bar) else { continue };
+        let a = room.area;
+        let ready = match bar.spot() {
+            Spot::Top => a.y > 0,
+            Spot::Bottom => a.y + a.height < height,
+            Spot::TopLeft | Spot::BottomLeft => a.x > 0,
+            Spot::TopRight if bar.is_folded() => a.width == width,
+            Spot::TopRight | Spot::BottomRight => a.x + a.width < width,
+        };
+        if ready {
+            return Ok(());
+        }
+    }
+}
+
+fn tile(display: &screens::Screen, pids: [u32; 2], size: Option<[i32; 2]>, deadline: Instant) -> Result<()> {
     // Subscribe before taking the snapshot so a window that opens between
     // the two requests never leaves the comparison waiting for another event.
     let mut events = Client::connect_to_until(&display.olo_socket, deadline)?.into_events_of(&[EventKind::Windows])?;
@@ -443,8 +532,14 @@ pub(super) fn start_with_review(profile: &Profile, id: &str, draft_id: &str, rev
         let exe = std::env::current_exe()?.into_os_string().into_string().map_err(|_| anyhow::anyhow!("Move otalk to a UTF-8 path."))?;
         let path = temp.path().to_str().context("Use a UTF-8 path for the profile.")?;
         let launch = |side: &str| display.run(&[exe.clone(), "_preview".into(), path.to_owned(), side.to_owned()]).map_err(display_error);
+        let deadline = Instant::now() + Duration::from_secs(15);
+        if size.is_some() && expects_deskbar(&display, deadline)? {
+            let client = Client::connect_to_until(&display.olo_socket, deadline)?;
+            wait_for_deskbar(client, [display.width, display.height]).context("Deskbar did not report the comparison area.")?;
+            ensure!(!cancel.load(Ordering::Acquire), "Preview canceled.");
+        }
         let pids = [launch("before")?, launch("after")?];
-        tile(&display, pids, size)?;
+        tile(&display, pids, size, deadline)?;
         if let Some(verify) = &guard {
             verify()?;
         }
