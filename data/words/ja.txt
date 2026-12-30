@@ -30367,8 +30367,383 @@ Subject
 Mail From
 差出人
 
+Mail Forward
+転送
+
 Mail To
 宛先
+
+Back to the Conversations
+スレッドに戻る
+
+Back to the Mail
+メールに戻る
+
+Nothing unread
+未読メッセージはありません
+
+Every conversation has been read.
+すべてのスレッドが既読です。
+
+Nothing starred
+スター付きのメッセージはありません
+
+Star a conversation (S) to keep it here.
+スレッドにスターを付けると（S）、ここに表示されます。
+
+Nothing snoozed
+スヌーズ中のメッセージはありません
+
+Snooze a conversation (H) and it waits here until its time.
+スレッドをスヌーズすると（H）、指定した時刻までここに表示されます。
+
+Nothing sent
+送信済みメッセージはありません
+
+What you send shows here.
+送信したメッセージがここに表示されます。
+
+No drafts
+下書きはありません
+
+Messages you’re writing are kept here.
+作成中のメッセージがここに保存されます。
+
+Nothing archived
+アーカイブしたメッセージはありません
+
+Archive a conversation (E) and it’s kept here.
+スレッドをアーカイブすると（E）、ここに保存されます。
+
+The trash is empty
+ゴミ箱は空です
+
+What you delete waits here before it goes for good.
+削除したメッセージは完全に削除されるまでここに残ります。
+
+This mailbox has no mail.
+このメールボックスは空です。
+
+Mail will remove the selected messages from the server’s Trash. You can’t undo this.
+選択したメッセージをサーバのゴミ箱から削除します。この操作は取り消せません。
+
+Mail stopped while sending. The message may have been sent.
+送信中にMailが停止しました。メッセージは送信された可能性があります。
+
+It may have been sent: the server was given it, but the connection went before it said it took it ({}); look in Sent before sending it again.
+メッセージは送信された可能性があります。サーバの確認前に接続が切れました（{}）。再送信する前に「送信」を確認してください。
+
+It wasn’t sent: {}
+送信できませんでした。{}
+
+It couldn’t be saved: {}
+保存できませんでした。{}
+
+This message couldn’t be read: {}
+メッセージを読み込めませんでした。{}
+
+{} couldn’t be read ({})
+{}を読み込めませんでした（{}）
+
+A message sent couldn’t be put in Sent: {}
+送信したメッセージを「送信」に保存できませんでした。{}
+
+Message sent. What’s left of filing it is being done again ({}).
+送信しました。Mailが残りの保存処理を再試行しています（{}）。
+
+A message sent is still in Drafts here (its record couldn’t be let go of: {}): delete it, don’t send it again.
+送信したメッセージが「下書き」に残っています。ローカルの記録を削除できませんでした（{}）。下書きを削除し、再送信しないでください。
+
+A draft’s copy on the server couldn’t be moved to the trash: the draft is kept.
+サーバ上のコピーをゴミ箱に移動できませんでした。下書きは保持されています。
+
+It couldn’t be kept on this computer when Mail was upgraded ({}): save it again.
+Mailのアップデート時に下書きをこのコンピュータに保存できませんでした（{}）。もう一度保存してください。
+
+It’s in Drafts on the server, but its record on this computer couldn’t be updated ({}): save it again.
+サーバの「下書き」に保存しましたが、このコンピュータの記録を更新できませんでした（{}）。もう一度保存してください。
+
+Saved on this computer only ({}): it’s put in Drafts on the server when it’s saved again and can be.
+このコンピュータにのみ保存しました（{}）。次回の保存時にサーバの「下書き」への保存を再試行します。
+
+Who is it to? Type an address in To.
+「宛先」にアドレスを入力してください。
+
+Choose who it’s from in From.
+「差出人」でアカウントを選択してください。
+
+{} in {}: correct it, or take it out.
+「{1}」の{0}を修正または削除してください。
+
+The account this was written from isn’t set up any more: choose one in From.
+作成時のアカウントはもう設定されていません。「差出人」で別のアカウントを選択してください。
+
+it isn’t from an account yet
+差出人のアカウントが選択されていません
+
+the account isn’t set up any more
+アカウントはもう設定されていません
+
+the account it was saved in isn’t set up any more
+下書きの保存先アカウントはもう設定されていません
+
+this account isn’t set up for mail any more
+このアカウントはメール用に設定されていません
+
+this account isn’t set up for mail any more: choose another in From
+このアカウントはメール用に設定されていません。「差出人」で別のアカウントを選択してください
+
+this account isn’t set up for mail any more: nothing was sent
+このアカウントはメール用に設定されていません。何も送信されませんでした
+
+Its account isn’t set up any more. Nothing was sent.
+アカウントはもう設定されていません。何も送信されませんでした。
+
+The original message is gone. Nothing was sent.
+元のメッセージはもうありません。何も送信されませんでした。
+
+its draft here couldn’t be let go of ({})
+ローカルの下書きを削除できませんでした（{}）
+
+the message forwarded is in an account that isn’t set up any more: its attachments can’t go with it
+元のメッセージのアカウントはもう設定されていないため、添付ファイルを転送できません
+
+Sent to {}
+{}に送信しました
+
+{}, but it couldn’t be filed in Sent: {}
+{}が、「送信」に保存できませんでした。{}
+
+That conversation isn’t here any more.
+このスレッドはもうここにありません。
+
+That isn’t on its server yet: try again in a moment.
+メッセージはまだサーバにありません。しばらくしてからもう一度お試しください。
+
+where it went isn’t known yet: try again in a moment
+移動先がまだわかりません。しばらくしてからもう一度お試しください
+
+{} has no {} mailbox.
+「{}」に「{}」メールボックスがありません。
+
+It couldn’t be taken back: {}
+変更を取り消せませんでした。{}
+
+It couldn’t all be taken back: {}
+一部の変更を取り消せませんでした。{}
+
+It couldn’t be done: {}
+操作を完了できませんでした。{}
+
+It was so already: nothing changed
+すでにこの状態のため、変更はありません
+
+{} (what was done of it, Edit ▸ Undo takes back)
+{}（完了した操作は「編集」▸「元に戻す」で取り消せます）
+
+The servers couldn’t all be searched: {}
+一部のサーバを検索できませんでした。{}
+
+This conversation can’t be snoozed: its messages have no Message-ID to find them by again.
+メッセージにMessage-IDがなく、あとで検索できないため、このスレッドはスヌーズできません。
+
+To send mail, connect an account in Preferences ▸ Integrations.
+送信するには「環境設定」▸「連携」でアカウントを接続してください。
+
+Archive “{}”
+「{}」をアーカイブ
+
+Ask about your mail
+メールについて質問
+
+Ask about your mail here: the assistant is given what's kept of your accounts and the conversation open. It can draft replies and propose changes; nothing is sent or changed until you press the button on its card.
+ここでメールについて質問できます。アシスタントには、保存されているアカウントのデータと開いている会話の内容が渡されます。アシスタントは返信の下書きを作成したり、変更を提案したりできます。各カードのボタンを押すまで、送信も変更も行われません。
+
+Dismissed: nothing was done.
+閉じました。何も実行していません。
+
+Mark “{}” as read
+「{}」を既読にする
+
+Mark “{}” as unread
+「{}」を未読にする
+
+Move “{}” to the Trash
+「{}」をゴミ箱に移動
+
+Move “{}” to {}
+「{}」を「{}」に移動
+
+Reply to all on “{}”
+「{}」で全員に返信
+
+Snooze “{}”
+「{}」をスヌーズ
+
+Star “{}”
+「{}」にスターを付ける
+
+The assistant is off in Preferences ▸ AI ▸ Mail.
+環境設定 ▸ AI ▸ Mail でアシスタントがオフになっています。
+
+Unstar “{}”
+「{}」のスターを外す
+
+Moved to the Trash
+ゴミ箱に移動しました
+
+Marked as read
+既読にしました
+
+Marked as unread
+未読にしました
+
+Unstarred
+スターを外しました
+
+Moved
+移動しました
+
+Mark Read
+既読にする
+
+Mark Unread
+未読にする
+
+Cc:
+Cc:
+
+Cc
+Cc
+
+Bcc:
+Bcc:
+
+Bcc
+Bcc
+
+Subject:
+件名:
+
+Mail From:
+差出人:
+
+Mail To:
+宛先:
+
+Cc {}
+Cc: {}
+
+Get New Mail
+新着メールを受信
+
+Next Conversation
+次のスレッド
+
+Previous Conversation
+前のスレッド
+
+Search the Servers
+サーバを検索
+
+Show Every Message
+すべてのメッセージを表示
+
+Show Mailboxes
+メールボックスを表示
+
+Show Quoted Text
+引用文を表示
+
+Hide Quoted Text
+引用文を隠す
+
+Save Draft
+下書きを保存
+
+Choose an Account…
+アカウントを選択…
+
+Save All…
+すべて保存…
+
+(No Subject)
+（件名なし）
+
+(Nobody)
+（参加者なし）
+
+No mail accounts yet
+メールアカウントがありません
+
+No unread mail
+未読メールはありません
+
+Mail: nothing unread.
+Mail：未読メッセージはありません。
+
+Mail: {}: {}.
+Mail：{}。{}.
+
+Draft:
+下書き:
+
+me
+自分
+
+unread
+未読
+
+{} · Draft
+{}・下書き
+
+{}, unread
+{}、未読
+
+{} (forwarded)
+{}（転送）
+
+Saved “{}” in {}.
+「{}」を「{}」に保存しました。
+
+Saved {} attachments in {}.
+添付ファイル{}件を「{}」に保存しました。
+
+Message sent.
+メッセージを送信しました。
+
+Searching the servers…
+サーバを検索中…
+
+Searching the server…
+サーバを検索中…
+
+Found on this computer and the server
+このコンピュータとサーバで見つかった項目
+
+The servers found nothing more.
+サーバにはほかに見つかりませんでした。
+
+Checking {}: {}…
+{}を確認中：{}…
+
+Taken back
+取り消しました
+
+{n} messages
+other: メッセージ{n}件
+
+{n} attachments
+other: 添付ファイル{n}件
+
+{n} found
+other: {n}件の検索結果
+
+The servers found {n} messages.
+other: サーバにメッセージが{n}件見つかりました。
+
+Delete {n} conversations for good?
+other: {n}件のスレッドを完全に削除しますか？
 
 nothing found
 見つかりません

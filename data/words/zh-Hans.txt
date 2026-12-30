@@ -30367,8 +30367,383 @@ Subject
 Mail From
 发件人
 
+Mail Forward
+转发
+
 Mail To
 收件人
+
+Back to the Conversations
+返回会话列表
+
+Back to the Mail
+返回邮件
+
+Nothing unread
+没有未读邮件
+
+Every conversation has been read.
+所有会话均已读。
+
+Nothing starred
+没有星标邮件
+
+Star a conversation (S) to keep it here.
+给会话加上星标 (S)，即可在此处查看。
+
+Nothing snoozed
+没有已延后提醒的邮件
+
+Snooze a conversation (H) and it waits here until its time.
+为会话设置稍后提醒 (H)，它会保留在此处，直到指定时间。
+
+Nothing sent
+没有已发送的邮件
+
+What you send shows here.
+您发送的邮件会显示在此处。
+
+No drafts
+没有草稿
+
+Messages you’re writing are kept here.
+正在撰写的邮件保留在此处。
+
+Nothing archived
+没有归档的邮件
+
+Archive a conversation (E) and it’s kept here.
+将会话归档 (E) 后，它会保留在此处。
+
+The trash is empty
+废纸篓为空
+
+What you delete waits here before it goes for good.
+删除的邮件会保留在此处，直到永久删除。
+
+This mailbox has no mail.
+此邮箱中没有邮件。
+
+Mail will remove the selected messages from the server’s Trash. You can’t undo this.
+Mail 将从服务器的废纸篓中移除所选邮件。此操作无法撤销。
+
+Mail stopped while sending. The message may have been sent.
+Mail 在发送期间停止。邮件可能已发出。
+
+It may have been sent: the server was given it, but the connection went before it said it took it ({}); look in Sent before sending it again.
+邮件可能已发出。服务器确认之前连接已断开（{}）。再次发送前请先查看“已发送”。
+
+It wasn’t sent: {}
+邮件未发送。{}
+
+It couldn’t be saved: {}
+无法存储。{}
+
+This message couldn’t be read: {}
+无法读取此邮件。{}
+
+{} couldn’t be read ({})
+无法读取{}（{}）
+
+A message sent couldn’t be put in Sent: {}
+无法将已发出的邮件存储到“已发送”。{}
+
+Message sent. What’s left of filing it is being done again ({}).
+邮件已发送。Mail 正在重试剩余的存储操作（{}）。
+
+A message sent is still in Drafts here (its record couldn’t be let go of: {}): delete it, don’t send it again.
+已发送的邮件仍在“草稿”中。无法移除本地记录（{}）。请删除草稿，不要再次发送。
+
+A draft’s copy on the server couldn’t be moved to the trash: the draft is kept.
+无法将服务器上的副本移到废纸篓。草稿已保留。
+
+It couldn’t be kept on this computer when Mail was upgraded ({}): save it again.
+更新 Mail 时无法在这台电脑上存储草稿（{}）。请再次存储。
+
+It’s in Drafts on the server, but its record on this computer couldn’t be updated ({}): save it again.
+草稿已存储到服务器的“草稿”中，但无法更新本地记录（{}）。请再次存储。
+
+Saved on this computer only ({}): it’s put in Drafts on the server when it’s saved again and can be.
+仅存储在这台电脑上（{}）。下次存储时，Mail 会尝试将它存到服务器的“草稿”中。
+
+Who is it to? Type an address in To.
+请在“收件人”中输入地址。
+
+Choose who it’s from in From.
+请在“发件人”中选择账户。
+
+{} in {}: correct it, or take it out.
+“{1}”中有{0}，请更正或移除。
+
+The account this was written from isn’t set up any more: choose one in From.
+撰写时使用的账户已不再配置，请在“发件人”中选择其他账户。
+
+it isn’t from an account yet
+尚未选择发件账户
+
+the account isn’t set up any more
+账户已不再配置
+
+the account it was saved in isn’t set up any more
+存储草稿的账户已不再配置
+
+this account isn’t set up for mail any more
+此账户已不再配置邮件服务
+
+this account isn’t set up for mail any more: choose another in From
+此账户已不再配置邮件服务，请在“发件人”中选择其他账户
+
+this account isn’t set up for mail any more: nothing was sent
+此账户已不再配置邮件服务，未发送任何内容
+
+Its account isn’t set up any more. Nothing was sent.
+账户已不再配置，未发送任何内容。
+
+The original message is gone. Nothing was sent.
+原邮件已不存在，未发送任何内容。
+
+its draft here couldn’t be let go of ({})
+无法移除本地草稿（{}）
+
+the message forwarded is in an account that isn’t set up any more: its attachments can’t go with it
+原邮件的账户已不再配置，无法转发附件
+
+Sent to {}
+已发送给{}
+
+{}, but it couldn’t be filed in Sent: {}
+{}，但无法存储到“已发送”。{}
+
+That conversation isn’t here any more.
+该会话已不在此处。
+
+That isn’t on its server yet: try again in a moment.
+服务器上尚无此邮件，请稍后再试。
+
+where it went isn’t known yet: try again in a moment
+暂时无法确定移到了哪里，请稍后再试
+
+{} has no {} mailbox.
+账户“{}”没有“{}”邮箱。
+
+It couldn’t be taken back: {}
+无法撤销更改。{}
+
+It couldn’t all be taken back: {}
+无法撤销所有更改。{}
+
+It couldn’t be done: {}
+无法完成操作。{}
+
+It was so already: nothing changed
+已处于该状态，未做任何更改
+
+{} (what was done of it, Edit ▸ Undo takes back)
+{}（选取“编辑”▸“撤销”可撤销已完成的步骤）
+
+The servers couldn’t all be searched: {}
+无法搜索所有服务器。{}
+
+This conversation can’t be snoozed: its messages have no Message-ID to find them by again.
+邮件没有 Message-ID，Mail 稍后将无法再次找到它们，因此不能为此会话设置稍后提醒。
+
+To send mail, connect an account in Preferences ▸ Integrations.
+要发送邮件，请在“偏好设置”▸“服务集成”中连接账户。
+
+Archive “{}”
+归档“{}”
+
+Ask about your mail
+询问有关邮件的问题
+
+Ask about your mail here: the assistant is given what's kept of your accounts and the conversation open. It can draft replies and propose changes; nothing is sent or changed until you press the button on its card.
+你可以在这里询问有关邮件的问题。助手会收到已保存的账户数据和当前打开的会话内容。它可以起草回复并提出修改建议。只有按下相应卡片上的按钮后，才会发送邮件或进行更改。
+
+Dismissed: nothing was done.
+已关闭。未执行任何操作。
+
+Mark “{}” as read
+将“{}”标为已读
+
+Mark “{}” as unread
+将“{}”标为未读
+
+Move “{}” to the Trash
+将“{}”移到废纸篓
+
+Move “{}” to {}
+将“{}”移到“{}”
+
+Reply to all on “{}”
+在“{}”中回复所有人
+
+Snooze “{}”
+稍后提醒我查看“{}”
+
+Star “{}”
+为“{}”添加星标
+
+The assistant is off in Preferences ▸ AI ▸ Mail.
+助手已在“偏好设置”▸“AI”▸“Mail”中关闭。
+
+Unstar “{}”
+移除“{}”的星标
+
+Moved to the Trash
+已移到废纸篓
+
+Marked as read
+已标为已读
+
+Marked as unread
+已标为未读
+
+Unstarred
+已移除星标
+
+Moved
+已移动
+
+Mark Read
+标为已读
+
+Mark Unread
+标为未读
+
+Cc:
+抄送：
+
+Cc
+抄送
+
+Bcc:
+密送：
+
+Bcc
+密送
+
+Subject:
+主题：
+
+Mail From:
+发件人：
+
+Mail To:
+收件人：
+
+Cc {}
+抄送： {}
+
+Get New Mail
+收取新邮件
+
+Next Conversation
+下一个会话
+
+Previous Conversation
+上一个会话
+
+Search the Servers
+搜索服务器
+
+Show Every Message
+显示所有邮件
+
+Show Mailboxes
+显示邮箱
+
+Show Quoted Text
+显示引用文本
+
+Hide Quoted Text
+隐藏引用文本
+
+Save Draft
+存储草稿
+
+Choose an Account…
+选取账户…
+
+Save All…
+全部存储…
+
+(No Subject)
+（无主题）
+
+(Nobody)
+（无参与者）
+
+No mail accounts yet
+尚无邮件账户
+
+No unread mail
+没有未读邮件
+
+Mail: nothing unread.
+Mail：没有未读邮件。
+
+Mail: {}: {}.
+Mail：{}。{}.
+
+Draft:
+草稿：
+
+me
+我
+
+unread
+未读
+
+{} · Draft
+{} · 草稿
+
+{}, unread
+{}，未读
+
+{} (forwarded)
+{}（已转发）
+
+Saved “{}” in {}.
+已将“{}”存储到{}。
+
+Saved {} attachments in {}.
+已将 {} 个附件存储到{}。
+
+Message sent.
+邮件已发送。
+
+Searching the servers…
+正在搜索服务器…
+
+Searching the server…
+正在搜索服务器…
+
+Found on this computer and the server
+在本机和服务器上找到
+
+The servers found nothing more.
+服务器上没有更多结果。
+
+Checking {}: {}…
+正在检查{}：{}…
+
+Taken back
+已撤销
+
+{n} messages
+other: {n} 封邮件
+
+{n} attachments
+other: {n} 个附件
+
+{n} found
+other: 找到 {n} 项
+
+The servers found {n} messages.
+other: 服务器找到了 {n} 封邮件。
+
+Delete {n} conversations for good?
+other: 永久删除 {n} 个会话吗？
 
 nothing found
 未找到结果

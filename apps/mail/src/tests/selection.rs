@@ -41,22 +41,132 @@ fn selected(window: &WindowHandle<Mail>) -> Vec<usize> {
     rows(window).iter().enumerate().filter_map(|(i, n)| (n.selected == Some(true)).then_some(i)).collect()
 }
 
+fn in_languages(languages: &[&str]) -> bool {
+    const CASE: &str = "OLO_MAIL_WINDOW_LANGUAGE";
+    if child_case(CASE).is_some() {
+        return true;
+    }
+    for language in languages {
+        let dir = crate::test_dir::new("mail-window-language-");
+        let mut cmd = child_program();
+        cmd.env("HOME", dir.path())
+            .env("TMPDIR", dir.path())
+            .env("XDG_RUNTIME_DIR", dir.path())
+            .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/dev/null")
+            .env("OLO_DATA", concat!(env!("CARGO_MANIFEST_DIR"), "/../../data"))
+            .env("OLO_LANGUAGE", language)
+            .env(CASE, language);
+        let out = crate::tests::resident::run_bounded(&mut cmd);
+        assert!(out.status.success() && String::from_utf8_lossy(&out.stdout).contains("1 passed"), "{language}: {}", String::from_utf8_lossy(&out.stderr));
+    }
+    false
+}
+
+#[test]
+fn the_composer_names_the_sender_and_recipient_in_japanese() {
+    if !in_languages(&["ja"]) {
+        return;
+    }
+    let _lint = olo_kit::lint::Lint::new();
+    let dir = crate::test_dir::new("mail-composer-store-");
+    let store = Store::at(dir.path());
+    let window = olo_kit::open_window(WindowOptions::new("Mail", 1180.0, 740.0), move |cx| Mail::with_store(cx, store, Settings::default(), true));
+    let editor = ask(&window, |v, cx| {
+        let mut draft = composer::Opening::new(&olo_mail::demo::accounts(), 0, "crew@example.org");
+        draft.subject = "Archive".into();
+        composer::Composer::open(draft, 1, v.store.clone(), cx.messenger())
+    });
+    olo_kit::lint::settle(&editor);
+    let nodes = olo_kit::lint::nodes(&editor);
+    let names: Vec<_> = nodes.iter().filter_map(|n| n.name.as_deref()).collect();
+    for label in ["差出人:", "宛先:", "件名:"] {
+        assert!(names.contains(&label), "{names:?}");
+    }
+    for (name, value) in [("宛先", "crew@example.org"), ("件名", "Archive")] {
+        assert!(nodes.iter().any(|n| n.role == "TextInput" && n.name.as_deref() == Some(name) && n.value.as_deref() == Some(value)), "{name}: {names:?}");
+    }
+    editor.close();
+    window.close();
+}
+
+#[test]
+fn the_assistant_cards_name_the_sender_and_keep_the_subject() {
+    if !in_languages(&["de"]) {
+        return;
+    }
+    let _lint = olo_kit::lint::Lint::new();
+    let dir = crate::test_dir::new("mail-cards-store-");
+    let store = Store::at(dir.path());
+    let window = olo_kit::open_window(WindowOptions::new("Mail", 1360.0, 740.0), move |cx| {
+        let mut mail = Mail::with_store(cx, store, Settings::default(), true);
+        mail.settings.assistant = true;
+        mail.book = Arc::new(demo_book());
+        mail.accounts = olo_mail::demo::accounts();
+        mail.turns = assistant::demo_turns(&mail.book);
+        mail.loading = false;
+        mail.refresh(cx);
+        mail
+    });
+    olo_kit::lint::settle(&window);
+    let labels: Vec<_> = olo_kit::lint::nodes(&window).into_iter().filter(|n| n.role == "Label" || n.role == "Button").filter_map(|n| n.name).collect();
+    for line in ["Von: ada@example.com", "An: Charles Babbage", "„Your order has shipped“ archivieren", "Weiterleiten"] {
+        assert!(labels.iter().any(|name| name == line), "{line}: {labels:?}");
+    }
+    window.close();
+}
+
+#[test]
+fn the_narrow_reader_keeps_reply_all_and_forward_in_the_desktop_language() {
+    if !in_languages(&["de", "ja"]) {
+        return;
+    }
+    let _lint = olo_kit::lint::Lint::new();
+    let dir = crate::test_dir::new("mail-reader-menu-");
+    let store = Store::at(dir.path());
+    let window = olo_kit::open_window(WindowOptions::new("Mail", 407.0, 753.0), move |cx| {
+        let mut mail = Mail::with_store(cx, store, Settings::default(), true);
+        mail.book = Arc::new(demo_book());
+        mail.accounts = olo_mail::demo::accounts();
+        mail.loading = false;
+        mail.refresh(cx);
+        mail.quiet_open = true;
+        mail.step(0, cx);
+        mail.list_pane.show_rest();
+        mail
+    });
+    olo_kit::lint::settle(&window);
+    let more = olo_kit::lint::nodes(&window).into_iter().find(|n| n.role == "Button" && n.name.as_deref() == Some("»")).expect("More");
+    click(&window, more.x + more.width / 2.0, more.y + more.height / 2.0, Modifiers::default());
+    let items = ask(&window, |_, cx| olo_kit::menu::open_menus(cx).iter().flat_map(|menu| menu.entries(APP_ID).entries).collect::<Vec<_>>());
+    for (command, label) in [("reply-all", olo_kit::words::tr("Reply All")), ("forward-message", olo_kit::words::tr_keyed("Mail Forward", "Forward"))] {
+        assert!(items.iter().any(|item| item.command == command && item.label == label && item.enabled), "{items:?}");
+    }
+    window.close();
+}
+
+#[test]
+fn add_account_keeps_its_inset_in_a_horizontal_third() {
+    if !in_languages(&["de"]) {
+        return;
+    }
+    let _lint = olo_kit::lint::Lint::new();
+    let dir = crate::test_dir::new("mail-empty-store-");
+    let store = Store::at(dir.path());
+    let window = olo_kit::open_window(WindowOptions::new("Mail", 1254.0, 226.0), move |cx| {
+        let mut mail = Mail::with_store(cx, store, Settings::default(), true);
+        mail.loading = false;
+        mail
+    });
+    olo_kit::lint::settle(&window);
+    let buttons = olo_kit::lint::nodes(&window);
+    let add = buttons.iter().find(|n| n.role == "Button" && n.name.as_deref() == Some("Konto hinzufügen …")).expect("Add Account");
+    assert!(add.enabled && !add.offscreen && 226.0 - add.y - add.height >= olo_kit::metrics::WINDOW_INSET, "{add:?}");
+    window.close();
+}
+
 #[test]
 fn the_unread_count_and_its_heading_share_a_baseline() {
-    const CASE: &str = "OLO_MAIL_UNREAD_TEST";
-    if child_case(CASE).is_none() {
-        let dir = crate::test_dir::new("mail-unread-");
-        for language in ["en", "de"] {
-            let mut cmd = child_program();
-            cmd.env("HOME", dir.path())
-                .env("TMPDIR", dir.path())
-                .env("XDG_RUNTIME_DIR", dir.path())
-                .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/dev/null")
-                .env("OLO_LANGUAGE", language)
-                .env(CASE, language);
-            let out = crate::tests::resident::run_bounded(&mut cmd);
-            assert!(out.status.success() && String::from_utf8_lossy(&out.stdout).contains("1 passed"), "{language}: {}", String::from_utf8_lossy(&out.stderr));
-        }
+    if !in_languages(&["en", "de"]) {
         return;
     }
     let _lint = olo_kit::lint::Lint::new();

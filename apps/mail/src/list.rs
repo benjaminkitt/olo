@@ -284,11 +284,15 @@ fn paint_row(v: &Mail, g: &mut olo_kit::Painter, r: Bounds<Pixels>, i: usize, fo
         paint_clock(g, c, quiet);
         when_at.origin.x -= px(4.0 + 11.0);
     }
-    let mut people: Vec<String> = v.book.people(t).iter().map(|p| p.shown().to_owned()).collect();
-    // ("Me" where it starts the line, as the reader writes it.)
-    if let Some(first) = people.first_mut().filter(|f| f.as_str() == "me") {
-        *first = olo_kit::words::tr("Me").to_owned();
-    }
+    // Another sender can have “me” as a display name.
+    let mine = &v.book.accounts[t.account].account.address;
+    let people: Vec<String> = v
+        .book
+        .people(t)
+        .iter()
+        .enumerate()
+        .map(|(i, p)| if p.address.eq_ignore_ascii_case(mine) { olo_kit::words::tr(if i == 0 { "Me" } else { "me" }).to_owned() } else { p.shown().to_owned() })
+        .collect();
     let who = if people.is_empty() { olo_kit::words::tr("(Nobody)").to_owned() } else { people.join(", ") };
     let count = (t.letters.len() > 1).then(|| t.letters.len().to_string());
     let count_w = count.as_ref().map_or(0.0, |c| f32::from(style::text_width(c.clone(), style::SMALL_SIZE, plain.clone())) + 8.0);
@@ -442,8 +446,8 @@ fn empty(v: &Mail) -> (&'static str, &'static str) {
         Place::All { of: Gathered::Starred } => ("Nothing starred", "Star a conversation (S) to keep it here."),
         Place::All { of: Gathered::Snoozed } => ("Nothing snoozed", "Snooze a conversation (H) and it waits here until its time."),
         Place::All { of: Gathered::Sent } => ("Nothing sent", "What you send shows here."),
-        Place::All { of: Gathered::Drafts } => ("No drafts", "Messages you're writing are kept here."),
-        Place::All { of: Gathered::Archive } => ("Nothing archived", "Archive a conversation (E) and it's kept here."),
+        Place::All { of: Gathered::Drafts } => ("No drafts", "Messages you’re writing are kept here."),
+        Place::All { of: Gathered::Archive } => ("Nothing archived", "Archive a conversation (E) and it’s kept here."),
         Place::All { of: Gathered::Trash } => ("The trash is empty", "What you delete waits here before it goes for good."),
         Place::Folder { .. } => ("Nothing here", "This mailbox has no mail."),
     }
@@ -580,7 +584,8 @@ fn menu(v: &mut Mail, e: &MouseDownEvent, cx: &mut Cx<Mail>) {
     let menu = olo_kit::Menu::new("Conversation")
         .item("Reply", "reply")
         .item("Reply All", "reply-all")
-        .item("Forward", "forward-message")
+        .item(crate::reader::forward_label(), "forward-message")
+        .english("Forward")
         .separator()
         .item(if t.unread > 0 { "Mark as Read" } else { "Mark as Unread" }, format!("read:{}:{key}", t.unread > 0))
         .item(if t.flagged { "Unstar" } else { "Star" }, format!("star:{}:{key}", !t.flagged))

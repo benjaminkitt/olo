@@ -31351,8 +31351,398 @@ Subject
 Mail From
 От
 
+Mail Forward
+Переслать
+
 Mail To
 Кому
+
+Back to the Conversations
+К списку цепочек
+
+Back to the Mail
+К письмам
+
+Nothing unread
+Нет непрочитанных писем
+
+Every conversation has been read.
+Все цепочки прочитаны.
+
+Nothing starred
+Нет отмеченных писем
+
+Star a conversation (S) to keep it here.
+Отметьте цепочку звёздочкой (S), чтобы она появилась здесь.
+
+Nothing snoozed
+Нет отложенных писем
+
+Snooze a conversation (H) and it waits here until its time.
+Отложите цепочку (H), и она останется здесь до выбранного времени.
+
+Nothing sent
+Нет отправленных писем
+
+What you send shows here.
+Здесь появятся отправленные вами письма.
+
+No drafts
+Нет черновиков
+
+Messages you’re writing are kept here.
+Здесь хранятся письма, которые вы пишете.
+
+Nothing archived
+Нет писем в архиве
+
+Archive a conversation (E) and it’s kept here.
+Отправьте цепочку в архив (E), и она появится здесь.
+
+The trash is empty
+Корзина пуста
+
+What you delete waits here before it goes for good.
+Удалённые письма остаются здесь до окончательного удаления.
+
+This mailbox has no mail.
+В этом ящике нет писем.
+
+Mail will remove the selected messages from the server’s Trash. You can’t undo this.
+Mail удалит выбранные письма из корзины на сервере. Это действие нельзя отменить.
+
+Mail stopped while sending. The message may have been sent.
+Работа Mail прервалась при отправке. Возможно, письмо отправлено.
+
+It may have been sent: the server was given it, but the connection went before it said it took it ({}); look in Sent before sending it again.
+Возможно, письмо отправлено. Связь прервалась до подтверждения сервера ({}). Перед повторной отправкой проверьте папку «Отправлено».
+
+It wasn’t sent: {}
+Письмо не отправлено. {}
+
+It couldn’t be saved: {}
+Не удалось сохранить. {}
+
+This message couldn’t be read: {}
+Не удалось прочитать письмо. {}
+
+{} couldn’t be read ({})
+Не удалось прочитать {} ({})
+
+A message sent couldn’t be put in Sent: {}
+Не удалось сохранить отправленное письмо в папке «Отправлено». {}
+
+Message sent. What’s left of filing it is being done again ({}).
+Письмо отправлено. Mail повторяет попытку завершить сохранение ({}).
+
+A message sent is still in Drafts here (its record couldn’t be let go of: {}): delete it, don’t send it again.
+Отправленное письмо осталось в папке «Черновики». Не удалось удалить локальную запись ({}). Удалите черновик. Не отправляйте письмо повторно.
+
+A draft’s copy on the server couldn’t be moved to the trash: the draft is kept.
+Не удалось переместить копию на сервере в корзину. Черновик сохранён.
+
+It couldn’t be kept on this computer when Mail was upgraded ({}): save it again.
+Не удалось сохранить черновик на этом компьютере при обновлении Mail ({}). Сохраните его ещё раз.
+
+It’s in Drafts on the server, but its record on this computer couldn’t be updated ({}): save it again.
+Черновик сохранён на сервере в папке «Черновики», но локальную запись обновить не удалось ({}). Сохраните ещё раз.
+
+Saved on this computer only ({}): it’s put in Drafts on the server when it’s saved again and can be.
+Черновик сохранён только на этом компьютере ({}). При следующем сохранении Mail попробует перенести его в «Черновики» на сервере.
+
+Who is it to? Type an address in To.
+Введите адрес в поле «Кому».
+
+Choose who it’s from in From.
+Выберите учётную запись в поле «От».
+
+{} in {}: correct it, or take it out.
+{} в поле «{}». Исправьте или удалите запись.
+
+The account this was written from isn’t set up any more: choose one in From.
+Исходная учётная запись больше не настроена. Выберите другую в поле «От».
+
+it isn’t from an account yet
+учётная запись отправителя не выбрана
+
+the account isn’t set up any more
+учётная запись больше не настроена
+
+the account it was saved in isn’t set up any more
+учётная запись, в которой сохранён черновик, больше не настроена
+
+this account isn’t set up for mail any more
+почта для этой учётной записи больше не настроена
+
+this account isn’t set up for mail any more: choose another in From
+почта для этой учётной записи больше не настроена. Выберите другую в поле «От»
+
+this account isn’t set up for mail any more: nothing was sent
+почта для этой учётной записи больше не настроена. Ничего не отправлено
+
+Its account isn’t set up any more. Nothing was sent.
+Учётная запись больше не настроена. Ничего не отправлено.
+
+The original message is gone. Nothing was sent.
+Исходное письмо больше недоступно. Ничего не отправлено.
+
+its draft here couldn’t be let go of ({})
+не удалось удалить локальный черновик ({})
+
+the message forwarded is in an account that isn’t set up any more: its attachments can’t go with it
+учётная запись исходного письма больше не настроена. Не удаётся переслать вложения
+
+Sent to {}
+Отправлено: {}
+
+{}, but it couldn’t be filed in Sent: {}
+{}. Не удалось сохранить письмо в папке «Отправлено». {}
+
+That conversation isn’t here any more.
+Этой цепочки здесь больше нет.
+
+That isn’t on its server yet: try again in a moment.
+Письма ещё нет на сервере. Повторите попытку чуть позже.
+
+where it went isn’t known yet: try again in a moment
+пока неизвестно, куда перемещено письмо. Повторите попытку чуть позже
+
+{} has no {} mailbox.
+В учётной записи «{}» нет папки «{}».
+
+It couldn’t be taken back: {}
+Не удалось отменить изменение. {}
+
+It couldn’t all be taken back: {}
+Не удалось отменить все изменения. {}
+
+It couldn’t be done: {}
+Не удалось выполнить действие. {}
+
+It was so already: nothing changed
+Ничего не изменилось. Всё уже было так
+
+{} (what was done of it, Edit ▸ Undo takes back)
+{} (Выполненные действия можно отменить в меню «Правка» ▸ «Отменить».)
+
+The servers couldn’t all be searched: {}
+Не удалось выполнить поиск на всех серверах. {}
+
+This conversation can’t be snoozed: its messages have no Message-ID to find them by again.
+Нельзя отложить эту цепочку. Без Message-ID Mail не сможет снова найти письма.
+
+To send mail, connect an account in Preferences ▸ Integrations.
+Чтобы отправлять письма, подключите учётную запись в разделе «Настройки» ▸ «Интеграции».
+
+Archive “{}”
+Архивировать «{}»
+
+Ask about your mail
+Задайте вопрос о своей почте
+
+Ask about your mail here: the assistant is given what's kept of your accounts and the conversation open. It can draft replies and propose changes; nothing is sent or changed until you press the button on its card.
+Здесь можно задать вопрос о почте. Помощник получает сохранённые данные ваших учётных записей и открытую переписку. Он может подготовить ответы и предложить изменения. Пока вы не нажмёте кнопку на соответствующей карточке, ничего не будет отправлено или изменено.
+
+Dismissed: nothing was done.
+Предложение отклонено. Ничего не сделано.
+
+Mark “{}” as read
+Отметить «{}» как прочитанное
+
+Mark “{}” as unread
+Отметить «{}» как непрочитанное
+
+Move “{}” to the Trash
+Переместить «{}» в корзину
+
+Move “{}” to {}
+Переместить «{}» в «{}»
+
+Reply to all on “{}”
+Ответить всем в переписке «{}»
+
+Snooze “{}”
+Отложить «{}»
+
+Star “{}”
+Отметить «{}» звёздочкой
+
+The assistant is off in Preferences ▸ AI ▸ Mail.
+Помощник отключён в разделе «Настройки» ▸ «ИИ» ▸ «Mail».
+
+Unstar “{}”
+Снять звёздочку с «{}»
+
+Moved to the Trash
+Перемещено в корзину
+
+Marked as read
+Отмечено как прочитанное
+
+Marked as unread
+Отмечено как непрочитанное
+
+Unstarred
+Звёздочка снята
+
+Moved
+Перемещено
+
+Mark Read
+Отметить как прочитанное
+
+Mark Unread
+Отметить как непрочитанное
+
+Cc:
+Копия:
+
+Cc
+Копия
+
+Bcc:
+Скрытая:
+
+Bcc
+Скрытая
+
+Subject:
+Тема:
+
+Mail From:
+От:
+
+Mail To:
+Кому:
+
+Cc {}
+Копия {}
+
+Get New Mail
+Получить почту
+
+Next Conversation
+Следующая цепочка
+
+Previous Conversation
+Предыдущая цепочка
+
+Search the Servers
+Искать на серверах
+
+Show Every Message
+Показать все сообщения
+
+Show Mailboxes
+Показать ящики
+
+Show Quoted Text
+Показать цитату
+
+Hide Quoted Text
+Скрыть цитату
+
+Save Draft
+Сохранить черновик
+
+Choose an Account…
+Выбрать учётную запись…
+
+Save All…
+Сохранить все…
+
+(No Subject)
+(Без темы)
+
+(Nobody)
+(Никого)
+
+No mail accounts yet
+Нет учётных записей почты
+
+No unread mail
+Нет непрочитанных писем
+
+Mail: nothing unread.
+Mail: нет непрочитанных писем.
+
+Mail: {}: {}.
+Mail: {}. {}.
+
+Draft:
+Черновик:
+
+me
+я
+
+unread
+не прочитано
+
+{} · Draft
+{} · Черновик
+
+{}, unread
+{}, не прочитано
+
+{} (forwarded)
+{} (переслано)
+
+Saved “{}” in {}.
+Файл «{}» сохранён в {}.
+
+Saved {} attachments in {}.
+Сохранено вложений: {}. Папка: {}.
+
+Message sent.
+Сообщение отправлено.
+
+Searching the servers…
+Поиск на серверах…
+
+Searching the server…
+Поиск на сервере…
+
+Found on this computer and the server
+На этом компьютере и сервере
+
+The servers found nothing more.
+На серверах больше ничего не найдено.
+
+Checking {}: {}…
+Проверка {}: {}…
+
+Taken back
+Отменено
+
+{n} messages
+one: {n} сообщение
+few: {n} сообщения
+many: {n} сообщений
+other: {n} сообщения
+
+{n} attachments
+one: {n} вложение
+few: {n} вложения
+many: {n} вложений
+other: {n} вложения
+
+{n} found
+one: {n} результат
+few: {n} результата
+many: {n} результатов
+other: {n} результата
+
+The servers found {n} messages.
+one: На серверах найдено {n} сообщение.
+few: На серверах найдено {n} сообщения.
+many: На серверах найдено {n} сообщений.
+other: На серверах найдено {n} сообщения.
+
+Delete {n} conversations for good?
+one: Удалить {n} цепочку навсегда?
+few: Удалить {n} цепочки навсегда?
+many: Удалить {n} цепочек навсегда?
+other: Удалить {n} цепочки навсегда?
 
 nothing found
 ничего не найдено

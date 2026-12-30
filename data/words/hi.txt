@@ -30695,8 +30695,388 @@ Subject
 Mail From
 प्रेषक
 
+Mail Forward
+आगे भेजें
+
 Mail To
 प्राप्तकर्ता
+
+Back to the Conversations
+बातचीत पर लौटें
+
+Back to the Mail
+ईमेल पर लौटें
+
+Nothing unread
+कोई अपठित संदेश नहीं
+
+Every conversation has been read.
+सभी बातचीत पढ़ ली गई हैं।
+
+Nothing starred
+कोई तारांकित संदेश नहीं
+
+Star a conversation (S) to keep it here.
+बातचीत को यहाँ रखने के लिए उस पर तारा लगाएँ (S)।
+
+Nothing snoozed
+कोई संदेश बाद के लिए नहीं रखा है
+
+Snooze a conversation (H) and it waits here until its time.
+बातचीत के लिए बाद में याद दिलाना चुनें (H)। वह तय समय तक यहीं रहेगी।
+
+Nothing sent
+कोई संदेश नहीं भेजा गया
+
+What you send shows here.
+आप जो संदेश भेजेंगे वे यहाँ दिखेंगे।
+
+No drafts
+कोई ड्राफ़्ट नहीं
+
+Messages you’re writing are kept here.
+आप जो संदेश लिख रहे हैं वे यहाँ सहेजे जाते हैं।
+
+Nothing archived
+कोई संग्रहित संदेश नहीं
+
+Archive a conversation (E) and it’s kept here.
+बातचीत को यहाँ रखने के लिए उसे संग्रहित करें (E)।
+
+The trash is empty
+रद्दी खाली है
+
+What you delete waits here before it goes for good.
+हटाए गए संदेश हमेशा के लिए मिटने से पहले यहाँ रहते हैं।
+
+This mailbox has no mail.
+इस मेलबॉक्स में कोई ईमेल नहीं है।
+
+Mail will remove the selected messages from the server’s Trash. You can’t undo this.
+Mail चुने गए संदेशों को सर्वर की रद्दी से हटा देगा। इसे पूर्ववत नहीं किया जा सकता।
+
+Mail stopped while sending. The message may have been sent.
+भेजते समय Mail रुक गया। हो सकता है संदेश भेजा जा चुका हो।
+
+It may have been sent: the server was given it, but the connection went before it said it took it ({}); look in Sent before sending it again.
+हो सकता है संदेश भेजा जा चुका हो। सर्वर की पुष्टि से पहले कनेक्शन टूट गया ({})। दोबारा भेजने से पहले “भेजे गए” देखें।
+
+It wasn’t sent: {}
+संदेश नहीं भेजा गया। {}
+
+It couldn’t be saved: {}
+सहेजा नहीं जा सका। {}
+
+This message couldn’t be read: {}
+यह संदेश पढ़ा नहीं जा सका। {}
+
+{} couldn’t be read ({})
+{} पढ़ा नहीं जा सका ({})
+
+A message sent couldn’t be put in Sent: {}
+भेजा गया एक संदेश “भेजे गए” में नहीं रखा जा सका। {}
+
+Message sent. What’s left of filing it is being done again ({}).
+संदेश भेज दिया गया। Mail उसे सहेजने की फिर से कोशिश कर रहा है ({})।
+
+A message sent is still in Drafts here (its record couldn’t be let go of: {}): delete it, don’t send it again.
+भेजा गया एक संदेश अब भी “ड्राफ़्ट” में है। उसका स्थानीय रिकॉर्ड नहीं हटाया जा सका ({})। ड्राफ़्ट हटाएँ। संदेश दोबारा न भेजें।
+
+A draft’s copy on the server couldn’t be moved to the trash: the draft is kept.
+सर्वर की कॉपी रद्दी में नहीं डाली जा सकी। ड्राफ़्ट रखा गया है।
+
+It couldn’t be kept on this computer when Mail was upgraded ({}): save it again.
+Mail अपडेट करते समय ड्राफ़्ट इस कंप्यूटर पर नहीं सहेजा जा सका ({})। इसे फिर सहेजें।
+
+It’s in Drafts on the server, but its record on this computer couldn’t be updated ({}): save it again.
+ड्राफ़्ट सर्वर के “ड्राफ़्ट” में है, लेकिन इस कंप्यूटर पर उसका रिकॉर्ड अपडेट नहीं हुआ ({})। इसे फिर सहेजें।
+
+Saved on this computer only ({}): it’s put in Drafts on the server when it’s saved again and can be.
+सिर्फ़ इस कंप्यूटर पर सहेजा गया ({})। अगली बार सहेजते समय Mail इसे सर्वर पर “ड्राफ़्ट” में रखने की कोशिश करेगा।
+
+Who is it to? Type an address in To.
+“प्राप्तकर्ता” में कोई पता टाइप करें।
+
+Choose who it’s from in From.
+“प्रेषक” में खाता चुनें।
+
+{} in {}: correct it, or take it out.
+“{1}” में {0}। इसे ठीक करें या हटाएँ।
+
+The account this was written from isn’t set up any more: choose one in From.
+जिस खाते से यह लिखा गया था वह अब सेट अप नहीं है। “प्रेषक” में दूसरा खाता चुनें।
+
+it isn’t from an account yet
+अभी प्रेषक का खाता नहीं चुना गया है
+
+the account isn’t set up any more
+खाता अब सेट अप नहीं है
+
+the account it was saved in isn’t set up any more
+ड्राफ़्ट जिस खाते में सहेजा गया था वह अब सेट अप नहीं है
+
+this account isn’t set up for mail any more
+इस खाते में अब ईमेल सेट अप नहीं है
+
+this account isn’t set up for mail any more: choose another in From
+इस खाते में अब ईमेल सेट अप नहीं है। “प्रेषक” में दूसरा खाता चुनें
+
+this account isn’t set up for mail any more: nothing was sent
+इस खाते में अब ईमेल सेट अप नहीं है। कुछ भी नहीं भेजा गया
+
+Its account isn’t set up any more. Nothing was sent.
+खाता अब सेट अप नहीं है। कुछ भी नहीं भेजा गया।
+
+The original message is gone. Nothing was sent.
+मूल संदेश अब उपलब्ध नहीं है। कुछ भी नहीं भेजा गया।
+
+its draft here couldn’t be let go of ({})
+स्थानीय ड्राफ़्ट हटाया नहीं जा सका ({})
+
+the message forwarded is in an account that isn’t set up any more: its attachments can’t go with it
+मूल संदेश का खाता अब सेट अप नहीं है। उसके अटैचमेंट फ़ॉरवर्ड नहीं किए जा सकते
+
+Sent to {}
+{} को भेजा गया
+
+{}, but it couldn’t be filed in Sent: {}
+{}, लेकिन “भेजे गए” में सहेजा नहीं जा सका। {}
+
+That conversation isn’t here any more.
+यह बातचीत अब यहाँ नहीं है।
+
+That isn’t on its server yet: try again in a moment.
+संदेश अभी सर्वर पर नहीं है। थोड़ी देर बाद फिर कोशिश करें।
+
+where it went isn’t known yet: try again in a moment
+अभी पता नहीं है कि यह कहाँ गया। थोड़ी देर बाद फिर कोशिश करें
+
+{} has no {} mailbox.
+“{}” खाते में “{}” मेलबॉक्स नहीं है।
+
+It couldn’t be taken back: {}
+बदलाव पूर्ववत नहीं हो सका। {}
+
+It couldn’t all be taken back: {}
+सभी बदलाव पूर्ववत नहीं हो सके। {}
+
+It couldn’t be done: {}
+कार्रवाई पूरी नहीं हो सकी। {}
+
+It was so already: nothing changed
+पहले से ऐसा ही था। कोई बदलाव नहीं हुआ
+
+{} (what was done of it, Edit ▸ Undo takes back)
+{} (पूरे हो चुके चरण वापस लेने के लिए संपादित करें ▸ पूर्ववत करें चुनें।)
+
+The servers couldn’t all be searched: {}
+सभी सर्वर पर खोज नहीं हो सकी। {}
+
+This conversation can’t be snoozed: its messages have no Message-ID to find them by again.
+इस बातचीत के लिए बाद में याद नहीं दिलाया जा सकता। Message-ID के बिना Mail इन संदेशों को दोबारा नहीं ढूँढ पाएगा।
+
+To send mail, connect an account in Preferences ▸ Integrations.
+ईमेल भेजने के लिए वरीयताएँ ▸ एकीकरण में खाता जोड़ें।
+
+Archive “{}”
+“{}” को संग्रह में रखें
+
+Ask about your mail
+अपने मेल के बारे में पूछें
+
+Ask about your mail here: the assistant is given what's kept of your accounts and the conversation open. It can draft replies and propose changes; nothing is sent or changed until you press the button on its card.
+यहाँ अपने मेल के बारे में पूछें। सहायक को आपके खातों का सहेजा गया डेटा और खुली बातचीत मिलती है। यह जवाबों के ड्राफ़्ट बना सकता है और बदलाव सुझा सकता है। जब तक आप संबंधित कार्ड का बटन नहीं दबाते, कुछ भी नहीं भेजा या बदला जाता।
+
+Dismissed: nothing was done.
+सुझाव हटा दिया गया। कोई कार्रवाई नहीं की गई।
+
+Mark “{}” as read
+“{}” को पढ़ा हुआ चिह्नित करें
+
+Mark “{}” as unread
+“{}” को अपठित चिह्नित करें
+
+Move “{}” to the Trash
+“{}” को रद्दी में भेजें
+
+Move “{}” to {}
+“{}” को “{}” में ले जाएँ
+
+Reply to all on “{}”
+“{}” पर सभी को जवाब दें
+
+Snooze “{}”
+“{}” की याद बाद में दिलाएँ
+
+Star “{}”
+“{}” पर तारा लगाएँ
+
+The assistant is off in Preferences ▸ AI ▸ Mail.
+वरीयताएँ ▸ AI ▸ Mail में सहायक बंद है।
+
+Unstar “{}”
+“{}” से तारा हटाएँ
+
+Moved to the Trash
+रद्दी में भेजा गया
+
+Marked as read
+पढ़ा हुआ चिह्नित किया गया
+
+Marked as unread
+अपठित चिह्नित किया गया
+
+Unstarred
+तारा हटाया गया
+
+Moved
+ले जाया गया
+
+Mark Read
+पढ़ा हुआ चिह्नित करें
+
+Mark Unread
+अपठित चिह्नित करें
+
+Cc:
+प्रति:
+
+Cc
+प्रति
+
+Bcc:
+गुप्त प्रति:
+
+Bcc
+गुप्त प्रति
+
+Subject:
+विषय:
+
+Mail From:
+प्रेषक:
+
+Mail To:
+प्राप्तकर्ता:
+
+Cc {}
+प्रति {}
+
+Get New Mail
+नए ईमेल पाएँ
+
+Next Conversation
+अगली बातचीत
+
+Previous Conversation
+पिछली बातचीत
+
+Search the Servers
+सर्वर पर खोजें
+
+Show Every Message
+सभी संदेश दिखाएँ
+
+Show Mailboxes
+मेलबॉक्स दिखाएँ
+
+Show Quoted Text
+उद्धृत टेक्स्ट दिखाएँ
+
+Hide Quoted Text
+उद्धृत टेक्स्ट छिपाएँ
+
+Save Draft
+ड्राफ़्ट सहेजें
+
+Choose an Account…
+खाता चुनें…
+
+Save All…
+सभी सहेजें…
+
+(No Subject)
+(कोई विषय नहीं)
+
+(Nobody)
+(कोई नहीं)
+
+No mail accounts yet
+अभी कोई मेल खाता नहीं है
+
+No unread mail
+कोई अपठित ईमेल नहीं
+
+Mail: nothing unread.
+Mail: कोई अपठित संदेश नहीं है।
+
+Mail: {}: {}.
+Mail: {}। {}.
+
+Draft:
+ड्राफ़्ट:
+
+me
+मैं
+
+unread
+अपठित
+
+{} · Draft
+{} · ड्राफ़्ट
+
+{}, unread
+{}, अपठित
+
+{} (forwarded)
+{} (फ़ॉरवर्ड किया गया)
+
+Saved “{}” in {}.
+“{}” को {} में सहेजा गया।
+
+Saved {} attachments in {}.
+{} अटैचमेंट {} में सहेजे गए।
+
+Message sent.
+संदेश भेज दिया गया।
+
+Searching the servers…
+सर्वर पर खोज जारी है…
+
+Searching the server…
+सर्वर पर खोज जारी है…
+
+Found on this computer and the server
+इस कंप्यूटर और सर्वर पर मिले
+
+The servers found nothing more.
+सर्वर पर और कुछ नहीं मिला।
+
+Checking {}: {}…
+{} की जाँच जारी है: {}…
+
+Taken back
+पहले की स्थिति बहाल हुई
+
+{n} messages
+one: {n} संदेश
+other: {n} संदेश
+
+{n} attachments
+one: {n} अटैचमेंट
+other: {n} अटैचमेंट
+
+{n} found
+one: {n} नतीजा
+other: {n} नतीजे
+
+The servers found {n} messages.
+one: सर्वर पर {n} संदेश मिला।
+other: सर्वर पर {n} संदेश मिले।
+
+Delete {n} conversations for good?
+one: {n} बातचीत हमेशा के लिए हटाएँ?
+other: {n} बातचीत हमेशा के लिए हटाएँ?
 
 nothing found
 कुछ नहीं मिला

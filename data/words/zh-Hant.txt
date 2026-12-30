@@ -30367,8 +30367,383 @@ Subject
 Mail From
 寄件者
 
+Mail Forward
+轉寄
+
 Mail To
 收件者
+
+Back to the Conversations
+返回對話列表
+
+Back to the Mail
+返回郵件
+
+Nothing unread
+沒有未讀郵件
+
+Every conversation has been read.
+所有對話皆已讀取。
+
+Nothing starred
+沒有加上星號的郵件
+
+Star a conversation (S) to keep it here.
+為對話加上星號 (S)，即可在這裡查看。
+
+Nothing snoozed
+沒有已延後提醒的郵件
+
+Snooze a conversation (H) and it waits here until its time.
+為對話設定稍後提醒 (H)，對話會保留在這裡，直到指定時間。
+
+Nothing sent
+沒有已傳送的郵件
+
+What you send shows here.
+您傳送的郵件會顯示在這裡。
+
+No drafts
+沒有草稿
+
+Messages you’re writing are kept here.
+撰寫中的郵件會保留在這裡。
+
+Nothing archived
+沒有封存的郵件
+
+Archive a conversation (E) and it’s kept here.
+封存對話 (E) 後，對話會保留在這裡。
+
+The trash is empty
+垃圾桶是空的
+
+What you delete waits here before it goes for good.
+刪除的郵件會保留在這裡，直到永久刪除。
+
+This mailbox has no mail.
+此信箱中沒有郵件。
+
+Mail will remove the selected messages from the server’s Trash. You can’t undo this.
+Mail 會從伺服器的垃圾桶中移除所選郵件。此動作無法復原。
+
+Mail stopped while sending. The message may have been sent.
+Mail 在傳送期間停止。郵件可能已寄出。
+
+It may have been sent: the server was given it, but the connection went before it said it took it ({}); look in Sent before sending it again.
+郵件可能已寄出。伺服器確認前連線已中斷（{}）。重新傳送前請先查看「已傳送」。
+
+It wasn’t sent: {}
+郵件未傳送。{}
+
+It couldn’t be saved: {}
+無法儲存。{}
+
+This message couldn’t be read: {}
+無法讀取這封郵件。{}
+
+{} couldn’t be read ({})
+無法讀取{}（{}）
+
+A message sent couldn’t be put in Sent: {}
+無法將已寄出的郵件儲存到「已傳送」。{}
+
+Message sent. What’s left of filing it is being done again ({}).
+郵件已傳送。Mail 正在重試剩下的儲存作業（{}）。
+
+A message sent is still in Drafts here (its record couldn’t be let go of: {}): delete it, don’t send it again.
+已寄出的郵件仍在「草稿」中。無法移除本機記錄（{}）。請刪除草稿，不要再次傳送。
+
+A draft’s copy on the server couldn’t be moved to the trash: the draft is kept.
+無法將伺服器上的副本移到垃圾桶。草稿已保留。
+
+It couldn’t be kept on this computer when Mail was upgraded ({}): save it again.
+更新 Mail 時無法在此電腦上儲存草稿（{}）。請再次儲存。
+
+It’s in Drafts on the server, but its record on this computer couldn’t be updated ({}): save it again.
+草稿已儲存到伺服器上的「草稿」中，但無法更新本機記錄（{}）。請再次儲存。
+
+Saved on this computer only ({}): it’s put in Drafts on the server when it’s saved again and can be.
+只儲存在此電腦上（{}）。下次儲存時，Mail 會嘗試將它存到伺服器上的「草稿」中。
+
+Who is it to? Type an address in To.
+請在「收件者」中輸入地址。
+
+Choose who it’s from in From.
+請在「寄件者」中選擇帳號。
+
+{} in {}: correct it, or take it out.
+「{1}」中有{0}，請修正或移除。
+
+The account this was written from isn’t set up any more: choose one in From.
+撰寫時使用的帳號已不再設定，請在「寄件者」中選擇其他帳號。
+
+it isn’t from an account yet
+尚未選擇寄件帳號
+
+the account isn’t set up any more
+帳號已不再設定
+
+the account it was saved in isn’t set up any more
+儲存草稿的帳號已不再設定
+
+this account isn’t set up for mail any more
+此帳號已不再設定郵件服務
+
+this account isn’t set up for mail any more: choose another in From
+此帳號已不再設定郵件服務，請在「寄件者」中選擇其他帳號
+
+this account isn’t set up for mail any more: nothing was sent
+此帳號已不再設定郵件服務，未傳送任何內容
+
+Its account isn’t set up any more. Nothing was sent.
+帳號已不再設定，未傳送任何內容。
+
+The original message is gone. Nothing was sent.
+原始郵件已不存在，未傳送任何內容。
+
+its draft here couldn’t be let go of ({})
+無法移除本機草稿（{}）
+
+the message forwarded is in an account that isn’t set up any more: its attachments can’t go with it
+原始郵件的帳號已不再設定，無法轉寄附件
+
+Sent to {}
+已寄給{}
+
+{}, but it couldn’t be filed in Sent: {}
+{}，但無法儲存到「已傳送」。{}
+
+That conversation isn’t here any more.
+此對話已不在這裡。
+
+That isn’t on its server yet: try again in a moment.
+伺服器上還沒有這封郵件，請稍後再試。
+
+where it went isn’t known yet: try again in a moment
+還無法確定移到何處，請稍後再試
+
+{} has no {} mailbox.
+帳號「{}」沒有「{}」信箱。
+
+It couldn’t be taken back: {}
+無法復原變更。{}
+
+It couldn’t all be taken back: {}
+無法復原所有變更。{}
+
+It couldn’t be done: {}
+無法完成操作。{}
+
+It was so already: nothing changed
+已是此狀態，未做任何變更
+
+{} (what was done of it, Edit ▸ Undo takes back)
+{}（選擇「編輯」▸「復原」可復原已完成的步驟）
+
+The servers couldn’t all be searched: {}
+無法搜尋所有伺服器。{}
+
+This conversation can’t be snoozed: its messages have no Message-ID to find them by again.
+郵件沒有 Message-ID，Mail 稍後將無法再次找到這些郵件，因此無法為此對話設定稍後提醒。
+
+To send mail, connect an account in Preferences ▸ Integrations.
+如要傳送郵件，請在「偏好設定」▸「服務整合」中連接帳號。
+
+Archive “{}”
+封存「{}」
+
+Ask about your mail
+詢問有關郵件的問題
+
+Ask about your mail here: the assistant is given what's kept of your accounts and the conversation open. It can draft replies and propose changes; nothing is sent or changed until you press the button on its card.
+你可以在這裡詢問有關郵件的問題。助理會收到已儲存的帳號資料和目前開啟的對話內容。助理可以草擬回覆並建議變更。只有按下對應卡片上的按鈕後，才會傳送郵件或進行變更。
+
+Dismissed: nothing was done.
+已關閉。未執行任何操作。
+
+Mark “{}” as read
+將「{}」標為已讀
+
+Mark “{}” as unread
+將「{}」標為未讀
+
+Move “{}” to the Trash
+將「{}」移到垃圾桶
+
+Move “{}” to {}
+將「{}」移到「{}」
+
+Reply to all on “{}”
+在「{}」中回覆所有人
+
+Snooze “{}”
+稍後提醒我查看「{}」
+
+Star “{}”
+為「{}」加上星號
+
+The assistant is off in Preferences ▸ AI ▸ Mail.
+助理已在「偏好設定」▸「AI」▸「Mail」中關閉。
+
+Unstar “{}”
+移除「{}」的星號
+
+Moved to the Trash
+已移到垃圾桶
+
+Marked as read
+已標為已讀
+
+Marked as unread
+已標為未讀
+
+Unstarred
+已移除星號
+
+Moved
+已移動
+
+Mark Read
+標為已讀
+
+Mark Unread
+標為未讀
+
+Cc:
+副本：
+
+Cc
+副本
+
+Bcc:
+密件副本：
+
+Bcc
+密件副本
+
+Subject:
+主旨：
+
+Mail From:
+寄件者：
+
+Mail To:
+收件者：
+
+Cc {}
+副本： {}
+
+Get New Mail
+收取新郵件
+
+Next Conversation
+下一個對話
+
+Previous Conversation
+上一個對話
+
+Search the Servers
+搜尋伺服器
+
+Show Every Message
+顯示所有郵件
+
+Show Mailboxes
+顯示信箱
+
+Show Quoted Text
+顯示引用文字
+
+Hide Quoted Text
+隱藏引用文字
+
+Save Draft
+儲存草稿
+
+Choose an Account…
+選擇帳號…
+
+Save All…
+全部儲存…
+
+(No Subject)
+（無主旨）
+
+(Nobody)
+（沒有參與者）
+
+No mail accounts yet
+尚無郵件帳號
+
+No unread mail
+沒有未讀郵件
+
+Mail: nothing unread.
+Mail：沒有未讀郵件。
+
+Mail: {}: {}.
+Mail：{}。{}.
+
+Draft:
+草稿：
+
+me
+我
+
+unread
+未讀
+
+{} · Draft
+{} · 草稿
+
+{}, unread
+{}，未讀
+
+{} (forwarded)
+{}（已轉寄）
+
+Saved “{}” in {}.
+已將「{}」儲存到{}。
+
+Saved {} attachments in {}.
+已將 {} 個附件儲存到{}。
+
+Message sent.
+郵件已傳送。
+
+Searching the servers…
+正在搜尋伺服器…
+
+Searching the server…
+正在搜尋伺服器…
+
+Found on this computer and the server
+在此電腦和伺服器上找到
+
+The servers found nothing more.
+伺服器上沒有更多結果。
+
+Checking {}: {}…
+正在檢查{}：{}…
+
+Taken back
+已還原
+
+{n} messages
+other: {n} 封郵件
+
+{n} attachments
+other: {n} 個附件
+
+{n} found
+other: 找到 {n} 項
+
+The servers found {n} messages.
+other: 伺服器找到 {n} 封郵件。
+
+Delete {n} conversations for good?
+other: 要永久刪除 {n} 個對話嗎？
 
 nothing found
 找不到結果

@@ -30367,8 +30367,383 @@ Subject
 Mail From
 보낸 사람
 
+Mail Forward
+전달
+
 Mail To
 받는 사람
+
+Back to the Conversations
+대화 목록으로 돌아가기
+
+Back to the Mail
+메일로 돌아가기
+
+Nothing unread
+읽지 않은 메시지 없음
+
+Every conversation has been read.
+모든 대화를 읽었습니다.
+
+Nothing starred
+별표 표시한 메시지 없음
+
+Star a conversation (S) to keep it here.
+대화에 별표를 표시하면(S) 여기에 보관됩니다.
+
+Nothing snoozed
+다시 알림을 설정한 메시지 없음
+
+Snooze a conversation (H) and it waits here until its time.
+대화에 다시 알림을 설정하면(H) 지정한 시간까지 여기에 보관됩니다.
+
+Nothing sent
+보낸 메시지 없음
+
+What you send shows here.
+보낸 메시지가 여기에 표시됩니다.
+
+No drafts
+임시 저장한 메시지 없음
+
+Messages you’re writing are kept here.
+작성 중인 메시지가 여기에 저장됩니다.
+
+Nothing archived
+보관된 메시지 없음
+
+Archive a conversation (E) and it’s kept here.
+대화를 보관하면(E) 여기에 저장됩니다.
+
+The trash is empty
+휴지통이 비어 있음
+
+What you delete waits here before it goes for good.
+삭제한 메시지는 영구 삭제되기 전까지 여기에 남습니다.
+
+This mailbox has no mail.
+이 메일상자는 비어 있습니다.
+
+Mail will remove the selected messages from the server’s Trash. You can’t undo this.
+선택한 메시지가 서버의 휴지통에서 삭제됩니다. 이 작업은 실행 취소할 수 없습니다.
+
+Mail stopped while sending. The message may have been sent.
+전송 중 Mail이 중지되었습니다. 메시지가 전송되었을 수 있습니다.
+
+It may have been sent: the server was given it, but the connection went before it said it took it ({}); look in Sent before sending it again.
+메시지가 전송되었을 수 있습니다. 서버가 수신을 확인하기 전에 연결이 끊겼습니다({}). 다시 보내기 전에 ‘보냄’을 확인하세요.
+
+It wasn’t sent: {}
+메시지를 보내지 못했습니다. {}
+
+It couldn’t be saved: {}
+저장할 수 없습니다. {}
+
+This message couldn’t be read: {}
+메시지를 읽을 수 없습니다. {}
+
+{} couldn’t be read ({})
+{}을(를) 읽을 수 없음({})
+
+A message sent couldn’t be put in Sent: {}
+전송한 메시지를 ‘보냄’에 저장할 수 없습니다. {}
+
+Message sent. What’s left of filing it is being done again ({}).
+메시지를 보냈습니다. Mail이 나머지 저장 작업을 다시 시도합니다({}).
+
+A message sent is still in Drafts here (its record couldn’t be let go of: {}): delete it, don’t send it again.
+보낸 메시지가 임시보관함에 남아 있습니다. 로컬 기록을 삭제할 수 없습니다({}). 임시 저장한 메시지를 삭제하고 다시 보내지 마세요.
+
+A draft’s copy on the server couldn’t be moved to the trash: the draft is kept.
+서버의 사본을 휴지통으로 옮길 수 없습니다. 임시 저장한 메시지는 유지됩니다.
+
+It couldn’t be kept on this computer when Mail was upgraded ({}): save it again.
+Mail을 업데이트할 때 이 컴퓨터에 임시 저장할 수 없었습니다({}). 다시 저장하세요.
+
+It’s in Drafts on the server, but its record on this computer couldn’t be updated ({}): save it again.
+서버의 임시보관함에 저장했지만 이 컴퓨터의 기록을 업데이트할 수 없습니다({}). 다시 저장하세요.
+
+Saved on this computer only ({}): it’s put in Drafts on the server when it’s saved again and can be.
+이 컴퓨터에만 저장했습니다({}). 다음에 저장할 때 서버의 임시보관함에도 저장을 시도합니다.
+
+Who is it to? Type an address in To.
+‘받는 사람’에 주소를 입력하세요.
+
+Choose who it’s from in From.
+‘보낸 사람’에서 계정을 선택하세요.
+
+{} in {}: correct it, or take it out.
+‘{1}’의 {0}을(를) 수정하거나 삭제하세요.
+
+The account this was written from isn’t set up any more: choose one in From.
+작성할 때 사용한 계정이 더 이상 설정되어 있지 않습니다. ‘보낸 사람’에서 다른 계정을 선택하세요.
+
+it isn’t from an account yet
+발신 계정이 선택되지 않음
+
+the account isn’t set up any more
+계정이 더 이상 설정되어 있지 않음
+
+the account it was saved in isn’t set up any more
+저장에 사용한 계정이 더 이상 설정되어 있지 않음
+
+this account isn’t set up for mail any more
+이 계정에 더 이상 메일이 설정되어 있지 않음
+
+this account isn’t set up for mail any more: choose another in From
+이 계정에 더 이상 메일이 설정되어 있지 않습니다. ‘보낸 사람’에서 다른 계정을 선택하세요
+
+this account isn’t set up for mail any more: nothing was sent
+이 계정에 더 이상 메일이 설정되어 있지 않습니다. 아무것도 보내지 않았습니다
+
+Its account isn’t set up any more. Nothing was sent.
+계정이 더 이상 설정되어 있지 않습니다. 아무것도 보내지 않았습니다.
+
+The original message is gone. Nothing was sent.
+원본 메시지가 더 이상 없습니다. 아무것도 보내지 않았습니다.
+
+its draft here couldn’t be let go of ({})
+로컬 임시 저장본을 삭제할 수 없음({})
+
+the message forwarded is in an account that isn’t set up any more: its attachments can’t go with it
+원본 메시지의 계정이 더 이상 설정되어 있지 않아 첨부 파일을 전달할 수 없습니다
+
+Sent to {}
+{}에게 보냄
+
+{}, but it couldn’t be filed in Sent: {}
+{}. ‘보냄’에 저장할 수 없습니다. {}
+
+That conversation isn’t here any more.
+이 대화는 더 이상 여기에 없습니다.
+
+That isn’t on its server yet: try again in a moment.
+아직 서버에 메시지가 없습니다. 잠시 후 다시 시도하세요.
+
+where it went isn’t known yet: try again in a moment
+아직 이동한 위치를 알 수 없습니다. 잠시 후 다시 시도하세요
+
+{} has no {} mailbox.
+‘{}’ 계정에 ‘{}’ 메일상자가 없습니다.
+
+It couldn’t be taken back: {}
+변경 사항을 실행 취소할 수 없습니다. {}
+
+It couldn’t all be taken back: {}
+일부 변경 사항을 실행 취소할 수 없습니다. {}
+
+It couldn’t be done: {}
+작업을 완료할 수 없습니다. {}
+
+It was so already: nothing changed
+이미 적용된 상태여서 변경 사항이 없습니다
+
+{} (what was done of it, Edit ▸ Undo takes back)
+{}(완료된 단계는 편집 ▸ 실행 취소로 되돌릴 수 있습니다.)
+
+The servers couldn’t all be searched: {}
+일부 서버를 검색할 수 없습니다. {}
+
+This conversation can’t be snoozed: its messages have no Message-ID to find them by again.
+메시지에 Message-ID가 없어 나중에 찾을 수 없으므로 이 대화에 다시 알림을 설정할 수 없습니다.
+
+To send mail, connect an account in Preferences ▸ Integrations.
+메일을 보내려면 환경설정 ▸ 연동에서 계정을 연결하세요.
+
+Archive “{}”
+‘{}’ 보관
+
+Ask about your mail
+메일에 대해 질문하기
+
+Ask about your mail here: the assistant is given what's kept of your accounts and the conversation open. It can draft replies and propose changes; nothing is sent or changed until you press the button on its card.
+여기에서 메일에 대해 질문하세요. 도우미는 저장된 계정 데이터와 열려 있는 대화 내용을 전달받습니다. 답장 초안을 작성하거나 변경 사항을 제안할 수 있습니다. 해당 카드의 버튼을 누르기 전에는 아무것도 보내거나 변경하지 않습니다.
+
+Dismissed: nothing was done.
+닫았습니다. 아무 작업도 수행하지 않았습니다.
+
+Mark “{}” as read
+‘{}’을(를) 읽음으로 표시
+
+Mark “{}” as unread
+‘{}’을(를) 읽지 않음으로 표시
+
+Move “{}” to the Trash
+‘{}’ 휴지통으로 이동
+
+Move “{}” to {}
+‘{}’을(를) ‘{}’ 폴더로 이동
+
+Reply to all on “{}”
+‘{}’에 전체 답장
+
+Snooze “{}”
+‘{}’ 다시 알림
+
+Star “{}”
+‘{}’에 별표 표시
+
+The assistant is off in Preferences ▸ AI ▸ Mail.
+환경설정 ▸ AI ▸ Mail에서 도우미가 꺼져 있습니다.
+
+Unstar “{}”
+‘{}’의 별표 삭제
+
+Moved to the Trash
+휴지통으로 이동함
+
+Marked as read
+읽음으로 표시함
+
+Marked as unread
+읽지 않음으로 표시함
+
+Unstarred
+별표 삭제함
+
+Moved
+이동함
+
+Mark Read
+읽음으로 표시
+
+Mark Unread
+읽지 않음으로 표시
+
+Cc:
+참조:
+
+Cc
+참조
+
+Bcc:
+숨은 참조:
+
+Bcc
+숨은 참조
+
+Subject:
+제목:
+
+Mail From:
+보낸 사람:
+
+Mail To:
+받는 사람:
+
+Cc {}
+참조: {}
+
+Get New Mail
+새 메일 가져오기
+
+Next Conversation
+다음 대화
+
+Previous Conversation
+이전 대화
+
+Search the Servers
+서버에서 검색
+
+Show Every Message
+모든 메시지 보기
+
+Show Mailboxes
+메일상자 보기
+
+Show Quoted Text
+인용문 보기
+
+Hide Quoted Text
+인용문 가리기
+
+Save Draft
+임시 저장
+
+Choose an Account…
+계정 선택…
+
+Save All…
+모두 저장…
+
+(No Subject)
+(제목 없음)
+
+(Nobody)
+(참여자 없음)
+
+No mail accounts yet
+메일 계정 없음
+
+No unread mail
+읽지 않은 메일 없음
+
+Mail: nothing unread.
+Mail: 읽지 않은 메시지가 없습니다.
+
+Mail: {}: {}.
+Mail: {}. {}.
+
+Draft:
+임시 저장:
+
+me
+나
+
+unread
+읽지 않음
+
+{} · Draft
+{} · 임시 저장
+
+{}, unread
+{}, 읽지 않음
+
+{} (forwarded)
+{}(전달됨)
+
+Saved “{}” in {}.
+“{}”을(를) {}에 저장했습니다.
+
+Saved {} attachments in {}.
+첨부 파일 {}개를 {}에 저장했습니다.
+
+Message sent.
+메시지를 보냈습니다.
+
+Searching the servers…
+서버에서 검색 중…
+
+Searching the server…
+서버에서 검색 중…
+
+Found on this computer and the server
+이 컴퓨터 및 서버에서 찾음
+
+The servers found nothing more.
+서버에서 더 이상 찾을 수 없습니다.
+
+Checking {}: {}…
+{} 확인 중: {}…
+
+Taken back
+실행 취소됨
+
+{n} messages
+other: 메시지 {n}개
+
+{n} attachments
+other: 첨부 파일 {n}개
+
+{n} found
+other: 검색 결과 {n}개
+
+The servers found {n} messages.
+other: 서버에서 메시지 {n}개를 찾았습니다.
+
+Delete {n} conversations for good?
+other: 대화 {n}개를 영구적으로 삭제하시겠습니까?
 
 nothing found
 검색 결과 없음

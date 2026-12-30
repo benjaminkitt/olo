@@ -10120,7 +10120,132 @@ Anywhere
 In
 Subject
 Mail From
+Mail Forward
 Mail To
+Back to the Conversations
+Back to the Mail
+Nothing unread
+Every conversation has been read.
+Nothing starred
+Star a conversation (S) to keep it here.
+Nothing snoozed
+Snooze a conversation (H) and it waits here until its time.
+Nothing sent
+What you send shows here.
+No drafts
+Messages you’re writing are kept here.
+Nothing archived
+Archive a conversation (E) and it’s kept here.
+The trash is empty
+What you delete waits here before it goes for good.
+This mailbox has no mail.
+Mail will remove the selected messages from the server’s Trash. You can’t undo this.
+Mail stopped while sending. The message may have been sent.
+It may have been sent: the server was given it, but the connection went before it said it took it ({}); look in Sent before sending it again.
+It wasn’t sent: {}
+It couldn’t be saved: {}
+This message couldn’t be read: {}
+{} couldn’t be read ({})
+A message sent couldn’t be put in Sent: {}
+Message sent. What’s left of filing it is being done again ({}).
+A message sent is still in Drafts here (its record couldn’t be let go of: {}): delete it, don’t send it again.
+A draft’s copy on the server couldn’t be moved to the trash: the draft is kept.
+It couldn’t be kept on this computer when Mail was upgraded ({}): save it again.
+It’s in Drafts on the server, but its record on this computer couldn’t be updated ({}): save it again.
+Saved on this computer only ({}): it’s put in Drafts on the server when it’s saved again and can be.
+Who is it to? Type an address in To.
+Choose who it’s from in From.
+{} in {}: correct it, or take it out.
+The account this was written from isn’t set up any more: choose one in From.
+it isn’t from an account yet
+the account isn’t set up any more
+the account it was saved in isn’t set up any more
+this account isn’t set up for mail any more
+this account isn’t set up for mail any more: choose another in From
+this account isn’t set up for mail any more: nothing was sent
+Its account isn’t set up any more. Nothing was sent.
+The original message is gone. Nothing was sent.
+its draft here couldn’t be let go of ({})
+the message forwarded is in an account that isn’t set up any more: its attachments can’t go with it
+Sent to {}
+{}, but it couldn’t be filed in Sent: {}
+That conversation isn’t here any more.
+That isn’t on its server yet: try again in a moment.
+where it went isn’t known yet: try again in a moment
+{} has no {} mailbox.
+It couldn’t be taken back: {}
+It couldn’t all be taken back: {}
+It couldn’t be done: {}
+It was so already: nothing changed
+{} (what was done of it, Edit ▸ Undo takes back)
+The servers couldn’t all be searched: {}
+This conversation can’t be snoozed: its messages have no Message-ID to find them by again.
+To send mail, connect an account in Preferences ▸ Integrations.
+Archive “{}”
+Ask about your mail
+Ask about your mail here: the assistant is given what's kept of your accounts and the conversation open. It can draft replies and propose changes; nothing is sent or changed until you press the button on its card.
+Dismissed: nothing was done.
+Mark “{}” as read
+Mark “{}” as unread
+Move “{}” to the Trash
+Move “{}” to {}
+Reply to all on “{}”
+Snooze “{}”
+Star “{}”
+The assistant is off in Preferences ▸ AI ▸ Mail.
+Unstar “{}”
+Moved to the Trash
+Marked as read
+Marked as unread
+Unstarred
+Moved
+Mark Read
+Mark Unread
+Cc:
+Cc
+Bcc:
+Bcc
+Subject:
+Mail From:
+Mail To:
+Cc {}
+Get New Mail
+Next Conversation
+Previous Conversation
+Search the Servers
+Show Every Message
+Show Mailboxes
+Show Quoted Text
+Hide Quoted Text
+Save Draft
+Choose an Account…
+Save All…
+(No Subject)
+(Nobody)
+No mail accounts yet
+No unread mail
+Mail: nothing unread.
+Mail: {}: {}.
+Draft:
+me
+unread
+{} · Draft
+{}, unread
+{} (forwarded)
+Saved “{}” in {}.
+Saved {} attachments in {}.
+Message sent.
+Searching the servers…
+Searching the server…
+Found on this computer and the server
+The servers found nothing more.
+Checking {}: {}…
+Taken back
+{n} messages
+{n} attachments
+{n} found
+The servers found {n} messages.
+Delete {n} conversations for good?
 nothing found
 Found on this computer
 Found {}. Rotating an SSH key requires adding the new public key to GitHub and your servers before retiring the old one. Open the Post-Quantum Transition Wizard to generate a replacement Ed25519 key.

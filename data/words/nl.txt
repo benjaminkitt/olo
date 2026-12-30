@@ -30695,8 +30695,388 @@ Onderwerp
 Mail From
 Van
 
+Mail Forward
+Doorsturen
+
 Mail To
 Aan
+
+Back to the Conversations
+Terug naar de gesprekken
+
+Back to the Mail
+Terug naar de mail
+
+Nothing unread
+Geen ongelezen berichten
+
+Every conversation has been read.
+Alle gesprekken zijn gelezen.
+
+Nothing starred
+Geen berichten met ster
+
+Star a conversation (S) to keep it here.
+Geef een gesprek een ster (S) om het hier te bewaren.
+
+Nothing snoozed
+Geen uitgestelde berichten
+
+Snooze a conversation (H) and it waits here until its time.
+Stel een gesprek uit (H). Het blijft hier tot het gekozen tijdstip.
+
+Nothing sent
+Geen verzonden berichten
+
+What you send shows here.
+Hier ziet u de berichten die u verstuurt.
+
+No drafts
+Geen concepten
+
+Messages you’re writing are kept here.
+Berichten waaraan u werkt, worden hier bewaard.
+
+Nothing archived
+Geen gearchiveerde berichten
+
+Archive a conversation (E) and it’s kept here.
+Archiveer een gesprek (E) om het hier te bewaren.
+
+The trash is empty
+De prullenbak is leeg
+
+What you delete waits here before it goes for good.
+Verwijderde berichten blijven hier tot ze definitief worden verwijderd.
+
+This mailbox has no mail.
+Deze postbus is leeg.
+
+Mail will remove the selected messages from the server’s Trash. You can’t undo this.
+Mail verwijdert de geselecteerde berichten uit de prullenbak op de server. Dit kan niet ongedaan worden gemaakt.
+
+Mail stopped while sending. The message may have been sent.
+Mail stopte tijdens het verzenden. Het bericht is mogelijk verstuurd.
+
+It may have been sent: the server was given it, but the connection went before it said it took it ({}); look in Sent before sending it again.
+Het bericht is mogelijk verstuurd. De verbinding viel weg vóór de bevestiging van de server ({}). Kijk in ‘Verzonden’ voordat u opnieuw verstuurt.
+
+It wasn’t sent: {}
+Het bericht is niet verstuurd. {}
+
+It couldn’t be saved: {}
+Kan niet bewaren. {}
+
+This message couldn’t be read: {}
+Kan dit bericht niet lezen. {}
+
+{} couldn’t be read ({})
+Kan {} niet lezen ({})
+
+A message sent couldn’t be put in Sent: {}
+Een verstuurd bericht kon niet in ‘Verzonden’ worden bewaard. {}
+
+Message sent. What’s left of filing it is being done again ({}).
+Bericht verstuurd. Mail probeert het bewaren opnieuw af te ronden ({}).
+
+A message sent is still in Drafts here (its record couldn’t be let go of: {}): delete it, don’t send it again.
+Een verstuurd bericht staat nog in ‘Concepten’. De lokale vermelding kon niet worden verwijderd ({}). Verwijder het concept en verstuur het bericht niet opnieuw.
+
+A draft’s copy on the server couldn’t be moved to the trash: the draft is kept.
+De kopie op de server kon niet naar de prullenbak worden verplaatst. Het concept blijft bewaard.
+
+It couldn’t be kept on this computer when Mail was upgraded ({}): save it again.
+Het concept kon tijdens het bijwerken van Mail niet op deze computer worden bewaard ({}). Bewaar het opnieuw.
+
+It’s in Drafts on the server, but its record on this computer couldn’t be updated ({}): save it again.
+Het concept staat in ‘Concepten’ op de server, maar de lokale vermelding kon niet worden bijgewerkt ({}). Bewaar het opnieuw.
+
+Saved on this computer only ({}): it’s put in Drafts on the server when it’s saved again and can be.
+Alleen op deze computer bewaard ({}). Bij het volgende opslaan probeert Mail het in ‘Concepten’ op de server te zetten.
+
+Who is it to? Type an address in To.
+Typ een adres in ‘Aan’.
+
+Choose who it’s from in From.
+Kies een account bij ‘Van’.
+
+{} in {}: correct it, or take it out.
+{} in ‘{}’. Corrigeer of verwijder de invoer.
+
+The account this was written from isn’t set up any more: choose one in From.
+Het oorspronkelijke account is niet meer ingesteld. Kies een ander account bij ‘Van’.
+
+it isn’t from an account yet
+er is nog geen afzenderaccount gekozen
+
+the account isn’t set up any more
+het account is niet meer ingesteld
+
+the account it was saved in isn’t set up any more
+het account waarin het concept is bewaard, is niet meer ingesteld
+
+this account isn’t set up for mail any more
+dit account is niet meer voor e-mail ingesteld
+
+this account isn’t set up for mail any more: choose another in From
+dit account is niet meer voor e-mail ingesteld. Kies een ander account bij ‘Van’
+
+this account isn’t set up for mail any more: nothing was sent
+dit account is niet meer voor e-mail ingesteld. Er is niets verstuurd
+
+Its account isn’t set up any more. Nothing was sent.
+Het account is niet meer ingesteld. Er is niets verstuurd.
+
+The original message is gone. Nothing was sent.
+Het oorspronkelijke bericht is verdwenen. Er is niets verstuurd.
+
+its draft here couldn’t be let go of ({})
+het lokale concept kon niet worden verwijderd ({})
+
+the message forwarded is in an account that isn’t set up any more: its attachments can’t go with it
+het account van het oorspronkelijke bericht is niet meer ingesteld. De bijlagen kunnen niet worden doorgestuurd
+
+Sent to {}
+Verstuurd naar {}
+
+{}, but it couldn’t be filed in Sent: {}
+{}, maar bewaren in ‘Verzonden’ is mislukt. {}
+
+That conversation isn’t here any more.
+Dit gesprek staat hier niet meer.
+
+That isn’t on its server yet: try again in a moment.
+Het bericht staat nog niet op de server. Probeer het zo opnieuw.
+
+where it went isn’t known yet: try again in a moment
+de bestemming is nog onbekend. Probeer het zo opnieuw
+
+{} has no {} mailbox.
+Het account ‘{}’ heeft geen postbus ‘{}’.
+
+It couldn’t be taken back: {}
+Kan de wijziging niet ongedaan maken. {}
+
+It couldn’t all be taken back: {}
+Niet alle wijzigingen konden ongedaan worden gemaakt. {}
+
+It couldn’t be done: {}
+Kan de actie niet voltooien. {}
+
+It was so already: nothing changed
+Dat was al zo. Er is niets gewijzigd
+
+{} (what was done of it, Edit ▸ Undo takes back)
+{} (Kies Bewerken ▸ Ongedaan maken om de uitgevoerde stappen terug te draaien.)
+
+The servers couldn’t all be searched: {}
+Niet alle servers konden worden doorzocht. {}
+
+This conversation can’t be snoozed: its messages have no Message-ID to find them by again.
+Kan dit gesprek niet uitstellen. Zonder Message-ID kan Mail de berichten later niet terugvinden.
+
+To send mail, connect an account in Preferences ▸ Integrations.
+Verbind een account via Voorkeuren ▸ Integraties om e-mail te versturen.
+
+Archive “{}”
+‘{}’ archiveren
+
+Ask about your mail
+Stel een vraag over je e-mail
+
+Ask about your mail here: the assistant is given what's kept of your accounts and the conversation open. It can draft replies and propose changes; nothing is sent or changed until you press the button on its card.
+Stel hier vragen over je e-mail. De assistent krijgt de opgeslagen gegevens van je accounts en het geopende gesprek. De assistent kan antwoorden opstellen en wijzigingen voorstellen. Er wordt pas iets verstuurd of gewijzigd als je op de knop op de bijbehorende kaart klikt.
+
+Dismissed: nothing was done.
+Gesloten. Er is niets gedaan.
+
+Mark “{}” as read
+‘{}’ als gelezen markeren
+
+Mark “{}” as unread
+‘{}’ als ongelezen markeren
+
+Move “{}” to the Trash
+‘{}’ naar de prullenbak verplaatsen
+
+Move “{}” to {}
+‘{}’ naar ‘{}’ verplaatsen
+
+Reply to all on “{}”
+Iedereen beantwoorden over ‘{}’
+
+Snooze “{}”
+‘{}’ uitstellen
+
+Star “{}”
+Een ster toevoegen aan ‘{}’
+
+The assistant is off in Preferences ▸ AI ▸ Mail.
+De assistent staat uit in Voorkeuren ▸ AI ▸ Mail.
+
+Unstar “{}”
+De ster van ‘{}’ verwijderen
+
+Moved to the Trash
+Naar de prullenbak verplaatst
+
+Marked as read
+Als gelezen gemarkeerd
+
+Marked as unread
+Als ongelezen gemarkeerd
+
+Unstarred
+Ster verwijderd
+
+Moved
+Verplaatst
+
+Mark Read
+Als gelezen markeren
+
+Mark Unread
+Als ongelezen markeren
+
+Cc:
+Cc:
+
+Cc
+Cc
+
+Bcc:
+Bcc:
+
+Bcc
+Bcc
+
+Subject:
+Onderwerp:
+
+Mail From:
+Van:
+
+Mail To:
+Aan:
+
+Cc {}
+Cc {}
+
+Get New Mail
+Nieuwe mail ophalen
+
+Next Conversation
+Volgend gesprek
+
+Previous Conversation
+Vorig gesprek
+
+Search the Servers
+Zoek op servers
+
+Show Every Message
+Alle berichten tonen
+
+Show Mailboxes
+Postbussen tonen
+
+Show Quoted Text
+Geciteerde tekst tonen
+
+Hide Quoted Text
+Geciteerde tekst verbergen
+
+Save Draft
+Concept bewaren
+
+Choose an Account…
+Account kiezen…
+
+Save All…
+Alles bewaren…
+
+(No Subject)
+(Geen onderwerp)
+
+(Nobody)
+(Niemand)
+
+No mail accounts yet
+Nog geen mailaccounts
+
+No unread mail
+Geen ongelezen mail
+
+Mail: nothing unread.
+Mail: geen ongelezen berichten.
+
+Mail: {}: {}.
+Mail: {}. {}.
+
+Draft:
+Concept:
+
+me
+ik
+
+unread
+ongelezen
+
+{} · Draft
+{} · Concept
+
+{}, unread
+{}, ongelezen
+
+{} (forwarded)
+{} (doorgestuurd)
+
+Saved “{}” in {}.
+‘{}’ is bewaard in {}.
+
+Saved {} attachments in {}.
+{} bijlagen bewaard in {}.
+
+Message sent.
+Bericht verstuurd.
+
+Searching the servers…
+Zoeken op de servers…
+
+Searching the server…
+Zoeken op de server…
+
+Found on this computer and the server
+Gevonden op deze computer en de server
+
+The servers found nothing more.
+De servers hebben niets meer gevonden.
+
+Checking {}: {}…
+{} controleren: {}…
+
+Taken back
+Ongedaan gemaakt
+
+{n} messages
+one: {n} bericht
+other: {n} berichten
+
+{n} attachments
+one: {n} bijlage
+other: {n} bijlagen
+
+{n} found
+one: {n} resultaat
+other: {n} resultaten
+
+The servers found {n} messages.
+one: De servers hebben {n} bericht gevonden.
+other: De servers hebben {n} berichten gevonden.
+
+Delete {n} conversations for good?
+one: {n} gesprek definitief verwijderen?
+other: {n} gesprekken definitief verwijderen?
 
 nothing found
 niets gevonden

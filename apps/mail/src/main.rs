@@ -1368,7 +1368,7 @@ impl Mail {
             }
             Action::Star(false) => flag("\\Flagged", false, &|l| l.s.flags.flagged),
             Action::Archive => {
-                let to = need(Role::Archive, "Archive")?;
+                let to = need(Role::Archive, mailboxes::label(Gathered::Archive))?;
                 moving(&|f| role_of(f) == Role::Inbox, &to, false)
             }
             Action::Trash => {
@@ -1410,7 +1410,7 @@ impl Mail {
                     out.extend(local);
                     out
                 } else {
-                    let to = need(Role::Trash, "Trash")?;
+                    let to = need(Role::Trash, mailboxes::label(Gathered::Trash))?;
                     let mut out = moving(&|f| !matches!(role_of(f), Role::Trash | Role::Virtual), &to, false);
                     out.extend(local);
                     out
@@ -1440,7 +1440,7 @@ impl Mail {
                 }
             }
             Action::ToInbox => {
-                let to = need(Role::Inbox, "Inbox")?;
+                let to = need(Role::Inbox, olo_kit::words::tr("Inbox"))?;
                 // (Gmail's archive put back: a copy into the inbox, All
                 // Mail keeping it; out of the trash, moved.)
                 let mut out = moving(&|f| matches!(role_of(f), Role::Trash | Role::Junk) || !gmail && matches!(role_of(f), Role::Archive | Role::Other), &to, false);
@@ -1887,8 +1887,9 @@ impl Mail {
         let doomed = self.doomed(&in_trash);
         self.deleting = Some((in_trash.clone(), doomed));
         let asked = cx.msg_with(|choice: &Option<usize>| Msg::Asked(*choice));
-        let what = if in_trash.len() == 1 { olo_kit::words::tr("Delete this conversation for good?").to_owned() } else { olo_kit::tr!("Delete {} conversations for good?", in_trash.len()) };
-        olo_kit::widgets::open_alert(cx, "Mail", "warning", &format!("{what}\n\nIt goes from the server's trash, and nothing brings it back."), &["Cancel", "Delete"], asked);
+        let what = olo_kit::words::count(in_trash.len() as u64, "Delete this conversation for good?", "Delete {n} conversations for good?");
+        let effect = olo_kit::words::tr("Mail will remove the selected messages from the server’s Trash. You can’t undo this.");
+        olo_kit::widgets::open_alert(cx, "Mail", "warning", &format!("{what}\n\n{effect}"), &["Cancel", "Delete"], asked);
     }
 
     /// The trash's letters of `keys` gone for good: those numbered there
@@ -2280,7 +2281,7 @@ impl Mail {
             return;
         }
         if !recovering && opening.local_rev.is_none() && self.accounts.is_empty() {
-            olo_kit::widgets::open_alert(cx, "Mail", "info", "There's no account to send from yet: connect one in Preferences ▸ Integrations.", &["OK"], |_, _| {});
+            olo_kit::widgets::open_alert(cx, "Mail", "info", "To send mail, connect an account in Preferences ▸ Integrations.", &["OK"], |_, _| {});
             return;
         }
         self.composers.retain(|(_, c)| c.is_open());
@@ -2609,7 +2610,7 @@ impl Mail {
             return;
         }
         let Some(ti) = self.book.thread(&p.thread) else {
-            self.set_proposal(id, assistant::State::Failed(olo_kit::words::tr("That conversation isn't here any more.").into()));
+            self.set_proposal(id, assistant::State::Failed(olo_kit::words::tr("That conversation isn’t here any more.").into()));
             return;
         };
         let key = self.book.threads[ti].key.clone();
@@ -2626,11 +2627,11 @@ impl Mail {
                 // (The message it answers still where the card found it,
                 // in an account still set up.)
                 let Some(account) = self.accounts.iter().find(|a| a.is(&r.account)).cloned() else {
-                    self.set_proposal(id, assistant::State::Failed(olo_kit::words::tr("Its account isn't set up any more: nothing was sent.").into()));
+                    self.set_proposal(id, assistant::State::Failed(olo_kit::words::tr("Its account isn’t set up any more. Nothing was sent.").into()));
                     return;
                 };
                 if self.book.letter(&r.letter).is_none() {
-                    self.set_proposal(id, assistant::State::Failed(olo_kit::words::tr("The message it answers isn't here any more: nothing was sent.").into()));
+                    self.set_proposal(id, assistant::State::Failed(olo_kit::words::tr("The original message is gone. Nothing was sent.").into()));
                     return;
                 }
                 self.set_proposal(id, assistant::State::Doing);
@@ -2649,7 +2650,7 @@ impl Mail {
                     // good kept Mail from quitting.)
                     let sent = || {
                         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| assistant::send_reply(&account, &store, &r, now, h24, |a| accounts().iter().any(|b| b.is(&a.id())))))
-                            .unwrap_or_else(|_| Err(olo_kit::words::tr("Mail went wrong while sending it: it may have been sent").into()))
+                            .unwrap_or_else(|_| Err(composer::SEND_INTERRUPTED.into()))
                     };
                     #[cfg(test)]
                     let result = save_all::tests_seam::reply(sent);
@@ -2790,11 +2791,9 @@ impl Mail {
                 olo_kit::tr!(
                     "Updated {}",
                     olo_kit::ago::ago(at, |age| match age.as_secs() {
-                        s if s < 60 => "just now".into(),
-                        s if s < 120 => "a minute ago".into(),
-                        s if s < 3600 => format!("{} minutes ago", s / 60),
-                        s if s < 7200 => "an hour ago".into(),
-                        s => format!("{} hours ago", s / 3600),
+                        s if s < 60 => olo_kit::words::tr("just now").into(),
+                        s if s < 3600 => olo_kit::words::count(s / 60, "a minute ago", "{n} minutes ago"),
+                        s => olo_kit::words::count(s / 3600, "an hour ago", "{n} hours ago"),
                     })
                 ),
                 false,
@@ -2889,7 +2888,8 @@ impl Mail {
                 .item("Reply All", "reply-all")
                 .keys("A")
                 .enabled(one)
-                .item("Forward", "forward-message")
+                .item(reader::forward_label(), "forward-message")
+                .english("Forward")
                 .keys("F")
                 .enabled(one)
                 .separator()

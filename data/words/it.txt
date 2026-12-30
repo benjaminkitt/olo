@@ -30695,8 +30695,388 @@ Oggetto
 Mail From
 Da
 
+Mail Forward
+Inoltra
+
 Mail To
 A
+
+Back to the Conversations
+Torna alle conversazioni
+
+Back to the Mail
+Torna alla posta
+
+Nothing unread
+Nessun messaggio non letto
+
+Every conversation has been read.
+Tutte le conversazioni sono state lette.
+
+Nothing starred
+Nessun messaggio speciale
+
+Star a conversation (S) to keep it here.
+Aggiungi una stella a una conversazione (S) per tenerla qui.
+
+Nothing snoozed
+Nessun messaggio posticipato
+
+Snooze a conversation (H) and it waits here until its time.
+Posticipa una conversazione (H). Resterà qui fino all’ora scelta.
+
+Nothing sent
+Nessun messaggio inviato
+
+What you send shows here.
+Qui vedrai i messaggi che invii.
+
+No drafts
+Nessuna bozza
+
+Messages you’re writing are kept here.
+Qui vengono conservati i messaggi che stai scrivendo.
+
+Nothing archived
+Nessun messaggio archiviato
+
+Archive a conversation (E) and it’s kept here.
+Archivia una conversazione (E) per conservarla qui.
+
+The trash is empty
+Il cestino è vuoto
+
+What you delete waits here before it goes for good.
+I messaggi eliminati restano qui finché non vengono cancellati definitivamente.
+
+This mailbox has no mail.
+Questa casella è vuota.
+
+Mail will remove the selected messages from the server’s Trash. You can’t undo this.
+Mail eliminerà i messaggi selezionati dal cestino del server. Non potrai annullare questa azione.
+
+Mail stopped while sending. The message may have been sent.
+Mail si è fermato durante l’invio. Il messaggio potrebbe essere stato inviato.
+
+It may have been sent: the server was given it, but the connection went before it said it took it ({}); look in Sent before sending it again.
+Il messaggio potrebbe essere stato inviato. La connessione si è interrotta prima della conferma del server ({}). Controlla «Inviati» prima di inviarlo di nuovo.
+
+It wasn’t sent: {}
+Il messaggio non è stato inviato. {}
+
+It couldn’t be saved: {}
+Salvataggio non riuscito. {}
+
+This message couldn’t be read: {}
+Impossibile leggere il messaggio. {}
+
+{} couldn’t be read ({})
+Impossibile leggere {} ({})
+
+A message sent couldn’t be put in Sent: {}
+Impossibile archiviare un messaggio inviato in «Inviati». {}
+
+Message sent. What’s left of filing it is being done again ({}).
+Messaggio inviato. Mail riprova a completare l’archiviazione ({}).
+
+A message sent is still in Drafts here (its record couldn’t be let go of: {}): delete it, don’t send it again.
+Un messaggio inviato è ancora in «Bozze». Non è stato possibile rimuovere la copia locale ({}). Elimina la bozza senza inviare di nuovo il messaggio.
+
+A draft’s copy on the server couldn’t be moved to the trash: the draft is kept.
+Impossibile spostare la copia sul server nel cestino. La bozza è stata conservata.
+
+It couldn’t be kept on this computer when Mail was upgraded ({}): save it again.
+Impossibile salvare la bozza sul computer durante l’aggiornamento di Mail ({}). Salvala di nuovo.
+
+It’s in Drafts on the server, but its record on this computer couldn’t be updated ({}): save it again.
+La bozza è in «Bozze» sul server, ma il record locale non è stato aggiornato ({}). Salvala di nuovo.
+
+Saved on this computer only ({}): it’s put in Drafts on the server when it’s saved again and can be.
+Salvato solo su questo computer ({}). Al prossimo salvataggio Mail proverà a inserirlo in «Bozze» sul server.
+
+Who is it to? Type an address in To.
+Inserisci un indirizzo nel campo «A».
+
+Choose who it’s from in From.
+Scegli un account nel campo «Da».
+
+{} in {}: correct it, or take it out.
+{} in «{}». Correggi o rimuovi la voce.
+
+The account this was written from isn’t set up any more: choose one in From.
+L’account originale non è più configurato. Scegline un altro nel campo «Da».
+
+it isn’t from an account yet
+non è ancora stato scelto un account di invio
+
+the account isn’t set up any more
+l’account non è più configurato
+
+the account it was saved in isn’t set up any more
+l’account in cui era stata salvata la bozza non è più configurato
+
+this account isn’t set up for mail any more
+questo account non è più configurato per la posta
+
+this account isn’t set up for mail any more: choose another in From
+questo account non è più configurato per la posta. Scegline un altro nel campo «Da»
+
+this account isn’t set up for mail any more: nothing was sent
+questo account non è più configurato per la posta. Non è stato inviato nulla
+
+Its account isn’t set up any more. Nothing was sent.
+L’account non è più configurato. Non è stato inviato nulla.
+
+The original message is gone. Nothing was sent.
+Il messaggio originale non è più disponibile. Non è stato inviato nulla.
+
+its draft here couldn’t be let go of ({})
+impossibile rimuovere la bozza locale ({})
+
+the message forwarded is in an account that isn’t set up any more: its attachments can’t go with it
+l’account del messaggio originale non è più configurato. Non è possibile inoltrare gli allegati
+
+Sent to {}
+Inviato a {}
+
+{}, but it couldn’t be filed in Sent: {}
+{}, ma non è stato possibile salvarlo in «Inviati». {}
+
+That conversation isn’t here any more.
+La conversazione non è più qui.
+
+That isn’t on its server yet: try again in a moment.
+Il messaggio non è ancora sul server. Riprova tra poco.
+
+where it went isn’t known yet: try again in a moment
+la destinazione non è ancora nota. Riprova tra poco
+
+{} has no {} mailbox.
+Nell’account «{}» manca la casella «{}».
+
+It couldn’t be taken back: {}
+Impossibile annullare la modifica. {}
+
+It couldn’t all be taken back: {}
+Non è stato possibile annullare tutte le modifiche. {}
+
+It couldn’t be done: {}
+Impossibile completare l’azione. {}
+
+It was so already: nothing changed
+Era già così. Nessuna modifica
+
+{} (what was done of it, Edit ▸ Undo takes back)
+{} (Usa Modifica ▸ Annulla per annullare i passaggi completati.)
+
+The servers couldn’t all be searched: {}
+Impossibile cercare su tutti i server. {}
+
+This conversation can’t be snoozed: its messages have no Message-ID to find them by again.
+Impossibile posticipare la conversazione. Senza Message-ID, Mail non può ritrovare i messaggi.
+
+To send mail, connect an account in Preferences ▸ Integrations.
+Per inviare messaggi, collega un account in Preferenze ▸ Integrazioni.
+
+Archive “{}”
+Archivia “{}”
+
+Ask about your mail
+Chiedi informazioni sulla tua posta
+
+Ask about your mail here: the assistant is given what's kept of your accounts and the conversation open. It can draft replies and propose changes; nothing is sent or changed until you press the button on its card.
+Fai qui le tue domande sulla posta. L’assistente riceve i dati salvati dei tuoi account e la conversazione aperta. Può preparare risposte e suggerire modifiche. Nulla viene inviato o modificato finché non premi il pulsante sulla scheda corrispondente.
+
+Dismissed: nothing was done.
+Proposta chiusa. Nessuna azione eseguita.
+
+Mark “{}” as read
+Segna “{}” come letto
+
+Mark “{}” as unread
+Segna “{}” come non letto
+
+Move “{}” to the Trash
+Sposta “{}” nel cestino
+
+Move “{}” to {}
+Sposta “{}” in “{}”
+
+Reply to all on “{}”
+Rispondi a tutti in “{}”
+
+Snooze “{}”
+Posticipa “{}”
+
+Star “{}”
+Aggiungi una stella a “{}”
+
+The assistant is off in Preferences ▸ AI ▸ Mail.
+L’assistente è disattivato in Preferenze ▸ IA ▸ Mail.
+
+Unstar “{}”
+Rimuovi la stella da “{}”
+
+Moved to the Trash
+Spostato nel cestino
+
+Marked as read
+Segnato come letto
+
+Marked as unread
+Segnato come non letto
+
+Unstarred
+Stella rimossa
+
+Moved
+Spostato
+
+Mark Read
+Segna come letto
+
+Mark Unread
+Segna come non letto
+
+Cc:
+Cc:
+
+Cc
+Cc
+
+Bcc:
+Ccn:
+
+Bcc
+Ccn
+
+Subject:
+Oggetto:
+
+Mail From:
+Da:
+
+Mail To:
+A:
+
+Cc {}
+Cc {}
+
+Get New Mail
+Scarica nuovi messaggi
+
+Next Conversation
+Conversazione successiva
+
+Previous Conversation
+Conversazione precedente
+
+Search the Servers
+Cerca sui server
+
+Show Every Message
+Mostra tutti i messaggi
+
+Show Mailboxes
+Mostra caselle
+
+Show Quoted Text
+Mostra testo citato
+
+Hide Quoted Text
+Nascondi testo citato
+
+Save Draft
+Salva bozza
+
+Choose an Account…
+Scegli un account…
+
+Save All…
+Salva tutto…
+
+(No Subject)
+(Nessun oggetto)
+
+(Nobody)
+(Nessuno)
+
+No mail accounts yet
+Nessun account di posta
+
+No unread mail
+Nessun messaggio non letto
+
+Mail: nothing unread.
+Mail: nessun messaggio non letto.
+
+Mail: {}: {}.
+Mail: {}. {}.
+
+Draft:
+Bozza:
+
+me
+io
+
+unread
+non letto
+
+{} · Draft
+{} · Bozza
+
+{}, unread
+{}, non letto
+
+{} (forwarded)
+{} (inoltrato)
+
+Saved “{}” in {}.
+«{}» salvato in {}.
+
+Saved {} attachments in {}.
+{} allegati salvati in {}.
+
+Message sent.
+Messaggio inviato.
+
+Searching the servers…
+Ricerca sui server…
+
+Searching the server…
+Ricerca sul server…
+
+Found on this computer and the server
+Su questo computer e sul server
+
+The servers found nothing more.
+I server non hanno trovato altro.
+
+Checking {}: {}…
+Verifica di {}: {}…
+
+Taken back
+Annullato
+
+{n} messages
+one: {n} messaggio
+other: {n} messaggi
+
+{n} attachments
+one: {n} allegato
+other: {n} allegati
+
+{n} found
+one: {n} risultato
+other: {n} risultati
+
+The servers found {n} messages.
+one: I server hanno trovato {n} messaggio.
+other: I server hanno trovato {n} messaggi.
+
+Delete {n} conversations for good?
+one: Eliminare definitivamente {n} conversazione?
+other: Eliminare definitivamente {n} conversazioni?
 
 nothing found
 nessun risultato
