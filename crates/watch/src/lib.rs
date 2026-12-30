@@ -1102,6 +1102,10 @@ fn run(s: &Service, ino: i32, woken: OwnedFd) {
 }
 
 #[cfg(test)]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::sync::mpsc;
@@ -2365,8 +2369,8 @@ mod tests {
     #[test]
     fn a_folder_made_again_is_told_of_alone() {
         const GUARD: Duration = Duration::from_secs(75);
-        let root = std::env::temp_dir().join(format!("olo-kit-watch-again-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        let scratch = test_dir::new("olo-watch-again-");
+        let root = scratch.path();
         let dir = root.join("shown");
         let names = |dir: &Path| std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).collect::<HashSet<_>>();
         std::fs::create_dir_all(&dir).unwrap();
@@ -2397,7 +2401,6 @@ mod tests {
             }
             assert_eq!(listed, names(&dir), "round {round}");
         }
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// A folder in the place of another is told of, and so is each folder followed under it
@@ -2405,13 +2408,13 @@ mod tests {
     /// index kept what its folders had held.)
     #[test]
     fn folders_under_a_folder_swapped_for_another_are_told_of() {
-        let root = std::env::temp_dir().join(format!("olo-kit-watch-swapped-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        let scratch = test_dir::new("olo-watch-swapped-");
+        let root = scratch.path();
         let (dir, other) = (root.join("dir"), root.join("other"));
         for dir in [&dir, &other] {
             std::fs::create_dir_all(dir.join("same/deep")).unwrap();
         }
-        let followed = [root.clone(), dir.clone(), dir.join("same"), dir.join("same/deep")];
+        let followed = [root.to_owned(), dir.clone(), dir.join("same"), dir.join("same/deep")];
         let (tx, rx) = mpsc::channel();
         let _watch = watch_dir_entries(followed.clone(), &[], told(tx)).unwrap();
         std::fs::rename(&dir, root.join("gone")).unwrap();
@@ -2422,7 +2425,6 @@ mod tests {
         while !followed.iter().all(|dir| seen.contains(dir)) {
             seen.extend(rx.recv_timeout(Duration::from_secs(20)).unwrap_or_else(|_| panic!("told only of {seen:?}")));
         }
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// A folder made just as it is asked after, before the folder above it is watched for it,
@@ -2430,9 +2432,8 @@ mod tests {
     /// in it till it changed again.)
     #[test]
     fn a_folder_made_as_its_watch_is_set_up_is_followed() {
-        let root = std::env::temp_dir().join(format!("olo-kit-watch-meanwhile-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).unwrap();
+        let scratch = test_dir::new("olo-watch-meanwhile-");
+        let root = scratch.path();
         let dir = root.join("dir");
         let made = dir.clone();
         MEANWHILE.set(Some(Box::new(move || std::fs::create_dir(made).unwrap())));
@@ -2441,7 +2442,6 @@ mod tests {
         assert!(dir.exists() && watch.unwatched([&dir]).is_empty(), "it has no watch of its own");
         std::fs::write(dir.join("x"), "").unwrap();
         assert!(rx.recv_timeout(Duration::from_secs(20)).unwrap().contains(&dir.join("x")));
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     fn cpu_ms() -> f64 {

@@ -9,3 +9,7 @@ license.workspace = true
 olo-protocol.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+
+[dev-dependencies]
+libc = "0.2"
+tempfile = "3"

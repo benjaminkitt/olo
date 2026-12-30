@@ -211,11 +211,10 @@ mod tests {
 
     #[test]
     fn hands_the_link_over() {
-        let dir = std::env::temp_dir().join(format!("olo-chrome-singleton-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let scratch = crate::test_dir::with_limit("olo-chrome-singleton-", 107 - "/SingletonSocket".len());
+        let dir = scratch.path();
         // Nothing running: no.
-        assert!(!hand_over(&dir, &["chrome".into()], None, false));
+        assert!(!hand_over(dir, &["chrome".into()], None, false));
         // A Chrome (this process) holding the folder, and its socket.
         let host = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap();
         std::os::unix::fs::symlink(format!("{}-{}", host.trim(), std::process::id()), dir.join("SingletonLock")).unwrap();
@@ -228,7 +227,7 @@ mod tests {
             got
         });
         let argv: Vec<OsString> = ["/opt/chrome", "--ozone-platform=wayland", "https://example.com/login?a=1&b=2"].map(OsString::from).to_vec();
-        assert!(hand_over(&dir, &argv, Some("tok-1"), false));
+        assert!(hand_over(dir, &argv, Some("tok-1"), false));
         let got = chrome.join().unwrap();
         let cwd = std::env::current_dir().unwrap();
         let want = format!("START\0{}\0/opt/chrome\0--ozone-platform=wayland\0https://example.com/login?a=1&b=2\0--xdg-activation-token=tok-1", cwd.display());
@@ -236,7 +235,6 @@ mod tests {
         // One from another computer (a shared home), or gone: no.
         std::fs::remove_file(dir.join("SingletonLock")).unwrap();
         std::os::unix::fs::symlink("elsewhere-1", dir.join("SingletonLock")).unwrap();
-        assert!(!hand_over(&dir, &argv, None, false));
-        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(!hand_over(dir, &argv, None, false));
     }
 }

@@ -204,19 +204,23 @@ fn main() -> ExitCode {
 }
 
 #[cfg(test)]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::path::Path;
 
     /// A computer in a folder, removed when the test is over.
-    struct Tree(Places);
+    struct Tree(Places, tempfile::TempDir);
 
     impl Tree {
         fn new(name: &str) -> Tree {
-            let root = PathBuf::from(format!("/var/tmp/olo-gpu-memory-test-{}-{name}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&root);
-            std::fs::create_dir_all(root.join("sys/kernel/livepatch")).unwrap();
-            Tree(Places { root })
+            let scratch = test_dir::new(&format!("olo-gpu-memory-{name}-"));
+            let tree = Tree(Places { root: scratch.path().to_owned() }, scratch);
+            std::fs::create_dir_all(tree.1.path().join("sys/kernel/livepatch")).unwrap();
+            tree
         }
 
         /// A kernel installed, with its headers.
@@ -225,12 +229,6 @@ mod tests {
             std::fs::create_dir_all(&dir).unwrap();
             std::fs::write(dir.join("Makefile"), "").unwrap();
             std::fs::write(self.0.kernels().join(release).join("vmlinuz"), "").unwrap();
-        }
-    }
-
-    impl Drop for Tree {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0.root);
         }
     }
 

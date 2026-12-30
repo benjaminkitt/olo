@@ -1224,6 +1224,10 @@ fn full(kind: &[u8; 4], flags: u32, body: &[u8]) -> Vec<u8> {
 }
 
 #[cfg(test)]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -1407,8 +1411,8 @@ mod tests {
     #[test]
     fn an_mp4_with_sound() {
         let Ok(mut aac) = aac::Aac::new(48_000, 2, 160_000) else { return eprintln!("no libfdk-aac here") };
-        let dir = std::path::PathBuf::from(format!("/var/tmp/olo-video-sound-{}", std::process::id()));
-        let _ = std::fs::create_dir_all(&dir);
+        let scratch = crate::test_dir::new("olo-video-sound-");
+        let dir = scratch.path();
         let path = dir.join("s.mp4");
         let (w, h) = (64u32, 48u32);
         let mut enc = H264::new(w, h, 30).unwrap();
@@ -1449,7 +1453,6 @@ mod tests {
         assert_eq!(sound.channel_config().unwrap(), mp4::ChannelConfig::Stereo);
         let secs = sound.duration().as_secs_f64();
         assert!((1.9..2.2).contains(&secs), "{secs} s of sound");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Another encoder's stream after `new_entry`: its parameter sets in a
@@ -1458,8 +1461,8 @@ mod tests {
     /// switch keeps both. (Made-up NAL units: the file's structure only.)
     #[test]
     fn another_encoders_stream_gets_its_own_sample_entry() {
-        let dir = std::path::PathBuf::from(format!("/var/tmp/olo-entries-test-{}", std::process::id()));
-        let _ = std::fs::create_dir_all(&dir);
+        let scratch = crate::test_dir::new("olo-entries-test-");
+        let dir = scratch.path();
         let annex = |units: &[&[u8]]| units.iter().flat_map(|u| [&[0u8, 0, 0, 1][..], u].concat()).collect::<Vec<u8>>();
         let (sps_a, sps_b, pps): (&[u8], &[u8], &[u8]) = (&[0x67, 0x42, 0xc0, 0x1e, 1], &[0x67, 0x64, 0x00, 0x28, 2], &[0x68, 0xce]);
         let (idr, p): (&[u8], &[u8]) = (&[0x65, 0x88, 1], &[0x41, 0x9a, 2]);
@@ -1491,7 +1494,6 @@ mod tests {
         // (From the key frame before the cut, sample 1: the switch is its 4th.)
         assert_eq!(kept.iter().map(|(from, _)| *from).collect::<Vec<_>>(), [1, 4], "{kept:?}");
         assert_eq!((&kept[0].1, &kept[1].1), (&entries[0].1, &entries[1].1));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A recording whose NVIDIA encoder failed going on with the
@@ -1503,10 +1505,9 @@ mod tests {
             eprintln!("no NVIDIA encoder here: nothing to try");
             return;
         }
-        let dir = std::path::PathBuf::from(format!("/var/tmp/olo-fallback-test-{}", std::process::id()));
-        let _ = std::fs::create_dir_all(&dir);
+        let scratch = crate::test_dir::new("olo-fallback-test-");
+        let path = if std::env::var_os("OLO_KEEP_TEST_VIDEO").is_some() { scratch.keep().join("fallback.mp4") } else { scratch.path().join("fallback.mp4") };
         let (w, h) = (320u32, 192u32);
-        let path = dir.join("fallback.mp4");
         let mut mp4 = Mp4::create_for(&path, w, h, 1000, Codec::H264).unwrap();
         let mut enc = Encoder::new(w, h, 30, Choice::Nvidia, Codec::H264).unwrap();
         let frame = |i: u32| -> Vec<u8> { (0..w * h).flat_map(|p| if (p / w + 192 - i * 3 % 192) % 192 < 16 { [230u8, 230, 230, 255] } else { [40, 40, 40, 255] }).collect() };
@@ -1536,9 +1537,6 @@ mod tests {
         .unwrap();
         assert!(seen >= 58, "{seen} pictures decoded of 60");
         eprintln!("NVENC then OpenH264: {seen} pictures decoded, {} bytes, at {}", std::fs::metadata(&path).unwrap().len(), path.display());
-        if std::env::var_os("OLO_KEEP_TEST_VIDEO").is_none() {
-            let _ = std::fs::remove_dir_all(&dir);
-        }
     }
 
     /// An encoder opened again with the same settings goes on in the same
@@ -1546,8 +1544,8 @@ mod tests {
     /// describes one), and what came before is still a whole file.
     #[test]
     fn changed_parameter_sets_are_refused() {
-        let dir = std::path::PathBuf::from(format!("/var/tmp/olo-params-test-{}", std::process::id()));
-        let _ = std::fs::create_dir_all(&dir);
+        let scratch = crate::test_dir::new("olo-params-test-");
+        let dir = scratch.path();
         let path = dir.join("p.mp4");
         let px = |w: u32, h: u32| vec![128u8; (w * h * 4) as usize];
         let mut mp4 = Mp4::create(&path, 64, 48, 1000).unwrap();
@@ -1569,13 +1567,12 @@ mod tests {
         let size = f.metadata().unwrap().len();
         let r = mp4::Mp4Reader::read_header(std::io::BufReader::new(f), size).unwrap();
         assert_eq!(r.tracks().values().next().unwrap().sample_count(), 2);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn an_mp4_written_as_it_goes() {
-        let dir = std::path::PathBuf::from(format!("/var/tmp/olo-video-test-{}", std::process::id()));
-        let _ = std::fs::create_dir_all(&dir);
+        let scratch = crate::test_dir::new("olo-video-test-");
+        let dir = scratch.path();
         let path = dir.join("t.mp4");
         let (w, h) = (64u32, 48u32);
         let mut enc = H264::new(w, h, 30).unwrap();
@@ -1634,7 +1631,6 @@ mod tests {
             }
         }
         assert!(pictures >= 4, "{pictures} of 5 decoded");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// What a frame costs to encode at 1440 × 900, 2560 × 1600 and 4K
@@ -1682,8 +1678,8 @@ mod tests {
             eprintln!("no NVIDIA encoder here: nothing to try");
             return;
         }
-        let dir = std::path::PathBuf::from(format!("/var/tmp/olo-codec-test-{}", std::process::id()));
-        let _ = std::fs::create_dir_all(&dir);
+        let scratch = crate::test_dir::new("olo-codec-test-");
+        let dir = scratch.path();
         let (w, h) = (640u32, 360u32);
         for codec in [Codec::Hevc, Codec::Av1] {
             let mut e = match Encoder::new(w, h, 30, Choice::Nvidia, codec) {
@@ -1734,7 +1730,6 @@ mod tests {
             assert!(g.frames >= 10, "{g:?}");
             eprintln!("{}: {} bytes, {seen} pictures decoded, trimmed to {} frames, GIF of {}", codec.name(), std::fs::metadata(&path).unwrap().len(), t.frames, g.frames);
         }
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// What a 4K frame costs NVENC in each codec (`--ignored`: the GPU).
@@ -1873,8 +1868,8 @@ mod tests {
             rates.extend(qs.into_iter().map(|q| nvenc::Rate::Quality(q, bps * 2)));
             for rate in rates {
                 let mut e = nvenc::Nvenc::with_rate(w, h, 30, rate, codec).unwrap();
-                // (On disk, not /tmp: that is memory.)
-                let file = std::path::PathBuf::from(format!("/var/tmp/olo-bench-{}.mp4", std::process::id()));
+                let scratch = crate::test_dir::new("olo-bench-");
+                let file = scratch.path().join("recording.mp4");
                 let mut mp4 = Mp4::create_for(&file, w, h, 1000, codec).unwrap();
                 for f in &frames {
                     let (bits, key) = e.encode(f, w as usize * 4).unwrap();
@@ -1884,7 +1879,6 @@ mod tests {
                 let bytes = std::fs::metadata(&file).unwrap().len();
                 let (psnr, n) = mp4_psnr(&file, w, h, &frames);
                 eprintln!("{:5} {:24} {:9} bytes  PSNR {:5.2} dB  ({n} decoded)", codec.name(), format!("{rate:?}"), bytes, psnr);
-                let _ = std::fs::remove_file(&file);
             }
         }
     }
@@ -2035,7 +2029,8 @@ mod tests {
                 bos = vec![first, make().unwrap()];
             }
             let mut e = vaapi::H264::new(Some(&node), w, h, 30, vaapi::h264::Rate::Quality(vaapi::h264::QUALITY, 20_000_000)).unwrap();
-            let file = std::path::PathBuf::from(format!("/var/tmp/olo-h264-back-{}.mp4", std::process::id()));
+            let scratch = crate::test_dir::new("olo-h264-back-");
+            let file = scratch.path().join("recording.mp4");
             let mut mp4 = Mp4::create(&file, w, h, 1000).unwrap();
             let mut sent = Vec::new();
             for i in 0..8u32 {
@@ -2064,7 +2059,6 @@ mod tests {
             }
             mp4.finish().unwrap();
             let (psnr, n) = mp4_psnr(&file, w, h, &sent);
-            let _ = std::fs::remove_file(&file);
             eprintln!("{from}: {n} decoded, luma PSNR {psnr:.1} dB");
             assert_eq!(n, 8, "every frame decoded");
             assert!(psnr > 38.0, "{from}: luma PSNR {psnr:.1} dB");
@@ -2090,7 +2084,8 @@ mod tests {
         let rates = qs.iter().map(|&q| vaapi::h264::Rate::Quality(q, bps * 2)).chain(qs.iter().map(|&q| vaapi::h264::Rate::Constant(q)));
         for rate in rates {
             let mut e = vaapi::H264::new(Some(&node), w, h, 30, rate).unwrap();
-            let file = std::path::PathBuf::from(format!("/var/tmp/olo-bench-{}.mp4", std::process::id()));
+            let scratch = crate::test_dir::new("olo-bench-");
+            let file = scratch.path().join("recording.mp4");
             let mut mp4 = Mp4::create(&file, w, h, 1000).unwrap();
             let (mut times, mut largest) = (Vec::new(), 0);
             for f in &frames {
@@ -2110,7 +2105,6 @@ mod tests {
                 times[times.len() / 2],
                 times[times.len() - 1]
             );
-            let _ = std::fs::remove_file(&file);
         }
     }
 
@@ -2132,7 +2126,8 @@ mod tests {
         // The processor's H.264 on the same frames, to measure against.
         {
             let mut e = H264::new(w, h, 30).unwrap();
-            let file = std::path::PathBuf::from(format!("/var/tmp/olo-bench-{}.mp4", std::process::id()));
+            let scratch = crate::test_dir::new("olo-bench-");
+            let file = scratch.path().join("recording.mp4");
             let mut mp4 = Mp4::create(&file, w, h, 1000).unwrap();
             for f in &frames {
                 let (bits, key) = e.encode(f, w as usize * 4, Order::Bgra).unwrap();
@@ -2142,11 +2137,11 @@ mod tests {
             let bytes = std::fs::metadata(&file).unwrap().len();
             let (psnr, n) = mp4_psnr(&file, w, h, &frames);
             eprintln!("H.264 (processor)    {bytes:9} bytes  PSNR {psnr:5.2} dB  ({n} decoded)");
-            let _ = std::fs::remove_file(&file);
         }
         for q in qs {
             let mut e = vaapi::Av1::new(Some(&node), w, h, 30, q).unwrap();
-            let file = std::path::PathBuf::from(format!("/var/tmp/olo-bench-{}.mp4", std::process::id()));
+            let scratch = crate::test_dir::new("olo-bench-");
+            let file = scratch.path().join("recording.mp4");
             let mut mp4 = Mp4::create_for(&file, w, h, 1000, Codec::Av1).unwrap();
             let mut times = Vec::new();
             for f in &frames {
@@ -2160,7 +2155,6 @@ mod tests {
             let bytes = std::fs::metadata(&file).unwrap().len();
             let (psnr, n) = mp4_psnr(&file, w, h, &frames);
             eprintln!("AV1 (VA-API) q {q:3} {bytes:9} bytes  PSNR {psnr:5.2} dB  ({n} decoded)  median {:?}, slowest {:?} a frame", times[times.len() / 2], times[times.len() - 1]);
-            let _ = std::fs::remove_file(&file);
         }
     }
 
@@ -2168,7 +2162,8 @@ mod tests {
     /// (a mouse's battery doesn't count).
     #[test]
     fn battery_or_mains() {
-        let base = std::path::PathBuf::from(format!("/var/tmp/olo-supplies-{}", std::process::id()));
+        let scratch = crate::test_dir::new("olo-supplies-");
+        let base = scratch.path().join("power_supply");
         let supply = |name: &str, kind: &str, online: Option<&str>, scope: Option<&str>| {
             let d = base.join(name);
             std::fs::create_dir_all(&d).unwrap();
@@ -2190,10 +2185,9 @@ mod tests {
         supply("ucsi-source-psy-USBC000:001", "USB\n", Some("1\n"), None);
         assert!(!on_battery_in(&base));
         // A desktop: a mouse's battery only.
-        let _ = std::fs::remove_dir_all(&base);
+        std::fs::remove_dir_all(&base).unwrap();
         supply("hidpp_battery_0", "Battery\n", None, Some("Device\n"));
         assert!(!on_battery_in(&base));
-        let _ = std::fs::remove_dir_all(&base);
     }
 
     /// NVIDIA's encoder, where there is one: its H.264 decodes, an MP4 of

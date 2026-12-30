@@ -1047,6 +1047,11 @@ pub fn rp_id_fits(rp_id: &str, url: &str) -> bool {
 }
 
 #[cfg(test)]
+#[allow(dead_code)]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
+#[cfg(test)]
 mod tests {
     use super::Assignment;
 
@@ -1166,8 +1171,8 @@ mod tests {
 
     #[test]
     fn service() {
-        let dir = std::env::temp_dir().join(format!("keychain-test-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let scratch = super::test_dir::with_limit("keychain-test-", 107 - "/k.sock".len());
+        let dir = scratch.path();
         // SAFETY: tests in this module don't read the environment concurrently.
         unsafe { std::env::set_var("OLO_KEYCHAIN_SOCKET", dir.join("k.sock")) };
         serve(|incoming| {
@@ -1181,7 +1186,6 @@ mod tests {
         // The test binary isn't called olo-*, so it's refused.
         let r = call(&Request::Logins { url: "https://a.example/".into() });
         assert!(matches!(r, Ok(Response::Error { .. })), "{r:?}");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 

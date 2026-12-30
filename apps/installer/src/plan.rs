@@ -601,8 +601,8 @@ mod tests {
     /// Run again, Setup chooses what it installed before (and updates it).
     #[test]
     fn what_was_installed_is_chosen_again() {
-        let root = std::env::temp_dir().join(format!("olo-setup-had-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        let scratch = crate::test_dir::new("olo-setup-had-");
+        let root = scratch.path().join("files");
         assert_eq!(Choices::installed_under(&root), Choices::default());
         std::fs::create_dir_all(root.join("etc/systemd/system")).unwrap();
         std::fs::create_dir_all(root.join("etc/plymouth")).unwrap();
@@ -619,7 +619,6 @@ mod tests {
         assert_eq!(had, Choices { login_screen: true, boot_splash: true, rpm_fusion: true });
         assert_eq!(Choices::default().and(had), had);
         assert_eq!(Choices { login_screen: true, ..Choices::default() }.and(Choices::default()).login_screen, true);
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// Olo can install on CachyOS and on the other systems made from

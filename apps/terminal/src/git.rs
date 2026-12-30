@@ -1023,8 +1023,8 @@ mod tests {
 
     #[test]
     fn worktrees_made_renamed_and_removed() {
-        let dir = std::env::temp_dir().join(format!("olo-git-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let scratch = crate::test_dir::new("olo-git-");
+        let dir = scratch.path().join("files");
         let main = dir.join("proj");
         std::fs::create_dir_all(&main).unwrap();
         let repo = git2::Repository::init(&main).unwrap();
@@ -1088,7 +1088,6 @@ mod tests {
         assert!(!to.exists() && !to.parent().unwrap().exists());
         assert_eq!(worktrees(&r2.main).len(), 1);
         assert!(repo.find_branch("fix2", git2::BranchType::Local).is_ok());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -49,8 +49,8 @@ mod tests {
 
     #[test]
     fn people_with_accounts() {
-        let root = std::path::PathBuf::from(format!("/var/tmp/olo-greet-users-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        let scratch = crate::test_dir::new("olo-greet-users-");
+        let root = scratch.path();
         std::fs::create_dir_all(root.join("etc")).unwrap();
         std::fs::create_dir_all(root.join("var/lib/AccountsService/icons")).unwrap();
         std::fs::write(
@@ -60,9 +60,8 @@ mod tests {
         .unwrap();
         std::fs::write(root.join("etc/login.defs"), "# ids\nUID_MIN                  1000\nUID_MAX                 60000\n").unwrap();
         std::fs::write(root.join("var/lib/AccountsService/icons/sam"), b"png").unwrap();
-        let users = all(&root);
+        let users = all(root);
         let names: Vec<(&str, &str, bool)> = users.iter().map(|u| (u.name.as_str(), u.full_name.as_str(), u.picture.is_some())).collect();
         assert_eq!(names, [("alice", "alice", false), ("sam", "Sam Example", true)]);
-        let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -109,8 +109,8 @@ mod tests {
 
     #[test]
     fn the_desktops_olo_first() {
-        let root = std::path::PathBuf::from(format!("/var/tmp/olo-greet-sessions-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        let scratch = crate::test_dir::new("olo-greet-sessions-");
+        let root = scratch.path();
         let w = |p: &str, c: &str| {
             let p = root.join(p);
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
@@ -120,11 +120,10 @@ mod tests {
         w("usr/share/wayland-sessions/olo.desktop", "[Desktop Entry]\nName=Olo Desktop\nExec=\"/home/ben/.local/bin/olo-session\" --tty-udev %f\nDesktopNames=Olo;GNOME;\n");
         w("usr/share/wayland-sessions/hidden.desktop", "[Desktop Entry]\nName=Old\nExec=old\nHidden=true\n");
         w("usr/local/share/wayland-sessions/gnome.desktop", "[Desktop Entry]\nName=GNOME (local)\nExec=gnome-session\n");
-        let s = all(&root);
+        let s = all(root);
         let got: Vec<(&str, &str)> = s.iter().map(|s| (s.id.as_str(), s.name.as_str())).collect();
         assert_eq!(got, [("olo", "Olo Desktop"), ("gnome", "GNOME (local)")]);
         assert_eq!(s[0].command, ["/home/ben/.local/bin/olo-session", "--tty-udev"]);
         assert_eq!(s[0].desktop_names, ["Olo", "GNOME"]);
-        let _ = std::fs::remove_dir_all(&root);
     }
 }

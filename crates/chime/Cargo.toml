@@ -7,3 +7,7 @@ license.workspace = true
 
 [dependencies]
 olo-protocol.workspace = true
+
+[dev-dependencies]
+libc = "0.2"
+tempfile = "3"

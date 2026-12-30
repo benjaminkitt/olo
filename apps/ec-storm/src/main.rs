@@ -197,37 +197,38 @@ fn main() -> ExitCode {
 }
 
 #[cfg(test)]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
+#[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::{Path, PathBuf};
+    use std::path::Path;
 
     /// A computer in a folder, removed when the test is over.
-    struct Tree(Places);
+    struct Tree {
+        places: Places,
+        _scratch: tempfile::TempDir,
+    }
 
     impl Tree {
         fn new(name: &str, controller: bool) -> Tree {
-            let root = PathBuf::from(format!("/var/tmp/olo-ec-storm-test-{}-{name}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&root);
+            let scratch = test_dir::new(&format!("olo-ec-storm-{name}-"));
+            let root = scratch.path().to_owned();
             std::fs::create_dir_all(root.join("sys/module")).unwrap();
             std::fs::create_dir_all(root.join("sys/bus/acpi/devices/LNXSYSTM:00")).unwrap();
             if controller {
                 std::fs::create_dir_all(root.join("sys/bus/acpi/devices/PNP0C09:00")).unwrap();
             }
-            Tree(Places { root })
+            Tree { places: Places { root }, _scratch: scratch }
         }
 
         /// A kernel installed, with its headers.
         fn headers(&self, release: &str) {
-            let dir = self.0.headers(release);
+            let dir = self.places.headers(release);
             std::fs::create_dir_all(&dir).unwrap();
             std::fs::write(dir.join("Makefile"), "").unwrap();
-            std::fs::write(self.0.kernels().join(release).join("vmlinuz"), "").unwrap();
-        }
-    }
-
-    impl Drop for Tree {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0.root);
+            std::fs::write(self.places.kernels().join(release).join("vmlinuz"), "").unwrap();
         }
     }
 
@@ -279,25 +280,25 @@ mod tests {
     fn built_once_a_kernel_and_loaded_at_each_start() {
         let tree = Tree::new("built-once", true);
         tree.headers(K);
-        let mut kernel = Fake { places: tree.0.clone(), built: 0, loaded: 0, refuses: 0 };
-        assert!(!loaded(&tree.0));
-        assert_eq!(ensure(&tree.0, K, &mut kernel), Ok(Done::BuiltAndLoaded));
-        assert!(loaded(&tree.0));
+        let mut kernel = Fake { places: tree.places.clone(), built: 0, loaded: 0, refuses: 0 };
+        assert!(!loaded(&tree.places));
+        assert_eq!(ensure(&tree.places, K, &mut kernel), Ok(Done::BuiltAndLoaded));
+        assert!(loaded(&tree.places));
         assert_eq!((kernel.built, kernel.loaded), (1, 1));
-        assert_eq!(ensure(&tree.0, K, &mut kernel), Ok(Done::Already));
+        assert_eq!(ensure(&tree.places, K, &mut kernel), Ok(Done::Already));
         assert_eq!(
-            status(&tree.0, K),
+            status(&tree.places, K),
             format!("{{\"kernel\":\"{K}\",\"loaded\":true,\"built\":true,\"headers\":true,\"controller\":true,\"checked\":true,\"stats\":\"guarding 64 ran 0 counted 0\"}}")
         );
         // The computer's next start: the build kept.
-        assert_eq!(remove(&tree.0, &mut kernel), Ok(()));
-        assert!(!loaded(&tree.0));
-        assert_eq!(ensure(&tree.0, K, &mut kernel), Ok(Done::Loaded));
+        assert_eq!(remove(&tree.places, &mut kernel), Ok(()));
+        assert!(!loaded(&tree.places));
+        assert_eq!(ensure(&tree.places, K, &mut kernel), Ok(Done::Loaded));
         assert_eq!((kernel.built, kernel.loaded), (1, 2));
         // Refused once (built for a kernel since rebuilt): built again, then in.
-        assert_eq!(remove(&tree.0, &mut kernel), Ok(()));
+        assert_eq!(remove(&tree.places, &mut kernel), Ok(()));
         kernel.refuses = 1;
-        assert_eq!(ensure(&tree.0, K, &mut kernel), Ok(Done::Loaded));
+        assert_eq!(ensure(&tree.places, K, &mut kernel), Ok(Done::Loaded));
         assert_eq!((kernel.built, kernel.loaded), (2, 3));
     }
 
@@ -308,13 +309,13 @@ mod tests {
     fn only_where_there_is_a_controller_and_the_series_was_checked() {
         let none = Tree::new("no-controller", false);
         none.headers(K);
-        let mut kernel = Fake { places: none.0.clone(), built: 0, loaded: 0, refuses: 0 };
-        assert!(ensure(&none.0, K, &mut kernel).unwrap_err().contains("no embedded controller"));
+        let mut kernel = Fake { places: none.places.clone(), built: 0, loaded: 0, refuses: 0 };
+        assert!(ensure(&none.places, K, &mut kernel).unwrap_err().contains("no embedded controller"));
         let tree = Tree::new("unchecked", true);
         let next = "9.9.1-100.fc50.x86_64";
         tree.headers(next);
-        let mut kernel2 = Fake { places: tree.0.clone(), built: 0, loaded: 0, refuses: 0 };
-        let why = ensure(&tree.0, next, &mut kernel2).unwrap_err();
+        let mut kernel2 = Fake { places: tree.places.clone(), built: 0, loaded: 0, refuses: 0 };
+        let why = ensure(&tree.places, next, &mut kernel2).unwrap_err();
         assert!(why.contains("9.9") && why.contains("hasn't checked"), "{why}");
         assert_eq!((kernel.built, kernel.loaded, kernel2.built, kernel2.loaded), (0, 0, 0, 0));
         assert!(checked(K) && checked("7.3.3-300.fc45.x86_64") && !checked(next));

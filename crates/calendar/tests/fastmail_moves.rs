@@ -4,13 +4,15 @@
 //! account signs in with the password moved. A test of its own: it names
 //! every list by the environment, which is the process's.
 
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
 use olo_calendar::account::{self, Account, Provider, Secret};
 
 #[test]
 fn a_fastmail_account_moves_with_its_password() {
-    let dir = std::path::PathBuf::from(format!("/var/tmp/olo-calendar-fastmail-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let scratch = test_dir::new("olo-calendar-fastmail-");
+    let dir = scratch.path();
     // SAFETY: the one test in this binary.
     unsafe {
         std::env::set_var("OLO_CALENDAR_ACCOUNTS", dir.join("calendar.json"));
@@ -31,5 +33,4 @@ fn a_fastmail_account_moves_with_its_password() {
     assert_eq!(account::secret(&fastmail), Some(Secret::Password("fastmail-app-password".into())));
     assert_eq!(account::secret(&other), Some(Secret::Password("nextcloud-password".into())));
     assert_eq!(account::accounts(), [fastmail, other]);
-    let _ = std::fs::remove_dir_all(&dir);
 }

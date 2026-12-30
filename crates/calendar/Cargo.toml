@@ -21,3 +21,7 @@ rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", 
 serde.workspace = true
 serde_json.workspace = true
 getrandom = "0.3"
+
+[dev-dependencies]
+libc = "0.2"
+tempfile = "3"
