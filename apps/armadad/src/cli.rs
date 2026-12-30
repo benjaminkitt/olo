@@ -856,7 +856,7 @@ pub fn run_from_args(args: Vec<String>) -> i32 {
     // and the daemon refuses them in its words. A press's files, the same, put for the
     // pin's owner by the block each is for: `pin_cmd::put_for_press`.)
     let (req, put, put_in) = match req {
-        Request::Send { selector, text, envelope, pin, place, about, files, reply_to } if !files.is_empty() => {
+        Request::Send { mut selector, text, envelope, pin, place, about, files, reply_to } if !files.is_empty() => {
             let as_agent = std::env::var(ENV_AGENT).is_ok_and(|a| !a.is_empty());
             let handle = selector.handles.first().cloned().unwrap_or_default();
             let (names, put_in) = if as_agent {
@@ -874,13 +874,14 @@ pub fn run_from_args(args: Vec<String>) -> i32 {
                     }
                 }
             };
+            selector.agent_id.clone_from(&put_in);
             let put = if as_agent { Vec::new() } else { names.clone() };
             ((Request::Send { selector, text, envelope, pin, place, about, files: names, reply_to }), put, put_in)
         }
-        Request::PinAction { tree_id, name, action, values, attached: Some(asked), grid, ticked } => match crate::pin_cmd::put_for_press(&sock, caller.user.as_ref(), &tree_id, &name, asked) {
-            Ok((put, put_in)) => {
+        Request::PinAction { tree_id, name, action, values, attached: Some(asked), grid, ticked, .. } => match crate::pin_cmd::put_for_press(&sock, caller.user.as_ref(), &tree_id, &name, asked) {
+            Ok((put, put_in, created_at)) => {
                 let names = put.files.values().flatten().cloned().collect();
-                (Request::PinAction { tree_id, name, action, values, attached: Some(put), grid, ticked }, names, put_in)
+                (Request::PinAction { tree_id, name, owner_id: put_in.clone(), expected_created_at: Some(created_at), action, values, attached: Some(put), grid, ticked }, names, put_in)
             }
             Err(e) => {
                 eprintln!("error: {e}");
@@ -2670,6 +2671,8 @@ pub(crate) fn parse_request(args: &[String]) -> Result<Request, String> {
                 Some("press") => Ok(Request::PinAction {
                     tree_id: tree_id()?,
                     name: name()?,
+                    owner_id: None,
+                    expected_created_at: None,
                     action: a(4).filter(|a| !a.starts_with("--")).ok_or("missing ACTION (what the button says it does)")?.to_owned(),
                     values: json("fields", flag_val(args, "--fields"))?.unwrap_or_default(),
                     // (Local paths by block, "" where none is named: put in the owner's folder
@@ -5167,7 +5170,17 @@ mod tests {
         let press = RpcEnvelope {
             id: 1,
             caller: CallerContext::default(),
-            request: Request::PinAction { tree_id: "site".into(), name: "bug".into(), action: "send".into(), values: serde_json::Value::Null, attached: Some(attached), grid: None, ticked: None },
+            request: Request::PinAction {
+                owner_id: None,
+                expected_created_at: None,
+                tree_id: "site".into(),
+                name: "bug".into(),
+                action: "send".into(),
+                values: serde_json::Value::Null,
+                attached: Some(attached),
+                grid: None,
+                ticked: None,
+            },
         };
         let asked = serve(vec![Some(r#"{"id":1,"ok":false,"error":"no","error_code":"pin_owner_changed"}"#), Some(r#"{"id":2,"ok":true}"#)]);
         assert!(!send_with_files(&sock, &press, vec!["shot.png".into()], Some("id-b-2")).unwrap().ok);

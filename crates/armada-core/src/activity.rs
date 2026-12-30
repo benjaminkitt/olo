@@ -4948,7 +4948,17 @@ mod tests {
         pushed(true);
         assert_eq!(listed().unwrap().percent, Some(42));
         assert!(eng.db.get_pin("site", "build").unwrap().unwrap().updating.is_none());
-        let press = Request::PinAction { tree_id: "site".into(), name: "build".into(), action: "go".into(), values: serde_json::Value::Null, attached: None, grid: None, ticked: None };
+        let press = Request::PinAction {
+            owner_id: None,
+            expected_created_at: None,
+            tree_id: "site".into(),
+            name: "build".into(),
+            action: "go".into(),
+            values: serde_json::Value::Null,
+            attached: None,
+            grid: None,
+            ticked: None,
+        };
         assert!(ask(&eng, &op, press).unwrap_err().contains("pin_updating"));
         assert!(ask(&eng, &owner, set(Some(serde_json::Value::Null), None)).is_err());
         assert!(listed().is_some());
@@ -6280,7 +6290,17 @@ mod tests {
         let band = || Request::PinBands { tree_id: site(), ask: PinBandAsk::Rename { name: "This Week".into(), to: "Last Week".into() } };
         let fold = |mine: bool| Request::PinFold { tree_id: site(), names: vec![build(), notes()], fold: Some(true), ids: Vec::new(), mine, bands: Vec::new() };
         let comment = || Request::PinComment { tree_id: site(), name: build(), ask: PinCommentAsk::Add { text: "Which build?".into() } };
-        let press = || Request::PinAction { tree_id: site(), name: build(), action: "go".into(), values: serde_json::Value::Null, attached: None, grid: None, ticked: None };
+        let press = || Request::PinAction {
+            owner_id: None,
+            expected_created_at: None,
+            tree_id: site(),
+            name: build(),
+            action: "go".into(),
+            values: serde_json::Value::Null,
+            attached: None,
+            grid: None,
+            ticked: None,
+        };
         let kim = person("kim");
         let refused = |at: &Late, request: Request, made: bool| {
             let why = ask(&at.eng, &kim, request).unwrap_err();
@@ -6623,7 +6643,17 @@ mod tests {
         let at = Late::new();
         at.eng.db.with_conn(|c| c.execute_batch("UPDATE agents SET status_note = X'00' WHERE handle = 'b-1'").unwrap());
         let cause = at.eng.db.get_agent("site", "b-1").unwrap_err().to_string();
-        let press = Request::PinAction { tree_id: "site".into(), name: "build".into(), action: "go".into(), values: serde_json::json!({}), attached: None, grid: None, ticked: None };
+        let press = Request::PinAction {
+            owner_id: None,
+            expected_created_at: None,
+            tree_id: "site".into(),
+            name: "build".into(),
+            action: "go".into(),
+            values: serde_json::json!({}),
+            attached: None,
+            grid: None,
+            ticked: None,
+        };
         assert!(ask(&at.eng, &person("kim"), press).is_err());
         let pin = at.eng.db.get_pin("site", "build").unwrap().unwrap();
         assert_eq!(pin.presses.last().unwrap().failed.as_deref(), Some(cause.as_str()));
@@ -7296,7 +7326,11 @@ mod tests {
             at.source(&b1);
             let (tree_id, name) = ("site".to_owned(), "build".to_owned());
             // (Kept, though b-1 is a terminal, which takes none.)
-            let _ = ask(&at.eng, &person("kim"), Request::PinAction { tree_id, name, action: "go".into(), values: serde_json::Value::Null, attached: None, grid: None, ticked: None });
+            let _ = ask(
+                &at.eng,
+                &person("kim"),
+                Request::PinAction { owner_id: None, expected_created_at: None, tree_id, name, action: "go".into(), values: serde_json::Value::Null, attached: None, grid: None, ticked: None },
+            );
             let press = at.pin().presses.last().map(|press| press.id.clone());
             at.settled();
             let pushes = at.eng.subscribe_push();
@@ -11201,7 +11235,7 @@ mod tests {
         ask(
             &eng,
             &sam,
-            Request::PinAction { tree_id: "site".into(), name: "release".into(), action: "deploy".into(), values, attached: None, grid: None, ticked: None },
+            Request::PinAction { owner_id: None, expected_created_at: None, tree_id: "site".into(), name: "release".into(), action: "deploy".into(), values, attached: None, grid: None, ticked: None },
         )
         .unwrap();
 

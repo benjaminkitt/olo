@@ -61666,6 +61666,17 @@ in it is a fixture, a demo or a painted stand-in):
   person's own terminal, takes no messages and has none. Every road says
   who sent it: from the bar, the daemon's line below; typed in the
   terminal, the harness's prompt hook (ARMADA-HOST-1's, being built).
+  Armada’s message bar includes the displayed agent’s ID with the
+  handle (`Request::Send`, `selector.agent_id`). A pin button, grid row or tick
+  sends the pin’s creation time and the agent ID of its owner when
+  known (`PinAction.expected_created_at` and `owner_id`). When `oa`
+  uploads files first, it passes along the IDs it learned during the
+  upload. The daemon refuses a changed recipient or a replacement pin.
+  It also checks the recipient again when it writes the inbox entry.
+  Older daemons ignore the extra fields. Older clients and plain
+  `oa send` and `oa pin press` without files still address an agent by
+  handle or a pin by name. Neither client retries a refusal by dropping
+  the ID.
   The bar has two jobs. **It tells the agent who sent it and from
   where**: the daemon writes the line from the connection's own identity
   and the place the app names (`Request::Send`'s `place`, kept in the

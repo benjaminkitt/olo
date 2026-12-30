@@ -1319,6 +1319,12 @@ impl ArmadaApp {
             cx.invalidate();
             return;
         };
+        // The selected row can change before the next paint. Keep the
+        // displayed recipient, but never send to a new agent of that name.
+        if !self.agents.iter().any(|a| a.tree_id == to.tree_id && a.handle == to.handle && a.agent_id == to.agent_id) {
+            cx.invalidate();
+            return;
+        }
         Self::leave_history(self.message_row_mut(from), &key);
         self.message_row(from).field.update(cx, |f, cx| f.set_text("", cx));
         // (What was attached goes with it, put in the agent's folder first, and is kept with
@@ -1345,7 +1351,7 @@ impl ArmadaApp {
             auth_level: AuthLevel::ClaimedHandle { handle: self.config.user.handle.clone(), email: self.config.user.email.clone() },
         };
         let request = Request::Send {
-            selector: TargetSelector { tree_id: to.tree_id, handles: vec![to.handle], ..Default::default() },
+            selector: TargetSelector { tree_id: to.tree_id, handles: vec![to.handle], agent_id: Some(to.agent_id), ..Default::default() },
             text,
             envelope: MessageEnvelope::Human { user, place: None },
             pin: false,

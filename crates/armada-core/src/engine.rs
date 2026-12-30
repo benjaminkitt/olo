@@ -7820,6 +7820,13 @@ impl ArmadaEngine {
                 for ag in &targets {
                     self.may_message(caller, ag)?;
                 }
+                // A bare handle can change hands between the window's
+                // last listing and this call, including during an upload.
+                if let Some(id) = &selector.agent_id
+                    && !matches!(targets.as_slice(), [one] if &one.agent_id == id)
+                {
+                    return Err(crate::db::DbError::AgentLeft.refusal());
+                }
                 // (Each file in the one agent's own folder: a message with files is to one
                 // agent, a harness's, and never a reminder, which is words alone.)
                 let sent_files = match (files.is_empty(), targets.as_slice()) {
@@ -9063,7 +9070,7 @@ impl ArmadaEngine {
                 Ok(ResponseData::Pins(pins))
             }
 
-            Request::PinAction { tree_id, name, action, values, attached, grid, ticked } => {
+            Request::PinAction { tree_id, name, owner_id, expected_created_at, action, values, attached, grid, ticked } => {
                 // (Pressed by a person, never by an agent for another: an agent that could
                 // press would be writing to its peer in the person's name.)
                 if self.resolve_caller_agent(caller)?.is_some() {
@@ -9072,6 +9079,9 @@ impl ArmadaEngine {
                 let Some(pin) = self.db.get_pin(&tree_id, &name).map_err(dbe)? else {
                     return Err(("no_such_pin".into(), format!("project `{tree_id}` has no pin `{name}`")));
                 };
+                if expected_created_at.is_some_and(|at| at != pin.created_at) {
+                    return Err(("pin_changed".into(), "The pin changed. Check it before sending your answer.".into()));
+                }
                 self.check_pin_ready(&tree_id, &name)?;
                 let action: String = action.chars().filter(|c| !c.is_control()).take(120).collect();
                 let envelope = self.verified_envelope(
@@ -9088,11 +9098,22 @@ impl ArmadaEngine {
                     Some(olo_armada_proto::PLACE_PINS_TAB),
                 )?;
                 let by = self.acting(caller)?;
+                // Use the same agent for the files and the press. The inbox
+                // transaction checks its ID again after the press is saved.
+                let owner = self.db.get_agent(&tree_id, &pin.owner).map_err(|error| match error {
+                    crate::db::DbError::NotFound(_) => ("no_such_agent".to_owned(), format!("{}, who owns pin `{name}`, is no longer in the project", pin.owner)),
+                    error => error.refusal(),
+                });
+                if let Some(id) = owner_id
+                    && owner.as_ref().map_err(Clone::clone)?.agent_id != id
+                {
+                    return Err(crate::db::DbError::AgentLeft.refusal());
+                }
                 // (A person's files for its owner, put in its folder for this press: checked
                 // against the pin as it is now before anything of the press is kept or given.
                 // One that isn't as it should be sends none of it: nothing went.)
                 let files = match &attached {
-                    Some(attached) if attached.files.values().any(|names| !names.is_empty()) => self.pin_attached(&tree_id, &pin, &values, attached)?,
+                    Some(attached) if attached.files.values().any(|names| !names.is_empty()) => self.pin_attached(owner.as_ref().ok(), &pin, &values, attached)?,
                     _ => Vec::new(),
                 };
                 // (Where the pin asked for the person, the press answers its ask; else, where
@@ -9112,7 +9133,7 @@ impl ArmadaEngine {
                         return Err(("no_such_pin".into(), format!("project `{tree_id}` has no pin `{name}`")));
                     };
                     self.check_pin_ready(&tree_id, &name)?;
-                    if now.owner != pin.owner || now.updated_at != pin.updated_at || now.data_updated_at != pin.data_updated_at {
+                    if now.owner != pin.owner || now.created_at != pin.created_at || now.updated_at != pin.updated_at || now.data_updated_at != pin.data_updated_at {
                         return Err(("pin_changed".into(), "The pin changed. Check it before sending your answer.".into()));
                     }
                     let row: Option<String> = values.get("row").and_then(|v| v.as_str()).map(|r| r.chars().filter(|c| !c.is_control()).take(120).collect());
@@ -9139,10 +9160,7 @@ impl ArmadaEngine {
                     drop(held);
                 }
                 let sent = (|| {
-                    let owner = self.db.get_agent(&tree_id, &pin.owner).map_err(|error| match error {
-                        crate::db::DbError::NotFound(_) => ("no_such_agent".to_owned(), format!("{}, who owns pin `{name}`, is no longer in the project", pin.owner)),
-                        error => error.refusal(),
-                    })?;
+                    let owner = owner?;
                     // (Its line is the daemon's own, the person's fields in it: typed into a
                     // command, a shell would run it. Kept on the pin, which says so.)
                     if !self.takes_own_words(&owner) {
@@ -11673,7 +11691,13 @@ impl ArmadaEngine {
     /// ([`files::message_files`]: no link followed), and named by its block's id where the
     /// view has more than one. Refused in words where any isn't: a grid row's press, a pin
     /// that is another's now, an owner gone or a program.
-    fn pin_attached(&self, tree_id: &str, pin: &olo_armada_proto::PinInfo, values: &serde_json::Value, attached: &olo_armada_proto::PinAttached) -> Result<Vec<olo_armada_proto::EntryFile>, (String, String)> {
+    fn pin_attached(
+        &self,
+        owner: Option<&StoredAgent>,
+        pin: &olo_armada_proto::PinInfo,
+        values: &serde_json::Value,
+        attached: &olo_armada_proto::PinAttached,
+    ) -> Result<Vec<olo_armada_proto::EntryFile>, (String, String)> {
         let refuse = |code: &str, why: String| Err((code.to_owned(), why));
         let name = &pin.name;
         if values.get("row").is_some() {
@@ -11682,7 +11706,7 @@ impl ArmadaEngine {
         if attached.owner != pin.owner {
             return refuse("pin_owner_changed", format!("pin `{name}` is {}’s now: what was attached for another wasn’t sent", pin.owner));
         }
-        let Ok(owner) = self.db.get_agent(tree_id, &pin.owner) else {
+        let Some(owner) = owner else {
             return refuse("no_such_agent", format!("{}, who owns pin `{name}`, is no longer in the project", pin.owner));
         };
         if owner.manifest.cli == CliKind::Command {
@@ -11705,7 +11729,7 @@ impl ArmadaEngine {
                 return refuse("too_many_files", format!("attach block “{}” of pin `{name}` takes {} at most ({} given)", block.id, block.most, names.len()));
             }
             let named = (blocks.len() > 1).then(|| block.id.clone());
-            out.extend(files::message_files(self, &owner, names)?.into_iter().map(|f| olo_armada_proto::EntryFile { block: named.clone(), ..f }));
+            out.extend(files::message_files(self, owner, names)?.into_iter().map(|f| olo_armada_proto::EntryFile { block: named.clone(), ..f }));
         }
         Ok(out)
     }
@@ -18999,7 +19023,21 @@ esac
         sams.close();
 
         // A person presses its button.
-        let pressed = ask(&eng, &dana, Request::PinAction { tree_id: "t".into(), name: "ci".into(), action: "deploy".into(), values: serde_json::json!({ "note": "$(echo by-a-field)" }), attached: None, grid: None, ticked: None });
+        let pressed = ask(
+            &eng,
+            &dana,
+            Request::PinAction {
+                owner_id: None,
+                expected_created_at: None,
+                tree_id: "t".into(),
+                name: "ci".into(),
+                action: "deploy".into(),
+                values: serde_json::json!({ "note": "$(echo by-a-field)" }),
+                attached: None,
+                grid: None,
+                ticked: None,
+            },
+        );
 
         // The project drained, in the daemon's words: the shell passed over, as it was.
         let all = || TargetSelector { tree_id: "t".into(), ..Default::default() };
@@ -19909,7 +19947,17 @@ esac
         let pressed_by_agent = eng.handle(RpcEnvelope {
             id: 7,
             caller: as_agent("b-2"),
-            request: Request::PinAction { tree_id: "website".into(), name: "standup".into(), action: "refresh".into(), values: serde_json::Value::Null, attached: None, grid: None, ticked: None },
+            request: Request::PinAction {
+                owner_id: None,
+                expected_created_at: None,
+                tree_id: "website".into(),
+                name: "standup".into(),
+                action: "refresh".into(),
+                values: serde_json::Value::Null,
+                attached: None,
+                grid: None,
+                ticked: None,
+            },
         });
         assert_eq!(pressed_by_agent.error_code.as_deref(), Some("pin_forbidden"));
 
@@ -19917,7 +19965,17 @@ esac
         let pressed = eng.handle(RpcEnvelope {
             id: 8,
             caller: CallerContext::operator(),
-            request: Request::PinAction { tree_id: "website".into(), name: "standup".into(), action: "refresh".into(), values: serde_json::json!({ "note": "ship it" }), attached: None, grid: None, ticked: None },
+            request: Request::PinAction {
+                owner_id: None,
+                expected_created_at: None,
+                tree_id: "website".into(),
+                name: "standup".into(),
+                action: "refresh".into(),
+                values: serde_json::json!({ "note": "ship it" }),
+                attached: None,
+                grid: None,
+                ticked: None,
+            },
         });
         assert!(pressed.ok, "{:?}", pressed.error);
         let given: Vec<String> = eng.db.list_undelivered_inbox("website", "b-1").unwrap().into_iter().map(|i| i.body).collect();
@@ -19967,8 +20025,17 @@ esac
         }
         let pin_of = |name: &str| eng.db.get_pin("website", name).unwrap().expect("the pin");
         let press = |name: &str| {
-            let request =
-                Request::PinAction { tree_id: "website".into(), name: name.into(), action: "note".into(), values: serde_json::json!({ "note": "ship it" }), attached: None, grid: None, ticked: None };
+            let request = Request::PinAction {
+                owner_id: None,
+                expected_created_at: None,
+                tree_id: "website".into(),
+                name: name.into(),
+                action: "note".into(),
+                values: serde_json::json!({ "note": "ship it" }),
+                attached: None,
+                grid: None,
+                ticked: None,
+            };
             eng.handle(RpcEnvelope { id: 2, caller: person.clone(), request })
         };
         let answer = |caller: CallerContext, text: &str| {
@@ -20259,7 +20326,17 @@ while IFS= read -r line; do echo "got<$line>"; done
         eng.typing_hold.hold(("website".into(), "b-run".into()));
         let press = {
             let eng = eng.clone();
-            let request = Request::PinAction { tree_id: "website".into(), name: "release".into(), action: "ship".into(), values: serde_json::Value::Null, attached: None, grid: None, ticked: None };
+            let request = Request::PinAction {
+                owner_id: None,
+                expected_created_at: None,
+                tree_id: "website".into(),
+                name: "release".into(),
+                action: "ship".into(),
+                values: serde_json::Value::Null,
+                attached: None,
+                grid: None,
+                ticked: None,
+            };
             std::thread::spawn(move || eng.handle(RpcEnvelope { id: 3, caller: person, request }))
         };
         assert!(eng.typing_hold.reached(30), "the press never came to be typed");
@@ -20276,6 +20353,57 @@ while IFS= read -r line; do echo "got<$line>"; done
         assert!(matches!(kept[0].receipt.as_ref().map(|r| &r.status), Some(olo_armada_proto::DeliveryStatus::Delivered)) && kept[0].failed.is_none(), "{:?}", kept[0]);
         // (Typed at its prompt: taken, as it was given, before its receipt was kept.)
         assert!(kept[0].taken.is_some(), "a press typed at its agent's prompt wasn't taken: {:?}", kept[0]);
+    }
+
+    #[test]
+    fn delayed_messages_and_pin_presses_cannot_follow_a_reused_handle() {
+        let (eng, dir) = test_engine();
+        pin_tree(&eng, &dir);
+        let view = serde_json::json!({"type":"button","label":"Send","action":"send"});
+        let made = set_pin(&eng, agent_caller(&eng, "website", "b-1"), view, serde_json::json!({}), false);
+        assert!(made.ok, "{made:?}");
+        let pin = || eng.db.get_pin("website", "standup").unwrap().unwrap();
+        let previous = eng.db.get_agent("website", "b-1").unwrap();
+        let send = serde_json::json!({
+            "method":"send",
+            "params":{"selector":{"tree_id":"website","handles":["b-1"]},"text":"Use the previous report.","envelope":sam()}
+        });
+        let press = serde_json::json!({
+            "method":"pin_action",
+            "params":{"tree_id":"website","name":"standup","action":"send","values":{"note":"Use the previous report."}}
+        });
+        let run = |v| ask(&eng, &person("sam"), serde_json::from_value(v).unwrap());
+        let mut delayed = send.clone();
+        delayed["params"]["selector"]["agent_id"] = previous.agent_id.clone().into();
+        let mut clicked = press.clone();
+        clicked["params"]["owner_id"] = previous.agent_id.clone().into();
+        clicked["params"]["expected_created_at"] = pin().created_at.into();
+
+        let admin = CallerContext::operator();
+        let remove = Request::AgentPrune { tree_id: "website".into(), handle: "b-1".into(), agent_id: Some(previous.agent_id.clone()) };
+        let removed = ask(&eng, &admin, remove);
+        assert!(removed.ok, "{removed:?}");
+        assert!(ask(&eng, &admin, Request::AgentUpsert { manifest: previous.manifest, start_now: false }).ok);
+        let current = eng.db.get_agent("website", "b-1").unwrap().agent_id;
+        assert_ne!(current, previous.agent_id);
+
+        let sent = run(delayed.clone());
+        let pressed = run(clicked.clone());
+        clicked["params"]["owner_id"] = current.clone().into();
+        clicked["params"]["expected_created_at"] = (pin().created_at - 1).into();
+        let replaced = run(clicked.clone());
+        assert_eq!((sent.error_code.as_deref(), pressed.error_code.as_deref(), replaced.error_code.as_deref()), (Some("agent_left"), Some("agent_left"), Some("pin_changed")));
+        let inbox = || eng.db.list_undelivered_inbox("website", "b-1").unwrap();
+        assert!(inbox().is_empty() && pin().presses.is_empty());
+
+        // The current recipient and clients that only know the handle can still send.
+        delayed["params"]["selector"]["agent_id"] = current.into();
+        clicked["params"]["expected_created_at"] = pin().created_at.into();
+        for request in [delayed, clicked, send, press] {
+            let answer = run(request);
+            assert!(answer.ok, "{answer:?}");
+        }
+        assert_eq!((inbox().len(), pin().presses.len()), (4, 2));
     }
 
     /// Project "website" with its lead and agents `b-1` and `b-2` under it, none started.
@@ -22421,7 +22549,17 @@ while IFS= read -r line; do echo "got<$line>"; done
             assert!(made.ok, "{:?}", made.error);
         }
         let press = |name: &str, action: &str| {
-            let request = Request::PinAction { tree_id: "site".into(), name: name.into(), action: action.into(), values: serde_json::Value::Null, attached: None, grid: None, ticked: None };
+            let request = Request::PinAction {
+                owner_id: None,
+                expected_created_at: None,
+                tree_id: "site".into(),
+                name: name.into(),
+                action: action.into(),
+                values: serde_json::Value::Null,
+                attached: None,
+                grid: None,
+                ticked: None,
+            };
             let reply = eng.handle(RpcEnvelope { id: 3, caller: person("sam"), request });
             assert!(reply.ok, "{:?}", reply.error);
         };
@@ -22480,7 +22618,17 @@ while IFS= read -r line; do echo "got<$line>"; done
         // A grid row's press isn't ended by a set of the pin, another row's: still owed, and
         // told. (Its time moved a second back in the database: the set is after it, with no
         // wait on the clock.)
-        let request = Request::PinAction { tree_id: "site".into(), name: "notes".into(), action: "hold".into(), values: serde_json::json!({ "row": "r2" }), attached: None, grid: Some(0), ticked: None };
+        let request = Request::PinAction {
+            owner_id: None,
+            expected_created_at: None,
+            tree_id: "site".into(),
+            name: "notes".into(),
+            action: "hold".into(),
+            values: serde_json::json!({ "row": "r2" }),
+            attached: None,
+            grid: Some(0),
+            ticked: None,
+        };
         assert!(eng.handle(RpcEnvelope { id: 3, caller: person("sam"), request }).ok);
         let mut notes = eng.db.get_pin("site", "notes").unwrap().expect("the pin");
         notes.presses.last_mut().unwrap().at -= 1_000;
@@ -22543,7 +22691,7 @@ while IFS= read -r line; do echo "got<$line>"; done
             assert!(made.ok, "{:?}", made.error);
         }
         let press = |name: &str, action: &str, values: serde_json::Value, grid: Option<u32>, ticked: Option<bool>| {
-            let request = Request::PinAction { tree_id: "site".into(), name: name.into(), action: action.into(), values, attached: None, grid, ticked };
+            let request = Request::PinAction { owner_id: None, expected_created_at: None, tree_id: "site".into(), name: name.into(), action: action.into(), values, attached: None, grid, ticked };
             let reply = eng.handle(RpcEnvelope { id: 3, caller: person("dana"), request });
             assert!(reply.ok, "{:?}", reply.error);
         };
@@ -24184,11 +24332,33 @@ exec cat"#;
         let partial = serde_json::json!({ "type": "assistant", "message": { "role": "assistant", "stop_reason": "tool_use", "content": [{ "type": "text", "text": "Still at it." }] } });
         std::fs::write(&transcript, format!("{entry}\n{partial}\n")).unwrap();
         let view = serde_json::json!({ "type": "row", "children": [{ "type": "button", "label": "Ship", "action": "ship" }, { "type": "button", "label": "Hold", "action": "hold" }] });
-        let set = Request::PinSet { tree_id: "site".into(), name: "release".into(), title: None, view: Some(view), data: None, owner: None, wide: None, pictures: None, look: false, kind: None, board: None };
+        let set = Request::PinSet {
+            tree_id: "site".into(),
+            name: "release".into(),
+            title: None,
+            view: Some(view),
+            data: None,
+            owner: None,
+            wide: None,
+            pictures: None,
+            look: false,
+            kind: None,
+            board: None,
+        };
         assert!(ask(&eng, &agent_caller(&eng, "site", "b-1"), set).ok);
         // (Each given it at a tool's end.)
         let given = |text: &str, action: &str| {
-            let press = Request::PinAction { tree_id: "site".into(), name: "release".into(), action: action.into(), values: serde_json::Value::Null, attached: None, grid: None, ticked: None };
+            let press = Request::PinAction {
+                owner_id: None,
+                expected_created_at: None,
+                tree_id: "site".into(),
+                name: "release".into(),
+                action: action.into(),
+                values: serde_json::Value::Null,
+                attached: None,
+                grid: None,
+                ticked: None,
+            };
             assert!(ask(&eng, &person("sam"), press).ok);
             let id = send_to(&eng, "b-1", text).msg_id;
             assert!(hook(&eng, serde_json::json!({ "hook_event_name": "PostToolUse", "tool_name": "Bash" })).is_some(), "nothing given");
@@ -26742,11 +26912,14 @@ done"#;
             let made = eng.handle(RpcEnvelope { id: 2, caller: agent_caller(&eng, "site", "b-1"), request });
             assert!(made.ok, "{:?}", made.error);
         };
-        set("bug", serde_json::json!({ "type": "column", "children": [
-            { "type": "attach", "id": "shot", "label": "A screenshot", "kind": "pictures" },
-            { "type": "attach", "id": "logs", "label": "Its logs", "most": 2 },
-            { "type": "button", "label": "Send", "action": "send" },
-        ]}));
+        set(
+            "bug",
+            serde_json::json!({ "type": "column", "children": [
+                { "type": "attach", "id": "shot", "label": "A screenshot", "kind": "pictures" },
+                { "type": "attach", "id": "logs", "label": "Its logs", "most": 2 },
+                { "type": "button", "label": "Send", "action": "send" },
+            ]}),
+        );
         set("one", serde_json::json!({ "type": "column", "children": [{ "type": "attach" }, { "type": "button", "label": "Send", "action": "send" }] }));
         let put = files_put(&eng, "b-1", &["a.png", "crash.log", "core.txt"]);
         let folder = std::path::PathBuf::from(&put[0].path).parent().unwrap().to_owned();
@@ -26755,7 +26928,17 @@ done"#;
         let press = |pin: &str, owner: &str, files: &[(&str, &[&str])], values: serde_json::Value| {
             let files = files.iter().map(|(block, names)| ((*block).to_owned(), names.iter().map(|n| (*n).to_owned()).collect())).collect();
             let attached = olo_armada_proto::PinAttached { owner: owner.into(), files };
-            let request = Request::PinAction { tree_id: "site".into(), name: pin.into(), action: "send".into(), values, attached: Some(attached), grid: None, ticked: None };
+            let request = Request::PinAction {
+                owner_id: None,
+                expected_created_at: None,
+                tree_id: "site".into(),
+                name: pin.into(),
+                action: "send".into(),
+                values,
+                attached: Some(attached),
+                grid: None,
+                ticked: None,
+            };
             eng.handle(RpcEnvelope { id: 3, caller: person("sam"), request })
         };
         let presses = |pin: &str| eng.db.get_pin("site", pin).unwrap().unwrap().presses;
@@ -26791,6 +26974,23 @@ done"#;
             text.ends_with(&format!("[Olo Agent Armada: a file sent with this, in your own folder (read it there; copy it to change it): {}]", each(&put[0]))) && !text.contains("attach block"),
             "{text}"
         );
+
+        // The host records the press before handing it to the owner. During
+        // that save a different agent takes the same handle.
+        let before = kept_ids(&eng, "b-1");
+        let db = rusqlite::Connection::open(eng.db.path()).unwrap();
+        db.execute_batch(
+            "CREATE TRIGGER replace_owner AFTER UPDATE OF pin_json ON pins
+             WHEN NEW.tree_id = 'site' AND NEW.name = 'bug'
+             BEGIN UPDATE agents SET agent_id = 'next-b-1' WHERE tree_id = 'site' AND handle = 'b-1'; END;",
+        )
+        .unwrap();
+        let r = press("bug", "b-1", &[("shot", &["a.png"])], serde_json::json!({"note":"previous owner's report"}));
+        assert_eq!(eng.db.get_agent("site", "b-1").unwrap().agent_id, "next-b-1");
+        assert_eq!(r.error_code.as_deref(), Some(olo_armada_proto::PIN_PRESS_NOT_SENT), "{r:?}");
+        assert_eq!(kept_ids(&eng, "b-1"), before, "a press for the earlier owner reached the new one");
+        let failed = presses("bug").pop().unwrap();
+        assert!(failed.failed.is_some() && failed.receipt.is_none());
     }
 
     /// A person's message with two files names them alike whichever road gives it: typed at
@@ -32318,7 +32518,17 @@ exec cat > "$PWD/keys""#;
             ask(
                 &eng,
                 &dana,
-                Request::PinAction { tree_id: "site".into(), name: "standup".into(), action: "Approve".into(), values: serde_json::json!({}), attached: None, grid: None, ticked: None },
+                Request::PinAction {
+                    owner_id: None,
+                    expected_created_at: None,
+                    tree_id: "site".into(),
+                    name: "standup".into(),
+                    action: "Approve".into(),
+                    values: serde_json::json!({}),
+                    attached: None,
+                    grid: None,
+                    ticked: None
+                },
             )
             .ok
         );
