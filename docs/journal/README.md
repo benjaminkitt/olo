@@ -6,6 +6,86 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-29
 
+### Rex Transcript in a narrow window
+
+*20:29*
+
+Find and the Transcript and Terminal buttons move below the title so you can still see Working at a width of 380 points.
+
+![Rex Transcript in a narrow window](2026-12-29/202914-rex-transcript-in-a-narrow-window.png)
+
+### Choosing a slot for a window
+
+*20:29*
+
+The tiling guide marks where you can lock the window. Leaving Auto clears the lock badge from its tab.
+
+![Choosing a slot for a window](2026-12-29/202914-choosing-a-slot-for-a-window.png)
+
+### Restarting kache in French
+
+*20:29*
+
+The status line below the test list confirms in French that kache is running again.
+
+![Restarting kache in French](2026-12-29/202914-restarting-kache-in-french.png)
+
+### Home in the Disk Usage chart
+
+*20:29*
+
+The chart uses “Privat” where “Benutzerordner” would crowd the center. The window title and agent tree keep the full name.
+
+![Home in the Disk Usage chart](2026-12-29/202914-home-in-the-disk-usage-chart.png)
+
+### Noise suppression resumes
+
+*20:29*
+
+On the German Voice tab, the warning gives way to the processing delay when the model starts working again.
+
+![Noise suppression resumes](2026-12-29/202914-noise-suppression-resumes.png)
+
+### Voice after a microphone change
+
+*20:29*
+
+Sound warns that noise suppression is unavailable. The call continues on the new microphone with the old audio cleared.
+
+![Voice after a microphone change](2026-12-29/202914-voice-after-a-microphone-change.png)
+
+### When Doctor cannot save an ignored finding
+
+*20:29*
+
+Doctor leaves the installation button in place and reports the unreadable file beside Ignore. Trying again cannot start the installation by mistake.
+
+![When Doctor cannot save an ignored finding](2026-12-29/202913-when-doctor-cannot-save-an-ignored-finding.png)
+
+### An ignored recommendation in Doctor
+
+*20:29*
+
+The German recommendation stays legible on the dark panel. You can restore the finding or install the fan service.
+
+![An ignored recommendation in Doctor](2026-12-29/202913-an-ignored-recommendation-in-doctor.png)
+
+### Critical and Problem labels in Doctor
+
+*20:29*
+
+Doctor uses white text on red for a critical finding and dark text on amber for a problem. Both labels fit above the repair options.
+
+![Critical and Problem labels in Doctor](2026-12-29/202913-critical-and-problem-labels-in-doctor.png)
+
+### Keyboard focus in a Rex tab group
+
+*20:29*
+
+Rex highlights Term Project when the tab has keyboard focus. The highlight changes when the keyboard moves into its terminal.
+
+![Keyboard focus in a Rex tab group](2026-12-29/202913-the-active-terminal-tab-in-a-group.png)
+
 ### Ports in a background Rex pane
 
 *19:01*
