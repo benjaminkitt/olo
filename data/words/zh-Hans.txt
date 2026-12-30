@@ -1216,6 +1216,96 @@ Agent Settings
 Agent Settings on “{}”
 “{}”上的智能体设置
 
+Merge
+合并
+
+Remembered
+已记住
+
+Differs
+不同
+
+Same
+相同
+
+Checking “{}”…
+正在检查“{}”…
+
+Comparing agent settings…
+正在比较智能体设置…
+
+Updating “{}”…
+正在更新“{}”…
+
+Applying settings…
+正在应用设置…
+
+Same as this computer
+与这台电脑相同
+
+{}, {} decided
+{}，已决定 {} 项
+
+{} same
+{} 项相同
+
+Same as this computer.
+与这台电脑相同。
+
+Merge {}
+合并 {} 项
+
+Skip {}
+跳过 {} 项
+
+Nothing to review
+没有需要检查的内容
+
+Settings that exist only on {} are left alone.
+仅在 {} 上存在的设置不会更改。
+
+Remember
+记住
+
+Checking differences…
+正在检查差异…
+
+{} selected:
+已选择 {} 项：
+
+Remember choice
+记住选择
+
+Both versions
+两个版本
+
+Skipped. This setting won’t be copied to {}.
+已跳过。此设置不会复制到 {}。
+
+Result on {}
+{} 上的结果
+
+Not on {} yet.
+{} 上还没有。
+
+No remembered choices for this host.
+尚未记住此主机的任何选择。
+
+Forget All
+全部忘记
+
+Remembered choices apply without asking. Forget one to be asked again.
+系统会直接应用已记住的选择。忘记某项选择后，系统会再次询问。
+
+Remembered ({})
+已记住（{}）
+
+Changes
+更改
+
+Save Choices
+保存选择
+
 Agent Settings…
 智能体设置…
 
@@ -3477,6 +3567,30 @@ Check
 
 Check Again
 重新检查
+
+{n} remembered choices
+other: 已记住 {n} 项选择
+
+{n} settings checked
+other: 已检查 {n} 项设置
+
+{n} settings differ from this computer
+other: 有 {n} 项设置与这台电脑不同
+
+{n} conflicts
+other: {n} 项冲突
+
+{n} remembered
+other: 已记住 {n} 项
+
+Remember {n} choices
+other: 记住 {n} 项选择
+
+Remembered {n} new choices
+other: 已记住 {n} 项新选择
+
+Updated {n} files
+other: 已更新 {n} 个文件
 
 Check Health
 检查健康状况

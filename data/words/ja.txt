@@ -1216,6 +1216,96 @@ Agent Settings
 Agent Settings on “{}”
 「{}」のエージェント設定
 
+Merge
+統合
+
+Remembered
+記憶済み
+
+Differs
+相違
+
+Same
+同じ
+
+Checking “{}”…
+「{}」を確認中…
+
+Comparing agent settings…
+エージェント設定を比較中…
+
+Updating “{}”…
+「{}」を更新中…
+
+Applying settings…
+設定を適用中…
+
+Same as this computer
+このコンピュータと同じ
+
+{}, {} decided
+{}、{}件決定済み
+
+{} same
+{}件が同じ
+
+Same as this computer.
+このコンピュータと同じです。
+
+Merge {}
+{}件を統合
+
+Skip {}
+{}件をスキップ
+
+Nothing to review
+確認する項目はありません
+
+Settings that exist only on {} are left alone.
+{} にのみ存在する設定は変更しません。
+
+Remember
+記憶
+
+Checking differences…
+差分を確認中…
+
+{} selected:
+{}件を選択中：
+
+Remember choice
+選択を記憶
+
+Both versions
+両方のバージョン
+
+Skipped. This setting won’t be copied to {}.
+スキップします。この設定は {} にコピーされません。
+
+Result on {}
+{} での結果
+
+Not on {} yet.
+{} にはまだありません。
+
+No remembered choices for this host.
+このホストで記憶した選択はありません。
+
+Forget All
+すべて忘れる
+
+Remembered choices apply without asking. Forget one to be asked again.
+記憶した選択は確認せずに適用されます。もう一度確認するには、選択を忘れてください。
+
+Remembered ({})
+記憶済み（{}）
+
+Changes
+変更
+
+Save Choices
+選択を保存
+
 Agent Settings…
 エージェント設定…
 
@@ -3477,6 +3567,30 @@ Check
 
 Check Again
 再確認
+
+{n} remembered choices
+other: 記憶した選択は{n}件
+
+{n} settings checked
+other: {n}件の設定を確認しました
+
+{n} settings differ from this computer
+other: このコンピュータと異なる設定が{n}件あります
+
+{n} conflicts
+other: {n}件の競合
+
+{n} remembered
+other: {n}件を記憶済み
+
+Remember {n} choices
+other: {n}件の選択を記憶
+
+Remembered {n} new choices
+other: 新たに{n}件の選択を記憶しました
+
+Updated {n} files
+other: {n}個のファイルを更新しました
 
 Check Health
 整合性を確認

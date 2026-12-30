@@ -1237,6 +1237,96 @@ Agent Settings
 Agent Settings on “{}”
 Настройки агентов на «{}»
 
+Merge
+Объединить
+
+Remembered
+Сохранено
+
+Differs
+Различие
+
+Same
+Совпадает
+
+Checking “{}”…
+Проверка «{}»…
+
+Comparing agent settings…
+Сравнение настроек агентов…
+
+Updating “{}”…
+Обновление «{}»…
+
+Applying settings…
+Применение настроек…
+
+Same as this computer
+Как на этом компьютере
+
+{}, {} decided
+{}, решено {}
+
+{} same
+Совпадает {}
+
+Same as this computer.
+Как на этом компьютере.
+
+Merge {}
+Объединить {}
+
+Skip {}
+Пропустить {}
+
+Nothing to review
+Проверять нечего
+
+Settings that exist only on {} are left alone.
+Настройки, которые есть только на {}, не изменятся.
+
+Remember
+Запомнить
+
+Checking differences…
+Проверка различий…
+
+{} selected:
+Выбрано {}:
+
+Remember choice
+Запомнить выбор
+
+Both versions
+Обе версии
+
+Skipped. This setting won’t be copied to {}.
+Пропущено. Настройка не будет скопирована на {}.
+
+Result on {}
+Результат на {}
+
+Not on {} yet.
+На {} пока нет.
+
+No remembered choices for this host.
+Для этого хоста пока нет сохранённых решений.
+
+Forget All
+Забыть все
+
+Remembered choices apply without asking. Forget one to be asked again.
+Сохранённые решения применяются без подтверждения. Забудьте решение, чтобы вопрос появился снова.
+
+Remembered ({})
+Сохранено ({})
+
+Changes
+Изменения
+
+Save Choices
+Сохранить выбор
+
 Agent Settings…
 Настройки агентов…
 
@@ -3534,6 +3624,54 @@ Check
 
 Check Again
 Проверить снова
+
+{n} remembered choices
+one: {n} сохранённое решение
+few: {n} сохранённых решения
+many: {n} сохранённых решений
+other: {n} сохранённого решения
+
+{n} settings checked
+one: Проверена {n} настройка
+few: Проверены {n} настройки
+many: Проверено {n} настроек
+other: Проверено {n} настройки
+
+{n} settings differ from this computer
+one: С этим компьютером не совпадает {n} настройка
+few: С этим компьютером не совпадают {n} настройки
+many: С этим компьютером не совпадают {n} настроек
+other: С этим компьютером не совпадают {n} настройки
+
+{n} conflicts
+one: {n} конфликт
+few: {n} конфликта
+many: {n} конфликтов
+other: {n} конфликта
+
+{n} remembered
+one: Сохранено {n}
+few: Сохранено {n}
+many: Сохранено {n}
+other: Сохранено {n}
+
+Remember {n} choices
+one: Запомнить {n} решение
+few: Запомнить {n} решения
+many: Запомнить {n} решений
+other: Запомнить {n} решения
+
+Remembered {n} new choices
+one: Сохранено {n} новое решение
+few: Сохранены {n} новых решения
+many: Сохранено {n} новых решений
+other: Сохранено {n} нового решения
+
+Updated {n} files
+one: Обновлён {n} файл
+few: Обновлены {n} файла
+many: Обновлено {n} файлов
+other: Обновлено {n} файла
 
 Check Health
 Проверить состояние

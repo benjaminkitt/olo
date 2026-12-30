@@ -1223,6 +1223,96 @@ Ajustes de agentes
 Agent Settings on “{}”
 Ajustes de agentes en «{}»
 
+Merge
+Combinar
+
+Remembered
+Recordadas
+
+Differs
+Distinto
+
+Same
+Igual
+
+Checking “{}”…
+Comprobando «{}»…
+
+Comparing agent settings…
+Comparando ajustes de los agentes…
+
+Updating “{}”…
+Actualizando «{}»…
+
+Applying settings…
+Aplicando ajustes…
+
+Same as this computer
+Igual que este equipo
+
+{}, {} decided
+{} · decisiones tomadas ({})
+
+{} same
+{} sin cambios
+
+Same as this computer.
+Igual que este equipo.
+
+Merge {}
+Combinar {}
+
+Skip {}
+Omitir {}
+
+Nothing to review
+Nada que revisar
+
+Settings that exist only on {} are left alone.
+Los ajustes que solo existen en {} no se modifican.
+
+Remember
+Recordar
+
+Checking differences…
+Comprobando diferencias…
+
+{} selected:
+Selección ({}):
+
+Remember choice
+Recordar elección
+
+Both versions
+Ambas versiones
+
+Skipped. This setting won’t be copied to {}.
+Se omitirá este ajuste. No se copiará en {}.
+
+Result on {}
+Resultado en {}
+
+Not on {} yet.
+Aún no está en {}.
+
+No remembered choices for this host.
+No se ha guardado ninguna elección para este host.
+
+Forget All
+Olvidar todo
+
+Remembered choices apply without asking. Forget one to be asked again.
+Se aplican las elecciones guardadas sin preguntar. Olvida una para que se te vuelva a preguntar.
+
+Remembered ({})
+Recordadas ({})
+
+Changes
+Cambios
+
+Save Choices
+Guardar elecciones
+
 Agent Settings…
 Ajustes de agentes…
 
@@ -3496,6 +3586,38 @@ Comprobar
 
 Check Again
 Comprobar de nuevo
+
+{n} remembered choices
+one: {n} elección guardada
+other: {n} elecciones guardadas
+
+{n} settings checked
+one: {n} ajuste comprobado
+other: {n} ajustes comprobados
+
+{n} settings differ from this computer
+one: {n} ajuste difiere del de este equipo
+other: {n} ajustes difieren de los de este equipo
+
+{n} conflicts
+one: {n} conflicto
+other: {n} conflictos
+
+{n} remembered
+one: {n} guardado
+other: {n} guardados
+
+Remember {n} choices
+one: Guardar {n} elección
+other: Guardar {n} elecciones
+
+Remembered {n} new choices
+one: Se guardó {n} elección nueva
+other: Se guardaron {n} elecciones nuevas
+
+Updated {n} files
+one: Se actualizó {n} archivo
+other: Se actualizaron {n} archivos
 
 Check Health
 Comprobar estado

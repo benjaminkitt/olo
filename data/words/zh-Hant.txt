@@ -1216,6 +1216,96 @@ Agent Settings
 Agent Settings on “{}”
 「{}」上的代理程式設定
 
+Merge
+合併
+
+Remembered
+已記住
+
+Differs
+不同
+
+Same
+相同
+
+Checking “{}”…
+正在檢查「{}」…
+
+Comparing agent settings…
+正在比較代理程式設定…
+
+Updating “{}”…
+正在更新「{}」…
+
+Applying settings…
+正在套用設定…
+
+Same as this computer
+與這部電腦相同
+
+{}, {} decided
+{}，已決定 {} 項
+
+{} same
+{} 項相同
+
+Same as this computer.
+與這部電腦相同。
+
+Merge {}
+合併 {} 項
+
+Skip {}
+略過 {} 項
+
+Nothing to review
+沒有需要檢查的內容
+
+Settings that exist only on {} are left alone.
+只在 {} 上的設定不會更改。
+
+Remember
+記住
+
+Checking differences…
+正在檢查差異…
+
+{} selected:
+已選取 {} 項：
+
+Remember choice
+記住選擇
+
+Both versions
+兩個版本
+
+Skipped. This setting won’t be copied to {}.
+已略過。此設定不會拷貝至 {}。
+
+Result on {}
+在 {} 上的結果
+
+Not on {} yet.
+{} 上還沒有。
+
+No remembered choices for this host.
+尚未記住此主機的任何選擇。
+
+Forget All
+全部忘記
+
+Remembered choices apply without asking. Forget one to be asked again.
+系統會直接套用已記住的選擇。忘記某項選擇後，系統會再次詢問。
+
+Remembered ({})
+已記住（{}）
+
+Changes
+更改
+
+Save Choices
+儲存選擇
+
 Agent Settings…
 代理程式設定…
 
@@ -3477,6 +3567,30 @@ Check
 
 Check Again
 重新檢查
+
+{n} remembered choices
+other: 已記住 {n} 項選擇
+
+{n} settings checked
+other: 已檢查 {n} 項設定
+
+{n} settings differ from this computer
+other: 有 {n} 項設定與這部電腦不同
+
+{n} conflicts
+other: {n} 項衝突
+
+{n} remembered
+other: 已記住 {n} 項
+
+Remember {n} choices
+other: 記住 {n} 項選擇
+
+Remembered {n} new choices
+other: 已記住 {n} 項新選擇
+
+Updated {n} files
+other: 已更新 {n} 個檔案
 
 Check Health
 檢查健康狀況

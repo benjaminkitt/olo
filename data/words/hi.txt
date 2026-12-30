@@ -1223,6 +1223,96 @@ Agent Settings
 Agent Settings on “{}”
 “{}” पर एजेंट सेटिंग्स
 
+Merge
+मिलाएँ
+
+Remembered
+याद रखे गए
+
+Differs
+अलग
+
+Same
+समान
+
+Checking “{}”…
+“{}” की जाँच हो रही है…
+
+Comparing agent settings…
+एजेंट सेटिंग की तुलना हो रही है…
+
+Updating “{}”…
+“{}” अपडेट हो रहा है…
+
+Applying settings…
+सेटिंग लागू हो रही हैं…
+
+Same as this computer
+इस कंप्यूटर जैसा
+
+{}, {} decided
+{}, जिनमें से {} तय
+
+{} same
+{} समान
+
+Same as this computer.
+इस कंप्यूटर जैसा।
+
+Merge {}
+{} मिलाएँ
+
+Skip {}
+{} छोड़ें
+
+Nothing to review
+जाँचने के लिए कुछ नहीं
+
+Settings that exist only on {} are left alone.
+जो सेटिंग सिर्फ़ {} पर हैं, वे नहीं बदलेंगी।
+
+Remember
+याद रखें
+
+Checking differences…
+अंतर की जाँच हो रही है…
+
+{} selected:
+चयन ({}):
+
+Remember choice
+चुनाव याद रखें
+
+Both versions
+दोनों संस्करण
+
+Skipped. This setting won’t be copied to {}.
+छोड़ दिया गया। यह सेटिंग {} पर कॉपी नहीं होगी।
+
+Result on {}
+{} पर नतीजा
+
+Not on {} yet.
+अभी {} पर नहीं है।
+
+No remembered choices for this host.
+इस होस्ट के लिए कोई चुनाव याद नहीं रखा गया है।
+
+Forget All
+सब भूलें
+
+Remembered choices apply without asking. Forget one to be asked again.
+याद रखे गए चुनाव बिना पूछे लागू होते हैं। दोबारा पूछे जाने के लिए चुनाव हटा दें।
+
+Remembered ({})
+याद रखे गए ({})
+
+Changes
+बदलाव
+
+Save Choices
+चुनाव सहेजें
+
 Agent Settings…
 एजेंट सेटिंग्स…
 
@@ -3496,6 +3586,38 @@ Check
 
 Check Again
 फिर जाँचें
+
+{n} remembered choices
+one: {n} चुनाव याद रखा गया
+other: {n} चुनाव याद रखे गए
+
+{n} settings checked
+one: {n} सेटिंग जाँची गई
+other: {n} सेटिंग जाँची गईं
+
+{n} settings differ from this computer
+one: {n} सेटिंग इस कंप्यूटर से अलग है
+other: {n} सेटिंग इस कंप्यूटर से अलग हैं
+
+{n} conflicts
+one: {n} टकराव
+other: {n} टकराव
+
+{n} remembered
+one: {n} याद रखा गया
+other: {n} याद रखे गए
+
+Remember {n} choices
+one: {n} चुनाव याद रखें
+other: {n} चुनाव याद रखें
+
+Remembered {n} new choices
+one: {n} नया चुनाव याद रखा गया
+other: {n} नए चुनाव याद रखे गए
+
+Updated {n} files
+one: {n} फ़ाइल अपडेट हुई
+other: {n} फ़ाइलें अपडेट हुईं
 
 Check Health
 स्थिति जाँचें

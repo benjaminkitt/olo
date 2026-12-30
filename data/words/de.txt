@@ -1223,6 +1223,96 @@ Agenteneinstellungen
 Agent Settings on “{}”
 Agenteneinstellungen auf „{}“
 
+Merge
+Zusammenführen
+
+Remembered
+Gemerkt
+
+Differs
+Anders
+
+Same
+Gleich
+
+Checking “{}”…
+„{}“ wird geprüft…
+
+Comparing agent settings…
+Agenteneinstellungen werden verglichen…
+
+Updating “{}”…
+„{}“ wird aktualisiert…
+
+Applying settings…
+Einstellungen werden angewendet…
+
+Same as this computer
+Wie auf diesem Computer
+
+{}, {} decided
+{}, davon {} entschieden
+
+{} same
+{} gleich
+
+Same as this computer.
+Wie auf diesem Computer.
+
+Merge {}
+{} zusammenführen
+
+Skip {}
+{} überspringen
+
+Nothing to review
+Nichts zu prüfen
+
+Settings that exist only on {} are left alone.
+Einstellungen, die nur auf {} vorhanden sind, bleiben unverändert.
+
+Remember
+Merken
+
+Checking differences…
+Unterschiede werden geprüft…
+
+{} selected:
+{} ausgewählt:
+
+Remember choice
+Auswahl merken
+
+Both versions
+Beide Versionen
+
+Skipped. This setting won’t be copied to {}.
+Übersprungen. Diese Einstellung wird nicht nach {} kopiert.
+
+Result on {}
+Ergebnis auf {}
+
+Not on {} yet.
+Noch nicht auf {}.
+
+No remembered choices for this host.
+Für diesen Host ist keine Auswahl gespeichert.
+
+Forget All
+Alle vergessen
+
+Remembered choices apply without asking. Forget one to be asked again.
+Gemerkte Entscheidungen gelten ohne Rückfrage. Zum erneuten Nachfragen wählen Sie „Vergessen“.
+
+Remembered ({})
+Gemerkt ({})
+
+Changes
+Änderungen
+
+Save Choices
+Auswahl sichern
+
 Agent Settings…
 Agenteneinstellungen…
 
@@ -3496,6 +3586,38 @@ Prüfen
 
 Check Again
 Erneut prüfen
+
+{n} remembered choices
+one: {n} gemerkte Entscheidung
+other: {n} gemerkte Entscheidungen
+
+{n} settings checked
+one: {n} Einstellung geprüft
+other: {n} Einstellungen geprüft
+
+{n} settings differ from this computer
+one: {n} Einstellung weicht von diesem Computer ab
+other: {n} Einstellungen weichen von diesem Computer ab
+
+{n} conflicts
+one: {n} Konflikt
+other: {n} Konflikte
+
+{n} remembered
+one: {n} gemerkt
+other: {n} gemerkt
+
+Remember {n} choices
+one: {n} Entscheidung merken
+other: {n} Entscheidungen merken
+
+Remembered {n} new choices
+one: {n} neue Entscheidung gemerkt
+other: {n} neue Entscheidungen gemerkt
+
+Updated {n} files
+one: {n} Datei aktualisiert
+other: {n} Dateien aktualisiert
 
 Check Health
 Zustand prüfen

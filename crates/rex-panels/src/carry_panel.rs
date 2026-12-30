@@ -686,7 +686,7 @@ pub fn render_carry_panel<V: Holds>(
                                 style::secondary_text(&p)
                             };
                             style::check_mark(g, mark, ink);
-                            cell.say("Remembered");
+                            cell.say(olo_kit::words::tr("Remembered"));
                         }
                     }
                 }
@@ -795,7 +795,8 @@ pub fn render_carry_panel<V: Holds>(
                     let choice = shown.choice_of(item);
                     let cols = mono_cols(inner_w);
                     let rlines: Vec<(Option<String>, LineOrigin)> = result_lines(item, choice, cols).into_iter().map(|(s, o)| (Some(s), o)).collect();
-                    let empty_note = if choice == Choice::KeepHost && item.there.is_none() { Some(olo_kit::tr!("Skipped — not copied to {}.", shown.name).to_string()) } else { None };
+                    let empty_note =
+                        if choice == Choice::KeepHost && item.there.is_none() { Some(olo_kit::tr!("Skipped. This setting won’t be copied to {}.", shown.name).to_string()) } else { None };
                     div()
                         .w_full()
                         .flex()

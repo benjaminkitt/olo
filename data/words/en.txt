@@ -403,6 +403,36 @@ Agent Screens will update automatically once {} stops. Running screens were not 
 Agent Screens:
 Agent Settings
 Agent Settings on “{}”
+Merge
+Remembered
+Differs
+Same
+Checking “{}”…
+Comparing agent settings…
+Updating “{}”…
+Applying settings…
+Same as this computer
+{}, {} decided
+{} same
+Same as this computer.
+Merge {}
+Skip {}
+Nothing to review
+Settings that exist only on {} are left alone.
+Remember
+Checking differences…
+{} selected:
+Remember choice
+Both versions
+Skipped. This setting won’t be copied to {}.
+Result on {}
+Not on {} yet.
+No remembered choices for this host.
+Forget All
+Remembered choices apply without asking. Forget one to be asked again.
+Remembered ({})
+Changes
+Save Choices
 Agent Settings…
 Agent Tab Titles
 Agent sessions
@@ -1157,6 +1187,14 @@ Chat
 Chat Info
 Check
 Check Again
+{n} remembered choices
+{n} settings checked
+{n} settings differ from this computer
+{n} conflicts
+{n} remembered
+Remember {n} choices
+Remembered {n} new choices
+Updated {n} files
 Check Health
 Check Now
 Check Spelling While Typing

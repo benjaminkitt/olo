@@ -1223,6 +1223,96 @@ Agentinstellingen
 Agent Settings on “{}”
 Agentinstellingen op ‘{}’
 
+Merge
+Samenvoegen
+
+Remembered
+Onthouden
+
+Differs
+Afwijkend
+
+Same
+Gelijk
+
+Checking “{}”…
+‘{}’ controleren…
+
+Comparing agent settings…
+Agentinstellingen vergelijken…
+
+Updating “{}”…
+‘{}’ bijwerken…
+
+Applying settings…
+Instellingen toepassen…
+
+Same as this computer
+Zoals op deze computer
+
+{}, {} decided
+{}, waarvan {} afgehandeld
+
+{} same
+{} gelijk
+
+Same as this computer.
+Zoals op deze computer.
+
+Merge {}
+{} samenvoegen
+
+Skip {}
+{} overslaan
+
+Nothing to review
+Niets te controleren
+
+Settings that exist only on {} are left alone.
+Instellingen die alleen op {} bestaan, blijven ongewijzigd.
+
+Remember
+Onthouden
+
+Checking differences…
+Verschillen controleren…
+
+{} selected:
+{} geselecteerd:
+
+Remember choice
+Keuze onthouden
+
+Both versions
+Beide versies
+
+Skipped. This setting won’t be copied to {}.
+Overgeslagen. Deze instelling wordt niet naar {} gekopieerd.
+
+Result on {}
+Resultaat op {}
+
+Not on {} yet.
+Nog niet op {}.
+
+No remembered choices for this host.
+Geen keuzes onthouden voor deze host.
+
+Forget All
+Alles vergeten
+
+Remembered choices apply without asking. Forget one to be asked again.
+Onthouden keuzes worden zonder vragen toegepast. Vergeet een keuze om de vraag opnieuw te krijgen.
+
+Remembered ({})
+Onthouden ({})
+
+Changes
+Wijzigingen
+
+Save Choices
+Keuzes bewaren
+
 Agent Settings…
 Agentinstellingen…
 
@@ -3496,6 +3586,38 @@ Controleren
 
 Check Again
 Opnieuw controleren
+
+{n} remembered choices
+one: {n} onthouden keuze
+other: {n} onthouden keuzes
+
+{n} settings checked
+one: {n} instelling gecontroleerd
+other: {n} instellingen gecontroleerd
+
+{n} settings differ from this computer
+one: {n} instelling wijkt af van deze computer
+other: {n} instellingen wijken af van deze computer
+
+{n} conflicts
+one: {n} conflict
+other: {n} conflicten
+
+{n} remembered
+one: {n} onthouden
+other: {n} onthouden
+
+Remember {n} choices
+one: {n} keuze onthouden
+other: {n} keuzes onthouden
+
+Remembered {n} new choices
+one: {n} nieuwe keuze onthouden
+other: {n} nieuwe keuzes onthouden
+
+Updated {n} files
+one: {n} bestand bijgewerkt
+other: {n} bestanden bijgewerkt
 
 Check Health
 Integriteit controleren

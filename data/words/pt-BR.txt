@@ -1223,6 +1223,96 @@ Ajustes dos agentes
 Agent Settings on “{}”
 Ajustes dos agentes em “{}”
 
+Merge
+Mesclar
+
+Remembered
+Memorizadas
+
+Differs
+Diferente
+
+Same
+Igual
+
+Checking “{}”…
+Verificando “{}”…
+
+Comparing agent settings…
+Comparando ajustes dos agentes…
+
+Updating “{}”…
+Atualizando “{}”…
+
+Applying settings…
+Aplicando ajustes…
+
+Same as this computer
+Como neste computador
+
+{}, {} decided
+{} · decisões tomadas ({})
+
+{} same
+{} sem alteração
+
+Same as this computer.
+Como neste computador.
+
+Merge {}
+Mesclar {}
+
+Skip {}
+Ignorar {}
+
+Nothing to review
+Nada para revisar
+
+Settings that exist only on {} are left alone.
+Os ajustes que existem apenas em {} não serão alterados.
+
+Remember
+Lembrar
+
+Checking differences…
+Verificando diferenças…
+
+{} selected:
+Seleção ({}):
+
+Remember choice
+Lembrar escolha
+
+Both versions
+Ambas as versões
+
+Skipped. This setting won’t be copied to {}.
+Ignorado. Este ajuste não será copiado para {}.
+
+Result on {}
+Resultado em {}
+
+Not on {} yet.
+Ainda não está em {}.
+
+No remembered choices for this host.
+Nenhuma escolha memorizada para este host.
+
+Forget All
+Esquecer tudo
+
+Remembered choices apply without asking. Forget one to be asked again.
+As escolhas memorizadas são aplicadas sem perguntar. Esqueça uma escolha para que a pergunta volte a aparecer.
+
+Remembered ({})
+Memorizadas ({})
+
+Changes
+Alterações
+
+Save Choices
+Salvar escolhas
+
 Agent Settings…
 Ajustes dos agentes…
 
@@ -3496,6 +3586,38 @@ Verificar
 
 Check Again
 Verificar novamente
+
+{n} remembered choices
+one: {n} escolha memorizada
+other: {n} escolhas memorizadas
+
+{n} settings checked
+one: {n} ajuste verificado
+other: {n} ajustes verificados
+
+{n} settings differ from this computer
+one: {n} ajuste difere do deste computador
+other: {n} ajustes diferem dos deste computador
+
+{n} conflicts
+one: {n} conflito
+other: {n} conflitos
+
+{n} remembered
+one: {n} memorizado
+other: {n} memorizados
+
+Remember {n} choices
+one: Lembrar {n} escolha
+other: Lembrar {n} escolhas
+
+Remembered {n} new choices
+one: {n} nova escolha memorizada
+other: {n} novas escolhas memorizadas
+
+Updated {n} files
+one: {n} arquivo atualizado
+other: {n} arquivos atualizados
 
 Check Health
 Verificar integridade

@@ -1223,6 +1223,96 @@ Impostazioni degli agenti
 Agent Settings on “{}”
 Impostazioni degli agenti su “{}”
 
+Merge
+Unisci
+
+Remembered
+Memorizzate
+
+Differs
+Diverso
+
+Same
+Uguale
+
+Checking “{}”…
+Verifica di “{}”…
+
+Comparing agent settings…
+Confronto delle impostazioni degli agenti…
+
+Updating “{}”…
+Aggiornamento di “{}”…
+
+Applying settings…
+Applicazione delle impostazioni…
+
+Same as this computer
+Come su questo computer
+
+{}, {} decided
+{} · decisioni prese ({})
+
+{} same
+{} invariati
+
+Same as this computer.
+Come su questo computer.
+
+Merge {}
+Unisci {}
+
+Skip {}
+Salta {}
+
+Nothing to review
+Niente da controllare
+
+Settings that exist only on {} are left alone.
+Le impostazioni presenti solo su {} non vengono modificate.
+
+Remember
+Ricorda
+
+Checking differences…
+Verifica delle differenze…
+
+{} selected:
+Selezione ({}):
+
+Remember choice
+Ricorda la scelta
+
+Both versions
+Entrambe le versioni
+
+Skipped. This setting won’t be copied to {}.
+Ignorata. Questa impostazione non verrà copiata su {}.
+
+Result on {}
+Risultato su {}
+
+Not on {} yet.
+Non ancora su {}.
+
+No remembered choices for this host.
+Nessuna scelta memorizzata per questo host.
+
+Forget All
+Dimentica tutto
+
+Remembered choices apply without asking. Forget one to be asked again.
+Le scelte memorizzate si applicano senza conferma. Dimentica una scelta per ricevere di nuovo la domanda.
+
+Remembered ({})
+Memorizzate ({})
+
+Changes
+Modifiche
+
+Save Choices
+Salva scelte
+
 Agent Settings…
 Impostazioni degli agenti…
 
@@ -3496,6 +3586,38 @@ Controlla
 
 Check Again
 Controlla di nuovo
+
+{n} remembered choices
+one: {n} scelta memorizzata
+other: {n} scelte memorizzate
+
+{n} settings checked
+one: {n} impostazione verificata
+other: {n} impostazioni verificate
+
+{n} settings differ from this computer
+one: {n} impostazione diversa da questo computer
+other: {n} impostazioni diverse da questo computer
+
+{n} conflicts
+one: {n} conflitto
+other: {n} conflitti
+
+{n} remembered
+one: {n} memorizzata
+other: {n} memorizzate
+
+Remember {n} choices
+one: Ricorda {n} scelta
+other: Ricorda {n} scelte
+
+Remembered {n} new choices
+one: {n} nuova scelta memorizzata
+other: {n} nuove scelte memorizzate
+
+Updated {n} files
+one: {n} file aggiornato
+other: {n} file aggiornati
 
 Check Health
 Verifica integrità
