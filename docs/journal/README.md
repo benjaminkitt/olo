@@ -6,6 +6,14 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### Emoji Picker leaves out empty groups
+
+*08:52*
+
+This font can draw a flag symbol but has no flag emoji. The picker shows eight groups. Tab and Shift-Tab move through all eight.
+
+![Emoji Picker leaves out empty groups](2026-12-30/085232-emoji-picker-leaves-out-empty-groups.png)
+
 ### Read Weather’s forecast scale
 
 *08:51*
