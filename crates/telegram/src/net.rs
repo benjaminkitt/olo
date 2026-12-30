@@ -79,6 +79,8 @@ struct Ctx {
     /// The person's changes not yet in Telegram (`outbox`), and what
     /// wakes the task sending them.
     outbox: Mutex<Outbox>,
+    /// Wake the updates stream when there's a route again.
+    route_ready: tokio::sync::Notify,
     outbox_due: tokio::sync::Notify,
     /// How many there were when the sending began (for "3 of 7").
     outbox_total: AtomicI64,
@@ -572,7 +574,7 @@ fn read_moves_on(c: &Chat, up_to: MsgId) -> bool {
 /// chat list read whole is all that's needed.
 const CATCH_UP_SECS: i64 = 6 * 3600;
 
-async fn run(mut from: UnboundedReceiver<Cmd>, sink: Sink) {
+async fn run(from: UnboundedReceiver<Cmd>, sink: Sink) {
     let api = match blocking(account::api).await {
         Ok(Some(api)) => api,
         Ok(None) => {
@@ -600,6 +602,10 @@ async fn run(mut from: UnboundedReceiver<Cmd>, sink: Sink) {
     }
     sink(Event::Status(Status::Connecting));
     let (client, updates) = connect(store.clone(), &api);
+    serve_account(store, client, updates, from, sink).await;
+}
+
+async fn serve_account(store: Arc<Store>, client: Client, updates: tokio::sync::mpsc::Receiver<grammers_session::updates::UpdatesLike>, mut from: UnboundedReceiver<Cmd>, sink: Sink) {
     let ctx = Arc::new(Ctx::new(client, sink.clone(), store.clone()).await);
     ctx.emit_sync(None);
     // The account's own archive settings, for the log: Telegram archives
@@ -618,17 +624,7 @@ async fn run(mut from: UnboundedReceiver<Cmd>, sink: Sink) {
             }
         });
     }
-    // A network again (a change, or one back): what's waiting to go, now.
-    olo_net::on_change({
-        let ctx = Arc::downgrade(&ctx);
-        move || {
-            if olo_net::online()
-                && let Some(ctx) = ctx.upgrade()
-            {
-                ctx.outbox_due.notify_one();
-            }
-        }
-    });
+    ctx.watch_network();
     // Chats' states as Telegram has them now, for those updates changed.
     {
         let ctx = ctx.clone();
@@ -676,10 +672,34 @@ async fn run(mut from: UnboundedReceiver<Cmd>, sink: Sink) {
             }
         });
     }
-    // Who we are, retried until Telegram answers.
-    let mut wait = 1;
+    // Preserve command order until Telegram identifies the account.
+    // A sign-out or a closed window can't depend on that reply.
+    let mut early = VecDeque::new();
+    let mut wait = 0;
     loop {
-        match ctx.client.get_me().await {
+        let delay = Duration::from_secs(wait);
+        let attempt = async {
+            if !delay.is_zero() {
+                tokio::time::sleep(delay).await;
+            }
+            ctx.client.get_me().await
+        };
+        tokio::pin!(attempt);
+        let answer = loop {
+            tokio::select! {
+                reply = &mut attempt => break reply,
+                cmd = from.recv() => match cmd {
+                    None => return,
+                    Some(Cmd::SignOut) => {
+                        if ctx.sign_out().await {
+                            return;
+                        }
+                    }
+                    Some(cmd) => early.push_back(cmd),
+                }
+            }
+        };
+        match answer {
             Ok(user) => {
                 let u = &user.raw;
                 ctx.remember_users(std::slice::from_ref(u)).await;
@@ -698,8 +718,7 @@ async fn run(mut from: UnboundedReceiver<Cmd>, sink: Sink) {
             }
             Err(e) => {
                 sink(Event::Status(Status::Offline(explain(&e))));
-                tokio::time::sleep(Duration::from_secs(wait)).await;
-                wait = (wait * 2).min(60);
+                wait = (wait * 2).clamp(1, 60);
             }
         }
     }
@@ -783,28 +802,15 @@ async fn run(mut from: UnboundedReceiver<Cmd>, sink: Sink) {
                             tracing::warn!("telegram: the updates' state couldn't be kept: {e}");
                         }
                     }
-                    Err(e) => {
-                        (ctx.sink)(Event::Status(Status::Offline(explain(&e))));
-                        // No network: until there's one (not every 2 s).
-                        if !olo_net::online() {
-                            let _ = tokio::task::spawn_blocking(|| olo_net::wait_online(None, &|| false)).await;
-                        }
-                        tokio::time::sleep(Duration::from_secs(2)).await;
-                        (ctx.sink)(Event::Status(Status::Online));
-                        // Back: the changes waiting go now.
-                        ctx.outbox_due.notify_one();
-                    }
+                    Err(e) => ctx.resume_updates(explain(&e)).await,
                 }
             }
         });
     }
-    while let Some(cmd) = from.recv().await {
+    while let Some(cmd) = if early.is_empty() { from.recv().await } else { early.pop_front() } {
         if matches!(cmd, Cmd::SignOut) {
-            // All tasks on this runtime belong to this account. Once
-            // signed out, stop its update stream and any pending retries.
-            match ctx.handle(cmd).await {
-                Ok(()) => return,
-                Err(e) => ctx.emit(Event::Error(e)),
+            if ctx.sign_out().await {
+                return;
             }
             continue;
         }
@@ -849,6 +855,45 @@ fn safe_name(name: &str) -> String {
 }
 
 impl Ctx {
+    /// Only a successful sign-out ends the account's runtime.
+    async fn sign_out(&self) -> bool {
+        match self.handle(Cmd::SignOut).await {
+            Ok(()) => true,
+            Err(e) => {
+                self.emit(Event::Error(e));
+                false
+            }
+        }
+    }
+
+    fn watch_network(self: &Arc<Self>) {
+        let ctx = Arc::downgrade(self);
+        olo_net::on_change(move || {
+            if olo_net::online()
+                && let Some(ctx) = ctx.upgrade()
+            {
+                ctx.route_ready.notify_one();
+                ctx.outbox_due.notify_one();
+            }
+        });
+    }
+
+    async fn resume_updates(&self, why: String) {
+        self.emit(Event::Status(Status::Offline(why)));
+        // Sign-out drops this task even if the network never comes back.
+        loop {
+            while !olo_net::online() {
+                self.route_ready.notified().await;
+            }
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            if olo_net::online() {
+                break;
+            }
+        }
+        self.emit(Event::Status(Status::Online));
+        self.outbox_due.notify_one();
+    }
+
     async fn new(client: Client, sink: Sink, store: Arc<Store>) -> Self {
         let owner = store.clone();
         Self {
@@ -867,6 +912,7 @@ impl Ctx {
             confirming: Mutex::new(HashSet::new()),
             confirm_due: tokio::sync::Notify::new(),
             outbox: Mutex::new(blocking(move || owner.hold_cache().map(|_held| Outbox::load()).unwrap_or_default()).await),
+            route_ready: tokio::sync::Notify::new(),
             outbox_due: tokio::sync::Notify::new(),
             outbox_total: AtomicI64::new(0),
             list_whole: std::sync::atomic::AtomicBool::new(false),
@@ -3146,6 +3192,76 @@ mod tests {
 
     fn delete_42() -> tl::enums::Update {
         tl::enums::Update::DeleteMessages(tl::types::UpdateDeleteMessages { messages: vec![42], pts: 2, pts_count: 1 })
+    }
+
+    #[test]
+    fn offline_sign_out_and_close_do_not_wait_for_the_first_account_reply() {
+        account::in_private_account(|_| {
+            olo_net::testing::seed_offline();
+            for sign_out in [true, false] {
+                tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap().block_on(async {
+                    let store = Store::fresh();
+                    store.set_me(Me { id: 7, ..Default::default() });
+                    store.save(true).unwrap();
+                    let pool = SenderPool::with_configuration(store.clone(), 12345, params());
+                    let (send, from) = tokio::sync::mpsc::unbounded_channel();
+                    let (tx, mut events) = tokio::sync::mpsc::unbounded_channel();
+                    let task = tokio::spawn(serve_account(store, Client::new(pool.handle), pool.updates, from, Arc::new(move |e| tx.send(e).unwrap())));
+                    assert!(send.send(Cmd::Chats).is_ok());
+                    let limit = Duration::from_secs(3);
+                    assert!(matches!(tokio::time::timeout(limit, events.recv()).await.unwrap(), Some(Event::Sync { .. })));
+                    if sign_out {
+                        assert!(send.send(Cmd::SignOut).is_ok());
+                        let answer = tokio::time::timeout(limit, events.recv()).await.expect("sign-out waited for Telegram to identify the account");
+                        assert!(matches!(answer, Some(Event::Status(Status::SignedOut))));
+                        drop(pool.runner);
+                    } else {
+                        drop(send);
+                    }
+                    tokio::time::timeout(limit, task).await.expect("the old connection survived its window").unwrap();
+                    assert_eq!(account::signed_in().unwrap().is_none(), sign_out);
+                });
+            }
+        });
+    }
+
+    #[test]
+    fn offline_updates_resume_on_a_new_route_and_release_the_backend_on_sign_out() {
+        account::in_private_account(|_| {
+            olo_net::testing::seed_offline();
+            let (tx, events) = std::sync::mpsc::channel();
+            let (stop, sign_out) = tokio::sync::oneshot::channel();
+            let (done, closed) = std::sync::mpsc::channel();
+            let worker = std::thread::spawn(move || {
+                tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap().block_on(async {
+                    let store = Store::fresh();
+                    store.save(true).unwrap();
+                    let pool = SenderPool::with_configuration(store.clone(), 12345, params());
+                    drop(pool.runner);
+                    let ctx = Arc::new(Ctx::new(Client::new(pool.handle), Arc::new(move |e| tx.send(e).unwrap()), store).await);
+                    ctx.watch_network();
+                    ctx.resume_updates("First interruption".into()).await;
+                    olo_net::pretend_change(false, None);
+                    let updates = ctx.clone();
+                    tokio::spawn(async move { updates.resume_updates("Second interruption".into()).await });
+                    ctx.handle(sign_out.await.unwrap()).await.unwrap();
+                });
+                let _ = done.send(());
+            });
+            let next = || events.recv_timeout(Duration::from_secs(5)).expect("the backend stopped reporting status");
+            assert!(matches!(next(), Event::Status(Status::Offline(_))));
+            olo_net::pretend_change(true, None);
+            assert!(matches!(next(), Event::Status(Status::Online)));
+            assert!(matches!(next(), Event::Status(Status::Offline(_))));
+            assert!(stop.send(Cmd::SignOut).is_ok());
+            assert!(matches!(next(), Event::Status(Status::SignedOut)));
+            let finished = closed.recv_timeout(Duration::from_secs(3));
+            if finished.is_err() {
+                olo_net::pretend_change(true, None);
+            }
+            finished.expect("sign-out left the backend waiting for a network");
+            worker.join().unwrap();
+        });
     }
 
     #[test]

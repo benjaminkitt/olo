@@ -103,6 +103,8 @@ pub struct Tg {
     view: list::View,
     found: list::Found,
     conv: Option<conv::Conv>,
+    /// A quote or search result whose page we still want.
+    pending_jump: Option<(ChatId, MsgId)>,
     /// The chat list beside the conversation: its width, or put away.
     side: SidePane,
     h24: bool,
@@ -316,6 +318,7 @@ impl Tg {
     }
 
     fn open_chat(&mut self, chat: ChatId, topic: Option<MsgId>, cx: &mut Cx<Self>) {
+        self.pending_jump = None;
         // A voice message being recorded is for the chat it was begun in.
         if self.voice.as_ref().is_some_and(|v| v.chat != chat || v.topic != topic) {
             self.voice_end(false, cx);
@@ -619,6 +622,14 @@ impl Tg {
     }
 
     fn event(&mut self, e: Event, cx: &mut Cx<Self>) {
+        if let Event::Around { chat, id, .. } = &e {
+            // A newer choice may already have been on screen, so the
+            // backend won't have seen another request.
+            if self.pending_jump != Some((*chat, *id)) {
+                return;
+            }
+            self.pending_jump = None;
+        }
         match &e {
             Event::Edited(m) | Event::New(m) | Event::Sent { msg: m, .. } => self.media_changed(m),
             Event::Messages { msgs, .. } | Event::Around { msgs, .. } => {
@@ -841,6 +852,7 @@ impl Tg {
         self.pending_reactions.clear();
         self.store = store::Store::default();
         self.conv = None;
+        self.pending_jump = None;
         self.drafts.clear();
         self.thumbs.clear();
         self.kept.clear();
@@ -879,18 +891,24 @@ impl Tg {
         self.player = Some((*chat, *id, olo_preview::audio::Player::start(&olo_preview::input::Input::file(path))));
     }
 
+    fn jump_to(&mut self, id: MsgId) {
+        let Some(c) = &mut self.conv else { return };
+        let chat = c.chat;
+        if self.store.threads.get(&(chat, None)).is_some_and(|t| t.msgs.contains_key(&id)) {
+            self.pending_jump = None;
+            c.jump = Some(id);
+        } else {
+            c.jump = None;
+            self.pending_jump = Some((chat, id));
+            self.backend.send(Cmd::Around { chat, id });
+        }
+    }
+
     fn hit(&mut self, id: MsgId, hit: bubble::Hit, cx: &mut Cx<Self>) {
         let Some(c) = &mut self.conv else { return };
         let chat = c.chat;
         match hit {
-            bubble::Hit::Reply(r) => {
-                let have = self.store.threads.get(&(chat, None)).is_some_and(|t| t.msgs.contains_key(&r));
-                if have {
-                    c.jump = Some(r);
-                } else {
-                    self.backend.send(Cmd::Around { chat, id: r });
-                }
-            }
+            bubble::Hit::Reply(r) => self.jump_to(r),
             bubble::Hit::Reaction(e) => {
                 let topic = c.topic;
                 self.toggle_reaction(chat, topic, id, e);
@@ -1393,13 +1411,7 @@ impl Tg {
             list::Act::Open(id) => self.open_chat(id, None, cx),
             list::Act::OpenAt(chat, id) => {
                 self.open_chat(chat, None, cx);
-                if self.store.threads.get(&(chat, None)).is_some_and(|t| t.msgs.contains_key(&id)) {
-                    if let Some(c) = &mut self.conv {
-                        c.jump = Some(id);
-                    }
-                } else {
-                    self.backend.send(Cmd::Around { chat, id });
-                }
+                self.jump_to(id);
             }
             list::Act::Command(id, cmd) => self.chat_command(id, &cmd, cx),
         }
@@ -2129,6 +2141,67 @@ struct PickRow {
     pic: Option<std::sync::Arc<olo_kit::RenderImage>>,
 }
 
+#[cfg(test)]
+#[path = "../../../tools/dev/test_child.rs"]
+mod test_child;
+#[cfg(test)]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+#[cfg(test)]
+#[path = "../../../tools/dev/test_invocation.rs"]
+mod test_invocation;
+
+#[test]
+fn a_late_jump_respects_the_last_chosen_message_and_chat() {
+    use olo_kit::lint;
+
+    let thread = std::thread::current();
+    let name = thread.name().unwrap();
+    let invocation = test_invocation::Invocation { marker: "OLO_TG_JUMP_TEST", test: name, args: &["--exact", name, "--nocapture"] };
+    if !invocation.is_child() {
+        let root = test_dir::new("olo-tg-jump-");
+        let dir = root.path();
+        let mut cmd = std::process::Command::new(std::env::current_exe().unwrap());
+        cmd.env_clear().current_dir(dir).env("HOME", dir).env("XDG_RUNTIME_DIR", dir).env("TMPDIR", dir);
+        cmd.env("DBUS_SESSION_BUS_ADDRESS", format!("unix:path={}/no-bus", dir.display())).env("OLO_TELEGRAM_DEMO", "1");
+        let mut child = invocation.prepare(&mut cmd).spawn().unwrap();
+        let status = test_child::wait(&mut child, Instant::now() + Duration::from_secs(30));
+        assert!(status.success() && dir.join("finished").is_file(), "{name} in the private folder: {status}");
+        return;
+    }
+    assert_eq!(std::env::var("OLO_TELEGRAM_DEMO").as_deref(), Ok("1"));
+    let _lint = lint::Lint::new();
+    let backend = Backend::start(drop);
+    let check = |expected: MsgId, choose: fn(&mut Tg, &mut Cx<Tg>)| {
+        let backend = backend.clone();
+        let window = olo_kit::open_window(WindowOptions::new("Telegram", 800.0, 380.0), move |cx| Tg::new(backend, Saved::default(), cx));
+        lint::drawn(&window, move |cx| {
+            cx.update_main_view(|tg: &mut Tg, cx| {
+                let row = |id| Message { chat: 7, id, text: format!("Message {id}"), ..Message::default() };
+                tg.store.put_chat(Chat { id: 7, title: "Alex".into(), ..Chat::default() });
+                tg.store.page(7, None, (101..=130).map(row).collect(), false, true);
+                tg.list_act(list::Act::OpenAt(7, 10), cx);
+                choose(tg, cx);
+                tg.event(Event::Around { chat: 7, id: 10, msgs: vec![row(10)], more: false }, cx);
+            })
+            .unwrap();
+        });
+        lint::until_drawn(&window, "the chat to finish scrolling", |tg, _| tg.conv.as_ref().is_some_and(|c| c.jump.is_none()));
+        let visible = lint::drawn(&window, |cx| olo_kit::agent::tree(cx).nodes.into_iter().filter(|n| n.role == "ListItem").filter_map(|n| n.name).collect::<Vec<_>>());
+        window.close();
+        let wanted = format!("Message {expected}");
+        assert!(visible.iter().any(|text| text == &wanted), "expected {wanted}, saw {visible:?}");
+    };
+    check(10, |_, _| {});
+    check(115, |tg, cx| tg.hit(130, bubble::Hit::Reply(115), cx));
+    check(116, |tg, cx| tg.list_act(list::Act::OpenAt(7, 116), cx));
+    check(130, |tg, cx| {
+        tg.list_act(list::Act::Open(8), cx);
+        tg.list_act(list::Act::Open(7), cx);
+    });
+    std::fs::write("finished", []).unwrap();
+}
+
 #[test]
 fn contact_names_line_up_with_initials_and_centre_beside_photos() {
     use olo_kit::lint;
@@ -2537,6 +2610,7 @@ impl Tg {
             view: list::View { folder: restored.folder, ..list::View::default() },
             found: list::Found::default(),
             conv: None,
+            pending_jump: None,
             side: SidePane::new(list::WIDTH, list::MIN_WIDTH).restored(restored.list_width, restored.list_hidden),
             h24: false,
             notes: Notifier::new(proxy, "Telegram", "olo-telegram"),
