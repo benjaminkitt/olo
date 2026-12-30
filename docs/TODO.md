@@ -32671,7 +32671,7 @@ people.
   buffers that the window's first picture uses. Closing one window
   leaves the other windows' requests in order. A reused buffer ID
   no longer points a restarted display at a different object.
-  Zebra Nerd's PR #325 supplied the original fix and three
+  Pull request #325 supplied the original fix and three
   reproductions. All 64 proxy tests passed. In each of five private
   Chromium 159 runs, five windows survived a display server restart
   and all eight responded after three more launches (`0f4fa2014`,
