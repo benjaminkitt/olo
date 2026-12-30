@@ -2034,6 +2034,9 @@ impl MenuPopup {
                 if self.parent_menu.is_some() && !e.is_held && !e.keystroke.modifiers.modified() {
                     self.close_sub(cx);
                     cx.close_submenu();
+                } else if self.parent_menu.is_none() && self.bar_root.is_some() && e.keystroke.key == "escape" && !e.is_held && !e.keystroke.modifiers.modified() {
+                    self.close_sub(cx);
+                    cx.close_returning_text();
                 } else {
                     self.close(cx);
                 }
@@ -4083,6 +4086,54 @@ mod tests {
     /// been taken.
     fn asked<V: View, R: Send + 'static>(window: &olo_interface::WindowHandle<V>, f: impl FnOnce(&mut WindowCx) -> R + Send + 'static) -> R {
         crate::lint::on(window, f).expect("the window answers")
+    }
+
+    #[test]
+    fn escape_from_the_bar_returns_typing_only_to_the_original_text_field() {
+        struct Form([olo_interface::Child<crate::widgets::TextField>; 2]);
+
+        impl View for Form {
+            type Message = ();
+
+            fn body(&mut self, cx: &mut Cx<Self>) -> Element {
+                let bar = MenuBar::fixed(cx, vec![Menu::new("Edit").item("Copy", "copy")]);
+                div().size_full().flex().flex_col().child(bar).child(&self.0[0]).child(&self.0[1]).into_element()
+            }
+        }
+        let _lint = crate::lint::Lint::new();
+        let form = crate::open_window(crate::WindowOptions::new("Form", 320., 180.), |cx| {
+            let fields = ["First", "Second"].map(|name| crate::widgets::text_field(cx, |f| f.name(name)));
+            fields[0].focus(cx);
+            Form(fields)
+        });
+        for change in ["none", "field", "menu", "workspace"] {
+            crate::lint::drawn(&form, move |cx| {
+                assert!(focus_menu_bar(cx));
+                let menu = cx.window_state::<Bar>().open.unwrap().1;
+                menu.with(cx, |panel| panel.headless_key("escape")).unwrap().recv_timeout(HANG_GUARD).unwrap();
+                // Another request can arrive between Escape and a letter
+                // already sent to the old popup.
+                let owner = LocalWindow::<Form>::of(cx).handle(cx);
+                match change {
+                    "field" => owner.update(|form, cx| form.0[1].focus(cx)),
+                    "menu" => owner.with(|cx| {
+                        assert!(focus_menu_bar(cx));
+                    }),
+                    "workspace" => cx.headless_suspended(true),
+                    _ => {}
+                }
+                menu.with(cx, |panel| {
+                    for key in ["r->r", "ctrl-a", "backspace"] {
+                        panel.headless_key(key).recv_timeout(HANG_GUARD).unwrap();
+                    }
+                })
+                .unwrap();
+            });
+            let fields = crate::lint::drawn(&form, |cx| cx.update_main_view(|form: &mut Form, cx| form.0.each_ref().map(|f| f.read(cx).text().to_owned())).unwrap());
+            assert_eq!(fields, ["r", ""], "{change}");
+            asked(&form, put_away);
+        }
+        form.close();
     }
 
     #[test]

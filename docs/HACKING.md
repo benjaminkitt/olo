@@ -3119,6 +3119,13 @@ the Book: a worker with progress, a child view, a drawing, a menu.)
   ends, and `cx.captures_keyboard()` whether the window has it now. A
   window that isn't in front hasn't. The keys come as they are pressed:
   ⌘C is Super and C there. See "Keyboard capture".
+* When a shortcut opens or raises a dialog on the same looper, call
+  `LocalWindow::take_queued_keys(cx)` so it receives the keys behind
+  the shortcut. StyledEdit uses this for Find and Replace. On Escape or
+  a successful search, `cx.close_returning_text()` gives the original
+  field any letters already sent to the dialog. The field must still
+  have focus and be visible. Shortcuts, repeats and control keys stay
+  out of the document. Password fields and terminals take no text this way.
 * Activation. A focused app can bring a window forward with recent
   input. It can also pass the token from `cx.activation_token(done)` to
   another app, as when opening a link. Olo apps can ask directly or
@@ -25453,11 +25460,12 @@ is still the one the worker took, and has the worker look again when it
 differs. When the worker can't look at a file that is there (`Err`), or
 the window can't look when the answer arrives, the window becomes
 read-only without an alert and keeps what it knew about the styles.
-After the answer the window does not follow the file while it has
-unsaved changes: two writers of one file are settled for the window, as
-they always were, and its Save replaces what another program wrote
-meanwhile. The stamp a save records is still taken after the write,
-which is left for Save All's `doc::Written`.
+If another window writes the file while this one has edits, StyledEdit
+keeps the draft and its Undo and Redo history. A worker checks the file
+identity. When it differs, Undo can still reach the earlier text, but
+that text no longer counts as saved. Save asks before replacing the
+newer file. Revert to Saved reads it after confirmation. A notification
+for an unchanged file leaves the saved revision alone.
 
 `DocView::may_run` decides whether a command may run now, and
 `DocView::run` asks it first, so a menu, a tool bar and an agent's
@@ -25887,9 +25895,15 @@ as they do here. RTF keeps a picture's description as Word writes it (a
 the Font menu (in submenus titled like a dictionary's guide words) and
 loads a face the first time a style names it, registering it as
 `se:Family:R|B|I|BI` with `style::add_document_font`; until then the UI
-font stands in. Find and Replace are Haiku's windows (case, wrap-around,
-backward, replace all), shared by every document; ⌘G finds again, ⌘H
-finds the selection, ⌘T replaces the same. `save_state` keeps every
+font stands in.
+
+Each document has its own Find and Replace windows. Find Again and
+Replace Same use the last search across documents. Find Selection
+starts a search for the selected text. Return uses the current fields,
+even before the default button redraws. An empty Find field leaves the
+dialog open. Escape closes it.
+
+`save_state` keeps every
 window, with unsaved text and styles, its selection and where it was
 scrolled to (`Editor::view`), through a reload.
 

@@ -96,9 +96,23 @@ pub fn thread_text_system() -> Arc<WindowTextSystem> {
 #[derive(Default)]
 pub(crate) struct Windows {
     map: HashMap<WindowId, Box<WindowCore>>,
-    /// A submenu can leave before its last keystrokes reach the looper.
-    closing_submenus: FxHashMap<WindowId, WindowId>,
+    /// Keys already sent to a window when a shortcut opened its dialog.
+    opening: Option<(WindowId, WindowId)>,
+    /// A popup can close before its last keystrokes reach the looper.
+    closing: FxHashMap<WindowId, KeyReturn>,
     hooked: bool,
+}
+
+#[derive(Clone, Copy)]
+enum KeyReturn {
+    Menu(WindowId),
+    Text(WindowId, TextTarget),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct TextTarget {
+    node: NodeId,
+    handle: Option<u64>,
 }
 
 /// Something to do when the next frame starts.
@@ -119,6 +133,9 @@ pub(crate) struct WindowCore {
     pub(crate) commits: u64,
     /// The window it belongs to (a menu's, a tip's): it closes with it.
     pub(crate) owner: Option<WindowId>,
+    /// The field that had the keyboard when the owner opened this window.
+    owner_text: Option<TextTarget>,
+    in_key_down: bool,
     /// A surface of the desktop's own (a layer's, the lock screen's):
     /// it stays with its display.
     pub(crate) shell: bool,
@@ -464,6 +481,31 @@ impl<V: View> LocalWindow<V> {
         self.with(cx, |window| window.close_window());
     }
 
+    /// Call when a shortcut opens or raises a dialog on the same looper.
+    /// Keys already queued behind the shortcut belong to the dialog.
+    pub fn take_queued_keys(&self, cx: &mut WindowCx) {
+        if !cx.core.in_key_down || cx.core.closed || cx.core.state.hidden {
+            return;
+        }
+        let (from, to) = (cx.core.id, self.id);
+        let Some(windows) = cx.looper.state_mut::<Windows>() else { return };
+        let Some(child) = windows.map.get_mut(&to).filter(|w| w.owner == Some(from) && !w.closed && !w.state.hidden) else { return };
+        child.owner_text = cx.core.focused_text();
+        windows.opening = Some((from, to));
+        // Let the display finish handing over this batch. If the window
+        // manager declines the activation, later typing stays put.
+        let handle = cx.looper.handle();
+        display().post(move |_| {
+            handle.post(move |looper| {
+                if let Some(windows) = looper.state_mut::<Windows>()
+                    && windows.opening == Some((from, to))
+                {
+                    windows.opening = None;
+                }
+            });
+        });
+    }
+
     /// Pass a key already queued for the opener to its new dialog while
     /// the keyboard changes hands. The two windows share one event queue.
     pub fn take_key(&self, cx: &mut WindowCx, event: impl crate::KeyEvent) -> bool {
@@ -608,16 +650,47 @@ pub fn with_window_on<R>(looper: &mut Looper, id: WindowId, f: impl FnOnce(&mut 
 
 /// Hands a window what the display thread sent it.
 pub(crate) fn deliver(looper: &mut Looper, mut id: WindowId, mut event: WindowEvent) {
-    if let WindowEvent::Input(crate::PlatformInput::KeyDown(key), number, false, _) = &mut event
-        && matches!(key.keystroke.key.as_str(), "escape" | "left")
-        && !key.is_held
-        && !key.keystroke.modifiers.modified()
-        && let Some(windows) = looper.state::<Windows>()
+    use crate::PlatformInput as I;
+    if let Some(windows) = looper.state_mut::<Windows>()
+        && (windows.opening.is_some() || !windows.closing.is_empty())
     {
-        while let Some(parent) = windows.closing_submenus.get(&id) {
-            id = *parent;
-            // Each window numbers its own input.
-            *number = 0;
+        match &mut event {
+            WindowEvent::Active(_) | WindowEvent::Input(I::MouseDown(_) | I::CancelPendingKey, ..) | WindowEvent::State(WindowState { hidden: true, .. }) | WindowEvent::Ime(_) => {
+                windows.opening = None;
+                windows.closing.retain(|_, target| matches!(target, KeyReturn::Menu(_)));
+            }
+            WindowEvent::Input(I::KeyDown(_) | I::KeyUp(_), number, ..) => {
+                if let Some((from, to)) = windows.opening
+                    && from == id
+                    && let Some(owner) = windows.map.get_mut(&from)
+                {
+                    // Only the original window can acknowledge this input.
+                    owner.answered = owner.answered.max(*number);
+                    *number = 0;
+                    id = to;
+                }
+            }
+            _ => {}
+        }
+        if let WindowEvent::Input(I::KeyDown(key), number, false, _) = &mut event
+            && !key.is_held
+        {
+            if matches!(key.keystroke.key.as_str(), "escape" | "left") && !key.keystroke.modifiers.modified() {
+                while let Some(KeyReturn::Menu(parent)) = windows.closing.get(&id) {
+                    id = *parent;
+                    *number = 0;
+                }
+            } else if let Some(&KeyReturn::Text(owner, node)) = windows.closing.get(&id)
+                && !key.keystroke.composing
+                && let Some(text) = crate::dispatch::typed_by(&key.keystroke)
+            {
+                with_window(looper, owner, |cx| {
+                    if cx.core.focused_text() == Some(node) {
+                        cx.dispatch_ime(crate::ImeInput::InsertText(text));
+                    }
+                });
+                return;
+            }
         }
     }
     with_window(looper, id, |cx| cx.handle(event));
@@ -789,6 +862,8 @@ impl WindowCore {
             main_view: None,
             commits: 0,
             owner: None,
+            owner_text: None,
+            in_key_down: false,
             shell: false,
             offscreen: false,
             awaits_size: opened.awaits_size,
@@ -961,6 +1036,16 @@ impl WindowCore {
         // (Dropping the view drops the children it owned: they end at
         // the next flush.)
         drop(slot);
+    }
+
+    /// A popup can return ordinary text only to the same visible field.
+    fn focused_text(&self) -> Option<TextTarget> {
+        if self.closed || self.state.hidden || self.pending_focus.is_some() || self.pending_focus_handle.is_some() {
+            return None;
+        }
+        let id = self.focus?;
+        let field = self.nodes.get(id)?.inter.as_ref()?;
+        (!field.disabled && field.text_input.is_some() && field.text_purpose == crate::TextPurpose::Normal && self.is_shown(id)).then_some(TextTarget { node: id, handle: field.focus_handle })
     }
 
     fn node_for_focus(&self, handle: u64) -> Option<NodeId> {
@@ -1695,9 +1780,11 @@ impl<'a> WindowCx<'a> {
                     if !cx.core.closed {
                         crate::platform::taking_input(command);
                         cx.core.input_key = keycode;
+                        cx.core.in_key_down = matches!(input, I::KeyDown(_));
                         cx.dispatch_input(input);
+                        cx.core.in_key_down = false;
                         cx.core.input_key = None;
-                    } else if cx.core.menu && matches!(input, I::KeyDown(_)) {
+                    } else if (cx.core.menu || cx.core.owner_text.is_some()) && matches!(input, I::KeyDown(_)) {
                         // Two keys waited for the same first draw. Let the
                         // window finish closing before going up a level.
                         let id = cx.core.id;
@@ -2895,12 +2982,17 @@ impl<'a> WindowCx<'a> {
             Ok(id) => {
                 let owner = self.core.id;
                 if let Some(windows) = self.looper.state_mut::<Windows>() {
-                    if menu {
-                        // Old keys must leave a replacement submenu alone.
-                        windows.closing_submenus.retain(|_, parent| *parent != owner);
+                    if spec.focus {
+                        // Old keys must leave a replacement popup alone.
+                        windows.opening = None;
+                        windows.closing.retain(|_, target| match target {
+                            KeyReturn::Menu(parent) => *parent != owner,
+                            KeyReturn::Text(..) => false,
+                        });
                     }
                     if let Some(core) = windows.map.get_mut(&id) {
                         core.owner = owned.then_some(owner);
+                        core.owner_text = self.core.focused_text();
                         core.menu = menu;
                     }
                 }
@@ -3836,8 +3928,23 @@ impl<'a> WindowCx<'a> {
         if !windows.map.get(&parent).is_some_and(|owner| owner.menu && !owner.closed) {
             return;
         }
+        self.return_keys(KeyReturn::Menu(parent));
+    }
+
+    /// Close a dialog or a menu from the keyboard. Deliver printable
+    /// characters already sent to it to the field that opened it, if it
+    /// still has focus. Never pass shortcuts, repeats or control keys.
+    pub fn close_returning_text(&mut self) {
+        self.close_window();
+        if let (Some(owner), Some(node)) = (self.core.owner, self.core.owner_text) {
+            self.return_keys(KeyReturn::Text(owner, node));
+        }
+    }
+
+    fn return_keys(&mut self, target: KeyReturn) {
         let id = self.core.id;
-        windows.closing_submenus.insert(id, parent);
+        let Some(windows) = self.looper.state_mut::<Windows>() else { return };
+        windows.closing.insert(id, target);
         // End this turn first so close_surface is already in the display
         // queue. By the time the display posts back, it has sent the last
         // event for that surface and the looper will take those in order.
@@ -3846,7 +3953,7 @@ impl<'a> WindowCx<'a> {
             display().post(move |_| {
                 handle.post(move |looper| {
                     if let Some(windows) = looper.state_mut::<Windows>() {
-                        windows.closing_submenus.remove(&id);
+                        windows.closing.remove(&id);
                     }
                 });
             });

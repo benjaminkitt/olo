@@ -6,6 +6,30 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### Undo after another window saves
+
+*15:22*
+
+Both tabs have the same file open. Undo brings back the draft’s earlier text. Save warns before replacing the newer version on disk.
+
+![Undo after another window saves](2026-12-30/152205-undo-after-another-window-saves.png)
+
+### Replace uses both current fields
+
+*15:22*
+
+Type a search, press Tab and enter a replacement. Return uses the new values even if the button has not redrawn.
+
+![Replace uses both current fields](2026-12-30/152205-replace-uses-both-current-fields.png)
+
+### Keep typing in Find
+
+*15:22*
+
+Opening Find again and selecting its text changes the query. StyledEdit leaves the document alone.
+
+![Keep typing in Find](2026-12-30/152205-keep-typing-in-find.png)
+
 ### See which agents have finished in Fleet
 
 *14:55*

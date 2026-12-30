@@ -1237,7 +1237,7 @@ impl WindowCx<'_> {
 /// What pressing `k` types, if it types: its character, with no modifier
 /// but Shift held (⌘C types nothing; nor do Return, Tab, Escape, the
 /// arrows or Backspace, which have no character of their own).
-fn typed_by(k: &crate::Keystroke) -> Option<String> {
+pub(crate) fn typed_by(k: &crate::Keystroke) -> Option<String> {
     if !k.modifiers.is_subset_of(&crate::Modifiers::shift()) {
         return None;
     }
