@@ -44657,3 +44657,15 @@ Diese Übertragung ist beendet oder hat sich geändert.
 
 Token Manager couldn’t undo this sync. Check which computer has the account before trying again.
 Token Manager konnte die Synchronisierung nicht rückgängig machen. Prüfen Sie vor dem nächsten Versuch, auf welchem Computer sich das Konto befindet.
+
+The selection changed. Close this window and choose the items again.
+Die Auswahl hat sich geändert. Schließen Sie dieses Fenster und wählen Sie die Objekte erneut aus.
+
+The item changed or was removed. Check the list and try again.
+Das Objekt wurde geändert oder entfernt. Prüfen Sie die Liste und versuchen Sie es erneut.
+
+This vault is no longer available. Check the vault list and try again.
+Dieser Tresor ist nicht mehr verfügbar. Prüfen Sie die Tresorliste und versuchen Sie es erneut.
+
+Passwords couldn’t sync these changes because two items have the same ID.
+Passwords konnte diese Änderungen nicht synchronisieren, weil zwei Objekte dieselbe ID haben.

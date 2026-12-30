@@ -210,6 +210,36 @@ pub struct Shares {
 }
 
 impl Shares {
+    /// Track each choice by its item's current ID, starting with the
+    /// original ID. An old choice can outlive its item or account.
+    fn owners(&self, entries: &[Entry]) -> HashMap<String, String> {
+        let screens = self.screens.values().flat_map(|s| s.add.iter().chain(&s.remove));
+        let wanted: HashSet<_> = self.everywhere.iter().chain(screens).map(String::as_str).collect();
+        if wanted.is_empty() {
+            return HashMap::new();
+        }
+        entries.iter().map(|e| &e.item.id).filter(|id| wanted.contains(id.as_str())).map(|id| (id.clone(), id.clone())).collect()
+    }
+
+    /// Keep grants and exclusions only for their original items. A new
+    /// login can take a retired ID even within the same sync.
+    fn follow(&mut self, owners: HashMap<String, String>) {
+        let ids: HashMap<_, _> = owners.into_iter().map(|(current, original)| (original, current)).collect();
+        let keep = |id: &mut String| {
+            let Some(current) = ids.get(id) else { return false };
+            if id != current {
+                id.clone_from(current);
+            }
+            true
+        };
+        self.everywhere.retain_mut(keep);
+        self.screens.retain(|_, screen| {
+            screen.add.retain_mut(keep);
+            screen.remove.retain_mut(keep);
+            !screen.is_empty()
+        });
+    }
+
     /// The items screen `screen` has (None: what every screen has).
     pub fn of(&self, screen: Option<&str>) -> HashSet<String> {
         let mut ids: HashSet<String> = self.everywhere.iter().cloned().collect();
@@ -310,6 +340,10 @@ pub struct Vault {
     /// was opened: the new one by the one it had.
     pub renamed: HashMap<String, String>,
 }
+
+pub const ITEM_CHANGED: &str = "The item changed or was removed. Check the list and try again.";
+pub const VAULT_GONE: &str = "This vault is no longer available. Check the vault list and try again.";
+pub const ID_CONFLICT: &str = "Passwords couldn’t sync these changes because two items have the same ID.";
 
 fn fail(message: impl Into<String>) -> Error {
     Error::Core(message.into())
@@ -648,7 +682,7 @@ impl Vault {
     }
 
     pub fn get(&self, _vault: &str, id: &str) -> Result<Item> {
-        self.entry(id).map(|e| e.item.clone()).ok_or_else(|| fail("The item isn’t there any more."))
+        self.entry(id).map(|e| e.item.clone()).ok_or_else(|| fail(ITEM_CHANGED))
     }
 
     /// Whether an item is in the Archive.
@@ -658,7 +692,7 @@ impl Vault {
 
     pub fn create(&mut self, params: &ItemCreateParams) -> Result<Item> {
         if !self.data.vaults.iter().any(|v| v.id == params.vault_id) {
-            return Err(fail("That vault isn’t there any more."));
+            return Err(fail(VAULT_GONE));
         }
         let mut fields = params.fields.clone();
         onepassword::fields::normalize(&mut fields).map_err(fail)?;
@@ -688,13 +722,13 @@ impl Vault {
     /// Change an item (moving it if its vault changed).
     pub fn put(&mut self, item: &Item) -> Result<Item> {
         if !self.data.vaults.iter().any(|v| v.id == item.vault_id) {
-            return Err(fail("That vault isn’t there any more."));
+            return Err(fail(VAULT_GONE));
         }
         let mut item = item.clone();
         onepassword::fields::normalize(&mut item.fields).map_err(fail)?;
         let item = &item;
         let rev = self.rev();
-        let entry = self.entry_mut(&item.id).ok_or_else(|| fail("The item isn’t there any more."))?;
+        let entry = self.entry_mut(&item.id).ok_or_else(|| fail(ITEM_CHANGED))?;
         let mut moved = None;
         if entry.item.vault_id != item.vault_id
             && let Some(_) = entry.remote.take()
@@ -723,7 +757,7 @@ impl Vault {
 
     pub fn archive(&mut self, _vault: &str, id: &str) -> Result<()> {
         let rev = self.rev();
-        let entry = self.entry_mut(id).ok_or_else(|| fail("The item isn’t there any more."))?;
+        let entry = self.entry_mut(id).ok_or_else(|| fail(ITEM_CHANGED))?;
         entry.state = ItemState::Archived;
         entry.item.updated_at = Utc::now();
         entry.dirty = true;
@@ -759,13 +793,13 @@ impl Vault {
     /// the next sync creates the active copy cleanly.
     pub fn unarchive(&mut self, id: &str) -> Result<(String, Item)> {
         let Some(entry) = self.entry(id) else {
-            return Err(fail("The item isn’t there any more."));
+            return Err(fail(ITEM_CHANGED));
         };
         if entry.state != ItemState::Archived {
             return Err(fail(olo_kit::tr!("“{}” isn’t in the Archive.", entry.item.title)));
         }
         let mut restored = self.unarchive_items(&[id.to_owned()])?;
-        restored.pop().ok_or_else(|| fail("The item isn’t there any more."))
+        restored.pop().ok_or_else(|| fail(ITEM_CHANGED))
     }
 
     /// Restore any archived items in `ids` in one save; returns `(old_id, restored_item)`.
@@ -803,7 +837,7 @@ impl Vault {
     /// are also restored to `Active` (even if `to_vault` is their original vault).
     pub fn move_items(&mut self, ids: &[String], to_vault: &str, unarchive: bool) -> Result<Vec<MovedItem>> {
         if !self.data.vaults.iter().any(|v| v.id == to_vault) {
-            return Err(fail("That vault isn’t there any more."));
+            return Err(fail(VAULT_GONE));
         }
         let mut moved = Vec::new();
         let now = Utc::now();
@@ -845,7 +879,7 @@ impl Vault {
 
     /// Delete an item; it as it was (for Undo, which makes it again).
     pub fn delete(&mut self, _vault: &str, id: &str) -> Result<Item> {
-        let at = self.data.entries.iter().position(|e| e.item.id == id).ok_or_else(|| fail("The item isn’t there any more."))?;
+        let at = self.data.entries.iter().position(|e| e.item.id == id).ok_or_else(|| fail(ITEM_CHANGED))?;
         let entry = self.data.entries.remove(at);
         if entry.remote.is_some() {
             self.data.tombstones.push(Tombstone { vault: entry.item.vault_id.clone(), id: entry.item.id.clone() });
@@ -877,11 +911,11 @@ impl Vault {
     /// and either archive or delete `other_ids`, in a single save.
     pub fn merge_items(&mut self, merged: &Item, primary_id: &str, other_ids: &[String], delete_others: bool) -> Result<MergeOutcome> {
         if !self.data.vaults.iter().any(|v| v.id == merged.vault_id) {
-            return Err(fail("That vault isn’t there any more."));
+            return Err(fail(VAULT_GONE));
         }
         let mut normalized = merged.clone();
         onepassword::fields::normalize(&mut normalized.fields).map_err(fail)?;
-        let pos = self.data.entries.iter().position(|e| e.item.id == primary_id).ok_or_else(|| fail("The primary item isn’t there any more."))?;
+        let pos = self.data.entries.iter().position(|e| e.item.id == primary_id).ok_or_else(|| fail(ITEM_CHANGED))?;
         let primary_before = self.data.entries[pos].item.clone();
         let primary_was_state = self.data.entries[pos].state;
         let primary_old_id = primary_before.id.clone();
@@ -950,9 +984,9 @@ impl Vault {
             match step {
                 crate::undo::Step::RestoreItem { current_id, target, state } => {
                     if !self.data.vaults.iter().any(|v| v.id == target.vault_id) {
-                        return Err(fail("That vault isn’t there any more."));
+                        return Err(fail(VAULT_GONE));
                     }
-                    let pos = self.data.entries.iter().position(|e| &e.item.id == current_id).ok_or_else(|| fail("The item isn’t there any more."))?;
+                    let pos = self.data.entries.iter().position(|e| &e.item.id == current_id).ok_or_else(|| fail(ITEM_CHANGED))?;
                     let before_item = self.data.entries[pos].item.clone();
                     let before_state = self.data.entries[pos].state;
                     let rev = self.rev();
@@ -1016,7 +1050,7 @@ impl Vault {
                 }
                 crate::undo::Step::Move { id, to_vault, state } => {
                     if !self.data.vaults.iter().any(|v| v.id == *to_vault) {
-                        return Err(fail("That vault isn’t there any more."));
+                        return Err(fail(VAULT_GONE));
                     }
                     if let Some(pos) = self.data.entries.iter().position(|e| &e.item.id == id) {
                         let old_vault = self.data.entries[pos].item.vault_id.clone();
@@ -1046,7 +1080,7 @@ impl Vault {
                 }
                 crate::undo::Step::Recreate { item, state } => {
                     if !self.data.vaults.iter().any(|v| v.id == item.vault_id) {
-                        return Err(fail("That vault isn’t there any more."));
+                        return Err(fail(VAULT_GONE));
                     }
                     let mut fields = item.fields.clone();
                     onepassword::fields::normalize(&mut fields).map_err(fail)?;
@@ -1121,7 +1155,7 @@ impl Vault {
         if title.is_empty() {
             return Err(fail("A vault needs a name."));
         }
-        let v = self.data.vaults.iter_mut().find(|v| v.id == id).ok_or_else(|| fail("That vault isn’t there any more."))?;
+        let v = self.data.vaults.iter_mut().find(|v| v.id == id).ok_or_else(|| fail(VAULT_GONE))?;
         v.title = title.to_owned();
         v.description = description.trim().to_owned();
         v.updated_at = Utc::now();
@@ -1132,7 +1166,7 @@ impl Vault {
                 *title = v.title.clone();
                 *description = v.description.clone();
             }
-            Some(VaultChange::Delete { .. }) => return Err(fail("That vault isn’t there any more.")),
+            Some(VaultChange::Delete { .. }) => return Err(fail(VAULT_GONE)),
             None if synced => self.data.vault_changes.push(VaultChange::Edit { id: id.to_owned(), title: v.title.clone(), description: v.description.clone() }),
             None => {}
         }
@@ -1143,7 +1177,7 @@ impl Vault {
     /// Delete vault `id` and every item in it, here now and in 1Password
     /// at the next sync; how many items went.
     pub fn delete_vault(&mut self, id: &str) -> Result<usize> {
-        let v = self.data.vaults.iter().find(|v| v.id == id).cloned().ok_or_else(|| fail("That vault isn’t there any more."))?;
+        let v = self.data.vaults.iter().find(|v| v.id == id).cloned().ok_or_else(|| fail(VAULT_GONE))?;
         if !deletable(&v) {
             return Err(fail(olo_kit::tr!("“{}” can’t be deleted: 1Password keeps it for every account.", v.title)));
         }
@@ -1279,17 +1313,77 @@ impl Vault {
         Ok(())
     }
 
+    /// The store, editor and sharing list address items by ID. Check the
+    /// entire report before modifying even its first entry. A confirmed
+    /// upload frees its local ID for a subsequent fetch in another vault.
+    fn check_sync_ids(&self, changes: &[Change]) -> Result<()> {
+        if !changes.iter().any(|c| matches!(c, Change::Fetched { .. } | Change::Pushed { .. })) {
+            return Ok(());
+        }
+        // A newly assigned ID must be the upload's alone, even when
+        // its receipt is followed by a fetch in the same report.
+        let mut assigned = HashSet::new();
+        for change in changes {
+            if let Change::Pushed { local_id, item, .. } = change
+                && local_id != &item.id
+                && (item.id.is_empty() || !assigned.insert(item.id.as_str()))
+            {
+                return Err(fail(ID_CONFLICT));
+            }
+        }
+        if self.data.tombstones.iter().any(|t| assigned.contains(t.id.as_str())) {
+            return Err(fail(ID_CONFLICT));
+        }
+        let mut items = HashMap::with_capacity(self.data.entries.len());
+        for e in &self.data.entries {
+            let removed_if_gone = e.remote.is_some() && !e.dirty;
+            let local_rev = e.remote.is_none().then_some(e.rev);
+            if assigned.contains(e.item.id.as_str()) || items.insert(e.item.id.as_str(), (e.item.vault_id.as_str(), removed_if_gone, local_rev)).is_some() {
+                return Err(fail(ID_CONFLICT));
+            }
+        }
+        let mut vaults = HashMap::new();
+        for change in changes {
+            match change {
+                Change::VaultMade { local, vault, .. } => {
+                    vaults.insert(local.as_str(), vault.id.as_str());
+                }
+                Change::Gone { id } if items.get(id.as_str()).is_some_and(|(_, remove, _)| *remove) => {
+                    items.remove(id.as_str());
+                }
+                Change::Pushed { local_id, rev, item, .. } if local_id != &item.id => {
+                    if let Some(&(vault, _, local_rev)) = items.get(local_id.as_str()) {
+                        let moved = local_rev.is_some_and(|r| r != *rev) && vaults.get(vault).copied().unwrap_or(vault) != item.vault_id;
+                        if !moved {
+                            items.remove(local_id.as_str());
+                        }
+                    }
+                }
+                Change::Fetched { item, .. } | Change::Pushed { item, .. } => {
+                    if assigned.contains(item.id.as_str()) || items.get(item.id.as_str()).is_some_and(|&(vault, _, _)| vaults.get(vault).copied().unwrap_or(vault) != item.vault_id) {
+                        return Err(fail(ID_CONFLICT));
+                    }
+                    items.entry(&item.id).or_insert((&item.vault_id, true, None));
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
     /// Apply what a sync learned. Returns the ids that changed
     /// (old, new) when ours reached 1Password under new ones.
     pub fn apply(&mut self, changes: Vec<Change>) -> Result<Vec<(String, String)>> {
+        self.check_sync_ids(&changes)?;
+        let mut owners = self.data.shares.owners(&self.data.entries);
         let mut renamed = Vec::new();
         for change in changes {
             match change {
-                Change::Vaults { account, vaults, home } => self.apply_vaults(account, vaults, home),
+                Change::Vaults { account, vaults, home } => self.apply_vaults(account, vaults, home, &mut owners),
                 Change::Listed { vault, content_version } => {
                     self.data.synced.insert(vault, content_version);
                 }
-                Change::Fetched { item, state } => self.apply_fetched(*item, state),
+                Change::Fetched { item, state } => self.apply_fetched(*item, state, &mut owners),
                 Change::FileKept { id, content } => {
                     if let Err(e) = self.keep_file(&id, &content.0) {
                         tracing::warn!("couldn't keep file {id}: {e}");
@@ -1312,17 +1406,36 @@ impl Vault {
                             // Changed here: keep it, as a new item.
                             self.data.entries[at].remote = None;
                         } else {
+                            owners.remove(&id);
                             self.data.entries.remove(at);
                         }
                     }
                 }
                 Change::Pushed { local_id, rev, item, state } => {
                     let remote = Remote { version: item.version, updated_at: item.updated_at, state };
-                    if local_id != item.id {
-                        renamed.push((local_id.clone(), item.id.clone()));
-                        self.renamed.insert(local_id.clone(), item.id.clone());
+                    // A move before the first upload finishes keeps the
+                    // local ID. Leave it pending in the chosen vault. Only
+                    // the confirmed upload in a known vault can be offered
+                    // for deletion at the next review.
+                    if local_id != item.id && self.entry(&local_id).is_some_and(|e| e.remote.is_none() && e.rev != rev && e.item.vault_id != item.vault_id) {
+                        if self.data.vault_account.contains_key(&item.vault_id) {
+                            self.data.tombstones.push(Tombstone { vault: item.vault_id.clone(), id: item.id.clone() });
+                        }
+                        continue;
                     }
-                    match self.entry_mut(&local_id) {
+                    let entry = self.entry_mut(&local_id);
+                    // A receipt for a previously synced item can also
+                    // arrive as a download matching a pending edit.
+                    if local_id == item.id && entry.as_ref().is_some_and(|e| e.remote.is_some() && e.item.created_at != item.created_at) {
+                        owners.remove(&local_id);
+                    }
+                    if local_id != item.id && entry.is_some() {
+                        if let Some(original) = owners.remove(&local_id) {
+                            owners.insert(item.id.clone(), original);
+                        }
+                        renamed.push((local_id.clone(), item.id.clone()));
+                    }
+                    match entry {
                         Some(e) if e.rev == rev => {
                             e.item = *item;
                             e.state = state;
@@ -1353,8 +1466,10 @@ impl Vault {
                 }
             }
         }
+        self.data.shares.follow(owners);
         self.data.last_sync = Some(Utc::now());
         self.save_sync()?;
+        self.renamed.extend(renamed.iter().cloned());
         // (Files no item has any more go: an item gone, or its file taken off.)
         self.prune_files();
         Ok(renamed)
@@ -1366,7 +1481,7 @@ impl Vault {
         vaults.iter().find(|v| v.vault_type == VaultType::Personal).or_else(|| vaults.iter().find(|v| matches!(v.title.as_str(), "Personal" | "Private" | "Employee"))).or(vaults.first())
     }
 
-    fn apply_vaults(&mut self, account: String, mut remote: Vec<VaultOverview>, home: bool) {
+    fn apply_vaults(&mut self, account: String, mut remote: Vec<VaultOverview>, home: bool, owners: &mut HashMap<String, String>) {
         let Some(home_vault) = Self::default_vault(&remote).map(|v| v.id.clone()) else { return };
         // What's still to change in 1Password stays as it is here: a vault
         // made here (to be made there), renamed or described, deleted.
@@ -1387,7 +1502,13 @@ impl Vault {
         // default vault, to be sent. Not a vault made here to be made
         // there: its items go after it.
         let stray = |vault: &str| ours(vault) && !known.contains(vault) && !made.contains(vault);
-        self.data.entries.retain(|e| !stray(&e.item.vault_id) || e.remote.is_none() || e.dirty);
+        self.data.entries.retain(|e| {
+            if stray(&e.item.vault_id) && e.remote.is_some() && !e.dirty {
+                owners.remove(&e.item.id);
+                return false;
+            }
+            true
+        });
         for e in self.data.entries.iter_mut().filter(|e| stray(&e.item.vault_id)) {
             e.item.vault_id = home_vault.clone();
             e.remote = None;
@@ -1433,7 +1554,7 @@ impl Vault {
         self.data.vault_account.insert(id, account);
     }
 
-    fn apply_fetched(&mut self, item: Item, state: ItemState) {
+    fn apply_fetched(&mut self, item: Item, state: ItemState, owners: &mut HashMap<String, String>) {
         let remote = Remote { version: item.version, updated_at: item.updated_at, state };
         let id = item.id.clone();
         let Some(at) = self.data.entries.iter().position(|e| e.item.id == id) else {
@@ -1454,6 +1575,11 @@ impl Vault {
         } else if entry.dirty {
             // Only ours changed; it still goes up.
             return;
+        }
+        // A removal and a replacement can both happen between syncs.
+        // A matching address alone cannot carry a sharing choice over.
+        if self.data.entries[at].item.created_at != item.created_at {
+            owners.remove(&id);
         }
         let rev = self.rev();
         self.data.entries[at] = Entry { item, state, remote: Some(remote), dirty: false, rev };
@@ -1594,6 +1720,171 @@ mod tests {
 
     fn remote_vault(id: &str) -> VaultOverview {
         VaultOverview { id: id.into(), title: "Private".into(), ..local_vault() }
+    }
+
+    fn two_accounts(name: &str) -> (Vault, crate::test_dir::TestDir) {
+        let (mut v, dir) = fresh(name);
+        v.apply(vec![
+            Change::Vaults { account: "one".into(), vaults: vec![remote_vault("v1")], home: true },
+            Change::Vaults { account: "two".into(), vaults: vec![remote_vault("w1")], home: false },
+            Change::Fetched { item: Box::new(theirs("taken", 1)), state: ItemState::Active },
+        ])
+        .unwrap();
+        (v, dir)
+    }
+
+    #[test]
+    fn reused_id_in_a_second_account_does_not_replace_a_clean_login() {
+        let (mut v, dir) = two_accounts("fetch-collision");
+        let other = Item { title: "Second".into(), vault_id: "w1".into(), ..theirs("taken", 2) };
+        let result = v.apply(vec![Change::Fetched { item: Box::new(theirs("added", 1)), state: ItemState::Active }, Change::Fetched { item: Box::new(other), state: ItemState::Active }]);
+        assert_eq!(v.get("v1", "taken").unwrap().title, "TAKEN");
+        assert!(result.is_err() && v.get("v1", "added").is_err());
+        drop(v);
+        let v = Vault::open_at(dir.join("passwords.vault"), Some(&dir.join("key"))).unwrap();
+        assert_eq!(v.items("v1")[0].title, "TAKEN");
+        assert!(v.items("w1").is_empty());
+    }
+
+    #[test]
+    fn reused_id_returned_by_an_upload_leaves_both_accounts_intact() {
+        let (mut v, dir) = two_accounts("push-collision");
+        let local = v.create(&ItemCreateParams::new(ItemCategory::Login, "w1", "Second")).unwrap();
+        let rev = v.entry(&local.id).unwrap().rev;
+        let sent = Item { id: "taken".into(), version: 1, ..local.clone() };
+        let result = v.apply(vec![Change::Pushed { local_id: local.id.clone(), rev, item: Box::new(sent), state: ItemState::Active }]);
+        assert_eq!(v.items("w1")[0].id, local.id);
+        assert!(result.is_err());
+        drop(v);
+        let v = Vault::open_at(dir.join("passwords.vault"), Some(&dir.join("key"))).unwrap();
+        assert_eq!(v.get("v1", "taken").unwrap().title, "TAKEN");
+        assert_eq!(v.get("w1", &local.id).unwrap().title, "Second");
+    }
+
+    #[test]
+    fn an_orphaned_share_never_grants_a_replacement_login() {
+        let (mut v, dir) = two_accounts("stale-shares");
+        let chosen = login(&mut v, "Chosen");
+        let private = login(&mut v, "Private");
+        let rev = v.entry(&private.id).unwrap().rev;
+        v.data.shares.everywhere = vec!["taken".into(), "common".into(), "assigned".into()];
+        v.data.shares.screens.insert("agent".into(), ScreenShares { add: vec![chosen.id.clone(), "extra".into()], remove: vec!["taken".into(), "common".into()] });
+        v.save().unwrap();
+        let fetch = |id| Change::Fetched { item: Box::new(Item { vault_id: "w1".into(), ..theirs(id, 1) }), state: ItemState::Active };
+        let sent = Item { id: "assigned".into(), version: 1, ..private.clone() };
+        v.apply(vec![fetch("common"), fetch("extra"), Change::Pushed { local_id: private.id, rev, item: Box::new(sent), state: ItemState::Active }]).unwrap();
+        drop(v);
+        let mut v = Vault::open_at(dir.join("passwords.vault"), Some(&dir.join("key"))).unwrap();
+        assert_eq!(v.items("w1").len(), 2);
+        assert_eq!(v.get("v1", "assigned").unwrap().title, "Private");
+        let screens = dir.join("screens");
+        let mut written = HashMap::new();
+        v.write_copies_in(&screens, &mut written);
+        let titles = |screen| {
+            let copy = Vault::open_shared_in(&screens, screen).unwrap();
+            let mut titles: Vec<_> = copy.data.entries.iter().map(|e| e.item.title.clone()).collect();
+            titles.sort();
+            titles
+        };
+        assert_eq!(titles("other"), ["TAKEN"]);
+        assert_eq!(titles("agent"), ["Chosen"]);
+        assert_eq!(v.data.shares.everywhere, ["taken"]);
+        assert_eq!(v.data.shares.screens["agent"], ScreenShares { add: vec![chosen.id], remove: vec!["taken".into()] });
+
+        // Only a new explicit choice can share the downloaded login.
+        v.data.shares.screens.get_mut("agent").unwrap().add.push("extra".into());
+        v.save().unwrap();
+        v.write_copies_in(&screens, &mut written);
+        assert_eq!(titles("agent"), ["Chosen", "EXTRA"]);
+        assert_eq!(titles("other"), ["TAKEN"]);
+
+        // Losing a whole vault retires its choices as well.
+        v.apply(vec![Change::Vaults { account: "two".into(), vaults: vec![remote_vault("w2")], home: false }]).unwrap();
+        v.write_copies_in(&screens, &mut written);
+        assert_eq!(titles("agent"), ["Chosen"]);
+        assert!(!v.data.shares.of(Some("agent")).contains("extra"));
+    }
+
+    #[test]
+    fn sharing_follows_an_edit_but_not_a_new_login_at_the_same_address() {
+        let (mut v, dir) = two_accounts("replaced-in-place");
+        let screens = dir.join("screens");
+        let mut written = HashMap::new();
+        v.data.shares.everywhere = vec!["taken".into()];
+        let update = |item| Change::Fetched { item: Box::new(item), state: ItemState::Active };
+        let edited = Item { title: "Updated".into(), version: 2, ..v.get("v1", "taken").unwrap() };
+        v.apply(vec![update(edited.clone())]).unwrap();
+        v.write_copies_in(&screens, &mut written);
+        let screen = || Vault::open_shared_in(&screens, "agent").unwrap();
+        assert_eq!(screen().get("v1", "taken").unwrap().title, "Updated");
+
+        // Both the removal and replacement happened between syncs.
+        let replacement = Item { title: "Replacement".into(), created_at: edited.created_at + chrono::Duration::seconds(30), ..edited };
+        v.apply(vec![update(replacement)]).unwrap();
+        v.write_copies_in(&screens, &mut written);
+        assert_eq!(v.get("v1", "taken").unwrap().title, "Replacement");
+        assert!(screen().items("v1").is_empty());
+
+        // A remote copy matching a pending edit is also a sync receipt.
+        v.data.shares.everywhere.push("taken".into());
+        let current = v.get("v1", "taken").unwrap();
+        let received = Item { created_at: current.created_at + chrono::Duration::seconds(30), ..current };
+        let rev = v.entry("taken").unwrap().rev;
+        v.apply(vec![Change::Pushed { local_id: "taken".into(), rev, item: Box::new(received), state: ItemState::Active }]).unwrap();
+        let reopened = Vault::open_at(dir.join("passwords.vault"), Some(&dir.join("key"))).unwrap();
+        assert!(reopened.data.shares.everywhere.is_empty());
+    }
+
+    #[test]
+    fn an_orphaned_share_clears_only_with_the_saved_sync() {
+        let (mut v, dir) = two_accounts("share-rollback");
+        v.data.shares.everywhere = vec!["taken".into()];
+        v.save().unwrap();
+        let changes =
+            || vec![Change::Gone { id: "taken".into() }, Change::Fetched { item: Box::new(Item { vault_id: "w1".into(), title: "New owner".into(), ..theirs("taken", 1) }), state: ItemState::Active }];
+        let saved = dir.join("passwords.vault");
+        let prior = dir.join("prior");
+        std::fs::rename(&saved, &prior).unwrap();
+        std::fs::create_dir(&saved).unwrap();
+        assert!(v.apply(changes()).is_err());
+        std::fs::remove_dir(&saved).unwrap();
+        std::fs::rename(&prior, &saved).unwrap();
+        assert!(v.recover(false).unwrap());
+        assert_eq!(v.get("v1", "taken").unwrap().title, "TAKEN");
+        assert_eq!(v.data.shares.everywhere, ["taken"]);
+        v.apply(changes()).unwrap();
+        drop(v);
+        let reopened = Vault::open_at(saved, Some(&dir.join("key"))).unwrap();
+        assert_eq!(reopened.get("w1", "taken").unwrap().title, "New owner");
+        assert!(reopened.data.shares.everywhere.is_empty());
+    }
+
+    #[test]
+    fn reused_id_does_not_grant_the_new_login_to_an_agent_screen() {
+        let (mut v, dir) = two_accounts("rename-shares");
+        let common = login(&mut v, "Tickets");
+        let chosen = login(&mut v, "Travel");
+        v.data.shares.everywhere = vec![common.id.clone()];
+        v.data.shares.screens.insert("agent".into(), ScreenShares { add: vec![chosen.id.clone()], remove: vec![common.id.clone()] });
+        v.save().unwrap();
+        let mut changes = Vec::new();
+        for (local, new) in [(common, "tickets"), (chosen, "travel")] {
+            let rev = v.entry(&local.id).unwrap().rev;
+            let other = Item { vault_id: "w1".into(), title: "Unrelated".into(), ..theirs(&local.id, 1) };
+            let sent = Item { id: new.into(), version: 1, ..local.clone() };
+            changes.push(Change::Pushed { local_id: local.id, rev, item: Box::new(sent), state: ItemState::Active });
+            changes.push(Change::Fetched { item: Box::new(other), state: ItemState::Active });
+        }
+        v.apply(changes).unwrap();
+        drop(v);
+        let v = Vault::open_at(dir.join("passwords.vault"), Some(&dir.join("key"))).unwrap();
+        let screens = dir.join("screens");
+        v.write_copies_in(&screens, &mut HashMap::new());
+        let titles = |screen| Vault::open_shared_in(&screens, screen).unwrap().items("v1").into_iter().map(|o| o.title).collect::<Vec<_>>();
+        for (screen, allowed) in [("other", "Tickets"), ("agent", "Travel")] {
+            assert!(Vault::open_shared_in(&screens, screen).unwrap().items("w1").is_empty(), "the other account reached {screen}");
+            assert_eq!(titles(screen), [allowed]);
+        }
     }
 
     /// Shared with agent screens: every screen's copy has what every
@@ -1815,6 +2106,41 @@ mod tests {
     }
 
     #[test]
+    fn a_first_upload_racing_a_move_keeps_the_chosen_vault() {
+        let (mut v, dir) = fresh("move-race");
+        v.apply(vec![Change::Vaults { account: "one".into(), vaults: vec![remote_vault("v1"), remote_vault("v2")], home: true }]).unwrap();
+        let local = login(&mut v, "Tickets");
+        v.data.shares.everywhere.push(local.id.clone());
+        let rev = v.entry(&local.id).unwrap().rev;
+        let sent = Item { id: "uploaded".into(), version: 1, ..local.clone() };
+        v.move_items(std::slice::from_ref(&local.id), "v2", false).unwrap();
+        v.apply(vec![Change::Pushed { local_id: local.id, rev, item: Box::new(sent), state: ItemState::Active }]).unwrap();
+        drop(v);
+        let v = Vault::open_at(dir.join("passwords.vault"), Some(&dir.join("key"))).unwrap();
+        assert!(v.items("v1").is_empty(), "the first upload moved the login back");
+        assert_eq!(v.items("v2")[0].title, "Tickets");
+        let next = v.snapshot("one", true);
+        assert_eq!(next.tombstones, vec![Tombstone { vault: "v1".into(), id: "uploaded".into() }]);
+        assert!(next.entries[0].dirty && next.entries[0].remote.is_none());
+        assert!(v.data.shares.of(None).contains(&next.entries[0].item.id));
+    }
+
+    #[test]
+    fn a_first_upload_racing_a_move_cannot_queue_another_logins_removal() {
+        let (mut v, dir) = two_accounts("ambiguous-move");
+        let local = login(&mut v, "Travel");
+        let rev = v.entry(&local.id).unwrap().rev;
+        v.move_items(std::slice::from_ref(&local.id), "w1", false).unwrap();
+        let sent = Item { id: "taken".into(), version: 1, ..local.clone() };
+        assert!(v.apply(vec![Change::Pushed { local_id: local.id, rev, item: Box::new(sent), state: ItemState::Active }]).is_err());
+        for v in [&v, &Vault::open_at(dir.join("passwords.vault"), Some(&dir.join("key"))).unwrap()] {
+            assert_eq!(v.get("v1", "taken").unwrap().title, "TAKEN");
+            assert_eq!(v.items("w1")[0].title, "Travel");
+            assert!(v.snapshot("one", true).tombstones.is_empty());
+        }
+    }
+
+    #[test]
     fn a_push_racing_an_edit_keeps_the_edit() {
         let (mut v, _dir) = fresh("race");
         v.snapshot("acct", true);
@@ -1831,6 +2157,7 @@ mod tests {
         let e = &v.data.entries[0];
         assert_eq!((e.item.id.as_str(), e.item.title.as_str(), e.dirty), ("rid", "Edited", true));
         assert_eq!(e.remote.as_ref().map(|r| r.version), Some(1));
+        assert!(v.snapshot("acct", true).tombstones.is_empty());
     }
 
     #[test]

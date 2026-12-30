@@ -92,38 +92,36 @@ pub enum Job {
         tag: Option<Tag>,
     },
     ArchiveItems {
-        ids: Vec<String>,
+        targets: Vec<crate::undo::Target>,
         tag: Option<Tag>,
     },
     UnarchiveItems {
-        ids: Vec<String>,
+        targets: Vec<crate::undo::Target>,
         tag: Option<Tag>,
     },
     MoveItems {
-        ids: Vec<String>,
+        targets: Vec<crate::undo::Target>,
         to_vault: String,
         to_title: String,
         unarchive: bool,
         tag: Option<Tag>,
     },
     Delete {
-        vault: String,
-        item: String,
+        target: crate::undo::Target,
         tag: Option<Tag>,
     },
     DeleteItems {
-        ids: Vec<String>,
+        targets: Vec<crate::undo::Target>,
         tag: Option<Tag>,
     },
     MergeItems {
         merged: Box<Item>,
-        primary_id: String,
-        other_ids: Vec<String>,
+        targets: Vec<crate::undo::Target>,
         delete_others: bool,
         tag: Option<Tag>,
     },
     ApplySteps {
-        steps: Vec<crate::undo::Step>,
+        batch: crate::undo::Batch,
         tag: Option<Tag>,
     },
     /// Answer another app (Chrome's extension): `candidates` are the logins
@@ -395,8 +393,17 @@ pub fn socket() -> String {
     std::env::var("OLO_1PASSWORD_SOCKET").unwrap_or_else(|_| onepassword::desktop::SOCKET.into())
 }
 
+// Only translate our own messages. The CLI receives the English errors.
+fn selection_error(e: &Error) -> Option<&'static str> {
+    let Error::Core(text) = e else { return None };
+    [crate::vault::ITEM_CHANGED, crate::vault::VAULT_GONE, crate::vault::ID_CONFLICT].into_iter().find(|s| *s == text.as_str())
+}
+
 /// What to tell the person.
 pub fn describe(e: &Error) -> String {
+    if let Some(message) = selection_error(e) {
+        return olo_kit::words::tr(message).into();
+    }
     match e {
         // (Running, its socket isn't there: the setting is off, as on a
         // new computer.)
@@ -507,7 +514,7 @@ impl Drop for Store {
 
 /// Why `title` wasn't saved, for its editor or for the status line.
 fn not_saved(editor: Option<u64>, title: &str, e: &Error) -> Reply {
-    let message = olo_kit::tr!("Couldn’t save “{}”: {}", title, describe(e));
+    let message = if selection_error(e).is_some() { describe(e) } else { olo_kit::tr!("Couldn’t save “{}”: {}", title, describe(e)) };
     match editor {
         Some(editor) => Reply::NotSaved { editor, message },
         None => Reply::Error(message),
@@ -713,6 +720,7 @@ fn index(v: &Vault) -> HashMap<String, Searchable> {
 
 fn worker(rx: mpsc::Receiver<(u64, Job)>, back: mpsc::Sender<(u64, Job)>, proxy: Proxy, current: Arc<AtomicU64>) {
     let mut vault: Option<Vault> = None;
+    let mut renames = crate::undo::Renames::default();
     let mut generation = 0;
     let mut syncing = false;
     let mut applying = false;
@@ -848,6 +856,7 @@ fn worker(rx: mpsc::Receiver<(u64, Job)>, back: mpsc::Sender<(u64, Job)>, proxy:
                 waiting = None;
                 syncing = false;
                 vault = None;
+                renames = crate::undo::Renames::default();
                 let opened = if matches!(access, Open::Copy) {
                     // Only shared copies and explicit keyfile fixtures lack a password key.
                     if !crate::on_screen() && std::env::var_os("OLO_PASSWORDS_KEYFILE").is_none() {
@@ -922,6 +931,7 @@ fn worker(rx: mpsc::Receiver<(u64, Job)>, back: mpsc::Sender<(u64, Job)>, proxy:
                 reopen = None;
                 session.close(forget);
                 vault = None;
+                renames = crate::undo::Renames::default();
                 continue;
             }
             Job::Reset => {
@@ -935,6 +945,7 @@ fn worker(rx: mpsc::Receiver<(u64, Job)>, back: mpsc::Sender<(u64, Job)>, proxy:
                 let done = v.reset();
                 if done.is_ok() {
                     vault = None;
+                    renames = crate::undo::Renames::default();
                     session = session::Session::default();
                     answered.take();
                 }
@@ -976,7 +987,7 @@ fn worker(rx: mpsc::Receiver<(u64, Job)>, back: mpsc::Sender<(u64, Job)>, proxy:
                 match result {
                     Ok(report) => {
                         let problems = report.problems;
-                        match v.apply(report.changes) {
+                        match renames.apply(v, report.changes) {
                             Ok(renamed) => {
                                 for (old, new) in renamed {
                                     reply(Reply::Renamed { old, new });
@@ -984,7 +995,7 @@ fn worker(rx: mpsc::Receiver<(u64, Job)>, back: mpsc::Sender<(u64, Job)>, proxy:
                                 refresh(v, &reply);
                                 reply(Reply::Sync(SyncState::Done { at: Utc::now(), received: report.received, sent: report.sent, problems, pending: v.pending() }));
                             }
-                            Err(e) => reply(Reply::Sync(SyncState::Failed { message: e.to_string(), pending: v.pending() })),
+                            Err(e) => reply(Reply::Sync(SyncState::Failed { message: describe(&e), pending: v.pending() })),
                         }
                     }
                     Err(message) => reply(Reply::Sync(SyncState::Failed { message, pending: v.pending() })),
@@ -1083,16 +1094,19 @@ fn worker(rx: mpsc::Receiver<(u64, Job)>, back: mpsc::Sender<(u64, Job)>, proxy:
                     }
                 }
             }
-            Job::Create { params, editor, tag } => match v.create(&params) {
-                Ok(i) => {
-                    reply(Reply::Saved { item: Box::new(i), created: true, state: ItemState::Active, editor, tag });
-                    reply(Reply::Index(index(v)));
+            Job::Create { mut params, editor, tag } => {
+                params.vault_id = renames.vault(&params.vault_id).to_owned();
+                match v.create(&params) {
+                    Ok(i) => {
+                        reply(Reply::Saved { item: Box::new(i), created: true, state: ItemState::Active, editor, tag });
+                        reply(Reply::Index(index(v)));
+                    }
+                    Err(e) => reply(not_saved(editor, &params.title, &e)),
                 }
-                Err(e) => reply(not_saved(editor, &params.title, &e)),
-            },
-            Job::Put { base, item, editor, tag } => {
-                let now = match (v.get(&item.vault_id, &item.id), editor) {
-                    (Ok(now), _) => now,
+            }
+            Job::Put { mut base, mut item, editor, tag } => {
+                let now = match (renames.item(v, &crate::undo::Target::from(base.as_ref())), editor) {
+                    (Ok(now), _) => now.clone(),
                     (Err(_), Some(editor)) => {
                         reply(Reply::Stale { editor, now: None });
                         continue;
@@ -1102,6 +1116,10 @@ fn worker(rx: mpsc::Receiver<(u64, Job)>, back: mpsc::Sender<(u64, Job)>, proxy:
                         continue;
                     }
                 };
+                base.id.clone_from(&now.id);
+                base.vault_id.clone_from(&now.vault_id);
+                item.id.clone_from(&now.id);
+                item.vault_id = renames.vault(&item.vault_id).to_owned();
                 let item = match editor {
                     Some(editor) => match crate::edit::merged(&base, &item, &now) {
                         Some(item) => item,
@@ -1126,23 +1144,23 @@ fn worker(rx: mpsc::Receiver<(u64, Job)>, back: mpsc::Sender<(u64, Job)>, proxy:
                     Err(e) => reply(not_saved(editor, &item.title, &e)),
                 }
             }
-            Job::ArchiveItems { ids, tag } => {
+            Job::ArchiveItems { targets, tag } => {
                 let titles: HashMap<String, String> = v.data.entries.iter().map(|e| (e.item.id.clone(), e.item.title.clone())).collect();
-                match v.archive_items(&ids) {
+                match renames.ids(v, &targets).and_then(|ids| v.archive_items(&ids)) {
                     Ok(done) => {
                         let message = match done.as_slice() {
                             [] => String::new(),
                             [one] => olo_kit::tr!("Moved “{}” to the Archive.", titles.get(one).map(String::as_str).unwrap_or("item")),
                             many => olo_kit::words::count(many.len() as u64, "Moved 1 item to the Archive.", "Moved {n} items to the Archive."),
                         };
-                        let inverse = (!done.is_empty()).then(|| crate::undo::Change::Batch(done.iter().cloned().map(crate::undo::Step::Unarchive).collect()));
+                        let inverse = (!done.is_empty()).then(|| crate::undo::Change::batch(v, done.iter().cloned().map(crate::undo::Step::Unarchive).collect()));
                         refresh(v, &reply);
                         reply(Reply::BatchDone { message, select: Vec::new(), inverse, tag, reveal_vault: None });
                     }
                     Err(e) => reply(Reply::Error(describe(&e))),
                 }
             }
-            Job::UnarchiveItems { ids, tag } => match v.unarchive_items(&ids) {
+            Job::UnarchiveItems { targets, tag } => match renames.ids(v, &targets).and_then(|ids| v.unarchive_items(&ids)) {
                 Ok(restored) => {
                     for (old, item) in &restored {
                         if old != &item.id {
@@ -1155,13 +1173,13 @@ fn worker(rx: mpsc::Receiver<(u64, Job)>, back: mpsc::Sender<(u64, Job)>, proxy:
                         many => olo_kit::words::count(many.len() as u64, "Restored 1 item from the Archive.", "Restored {n} items from the Archive."),
                     };
                     let select = restored.iter().map(|(_, i)| i.id.clone()).collect();
-                    let inverse = (!restored.is_empty()).then(|| crate::undo::Change::Batch(restored.iter().map(|(_, i)| crate::undo::Step::Archive(i.id.clone())).collect()));
+                    let inverse = (!restored.is_empty()).then(|| crate::undo::Change::batch(v, restored.iter().map(|(_, i)| crate::undo::Step::Archive(i.id.clone())).collect()));
                     refresh(v, &reply);
                     reply(Reply::BatchDone { message, select, inverse, tag, reveal_vault: None });
                 }
                 Err(e) => reply(Reply::Error(describe(&e))),
             },
-            Job::MoveItems { ids, to_vault, to_title, unarchive, tag } => match v.move_items(&ids, &to_vault, unarchive) {
+            Job::MoveItems { targets, to_vault, to_title, unarchive, tag } => match renames.ids(v, &targets).and_then(|ids| v.move_items(&ids, renames.vault(&to_vault), unarchive)) {
                 Ok(moved) => {
                     for m in &moved {
                         if m.old_id != m.item.id {
@@ -1175,34 +1193,41 @@ fn worker(rx: mpsc::Receiver<(u64, Job)>, back: mpsc::Sender<(u64, Job)>, proxy:
                     };
                     let select = moved.iter().map(|m| m.item.id.clone()).collect();
                     let inverse = (!moved.is_empty())
-                        .then(|| crate::undo::Change::Batch(moved.iter().map(|m| crate::undo::Step::Move { id: m.item.id.clone(), to_vault: m.old_vault.clone(), state: m.old_state }).collect()));
+                        .then(|| crate::undo::Change::batch(v, moved.iter().map(|m| crate::undo::Step::Move { id: m.item.id.clone(), to_vault: m.old_vault.clone(), state: m.old_state }).collect()));
                     refresh(v, &reply);
                     reply(Reply::BatchDone { message, select, inverse, tag, reveal_vault: None });
                 }
                 Err(e) => reply(Reply::Error(describe(&e))),
             },
-            Job::Delete { vault, item, tag } => match v.delete(&vault, &item) {
+            Job::Delete { target, tag } => match renames.item(v, &target).map(|i| (i.vault_id.clone(), i.id.clone())).and_then(|(vault, id)| v.delete(&vault, &id)) {
                 Ok(was) => {
-                    reply(Reply::Deleted { item, was: Some(Box::new(was)), tag });
+                    reply(Reply::Deleted { item: was.id.clone(), was: Some(Box::new(was)), tag });
                     reply(Reply::Index(index(v)));
                 }
                 Err(e) => reply(Reply::Error(describe(&e))),
             },
-            Job::DeleteItems { ids, tag } => match v.delete_items(&ids) {
-                Ok(removed) => {
-                    let message = match removed.as_slice() {
-                        [] => String::new(),
-                        [(one, _)] => olo_kit::tr!("Deleted “{}”.", one.title),
-                        many => olo_kit::words::count(many.len() as u64, "Deleted 1 item.", "Deleted {n} items."),
-                    };
-                    let can_undo = !removed.is_empty() && removed.iter().all(|(i, _)| crate::undo::can_come_back(i));
-                    let inverse = can_undo.then(|| crate::undo::Change::Batch(removed.iter().map(|(i, st)| crate::undo::Step::Recreate { item: Box::new(i.clone()), state: *st }).collect()));
-                    refresh(v, &reply);
-                    reply(Reply::BatchDone { message, select: Vec::new(), inverse, tag, reveal_vault: None });
+            Job::DeleteItems { targets, tag } => {
+                let ids = renames.ids(v, &targets);
+                match ids.and_then(|ids| v.delete_items(&ids)) {
+                    Ok(removed) => {
+                        let message = match removed.as_slice() {
+                            [] => String::new(),
+                            [(one, _)] => olo_kit::tr!("Deleted “{}”.", one.title),
+                            many => olo_kit::words::count(many.len() as u64, "Deleted 1 item.", "Deleted {n} items."),
+                        };
+                        let can_undo = !removed.is_empty() && removed.iter().all(|(i, _)| crate::undo::can_come_back(i));
+                        let inverse = can_undo.then(|| crate::undo::Change::batch(v, removed.iter().map(|(i, st)| crate::undo::Step::Recreate { item: Box::new(i.clone()), state: *st }).collect()));
+                        refresh(v, &reply);
+                        reply(Reply::BatchDone { message, select: Vec::new(), inverse, tag, reveal_vault: None });
+                    }
+                    Err(e) => reply(Reply::Error(describe(&e))),
                 }
-                Err(e) => reply(Reply::Error(describe(&e))),
-            },
-            Job::MergeItems { merged, primary_id, other_ids, delete_others, tag } => match v.merge_items(&merged, &primary_id, &other_ids, delete_others) {
+            }
+            Job::MergeItems { mut merged, targets, delete_others, tag } => match renames.ids(v, &targets).and_then(|ids| {
+                let (primary, others) = ids.split_first().ok_or_else(|| Error::Core(crate::vault::ITEM_CHANGED.into()))?;
+                merged.vault_id = renames.vault(&merged.vault_id).to_owned();
+                v.merge_items(&merged, primary, others, delete_others)
+            }) {
                 Ok(outcome) => {
                     if outcome.primary_old_id != outcome.primary_after.id {
                         reply(Reply::Renamed { old: outcome.primary_old_id.clone(), new: outcome.primary_after.id.clone() });
@@ -1219,7 +1244,7 @@ fn worker(rx: mpsc::Receiver<(u64, Job)>, back: mpsc::Sender<(u64, Job)>, proxy:
                         for (item, st) in &outcome.deleted_others {
                             steps.push(crate::undo::Step::Recreate { item: Box::new(item.clone()), state: *st });
                         }
-                        crate::undo::Change::Batch(steps)
+                        crate::undo::Change::batch(v, steps)
                     });
                     let target_vault = outcome.primary_after.vault_id.clone();
                     let primary_new = outcome.primary_after.id.clone();
@@ -1228,14 +1253,14 @@ fn worker(rx: mpsc::Receiver<(u64, Job)>, back: mpsc::Sender<(u64, Job)>, proxy:
                 }
                 Err(e) => reply(Reply::Error(describe(&e))),
             },
-            Job::ApplySteps { steps, tag } => match v.apply_undo_steps(&steps) {
+            Job::ApplySteps { batch, tag } => match batch.checked(v, &renames).and_then(|steps| v.apply_undo_steps(&steps)) {
                 Ok((inverse_steps, select)) => {
                     let message = match &tag {
                         Some(t) if t.purpose == olo_kit::undo::Purpose::Undo => olo_kit::tr!("Undid {}.", t.name),
                         Some(t) => olo_kit::tr!("Redid {}.", t.name),
                         None => String::new(),
                     };
-                    let inverse = (!inverse_steps.is_empty()).then_some(crate::undo::Change::Batch(inverse_steps));
+                    let inverse = (!inverse_steps.is_empty()).then_some(crate::undo::Change::batch(v, inverse_steps));
                     refresh(v, &reply);
                     reply(Reply::BatchDone { message, select, inverse, tag, reveal_vault: None });
                 }
@@ -1361,7 +1386,7 @@ fn op_change(v: &mut Vault, query: &CliQuery, reply: &impl Fn(Reply)) -> Respons
                 reply(Reply::Renamed { old: old_id, new: item.id.clone() });
             }
             let name = olo_kit::tr!("op’s Restore of “{}”", item.title);
-            let inverse = Some(crate::undo::Change::Batch(vec![crate::undo::Step::Archive(item.id.clone())]));
+            let inverse = Some(crate::undo::Change::batch(v, vec![crate::undo::Step::Archive(item.id.clone())]));
             let message = olo_kit::tr!("op restored “{}” from the Archive.", item.title);
             refresh(v, reply);
             reply(Reply::BatchDone { message, select: Vec::new(), inverse, tag: tag(name, None), reveal_vault: None });
@@ -1391,7 +1416,7 @@ fn apply_plan(plan: Plan, vault: &mut Vault, generation: u64, back: &mpsc::Sende
 }
 
 fn error(e: &Error) -> Response {
-    Response::Error { message: describe(e) }
+    Response::Error { message: selection_error(e).map(str::to_owned).unwrap_or_else(|| describe(e)) }
 }
 
 /// A credit card's fields, as a card form takes them.

@@ -44250,3 +44250,15 @@ This transfer has ended or changed.
 
 Token Manager couldn’t undo this sync. Check which computer has the account before trying again.
 Token Manager でこの同期を元に戻せませんでした。どのコンピューターにアカウントがあるかを確認してから、もう一度お試しください。
+
+The selection changed. Close this window and choose the items again.
+選択内容が変わりました。このウィンドウを閉じて、項目を選び直してください。
+
+The item changed or was removed. Check the list and try again.
+項目が変更または削除されました。一覧を確認してから、もう一度お試しください。
+
+This vault is no longer available. Check the vault list and try again.
+この保管庫は利用できなくなりました。保管庫の一覧を確認してから、もう一度お試しください。
+
+Passwords couldn’t sync these changes because two items have the same ID.
+2 つの項目の ID が同じため、Passwords はこれらの変更を同期できませんでした。

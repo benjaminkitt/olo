@@ -1298,6 +1298,324 @@ fn a_password_or_key_made_for_a_field_goes_only_into_one_that_takes_it() {
     assert!(node(&main, "Save", named("Button", "Save")).enabled);
 }
 
+fn merged_logins() -> Option<(Main, Item)> {
+    let main = start_own(std::thread::current().name().unwrap(), [1000, 700])?;
+    let primary = new_login(&main, "tickets", "one");
+    let old = new_login(&main, "travel", "two");
+    let first = app().details[&primary].clone();
+    let second = app().details[&old].clone();
+    let plan = crate::merge::plan_merge(&first, std::slice::from_ref(&second), &first.vault_id, "Combined");
+    let tag = Some(store::Tag { purpose: olo_kit::undo::Purpose::Do, name: "Merge".into(), before: None });
+    app().store.send(Job::MergeItems { merged: Box::new(plan.merged), targets: vec![undo::Target::from(&first), undo::Target::from(&second)], delete_others: false, tag });
+    until(&main, "the merge", |a| a.history.next_undo().is_some_and(|s| s.name == "Merge"));
+    Some((main, second))
+}
+
+#[test]
+fn undo_of_a_merge_checks_the_last_item_before_changing_the_first() {
+    let Some((main, second)) = merged_logins() else { return };
+    app().store.send(Job::Delete { target: undo::Target::from(&second), tag: None });
+    until(&main, "the secondary item deleted", |a| a.items.len() == 1);
+    app().command("undo");
+    // The next refresh reads back what the store actually kept.
+    app().store.send(Job::SyncDone(Ok(sync::Report { received: 3, ..Default::default() })));
+    until(&main, "the index after Undo", |a| matches!(&a.sync, Some(SyncState::Done { received: 3, .. })));
+    assert_eq!(app().items[0].title, "Combined");
+    assert!(!app().history.can_redo());
+}
+
+#[test]
+fn undo_of_a_merge_leaves_another_vaults_reused_item_id_alone() {
+    undo_after_sync(false);
+}
+
+#[test]
+fn undo_of_a_merge_queued_behind_sync_leaves_the_other_vault_alone() {
+    undo_after_sync(true);
+}
+
+// The other account has its own item under an ID that sync has reassigned.
+fn sync_reusing(mut current: Item, state: ItemState, title: &str) -> Job {
+    let old = current.id.clone();
+    let other = VaultOverview { id: "other".into(), ..app().vaults[0].clone() };
+    let mut unrelated = item(title, ItemCategory::Login, vec![]);
+    unrelated.id = old.clone();
+    unrelated.vault_id = other.id.clone();
+    current.id = "synced-travel".into();
+    let changes = vec![
+        vault::Change::Vaults { account: "another".into(), vaults: vec![other], home: false },
+        vault::Change::Pushed { local_id: old, rev: 0, item: Box::new(current), state },
+        vault::Change::Fetched { item: Box::new(unrelated), state },
+    ];
+    Job::SyncDone(Ok(sync::Report { changes, ..Default::default() }))
+}
+
+fn undo_after_sync(queued: bool) {
+    let Some((main, second)) = merged_logins() else { return };
+    let sync = sync_reusing(second, ItemState::Archived, "Unrelated");
+    let mut a = app();
+    a.store.send(sync);
+    if queued {
+        // Keep the app lock until Undo is queued, before it can receive Renamed.
+        a.command("undo");
+        drop(a);
+    } else {
+        drop(a);
+        until(&main, "the archived items in both vaults", |a| a.items.iter().filter(|i| i.state == ItemState::Archived).count() == 2);
+        app().command("undo");
+    }
+    until(&main, "the merge undone", |a| a.history.can_redo());
+    let archived = || app().items.iter().filter(|i| i.state == ItemState::Archived).map(|i| i.title.clone()).collect::<Vec<_>>();
+    assert_eq!(archived(), ["Unrelated"]);
+    app().command("redo");
+    until(&main, "the merge redone", |a| !a.history.can_redo() && a.items.iter().any(|i| i.title == "Combined"));
+    let mut again = archived();
+    again.sort();
+    assert_eq!(again, ["Unrelated", "travel"]);
+}
+
+#[test]
+fn reused_id_is_not_deleted_by_undo_of_a_new_item() {
+    let Some(main) = start_own(std::thread::current().name().unwrap(), [1000, 700]) else { return };
+    app().command("new:Login");
+    draft(&mut app(), |e| e.title = "travel".into());
+    app().save_editor();
+    until(&main, "the new login saved", |a| a.editor.is_none() && a.history.can_undo());
+    let current = app().details.values().find(|i| i.title == "travel").unwrap().clone();
+    let sync = sync_reusing(current, ItemState::Active, "Unrelated");
+    let mut a = app();
+    a.store.send(sync);
+    a.command("undo");
+    drop(a);
+    until(&main, "the new login removed", |a| a.history.can_redo());
+    assert_eq!(app().items[0].title, "Unrelated");
+}
+
+#[test]
+fn reused_id_is_not_edited_by_undo_of_a_save() {
+    let Some(main) = start_own(std::thread::current().name().unwrap(), [1000, 700]) else { return };
+    let old = new_login(&main, "travel", "one");
+    edit(&mut app(), &old, |e| e.title = "Tickets".into());
+    app().save_editor();
+    until(&main, "the new title saved", |a| a.editor.is_none());
+    let current = app().details[&old].clone();
+    let sync = sync_reusing(current, ItemState::Active, "Tickets");
+    let mut a = app();
+    a.store.send(sync);
+    a.command("undo");
+    drop(a);
+    until(&main, "the title undone", |a| a.history.can_redo());
+    assert_eq!(app().overview(&old).unwrap().title, "Tickets");
+    assert_eq!(app().overview("synced-travel").unwrap().title, "travel");
+}
+
+#[test]
+fn reused_id_does_not_receive_an_edit_waiting_for_sync() {
+    let Some(main) = start_own(std::thread::current().name().unwrap(), [1000, 700]) else { return };
+    let old = new_login(&main, "travel", "one");
+    let current = app().details[&old].clone();
+    let sync = sync_reusing(current, ItemState::Active, "travel");
+    let mut a = app();
+    edit(&mut a, &old, |e| e.title = "Tickets".into());
+    a.store.send(sync);
+    a.save_editor();
+    drop(a);
+    until(&main, "the edit saved", |a| a.editor.is_none());
+    assert_eq!(app().overview(&old).unwrap().title, "travel");
+    assert_eq!(app().overview("synced-travel").unwrap().title, "Tickets");
+}
+
+#[test]
+fn reused_id_is_not_deleted_by_an_earlier_confirmation() {
+    let Some(main) = start_own(std::thread::current().name().unwrap(), [1000, 700]) else { return };
+    let old = new_login(&main, "travel", "one");
+    let current = app().details[&old].clone();
+    let sync = sync_reusing(current, ItemState::Active, "Unrelated");
+    app().select(Some(old));
+    app().confirm_delete();
+    app().store.send(sync);
+    until(&main, "both accounts in the list", |a| a.items.len() == 2);
+    click_everywhere(named("Button", "Delete"));
+    until(&main, "the confirmed deletion", |a| a.items.len() == 1);
+    assert_eq!(app().items[0].title, "Unrelated");
+}
+
+#[test]
+fn reused_id_keeps_an_open_draft_with_its_first_upload_after_the_server_sets_creation_time() {
+    let Some(main) = start_own(std::thread::current().name().unwrap(), [1000, 700]) else { return };
+    let old = new_login(&main, "travel", "one");
+    let mut current = app().details[&old].clone();
+    edit(&mut app(), &old, |e| e.title = "Tickets".into());
+    current.created_at -= chrono::Duration::seconds(1);
+    let created = current.created_at;
+    let Job::SyncDone(Ok(mut report)) = sync_reusing(current, ItemState::Active, "Unrelated") else { unreachable!() };
+    // The first item reached the server at its first revision. No
+    // later edit has reached the store yet.
+    for change in &mut report.changes {
+        if let vault::Change::Pushed { rev, .. } = change {
+            *rev = 1;
+        }
+    }
+    app().store.send(Job::SyncDone(Ok(report)));
+    until(&main, "the uploaded item in the editor", move |a| {
+        a.overview("synced-travel").is_some_and(|o| o.created_at == created) && a.editor.as_ref().and_then(|e| e.item_id()) == Some("synced-travel")
+    });
+    app().save_editor();
+    app().store.send(Job::SyncDone(Ok(sync::Report { received: 3, ..Default::default() })));
+    until(&main, "the index after Save", |a| matches!(&a.sync, Some(SyncState::Done { received: 3, .. })));
+    assert_eq!(app().overview(&old).unwrap().title, "Unrelated");
+    assert_eq!(app().overview("synced-travel").unwrap().title, "Tickets");
+    assert!(app().editor.is_none());
+}
+
+#[test]
+fn reused_id_is_not_archived_by_an_earlier_selection() {
+    let Some(main) = start_own(std::thread::current().name().unwrap(), [1000, 700]) else { return };
+    let old = new_login(&main, "travel", "one");
+    let current = app().details[&old].clone();
+    let sync = sync_reusing(current, ItemState::Active, "Unrelated");
+    let mut a = app();
+    a.select(Some(old.clone()));
+    a.store.send(sync);
+    a.archive_selected();
+    drop(a);
+    until(&main, "one item archived", |a| a.items.iter().any(|i| i.state == ItemState::Archived));
+    assert_eq!(app().overview(&old).unwrap().state, ItemState::Active);
+    assert_eq!(app().overview("synced-travel").unwrap().state, ItemState::Archived);
+}
+
+#[test]
+fn reused_id_is_not_restored_by_an_earlier_selection() {
+    let Some(main) = start_own(std::thread::current().name().unwrap(), [1000, 700]) else { return };
+    let old = new_login(&main, "travel", "one");
+    let current = app().details[&old].clone();
+    app().archive_selected();
+    until(&main, "the login archived", |a| a.items.iter().any(|i| i.state == ItemState::Archived));
+    let sync = sync_reusing(current, ItemState::Archived, "Unrelated");
+    let mut a = app();
+    a.set_source(Source::Archive);
+    a.select(Some(old));
+    a.store.send(sync);
+    a.unarchive_selected();
+    drop(a);
+    until(&main, "one item restored", |a| a.items.len() == 2 && a.items.iter().any(|i| i.state == ItemState::Active));
+    assert_eq!(app().items.iter().find(|i| i.state == ItemState::Active).unwrap().title, "travel");
+}
+
+#[test]
+fn reused_id_is_not_moved_by_an_earlier_selection() {
+    let Some(main) = start_own(std::thread::current().name().unwrap(), [1000, 700]) else { return };
+    let old = new_login(&main, "travel", "one");
+    let current = app().details[&old].clone();
+    app().store.send(Job::CreateVault { title: "Work".into(), description: String::new() });
+    until(&main, "the destination vault", |a| a.vaults.len() == 2);
+    let sync = sync_reusing(current, ItemState::Active, "Unrelated");
+    let mut a = app();
+    let work = a.vaults.iter().find(|v| v.title == "Work").unwrap().id.clone();
+    a.select(Some(old));
+    a.store.send(sync);
+    a.move_selected_to(&work);
+    drop(a);
+    let dest = work.clone();
+    until(&main, "one item in Work", move |a| a.items.iter().any(|i| i.vault_id == dest));
+    assert_eq!(app().items.iter().find(|i| i.vault_id == work).unwrap().title, "travel");
+}
+
+fn open_merge(one: String, two: String) {
+    let dialog = {
+        let mut a = app();
+        a.select_many(vec![one, two], None);
+        a.open_merge();
+        a.merge_window.clone().unwrap()
+    };
+    assert!(node(&dialog, "the merge preview", named("Button", "Merge 2 Items")).enabled);
+}
+
+#[test]
+fn reused_id_is_not_archived_by_an_earlier_merge() {
+    merge_after_sync(true);
+}
+
+#[test]
+fn reused_id_in_an_open_merge_cannot_replace_the_chosen_login() {
+    merge_after_sync(false);
+}
+
+fn merge_after_sync(queued: bool) {
+    let Some(main) = start_own(std::thread::current().name().unwrap(), [1000, 700]) else { return };
+    let old = new_login(&main, "travel", "one");
+    let primary = new_login(&main, "tickets", "two");
+    let current = app().details[&old].clone();
+    let sync = sync_reusing(current, ItemState::Active, "Unrelated");
+    open_merge(old.clone(), primary);
+    if queued {
+        let held = Held::new();
+        app().store.send(sync);
+        click_everywhere(named("Button", "Merge 2 Items"));
+        until(&main, "the merge submitted", |a| status(a) == "Merging…");
+        held.let_go();
+    } else {
+        app().store.send(sync);
+        app().store.send(Job::GetMany(vec![("other".into(), old.clone())]));
+        until(&main, "the replacement login read", |a| a.details.values().any(|i| i.title == "Unrelated"));
+        click_everywhere(named("Button", "Merge 2 Items"));
+    }
+    until(&main, "one item archived", |a| a.items.iter().any(|i| i.state == ItemState::Archived));
+    assert_eq!(app().overview(&old).unwrap().state, ItemState::Active);
+    assert_eq!(app().overview("synced-travel").unwrap().state, ItemState::Archived);
+}
+
+#[test]
+fn a_merge_with_a_replaced_login_stops_waiting_for_its_details() {
+    let Some(main) = start_own(std::thread::current().name().unwrap(), [1000, 700]) else { return };
+    let vault = |id: &str| VaultOverview { id: id.into(), ..app().vaults[0].clone() };
+    let fetched = |vault: &str, id: &str, title: &str| {
+        let item = Item { id: id.into(), vault_id: vault.into(), ..item(title, ItemCategory::Login, vec![]) };
+        vault::Change::Fetched { item: Box::new(item), state: ItemState::Active }
+    };
+    let changes = vec![
+        vault::Change::Vaults { account: "one".into(), vaults: vec![vault("own")], home: true },
+        vault::Change::Vaults { account: "two".into(), vaults: vec![vault("other")], home: false },
+        fetched("own", "old", "Travel"),
+        fetched("own", "kept", "Tickets"),
+    ];
+    app().store.send(Job::SyncDone(Ok(sync::Report { changes, ..Default::default() })));
+    app().store.send(Job::GetMany(vec![("own".into(), "old".into()), ("own".into(), "kept".into())]));
+    until(&main, "both original logins", |a| a.details.len() == 2);
+    open_merge("kept".into(), "old".into());
+    let dialog = app().merge_window.clone().unwrap();
+    olo_kit::words::set("de");
+    // Only the primary item is selected for reading. The old ID now
+    // belongs to a different vault whose details have never been read.
+    let changes = vec![vault::Change::Gone { id: "old".into() }, fetched("other", "old", "Unrelated")];
+    app().store.send(Job::SyncDone(Ok(sync::Report { changes, ..Default::default() })));
+    until(&main, "the replacement login listed", |a| a.overview("old").is_some_and(|o| o.vault_id == "other") && !a.details.contains_key("old"));
+    node(&dialog, "Merge disabled", |n| named("Button", "2 Objekte zusammenführen")(n) && !n.enabled);
+    let labels: Vec<_> = nodes(&dialog, |_| true).into_iter().filter_map(|n| n.name).collect();
+    assert!(labels.iter().any(|s| s.contains("wählen Sie die Objekte erneut aus")), "{labels:?}");
+}
+
+#[test]
+fn a_merge_keeps_its_destination_when_sync_reorders_the_vaults() {
+    let Some(main) = start_own(std::thread::current().name().unwrap(), [1000, 700]) else { return };
+    let one = new_login(&main, "travel", "one");
+    let two = new_login(&main, "tickets", "two");
+    let own = app().vaults[0].id.clone();
+    app().store.send(Job::CreateVault { title: "Shared".into(), description: String::new() });
+    until(&main, "another vault", |a| a.vaults.len() == 2);
+    open_merge(one, two);
+    {
+        let mut a = app();
+        let (mut vaults, accounts) = (a.vaults.clone(), a.vault_accounts.clone());
+        vaults.reverse();
+        a.apply_reply(Reply::Vaults { vaults, accounts, renamed: HashMap::new() });
+        a.changed();
+    }
+    click_everywhere(named("Button", "Merge 2 Items"));
+    until(&main, "the merge", |a| a.items.iter().any(|i| i.state == ItemState::Archived));
+    assert_eq!(app().items.iter().find(|i| i.state == ItemState::Active).unwrap().vault_id, own);
+}
+
 /// (Faults: Undo of a Save put back what had been cleared or taken out of
 /// the item since; after one that moved the item, it said the item wasn't
 /// there.)
@@ -1719,7 +2037,7 @@ fn a_draft_stays_when_its_item_is_archived_and_is_saved_there() {
     {
         let mut a = app();
         edit(&mut a, &id, |e| e.notes = "typed".into());
-        a.store.send(Job::ArchiveItems { ids: vec![id.clone()], tag: None });
+        a.store.send(Job::ArchiveItems { targets: vec![undo::Target::from(a.overview(&id).unwrap())], tag: None });
     }
     let archived = |a: &Passwords, id: &str| a.overview(id).is_some_and(|o| o.state == ItemState::Archived);
     let of = id.clone();
@@ -1753,7 +2071,8 @@ fn a_secret_shown_in_one_item_stays_hidden_in_the_next() {
     let two = new_login(&main, "two", "second");
     assert!(hidden("two"), "the login a browser saved is shown");
     show();
-    app().store.send(Job::DeleteItems { ids: vec![two], tag: None });
+    let target = undo::Target::from(app().overview(&two).unwrap());
+    app().store.send(Job::DeleteItems { targets: vec![target], tag: None });
     assert!(hidden("one"), "the item selected in place of one deleted is shown");
 }
 

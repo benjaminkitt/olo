@@ -44657,3 +44657,15 @@ This transfer has ended or changed.
 
 Token Manager couldn’t undo this sync. Check which computer has the account before trying again.
 Token Manager इस सिंक को पहले जैसा नहीं कर पाया। फिर से कोशिश करने से पहले जाँचें कि खाता किस कंप्यूटर पर है।
+
+The selection changed. Close this window and choose the items again.
+चयन बदल गया है। यह विंडो बंद करें और आइटम फिर से चुनें।
+
+The item changed or was removed. Check the list and try again.
+आइटम बदल गया है या हटा दिया गया है। सूची जाँचें और फिर से कोशिश करें।
+
+This vault is no longer available. Check the vault list and try again.
+यह तिजोरी अब उपलब्ध नहीं है। तिजोरियों की सूची जाँचें और फिर से कोशिश करें।
+
+Passwords couldn’t sync these changes because two items have the same ID.
+दो आइटम की आईडी एक जैसी है, इसलिए Passwords इन बदलावों को सिंक नहीं कर सका।

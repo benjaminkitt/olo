@@ -44250,3 +44250,15 @@ This transfer has ended or changed.
 
 Token Manager couldn’t undo this sync. Check which computer has the account before trying again.
 Token Manager에서 이 동기화를 되돌리지 못했습니다. 어느 컴퓨터에 계정이 있는지 확인한 후 다시 시도하세요.
+
+The selection changed. Close this window and choose the items again.
+선택 항목이 변경되었습니다. 이 창을 닫고 항목을 다시 선택하세요.
+
+The item changed or was removed. Check the list and try again.
+항목이 변경되었거나 삭제되었습니다. 목록을 확인하고 다시 시도하세요.
+
+This vault is no longer available. Check the vault list and try again.
+이 금고는 더 이상 사용할 수 없습니다. 금고 목록을 확인하고 다시 시도하세요.
+
+Passwords couldn’t sync these changes because two items have the same ID.
+두 항목의 ID가 같아서 Passwords에서 변경 사항을 동기화할 수 없었습니다.

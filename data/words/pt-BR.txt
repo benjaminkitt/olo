@@ -44657,3 +44657,15 @@ Esta transferência terminou ou foi alterada.
 
 Token Manager couldn’t undo this sync. Check which computer has the account before trying again.
 O Token Manager não conseguiu desfazer a sincronização. Confira em qual computador está a conta antes de tentar de novo.
+
+The selection changed. Close this window and choose the items again.
+A seleção mudou. Feche esta janela e escolha os itens novamente.
+
+The item changed or was removed. Check the list and try again.
+O item foi alterado ou removido. Confira a lista e tente novamente.
+
+This vault is no longer available. Check the vault list and try again.
+Este cofre não está mais disponível. Confira a lista de cofres e tente novamente.
+
+Passwords couldn’t sync these changes because two items have the same ID.
+O Passwords não conseguiu sincronizar estas alterações porque dois itens têm o mesmo ID.

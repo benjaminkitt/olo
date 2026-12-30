@@ -14748,3 +14748,7 @@ Token Manager can no longer check whether the provider used a reset credit.
 Update Token Manager on the host before changing accounts.
 This transfer has ended or changed.
 Token Manager couldn’t undo this sync. Check which computer has the account before trying again.
+The selection changed. Close this window and choose the items again.
+The item changed or was removed. Check the list and try again.
+This vault is no longer available. Check the vault list and try again.
+Passwords couldn’t sync these changes because two items have the same ID.

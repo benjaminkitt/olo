@@ -44657,3 +44657,15 @@ Deze overdracht is beëindigd of gewijzigd.
 
 Token Manager couldn’t undo this sync. Check which computer has the account before trying again.
 Token Manager kon de synchronisatie niet ongedaan maken. Controleer op welke computer het account staat voordat je het opnieuw probeert.
+
+The selection changed. Close this window and choose the items again.
+De selectie is gewijzigd. Sluit dit venster en kies de onderdelen opnieuw.
+
+The item changed or was removed. Check the list and try again.
+Het onderdeel is gewijzigd of verwijderd. Controleer de lijst en probeer het opnieuw.
+
+This vault is no longer available. Check the vault list and try again.
+Deze kluis is niet meer beschikbaar. Controleer de lijst met kluizen en probeer het opnieuw.
+
+Passwords couldn’t sync these changes because two items have the same ID.
+Passwords kon deze wijzigingen niet synchroniseren omdat twee onderdelen dezelfde ID hebben.
