@@ -4031,7 +4031,7 @@ Collapse All
 全部收合
 
 Collapse All Pins
-收合所有固定項
+收合所有釘選項目
 
 Collapse Screens
 收合螢幕
@@ -6767,7 +6767,7 @@ Expand All
 全部展開
 
 Expand All Pins
-展開所有固定項
+展開所有釘選項目
 
 Expand Screens
 展開螢幕
@@ -7061,7 +7061,7 @@ Files are being uploaded: wait for them, or stop them, before pasting more.
 正在上傳檔案：請等待完成或停止上傳後再貼上更多。
 
 Files for {}: each is put in its own folder when you press one of this pin’s buttons, and it is told where.
-給 {} 的檔案：按下此固定項的某個按鈕時，每個檔案都會放進它自己的檔案夾，並告訴它位置。
+按下此釘選項目的任一按鈕時，Olo 會將檔案存入代理程式 {} 的檔案夾，並告知它檔案的位置。
 
 Files on a host aren’t changed from here yet.
 暫時還不能從這裡更改主機上的檔案。
@@ -7415,7 +7415,7 @@ For {} · process {}
 已執行 {} · 行程 {}
 
 For {}, sent with this pin’s next press
-給 {}，下次按下此固定項時一併送出
+給 {}，下次按下此釘選項目時一併送出
 
 For {}.
 用於 {}。
@@ -16724,7 +16724,7 @@ Remove Picture
 移除圖片
 
 Remove Pin
-移除固定項
+移除釘選項目
 
 Remove Place
 移除地點
@@ -21026,13 +21026,13 @@ The picture couldn’t be saved to attach it ({}).
 無法儲存圖片以作為附件（{}）。
 
 The pin no longer shows the files you attached. Nothing was sent.
-固定項不再顯示您附加的檔案。未傳送任何內容。
+釘選項目不再顯示您附加的檔案。未傳送任何內容。
 
 The pin stays as it is, and {} can set a command again.
-固定項保持原樣，{} 可以再次設定命令。
+釘選項目保持原樣，{} 可以再次設定命令。
 
 The pin was removed while “{}” was being saved. To stop saving, choose View ▸ Actions ▸ Stop Saving on Agent Pins.
-儲存「{}」時固定項已被移除。若要停止儲存，請在「代理程式釘選」中選擇「檢視」▸「操作」▸「停止儲存」。
+儲存「{}」時釘選項目已被移除。若要停止儲存，請在「代理程式釘選」中選擇「檢視」▸「操作」▸「停止儲存」。
 
 The place search answered {}.
 地點搜尋回應：{}。
@@ -23087,7 +23087,7 @@ Update Olo host helper
 更新 Olo 主機輔助程式
 
 Update Olo on the host to attach files to a pin.
-在主機上更新 Olo 即可向固定項附加檔案。
+在主機上更新 Olo 即可向釘選項目附加檔案。
 
 Update Olo on the host to copy a reference to an item.
 在主機上更新 Olo 即可複製對項目的參照。
@@ -23096,7 +23096,7 @@ Update Olo on the host to mark items read.
 在主機上更新 Olo 即可將項目標為已讀。
 
 Update Olo on the host to place pins.
-在主機上更新 Olo 即可放置固定項。
+在主機上更新 Olo 即可放置釘選項目。
 
 Update Olo on the host to search Activity.
 在主機上更新 Olo 即可搜尋活動。
@@ -23135,7 +23135,7 @@ Update Olo on {}
 在 {} 上更新 Olo
 
 Update Olo on {} to attach files to a pin.
-在 {} 上更新 Olo 即可向固定項附加檔案。
+在 {} 上更新 Olo 即可向釘選項目附加檔案。
 
 Update Olo on {} to change these here.
 在 {} 上更新 Olo 即可在此變更這些設定。
@@ -23153,7 +23153,7 @@ Update Olo on {} to mark items read.
 在 {} 上更新 Olo 即可將項目標為已讀。
 
 Update Olo on {} to place pins.
-在 {} 上更新 Olo 即可放置固定項。
+在 {} 上更新 Olo 即可放置釘選項目。
 
 Update Olo on {} to search Activity.
 在 {} 上更新 Olo 即可搜尋活動。
@@ -24158,7 +24158,7 @@ What you attached to “{}” was taken off and sent to nobody: it no longer ask
 您附加到「{}」的內容已移除，未傳送給任何人：它不再要求檔案。
 
 What you attached to “{}” was taken off and sent to nobody: the pin was removed.
-您附加到「{}」的內容已移除，未傳送給任何人：固定項已被移除。
+釘選項目已移除，您附加到「{}」的內容也已一併移除，未傳送給任何人。
 
 What you change applies when you leave Rescue.
 所做更改在離開救援模式時生效。
@@ -25562,7 +25562,7 @@ it is being controlled: it must be handed back first
 它正被控制：須先交還
 
 it is bigger than a pin’s picture can be
-超出了固定項圖片允許的大小
+超出了釘選項目圖片允許的大小
 
 it is bigger than an inline preview allows
 超出內嵌預覽允許的大小
@@ -25586,7 +25586,7 @@ its address can’t be found (is the computer online?)
 找不到位址（電腦已聯網嗎？）
 
 its bytes aren’t the ones its pin names
-其位元組與固定項所指定的不一致
+其位元組與釘選項目所指定的不一致
 
 its clock as the driver has it, up to {} MHz
 按驅動的頻率設定，最高 {} MHz
@@ -40169,10 +40169,10 @@ Retry Account Change
 重試切換帳戶
 
 Collapse Pin
-收合固定項
+收合釘選項目
 
 Expand Pin
-展開固定項
+展開釘選項目
 
 Collapse Section
 收合節

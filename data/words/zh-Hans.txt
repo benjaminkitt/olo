@@ -4031,7 +4031,7 @@ Collapse All
 全部折叠
 
 Collapse All Pins
-折叠所有固定项
+折叠所有置顶项
 
 Collapse Screens
 折叠屏幕
@@ -6767,7 +6767,7 @@ Expand All
 全部展开
 
 Expand All Pins
-展开所有固定项
+展开所有置顶项
 
 Expand Screens
 展开屏幕
@@ -7061,7 +7061,7 @@ Files are being uploaded: wait for them, or stop them, before pasting more.
 正在上传文件：请等待完成或停止上传后再粘贴更多。
 
 Files for {}: each is put in its own folder when you press one of this pin’s buttons, and it is told where.
-给 {} 的文件：按下此固定项的某个按钮时，每个文件都会放进它自己的文件夹，并告诉它位置。
+按下此置顶项上的任一按钮时，Olo 会将文件存入智能体 {} 的文件夹，并告知它文件的位置。
 
 Files on a host aren’t changed from here yet.
 暂时还不能从这里更改主机上的文件。
@@ -7415,7 +7415,7 @@ For {} · process {}
 已运行 {} · 进程 {}
 
 For {}, sent with this pin’s next press
-给 {}，下次按下此固定项时一并发送
+给 {}，下次按下此置顶项时一并发送
 
 For {}.
 用于 {}。
@@ -16724,7 +16724,7 @@ Remove Picture
 移除图片
 
 Remove Pin
-移除固定项
+移除置顶项
 
 Remove Place
 移除地点
@@ -21026,13 +21026,13 @@ The picture couldn’t be saved to attach it ({}).
 无法保存图片以作为附件（{}）。
 
 The pin no longer shows the files you attached. Nothing was sent.
-固定项不再显示您附加的文件。未发送任何内容。
+置顶项不再显示您附加的文件。未发送任何内容。
 
 The pin stays as it is, and {} can set a command again.
-固定项保持原样，{} 可以再次设置命令。
+置顶项保持原样，{} 可以再次设置命令。
 
 The pin was removed while “{}” was being saved. To stop saving, choose View ▸ Actions ▸ Stop Saving on Agent Pins.
-保存“{}”时固定项已被移除。若要停止保存，请在“智能体置顶”中选取“视图”▸“操作”▸“停止存储”。
+保存“{}”时置顶项已被移除。若要停止保存，请在“智能体置顶”中选取“视图”▸“操作”▸“停止存储”。
 
 The place search answered {}.
 地点搜索响应：{}。
@@ -23087,7 +23087,7 @@ Update Olo host helper
 更新 Olo 主机辅助程序
 
 Update Olo on the host to attach files to a pin.
-在主机上更新 Olo 即可向固定项附加文件。
+在主机上更新 Olo 即可向置顶项附加文件。
 
 Update Olo on the host to copy a reference to an item.
 在主机上更新 Olo 即可复制对项目的引用。
@@ -23096,7 +23096,7 @@ Update Olo on the host to mark items read.
 在主机上更新 Olo 即可将项目标为已读。
 
 Update Olo on the host to place pins.
-在主机上更新 Olo 即可放置固定项。
+在主机上更新 Olo 即可放置置顶项。
 
 Update Olo on the host to search Activity.
 在主机上更新 Olo 即可搜索活动。
@@ -23135,7 +23135,7 @@ Update Olo on {}
 在 {} 上更新 Olo
 
 Update Olo on {} to attach files to a pin.
-在 {} 上更新 Olo 即可向固定项附加文件。
+在 {} 上更新 Olo 即可向置顶项附加文件。
 
 Update Olo on {} to change these here.
 在 {} 上更新 Olo 即可在此更改这些设置。
@@ -23153,7 +23153,7 @@ Update Olo on {} to mark items read.
 在 {} 上更新 Olo 即可将项目标为已读。
 
 Update Olo on {} to place pins.
-在 {} 上更新 Olo 即可放置固定项。
+在 {} 上更新 Olo 即可放置置顶项。
 
 Update Olo on {} to search Activity.
 在 {} 上更新 Olo 即可搜索活动。
@@ -24158,7 +24158,7 @@ What you attached to “{}” was taken off and sent to nobody: it no longer ask
 您附加到“{}”的内容已移除，未发送给任何人：它不再请求文件。
 
 What you attached to “{}” was taken off and sent to nobody: the pin was removed.
-您附加到“{}”的内容已移除，未发送给任何人：固定项已被移除。
+置顶项已移除，您附加到“{}”的内容已一并移除，未发送给任何人。
 
 What you change applies when you leave Rescue.
 所做更改在退出救援模式时生效。
@@ -25562,7 +25562,7 @@ it is being controlled: it must be handed back first
 它正被控制：须先交还
 
 it is bigger than a pin’s picture can be
-超出了固定项图片允许的大小
+超出了置顶项图片允许的大小
 
 it is bigger than an inline preview allows
 超出内联预览允许的大小
@@ -25586,7 +25586,7 @@ its address can’t be found (is the computer online?)
 找不到地址（电脑已联网吗？）
 
 its bytes aren’t the ones its pin names
-其字节与固定项所指定的不一致
+其字节与置顶项所指定的不一致
 
 its clock as the driver has it, up to {} MHz
 按驱动的频率设置，最高 {} MHz
@@ -30413,7 +30413,7 @@ Select a row to see what it is and what can be done.
 选择一行，查看它是什么以及可以做什么。
 
 Settings files
-设置文件
+配置文件
 
 Since the review
 自审阅以来
@@ -40169,10 +40169,10 @@ Retry Account Change
 重试切换账户
 
 Collapse Pin
-折叠固定项
+折叠置顶项
 
 Expand Pin
-展开固定项
+展开置顶项
 
 Collapse Section
 折叠节

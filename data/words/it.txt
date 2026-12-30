@@ -7114,7 +7114,7 @@ Files are being uploaded: wait for them, or stop them, before pasting more.
 È in corso il caricamento di file: attendi che finisca, o fermalo, prima di incollarne altri.
 
 Files for {}: each is put in its own folder when you press one of this pin’s buttons, and it is told where.
-File per {}: quando premi uno dei pulsanti di questo pin, ognuno va nella sua cartella, e gli viene detto dove.
+Quando premi un pulsante di questo pin, Olo salva i file nella cartella dell’agente {} e gli comunica dove trovarli.
 
 Files on a host aren’t changed from here yet.
 I file di un host non si modificano ancora da qui.
@@ -9896,8 +9896,8 @@ Remove the other copy of Rex
 Rimuovi l’altra copia di Rex
 
 Remove the partial files from {n} interrupted downloads.
-one: Viene rimosso ciò che ha lasciato {n} download interrotto.
-other: Viene rimosso ciò che hanno lasciato {n} download interrotti.
+one: Verrà rimosso il file parziale di {n} download interrotto.
+other: Verranno rimossi i file parziali di {n} download interrotti.
 
 Clean pacman’s package cache?
 Pulire la cache dei pacchetti di pacman?
@@ -23236,7 +23236,7 @@ Update Olo on this computer
 Aggiorna Olo su questo computer
 
 Update Olo on this computer to attach files to a pin.
-Aggiorna Olo su questo computer per allegare file a una nota.
+Aggiorna Olo su questo computer per allegare file a un pin.
 
 Update Olo on this computer to change these here.
 Aggiorna Olo su questo computer per modificarle qui.
@@ -23254,7 +23254,7 @@ Update Olo on this computer to mark items read.
 Aggiorna Olo su questo computer per segnare gli elementi come letti.
 
 Update Olo on this computer to place pins.
-Aggiorna Olo su questo computer per posizionare le note.
+Aggiorna Olo su questo computer per posizionare i pin.
 
 Update Olo on this computer to search Activity.
 Aggiorna Olo su questo computer per cercare nell’attività.
@@ -27897,10 +27897,10 @@ fino a {} cd/m², {} su tutto lo schermo
 {} ha cambiato la cartella del progetto «{}» in {}
 
 {} changed the pin “{}”
-{} ha modificato la nota “{}”
+{} ha modificato il pin “{}”
 
 {} changed the pin “{}” {} times
-{} ha modificato la nota “{}” {} volte
+{} ha modificato il pin “{}” {} volte
 
 {} checked · {} passed
 {} controllati · {} corretti
@@ -30737,7 +30737,7 @@ Select a row to see what it is and what can be done.
 Seleziona una riga per vedere cos’è e cosa si può fare.
 
 Settings files
-File di impostazioni
+File di configurazione
 
 Since the review
 Dall’esame
@@ -31067,7 +31067,7 @@ other: {n} sezioni
 {} ha messo in pausa {}
 
 {} pressed “{}” on the pin “{}”
-{} ha premuto “{}” nella nota “{}”
+{} ha premuto “{}” sul pin “{}”
 
 {} removed a reminder of {}’s: {}
 {} ha rimosso un promemoria per {}: {}
@@ -32486,7 +32486,7 @@ Whole hour {} PM
 {} PM
 
 The pin “{}” was changed {} times, last by {}
-La nota “{}” è stata modificata {} volte, l’ultima da {}
+Il pin “{}” è stato modificato {} volte, l’ultima da {}
 
 {} resolved “{}”
 {} ha risolto “{}”
@@ -32495,25 +32495,25 @@ La nota “{}” è stata modificata {} volte, l’ultima da {}
 {} ha riaperto “{}”
 
 {} removed the pin “{}”
-{} ha rimosso la nota “{}”
+{} ha rimosso il pin “{}”
 
 {} gave the pin “{}” to {} and removed the command set by {}
-{} ha ceduto la nota “{}” a {} e rimosso il comando di {}
+{} ha ceduto il pin “{}” a {} e rimosso il comando di {}
 
 {} removed the source of the pin “{}”
-{} ha rimosso la fonte della nota “{}”
+{} ha rimosso la fonte del pin “{}”
 
 {} set the pin “{}” to run “{}” every {} s in {}
-{} ha impostato la nota “{}” per eseguire “{}” ogni {} s in {}
+{} ha impostato il pin “{}” per eseguire “{}” ogni {} s in {}
 
 {} waits for your answer on the pin “{}”
-{} attende la tua risposta sulla nota “{}”
+{} attende la tua risposta sul pin “{}”
 
 {} waits for your approval of the pin “{}”
-{} attende la tua approvazione sulla nota “{}”
+{} attende la tua approvazione del pin “{}”
 
 {} asks you to look at the pin “{}”
-{} ti chiede di controllare la nota “{}”
+{} ti chiede di controllare il pin “{}”
 
 {} asks to use a tool
 {} chiede di usare uno strumento
@@ -32540,7 +32540,7 @@ Controlla con {}
 {} ha inviato un file
 
 {} changed a pin
-{} ha modificato una nota
+{} ha modificato un pin
 
 {} asked for your attention
 {} ha richiesto la tua attenzione
