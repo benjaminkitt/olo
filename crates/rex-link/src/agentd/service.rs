@@ -5518,6 +5518,80 @@ impl Service {
         }
     }
 
+    /// A minder can outlive the helper that wrote its command. Only
+    /// replace Olo's complete, executable template. A local edit, link
+    /// or change of permissions must survive an upgrade untouched.
+    fn refresh_minder_command(&self, id: &str, shared: bool, helper: &str) -> std::io::Result<()> {
+        use olo_rex_link::agents::minder;
+        use std::io::{Read as _, Write as _};
+        use std::os::fd::AsRawFd as _;
+        use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _, PermissionsExt as _};
+        use std::path::Path;
+
+        if !Self::is_safe_child_id(id) {
+            return Ok(());
+        }
+        let directory = |p: PathBuf| std::fs::OpenOptions::new().read(true).custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW).open(p);
+        let held = |d: &std::fs::File| PathBuf::from(format!("/proc/self/fd/{}", d.as_raw_fd()));
+        let owner = std::fs::metadata(&self.paths.dir)?.uid();
+        let minders = directory(self.paths.dir.join("minders"))?;
+        let dir = directory(held(&minders).join(id))?;
+        if minders.metadata()?.uid() != owner || dir.metadata()?.uid() != owner {
+            return Ok(());
+        }
+        let command = held(&dir).join(minder::COMMAND);
+        let read = || -> std::io::Result<Option<(u64, u64, String)>> {
+            let f = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(&command)?;
+            let meta = f.metadata()?;
+            if !meta.is_file() || meta.nlink() != 1 || meta.uid() != owner || meta.mode() & 0o7777 != 0o700 || meta.len() > 16384 {
+                return Ok(None);
+            }
+            let mut text = String::new();
+            f.take(16385).read_to_string(&mut text)?;
+            Ok(Some((meta.dev(), meta.ino(), text)))
+        };
+        let Some(original) = read()? else { return Ok(()) };
+        let Some(quoted) = original.2.lines().find_map(|line| line.strip_prefix("helper='")?.strip_suffix('\'')) else { return Ok(()) };
+        let old = quoted.replace("'\\''", "'");
+        let path = Path::new(&old);
+        if !path.is_absolute() || !path.file_name().and_then(|name| name.to_str()).is_some_and(|name| name == "olo-rex-link" || name.starts_with("olo-rex-link-")) {
+            return Ok(());
+        }
+        let generated = |program: &str| if shared { minder::multi_script(program) } else { minder::script(program, id) };
+        let previous = generated(&old);
+        // Before shared minders, the one-to-one command invoked the
+        // ordinary send client, which also handled local file options.
+        if original.2 != previous && (shared || original.2 != previous.replacen("agent mind-send", "agent send", 1)) {
+            return Ok(());
+        }
+        let current = generated(helper);
+        if current == original.2 {
+            return Ok(());
+        }
+        let temp = held(&dir).join(format!(".mind.{}.tmp", self.incarnation));
+        let mut out = std::fs::OpenOptions::new().write(true).mode(0o700).create_new(true).open(&temp)?;
+        let result = (|| -> std::io::Result<bool> {
+            out.write_all(current.as_bytes())?;
+            out.set_permissions(std::fs::Permissions::from_mode(0o700))?;
+            out.sync_all()?;
+            drop(out);
+            // A helper can be replaced during an upgrade. Check both
+            // ends again before publishing a command the minder may
+            // immediately run.
+            let running = std::fs::metadata("/proc/self/exe")?;
+            let file = std::fs::metadata(helper)?;
+            if (file.dev(), file.ino()) != (running.dev(), running.ino()) || read()?.as_ref() != Some(&original) {
+                return Ok(false);
+            }
+            std::fs::rename(&temp, &command)?;
+            Ok(true)
+        })();
+        if !matches!(result, Ok(true)) {
+            let _ = std::fs::remove_file(&temp);
+        }
+        result.map(|_| ())
+    }
+
     /// What a new service does with what the last one wrote down: each
     /// child whose tab the server still has is watched again, and each
     /// whose tab is confirmed gone has exited (after a restart of the server
@@ -5676,6 +5750,45 @@ impl Service {
             } else {
                 self.lock().live.insert(entry.id.clone(), Live::new());
                 self.exit(&entry.id, None);
+            }
+        }
+        // Only anchored, live registry relationships identify commands
+        // to refresh. A role label does not confer a minder's rights.
+        let commands: Vec<_> = {
+            let st = self.lock();
+            st.reg
+                .entries
+                .iter()
+                .filter(|m| m.exited_at.is_none() && m.host_key == HOST && anchored.contains(&m.id))
+                .filter_map(|m| {
+                    if m.is_shared_minder() {
+                        return Some((m.id.clone(), true));
+                    }
+                    let id = m.minds.as_ref()?;
+                    let worker = st.reg.entries.iter().find(|w| w.id == *id && w.host_key == HOST && w.session_id == m.session_id && w.exited_at.is_none())?;
+                    (!m.shared_minder && anchored.contains(id) && worker.window_id == m.parent_window_id && st.reg.minder_of(id).is_some_and(|owner| owner.id == m.id)).then(|| (id.clone(), false))
+                })
+                .collect()
+        };
+        if !commands.is_empty() {
+            let service = self.clone();
+            let updated = tokio::task::spawn_blocking(move || -> std::io::Result<()> {
+                let exe = std::env::current_exe()?;
+                let Some(helper) = exe.to_str().filter(|s| !s.contains(['\n', '\r'])) else { return Ok(()) };
+                for (id, shared) in commands {
+                    if let Err(e) = service.refresh_minder_command(&id, shared, helper)
+                        && e.kind() != std::io::ErrorKind::NotFound
+                    {
+                        logged!("olo agents: kept the existing minder command for {id}: {e}");
+                    }
+                }
+                Ok(())
+            })
+            .await;
+            match updated {
+                Ok(Ok(())) => {}
+                Ok(Err(e)) => logged!("olo agents: couldn't identify the current helper for minders: {e}"),
+                Err(e) => logged!("olo agents: couldn't update the minder commands: {e}"),
             }
         }
         // Re-arm the empty-minder timer for any live shared minder left
@@ -11085,6 +11198,96 @@ mod box_tests {
             }
         }
         assert!(bad.is_empty(), "incorrect results: {bad:#?}");
+    }
+
+    #[tokio::test]
+    async fn a_recovered_minder_uses_the_current_restricted_helper_only_for_an_unmodified_command() {
+        use olo_rex_link::agents::{AgentCli, minder};
+        use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _, symlink};
+
+        for case in ["legacy", "shared", "custom", "other-program", "disabled", "link", "hardlink", "linked-dir", "unverified", "role-only"] {
+            let mock = spawn_mock_service(
+                "mind-upgrade",
+                Arc::new(move |_, method, _| {
+                    let response = match method {
+                        "session.list" => json!({"sessions":[{"session_id":"sess-1"}]}),
+                        "session.view" if case == "unverified" => json!({"session_id":"sess-1"}),
+                        "session.view" => json!({"session_id":"sess-1","windows":[
+                            {"window_id":"win-lead","layers":[{"blocks":[{"block_id":"blk-lead"}]}]},
+                            {"window_id":"win-sa-worker","layers":[{"blocks":[{"block_id":"blk-sa-worker"}]}]},
+                            {"window_id":"win-sa-m","layers":[{"blocks":[{"block_id":"blk-sa-m"}]}]}
+                        ]}),
+                        _ => json!({}),
+                    };
+                    Box::pin(async move { Ok(response) })
+                }),
+            )
+            .await;
+            let service = &mock.service;
+            let mut worker = test_entry("sa-worker", "worker");
+            let mut minder = test_entry("sa-m", "minder");
+            worker.cli = AgentCli::Command;
+            minder.cli = AgentCli::Command;
+            minder.role = Some("minder".into());
+            let shared = case == "shared";
+            if shared {
+                minder.shared_minder = true;
+                worker.minded_by = Some(minder.id.clone());
+                worker.parent_window_id = minder.window_id.clone();
+            } else if case != "role-only" {
+                minder.minds = Some(worker.id.clone());
+                minder.parent_window_id = worker.window_id.clone();
+            }
+            let dir = service.paths.dir.join("minders").join(if shared { &minder.id } else { &worker.id });
+            if case == "linked-dir" {
+                std::fs::create_dir_all(dir.parent().unwrap()).unwrap();
+                let other = service.paths.dir.join("private-directory");
+                std::fs::create_dir(&other).unwrap();
+                symlink(&other, &dir).unwrap();
+            } else {
+                std::fs::create_dir_all(&dir).unwrap();
+            }
+            let command = dir.join(minder::COMMAND);
+            let old = service.paths.dir.join("previous build's bin").join(if case == "other-program" { "my-wrapper" } else { "olo-rex-link-older" });
+            let old = old.to_str().unwrap();
+            // The one-to-one script before 72a9f9dd3 used ordinary send.
+            let mut original = if shared { minder::multi_script(old) } else { minder::script(old, &worker.id).replacen("agent mind-send", "agent send", 1) };
+            if case == "custom" {
+                original.push_str("# Local rule. Leave this file alone.\n");
+            }
+            if case == "link" {
+                symlink(service.paths.dir.join("private-target"), &command).unwrap();
+            }
+            let mode = if case == "disabled" { 0o600 } else { 0o700 };
+            std::fs::write(&command, &original).unwrap();
+            std::fs::set_permissions(&command, std::fs::Permissions::from_mode(mode)).unwrap();
+            if case == "hardlink" {
+                std::fs::hard_link(&command, dir.join("other-copy")).unwrap();
+            }
+            let before = std::fs::symlink_metadata(&command).unwrap();
+            let mut reg = SubagentRegistry::default();
+            reg.register(worker.clone());
+            reg.register(minder.clone());
+            reg.save_to(&service.paths.registry).unwrap();
+            service.lock().reg = SubagentRegistry::read_from(&service.paths.registry).unwrap();
+            tokio::time::timeout(Duration::from_secs(3), service.reconcile()).await.expect("private minder handover").unwrap();
+
+            let program = std::env::current_exe().unwrap();
+            let helper = program.to_str().unwrap();
+            let expected = match case {
+                "legacy" => minder::script(helper, &worker.id),
+                "shared" => minder::multi_script(helper),
+                _ => {
+                    assert_eq!(before.ino(), std::fs::symlink_metadata(&command).unwrap().ino(), "changed {case}");
+                    original
+                }
+            };
+            assert_eq!(std::fs::read_to_string(&command).unwrap(), expected, "{case}");
+            assert_eq!(std::fs::metadata(&command).unwrap().mode() & 0o777, mode, "{case}");
+            let st = service.lock();
+            let kept = st.reg.entries.iter().find(|e| e.id == minder.id).unwrap();
+            assert_eq!((&kept.minds, kept.shared_minder), (&minder.minds, minder.shared_minder), "{case}");
+        }
     }
 
     /// What a service does at startup with a persisted live child whose
