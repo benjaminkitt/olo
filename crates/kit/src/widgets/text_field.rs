@@ -95,7 +95,9 @@ struct FieldWord {
 impl FieldWord {
     fn set(&mut self, text: SharedString) -> bool {
         if self.source == text && self.source.as_static().is_some() == text.as_static().is_some() {
-            return false;
+            // A parent can set the same key after changing the language.
+            // Refresh the child if its hint or accessible name changed.
+            return self.translated.get().is_some_and(|(_, shown)| self.translation() != Some(shown));
         }
         self.source = text;
         self.translated.set(None);
