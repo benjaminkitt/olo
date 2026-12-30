@@ -148,6 +148,10 @@ impl Globe {
 }
 
 #[cfg(test)]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::time::{Duration, Instant};
@@ -157,7 +161,8 @@ mod tests {
     /// as the kernel gives it (`/sys/class/input/eventN/device/id`).
     #[test]
     fn keyboards_with_the_row() {
-        let sys = std::env::temp_dir().join(format!("olo-apple-row-{}", std::process::id()));
+        let scratch = super::test_dir::new("olo-apple-row-");
+        let sys = scratch.path().join("sys");
         let put = |event: &str, bus: &str| {
             let id = sys.join("class/input").join(event).join("device/id");
             std::fs::create_dir_all(&id).unwrap();

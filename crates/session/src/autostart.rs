@@ -105,8 +105,8 @@ mod tests {
 
     #[test]
     fn which_start() {
-        let dir = std::env::temp_dir().join(format!("olo-autostart-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let scratch = crate::test_dir::new("olo-autostart-");
+        let dir = scratch.path().join("files");
         let (mine, sys) = (dir.join("mine"), dir.join("sys"));
         std::fs::create_dir_all(&mine).unwrap();
         std::fs::create_dir_all(&sys).unwrap();
@@ -124,6 +124,5 @@ mod tests {
         std::fs::write(sys.join("not-olo.desktop"), entry("OnlyShowIn=Olo;\nNotShowIn=Olo;")).unwrap();
         let names: Vec<String> = chosen(&mine, &[sys]).iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
         assert_eq!(names, ["slack.desktop", "ours.desktop"]);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -3338,8 +3338,7 @@ mod tests {
     #[test]
     fn adopted_pty_applies_first_explicit_8x16_resize_over_non_default_kernel_cell_pixels() {
         use std::os::fd::AsRawFd as _;
-        let dir = std::env::temp_dir().join(format!("armada-adopt-px-{}", new_id()));
-        let _ = std::fs::create_dir_all(&dir);
+        let dir = super::scratch::TestDir::make("olo-pty-adopt-", "", usize::MAX, None);
         let cfg = PtySpawnConfig {
             argv: vec!["/bin/sh".into(), "-c".into(), "sleep 30".into()],
             cwd: dir.clone(),
@@ -3377,6 +3376,5 @@ mod tests {
         assert_eq!((ws.ws_col, ws.ws_row, ws.ws_xpixel, ws.ws_ypixel), (80, 24, 640, 384));
 
         adopted.terminate(Duration::from_millis(300));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

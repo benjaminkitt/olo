@@ -4738,6 +4738,11 @@ fn display_shots(
 }
 
 #[cfg(test)]
+#[allow(dead_code)]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
+#[cfg(test)]
 mod tests {
     use super::{ConnectorAction, ConnectorChange};
 
@@ -6569,8 +6574,8 @@ mod tests {
             os::unix::net::{UnixListener, UnixStream},
         };
 
-        let sock_path = std::env::temp_dir().join(format!("olo-udev-seat-dmabuf-{}.sock", std::process::id()));
-        let _ = std::fs::remove_file(&sock_path);
+        let scratch = super::test_dir::with_limit("olo-udev-seat-dmabuf-", 107 - "/display.sock".len());
+        let sock_path = scratch.path().join("display.sock");
         let listener = UnixListener::bind(&sock_path).unwrap();
         listener.set_nonblocking(true).unwrap();
 
@@ -6652,7 +6657,6 @@ mod tests {
                 break;
             }
         }
-        let _ = std::fs::remove_file(&sock_path);
 
         assert!(client_state.sync_done, "initial wl_display.sync must complete");
         assert!(client_state.dmabuf_seen_before_sync, "zwp_linux_dmabuf_v1 must be advertised before the initial sync completes");

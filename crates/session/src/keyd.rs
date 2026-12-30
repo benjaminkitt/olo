@@ -97,8 +97,8 @@ mod tests {
     /// or failure for "nope = nope") and records what it was sent.
     #[test]
     fn talks_to_keyd() {
-        let path = std::env::temp_dir().join(format!("olo-keyd-test-{}.sock", std::process::id()));
-        let _ = std::fs::remove_file(&path);
+        let scratch = crate::test_dir::with_limit("olo-keyd-test-", 107 - "/keyd.sock".len());
+        let path = scratch.path().join("keyd.sock");
         let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
         let server = std::thread::spawn(move || {
             let mut got = Vec::new();
@@ -121,7 +121,6 @@ mod tests {
         super::pass_through();
         super::restore();
         let got = server.join().unwrap();
-        let _ = std::fs::remove_file(&path);
         assert!(got.iter().all(|(k, _)| *k == super::BIND));
         assert_eq!(got[0].1, "leftmeta = leftmeta");
         assert_eq!(got[2].1, "capslock = capslock");
