@@ -278,18 +278,38 @@ mod tests {
         play.finish().unwrap();
     }
 
-    #[test]
-    fn a_late_poll_cannot_confirm_a_stop() {
-        use std::io::Write as _;
+    fn stop_during_poll(wait: Duration) -> (Play, std::net::TcpStream, Arc<Mutex<fake::Tv>>) {
         let (tv, at, credentials) = fake::paired("1234");
         let (_dir, path, _) = film();
-        let options = Options { wait: Duration::from_secs(1), ..quick() };
+        let options = Options { wait, ..quick() };
         let play = play(at, &credentials, &What::File(path), &options).unwrap();
         until(&play, |n| n.state == State::Playing);
         let (send, poll) = channel();
         tv.lock().unwrap().poll = Some(send);
-        let mut stream = poll.recv_timeout(HANG).unwrap();
+        let stream = poll.recv_timeout(POLL_LIMIT).expect("poll while playing");
+        stream.set_read_timeout(Some(POLL_LIMIT)).unwrap();
+        stream.set_write_timeout(Some(POLL_LIMIT)).unwrap();
         play.remote().interrupt();
+        (play, stream, tv)
+    }
+
+    #[test]
+    fn a_failed_poll_does_not_undo_a_confirmed_stop() {
+        use std::io::Write as _;
+        let (play, mut stream, _tv) = stop_during_poll(POLL_LIMIT);
+        let playing = play.now();
+        stream.write_all(b"HTTP/1.1 500 Failed\r\nContent-Length: 0\r\n\r\n").unwrap();
+        // By the time /stop arrives, the sender has handled the failed poll.
+        assert!(fake::asked_to_stop(&mut stream));
+        assert_eq!(play.now(), playing);
+        stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n").unwrap();
+        play.finish().unwrap();
+    }
+
+    #[test]
+    fn a_late_poll_cannot_confirm_a_stop() {
+        use std::io::Write as _;
+        let (play, mut stream, tv) = stop_during_poll(Duration::from_secs(1));
         let stopping = std::thread::spawn(move || play.finish());
         // Withhold the poll reply until the sender closes the connection
         // or tries to reuse it. Only the poll gets a 200.
