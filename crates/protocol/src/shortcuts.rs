@@ -2327,6 +2327,18 @@ impl Entry {
         }
         match profile.shortcuts.get(self.id) {
             Some(keys) => keys.iter().filter_map(|k| k.parse().ok()).collect(),
+            // A profile saved before Viewer listed its movie shortcuts may
+            // already use one of those keys, even to start a two-step shortcut.
+            None if matches!(self.id, "viewer.edit-video" | "viewer.trim" | "viewer.video-fill") && !profile.shortcuts.is_empty() => {
+                let mut defaults = self.default_keys(profile.platform);
+                defaults.retain(|key| {
+                    !profile
+                        .shortcuts
+                        .iter()
+                        .any(|(id, keys)| keys.iter().filter_map(|k| k.parse::<Keys>().ok()).any(|other| key.clashes(&other)) && entry(id).is_some_and(|other| self.clashes_with(&other)))
+                });
+                defaults
+            }
             None => self.default_keys(profile.platform),
         }
     }
@@ -3687,7 +3699,35 @@ mod tests {
         let mut p = KeyboardProfile::default();
         assert_eq!(assign(&mut p, "viewer.crop", "Cmd+L".parse().ok()), ["Rotate Left"]);
         assert_eq!(entry("logs.live").unwrap().keys(&p), ["Cmd+L".parse::<Keys>().unwrap()]);
-        assert!(assign(&mut p, "viewer.crop", "Cmd+T".parse().ok()).is_empty());
+        assert_eq!(assign(&mut p, "viewer.crop", "Cmd+T".parse().ok()), ["Trim…"]);
+        assert_eq!(entry("app.new-tab").unwrap().keys(&p), ["Cmd+T".parse::<Keys>().unwrap()]);
+    }
+
+    #[test]
+    fn older_viewer_profiles_keep_existing_shortcuts_over_new_movie_defaults() {
+        let mut p = KeyboardProfile::default();
+        for (chosen, keys, added) in [("viewer.crop", "Cmd+E", "viewer.edit-video"), ("viewer.zoom-fit", "Cmd+T", "viewer.trim"), ("viewer.export", "Cmd+Shift+9 U", "viewer.video-fill")] {
+            p.shortcuts.insert(chosen.into(), vec![keys.into()]);
+            assert_eq!(working_keys(chosen, &p), [keys.parse::<Keys>().unwrap()]);
+            assert!(working_keys(added, &p).is_empty(), "{added} took {keys}");
+        }
+        let mut keyboard = crate::KeyboardSettings::default();
+        keyboard.profile = p;
+        keyboard.save_profile_as("Older");
+        assert!(keyboard.pick_profile("Mac"));
+        keyboard.save_profile_as("Movies");
+        keyboard.record("logs.live", Some("Cmd+T".parse().unwrap()));
+        assert_eq!(working_keys("viewer.trim", &keyboard.profile), ["Cmd+T".parse::<Keys>().unwrap()]);
+        keyboard.record("viewer.trim", Some("Cmd+U".parse().unwrap()));
+        keyboard.record("viewer.edit-video", None);
+        assert!(keyboard.pick_profile("Older"));
+        assert!(working_keys("viewer.trim", &keyboard.profile).is_empty());
+        assert_eq!(working_keys("viewer.zoom-fit", &keyboard.profile), ["Cmd+T".parse::<Keys>().unwrap()]);
+        assert!(keyboard.pick_profile("Movies"));
+        assert_eq!(working_keys("viewer.trim", &keyboard.profile), ["Cmd+U".parse::<Keys>().unwrap()]);
+        assert!(working_keys("viewer.edit-video", &keyboard.profile).is_empty());
+        assert!(keyboard.pick_profile("Mac"));
+        assert_eq!(working_keys("viewer.edit-video", &keyboard.profile), ["Cmd+E".parse::<Keys>().unwrap()]);
     }
 
     /// Each of Chrome's commands says what Chrome takes for it, and a

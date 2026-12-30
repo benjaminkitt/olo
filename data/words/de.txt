@@ -6318,6 +6318,15 @@ Repository bearbeiten
 Edit Video…
 Video bearbeiten …
 
+Start or Finish Editing a Video
+Videobearbeitung starten oder beenden
+
+Crop Image or Add Mark
+Bild zuschneiden oder Markierung hinzufügen
+
+Export Flattened PDF or Video
+Reduziertes PDF oder Video exportieren
+
 Edit the event
 Termin bearbeiten
 

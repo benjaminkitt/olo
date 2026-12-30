@@ -2089,6 +2089,9 @@ Edit Reminder
 Edit Reminder…
 Edit Repository
 Edit Video…
+Start or Finish Editing a Video
+Crop Image or Add Mark
+Export Flattened PDF or Video
 Edit the event
 Editors’ swap and backup files
 Edit…

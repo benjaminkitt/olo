@@ -6318,6 +6318,15 @@ Modifica repository
 Edit Video…
 Modifica video…
 
+Start or Finish Editing a Video
+Inizia o termina la modifica di un video
+
+Crop Image or Add Mark
+Ritaglia immagine o aggiungi segno
+
+Export Flattened PDF or Video
+Esporta PDF a livelli uniti o video
+
 Edit the event
 Modifica l'evento
 

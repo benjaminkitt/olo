@@ -6318,6 +6318,15 @@ Modifier le dépôt
 Edit Video…
 Modifier la vidéo…
 
+Start or Finish Editing a Video
+Commencer ou terminer la modification d’une vidéo
+
+Crop Image or Add Mark
+Recadrer l’image ou ajouter un repère
+
+Export Flattened PDF or Video
+Exporter un PDF aplati ou une vidéo
+
 Edit the event
 Modifier l'évènement
 

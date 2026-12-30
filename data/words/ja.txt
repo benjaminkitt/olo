@@ -6274,6 +6274,15 @@ Edit Repository
 Edit Video…
 動画を編集…
 
+Start or Finish Editing a Video
+動画の編集を開始または完了
+
+Crop Image or Add Mark
+画像を切り抜くかマークを追加
+
+Export Flattened PDF or Video
+レイヤーを統合したPDFまたは動画を書き出す
+
 Edit the event
 イベントを編集
 

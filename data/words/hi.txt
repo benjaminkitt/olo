@@ -6318,6 +6318,15 @@ Edit Repository
 Edit Video…
 वीडियो बदलें…
 
+Start or Finish Editing a Video
+वीडियो का संपादन शुरू या पूरा करें
+
+Crop Image or Add Mark
+चित्र काटें या निशान जोड़ें
+
+Export Flattened PDF or Video
+परतें मिलाकर PDF या वीडियो निर्यात करें
+
 Edit the event
 इवेंट संपादित करें
 

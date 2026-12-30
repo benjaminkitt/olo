@@ -6274,6 +6274,15 @@ Edit Repository
 Edit Video…
 동영상 편집…
 
+Start or Finish Editing a Video
+동영상 편집 시작 또는 완료
+
+Crop Image or Add Mark
+이미지 잘라내기 또는 표시 추가
+
+Export Flattened PDF or Video
+병합된 PDF 또는 동영상 내보내기
+
 Edit the event
 이벤트 편집
 

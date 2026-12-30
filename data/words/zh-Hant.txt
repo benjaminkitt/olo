@@ -6274,6 +6274,15 @@ Edit Repository
 Edit Video…
 編輯影片…
 
+Start or Finish Editing a Video
+開始或結束編輯影片
+
+Crop Image or Add Mark
+裁切影像或新增標記
+
+Export Flattened PDF or Video
+匯出扁平化 PDF 或影片
+
 Edit the event
 編輯行程
 

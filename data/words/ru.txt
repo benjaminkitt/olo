@@ -6406,6 +6406,15 @@ Edit Repository
 Edit Video…
 Редактировать видео…
 
+Start or Finish Editing a Video
+Начать или завершить правку видео
+
+Crop Image or Add Mark
+Обрезать изображение или добавить метку
+
+Export Flattened PDF or Video
+Экспортировать PDF без слоёв или видео
+
 Edit the event
 Изменить событие
 

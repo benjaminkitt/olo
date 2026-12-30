@@ -6274,6 +6274,15 @@ Edit Repository
 Edit Video…
 编辑视频…
 
+Start or Finish Editing a Video
+开始或结束编辑视频
+
+Crop Image or Add Mark
+裁剪图像或添加标记
+
+Export Flattened PDF or Video
+导出扁平化 PDF 或视频
+
 Edit the event
 编辑日程
 

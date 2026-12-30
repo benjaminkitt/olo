@@ -6318,6 +6318,15 @@ Repository bewerken
 Edit Video…
 Video bewerken…
 
+Start or Finish Editing a Video
+Videobewerking starten of voltooien
+
+Crop Image or Add Mark
+Afbeelding bijsnijden of markering toevoegen
+
+Export Flattened PDF or Video
+PDF met samengevoegde lagen of video exporteren
+
 Edit the event
 Wijzig de activiteit
 
