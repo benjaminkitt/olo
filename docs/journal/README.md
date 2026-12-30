@@ -6,6 +6,134 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-29
 
+### When Kache cannot save a setting
+
+*23:34*
+
+Kache shows the save error below its folder settings, above Restart.
+
+![When Kache cannot save a setting](2026-12-29/233450-when-kache-cannot-save-a-setting.png)
+
+### Calendar needs another sign-in
+
+*23:34*
+
+The red sign-in message stands out against the light toolbar.
+
+![Calendar needs another sign-in](2026-12-29/233449-calendar-needs-another-sign-in.png)
+
+### Screenshot in Japanese
+
+*23:34*
+
+Format names the file type. The capture options and the buttons use the same language.
+
+![Screenshot in Japanese](2026-12-29/233449-screenshot-in-japanese.png)
+
+### Rescue in German
+
+*23:34*
+
+The desktop buttons wrap within their column. Restart no longer covers the process list.
+
+![Rescue in German](2026-12-29/233449-rescue-in-german.png)
+
+### Reply All and Forward in narrow Mail
+
+*23:34*
+
+The buttons moved into the overflow menu. Their labels stayed in Japanese.
+
+![Reply All and Forward in narrow Mail](2026-12-29/233449-reply-all-and-forward-in-narrow-mail.png)
+
+### After moving a task out of Home
+
+*23:34*
+
+Print and Call are both in Work. Pressing Delete in Home after the move left Print alone.
+
+![After moving a task out of Home](2026-12-29/233449-after-moving-a-task-out-of-home.png)
+
+### Rex limits in German
+
+*23:34*
+
+The confirmation uses German digit grouping for the current and proposed limits. Flags and paths stay as they are on the host.
+
+![Rex limits in German](2026-12-29/233449-rex-limits-in-german.png)
+
+### Renaming an Agent Screen in a short tile
+
+*23:34*
+
+The title becomes an editable field. Choosing Rename again keeps the draft.
+
+![Renaming an Agent Screen in a short tile](2026-12-29/233449-renaming-an-agent-screen-in-a-short-tile.png)
+
+### A date error in Passwords
+
+*23:34*
+
+Passwords explains the date format in German and keeps the field name “Expires On” as entered.
+
+![A date error in Passwords](2026-12-29/233448-a-date-error-in-passwords.png)
+
+### The status line follows the desktop language
+
+*23:34*
+
+StyledEdit shows the Markdown mode in German. The selected words in the document stay in English.
+
+![The status line follows the desktop language](2026-12-29/233448-the-status-line-follows-the-desktop-language.png)
+
+### An Armada address in Tracker
+
+*23:34*
+
+Tracker explains how to open the address in Armada. A refused Cut stays on the clipboard.
+
+![An Armada address in Tracker](2026-12-29/233448-an-armada-address-in-tracker.png)
+
+### When Doctor cannot start a repair
+
+*23:34*
+
+This narrow German window says Olo could not start the administrator request and offers another try.
+
+![When Doctor cannot start a repair](2026-12-29/233448-when-doctor-cannot-start-a-repair.png)
+
+### Line numbers stay put in Quick Look
+
+*23:34*
+
+Find jumps to Twin Falls on a long line. The line numbers stay on the left as the text scrolls sideways.
+
+![Line numbers stay put in Quick Look](2026-12-29/233448-line-numbers-stay-put-in-quick-look.png)
+
+### Canceling a move between Rex accounts
+
+*23:34*
+
+Rex keeps the window open while it removes the unfinished copy. The files on the original host are still there.
+
+![Canceling a move between Rex accounts](2026-12-29/233448-canceling-a-move-between-rex-accounts.png)
+
+### A pause between touchpad reports
+
+*23:34*
+
+Activity Monitor shows when touchpad input goes quiet. The pointer above it is still sending reports.
+
+![A pause between touchpad reports](2026-12-29/233447-a-pause-between-touchpad-reports.png)
+
+### Each notification keeps its app icon
+
+*23:34*
+
+DeskCalc, Calendar and Mail still have their own icons after more notifications arrive.
+
+![Each notification keeps its app icon](2026-12-29/233447-each-notification-keeps-its-app-icon.png)
+
 ### Rex Transcript in a narrow window
 
 *20:29*
