@@ -91,9 +91,7 @@ pub fn ensure_local_bin_dir() -> Option<PathBuf> {
         Ok(())
     };
     // The shell leaves stdin alone on invalid switches. Lua must know to reject them.
-    if write_if_changed("olo.lua", SKILL_LUA, false).is_ok() {
-        let _ = write_if_changed("olo", SKILL_OLO, true);
-    }
+    let ready = write_if_changed("olo.lua", SKILL_LUA, false).and_then(|()| write_if_changed("olo", SKILL_OLO, true)).is_ok();
     // Olo's helper beside it: `olo agent` asks this computer's agents
     // service through it (`bridge_olo.sh`), as on any host.
     if let Some(helper) = crate::activity_watch::local_helper_path() {
@@ -110,7 +108,8 @@ pub fn ensure_local_bin_dir() -> Option<PathBuf> {
     // person's own HOME: one of them repointed `~/.local/bin/olo` at its folder on a host that
     // thirty agents were using `olo` on, and stopping it would have left the link hanging,
     // 2026-11-26.)
-    if let Some(home) = std::env::var_os("HOME").map(PathBuf::from).filter(|home| dir.starts_with(home)) {
+    // Keep a working launcher if either half of the new command failed.
+    if ready && let Some(home) = std::env::var_os("HOME").map(PathBuf::from).filter(|home| dir.starts_with(home)) {
         let local_bin = home.join(".local/bin");
         let link = local_bin.join("olo");
         let target = dir.join("olo");
@@ -215,6 +214,17 @@ pub struct OpCarry {
     pub outputs: Vec<(String, PathBuf)>,
     writes_output: bool,
     pub dir: PathBuf,
+    _files: Option<OpFiles>,
+}
+
+/// Own only the directory this request created. The caller can cancel
+/// the task while op waits for Passwords to answer.
+struct OpFiles(PathBuf);
+
+impl Drop for OpFiles {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 /// `op`'s flags that read a file, and those that write one.
@@ -254,19 +264,17 @@ impl OpCarry {
     pub fn of(args: &[String], payload: &Value, dir: PathBuf) -> Result<OpCarry, String> {
         use base64::Engine as _;
         let decode = |b64: &str| base64::engine::general_purpose::STANDARD.decode(b64.as_bytes()).map_err(|e| format!("a file sent oddly: {e}"));
-        let stdin = match payload.get("stdin").and_then(Value::as_str) {
-            Some(b64) => Some(decode(b64)?),
-            None => None,
-        };
         let files = payload.get("files").and_then(Value::as_object);
-        let (mut out, mut outputs, mut made) = (Vec::with_capacity(args.len()), Vec::new(), false);
+        let mut out = Vec::with_capacity(args.len());
+        let mut paths = Vec::new();
+        let (mut last_input, mut last_template) = (None, None);
         let mut words = Vec::new();
-        let mut help = false;
+        let (mut help, mut strict) = (false, false);
         let mut it = args.iter();
         while let Some(a) = it.next() {
             if a == "--" {
-                out.push(a.clone());
-                out.extend(it.cloned());
+                out.push(Some(a.clone()));
+                out.extend(it.cloned().map(Some));
                 break;
             }
             let Some(flag) = a.strip_prefix("--").or_else(|| a.strip_prefix('-').filter(|f| !f.is_empty())) else {
@@ -274,44 +282,70 @@ impl OpCarry {
                     return Err("`op run` isn't carried to the Olo desktop: its command would run there. Run the command here with the values from `olo op read` or `olo op inject`.".into());
                 }
                 words.push(a.as_str());
-                out.push(a.clone());
+                out.push(Some(a.clone()));
                 continue;
             };
             let (name, attached) = flag.split_once('=').map_or((flag, None), |(k, v)| (k, Some(v)));
+            if matches!(name, "config" | "encoding" | "session") {
+                return Err(format!("Olo's op does not support --{name}."));
+            }
             if OP_STANDALONE.contains(&name) {
                 if matches!(name, "help" | "h") {
                     help = attached.is_none_or(|v| v.eq_ignore_ascii_case("true"));
+                } else if name == "strict" {
+                    strict = attached.is_none_or(|v| v.eq_ignore_ascii_case("true"));
                 }
-                out.push(a.clone());
+                out.push(Some(a.clone()));
                 continue;
             }
             // A value can itself look like a file option or the end of options.
             let value = attached.or_else(|| it.next().map(String::as_str));
-            if value == Some("") || (!OP_READS.contains(&name) && !OP_WRITES.contains(&name)) {
+            if !OP_READS.contains(&name) && !OP_WRITES.contains(&name) {
                 // Only the host file gets the requested mode. Leave invalid modes
                 // for op to diagnose on commands that use them.
                 if name == "file-mode" && value.is_some_and(|v| u32::from_str_radix(v.trim_start_matches("0o"), 8).is_ok_and(|mode| mode <= 0o777)) {
-                    out.push("--file-mode=0600".into());
+                    out.push(Some("--file-mode=0600".into()));
                 } else {
-                    out.push(a.clone());
+                    out.push(Some(a.clone()));
                     if attached.is_none()
                         && let Some(value) = value
                     {
-                        out.push(value.to_owned());
+                        out.push(Some(value.to_owned()));
                     }
                 }
                 continue;
             }
-            let Some(value) = value else {
-                return Err(format!("{a} needs a file"));
-            };
-            if !made {
-                std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-                use std::os::unix::fs::PermissionsExt;
-                std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
-                made = true;
+            // Wait for the final spelling of each input flag before
+            // asking for the host's copy. Keep the argument position.
+            let index = out.len();
+            match name {
+                "i" | "in-file" => last_input = Some(index),
+                "template" => last_template = Some(index),
+                _ => {}
             }
-            let here = dir.join(format!("{}-{}", if OP_READS.contains(&name) { "in" } else { "out" }, out.len()));
+            paths.push((index, name, value));
+            out.push(None);
+        }
+        let skip_files = help || matches!(words.as_slice(), [] | ["help"]) || (strict && words.as_slice() == ["inject"]);
+        let stdin = if skip_files { None } else { payload.get("stdin").and_then(Value::as_str).map(decode).transpose()? };
+        let (mut outputs, mut folder) = (Vec::new(), None);
+        for (index, name, value) in paths {
+            if skip_files || (matches!(name, "i" | "in-file") && last_input != Some(index)) || (name == "template" && last_template != Some(index)) {
+                continue;
+            }
+            let Some(value) = value else {
+                return Err(format!("--{name} needs a file name"));
+            };
+            if value.is_empty() {
+                out[index] = Some(format!("--{name}="));
+                continue;
+            }
+            if folder.is_none() {
+                use std::os::unix::fs::DirBuilderExt;
+                std::fs::DirBuilder::new().mode(0o700).create(&dir).map_err(|e| e.to_string())?;
+                folder = Some(OpFiles(dir.clone()));
+            }
+            let here = dir.join(format!("{}-{index}", if OP_READS.contains(&name) { "in" } else { "out" }));
             if OP_READS.contains(&name) {
                 let b64 = files.and_then(|f| f.get(value)).and_then(Value::as_str).ok_or_else(|| format!("the host's file {value} wasn't sent with the request"))?;
                 use std::os::unix::fs::OpenOptionsExt;
@@ -320,11 +354,11 @@ impl OpCarry {
             } else {
                 outputs.push((value.to_owned(), here.clone()));
             }
-            out.push(format!("--{name}={}", here.display()));
+            out[index] = Some(format!("--{name}={}", here.display()));
         }
         // Only these commands call Output::claim, and only the last -o wins.
-        let writes_output = !help && matches!(words.as_slice(), ["inject"] | ["read", _] | ["document", "get", _] | ["item", "template", "get", _]);
-        Ok(OpCarry { args: out, stdin, outputs, writes_output, dir })
+        let writes_output = !skip_files && matches!(words.as_slice(), ["inject"] | ["read", _] | ["document", "get", _] | ["item", "template", "get", _]);
+        Ok(OpCarry { args: out.into_iter().flatten().collect(), stdin, outputs, writes_output, dir, _files: folder })
     }
 }
 
@@ -484,18 +518,19 @@ async fn run_op(op: &Path, carry: &OpCarry, host_label: &str) -> BridgeResponse 
     if carry.dir.is_dir() {
         command.current_dir(&carry.dir);
     }
-    command.stdin(if carry.stdin.is_some() { std::process::Stdio::piped() } else { std::process::Stdio::null() });
+    command.kill_on_drop(true).stdin(if carry.stdin.is_some() { std::process::Stdio::piped() } else { std::process::Stdio::null() });
     let mut child = match command.spawn() {
         Ok(c) => c,
         Err(e) => return BridgeResponse::err(format!("failed to invoke olo-op: {e}")),
     };
-    if let (Some(input), Some(mut pipe)) = (&carry.stdin, child.stdin.take()) {
-        let input = input.clone();
-        tokio::spawn(async move {
-            let _ = pipe.write_all(&input).await;
-        });
-    }
-    let o = match child.wait_with_output().await {
+    let pipe = child.stdin.take();
+    let send = async move {
+        if let (Some(input), Some(mut pipe)) = (&carry.stdin, pipe) {
+            let _ = pipe.write_all(input).await;
+        }
+    };
+    let (output, ()) = tokio::join!(child.wait_with_output(), send);
+    let o = match output {
         Ok(o) => o,
         Err(e) => return BridgeResponse::err(format!("failed to invoke olo-op: {e}")),
     };
@@ -625,13 +660,10 @@ pub async fn handle_bridge_request(
             };
             let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
             let dir = runtime.join(format!("olo-rex-op-{}", uuid::Uuid::new_v4().simple()));
-            let answer = match OpCarry::of(&req.args, &req.payload, dir.clone()) {
+            match OpCarry::of(&req.args, &req.payload, dir) {
                 Ok(carry) => run_op(&op_bin, &carry, host_label).await,
                 Err(e) => BridgeResponse::err(format!("Olo Bridge: {e}")),
-            };
-            // An error in a later argument can leave an earlier input on disk.
-            let _ = std::fs::remove_dir_all(dir);
-            answer
+            }
         }
         "screen" => {
             if !policy.allow_agent_screens {
@@ -1453,6 +1485,57 @@ mod tests {
     }
 
     #[test]
+    fn only_the_last_input_option_needs_a_file_from_the_host() {
+        use base64::Engine as _;
+        let scratch = crate::test_dir::new("op-inputs-");
+        for (i, argv) in [
+            &["item", "edit", "ID", "--template=old", "--template", "chosen"][..],
+            &["inject", "--in-file", "old", "-i=chosen"],
+            &["item", "create", "--template=old", "--help"],
+            &["inject", "--strict", "-i", "old"],
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let dir = scratch.path().join(i.to_string());
+            let payload = json!({"files":{"chosen":base64::engine::general_purpose::STANDARD.encode(b"dummy")}});
+            let carry = OpCarry::of(&argv.iter().map(|s| s.to_string()).collect::<Vec<_>>(), &payload, dir.clone()).unwrap();
+            if i < 2 {
+                let copy = std::fs::read_dir(&dir).unwrap().next().unwrap().unwrap().path();
+                assert_eq!(std::fs::read(&copy).unwrap(), b"dummy");
+                assert!(carry.args.iter().any(|a| a.ends_with(copy.to_str().unwrap())));
+            } else {
+                assert!(!dir.exists());
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn canceling_a_forwarded_op_stops_its_helper_and_removes_its_inputs() {
+        use tokio::{io::AsyncReadExt as _, time::timeout};
+
+        // Run this test binary as the waiting helper. Its private socket
+        // closes when the helper exits, even if it never got an answer.
+        if std::env::var("OLO_REX_REMOTE_HOST").as_deref() == Ok("waiting-op-fixture") {
+            let mut peer = tokio::net::UnixStream::connect("../ready").await.unwrap();
+            let _ = timeout(Duration::from_secs(10), peer.read(&mut [0])).await;
+            return;
+        }
+        let scratch = crate::test_dir::with_limit("op-cancel-", 99);
+        let listener = tokio::net::UnixListener::bind(scratch.path().join("ready")).unwrap();
+        let dir = scratch.path().join("input");
+        let mut carry = OpCarry::of(&["inject".into(), "-i".into(), "from".into()], &json!({"files":{"from":"e30="}}), dir.clone()).unwrap();
+        carry.args = vec!["--exact".into(), "bridge::tests::canceling_a_forwarded_op_stops_its_helper_and_removes_its_inputs".into()];
+        let task = tokio::spawn(async move { run_op(&std::env::current_exe().unwrap(), &carry, "waiting-op-fixture").await });
+        let (mut peer, _) = timeout(Duration::from_secs(5), listener.accept()).await.unwrap().unwrap();
+        task.abort();
+        assert!(task.await.unwrap_err().is_cancelled());
+        let closed = matches!(timeout(Duration::from_secs(2), peer.read(&mut [0])).await, Ok(Ok(0)));
+        drop(peer);
+        assert_eq!((closed, dir.exists()), (true, false));
+    }
+
+    #[test]
     fn op_only_carries_files_named_by_options() {
         let scratch = crate::test_dir::new("op-flags-");
         let carry = |args: &[&str]| OpCarry::of(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>(), &Value::Null, scratch.path().join("carry"));
@@ -1532,8 +1615,51 @@ printf '%s\n' "$file"
 mod bridge_scratch;
 
 #[cfg(test)]
+#[path = "../../../tools/dev/test_invocation.rs"]
+mod bridge_invocation;
+
+#[cfg(test)]
 mod present_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_failed_local_bridge_update_keeps_the_working_launcher() {
+        let test = "bridge::present_tests::a_failed_local_bridge_update_keeps_the_working_launcher";
+        let invocation = bridge_invocation::Invocation { marker: "OLO_BRIDGE_INSTALL_TEST", test, args: &["--exact", test] };
+        if invocation.is_child() {
+            let _ = ensure_local_bin_dir();
+            return;
+        }
+        let scratch = crate::test_dir::new("bridge-install-");
+        let home = scratch.path();
+        let installed = home.join("state/olo/rex/bin");
+        let launcher = home.join(".local/bin/olo");
+        let previous = home.join(".local/share/olo/rex-commands/olo");
+        std::fs::create_dir_all(launcher.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(previous.parent().unwrap()).unwrap();
+        std::fs::write(&previous, "previous").unwrap();
+        symlink(&previous, &launcher).unwrap();
+        let install = || {
+            let mut cmd = std::process::Command::new(std::env::current_exe().unwrap());
+            cmd.env_clear().env("HOME", home).env("XDG_STATE_HOME", home.join("state")).env("PATH", home).env(crate::activity_watch::LOCAL_HELPER_ENV, &previous).current_dir(home);
+            invocation.prepare(&mut cmd);
+            async move {
+                let out = tokio::time::timeout(Duration::from_secs(10), tokio::process::Command::from(cmd).kill_on_drop(true).output()).await.unwrap().unwrap();
+                assert!(out.status.success(), "{out:?}");
+            }
+        };
+        for name in ["olo.lua", "olo"] {
+            let blocked = installed.join(name);
+            std::fs::create_dir_all(&blocked).unwrap();
+            install().await;
+            assert_eq!(std::fs::read_link(&launcher).unwrap(), previous, "{name}");
+            std::fs::remove_dir(blocked).unwrap();
+        }
+        install().await;
+        assert_eq!(std::fs::read_link(&launcher).unwrap(), installed.join("olo"));
+        assert_eq!(std::fs::read_to_string(&launcher).unwrap(), SKILL_OLO);
+        assert_eq!(std::fs::read_to_string(installed.join("olo.lua")).unwrap(), SKILL_LUA);
+    }
 
     // Run the shipped scripts on a private server. Only this test
     // answers olo.op. No Passwords service or personal session is used.
@@ -1559,8 +1685,10 @@ mod present_tests {
             while let Some(event) = events.recv().await {
                 let ControlEvent::ClientPerformRequested(req) = event.event else { continue };
                 let id = req.call_id.clone();
+                let refused = req.args.as_ref().is_some_and(|a| a["args"] == json!(["inject", "--strict"]));
                 send.send(req).unwrap();
-                client.client_reply_ok(&id, json!({"ok":true,"stdout":"test desktop"})).await.unwrap();
+                let reply = if refused { json!({"ok":false,"data":{"code":69}}) } else { json!({"ok":true,"stdout":"test desktop"}) };
+                client.client_reply_ok(&id, reply).await.unwrap();
             }
         });
 
@@ -1570,10 +1698,12 @@ mod present_tests {
         if let Some(rex) = std::env::var_os("OLO_REX_TEST_BIN") {
             symlink(rex, dir.join("rex"))?;
         }
-        let run = |bid: &str, sid: Option<&str>, client: Option<&str>| {
+        let op = |bid: &str, sid: Option<&str>, client: Option<&str>, args: &[&str]| {
             let mut cmd = tokio::process::Command::new("/bin/sh");
             cmd.arg(dir.join("olo"))
-                .args(["op", "--version"])
+                .arg("op")
+                .args(args)
+                .current_dir(dir)
                 .env_clear()
                 .env("PATH", format!("{}:/usr/local/bin:/usr/bin:/bin", dir.display()))
                 .env("HOME", dir.join("home"))
@@ -1592,6 +1722,7 @@ mod present_tests {
             }
             async move { timeout(Duration::from_secs(8), cmd.output()).await.expect("the private bridge didn't answer").unwrap() }
         };
+        let run = |bid: &str, sid: Option<&str>, client: Option<&str>| op(bid, sid, client, &["--version"]);
         let stale = "block:11111111-1111-7111-8111-111111111111";
         for (bid, sid) in [(stale, None), (block.as_str(), Some(second.as_str()))] {
             let out = run(bid, None, None).await;
@@ -1604,6 +1735,33 @@ mod present_tests {
         let unavailable = run(&block, None, Some(old_client)).await;
         assert_eq!(unavailable.status.code(), Some(69), "{}", String::from_utf8_lossy(&unavailable.stderr));
         assert!(calls.try_recv().is_err(), "an old desktop ID matched another desktop’s label");
+        // Only this fixture's desktop receives these requests. A file
+        // that the command will not read need not exist on the host.
+        std::fs::write(dir.join("chosen"), b"dummy")?;
+        for (args, carries) in [
+            (&["inject", "-i", "missing", "--help"][..], false),
+            (&["item", "edit", "ID", "--template=missing", "-h"], false),
+            (&["item", "create", "--template", "missing", "--template=chosen"], true),
+            (&["inject", "-i=missing", "--in-file", "chosen", "--strict=false"], true),
+            (&["--vault", "--help", "item", "create", "--template=chosen"], true),
+        ] {
+            let out = op(&block, None, None, args).await;
+            assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+            let sent = calls.try_recv()?.args.unwrap();
+            assert_eq!(sent.get("files").cloned(), carries.then(|| json!({"chosen":"ZHVtbXk="})), "{args:?}");
+            assert!(!sent.to_string().contains("missing"), "{sent}");
+        }
+        // A refusal lets the host use its own op, even with --strict.
+        let denied = op(&block, None, None, &["inject", "-i", "missing", "--strict"]).await;
+        assert_eq!(denied.status.code(), Some(69));
+        assert!(calls.try_recv()?.args.unwrap().get("files").is_none());
+        for (args, option) in [(&["--session=fixture"][..], "--session"), (&["--encoding", "fixture"], "--encoding"), (&["--config"], "--config")] {
+            let out = op(&block, None, None, args).await;
+            let error = String::from_utf8_lossy(&out.stderr);
+            assert_eq!(out.status.code(), Some(1), "{args:?}");
+            assert!(error.contains(option) && error.contains("support") && !error.contains("fixture"), "{error}");
+            assert!(calls.try_recv().is_err());
+        }
         let (other, _events) = server.connect().await?;
         other.client_keymap(&actions, &[], &[]).await?;
         other.session_attach(&second).await?;
@@ -2035,6 +2193,15 @@ mod commands_tests {
             (&["item", "edit", "ID", "--template", "file"], ""),
             (&["item", "edit", "-", "--template=file"], ""),
             (&["--vault", "--template", "item", "edit", "ID"], "{}"),
+            (&["item", "get", "-"], ""),
+            (&["item", "create", "-"], "{}"),
+            (&["item", "create", "name=x", "-"], ""),
+            (&["item", "delete", "-"], "{}"),
+            (&["document", "rm", "-"], "{}"),
+            (&["inject", "--strict"], ""),
+            (&["inject", "--strict", "--strict=false"], "{}"),
+            (&["inject", "-h"], ""),
+            (&["inject", "-h", "--help=false"], "{}"),
             // A bad option must leave the pipe untouched, even if the writer keeps it open.
             (&["inject", "--format", "--force=false"], ""),
             (&["inject", "--format"], ""),

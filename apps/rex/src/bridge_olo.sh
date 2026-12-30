@@ -178,7 +178,7 @@ op_takes_input() {
 	op_w1=
 	op_w2=
 	op_template=no
-	op_dash=no
+	op_w3=
 	op_in=no
 	op_help=no
 	op_strict=no
@@ -233,8 +233,8 @@ op_takes_input() {
 			case $op_words in
 			1) op_w1=$op_a ;;
 			2) op_w2=$op_a ;;
+			3) op_w3=$op_a ;;
 			esac
-			[ "$op_a" = - ] && op_dash=yes
 			;;
 		esac
 	done
@@ -247,8 +247,15 @@ op_takes_input() {
 		fi
 		return 0
 	fi
-	[ "$op_dash" = yes ] && takes=yes
-	[ "$op_w1" = inject ] && [ "$op_in" = no ] && takes=yes
+	# A dash names an item in `get`. Only a leading create argument
+	# or a list of items to delete names standard input.
+	case "$op_w1:$op_w2" in
+	item:create) [ "$op_w3" = - ] && [ "$op_template" = no ] && takes=yes ;;
+	item:delete | item:rm | document:delete | document:rm)
+		[ "$op_words" -eq 3 ] && [ "$op_w3" = - ] && takes=yes
+		;;
+	inject:) [ "$op_words" -eq 1 ] && [ "$op_in" = no ] && takes=yes ;;
+	esac
 	return 0
 }
 # op's standard input, copied for olo.lua to send where the command
