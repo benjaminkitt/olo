@@ -41488,6 +41488,12 @@ Speeds up typing and powers remote files, sync and activity.
 Temporary files
 Временные файлы
 
+SSH rejected the temporary folder setting. Commands without a login shell may still use /tmp.
+SSH отклонил настройку папки для временных файлов. Команды, запущенные без оболочки входа, могут по-прежнему использовать /tmp.
+
+sudo rejected the temporary folder setting. Commands run with sudo may still use /tmp.
+sudo отклонил настройку папки для временных файлов. Команды, запущенные через sudo, могут по-прежнему использовать /tmp.
+
 Rex saved your changes but couldn’t reload SSH. If new connections still use the old temporary folder, reload the host’s SSH server.
 Rex сохранил изменения, но не смог перечитать настройки SSH. Если новые подключения по-прежнему используют прежнюю папку для временных файлов, перечитайте настройки SSH-сервера на хосте.
 

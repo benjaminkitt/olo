@@ -13408,6 +13408,8 @@ Sessions used in:
 Set Up Account…
 Speeds up typing and powers remote files, sync and activity.
 Temporary files
+SSH rejected the temporary folder setting. Commands without a login shell may still use /tmp.
+sudo rejected the temporary folder setting. Commands run with sudo may still use /tmp.
 Rex saved your changes but couldn’t reload SSH. If new connections still use the old temporary folder, reload the host’s SSH server.
 Tweaks
 Updates automatically when you connect.

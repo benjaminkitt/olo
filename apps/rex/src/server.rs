@@ -522,30 +522,38 @@ fn still(server: Option<&Server>, action: &Action) -> String {
     }
 }
 
+fn temporary_warning(report: olo_rex_client::tune::TempReport) -> String {
+    let mut notes = Vec::new();
+    if report.ssh_rejected {
+        notes.push(olo_kit::words::tr("SSH rejected the temporary folder setting. Commands without a login shell may still use /tmp."));
+    } else if report.reload_failed {
+        notes.push(olo_kit::words::tr("Rex saved your changes but couldn’t reload SSH. If new connections still use the old temporary folder, reload the host’s SSH server."));
+    }
+    if report.sudo_rejected {
+        notes.push(olo_kit::words::tr("sudo rejected the temporary folder setting. Commands run with sudo may still use /tmp."));
+    }
+    notes.join(" ")
+}
+
 /// The person agreed: the action is done, and the host looked at again.
 pub fn go(hub: &Arc<RexHub>) {
     let Some(Managed { stage: Stage::Confirm { action, .. }, server: Some(server), .. }) = current() else { return };
     if demo_mode() {
         return back();
     }
+    run_action(hub, server, action, |hub, managed| hub.over_ssh(managed.target.clone(), managed.root_key.clone(), managed.root_by.unwrap_or_default()));
+}
+
+fn run_action<R: olo_rex_client::provision::Runner + Send + 'static>(hub: &Arc<RexHub>, server: Server, action: Action, connect: impl FnOnce(&RexHub, &Managed) -> R + Send + 'static) {
     let cancel = Arc::new(AtomicBool::new(false));
     if let Some(live) = live().as_mut() {
         live.cancel_update = cancel.clone();
     }
     work(hub, Stage::Working { action: action.clone(), said: String::new() }, |hub, managed, turn| async move {
-        let mut runner = hub.over_ssh(managed.target.clone(), managed.root_key.clone(), managed.root_by.unwrap_or_default());
+        let mut runner = connect(&hub, &managed);
         let mut last_told = std::time::Instant::now();
-        let temporary_files = match &action {
-            Action::Tune(kinds) => kinds.contains(&olo_rex_client::tune::Tune::TempFiles),
-            Action::Untune(olo_rex_client::tune::Tune::TempFiles) => true,
-            _ => false,
-        };
-        let mut reload_failed = false;
+        let mut report = olo_rex_client::tune::TempReport::default();
         let mut progress = |line: &str| {
-            if temporary_files && line == olo_rex_client::tune::TEMP_SSH_RELOAD_FAILED {
-                reload_failed = true;
-                return;
-            }
             {
                 let mut live = live_of(of_turn(turn));
                 let Some(live) = live.as_mut().filter(|l| l.turn == turn) else { return };
@@ -563,7 +571,7 @@ pub fn go(hub: &Arc<RexHub>) {
                 Err(why) => Err(Failed::from(why)),
             }
         } else {
-            manage::act(&mut runner, &server, &action, &mut progress).await
+            manage::act_with_report(&mut runner, &server, &action, &mut progress, &mut report).await
         };
         // (The window closed while it ran: it was let finish, and
         // root's connection, kept for it, goes now.)
@@ -571,6 +579,7 @@ pub fn go(hub: &Arc<RexHub>) {
             hub.forget_ssh(&managed.target.as_root(managed.root_key.clone())).await;
             return;
         }
+        let warning = temporary_warning(report);
         match done {
             Ok(mut server) => {
                 check_running(&hub, &managed.target, &mut server).await;
@@ -579,14 +588,8 @@ pub fn go(hub: &Arc<RexHub>) {
                 }
                 set(turn, |m| {
                     shown(m, server);
-                    if reload_failed {
-                        m.stage = Stage::Failed {
-                            what: olo_kit::words::tr("Temporary files").into(),
-                            why: olo_kit::words::tr("Rex saved your changes but couldn’t reload SSH. If new connections still use the old temporary folder, reload the host’s SSH server.").into(),
-                            said: String::new(),
-                            icon: "warning".into(),
-                            log: None,
-                        };
+                    if !warning.is_empty() {
+                        m.stage = Stage::Failed { what: olo_kit::words::tr("Temporary files").into(), why: warning, said: String::new(), icon: "warning".into(), log: None };
                     }
                 });
             }
@@ -611,11 +614,18 @@ pub fn go(hub: &Arc<RexHub>) {
                     // taken out again", "nothing was installed": "nothing
                     // else was changed" after it read as if something had
                     // been, both looks.)
-                    let why = match own.as_str() {
+                    let mut why = match own.as_str() {
+                        "" if !warning.is_empty() => String::new(),
                         "" => still(now.as_ref(), &action),
                         "Brush couldn’t be downloaded from GitHub; nothing was installed." => olo_kit::words::of_text(&own).to_string(),
                         _ => own,
                     };
+                    if !warning.is_empty() {
+                        if !why.is_empty() {
+                            why.push(' ');
+                        }
+                        why.push_str(&warning);
+                    }
                     if let Some(now) = now {
                         m.server = Some(now);
                         m.read = Some(std::time::Instant::now());
@@ -1205,6 +1215,109 @@ mod tests {
         hub.state.lock().unwrap_or_else(|e| e.into_inner()).hosts.insert("build".into(), host);
         crate::ui::host_do(&hub, crate::host_panel::HostDo::Tab(crate::host::TWEAKS));
         Some(hub)
+    }
+
+    // Run the confirmed command against a private folder. The reload and
+    // both configuration checks are stand-ins. No process contacts a host.
+    fn temporary_folder_result(ssh_ok: bool, sudo_ok: bool, reload: bool) {
+        use olo_rex_client::{
+            provision::{Ran, Runner},
+            tune::Tune,
+        };
+        struct Host {
+            ssh_ok: bool,
+            sudo_ok: bool,
+            reload: bool,
+        }
+        impl Runner for Host {
+            async fn run(&mut self, _: bool, command: &str, said: &mut (dyn FnMut(&str) + Send)) -> Result<Ran, Failed> {
+                if command.contains("olo_change /etc/profile.d/90-olo-tmpdir.sh") {
+                    use std::{fs, os::unix::fs::PermissionsExt};
+                    let host = crate::test_dir::new("rex-temp-files-");
+                    let root = host.path();
+                    for d in ["bin", "etc/ssh/sshd_config.d", "etc/sudoers.d"] {
+                        fs::create_dir_all(root.join(d)).unwrap();
+                    }
+                    fs::write(root.join("etc/ssh/sshd_config"), "Include /etc/ssh/sshd_config.d/*.conf\n").unwrap();
+                    fs::write(root.join("etc/sudoers"), "@includedir etc/sudoers.d\n").unwrap();
+                    for (tool, ok) in [("sshd", self.ssh_ok), ("visudo", self.sudo_ok), ("systemctl", self.reload)] {
+                        let bin = root.join("bin").join(tool);
+                        fs::write(&bin, format!("#!/bin/sh\nexit {}\n", u8::from(!ok))).unwrap();
+                        fs::set_permissions(bin, fs::Permissions::from_mode(0o700)).unwrap();
+                    }
+                    let local = command.replace("/etc/", "etc/").replace("-d /var/tmp", "-d .").replace("-w /var/tmp", "-w .");
+                    let result = std::process::Command::new("/bin/sh").env_clear().env("PATH", "bin:/usr/bin:/bin").current_dir(root).args(["-c", &local]).output().unwrap();
+                    assert!(result.status.success(), "{result:?}");
+                    assert!(root.join("etc/profile.d/90-olo-tmpdir.sh").exists());
+                    assert_eq!(root.join("etc/ssh/sshd_config.d/00-olo-tmpdir.conf").exists(), self.ssh_ok);
+                    assert_eq!(root.join("etc/sudoers.d/90-olo-tmpdir").exists(), self.sudo_ok);
+                    let stdout = String::from_utf8(result.stdout).unwrap();
+                    // A diagnostic on stderr cannot report the result of the change.
+                    let stderr = "rex.tmp.v1=rejected,rejected\n";
+                    for line in stdout.lines().chain(stderr.lines()) {
+                        said(line);
+                    }
+                    return Ok(Ran { status: Some(0), output: format!("{stdout}{stderr}"), stdout, stderr: stderr.into(), ..Ran::default() });
+                }
+                let reply = if command.contains("uname -s") {
+                    "os=Linux\nuser=root\nuid=0\n"
+                } else if command.contains("MaxSessions $(sshd") {
+                    "temporary files 1\nkept tmpdir\n"
+                } else {
+                    ""
+                };
+                Ok(Ran { status: Some(0), output: reply.into(), stdout: reply.into(), ..Ran::default() })
+            }
+        }
+        let Some(hub) = host_tweaks("limits") else { return };
+        let page = || crate::ui::host_page(&hub).unwrap().tweaks.unwrap();
+        for_tweaks(|| {
+            ask(Action::Tune(vec![Tune::TempFiles]));
+            let Managed { server: Some(server), stage: Stage::Confirm { action, .. }, .. } = page() else { panic!("no temporary folder question") };
+            run_action(&hub, server, action, move |_, _| Host { ssh_ok, sudo_ok, reload });
+        });
+        let task = live_of(Of::Tweaks).as_ref().unwrap().task.as_ref().unwrap().clone();
+        hub.rt.block_on(async {
+            tokio::time::timeout(olo_kit::lint::HANG_GUARD, async {
+                while !task.is_finished() {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .expect("waiting for the temporary folder result");
+        });
+        let done = page();
+        let tuning = done.server.unwrap().tuning.unwrap();
+        assert!(tuning.of(Tune::TempFiles).kept && tuning.of(Tune::TempFiles).met());
+        if ssh_ok && sudo_ok && reload {
+            assert_eq!(done.stage, Stage::Shown);
+        } else {
+            let Stage::Failed { why, icon, .. } = done.stage else { panic!("the Host page lost the warning about the saved temporary folder") };
+            assert_eq!(icon, "warning");
+            assert_eq!(why.contains("SSH"), !ssh_ok || !reload, "{why}");
+            assert_eq!(why.contains("sudo"), !sudo_ok, "{why}");
+            assert_eq!(why.contains("reload"), ssh_ok && !reload, "{why}");
+        }
+    }
+
+    #[test]
+    fn temporary_folder_keeps_the_ssh_refusal_after_refresh() {
+        temporary_folder_result(false, true, false);
+    }
+
+    #[test]
+    fn temporary_folder_keeps_the_sudo_refusal_beside_the_reload_warning() {
+        temporary_folder_result(true, false, false);
+    }
+
+    #[test]
+    fn temporary_folder_keeps_both_rejected_settings() {
+        temporary_folder_result(false, false, false);
+    }
+
+    #[test]
+    fn temporary_folder_returns_to_the_list_after_a_clean_change() {
+        temporary_folder_result(true, true, true);
     }
 
     #[test]

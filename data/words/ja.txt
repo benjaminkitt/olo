@@ -40231,6 +40231,12 @@ Speeds up typing and powers remote files, sync and activity.
 Temporary files
 一時ファイル
 
+SSH rejected the temporary folder setting. Commands without a login shell may still use /tmp.
+SSH が一時フォルダの設定を拒否しました。ログインシェルを使わずに実行するコマンドは、引き続き /tmp を使う場合があります。
+
+sudo rejected the temporary folder setting. Commands run with sudo may still use /tmp.
+sudo が一時フォルダの設定を拒否しました。sudo で実行するコマンドは、引き続き /tmp を使う場合があります。
+
 Rex saved your changes but couldn’t reload SSH. If new connections still use the old temporary folder, reload the host’s SSH server.
 Rex は変更を保存しましたが、SSH を再読み込みできませんでした。新しい接続でも以前の一時フォルダが使われる場合は、ホストの SSH サーバーを再読み込みしてください。
 

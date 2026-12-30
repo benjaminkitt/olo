@@ -40650,6 +40650,12 @@ Velocizza la digitazione e consente accesso ai file remoti, sincronizzazione e a
 Temporary files
 File temporanei
 
+SSH rejected the temporary folder setting. Commands without a login shell may still use /tmp.
+SSH ha rifiutato l’impostazione della cartella temporanea. I comandi eseguiti senza una shell di login potrebbero continuare a usare /tmp.
+
+sudo rejected the temporary folder setting. Commands run with sudo may still use /tmp.
+sudo ha rifiutato l’impostazione della cartella temporanea. I comandi eseguiti con sudo potrebbero continuare a usare /tmp.
+
 Rex saved your changes but couldn’t reload SSH. If new connections still use the old temporary folder, reload the host’s SSH server.
 Rex ha salvato le modifiche, ma non ha potuto ricaricare SSH. Se le nuove connessioni usano ancora la cartella temporanea precedente, ricarica il server SSH dell’host.
 

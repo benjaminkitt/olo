@@ -40231,6 +40231,12 @@ Speeds up typing and powers remote files, sync and activity.
 Temporary files
 临时文件
 
+SSH rejected the temporary folder setting. Commands without a login shell may still use /tmp.
+SSH 拒绝了临时文件夹设置。不通过登录 Shell 执行的命令可能仍会使用 /tmp。
+
+sudo rejected the temporary folder setting. Commands run with sudo may still use /tmp.
+sudo 拒绝了临时文件夹设置。通过 sudo 执行的命令可能仍会使用 /tmp。
+
 Rex saved your changes but couldn’t reload SSH. If new connections still use the old temporary folder, reload the host’s SSH server.
 Rex 已保存更改，但无法重新加载 SSH。如果新连接仍使用原来的临时文件夹，请重新加载主机的 SSH 服务器。
 

@@ -40650,6 +40650,12 @@ Versnelt het typen en verzorgt externe bestanden, synchronisatie en activiteit.
 Temporary files
 Tijdelijke bestanden
 
+SSH rejected the temporary folder setting. Commands without a login shell may still use /tmp.
+SSH heeft de instelling voor de tijdelijke map geweigerd. Opdrachten zonder aanmeldshell gebruiken mogelijk nog steeds /tmp.
+
+sudo rejected the temporary folder setting. Commands run with sudo may still use /tmp.
+sudo heeft de instelling voor de tijdelijke map geweigerd. Opdrachten die je met sudo uitvoert, gebruiken mogelijk nog steeds /tmp.
+
 Rex saved your changes but couldn’t reload SSH. If new connections still use the old temporary folder, reload the host’s SSH server.
 Rex heeft je wijzigingen opgeslagen, maar kon SSH niet opnieuw laden. Als nieuwe verbindingen nog de oude tijdelijke map gebruiken, laad dan de SSH-server van de host opnieuw.
 

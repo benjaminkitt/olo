@@ -49269,9 +49269,12 @@ each a few settings:
   taken out if refused), and sudo, which drops them otherwise
   (`sudoers.d`: `env_keep`, tried with `visudo -c` before it is put
   where sudo reads it, since a file sudo can't read stops sudo). The
-  last two only where the host reads such a folder, and neither keeps
-  the rest from being applied. A host whose `/tmp` is on disk, or that
-  says where already, is as the machine has it.
+  host script checks the last two only where the host reads those
+  folders. If SSH or sudo rejects its setting, the script rolls back
+  that file and keeps the settings that worked. After refreshing the
+  list, Rex shows each refusal and any SSH reload failure, even when
+  a different setting in the same batch failed. Hosts that already
+  keep scratch files on disk need no change.
 - *Rex server limits* (Ben, 2026-11-27, of the Rex server's own
   ceilings, when a session several agents' leads shared stood at 61
   of its 64 tabs: "at least 2x what they are now"): `rex server run`'s
