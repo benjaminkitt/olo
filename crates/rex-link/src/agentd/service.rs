@@ -395,15 +395,9 @@ pub struct Live {
     /// reading (so an `approve` dismissal wait always observes `BoxEnd::Gone`
     /// even if a concurrent reader saw `Working` and a blank frame followed).
     last_elsewhere_box: u64,
-    /// True while `approve` is actively navigating choices (`delta != 0`):
-    /// prevents a concurrent `look` that catches a transient mid-repaint
-    /// frame from wiping `box_now`.
-    navigating: bool,
-    /// A box showing the list must not auto-answer: one whose Return
-    /// didn't clearly dismiss (`BoxEnd::Blank`/`Stays`), or one that stood
-    /// when this service took the child over. Kept for the entire showing
-    /// with NO wall-clock expiry; cleared only by a genuinely different
-    /// complete box or an ordered, positively `elsewhere` reading.
+    /// The list leaves a question to the caller after another writer
+    /// intervenes, a handover or a Return with no clear dismissal.
+    /// A new question or a positive reading elsewhere clears the pause.
     list_skip: Option<ListSkip>,
     /// True for a child reconciled or adopted from a previous service until
     /// resolved on an ordered, conclusive live frame (standing box placed in
@@ -423,6 +417,9 @@ pub struct Live {
     handoff_retry_armed: bool,
     /// One writer of answers into it ([`Service::answer_lock`]).
     answer_lock: Arc<tokio::sync::Mutex<()>>,
+    /// An automatic key waits for explicit writes on this pane to
+    /// finish. A screen read or an idle connection takes no part.
+    input: Arc<tokio::sync::RwLock<()>>,
     /// Its own folders' trust is the service's to answer (`--trust`, the
     /// fifteen seconds of its start): [`TrustAtStart`].
     trust: Option<TrustAtStart>,
@@ -474,6 +471,10 @@ struct BoxNow {
     hash: u64,
     prompt_hash: u64,
     choice_count: usize,
+    /// The last visible mark and the furthest choice the arrows sent
+    /// by this approval can account for, even if several draw together.
+    selected: Option<usize>,
+    arrow_to: Option<usize>,
     number: u64,
     service_gen: u64,
     incarnation: u32,
@@ -605,6 +606,13 @@ struct ListSkip {
     prompt_hash: u64,
 }
 
+/// An explicit input request that reached an open question. The
+/// server's reply determines whether this showing belongs to the user.
+pub(super) struct PendingKey {
+    number: u64,
+    _held: tokio::sync::OwnedRwLockReadGuard<()>,
+}
+
 impl ListSkip {
     fn from_box(b: BoxNow) -> Self {
         Self { hash: b.hash, prompt_hash: b.prompt_hash }
@@ -680,7 +688,7 @@ impl Live {
     ///   dismissal (`elsewhere == true`) or a genuinely different prompt.
     /// - A genuinely different box gets the next number and clears `list_skip`.
     /// - On an ordered, positively `elsewhere` reading (`ap == None, elsewhere == true`),
-    ///   `box_now` is ALWAYS retired (even during `navigating`, since positive
+    ///   `box_now` is ALWAYS retired (even during navigation, since positive
     ///   dismissal is proven!), recording `last_elsewhere_box` and clearing
     ///   `list_skip` so a genuine identical successor box gets a fresh number.
     /// - `adopted_pending` is resolved strictly here on ordered, conclusive
@@ -732,7 +740,20 @@ impl Live {
             }
         };
         let cur = match self.box_now {
-            Some(cur) if cur.hash == what => cur,
+            Some(mut cur) if cur.hash == what => {
+                if let (Some(was), Some(now)) = (cur.selected, ap.selected_index)
+                    && was != now
+                {
+                    if !cur.arrow_to.is_some_and(|to| (was.min(to)..=was.max(to)).contains(&now)) {
+                        // The person can put the mark back before Return.
+                        // Remember the intervention for this whole question.
+                        self.list_skip = Some(ListSkip::from_box(cur));
+                    }
+                    cur.selected = Some(now);
+                    self.box_now = Some(cur);
+                }
+                cur
+            }
             Some(cur) if cur.answered && cur.prompt_hash == ph => cur,
             _ => {
                 // (A box a service before this one logged as open is taken up
@@ -759,6 +780,8 @@ impl Live {
                     hash: what,
                     prompt_hash: ph,
                     choice_count: choices,
+                    selected: ap.selected_index,
+                    arrow_to: None,
                     number,
                     service_gen,
                     incarnation,
@@ -894,7 +917,6 @@ impl Live {
             box_now: None,
             boxes: 0,
             last_elsewhere_box: 0,
-            navigating: false,
             list_skip: None,
             adopted_pending: false,
             read_seq: 0,
@@ -903,6 +925,7 @@ impl Live {
             handoff_failures: 0,
             handoff_retry_armed: false,
             answer_lock: Arc::new(tokio::sync::Mutex::new(())),
+            input: Arc::default(),
             trust: None,
             latest_event: None,
             latest_event_gen: 0,
@@ -2012,6 +2035,35 @@ impl Service {
         self.lock().live.get(id).map(|l| l.answer_lock.clone()).unwrap_or_else(|| Arc::new(tokio::sync::Mutex::new(())))
     }
 
+    /// Keep an explicit key off a pane while an automatic answer is
+    /// going out. Queuing it could send it to a different question.
+    pub(super) fn pending_key(&self, id: &str) -> Result<Option<PendingKey>, String> {
+        let st = self.lock();
+        let Some(live) = st.live.get(id) else { return Ok(None) };
+        let Some(question) = live.box_now else { return Ok(None) };
+        let held = live.input.clone().try_read_owned().map_err(|_| "an automatic approval is being sent. Check the pane before sending again".to_owned())?;
+        Ok(Some(PendingKey { number: question.number, _held: held }))
+    }
+
+    pub(super) fn accepted_key(&self, id: &str, input: Option<PendingKey>) {
+        if let Some(input) = input
+            && let Some(live) = self.lock().live.get_mut(id)
+            && let Some(current) = live.box_now.filter(|b| b.number == input.number)
+        {
+            live.list_skip = Some(ListSkip::from_box(current));
+        }
+    }
+
+    /// Hold this only for one automatic arrow or Return. Read the
+    /// screen before taking it and recheck the list under the guard.
+    pub(super) async fn list_key(&self, id: &str, by_list: bool) -> Result<Option<tokio::sync::OwnedRwLockWriteGuard<()>>, String> {
+        if !by_list {
+            return Ok(None);
+        }
+        let input = self.lock().live.get(id).ok_or("the pane is gone")?.input.clone();
+        tokio::time::timeout(Duration::from_secs(2), input.write_owned()).await.map(Some).map_err(|_| "the pane has input waiting for confirmation".into())
+    }
+
     pub fn bump_empty_gen_locked(st: &mut State, minder_id: &str) -> u64 {
         if let Some(timer) = st.live.get_mut(minder_id).and_then(|live| live.empty_timer.take()) {
             timer.abort();
@@ -3073,12 +3125,17 @@ impl Service {
         self.lock().live.get(id).and_then(|l| l.box_now).is_some_and(|b| !b.answered && b.key() == box_key)
     }
 
-    /// Sets or clears the mid-navigation flag so a concurrent `look`
-    /// catching a transient repaint frame never wipes `box_now`.
-    pub(super) fn set_navigating(&self, id: &str, navigating: bool) {
-        if let Some(live) = self.lock().live.get_mut(id) {
-            live.navigating = navigating;
+    /// Reserve the next arrow on this question only. A replacement
+    /// cannot inherit the expected movement or the old guard's cleanup.
+    pub(super) fn expect_arrow(&self, id: &str, number: u64, to: Option<usize>, by_list: bool) -> bool {
+        let mut st = self.lock();
+        let Some(live) = st.live.get_mut(id) else { return false };
+        let Some(current) = live.box_now.as_mut().filter(|b| b.number == number) else { return false };
+        if to.is_some() && (current.answered || by_list && live.list_skip.is_some()) {
+            return false;
         }
+        current.arrow_to = to;
+        true
     }
 
     /// The keys of a folder's trust are on their way (`mark_answered` marks
@@ -3235,7 +3292,7 @@ impl Service {
     pub(super) fn list_allows_locked(st: &State, id: &str, ap: &olo_agent_screen::ApprovalPrompt) -> Option<String> {
         // (The parser's one word of whether the box shows all of what it
         // asks: folded, cut, or hanging on an operator, it is asked.)
-        if !ap.command_whole {
+        if !ap.command_whole || st.live.get(id).and_then(|l| l.list_skip).is_some_and(|skip| skip.matches(ap)) {
             return None;
         }
         let asked = super::leave::asked(ap.tool.as_deref(), ap.command.as_deref(), &ap.question)?;
@@ -9004,10 +9061,9 @@ mod box_tests {
         let g1_three = grow.box_after(Some(&a), false, 1, 0x1111_2222).0.unwrap();
         assert_eq!((g1_three.key, g1_three.answered), (g1.key, true), "A12: 2->3 choice redraw of same submitted request must stay answered");
         assert!(ListSkip::from_box(grow.box_now.unwrap()).matches(&a), "A12: ListSkip must match 2->3 choice redraw of same request");
-        // An ordered positive `elsewhere` reading retires the answered box (even if `navigating`!) so a genuine identical successor gets a fresh number.
-        live.navigating = true;
+        // A positive reading elsewhere retires the question even during navigation.
+        live.box_now.as_mut().unwrap().arrow_to = Some(1);
         assert_eq!(live.box_after(None, true, 1, 0x1111_2222), (None, true));
-        live.navigating = false;
         assert_eq!(live.last_elsewhere_box, 1);
         let successor = live.box_after(Some(&a), false, 1, 0x1111_2222).0.unwrap();
         assert!(successor.key.starts_with("b2-g1-11112222-") && !successor.answered, "identical box after positive elsewhere must get fresh number");
@@ -9741,18 +9797,56 @@ mod box_tests {
         writes: Arc<Mutex<Vec<String>>>,
     }
 
+    #[derive(Default)]
+    struct HeldInput {
+        arrived: Notify,
+        pending: std::sync::atomic::AtomicBool,
+        inspected: Notify,
+        release: Notify,
+        refuse: bool,
+    }
+
     impl MessageTarget {
         async fn new(cli: olo_rex_link::agents::AgentCli, after_write: Option<&'static str>) -> Self {
             Self::redrawing(cli, after_write, Vec::new()).await
         }
 
         async fn redrawing(cli: olo_rex_link::agents::AgentCli, after_write: Option<&'static str>, frames: Vec<String>) -> Self {
+            Self::scripted(cli, after_write, frames, None).await
+        }
+
+        async fn scripted(cli: olo_rex_link::agents::AgentCli, after_write: Option<&'static str>, frames: Vec<String>, held: Option<Arc<HeldInput>>) -> Self {
             let screen = Arc::new(Mutex::new(json!({ "content": "● Done.\n────────────────────────\n❯ \n────────────────────────\n" })));
             let writes = Arc::new(Mutex::new(Vec::new()));
             let (seen, typed) = (screen.clone(), writes.clone());
             let mock = spawn_mock_service(
                 "message-target",
                 Arc::new(move |_, method, payload| {
+                    if let Some(held) = &held {
+                        use std::sync::atomic::Ordering;
+                        if method == "com.superlogical.terminal.format" && held.pending.load(Ordering::SeqCst) {
+                            held.inspected.notify_one();
+                        }
+                        let input = match method {
+                            "com.superlogical.terminal.write" => payload["args"]["data"].as_str().filter(|key| *key != "\r"),
+                            "block.event" if payload["event"]["payload"]["action"] == "press" => payload["event"]["payload"]["key"].as_str(),
+                            _ => None,
+                        };
+                        if let Some(input) = input {
+                            let (held, typed, key) = (held.clone(), typed.clone(), input.to_owned());
+                            return Box::pin(async move {
+                                held.pending.store(true, Ordering::SeqCst);
+                                held.arrived.notify_one();
+                                held.release.notified().await;
+                                held.pending.store(false, Ordering::SeqCst);
+                                if held.refuse {
+                                    return Err(("denied", "write refused".into()));
+                                }
+                                typed.lock().unwrap().push(key);
+                                Ok(json!({}))
+                            });
+                        }
+                    }
                     let reply = match method {
                         "session.list" => json!({ "sessions": [{ "session_id": "sess-1" }] }),
                         "session.view" => json!({ "session_id": "sess-1", "windows": [
@@ -9760,6 +9854,7 @@ mod box_tests {
                             { "window_id": "win-sa-w", "layers": [{ "blocks": [{ "block_id": "blk-sa-w" }] }] }
                         ] }),
                         "com.superlogical.terminal.format" => seen.lock().unwrap().clone(),
+                        "com.superlogical.terminal.modes" if held.is_some() => json!({"modes":[{"name":"bracketed_paste","set":true}]}),
                         "com.superlogical.terminal.process" if after_write.is_some() => json!({ "foreground": { "pid": 2_000_000_001, "name": cli.binary() } }),
                         "com.superlogical.terminal.blob_read" => json!({ "id": 1, "total": 100, "data": "x", "eof": false }),
                         "com.superlogical.terminal.write" => {
@@ -9790,6 +9885,13 @@ mod box_tests {
         async fn ask(&self, op: &str, args: &[&str]) -> Response {
             let lead = crate::agentd::ops::Caller { session: Some("sess-1".into()), window: Some("win-lead".into()), window_from_block: true, block: Some("block:blk-lead".into()), child: None };
             self.mock.service.agent_op(&Request { op: op.into(), args: args.iter().map(|s| (*s).to_owned()).collect(), ..Default::default() }, &lead).await
+        }
+
+        fn add_other_pane(&self) {
+            let mut st = self.mock.service.lock();
+            let other = test_entry("sa-other", "other");
+            st.live.insert(other.id.clone(), Live::new());
+            st.reg.register(other);
         }
     }
 
@@ -10574,6 +10676,103 @@ mod box_tests {
                 assert!(reply.code == 1 && reply.stderr.contains(why), "{reply:?}");
             } else {
                 assert!(reply.ok && reply.data["chosen_label"] == "No, and ask again next time", "{reply:?}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_list_pauses_for_an_answer_moved_by_someone_else() {
+        use olo_rex_link::agents::AgentCli;
+        const DONE: &str = "● Done.\n────────────────────────\n❯ \n────────────────────────\n";
+        let ask = |at: usize| {
+            let mark = |i| if i == at { "❯" } else { " " };
+            format!(
+                " Bash command\n   echo ready\n Do you want to proceed?\n {} 1. Yes\n {} 2. Yes, and don't ask again for this command\n {} 3. No (esc)\n Esc to cancel\n",
+                mark(0),
+                mark(1),
+                mark(2)
+            )
+        };
+        let target = MessageTarget::new(AgentCli::Claude, Some(DONE)).await;
+        let service = &target.mock.service;
+        target.add_other_pane();
+        for id in ["sa-w", "sa-other"] {
+            service.set_leave(id, "blocked").await.unwrap();
+        }
+        // The same question is open on two panes. Someone moves the
+        // mark on the second and puts it back. The first is only read.
+        for (who, at) in [("worker", 0), ("other", 0), ("other", 2), ("other", 0), ("worker", 0)] {
+            *target.screen.lock().unwrap() = json!({ "content": ask(at) });
+            let seen = target.ask("read", &[who, "--json"]).await;
+            assert_eq!(seen.data["state"], "waiting_approval", "{who} {seen:?}");
+            assert_eq!(seen.data["output"], ask(at));
+        }
+        let answer = target.ask("approve", &["worker", "--by-list", "--once", "--json"]).await;
+        assert!(answer.ok, "{answer:?}");
+        *target.screen.lock().unwrap() = json!({ "content": ask(0) });
+        let paused = target.ask("approve", &["other", "--by-list", "--once", "--json"]).await;
+        assert!(!paused.ok && target.writes.lock().unwrap().as_slice() == ["\r"], "{paused:?}");
+        let explicit = target.ask("approve", &["other", "--once", "--json"]).await;
+        assert!(explicit.ok && target.writes.lock().unwrap().as_slice() == ["\r", "\r"], "{explicit:?}");
+
+        // One Up can explain a move from the third answer to the
+        // second. Reaching the first already takes another writer.
+        for (after_up, expected) in [(1, "\x1b[A\x1b[A\r"), (0, "\x1b[A")] {
+            let target = MessageTarget::redrawing(AgentCli::Claude, Some(DONE), vec![ask(after_up), ask(0)]).await;
+            target.mock.service.set_leave("sa-w", "blocked").await.unwrap();
+            *target.screen.lock().unwrap() = json!({ "content": ask(2) });
+            let answer = target.ask("approve", &["worker", "--by-list", "--once", "--json"]).await;
+            assert_eq!(target.writes.lock().unwrap().concat(), expected, "{answer:?}");
+            assert_eq!(answer.ok, after_up == 1, "{answer:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_list_pauses_only_for_input_accepted_by_its_own_pane() {
+        const QUESTION: &str = " Bash command\n   echo ready\n Do you want to proceed?\n ❯ 1. Yes\n   2. No (esc)\n Esc to cancel\n";
+        const DONE: &str = "● Done.\n────────────────────────\n❯ \n────────────────────────\n";
+        for (args, accepted, paused) in [
+            (&["worker", "--force", "--key", "Right"][..], false, false),
+            (&["other", "--key", "Right"], true, false),
+            (&["worker", "--key", "Right"], true, true),
+            (&["worker", "--key", "Shift+Enter"], true, true),
+            (&["worker", "--force", "--paste", "--text", "check it"], true, true),
+        ] {
+            // Rex takes a key or paste without echoing it. The screen
+            // and the choice that carries the mark stay unchanged.
+            let held = Arc::new(HeldInput { refuse: !accepted, ..Default::default() });
+            let target = MessageTarget::scripted(olo_rex_link::agents::AgentCli::Claude, Some(DONE), Vec::new(), Some(held.clone())).await;
+            target.add_other_pane();
+            target.mock.service.set_leave("sa-w", "blocked").await.unwrap();
+            *target.screen.lock().unwrap() = json!({ "content": QUESTION });
+            let seen = target.ask("status", &["worker", "--json"]).await;
+            let token = seen.data["approval"]["box"].as_str().expect("the worker's question");
+            let approve = async {
+                held.arrived.notified().await;
+                let answer = target.ask("approve", &["worker", "--by-list", "--box", token, "--once", "--json"]).await;
+                if args[0] == "other" {
+                    held.release.notify_one();
+                }
+                answer
+            };
+            let acknowledge = async {
+                if args[0] == "worker" {
+                    // Keep the write in flight while the list checks the
+                    // screen. Another reader can still see the pane.
+                    held.inspected.notified().await;
+                    assert!(target.ask("read", &["worker", "--json"]).await.ok);
+                    held.release.notify_one();
+                }
+            };
+            let (sent, answer, ()) =
+                tokio::time::timeout(Duration::from_secs(5), async { tokio::join!(target.ask("send", args), approve, acknowledge) }).await.expect("the input and approval to settle");
+            assert_eq!(sent.ok, accepted, "{args:?} {sent:?}");
+            assert_eq!(answer.ok, !paused, "{args:?} {answer:?}");
+            let keys = target.writes.lock().unwrap();
+            assert_eq!(keys.len(), usize::from(accepted) + usize::from(!paused));
+            assert_eq!(keys.iter().any(|key| key == "\r"), !paused);
+            if args.contains(&"--paste") {
+                assert_eq!(keys[0], "\x1b[200~check it\x1b[201~");
             }
         }
     }
