@@ -991,6 +991,7 @@ fn preview_nodes(view: &otalk_runtime::View) -> impl Iterator<Item = (&otalk_run
 struct PreviewPage {
     lines: Vec<String>,
     heading: Option<usize>,
+    swatch_captions: Vec<usize>,
     hints: BTreeMap<usize, [String; 2]>,
     choices: Vec<(&'static str, Vec<String>)>,
 }
@@ -1006,6 +1007,15 @@ fn preview_lines(result: &Value) -> PreviewLines {
         while let Some((node, name, words)) = controls.next() {
             if node.kind == "Text" && node.string("style") == "heading" && name.is_empty() {
                 page.heading.get_or_insert(page.lines.len());
+            }
+            // A sample palette can differ from the desktop. Remember the
+            // public label next to a swatch while keeping its value in Details.
+            if node.kind == "Text"
+                && name.is_empty()
+                && (node.flag("emphasis") || node.string("style") == "heading")
+                && controls.peek().is_some_and(|(next, name, text)| next.kind == "Text" && name.is_empty() && text.starts_with('#') && next.string("fill").eq_ignore_ascii_case(text))
+            {
+                page.swatch_captions.push(page.lines.len());
             }
             let mut line = if name.is_empty() || name == words {
                 words.clone()

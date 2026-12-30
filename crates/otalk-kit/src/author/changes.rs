@@ -231,19 +231,34 @@ fn sample<'a>(draft: &serde_json::Value, lines: &'a super::PreviewLines, alterna
         }
     }
     if changes.iter().any(|items| items.is_empty()) {
-        let context = if start > 0 { before.get(start - 1) } else { before.get(before.len() - end) };
-        if let Some(label) = context {
-            let pair = changes.map(|part| {
-                if part.is_empty() {
-                    label.clone()
-                } else {
-                    let joined = part[..part.len().min(2)].join(" · ");
-                    if start > 0 { format!("{label} · {joined}") } else { format!("{joined} · {label}") }
-                }
-            });
-            if pair.iter().all(|line| line.chars().count() <= 40 && !line.contains('\n')) {
-                return pair;
+        let context = if start >= 2 && !same && lines.iter().all(|p| p.as_ref().is_some_and(|page| page.swatch_captions.contains(&(start - 2)))) {
+            before.get(start - 2)
+        } else if start > 0 {
+            before.get(start - 1)
+        } else {
+            before.get(before.len() - end)
+        };
+        // Fit the changed labels first. A long translated neighbor should
+        // not displace the last button from a short group.
+        let side = usize::from(changes[0].is_empty());
+        let mut joined = String::new();
+        for item in changes[side] {
+            if !joined.is_empty() {
+                joined.push_str(" · ");
             }
+            joined.extend(item.chars().take(41));
+            if joined.chars().count() > 40 {
+                break;
+            }
+        }
+        if let Some(label) = context {
+            let combined = if start > 0 { format!("{label} · {joined}") } else { format!("{joined} · {label}") };
+            if combined.chars().count() <= 40 && !combined.contains('\n') {
+                return std::array::from_fn(|i| if i == side { combined.clone() } else { label.clone() });
+            }
+        }
+        if changes[side].len() > 1 {
+            return std::array::from_fn(|i| if i == side { short(&joined) } else { tr!("Not shown").to_owned() });
         }
     }
     std::array::from_fn(|i| {
@@ -1205,6 +1220,40 @@ mod tests {
         assert!(!before.contains("Display") && !after.contains("Display"));
         let (_, _, undo) = comparison("Remove the tax commands.", &json!({}), &[extended, original], "layers/tax-twenty.otalk", None);
         assert_eq!(undo, [after, before]);
+    }
+
+    #[test]
+    fn a_swatch_uses_its_caption_and_all_the_new_buttons_in_the_review() {
+        use otalk_runtime::{Node, View};
+
+        let control = |kind: &str, props| Node { kind: kind.into(), props: serde_json::from_value(props).unwrap(), ..Default::default() };
+        let page = |caption: &str, color: &str, fill: &str, extra: bool| {
+            let mut nodes = vec![control("Text", json!({"content":caption,"emphasis":true})), control("Text", json!({"content":color,"fill":fill}))];
+            if extra {
+                nodes.push(control("Button", json!({"label":"private","private":true})));
+                nodes.extend(["Fir", "Copper", "Iris"].map(|label| control("Button", json!({"label":label}))));
+            }
+            nodes.push(control("Button", json!({"label":"Reset"})));
+            json!({"view":View { nodes, ..Default::default() }})
+        };
+        let compare = |before, after| {
+            let example = otalk_tools::ReplyExample { width: Some(1080), height: Some(560), steps: vec![] };
+            let reply = CheckedReply { draft: "palette".into(), summary: None, example: Some(example) };
+            let lines = preview_lines(&json!({"before":before,"after":after}));
+            comparison("Add presets.", &json!({}), &lines, "palette.otalk", Some(&reply))
+        };
+        let plain = page("Session Color", "#0000e5", "#0000e5", false);
+        let extended = page("Session Color", "#0000e5", "#0000e5", true);
+        let (text, overview, pair) = compare(plain.clone(), extended.clone());
+        assert_eq!(pair, ["Session Color", "Session Color · Fir · Copper · Iris"]);
+        assert!(!text[..overview.end].contains("#0000e5") && !text.contains("private"));
+        assert!(text[overview.end..].contains("#0000e5\nFir\nCopper\nIris\nReset"));
+        assert_eq!(compare(extended, plain.clone()).2, [pair[1].clone(), pair[0].clone()]);
+        assert_eq!(compare(plain, page("Session Color", "#247055", "#247055", false)).2, ["#0000e5", "#247055"]);
+        let localized = |extra| page("Couleur de la session", "#123456", "#123456", extra);
+        assert_eq!(compare(localized(false), localized(true)).2, [tr!("Not shown"), "Fir · Copper · Iris"]);
+        let number = |extra| page("Ticket", "#123456", "#ffffff", extra);
+        assert_eq!(compare(number(false), number(true)).2[0], "#123456");
     }
 
     #[test]
