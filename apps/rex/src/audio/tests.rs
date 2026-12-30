@@ -3,7 +3,16 @@ use olo_rex_client::{ApiError, AudioProblem, AudioSource, SessionView};
 use serde_json::json;
 
 fn mic() -> Device {
-    Device { name: "fixture".into(), description: "USB".into(), channels: 1, is_default: true, private: true, bluetooth: None, volume: olo_system::audio::Volume { level: 1., muted: false } }
+    Device {
+        name: "fixture".into(),
+        description: "USB".into(),
+        channels: 1,
+        is_default: true,
+        input_unavailable: false,
+        private: true,
+        bluetooth: None,
+        volume: olo_system::audio::Volume { level: 1., muted: false },
+    }
 }
 
 fn ready() -> AudioStatus {

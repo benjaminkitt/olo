@@ -1398,6 +1398,7 @@ mod tests {
                         name: name.into(),
                         description: name.into(),
                         is_default: now == name,
+                        input_unavailable: false,
                         volume: Volume { muted: false, level: 1. },
                         channels: 2,
                         bluetooth: None,
