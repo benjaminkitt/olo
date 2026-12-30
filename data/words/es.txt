@@ -10699,7 +10699,7 @@ other: {n} disposiciones. La búsqueda también encuentra las poco comunes.
 one: {} envió {n} respuesta
 other: {} envió {n} respuestas
 
-{} to {}
+Message from {} to {}
 {} a {}
 
 {} wrote to {}: {}

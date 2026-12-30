@@ -10621,7 +10621,7 @@ other: 배열 {n}개. 검색하면 드문 배열도 찾을 수 있습니다.
 {} sent {n} replies
 other: {}이(가) 답장 {n}개를 보냄
 
-{} to {}
+Message from {} to {}
 {} → {}
 
 {} wrote to {}: {}

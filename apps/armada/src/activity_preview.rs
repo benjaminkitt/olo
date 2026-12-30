@@ -1675,7 +1675,8 @@ impl ArmadaApp {
             olo_armada_proto::replies::Party::Agent { tree: of, .. } if tree != Some(of.as_str()) => party.said(),
             _ => party.name().to_owned(),
         };
-        let mut parts = vec![olo_kit::tr!("{} to {}", said(&message.from), said(&message.to)), self.activity_when(message.at)];
+        let route = olo_kit::words::tr_keyed("Message from {} to {}", "{} to {}");
+        let mut parts = vec![olo_kit::words::fill(route, &[&said(&message.from), &said(&message.to)]), self.activity_when(message.at)];
         if of > 1 {
             parts.push(olo_kit::words::count(of as u64, "1 message in this thread", "{n} messages in this thread"));
         }

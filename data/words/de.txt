@@ -10699,7 +10699,7 @@ other: {n} Belegungen. Die Suche findet auch seltene.
 one: {} hat {n} Antwort gesendet
 other: {} hat {n} Antworten gesendet
 
-{} to {}
+Message from {} to {}
 {} an {}
 
 {} wrote to {}: {}

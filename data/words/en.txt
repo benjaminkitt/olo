@@ -3538,7 +3538,7 @@ Olo couldn’t read this computer’s list of keyboard layouts.
 {} replied to {}: {}
 {} sent a message
 {} sent {n} replies
-{} to {}
+Message from {} to {}
 {} wrote to {}: {}
 {} → you: message
 {} is kept for Olo Rescue. Choose other keys.
