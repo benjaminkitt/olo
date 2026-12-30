@@ -7,7 +7,7 @@ distribution's cloud image under QEMU with KVM.
                              [--quic-port Q] [--memory MB] [--cpus N]
                              [--disk GB] [--share PATH[:ro]]…
                              [--packages NAME,…] [--attach KEPT:GB]…
-                             [--while-alive PID] [--disposable-disk]
+                             [--while-alive PID] [--disposable-disk] [--virtio-display]
   tools/dev/armada-vm ssh NAME [COMMAND…]     (as `sam`, who has sudo)
   tools/dev/armada-vm copy NAME FILE… DEST     (into the guest, as `sam`)
   tools/dev/armada-vm ssh-options NAME         (ssh's options for NAME, a word a line)
@@ -536,6 +536,8 @@ def up(a) -> None:
     which = road()
     if which == "podman":
         direct_only = [f"--{o}" for o, given, plain in (("cpus", a.cpus, 2), ("disk", a.disk, 20), ("share", a.share, []), ("packages", a.packages, ""), ("attach", a.attach, [])) if given != plain]
+        if a.virtio_display:
+            direct_only.append("--virtio-display")
         if a.image not in IMAGES:
             direct_only.append("--image (a prepared image)")
         if direct_only:
@@ -727,6 +729,7 @@ def up_direct(a, vm: Path) -> None:
         "-blockdev", f"driver=vvfat,node-name=seed,dir={vm / 'seed'},label=CIDATA,read-only=on", "-device", "virtio-blk-pci,drive=seed",
         *network(vm, a.ssh_port, a.quic_port),
         "-device", "virtio-net-pci,netdev=n0", *shares,
+        *(["-device", "virtio-vga"] if a.virtio_display else []),
         "-display", "none", "-serial", f"file:{vm / 'serial.log'}", "-monitor", "none",
         "-daemonize", "-pidfile", str(vm / "qemu.pid"),
     ]
@@ -1110,6 +1113,7 @@ def main() -> None:
     u.add_argument("--quic-port", type=int, default=4431)
     u.add_argument("--memory", type=int, default=3072)
     u.add_argument("--cpus", type=int, default=2)
+    u.add_argument("--virtio-display", action="store_true", help="use a virtio display without 3D acceleration for compositor checks (direct QEMU only)")
     u.add_argument("--disk", type=int, default=20, metavar="GB", help="its disk's size (the guest's root grows into it)")
     u.add_argument("--share", action="append", default=[], metavar="PATH[:ro]", help="a folder here, mounted in the guest at its own path (9p)")
     u.add_argument("--packages", default="", metavar="NAME,…", help="installed in the guest as it first starts")

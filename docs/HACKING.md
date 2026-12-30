@@ -9782,15 +9782,20 @@ because `keyd reload` forgets binds, and sends `reset` when it ends.
 their KMS resources and the render node their EGL uses, without
 disturbing a running desktop. When a seat has displays but no render
 node, app_server can use Mesa's software EGL on the primary card.
-On a machine with a render node, the GPU still composes for any
+Mesa can also draw in software when a seat’s only card is Virtio
+and it exposes a render node without 3D acceleration. In this case
+app_server registers the software renderer under the selected render
+node. On a machine with a rendering GPU, that GPU still composes for
 display-only adapters. Software outputs don't count as proof that a
 person can see a camera preview.
 
 `tools/dev/drm-software-check` starts a disposable Fedora guest with
-a display and no render node. It uses the QEMU, KVM and passt setup
-from `tools/dev/armada-vm`. It starts the desktop compositor on a login
-seat without `OLO_TEST_SEAT` and checks the pixels of two successive
-frames. Build with `tools/dev/dev-build -p app_server` first.
+a display and no render node. Add `--virtio-display` to test a Virtio
+card with a render node and no 3D acceleration. Both checks use direct
+QEMU, KVM and passt through `tools/dev/armada-vm`. They start the
+desktop compositor on a login seat without `OLO_TEST_SEAT` and check
+the pixels of two successive frames. Pass the path to the exported
+`olo-app-server` or build it with `tools/dev/dev-build -p app_server`.
 
 On Apple silicon the boot GPU (asahi) has
 no displays. The display controller (apple-drm) renders through it via
@@ -29540,20 +29545,19 @@ system (the Ubuntu dev server, 2026-11-24) could need versions Fedora
 hasn't: built on Fedora 44, all 76 programs found every library on 44
 (glibc 2.43) and 45 (2.44). The first so made: Olo 2026.11.24.
 
-`tools/dev/installer-check` tries it all in a virtual machine (KVM, a
-virtio GPU, no window, driven through QEMU's monitor; `boot --gl
-RENDER` gives it a GPU with 3D, virgl through one of this computer's
-render nodes, as Olo needs one to draw: Fedora's GNOME draws in
-software on the plain one, Olo can't and its login screen steps aside;
-its screen is then read through a VNC socket of its own, as QEMU's
-screendump has no picture of a 3D scanout, and here only through the
-NVIDIA node's EGL): `install` puts a
-fresh Fedora Workstation on a disk from Fedora's own network installer
-(a kickstart choosing Workstation's package set; for the test alone,
-GDM logs the tester in and GNOME's first-run tour is skipped), `boot
---serve DIR` starts it with the release served to it at
-`http://10.0.2.2:8642/`, and `shot`, `type`, `key` and `click` look and
-act. Everything is kept in /var/tmp/olo-installer-check.
+`tools/dev/installer-check` drives a private KVM guest through QEMU's
+monitor. The `install` command uses Fedora's network installer and a
+Kickstart file that selects the Workstation packages. For this test,
+GDM signs in the tester automatically and skips GNOME's first-run tour.
+The `boot --serve DIR` command starts the guest and serves the release
+at `http://10.0.2.2:8642/`. Use `shot`, `type`, `key` and `click` to
+inspect and operate it. The files stay in `/var/tmp/olo-installer-check`.
+
+The default Virtio display can use software rendering. For a 3D test,
+`boot --gl RENDER` uses virgl through the host render node you specify.
+The test reads that display through its private VNC socket because
+QEMU's screendump cannot read a 3D scanout. On this host only the
+NVIDIA node's EGL worked for that check.
 
 ## The Wi-Fi and Bluetooth healer (apps/wifi-heal)
 

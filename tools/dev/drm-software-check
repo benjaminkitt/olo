@@ -1,11 +1,15 @@
 #!/usr/bin/python3
-"""Start app_server on a normal login seat that has a display but no render node.
+"""Check software drawing on a private login seat.
+
+By default the display has no render node. Pass --virtio-display to use a
+virtual card that has a render node but no 3D acceleration.
 
 Run tools/dev/dev-build -p app_server first, or pass a Linux x86_64
 olo-app-server executable. This uses armada-vm's disposable Fedora guest
 with KVM, QEMU and passt. Only the guest changes consoles or installs files.
 """
 
+import argparse
 import os
 from pathlib import Path
 import runpy
@@ -29,8 +33,11 @@ import sys
 import tempfile
 import time
 
-if socket.gethostname() != sys.argv[1] or not Path("/dev/dri/card0").exists() or list(Path("/dev/dri").glob("renderD*")):
-    sys.exit("Expected a private virtual display with no render node")
+if socket.gethostname() != sys.argv[1] or not Path("/dev/dri/card0").exists():
+    sys.exit("Expected a private virtual display")
+render = list(Path("/dev/dri").glob("renderD*"))
+if bool(render) != (sys.argv[2] == "virtio"):
+    sys.exit(f"Unexpected render nodes for the {sys.argv[2]} display: {render}")
 
 def root(*args):
     subprocess.run(["sudo", "-n", *args], check=True, timeout=15)
@@ -105,28 +112,32 @@ def port(kind):
 
 
 def main():
-    if "--help" in sys.argv:
-        print(__doc__)
-        return
-    if len(sys.argv) > 2:
-        sys.exit(__doc__)
-    server = Path(sys.argv[1]) if len(sys.argv) == 2 else runpy.run_path(str(DEV / "dev-build"))["bin_dir"]() / "olo-app-server"
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--virtio-display", action="store_true")
+    parser.add_argument("server", nargs="?", type=Path)
+    args = parser.parse_args()
+    server = args.server or runpy.run_path(str(DEV / "dev-build"))["bin_dir"]() / "olo-app-server"
     if not server.is_file():
         sys.exit(f"Missing {server}. Run tools/dev/dev-build -p app_server")
     name = "drm-" + secrets.token_hex(5)
     packages = "libdisplay-info,libseat,libinput,libxkbcommon,mesa-dri-drivers,mesa-libEGL,mesa-libgbm,libglvnd-egl,libglvnd-gles,pixman,libwayland-server,xkeyboard-config"
-    result = subprocess.run([VM, "up", name, "--image", "fedora44", "--disposable-disk",
-                             "--while-alive", str(os.getpid()), "--packages", packages,
-                             "--ssh-port", port(socket.SOCK_STREAM), "--quic-port", port(socket.SOCK_DGRAM)],
-                            timeout=900)
-    if result.returncode == 3:
-        sys.exit("The guest name is already in use")
+    display = ["--virtio-display"] if args.virtio_display else []
+    owned = True
     try:
+        result = subprocess.run([VM, "up", name, "--image", "fedora44", "--disposable-disk", *display,
+                                 "--while-alive", str(os.getpid()), "--packages", packages,
+                                 "--ssh-port", port(socket.SOCK_STREAM), "--quic-port", port(socket.SOCK_DGRAM)],
+                                timeout=900)
+        if result.returncode == 3:
+            owned = False
+            sys.exit("The guest name is already in use")
         result.check_returncode()
         subprocess.run([VM, "copy", name, server, "/home/sam/olo-app-server"], check=True, timeout=120)
-        subprocess.run([VM, "ssh", name, "/usr/bin/python3", "-I", "-", name], input=GUEST, text=True, check=True, timeout=150)
+        kind = "virtio" if args.virtio_display else "standard"
+        subprocess.run([VM, "ssh", name, "/usr/bin/python3", "-I", "-", name, kind], input=GUEST, text=True, check=True, timeout=150)
     finally:
-        subprocess.run([VM, "down", name], check=True, timeout=45)
+        if owned:
+            subprocess.run([VM, "down", name], check=True, timeout=45)
 
 
 if __name__ == "__main__":
