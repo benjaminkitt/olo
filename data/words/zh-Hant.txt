@@ -13000,6 +13000,9 @@ Noise model:
 Noise model: {}
 降噪模型：{}
 
+Noise suppression is unavailable. The microphone still works.
+降噪功能無法使用。麥克風仍可正常使用。
+
 None
 無
 

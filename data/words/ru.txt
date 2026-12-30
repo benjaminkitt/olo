@@ -13276,6 +13276,9 @@ Noise model:
 Noise model: {}
 Модель шумоподавления: {}
 
+Noise suppression is unavailable. The microphone still works.
+Шумоподавление недоступно. Микрофон продолжает работать.
+
 None
 Нет
 

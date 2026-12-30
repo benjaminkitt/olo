@@ -13000,6 +13000,9 @@ Noise model:
 Noise model: {}
 ノイズモデル：{}
 
+Noise suppression is unavailable. The microphone still works.
+ノイズ抑制は利用できません。マイクは引き続き使えます。
+
 None
 なし
 

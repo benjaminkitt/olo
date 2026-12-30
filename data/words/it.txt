@@ -13092,6 +13092,9 @@ Modello del rumore:
 Noise model: {}
 Modello del rumore: {}
 
+Noise suppression is unavailable. The microphone still works.
+La riduzione del rumore non è disponibile. Il microfono continua a funzionare.
+
 None
 Nessuno
 

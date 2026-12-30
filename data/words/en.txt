@@ -4331,6 +4331,7 @@ Noise Model
 Noise control:
 Noise model:
 Noise model: {}
+Noise suppression is unavailable. The microphone still works.
 None
 None (flat)
 None asked for yet: type in brush

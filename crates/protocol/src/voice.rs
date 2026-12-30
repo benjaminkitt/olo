@@ -253,6 +253,8 @@ pub struct State {
     /// Echo cancellation is on now (it is set, and the sound comes out of
     /// something the microphone can hear).
     pub echo_cancelling: bool,
+    /// The microphone works, but the configured noise model failed to load.
+    pub noise_unavailable: bool,
     /// What processing adds, ms.
     pub latency_ms: u32,
     /// A 10 ms frame's processing, µs (an average over the last second).

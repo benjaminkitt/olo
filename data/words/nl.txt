@@ -13092,6 +13092,9 @@ Ruismodel:
 Noise model: {}
 Ruismodel: {}
 
+Noise suppression is unavailable. The microphone still works.
+Ruisonderdrukking is niet beschikbaar. De microfoon werkt nog steeds.
+
 None
 Geen
 

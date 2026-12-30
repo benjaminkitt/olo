@@ -13092,6 +13092,9 @@ Noise model:
 Noise model: {}
 शोर का मॉडल: {}
 
+Noise suppression is unavailable. The microphone still works.
+शोर कम करने की सुविधा उपलब्ध नहीं है। माइक्रोफ़ोन अब भी काम कर रहा है।
+
 None
 कुछ नहीं
 
