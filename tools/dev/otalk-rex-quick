@@ -18,10 +18,14 @@ def exercise_quick(session, title, intent, *, check, wait_for, save_report, sess
     env = session.desktop()
     data = Path(env["XDG_DATA_HOME"])
     endpoint = "unix:///work/rex.sock"
+    directory = desk / "desks" / session.name
     check(session.args.client_case == ["quick"] and session.args.client and Path.cwd() == root
           and session.scratch == desk and session.private_socket().is_socket() and os.getuid() != 0
           and env["OLO_TEST_DESKTOP"] == session.name and env.get("OLO_TEST_DESKTOP_ID")
-          and data == desk / "desks" / session.name / "home/.local/share"
+          and data == directory / "home/.local/share"
+          and env["REX_SERVER"] == env["REX_SERVER_SOCKET"] == "unix:///work/desk/test-rex.sock"
+          and Path(env["OLO_REX_AGENTS_DIR"]) == directory / "rex-agents"
+          and Path(env["OLO_REX_MANAGE_SOCK"]) == directory / "rex-manage.sock"
           and data.resolve() == data and Path(env["XDG_RUNTIME_DIR"]).resolve() == desk / "run"
           and session.client_binary == Path("/target/debug/otalk")
           and Path(f"/proc/{env['pid']}/exe").samefile("/target/debug/olo-app-server")

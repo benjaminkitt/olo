@@ -14,7 +14,7 @@ TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 HANG_GUARD = 75
 
 
-def check(root, explicit):
+def check(root, explicit, desktop_rex):
     account = root / "account"
     helper = account / ".local/share/olo/pool/olo-pool-host"
     helper.parent.mkdir(parents=True)
@@ -28,9 +28,9 @@ def check(root, explicit):
                REX_SERVER="unix://" + str(account / "real.sock"), REX_SERVER_SOCKET=str(account / "real.sock"),
                OLO_REX_AGENTS_DIR=str(account / "agents"))
 
-    def ts(action, *args):
+    def ts(action, *args, **options):
         return subprocess.check_output(["/usr/bin/python3", ROOT / "tools/dev/tsession", action, "sam", *args],
-                                       text=True, env=env, timeout=HANG_GUARD)
+                                       text=True, env=env, timeout=HANG_GUARD, **options)
 
     # Like HostShell::Local, run the probe in a child shell. Even if HOME is
     # wrong, only a home inside this test can get as far as the probe.
@@ -38,6 +38,11 @@ def check(root, explicit):
     probe = re.search(r'const PROBE: &str = r#"(.*?)"#;', source, re.S).group(1)
     home = root / "sam home"
     args = ["--home", home] if explicit else []
+    rex = root / "test-rex.sock"
+    with socket.socket(socket.AF_UNIX) as standin:
+        standin.bind(str(rex))
+    if desktop_rex:
+        args.append("--private-rex")
     (state / "olo").mkdir(parents=True)
     with socket.socket(socket.AF_UNIX) as standin:
         standin.bind(env["OLO_ARMADA_POOL_SOCK"])
@@ -70,7 +75,11 @@ printf '%s\\n' "$REX_SERVER" "$REX_SERVER_SOCKET" "$OLO_REX_AGENTS_DIR" > {shlex
         exported = dict(word.split("=", 1) for word in shlex.split(ts("env")) if word != "export")
         server, socket_path, agents = (root / "endpoints").read_text().splitlines()
         private = exported["REX_SERVER"]
-        assert private.startswith("unix://") and Path(private[7:]).is_relative_to(root / "desks/sam")
+        if desktop_rex:
+            assert private == "unix://" + str(rex)
+        else:
+            assert private.startswith("unix://") and Path(private[7:]).is_relative_to(root / "desks/sam")
+            assert not Path(private[7:]).exists()
         assert private == exported["REX_SERVER_SOCKET"]
         assert server == ("unix://" + str(override) if explicit else private)
         assert socket_path == (str(override) if explicit else private)
@@ -79,13 +88,30 @@ printf '%s\\n' "$REX_SERVER" "$REX_SERVER_SOCKET" "$OLO_REX_AGENTS_DIR" > {shlex
         assert actual.is_dir() and actual.is_relative_to(root) and actual != account
         if explicit:
             assert actual == home
+        if not explicit and not desktop_rex:
+            # An invalid server path must leave the running desktop alone.
+            other = root / "account/real.sock"
+            rex.rename(other)
+            for kind in ("missing", "symlink", "file"):
+                if kind == "symlink":
+                    rex.symlink_to(other)
+                elif kind == "file":
+                    rex.touch()
+                try:
+                    ts("start", "--private-rex", stderr=subprocess.PIPE)
+                except subprocess.CalledProcessError:
+                    pass
+                else:
+                    raise AssertionError(f"The desktop accepted a {kind} test socket.")
+                assert exported["OLO_TEST_DESKTOP_ID"] in ts("env")
+                rex.unlink(missing_ok=True)
         for key in ("XDG_STATE_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "OLO_ARMADA_SOCK", "OLO_ARMADA_STATE_DIR", "OLO_ARMADA_POOL_SOCK"):
             assert exported[key] != env[key], f"desktop inherited the account's {key}"
     finally:
         ts("stop")
 
 
-for explicit in (False, True):
+for explicit, desktop_rex in ((False, False), (True, False), (False, True)):
     with tempfile.TemporaryDirectory(dir=os.environ["TMPDIR"]) as tmp:
-        check(Path(tmp), explicit)
-print("Both desktops used private Rex settings and kept the local pool probe away from the account.")
+        check(Path(tmp), explicit, desktop_rex)
+print("All three desktops used private Rex settings and kept the local pool probe away from the account.")

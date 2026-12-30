@@ -248,13 +248,21 @@ def harness(session, block, name):
 
 
 @contextlib.contextmanager
-def server():
+def server(*, desktop=False):
+    extra = []
+    desktop_socket = WORK / "desk/test-rex.sock"
+    if desktop:
+        # A cold Quick Terminal starts from app_server's keyboard shortcut.
+        # Give that private desktop a listener on the same test server.
+        desktop_socket.parent.mkdir(mode=0o700)
+        extra = ["--extra-listen", "unix://" + str(desktop_socket)]
+
     def ready():
         check(child.poll() is None, "Rex stopped. See rex.log.")
-        return (WORK / "rex.sock").is_socket()
+        return (WORK / "rex.sock").is_socket() and (not desktop or desktop_socket.is_socket())
 
     with (OUT / "rex.log").open("wb") as log:
-        with subprocess.Popen([*REX, "server", "run", "--listen", ENDPOINT,
+        with subprocess.Popen([*REX, "server", "run", "--listen", ENDPOINT, *extra,
                                "--restore=false", "--state-dir", WORK / "rex-state"],
                               cwd=WORK, stdin=subprocess.DEVNULL, stdout=log, stderr=log) as child:
             try:
@@ -4785,8 +4793,10 @@ UPDATE_CASES = (["update-review"], ["update-accept"], ["update-install"])
 
 def workspace(args):
     """Run the installed OTalk client against our empty private server."""
+    quick = args.client_case == ["quick"]
     scratch = WORK / "desk"
-    scratch.mkdir(mode=0o700)
+    if not quick:
+        scratch.mkdir(mode=0o700)
     session = Desktop(scratch, args)
     session.env["REX_SERVER_SOCKET"] = ENDPOINT
     update = None
@@ -4830,7 +4840,6 @@ def workspace(args):
         window, nodes = session.inspect()
         return window if window and any(n["role"] == "Terminal" for n in nodes) else None
 
-    quick = args.client_case == ["quick"]
     bundled = args.client_case == ["deskbar"]
     if not quick and not bundled:
         session.cli("demo", "rex", "--no-open")
@@ -4846,7 +4855,7 @@ def workspace(args):
                   "The sRGB case requires the private software desktop.")
             session.env["OLO_HEADLESS_SRGB_ONLY"] = "1"
         session.kit("start", "2560x1600,3000x2000" if quick else "2560x1600", "--owner", os.getpid(), "--scale", args.scale,
-                    *(["--session"] if private_session else []))
+                    *(["--session"] if private_session else []), *(["--private-rex"] if quick else []))
         session.env.pop("OLO_HEADLESS_SRGB_ONLY", None)
         session.appearance(args.theme)
         session.env["OLO_REX_MANAGE_SOCK"] = session.desktop()["OLO_REX_MANAGE_SOCK"]
@@ -5258,7 +5267,7 @@ def exercise():
         check_unlisted_user()
     else:
         install_fakes(args.client_case in (["migration-agent"], ["migration-copy"]))
-    with server():
+    with server(desktop=args.client_case == ["quick"]):
         if args.identity_only:
             identity = rpc("server.whoami")
             check(isinstance(identity.get("principal"), dict), "The private server did not report a principal.")

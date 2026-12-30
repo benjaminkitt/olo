@@ -571,6 +571,11 @@ Update. The report in `codex-discovery.json` counts the matches for
 The SSH case uses the OpenSSH test tools in an isolated network
 with its own account, socket, home and keys.
 
+In the `quick` case app_server launches the client from a shortcut.
+The test starts the private desktop with `--private-rex` and gives
+its Rex server a second listener on `$TSESSION_DIR/test-rex.sock`.
+The shortcut and the test driver must reach the same shell.
+
 The restart case uses a copy of
 the executable. It changes the release offer while two shells are busy,
 cancels the review and checks the new offer in About Olo Desktop.

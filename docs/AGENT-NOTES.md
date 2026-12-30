@@ -6496,7 +6496,11 @@ their host's"):
      `tsession` sets both to a private address and keeps
      `OLO_REX_AGENTS_DIR` in its own folder. To use a test server,
      pass its socket path to `tsession run` as `REX_SERVER_SOCKET`.
-     `tools/dev/test-tsession-home` checks both clients’ settings.
+     A cold Quick Terminal launch comes from app_server and misses a
+     `run` override. The private Rex test gives the same server a
+     second listener on `$TSESSION_DIR/test-rex.sock` and starts that
+     desktop with `--private-rex`. `tools/dev/test-tsession-home` checks
+     both clients’ settings and rejects links to another socket.
   Put right by retiring the wrong service and asking once through the
   installed helper from the real environment (`~/.local/share/olo/
   rex-link/olo-rex-link-ID-ARCH agent retire`, then `… agent list`):

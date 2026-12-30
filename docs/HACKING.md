@@ -30072,9 +30072,15 @@ rex-agents/KEY`), never where `XDG_STATE_HOME` points, so everyone who
 finds the socket finds the same registry; a home that isn't the
 account's own (by /etc/passwd) has a socket of its own beside it
 (`KEY-HOME.sock`); `OLO_REX_AGENTS_DIR` puts all of it in one folder
-for tests. Every `tsession` also points `REX_SERVER_SOCKET` and
+for tests. By default, `tsession` points `REX_SERVER_SOCKET` and
 `REX_SERVER` at the same unused socket. Pass the test server's socket
-as `REX_SERVER_SOCKET` to `tsession run` to override both settings.
+as `REX_SERVER_SOCKET` to `tsession run` to override both for one program.
+For a program launched from a desktop shortcut, have the test server
+listen on `$TSESSION_DIR/test-rex.sock` and use
+`tsession start NAME --private-rex`. This requires a private
+`TSESSION_DIR` and a socket owned by the desktop account. A symlink
+or a missing socket stops the command before it replaces a desktop.
+
 A running service hands over only to a
 helper put beside its own file, written later; never to a build
 elsewhere, nor to a program that isn't the helper. A registry that is
