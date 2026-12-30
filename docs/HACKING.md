@@ -10403,8 +10403,9 @@ mark), sandboxed (home read-only, no network). `olo-chime --boot`:
 
 * waits for the built-in sound card (not USB, not only HDMI) and for
   udev to have finished with it, so ALSA's mixer is as it was last
-  (`alsactl` from 90-alsa-restore.rules): inotify on /run/udev/data,
-  20 s at most;
+  (`alsactl` from 90-alsa-restore.rules). It waits up to 20 seconds
+  for the control and speaker devices. It watches `/run/udev/data` and
+  `/dev/snd` with inotify, starting at an existing parent if needed.
 * plays nothing if anyone on the computer turned the start-up sound
   off; else the chime of whoever changed their settings last;
 * plays nothing if the speakers are muted (after marking, below): as
