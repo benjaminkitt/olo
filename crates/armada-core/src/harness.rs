@@ -1183,16 +1183,19 @@ const CODEX_SYSTEM_CONFIG: &str = "/etc/codex/config.toml";
 
 /// A custom keymap can bind `2` to Accept before the picker sees the digit.
 pub(crate) fn codex_has_default_picker_keys(manifest: &AgentManifest, codex_home: &Path, account: Option<&CodexAccount>) -> bool {
-    codex_picker_keys_in(manifest, codex_home, account, Path::new(CODEX_SYSTEM_CONFIG), Path::is_file, |_, path| config_text(path))
+    codex_picker_keys_in(manifest, Path::new(&manifest.cwd), codex_home, account, Path::new(CODEX_SYSTEM_CONFIG), Path::is_file, |_, path| config_text(path))
 }
 
 /// The same as a start reads each file, `codex_home` as its run is given it.
 pub(crate) fn codex_picker_keys_in_start(manifest: &AgentManifest, codex_home: &Path, account: &CodexAccount, own: &Held) -> bool {
-    codex_picker_keys_in(manifest, codex_home, Some(account), Path::new(CODEX_SYSTEM_CONFIG), |path| own.is_file(By::Daemon, path), |by, path| own.read_to_string(by, path))
+    // A home outside UTF-8 cannot be recorded in the manifest. The open
+    // folder still has the exact path that Codex starts in.
+    codex_picker_keys_in(manifest, own.path(), codex_home, Some(account), Path::new(CODEX_SYSTEM_CONFIG), |path| own.is_file(By::Daemon, path), |by, path| own.read_to_string(by, path))
 }
 
 fn codex_picker_keys_in(
     manifest: &AgentManifest,
+    cwd: &Path,
     codex_home: &Path,
     account: Option<&CodexAccount>,
     system_config: &Path,
@@ -1231,7 +1234,6 @@ fn codex_picker_keys_in(
         return false;
     }
     // Codex loads project settings from its nearest project root through its cwd.
-    let cwd = Path::new(&manifest.cwd);
     let root = cwd.ancestors().find(|dir| is_file(&dir.join(".git")) || is_file(&dir.join(".git/HEAD"))).unwrap_or(cwd);
     cwd.ancestors().take_while(|dir| dir.starts_with(root)).all(|dir| file_allows(By::Daemon, &dir.join(".codex/config.toml")))
 }
@@ -3934,14 +3936,14 @@ mod tests {
             let store = Store::of(&home, &manifest.cwd, &manifest.env, &dir.join("reads"));
             assert_eq!(&store.codex, codex_home);
             let mut opened = Vec::new();
-            assert!(codex_picker_keys_in(&manifest, &store.codex, None, &system, Path::is_file, |_, path| {
+            assert!(codex_picker_keys_in(&manifest, &cwd, &store.codex, None, &system, Path::is_file, |_, path| {
                 assert!(path.starts_with(dir.as_path()), "attempted to open {}", path.display());
                 opened.push(path.to_owned());
                 fs::read_to_string(path)
             }));
             assert_eq!(opened, [codex_home.join("config.toml"), system.clone(), local.clone()]);
             manifest.flags.push(r#"-c=tui.keymap.list.accept=["2"]"#.into());
-            assert!(!codex_picker_keys_in(&manifest, &store.codex, None, &system, Path::is_file, |_, path| fs::read_to_string(path)));
+            assert!(!codex_picker_keys_in(&manifest, &cwd, &store.codex, None, &system, Path::is_file, |_, path| fs::read_to_string(path)));
             manifest.flags.clear();
         }
     }
