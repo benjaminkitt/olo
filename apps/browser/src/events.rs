@@ -667,7 +667,9 @@ mod tests {
         const ADDRESS: &str = "http://127.0.0.1:12345/child";
         let snapshots = opened.with(|browser, cx| {
             let mut seen = Vec::new();
-            for (prepared, url, loading) in [(Some(ADDRESS.to_owned()), ADDRESS, false), (None, "about:blank", false), (None, ADDRESS, true), (None, ADDRESS, false)] {
+            for (prepared, url, loading, replay) in
+                [(Some(ADDRESS.to_owned()), ADDRESS, false, false), (None, "about:blank", false, false), (None, ADDRESS, true, false), (None, ADDRESS, false, false), (None, ADDRESS, true, true)]
+            {
                 let run = 3;
                 browser.event(run, Event { id: None, view: 0, change: Change::Related { token: next_id(), active: false, window: false, url: prepared } }, cx);
                 let tab = &mut browser.tabs[browser.selected + 1];
@@ -677,7 +679,13 @@ mod tests {
                 tab.related = None;
                 let id = tab.id;
                 let state = PageState { url: url.into(), loading, back: true, forward: true, document_space: 1, document_serial: 2, ..PageState::default() };
-                browser.event(run, Event { id: Some(id), view: next_id(), change: Change::State(state) }, cx);
+                let view = next_id();
+                browser.event(run, Event { id: Some(id), view, change: Change::State(state) }, cx);
+                if replay {
+                    // The child is still waiting for an image. Its top-level
+                    // commit reached the adapter before it had a tab.
+                    browser.event(run, Event { id: Some(id), view, change: Change::ViewTopLevelNavigationCommit }, cx);
+                }
                 let tab = &browser.tabs[browser.selected + 1];
                 seen.push((
                     tab.committed.clone(),
@@ -695,11 +703,12 @@ mod tests {
             assert_eq!(*controls, [false; 4]);
             assert_eq!(*reloads, [false; 2]);
         }
-        let (committed, pending, controls, reloads) = &snapshots[3];
-        assert_eq!(committed, ADDRESS, "the state of the finished child must restore its committed address");
-        assert_eq!(*pending, None);
-        assert_eq!(*controls, [true; 4]);
-        assert_eq!(*reloads, [true; 2]);
+        for (committed, pending, controls, reloads) in &snapshots[3..] {
+            assert_eq!(committed, ADDRESS);
+            assert_eq!(*pending, None);
+            assert_eq!(*controls, [true; 4]);
+            assert_eq!(*reloads, [true; 2]);
+        }
     }
 
     /// The engine can stop after a page asks for a window and before the
