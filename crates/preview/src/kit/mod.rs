@@ -106,7 +106,7 @@ pub enum PreviewEvent {
 /// What the view is told: by its loader's worker, its timers and the
 /// workers that make its pictures.
 pub enum Msg {
-    /// Something loaded, of the item of that generation.
+    /// A reply from this load. An item can have several previews in turn.
     Loaded(u64, Update),
     LoadedText(u64, Arc<TextRows>, String),
     Matches(u64, String, Vec<(usize, usize, usize)>),
@@ -172,6 +172,10 @@ fn over_white(premultiplied: &[u8]) -> Vec<u8> {
 pub struct PreviewView {
     pub item: Item,
     pub generation: u64,
+    /// A replacement body for the same item supersedes the previous load.
+    /// Its text can still be on screen and searchable until the new one arrives.
+    load_id: u64,
+    search_id: u64,
     body: Option<Body>,
     /// A PDF's first page is in the picture's view (`image`): it shows
     /// there, the card until then.
@@ -380,6 +384,40 @@ impl Columns {
     }
 }
 
+/// Visit each hit of a lowercase query in order, in the original text's
+/// bytes. An occurrence inside an expanded letter selects the whole letter.
+pub fn find_ranges(text: &str, query: &str, mut hit: impl FnMut(std::ops::Range<usize>)) {
+    if query.is_empty() {
+        return;
+    }
+    let lower = text.to_lowercase();
+    let matches = lower.match_indices(query);
+    if text.is_ascii() {
+        for (i, m) in matches {
+            hit(i..i + m.len());
+        }
+        return;
+    }
+    // Lowercase the string as a whole for contextual forms such as final
+    // sigma. Only the byte widths matter when walking back to the source.
+    let mut source = text.char_indices();
+    let mut through = 0;
+    let mut original = 0..0;
+    let mut letter = |byte| {
+        while byte >= through {
+            let (i, c) = source.next()?;
+            through += c.to_lowercase().map(char::len_utf8).sum::<usize>();
+            original = i..i + c.len_utf8();
+        }
+        Some(original.clone())
+    };
+    for (i, m) in matches {
+        let Some(a) = letter(i) else { break };
+        let Some(z) = letter(i + m.len() - 1) else { break };
+        hit(a.start..z.end);
+    }
+}
+
 fn text_rows(t: &mut crate::text::Text) -> Arc<TextRows> {
     let lines: Vec<SharedString> = std::mem::take(&mut t.lines).into_iter().map(SharedString::from).collect();
     let mut longest = 0;
@@ -427,6 +465,8 @@ impl PreviewView {
         PreviewView {
             item,
             generation,
+            load_id: generation,
+            search_id: 0,
             body: None,
             failed: None,
             reveal: false,
@@ -576,21 +616,21 @@ impl PreviewView {
     }
 
     fn spawn(&mut self, cx: &mut Cx<Self>) {
-        let (item, cancel, generation, want) = (self.item.clone(), self.cancel.clone(), self.generation, self.want);
+        let (item, cancel, load_id, want) = (self.item.clone(), self.cancel.clone(), self.load_id, self.want);
         let to = cx.messenger();
         let worker = std::thread::Builder::new().name("quicklook".into()).spawn(move || {
             load::load(&item, want, &cancel, &mut |u| {
                 to.send(match u {
-                    Update::Body(Body::Text(mut t)) => Msg::LoadedText(generation, text_rows(&mut t), t.note),
-                    _ => Msg::Loaded(generation, u),
+                    Update::Body(Body::Text(mut t)) => Msg::LoadedText(load_id, text_rows(&mut t), t.note),
+                    _ => Msg::Loaded(load_id, u),
                 });
             })
         });
         match worker {
             Ok(_) => {
-                cx.after(SLOW, Msg::Slow(generation));
+                cx.after(SLOW, Msg::Slow(self.generation));
             }
-            Err(e) => cx.send(Msg::Loaded(generation, Update::Failed(e.to_string()))),
+            Err(e) => cx.send(Msg::Loaded(load_id, Update::Failed(e.to_string()))),
         }
     }
 
@@ -612,6 +652,7 @@ impl PreviewView {
         self.cancel = Arc::new(AtomicBool::new(false));
         self.item = item;
         self.generation = generation;
+        self.load_id = self.load_id.wrapping_add(1);
         self.failed = None;
         self.first_page = false;
         self.more_pixels = false;
@@ -640,6 +681,7 @@ impl PreviewView {
     }
 
     fn clear_plain_text(&mut self) {
+        self.search_id = self.search_id.wrapping_add(1);
         self.text = None;
         self.text_width = 0.0;
         self.text_sel = None;
@@ -669,9 +711,11 @@ impl PreviewView {
     /// for `generation`, ignoring stale updates.
     pub fn show_body(&mut self, generation: u64, body: Body, cx: &mut Cx<Self>) {
         if generation == self.generation {
+            self.load_id = self.load_id.wrapping_add(1);
             match body {
                 Body::Text(mut t) if t.lines.iter().any(|line| line.len() >= Columns::LONG) => {
-                    cx.work(move || (text_rows(&mut t), t.note), move |(rows, note)| Msg::LoadedText(generation, rows, note));
+                    let load_id = self.load_id;
+                    cx.work(move || (text_rows(&mut t), t.note), move |(rows, note)| Msg::LoadedText(load_id, rows, note));
                 }
                 _ => self.apply(Update::Body(body), cx),
             }
@@ -682,6 +726,7 @@ impl PreviewView {
     /// for `generation`, stopping any loading spinner and showing the error card.
     pub fn show_failed(&mut self, generation: u64, why: String, cx: &mut Cx<Self>) {
         if generation == self.generation {
+            self.load_id = self.load_id.wrapping_add(1);
             self.apply(Update::Failed(why), cx);
         }
     }
@@ -754,6 +799,9 @@ impl PreviewView {
         self.picture_source = source;
         self.body = Some(b);
         self.failed = None;
+        if self.find.is_some() && !self.query.is_empty() && self.text.is_some() {
+            self.set_query(self.query.clone(), cx);
+        }
         cx.emit(PreviewEvent::Shown);
     }
 
@@ -1519,19 +1567,19 @@ impl View for PreviewView {
 
     fn message(&mut self, msg: Msg, cx: &mut Cx<Self>) {
         match msg {
-            Msg::Loaded(generation, u) => {
-                if generation == self.generation {
+            Msg::Loaded(load_id, u) => {
+                if load_id == self.load_id {
                     self.apply(u, cx);
                 }
             }
-            Msg::LoadedText(generation, rows, note) => {
-                if generation == self.generation {
+            Msg::LoadedText(load_id, rows, note) => {
+                if load_id == self.load_id {
                     self.apply_body(Body::Text(crate::text::Text { note, ..Default::default() }), None, Some(rows), cx);
                     cx.invalidate();
                 }
             }
-            Msg::Matches(generation, q, found) => {
-                if generation == self.generation && q == self.query && self.text.is_some() {
+            Msg::Matches(search_id, q, found) => {
+                if search_id == self.search_id && q == self.query && self.text.is_some() {
                     self.set_matches(found, cx);
                     cx.invalidate();
                 }
@@ -2018,6 +2066,7 @@ impl PreviewView {
         if !self.has_text() {
             return;
         }
+        self.search_id = self.search_id.wrapping_add(1);
         self.query = q.clone();
         if matches!(self.body, Some(Body::Rich { .. })) {
             self.rich.update(cx, |r, cx| r.set_query(q, cx));
@@ -2030,8 +2079,8 @@ impl PreviewView {
             && !q.is_empty()
         {
             if rows.longest >= Columns::LONG {
-                let generation = self.generation;
-                cx.work(move || (Self::matches(&rows, &q), q), move |(found, q)| Msg::Matches(generation, q, found));
+                let search_id = self.search_id;
+                cx.work(move || (Self::matches(&rows, &q), q), move |(found, q)| Msg::Matches(search_id, q, found));
             } else {
                 self.set_matches(Self::matches(&rows, &q), cx);
             }
@@ -2042,11 +2091,7 @@ impl PreviewView {
     fn matches(rows: &TextRows, q: &str) -> Vec<(usize, usize, usize)> {
         let mut found = Vec::new();
         for (i, line) in rows.lines.iter().enumerate() {
-            let low = line.to_lowercase();
-            // Where lower case keeps every byte where it was.
-            if low.len() == line.len() {
-                found.extend(low.match_indices(q).map(|(a, m)| (i, a, a + m.len())));
-            }
+            find_ranges(line, q, |m| found.push((i, m.start, m.end)));
         }
         found
     }
@@ -2099,7 +2144,9 @@ impl PreviewView {
                 shaped.x_ranges(a..b)
             };
             if let (Some(first), Some(last)) = (spans.first(), spans.last()) {
-                let left = px(self.text_left) + first.start;
+                // The scroller includes the fixed gutter. Leave that much
+                // room before the match so its first letter stays visible.
+                let left = px(GUTTER_PAD) + first.start;
                 let right = px(self.text_left) + last.end;
                 self.text_scroll.reveal_across(cx, left, right);
             }
@@ -2131,6 +2178,41 @@ impl PreviewView {
         olo_kit::thread_text_system().shape_line(text.clone(), px(size), &[run], None)
     }
 
+    /// A long line that needs shaping stays whole. Only visit the matches
+    /// that can leave a mark in the strip we paint.
+    fn mark_shaped(line: &olo_kit::ShapedLine, strip: std::ops::Range<Pixels>, hits: &[(usize, usize, usize)], current: Option<usize>, mut paint: impl FnMut(std::ops::Range<Pixels>)) {
+        if let Some(bidi) = line.bidi() {
+            // A single visible strip can cover unrelated parts of the text.
+            for (bytes, span) in bidi.visible_clusters(strip) {
+                let k = hits.partition_point(|&(_, _, end)| end <= bytes.start);
+                if Some(k) != current && hits.get(k).is_some_and(|&(_, start, _)| start < bytes.end) {
+                    paint(span);
+                }
+            }
+            return;
+        }
+        let Some(first) = line.index_for_x(strip.start) else { return };
+        let last = line.index_for_x(strip.end).unwrap_or(line.len());
+        // As in x_for_index, but keep the next glyph across consecutive
+        // matches instead of looking for each edge from the start.
+        let mut glyphs = line.runs.iter().flat_map(|r| &r.glyphs).peekable();
+        let mut x = |byte| {
+            while glyphs.peek().is_some_and(|g| g.index < byte) {
+                glyphs.next();
+            }
+            glyphs.peek().map_or(line.width, |g| g.position.x)
+        };
+        let from = hits.partition_point(|&(_, _, end)| end <= first);
+        for (k, &(_, a, z)) in hits.iter().enumerate().skip(from) {
+            if a > last {
+                break;
+            }
+            if Some(k) != current {
+                paint(x(a)..x(z));
+            }
+        }
+    }
+
     /// The place in the text under window point `at`, its rows' top
     /// left at `origin` (where they are in the window now).
     fn text_at(&self, origin: Point<Pixels>, at: Point<Pixels>) -> Option<TextAt> {
@@ -2150,6 +2232,9 @@ impl PreviewView {
         let row = row as usize;
         if row >= n {
             return Some((n - 1, rows.lines[n - 1].len()));
+        }
+        if at.x < self.text_scroll.bounds().left() + px(self.text_left - GUTTER_PAD) {
+            return Some((row, 0));
         }
         let line = &rows.lines[row];
         let index = if let Some(columns) = rows.columns.get(&row) {
@@ -2234,9 +2319,6 @@ impl PreviewView {
             // (Only the rows that show: drawn again as it's scrolled.)
             let view = g.visible_bounds();
             let font = style::mono_font(FontWeight::NORMAL);
-            let gutter_bg = style::shade(&p, p.document_background, 1.04);
-            let dim = style::disabled_text(&p);
-            g.paint_quad(olo_kit::fill(Bounds::new(b.origin, size(px(gutter), b.size.height)), gutter_bg));
             let first = ((f32::from(view.top() - b.top()) / row_height).floor().max(0.0)) as usize;
             let last = (((f32::from(view.bottom() - b.top())) / row_height).ceil().max(0.0) as usize).min(row_count);
             let left = b.left() + px(gutter + GUTTER_PAD);
@@ -2244,16 +2326,27 @@ impl PreviewView {
             if !found.is_empty() {
                 let ink = style::c(p.hue(olo_theme::Hue::Yellow)).opacity(0.45);
                 for row in first..last {
+                    let top = b.top() + px(row as f32 * row_height);
+                    let mut paint = |span: std::ops::Range<Pixels>| style::fill_rect(g, Bounds::from_corners(point(left + span.start, top), point(left + span.end, top + px(row_height))), ink);
+                    let line = &rows.lines[row];
+                    if line.len() >= Columns::LONG && !rows.columns.contains_key(&row) {
+                        let first = found.partition_point(|&(i, _, _)| i < row);
+                        let last = found.partition_point(|&(i, _, _)| i <= row);
+                        if first < last {
+                            let shaped = Self::shape_text_line(line, font_size);
+                            Self::mark_shaped(&shaped, view.left() - left..view.right() - left, &found[first..last], current.and_then(|i| i.checked_sub(first)), paint);
+                        }
+                        continue;
+                    }
                     let visible = rows.visible(row, char_w, left, view);
                     let from = found.partition_point(|&(i, _, end)| (i, end) <= (row, visible.start));
-                    let top = b.top() + px(row as f32 * row_height);
                     for (k, &(i, a, z)) in found.iter().enumerate().skip(from) {
                         if i != row || a >= visible.end {
                             break;
                         }
                         if Some(k) != current {
                             for span in rows.ranges(i, a..z, char_w, font_size) {
-                                style::fill_rect(g, Bounds::from_corners(point(left + span.start, top), point(left + span.end, top + px(row_height))), ink);
+                                paint(span);
                             }
                         }
                     }
@@ -2283,7 +2376,6 @@ impl PreviewView {
                 let mut widest = line_width;
                 for i in first..last {
                     let cy = b.top() + px(i as f32 * row_height + row_height / 2.0);
-                    style::label(g, b.left() + px(gutter - GUTTER_PAD), cy, Align::Right, (i + 1).to_string(), font_size, font.clone(), dim);
                     let line = &rows.lines[i];
                     if line.is_empty() {
                         continue;
@@ -2326,7 +2418,35 @@ impl PreviewView {
             .on_mouse_move(cx.listener(|v: &mut PreviewView, e: &MouseMoveEvent, cx| v.text_moved(e, cx)))
             .on_mouse_up(MouseButton::Left, cx.listener(|v: &mut PreviewView, _: &MouseUpEvent, _| v.text_drag = false))
             .child(paint);
-        div().size_full().child(ScrollView::new(&self.text_scroll).border(false).horizontal(true).background(p.document_background).child(scroller)).into_any_element()
+        // The stage slides the rows without repainting them. Paint the
+        // numbers above them, following only the vertical movement.
+        let scroll = self.text_scroll.clone();
+        let numbers = canvas(move |g, b| {
+            let p = theme::palette();
+            let font = style::mono_font(FontWeight::NORMAL);
+            let dim = style::disabled_text(&p);
+            let top = b.top() + style::snap_coord(g, scroll.visual_offset().y);
+            let first = (f32::from(b.top() - top) / row_height).floor() as usize;
+            let last = ((f32::from(b.bottom() - top) / row_height).ceil() as usize).min(row_count);
+            let bottom = b.bottom().min(top + px(row_count as f32 * row_height));
+            if bottom <= b.top() {
+                return;
+            }
+            g.paint_quad(olo_kit::fill(Bounds::from_corners(b.origin, point(b.right(), bottom)), style::shade(&p, p.document_background, 1.04)));
+            g.with_content_mask(Some(olo_kit::ContentMask { bounds: b }), |g| {
+                for i in first..last {
+                    let cy = top + px(i as f32 * row_height + row_height / 2.0);
+                    style::label(g, b.right() - px(GUTTER_PAD), cy, Align::Right, (i + 1).to_string(), font_size, font.clone(), dim);
+                }
+            });
+        })
+        .watch_scroll(&self.text_scroll)
+        .absolute()
+        .top(px(0.0))
+        .bottom(px(olo_kit::widgets::SCROLL_BAR))
+        .left(px(0.0))
+        .w(px(gutter));
+        div().relative().size_full().child(ScrollView::new(&self.text_scroll).border(false).horizontal(true).background(p.document_background).child(scroller)).child(numbers).into_any_element()
     }
 
     fn listing(&mut self, cx: &mut Cx<Self>) -> Element {
@@ -3487,6 +3607,90 @@ mod tests {
     }
 
     #[test]
+    fn find_selects_the_original_letters_in_plain_text() {
+        check_case_changes(false);
+    }
+
+    #[test]
+    fn find_selects_the_original_letters_in_a_document() {
+        check_case_changes(true);
+    }
+
+    fn check_case_changes(document: bool) {
+        use crate::doc::{Block, Span};
+
+        let _lint = olo_kit::lint::Lint::new();
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Preview", 573.0, 320.0), move |cx| {
+            let mut v = PreviewView::new_pending(made_up("words.txt"), 1, false, cx);
+            // The lowercase İ takes one more byte and ẞ takes one less.
+            // The total length stays the same but both hits shift.
+            let words = "İÄäẞ";
+            let body =
+                if document { Body::Rich { blocks: vec![Block::Para(vec![Span { text: words.into(), ..Default::default() }])], note: String::new() } } else { text(std::iter::once(words.to_owned())) };
+            v.show_body(1, body, cx);
+            v
+        });
+        let look = |query: &'static str| {
+            ask(&window, move |v, cx| {
+                v.open_find(cx);
+                v.find.as_ref().unwrap().update(cx, |f, cx| f.replace_all(query, cx));
+            });
+            ask(&window, |v, cx| v.selected_text(cx))
+        };
+        assert_eq!(look("ä"), "Ä");
+        for (back, expected) in [(false, "ä"), (false, "Ä"), (true, "ä")] {
+            assert_eq!(
+                ask(&window, move |v, cx| {
+                    v.find_step(back, cx);
+                    v.selected_text(cx)
+                }),
+                expected
+            );
+        }
+        assert_eq!(look("ß"), "ẞ");
+        assert_eq!(look("i"), "İ");
+        window.close();
+    }
+
+    #[test]
+    fn a_late_search_cannot_select_a_different_word_in_a_replacement_body() {
+        let _lint = olo_kit::lint::Lint::new();
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Preview", 573.0, 320.0), |cx| {
+            let mut v = PreviewView::new_pending(made_up("words.txt"), 1, false, cx);
+            v.show_body(1, text(std::iter::once("old".into())), cx);
+            v
+        });
+        ask(&window, |v, cx| {
+            v.open_find(cx);
+            v.find.as_ref().unwrap().update(cx, |f, cx| f.replace_all("old", cx));
+        });
+        let selected = ask(&window, |v, cx| {
+            let pending = Msg::Matches(v.search_id, "old".into(), vec![(0, 0, 3)]);
+            v.show_body(1, text(std::iter::once("new".into())), cx);
+            v.message(pending, cx);
+            v.selected_text(cx)
+        });
+        window.close();
+        assert_eq!(selected, "");
+    }
+
+    #[test]
+    fn a_late_index_cannot_replace_a_newer_preview_for_the_same_item() {
+        let _lint = olo_kit::lint::Lint::new();
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Preview", 573.0, 320.0), |cx| PreviewView::new_pending(made_up("words.txt"), 1, false, cx));
+        let copy = ask(&window, |v, cx| {
+            let mut old = crate::text::Text { lines: vec!["x".repeat(8192)], ..Default::default() };
+            let pending = Msg::LoadedText(v.load_id, text_rows(&mut old), old.note);
+            v.show_body(1, text(std::iter::once("new".into())), cx);
+            v.message(pending, cx);
+            v.select_all(cx);
+            v.selected_text(cx)
+        });
+        window.close();
+        assert!(copy == "new", "an older preview replaced the new one");
+    }
+
+    #[test]
     fn a_resized_single_line_reaches_its_last_word() {
         let _lint = olo_kit::lint::Lint::new();
         for glyph in ["x", "Ä"] {
@@ -3543,18 +3747,77 @@ mod tests {
             v.show_body(1, text(std::iter::once(format!("start {} endword", "x".repeat(180))).chain((2..100).map(|i| format!("line {i}")))), cx);
             v
         });
+        let number = || olo_kit::lint::drawn(&window, |cx| olo_kit::review::drawn_text(cx).into_iter().find(|t| t.label == "2").map(|t| t.left));
         for scale in [1.0, 1.25, 1.5, 1.75, 2.0] {
             ask(&window, move |_, cx| cx.set_headless_scale(scale));
+            olo_kit::lint::until_drawn(&window, "the scale of the line numbers", move |_, cx| cx.scale_factor() == scale);
+            let left = number().expect("the second line's number");
             for word in ["endword", "start"] {
                 ask(&window, move |v, cx| {
+                    if word == "start" {
+                        // The first letter is in the window but behind the gutter.
+                        v.text_scroll.set_offset(cx, point(px(-30.0), px(0.0)));
+                    }
                     v.open_find(cx);
                     v.find.as_ref().unwrap().update(cx, |f, cx| f.replace_all(word, cx));
                 });
                 olo_kit::lint::until_drawn(&window, "Find to select its match", move |v, cx| v.selected_text(cx) == word);
+                assert_eq!(number(), Some(left), "line numbers moved while finding {word} at {scale}×");
                 click_text_edge(&window, word == "endword");
+                let row = olo_kit::lint::drawn(&window, |cx| cx.agent_nodes().into_iter().find(|n| n.name.as_ref().is_some_and(|s| s.starts_with("start "))).unwrap());
+                if word == "start" {
+                    assert!(f32::from(row.bounds.left()) > left + GUTTER_PAD, "the match stayed behind its line number");
+                } else {
+                    double_click(&window, point(px(left), row.bounds.center().y));
+                    assert_eq!(ask(&window, |v, cx| v.selected_text(cx)), "start", "the gutter mapped to hidden text");
+                }
             }
         }
         window.close();
+    }
+
+    #[test]
+    fn find_wraps_and_highlights_the_last_letter_of_a_long_run() {
+        use olo_kit::{
+            lint::{drawn, until_drawn},
+            review::drawn_fills,
+        };
+
+        let _lint = olo_kit::lint::Lint::new();
+        for prefix in ["", "界 ", "אב "] {
+            let window = olo_kit::open_window(olo_kit::WindowOptions::new("Preview", 573.0, 320.0), move |cx| {
+                let mut v = PreviewView::new_pending(made_up("wide.txt"), 1, false, cx);
+                let line = format!("start {prefix}{}X", "x".repeat(4096));
+                v.show_body(1, text(std::iter::once(line)), cx);
+                v
+            });
+            until_drawn(&window, "the long line", |v, _| v.has_text());
+            ask(&window, |v, cx| {
+                v.open_find(cx);
+                v.find.as_ref().unwrap().update(cx, |f, cx| f.replace_all("x", cx));
+            });
+            until_drawn(&window, "the first match", |v, cx| v.selected_text(cx) == "x");
+            let step = |back| {
+                ask(&window, move |v, cx| {
+                    v.find_step(back, cx);
+                    v.selected_text(cx)
+                })
+            };
+            assert_eq!(step(true), "X");
+            assert_eq!(step(true), "x");
+            // The penultimate letter is selected. The last remains marked.
+            drawn(&window, |cx| {
+                let row = cx.agent_nodes().into_iter().find(|n| n.name.as_ref().is_some_and(|s| s.starts_with("start "))).unwrap();
+                assert!(row.bounds.right() <= row.clip.unwrap().right() + px(0.5));
+                let end = f32::from(row.bounds.right());
+                let y = f32::from(row.bounds.center().y);
+                let yellow = style::c(theme::palette().hue(olo_theme::Hue::Yellow));
+                assert!(drawn_fills(cx).iter().any(|f| { f.color[0] == yellow.h && f.rect.min.y < y && f.rect.max.y > y && (f.rect.max.x - end).abs() < 1.0 }), "the last match lost its highlight");
+            });
+            assert_eq!(step(false), "X");
+            assert_eq!(step(false), "x");
+            window.close();
+        }
     }
 
     #[test]
