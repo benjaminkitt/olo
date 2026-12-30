@@ -26,7 +26,12 @@ use olo_protocol::{
     color::{self, ColorMode},
 };
 
-use crate::{PanelView, form::Ui, panel, server::Server};
+use crate::{
+    PanelView,
+    form::Ui,
+    panel,
+    server::{Preview, Server},
+};
 
 #[derive(Default)]
 pub struct State {
@@ -61,12 +66,74 @@ pub(crate) fn colour_tab(st: &mut State) {
 /// A change waiting to be kept: the screen, how to undo it, when it's
 /// undone by itself, and the alert asking.
 struct Confirm {
-    preview: Arc<()>,
+    preview: Preview,
     changes: usize,
-    name: String,
+    monitor: Monitor,
     undo: Undo,
+    server: Server,
+    keep: Rc<Cell<bool>>,
     until: Rc<Cell<Instant>>,
     alert: Option<olo_kit::LocalWindow<olo_kit::widgets::Alert>>,
+}
+
+impl Confirm {
+    // A refused or superseded preview has nothing left to undo.
+    fn dismiss(self, cx: &mut WindowCx) {
+        self.keep.set(true);
+        if let Some(alert) = &self.alert {
+            alert.close(cx);
+        }
+    }
+}
+
+impl Drop for Confirm {
+    // Closing the panel can remove the owner before the alert answers.
+    // Revert belongs to the pending question, including in that case.
+    fn drop(&mut self) {
+        if !self.keep.get() {
+            let config = match &self.undo {
+                Undo::Mode(previous, _) => OutputConfig { mode: Some(previous.clone()), ..Default::default() },
+                Undo::Hdr => OutputConfig { hdr: Some(false), ..Default::default() },
+            };
+            self.server.revert_output(self.monitor.clone(), config, self.preview.clone());
+        }
+    }
+}
+
+/// A connector can have another monitor on it by the time Revert runs.
+/// The key alone can be the connector name when the EDID lacks a serial.
+#[derive(Clone, PartialEq)]
+pub(super) struct Monitor {
+    name: String,
+    key: String,
+    make: String,
+    model: String,
+}
+
+impl Monitor {
+    fn of(output: &OutputInfo) -> Self {
+        Self { name: output.name.clone(), key: output.key.clone(), make: output.make.clone(), model: output.model.clone() }
+    }
+
+    fn matches(&self, output: &OutputInfo) -> bool {
+        // A late EDID can supply missing details. It cannot replace
+        // anything we already knew about the monitor.
+        let agrees = |before: &str, now: &str| before.is_empty() || before == "Unknown" || before == now;
+        self.name == output.name && (self.key == output.key || self.key.is_empty() || self.key == self.name) && agrees(&self.make, &output.make) && agrees(&self.model, &output.model)
+    }
+
+    pub(super) fn revert(&self, outputs: &[OutputInfo], mut config: OutputConfig) -> Option<Request> {
+        let output = outputs.iter().find(|o| self.matches(o))?;
+        if let Some(mode) = &mut config.mode {
+            // A late mode list can drop the old timing. Keep the resolution
+            // and apply the menu's rate choice. If even the size is gone,
+            // let app_server report that it cannot restore the old mode.
+            if let Some(found) = nearest(&output.modes, mode.width, mode.height, mode.refresh) {
+                *mode = found;
+            }
+        }
+        Some(Request::ConfigureOutput { name: self.name.clone(), config })
+    }
 }
 
 /// How a change waiting to be kept is undone.
@@ -188,6 +255,10 @@ fn rate_distance(rate: i32, current: i32) -> (i64, i64) {
     ((rate - i64::from(current)).abs(), -rate)
 }
 
+fn nearest(modes: &[Mode], width: i32, height: i32, refresh: i32) -> Option<Mode> {
+    modes.iter().filter(|m| (m.width, m.height) == (width, height)).min_by_key(|m| rate_distance(m.refresh, refresh)).cloned()
+}
+
 fn scale_text(scale: f64) -> String {
     let pct = (scale * 100.0).round() as i32;
     if (scale - 2.0).abs() < 1e-6 { "200% (Retina)".into() } else { format!("{pct}%") }
@@ -295,6 +366,7 @@ fn popup_width(label: &str, divider: f32, field: f32) -> f32 {
 }
 
 fn panel(ui: &mut Ui, outputs: &[OutputInfo], power: Option<&PowerStatus>, server: &Server, st: &mut State) {
+    forget_gone(ui, outputs, st);
     if outputs.is_empty() {
         ui.add(EmptyState::new("No displays reported by app_server.").icon("display"));
         return;
@@ -394,7 +466,6 @@ fn panel(ui: &mut Ui, outputs: &[OutputInfo], power: Option<&PowerStatus>, serve
         let column = |items: Vec<olo_kit::Element>| div().flex_1().min_w_0().flex().flex_col().children(items);
         ui.add(div().flex().flex_row().items_start().gap(px(crate::form::COLUMN_GAP)).child(column(settings)).child(column(facts)));
     }
-    forget_gone(ui, outputs, st);
     graphics(ui, outputs, st);
 }
 
@@ -564,13 +635,13 @@ fn display_box(ui: &mut Ui, o: &OutputInfo, outputs: &[OutputInfo], power: Optio
     // A new mode, to be kept or reverted (to what worked before, even
     // after several changes).
     let change = {
-        let (name, shown, current, server) = (o.name.clone(), shown_name(o, outputs), current.clone(), server.clone());
+        let (monitor, shown, current, server) = (Monitor::of(o), shown_name(o, outputs), current.clone(), server.clone());
         move |v: &mut PanelView, chosen: Mode, cx: &mut Cx<PanelView>| {
             if chosen == current {
                 return;
             }
-            let preview = ask_to_keep(v, cx, &name, &shown, Undo::Mode(current.clone(), (chosen.width, chosen.height)), &server);
-            server.preview_output(&name, OutputConfig { mode: Some(chosen), ..Default::default() }, preview);
+            let preview = ask_to_keep(v, cx, &monitor, &shown, Undo::Mode(current.clone(), (chosen.width, chosen.height)), &server);
+            server.preview_output(&monitor.name, OutputConfig { mode: Some(chosen), ..Default::default() }, preview);
         }
     };
     let change = std::rc::Rc::new(change);
@@ -579,7 +650,7 @@ fn display_box(ui: &mut Ui, o: &OutputInfo, outputs: &[OutputInfo], power: Optio
         let on = ui.on_view(move |v, i: &usize, cx| {
             let (w, h) = sizes[*i];
             // Use the nearest refresh rate, preferring the faster one on a tie.
-            let chosen = modes.iter().filter(|m| (m.width, m.height) == (w, h)).min_by_key(|m| rate_distance(m.refresh, current.refresh)).cloned().unwrap_or(current.clone());
+            let chosen = nearest(&modes, w, h, current.refresh).unwrap_or(current.clone());
             change(v, chosen, cx);
             cx.notify();
         });
@@ -904,14 +975,14 @@ fn color_box(ui: &mut Ui, o: &OutputInfo, shown: &str, label_w: f32, server: &Se
         }
         // HDR, kept only once seen to work (an alert asks, and reverts it).
         if let Some(hdr) = o.hdr {
-            let (name, shown, to) = (o.name.clone(), shown.to_owned(), server.clone());
+            let (monitor, shown, to) = (Monitor::of(o), shown.to_owned(), server.clone());
             let on = ui.on_view(move |v, on: &bool, cx| {
                 let config = OutputConfig { hdr: Some(*on), ..Default::default() };
                 if *on {
-                    let preview = ask_to_keep(v, cx, &name, &shown, Undo::Hdr, &to);
-                    to.preview_output(&name, config, preview);
+                    let preview = ask_to_keep(v, cx, &monitor, &shown, Undo::Hdr, &to);
+                    to.preview_output(&monitor.name, config, preview);
                 } else {
-                    to.configure_output(&name, config);
+                    to.configure_output(&monitor.name, config);
                 }
                 cx.notify();
             });
@@ -968,15 +1039,15 @@ fn rearrange(outputs: &[OutputInfo], name: &str, delta: (f32, f32), k: f32, serv
     server.configure_output(name, OutputConfig { position: Some(at), ..Default::default() });
 }
 
-/// Asks in an alert whether to keep a change just made to `name` (shown
+/// Asks in an alert whether to keep a change just made to `monitor` (shown
 /// as `shown`), undone by `undo` unless kept within `KEEP_SECS`: BeOS's
 /// Screen preferences' "Do you wish to keep these settings?", an alert
 /// rather than a line in the window, so it isn't missed. Changed again
 /// while it asks (another resolution), it asks on with the time renewed,
 /// undone to what worked before the first change; another change (another
 /// display, HDR) keeps the first and asks about the new one.
-fn ask_to_keep(v: &mut PanelView, cx: &mut Cx<PanelView>, name: &str, shown: &str, undo: Undo, server: &Server) -> Arc<()> {
-    let Some(st) = state_of(v) else { return Arc::new(()) };
+fn ask_to_keep(v: &mut PanelView, cx: &mut Cx<PanelView>, monitor: &Monitor, shown: &str, undo: Undo, server: &Server) -> Preview {
+    let Some(st) = state_of(v) else { return Preview::default() };
     let until = Instant::now() + Duration::from_secs(KEEP_SECS);
     // A second choice can change the resolution while the first question
     // is open. Revert still goes back to the mode before either change.
@@ -986,7 +1057,7 @@ fn ask_to_keep(v: &mut PanelView, cx: &mut Cx<PanelView>, name: &str, shown: &st
         (_, Undo::Hdr) => olo_kit::tr!("Keep HDR on for {}?", shown),
     };
     if let Some(c) = &mut st.confirm
-        && c.name == name
+        && &c.monitor == monitor
         && matches!((&c.undo, &undo), (Undo::Mode(..), Undo::Mode(..)) | (Undo::Hdr, Undo::Hdr))
     {
         c.until.set(until);
@@ -997,24 +1068,19 @@ fn ask_to_keep(v: &mut PanelView, cx: &mut Cx<PanelView>, name: &str, shown: &st
         }
         return c.preview.clone();
     }
-    if let Some(alert) = st.confirm.take().and_then(|c| c.alert) {
-        alert.close(cx);
+    if let Some(c) = st.confirm.take() {
+        c.dismiss(cx);
     }
     let until = Rc::new(Cell::new(until));
     let question = question(&undo);
     let says = Rc::new(|left: u64| if left == 1 { olo_kit::words::tr("Reverting in 1 second.").to_owned() } else { olo_kit::tr!("Reverting in {} seconds.", left) });
     let view = cx.view_ref();
+    let keep = Rc::new(Cell::new(false));
     let answered = {
-        let (name, undo, until, server) = (name.to_owned(), undo.clone(), until.clone(), server.clone());
+        let (until, keep) = (until.clone(), keep.clone());
         move |choice: &Option<usize>, cx: &mut WindowCx| {
-            // Keep is the second button; Revert, Escape, the alert closed
-            // or the time up undo it.
-            if *choice != Some(1) {
-                match &undo {
-                    Undo::Mode(previous, _) => server.configure_output(&name, OutputConfig { mode: Some(previous.clone()), ..Default::default() }),
-                    Undo::Hdr => server.configure_output(&name, OutputConfig { hdr: Some(false), ..Default::default() }),
-                }
-            }
+            // Keep is the second button. All other answers revert.
+            keep.set(*choice == Some(1));
             let until = until.clone();
             view.update(cx, move |v, cx| {
                 if let Some(st) = state_of(v)
@@ -1027,35 +1093,38 @@ fn ask_to_keep(v: &mut PanelView, cx: &mut Cx<PanelView>, name: &str, shown: &st
         }
     };
     let alert = open_timed_alert(cx, "Display", "display", &question, &["Revert", "Keep"], Timeout { at: until.clone(), choice: 0, says }, answered);
-    let preview = Arc::new(());
+    let preview = Preview::default();
     if let Some(st) = state_of(v) {
-        st.confirm = Some(Confirm { preview: preview.clone(), changes: 1, name: name.to_owned(), undo, until, alert });
+        st.confirm = Some(Confirm { preview: preview.clone(), changes: 1, monitor: monitor.clone(), undo, server: server.clone(), keep, until, alert });
     }
     preview
 }
 
 /// Several changes can share a countdown. Leave it running if any
 /// change could still need reverting, including one awaiting a reply.
-pub fn refused(v: &mut PanelView, cx: &mut Cx<PanelView>, preview: &Arc<()>) {
+pub fn refused(v: &mut PanelView, cx: &mut Cx<PanelView>, preview: &Preview) {
     if let Some(st) = state_of(v)
         && let Some(c) = &mut st.confirm
         && Arc::ptr_eq(&c.preview, preview)
     {
         c.changes -= 1;
         if c.changes == 0
-            && let Some(alert) = st.confirm.take().and_then(|c| c.alert)
+            && let Some(c) = st.confirm.take()
         {
-            alert.close(cx);
+            c.dismiss(cx);
         }
     }
 }
 
 /// A display asked about that's gone (unplugged): its alert closes.
 fn forget_gone(ui: &mut Ui, outputs: &[OutputInfo], st: &mut State) {
-    if st.confirm.as_ref().is_some_and(|c| !outputs.iter().any(|o| o.name == c.name))
-        && let Some(alert) = st.confirm.take().and_then(|c| c.alert)
-    {
-        alert.close(ui.cx);
+    let Some(c) = &mut st.confirm else { return };
+    if let Some(o) = outputs.iter().find(|o| c.monitor.matches(o)) {
+        if c.monitor.key != o.key || c.monitor.make != o.make || c.monitor.model != o.model {
+            c.monitor = Monitor::of(o);
+        }
+    } else if let Some(c) = st.confirm.take() {
+        c.dismiss(ui.cx);
     }
 }
 
@@ -1164,6 +1233,146 @@ mod tests {
         assert_eq!(nearest(i32::MAX - 1), i32::MAX);
         assert_eq!(nearest(i32::MIN + 1), i32::MIN);
         assert_eq!(nearest(59_970), 60_000);
+    }
+
+    #[test]
+    fn reverting_a_resolution_uses_the_modes_still_on_that_display() {
+        use olo_kit::{WindowOptions, lint, menu, widgets::alert::AlertMessage};
+        use std::io::{BufRead, BufReader, Write};
+
+        let Some((writer, listener)) = Server::panel_writer() else { return };
+        let _lint = lint::Lint::new();
+        let previous = Mode { width: 1920, height: 1200, refresh: 74_999 };
+        let native = Mode { width: 3840, height: 2560, refresh: 75_001 };
+        let nearby = Mode { refresh: 59_885, ..previous.clone() };
+        let latest = Arc::new(Mutex::new(crate::lint::fresh_prefs().outputs.remove(0)));
+        let (sent, writes) = std::sync::mpsc::channel();
+        let connected = latest.clone();
+        let (refuse, after_close) = std::sync::mpsc::channel();
+        let (reply, released) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let (socket, _) = listener.accept().unwrap();
+            let mut changes = Vec::new();
+            for line in BufReader::new(&socket).lines() {
+                let reply = match serde_json::from_str(&line.unwrap()).unwrap() {
+                    Request::Outputs => Reply::Outputs { outputs: vec![connected.lock().unwrap().clone()] },
+                    Request::ConfigureOutput { name, config } => {
+                        let display = connected.lock().unwrap();
+                        assert_eq!(name, display.name);
+                        let mode = config.mode.unwrap();
+                        let valid = display.modes.contains(&mode);
+                        changes.push(mode);
+                        if after_close.try_recv().is_ok() {
+                            released.recv_timeout(lint::HANG_GUARD).unwrap();
+                            Reply::Error { message: "preview refused".into() }
+                        } else if valid {
+                            Reply::Ok
+                        } else {
+                            Reply::Error { message: "mode withdrawn".into() }
+                        }
+                    }
+                    Request::IdentifyOutputs => {
+                        sent.send(std::mem::take(&mut changes)).unwrap();
+                        Reply::Ok
+                    }
+                    _ => panic!("unexpected display request"),
+                };
+                writeln!(&socket, "{}", serde_json::to_string(&reply).unwrap()).unwrap();
+            }
+        });
+
+        let mut failures = Vec::new();
+        for case in ["exact", "late", "timeout", "replacement", "size gone", "keep", "closed", "identified", "gone", "refused", "refused late"] {
+            let expire = case == "timeout";
+            let mut prefs = crate::lint::fresh_prefs();
+            prefs.server = writer.clone();
+            prefs.outputs.truncate(1);
+            let display = &mut prefs.outputs[0];
+            display.current_mode = Some(previous.clone());
+            display.modes = vec![previous.clone(), native.clone()];
+            let mut now = display.clone();
+            now.current_mode = Some(native.clone());
+            // The monitor's list may change before the watcher next redraws the panel.
+            now.modes = vec![native.clone()];
+            if case != "size gone" {
+                now.modes.push(nearby.clone());
+            }
+            if case == "exact" {
+                now.modes.push(previous.clone());
+            }
+            if case == "replacement" {
+                now.key.push('2');
+            }
+            if case == "identified" {
+                display.key = display.name.clone();
+                display.make = "Unknown".into();
+                display.model = "Unknown".into();
+            }
+            *latest.lock().unwrap() = now.clone();
+            if case == "refused late" {
+                refuse.send(()).unwrap();
+            }
+            crate::set_for_tests(prefs);
+            let panel = panel::Panel::Display;
+            let (w, h) = panel.design();
+            let window = olo_kit::open_window(WindowOptions::new(panel.window_title(), w, h).fits_content(), move |cx| PanelView::new(panel, olo_protocol::Settings::default(), cx));
+            crate::lint::click(&window, "ComboBox", "Resolution");
+            assert!(lint::drawn(&window, |cx| menu::choose_shown(cx, "0")));
+            let question = lint::drawn(&window, move |cx| {
+                cx.update_main_view(|v: &mut PanelView, cx| {
+                    let c = state_of(v)?.confirm.as_ref()?;
+                    if expire {
+                        c.until.set(Instant::now());
+                    }
+                    Some(c.alert.as_ref()?.handle(cx))
+                })
+                .flatten()
+            })
+            .expect("the confirmation window");
+            if matches!(case, "closed" | "refused late") {
+                window.close();
+                let end = Instant::now() + Duration::from_secs(8);
+                while window.is_open() {
+                    assert!(Instant::now() < end, "the Display window stayed open");
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                if case == "refused late" {
+                    reply.send(()).unwrap();
+                }
+            } else {
+                if case == "identified" || case == "gone" {
+                    crate::prefs().outputs = if case == "gone" { vec![] } else { vec![now] };
+                    lint::drawn(&window, |cx| cx.refresh());
+                }
+                if case == "refused" {
+                    lint::drawn(&window, |cx| {
+                        cx.update_main_view(|v: &mut PanelView, cx| {
+                            let token = state_of(v).unwrap().confirm.as_ref().unwrap().preview.clone();
+                            refused(v, cx, &token);
+                        })
+                    });
+                    // A late answer from the dismissed alert must not write again.
+                    question.messenger().send(AlertMessage::Choose(0));
+                } else if !expire && case != "gone" {
+                    question.messenger().send(AlertMessage::Choose(usize::from(case == "keep")));
+                }
+                lint::until_drawn(&window, "the resolution question to finish", |v, _| state_of(v).unwrap().confirm.is_none());
+            }
+            // Identify uses the same writer. It also proves no restore was sent to a replacement.
+            writer.identify_outputs();
+            let mut expected = vec![native.clone()];
+            match case {
+                "replacement" | "keep" | "gone" | "refused" | "refused late" => {}
+                "late" | "timeout" | "closed" | "identified" => expected.push(nearby.clone()),
+                _ => expected.push(previous.clone()),
+            }
+            let actual = writes.recv_timeout(lint::HANG_GUARD).unwrap();
+            if actual != expected {
+                failures.push((case, actual, expected));
+            }
+            window.close();
+        }
+        assert!(failures.is_empty(), "wrong mode writes: {failures:?}");
     }
 
     #[test]
