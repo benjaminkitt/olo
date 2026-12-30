@@ -297,19 +297,27 @@ pub fn create(root: &Path, list: &str, todo: &ToDo) -> io::Result<PathBuf> {
     Ok(path)
 }
 
+fn current(item: &Item) -> io::Result<(String, ToDo, Vec<olo_calendar::ical::Component>)> {
+    let text = std::fs::read_to_string(&item.file)?;
+    let (now, calendars) = item::read_file(&text).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "no to-do in the file"))?;
+    if now.uid != item.todo.uid {
+        return Err(io::Error::other("another to-do has taken its place"));
+    }
+    Ok((text, now, calendars))
+}
+
 /// `item`'s to-do changed to `todo`: its file read again (another
 /// program may have changed it), the change written into it, and what it
 /// held before given back (for undo).
 pub fn change(item: &Item, todo: &ToDo) -> io::Result<String> {
-    let text = std::fs::read_to_string(&item.file)?;
-    // (Changed from what's in the file now, not what was read before:
-    // a change made elsewhere meanwhile is kept where this doesn't touch.)
-    let (now, _) = item::read_file(&text).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "no to-do in the file"))?;
-    let base = if now.uid == item.todo.uid { &now } else { &item.todo };
+    let (text, now, _) = current(item)?;
+    if todo.open() != item.todo.open() && (now.due != item.todo.due || now.remind != item.todo.remind) {
+        return Err(io::Error::other("the to-do was rescheduled"));
+    }
     let mut changed = todo.clone();
     // (What this change didn't touch, as the file has it now.)
-    merge_untouched(&item.todo, base, &mut changed);
-    let new = item::rewrite(&text, base, &changed, Timestamp::now()).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "no to-do in the file"))?;
+    merge_untouched(&item.todo, &now, &mut changed);
+    let new = item::rewrite(&text, &now, &changed, Timestamp::now()).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "no to-do in the file"))?;
     write_whole(&item.file, &new)?;
     Ok(text)
 }
@@ -335,48 +343,91 @@ pub fn put_back(path: &Path, text: &str) -> io::Result<()> {
 /// A to-do's file removed: what it held (for undo). Its attached files
 /// stay until it's gone for good (`sweep`).
 pub fn remove(item: &Item) -> io::Result<String> {
-    let text = std::fs::read_to_string(&item.file)?;
+    let (text, _, _) = current(item)?;
     std::fs::remove_file(&item.file)?;
     Ok(text)
 }
 
-/// A to-do moved into another list: its file there (its attached files
-/// with it).
+/// Move a task and its files without changing its board position.
 pub fn move_to(root: &Path, item: &Item, list: &str) -> io::Result<PathBuf> {
+    move_task(root, item, list, None).map(|(path, _)| path)
+}
+
+/// Move a task to another list's board. Return the new path and the
+/// previous task so Undo can restore its position without restoring old text.
+pub fn move_into(root: &Path, item: &Item, list: &str, section: Option<String>, order: i64) -> io::Result<(PathBuf, ToDo)> {
+    move_task(root, item, list, Some((section, order)))
+}
+
+fn move_task(root: &Path, item: &Item, list: &str, position: Option<(Option<String>, i64)>) -> io::Result<(PathBuf, ToDo)> {
+    use olo_xdg::file::rename_new;
     let dir = root.join(list);
     std::fs::create_dir_all(&dir)?;
     let to = dir.join(item.file.file_name().unwrap_or_default());
-    if to.exists() {
-        return Err(io::Error::new(io::ErrorKind::AlreadyExists, "that list has a to-do with that UID"));
-    }
-    std::fs::rename(&item.file, &to)?;
-    let files = files_dir(root, &item.list, &item.todo.uid);
-    if files.is_dir() {
-        let there = files_dir(root, list, &item.todo.uid);
-        if let Some(parent) = there.parent() {
-            std::fs::create_dir_all(parent)?;
+    // A vdir from another program may name a task independently of its UID.
+    for entry in std::fs::read_dir(&dir)? {
+        let path = entry?.path();
+        if path == to || read_item(list, &path).is_some_and(|i| i.todo.uid == item.todo.uid) {
+            return Err(io::Error::new(io::ErrorKind::AlreadyExists, "that list has a to-do with that UID"));
         }
-        let moved = std::fs::rename(&files, &there);
-        // (Its attachments' addresses follow them.)
-        if moved.is_ok() {
-            let text = std::fs::read_to_string(&to)?;
-            if let Some((todo, _)) = item::read_file(&text) {
-                let mut changed = todo.clone();
-                let (old, new) = (item::file_uri(&files), item::file_uri(&there));
-                for a in &mut changed.attachments {
-                    if let Some(rest) = a.uri.strip_prefix(&old) {
-                        a.uri = format!("{new}{rest}");
-                    }
-                }
-                if changed != todo
-                    && let Some(text) = item::rewrite(&text, &todo, &changed, Timestamp::now())
-                {
-                    write_whole(&to, &text)?;
-                }
+    }
+
+    let (text, now, mut calendars) = current(item)?;
+    let mut changed = now.clone();
+    if let Some((section, order)) = position {
+        changed.section = section;
+        changed.order = order;
+    }
+    let files = files_dir(root, &item.list, &now.uid);
+    let there = files_dir(root, list, &now.uid);
+    let attached = files.try_exists()?;
+    let task =
+        calendars.iter_mut().flat_map(|c| &mut c.children).find(|c| c.name == "VTODO" && c.text("UID").as_deref() == Some(now.uid.as_str())).ok_or_else(|| io::Error::other("the to-do changed"))?;
+    let mut rewrite = changed != now;
+    if attached {
+        // Keep the order and parameters of ATTACH lines. Only addresses
+        // inside this task's own folder follow the move.
+        let old = format!("{}/", item::file_uri(&files));
+        let new = item::file_uri(&there);
+        for line in task.lines.iter_mut().filter(|l| l.name == "ATTACH") {
+            if let Some(name) = line.value.strip_prefix(&old) {
+                line.value = format!("{new}/{name}");
+                rewrite = true;
             }
         }
+        std::fs::create_dir_all(dir.join(".files"))?;
+        rename_new(&files, &there)?;
     }
-    Ok(to)
+    let updated = if rewrite {
+        changed.write_into(Some(&now), task, Timestamp::now());
+        Some(calendars.iter().map(|c| c.write()).collect::<String>())
+    } else {
+        None
+    };
+    let move_file = || {
+        rename_new(&item.file, &to)?;
+        let save = || {
+            if std::fs::read_to_string(&to)? != text {
+                return Err(io::Error::other("the to-do changed during the move"));
+            }
+            if let Some(updated) = updated {
+                write_whole(&to, &updated)?;
+            }
+            Ok(())
+        };
+        if let Err(e) = save() {
+            rename_new(&to, &item.file)?;
+            return Err(e);
+        }
+        Ok(())
+    };
+    if let Err(e) = move_file() {
+        if attached {
+            rename_new(&there, &files)?;
+        }
+        return Err(e);
+    }
+    Ok((to, now))
 }
 
 /// Where a to-do's attached files are kept.
@@ -523,6 +574,92 @@ mod tests {
         put_back(&item.file, &text).unwrap();
         assert!(book.refresh(&root, std::slice::from_ref(&item.file)));
         assert_eq!(book.items.len(), 1);
+    }
+
+    #[test]
+    fn a_checkoff_cannot_complete_a_rescheduled_task() {
+        use olo_calendar::event::When;
+        let folder = crate::test_dir::new("olo-todo-reschedule-");
+        let root = folder.path();
+        let mut task = ToDo::new("call", "Call Alex");
+        task.due = Some(When::Date(jiff::civil::date(2026, 11, 18)));
+        let list = create_list(root, "Work", Hue::Blue).unwrap();
+        create(root, &list.id, &task).unwrap();
+        let before = Book::load(root).items.remove(0);
+        task.due = Some(When::Date(jiff::civil::date(2026, 11, 19)));
+        change(&before, &task).unwrap();
+        let mut done = before.todo.clone();
+        done.status = crate::Status::Done;
+        done.done_at = Some(Timestamp::now());
+        assert!(change(&before, &done).is_err());
+        let now = Book::load(root).items.remove(0);
+        assert_eq!(now.todo.due, task.due);
+        assert!(now.todo.open());
+    }
+
+    #[test]
+    fn a_delete_or_move_cannot_take_a_replacement_task() {
+        let folder = crate::test_dir::new("olo-todo-other-");
+        let root = folder.path();
+        let list = create_list(root, "Work", Hue::Blue).unwrap();
+        let to = create_list(root, "Home", Hue::Green).unwrap();
+        let file = create(root, &list.id, &ToDo::new("first", "One")).unwrap();
+        let old = Book::load(root).items.remove(0);
+        let replacement = item::new_file(&ToDo::new("second", "Two"), Timestamp::now());
+        std::fs::write(&file, &replacement).unwrap();
+        assert!(remove(&old).is_err());
+        assert!(move_to(root, &old, &to.id).is_err());
+        assert_eq!(std::fs::read_to_string(file).unwrap(), replacement);
+    }
+
+    #[test]
+    fn a_move_with_an_attachment_conflict_keeps_the_original_intact() {
+        let folder = crate::test_dir::new("olo-todo-conflict-");
+        let root = folder.path();
+        let from = create_list(root, "Work", Hue::Blue).unwrap();
+        let to = create_list(root, "Home", Hue::Green).unwrap();
+        let mut todo = ToDo::new("one", "Order prints");
+        let file = attach_bytes(root, &from.id, &todo.uid, "size.txt", b"A4", None).unwrap();
+        let other = attach_bytes(root, &to.id, &todo.uid, "size.txt", b"A3", None).unwrap();
+        todo.attachments.push(file.clone());
+        let path = create(root, &from.id, &todo).unwrap();
+        let old = Book::load(root).items.remove(0);
+        assert!(move_to(root, &old, &to.id).is_err());
+        assert!(path.exists());
+        assert_eq!(std::fs::read(file.path().unwrap()).unwrap(), b"A4");
+        assert_eq!(std::fs::read(other.path().unwrap()).unwrap(), b"A3");
+    }
+
+    #[test]
+    fn a_move_cannot_mask_another_file_with_the_same_uid() {
+        let folder = crate::test_dir::new("olo-todo-same-uid-");
+        let root = folder.path();
+        let from = create_list(root, "Home", Hue::Green).unwrap();
+        let to = create_list(root, "Work", Hue::Blue).unwrap();
+        let first = create(root, &from.id, &ToDo::new("one", "Call Alex")).unwrap();
+        let task = Book::load(root).items.remove(0);
+        let other = root.join(&to.id).join("import.ics");
+        let text = item::new_file(&ToDo::new("one", "Pick up bread"), Timestamp::now());
+        std::fs::write(&other, &text).unwrap();
+        assert!(move_to(root, &task, &to.id).is_err());
+        assert!(first.exists());
+        assert_eq!(std::fs::read_to_string(other).unwrap(), text);
+    }
+
+    #[test]
+    fn a_move_only_rewrites_links_below_the_tasks_own_folder() {
+        let folder = crate::test_dir::new("olo-todo-links-");
+        let root = folder.path();
+        let from = create_list(root, "Home", Hue::Green).unwrap();
+        let to = create_list(root, "Work", Hue::Blue).unwrap();
+        let mut task = ToDo::new("one", "Order prints");
+        task.attachments.push(attach_bytes(root, &from.id, "one", "size.txt", b"A4", None).unwrap());
+        let shared = attach_bytes(root, &from.id, "one-more", "size.txt", b"A5", None).unwrap();
+        task.attachments.push(shared.clone());
+        create(root, &from.id, &task).unwrap();
+        move_to(root, &Book::load(root).items[0], &to.id).unwrap();
+        let moved = Book::load(root).items.remove(0);
+        assert_eq!(moved.todo.attachments[1], shared);
     }
 
     #[test]
