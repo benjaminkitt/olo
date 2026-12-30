@@ -19857,8 +19857,6 @@ spaces when another filter changes. Four tests, each failing on main
 - **P3 (design/UX) · Tracker's column preview pane is blank when several files are selected:** Consider showing a multi-selection summary (item count, combined size) when more than one item is selected.
 - **P3 (feature follow-up, from Ben) · Clickable URLs in Armada Agent Pins (`apps/armada/src/pins.rs`):** Agent Pins currently paints `"text"`, `"list"`, `"table"`, `"steps"`, `"callout"`, and `"facts"` via non-clickable `StringView` labels (unlike Activity preview's `TextView::links(true)`). Make URLs in Agent Pins clickable (opening in Browser / default browser) and/or add a dedicated link block once confirmed with Ben.
 - Additional detail (code review): `fs::write` on `.part` (`pictures.rs:184-185`) and `.saving` (`pictures.rs:475-477`) also follows a pre-existing symlink; use exclusively created (`O_CREAT | O_EXCL` / `create_new(true)`) per-writer temp files distinct from the destination.
-- `apps/viewer/src/main.rs:1702-1715, 1760-1761, 2502-2509`: `New Signature` and `Adjust Size` retain a window ref without `load_id`; switching documents before accepting applies the first PDF's signature to the second PDF or the old size to the next picture.
-- `apps/viewer/src/main.rs:647-652, 699-725, 2227`: `Stat` checks only the path; a fast A -> B -> A `LookAt` switch lets the first A's delayed stat replace the second A's preview or replace it with a failed view. Tag with `load_id`.
 - **P3 (pre-existing rustfmt drift, review, `apps/armada`) · `olo-armada` has 624 rustfmt hunks across 60 files at base `6dd66d6d0`:** Clean up formatting in a dedicated formatting pass so `cargo fmt -p olo-armada -- --check` passes cleanly.
 - **P3 (privacy enhancement follow-up, design review, `apps/phone/src/service.rs:2567,2602,2887-2900` & `apps/chrome/extension/background.js:547`) · Private `Check for Codes` to Phone from an incognito tab:** Phone currently places the reported host in agent-code notifications and appends host/title to `actions.jsonl`, so `#203` keeps incognito `Check for Codes` local to Passwords; add an end-to-end non-persisting private Phone request path if wanted.
 - **P3 (privacy enhancement follow-up, design review, `apps/chrome/extension/background.js:1078-1158`) · Incognito download progress on Deskbar:** `#203` filters `d.incognito` from `tellDownloads`/`tellHeld`/finished notifications so private download URLs never reach native host or notification history; optional future design could show anonymous Deskbar progress with no URL and no notification.
@@ -20095,16 +20093,6 @@ spaces when another filter changes. Four tests, each failing on main
   wants four folded lines in `prune.rs` and a module order swapped in
   `ownership.rs`. Keep these unrelated changes in a separate formatting
   commit.
-- **Tracker's Get Info and preview labels are English
-  (TRACKER-INFO-WORDS, P3)**: in German and Japanese, Get Info's labels
-  (Size, Where, Came from, Deleted, Created, Modified, Permissions), the
-  column preview's Size, Created and Modified, the preview pane's
-  Document and Open, the status bar's "N GB free" and sizes in "bytes"
-  stay English (seen in dates stage four's pictures).
-  Sweep of 2026-12-17: folder counts, free space and sizes follow the
-  language (`23a7ce059`, `6dbe08d0e`). Left: Get Info still paints
-  its English keys (`panels.rs:112`, `:206`), the same fault as
-  "Tracker's Get Info labels stay English".
 - **Agent Screens' update waits for a person after a network failure
   (HOST-SYNC-RETRY, P3)**: when the install fails,
   `crates/armada-core/src/host_sync.rs` records `Failed` and tries again
@@ -31774,6 +31762,25 @@ people.
 
 ## Done (most recently finished first)
 
+- ~~**Phone messages after a reconnect (`f0c95e012`).**~~ Phone
+  honors the message and preview settings on the low energy link.
+  An updated alert uses the latest text and buttons. Removed alerts
+  stop taking up room ahead of a call. A late disconnect leaves a
+  newer message channel alone. A malformed date no longer stops
+  Phone. The unanswered Bluetooth page and group names still need
+  checks on the affected phones.
+- ~~**Missing PowerPoint text (`342adff35`).**~~ Viewer and Quick
+  Look use a working fallback for both layout and drawing. The
+  private Viewer check found all 315 text regions, including the
+  cases without system fonts.
+- ~~**Remote Desktop refreshes and clipboard fallback (#323,
+  `a51912fd9`).**~~ A device can request a new picture of a still
+  desktop. Stop works while the display prepares the new capture.
+  Devices without H.264 can use bitmaps. If a device offers both
+  text formats but fails to send Unicode, Olo asks for plain text
+  once while that copy is current. The two reported clients still
+  need a check.
+
 - ~~**Typing as Find or Replace opens.**~~ StyledEdit sends the
   letters after the shortcut to the right field. Return uses the
   current query. Escape returns typing to the document. When
@@ -35761,6 +35768,8 @@ people.
   setup no longer logs a spurious SSH error (`4e49e461f`).
 - ~~**Viewer and Quick Look (`dd4ed3733`, `be52fc348`,
   `879eb11aa`).**~~ Stop followed by Quit asks the new question.
+  If you switch files and return to the first one, Viewer ignores
+  late replies about its earlier preview.
   A document switch closes the old resize, signature and save
   windows. The video editor reports failed previews and keeps
   writes alive through cleanup. Arrow keys scroll or step through
