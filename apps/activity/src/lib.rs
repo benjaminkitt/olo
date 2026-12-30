@@ -1380,6 +1380,7 @@ impl Activity {
         }
         let chosen = index_of.iter().position(|s| *s == Some(self.settings.section)).unwrap_or(usize::from(headings));
         Sidebar::new("activity-sections", rows, chosen)
+            .optional_values()
             .on_choose(cx.listener(move |a: &mut Activity, i: &usize, cx| {
                 if let Some(Some(s)) = index_of.get(*i) {
                     a.set_section(*s, cx);
@@ -2247,13 +2248,13 @@ mod background_tests {
 
     #[test]
     fn background_is_what_the_list_says_and_changes_it() {
-        let cargo = process(10, ME, "cargo", "/usr/bin/cargo", &["cargo", "build"]);
+        let cargo = Proc { ppid: 2, kernel_thread: Some(false), ..process(10, ME, "cargo", "/usr/bin/cargo", &["cargo", "build"]) };
         let train = process(11, ME, "python3", "/usr/bin/python3.14", &["python3", "train.py", "--epochs", "4"]);
         let shell = process(12, ME, "bash", "/usr/bin/bash", &["-bash"]);
         let build = process(13, ME, "build-script-bu", "/work/target/build/build-script-build", &["/work/target/build/build-script-build"]);
         let olo = process(14, ME, "olo-tracker", "/usr/bin/olo-tracker", &["olo-tracker"]);
         let another = process(15, 1001, "make", "/usr/bin/make", &["make"]);
-        let kernel = Proc { ppid: 2, ..process(16, 0, "kworker/0:1", "", &[]) };
+        let kernel = Proc { kernel_thread: Some(true), memory: 0, ..process(16, ME, "kworker/0:1", "", &[]) };
         // (On the list or not, the list does nothing for what starts apps.)
         let app = process(17, ME, "flatpak", "/usr/bin/flatpak", &["flatpak", "run", "org.example.App"]);
         let lowered =

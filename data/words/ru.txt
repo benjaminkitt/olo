@@ -47917,6 +47917,9 @@ Eraser
 Example
 Пример
 
+Example data
+Пример данных
+
 Excel Workbook…
 Книга Excel…
 

@@ -46699,6 +46699,9 @@ Eraser
 Example
 範例
 
+Example data
+範例資料
+
 Excel Workbook…
 Excel 活頁簿…
 

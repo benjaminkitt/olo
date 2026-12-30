@@ -47105,6 +47105,9 @@ Gomma
 Example
 Esempio
 
+Example data
+Dati di esempio
+
 Excel Workbook…
 Cartella di lavoro Excel…
 

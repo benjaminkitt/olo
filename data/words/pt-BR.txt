@@ -47105,6 +47105,9 @@ Borracha
 Example
 Exemplo
 
+Example data
+Dados de exemplo
+
 Excel Workbook…
 Pasta de trabalho do Excel…
 

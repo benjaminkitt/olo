@@ -8295,6 +8295,11 @@ it.
   names and give the full name in a tip. The sidebar supplies
   `ground` and `edge` colors for controls on it. The arrow keys
   skip headings and scroll the chosen row into view.
+  For live readings such as Activity's network rate, use
+  `Sidebar::optional_values()`. The sidebar draws each name first.
+  A visible scrollbar leaves `metrics::TIGHT` beside the readings.
+  A reading that cannot fit in full stays in the row's tip and agent value.
+  The sidebar keeps its width as readings change.
   A sidebar with `.sections()` exposes pages as `Tab` with
   zero-based `row` and a page count in `rows`. Headings do not count.
   Ordinary rows are `ListItem` and headings are `Heading`. Only the

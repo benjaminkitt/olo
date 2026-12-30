@@ -612,6 +612,51 @@ mod tests {
     }
 
     #[test]
+    fn a_scrolling_sidebar_keeps_section_names_and_reports_the_full_reading() {
+        crate::test_language::in_language("en", || {
+            let _lint = Lint::new();
+            let window = olo_kit::open_window(WindowOptions::new("Activity", 618., 331.), |cx| Parent(cx.new_view(Activity::example)));
+            for scale in [1., 1.25, 1.5, 1.75, 2.] {
+                lint::drawn(&window, move |cx| cx.set_headless_scale(scale));
+                lint::until_drawn(&window, "Activity's scale", move |_, cx| cx.scale_factor() == scale);
+                let mut before = None;
+                for dropped in [7, 1234] {
+                    window.update(move |host, cx| {
+                        host.0.update(cx, |app, cx| {
+                            app.displays[0].late_minute = dropped;
+                            cx.invalidate();
+                        })
+                    });
+                    lint::settle(&window);
+                    let (nodes, ink) = lint::drawn(&window, |cx| (agent::tree(cx).nodes, olo_kit::review::drawn_text(cx)));
+                    let sidebar = |label: &str| ink.iter().find(|t| t.left < crate::SIDEBAR_WIDTH && t.label == label);
+                    let row = nodes.iter().find(|n| n.role == "ListItem" && n.name.as_deref() == Some("Displays")).unwrap();
+                    assert!(row.width <= crate::SIDEBAR_WIDTH - olo_kit::widgets::SCROLL_BAR, "no scrollbar at {scale}×");
+                    let value = olo_kit::words::grouped_count(dropped.into(), "1 dropped", "{n} dropped");
+                    assert_eq!(row.value.as_deref(), Some(value.as_str()));
+                    assert!(sidebar("Network").is_some() && sidebar("Displays").is_some(), "a name was shortened at {scale}×");
+                    let reading = sidebar(&value);
+                    assert_eq!(reading.is_some(), dropped == 7);
+                    let cuts = lint::drawn(&window, |cx| cx.cut_texts());
+                    let tip = format!("Displays · {value}");
+                    assert_eq!(cuts.iter().any(|(_, text)| text.as_str() == tip), reading.is_none());
+                    let rate = sidebar("533 KB/s").unwrap();
+                    assert!(rate.rect.right() <= row.x + row.width - m::TIGHT + 0.01);
+                    if let Some(t) = reading {
+                        assert!((t.rect.right() - rate.rect.right()).abs() * scale <= 1.01);
+                    }
+                    let cpu = nodes.iter().find(|n| n.role == "Button" && n.name.as_deref() == Some("CPU")).unwrap();
+                    let geometry = (row.x, row.width, cpu.x);
+                    if let Some(previous) = before.replace(geometry) {
+                        assert_eq!(previous, geometry, "reading changed the sidebar or the first card at {scale}×");
+                    }
+                }
+            }
+            window.close();
+        });
+    }
+
+    #[test]
     fn moving_network_to_the_top_keeps_the_selection_without_repeating_hardware() {
         let nodes = Lint::new().tree_after(
             &WindowOptions::new("Activity (otalk)", 900., 620.),

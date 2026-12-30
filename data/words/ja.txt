@@ -46699,6 +46699,9 @@ Eraser
 Example
 例
 
+Example data
+サンプルデータ
+
 Excel Workbook…
 Excel ブック…
 

@@ -75,10 +75,6 @@ pub fn state_name(state: char) -> &'static str {
     }
 }
 
-fn kernel(p: &Proc) -> bool {
-    p.pid == 2 || p.ppid == 2
-}
-
 const KEYS: &[&str] = &["user", "state", "kind", "pid"];
 
 fn facets(app: &Activity) -> Rc<Vec<Facet>> {
@@ -96,7 +92,7 @@ fn facets(app: &Activity) -> Rc<Vec<Facet>> {
         let n = app.processes.iter().filter(|p| state_name(p.state) == s).count();
         state = state.value(s.to_lowercase(), tr(s), Some(n));
     }
-    let k = app.processes.iter().filter(|p| kernel(p)).count();
+    let k = app.processes.iter().filter(|p| p.is_kernel_thread()).count();
     let kind = Facet::new("kind", tr("Kind")).any(tr("All Kinds")).value("program", tr("Programs"), Some(app.processes.len() - k)).value("kernel", tr("Kernel Threads"), Some(k));
     Rc::new(vec![user, state, kind, Facet::new("pid", tr("Process")).typed_only()])
 }
@@ -106,7 +102,7 @@ fn matches(q: &Query, p: &Proc) -> bool {
         None => n.in_text(&p.name) || n.in_text(&p.command) || n.is(&p.pid.to_string()),
         Some("user") => n.is(&p.user),
         Some("state") => n.is(state_name(p.state)),
-        Some("kind") => n.is(if kernel(p) { "kernel" } else { "program" }),
+        Some("kind") => n.is(if p.is_kernel_thread() { "kernel" } else { "program" }),
         Some("pid") => n.is(&p.pid.to_string()) || n.is(&p.ppid.to_string()),
         _ => false,
     })
@@ -283,7 +279,7 @@ impl Background {
 }
 
 fn can_be_background(p: &Proc, uid: u32) -> bool {
-    p.uid == uid && !kernel(p) && p.program.can_be_listed()
+    p.uid == uid && !p.is_kernel_thread() && p.program.can_be_listed()
 }
 
 /// Names to be put on the Background list, or taken off it. A menu's item

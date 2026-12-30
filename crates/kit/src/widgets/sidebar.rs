@@ -304,6 +304,7 @@ pub struct Sidebar {
     checked: Option<Pixels>,
     /// Its rows name pages (`sections`): one cut short is a fault.
     sections: bool,
+    optional_values: bool,
 }
 
 // A checked list can lose room when controls above it appear.
@@ -344,6 +345,7 @@ impl Sidebar {
             passed: false,
             checked: None,
             sections: false,
+            optional_values: false,
         }
     }
 
@@ -406,6 +408,13 @@ impl Sidebar {
     /// of things, to-do lists or screens, may be cut: their whole is in a tip.)
     pub fn sections(mut self) -> Self {
         self.sections = true;
+        self
+    }
+
+    /// Give the name the full row before fitting a live reading at the right.
+    /// A reading that won't fit stays in the row's tip and agent value.
+    pub fn optional_values(mut self) -> Self {
+        self.optional_values = true;
         self
     }
 
@@ -527,7 +536,9 @@ impl Sidebar {
     pub fn build(self, cx: &mut WindowCx) -> Element {
         let state = kept(cx, &self.id);
         let focused = state.focus.contains_focused(cx);
-        let Sidebar { id, rows, chosen, also, on_choose, on_past_end, on_press, symbols, on_pick, on_menu, on_select_all, on_reorder, bare, passed, checked, sections } = self;
+        let Sidebar { id, rows, chosen, also, on_choose, on_past_end, on_press, symbols, on_pick, on_menu, on_select_all, on_reorder, bare, passed, checked, sections, optional_values } = self;
+        let scroll = ScrollView::new(&state.scroll).border(false).auto_hide(true);
+        let compact = optional_values && scroll.vertical_bar_space() > 0.0;
         let controls = checked.filter(|_| on_reorder.is_none() && !rows.iter().any(|r| r.heading));
         let checked = controls.is_some();
         let pitch = if checked { 28.0 } else { ROW };
@@ -559,7 +570,7 @@ impl Sidebar {
                 page += 1;
                 here
             });
-            let key = style::key((row, checked, icons, selected, selected && focused, active, position, pages));
+            let key = style::key((row, checked, icons, selected, selected && focused, active, position, pages, optional_values, compact));
             let painted = row.clone();
             let symbol = symbols.clone();
             let el = control_canvas(move |g, r, state| {
@@ -608,9 +619,11 @@ impl Sidebar {
                         }
                     }
                 }
-                let value_w = row.value.as_ref().map_or(0.0, |v| f32::from(style::text_width(v.clone(), style::PLAIN_SIZE, plain.clone())) + m::SPACING);
+                let value = row.value.as_ref().map(|v| (v, style::text_width(v.clone(), style::PLAIN_SIZE, plain.clone())));
                 let left = if icons { icon.right() + px(if checked { m::STACK } else { m::TIGHT }) } else { icon.left() };
-                let mut right = r.right() - px(inset);
+                // The bar takes part of the usual end inset. Keep one edge
+                // for every reading, however wide the current figures are.
+                let mut right = r.right() - px(if compact && !checked { m::TIGHT } else { inset });
                 // Its count, last: the disc on the middle of the name's
                 // capitals, in its own colour on a chosen row too.
                 if let Some((figures, fill)) = &row.count {
@@ -621,18 +634,24 @@ impl Sidebar {
                 }
                 let show_dot = checked && row.dot.is_some();
                 let reserve = if show_dot { 8.0 + m::TIGHT } else { 0.0 };
-                let room = (right - px(value_w + reserve) - left).max(px(0.0));
+                let keep = if optional_values { 0.0 } else { value.map_or(0.0, |(_, w)| f32::from(w) + m::SPACING) };
+                let room = (right - px(keep + reserve) - left).max(px(0.0));
                 let at = style::label_fit(g, left, r.center().y, style::Align::Left, row.label.clone(), style::PLAIN_SIZE, if checked && selected { bold } else { plain.clone() }, text, room);
                 if sections && style::text_width(row.label.clone(), style::PLAIN_SIZE, plain.clone()) > room + px(0.5) {
                     crate::review::cut_name(g, at, &row.label);
                 }
-                if let Some(v) = &row.value {
+                let value = value.filter(|(_, w)| !optional_values || at.right() + px(m::TIGHT + reserve) + *w <= right);
+                if let Some((v, _)) = value {
                     // (Read, not disabled: a count, a temperature.)
                     let quiet = if selected && !checked { text } else { style::secondary_text(&p) };
                     style::label(g, right, r.center().y, style::Align::Right, v.clone(), style::PLAIN_SIZE, plain, quiet);
+                } else if row.tip.is_none()
+                    && let Some(v) = &row.value
+                {
+                    g.note_cut(format!("{} · {v}", row.label).into(), r);
                 }
                 if checked && let Some(hue) = row.dot {
-                    let gap = if row.value.is_some() { value_w - m::SPACING + m::TIGHT } else { 0.0 };
+                    let gap = value.map_or(0.0, |(_, w)| f32::from(w) + m::TIGHT);
                     style::dot(g, point(right - px(gap + 4.0), r.center().y), 8.0, style::c(p.hue(hue)));
                 }
                 // (What agents read of it is what a person does: its
@@ -820,7 +839,7 @@ impl Sidebar {
                 }
             })
             .children((!bare).then_some(backdrop))
-            .child(ScrollView::new(&state.scroll).border(false).auto_hide(true).child(div().relative().w_full().child(grid).child(list).children(reorders.then_some(drop_line))).into_element())
+            .child(scroll.child(div().relative().w_full().child(grid).child(list).children(reorders.then_some(drop_line))).into_element())
     }
 }
 

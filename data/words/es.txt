@@ -47105,6 +47105,9 @@ Goma
 Example
 Ejemplo
 
+Example data
+Datos de ejemplo
+
 Excel Workbook…
 Libro de Excel…
 

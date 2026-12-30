@@ -15564,6 +15564,7 @@ Enter text, a font and a size from 1 to 512 pixels.
 Equalizer
 Eraser
 Example
+Example data
 Excel Workbook…
 Exclude files and folders
 Exclude names

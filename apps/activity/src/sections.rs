@@ -2580,6 +2580,7 @@ mod tests {
         crate::sample::Proc {
             pid: id.pid,
             ppid: 1,
+            kernel_thread: Some(false),
             name: name.into(),
             user: "test".into(),
             uid: 1,
@@ -2598,6 +2599,31 @@ mod tests {
             gpus: vec![],
             command: String::new(),
             program: Default::default(),
+        }
+    }
+
+    #[test]
+    fn process_kind_filters_use_the_sampled_kernel_flag() {
+        let mut lint = Lint::new();
+        for (query, programs) in [("kind:program", true), ("kind:kernel", false)] {
+            let nodes = lint.tree_after(
+                &WindowOptions::new("Activity Monitor", 1000., 620.),
+                move |cx| {
+                    Page(cx.new_view(move |cx| {
+                        let mut app = page(Section::Processes, cx);
+                        app.settings.tree = false;
+                        app.settings.search = query.into();
+                        let parent = process(Id::new(2, 5), "Launcher", 0.);
+                        let child = crate::sample::Proc { ppid: 2, ..process(Id::new(230, 7), "PulseTest", 1.) };
+                        let kernel = crate::sample::Proc { kernel_thread: Some(true), memory: 0, ..process(Id::new(231, 8), "Worker", 0.) };
+                        app.processes = vec![parent, child, kernel];
+                        app
+                    }))
+                },
+                |_, _| {},
+            );
+            let listed = |name: &str| nodes.iter().any(|n| n.role == "Row" && n.name.as_deref().is_some_and(|s| s.contains(name)));
+            assert_eq!((listed("Launcher"), listed("PulseTest"), listed("Worker")), (programs, programs, !programs), "{query}");
         }
     }
 

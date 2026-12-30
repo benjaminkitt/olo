@@ -12,6 +12,10 @@ use crate::{
 
 const MIB: u64 = 1024 * 1024;
 
+pub(super) fn inspector_title(name: &str) -> String {
+    format!("{name} · {}", olo_kit::words::tr("Example data"))
+}
+
 fn details(p: &Proc) -> Details {
     let threads = (0..p.threads)
         .map(|i| Thread {
@@ -31,6 +35,7 @@ fn details(p: &Proc) -> Details {
         exe: Some(format!("/apps/{}", p.name)),
         cwd: Some(folder.into()),
         command: vec![p.name.clone()],
+        status: vec![("voluntary_ctxt_switches".into(), (18_412 + p.threads * 337).to_string()), ("nonvoluntary_ctxt_switches".into(), (p.cpu_time * 2.0).round().to_string())],
         threads,
         files: Some(vec![OpenFile { fd: 3, kind: "File".into(), target: file.clone(), mode: "r".into() }]),
         memory: Some(vec![("Rss".into(), p.memory), ("Pss".into(), p.memory), ("Private_Clean".into(), p.memory - MIB), ("Private_Dirty".into(), MIB)]),
@@ -63,7 +68,7 @@ impl Activity {
             return;
         }
         let width = olo_kit::widgets::tabs_width(&inspector::TABS) + 2. * m::WINDOW_INSET;
-        let options = WindowOptions::new(format!("{name} ({}) · Example data", process.pid), width.max(620.), 520.).min_size(crate::MIN_WIDTH, crate::MIN_HEIGHT);
+        let options = WindowOptions::new(inspector_title(&name), width.max(620.), 520.).min_size(crate::MIN_WIDTH, crate::MIN_HEIGHT);
         let window = olo_kit::open_window(options, move |cx| {
             let mut inspector = Inspector::new(process, name, tab, shared, None, cx);
             inspector.message(inspector::Msg::Seen(Box::new(seen)), cx);
@@ -86,6 +91,7 @@ fn processes() -> Vec<Proc> {
         .map(|(i, (name, cpu, memory))| Proc {
             pid: 101 + i as i32,
             ppid: 1,
+            kernel_thread: Some(false),
             name: name.into(),
             user: "example".into(),
             uid: 1000,
@@ -207,6 +213,15 @@ pub fn example_series(key: &str) -> Option<&'static ExampleSeries> {
         })
         .iter()
         .find(|s| s.key == key)
+}
+
+/// Each process accounts for the same share of the CPU graph as it
+/// does in the last reading. The first 60 samples precede that reading.
+pub(super) fn process_history(at: f64, cpu: f64) -> impl Iterator<Item = (f64, f64)> {
+    example_series("cpu").into_iter().filter(|s| s.values[60] > 0.0).flat_map(move |s| {
+        let share = cpu / s.values[60];
+        s.values[..60].iter().enumerate().map(move |(i, value)| (at - (60 - i) as f64, value * share))
+    })
 }
 
 fn minute(key: &str, unit: Unit, last: f64) -> [f64; 61] {
