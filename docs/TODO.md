@@ -31774,6 +31774,33 @@ people.
 
 ## Done (most recently finished first)
 
+- ~~**Typing as Find or Replace opens.**~~ StyledEdit sends the
+  letters after the shortcut to the right field. Return uses the
+  current query. Escape returns typing to the document. When
+  another window saves, Undo and Redo keep the earlier text
+  available without marking it as saved. The private checks covered
+  Rich Text, Markdown, Rust and plain text with Windows line endings.
+- ~~**Restoring a suggested screenshot name (PR #313).**~~ If
+  another file takes that name, Screenshot finds a new one. On an
+  upgrade from a version that did not record the difference, it
+  treats a name like `screenshot7` as a suggestion. Other custom
+  names stay in place.
+- ~~**Clicking a control that should leave focus alone (PR #332).**~~
+  The kit honors the focus setting even on a control with no mouse
+  listener. Typing stays in the original field.
+- ~~**An editor moved to another workspace.**~~ It joins the tabs
+  already in the destination tile. It no longer moves the existing
+  windows into the tile it occupied on the previous workspace.
+- ~~**Sound server lookup and playback.**~~ The player uses the
+  server’s native socket in `PULSE_RUNTIME_PATH`. The startup
+  sound command now reports failure when playback cannot finish.
+  The CachyOS boot report still needs a check on that laptop.
+- ~~**Spacing checks on grouped forms.**~~ The kit checks the rows in
+  each section separately. The Power and Default Apps reviews no
+  longer flag headings. A misplaced field still fails the check.
+- ~~**Canceling a Markdown preview (PR #304).**~~ Leaving the
+  document stops syntax highlighting inside a long code block.
+
 - ~~**Armada repeated messages after an agent answered (#338).**~~
   Reading a message with `oa inbox` keeps it in the queue. A saved
   reply now retires the exact message the recipient answered. A
