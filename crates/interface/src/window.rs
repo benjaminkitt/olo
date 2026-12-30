@@ -195,12 +195,6 @@ pub(crate) struct WindowCore {
     /// (a tip on a Deskbar tray item that went, with the pointer still
     /// where it was, stayed up for good).
     pub(crate) left_behind: Vec<crate::element::Listener<bool>>,
-    /// An element that counts the keyboard as its own while it's inside
-    /// (`focus_within`: a text control's well) was made anew: whether
-    /// it's within it is found out (`flush`), not only when the keyboard
-    /// next moves. (A panel laid out again round a field being typed in,
-    /// a box gaining its Reset: the field's ring went.)
-    pub(crate) within_stale: bool,
     /// The timers of views that ended (`Cx::every`'s), to be cancelled
     /// once there's a looper to hand (`with_window`): a caret's blink
     /// went on waking the window twice a second after its field's dialog
@@ -290,9 +284,12 @@ pub(crate) struct WindowCore {
     /// What a button went down on, until it's let go.
     pub(crate) pressed: Vec<(NodeId, MouseDownEvent)>,
     pub(crate) focus: Option<NodeId>,
-    /// A retained view left the tree during this pass. Its children
-    /// still exist, so one may still have the keyboard.
-    pub(crate) view_detached: bool,
+    pub(crate) focus_change: Option<crate::dispatch::FocusChange>,
+    /// Ancestors that draw focus on behalf of the keyboard target.
+    pub(crate) focus_ancestors: SmallVec<[NodeId; 2]>,
+    /// The target may have moved or become hidden. Check its path
+    /// after the window has placed all its views.
+    pub(crate) focus_path_stale: bool,
     pub(crate) ime_surrounding: Option<Arc<crate::ImeSurrounding>>,
     /// A view to be given the keyboard once it's in the tree.
     pub(crate) pending_focus: Option<ViewId>,
@@ -827,7 +824,6 @@ impl WindowCore {
             scroll_asks: Vec::new(),
             hover_stale: false,
             left_behind: Vec::new(),
-            within_stale: false,
             ended_timers: Vec::new(),
             by_visible: Vec::new(),
             with_externals: Vec::new(),
@@ -864,7 +860,9 @@ impl WindowCore {
             drop_accept_sent: None,
             pressed: Vec::new(),
             focus: None,
-            view_detached: false,
+            focus_change: None,
+            focus_ancestors: SmallVec::new(),
+            focus_path_stale: false,
             ime_surrounding: None,
             pending_focus: None,
             pending_focus_handle: None,
@@ -975,7 +973,7 @@ impl WindowCore {
     }
 
     fn node_for_focus(&self, handle: u64) -> Option<NodeId> {
-        self.nodes.iter().find(|(id, n)| n.inter.as_ref().is_some_and(|i| i.focus_handle == Some(handle) && !i.disabled) && self.is_attached(*id)).map(|(id, _)| id)
+        self.nodes.iter().find(|(id, n)| n.inter.as_ref().is_some_and(|i| i.focus_handle == Some(handle) && !i.disabled) && self.is_shown(*id)).map(|(id, _)| id)
     }
 
     /// The first node under `id` (or it) that can have the keyboard, among
@@ -2117,13 +2115,14 @@ impl<'a> WindowCx<'a> {
                     eprintln!("body of {name}: {:.3} ms, and {:.3} putting it in the tree", said.as_secs_f64() * 1000.0, (began.elapsed() - said).as_secs_f64() * 1000.0);
                 }
             }
-            // A view can move between parents in one pass. Only now do
-            // we know whether the focused control left the window.
-            if std::mem::take(&mut self.core.view_detached)
-                && let Some(id) = self.core.focus
-                && !self.core.is_attached(id)
-            {
-                self.focus_node(None);
+            // A view can move between parents in one pass. Wait until
+            // its final parent and the visible tab are known.
+            if std::mem::take(&mut self.core.focus_path_stale) {
+                if self.core.focus.is_some_and(|id| !self.core.is_shown(id)) {
+                    self.focus_node(None);
+                } else {
+                    self.core.sync_focus_path();
+                }
             }
             // The keyboard to a view that asked for it before it could
             // take it: once what takes it is there. Built with nothing
@@ -2143,21 +2142,6 @@ impl<'a> WindowCx<'a> {
                             self.core.pending_focus = None;
                             self.focus_node(Some(node));
                         }
-                    }
-                }
-            }
-            // What was made anew round what has the keyboard has it
-            // within it.
-            if std::mem::take(&mut self.core.within_stale)
-                && let Some(focus) = self.core.focus
-            {
-                let mut at = self.core.nodes.get(focus).and_then(|n| n.parent);
-                while let Some(id) = at {
-                    let Some(node) = self.core.nodes.get_mut(id) else { break };
-                    at = node.parent;
-                    if node.inter.as_ref().is_some_and(|i| i.focus_within) && !node.focused {
-                        node.focused = true;
-                        self.core.state_changed(id);
                     }
                 }
             }
@@ -2260,7 +2244,7 @@ impl<'a> WindowCx<'a> {
             // (Scrolling that something heard of may have changed what a
             // view shows: round again, until it's all said.)
             let layout_stale = core.relayout || core.root.is_some_and(|root| core.layout.is_dirty(core.nodes[root].layout));
-            if (core.scroll_changed.is_empty() && core.dirty_views.is_empty() && !core.hover_stale && !rows && !(told && layout_stale)) || rounds >= 8 {
+            if (core.scroll_changed.is_empty() && core.dirty_views.is_empty() && !core.hover_stale && !core.focus_path_stale && !rows && !(told && layout_stale)) || rounds >= 8 {
                 break;
             }
         }

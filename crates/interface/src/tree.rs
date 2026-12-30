@@ -241,7 +241,7 @@ impl WindowCore {
         let hears = inter.as_ref().is_some_and(|i| i.hears_window());
         // (Made round what may have the keyboard already: `flush` says
         // whether it's within it.)
-        self.within_stale |= inter.as_ref().is_some_and(|i| i.focus_within);
+        self.focus_path_stale |= inter.as_ref().is_some_and(|i| i.focus_within);
         let id = self.nodes.insert(Node {
             parent,
             children: Vec::new(),
@@ -301,6 +301,7 @@ impl WindowCore {
         if let Some(root) = self.views.get(view).and_then(|v| v.root).filter(|root| self.nodes.contains_key(*root)) {
             let was = self.nodes[root].parent;
             if was != parent {
+                self.focus_path_stale |= self.focus.is_some();
                 if let Some(was) = was
                     && let Some(old) = self.nodes.get_mut(was)
                 {
@@ -362,7 +363,7 @@ impl WindowCore {
             // (Not shown now; kept, with what it holds, for when it's
             // placed again.)
             self.nodes[id].parent = None;
-            self.view_detached = true;
+            self.focus_path_stale |= self.focus.is_some();
             self.reshaped();
             // (What's in it under the pointer is no longer.)
             self.hover_stale |= !self.hovered.is_empty();
@@ -431,6 +432,7 @@ impl WindowCore {
         self.pressed.retain(|(n, _)| *n != id);
         if self.focus == Some(id) {
             self.focus = None;
+            self.focus_path_stale = true;
         }
     }
 
@@ -548,6 +550,12 @@ impl WindowCore {
             {
                 self.moved_focus = Some((id, was));
             }
+            let within = |i: &Option<Box<Interactivity>>| i.as_ref().is_some_and(|i| i.focus_within);
+            if within(&node.inter) != within(&inter) {
+                self.focus_path_stale = true;
+                // A replacement canvas may no longer paint by state.
+                repaint |= node.focused && self.focus != Some(id);
+            }
             let raised = |i: &Option<Box<Interactivity>>| i.as_ref().is_some_and(|i| i.raised);
             let raised_changed = raised(&node.inter) != raised(&inter);
             node.inter = inter;
@@ -584,6 +592,7 @@ impl WindowCore {
                     // Taffy keeps the same geometry when a page is hidden.
                     // Recalculate how far its visible ancestors can scroll.
                     self.relayout |= visibility;
+                    self.focus_path_stale |= visibility && self.focus.is_some();
                     let look = style.background != node.style.background
                         || style.border_color != node.style.border_color
                         || style.border_widths != node.style.border_widths
