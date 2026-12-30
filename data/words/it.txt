@@ -10135,6 +10135,33 @@ Mostra pin
 Show in Activity
 Mostra in Attività
 
+{} · transcript
+{} · Trascrizione
+
+Filter Activity
+Filtra attività
+
+Group Activity
+Raggruppa attività
+
+Dismiss Error
+Nascondi errore
+
+Minimize Floating Terminal
+Riduci a icona il terminale mobile
+
+Close Floating Terminal
+Chiudi terminale mobile
+
+No command waiting for approval.
+Nessun comando in attesa di approvazione.
+
+Couldn’t open {}
+Impossibile aprire {}
+
+Close:
+Chiudi:
+
 Show in {}
 Mostra in {}
 
@@ -19150,6 +19177,85 @@ Mostra
 Show Agent
 Mostra agente
 
+Show Transcript
+Mostra trascrizione
+
+Show Terminal
+Mostra terminale
+
+Show Screen
+Mostra schermo
+
+Open in Agent Screens
+Apri in Schermi agente
+
+Show Controlling Agent
+Mostra l’agente che controlla lo schermo
+
+All states
+Tutti gli stati
+
+All types
+Tutti i tipi
+
+Standalone
+Indipendente
+
+Cancel Invitation
+Annulla invito
+
+Filter agents & screens…
+Filtra agenti e schermi…
+
+Group by Session
+Per sessione
+
+Group by Priority
+Per priorità
+
+Show in Sidebar
+Mostra nella barra laterale
+
+{} of {} shown
+{} su {} visibili
+
+No agents or screens match “{}”.
+Nessun agente o schermo corrisponde a “{}”.
+
+No matching agents or screens.
+Nessun agente o schermo corrisponde.
+
+No screens running
+Nessuno schermo attivo
+
+Screens appear here when an agent opens one.
+Gli schermi aperti dagli agenti appaiono qui.
+
+Loading transcript…
+Caricamento trascrizione…
+
+Transcript unavailable
+Trascrizione non disponibile
+
+Waiting for the agent’s first turn…
+In attesa del primo turno dell’agente…
+
+Showing the latest 1 MB of a long transcript.
+Viene mostrato solo l’ultimo MB della lunga trascrizione.
+
+Thinking
+Ragionamento
+
+Jump to Live
+Vai alla diretta
+
+Jump to End
+Vai alla fine
+
+Paused · {n} new
+one: In pausa · {n} novità
+other: In pausa · {n} novità
+
 Show Agent Tree
 Mostra l’albero degli agenti
 
@@ -20153,6 +20259,47 @@ Arresta schermo…
 
 Stop Sharing
 Interrompi condivisione
+
+Stop Subagents…
+Ferma sotto-agenti…
+
+Stop {}…
+Ferma {}…
+
+Stop {}?
+Fermare {}?
+
+{n} subagents
+one: {n} sotto-agente
+other: {n} sotto-agenti
+
+{n} commands
+one: {n} comando
+other: {n} comandi
+
+{}, and {}
+{} e {}
+
+This interrupts {}. Its tab will close.
+Rex interromperà {} e chiuderà la scheda corrispondente.
+
+This interrupts {}.
+Rex interromperà {}.
+
+Their tabs will close.
+Le schede corrispondenti verranno chiuse.
+
+Stop Command
+Ferma comando
+
+Stop Commands
+Ferma comandi
+
+Stop Subagents
+Ferma sotto-agenti
+
+Stop Subagents and Commands
+Ferma sotto-agenti e comandi
 
 Stop Subagent
 Ferma sotto-agente

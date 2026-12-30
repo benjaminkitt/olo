@@ -10135,6 +10135,33 @@ Mostrar pins
 Show in Activity
 Mostrar em Atividade
 
+{} · transcript
+{} · Transcrição
+
+Filter Activity
+Filtrar atividade
+
+Group Activity
+Agrupar atividade
+
+Dismiss Error
+Dispensar erro
+
+Minimize Floating Terminal
+Minimizar terminal flutuante
+
+Close Floating Terminal
+Fechar terminal flutuante
+
+No command waiting for approval.
+Nenhum comando aguarda aprovação.
+
+Couldn’t open {}
+Não foi possível abrir {}
+
+Close:
+Fechar:
+
 Show in {}
 Mostrar em {}
 
@@ -19150,6 +19177,85 @@ Mostrar
 Show Agent
 Mostrar agente
 
+Show Transcript
+Mostrar transcrição
+
+Show Terminal
+Mostrar terminal
+
+Show Screen
+Mostrar tela
+
+Open in Agent Screens
+Abrir em Telas de agente
+
+Show Controlling Agent
+Mostrar agente que controla a tela
+
+All states
+Estado: todos
+
+All types
+Tipo: todos
+
+Standalone
+Independente
+
+Cancel Invitation
+Cancelar convite
+
+Filter agents & screens…
+Filtrar agentes e telas…
+
+Group by Session
+Por sessão
+
+Group by Priority
+Por prioridade
+
+Show in Sidebar
+Mostrar na barra lateral
+
+{} of {} shown
+{} de {} visíveis
+
+No agents or screens match “{}”.
+Nenhum agente ou tela corresponde a “{}”.
+
+No matching agents or screens.
+Nenhum agente ou tela corresponde ao filtro.
+
+No screens running
+Nenhuma tela ativa
+
+Screens appear here when an agent opens one.
+Quando um agente abrir uma tela, ela aparecerá aqui.
+
+Loading transcript…
+Carregando transcrição…
+
+Transcript unavailable
+Transcrição indisponível
+
+Waiting for the agent’s first turn…
+Aguardando a primeira resposta do agente…
+
+Showing the latest 1 MB of a long transcript.
+Só o último MB desta transcrição longa é exibido.
+
+Thinking
+Pensando
+
+Jump to Live
+Acompanhar ao vivo
+
+Jump to End
+Ir para o fim
+
+Paused · {n} new
+one: Pausado · {n} novidade
+other: Pausado · {n} novidades
+
 Show Agent Tree
 Mostrar a árvore de agentes
 
@@ -20153,6 +20259,47 @@ Parar tela…
 
 Stop Sharing
 Parar compartilhamento
+
+Stop Subagents…
+Parar subagentes…
+
+Stop {}…
+Parar {}…
+
+Stop {}?
+Parar {}?
+
+{n} subagents
+one: {n} subagente
+other: {n} subagentes
+
+{n} commands
+one: {n} comando
+other: {n} comandos
+
+{}, and {}
+{} e {}
+
+This interrupts {}. Its tab will close.
+O Rex interromperá {} e fechará a aba correspondente.
+
+This interrupts {}.
+O Rex interromperá {}.
+
+Their tabs will close.
+As abas correspondentes serão fechadas.
+
+Stop Command
+Parar comando
+
+Stop Commands
+Parar comandos
+
+Stop Subagents
+Parar subagentes
+
+Stop Subagents and Commands
+Parar subagentes e comandos
 
 Stop Subagent
 Parar subagente

@@ -10060,6 +10060,33 @@ Show Pins
 Show in Activity
 在活动中显示
 
+{} · transcript
+{} · 会话记录
+
+Filter Activity
+筛选活动
+
+Group Activity
+活动分组
+
+Dismiss Error
+关闭错误提示
+
+Minimize Floating Terminal
+最小化浮动终端
+
+Close Floating Terminal
+关闭浮动终端
+
+No command waiting for approval.
+没有等待批准的命令。
+
+Couldn’t open {}
+无法打开 {}
+
+Close:
+关闭：
+
 Show in {}
 在 {} 中显示
 
@@ -19021,6 +19048,84 @@ Show
 Show Agent
 显示智能体
 
+Show Transcript
+显示会话记录
+
+Show Terminal
+显示终端
+
+Show Screen
+显示屏幕
+
+Open in Agent Screens
+在“智能体屏幕”中打开
+
+Show Controlling Agent
+显示控制屏幕的智能体
+
+All states
+所有状态
+
+All types
+所有类型
+
+Standalone
+独立运行
+
+Cancel Invitation
+取消邀请
+
+Filter agents & screens…
+筛选智能体和屏幕…
+
+Group by Session
+按会话分组
+
+Group by Priority
+按优先级分组
+
+Show in Sidebar
+在侧边栏中显示
+
+{} of {} shown
+共 {1} 项，显示 {0} 项
+
+No agents or screens match “{}”.
+没有与“{}”匹配的智能体或屏幕。
+
+No matching agents or screens.
+没有匹配的智能体或屏幕。
+
+No screens running
+没有运行中的屏幕
+
+Screens appear here when an agent opens one.
+智能体打开的屏幕会显示在这里。
+
+Loading transcript…
+正在加载会话记录…
+
+Transcript unavailable
+会话记录不可用
+
+Waiting for the agent’s first turn…
+正在等待智能体首次回复…
+
+Showing the latest 1 MB of a long transcript.
+会话记录较长，仅显示最后 1 MB。
+
+Thinking
+思考中
+
+Jump to Live
+跳到最新
+
+Jump to End
+跳到末尾
+
+Paused · {n} new
+other: 已暂停 · {n} 条新内容
+
 Show Agent Tree
 显示智能体树
 
@@ -20022,6 +20127,45 @@ Stop Screen…
 
 Stop Sharing
 停止共享
+
+Stop Subagents…
+停止子代理…
+
+Stop {}…
+停止{}…
+
+Stop {}?
+停止{}吗？
+
+{n} subagents
+other: {n} 个子代理
+
+{n} commands
+other: {n} 条命令
+
+{}, and {}
+{}和{}
+
+This interrupts {}. Its tab will close.
+Rex 将中断{}并关闭对应的标签页。
+
+This interrupts {}.
+Rex 将中断{}。
+
+Their tabs will close.
+对应的标签页将关闭。
+
+Stop Command
+停止命令
+
+Stop Commands
+停止命令
+
+Stop Subagents
+停止子代理
+
+Stop Subagents and Commands
+停止子代理和命令
 
 Stop Subagent
 停止子代理

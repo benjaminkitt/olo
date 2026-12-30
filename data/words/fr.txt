@@ -10135,6 +10135,33 @@ Afficher les épingles
 Show in Activity
 Afficher dans Activité
 
+{} · transcript
+{} · Transcription
+
+Filter Activity
+Filtrer l’activité
+
+Group Activity
+Grouper l’activité
+
+Dismiss Error
+Masquer l’erreur
+
+Minimize Floating Terminal
+Réduire le terminal flottant
+
+Close Floating Terminal
+Fermer le terminal flottant
+
+No command waiting for approval.
+Aucune commande en attente d’approbation.
+
+Couldn’t open {}
+Impossible d’ouvrir {}
+
+Close:
+Fermer :
+
 Show in {}
 Afficher dans {}
 
@@ -19150,6 +19177,85 @@ Afficher
 Show Agent
 Afficher l’agent
 
+Show Transcript
+Afficher la transcription
+
+Show Terminal
+Afficher le terminal
+
+Show Screen
+Afficher l’écran
+
+Open in Agent Screens
+Ouvrir dans Écrans d’agents
+
+Show Controlling Agent
+Afficher l’agent qui contrôle l’écran
+
+All states
+Tous les états
+
+All types
+Tous les types
+
+Standalone
+Indépendant
+
+Cancel Invitation
+Annuler l’invitation
+
+Filter agents & screens…
+Filtrer les agents et les écrans…
+
+Group by Session
+Par session
+
+Group by Priority
+Par priorité
+
+Show in Sidebar
+Dans la barre latérale
+
+{} of {} shown
+{} sur {} affichés
+
+No agents or screens match “{}”.
+Aucun agent ni écran ne correspond à « {} ».
+
+No matching agents or screens.
+Aucun agent ni écran ne correspond.
+
+No screens running
+Aucun écran actif
+
+Screens appear here when an agent opens one.
+Les écrans ouverts par les agents apparaissent ici.
+
+Loading transcript…
+Chargement de la transcription…
+
+Transcript unavailable
+Transcription indisponible
+
+Waiting for the agent’s first turn…
+En attente du premier tour de l’agent…
+
+Showing the latest 1 MB of a long transcript.
+Seul le dernier Mo de cette longue transcription est affiché.
+
+Thinking
+Réflexion
+
+Jump to Live
+Aller au direct
+
+Jump to End
+Aller à la fin
+
+Paused · {n} new
+one: En pause · {n} ajout
+other: En pause · {n} ajouts
+
 Show Agent Tree
 Afficher l’arbre des agents
 
@@ -20153,6 +20259,47 @@ Arrêter l’écran…
 
 Stop Sharing
 Arrêter le partage
+
+Stop Subagents…
+Arrêter les sous-agents…
+
+Stop {}…
+Arrêter {}…
+
+Stop {}?
+Arrêter {} ?
+
+{n} subagents
+one: {n} sous-agent
+other: {n} sous-agents
+
+{n} commands
+one: {n} commande
+other: {n} commandes
+
+{}, and {}
+{} et {}
+
+This interrupts {}. Its tab will close.
+Rex interrompra {} et fermera l’onglet correspondant.
+
+This interrupts {}.
+Rex interrompra {}.
+
+Their tabs will close.
+Les onglets correspondants se fermeront.
+
+Stop Command
+Arrêter la commande
+
+Stop Commands
+Arrêter les commandes
+
+Stop Subagents
+Arrêter les sous-agents
+
+Stop Subagents and Commands
+Arrêter les sous-agents et les commandes
 
 Stop Subagent
 Arrêter le sous-agent

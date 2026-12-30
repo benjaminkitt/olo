@@ -10135,6 +10135,33 @@ Show Pins
 Show in Activity
 गतिविधि में दिखाएँ
 
+{} · transcript
+{} · बातचीत का रिकॉर्ड
+
+Filter Activity
+गतिविधि फ़िल्टर करें
+
+Group Activity
+गतिविधि का समूह बनाएँ
+
+Dismiss Error
+त्रुटि हटाएँ
+
+Minimize Floating Terminal
+फ़्लोटिंग टर्मिनल छोटा करें
+
+Close Floating Terminal
+फ़्लोटिंग टर्मिनल बंद करें
+
+No command waiting for approval.
+कोई कमांड मंज़ूरी के इंतज़ार में नहीं है।
+
+Couldn’t open {}
+{} नहीं खोला जा सका
+
+Close:
+बंद करें:
+
 Show in {}
 {} में दिखाएँ
 
@@ -19150,6 +19177,85 @@ Show
 Show Agent
 एजेंट दिखाएँ
 
+Show Transcript
+बातचीत का रिकॉर्ड दिखाएँ
+
+Show Terminal
+टर्मिनल दिखाएँ
+
+Show Screen
+स्क्रीन दिखाएँ
+
+Open in Agent Screens
+एजेंट स्क्रीन में खोलें
+
+Show Controlling Agent
+नियंत्रण करने वाला एजेंट दिखाएँ
+
+All states
+सभी स्थितियाँ
+
+All types
+सभी प्रकार
+
+Standalone
+स्वतंत्र
+
+Cancel Invitation
+निमंत्रण रद्द करें
+
+Filter agents & screens…
+एजेंट और स्क्रीन फ़िल्टर करें…
+
+Group by Session
+सत्र के अनुसार
+
+Group by Priority
+प्राथमिकता के अनुसार
+
+Show in Sidebar
+साइडबार में दिखाएँ
+
+{} of {} shown
+{1} में से {0} दिख रहे हैं
+
+No agents or screens match “{}”.
+“{}” से मेल खाने वाला कोई एजेंट या स्क्रीन नहीं है।
+
+No matching agents or screens.
+कोई एजेंट या स्क्रीन मेल नहीं खाती।
+
+No screens running
+कोई स्क्रीन नहीं चल रही है
+
+Screens appear here when an agent opens one.
+जब कोई एजेंट स्क्रीन खोलेगा, तो वह यहाँ दिखेगी।
+
+Loading transcript…
+बातचीत का रिकॉर्ड लोड हो रहा है…
+
+Transcript unavailable
+बातचीत का रिकॉर्ड उपलब्ध नहीं है
+
+Waiting for the agent’s first turn…
+एजेंट की पहली बारी का इंतज़ार है…
+
+Showing the latest 1 MB of a long transcript.
+लंबे रिकॉर्ड का सिर्फ़ आखिरी 1 MB दिख रहा है।
+
+Thinking
+विचार जारी है
+
+Jump to Live
+लाइव पर जाएँ
+
+Jump to End
+अंत पर जाएँ
+
+Paused · {n} new
+one: रुका हुआ · {n} नई प्रविष्टि
+other: रुका हुआ · {n} नई प्रविष्टियाँ
+
 Show Agent Tree
 एजेंट ट्री दिखाएँ
 
@@ -20153,6 +20259,47 @@ Stop Screen…
 
 Stop Sharing
 साझा करना बंद करें
+
+Stop Subagents…
+सब-एजेंट रोकें…
+
+Stop {}…
+{} रोकें…
+
+Stop {}?
+{} रोकें?
+
+{n} subagents
+one: {n} सब-एजेंट
+other: {n} सब-एजेंट
+
+{n} commands
+one: {n} कमांड
+other: {n} कमांड
+
+{}, and {}
+{} और {}
+
+This interrupts {}. Its tab will close.
+Rex {} को रोक देगा और उसका टैब बंद कर देगा।
+
+This interrupts {}.
+Rex {} को रोक देगा।
+
+Their tabs will close.
+उनके टैब बंद हो जाएँगे।
+
+Stop Command
+कमांड रोकें
+
+Stop Commands
+कमांड रोकें
+
+Stop Subagents
+सब-एजेंट रोकें
+
+Stop Subagents and Commands
+सब-एजेंट और कमांड रोकें
 
 Stop Subagent
 सब-एजेंट रोकें

@@ -10285,6 +10285,33 @@ Show Pins
 Show in Activity
 Показать в активности
 
+{} · transcript
+{} · История диалога
+
+Filter Activity
+Фильтр активности
+
+Group Activity
+Группировать активность
+
+Dismiss Error
+Скрыть ошибку
+
+Minimize Floating Terminal
+Свернуть плавающий терминал
+
+Close Floating Terminal
+Закрыть плавающий терминал
+
+No command waiting for approval.
+Нет команд, ожидающих одобрения.
+
+Couldn’t open {}
+Не удалось открыть {}
+
+Close:
+Закрыть:
+
 Show in {}
 Показать в {}
 
@@ -19408,6 +19435,87 @@ Show
 Show Agent
 Показать агента
 
+Show Transcript
+Показать историю диалога
+
+Show Terminal
+Показать терминал
+
+Show Screen
+Показать экран
+
+Open in Agent Screens
+Открыть в «Экранах агентов»
+
+Show Controlling Agent
+Показать управляющего агента
+
+All states
+Все статусы
+
+All types
+Все типы
+
+Standalone
+Отдельный
+
+Cancel Invitation
+Отменить приглашение
+
+Filter agents & screens…
+Фильтр агентов и экранов…
+
+Group by Session
+По сеансам
+
+Group by Priority
+По приоритету
+
+Show in Sidebar
+На боковую панель
+
+{} of {} shown
+Показано {} из {}
+
+No agents or screens match “{}”.
+По запросу «{}» нет ни агентов, ни экранов.
+
+No matching agents or screens.
+Нет подходящих агентов или экранов.
+
+No screens running
+Нет активных экранов
+
+Screens appear here when an agent opens one.
+Когда агент откроет экран, он появится здесь.
+
+Loading transcript…
+Загрузка истории диалога…
+
+Transcript unavailable
+История диалога недоступна
+
+Waiting for the agent’s first turn…
+Ожидание первого ответа агента…
+
+Showing the latest 1 MB of a long transcript.
+Показан только последний мегабайт истории диалога.
+
+Thinking
+Размышляет
+
+Jump to Live
+К новым записям
+
+Jump to End
+В конец
+
+Paused · {n} new
+one: Пауза · {n} новая запись
+few: Пауза · {n} новые записи
+many: Пауза · {n} новых записей
+other: Пауза · {n} новой записи
+
 Show Agent Tree
 Показать дерево агентов
 
@@ -20415,6 +20523,51 @@ Stop Screen…
 
 Stop Sharing
 Прекратить общий доступ
+
+Stop Subagents…
+Остановить субагентов…
+
+Stop {}…
+Остановить {}…
+
+Stop {}?
+Остановить {}?
+
+{n} subagents
+one: {n} субагента
+few: {n} субагентов
+many: {n} субагентов
+other: {n} субагента
+
+{n} commands
+one: {n} команду
+few: {n} команды
+many: {n} команд
+other: {n} команды
+
+{}, and {}
+{} и {}
+
+This interrupts {}. Its tab will close.
+Rex прервёт работу {} и закроет соответствующую вкладку.
+
+This interrupts {}.
+Rex прервёт работу {}.
+
+Their tabs will close.
+Соответствующие вкладки закроются.
+
+Stop Command
+Остановить команду
+
+Stop Commands
+Остановить команды
+
+Stop Subagents
+Остановить субагентов
+
+Stop Subagents and Commands
+Остановить субагентов и команды
 
 Stop Subagent
 Остановить субагента

@@ -10135,6 +10135,33 @@ Pins zeigen
 Show in Activity
 In Aktivität zeigen
 
+{} · transcript
+{} · Protokoll
+
+Filter Activity
+Aktivität filtern
+
+Group Activity
+Aktivität gruppieren
+
+Dismiss Error
+Fehler ausblenden
+
+Minimize Floating Terminal
+Schwebendes Terminal minimieren
+
+Close Floating Terminal
+Schwebendes Terminal schließen
+
+No command waiting for approval.
+Kein Befehl wartet auf Genehmigung.
+
+Couldn’t open {}
+{} konnte nicht geöffnet werden
+
+Close:
+Schließen:
+
 Show in {}
 In {} zeigen
 
@@ -19150,6 +19177,85 @@ Zeigen
 Show Agent
 Agent zeigen
 
+Show Transcript
+Protokoll anzeigen
+
+Show Terminal
+Terminal anzeigen
+
+Show Screen
+Bildschirm anzeigen
+
+Open in Agent Screens
+In „Agenten-Bildschirme“ öffnen
+
+Show Controlling Agent
+Steuernden Agenten anzeigen
+
+All states
+Alle Status
+
+All types
+Alle Typen
+
+Standalone
+Eigenständig
+
+Cancel Invitation
+Einladung zurückziehen
+
+Filter agents & screens…
+Agenten und Bildschirme filtern …
+
+Group by Session
+Nach Sitzung
+
+Group by Priority
+Nach Priorität
+
+Show in Sidebar
+In Seitenleiste zeigen
+
+{} of {} shown
+{} von {} angezeigt
+
+No agents or screens match “{}”.
+Keine Agenten oder Bildschirme passen zu „{}“.
+
+No matching agents or screens.
+Keine passenden Agenten oder Bildschirme.
+
+No screens running
+Keine laufenden Bildschirme
+
+Screens appear here when an agent opens one.
+Wenn ein Agent einen Bildschirm öffnet, erscheint er hier.
+
+Loading transcript…
+Protokoll wird geladen …
+
+Transcript unavailable
+Protokoll nicht verfügbar
+
+Waiting for the agent’s first turn…
+Warten auf den ersten Beitrag des Agenten …
+
+Showing the latest 1 MB of a long transcript.
+Vom Protokoll sehen Sie nur das letzte Megabyte.
+
+Thinking
+Denkt nach
+
+Jump to Live
+Live folgen
+
+Jump to End
+Zum Ende
+
+Paused · {n} new
+one: Pausiert · {n} neu
+other: Pausiert · {n} neu
+
 Show Agent Tree
 Agentenbaum zeigen
 
@@ -20153,6 +20259,47 @@ Bildschirm stoppen …
 
 Stop Sharing
 Teilen beenden
+
+Stop Subagents…
+Unteragenten stoppen …
+
+Stop {}…
+{} stoppen …
+
+Stop {}?
+{} stoppen?
+
+{n} subagents
+one: {n} Unteragenten
+other: {n} Unteragenten
+
+{n} commands
+one: {n} Befehl
+other: {n} Befehle
+
+{}, and {}
+{} und {}
+
+This interrupts {}. Its tab will close.
+Rex unterbricht {} und schließt den zugehörigen Tab.
+
+This interrupts {}.
+Rex unterbricht {}.
+
+Their tabs will close.
+Die zugehörigen Tabs werden geschlossen.
+
+Stop Command
+Befehl stoppen
+
+Stop Commands
+Befehle stoppen
+
+Stop Subagents
+Unteragenten stoppen
+
+Stop Subagents and Commands
+Unteragenten und Befehle stoppen
 
 Stop Subagent
 Unteragenten stoppen

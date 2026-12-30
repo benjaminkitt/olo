@@ -10135,6 +10135,33 @@ Pins tonen
 Show in Activity
 In Activiteit tonen
 
+{} · transcript
+{} · Transcript
+
+Filter Activity
+Activiteit filteren
+
+Group Activity
+Activiteit groeperen
+
+Dismiss Error
+Foutmelding sluiten
+
+Minimize Floating Terminal
+Zwevende terminal minimaliseren
+
+Close Floating Terminal
+Zwevende terminal sluiten
+
+No command waiting for approval.
+Er wacht geen opdracht op goedkeuring.
+
+Couldn’t open {}
+Kan {} niet openen
+
+Close:
+Sluiten:
+
 Show in {}
 In {} tonen
 
@@ -19150,6 +19177,85 @@ Tonen
 Show Agent
 Agent tonen
 
+Show Transcript
+Transcript tonen
+
+Show Terminal
+Terminal tonen
+
+Show Screen
+Scherm tonen
+
+Open in Agent Screens
+Openen in Agentschermen
+
+Show Controlling Agent
+Besturende agent tonen
+
+All states
+Elke status
+
+All types
+Alle typen
+
+Standalone
+Zelfstandig
+
+Cancel Invitation
+Uitnodiging intrekken
+
+Filter agents & screens…
+Agenten en schermen filteren…
+
+Group by Session
+Per sessie
+
+Group by Priority
+Op prioriteit
+
+Show in Sidebar
+In zijbalk tonen
+
+{} of {} shown
+{} van {} getoond
+
+No agents or screens match “{}”.
+Geen agenten of schermen gevonden voor ‘{}’.
+
+No matching agents or screens.
+Geen overeenkomende agenten of schermen.
+
+No screens running
+Geen actieve schermen
+
+Screens appear here when an agent opens one.
+Schermen die een agent opent, verschijnen hier.
+
+Loading transcript…
+Transcript laden…
+
+Transcript unavailable
+Transcript niet beschikbaar
+
+Waiting for the agent’s first turn…
+Wachten op de eerste beurt van de agent…
+
+Showing the latest 1 MB of a long transcript.
+Alleen de laatste MB van het lange transcript is zichtbaar.
+
+Thinking
+Denkt na
+
+Jump to Live
+Naar live
+
+Jump to End
+Naar einde
+
+Paused · {n} new
+one: Gepauzeerd · {n} nieuw
+other: Gepauzeerd · {n} nieuw
+
 Show Agent Tree
 Agentboom tonen
 
@@ -20153,6 +20259,47 @@ Scherm stoppen…
 
 Stop Sharing
 Delen stoppen
+
+Stop Subagents…
+Subagenten stoppen…
+
+Stop {}…
+{} stoppen…
+
+Stop {}?
+{} stoppen?
+
+{n} subagents
+one: {n} subagent
+other: {n} subagenten
+
+{n} commands
+one: {n} opdracht
+other: {n} opdrachten
+
+{}, and {}
+{} en {}
+
+This interrupts {}. Its tab will close.
+Rex onderbreekt {} en sluit het bijbehorende tabblad.
+
+This interrupts {}.
+Rex onderbreekt {}.
+
+Their tabs will close.
+De bijbehorende tabbladen worden gesloten.
+
+Stop Command
+Opdracht stoppen
+
+Stop Commands
+Opdrachten stoppen
+
+Stop Subagents
+Subagenten stoppen
+
+Stop Subagents and Commands
+Subagenten en opdrachten stoppen
 
 Stop Subagent
 Subagent stoppen

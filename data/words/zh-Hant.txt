@@ -10060,6 +10060,33 @@ Show Pins
 Show in Activity
 在活動中顯示
 
+{} · transcript
+{} · 對話紀錄
+
+Filter Activity
+篩選活動
+
+Group Activity
+將活動分組
+
+Dismiss Error
+關閉錯誤提示
+
+Minimize Floating Terminal
+最小化浮動終端機
+
+Close Floating Terminal
+關閉浮動終端機
+
+No command waiting for approval.
+沒有等候核准的指令。
+
+Couldn’t open {}
+無法開啟 {}
+
+Close:
+關閉：
+
 Show in {}
 在 {} 中顯示
 
@@ -19021,6 +19048,84 @@ Show
 Show Agent
 顯示代理程式
 
+Show Transcript
+顯示對話紀錄
+
+Show Terminal
+顯示終端機
+
+Show Screen
+顯示螢幕
+
+Open in Agent Screens
+在「代理螢幕」中開啟
+
+Show Controlling Agent
+顯示控制螢幕的代理程式
+
+All states
+所有狀態
+
+All types
+所有類型
+
+Standalone
+獨立執行
+
+Cancel Invitation
+取消邀請
+
+Filter agents & screens…
+篩選代理程式和螢幕…
+
+Group by Session
+依工作階段分組
+
+Group by Priority
+依優先順序分組
+
+Show in Sidebar
+在側邊欄顯示
+
+{} of {} shown
+共 {1} 項，顯示 {0} 項
+
+No agents or screens match “{}”.
+沒有符合「{}」的代理程式或螢幕。
+
+No matching agents or screens.
+沒有符合的代理程式或螢幕。
+
+No screens running
+沒有執行中的螢幕
+
+Screens appear here when an agent opens one.
+代理程式開啟的螢幕會顯示在這裡。
+
+Loading transcript…
+正在載入對話紀錄…
+
+Transcript unavailable
+無法顯示對話紀錄
+
+Waiting for the agent’s first turn…
+正在等候代理程式首次回覆…
+
+Showing the latest 1 MB of a long transcript.
+對話紀錄較長，僅顯示最後 1 MB。
+
+Thinking
+思考中
+
+Jump to Live
+跳到最新
+
+Jump to End
+跳到結尾
+
+Paused · {n} new
+other: 已暫停 · {n} 筆新內容
+
 Show Agent Tree
 顯示代理程式樹
 
@@ -20022,6 +20127,45 @@ Stop Screen…
 
 Stop Sharing
 停止共享
+
+Stop Subagents…
+停止子代理…
+
+Stop {}…
+停止{}…
+
+Stop {}?
+要停止{}嗎？
+
+{n} subagents
+other: {n} 個子代理
+
+{n} commands
+other: {n} 個指令
+
+{}, and {}
+{}和{}
+
+This interrupts {}. Its tab will close.
+Rex 會中斷{}並關閉對應的分頁。
+
+This interrupts {}.
+Rex 會中斷{}。
+
+Their tabs will close.
+對應的分頁將關閉。
+
+Stop Command
+停止指令
+
+Stop Commands
+停止指令
+
+Stop Subagents
+停止子代理
+
+Stop Subagents and Commands
+停止子代理和指令
 
 Stop Subagent
 停止子代理

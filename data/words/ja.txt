@@ -10060,6 +10060,33 @@ Show Pins
 Show in Activity
 アクティビティで表示
 
+{} · transcript
+{} · 会話記録
+
+Filter Activity
+アクティビティを絞り込む
+
+Group Activity
+アクティビティをグループ化
+
+Dismiss Error
+エラーを閉じる
+
+Minimize Floating Terminal
+フローティングターミナルを最小化
+
+Close Floating Terminal
+フローティングターミナルを閉じる
+
+No command waiting for approval.
+承認待ちのコマンドはありません。
+
+Couldn’t open {}
+{} を開けませんでした
+
+Close:
+閉じるタイミング：
+
 Show in {}
 {}で表示
 
@@ -19021,6 +19048,84 @@ Show
 Show Agent
 エージェントを表示
 
+Show Transcript
+会話記録を表示
+
+Show Terminal
+ターミナルを表示
+
+Show Screen
+画面を表示
+
+Open in Agent Screens
+エージェント画面で開く
+
+Show Controlling Agent
+操作中のエージェントを表示
+
+All states
+すべての状態
+
+All types
+すべての種類
+
+Standalone
+単独
+
+Cancel Invitation
+招待を取り消す
+
+Filter agents & screens…
+エージェントと画面を絞り込む…
+
+Group by Session
+セッション別
+
+Group by Priority
+優先度別
+
+Show in Sidebar
+サイドバーに表示
+
+{} of {} shown
+全{1}件中{0}件を表示
+
+No agents or screens match “{}”.
+「{}」に一致するエージェントや画面はありません。
+
+No matching agents or screens.
+一致するエージェントや画面はありません。
+
+No screens running
+実行中の画面はありません
+
+Screens appear here when an agent opens one.
+エージェントが画面を開くと、ここに表示されます。
+
+Loading transcript…
+会話記録を読み込み中…
+
+Transcript unavailable
+会話記録を表示できません
+
+Waiting for the agent’s first turn…
+エージェントの最初の応答を待っています…
+
+Showing the latest 1 MB of a long transcript.
+長い会話記録のうち、末尾の 1 MB を表示しています。
+
+Thinking
+思考中
+
+Jump to Live
+最新へ
+
+Jump to End
+末尾へ
+
+Paused · {n} new
+other: 一時停止中 · 新着{n}件
+
 Show Agent Tree
 エージェントツリーを表示
 
@@ -20022,6 +20127,45 @@ Stop Screen…
 
 Stop Sharing
 共有を停止
+
+Stop Subagents…
+サブエージェントを停止…
+
+Stop {}…
+{}を停止…
+
+Stop {}?
+{}を停止しますか？
+
+{n} subagents
+other: {n} サブエージェント
+
+{n} commands
+other: {n} コマンド
+
+{}, and {}
+{}、{}
+
+This interrupts {}. Its tab will close.
+{}を中断し、対応するタブを閉じます。
+
+This interrupts {}.
+{}を中断します。
+
+Their tabs will close.
+対応するタブを閉じます。
+
+Stop Command
+コマンドを停止
+
+Stop Commands
+コマンドを停止
+
+Stop Subagents
+サブエージェントを停止
+
+Stop Subagents and Commands
+サブエージェントとコマンドを停止
 
 Stop Subagent
 サブエージェントを停止

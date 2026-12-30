@@ -10060,6 +10060,33 @@ Show Pins
 Show in Activity
 활동에서 보기
 
+{} · transcript
+{} · 대화 기록
+
+Filter Activity
+활동 필터링
+
+Group Activity
+활동 그룹화
+
+Dismiss Error
+오류 닫기
+
+Minimize Floating Terminal
+플로팅 터미널 최소화
+
+Close Floating Terminal
+플로팅 터미널 닫기
+
+No command waiting for approval.
+승인을 기다리는 명령이 없습니다.
+
+Couldn’t open {}
+{}을(를) 열 수 없습니다
+
+Close:
+닫기:
+
 Show in {}
 {}에서 보기
 
@@ -19021,6 +19048,84 @@ Show
 Show Agent
 에이전트 보기
 
+Show Transcript
+대화 기록 보기
+
+Show Terminal
+터미널 보기
+
+Show Screen
+화면 보기
+
+Open in Agent Screens
+에이전트 화면에서 열기
+
+Show Controlling Agent
+제어 중인 에이전트 보기
+
+All states
+모든 상태
+
+All types
+모든 유형
+
+Standalone
+독립 실행
+
+Cancel Invitation
+초대 취소
+
+Filter agents & screens…
+에이전트와 화면 필터링…
+
+Group by Session
+세션별
+
+Group by Priority
+우선순위별
+
+Show in Sidebar
+사이드바에 표시
+
+{} of {} shown
+전체 {1}개 중 {0}개 표시
+
+No agents or screens match “{}”.
+‘{}’에 일치하는 에이전트나 화면이 없습니다.
+
+No matching agents or screens.
+일치하는 에이전트나 화면이 없습니다.
+
+No screens running
+실행 중인 화면 없음
+
+Screens appear here when an agent opens one.
+에이전트가 화면을 열면 여기에 표시됩니다.
+
+Loading transcript…
+대화 기록 불러오는 중…
+
+Transcript unavailable
+대화 기록을 볼 수 없습니다
+
+Waiting for the agent’s first turn…
+에이전트의 첫 응답을 기다리는 중…
+
+Showing the latest 1 MB of a long transcript.
+긴 대화 기록의 마지막 1 MB만 표시합니다.
+
+Thinking
+생각 중
+
+Jump to Live
+실시간으로
+
+Jump to End
+끝으로
+
+Paused · {n} new
+other: 일시 정지 · 새 항목 {n}개
+
 Show Agent Tree
 에이전트 트리 보기
 
@@ -20022,6 +20127,45 @@ Stop Screen…
 
 Stop Sharing
 공유 중지
+
+Stop Subagents…
+하위 에이전트 중지…
+
+Stop {}…
+{} 중지…
+
+Stop {}?
+{} 중지할까요?
+
+{n} subagents
+other: 하위 에이전트 {n}개
+
+{n} commands
+other: 명령 {n}개
+
+{}, and {}
+{} 및 {}
+
+This interrupts {}. Its tab will close.
+Rex가 {} 실행을 중단하고 해당 탭을 닫습니다.
+
+This interrupts {}.
+Rex가 {} 실행을 중단합니다.
+
+Their tabs will close.
+해당 탭이 닫힙니다.
+
+Stop Command
+명령 중지
+
+Stop Commands
+명령 중지
+
+Stop Subagents
+하위 에이전트 중지
+
+Stop Subagents and Commands
+하위 에이전트 및 명령 중지
 
 Stop Subagent
 하위 에이전트 중지

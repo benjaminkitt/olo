@@ -3351,6 +3351,15 @@ Show Fewer
 Show Messages
 Show Pins
 Show in Activity
+{} · transcript
+Filter Activity
+Group Activity
+Dismiss Error
+Minimize Floating Terminal
+Close Floating Terminal
+No command waiting for approval.
+Couldn’t open {}
+Close:
 Show in {}
 Show the pin
 Show {n} More
@@ -6338,6 +6347,32 @@ Shorter
 Shortest
 Show
 Show Agent
+Show Transcript
+Show Terminal
+Show Screen
+Open in Agent Screens
+Show Controlling Agent
+All states
+All types
+Standalone
+Cancel Invitation
+Filter agents & screens…
+Group by Session
+Group by Priority
+Show in Sidebar
+{} of {} shown
+No agents or screens match “{}”.
+No matching agents or screens.
+No screens running
+Screens appear here when an agent opens one.
+Loading transcript…
+Transcript unavailable
+Waiting for the agent’s first turn…
+Showing the latest 1 MB of a long transcript.
+Thinking
+Jump to Live
+Jump to End
+Paused · {n} new
 Show Agent Tree
 Show Agents
 Show All
@@ -6672,6 +6707,19 @@ Stop Server and Set Up
 Stop Screen
 Stop Screen…
 Stop Sharing
+Stop Subagents…
+Stop {}…
+Stop {}?
+{n} subagents
+{n} commands
+{}, and {}
+This interrupts {}. Its tab will close.
+This interrupts {}.
+Their tabs will close.
+Stop Command
+Stop Commands
+Stop Subagents
+Stop Subagents and Commands
 Stop Subagent
 Stop Subagent & Children
 Stop Tidying

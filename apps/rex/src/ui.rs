@@ -5964,11 +5964,7 @@ impl RexWindow {
                 row = row.child(StringView::new(word.to_owned()).size(style::SMALL_SIZE).dim(true).height(STATUS_ROW_H));
                 Some(row.into_any_element())
             } else {
-                let note = if is_live_agent {
-                    if unseen > 0 { olo_kit::tr!("Paused — {} new", unseen).to_string() } else { olo_kit::words::tr("Paused").to_owned() }
-                } else {
-                    olo_kit::words::tr("Paused").to_owned()
-                };
+                let note = if is_live_agent && unseen > 0 { olo_kit::words::count(unseen as u64, "Paused · 1 new", "Paused · {n} new") } else { olo_kit::words::tr("Paused").to_owned() };
                 let dot_c = if is_live_agent { crate::transcript_view::waiting_chrome_color(&p) } else { style::secondary_text(&p) };
                 let btn_label = if is_live_agent { olo_kit::words::tr("Jump to Live").to_owned() } else { olo_kit::words::tr("Jump to End").to_owned() };
                 let btn_w = (f32::from(style::text_width(btn_label.clone(), style::SMALL_SIZE, style::ui_font(FontWeight::NORMAL))) + 16.0).ceil().max(64.0);
@@ -6640,7 +6636,13 @@ impl RexWindow {
                         olo_kit::words::tr("No matching agents or screens.").to_owned()
                     };
                     // Show All stays beside the count when the last match disappears.
-                    list = list.child(div().w_full().py(px(m::SECTION)).child(StringView::new(empty_msg).dim(true).wrap(true)));
+                    let notice = StringView::new(empty_msg).dim(true).wrap(true);
+                    list = if cx.viewport_size().height < px(300.) {
+                        // In a horizontal third, the filters leave room for two lines.
+                        list.py(px(m::TIGHT / 2.)).child(notice.size(style::SMALL_SIZE))
+                    } else {
+                        list.child(div().w_full().py(px(m::SECTION)).child(notice))
+                    };
                 } else {
                     list = list.child(div().py(px(m::SECTION)).child(StringView::new("All agents and shells are quiet.").dim(true)));
                 }
@@ -7537,40 +7539,10 @@ impl View for RexWindow {
                     Feedback::start(self.id).say(olo_kit::words::tr("The list changed. Open the menu again."));
                     return;
                 };
-                let names: Vec<&str> = children.iter().map(|c| c.name.as_str()).collect();
                 let running_wids = stop_order(&children);
-                let commands = children.iter().filter(|c| c.command).count();
-                let agents = children.len() - commands;
-                let list = match names.as_slice() {
-                    [a] => format!("“{a}”"),
-                    [a, b] => format!("“{a}” and “{b}”"),
-                    many => {
-                        let head: Vec<String> = many[..many.len() - 1].iter().map(|s| format!("“{s}”")).collect();
-                        format!("{}, and “{}”", head.join(", "), many[many.len() - 1])
-                    }
-                };
-                // (Said by what they are: an agent is a subagent, a command
-                // of the asker's own a command.)
-                let (heading, body, btn) = match (agents, commands) {
-                    (1, 0) => (format!("Stop {list}?"), format!("This interrupts {list}. Its tab will close."), "Stop Subagent"),
-                    (0, 1) => (format!("Stop {list}?"), format!("This interrupts {list}. Its tab will close."), "Stop Command"),
-                    (a, 0) => (format!("Stop {a} subagents?"), format!("This interrupts {list}.\nTheir tabs will close."), "Stop Subagents"),
-                    (0, c) => (format!("Stop {c} commands?"), format!("This interrupts {list}.\nTheir tabs will close."), "Stop Commands"),
-                    (a, c) => (
-                        format!("Stop {a} subagent{} and {c} command{}?", if a == 1 { "" } else { "s" }, if c == 1 { "" } else { "s" }),
-                        format!("This interrupts {list}.\nTheir tabs will close."),
-                        "Stop All",
-                    ),
-                };
-                let msg = format!("{heading}\n\n{body}");
+                let (named, msg, btn) = stop_children_prompt(&children);
                 let hub = the_hub().clone();
                 // Destructive action on the left (plain); Cancel on the right as the safe BeOS default (Return & Esc).
-                // (The alert's own name, by what it would stop.)
-                let named = match (agents, commands) {
-                    (_, 0) => "Stop Subagents",
-                    (0, _) => "Stop Commands",
-                    _ => "Stop Subagents and Commands",
-                };
                 let window = self.id;
                 olo_kit::widgets::open_alert(cx, named, "warning", &msg, &[btn, "Cancel"], move |choice, _| {
                     if *choice == Some(0) {
@@ -8243,6 +8215,12 @@ impl View for RexWindow {
         let language = olo_kit::words::current().code;
         if self.last_language != language {
             self.last_language = language;
+            if let Some(search) = &self.activity_search_field {
+                search.update(cx, |field, cx| {
+                    field.set_name("Filter Activity", cx);
+                    field.set_hint("Filter agents & screens…", cx);
+                });
+            }
             let label = olo_kit::words::tr("This computer");
             the_hub().state.lock().unwrap_or_else(|e| e.into_inner()).set_local_host_label(label);
         }
@@ -11415,18 +11393,54 @@ fn stop_order(children: &[RunningChild]) -> Vec<String> {
 /// counted, one too ("Stop 1 Subagent…": as "Stop Subagent…" it read as
 /// a child row's own "Stop Subagent", the row itself: Neon look R2 #4).
 fn stop_children_label(kids: &[RunningChild]) -> String {
-    let commands = kids.iter().filter(|k| k.command).count();
-    let agents = kids.len() - commands;
-    let said = |count: usize, one: &str, many: &str| match count {
-        1 => format!("1 {one}"),
-        n => format!("{n} {many}"),
+    if kids.is_empty() {
+        return olo_kit::words::tr("Stop Subagents…").to_owned();
+    }
+    let commands = kids.iter().filter(|c| c.command).count();
+    olo_kit::tr!("Stop {}…", stop_children_count(kids.len() - commands, commands, true))
+}
+
+/// Each count takes its own plural form. English capitalizes the menu items.
+fn stop_children_count(agents: usize, commands: usize, menu: bool) -> String {
+    use olo_kit::words::count_keyed;
+
+    let agents_text = || {
+        if menu { count_keyed("{n} subagents", agents as u64, "{n} Subagent", "{n} Subagents") } else { olo_kit::words::count(agents as u64, "{n} subagent", "{n} subagents") }
+    };
+    let commands_text = || {
+        if menu { count_keyed("{n} commands", commands as u64, "{n} Command", "{n} Commands") } else { olo_kit::words::count(commands as u64, "{n} command", "{n} commands") }
     };
     match (agents, commands) {
-        (0, 0) => "Stop Subagents…".to_owned(),
-        (a, 0) => format!("Stop {}…", said(a, "Subagent", "Subagents")),
-        (0, c) => format!("Stop {}…", said(c, "Command", "Commands")),
-        (a, c) => format!("Stop {} and {}…", said(a, "Subagent", "Subagents"), said(c, "Command", "Commands")),
+        (_, 0) => agents_text(),
+        (0, _) => commands_text(),
+        _ => olo_kit::tr!("{} and {}", agents_text(), commands_text()),
     }
+}
+
+fn stop_children_prompt(children: &[RunningChild]) -> (&'static str, String, &'static str) {
+    let names: Vec<_> = children.iter().map(|c| olo_kit::tr!("“{}”", c.name)).collect();
+    let list = match names.as_slice() {
+        [one] => one.clone(),
+        [first, second] => olo_kit::tr!("{} and {}", first, second),
+        [rest @ .., last] => olo_kit::tr!("{}, and {}", rest.join(", "), last),
+        [] => unreachable!("a stop confirmation has at least one running tab"),
+    };
+    let commands = children.iter().filter(|c| c.command).count();
+    let (title, button) = match (children.len() - commands, commands) {
+        (1, 0) => ("Stop Subagents", "Stop Subagent"),
+        (0, 1) => ("Stop Commands", "Stop Command"),
+        (_, 0) => ("Stop Subagents", "Stop Subagents"),
+        (0, _) => ("Stop Commands", "Stop Commands"),
+        _ => ("Stop Subagents and Commands", "Stop All"),
+    };
+    let (heading, body) = if children.len() == 1 {
+        (olo_kit::tr!("Stop {}?", list), olo_kit::tr!("This interrupts {}. Its tab will close.", list))
+    } else {
+        let heading = olo_kit::tr!("Stop {}?", stop_children_count(children.len() - commands, commands, false));
+        let body = format!("{}\n{}", olo_kit::tr!("This interrupts {}.", list), olo_kit::words::tr("Their tabs will close."));
+        (heading, body)
+    };
+    (title, format!("{heading}\n\n{body}"), button)
 }
 
 /// A command's line where its row has no room for it whole. Its end says
@@ -12200,6 +12214,32 @@ mod child_words_tests {
         assert_eq!(stop_children_label(&[kid("a", false), kid("log", true), kid("srv", true)]), "Stop 1 Subagent and 2 Commands…");
     }
 
+    #[test]
+    fn the_stop_menu_and_confirmation_keep_the_counts_and_tab_names() {
+        if !super::client_tests::isolated_in("ui::child_words_tests::the_stop_menu_and_confirmation_keep_the_counts_and_tab_names", true, Some("de")) {
+            return;
+        }
+        let _lint = olo_kit::lint::Lint::new();
+        let group = [kid("Open", false), kid("Γ", false), kid("tail -f log", true)];
+        olo_kit::words::set("de");
+        let (title, message, action) = stop_children_prompt(&group);
+        let window = olo_kit::widgets::open_app_alert(title, "warning", &message, &[action, "Cancel"], |_| {});
+        olo_kit::lint::settle(&window);
+        let nodes = olo_kit::lint::nodes(&window);
+        window.close();
+        let labels = nodes.iter().filter_map(|n| n.name.as_deref()).collect::<Vec<_>>().join(" ");
+        let buttons = nodes.iter().filter(|n| n.role == "Button").filter_map(|n| n.name.as_deref()).collect::<Vec<_>>();
+        assert_eq!(stop_children_label(&group), "2 Unteragenten und 1 Befehl stoppen …");
+        assert!(labels.contains("2 Unteragenten und 1 Befehl stoppen?") && labels.contains("„Open“, „Γ“ und „tail -f log“"), "{labels}");
+        assert!(labels.contains("Die zugehörigen Tabs werden geschlossen."), "{labels}");
+        assert_eq!(buttons, ["Alle stoppen", "Abbrechen"]);
+        olo_kit::words::set("ru");
+        assert_eq!(stop_children_label(&[kid("Open", false), kid("Γ", false)]), "Остановить 2 субагентов…");
+        olo_kit::words::set("en");
+        assert_eq!(stop_children_prompt(&group).1, "Stop 2 subagents and 1 command?\n\nThis interrupts “Open”, “Γ”, and “tail -f log”.\nTheir tabs will close.");
+        assert_eq!(stop_children_prompt(&group[2..]).1, "Stop “tail -f log”?\n\nThis interrupts “tail -f log”. Its tab will close.");
+    }
+
     /// A row's fold is named for what it folds: its subagents, its own
     /// screens, or both; none where it has neither (Opus R2 #9: a lead of
     /// three screens and one subagent said "Collapse Subagents").
@@ -12907,6 +12947,19 @@ mod activity_tests {
     /// when on in the check column, with no glyph beside a label (Opus R1
     /// #4). Open in Tracker is off where Tracker can't reach the host.
     #[test]
+    fn an_agents_view_menu_translates_the_labels_and_keeps_the_active_view() {
+        if !client_tests::isolated_in("ui::activity_tests::an_agents_view_menu_translates_the_labels_and_keeps_the_active_view", true, Some("de")) {
+            return;
+        }
+        olo_kit::words::set("de");
+        let menu = agent_row_menu("row", true, &crate::agent::Help::default(), true, None);
+        let transcript = menu.find_action("row.transcript").unwrap();
+        let terminal = menu.find_action("row.terminal").unwrap();
+        assert_eq!((transcript.label.as_str(), transcript.checked), ("Protokoll anzeigen", true));
+        assert_eq!((terminal.label.as_str(), terminal.checked), ("Terminal anzeigen", false));
+    }
+
+    #[test]
     fn an_agents_menu_opens_its_folder_in_tracker() {
         let said = |menu: &Menu| -> Vec<(String, String, bool, bool)> {
             menu.items
@@ -12965,6 +13018,34 @@ mod activity_tests {
         assert!(f32::from(style::text_width(first.clone(), style::SMALL_SIZE, style::ui_font(FontWeight::NORMAL))) <= 160.0, "{first:?}");
         // (A word longer than the room: alone on the first line.)
         assert_eq!(two_lines("Supercalifragilistic word", 20.0, style::SMALL_SIZE).0, "Supercalifragilistic");
+    }
+
+    #[test]
+    fn activity_translates_an_empty_search_and_keeps_the_query() {
+        use olo_kit::lint::drawn;
+
+        let Some(desk) = client_tests::Desk::open("ui::activity_tests::activity_translates_an_empty_search_and_keeps_the_query") else { return };
+        olo_kit::words::set("de");
+        desk.hub.state.lock().unwrap().settings.sidebar_mode = SidebarMode::Activity;
+        drawn(&desk.window, |cx| {
+            cx.update_main_view(|v: &mut RexWindow, cx| {
+                v.side_pane.set_collapsed(false);
+                v.activity_search_field.as_ref().unwrap().update(cx, |f, cx| f.set_text("Open", cx));
+                v.message(WinMsg::Redraw, cx);
+            })
+            .unwrap();
+        });
+        let size = olo_kit::size(px(1254.), px(226.));
+        drawn(&desk.window, move |cx| cx.resize_window(size));
+        olo_kit::lint::until_drawn(&desk.window, "the bottom third", move |_: &mut RexWindow, cx| !cx.resize_pending() && cx.viewport_size() == size);
+        drawn(&desk.window, |cx| {
+            let nodes = cx.agent_nodes();
+            assert!(nodes.iter().any(|n| n.name.as_ref().map(|s| s.as_str()) == Some("Aktivität filtern")));
+            let state = nodes.iter().find(|n| n.role == "ComboBox" && n.name.as_ref().map(|s| s.as_str()) == Some("Status")).and_then(|n| n.value.as_ref().map(|s| s.as_str()));
+            let notice = nodes.iter().find(|n| n.name.as_ref().map(|s| s.as_str()) == Some("Keine Agenten oder Bildschirme passen zu „Open“.")).expect("empty search notice");
+            let shown = notice.clip.map_or(notice.bounds, |clip| notice.bounds.intersect(&clip));
+            assert_eq!((state, shown.size.height), (Some("Alle Status"), notice.bounds.size.height));
+        });
     }
 
     #[test]
