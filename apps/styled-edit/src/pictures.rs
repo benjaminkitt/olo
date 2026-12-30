@@ -528,18 +528,10 @@ fn held_path(data: &[u8]) -> PathBuf {
 }
 
 fn write_held(path: &Path, data: &[u8]) -> std::io::Result<()> {
-    static WRITERS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    std::fs::create_dir_all(path.parent().expect("the picture cache"))?;
-    if !holds(path, data) {
-        let writer = WRITERS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let tmp = path.with_added_extension(format!("{}-{writer}.saving", std::process::id()));
-        if let Err(e) = std::fs::write(&tmp, data).and_then(|_| std::fs::rename(&tmp, path)) {
-            let _ = std::fs::remove_file(&tmp);
-            tracing::warn!("holding a picture: {e}");
-            return Err(e);
-        }
+    if holds(path, data) {
+        return Ok(());
     }
-    Ok(())
+    olo_xdg::replace_file(path, data).inspect_err(|e| tracing::warn!("holding a picture: {e}"))
 }
 
 /// A document read in whose pictures couldn't be kept in `holding`
@@ -1040,6 +1032,36 @@ pub(crate) mod tests {
             (Some(temp_cache.as_path()), false),
             "a new hold must use the temporary cache and export must refuse a substituted picture at the old path"
         );
+    }
+
+    #[test]
+    fn a_failed_picture_paste_cleans_up_and_keeps_permissions_on_retry() {
+        use std::{fs, os::unix::fs::PermissionsExt as _};
+
+        if own_cache(std::thread::current().name().unwrap()).is_some() {
+            return;
+        }
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgb8(image::RgbImage::new(3, 2)).write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let bytes = png.into_inner();
+        let path = hold_read(&bytes).unwrap();
+
+        // The paste cannot put a file where a folder now stands.
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+        let pasted = Pasted::default();
+        assert!(pasted.hold(&bytes).is_err());
+        assert_eq!(fs::read_dir(holding()).unwrap().count(), 1, "the failed paste left a temporary file");
+        fs::remove_dir(&path).unwrap();
+
+        // Repair a read-only copy that was cut short.
+        fs::write(&path, &bytes[..8]).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o400)).unwrap();
+        let (saved, decoded) = pasted.hold(&bytes).unwrap();
+        assert!(decoded.is_some());
+        assert_eq!(saved, path);
+        assert_eq!(export_bytes(&saved, false), Some(bytes));
+        assert_eq!(fs::metadata(saved).unwrap().permissions().mode() & 0o777, 0o400);
     }
 
     /// A document's picture held already, changed in the cache since
