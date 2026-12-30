@@ -56,7 +56,7 @@ pub struct Receiver {
     /// Plays a video it's given the address of (its picture and sound
     /// as they are: the receiver fetches and decodes it itself).
     pub plays_video: bool,
-    /// Shows a screen sent to it (mirroring).
+    /// Can show Olo’s screen stream, by mirroring or HTTP Live Streaming.
     pub shows_screens: bool,
     /// Plays sound.
     pub plays_sound: bool,
@@ -163,6 +163,8 @@ impl Receiver {
         let flags = s.txt.get("flags").and_then(|flags| hex(flags)).unwrap_or(0);
         let model = get("model");
         let bit = |n: u32| features >> n & 1 == 1;
+        // Incomplete feature words cannot rule out AirPlay 2.
+        let older = whole && features != 0 && !AIRPLAY_2.into_iter().any(bit);
         Receiver {
             name: legible(&s.name),
             speaks: Speaks::AirPlay,
@@ -174,14 +176,14 @@ impl Receiver {
             version: get("srcvers"),
             // Video (0), by HTTP Live Streaming (4), or the newer way (49).
             plays_video: bit(0) || bit(4) || bit(49),
-            shows_screens: bit(7),
+            // Olo sends a live playlist to older receivers. Their
+            // mirroring feature alone cannot display that stream.
+            shows_screens: if older { bit(4) } else { bit(7) },
             plays_sound: bit(9),
             // A PIN (3), a password (7), pairing once (9), or HomeKit's
             // say on who may (10).
             asks_to_pair: flags & (1 << 3 | 1 << 7 | 1 << 9 | 1 << 10) != 0,
-            // (One that says nothing of what it can do may have it, and so
-            // may one that says something that can't be read.)
-            older: whole && features != 0 && !AIRPLAY_2.into_iter().any(bit),
+            older,
             features,
             flags,
             model,
@@ -257,6 +259,11 @@ mod tests {
         // An Apple TV of the third generation, as an app says it is one.
         let old = said("Phone", &[("model", "AppleTV3,1"), ("features", "0x5A7FFFF7,0xE"), ("flags", "0x24c"), ("srcvers", "220.68")]);
         assert_eq!((old.kind, old.plays_video, old.shows_screens, old.asks_to_pair, old.older), (Kind::AppleTv, true, true, true, true));
+        // Olo sends a playlist to an older receiver and a mirror stream to a newer one.
+        for (features, older, offered) in [("0x10", true, true), ("0x80", true, false), ("0x10,0x40", false, false), ("0x80,0x40", false, true)] {
+            let r = said("Hall", &[("features", features)]);
+            assert_eq!((r.older, r.shows_screens), (older, offered), "{features}");
+        }
         // What a Chromecast, a speaker with Cast in it and one that says
         // little say.
         let cast = |name: &str, txt: &[(&str, &str)]| {
