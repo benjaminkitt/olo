@@ -191,10 +191,24 @@ fn offer(stream: &pw::stream::Stream, (w, h): (u32, u32), modifiers: Option<&[u6
 /// A capture of `source` again, once app_server is back: tried every
 /// quarter second for half a minute (or until the share stops).
 fn reconnect(source: &Source, cursor: Cursor, stop: &AtomicBool) -> Option<Capture> {
+    retry_capture(source, stop, || std::thread::sleep(Duration::from_millis(250)), || open(source, cursor))
+}
+
+fn retry_capture(source: &Source, stop: &AtomicBool, mut wait: impl FnMut(), mut open: impl FnMut() -> Result<Capture, String>) -> Option<Capture> {
+    if let Err(why) = source.check_retry() {
+        tracing::warn!("portal: {why}");
+        return None;
+    }
     let until = std::time::Instant::now() + Duration::from_secs(30);
-    while std::time::Instant::now() < until && !stop.load(Ordering::Relaxed) {
-        std::thread::sleep(Duration::from_millis(250));
-        match open(source, cursor) {
+    while std::time::Instant::now() < until {
+        if stop.load(Ordering::Relaxed) {
+            return None;
+        }
+        wait();
+        if stop.load(Ordering::Relaxed) {
+            return None;
+        }
+        match open() {
             Ok(c) => {
                 tracing::info!("portal: sharing {} again", c.name());
                 return Some(c);
@@ -202,7 +216,7 @@ fn reconnect(source: &Source, cursor: Cursor, stop: &AtomicBool) -> Option<Captu
             Err(e) => tracing::debug!("portal: not yet: {e}"),
         }
     }
-    tracing::warn!("portal: app_server didn't come back; the share of {source:?} ends");
+    tracing::warn!("portal: the shared source did not return after the reload");
     None
 }
 
@@ -971,6 +985,45 @@ fn stream(source: Source, cursor: Cursor, stop: Arc<AtomicBool>, ready: Arc<Atom
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reload_cannot_recover_a_window_that_needs_a_new_choice() {
+        let source = Source::Window { id: 0, app_id: String::new(), title: String::new() };
+        let stop = AtomicBool::new(false);
+        let capture = retry_capture(&source, &stop, || panic!("waited for an ambiguous window"), || panic!("opened an ambiguous window"));
+        assert!(capture.is_none());
+    }
+
+    #[test]
+    fn a_unique_window_is_retried_after_a_temporary_capture_failure() {
+        let source = Source::Window { id: 0, app_id: "notes".into(), title: "Draft".into() };
+        let stop = AtomicBool::new(false);
+        let (mut waits, mut attempted) = (0, 0);
+        let capture = retry_capture(
+            &source,
+            &stop,
+            || waits += 1,
+            || {
+                attempted += 1;
+                if attempted == 2 {
+                    stop.store(true, Ordering::Relaxed);
+                }
+                assert!(attempted <= 2);
+                Err("display is restarting".into())
+            },
+        );
+        assert!(capture.is_none());
+        assert_eq!((waits, attempted), (2, 2));
+    }
+
+    #[test]
+    fn stop_during_a_reload_prevents_another_capture_request() {
+        let source = Source::Window { id: 0, app_id: "notes".into(), title: "Draft".into() };
+        let stop = AtomicBool::new(false);
+        let capture = retry_capture(&source, &stop, || stop.store(true, Ordering::Relaxed), || panic!("opened a capture after Stop"));
+        assert!(stop.load(Ordering::Relaxed));
+        assert!(capture.is_none());
+    }
 
     #[test]
     fn a_dmabuf_reused_after_a_cursor_update_carries_the_next_picture() {
