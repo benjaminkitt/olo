@@ -50146,6 +50146,12 @@ Closing the preview…
 Preview open
 미리보기 열림
 
+If Agent Screens has control, choose “Stop Controlling” and try again.
+에이전트 화면에서 제어 중이라면 “제어 놓기”를 선택한 다음 다시 시도하세요.
+
+Couldn’t close the preview. {}
+미리보기를 닫지 못했습니다. {}
+
 Preview closed.
 미리보기를 닫았습니다.
 

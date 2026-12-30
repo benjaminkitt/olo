@@ -50564,6 +50564,12 @@ Chiusura dell’anteprima…
 Preview open
 Anteprima aperta
 
+If Agent Screens has control, choose “Stop Controlling” and try again.
+Se Schermi agente ha il controllo, scegli “Rilascia controllo” e riprova.
+
+Couldn’t close the preview. {}
+Impossibile chiudere l’anteprima. {}
+
 Preview closed.
 Anteprima chiusa.
 

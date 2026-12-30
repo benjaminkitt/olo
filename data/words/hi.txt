@@ -50564,6 +50564,12 @@ Closing the preview…
 Preview open
 पूर्वावलोकन खुला है
 
+If Agent Screens has control, choose “Stop Controlling” and try again.
+अगर नियंत्रण एजेंट स्क्रीन के पास है, तो “नियंत्रण छोड़ें” चुनें और फिर से कोशिश करें।
+
+Couldn’t close the preview. {}
+पूर्वावलोकन बंद नहीं हो सका। {}
+
 Preview closed.
 पूर्वावलोकन बंद हो गया।
 

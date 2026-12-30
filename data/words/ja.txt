@@ -50146,6 +50146,12 @@ Closing the preview…
 Preview open
 プレビューを表示中
 
+If Agent Screens has control, choose “Stop Controlling” and try again.
+エージェント画面で操作中の場合は「操作を終了」を選んでから、もう一度お試しください。
+
+Couldn’t close the preview. {}
+プレビューを閉じられませんでした。{}
+
 Preview closed.
 プレビューを閉じました。
 

@@ -50146,6 +50146,12 @@ Closing the preview…
 Preview open
 已開啟預覽
 
+If Agent Screens has control, choose “Stop Controlling” and try again.
+若代理螢幕正在控制預覽，請選擇「交還操作」後再試一次。
+
+Couldn’t close the preview. {}
+無法關閉預覽。{}
+
 Preview closed.
 已關閉預覽。
 

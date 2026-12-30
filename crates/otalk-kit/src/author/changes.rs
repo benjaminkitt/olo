@@ -61,6 +61,7 @@ enum Answer {
     CompareFailed(String),
     Reply { review: Option<Box<Review>>, description: String },
     Screen(Screen),
+    StopFailed(Screen, String),
     Stopped,
     Applied(Box<Response>),
 }
@@ -767,7 +768,10 @@ impl Author {
             "stop-preview" => {
                 let Some(mut screen) = self.changes.screen.take() else { return false };
                 self.trusted_job(tr!("Closing the preview…"), cx, move |_, _| {
-                    host.stop_preview(&screen.name)?;
+                    if let Err(error) = host.stop_preview(&screen.name) {
+                        // Keep the handle for a retry. Dropping it would try to stop the screen again.
+                        return Ok(Answer::StopFailed(screen, error.to_string()));
+                    }
                     screen.name.clear();
                     Ok(Answer::Stopped)
                 });
@@ -841,6 +845,12 @@ impl Author {
             Ok(Answer::CompareFailed(_)) if cancelled => self.status = tr!("Preview canceled.").into(),
             Ok(Answer::CompareFailed(error)) => {
                 self.status = tr!("Couldn’t open the preview windows. {}", error);
+            }
+            Ok(Answer::StopFailed(screen, error)) => {
+                if self.owns_screen(&screen) {
+                    self.changes.screen = Some(screen);
+                }
+                self.status = error.replace(['\n', '\r'], " ");
             }
             Ok(Answer::Stopped) => self.status = tr!("Preview closed.").into(),
             Ok(Answer::Unsent(error)) => {
@@ -1410,6 +1420,7 @@ mod tests {
         }
 
         fn stop_preview(&self, screen: &str) -> Result<()> {
+            ensure!(!self.unavailable.load(Ordering::Acquire), "Someone else is controlling or acting on this screen.");
             self.changes.send(screen.into())?;
             Ok(())
         }
@@ -1881,9 +1892,19 @@ mod tests {
         let buttons = lint::nodes(&editor);
         let x = |name: &str| buttons.iter().find(|n| n.role == "Button" && n.name.as_deref() == Some(name) && !n.offscreen).unwrap().x;
         assert!(x(tr!("Defer")) < x(tr!("Close Preview")) && x(tr!("Close Preview")) < x(tr!("Accept")));
+        // Take Control can block Close Preview. The same comparison and
+        // reviewed reply must survive until control is released.
+        host.unavailable.store(true, Ordering::Release);
+        assert!(command(&editor, "stop-preview"));
+        wait(&editor);
+        assert_eq!(details(&editor), display);
+        assert!(lint::nodes(&editor).iter().any(|n| n.role == "Button" && n.name.as_deref() == Some(tr!("Close Preview")) && !n.offscreen));
+        assert!(observe.try_recv().is_err());
+        host.unavailable.store(false, Ordering::Release);
         assert!(command(&editor, "stop-preview"));
         wait(&editor);
         assert_eq!(observe.try_recv()?, "preview-one");
+        assert_eq!(details(&editor), display);
         assert!(command(&editor, "defer-change"));
         editor.close();
         assert_eq!(registry.status("counter")?.revision, receipt.revision);

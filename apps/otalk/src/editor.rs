@@ -36,8 +36,13 @@ impl TrustedHost for Editor {
     }
 
     fn stop_preview(&self, screen: &str) -> Result<()> {
-        preview::stop(&self.profile, screen)?;
-        Ok(())
+        match preview::stop(&self.profile, screen) {
+            Ok(_) => Ok(()),
+            Err(e) if olo_screen_pane::screens::says_controlled(&e.to_string()) => {
+                anyhow::bail!(tr!("If Agent Screens has control, choose “Stop Controlling” and try again."))
+            }
+            Err(e) => anyhow::bail!(tr!("Couldn’t close the preview. {}", e)),
+        }
     }
 
     fn permissions(&self) -> Result<Vec<Permission>> {

@@ -16713,6 +16713,8 @@ Close Preview
 Opening the preview windows…
 Closing the preview…
 Preview open
+If Agent Screens has control, choose “Stop Controlling” and try again.
+Couldn’t close the preview. {}
 Preview closed.
 Preview canceled.
 Couldn’t open the preview windows. {}

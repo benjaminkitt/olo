@@ -51400,6 +51400,12 @@ Closing the preview…
 Preview open
 Предпросмотр открыт
 
+If Agent Screens has control, choose “Stop Controlling” and try again.
+Если управление у приложения «Экраны агентов», выберите «Отпустить управление» и повторите попытку.
+
+Couldn’t close the preview. {}
+Не удалось закрыть предпросмотр. {}
+
 Preview closed.
 Предпросмотр закрыт.
 

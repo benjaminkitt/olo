@@ -479,11 +479,13 @@ fn folder(profile: &Profile, name: &str) -> Result<PathBuf> {
 pub fn stop(profile: &Profile, name: &str) -> Result<Value> {
     let dir = folder(profile, name)?;
     let identity = identify(&dir)?;
-    if let Ok(screen) = screens::get(name) {
+    if let Some(screen) = screens::get_if_running(name).map_err(display_error)? {
         ensure!(screen.launch_identity() == identity, "That name belongs to a different screen.");
-        if screen.running() {
-            screens::stop_if_launch_expected(name, identity, None).map_err(display_error)?;
-        }
+        screens::stop_if_launch_expected(name, identity, None).map_err(display_error)?;
+    } else {
+        // Keep the snapshots if the original session outlived its descriptor.
+        let presence = screens::screen_session_presence_in(&screens::dir(), identity.pid, name, None);
+        ensure!(presence == screens::SessionPresence::Gone, "The preview session could not be verified.");
     }
     for file in ["before.json", "after.json", "before.assets", "after.assets", "before-effects.json", "after-effects.json", "screen.json"] {
         match std::fs::remove_file(dir.join(file)) {

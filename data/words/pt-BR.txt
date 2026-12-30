@@ -50564,6 +50564,12 @@ Fechando a prévia…
 Preview open
 Prévia aberta
 
+If Agent Screens has control, choose “Stop Controlling” and try again.
+Se o controle estiver com Telas de agente, escolha “Liberar controle” e tente novamente.
+
+Couldn’t close the preview. {}
+Não foi possível fechar a prévia. {}
+
 Preview closed.
 Prévia fechada.
 

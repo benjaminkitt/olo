@@ -50564,6 +50564,12 @@ Cerrando la vista previa…
 Preview open
 Vista previa abierta
 
+If Agent Screens has control, choose “Stop Controlling” and try again.
+Si Pantallas de agentes tiene el control, elige «Ceder el control» e inténtalo de nuevo.
+
+Couldn’t close the preview. {}
+No se pudo cerrar la vista previa. {}
+
 Preview closed.
 Vista previa cerrada.
 

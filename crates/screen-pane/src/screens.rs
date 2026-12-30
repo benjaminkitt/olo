@@ -1583,9 +1583,18 @@ pub fn get(name: &str) -> Result<Screen, String> {
 }
 
 pub(crate) fn get_in(runtime_screens_dir: &Path, name: &str) -> Result<Screen, String> {
+    get_if_running_in(runtime_screens_dir, name)?.ok_or_else(|| format!("there's no screen {name:?} (olo-screen list)"))
+}
+
+/// Distinguish an absent screen from one whose session or descriptor cannot be verified.
+pub fn get_if_running(name: &str) -> Result<Option<Screen>, String> {
+    get_if_running_in(&dir(), name)
+}
+
+fn get_if_running_in(runtime_screens_dir: &Path, name: &str) -> Result<Option<Screen>, String> {
     match inspect_screen_in(runtime_screens_dir, name) {
-        InspectScreen::Running(screen) => Ok(screen),
-        InspectScreen::Stopped => Err(format!("there's no screen {name:?} (olo-screen list)")),
+        InspectScreen::Running(screen) => Ok(Some(screen)),
+        InspectScreen::Stopped => Ok(None),
         InspectScreen::Error(e) => Err(e),
     }
 }

@@ -50564,6 +50564,12 @@ Vorschau wird geschlossen …
 Preview open
 Vorschau geöffnet
 
+If Agent Screens has control, choose “Stop Controlling” and try again.
+Wenn Agenten-Bildschirme die Steuerung hat, wählen Sie „Steuerung abgeben“ und versuchen Sie es erneut.
+
+Couldn’t close the preview. {}
+Die Vorschau ließ sich nicht schließen. {}
+
 Preview closed.
 Vorschau geschlossen.
 

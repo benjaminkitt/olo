@@ -1990,6 +1990,12 @@ impl Viewer {
         self.anchor = Some(id.clone());
         self.expand_host_of(&id);
         self.select_named(id, cx);
+        // A watch forwarded by Rex opens the screen even when a narrow
+        // viewer lists screens in place of the one already selected.
+        if self.side_pane.alone() && self.side_pane.showing() {
+            self.side_pane.show_rest();
+            cx.invalidate();
+        }
     }
 
     fn select_named(&mut self, id: ScreenId, cx: &mut Cx<Self>) {
@@ -4594,6 +4600,23 @@ mod tests {
                 expected.push(id);
             }
             assert_eq!(visible, expected);
+        }
+
+        // Rex can forward a watch to a viewer tiled in a narrow column.
+        // Ask again while the same screen is selected behind the sidebar.
+        olo_kit::lint::drawn(&window, |cx| cx.resize_window(size(px(420.), px(520.))));
+        olo_kit::lint::until_drawn(&window, "the narrow viewer", |_, cx| !cx.resize_pending() && cx.viewport_size().width == px(420.));
+        let history = || {
+            olo_kit::lint::drawn(&window, |cx| {
+                olo_kit::agent::tree(cx).nodes.iter().any(|n| n.role == "Tab" && n.name.as_deref() == Some(olo_kit::tr!("History")) && n.selected == Some(true) && !n.offscreen)
+            })
+        };
+        assert!(history(), "the stopped screen should start in History");
+        for _ in 0..2 {
+            window.update(|v, cx| v.run("sidebar", cx));
+            assert!(!history());
+            window.update(|v, cx| v.told(Box::new(olo_kit::instance::Launch::new(vec!["watch".into(), "qa".into()], None)), cx));
+            assert!(history(), "the sidebar hid the requested screen");
         }
         window.close();
     }

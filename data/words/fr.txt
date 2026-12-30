@@ -50564,6 +50564,12 @@ Fermeture de l’aperçu…
 Preview open
 Aperçu ouvert
 
+If Agent Screens has control, choose “Stop Controlling” and try again.
+Si Écrans d’agents a le contrôle, choisissez « Rendre le contrôle » et réessayez.
+
+Couldn’t close the preview. {}
+Impossible de fermer l’aperçu. {}
+
 Preview closed.
 Aperçu fermé.
 

@@ -50564,6 +50564,12 @@ Voorbeeld sluiten…
 Preview open
 Voorbeeld geopend
 
+If Agent Screens has control, choose “Stop Controlling” and try again.
+Als Agentschermen de bediening heeft, kies dan ‘Bediening loslaten’ en probeer het opnieuw.
+
+Couldn’t close the preview. {}
+Het voorbeeld kon niet worden gesloten. {}
+
 Preview closed.
 Voorbeeld gesloten.
 
