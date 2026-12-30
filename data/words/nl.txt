@@ -44999,6 +44999,24 @@ Herstellen…
 Reading {}’s settings…
 Instellingen van {} lezen…
 
+tabs in a session
+tabbladen per sessie
+
+panes in a tab
+panelen per tabblad
+
+sessions
+sessies
+
+blocks in all
+blokken in totaal
+
+open files
+geopende bestanden
+
+open files at start
+geopende bestanden bij het starten
+
 Olo Rex Client sets this as {}:
 Olo Rex Client stelt als {} deze waarde in:
 

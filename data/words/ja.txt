@@ -44581,6 +44581,24 @@ Put Back…
 Reading {}’s settings…
 {} の設定を読み込み中…
 
+tabs in a session
+セッションごとのタブ数
+
+panes in a tab
+タブごとのペイン数
+
+sessions
+セッション数
+
+blocks in all
+ブロック総数
+
+open files
+開いているファイル数
+
+open files at start
+起動時のオープンファイル数
+
 Olo Rex Client sets this as {}:
 Olo Rex Client は {} として次の値を設定します:
 

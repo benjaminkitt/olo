@@ -45835,6 +45835,24 @@ Put Back…
 Reading {}’s settings…
 Чтение настроек {}…
 
+tabs in a session
+вкладок в сеансе
+
+panes in a tab
+панелей на вкладке
+
+sessions
+сеансы
+
+blocks in all
+всего блоков
+
+open files
+открытые файлы
+
+open files at start
+открытые файлы при запуске
+
 Olo Rex Client sets this as {}:
 Olo Rex Client задаст это значение от имени {}:
 

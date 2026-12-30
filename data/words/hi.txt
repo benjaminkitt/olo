@@ -44999,6 +44999,24 @@ Put Back…
 Reading {}’s settings…
 {} की सेटिंग पढ़ी जा रही हैं…
 
+tabs in a session
+हर सत्र में टैब
+
+panes in a tab
+हर टैब में पैनल
+
+sessions
+सत्र
+
+blocks in all
+कुल ब्लॉक
+
+open files
+खुली फ़ाइलें
+
+open files at start
+शुरुआत में खुली फ़ाइलें
+
 Olo Rex Client sets this as {}:
 Olo Rex Client, {} के रूप में यह मान सेट करेगा:
 

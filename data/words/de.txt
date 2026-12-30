@@ -44999,6 +44999,24 @@ Zurücksetzen…
 Reading {}’s settings…
 Einstellungen von {} werden gelesen …
 
+tabs in a session
+Tabs pro Sitzung
+
+panes in a tab
+Bereiche pro Tab
+
+sessions
+Sitzungen
+
+blocks in all
+Blöcke insgesamt
+
+open files
+offene Dateien
+
+open files at start
+offene Dateien beim Start
+
 Olo Rex Client sets this as {}:
 Olo Rex Client legt als {} diesen Wert fest:
 

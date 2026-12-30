@@ -44999,6 +44999,24 @@ Rétablir…
 Reading {}’s settings…
 Lecture des réglages de {}…
 
+tabs in a session
+onglets par session
+
+panes in a tab
+volets par onglet
+
+sessions
+sessions
+
+blocks in all
+blocs au total
+
+open files
+fichiers ouverts
+
+open files at start
+fichiers ouverts au démarrage
+
 Olo Rex Client sets this as {}:
 Olo Rex Client définit cette valeur en tant que {} :
 

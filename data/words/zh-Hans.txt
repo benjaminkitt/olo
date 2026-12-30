@@ -44581,6 +44581,24 @@ Put Back…
 Reading {}’s settings…
 正在读取 {} 的设置…
 
+tabs in a session
+每个会话的标签页数
+
+panes in a tab
+每个标签页的窗格数
+
+sessions
+会话数
+
+blocks in all
+块总数
+
+open files
+已打开的文件数
+
+open files at start
+启动时打开的文件数
+
 Olo Rex Client sets this as {}:
 Olo Rex Client 将以 {} 身份设置以下值：
 

@@ -355,7 +355,7 @@ pub fn render_server_panel<V: crate::Holds>(
         let on_do = on_do.clone();
         // (Its words looked up in the person's language: a `String` made of
         // the literal was shown as it is, in English.)
-        Button::new(olo_kit::words::tr(label).to_owned()).min_width(m::BUTTON_MIN_WIDTH).on_click(move |_, cx| on_do(&what, cx))
+        Button::new(button_label(label)).min_width(m::BUTTON_MIN_WIDTH).on_click(move |_, cx| on_do(&what, cx))
     };
     if let Some(stage) = render_stage(managed, phase, SERVER_WIDTH, false, None, &sheet, &button, on_key, on_person) {
         return stage;
@@ -639,7 +639,7 @@ pub fn render_stage(
             let lines = if command { parts::command_lines(&shown, parts::command_room(column)) } else { shown.lines().map(str::to_owned).collect() };
             // (A change of the machine's settings: a table of each from
             // what it is to what it will be, where the action has one.)
-            let changes = action.changes(server);
+            let changes = confirm_changes(action, server);
             let actor = confirm_actor(action, server, managed);
             let over = confirm_over(command, action, &actor, changes.as_deref(), lines.len());
             let well = match &changes {
@@ -700,6 +700,32 @@ pub fn render_stage(
         }
         _ => return None,
     })
+}
+
+/// Localize counts before measuring the Now and New columns. Only the
+/// numeric rows use English grouping from `tune::said`. A shell or a
+/// temporary folder may contain the same digits and punctuation.
+fn confirm_changes(action: &Action, server: &Server) -> Option<Vec<olo_rex_client::manage::Change>> {
+    use olo_rex_client::manage::Change;
+    let mut changes = action.changes(server)?;
+    for row in &mut changes {
+        let Change::Value { now, new, number: true, .. } = row else { continue };
+        for value in [now, new] {
+            if value.contains(',')
+                && let Ok(n) = value.replace(',', "").parse::<u64>()
+                && style::english_integer(n) == *value
+            {
+                *value = style::integer(n);
+            }
+        }
+    }
+    Some(changes)
+}
+
+/// Repeat the Tweaks button without its ellipsis. The plain “Put Back”
+/// key refers to restoring an archived notification.
+pub(crate) fn button_label(label: &'static str) -> String {
+    if label == "Put Back" { olo_kit::words::tr("Put Back…").trim_end_matches('…').to_owned() } else { olo_kit::words::tr(label).to_owned() }
 }
 
 /// Who writes the settings on the host for `action`: the connected account
@@ -786,7 +812,7 @@ fn changes_well(changes: &[olo_rex_client::manage::Change], in_tab: bool, confir
     // Opus's look.)
     let literal = |text: &str| text.starts_with('/') || text.chars().any(|c| c.is_ascii_digit());
     // The server sends these values in English. Measure the same translation
-    // that the cell shows, keeping paths and numbers as the host sent them.
+    // that the cell shows. Counts are already in the window language.
     let shown = |text: &str| -> SharedString {
         use olo_kit::words::{of_text, tr_keyed};
         match text {
@@ -881,7 +907,11 @@ fn changes_well(changes: &[olo_rex_client::manage::Change], in_tab: bool, confir
                 if *plain && !*inside && i > 0 {
                     rows.push(apart());
                 }
+                let (mut now, mut new) = (value(now), value(new));
                 let name_el = if !*plain && let Some(note) = olo_rex_client::tune::rex_limit_note(name) {
+                    // Keep both counts on the same baseline as the flag and its explanation.
+                    now = now.height(row).beside(style::DETAIL_SIZE);
+                    new = new.height(row).beside(style::DETAIL_SIZE);
                     div()
                         .w_full()
                         .h(px(row))
@@ -899,7 +929,7 @@ fn changes_well(changes: &[olo_rex_client::manage::Change], in_tab: bool, confir
                     let name = if *plain || name.contains(' ') { words(name) } else { key(name) }.cut(true);
                     div().pl(px(if *inside { 12.0 } else { 0.0 })).child(name).into_element()
                 };
-                rows.push(line(name_el, value(now), value(new)));
+                rows.push(line(name_el, now, new));
             }
             Change::Note(said) => rows.push(div().w_full().h(px(row)).pl(px(12.0)).flex().flex_row().items_center().child(words(said).dim(true)).into_element()),
         }
@@ -1408,6 +1438,39 @@ mod tests {
         assert_eq!(line.fract(), 0.0);
         assert_eq!((log_room() - 2.0 * TextView::MARGINS.1 - olo_kit::widgets::SCROLL_BAR) / line, LOG_LINES);
         assert_eq!(frame_height() - page_height(), 4.0 * m::WINDOW_INSET + TAB_HEIGHT);
+    }
+
+    #[test]
+    fn german_limit_confirmations_group_counts_but_keep_the_hosts_values() {
+        use olo_rex_client::{
+            manage::Change,
+            tune::{Tune, Tuning},
+        };
+        crate::test_language::in_language("de", || {
+            let mut tuning = Tuning::read(
+                "MaxSessions 10\nrex.v1.mode=shared\nrex.v1.kept.system=0\nrex.v1.status.system=ok\nrex.v1.unit.system=/usr/bin/rex server run\n\
+                 rex.v1.loaded.system=/usr/bin/rex server run --max-windows 512 --max-panes 128 --max-sessions 128\n",
+            );
+            tuning.temp = vec![("TMPDIR".into(), Some("/srv/1,024".into())), ("TEMP".into(), Some("1,024".into()))];
+            let server = Server { tuning: Some(tuning), ..Server::default() };
+            let rows = |action: Action| {
+                confirm_changes(&action, &server)
+                    .unwrap()
+                    .into_iter()
+                    .filter_map(|row| match row {
+                        Change::Value { now, new, .. } => Some((now, new)),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(rows(Action::Tune(vec![Tune::Sessions])), [("10".to_owned(), "1.024".to_owned())]);
+            let rex = Action::Tune(vec![Tune::RexLimits]);
+            assert!(rex.shown(&server).contains("1,024"));
+            assert_eq!(rows(rex), [("1.024".to_owned(), "4.096".to_owned())]);
+            let temp = rows(Action::Untune(Tune::TempFiles));
+            assert_eq!(temp.iter().map(|(now, _)| now.as_str()).collect::<Vec<_>>(), ["/srv/1,024", "1,024"]);
+            assert_eq!(button_label(Action::Untune(Tune::RexLimits).verb()), "Zurücksetzen");
+        });
     }
 
     #[test]

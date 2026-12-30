@@ -44999,6 +44999,24 @@ Ripristina…
 Reading {}’s settings…
 Lettura delle impostazioni di {}…
 
+tabs in a session
+schede per sessione
+
+panes in a tab
+riquadri per scheda
+
+sessions
+sessioni
+
+blocks in all
+blocchi totali
+
+open files
+file aperti
+
+open files at start
+file aperti all’avvio
+
 Olo Rex Client sets this as {}:
 Olo Rex Client imposta questo valore come {}:
 

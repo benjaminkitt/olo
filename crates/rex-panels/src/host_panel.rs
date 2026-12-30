@@ -959,7 +959,7 @@ fn tweaks_page<V: crate::Holds>(
         move |label: &'static str, what: ServerDo| {
             let on_do = on_do.clone();
             let what = HostDo::Tweak(what);
-            Button::new(olo_kit::words::tr(label).to_owned()).min_width(m::BUTTON_MIN_WIDTH).on_click(move |_, cx| on_do(&what, cx))
+            Button::new(crate::server_panel::button_label(label)).min_width(m::BUTTON_MIN_WIDTH).on_click(move |_, cx| on_do(&what, cx))
         }
     };
     // In brush's question: whether the accounts there are get it too
