@@ -55,6 +55,47 @@ fn answer(listener: &std::os::unix::net::UnixListener, reply: serde_json::Value)
 }
 
 #[test]
+fn an_armada_reveal_never_asks_the_rex_host_with_the_same_name() {
+    use serde_json::json;
+    let Some(listener) = private_rex() else { return };
+    let _lint = lint::Lint::new();
+    let address = "armada://Build/~/Report%20A";
+    let read = std::thread::spawn(move || {
+        let path = fs::rex_path(Path::new(address)).unwrap();
+        let in_folder = olo_folder_view::remote::stat(&path).err().expect("the folder view has no Armada host");
+        let armada = Shows::of([found(Path::new(address), false)]);
+        let rex = found(Path::new("rex://Build/~/Report%20B"), false);
+        (armada, rex, in_folder)
+    });
+    let mut requests = Vec::new();
+    for _ in 0..3 {
+        assert!(pending(&listener, 10000), "waiting for the Rex request");
+        let req = answer(&listener, json!({"ok":true,"exists":true,"entry":{"name":"Report B","size":8}}));
+        requests.push((req["op"].clone(), req["host"].clone(), req["path"].clone()));
+        if req["path"] == "~/Report B" {
+            break;
+        }
+    }
+    let (shows, rex, in_folder) = read.join().unwrap();
+    assert_eq!(requests, [(json!("stat"), json!("Build"), json!("~/Report B"))]);
+    assert_eq!(rex, Found::File { folder: "rex://Build/~".into(), file: "rex://Build/~/Report%20B".into() });
+    assert!(shows.folders.is_empty());
+    let mut hub = Hub::new(Default::default(), None, Notifier::new(olo_kit::proxy(), "Tracker", APP_ID));
+    let asked = hub.reveals.ask();
+    let chain = hub.revealing.entry(asked).or_default().alerts.clone();
+    hub.show(asked, shows, true);
+    let (done, wait) = std::sync::mpsc::channel();
+    chain.when_idle(move || done.send(()).unwrap());
+    wait.recv_timeout(lint::DRAWN_GUARD).expect("the Armada address alert");
+    let alerts = chain.alerts();
+    assert_eq!(alerts.len(), 1);
+    lint::settle(&alerts[0]);
+    let words = lint::nodes(&alerts[0]).into_iter().filter_map(|n| n.name.map(|s| s.to_string())).collect::<Vec<_>>().join(" ");
+    assert!(words.contains("Olo Agent Armada") && !words.contains("Rex") && words.contains(&in_folder), "{words}");
+    alerts[0].close();
+}
+
+#[test]
 fn a_rex_reveal_explains_hidden_files_and_selects_the_visible_ones() {
     use serde_json::json;
     let Some(listener) = private_rex() else { return };
@@ -382,6 +423,47 @@ fn dragging_between_distinct_rex_hosts_offers_a_copy() {
     assert_eq!(action("rex://id:Prod/docs"), DragAction::Move);
     assert_eq!(action("rex://id:prod/docs"), DragAction::Copy);
     assert_eq!(action("armada://id:Prod/~/docs"), DragAction::Copy);
+}
+
+#[test]
+fn an_unpromised_armada_copy_never_uses_rex_for_either_end() {
+    use std::{
+        sync::mpsc,
+        time::{Duration, Instant},
+    };
+    let Some(listener) = private_rex() else { return };
+    let here = std::env::current_dir().unwrap();
+    let local = here.join("Notes");
+    std::fs::write(&local, "old").unwrap();
+    let to = here.join("Drop");
+    std::fs::create_dir(&to).unwrap();
+    let file = PathBuf::from("armada://Build/~/Notes");
+    let folder = PathBuf::from("armada://Build/~/docs");
+    let mut sent = Vec::new();
+    let mut results = Vec::new();
+    for (src, dst) in [(vec![file.clone()], to.clone()), (vec![local.clone()], folder.clone()), (vec![PathBuf::from("rex://Build/~/Notes")], folder), (vec![local.clone(), file], to.clone())] {
+        let (send, done) = mpsc::channel();
+        let _job = ops::start(1, ops::Kind::Copy, src, Some(dst), vec![], move |o| send.send(o).unwrap());
+        let until = Instant::now() + Duration::from_secs(10);
+        let result = loop {
+            if let Ok(out) = done.try_recv() {
+                break out;
+            }
+            assert!(Instant::now() < until, "waiting for the refused copy");
+            if pending(&listener, 10) {
+                let request = answer(&listener, serde_json::json!({"ok":false,"error":"not a Rex path"}));
+                sent.push(request["op"].clone());
+            }
+        };
+        results.push(result);
+    }
+    assert!(sent.is_empty(), "Tracker sent these requests for Armada addresses to Rex: {sent:?}");
+    for result in results {
+        assert!(result.error.as_deref().is_some_and(|s| s.contains("Olo Agent Armada")), "{:?}", result.error);
+        assert!(result.created.is_empty() && result.moved.is_empty());
+    }
+    assert_eq!(std::fs::read(&local).unwrap(), b"old");
+    assert!(std::fs::read_dir(&to).unwrap().next().is_none(), "part of a refused drop was copied");
 }
 
 #[test]

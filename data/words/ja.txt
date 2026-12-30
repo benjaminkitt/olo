@@ -21832,6 +21832,9 @@ TrackPoint
 Tracker
 Tracker
 
+This address works only in Olo Agent Armada. Open the file or folder there.
+このアドレスは Olo Agent Armada でのみ使用できます。ファイルまたはフォルダーはそちらで開いてください。
+
 Tracker couldn’t show it: {}
 Tracker で表示できませんでした：{}
 

@@ -21958,6 +21958,9 @@ TrackPoint
 Tracker
 Tracker
 
+This address works only in Olo Agent Armada. Open the file or folder there.
+Esta dirección solo funciona en Olo Agent Armada. Abra allí el archivo o la carpeta.
+
 Tracker couldn’t show it: {}
 Tracker no pudo mostrarlo: {}
 

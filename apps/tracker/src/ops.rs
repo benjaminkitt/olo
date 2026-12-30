@@ -919,6 +919,12 @@ impl Worker<'_> {
     /// (same-host rename/copy/delete via `olo-rex-link fs`, cross-host and
     /// desktop↔host transfers via `olo-rex-sync` with progress and Stop).
     fn run_remote(&self, kind: Kind, sources: &[PathBuf], dest: Option<&Path>, targets: &[PathBuf], out: &mut Outcome) -> io::Result<()> {
+        // Refuse the whole drop before copying any earlier file or downloading a Rex source.
+        self.check()?;
+        let mut paths = sources.iter().chain(targets).map(PathBuf::as_path).chain(dest);
+        if paths.any(|path| path.to_str().is_some_and(|s| s.starts_with(fs::ARMADA_SCHEME))) {
+            return Err(io::Error::other(olo_folder_view::remote::armada_address_error()));
+        }
         let created = &mut out.created;
         let moved = &mut out.moved;
         match kind {

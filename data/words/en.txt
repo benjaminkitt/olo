@@ -7275,6 +7275,7 @@ Touchpad
 Touchpad & Mouse
 TrackPoint
 Tracker
+This address works only in Olo Agent Armada. Open the file or folder there.
 Tracker couldn’t show it: {}
 Tracker’s Open With ▸ offers these for this kind, in this order.
 Tracking speed

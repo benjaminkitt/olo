@@ -3712,6 +3712,12 @@ impl FolderWin {
             let Some((paths, cut)) = olo_kit_base::clipboard::copied_files(mime, &data) else {
                 return Ok(());
             };
+            // A copied Armada address alone cannot deliver a file to Tracker. Leave a
+            // refused Cut intact, including any other files in the same offer.
+            let armada = |path: &Path| path.to_str().is_some_and(|s| s.starts_with(fs::ARMADA_SCHEME));
+            if !armada(dir) && paths.iter().any(|path| armada(path)) {
+                return Err(crate::remote::armada_address_error().to_owned());
+            }
             // Nothing goes into itself.
             if let Some(p) = paths.iter().find(|p| fs::starts_with_dir(dir, p) && (fs::is_remote(p) || p.is_dir())) {
                 let name = fs::leaf_name(p);
@@ -4968,7 +4974,8 @@ mod tests {
         assert_eq!(resolve_address_input("~/docs", remote), Some(PathBuf::from("rex://dev-box/~/docs")));
         assert_eq!(resolve_address_input("~/../shared", remote), Some(PathBuf::from("rex://dev-box/~/../shared")));
         assert_eq!(resolve_address_input("rex://dev-box/~/../../etc", remote), Some(PathBuf::from("rex://dev-box/~/../../etc")));
-        assert_eq!(resolve_address_input("../jato", remote), Some(PathBuf::from("rex://dev-box/home/dev/src/jato")));
+        // Only the host can follow a link named project before stepping up a folder.
+        assert_eq!(resolve_address_input("../jato", remote), Some(PathBuf::from("rex://dev-box/home/dev/src/project/../jato")));
         assert_eq!(resolve_address_input("crates", remote), Some(PathBuf::from("rex://dev-box/home/dev/src/project/crates")));
         assert_eq!(resolve_address_input("  \"/var/log\"  ", remote), Some(PathBuf::from("rex://dev-box/var/log")));
 
@@ -5042,6 +5049,21 @@ mod tests {
                 }
             }
             assert_eq!((names(), asked()), (vec!["notes".to_owned()], (vec![], vec![])), "what was pasted, and asked of the app");
+            // Without the offer from Armada, a refused Cut must stay on the clipboard.
+            let _lint = olo_kit::lint::Lint::new();
+            let paths = [PathBuf::from("armada://dev-box/~/Report%20A")];
+            let cut = olo_kit_base::clipboard::files(&paths, true);
+            let (mime, bytes) = cut[0].clone();
+            crate::copy_clip(cut);
+            for dest in &dests {
+                let refused = super::FolderWin::pasted(7, dest, &mime, bytes.to_vec());
+                let (send, receive) = std::sync::mpsc::channel();
+                super::read_paste(false, move |result| send.send(result).unwrap());
+                let clip = receive.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+                assert_eq!(clip, Some((mime.clone(), Ok(bytes.to_vec()))), "the cut address changed after Paste");
+                assert!(refused.unwrap_err().contains("Olo Agent Armada"));
+            }
+            assert_eq!(asked(), (vec![], vec![]));
             // Text, pasted as text, is seen: a clipping, and a save in the
             // Rex folder.
             for dest in &dests {

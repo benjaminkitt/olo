@@ -22210,6 +22210,9 @@ TrackPoint
 Tracker
 Tracker
 
+This address works only in Olo Agent Armada. Open the file or folder there.
+Этот адрес работает только в Olo Agent Armada. Откройте там файл или папку.
+
 Tracker couldn’t show it: {}
 Tracker не смог его показать: {}
 
