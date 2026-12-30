@@ -6,6 +6,22 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### Viewer gives the timeline room in a short tile
+
+*09:49*
+
+The picture and playback controls stay on the left. In this Italian window the timeline, editing controls and saved filename fit on the right.
+
+![Viewer gives the timeline room in a short tile](2026-12-30/094901-viewer-gives-the-timeline-room-in-a-short-tile.png)
+
+### Viewer fits video controls into a vertical third
+
+*09:49*
+
+The second row keeps Show in Tracker, Export and Done available after saving a video. The status shows as much of the translated message as fits.
+
+![Viewer fits video controls into a vertical third](2026-12-30/094900-viewer-fits-video-controls-into-a-vertical-third.png)
+
 ### Align the video controls with Mute
 
 *09:18*
