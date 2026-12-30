@@ -19666,18 +19666,12 @@ spaces when another filter changes. Four tests, each failing on main
   requests, and keeps no partial wake lock (`b314ca206`). The portal
   still needs session-state notifications and a way to hold up logout
   before it can grant those requests.
-- **P2 · Btrfs contention on Armada hosts (`crates/armada-core/src/temp.rs`).**
-  Armada temporary folders (`~/tmp/olo-armada/<id>`), users' Git
-  worktrees and the Zig cache (`~/.cache/olo/zig`) share one Btrfs root
-  tree. Investigate whether dedicated subvolumes for temporary
-  storage and worktrees reduce `fsync` contention across concurrent agents.
-  Retain ordinary directories on other filesystems.
 
-- **Control messages during heavy terminal output (P2).** Check how
-  long a control message waits behind data already in the ordered
-  QUIC stream. The app now recovers from more than 8 MiB of output
-  during a snapshot. Separating the data stream would need a way
-  for older hosts and apps to keep the current protocol.
+- **Control messages on a slow Armada connection (P2).** At
+  1 MiB/s a test reader took 2.62 seconds to reach a presence
+  update queued behind 2 MiB of terminal output. Bound that delay
+  without slowing down file transfers or requiring older hosts
+  and apps to change how they connect.
 
 #### P3
 
@@ -19739,24 +19733,7 @@ spaces when another filter changes. Four tests, each failing on main
 - **P3 · Pre-release P1 review follow-ups across Backup, Passwords, Armada core, and Agent Pins (`apps/preferences/src/backup.rs`, `apps/passwords/src/{view.rs,edit.rs}`, `apps/armada/src/{vault_details.rs,activity_tab.rs,message_row.rs,navigation.rs,pin_attach.rs,pins.rs,pins/comments.rs,pins/blocks.rs,pins/folds.rs,pins/forms.rs,pins/press.rs}`, `crates/armada-core/src/{follow.rs,account_pool.rs,account_holds.rs,home_changes_tests.rs,managed_tests.rs,engine.rs}`, `crates/armada-proto/src/pin_view/controls.rs`, `crates/app_server/src/keyboard_layout_tests.rs`, `crates/kit/src/{file_panel.rs,widgets/text_field.rs}`):** (b) Passwords: reuse `style::label_secret_fit` in `vault_details.rs:409` (SSH key Show/Hide, scrollbar overlap, and public-key wrap landed in `2c82560d5`, `db9f2ccd0`); (c) Armada core & tests: validate derived-only Claude files against actual managed scope when Account Pool is offline/held (`follow.rs:1487`), fix 2 s `/clear` parent-rechoose slack (`follow.rs:93,375`), restore `manifest.conversation_id` in `harness_change_tests.rs:5143`, restore writable permissions in `home_changes_tests.rs` teardown so read-only test dirs clean up, add a test at `engine.rs:15688` invalidating all three `list_checked` attempts and asserting `None` after 3 calls with saved rows intact, and investigate `a_refused_update_returns_the_same_writer_to_the_running_daemon` under heavy load (shared inotify overflow).
 - **Window server, Kit and sign-in follow-ups (P3).**
   - Support `xdg_toplevel.show_window_menu` for apps that draw their
-    own frames. Resolve Ctrl+Alt+Backspace on the Mac keyboard profile,
-    where Restore and emergency exit share the keys. Check left Alt
-    with the BeOS profile too.
-  - Check that a Saver refresh change at the same resolution can
-    reuse the GL target. Keep a test for restoring a panel after
-    Rescue when its resolution changed with the lid closed.
-  - Check a still screen share for extra frames from the once-a-second
-    `keep_warm` pixel. In `render.rs`, invalidate the saved content
-    comparison when a frame is drawn without a watcher. Check the
-    one-pixel cursor offset on rotated fractional mirrors, reuse of
-    waiting share frames on software displays and 90° HDR rotation
-    with little room for floating-point textures.
-  - Check Smithay damage tracking when one element ID has different
-    commits. Apply PQ conversion to single-pixel surfaces. Check opaque
-    child coverage across several rectangles, clip negative regions
-    and check Pixman edge padding for opaque ARGB. Check tab tips on
-    non-sRGB children in a bundle. Compare Space with xdg-output at
-    1372 pixels and 3×, where they can differ by one point.
+    own frames.
   - Check the Mac clipboard trait methods and the native window,
     input, drag and frame callbacks on macOS.
     Check staged video uploads and buffer release on GLES and Metal.
@@ -22703,17 +22680,6 @@ spaces when another filter changes. Four tests, each failing on main
       have only 2.4 pt below them. At 1.75× only the seam remains.
   - *Tiling on 1440 × 900 at 2× (720 × 450 points, under the smallest screen; `ui-lint --tiles --screens 1440x900@2`, least sizes as before this change):* "error tile-fit in Home: its least size, 250 × 191, is more than a vertical third's tile, 235 × 434 (2×)" and a horizontal third's (704 × 145); StyledEdit's 290 × 211 the same two; Viewer's 370 × 251 more than a vertical half's (352 × 434), a horizontal half's (704 × 217), a quarter's (352 × 217) and both thirds'. On the smallest screen (2560 × 1600 at 2×) all fit: 0 errors.
   - *Tracker's List View (`tsession review`, every look and scale, before this change too):* "error window-edge: Button "Scroll Up" is 2.0 pt from the window's right edge: inset it" (and "Scroll Down"); and to look at: "“View” (x 89) and “/var/tmp/…” under it (x 90) almost line up on the left".
-- **Rex and Agent Screens in small tiles** (November 29 review,
-  `rr3-tiles`, 2560 × 1600 and 2208 × 1600 at 2×).
-  - **Host list in a horizontal third.** Check the last visible
-    icon and label when the list stops partway through the api-prod
-    row. Scrolling already reaches the hosts below it.
-  - **Node in a short pane.** In the original picture the cursor
-    was above an empty row and the last line of output was gone.
-    Measure the usable rows after padding in the 39-point pane.
-    A private terminal replay at 56, 46 and 73 columns kept
-    `Listening: http://localhost:3000` above the cursor in two rows.
-    Check the actual tile before changing how the terminal reflows.
 - **Screenshot files opened by another program (P3).** An external
   Open handler or an app receiving a URI through paste or drag can
   read a replacement at the same path. Decide how a recipient can
@@ -22803,14 +22769,17 @@ spaces when another filter changes. Four tests, each failing on main
 
 
 - **Auto Approve on another desktop and pointer input in a chooser.**
-  With one second left in a private test, another desktop clicked
-  the second answer. The automatic Return on the first desktop
-  chose that answer before the redraw arrived. A brief Rex command
-  produced the same result. The server reports the same connection
-  events for brief reads and writes. Decide when another client
-  should pause Auto Approve. Check wheel and drag behavior on
-  private Claude Code and Codex screens. Make the test programs
-  reproduce the moves that affect the answer
+  Leave the current question to the person when another client
+  sends input to that pane or changes the selected answer. Joining
+  a session or reading it must leave the countdown running.
+  A brief Rex command can send a key that the program never echoes.
+  On API revision 31 that gives observers the same events as a
+  read. The server needs to report accepted input per pane and
+  reject an automatic Return if more input arrived after the last
+  check. No keystroke or text needs to cross between clients.
+  Check wheel and drag behavior on private Claude Code and Codex
+  screens. Make the test programs reproduce the moves that affect
+  the answer
   (Astra, 2026-11-27, `astra-e95bcee5e0`).
 
 
@@ -32754,6 +32723,50 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Still and changing screen shares.**~~ The compositor keeps its
+  graphics memory warm without sending a frame each second to a
+  viewer. A real change to the same top left pixel still arrives.
+  The next viewer sees a window disappear even if that takes the
+  desktop back to the last picture an earlier viewer saw. A software
+  display can supply its finished picture when the share matches it.
+  On a rotated mirror of a 1.5× display the pointer’s picture and
+  hotspot agree. A 90° HDR rotation needs one floating-point buffer.
+- ~~**Scaled displays, page edges and color in Smithay.**~~ A display
+  1372 pixels wide at 3× gives apps the same 458 points Olo uses for
+  input and layout, including after rotation. Two copies of one
+  surface repaint as each catches up. Smithay clips opaque regions
+  before combining them. A faded page keeps even edges and lets its
+  background show through a clear pixel. A tab bundle’s tip stays
+  above a page that needs color conversion. Single-pixel buffers
+  now use the same PQ colors as textures.
+- ~~**Restore and emergency exit.**~~ The Mac profile gives
+  Ctrl+Alt+Backspace to Restore. In the BeOS profile, left Alt is
+  Command. Ctrl+left Alt+Backspace reaches the app and
+  Ctrl+Super+Backspace restores the window. On the US layout,
+  Ctrl+right Alt+Backspace requests an exit with the BeOS profile.
+  An app that captures the keyboard receives these keys.
+- ~~**Battery Saver and Rescue.**~~ A 3071 × 2047 viewer reused its
+  display buffer when the rate went from 120 to 60 Hz and back.
+  The panel test now checks that a resolution change under a closed
+  lid survives Rescue, reopening the lid and leaving Battery Saver.
+- ~~**Rex in a horizontal third.**~~ The Sessions list shows both
+  api-prod's icon and its label on opening. The short node pane
+  keeps the listening address above the cursor. Private checks at
+  2× found two rows at both 2560 × 1600 and 2208 × 1600. All
+  105 tile reviews passed in light, dark and night modes
+  (`41ddc1e3f`).
+- ~~**Measured when Armada receives a presence update.**~~ All
+  24 paired observations at 120 ms round-trip time arrived with
+  continuous terminal output. During a 2 MiB burst, a smaller
+  QUIC stream window cut the median extra delay from 77 ms to
+  25 ms. It also cut bulk throughput from 23.7 to 7.2 MiB/s.
+  Armada keeps its 8 MiB window.
+- ~~**Armada on Btrfs.**~~ Moving work between subvolumes on a
+  four-CPU Fedora guest changed file creation and removal times,
+  but did not consistently shorten waits for syncs. Armada still
+  uses ordinary directories. See the [two placement tests](AGENT-NOTES.md#separating-file-operations-from-syncs-2026-12-29)
+  (`c143dc19f`).
 
 - ~~**Two Terminal tabs while Codex starts.**~~ A request from the
   shared Codex server now waits for Terminal to identify a single
