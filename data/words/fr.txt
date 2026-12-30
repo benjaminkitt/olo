@@ -9695,6 +9695,9 @@ Italien
 Italic
 Italique
 
+Board Item
+Élément
+
 Item
 Élément
 
@@ -27865,6 +27868,10 @@ other: il y a {n} heures
 {n} in other projects
 one: {n} dans un autre projet
 other: {n} dans d’autres projets
+
+{n} board items
+one: {n} élément
+other: {n} éléments
 
 {n} items
 one: {n} élément

@@ -9695,6 +9695,9 @@ Italiano
 Italic
 Cursiva
 
+Board Item
+Elemento
+
 Item
 Elemento
 
@@ -27865,6 +27868,10 @@ other: hace {n} horas
 {n} in other projects
 one: {n} en otro proyecto
 other: {n} en otros proyectos
+
+{n} board items
+one: {n} elemento
+other: {n} elementos
 
 {n} items
 one: {n} elemento

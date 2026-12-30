@@ -9695,6 +9695,9 @@ Italian
 Italic
 इटैलिक
 
+Board Item
+आइटम
+
 Item
 आइटम
 
@@ -27865,6 +27868,10 @@ other: {n} घंटे पहले
 {n} in other projects
 one: {n} दूसरे प्रोजेक्ट में
 other: {n} दूसरे प्रोजेक्टों में
+
+{n} board items
+one: {n} आइटम
+other: {n} आइटम
 
 {n} items
 one: {n} आइटम

@@ -9622,6 +9622,9 @@ Italian
 Italic
 기울임꼴
 
+Board Item
+항목
+
 Item
 항목
 
@@ -27627,6 +27630,9 @@ other: {n}시간 전
 
 {n} in other projects
 other: 다른 프로젝트에 {n}개
+
+{n} board items
+other: 항목 {n}개
 
 {n} items
 other: 항목 {n}개

@@ -3205,6 +3205,7 @@ It wrote nothing: it ended before it started.
 It’s in use now, in place of Olo’s own.
 Italian
 Italic
+Board Item
 Item
 Item:
 Items
@@ -9207,6 +9208,7 @@ your own picture
 {n} hours
 {n} hours ago
 {n} in other projects
+{n} board items
 {n} items
 {n} items archived: they are under Archived.
 {n} items back in Activity.

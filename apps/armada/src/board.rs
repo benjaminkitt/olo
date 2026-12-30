@@ -156,6 +156,10 @@ pub(crate) fn reading_view(view: BoardView) -> bool {
     matches!(view, BoardView::List | BoardView::Board)
 }
 
+fn board_items(rows: usize) -> String {
+    olo_kit::words::count_keyed("{n} board items", rows as u64, "1 item", "{n} items")
+}
+
 /// The board's line of the parts given, each parted from the next by a dot.
 fn board_line_words(items: Option<String>, waits: Option<String>, stuck: Option<String>) -> Vec<BoardLineWord> {
     let mut words = Vec::new();
@@ -630,7 +634,7 @@ impl ArmadaApp {
             // room for pending decisions and blocked items beside the views.
             let room = page_w - views_width - 2.0 * m::SPACING - back;
             let counted = view == BoardView::List && over != Over::Instead && Self::table_headings(body_h, false).0;
-            let items = (reading && !counted).then(|| olo_kit::words::count(self.board.len() as u64, "1 item", "{n} items"));
+            let items = (reading && !counted).then(|| board_items(self.board.len()));
             let waits = (waiting > 0).then(|| olo_kit::words::count(waiting as u64, "1 decision for you", "{n} decisions for you"));
             let stuck = (blocked > 0).then(|| olo_kit::words::count(blocked as u64, "1 blocked", "{n} blocked"));
             let mut tries = vec![(items.clone(), waits.clone(), stuck.clone())];
@@ -848,21 +852,23 @@ impl ArmadaApp {
             .iter()
             .map(|&s| f32::from(style::text_width(short_label(s), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL))).ceil() + SECTION_LEFT + SECTION_RIGHT + 1.0)
             .fold(0.0, f32::max);
+        // Only the displayed column changes. The saved sort still uses “Item”.
+        let item_title = olo_kit::words::lookup("Board Item").map(SharedString::new).unwrap_or_else(|| "Item".into());
         let cols = if wide {
             let section = section.min(table_w - 122.0 - 84.0 - 88.0).max(96.0);
             let owner = owner_w(84.0, section + 88.0);
             crate::fit_titles(
-                vec![Column::new("Item", (table_w - section - 88.0 - owner).max(122.0)), Column::new("Section", section), Column::new("Owner", owner), Column::new("Updated", 88.0).right()],
+                vec![Column::new(item_title, (table_w - section - 88.0 - owner).max(122.0)), Column::new("Section", section), Column::new("Owner", owner), Column::new("Updated", 88.0).right()],
                 0,
                 122.0,
             )
         } else if table_w >= 300.0 {
             let section = section.min(table_w - 120.0 - 90.0).max(90.0);
             let owner = owner_w(90.0, section);
-            crate::fit_titles(vec![Column::new("Item", (table_w - section - owner).max(120.0)), Column::new("Section", section), Column::new("Owner", owner)], 0, 120.0)
+            crate::fit_titles(vec![Column::new(item_title, (table_w - section - owner).max(120.0)), Column::new("Section", section), Column::new("Owner", owner)], 0, 120.0)
         } else {
             let section = section.min(table_w - 100.0).max(84.0);
-            crate::fit_titles(vec![Column::new("Item", (table_w - section).max(100.0)), Column::new("Section", section)], 0, 100.0)
+            crate::fit_titles(vec![Column::new(item_title, (table_w - section).max(100.0)), Column::new("Section", section)], 0, 100.0)
         };
         let n_cols = cols.len();
         let rows = self.board.len();
@@ -930,7 +936,7 @@ impl ArmadaApp {
             .h_full()
             .min_w_0()
             // ("Items": named "Board", it stood beside a view called Board.)
-            .children(headed.then(|| Self::table_heading("Items", olo_kit::words::count(rows as u64, "1 item", "{n} items"))))
+            .children(headed.then(|| Self::table_heading("Items", board_items(rows))))
             .child(div().flex_1().min_h_0().w_full().child(board));
         board_col.w_full().into_element()
     }
@@ -1182,6 +1188,39 @@ mod tests {
 
     fn entry(id: &str, section: BoardSection, owner: &str, text: &str, at: i64) -> BoardEntry {
         serde_json::from_value(serde_json::json!({ "id": id, "tree_id": "site", "section": section, "text": text, "owner": owner, "updated_by": owner, "updated_at": at })).unwrap()
+    }
+
+    #[test]
+    fn german_board_counts_entries_in_the_heading_and_the_short_view() {
+        if !crate::projects::test_host::alone_in("de", "board::tests::german_board_counts_entries_in_the_heading_and_the_short_view") {
+            return;
+        }
+        let _lint = olo_kit::lint::Lint::new();
+        let window = crate::tree_rows::with_both_notices();
+        // A short, wide window puts the footer next to the views and
+        // drops the summary. In a narrow tile that space shows the count.
+        for (width, height, rows, count) in [(1254.0, 680.0, 2, "2 Einträge"), (640.0, 230.0, 1, "1 Eintrag")] {
+            ask(&window, move |app, cx| {
+                app.active_tree = Some("site".into());
+                app.tab = MainTab::Board;
+                app.board_pane.view = BoardView::List;
+                app.board = vec![entry("e1", BoardSection::Doing, "sam", "Check the proof", 2), entry("e2", BoardSection::Next, "sam", "Print the proof", 1)];
+                app.board.truncate(rows);
+                app.table_sorts.insert("board-list".into(), ("Item".into(), false));
+                cx.invalidate();
+            });
+            let (nodes, _) = crate::projects::test_host::drawn_sized(&window, width, height, |_| true);
+            let lines = olo_kit::lint::drawn(&window, olo_kit::review::drawn_lines);
+            if rows == 2 {
+                let y = |label: &str| lines.iter().find(|(text, ..)| text == label).unwrap().1;
+                assert!(y("Print the proof") < y("Check the proof"), "the saved Item sort no longer orders the board");
+                assert!(nodes.iter().any(|n| n.role == "ColumnHeader" && n.name.as_deref() == Some("Eintrag")), "{lines:?}");
+            }
+            assert_eq!(lines.iter().filter(|(text, ..)| text == count).count(), 1, "{count} at {height}: {lines:?}");
+            assert_eq!(lines.iter().any(|(text, ..)| text == "Einträge"), rows == 2);
+        }
+        assert_eq!(olo_kit::words::count(2, "1 item", "{n} items"), "2 Objekte");
+        window.close();
     }
 
     #[test]

@@ -9622,6 +9622,9 @@ Italian
 Italic
 斜體
 
+Board Item
+項目
+
 Item
 項目
 
@@ -27627,6 +27630,9 @@ other: {n} 小時前
 
 {n} in other projects
 other: 其他專案中有 {n} 個
+
+{n} board items
+other: {n} 項
 
 {n} items
 other: {n} 項

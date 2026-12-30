@@ -9695,6 +9695,9 @@ Italienisch
 Italic
 Kursiv
 
+Board Item
+Eintrag
+
 Item
 Objekt
 
@@ -27865,6 +27868,10 @@ other: vor {n} Stunden
 {n} in other projects
 one: {n} in einem anderen Projekt
 other: {n} in anderen Projekten
+
+{n} board items
+one: {n} Eintrag
+other: {n} Einträge
 
 {n} items
 one: {n} Objekt

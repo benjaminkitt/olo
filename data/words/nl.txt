@@ -9695,6 +9695,9 @@ Italiaans
 Italic
 Cursief
 
+Board Item
+Onderdeel
+
 Item
 Onderdeel
 
@@ -27865,6 +27868,10 @@ other: {n} uur geleden
 {n} in other projects
 one: {n} in een ander project
 other: {n} in andere projecten
+
+{n} board items
+one: {n} onderdeel
+other: {n} onderdelen
 
 {n} items
 one: {n} onderdeel

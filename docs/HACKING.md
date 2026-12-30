@@ -8534,6 +8534,11 @@ it.
   card's paper and shadow.
 - For counts use `style::thousands(usize)`, `style::integer(n)` for larger
   unsigned values, or `words::grouped_count` for a count with a noun.
+  If two counts read the same in English but need different translations,
+  use `words::count_keyed`. Armada uses
+  `words::count_keyed("{n} board items", n, "1 item", "{n} items")`
+  so German can distinguish board entries (Einträge) from files
+  (Objekte). Older catalogs still use the plural forms for `{n} items`.
   The value chooses the plural form. Sort on that value and copy the text
   shown. Leave PIDs, ports, build numbers and settings such as MTU
   ungrouped. A size that rounds to 1,024 KB displays as 1.0 MB in English.
