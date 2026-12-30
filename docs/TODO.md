@@ -21362,19 +21362,14 @@ spaces when another filter changes. Four tests, each failing on main
     Lands after ARMADA-HOST-1 D, whose `engine.rs` it meets. Later,
     with ARMADA-HOST-15 C: an Antigravity record naming the agent's
     own rules folder is a stronger witness than its working folder.
-  - [ ] **A Codex agent is said idle at its start screen, and a Return
-    typed then is lost** (seen by builder-3, 2026-12-08, in
-    `own-conversation`: the daemon said Codex idle 0.7 s after its
-    start; the words typed then stood in its field and its Return did
-    nothing). A lead's or a person's message sent in an agent's first
-    second goes the same road, and after ARMADA-HOST-1 D a message
-    typed and not taken is kept and never typed again, so it would
-    stand in the field until a person pressed Return. With
-    ARMADA-HOST-1 C2 (Codex's first start): when Codex is ready to be
-    typed into, read from its screen, and a case that sends at once.
-    builder-3's account, with the screens and times:
-    `/var/tmp/olo-builder-3/h17/codex-first-return.md` (the same
-    build's `oa send` 0.86 s after a start got through, one run).
+  - [x] **The first Return in Codex.** Armada waits for the folder
+    or the agents hint below the field (`c3023afcf`). On a private
+    mock, Codex 0.180.0 took text at the first Idle notice and
+    Return 400 ms later. It also took an immediate Return after
+    a bracketed paste. `oa send` at startup queued the message and
+    delivered it once. A burst of unbracketed text and Return
+    within 3 ms left a multiline draft even in standalone Codex
+    after startup.
     **The lead's own run of `1b13c41ec`, 12:25 to 12:28 UTC:** its
     tests 94 passed, none failed; `own-conversation` live, PASS for
     Codex on the mock and for the real Antigravity, each pair started
@@ -22221,13 +22216,6 @@ spaces when another filter changes. Four tests, each failing on main
   - Decide whether an idle text field should shorten a long value
     with an ellipsis. While someone edits it, the field scrolls
     with the caret.
-- **Left by the Clear All button's code review** (Astra 6.2,
-  `/var/tmp/olo-reviews/astra-caa7a86644/astra-review.md`: its 27 were
-  each answered with a test in the change; not confirmed by a further
-  review, the change having had its two). To try by hand when next
-  there: a Deskbar reload within a receipt's eight seconds (its 13);
-  an older notifications service beside a new Deskbar during an
-  upgrade (its 17: Clear is withheld where cards carry no `instance`).
 - **Inbox hover color.** Decide whether to darken the pale
   background behind a button on a white card. The button's icon
   already darkens when the pointer reaches it.
@@ -32041,6 +32029,19 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Deskbar’s Clear All receipt during an upgrade.**~~ After a
+  Deskbar reload, Undo restored the two notifications that Clear All
+  had removed. Without Undo, the receipt expired on its original
+  eight-second timer. Deskbar withheld Clear All on cards in the
+  older service’s format until the cards carried instance IDs.
+- ~~**Emoji Picker lost the keyboard after a click.**~~ Choosing
+  a category or skin tone keeps Search ready for typing. The
+  arrow keys and Page Down move through the grid. Return inserts
+  the selected emoji and Escape closes the picker.
+- ~~**Token Manager left a test folder behind.**~~ The socket
+  test now waits until the account removal reaches the private
+  vault. It verifies that no account or credentials remain.
 
 - ~~**Emoji Picker on later pages.**~~ With the Noto Color Emoji
   font used by Agent Screens, the picker prepared each grid glyph
