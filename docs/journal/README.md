@@ -6,6 +6,38 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### Terminal's Coding Agents page
+
+*10:40*
+
+The screenshot driver opens Coding Agents and checks that the tab group option is visible before saving the picture.
+
+![Terminal's Coding Agents page](2026-12-30/104006-terminal-s-coding-agents-page.png)
+
+### The old Terminal capture
+
+*10:40*
+
+The Terminal scene used to save General as a picture of the coding agent options.
+
+![The old Terminal capture](2026-12-30/104005-the-old-terminal-capture.png)
+
+### Space for Tracker and Quick Look
+
+*10:40*
+
+The sample folder leaves a gap before the poster. Its free space comes from the sample disk.
+
+![Space for Tracker and Quick Look](2026-12-30/104004-space-for-tracker-and-quick-look.png)
+
+### Quick Look covered Reload
+
+*10:40*
+
+The poster covered the right side of the Pictures window, including the last part of the free space label.
+
+![Quick Look covered Reload](2026-12-30/104004-quick-look-covered-reload.png)
+
 ### Viewer keeps the crop while the movie is paused
 
 *10:07*
