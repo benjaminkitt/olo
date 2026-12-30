@@ -58,7 +58,7 @@ fn the_password_box_and_the_keyboard_go_to_the_main_display() {
     let panel_on = |display: (&str, u64)| {
         // (Asked again, each time waiting for its answer, until it says so:
         // the window has no event for what it shows.)
-        while panel_width(&runtime, greeter.0.id(), deadline) != Some(display.1) {
+        while panel_width(&runtime, greeter.0.id(), deadline, 2) != Some(display.1) {
             assert!(Instant::now() < deadline, "the hang guard ended the wait for the password box on {}", display.0);
         }
     };
@@ -99,17 +99,16 @@ fn it_goes_on_while_there_is_no_display() {
             assert!(Instant::now() < deadline, "the hang guard ended the wait for {what}");
         }
     };
-    until("the password box", &|pid| panel_width(&runtime, pid, deadline) == Some(FIRST.1));
+    until("the password box", &|pid| panel_width(&runtime, pid, deadline, 2) == Some(FIRST.1));
 
-    // Every display goes, and every window with them. Another comes: the
-    // password box is on it, and has the keyboard. (Many times over: which
-    // is heard first, the display or its window going, is chance.)
+    // The window can close before or after the display change arrives.
+    // Switch repeatedly and wait for all the windows to close each time.
     desktop.plug(SECOND.0, false);
     for (gone, comes) in [(FIRST, SECOND), (SECOND, FIRST)].into_iter().cycle().take(10) {
         desktop.plug(gone.0, false);
         until("its windows to go", &|pid| windows(&runtime, pid, deadline).is_some_and(|w| w.is_empty()));
         desktop.plug(comes.0, true);
-        until("the password box on the display that came", &|pid| panel_width(&runtime, pid, deadline) == Some(comes.1));
+        until("the password box on the display that came", &|pid| panel_width(&runtime, pid, deadline, 1) == Some(comes.1));
     }
     desktop.type_password("secret");
     assert_eq!(said("the typed password"), Heard::Answer("secret".into()));
@@ -166,8 +165,12 @@ fn windows(runtime: &Path, pid: u32, deadline: Instant) -> Option<Vec<serde_json
 /// The greeter can report the field on its new display before the
 /// compositor gives that window the keyboard. Wait for focus too, or the
 /// first keystrokes can still go to the window the field has left.
-fn panel_width(runtime: &Path, pid: u32, deadline: Instant) -> Option<u64> {
-    let (active, others): (Vec<_>, Vec<_>) = windows(runtime, pid, deadline)?.into_iter().partition(|w| w["active"] == true);
+fn panel_width(runtime: &Path, pid: u32, deadline: Instant, displays: usize) -> Option<u64> {
+    let windows = windows(runtime, pid, deadline)?;
+    if windows.len() != displays {
+        return None;
+    }
+    let (active, others): (Vec<_>, Vec<_>) = windows.into_iter().partition(|w| w["active"] == true);
     let [active] = active.as_slice() else { return None };
     let password = |n: &serde_json::Value| n["role"] == "PasswordInput" && n["name"] == "Password";
     let mut fields = active["nodes"].as_array()?.iter().filter(|n| password(n));

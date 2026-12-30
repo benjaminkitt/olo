@@ -1395,14 +1395,7 @@ fn a_late_quit_never_ends_another_program_of_the_same_app() {
     assert_eq!(checked, ["checked 1", "checked 1"], "a program was ended by another's Quit");
 }
 
-/// app_server's own programs (the lock screen, the screen saver) come
-/// on a connection app_server made, which names app_server itself as
-/// the process at the other end: the notice offers no Quit for one that
-/// doesn't answer, which would have ended app_server, and the desktop
-/// with it.
-#[test]
-#[ignore = "live: olo-lock on a headless app_server"]
-fn a_program_app_server_started_itself_is_never_offered_to_quit() {
+fn start_locked() -> (Server, Acts, i32) {
     let beside = headless::app_server().canonicalize().unwrap().with_file_name("olo-lock");
     let (lock, server) = if let Some(helper) = test_live::helper("olo-lock") {
         assert!(helper.is_file(), "missing {}", helper.display());
@@ -1432,7 +1425,7 @@ fn a_program_app_server_started_itself_is_never_offered_to_quit() {
         assert!(beside.is_file(), "missing olo-lock, run tools/dev/test-changed for this module");
         (beside.canonicalize().unwrap(), Server::start())
     };
-    let mut acts = Acts::follow(&server);
+    let acts = Acts::follow(&server);
     server.ask(Request::Lock);
     // (Its process, by the folder this app_server gave it: started by the
     // time the request is answered.)
@@ -1446,6 +1439,51 @@ fn a_program_app_server_started_itself_is_never_offered_to_quit() {
                 && std::fs::read(format!("/proc/{pid}/environ")).is_ok_and(|env| env.split(|b| *b == 0).any(|v| v == runtime.as_slice()))
         })
         .expect("the lock screen's process");
+    (server, acts, pid)
+}
+
+/// Remote Desktop can remove the local outputs before the remote
+/// display arrives. Lock must keep the original conversation open.
+#[test]
+#[ignore = "live: olo-lock on a headless app_server"]
+fn the_same_lock_screen_returns_after_the_last_display_goes() {
+    use std::io::Read;
+    use std::os::unix::net::UnixStream;
+
+    let (server, _acts, pid) = start_locked();
+    let socket = server.dir.path().join(format!("r/olo-menus-{pid}.sock"));
+    let windows = || -> Option<Vec<serde_json::Value>> {
+        let mut stream = UnixStream::connect(&socket).ok()?;
+        let left = server.deadline.checked_duration_since(Instant::now())?;
+        stream.set_read_timeout(Some(left)).ok()?;
+        stream.write_all(b"{\"tree\":true}\n").ok()?;
+        stream.shutdown(std::net::Shutdown::Write).ok()?;
+        serde_json::from_reader(stream.take(1024 * 1024)).ok()
+    };
+    let wait = |count| loop {
+        assert!(Instant::now() < server.deadline, "waiting for {count} Lock windows");
+        assert!(std::fs::read_link(format!("/proc/{pid}/exe")).is_ok(), "Lock exited during the display change");
+        if windows().is_some_and(|w| w.len() == count) {
+            break;
+        }
+        thread::yield_now();
+    };
+    wait(1);
+    for plugged in [false, true] {
+        server.ask(Request::PlugDisplay { name: "HEADLESS-1".into(), plugged });
+        wait(usize::from(plugged));
+    }
+}
+
+/// app_server's own programs (the lock screen, the screen saver) come
+/// on a connection app_server made, which names app_server itself as
+/// the process at the other end: the notice offers no Quit for one that
+/// doesn't answer, which would have ended app_server, and the desktop
+/// with it.
+#[test]
+#[ignore = "live: olo-lock on a headless app_server"]
+fn a_program_app_server_started_itself_is_never_offered_to_quit() {
+    let (server, mut acts, pid) = start_locked();
     // Dry runs until the lock screen is asked: it answers once it has
     // bound app_server's globals.
     let mut serial = 0;
