@@ -791,14 +791,20 @@ async function job(size, theme) {
         if (c[0] !== want) p.push(`Install's Copy copied ${JSON.stringify(c[0])}, not the commands whole`);
         if (c[1] !== "Copied") p.push(`Install's Copy said “${c[1]}” after a tap, not “Copied”`);
       }
-      await ev("document.querySelector('details.more').open = true; document.querySelector('details.more').scrollIntoView({ block: 'center', behavior: 'instant' })"); await sleep(80);
-      p.push(...await audit("Install, Build it from source"));
+      const headings = ".install-steps details.more > summary";
+      const options = await ev(`[...document.querySelectorAll('${headings}')].map(h => h.textContent)`);
+      if (!options.length) p.push("No install options to open");
+      for (const [i, option] of options.entries()) {
+        await tap(headings, i);
+        if (!await ev(`document.querySelectorAll('${headings}')[${i}].parentElement.open`)) p.push(`A tap didn't open “${option}”`);
+      }
+      p.push(...await audit("Install options"));
       // A listing can scroll inside a frame that fits the page.
       const clipped = await ev(`[...document.querySelectorAll('.code, .install-cmd .term-body')]
         .filter(e => e.scrollWidth > e.clientWidth)
         .map(e => e.innerText.split('\\n')[0] + ' needs ' + e.scrollWidth + ' points in ' + e.clientWidth)`);
       p.push(...clipped);
-      await ev("document.querySelector('details.more').open = false");
+      await ev("document.querySelectorAll('.install-steps details.more').forEach(e => { e.open = false; })");
     });
     if (size.mobile) await run("every control within a finger's reach (44 points, or its look's own size and a reach round it)", async (p) => {
       p.push(...await ev(`${REACH}(${JSON.stringify(FINGER)})`));

@@ -624,7 +624,28 @@ mod tests {
         assert!(text::render_rule_file().len() <= MAX_BYTES, "rendered agy rule file too large: {} bytes > {MAX_BYTES}", text::render_rule_file().len());
 
         // Essential facts present.
-        for needle in ["REX_BLOCK", "olo open", "olo screen", "olo op read", "olo agent", "allowed this host", "olo-rex-bridge", "`rex`"] {
+        for needle in [
+            "REX_BLOCK",
+            "olo open",
+            "olo screen",
+            "olo op read",
+            "olo send",
+            "olo get",
+            "olo notify",
+            "olo clipboard",
+            "olo agent targets --json",
+            "olo agent tell",
+            "rex-agent://",
+            "olo agent start",
+            "olo agent run",
+            "olo agent watch",
+            "allowed this host",
+            "sending host",
+            "Control Rex windows and panes",
+            "--desktop inherit",
+            "olo-rex-bridge",
+            "`rex`",
+        ] {
             assert!(s.contains(needle), "section missing required fact: {needle}");
         }
 

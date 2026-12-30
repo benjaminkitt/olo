@@ -6049,13 +6049,13 @@ mod tests {
         }
 
         fn seed(&self, count: usize) -> Vec<PathBuf> {
-            (0..count)
-                .map(|i| {
-                    let path = save_undo(&self.roots, &self.dir, &self.here(), &self.cancel);
-                    set_undo_modified(&path, SystemTime::UNIX_EPOCH + Duration::from_secs(i as u64 + 60));
-                    path
-                })
-                .collect()
+            (0..count).map(|i| self.seed_one(i)).collect()
+        }
+
+        fn seed_one(&self, i: usize) -> PathBuf {
+            let path = save_undo(&self.roots, &self.dir, &self.here(), &self.cancel);
+            set_undo_modified(&path, SystemTime::UNIX_EPOCH + Duration::from_secs(i as u64 + 60));
+            path
         }
 
         fn import(&self) -> PathBuf {
@@ -6982,19 +6982,25 @@ mod tests {
         std::fs::create_dir_all(folder).unwrap();
         let held = File::open(folder).unwrap();
         held.try_lock().unwrap();
-        let (release, wait) = std::sync::mpsc::channel::<()>();
-        let owner = std::thread::spawn(move || {
-            let signalled = wait.recv_timeout(Duration::from_secs(5)).is_ok();
-            drop(held);
-            signalled
-        });
+        let mut held = Some(held);
+        let mut owner = None;
         let files = Steps(Mutex::new(|step: &str, _: Option<&File>| {
-            if step == "the lock" {
+            if step == "the lock"
+                && let Some(lock) = held.take()
+            {
                 cancel.store(true, Ordering::Relaxed);
+                let (release, wait) = std::sync::mpsc::channel::<()>();
+                let worker = std::thread::spawn(move || {
+                    let signalled = wait.recv_timeout(olo_kit::lint::HANG_GUARD).is_ok();
+                    drop(lock);
+                    signalled
+                });
+                owner = Some((release, worker));
             }
             Ok(())
         }));
         let result = import(&target, &archive, None, &Here { files: &files, ..me }, &|_, _| {}, &cancel);
+        let (release, owner) = owner.expect("the import never reached the busy folder");
         let _ = release.send(());
         assert!(owner.join().unwrap(), "Cancel waited for another program to release the folder");
         assert_eq!(refused(result, "cancelled waiting for the folder"), cancelled_message());
@@ -7602,9 +7608,13 @@ mod tests {
                 }
             });
             let mut at = "the start".to_owned();
+            let mut deadline = std::time::Instant::now() + HANG_GUARD;
             loop {
-                match heard.recv_timeout(HANG_GUARD) {
-                    Ok(step) => at = step,
+                match heard.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now())) {
+                    Ok(step) => {
+                        at = step;
+                        deadline = std::time::Instant::now() + HANG_GUARD;
+                    }
                     Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
                     Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
                         let _ = child.kill();
@@ -7613,7 +7623,7 @@ mod tests {
                     }
                 }
             }
-            let status = child.wait().unwrap();
+            let status = test_child::wait(&mut child, deadline);
             assert!(status.success() && at == "done", "the test's child: {status}, last at {at}");
             return;
         };
@@ -7629,8 +7639,12 @@ mod tests {
             step("done");
             return;
         };
-        step("the undo backups made");
-        let previous = setup.seed(KEEP + 1);
+        let previous: Vec<_> = (0..=KEEP)
+            .map(|i| {
+                step(&format!("saving undo backup {}", i + 1));
+                setup.seed_one(i)
+            })
+            .collect();
         let path = previous[0].clone();
         let replaced = setup.base.path().join("previous");
         PRUNE_HOOK.with_borrow_mut(|hook| {
@@ -9961,14 +9975,23 @@ mod tests {
         // The pool saving: its lock held, its sidecar not there yet.
         let held = pool_lock(&roots, &Disk).expect("the pool's lock");
         let (r, f) = (roots.clone(), base.path().join("locked.olo-backup"));
+        let (attempt, locking) = std::sync::mpsc::channel();
         let exporting = std::thread::spawn(move || {
             let k = Memory::default();
-            export(&r, &f, &Seal::Open, &on(&k, &here("/home/alice", "mac")), &|_, _| {}, &AtomicBool::new(false))
+            let files = Faulty::new(Vec::new()).meanwhile(move |path, n| {
+                if path.is_none() && n == 0 {
+                    let _ = attempt.send(());
+                }
+            });
+            let mut me = on(&k, &here("/home/alice", "mac"));
+            me.files = &files;
+            export(&r, &f, &Seal::Open, &me, &|_, _| {}, &AtomicBool::new(false))
         });
-        std::thread::sleep(std::time::Duration::from_millis(400));
+        let attempted = locking.recv_timeout(olo_kit::lint::HANG_GUARD);
         write_atomic(&roots[0].1.join("pool-later.vault"), b"agy", 0o600).unwrap();
         drop(held);
         let m = exporting.join().unwrap().unwrap();
+        attempted.expect("the export did not reach the pool lock");
         assert!(m.files.iter().any(|f| f.path == "config/pool-later.vault"), "the sidecar the pool's save made missed: {:?}", m.files.iter().map(|f| &f.path).collect::<Vec<_>>());
     }
 

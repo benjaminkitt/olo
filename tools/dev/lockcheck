@@ -27,7 +27,7 @@ scripts are shown a stable compiler (some turn on nightly-only code
 newer than lockbud's nightly when they see one). It builds in
 a target directory of its own under /var/tmp/olo-lockbud (its
 crates are cleaned first: lockbud only sees what it compiles), and
-writes its report to /var/tmp/olo-lockbud/report-<time>.txt as well
+writes its report to /var/tmp/olo-lockbud/report-<time>-<id>.txt as well
 as the screen. Slow (a whole debug build) and noisy: read each finding
 against the code.
 
@@ -36,7 +36,7 @@ Olo's kits a view has one owner, who alone reaches into it
 (`Child::update`), and everyone else sends it a message, taken once
 what's running now is done, so nothing can reach a view that's busy.)
 """
-import json, os, shutil, subprocess, sys, time
+import fcntl, json, os, shutil, subprocess, sys, tempfile, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 NIGHTLY = "nightly-2026-02-07"
@@ -128,13 +128,12 @@ def lockbud(crates):
             cleaned = subprocess.run([*cargo, "clean", "-p", n], cwd=ROOT, env=env, capture_output=True, text=True)
             if cleaned.returncode != 0:
                 sys.exit(f"lockcheck: failed to clean {n} before lockbud analysis:\n{cleaned.stderr.strip()}")
-    report = os.path.join(SCRATCH, time.strftime("report-%Y%m%d-%H%M%S.txt"))
-    os.makedirs(SCRATCH, exist_ok=True)
     # Keep bare cargo here: cargo-lockbud sets RUSTC_WRAPPER=lockbud (via
     # lockbud_face above) and needs to observe fresh compilations directly.
     cmd = [*cargo, "lockbud", "-k", "deadlock", "-l", ",".join(n.replace("-", "_") for n in names)]
     print("+", " ".join(cmd), flush=True)
-    with open(report, "w") as out:
+    with tempfile.NamedTemporaryFile(mode="w", dir=SCRATCH, prefix=time.strftime("report-%Y%m%d-%H%M%S-"), suffix=".txt", delete=False) as out:
+        report = out.name
         p = subprocess.Popen(cmd, cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         for line in p.stdout:
             sys.stdout.write(line)
@@ -156,10 +155,20 @@ def main():
     if mode == "lints":
         sys.exit(lints(crates))
     if mode == "lockbud":
-        if "--install" in args:
-            install()
-            return
-        sys.exit(lockbud(crates))
+        # Installing, cleaning and rebuilding share the same tool and target.
+        os.makedirs(SCRATCH, mode=0o700, exist_ok=True)
+        fd = os.open(SCRATCH, os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                sys.exit(f"lockcheck: {SCRATCH} is in use")
+            if "--install" in args:
+                install()
+                return
+            sys.exit(lockbud(crates))
+        finally:
+            os.close(fd)
     sys.exit(__doc__)
 
 

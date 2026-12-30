@@ -1,11 +1,27 @@
 #!/bin/bash
 # Build a throwaway home directory for testing Tracker and friends:
-#   tools/dev/fixture-home [DIR]   (default /var/tmp/olo-dev/fixture-home)
+#   tools/dev/fixture-home [DIR]   (a new folder by default)
 # then: tsession run NAME HOME=DIR olo-tracker --desktop DIR
 set -e
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
-F=${1:-/var/tmp/olo-dev/fixture-home}
-rm -rf "$F"
+if [ -n "${1:-}" ]; then
+    F=$1
+    mkdir -p -- "$F"
+    exec 9<"$F"
+    flock -n 9 || { echo "fixture-home: $F is in use" >&2; exit 1; }
+    shopt -s dotglob nullglob
+    entries=("$F"/*)
+    if [ -L "$F" ] || [ "${#entries[@]}" -ne 0 ]; then
+        echo "fixture-home: choose a new or empty directory ($F)" >&2
+        exit 1
+    fi
+else
+    base=$(realpath -m -- "${TMPDIR:-/var/tmp}")
+    case "$base" in /tmp|/tmp/*) base=/var/tmp ;; esac
+    F=$(mktemp -d -- "$base/olo-fixture-home.XXXXXXXX")
+    trap 'rm -rf -- "$F"' EXIT
+fi
+F=$(realpath -- "$F")
 mkdir -p "$F"/{Desktop/Projects,Documents/Reports,Pictures,Music,Downloads,src/tabula}
 cd "$F"
 echo hello > notes.txt
@@ -41,5 +57,6 @@ echo x > "Documents/Quarterly report with a very long name.txt"
 echo y > Desktop/todo.txt
 ln -s Documents docs-link
 owner=$(stat -c %U "$ROOT")
-[ "$(id -u)" = 0 ] && chown -R "$owner:" "$F" "$(dirname "$F")" 2>/dev/null || true
+[ "$(id -u)" = 0 ] && chown -R "$owner:" "$F" 2>/dev/null || true
+trap - EXIT
 echo "$F"

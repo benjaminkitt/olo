@@ -18,7 +18,7 @@
 # Needs the two images (fedora-host/, ubuntu-host/: `sudo docker build -f
 # Containerfile -t olo-rig-fedora44 .` and `olo-rig-ubuntu2604`) and the
 # helper built with `move` (`tools/dev/dev-build -p olo-rex-link --features move`).
-# Scratch in $REX_SLOW_DIR (/var/tmp/olo-rex-slow by default); the
+# Scratch in $REX_SLOW_DIR or a new test folder. The
 # containers and their network are removed with it (--keep: kept till
 # Enter, to look at).
 import base64, os, runpy, shlex, shutil, subprocess, sys

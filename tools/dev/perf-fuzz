@@ -36,7 +36,7 @@ runs just those kinds (drag, resize, shortcuts, arrange, switcher,
 workspaces, open-many, close-some, theme, scale, flood-terminal, type,
 scroll, hints, show-desktop).
 """
-import json, os, random, re, socket, subprocess, sys, threading, time
+import json, os, random, re, runpy, socket, subprocess, sys, threading, time
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 TSESSION = os.path.join(ROOT, "tools", "dev", "tsession")
@@ -67,7 +67,7 @@ def frame_of(w):
 class Fuzz:
     def __init__(self, name, seed, quiet, budgets):
         self.name = name
-        env = json.load(open(os.path.join("/var/tmp/olo-dev", name, "env.json")))
+        env = runpy.run_path(TSESSION)["load_env"](name)
         self.sock = env["OLO_SOCKET"]
         self.display = env["WAYLAND_DISPLAY"]
         self.runtime = env["XDG_RUNTIME_DIR"]
@@ -76,7 +76,7 @@ class Fuzz:
         self.failures, self.history, self.step = [], [], 0
         self.worst = {}
         self.opened = []
-        self.server = self.server_pid()
+        self.server = self.server_pid(env["pid"])
         outs = self.req({"type": "outputs"})["outputs"]
         self.outputs = {o["name"]: (o["position"], o["scale"]) for o in outs}
 
@@ -142,10 +142,9 @@ class Fuzz:
     def spawn(self, app, args=()):
         subprocess.run([TSESSION, "run", self.name, app, *args], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
 
-    def server_pid(self):
+    def server_pid(self, session_pid):
         """app_server: the session's child running olo-app-server."""
-        env = json.load(open(os.path.join("/var/tmp/olo-dev", self.name, "env.json")))
-        todo = [env["pid"]]
+        todo = [session_pid]
         while todo:
             pid = todo.pop()
             try:

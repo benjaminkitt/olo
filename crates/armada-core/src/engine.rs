@@ -979,6 +979,8 @@ struct ClaudeRestore {
     prompt_seen: OnceLock<()>,
     busy_seen: OnceLock<()>,
     idle_watch: Mutex<Option<ClaudeWatch>>,
+    // A Stop between idle readings starts at the previous settled prompt.
+    quiet_stop: bool,
 }
 
 // A prompt or partial row alone has no step yet. A real busy screen
@@ -1042,6 +1044,31 @@ impl ClaudePrompt {
     }
 }
 
+impl RunMarks {
+    /// Claude can finish between two readings of the same idle prompt.
+    /// Keep the last saved file position until this answer is on disk.
+    fn claude_stopped_at_prompt(&mut self, pty_id: &str, session: &str) {
+        let Some(last) = &self.claude_prompt else { return };
+        if !self.hooked || !self.at_rest || self.prompt.restore != Restore::None || last.conversation != session || self.prompt.submissions == last.submissions {
+            return;
+        }
+        let pending = ClaudeRestore {
+            pty_id: pty_id.to_owned(),
+            conversation: last.conversation.clone(),
+            file: last.file.clone().map(OnceLock::from).unwrap_or_default(),
+            submissions: last.submissions,
+            previous: OnceLock::from(PreviousTurn::Settled(last.submissions)),
+            quiet_stop: true,
+            // A late assistant row alone belongs to the preceding prompt.
+            // Require a new user row in the saved range before counting.
+            prefix: OnceLock::from(crate::harness::RestorePrefix { complete: last.file.as_ref().map_or(0, |(_, _, end)| *end), ..Default::default() }),
+            hooked: true,
+            ..Default::default()
+        };
+        self.prompt.restore = Restore::Pending(Some(Arc::new(pending)));
+    }
+}
+
 impl ClaudeRestore {
     fn at_restore(eng: &ArmadaEngine, agent: &StoredAgent, pty_id: &str, submissions: u64, last: Option<&ClaudePrompt>, hooked: bool) -> Option<Self> {
         if agent.manifest.cli != CliKind::Claude {
@@ -1095,7 +1122,9 @@ impl ClaudeRestore {
         // The watcher may have counted the turn before Claude wrote
         // the prompt reported by its hook. An earlier reply still belongs
         // to the older request even if its newline came after Restore.
-        let from = if prefix.awaiting > 0 {
+        let from = if self.quiet_stop {
+            RestoreStart::AfterStop
+        } else if prefix.awaiting > 0 {
             RestoreStart::AwaitingPrompts(prefix.awaiting)
         } else if self.previous.get() == Some(&PreviousTurn::Ongoing) && !prefix.started && !prefix.reply.finished {
             RestoreStart::Ongoing
@@ -1695,6 +1724,8 @@ enum PersonsDialog {
     CodexDaemonMenu,
     /// Codex's rate-limit menu after Armada has left the choice to a person.
     CodexRateLimitSwitch,
+    /// Claude Code cannot check an action in auto mode.
+    ClaudeAutoCheck,
     /// Claude Code's menu at its account's usage limit, one of whose choices spends the
     /// account's usage credits.
     ClaudeLimitMenu,
@@ -1730,6 +1761,9 @@ impl PersonsDialog {
                 return Some(PersonsDialog::CodexCommandCenter);
             }
         }
+        if cli == CliKind::Claude && crate::harness::claude_auto_check_unavailable(screen) {
+            return Some(PersonsDialog::ClaudeAutoCheck);
+        }
         if cli == CliKind::Claude && olo_agent_screen::claude_limit_menu(screen).is_some() {
             return Some(PersonsDialog::ClaudeLimitMenu);
         }
@@ -1744,6 +1778,7 @@ impl PersonsDialog {
         match state {
             AgentState::WaitingApproval(b) if b.tool.as_deref() == Some(crate::harness::TRUST_TOOL) => Some(PersonsDialog::Trust { folder: b.command.clone() }),
             AgentState::WaitingQuestion(q) if q.dialog.as_deref() == Some(crate::harness::TRUST_TOOL) => Some(PersonsDialog::Trust { folder: None }),
+            AgentState::WaitingQuestion(q) if q.dialog.as_deref() == Some(olo_armada_proto::CLAUDE_AUTO_CHECK_DIALOG) => Some(PersonsDialog::ClaudeAutoCheck),
             AgentState::WaitingQuestion(q) if q.dialog.as_deref() == Some(olo_armada_proto::FULL_PERMISSIONS_DIALOG) => Some(PersonsDialog::FullPermissions),
             AgentState::WaitingQuestion(q) if q.dialog.as_deref() == Some(olo_armada_proto::CODEX_OPEN_ELSEWHERE_DIALOG) => Some(PersonsDialog::CodexOpenElsewhere),
             AgentState::WaitingQuestion(q) if q.dialog.as_deref() == Some(olo_armada_proto::CODEX_HOOKS_REVIEW_DIALOG) => Some(PersonsDialog::CodexHooksReview),
@@ -1761,6 +1796,7 @@ impl PersonsDialog {
         match self {
             PersonsDialog::Trust { folder: Some(folder) } if !folder.is_empty() => format!("its harness's question whether to trust {folder}"),
             PersonsDialog::Trust { .. } => "its harness's question whether to trust a folder".into(),
+            PersonsDialog::ClaudeAutoCheck => "Claude Code's warning that auto mode can't check actions".into(),
             PersonsDialog::FullPermissions => "Claude Code's warning before it runs with Full Permissions".into(),
             PersonsDialog::CodexOpenElsewhere => "Codex's screen saying its conversation is open in another app".into(),
             PersonsDialog::CodexHooksReview => "Codex's review of hooks new or changed".into(),
@@ -4847,6 +4883,7 @@ impl ArmadaEngine {
                         let mut wait_after = None;
                         let mut earlier = None;
                         let mut record_finished = cli == CliKind::Pi && record_turn_end;
+                        let mut another_short_turn = None;
                         let mut previous_preview = None;
                         let working = matches!(prev_state, AgentState::Working);
                         let idle_screen = matches!(next_state, AgentState::Idle);
@@ -4954,6 +4991,11 @@ impl ArmadaEngine {
                                     }
                                 } else if idle_screen {
                                     if turns.current.finished {
+                                        // Only count the prompt whose answer we are about to save.
+                                        // A second submission can already be in the same read.
+                                        if before.quiet_stop && turns.next_prompt && before.submissions.saturating_add(1) < prompt.submissions {
+                                            another_short_turn = Some(before.submissions + 1);
+                                        }
                                         record_turn_end = true;
                                         record_finished = true;
                                         record_said = turns.current.words;
@@ -5292,7 +5334,7 @@ impl ArmadaEngine {
                                 && !hold_turn_end
                                 && settled_prompt.is_none()
                                 && (read.turn_finished || read.state != AgentState::Idle || read.record.is_some());
-                            let position = if note_prompt { ClaudePrompt::at_prompt(&eng, &look, prompt.submissions, read) } else { None };
+                            let position = if note_prompt { ClaudePrompt::at_prompt(&eng, &look, another_short_turn.unwrap_or(prompt.submissions), read) } else { None };
                             let saved = eng.save_look(look, read)?;
                             // Restore can win during a held turn's save. Remember
                             // that prompt, but leave the new Restore for its own look.
@@ -5609,7 +5651,11 @@ impl ArmadaEngine {
                             let expected = PromptProgress { restore: Restore::None, ..prompt };
                             eng.with_run(&key, |m| {
                                 if same_pty() && m.prompt == expected {
+                                    let next = another_short_turn.map(|_| position.conversation.clone());
                                     m.claude_prompt = Some(Arc::new(position));
+                                    if let Some(session) = next {
+                                        m.claude_stopped_at_prompt(&sess.pty_id, &session);
+                                    }
                                 }
                             });
                         }
@@ -29548,6 +29594,41 @@ exec cat > "$PWD/keys""#;
         assert_eq!(third.join().unwrap(), None, "the hook answered a box answered from its card");
         assert!(view().auto_answer.is_none());
         let _ = ask(&eng, &CallerContext::operator(), Request::AgentStop { tree_id: "site".into(), handle: "b-1".into(), tree_subtree: false });
+    }
+
+    #[test]
+    fn claudes_missing_auto_check_waits_for_a_person_without_pressing_a_key() {
+        let dialog = std::fs::read_to_string(format!("{}/../agent-screen/tests/fixtures/claude-2.1.358-auto-check.txt", env!("CARGO_MANIFEST_DIR"))).unwrap();
+        let (first, _) = crate::harness::classify_screen(CliKind::Claude, &dialog, &AgentState::Working);
+        assert!(matches!(&first, AgentState::WaitingQuestion(q) if q.dialog.is_some() && q.prompt.contains("Auto mode can't check actions")), "{first:?}");
+        // On a short terminal the explanation and keys can extend below the last row.
+        let short = dialog.lines().take(5).collect::<Vec<_>>().join("\n").replace("this session", "this\n  session");
+        assert_eq!(crate::harness::classify_screen(CliKind::Claude, &short, &first).0, first);
+        let later = format!("● Claude showed this warning:\n{dialog}\n{CLAUDE_IDLE}");
+        assert_eq!(crate::harness::classify_screen(CliKind::Claude, &later, &first).0, AgentState::Idle);
+
+        let (eng, dir) = test_engine();
+        let policy = olo_armada_proto::AgentPolicy { auto_approve: true, auto_approve_after_secs: 1, ..Default::default() };
+        let work = with_fake_claude(&eng, &dir, SHOWS, policy, Vec::new());
+        eng.hold_clock();
+        assert!(ask(&eng, &CallerContext::operator(), Request::AgentStart { tree_id: "site".into(), handle: "b-1".into() }).ok);
+        let state = || eng.db.get_agent("site", "b-1").unwrap().state;
+        show(&work, 0, dialog.trim_end());
+        until("Claude's safety check", WATCH_HANG_GUARD_SECS, &|| matches!(state(), AgentState::WaitingQuestion(_)));
+        let AgentState::WaitingQuestion(q) = state() else { panic!("question disappeared") };
+        let lead = agent_caller(&eng, "site", "lead");
+        for request in [
+            Request::SendKey { tree_id: "site".into(), handle: "b-1".into(), key: "enter".into() },
+            Request::AnswerQuestion { tree_id: "site".into(), handle: "b-1".into(), question_id: q.question_id.clone(), answer: "1".into() },
+        ] {
+            let reply = ask(&eng, &lead, request);
+            assert_eq!(reply.error_code.as_deref(), Some("persons_dialog"), "{:?}", reply.error);
+        }
+        eng.turn_clock(10_000);
+        watch_passes(&eng, 1);
+        assert_eq!(state(), AgentState::WaitingQuestion(q));
+        assert_eq!(std::fs::read_to_string(work.join("keys")).unwrap(), "");
+        assert!(ask(&eng, &CallerContext::operator(), Request::AgentStop { tree_id: "site".into(), handle: "b-1".into(), tree_subtree: false }).ok);
     }
 
     /// Auto Approve leaves Codex's Command Center for a person.

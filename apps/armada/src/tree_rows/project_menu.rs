@@ -15,6 +15,13 @@ fn the_german_agent_menu_fits_its_commands_and_keeps_the_status() {
     let window = open_window(WindowOptions::new("Olo Agent Armada", 1060., 680.), |cx| ArmadaApp::with_config(None, ClientConfig::default(), cx));
     let (sent, heard) = mpsc::channel();
     let (width, popup, status, interrupt) = ask(&window, move |app, cx| {
+        let mut menus = app.helm_menus(cx);
+        menus.push(app.integration_actions(olo_kit::menu::Menu::new("Actions")));
+        menu::resolve(&mut menus, false);
+        for (command, label) in [("request.review", "Prüfen …"), ("integrations.edit", "Bearbeiten …"), ("integrations.add", "Server hinzufügen …")] {
+            let action = menus.iter().find_map(|m| m.find_action(command)).unwrap();
+            assert_eq!(action.label.as_str(), label, "{command}");
+        }
         let mut worker = agent("ada", AgentState::Working);
         worker.has_pty = true;
         worker.model = Some("claude-opus-4-6".into());

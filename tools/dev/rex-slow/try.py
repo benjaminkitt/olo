@@ -791,7 +791,7 @@ elif what == "tracker":
         def app_nodes(pid, title_prefix=None):
             s = socklib.socket(socklib.AF_UNIX); s.settimeout(4)
             try:
-                s.connect(f"/run/user/{os.getuid()}/olo-menus-{pid}.sock")
+                s.connect(f"{RUNTIME}/olo-menus-{pid}.sock")
                 s.sendall(b'{"tree":true}\n')
                 t = json.loads(s.makefile().readline() or "[]")
             except (OSError, ValueError):
@@ -815,7 +815,7 @@ elif what == "tracker":
         def app_invoke(pid, cmd):
             s = socklib.socket(socklib.AF_UNIX); s.settimeout(6)
             try:
-                s.connect(f"/run/user/{os.getuid()}/olo-menus-{pid}.sock")
+                s.connect(f"{RUNTIME}/olo-menus-{pid}.sock")
                 s.sendall((json.dumps({"invoke": cmd}) + "\n").encode())
                 return json.loads(s.makefile().readline() or "null")
             except (OSError, ValueError) as e:
@@ -951,10 +951,10 @@ elif what == "run":
         check("denied: exits 126 without running command", d and d.returncode == 126 and "should-not-run" not in d.stdout and "denied" in d.stderr, d and (d.returncode, d.stdout, d.stderr))
 
         # 3. Asked & Allowed -> runs on desktop with --cwd, clean env (no FAR_SECRET_LEAK), exact exit status!
-        cwd_dir = "/var/tmp/olo-rex-slow/run-cwd"
+        cwd_dir = f"{D}/run-cwd"
         os.makedirs(cwd_dir, exist_ok=True)
         def run_allow():
-            res_box["allow"] = far_run_cmd(f"run --cwd {cwd_dir} -- sh -c 'pwd; echo leak=${{FAR_SECRET_LEAK:-clean}}; echo err_line >&2; exit 7'")
+            res_box["allow"] = far_run_cmd(f"run --cwd {shlex.quote(cwd_dir)} -- sh -c 'pwd; echo leak=${{FAR_SECRET_LEAK:-clean}}; echo err_line >&2; exit 7'")
         t = threading.Thread(target=run_allow, daemon=True); t.start()
         click_alert_btn(r, "Allow")
         t.join(timeout=15)
@@ -966,10 +966,10 @@ elif what == "run":
         )
 
         # 4. Long command streamed live & cancelled on SIGINT -> desktop child dies cleanly!
-        marker = "/var/tmp/olo-rex-slow/run-cancel-pid"
+        marker = f"{D}/run-cancel-pid"
         if os.path.exists(marker): os.remove(marker)
         proc = subprocess.Popen(
-            ["sh", "-c", f"{olo_cmd} run -- sh -c 'echo $$ > {marker}; echo tick1; sleep 30'"],
+            ["sh", "-c", f"{olo_cmd} run -- sh -c 'echo $$ > \"$1\"; echo tick1; sleep 30' sh {shlex.quote(marker)}"],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
             start_new_session=True,
         )
@@ -1236,7 +1236,7 @@ echo "Installed {name} {version}"
                   {"row": rows().get("Agent sessions"), "s1": (s1 or "")[:120], "same time": same_time, "old one there": os.path.exists(f"{project_there}/s3.jsonl")})
             # A turn added to the 30 MB transcript here: copied again, the host's helper keeping it in step, only the
             # new line goes (written in place there: the same file), not the transcript again.
-            engine = "Rex: sessions copied by the engine" in open(f"/var/tmp/olo-dev/{r.name}/olo-rex.log", errors="replace").read()
+            engine = "Rex: sessions copied by the engine" in open(f"{DESKS}/{r.name}/olo-rex.log", errors="replace").read()
             inode = os.stat(f"{project_there}/s2.jsonl").st_ino
             with open(f"{project_here}/s2.jsonl", "a") as f: f.write(json.dumps({"n": "one more", "text": "y" * 200}) + "\n")
             r.invoke("host.sessions.days:7")
@@ -1535,7 +1535,7 @@ elif what == "quic":
     import re, subprocess
     def run(env, label):
         with Rig("shell", delay=0, far=True, env=["RUST_LOG=info", *env]) as r:
-            log = f"/var/tmp/olo-dev/{r.name}/olo-rex.log"
+            log = f"{DESKS}/{r.name}/olo-rex.log"
             said = lambda: re.sub(r"\x1b\[[0-9;]*m", "", open(log, errors="replace").read())
             linked = r.wait(lambda: next((l for l in said().splitlines() if "link over UDP" in l or "own link (UDP)" in l), None), 25)
             mark = f"quic{int(time.time()) % 100000}"
@@ -1568,7 +1568,7 @@ elif what == "behind":
             elif time.monotonic() - since >= 4.0: break
         shot = r.shot("behind")
         print(f"{rate:,} bytes a second, {lines} lines: the far link was quiet again {since - t0:.1f} s after the flood began ({last['down'] - b0['down']:,} bytes came down); pictured in {shot}", flush=True)
-    said = subprocess.run(["grep", "-a", "-E", "caught up|catching", f"/var/tmp/olo-dev/{r.name}/olo-rex.log"], capture_output=True, text=True).stdout
+    said = subprocess.run(["grep", "-a", "-E", "caught up|catching", f"{DESKS}/{r.name}/olo-rex.log"], capture_output=True, text=True).stdout
     print(re.sub(r"(block|session):[0-9a-f-]+", r"\1:…", re.sub(r"\x1b\[[0-9;]*m", "", said))[-600:] or "(the app said nothing of catching up)")
 elif what == "connect":
     import re

@@ -5066,22 +5066,23 @@ mod tests {
             pane
         });
         let history = history.recv_timeout(olo_kit::lint::HANG_GUARD).unwrap();
-        for (at, error) in [(100, None), (200, Some("window closed".to_owned()))] {
+        for (at, error, failed, ok) in [(100, None, "0", "1"), (200, Some("window closed".to_owned()), "1", "0")] {
             history(HistoryEvent::loaded(vec![history::Action { at, kind: "click".into(), error, ..Default::default() }], true, Arc::default()));
             olo_kit::lint::until_drawn(&window, "replaced action", move |pane, cx| pane.latest_used(cx).is_some_and(|(_, time)| time == at));
+            let result = olo_kit::lint::nodes(&window).into_iter().find(|node| node.role == "ComboBox" && node.name.as_deref() == Some(tr!("Result"))).unwrap();
+            let at = point(px(result.x + result.width / 2.0), px(result.y + result.height / 2.0));
+            for down in [true, false] {
+                olo_kit::lint::drawn(&window, move |cx| cx.headless_clicks(at, olo_kit::MouseButton::Left, down, olo_kit::Modifiers::default(), 1)).recv_timeout(olo_kit::lint::HANG_GUARD).unwrap();
+            }
+            let menu = olo_kit::lint::drawn(&window, olo_kit::menu::shown).expect("Result menu");
+            for (cmd, count) in [("v:failed", failed), ("v:ok", ok)] {
+                let item = menu.find_action(cmd).unwrap_or_else(|| panic!("Missing {cmd} in the Result menu"));
+                assert!(item.keys.is_none(), "A shortcut hides the count for {cmd}");
+                assert_eq!(item.detail.as_ref().map(|detail| detail.prefix.as_str()), Some(count), "{cmd}");
+            }
+            olo_kit::lint::drawn(&window, olo_kit::menu::put_away);
         }
-        let result = olo_kit::lint::nodes(&window).into_iter().find(|node| node.role == "ComboBox" && node.name.as_deref() == Some(tr!("Result"))).unwrap();
-        let at = point(px(result.x + result.width / 2.0), px(result.y + result.height / 2.0));
-        for down in [true, false] {
-            olo_kit::lint::drawn(&window, move |cx| cx.headless_clicks(at, olo_kit::MouseButton::Left, down, olo_kit::Modifiers::default(), 1)).recv_timeout(olo_kit::lint::HANG_GUARD).unwrap();
-        }
-        let menu = olo_kit::lint::drawn(&window, olo_kit::menu::shown).expect("Result menu");
         window.close();
-        for (cmd, count) in [("v:failed", "1"), ("v:ok", "0")] {
-            let item = menu.find_action(cmd).unwrap_or_else(|| panic!("Missing {cmd} in the Result menu"));
-            assert!(item.keys.is_none(), "A shortcut hides the count for {cmd}");
-            assert_eq!(item.detail.as_ref().map(|detail| detail.prefix.as_str()), Some(count), "{cmd}");
-        }
     }
 
     #[test]

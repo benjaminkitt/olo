@@ -1359,8 +1359,21 @@ made-up `/proc`.
 With the desktop on Intel's GPU, `ladybird-gpu` should name a GPU and
 its Intel engines should be busy during the scroll. Check that the
 visible Document keeps reporting `DMA-BUF`. Play a video and check
-that `ladybird-video` uses the same GPU. Both programs can also have
-NVIDIA's device open because Vulkan opens each GPU to list it.
+that `ladybird-video` uses the same GPU. Check which device files open
+at startup and during playback. Engine counters alone cannot show
+whether a driver opened a second card to list the available devices.
+
+When the desktop reports an Intel DRM device with DMA-BUF layouts,
+Browser sets `VK_LOADER_DRIVERS_DISABLE=nvidia_icd.*` for the Ladybird
+worker before its first Vulkan lookup. This skips NVIDIA's standard
+manifests. A device or driver choice in the launch environment, including
+`OLO_RENDER_NODE`, or a Vulkan loader settings file suppresses the filter.
+Browser still keeps driver and layer paths out of the worker environment.
+
+Older loaders can ignore the filter. A renamed manifest or another
+driver probing DRM render nodes can also open the second card.
+Hardware screens still require DMA-BUF frames. If Ladybird cannot
+recover GPU painting, Browser offers Reload.
 
 ## Release a matched set
 

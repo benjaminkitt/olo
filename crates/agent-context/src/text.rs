@@ -46,7 +46,9 @@ There is no screen, browser or keyring of your own here. One command, `olo`, ask
 - Follow the project's rules for delegation. If the project calls for native subagents, use the current harness's subagent tools even in a Rex terminal.
 - For a persistent named agent in Rex, use `olo agent start` with `--name`. Use `olo agent run` for a single prompt in a Rex tab. The person can open the tab and answer the agent. You can manage these tabs with `olo agent watch`, `send`, `approve` and `stop` without a desktop.
 
-The desktop must be connected to list targets or resolve a host in a reference. Listing targets and sending across hosts require “Control Rex windows and panes” for this host. Local child tabs and screens work offline. If a command is refused, tell the person why and don't look for a way round it.
+The desktop accepts only requests the person has allowed this host to make. It must be connected to list targets or verify the host in a reference. To list targets or send a message to another host, the sending host needs “Control Rex windows and panes” in Preferences. A child also needs `--desktop inherit`. The same rules apply to replies. Minders can't use `targets` or `tell`.
+
+Child tabs and screens on this host work offline. Use a bare `block:ID` only for a pane you know is on this Rex server. If a command is refused, tell the person why. Never drop the host from a refused reference or try to bypass a refusal.
 
 Before you use one of these, read its skill instead of guessing at its options: `olo-rex-bridge` (every `olo` command; its file is `~/.claude/skills/olo-rex-bridge/SKILL.md`) and `rex` (the `rex` command: sessions, tabs, panes, running commands, reading terminals; `rex skill show` prints it).
 ";

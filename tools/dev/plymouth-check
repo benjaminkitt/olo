@@ -64,11 +64,12 @@ def initramfs(kver):
     if not os.path.exists(path):
         work = tempfile.mkdtemp(dir=CACHE)
         try:
+            pending = os.path.join(work, "initrd.img")
             subprocess.run(["dracut", "--no-hostonly", "--kver", kver, "-m",
                             "base systemd systemd-initrd dracut-systemd plymouth drm crypt systemd-cryptsetup i18n kernel-modules",
-                            "--add-drivers", "virtio_gpu virtio_blk virtio_pci dm_crypt", "--tmpdir", work, "--force", path + ".part"],
+                            "--add-drivers", "virtio_gpu virtio_blk virtio_pci dm_crypt", "--tmpdir", work, "--force", pending],
                            check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            os.rename(path + ".part", path)
+            os.replace(pending, path)
         finally:
             shutil.rmtree(work, ignore_errors=True)
     return path

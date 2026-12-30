@@ -107,11 +107,22 @@ fn group_of(g: emojis::Group) -> usize {
     }
 }
 
+fn candidates() -> impl Iterator<Item = &'static emojis::Emoji> {
+    emojis::iter().filter(|e| e.skin_tone().is_none_or(|t| t == emojis::SkinTone::Default))
+}
+
+/// The single characters fallback_check will shape. Search the system
+/// fonts for them together before checking each finished glyph.
+pub fn preload_fallbacks() {
+    let chars: Vec<_> = candidates().map(|e| e.as_str()).filter(|s| visible_codepoints(s) == 1).filter_map(|s| s.chars().next()).collect();
+    let font = olo_kit::style::ui_font(olo_kit::FontWeight::NORMAL);
+    olo_kit::text_system().preload_fallbacks(&font, &chars);
+}
+
 /// Every emoji `draws` says the font draws whole (off the UI thread:
 /// ~1,900 shaped).
 pub fn load(draws: impl Fn(&str) -> bool) -> Vec<Emoji> {
-    emojis::iter()
-        .filter(|e| e.skin_tone().is_none_or(|t| t == emojis::SkinTone::Default))
+    candidates()
         .filter_map(|e| {
             let group = group_of(e.group());
             if !draws(e.as_str()) {

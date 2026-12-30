@@ -2,10 +2,27 @@
 //! replacement arguments, which its public shortcut list omits.
 use super::*;
 
+// headless_active posts to the display thread. Its activation can
+// reach the window after the next draw. Standalone Rex routes keys
+// to the selected pane and has no hosted terminal_focus record.
+fn activate_selected_pane(desk: &Desk, pane: &Arc<Mutex<crate::hub::BlockRuntime>>) -> BlockKey {
+    drawn(&desk.window, |cx| cx.headless_active(true));
+    olo_kit::lint::until_drawn(&desk.window, "the selected Rex pane to receive keys", |view: &mut RexWindow, cx| view.window_active && view.focus.is_focused(cx) && view.terminals_shown.get());
+    let key = drawn(&desk.window, |cx| {
+        cx.update_main_view(|view: &mut RexWindow, cx| {
+            assert!(view.focus.is_focused(cx) && view.window_active && view.terminals_shown.get());
+            view.focused_block_key().unwrap()
+        })
+        .unwrap()
+    });
+    assert!(Arc::ptr_eq(pane, &desk.hub.state.lock().unwrap().blocks[&key]));
+    key
+}
+
 #[test]
 fn input_after_new_tab_waits_for_that_tabs_terminal() {
     let Some(desk) = Desk::open("key_input::input_after_new_tab_waits_for_that_tabs_terminal") else { return };
-    select_copy_test_pane(&desk);
+    let initial = select_copy_test_pane(&desk);
     let mut finish = desk.hub.test_tab_creation("work");
     let mut writes = desk.hub.test_terminal_writes("work");
     {
@@ -14,6 +31,7 @@ fn input_after_new_tab_waits_for_that_tabs_terminal() {
         view.active_window_id = Some("W".into());
         view.windows[0].focused_block_id = Some("B".into());
     }
+    activate_selected_pane(&desk, &initial);
     let publish = |window: &str, block: &str, ready: bool| {
         let mut st = desk.hub.state.lock().unwrap();
         let mut pane = crate::hub::BlockRuntime::new(80, 24, &st.active_theme());
@@ -153,17 +171,7 @@ fn a_kitty_program_in_the_selected_rex_pane_gets_the_unbound_terminal_chord() {
     let Some(desk) = Desk::open("key_input::a_kitty_program_in_the_selected_rex_pane_gets_the_unbound_terminal_chord") else { return };
     let block = select_copy_test_pane(&desk);
     block.lock().unwrap().terminal.vt_write(b"\x1b[>11u");
-    drawn(&desk.window, |cx| cx.headless_active(true));
-    // Only a hosted workspace uses terminal_focus. Standalone Rex
-    // routes a key to the active window's selected terminal.
-    let key = drawn(&desk.window, |cx| {
-        cx.update_main_view(|view: &mut RexWindow, cx| {
-            assert!(view.focus.is_focused(cx) && view.window_active && view.terminals_shown.get());
-            view.focused_block_key().unwrap()
-        })
-        .unwrap()
-    });
-    assert!(Arc::ptr_eq(&block, &desk.hub.state.lock().unwrap().blocks[&key]));
+    let key = activate_selected_pane(&desk, &block);
     let mut writes = desk.hub.test_terminal_writes(&key.host_key);
     let mut missing = Vec::new();
     for platform in Platform::ALL {
@@ -205,8 +213,7 @@ fn a_rex_kitty_press_ends_on_focus_loss_and_never_moves_to_the_next_pane() {
     olo_kit_base::keys::set(&olo_protocol::KeyboardProfile::builtin(olo_protocol::Platform::Mac));
     let original = select_copy_test_pane(&desk);
     original.lock().unwrap().terminal.vt_write(b"\x1b[>11u");
-    drawn(&desk.window, |cx| cx.headless_active(true));
-    let key = drawn(&desk.window, |cx| cx.update_main_view(|v: &mut RexWindow, _| v.focused_block_key().unwrap()).unwrap());
+    let key = activate_selected_pane(&desk, &original);
     let mut writes = desk.hub.test_terminal_writes(&key.host_key);
     let event = |step: &'static str| {
         drawn(&desk.window, move |cx| {

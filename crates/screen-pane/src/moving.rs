@@ -1277,8 +1277,16 @@ mod tests {
             });
             assert!(matches!(requests.as_slice(), [Request::ListWindows, Request::ListWindows, Request::ListWindows, Request::MoveToWorkspace { id: 101, .. }]));
             let failures = &report.went[0].not_placed;
-            assert_eq!((failures[0].window, failures[0].confirmed_absent, failures[0].why.as_str()), (101, false, "compositor closed connection without replying"));
-            assert_eq!((failures[1].window, failures[1].confirmed_absent, failures[1].why.as_str()), (102, true, "window is no longer on the desktop"));
+            assert_eq!((failures[0].window, failures[0].confirmed_absent), (101, false));
+            assert_eq!((failures[1].window, failures[1].confirmed_absent), (102, true));
+            let wire = serde_json::to_value(&report.went[0]).unwrap();
+            assert_eq!(
+                wire["not_placed"],
+                json!([
+                    {"window": 101, "why": "compositor closed connection without replying"},
+                    {"window": 102, "why": "window is no longer on the desktop"}
+                ])
+            );
             let alert = crate::pane::give_result_alert(Some("Workspace 2"), Ok(report)).unwrap();
             let heading = tr!("The windows didn’t reach {}. They are on your desktop.", "Workspace 2");
             let reason = tr!("{} isn’t answering.", tr!("Window Server"));

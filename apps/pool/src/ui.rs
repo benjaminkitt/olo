@@ -1727,6 +1727,22 @@ impl Hub {
                 }
                 // (A newer sign-in for its account is its: nothing said.)
                 Ok(None) => return discard(&dir),
+                // While the account is busy or another copy starts, keep
+                // the private folder in the handover and retry this exact read.
+                Err(wait @ (ChangeError::HandingOver | ChangeError::Claiming(_))) if dir.is_some() => {
+                    let retry = proxy.clone();
+                    let resume = move || match confirmation {
+                        Some(ask) => retry.send(Msg::ReplaceConfirmed(Box::new(read), ask)),
+                        None => retry.send(Msg::SignedIn(Read { resumed: true, ..read })),
+                    };
+                    if let ChangeError::Claiming(id) = &wait {
+                        if !shared.resume_sign_in_after_claim(id, resume) {
+                            proxy.send(Msg::Taken(Taken { op, target, outcome: Err(wait.to_string()) }));
+                        }
+                        return;
+                    }
+                    return shared.resume_sign_in_on_failed_upgrade(resume);
+                }
                 Err(ChangeError::Confirm(ask)) if confirmation.is_none() && window.is_some() => {
                     let id = ask.account.clone();
                     if !ops.lock().unwrap().may_take(op, &id) {
@@ -6405,6 +6421,105 @@ mod tests {
         std::fs::remove_file(&folder).unwrap();
         shared.keep(Duration::from_secs(75)).unwrap();
         assert!(store().read().unwrap().never_credits);
+    }
+
+    // A retry of an unanswered request is renewing the old sign-in.
+    // Keep the newly read Terminal sign-in until the provider answers.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_carried_sign_in_waits_while_an_unanswered_reset_renews() {
+        use olo_token_pool::{
+            model::{Credential, ResetCredit},
+            store::Saved,
+            upstream::Upstreams,
+        };
+        let within = Duration::from_secs(15);
+        let scratch = Scratch::new("carried-reset-");
+        let dir = scratch.sign_in("work");
+        let file = dir.join(".credentials.json");
+        std::fs::write(&file, r#"{"claudeAiOauth":{"accessToken":"fixture","refreshToken":"fixture-next"}}"#).unwrap();
+        std::fs::write(dir.join(".claude.json"), r#"{"oauthAccount":{"emailAddress":"work@example.invalid","organizationUuid":"same"}}"#).unwrap();
+        let mut row = Account::new("work".into(), "Work".into(), Provider::Claude);
+        row.email = Some("work@example.invalid".into());
+        row.org = Some("same".into());
+        let pending = ("grant".to_owned(), "request".to_owned());
+        row.redeeming = Some(pending.clone());
+        row.credits.push(ResetCredit { id: "grant".into(), remaining: 1, usable: true, ..Default::default() });
+        let mut saved = Saved::default();
+        saved.accounts.push(row);
+        saved.credentials.insert("work".into(), Credential { access: "before".into(), refresh: Some("before-r".into()), expires_at: Some(now() - 1), account_id: None });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let shared = Shared::new(saved, None, Upstreams::fake(&format!("http://{}", listener.local_addr().unwrap())), || {});
+        shared.set_runtime(tokio::runtime::Handle::current());
+        let mut claim = Box::pin(shared.redeem("work"));
+        let (connection, _) = tokio::select! {
+            _ = &mut claim => panic!("the reset ended before renewal"),
+            r = tokio::time::timeout(within, listener.accept()) => r.expect("no renewal").unwrap(),
+        };
+        let (proxy, messages) = listening();
+        let mut hub = Hub::new(shared.clone(), 0, proxy);
+        hub.open = Arc::new(Open { root: Some(scratch.0.path().to_owned()), ..Open::default() });
+        hub.resume_beneath(vec![carried(&dir, "work", true)], hub.open.root(), None);
+        hub.handle(messages.recv_timeout(within).expect("no carried sign-in"));
+        let (done, wait) = std::sync::mpsc::channel();
+        hub.adopt_tx.send(Box::new(move || done.send(()).unwrap())).unwrap();
+        wait.recv_timeout(within).expect("the sign-in worker stopped");
+        assert!(file.is_file(), "a pending reset deleted the new sign-in before it was saved");
+
+        // The reset is unanswered. The same account can still sign in.
+        drop(connection);
+        assert!(tokio::time::timeout(within, claim).await.expect("renewal did not end").is_err());
+        hub.handle(messages.recv_timeout(within).expect("the sign-in did not resume"));
+        hub.handle(messages.recv_timeout(within).expect("the sign-in did not finish"));
+        let saved = shared.snapshot().saved;
+        assert_eq!(saved.accounts.len(), 1);
+        assert!(saved.accounts[0].separate);
+        assert_eq!(saved.accounts[0].redeeming.as_ref(), Some(&pending));
+        assert!(!file.exists());
+    }
+
+    // An older copy handed us a sign-in already read in Terminal. Its
+    // only copy is still in the private folder when the next upgrade
+    // finishes its last save but has yet to collect the window state.
+    #[test]
+    fn a_carried_sign_in_survives_the_last_save_before_the_next_upgrade() {
+        let scratch = Scratch::new("carried-sign-in");
+        let dir = scratch.sign_in("work");
+        let file = dir.join(".credentials.json");
+        std::fs::write(&file, r#"{"claudeAiOauth":{"accessToken":"fixture","refreshToken":"fixture-next"}}"#).unwrap();
+        let (proxy, messages) = listening();
+        let mut hub = a_hub(proxy);
+        hub.open = Arc::new(Open { root: Some(scratch.0.path().to_owned()), ..Open::default() });
+        let mut row = Account::new("work".into(), "Work".into(), Provider::Claude);
+        row.login = 1;
+        hub.shared.pool.lock().unwrap().saved.accounts.push(row);
+        let before = carried(&dir, "work", true);
+        hub.resume_beneath(vec![before.clone()], hub.open.root(), None);
+        let within = Duration::from_secs(15);
+        let read = messages.recv_timeout(within).expect("the carried sign-in was never read");
+        assert!(matches!(read.downcast_ref::<Msg>(), Some(Msg::SignedIn(read)) if read.found.is_ok()));
+
+        let saving = save_for_copy(&hub.shared, within).unwrap();
+        hub.handle(read);
+        // Let the worker finish trying to save this sign-in before
+        // handing over the private folder to the following copy.
+        let (done, wait) = std::sync::mpsc::channel();
+        hub.adopt_tx.send(Box::new(move || done.send(()).unwrap())).unwrap();
+        wait.recv_timeout(within).expect("the sign-in worker stopped");
+
+        let state: serde_json::Value = serde_json::from_str(&hub.open.freeze().0).unwrap();
+        assert!(file.is_file(), "a temporary refusal deleted the only copy of the sign-in");
+        assert_eq!(state["signins"], serde_json::json!([before.to_json()]));
+
+        // If the new program fails to start, the running copy still
+        // owns the private folder. Save the sign-in before deleting it.
+        hub.open.thaw();
+        drop(saving);
+        hub.handle(messages.recv_timeout(within).expect("the sign-in did not resume"));
+        hub.handle(messages.recv_timeout(within).expect("the resumed sign-in was never saved"));
+        let state = hub.shared.snapshot();
+        assert_eq!(state.saved.accounts.len(), 1);
+        assert!(state.account("work").unwrap().separate);
+        assert!(!file.exists());
     }
 
     #[test]

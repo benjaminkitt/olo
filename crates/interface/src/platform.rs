@@ -995,6 +995,7 @@ pub(crate) trait PlatformTextSystem: Send + Sync {
     /// holding the text system while it reads), so the first text in a
     /// face only the system has doesn't wait for it.
     fn preload_system_fonts(&self) {}
+    fn preload_fallbacks(&self, _primary: FontId, _chars: &[char]) {}
     fn all_font_names(&self) -> Vec<String>;
     fn monospaced_font_names(&self) -> Vec<String>;
     fn monospaced_font_styles(&self, family: &str) -> Result<crate::FontFamilyStyles>;

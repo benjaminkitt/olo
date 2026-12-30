@@ -11666,6 +11666,7 @@ fn account_hold_line(hold: &olo_armada_proto::AccountHold) -> String {
 fn question_label(dialog: &str) -> Option<&'static str> {
     Some(match dialog {
         olo_armada_proto::FOLDER_TRUST_TOOL => olo_kit::tr!("Asks to trust its folder"),
+        olo_armada_proto::CLAUDE_AUTO_CHECK_DIALOG => olo_kit::tr!("Answer in Terminal"),
         olo_armada_proto::FULL_PERMISSIONS_DIALOG => olo_kit::tr!("Asks to accept Full Permissions"),
         olo_armada_proto::CODEX_OPEN_ELSEWHERE_DIALOG => olo_kit::tr!("Open in another app: press R"),
         olo_armada_proto::CODEX_HOOKS_REVIEW_DIALOG => olo_kit::tr!("Asks to review new hooks"),
@@ -12457,6 +12458,10 @@ mod tree_rows {
         });
         assert_eq!(listed(&window).1, None, "a job gone is still chosen");
         assert!(says(&window, "No Job Chosen"));
+        // The last listing can still show a running job after a disconnect.
+        press(&window, "Row", "build");
+        let cancel = nodes(&window).into_iter().find(|n| n.role == "Button" && n.name.as_deref() == Some("Cancel Job…")).unwrap();
+        assert!(!cancel.enabled, "Cancel Job offered with no host");
         window.close();
 
         // Only a connected Jobs page can ask for cancellation. Keep the
@@ -12476,6 +12481,7 @@ mod tree_rows {
         press_key(&window, "enter");
         finished();
         assert!(!says(&window, "Cancel the job build?"), "Return left the question open");
+        assert_eq!(ask(&window, |app, _| (app.pending_confirm.is_some(), app.toast.clone())), (false, None), "Return canceled the job");
         assert!(cancelled().is_empty(), "Return cancelled a job");
 
         press(&window, "Button", "Cancel Job…");
@@ -16303,14 +16309,16 @@ mod tree_rows {
             ]
         }))
         .unwrap();
+        // The host ends each countdown with a push. Keep it live through the test’s own wait.
+        let left_ms = WAIT.as_millis() as u64;
         let mut counting = b3_agent("a");
         counting.state = AgentState::WaitingApproval(boxed);
         counting.auto_approve = true;
         counting.updated_at = 1;
-        counting.auto_answer = Some(olo_armada_proto::AutoAnswer { approval_id: "ap1".into(), request: Some(5), words: "Bash: cargo test".into(), yes: true, left_ms: 8_000 });
+        counting.auto_answer = Some(olo_armada_proto::AutoAnswer { approval_id: "ap1".into(), request: Some(5), words: "Bash: cargo test".into(), yes: true, left_ms });
         let mut held = counting.clone();
         (held.state, held.updated_at) = (AgentState::Working, 2);
-        held.auto_answer = Some(olo_armada_proto::AutoAnswer { approval_id: String::new(), request: Some(7), words: "Bash: make deploy-everything".into(), yes: true, left_ms: 8_000 });
+        held.auto_answer = Some(olo_armada_proto::AutoAnswer { approval_id: String::new(), request: Some(7), words: "Bash: make deploy-everything".into(), yes: true, left_ms });
         let mut done = counting.clone();
         (done.state, done.auto_answer, done.updated_at) = (AgentState::Working, None, 3);
         *listed.lock().unwrap() = Some(vec![counting.clone()]);

@@ -6491,10 +6491,12 @@ their host's"):
      socket by the one and its registry by the other: it came up on the
      live socket over an empty folder. **State is found from the home**
      now, and another home has another socket (`wire::Paths`).
-  5. Nothing in a test session kept Rex from the account's own Rex
-     server and service. **Every `tsession` now has `REX_SERVER_SOCKET`
-     at a socket nothing listens on and `OLO_REX_AGENTS_DIR` in its own
-     folder**; a test that needs a server gives its own to `run`.
+  5. A test could inherit the account's Rex server. The `rex`
+     command reads `REX_SERVER` and Olo reads `REX_SERVER_SOCKET`.
+     `tsession` sets both to a private address and keeps
+     `OLO_REX_AGENTS_DIR` in its own folder. To use a test server,
+     pass its socket path to `tsession run` as `REX_SERVER_SOCKET`.
+     `tools/dev/test-tsession-home` checks both clients’ settings.
   Put right by retiring the wrong service and asking once through the
   installed helper from the real environment (`~/.local/share/olo/
   rex-link/olo-rex-link-ID-ARCH agent retire`, then `… agent list`):
@@ -6936,8 +6938,9 @@ their host's"):
   `tui.py` stands in for the programs people type into (`box`: as
   Claude Code draws, the cursor hidden and a caret in reverse video,
   the whole of it redrawn in a synchronized update; `line`: as agy and
-  Codex draw, the terminal's own cursor in a composer). Its files are
-  under `REX_SLOW_DIR` (`/var/tmp/olo-rex-slow`). To freeze the link,
+  Codex draw, the terminal's own cursor in a composer). The rig prints
+  its new folder for pictures and logs. Set `REX_SLOW_DIR` to choose
+  the folder yourself. To freeze the link,
   stop the proxy it started (`os.killpg(r.procs[1].pid, SIGSTOP)`,
   then `SIGCONT`): its pid, never a name.
 - **Rigs run at once**: each with its own `REX_SLOW_DIR` and
@@ -6947,10 +6950,10 @@ their host's"):
   written as one job per look and scale (`script.py win-dark-1.75`)
   takes all its pictures in the time of one: fourteen in 13 s, seven
   minutes one after another (2026-11-24, on the dev server).
-- **A test session's apps read their settings from the session's own
-  folder**, `/var/tmp/olo-dev/NAME/config/olo/…`, not from the `--home`
-  given: a `rex.json` written under the home was never read, and two
-  runs meant to differ by a setting were the same run.
+- **A test session's apps read settings from the session folder.**
+  The slow-link rig reads `DESKS/NAME/config/olo/rex.json`, where
+  `DESKS` comes from `tsession-paths`. Two runs once used the same
+  settings because the script wrote the second file under `--home`.
 - **A script's children must not hold its output.** A server started
   with `Popen(..., start_new_session=True)` and the script's own
   stdout keeps a pipe the script is read through open after the script

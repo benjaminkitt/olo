@@ -22,6 +22,7 @@
 //! `codex exec`, and once more with its sign-in due for renewal.
 
 use std::{
+    borrow::Cow,
     collections::HashMap,
     io::{Read, Write},
     os::{
@@ -132,6 +133,9 @@ pub struct Capture {
     /// The installed client when it was captured (`Installed::stamp`).
     pub installed: String,
     pub account: String,
+    /// Which sign-in supplied the account ID. Older captures lack this field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub login: Option<i64>,
     pub at: i64,
     pub requests: Vec<Sent>,
     /// The account's own id as its client names it (Claude's
@@ -147,6 +151,28 @@ pub struct Capture {
 }
 
 impl Capture {
+    pub(crate) fn matches_login(&self, id: &str, provider: Provider, login: i64) -> bool {
+        self.provider == provider
+            && self.account == id
+            && match self.login {
+                Some(recorded) => recorded == login,
+                // A capture time in seconds can rule an old file out, but
+                // cannot prove which sign-in a retiring copy recorded.
+                None => self.at.saturating_add(1).saturating_mul(1000) > login,
+            }
+    }
+
+    pub(crate) fn for_login(mut self, id: &str, provider: Provider, login: i64) -> Option<Self> {
+        if !self.matches_login(id, provider, login) {
+            return None;
+        }
+        // Keep the older request templates until the client runs again.
+        if self.login.is_none() {
+            self.account_uuid = None;
+        }
+        Some(self)
+    }
+
     /// The last request it sent to `host` with `method` on `path` (its
     /// query aside), from the runs in `runs`' order of preference.
     pub fn find(&self, host: &str, method: &str, path: &str, runs: &[&str]) -> Option<&Sent> {
@@ -185,10 +211,25 @@ pub fn load_from(p: &Path) -> Option<Capture> {
 /// removed for a fit one written since (Astra's second review, 2026-11-28,
 /// #41: the reader said none, and none was kept, with a fit one there).
 fn load_tried(p: &Path, again: u32) -> Option<Capture> {
-    use std::{io::Read as _, os::unix::fs::OpenOptionsExt as _};
     // (Read with the captures' lock shared: never one found missing as an
     // unfit one is moved aside and a fit one back, `captures_lock`.)
     let shared = captures_lock(p, false);
+    let (file, read, c) = read_locked(p)?;
+    if let Some(s) = c.requests.iter().find(|s| !templated(s)) {
+        tracing::warn!("pool: {}’s capture of {} carries a sign-in as it is: removed, to be captured again", c.provider.client(), s.host);
+        drop(shared);
+        let replaced = remove_read(p, &read);
+        drop(file);
+        // (A fit one there now, written since: that one.)
+        return if replaced && again > 0 { load_tried(p, again - 1) } else { None };
+    }
+    Some(c)
+}
+
+// The caller holds the captures lock. A writer must not try to take
+// another lock while checking what the preceding copy just saved.
+fn read_locked(p: &Path) -> Option<(std::fs::File, std::fs::Metadata, Capture)> {
+    use std::{io::Read as _, os::unix::fs::OpenOptionsExt as _};
     let file = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW).open(p).ok()?;
     let read = file.metadata().ok()?;
     if !read.is_file() || read.len() > MAX_CAPTURE {
@@ -203,15 +244,7 @@ fn load_tried(p: &Path, again: u32) -> Option<Capture> {
         return None;
     }
     let c: Capture = serde_json::from_slice(&bytes).ok()?;
-    if let Some(s) = c.requests.iter().find(|s| !templated(s)) {
-        tracing::warn!("pool: {}’s capture of {} carries a sign-in as it is: removed, to be captured again", c.provider.client(), s.host);
-        drop(shared);
-        let replaced = remove_read(p, &read);
-        drop(file);
-        // (A fit one there now, written since: that one.)
-        return if replaced && again > 0 { load_tried(p, again - 1) } else { None };
-    }
-    Some(c)
+    Some((file, read, c))
 }
 
 /// The captures' lock, beside them: shared to read one, alone to write or
@@ -311,16 +344,39 @@ pub fn save(c: &Capture) -> Result<(), String> {
 /// [`save`] at `p`. Never one that carries a sign-in as it is
 /// ([`templated`]): that's refused, and nothing is written.
 pub fn save_to(p: &Path, c: &Capture) -> Result<(), String> {
+    write_capture(p, Cow::Borrowed(c)).map(drop)
+}
+
+/// Use the same capture in the running copy and on the next start.
+pub(crate) fn save_current(c: Capture) -> Result<Capture, String> {
+    write_capture(&path(&c.account), Cow::Owned(c)).map(Cow::into_owned)
+}
+
+fn write_capture<'a>(p: &Path, mut c: Cow<'a, Capture>) -> Result<Cow<'a, Capture>, String> {
     if let Some(s) = c.requests.iter().find(|s| !templated(s)) {
         return Err(format!("what {} sent to {} carries a sign-in that isn’t a placeholder: not kept", c.provider.client(), s.host));
     }
     if let Some(dir) = p.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
-    let text = serde_json::to_vec_pretty(c).map_err(|e| e.to_string())?;
-    // (Alone: never as an unfit one is moved aside and back, #41.)
     let _alone = captures_lock(p, true);
-    crate::store::write_private(p, &text).map_err(|e| e.to_string())
+    // Both copies can start with an empty cache. Recheck the file
+    // under the writer lock before a usage-only capture replaces it.
+    if c.provider == Provider::Claude
+        && c.account_uuid.is_none()
+        && c.login.is_some()
+        && let Some((_, _, old)) = read_locked(p)
+        && old.login == c.login
+        && old.provider == c.provider
+        && old.account == c.account
+        && old.requests.iter().all(templated)
+        && let Some(id) = old.account_uuid
+    {
+        c.to_mut().account_uuid = Some(id);
+    }
+    let text = serde_json::to_vec_pretty(&*c).map_err(|e| e.to_string())?;
+    crate::store::write_private(p, &text).map_err(|e| e.to_string())?;
+    Ok(c)
 }
 
 /// Whether what `s` carries of a sign-in is placeholders only, each filled
@@ -1777,7 +1833,7 @@ pub fn capture(account: &Account, cred: &Credential, progress: &dyn Fn(&str)) ->
             said.push(what);
         }
     }
-    Ok(Capture { provider: p, version: client.version, installed: client.stamp, account: account.id.clone(), at: now(), requests: sent, account_uuid, hellos })
+    Ok(Capture { provider: p, version: client.version, installed: client.stamp, account: account.id.clone(), login: Some(account.login), at: now(), requests: sent, account_uuid, hellos })
 }
 
 /// Remove all saved per-account captures and any leftover capture sandboxes
@@ -2286,6 +2342,7 @@ mod tests {
             account: "acc-a".into(),
             at: 1_764_300_000,
             requests: vec![sent("Bearer {{access_token}}"), sent(authorization)],
+            login: None,
             account_uuid: None,
             hellos: vec![],
         };
@@ -2401,6 +2458,7 @@ mod tests {
                 schemes: vec![],
                 passed_on: false,
             }],
+            login: None,
             account_uuid: None,
             hellos: vec![],
         };

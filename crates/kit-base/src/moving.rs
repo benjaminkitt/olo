@@ -247,37 +247,37 @@ mod tests {
         let root = PathBuf::from(format!("/proc/self/fd/{}", directory.as_raw_fd()));
         let silent_path = root.join("olo-wlproxy-1.sock");
         let healthy_path = root.join("olo-wlproxy-2.sock");
-        let _silent = UnixListener::bind(&silent_path).unwrap();
+        let silent = UnixListener::bind(&silent_path).unwrap();
         let healthy = UnixListener::bind(&healthy_path).unwrap();
-        healthy.set_nonblocking(true).unwrap();
         let here = Path::new("/fixture/kit launch");
+        let deadline = Instant::now() + Duration::from_secs(75);
+        let receive = |listener: &UnixListener, expected: &str| {
+            let mut poll = libc::pollfd { fd: listener.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+            loop {
+                let left = deadline.saturating_duration_since(Instant::now());
+                // SAFETY: poll has one writable entry and the listener stays open.
+                let n = unsafe { libc::poll(&mut poll, 1, left.as_millis() as i32) };
+                if n < 0 && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
+                    continue;
+                }
+                assert_eq!(n, 1, "waiting for {expected}");
+                break;
+            }
+            let connection = listener.accept().unwrap().0;
+            connection.set_read_timeout(Some(deadline.saturating_duration_since(Instant::now()))).unwrap();
+            let mut line = String::new();
+            BufReader::new(&connection).read_line(&mut line).unwrap();
+            assert_eq!(line, expected);
+            connection
+        };
         std::thread::scope(|scope| {
             let server = scope.spawn(|| {
-                let deadline = Instant::now() + Duration::from_secs(2);
-                while Instant::now() < deadline {
-                    let mut connection = match healthy.accept() {
-                        Ok((stream, _)) => stream,
-                        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                            std::thread::sleep(Duration::from_millis(5));
-                            continue;
-                        }
-                        Err(error) => panic!("{error}"),
-                    };
-                    connection.set_read_timeout(Some(Duration::from_millis(500))).unwrap();
-                    let mut line = String::new();
-                    BufReader::new(&connection).read_line(&mut line).unwrap();
-                    if line == "where-v4 42\n" {
-                        connection.write_all(b"error: unknown request\n").unwrap();
-                    } else {
-                        assert_eq!(line, "where 42\n");
-                        writeln!(connection, "ok {}", here.display()).unwrap();
-                        return true;
-                    }
-                }
-                false
+                drop(receive(&silent, "where-v4 42\n"));
+                receive(&healthy, "where-v4 42\n").write_all(b"error: unknown request\n").unwrap();
+                writeln!(receive(&healthy, "where 42\n"), "ok {}", here.display()).unwrap();
             });
-            assert_eq!(opens_on(42, here, Instant::now() + Duration::from_millis(500), [silent_path, healthy_path]), Some(true));
-            assert!(server.join().unwrap());
+            assert_eq!(opens_on(42, here, deadline, [silent_path, healthy_path]), Some(true));
+            server.join().unwrap();
         });
     }
 

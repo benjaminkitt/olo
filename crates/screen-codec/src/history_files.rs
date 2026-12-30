@@ -1091,8 +1091,10 @@ mod tests {
             (r#"{"at":10,"kind":"fill","outcome":"future_refusal"}"#, Some(10)),
             (r#"{"at":10,"ms":3}"#, Some(13)),
             (r#"{"at":10,"ms":3,"kind":"click","args":[4]}"#, Some(13)),
+            // An empty placeholder is skipped. A real action at zero
+            // must stay distinct from the empty history confirmation.
             (r#"{"at":0,"ms":0,"kind":"oversized","args":[]}"#, None),
-            (r#"{"at":0,"ms":0,"kind":"oversized","args":["actual"]}"#, Some(0)),
+            (r#"{"at":0,"ms":0,"kind":"oversized","args":["actual"]}"#, Some(1)),
         ] {
             std::fs::write(&path, row).unwrap();
             let file = File::open(&path).unwrap();

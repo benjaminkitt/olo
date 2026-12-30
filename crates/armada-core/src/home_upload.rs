@@ -1934,19 +1934,37 @@ pub(super) mod tests {
         fs::read_dir("/proc/self/fd").unwrap().flatten().filter(written).count()
     }
 
-    /// A program that is being started, with all this process has open, until the pipe's writer
-    /// is written to.
-    pub(in super::super) fn being_started() -> (io::PipeWriter, std::thread::JoinHandle<io::Result<std::process::ExitStatus>>) {
+    /// Hold a program between fork and exec, with the daemon's files still open.
+    pub(in super::super) fn being_started() -> (impl Drop + Send, std::thread::JoinHandle<io::Result<std::process::ExitStatus>>) {
         use std::os::unix::process::CommandExt as _;
-        let ((mut copied, copy), (gate, runs)) = (io::pipe().unwrap(), io::pipe().unwrap());
+        struct Hold(UnixStream);
+        impl Drop for Hold {
+            fn drop(&mut self) {
+                // The child inherited this end too. Closing our copy alone would leave it waiting.
+                let _ = self.0.shutdown(Shutdown::Write);
+            }
+        }
+        let (ready, gate) = UnixStream::pair().unwrap();
+        ready.set_read_timeout(Some(HANG_GUARD)).unwrap();
+        gate.set_read_timeout(Some(HANG_GUARD)).unwrap();
+        let mut hold = Hold(ready);
         let starting = std::thread::spawn(move || {
             let mut program = olo_armada_proto::fds::command("/bin/true");
-            // SAFETY: between fork and exec, system calls alone.
-            unsafe { program.pre_exec(move || (&copy).write_all(&[1]).and_then(|()| (&gate).read_exact(&mut [0]))) };
+            // SAFETY: the child uses only read and write on the captured socket and a stack byte.
+            unsafe {
+                program.pre_exec(move || {
+                    let fd = gate.as_raw_fd();
+                    let mut byte = [1u8];
+                    if libc::write(fd, byte.as_ptr().cast(), 1) != 1 || libc::read(fd, byte.as_mut_ptr().cast(), 1) != 0 {
+                        return Err(io::Error::last_os_error());
+                    }
+                    Ok(())
+                });
+            }
             program.status()
         });
-        copied.read_exact(&mut [0]).unwrap();
-        (runs, starting)
+        hold.0.read_exact(&mut [0]).expect("the child reached the pre-exec hold");
+        (hold, starting)
     }
 
     /// Tracker's Empty Trash of a Trash, in the midst of it: its turn, and what was in the Trash in a
@@ -2769,11 +2787,11 @@ pub(super) mod tests {
         let dest = Home::open(&engine.home_dir).unwrap().find(INBOX, true).unwrap();
         let mut record = Recovery::start(&engine, &dest).unwrap();
         record.add(&stage(&dest, &wire::Kind::File { size: 3, executable: 0 }).unwrap()).unwrap();
-        let (mut runs, starting) = being_started();
+        let (hold, starting) = being_started();
         drop(record);
         recover(&engine);
         let left = names(&engine.home_dir.join(INBOX));
-        runs.write_all(&[1]).unwrap();
+        drop(hold);
         starting.join().unwrap().unwrap();
         assert_eq!(left, [""; 0]);
     }

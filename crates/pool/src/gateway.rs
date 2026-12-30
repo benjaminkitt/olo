@@ -60,6 +60,10 @@ impl std::fmt::Debug for ResetConfirmation {
 pub enum ChangeError {
     Refused(String),
     Confirm(ResetConfirmation),
+    /// A separate sign-in still belongs to the copy that resumes work.
+    HandingOver,
+    /// A reset still has this account in use.
+    Claiming(String),
     /// The receiver changed its accounts and could still save them.
     TransferUncertain,
 }
@@ -74,6 +78,8 @@ impl std::fmt::Display for ChangeError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Refused(why) => f.write_str(why),
+            Self::HandingOver => f.write_str(STOPPING),
+            Self::Claiming(_) => f.write_str(/* words */ "Token Manager is claiming a reset credit for this account. Try again when it’s done."),
             Self::Confirm(_) => f.write_str(/* words */ "This account has an unanswered reset request. Confirm before discarding it."),
             Self::TransferUncertain => f.write_str(/* words */ "Saving Token Manager’s accounts is taking longer than it should."),
         }
@@ -301,10 +307,11 @@ impl Pool {
 
     // Renewal and network retries can outlast a change of account, a pause
     // or another request's refusal. Check the same limits as the picker
-    // before sending with the sign-in we obtained.
-    fn can_dispatch(&self, id: &str, identity: u64, provider: Provider, family: &str, paid: bool) -> bool {
+    // before sending with the sign-in we obtained. A new login on
+    // the same account also needs its own request body and cookies.
+    fn can_dispatch(&self, id: &str, identity: u64, login: i64, provider: Provider, family: &str, paid: bool) -> bool {
         self.identity(id) == identity
-            && self.account(id).is_some_and(|a| {
+            && self.account(id).filter(|a| a.login == login).is_some_and(|a| {
                 if paid { !self.saved.never_credits && schedule::paid_for(a, provider, family, now(), self.usable(a)) } else { schedule::eligible(a, provider, family, now(), self.usable(a)) }
             })
     }
@@ -360,6 +367,7 @@ struct Writes {
     active: usize,
     finishing: bool,
     closed: bool,
+    resume_sign_ins: Vec<Box<dyn FnOnce() + Send>>,
     // The pipe can close before the reader finishes its last record.
     predecessor: Option<std::thread::JoinHandle<()>>,
 }
@@ -406,7 +414,15 @@ impl Drop for LastSave {
                 let _ = self.shared.save.send(Save::Now);
             }
         }
+        let pending = std::mem::take(&mut writes.resume_sign_ins);
         self.shared.idle.notify_all();
+        drop(writes);
+        drop(pool);
+        if !self.shared.drain.retired() {
+            for resume in pending {
+                resume();
+            }
+        }
     }
 }
 
@@ -1115,15 +1131,15 @@ impl Shared {
         let installed: Vec<(Provider, String)> = Provider::SERVED.into_iter().filter_map(|p| crate::capture::installed(p).map(|i| (p, i.stamp))).collect();
         // (The accounts at a glance under the lock; their captures read
         // after, with nothing held.)
-        let accounts: Vec<(String, Provider)> = {
+        let accounts: Vec<_> = {
             let p = self.pool.lock().unwrap();
-            p.saved.accounts.iter().filter(|a| a.enabled && a.signed_out.is_none() && p.usable(a)).map(|a| (a.id.clone(), a.provider)).collect()
+            p.saved.accounts.iter().filter(|a| a.enabled && a.signed_out.is_none() && p.usable(a)).map(|a| (a.id.clone(), a.provider, a.login)).collect()
         };
         accounts
             .into_iter()
-            .filter(|(id, provider)| {
-                let Some((_, stamp)) = installed.iter().find(|(p, _)| p == provider) else { return false };
-                all || self.capture_of(id).is_none_or(|c| c.installed != *stamp)
+            .filter_map(|(id, provider, login)| {
+                let (_, stamp) = installed.iter().find(|(p, _)| *p == provider)?;
+                (all || self.capture_of(&id, provider, login).is_none_or(|c| c.login.is_none() || c.installed != *stamp)).then_some((id, provider))
             })
             .collect()
     }
@@ -1192,15 +1208,16 @@ impl Shared {
                                 tracing::info!("pool: discarded {} capture after account {} changed", provider.client(), journal_account(&id));
                                 continue;
                             }
-                            match crate::capture::save(&c) {
-                                Ok(()) => {
+                            let Some(c) = s.prepare_capture(&id, c) else { continue };
+                            match crate::capture::save_current(c) {
+                                Ok(c) => {
                                     tracing::info!("pool: captured {} for account {} ({} requests, {:.0?})", provider.client(), journal_account(&id), c.requests.len(), began.elapsed());
                                     match provider {
                                         Provider::Claude => crate::upstream::refresh_claude_version(),
                                         Provider::Antigravity => crate::upstream::refresh_agy_version(),
                                         Provider::Codex => {}
                                     }
-                                    s.keep_capture(&id, c);
+                                    s.publish_capture(&id, c);
                                     // Re-read quota and reset credits right away with the new capture
                                     // instead of waiting up to CREDITS_EVERY (30 min).
                                     s.credits_due.lock().unwrap().remove(&id);
@@ -1235,18 +1252,38 @@ impl Shared {
     /// the pool's own requests for it are made from, when its client was
     /// captured (`capture`).
     pub fn like(&self, id: &str) -> Option<crate::likeness::Like> {
-        let (org, email) = {
+        let (org, email, provider, login) = {
             let p = self.pool.lock().unwrap();
-            let a = p.saved.accounts.iter().find(|a| a.id == id)?;
-            (a.org.clone(), a.email.clone())
+            let a = p.account(id)?;
+            (a.org.clone(), a.email.clone(), a.provider, a.login)
         };
-        let capture = self.capture_of(id)?;
+        let capture = self.capture_of(id, provider, login)?;
         Some(crate::likeness::Like { capture, org, email, jar: self.jar(id) })
     }
 
-    /// Account `id`'s capture `c`, kept for its requests from now (the
-    /// capture's own, once saved; a test's, never saved).
+    /// A usage-only capture lacks the ID sent in a model request. Keep
+    /// it only from a capture made for this row and this sign-in.
+    fn prepare_capture(&self, id: &str, c: crate::capture::Capture) -> Option<crate::capture::Capture> {
+        let (provider, login) = {
+            let p = self.pool.lock().unwrap();
+            let a = p.account(id)?;
+            (a.provider, a.login)
+        };
+        let mut c = c.for_login(id, provider, login)?;
+        if provider == Provider::Claude && c.login.is_some() && c.account_uuid.is_none() {
+            c.account_uuid = self.capture_of(id, provider, login).and_then(|old| old.account_uuid.clone());
+        }
+        Some(c)
+    }
+
+    /// Install a capture in memory without writing to disk.
     pub fn keep_capture(&self, id: &str, c: crate::capture::Capture) {
+        if let Some(c) = self.prepare_capture(id, c) {
+            self.publish_capture(id, c);
+        }
+    }
+
+    fn publish_capture(&self, id: &str, c: crate::capture::Capture) {
         self.captures.lock().unwrap().insert(id.to_owned(), Some(Arc::new(c)));
         self.bump_sync_gen(id);
     }
@@ -1279,15 +1316,16 @@ impl Shared {
 
     /// Account `id`'s capture: read from its file the first time it's
     /// asked for, kept after (the pool keeps it current as it makes one).
-    fn capture_of(&self, id: &str) -> Option<Arc<crate::capture::Capture>> {
+    fn capture_of(&self, id: &str, provider: Provider, login: i64) -> Option<Arc<crate::capture::Capture>> {
+        let matches = |c: &Arc<crate::capture::Capture>| c.matches_login(id, provider, login);
         if let Some(c) = self.captures.lock().unwrap().get(id) {
-            return c.clone();
+            return c.clone().filter(matches);
         }
         if !self.capture_disk {
             return None;
         }
-        let c = crate::capture::load(id).map(Arc::new);
-        self.captures.lock().unwrap().entry(id.to_owned()).or_insert(c).clone()
+        let c = crate::capture::load(id).and_then(|c| c.for_login(id, provider, login)).map(Arc::new);
+        self.captures.lock().unwrap().entry(id.to_owned()).or_insert(c).clone().filter(matches)
     }
 
     /// What was kept of account `id`'s client goes (it left the pool, or
@@ -1584,6 +1622,31 @@ impl Shared {
         self.take_sign_in_confirmed(target, new, credential, said, None, newest).map_err(|why| why.to_string())
     }
 
+    /// Wait for this account’s reset to finish without holding the
+    /// sign-in worker or the window. The normal sign-in checks run again.
+    pub fn resume_sign_in_after_claim(&self, id: &str, resume: impl FnOnce() + Send + 'static) -> bool {
+        let lock = self.lock_for(&format!("redeem:{id}"));
+        self.spawn(async move {
+            drop(lock.lock().await);
+            resume();
+        })
+    }
+
+    /// A sign-in finished after the last save. If the upgrade fails,
+    /// let this copy try again. The launch may already have finished.
+    pub fn resume_sign_in_on_failed_upgrade(&self, resume: impl FnOnce() + Send + 'static) {
+        let mut writes = self.writes.lock().unwrap();
+        if self.drain.retired() {
+            return;
+        }
+        if writes.closed {
+            writes.resume_sign_ins.push(Box::new(resume));
+        } else {
+            drop(writes);
+            resume();
+        }
+    }
+
     pub fn take_sign_in_confirmed(
         self: &Arc<Self>,
         target: Option<&str>,
@@ -1594,7 +1657,7 @@ impl Shared {
         newest: impl FnOnce(&str) -> bool,
     ) -> Result<Option<(String, String, bool)>, ChangeError> {
         let _work = crate::ownership::admit(new.provider)?;
-        let _edit = self.editing()?;
+        let _edit = self.editing().map_err(|_| ChangeError::HandingOver)?;
         let taken = {
             let mut p = self.pool.lock().unwrap();
             if !p.loaded {
@@ -1793,9 +1856,9 @@ impl Shared {
 
     /// Keep a claim on its original account until the provider replies.
     /// An unanswered claim on disk alone must not block signing in again.
-    fn can_replace(&self, p: &Pool, id: &str) -> Result<(), String> {
+    fn can_replace(&self, p: &Pool, id: &str) -> Result<(), ChangeError> {
         if p.account(id).is_some_and(|a| a.redeeming.is_some()) && self.lock_for(&format!("redeem:{id}")).try_lock().is_err() {
-            return Err(/* words */ "Token Manager is claiming a reset credit for this account. Try again when it’s done.".into());
+            return Err(ChangeError::Claiming(id.to_owned()));
         }
         Ok(())
     }
@@ -1897,7 +1960,7 @@ impl Shared {
         let shared_file = if self.drain.shares_store() { tokio::task::block_in_place(|| self.store_lock_and_adopt(id)).map_err(Failure::Other)? } else { None };
         let renewed_there = shared_file.as_ref().is_some_and(|(_, adopted)| *adopted);
         // Someone else may have refreshed it while we waited.
-        let current = {
+        let (current, login) = {
             let mut p = self.pool.lock().unwrap();
             let current = p.saved.credentials.get(id).cloned().ok_or_else(|| Failure::Refused("No sign-in".into()))?;
             // (Just taken in and not in the vault yet: never renewed until
@@ -1906,7 +1969,7 @@ impl Shared {
                 p.deferred.insert(id.to_owned());
                 return Err(Failure::Other(/* words */ "Its sign-in isn’t saved yet.".into()));
             }
-            current
+            (current, p.account(id).map_or(0, |a| a.login))
         };
         let due = current.expires_at.is_some_and(|e| e - now() < within);
         // Its sign-in went to another pool: never used or renewed here
@@ -1930,7 +1993,7 @@ impl Shared {
                     // renewal was written over it). Carried to a keeper
                     // as it was: this renewal, for this request, and
                     // nothing written here (the keeper's now).
-                    match since(&p, id, &current, None) {
+                    match since(&p, id, &current, login) {
                         Since::Held => {}
                         Since::Newer(newer) => return Ok(newer),
                         Since::Moved if p.account(id).is_some() => return Ok(c),
@@ -1951,7 +2014,6 @@ impl Shared {
                     // in anew or renewed there since, is left as it is;
                     // Neon's and Astra's second reviews, 2026-11-28, #4 and
                     // #10/#11.)
-                    let login = self.pool.lock().unwrap().account(id).map_or(0, |a| a.login);
                     let written = blocking(|| -> Result<bool, String> {
                         let _held = if shared_file.is_none() { self.store_lock()? } else { None };
                         match self.store.lock().unwrap().as_ref() {
@@ -1977,14 +2039,14 @@ impl Shared {
             // (Refused: signed out, unless it was signed in again meanwhile:
             // the old sign-in's refusal says nothing of the new one; or
             // carried to a keeper, whose it is to say.)
-            Err(Failure::Refused(why)) => match self.signed_out_if_still(id, &why, &current) {
+            Err(Failure::Refused(why)) => match self.signed_out_if_still(id, &why, &current, login) {
                 Some(newer) => Ok(newer),
                 None => Err(Failure::Refused(why)),
             },
             // Not refused: the old one may still do, if it's still the
             // account's (never another's sign-in for a request).
             Err(e) => {
-                let since = since(&self.pool.lock().unwrap(), id, &current, None);
+                let since = since(&self.pool.lock().unwrap(), id, &current, login);
                 match since {
                     Since::Newer(newer) => Ok(newer),
                     Since::Held if refused.is_none() && current.expires_at.is_none_or(|t| t > now()) => {
@@ -2141,10 +2203,10 @@ impl Shared {
     /// here) refused, if that's still its sign-in; else left as it is:
     /// the newer sign-in it has now, if it was signed in again meanwhile
     /// (none if it was removed, or carried to a keeper).
-    fn signed_out_if_still(&self, id: &str, why: &str, started: &Credential) -> Option<Credential> {
+    fn signed_out_if_still(&self, id: &str, why: &str, started: &Credential, login: i64) -> Option<Credential> {
         {
             let mut p = self.pool.lock().unwrap();
-            match since(&p, id, started, None) {
+            match since(&p, id, started, login) {
                 Since::Held => {}
                 Since::Newer(newer) => return Some(newer),
                 Since::Moved => return None,
@@ -4303,9 +4365,9 @@ pub async fn serve_host(
             } else {
                 p.pick(provider, &family, sticky.as_deref(), &tried, &[])
             }
-            .map(|a| (a.id.clone(), a.name.clone()));
+            .map(|a| (a.id.clone(), a.name.clone(), a.login));
             match pick {
-                Some((id, name)) => {
+                Some((id, name, login)) => {
                     p.sticky.insert((provider, family.clone()), id.clone());
                     *p.in_flight.entry(id.clone()).or_default() += 1;
                     p.next_open += 1;
@@ -4313,7 +4375,7 @@ pub async fn serve_host(
                     let o = Open { id: open, account: name.clone(), account_id: id.clone(), provider, model: model.clone(), client: client.clone(), started: now_ms(), paid: on_credits };
                     p.open.push(o);
                     let (revision, identity) = (p.reset_revision(&id), p.identity(&id));
-                    Ok((id, name, open, revision, identity))
+                    Ok((id, name, open, revision, identity, login))
                 }
                 None => {
                     if !p.loaded {
@@ -4329,7 +4391,7 @@ pub async fn serve_host(
                 }
             }
         };
-        let (id, name, open, mut revision, identity) = match chosen {
+        let (id, name, open, mut revision, identity, login) = match chosen {
             Ok(c) => {
                 // (Its use, bookkeeping: saved with the next, or soon.)
                 s.noted();
@@ -4488,7 +4550,7 @@ pub async fn serve_host(
             let still;
             (revision, still, sent_kept_on) = {
                 let p = s.pool.lock().unwrap();
-                (p.reset_revision(&id), p.can_dispatch(&id, identity, provider, &family, on_credits), p.account(&id).and_then(|a| a.kept_on.clone()))
+                (p.reset_revision(&id), p.can_dispatch(&id, identity, login, provider, &family, on_credits), p.account(&id).and_then(|a| a.kept_on.clone()))
             };
             if !still {
                 moved = true;
@@ -4773,7 +4835,7 @@ pub async fn serve_host(
             // (Signed in again, or carried, while it was answered: the
             // refusal was of the sign-in it was sent with, not of the
             // account's now; Astra's review, 2026-11-28.)
-            let refused_still = status == StatusCode::UNAUTHORIZED && still_holds(&p, &id, &cred, sent_kept_on.as_deref());
+            let refused_still = status == StatusCode::UNAUTHORIZED && p.account(&id).is_some_and(|a| a.login == login) && still_holds(&p, &id, &cred, sent_kept_on.as_deref());
             if let Some(a) = p.account_mut(&id) {
                 if current {
                     a.merge_windows(windows);
@@ -4862,11 +4924,11 @@ pub async fn serve_socket(s: Arc<Shared>, path: String, query: Option<String>, h
         let chosen = {
             let mut p = s.pool.lock().unwrap();
             let sticky = p.sticky.get(&(provider, family.clone())).cloned();
-            match p.pick(provider, &family, sticky.as_deref(), &tried, &[]).map(|a| (a.id.clone(), a.name.clone())) {
-                Some((id, name)) => {
+            match p.pick(provider, &family, sticky.as_deref(), &tried, &[]).map(|a| (a.id.clone(), a.name.clone(), a.login)) {
+                Some((id, name, login)) => {
                     p.sticky.insert((provider, family.clone()), id.clone());
                     let (revision, identity) = (p.reset_revision(&id), p.identity(&id));
-                    Ok((id, name, revision, identity))
+                    Ok((id, name, revision, identity, login))
                 }
                 None => {
                     if !p.loaded {
@@ -4881,7 +4943,7 @@ pub async fn serve_socket(s: Arc<Shared>, path: String, query: Option<String>, h
                 }
             }
         };
-        let (id, name, mut revision, identity) = match chosen {
+        let (id, name, mut revision, identity, login) = match chosen {
             Ok(c) => c,
             Err((any, retry)) => {
                 if any
@@ -4930,7 +4992,7 @@ pub async fn serve_socket(s: Arc<Shared>, path: String, query: Option<String>, h
             let still;
             (revision, still) = {
                 let p = s.pool.lock().unwrap();
-                (p.reset_revision(&id), p.can_dispatch(&id, identity, provider, &family, false))
+                (p.reset_revision(&id), p.can_dispatch(&id, identity, login, provider, &family, false))
             };
             if !still {
                 moved = true;
@@ -5004,7 +5066,7 @@ pub async fn serve_socket(s: Arc<Shared>, path: String, query: Option<String>, h
         {
             let mut p = s.pool.lock().unwrap();
             let current = p.still(&id, revision, identity);
-            let same_signin = p.saved.credentials.get(&id).is_some_and(|current| current.access == cred.access);
+            let same_signin = p.account(&id).is_some_and(|a| a.login == login) && still_holds(&p, &id, &cred, None);
             if status == StatusCode::UNAUTHORIZED && !same_signin {
                 continue;
             }
@@ -6640,14 +6702,12 @@ fn reauth_locked(p: &mut Pool, id: &str, credential: Credential, discard: bool, 
     Some(Reauthed { name, prev_keeper: prev, another: !same })
 }
 
-/// What a renewal or a keeper's loan begun with `started` (kept where
-/// `kept_on`) finds of account `id` as it ends (`still_holds`).
+/// What became of the local sign-in while the provider was renewing it.
 #[derive(Debug, PartialEq)]
 pub(crate) enum Since {
     /// Its sign-in as it was: what's renewed or lent is kept.
     Held,
-    /// Signed in again meanwhile (another access token): that one,
-    /// never the old one's renewal, refusal or loan.
+    /// A later sign-in or renewal took its place.
     Newer(Credential),
     /// Removed, or its sign-in carried to another keeper (or back here)
     /// as it was: nothing for it written here, the old token never
@@ -6657,12 +6717,15 @@ pub(crate) enum Since {
     Moved,
 }
 
-pub(crate) fn since(p: &Pool, id: &str, started: &Credential, kept_on: Option<&str>) -> Since {
-    if still_holds(p, id, started, kept_on) {
+fn since(p: &Pool, id: &str, started: &Credential, login: i64) -> Since {
+    let Some(row) = p.account(id).filter(|a| a.kept_on.is_none()) else { return Since::Moved };
+    // A new workspace can use the same token pair. The login tells it
+    // apart from a correction to the same sign-in or a discovered project.
+    if row.login == login && still_holds(p, id, started, None) {
         return Since::Held;
     }
     match p.saved.credentials.get(id) {
-        Some(c) if p.account(id).is_some() && c.access != started.access => Since::Newer(c.clone()),
+        Some(c) if row.login != login || c.access != started.access => Since::Newer(c.clone()),
         _ => Since::Moved,
     }
 }
@@ -7528,6 +7591,33 @@ mod tests {
         format!("HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len())
     }
 
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_earlier_renewal_cannot_undo_the_workspace_chosen_during_reimport() {
+        let prior = Credential { access: "local".into(), refresh: Some("local-r".into()), expires_at: Some(now() - 5), account_id: Some("first".into()) };
+        let imported = Credential { account_id: Some("second".into()), ..prior.clone() };
+        let mut row = Account::new("work".into(), "Work".into(), Provider::Codex);
+        row.email = Some("work@example.invalid".into());
+        row.login = 1;
+        let mut saved = Saved::default();
+        saved.accounts.push(row.clone());
+        saved.credentials.insert(row.id.clone(), prior);
+        let renewed = r#"{"access_token":"renewed","refresh_token":"rotated","expires_in":3600}"#;
+        for reply in [http_answer("200 OK", renewed), http_answer("400 Bad Request", "{}")] {
+            let (url, asked, go) = held_endpoint(reply);
+            let shared = Shared::new(saved.clone(), None, Upstreams::fake(&url), || {});
+            let renewing = shared.clone();
+            let pending = tokio::spawn(async move { renewing.renewed("work", Provider::Codex).await });
+            tokio::task::block_in_place(|| asked.recv_timeout(Duration::from_secs(10))).expect("the renewal never started");
+            let said = SignedInAs { email: row.email.clone(), ..Default::default() };
+            shared.take_sign_in(Some("work"), row.clone(), imported.clone(), said, |_| true).unwrap().unwrap();
+            go.send(()).unwrap();
+            let _ = pending.await.unwrap();
+            let state = shared.snapshot();
+            assert_eq!(state.saved.credentials["work"].account_id.as_deref(), Some("second"), "the renewal restored the previous workspace");
+            assert!(state.account("work").unwrap().signed_out.is_none(), "the previous workspace signed out the new one");
+        }
+    }
+
     /// A renewal, a refusal or a keeper's loan begun with a sign-in
     /// never lands on the one that replaced it meanwhile (Sign In Again):
     /// the newer stays, signed in, and is what's used. With nothing in
@@ -7710,6 +7800,146 @@ mod tests {
         // (Cookies set for the account stay with it.)
         assert!(!returned("set-cookie") && !returned("transfer-encoding"));
         assert!(returned("anthropic-ratelimit-unified-5h-utilization") && returned("content-encoding") && returned("content-length"));
+    }
+
+    fn claude_sample(s: &Shared, uuid: Option<&str>) -> crate::capture::Capture {
+        crate::capture::Capture {
+            provider: Provider::Claude,
+            version: "0".into(),
+            installed: String::new(),
+            account: "work".into(),
+            at: now(),
+            requests: vec![
+                serde_json::from_value(json!({
+                    "run":"session", "method":"GET", "host":"api.anthropic.com", "target":"/api/oauth/usage", "headers":[]
+                }))
+                .unwrap(),
+            ],
+            login: Some(s.pool.lock().unwrap().account("work").unwrap().login),
+            account_uuid: uuid.map(str::to_owned),
+            hellos: vec![],
+        }
+    }
+
+    fn captured_pool(url: &str) -> Arc<Shared> {
+        let mut saved = Saved::default();
+        let mut row = Account::new("work".into(), "Work".into(), Provider::Claude);
+        row.email = Some("work@example.invalid".into());
+        row.login = 1;
+        saved.accounts.push(row);
+        saved.credentials.insert("work".into(), Credential { access: "fixture".into(), refresh: None, expires_at: None, account_id: None });
+        Shared::new(saved, None, Upstreams::fake(url), || {})
+    }
+
+    #[test]
+    fn the_current_capture_keeps_its_account_id_after_a_usage_only_read() {
+        let s = captured_pool("http://127.0.0.1:0");
+        let id = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+        s.keep_capture("work", claude_sample(&s, Some(id)));
+        s.keep_capture("work", claude_sample(&s, None));
+        assert_eq!(s.like("work").unwrap().capture.account_uuid.as_deref(), Some(id));
+        let said = SignedInAs { email: Some("other@example.invalid".into()), ..Default::default() };
+        assert!(s.reauth_as("work", Credential { access: "other".into(), refresh: None, expires_at: None, account_id: None }, said).is_some());
+        s.keep_capture("work", claude_sample(&s, None));
+        assert!(s.like("work").unwrap().capture.account_uuid.is_none(), "the earlier sign-in supplied this account’s ID");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_current_capture_supplies_the_id_when_retrying_after_sign_in_again() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let s = captured_pool(&format!("http://{}", listener.local_addr().unwrap()));
+        let (original, replacement) = ("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", "cccccccc-dddd-eeee-ffff-aaaaaaaaaaaa");
+        s.keep_capture("work", claude_sample(&s, Some(original)));
+        let first = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let copy = s.clone();
+        let peer = Router::new().route(
+            "/v1/messages",
+            post(move |body: Bytes| {
+                let (copy, first) = (copy.clone(), first.clone());
+                async move {
+                    // The account signs in again before the first response arrives.
+                    if first.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                        let said = SignedInAs { email: Some("work@example.invalid".into()), ..Default::default() };
+                        assert!(copy.reauth_as("work", Credential { access: "next".into(), refresh: None, expires_at: None, account_id: None }, said).is_some());
+                        copy.keep_capture("work", claude_sample(&copy, Some(replacement)));
+                        return StatusCode::UNAUTHORIZED.into_response();
+                    }
+                    body.into_response()
+                }
+            }),
+        );
+        let server = tokio::spawn(async move { axum::serve(listener, peer).await.unwrap() });
+        let user = json!({"account_uuid":"11111111-2222-3333-4444-555555555555"}).to_string();
+        let body = Bytes::from(json!({"model":"opus", "metadata":{"user_id":user}}).to_string());
+        let req = serve(s, Provider::Claude, "messages".into(), None, Method::POST, HeaderMap::new(), Default::default(), body);
+        let echoed = tokio::time::timeout(Duration::from_secs(15), async {
+            let response = req.await;
+            assert_eq!(response.status(), StatusCode::OK);
+            axum::body::to_bytes(response.into_body(), 4096).await.unwrap()
+        })
+        .await
+        .expect("the private retry did not finish");
+        server.abort();
+        let payload: Value = serde_json::from_slice(&echoed).unwrap();
+        let named: Value = serde_json::from_str(payload["metadata"]["user_id"].as_str().unwrap()).unwrap();
+        assert_eq!(named["account_uuid"], replacement);
+    }
+
+    #[test]
+    fn the_current_capture_accepts_old_templates_without_borrowing_an_unverified_id() {
+        use crate::capture::{load_from, save_to};
+        let dir = crate::test_dir::new("pool-old-capture-");
+        let path = dir.path().join("work.json");
+        let id = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+        let mut raw = json!({
+            "provider": "claude", "version": "1", "installed": "fixture", "account": "work", "at": now(), "account_uuid": id,
+            "requests": [{"run":"session", "method":"GET", "host":"api.anthropic.com", "target":"/api/oauth/usage", "headers":[]}]
+        });
+        let reopen = |file: &Value| {
+            crate::store::write_private(&path, &serde_json::to_vec(file).unwrap()).unwrap();
+            let s = captured_pool("http://127.0.0.1:0");
+            s.keep_capture("work", load_from(&path).unwrap());
+            s.like("work").map(|l| l.capture)
+        };
+        let old = reopen(&raw).expect("an older client’s usage template was lost");
+        assert_eq!(old.requests[0].target, "/api/oauth/usage");
+        assert!(old.account_uuid.is_none(), "the old file did not identify the sign-in");
+        raw["login"] = json!(2);
+        assert!(reopen(&raw).is_none(), "accepted another sign-in on this row");
+        raw["login"] = json!(1);
+        raw["account"] = json!("other");
+        assert!(reopen(&raw).is_none(), "another row reused the same login number");
+        raw["account"] = json!("work");
+        raw["provider"] = json!("codex");
+        assert!(reopen(&raw).is_none(), "accepted a different provider’s capture");
+        raw["provider"] = json!("claude");
+        let current = reopen(&raw).unwrap();
+        save_to(&path, &current).unwrap();
+        let next = captured_pool("http://127.0.0.1:0");
+        next.keep_capture("work", load_from(&path).unwrap());
+        assert_eq!(next.like("work").unwrap().capture.account_uuid.as_deref(), Some(id));
+    }
+
+    #[test]
+    fn the_current_capture_survives_a_late_usage_only_save_from_the_other_copy() {
+        use crate::capture::{load_from, save_to};
+        let dir = crate::test_dir::new("pool-capture-overlap-");
+        let path = dir.path().join("work.json");
+        let a = captured_pool("http://127.0.0.1:0");
+        let b = captured_pool("http://127.0.0.1:0");
+        let id = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+        // Both copies began before either had saved a capture.
+        let mut later = claude_sample(&a, None);
+        later.installed = "new-client".into();
+        save_to(&path, &claude_sample(&b, Some(id))).unwrap();
+        save_to(&path, &later).unwrap();
+        let loaded = load_from(&path).unwrap();
+        assert_eq!(loaded.installed, "new-client");
+        assert_eq!(loaded.account_uuid.as_deref(), Some(id), "the other copy lost the ID");
+        // A different login reusing this filename must start over.
+        later.login = Some(2);
+        save_to(&path, &later).unwrap();
+        assert!(load_from(&path).unwrap().account_uuid.is_none());
     }
 
     /// The account's id goes into `metadata.user_id` alone: the same id in

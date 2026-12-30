@@ -167,6 +167,14 @@ impl TextSystem {
         self.platform_text_system.preload_system_fonts();
     }
 
+    /// Look up missing characters together on a worker before laying out
+    /// many short labels. Layout still chooses the faces and shapes the text.
+    pub fn preload_fallbacks(&self, font: &Font, chars: &[char]) {
+        if !chars.is_empty() {
+            self.platform_text_system.preload_fallbacks(self.resolve_font(font), chars);
+        }
+    }
+
     /// Get a list of all available font names from the operating system.
     pub fn all_font_names(&self) -> Vec<String> {
         let mut names = self.platform_text_system.all_font_names();

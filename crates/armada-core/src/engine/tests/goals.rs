@@ -77,6 +77,7 @@ const REPLACE: &str =
 #[test]
 fn native_goal_update_waits_for_the_draft_and_checks_the_replacement() {
     let rig = GoalPty::new(CliKind::Codex, &PROMPT.replace("Ask Codex to do anything", "a draft"));
+    rig.eng.hold_clock();
     let work = rig.dir.join("work");
     std::fs::write(work.join("replacement"), REPLACE).unwrap();
     let result = rig.goal(&rig.lead, serde_json::json!({"op":"update","text":"Count pears"}));
@@ -93,6 +94,7 @@ fn native_goal_update_waits_for_the_draft_and_checks_the_replacement() {
 fn native_goal_set_never_confirms_replacement_or_another_objective() {
     for (op, objective) in [("set", "Count pears"), ("update", "Something else")] {
         let rig = GoalPty::new(CliKind::Codex, PROMPT);
+        rig.eng.hold_clock();
         std::fs::write(rig.dir.join("work/replacement"), REPLACE.replace("Count pears", objective)).unwrap();
         let result = rig.goal(&rig.lead, serde_json::json!({"op":op,"text":"Count pears"}));
         assert!(result.ok, "{:?}", result.error);

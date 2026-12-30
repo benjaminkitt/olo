@@ -6209,34 +6209,39 @@ pub(crate) mod tests {
     fn a_saved_activity_row_opens_its_local_copy_while_reconnecting() {
         use crate::{
             picture_window::saved_io_test,
-            projects::test_host::{WAIT, ask},
+            projects::test_host::{WAIT, ask, drawn_until},
             saving::test_open,
         };
+        let Some(home) = crate::pins::pin_files::tests::in_a_home_of_its_own("activity_tab::tests::a_saved_activity_row_opens_its_local_copy_while_reconnecting") else { return };
         let _lint = olo_kit::lint::Lint::new();
-        let dir = crate::test_dir::TestDir::new("activity-open-reconnecting");
-        let sock = dir.join("files.sock");
-        let gets = serve_activity_host(&sock, |_| Ok(ResponseData::Ok), Default::default(), Default::default());
+        let sock = home.join("files.sock");
+        let remote = b"text only on the host";
+        let gets = serve_activity_host(&sock, |_| Ok(ResponseData::Ok), [("a".into(), remote.to_vec())].into_iter().collect(), Default::default());
         let conn = file_control_conn(sock);
-        let path = dir.join("saved.txt");
+        let path = home.join("saved.txt");
         std::fs::write(&path, b"a").unwrap();
         let opened = test_open::watch(path.clone());
-        let app = file_control_window(vec![file_control_row(1, "a", "a.txt", b"a")], conn.clone(), &Saved::default().writer(), &[("a", &path)]);
+        let app = file_control_window(vec![file_control_row(1, "a", "a.txt", remote)], conn.clone(), &Saved::default().writer(), &[("a", &path)]);
         ask(&app, |app, cx| {
+            app.tab = MainTab::Activity;
+            // Keep the preview's own file request separate from Open.
+            assert!(app.command("preview", cx));
+            assert!(app.activity.split.collapsed());
             app.conn = None;
             app.connecting = true;
-            app.tab = MainTab::Activity;
-            // A visible text preview fetches its own copy when the host returns.
-            app.command("preview", cx);
-            assert!(app.activity.split.collapsed(), "View ▸ Hide Preview failed");
             app.activity_select(1, cx);
             let actions = app.activity_item_menu(Menu::new("Item"), ItemPlace::Bar).entries("olo.armada");
             assert!(actions.entries.iter().any(|row| row.command == "activity.visit" && row.enabled));
             app.activity_message(ActivityMsg::Opened(0), cx);
         });
-        assert!(!opened.recv_timeout(Duration::from_secs(10)).expect("the retained row did not reach the local opener during reconnect"));
+        assert!(!opened.recv_timeout(WAIT).expect("the retained row did not reach the local opener during reconnect"));
 
         std::fs::remove_file(&path).unwrap();
-        let (entered, release) = saved_io_test::hold(path);
+        let folder = save_folder(&ask(&app, |app, _| app.saves_under()));
+        assert!(folder.starts_with(&home));
+        let download = folder.join("a.txt");
+        let opens = [test_open::watch(path.clone()), test_open::watch(download.clone())];
+        let (entered, release) = saved_io_test::hold(path.clone());
         ask(&app, |app, cx| app.activity_message(ActivityMsg::Opened(0), cx));
         entered.recv_timeout(WAIT).unwrap();
         ask(&app, move |app, _| {
@@ -6245,9 +6250,22 @@ pub(crate) mod tests {
         });
         release.send(()).unwrap();
         olo_kit::lint::until_drawn(&app, "the local-only open to report the missing file", |app, _| app.activity_saved_path("a").is_none());
-        assert!(!ask(&app, |app, _| app.activity_save_busy()));
+        let no_save_or_open = || {
+            assert!(ask(&app, |app, _| !app.activity_save_busy() && app.activity_saved_path("a").is_none()));
+            assert!(!path.exists() && !folder.exists());
+            assert!(opens.iter().all(|o| o.try_recv().is_err()), "opened a file after its local copy went away");
+        };
+        no_save_or_open();
         assert!(gets.try_recv().is_err(), "reconnecting granted a host download to a local-only open");
+
+        // Show Preview reads the host's text without saving or opening it.
+        ask(&app, |app, cx| assert!(app.command("preview", cx)));
+        drawn_until(&app, |nodes| nodes.iter().any(|n| n.value.as_deref().is_some_and(|s| s.contains("text only on the host"))).then_some(())).unwrap();
+        assert_eq!(gets.try_iter().collect::<Vec<_>>(), ["a"]);
+        no_save_or_open();
         app.close();
+        test_open::unwatch(&path);
+        test_open::unwatch(&download);
     }
 
     fn preview_fifo(path: &Path) {

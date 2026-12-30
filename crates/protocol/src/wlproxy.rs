@@ -80,20 +80,30 @@ pub fn control_sockets(runtime: &Path) -> io::Result<impl Iterator<Item = PathBu
 /// each connection opens new windows. Divide the remaining wait among the
 /// untried sockets, including their legacy queries.
 pub fn program_locations(pid: u32, sockets: impl IntoIterator<Item = PathBuf>, deadline: Instant) -> impl Iterator<Item = (PathBuf, PathBuf)> {
-    let mut sockets = sockets.into_iter().take_while(|_| Instant::now() < deadline).collect::<Vec<_>>().into_iter();
+    locations(pid, sockets, deadline, Instant::now, request_line_until)
+}
+
+fn locations(
+    pid: u32,
+    sockets: impl IntoIterator<Item = PathBuf>,
+    deadline: Instant,
+    now: impl Fn() -> Instant,
+    request: impl Fn(&Path, &str, Instant) -> io::Result<String>,
+) -> impl Iterator<Item = (PathBuf, PathBuf)> {
+    let mut sockets = sockets.into_iter().take_while(|_| now() < deadline).collect::<Vec<_>>().into_iter();
     let query = format!("where-v4 {pid}");
     let legacy_query = format!("where {pid}");
     std::iter::from_fn(move || {
         while let Some(socket) = sockets.next() {
-            let now = Instant::now();
+            let now = now();
             if now >= deadline {
                 return None;
             }
             let candidates = u32::try_from(sockets.len() + 1).unwrap_or(u32::MAX);
             let attempt_deadline = now + (deadline - now) / candidates;
-            let Ok(reply) = request_line_until(&socket, &query, attempt_deadline) else { continue };
+            let Ok(reply) = request(&socket, &query, attempt_deadline) else { continue };
             let destination = if reply == UNKNOWN_REQUEST {
-                let Ok(reply) = request_line_until(&socket, &legacy_query, attempt_deadline) else { continue };
+                let Ok(reply) = request(&socket, &legacy_query, attempt_deadline) else { continue };
                 reply.strip_prefix("ok ").filter(|field| !field.is_empty()).map(PathBuf::from)
             } else {
                 reply.strip_prefix("ok ").and_then(decode_path)
@@ -109,6 +119,32 @@ pub fn program_locations(pid: u32, sockets: impl IntoIterator<Item = PathBuf>, d
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_silent_proxy_leaves_time_to_ask_an_older_one_where_windows_open() {
+        use std::{cell::Cell, time::Duration};
+
+        let now = Cell::new(Instant::now());
+        let end = now.get() + Duration::from_millis(500);
+        let request = |socket: &Path, query: &str, until: Instant| {
+            // A silent socket uses its entire wait. Each answer from the old proxy takes 100 ms.
+            let ready = now.get() + Duration::from_millis(100);
+            if socket == Path::new("silent") || ready >= until {
+                now.set(until);
+                return Err(io::ErrorKind::TimedOut.into());
+            }
+            now.set(ready);
+            Ok(match query {
+                "where-v4 42" => UNKNOWN_REQUEST.to_owned(),
+                "where 42" => "ok /fixture/kit launch".to_owned(),
+                _ => panic!("unexpected request {query}"),
+            })
+        };
+        let sockets = ["silent".into(), "old".into()];
+        let mut answers = locations(42, sockets, end, || now.get(), request);
+        assert_eq!(answers.next(), Some(("old".into(), "/fixture/kit launch".into())));
+        assert!(now.get() <= end);
+    }
 
     #[test]
     fn byte_paths_round_trip_without_changing_legacy_fields() {

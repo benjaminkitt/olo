@@ -2425,14 +2425,18 @@ pub(crate) struct RestoreTurns {
     pub prompt: bool,
     pub current: RestoreReply,
     pub partial: bool,
-    // A later prompt may already follow the two requests we read.
+    // The next prompt starts at this offset. Leave it for the next reading.
     pub through: u64,
+    pub next_prompt: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum RestoreStart {
     Current,
     Previous,
+    // Escape can leave a user row without an answer. A later Stop
+    // belongs to the prompt Claude actually answered.
+    AfterStop,
     // The screen showed work. Either the prompt or its reply can come first.
     Ongoing,
     // How many counted requests still lack their user row.
@@ -2570,8 +2574,9 @@ fn read_claude_page(mut file: &fs::File, range: std::ops::Range<u64>, mut at: Re
                 }
             }
             (RestoreStart::Ongoing, RestoreRow::Prompt) => at = RestoreStart::Previous,
-            (_, RestoreRow::Prompt) if turns.prompt => {
+            (_, RestoreRow::Prompt) if turns.prompt && (origin.1 != RestoreStart::AfterStop || turns.current.finished) => {
                 turns.through = row_start;
+                turns.next_prompt = true;
                 return Ok(turns);
             }
             (_, RestoreRow::Prompt) => {
@@ -3026,10 +3031,27 @@ pub fn classify_screen(cli: CliKind, screen_text: &str, prev_state: &AgentState)
     classify_screen_with_clock(cli, screen_text, prev_state, &now_ms)
 }
 
+/// Claude Code 2.1.358 can clip the keys below the window. Its safety
+/// warning starts under the last rule and may wrap across several rows.
+pub(crate) fn claude_auto_check_unavailable(screen: &str) -> bool {
+    let Some((_, panel)) = screen.rsplit_once("────") else { return false };
+    let mut words = panel.split_whitespace();
+    "Auto mode can't check actions in this session Auto mode's safety check runs on the server.".split_whitespace().all(|word| words.next() == Some(word))
+        && !panel.lines().any(|line| line.trim_start().starts_with(['❯', '●', '⎿', '✻']))
+}
+
 /// Read the clock only when a warning gives a relative reset.
 pub(crate) fn classify_screen_with_clock(cli: CliKind, screen_text: &str, prev_state: &AgentState, reset_clock: &dyn Fn() -> i64) -> (AgentState, bool) {
     if cli == CliKind::Codex && olo_agent_screen::codex_rate_limit_switch(screen_text).is_some() {
         return (AgentState::Working, false);
+    }
+    if cli == CliKind::Claude && claude_auto_check_unavailable(screen_text) {
+        let dialog = olo_armada_proto::CLAUDE_AUTO_CHECK_DIALOG;
+        if matches!(prev_state, AgentState::WaitingQuestion(q) if q.dialog.as_deref() == Some(dialog)) {
+            return (prev_state.clone(), false);
+        }
+        let prompt = "Auto mode can't check actions in this session. A person can choose how to continue in Claude Code’s terminal.".to_owned();
+        return (AgentState::WaitingQuestion(QuestionBox { question_id: new_id(), prompt, options: Vec::new(), queued: false, raised_at: now_ms(), dialog: Some(dialog.into()) }), false);
     }
     // Pi starts on Trust and can also offer to trust the parent folder.
     // Only a person can choose in that menu. It has no numbered answers.

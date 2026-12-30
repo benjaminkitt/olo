@@ -18188,9 +18188,11 @@ spaces when another filter changes. Four tests, each failing on main
   1a05915. [x] **BUG-44** (done 2026-12-01, bundle 2): a stopped screen isn't listed in Activity, under its agent or alone; it is in Agent Screens.
   1a059155. [x] **BUG-46: sharing a window from Chrome doesn't work** (Ben, 2026-12-01: "screen sharing from chrome is all broken. i tried to share a window and it wouldn't work. i could share a chrome tab but that's it. i need screen sharing to be rock solid"; "it gave me the option to share the window but it didn't share"). **Done 2026-12-01.** His desktop's log had the answer: `portal: can't share: PipeWire gave the stream no node`, ten seconds after each `sources selected … cursor=4`, five times. Chrome asks for the pointer apart from the picture (cursor mode 4, metadata); app_server follows the pointer on screens only and ends a window's cursor session as it is made; `olo_capture::Capture::follow_cursor` never read that end and waited for good for the cursor's size, so the stream's thread never reached PipeWire and Start failed after its ten seconds, every time, since the cursor as metadata went in (2026-11-06). Reproduced headless (`olo-portal stream-test window:1 5 --cursor metadata`). Fixed: the capture reads the end (an error, never a wait; a cursor session that ends later isn't asked again), and the portal has the pointer drawn into the picture where it can't go apart, so the window is shared with its pointer. Found on the way and fixed: a second reader of a share of something still had no picture (a session's frames after its first wait for a change: `Capture::anew` begins the capture again whenever the stream starts streaming anew); the portal's "the one chosen moments ago" answered a request for a screen with the window just shared (it is of the kind asked for now, and still there, or the picker asks). `olo-portal share-test` asks as Chrome does now (it asked for the pointer drawn in, which is why it never saw this), and **`tools/dev/share-check`** shares a window and a screen with each pointer mode, to two readers, and through xdg-desktop-portal with the picker: 26 cases, each with a deadline. **Not tried here:** Chrome itself and the dmabuf path (no Chrome and no GPU on this host): to confirm on the desktop once it has the release. **Left:** a window's pointer as metadata (app_server serving cursor sessions for windows), which nothing needs while it is drawn in.
   1a05919. [x] **BUG-49: an `olo agent run` that spans the service's replacement ends "unanswered"** (ShiftUp's lead, 2026-12-01: a reading started at 10:34 UTC, the service replaced at 10:41, the agent's answer written at 10:49; `run` returned exit 1, `ended_as: unanswered`, and their launcher reported a failed reading). **Done 2026-12-01 (bundle 5).** The run's own watch survived the replacement; but which turn a child is in (`Live::answers`: the cursor its turn answers) was kept only in the service's memory, so the new service told that turn's end as answering nothing, and `run` (and `send --wait`) read a rest that didn't answer its start as the prompt never taken up. The service that takes over restores it from the child's last event, which carries it. Test: `a_turn_that_spans_a_handover_still_answers_what_it_was_given`. **And again, the same day (ShiftUp's lead: a run across the 11:42 replacement still ended `unanswered`):** a child at work logs no event until it rests, so a run's child had no event to restore from. Each live child's turn is written with the registry now (`SubagentRegistry::turns`) and read back first; for the children of a service that wrote none, the cursor as it stood when the child was started (`SubagentEventLog::cursor_at`), which is what its `start` was answered with. **Left:** a prompt given moments before a replacement and not yet seen at work (`Live::expects`) is still forgotten: its turn's end answers nothing.
-  1a05918. [~] **BUG-48: Model changes in agent tabs.** Find a
-     reliable source for Claude Code's current model when its footer
-     omits it.
+  1a05918. [~] **BUG-48: Model changes in agent tabs.** Claude
+     Code 2.1.358 sent the new model ID to its optional `statusLine`
+     command before the next request. The last answer still named
+     the previous model. Rex needs a way to read the current model
+     without replacing a user’s status line.
   1a05917. [x] **BUG-47: a message's Return chooses from Codex's menu over a slow response** (ShiftUp's lead, 2026-12-01: builder 6 showed "Giving this request a little extra thought. If you'd rather not wait, retry with a faster model." with `› 1. Retry with a faster model`, `2. Dismiss and keep waiting`, `3. Learn more`; Olo said `working`, and `olo agent send ID --text … --paste --enter` would have chosen answer 1 and changed the agent's model). **Done 2026-12-01 (bundle 4).** The menu has none of a chooser's footers and asks no question, so it wasn't one to Olo. `olo_agent_screen::codex_wait_menu` knows it (numbered answers, the mark on one, one that keeps waiting): the child is `waiting_question`, its summary the menu's own words and what Return would choose, so `send` with text refuses as into any chooser (a bare `--key` with `--force` answers it), and it is in `status` and events. Tests: `codexs_wait_menu_is_a_chooser_not_work` (the screen reader; a reply's numbered list over the prompt is not one), `a_message_is_not_typed_into_codexs_wait_menu` (through the service: nothing reaches the terminal). Left open: whether Olo should dismiss it itself (answer 2) before a message; for now it says so and refuses.
   1a05916. [x] **BUG-45: a Codex approval box Olo doesn't recognise, and what an unrecognised box says** (ShiftUp's lead, 2026-12-01, at Ben's word: four reviewers stood on one for up to seven minutes before anyone was told). The box is Codex's for a command that must leave its sandbox ("Would you like to run the following command?", "Environment: local", "Reason: … May it open the requested live dashboard pane?", "$ python3 -I …", three answers). **(1) done 2026-12-01:** root cause in `olo-agent-screen`: the reason is prose ending in a question, and in a pane narrower than it the row it ends on doesn't begin "Reason:", so it was read as a second question in the box and the box as no approval (`parse_approval` and `approvable` both; reproduced at 120, 100 and 80 columns, right at 200). `reason_rows` marks a reason's wrapped rows; `status` then has the approval with its command and choices, `approve --once` works and `--approve-all-but` applies. **(2) to (4) done 2026-12-01, for any box Olo still can't read (`waiting_question`, `approval: null`):** its summary says what it asks ("a box Olo can't read: Would you like to run the following command?"; it was "dialog redrawing" for as long as it stood); `status`'s and an event's `tail` hold the whole box where a chooser stands at the bottom (from 14 rows over its first answer, 40 at most: the last 8 and 10 cut the command off); its event carries no `last_message` (the agent's words from before the box read as progress). `quiet_secs` is unchanged and said plainly in the skill: it is the time since the terminal last wrote, and a screen draws on under a box, so `state_age_secs` is how long a box has stood. Test: `a_box_is_told_whole_and_an_unread_one_says_what_it_asks` (through the service's `status`).
   1a0592. [x] **NAME-1** (done 2026-12-01, bundle 2; Ben: "rename the user visible name of \"Rex\" app everywhere to be \"Olo Rex Client\""): the app's name wherever a person reads it — window, menu, Deskbar, alerts, notifications, Preferences, Passwords, the palette, 34 catalog entries in 13 languages, README, website, manual — with the rule in HACKING ("Olo Rex Client (apps/rex…)"). Rex's own things keep their name; so do `olo-rex`, `olo.rex`, Downloads ▸ Rex and the marker in a host's shell files.
@@ -19652,7 +19654,7 @@ spaces when another filter changes. Four tests, each failing on main
   an idle host. Consider a balloon device with free page reporting
   for the release guest and a separate scratch folder for the
   Armada Core and graphical suites.
-- **P3 · Review follow-ups across Deskbar, Bluetooth, Supervisor, Activity, Pins, Host Files, Backup, `#222`, PR `#237`, PR `#238`, `#241`, `#221`, and Browser (`apps/deskbar`, `apps/preferences`, `apps/supervisor`, `apps/activity`, `apps/greeter`, `apps/tracker`, `apps/armada`, `apps/browser`, `crates/system`, `crates/protocol`, `crates/app_server`, `crates/armada-core`, `crates/remote-desktop`, `crates/watch`, `crates/kit`, `tools/browser`, `data/words`):** (a) Deskbar and Bluetooth. Consider warning before disconnecting the last keyboard or pointing device. (d) Browser `#221`/`#241`: avoid opening `/dev/nvidia0` during Vulkan GPU enumeration on Intel desktops. (f) Armada/Pins/Activity/Host Files/Tracker/Watch: review linear `seqs` scans and share `HashSet` in automatic Look/flush.
+- **P3 · Review follow-ups across Deskbar, Bluetooth, Supervisor, Activity, Pins, Host Files, Backup, `#222`, PR `#237`, PR `#238`, `#241`, `#221`, and Browser (`apps/deskbar`, `apps/preferences`, `apps/supervisor`, `apps/activity`, `apps/greeter`, `apps/tracker`, `apps/armada`, `apps/browser`, `crates/system`, `crates/protocol`, `crates/app_server`, `crates/armada-core`, `crates/remote-desktop`, `crates/watch`, `crates/kit`, `tools/browser`, `data/words`):** (a) Deskbar and Bluetooth. Consider warning before disconnecting the last keyboard or pointing device. (d) Browser `#241`. On an Intel and NVIDIA laptop, check that startup, scrolling and video on the Intel desktop leave `/dev/nvidia0` closed. Verify GPU buffer sharing on each desktop GPU and compare scrolling CPU use on release builds. (f) Armada/Pins/Activity/Host Files/Tracker/Watch: review linear `seqs` scans and share `HashSet` in automatic Look/flush.
 - **Jato release checks (P3).** Check stale `.rmeta` timestamps
   when switching `JATO_DISABLE=1` on and off. The test runner
   strips this variable for release checks. If a large diagnostic
@@ -19676,7 +19678,7 @@ spaces when another filter changes. Four tests, each failing on main
   lead can already read the whole project.
 - **Rex key labels (P3).** Decide whether sequence hints and the
   key recorder should use the Hyper mark ✦ for Rex’s keys.
-- **P3 · Localization, Flat Icons, Visual Polish, Tooling, and New Test Hygiene / Flakes (`data/words`, `data/themes/flat`, `tools/dev`, workspace tests):** (a) Translate the remaining GUI messages. Keep commands, service diagnostics, app-supplied labels, filenames and host data as supplied; (c) The Jato 0.23 proposals cover `test-threads` measurements and environment hashes across workers. (d) Proposed coverage includes a single button under a Passwords field, outgoing Deskbar signals, all four edges of a Flat page icon, Telegram video length and Screenshot sibling file modes. The 5 s goal confirmation, 2 s `/branch` interval and 1 s login shell probe are Armada runtime limits. A window that reconnects can reclaim its place for 60 s (`layout.rs:99`). Check the tests that rely on those limits and revisit the remaining load reports (`kit-base` `instance.rs:379` 50 ms and `moving.rs:273` 500 ms, `armada-core` `codex_wait_tests.rs` effort picker FIFO, `home_upload.rs:1836`, `engine.rs:13691,16126,29284`, `apps/armada` `saving.rs:699`, `main.rs:15493,19138,23830`, `home_ops_tests.rs:400`, `apps/preferences/src/backup.rs` fsync/75 s guards and `passwords_names_a_selective_undo...`, `apps/calendar` and `apps/mail` `upgrade.rs` 75 s, `apps/styled-edit` `save_all_acts.rs:866`, `apps/tracker/src/ops.rs:4800`, `apps/rex/src/bridge.rs:1789`, `crates/airplay` `a_film_played_to_its_end`, `crates/app_server` `keyboard_layout_tests.rs:1396`, `closed_tiles_keep_their_places`, `pointer_frames.rs:201`, `crates/screen-pane` `local.rs:2179,2660,2800,3155`, `screens.rs:3383,3549,4566`, keychain-append history test).
+- **P3 · Localization, Flat Icons, Visual Polish, Tooling, and New Test Hygiene / Flakes (`data/words`, `data/themes/flat`, `tools/dev`, workspace tests):** (a) Translate the remaining GUI messages. Keep commands, service diagnostics, app-supplied labels, filenames and host data as supplied; (c) The Jato 0.23 proposals cover `test-threads` measurements and environment hashes across workers. (d) Proposed coverage includes a single button under a Passwords field, outgoing Deskbar signals, all four edges of a Flat page icon, Telegram video length and Screenshot sibling file modes. A window that reconnects can reclaim its place for 60 s (`layout.rs:99`). Check the tests that rely on that limit and revisit the remaining load reports (`apps/rex/src/bridge.rs:1789`, `crates/airplay` `a_film_played_to_its_end`).
 
 #### Features and enhancements
 
@@ -20153,8 +20155,6 @@ spaces when another filter changes. Four tests, each failing on main
     View ▸ Actions. Decide where to put Add Item…, Import from
     Passwords… and Dismiss Item. The first two are available in the
     Vault footer and the Armada menu. Dismiss Item is in Project.
-  - Standardize the space before the ellipsis in German menus.
-    “Bearbeiten…” and “Prüfen …” still appear together.
 - **An ARM64 Linux desktop in every release (Ben's decision ARM1,
   issue #126).** Ben, 2026-12-17 at 18:35 UTC, chose "Publish every
   release" over a private trial and over source builds only: every
@@ -20320,13 +20320,6 @@ spaces when another filter changes. Four tests, each failing on main
   in German marks the same icon in both, 21 points high in a 94 point
   band, with no errors. Find what it marks, and fix the icon or the
   lint.
-- **Repeat the populated-home check for desktop tests (P3).** The
-  individual checks now use private folders. Run `tools/dev/stay-home
-  --populated` on `olo-todo`, `olo-styled-edit`, `app_server`,
-  `smithay`, `olo-session`, `olo-rex` and `olo-rex-client`. Check for
-  pictures or Mesa shaders in the account's cache, `olo-state` or
-  bridge sockets in its runtime folder and writes beside a read-only
-  program. Keep the long `TMPDIR` case for Armada's socket paths.
 - **Account Pool comparison.** Compare model, quota and reset time
   with Antigravity on the same computer when a live comparison is
   available. Retain checks for existing status settings and creating
@@ -20397,12 +20390,6 @@ spaces when another filter changes. Four tests, each failing on main
      `olo-calendar`, `olo-fastmail`, `olo-terminal`, `olo-preferences`,
      `olo-viewer`, `olo-images`, `olo-fakesound`, `olo-todo`,
      `olo-palm`, `olo-watch`, `olo-appimage` (66).
-  10. Check the remaining `tools/dev` scripts for shared logs,
-      work folders and desktop names. Keep the original opt-in paths
-      and test each script's cleanup. The private path checks cover
-      `armada-live`, `bench`, `resize-cost`, `rex-slow/scrolled_menu.py`
-      and `armada-vm-loopback-check`. The benchmark still shares
-      `/var/tmp/olo-bench/home` when `TSESSION_DIR` is unset.
 - **Vault and face unlock installation decisions from December 11
   and 12.** Include the Vault service in the host update so the
   Vault tab doesn’t offer a second update. Decide how the face unlock installer
@@ -20545,9 +20532,6 @@ spaces when another filter changes. Four tests, each failing on main
   Keep the HOST-9 isolation design for it. S2 retires `oa machine`,
   E5 retires passwordless sudo in Set Up and K1 keeps SSH key
   forwarding off for a new host. HOST-14 and E1 through E4 were withdrawn.
-  - Run `a_host_in_a_confined_container_is_set_up_and_runs_agents`
-    from an account that can create its own container. The previous
-    run could not start one.
   - Keep L1 with the approval work in HOST-6. A lead can answer a
     prompt. An automatic refusal from Claude Code is reported to the
     lead and the person, and gives neither a prompt to answer.
@@ -21779,13 +21763,21 @@ spaces when another filter changes. Four tests, each failing on main
     - [x] Codex’s command approval names no tool. Armada
       leaves the tool blank.
 - **ARMADA-HOST-5 follow-ups to `oa wait` and `oa inbox`, 2026-12-07.**
-  - [ ] Try `oa inbox TREE ME --id ID` on Haiku and Opus after a
-    message arrives beside a tool result. Check that the agent can
-    confirm who sent it and compare the whole text. An ID alone
-    could have come from a different message.
-  - [ ] Check how Claude Code reads the file for a long message in
-    auto mode. In manual mode the daemon allows Read for that file.
-    A shell command such as `cat` still needs separate permission.
+  - [x] With Claude Code 2.1.358 on a private mock, `oa wait`
+    returned two quick replies in order, once each. It did so
+    whether or not Armada saw the first turn start. After Escape
+    restored a draft, only the resubmitted prompt got a reply.
+    Both checks passed with Haiku 5.5 and Opus 5.6 selected.
+  - [ ] Check whether Haiku and Opus use `oa inbox TREE ME --id ID`
+    to verify the sender and the whole message after a tool result.
+    With the local mock, Claude Code 2.1.358 received both in full.
+    Its server could not check the shell command. A separate test
+    agent retrieved its own two messages and could not retrieve
+    another agent’s message.
+  - [ ] Check which tool Haiku and Opus choose to read a long
+    inbox file in auto mode. With each model selected, a scripted
+    Read returned all 40,140 characters. A scripted `cat` required
+    the server’s safety check, which the mock cannot provide.
     **`PLAN ARMADA-HOST-1 C2` read and answered ahead (11:10,
     `ANSWER-PLAN-ARMADA-HOST-1-C2.md`); GO when D is committed.** The
     plan, from the programs' own documentation (each claim a "prove"
@@ -22145,8 +22137,6 @@ spaces when another filter changes. Four tests, each failing on main
   - Check whether adding a checkout or extra read directories to a
     session leaves them permanently trusted in the account's Claude
     settings after the session ends.
-  - Check `quiet_secs` with a stalled command that redraws a clock or
-    spinner. The last terminal byte can mask a lack of progress.
   - Earlier reviews (`astra-a0ede25a9a`, `agyrev-622eb523a1`,
     `astra-13e0f545e3`) also found races in the former launcher's
     cleanup, stale settings on resume and rules that accepted more
@@ -22194,8 +22184,8 @@ spaces when another filter changes. Four tests, each failing on main
     - Tracker, small window (Opus #17): "When only one column fits, let it fill the width with its scroll bar flush right"; "Hide the horizontal scroll bar until a second column opens"; "a minimum window height that shows at least 6 rows".
     - Deskbar (Opus #18, #19): menu shortcuts "with no spaces: "⌥⌘Space", "⌘F3", "⌃⌘Q"" and U+2303 for Control, a separator before "Lock Screen"; the tray's four icons "as 16 pt Olo isometric icons".
     - Small items (Opus #20): "Keyboard Shortcuts" needs its "…"; Display's four pop-ups "all four 112 pt"; Date & Time's 28-pt tab inset to 12; a web-document icon for .html; tone hands "16 pt glyphs in 22 pt squares, on a sunken white strip".
-    - Tests (Astra #26): "Reverting FindView to read shared search state at deferred delivery would leave `replace_says_whether_it_replaced` green … Exercise two queued dialog submissions"; the emoji warm-size test "calls only `emoji_size`": both want a window-level harness StyledEdit and the picker don't have.
-    - The Emoji Picker with no colour font at all loads its grid in 5.8 s on a dev build (measured: the panel at 0.26 s; with a colour font, COLR or CBDT, everything at 0.26 s): `fallback_check` shapes each single-character emoji through the kit's fallbacks, about 4 ms each. Stream the grid group by group, or ask the fonts' character maps first.
+    - Verify the Emoji Picker’s warm-up sizes in the running window,
+      including later pages and skin tones (Astra #26).
     - Consider showing a card for an unreadable PDF in Viewer, as
       for a damaged picture. It could include the icon, filename,
       reason and Show in Tracker.
@@ -22427,8 +22417,6 @@ spaces when another filter changes. Four tests, each failing on main
     DriveSetup. Keep the request for demos for Activity Monitor,
     Log Viewer and OS Updates. Slack, the login screen and the lock
     screen still need their own scenes.
-  - Try the published install steps on a fresh Fedora system
-    (`tools/dev/installer-check`). The phone-width checks passed.
   - *What the two reviewers found and is not done* (one round,
     2026-11-26; done from it: a scratch path in Agent Screens' footer,
     windows cutting each other's words, a "Trash" label left under a
@@ -23799,16 +23787,6 @@ spaces when another filter changes. Four tests, each failing on main
   turn. (The proxy offering Codex HTTP/2 was its leg to the proxy, which
   ChatGPT never sees: let go.)
   **To do**:
-  - **Checks on supported upgrades and retries.**
-    - Check that a retry uses the correct account ID and client
-      capture after Sign In Again, including after a restart.
-    - Check a temporary refusal while finishing a Terminal sign-in
-      carried from an older release. Keep it for the account that
-      started it, in the order it was read, through a renewal or
-      another upgrade.
-    - A capture limited to usage may lack the account ID. Check
-      whether it replaces an identified capture for that sign-in,
-      including after a handover. Never borrow another sign-in’s ID.
   - **Parked design.** `pool-sign-ins-attempt` (2026-11-20) would
     keep a sign-in’s credentials, cookies, capture and connections
     together. Specify who owns a request through a retry, replacement
@@ -32071,6 +32049,153 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Armada checks under load.**~~ The Codex effort and native
+  goal tests can pause for redraws on a private clock. The QUIC
+  save test waits for the partial file and checks that the client
+  stops the stalled stream. The Stop test gives both simulated
+  approvals time to reach the window. A child held between fork
+  and exec now resumes even when a file test ends early. The
+  archived job, provider change and interrupted Cut checks already
+  wait for their own events.
+- ~~**Armada Set Up in a confined container (HOST-15).**~~
+  On Fedora 44, a rootless Podman container kept its default
+  `/proc` restrictions. Set Up connected over SSH, installed
+  the daemon and verified that it answered. The test created
+  a project and started a shell agent.
+- ~~**StyledEdit’s two search windows (Astra #26).**~~ With two
+  requests waiting for the same document, Replace changes the word
+  in its own window. Find selects the next occurrence of its word.
+  Reading the last query for both requests failed the regression.
+- ~~**Startup and file tests under load.**~~ Kit checks the time
+  left for an older proxy after a silent one. Preferences waits
+  for the import to reach a busy folder before canceling it.
+  The Agent Screen checks cover late input release, program output
+  and two screens writing history while one log stays locked.
+  Token Manager’s German summary passed in a new process after Kit
+  kept the language picked before the first test window opened.
+
+- ~~**Rex status while a command redraws a spinner.**~~ In a private
+  Rex session, a command waited on an empty pipe. Its spinner kept
+  `quiet_secs` at zero while `state_age_secs` rose. When the spinner
+  stopped, both clocks advanced. The first measures time since terminal
+  output and the second measures time in the current state (`7c6f5bce5`).
+  A one-second watch timed out through eight redraws.
+- ~~**Armada checks after a reconnect or program update.**~~
+  Open honors the local copy a person clicked. If it disappears,
+  reconnecting does not download or open a replacement. Show Preview
+  can read the remote copy without saving it. The setup checks now
+  exercise the conditional cleanup command and the account marker.
+  The handoff tests check for a complete screen list with a newer
+  revision after recovery.
+- ~~**Desktop and upgrade tests under load.**~~ Keyboard layout,
+  tile restore and pointer frame checks passed. Calendar and Mail
+  each finished a sync before switching to the new version.
+  The StyledEdit checks passed for a queued export and for Quit while
+  a panel is open. Tracker’s recovery check preserved the other
+  file’s Trash record.
+
+- ~~**Test folders and logs in `tools/dev`.**~~ Checked all 98 paths
+  from the December survey. Default benchmark runs use
+  separate desktops and their own copies of reusable samples.
+  The word tools keep the previous lists if a lint fails. A second
+  private keyring test leaves the running one alone.
+- ~~**The Rex server in a test desktop.**~~ Both the Rex command
+  and Olo now use the test server when the parent shell names a
+  different one. A private desktop with its own home and another
+  with `--home` passed. A child chose the requested socket even
+  when its path contained a space.
+
+- ~~**Browser’s Vulkan driver search.**~~ When the desktop names an
+  Intel GPU, Browser asks the Vulkan loader to skip NVIDIA’s standard
+  driver manifests for Ladybird. A private test checked which driver
+  libraries the loader opened. It used stand-ins for the drivers.
+- ~~**Tests in a populated home folder.**~~ To-Do, StyledEdit,
+  app_server, Smithay, Session, Rex and its client all ran with
+  existing settings and a long temporary path. No test left pictures,
+  shaders, state or sockets in the account folders. The repeat run
+  for Rex passed 1,094 tests and skipped 36. Its keyboard tests now
+  wait for the active pane to get focus.
+- ~~**Agent Screen checks.**~~ Screen History tests now read the
+  counts beside the Result menu choices and check both counts after
+  replacing a history. They distinguish a real action at time zero
+  from a blank file. A workspace test checks both the translated
+  alert and the two reasons the service returns.
+- ~~**Rex instructions for agents.**~~ The generated instructions
+  name the sending host’s permission and explain when a child needs
+  `--desktop inherit`. The private checks included LF and CRLF
+  copies of the instructions.
+- ~~**Clashing test runs.**~~ The desktop and Rex tests keep their
+  own pictures, homes and menu sockets. The slow-link test removes
+  only containers and networks it created. A private keyring test
+  refuses an occupied directory and leaves a replacement alone.
+  Two simultaneous `fixture-home` runs in the same directory produced
+  one sample home and one refusal. Both runs succeeded when each
+  chose its own folder.
+- ~~**Incomplete memory reports.**~~ `memhist` publishes a report
+  after writing its last line. The old reader could miss a batch
+  of allocations if the writer took more than 200 milliseconds.
+
+- ~~**Claude Code’s warning when auto mode cannot check actions.**~~
+  Armada waits for a person and keeps the warning out of the reply.
+  Neither the lead nor Auto Approve can answer it. Claude Code
+  2.1.358 on a private mock showed the warning with Haiku 5.5
+  and Opus 5.6 selected, including on a 46-column terminal.
+- ~~**German menu ellipses.**~~ Armada now shows “Bearbeiten …”
+  and “Prüfen …” with the same spacing. The fix covers 26 menu
+  labels and the folder warning that quotes “Bearbeiten …”.
+  The command names stay the same.
+- ~~**Fonts installed during a search.**~~ A late result from
+  the previous font list cannot hide a new glyph. The test
+  installs a font with Greek letters while another window is
+  searching for beta.
+- ~~**A selection across a wrapped line in Rex.**~~ The test
+  waits for the host to accept the final grid before filling
+  the row. The same drag now covers the same characters when
+  two resizes finish close together.
+
+- ~~**Installing Olo on a fresh Fedora Workstation.**~~ On Fedora
+  44, the published installer closed before the license screen
+  with an LLVM graphics error. Fedora’s Mesa and LLVM updates
+  let the same Olo 2026.12.29 installer finish. GDM offered
+  Olo Desktop, GNOME and GNOME Classic. The phone-width checks
+  also passed.
+- ~~**Signing in on a Virtio display without 3D acceleration.**~~
+  Fedora exposed a render node, but Mesa drew in software. The
+  published compositor returned to the login screen. With the
+  corrected compositor in a separate copy of the session, GDM
+  started Olo twice. DeskCalc restored the calculation on the
+  second login. Both virtual display tests checked two frames.
+- ~~**Emoji Picker without a color font.**~~ The picker now looks up
+  missing characters together. It no longer reopens every system font
+  for each missing picture. The grid still offers only emoji the Kit
+  can draw whole.
+- ~~**Rex messages and Show Screen.**~~ An agent reference has
+  to match one pane on the receiving host. The target list keeps
+  the sessions and omits ambiguous addresses. A message stops if
+  the window, process or coding program changes. A new desktop
+  sends the program name to the receiving helper. Older versions
+  omit or ignore it. With both apps updated, Show Screen keeps
+  the selected host’s key even when another host has that label.
+- ~~**Token Manager retries.**~~ A delayed renewal cannot put back
+  the old Codex workspace after Sign In Again. A correction to an
+  email address’s capitalization leaves a valid renewal in place.
+  A retry uses the new sign-in’s request data. A usage-only update
+  keeps a verified account ID even when the old copy writes last.
+  Token Manager reads older request templates but waits for a
+  fresh capture before using an ID it cannot tie to this sign-in.
+- ~~**Terminal sign-ins during a reset or upgrade.**~~ Token Manager
+  keeps the sign-in for the next copy if the old one has finished
+  saving. If startup fails or a reset is still using the account,
+  the running copy waits and checks the original sign-in again.
+  A pending reset still requires confirmation before it can be lost.
+- ~~**A swipe as a tab changes.**~~ Overview can show the newly
+  selected app before the next frame. The check covers a group
+  of tabs, a tab chosen from that group and a window that stops
+  drawing while another tab takes the keyboard.
+- ~~**Opening install instructions on a phone.**~~ The website
+  check taps each heading, including Build it from source. It
+  now fails if a tap leaves any of the three sections closed.
 
 - ~~**Armada Status and Agent Pins.**~~ Status cards show a
   connected person’s display name. The tip also identifies the

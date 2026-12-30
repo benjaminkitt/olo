@@ -19,9 +19,9 @@ load. `--no-realtime` measures it at its nice, to compare.
 
 `--env K=V` (again for more) is given to every app: an A/B of a switch
 without a rebuild (`--env OLO_FRAME_PHASES=1`: where each frame went,
-in the app's log under /var/tmp/olo-dev/bench with `--keep`). When
-TSESSION_DIR is set, the logs are in its desks/bench folder and the
-benchmark's home is in its olo-bench/home folder.
+in the app's log with `--keep`). The benchmark prints the test folder
+it keeps. Set TSESSION_DIR to reuse a folder across comparisons. The
+logs are under desks/bench and the home under olo-bench/home.
 
 Build the session, the gallery and the apps you want to measure.
 For `--apps tracker`, run both commands.
@@ -33,9 +33,10 @@ Add the other selected packages to the first command. A
 launch with no frames marked fails, saying so (nothing it did would be
 measured). A build older than the sources is named before anything runs.
 It starts a session of its own ("bench", the shell's Deskbar and
-desktop, a sandbox home under /var/tmp/olo-bench filled with what makes
-apps work: a 20,000-line document, a folder of 3,000 files, photos, 200
-notifications, a terminal's worth of output), one 3456×2234 screen (a
+desktop, a private home with copies of the samples from
+/var/tmp/olo-bench/home when available). The samples give the
+apps a 20,000-line document, a folder of 3,000 files, photos, 200
+notifications and a terminal's worth of output. It uses one 3456×2234 screen (a
 16" MacBook Pro's) at 120 Hz, and at each scale (1, 1.5, 2 by default):
 
   each app: launched (time to its first frame), zoomed to fill the
@@ -71,15 +72,22 @@ and leaves out what needs the real system or other sessions (the lock
 screen, the polkit agent, DriveSetup, Agent Screens, Token Manager, Smart
 Tile, Chrome).
 """
-import importlib.machinery, json, os, random, runpy, socket, statistics, subprocess, sys, time
+import importlib.machinery, json, os, random, runpy, shlex, shutil, signal, socket, statistics, subprocess, sys, time
+
+from pathlib import Path
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 TARGET = os.path.abspath(os.environ.get("CARGO_TARGET_DIR", os.path.join(ROOT, "target")))
 TSESSION = os.path.join(ROOT, "tools", "dev", "tsession")
+NAME = "bench"
+# tsession, scroll-check and the app commands below bind paths when loaded.
+owned = None
+if __name__ == "__main__" and not os.environ.get("TSESSION_DIR") and not {"-h", "--help", "--list"}.intersection(sys.argv):
+    owned = runpy.run_path(TSESSION + "-paths")["check_root"](NAME)
+    os.environ["TSESSION_DIR"] = owned
 SESSION = runpy.run_path(TSESSION)
 SCRATCH = os.path.join(SESSION["PATHS"]["PRIVATE"] or "/var/tmp", "olo-bench")
 HOME = os.path.join(SCRATCH, "home")
-NAME = "bench"
 RELEASE = os.path.join(TARGET, "release")
 DOWN, UP, ESC, CTRL, KEY_A, BKSP = 108, 103, 1, 29, 30, 14
 LEFT, RIGHT = 105, 106
@@ -191,11 +199,13 @@ class Session:
     def __init__(self, size):
         self.size = size
         self.env = None
+        self.started = False
 
     def start(self, hz):
         # (Ended with this run unless --keep, killed or not.)
         owner = "none" if "--keep" in sys.argv else str(os.getpid())
         tsession("start", NAME, self.size, "--session", "--shell", "--home", HOME, "--dark", "--owner", owner)
+        self.started = True
         self.env = SESSION["load_env"](NAME)
         self.sock, self.runtime, self.display = self.env["OLO_SOCKET"], self.env["XDG_RUNTIME_DIR"], self.env["WAYLAND_DISPLAY"]
         for _ in range(100):
@@ -278,10 +288,25 @@ class Session:
     def ours(self, pid):
         """Whether `pid` is a program of this session's (never another's)."""
         try:
-            env = open(f"/proc/{pid}/environ", "rb").read().split(b"\0")
-            return f"WAYLAND_DISPLAY={self.display}".encode() in env
+            with open(f"/proc/{pid}/environ", "rb") as f:
+                env = f.read().split(b"\0")
+            return f"WAYLAND_DISPLAY={self.display}".encode() in env and os.fsencode(f"XDG_RUNTIME_DIR={self.runtime}") in env
         except OSError:
             return False
+
+    def end(self, pid):
+        """A display name can recur in another test desktop."""
+        try:
+            fd = SESSION["PATHS"]["pidfd_open"](pid)
+            try:
+                if self.ours(pid):
+                    signal.pidfd_send_signal(fd, signal.SIGTERM)
+                    return True
+            finally:
+                os.close(fd)
+        except (FileNotFoundError, ProcessLookupError):
+            pass
+        return False
 
     def pid_of(self, comm):
         for d in os.listdir("/proc"):
@@ -304,6 +329,36 @@ class Session:
 
 
 # ---- fixtures ----
+
+def copy_samples(source):
+    """Reuse only the generated samples. Never share the writable desktop state."""
+    history = Path(".local/state/olo/notifications/history.json")
+    dirs = [source.parent, source, source / "Documents", source / "Big", source / "Pictures"]
+    dirs.extend(source / p for p in reversed(history.parents) if p != Path("."))
+    if any(d.is_symlink() or not d.is_dir() or d.stat().st_uid != os.getuid() for d in dirs):
+        return
+    if (source / ".bench-ready").is_symlink() or not (source / ".bench-ready").is_file():
+        return
+    files = [source / "Documents/long.txt", source / history, source / "Pictures/big.png"]
+    for name in ("long.md", "long.rs"):
+        doc = source / "Documents" / name
+        if not doc.is_symlink() and doc.is_file():
+            files.append(doc)
+    files.extend((source / "Pictures").glob("photo-??.png"))
+    files.extend((source / "Big").glob("*-[0-9][0-9][0-9][0-9].*"))
+    if any(f.is_symlink() or not f.is_file() or f.stat().st_uid != os.getuid() for f in files):
+        return
+    (Path(HOME) / "Big").mkdir(parents=True)
+    for sub in (source / "Big").glob("folder ??"):
+        if not sub.is_symlink() and sub.is_dir():
+            (Path(HOME) / "Big" / sub.name).mkdir()
+    for folder in ("Documents", "Pictures", history.parent):
+        (Path(HOME) / folder).mkdir(parents=True, exist_ok=True)
+    for f in files:
+        dest = Path(HOME) / f.relative_to(source)
+        shutil.copyfile(f, dest)
+    (Path(HOME) / ".bench-ready").touch()
+
 
 def source_fixtures():
     """A 100,000-line Rust file and a long Markdown document, from Olo's
@@ -666,8 +721,7 @@ def run_app(b, app, scale):
         # Ended all the same, or the next scale's launch is handed to it.
         s.req({"type": "close", "id": wid})
         time.sleep(0.5)
-        if s.ours(pid):
-            os.kill(pid, 15)
+        s.end(pid)
         return
     content = (c["x"], c["y"], c["width"], c["height"])
     s.move(content[0] + content[2] - 3, content[1] + content[3] - 3)
@@ -772,8 +826,7 @@ def run_app(b, app, scale):
     # Still running (a document typed into asks whether to save it): end
     # it, or the next scale's launch hands its file to this one and opens
     # no window of its own.
-    if s.ours(pid):
-        os.kill(pid, 15)
+    if s.end(pid):
         for _ in range(50):
             if not s.ours(pid):
                 break
@@ -926,8 +979,7 @@ def run_overview(b):
             s.req({"type": "close", "id": w["id"]})
     time.sleep(0.5)
     for p in pids:
-        if s.ours(p):
-            os.kill(p, 15)
+        s.end(p)
     time.sleep(0.5)
     s.req({"type": "switch_workspace", "index": 0})
 
@@ -945,8 +997,8 @@ def run_savers(b):
         st = b.measure("screensaver", module, [pid] if pid else [], show)
         if pid and len(st.frames) < 1.2 * b.hz * 0.9:
             st.failures.append(f"{len(st.frames)} frames in 1.5 s, not {int(1.5 * b.hz)}")
-        if pid and s.ours(pid) and pid != before:
-            os.kill(pid, 15)
+        if pid and pid != before:
+            s.end(pid)
         time.sleep(0.4)
 
 
@@ -975,11 +1027,17 @@ def main():
         SESSION["PATHS"]["private_folder"](root)
     os.makedirs(SCRATCH, exist_ok=True)
     print("fixtures…", flush=True)
+    if owned:
+        try:
+            copy_samples(Path("/var/tmp/olo-bench/home"))
+        except OSError:
+            # A missing or unreadable set of samples can be made here.
+            shutil.rmtree(HOME, ignore_errors=True)
     fixtures()
     s = Session(opt("--size", "3456x2234"))
-    s.start(int(hz))
-    b = Bench(s, budget, hz)
     try:
+        s.start(int(hz))
+        b = Bench(s, budget, hz)
         for scale in scales:
             def scaled(st, scale=scale):
                 tsession("scale", NAME, str(scale))
@@ -1002,7 +1060,7 @@ def main():
             if not only or "savers" in only:
                 run_savers(b)
     finally:
-        if "--keep" not in a:
+        if s.started and "--keep" not in a:
             tsession("stop", NAME)
     failed = [r for r in b.results if r.failures]
     print(f"\n{len(b.results)} steps, {sum(len(r.frames) for r in b.results)} frames; {len(failed)} failed")
@@ -1015,9 +1073,16 @@ def main():
     for app, (m, step) in sorted(worst.items(), key=lambda x: -x[1][0]):
         print(f"  {app:<18} slowest frame {m / 1000:6.2f} ms ({step})")
     if opt("--json"):
-        json.dump([r.summary() for r in b.results], open(opt("--json"), "w"), indent=1)
+        with open(opt("--json"), "w") as out:
+            json.dump([r.summary() for r in b.results], out, indent=1)
     sys.exit(1 if failed else 0)
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    finally:
+        if "--keep" in sys.argv and os.environ.get("TSESSION_DIR") and os.path.isdir(HOME):
+            print(f"Kept the benchmark under TSESSION_DIR={shlex.quote(os.environ['TSESSION_DIR'])}")
+        elif owned:
+            shutil.rmtree(owned)

@@ -10750,6 +10750,38 @@ mod tests {
         window.close();
     }
 
+    /// Find and Replace share the last search for the menus. The two
+    /// windows can submit before the document receives either request.
+    #[test]
+    fn queued_find_and_replace_use_the_words_in_each_window() {
+        let _lint = olo_kit::lint::Lint::new();
+        let window = open(None);
+        on(&window, |d, cx| {
+            typed(d, "red blue red");
+            d.select_bytes(0..0);
+            d.open_find(true, cx);
+            d.open_find(false, cx);
+        });
+        on(&window, |d, cx| {
+            for (dialog, query) in [(1, "blue"), (0, "red")] {
+                d.finds[dialog]
+                    .unwrap()
+                    .update(cx, |v, cx| {
+                        v.find.update(cx, |f, cx| f.set_text(query, cx));
+                        if v.replace {
+                            v.with.update(cx, |f, cx| f.set_text("sea", cx));
+                        }
+                        v.done(true, cx);
+                    })
+                    .unwrap();
+            }
+        });
+        let (text, found) = on(&window, |d, _| (d.doc.text().to_owned(), d.bytes()));
+        window.close();
+        assert_eq!(text, "red sea red");
+        assert_eq!(found, 8..11);
+    }
+
     #[test]
     fn stylededit_remembers_only_the_three_search_switches_after_quit() {
         let _lint = olo_kit::lint::Lint::new();

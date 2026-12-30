@@ -8,7 +8,7 @@
 # nothing of the person's session touched.
 #
 #     tools/dev/dev-build --profile release -p olo-rex-link --features agents
-#     tools/dev/agentd-cost [SCRATCH-DIR]      (default /var/tmp/olo-agentd-cost)
+#     tools/dev/agentd-cost [SCRATCH-DIR]      (a new folder by default)
 #
 # About two minutes. It prints, for each case, `tools/dev/cost`'s line
 # (a share of a core, wakeups a second) and `perf stat --no-scale`'s
@@ -18,13 +18,32 @@
 # 0.0% of a core, 0 wakeups, no instruction counted.
 set -u
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
-D=${1:-/var/tmp/olo-agentd-cost}
-case "$D" in /tmp/*) echo "agentd-cost: $D is in RAM (/tmp): a folder under /var/tmp" >&2; exit 2 ;; esac
 L=$(realpath -m "${CARGO_TARGET_DIR:-$ROOT/target}/dev-opt/olo-rex-link")
 COST=$ROOT/tools/dev/cost
 [ -x "$L" ] || { echo "agentd-cost: no $L: tools/dev/dev-build --profile release -p olo-rex-link --features agents" >&2; exit 2; }
-rm -rf "$D"; mkdir -p "$D"/{run,st,agents,home,quiet,spin,burst,work}
-export HOME="$D/home" XDG_RUNTIME_DIR="$D/run" XDG_STATE_HOME="$D/st" REX_SERVER_SOCKET="$D/rex.sock" OLO_REX_AGENTS_DIR="$D/agents"
+if [ -n "${1:-}" ]; then
+    D=$(realpath -m -- "$1") || exit 2
+    case "$D" in /tmp|/tmp/*) echo "agentd-cost: choose an on-disk folder" >&2; exit 2 ;; esac
+    mkdir -p -- "$(dirname -- "$D")" && mkdir -m 700 -- "$D" || exit 2
+else
+    base=$(realpath -m -- "${TMPDIR:-/var/tmp}")
+    case "$base" in /tmp|/tmp/*) base=/var/tmp ;; esac
+    if [ "${#base}" -gt 54 ]; then base=/var/tmp; fi
+    D=$(mktemp -d -- "$base/olo-agentd-cost.XXXXXXXX") || exit 2
+fi
+exec 9<"$D" || exit 2
+cleanup() {
+    if [ -n "$SERVER" ] && jobs -pr | grep -qx "$SERVER"; then
+        "$L" agent retire >/dev/null 2>&1
+        kill "$SERVER" 2>/dev/null
+    fi
+    if [ "$D" -ef /proc/self/fd/9 ]; then rm -rf -- "$D"; fi
+}
+SERVER=
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+mkdir -p "$D"/{run,st,agents,home,quiet,spin,burst,work} || exit 2
+export HOME="$D/home" XDG_RUNTIME_DIR="$D/run" XDG_STATE_HOME="$D/st" REX_SERVER_SOCKET="$D/rex.sock" REX_SERVER="unix://$D/rex.sock" OLO_REX_AGENTS_DIR="$D/agents"
 for v in $(env | grep -o '^CLAUDE[A-Z_]*\|^AI_AGENT\|^REX_SESSION\|^REX_BLOCK'); do unset "$v"; done
 RULE=$(printf '─%.0s' $(seq 60))
 # At its prompt: drawn once, then nothing.
@@ -48,7 +67,7 @@ i=0
 while :; do i=\$((i+1)); printf '\033[H❯ Do what the brief says.\n● Bash(cargo test) line %s\n✻ Running… (%ss)\n$RULE\n❯ \n$RULE\n  ⏸ manual mode on · esc to interrupt\n' \$i \$i; sleep 0.33; done
 EOS
 chmod +x "$D"/{quiet,spin,burst}/claude
-setsid /usr/bin/rex -S "unix://$D/rex.sock" server run --listen "unix://$D/rex.sock" --restore=false --state-dir "$D/st" > "$D/server.log" 2>&1 < /dev/null &
+setsid /usr/bin/rex 9<&- -S "unix://$D/rex.sock" server run --listen "unix://$D/rex.sock" --restore=false --state-dir "$D/st" > "$D/server.log" 2>&1 < /dev/null &
 SERVER=$!
 for i in $(seq 1 200); do [ -S "$D/rex.sock" ] && break; sleep 0.05; done
 rexs() { /usr/bin/rex -S "unix://$D/rex.sock" "$@"; }
@@ -87,6 +106,3 @@ sleep 3
 measure "30 children, each writing three bursts a second"
 echo "the Rex server itself meanwhile:"; /usr/bin/python3 "$COST" "$SERVER" 5 2>&1 | head -2
 stop30 burst
-"$L" agent retire > /dev/null 2>&1
-kill "$SERVER" 2>/dev/null
-rm -rf "$D"

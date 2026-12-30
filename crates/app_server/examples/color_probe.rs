@@ -185,9 +185,6 @@ fn main() {
 
 /// An unlinked file in the runtime folder, for the buffer.
 fn tempfile_in_runtime() -> std::os::fd::OwnedFd {
-    let dir = std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| "/var/tmp".into());
-    let path = format!("{dir}/olo-color-probe-{}", std::process::id());
-    let f = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(true).open(&path).unwrap();
-    let _ = std::fs::remove_file(&path);
-    f.into()
+    let dir = std::env::var_os("XDG_RUNTIME_DIR").unwrap_or_else(|| "/var/tmp".into());
+    tempfile::tempfile_in(dir).expect("create the Wayland pixel buffer").into()
 }

@@ -12030,10 +12030,14 @@ its own session ("bench", a 3456×2234 screen, a 16" MacBook
 Pro's, at 120 Hz, with the shell; realtime as the person's session is,
 `OLO_REALTIME=1`, unless `--no-realtime`: at its nice it measured the
 computer's other work, two StyledEdit runs in five skipping a frame in
-its flick, none in four realtime) and a sandbox home under
-/var/tmp/olo-bench filled with what makes apps work (a 20,000-line
-document, a folder of 3,000 files, photos, 200 notifications, a
-terminal's worth of output), and at 1×, 1.5× and 2× runs each app
+its flick, none in four realtime). Each run gets a fresh home.
+The benchmark copies the samples from `/var/tmp/olo-bench/home`
+when available and otherwise makes them in its own folder. The
+samples include a 20,000-line document, a folder of 3,000 files,
+photos, 200 notifications and a terminal's worth of output.
+`--keep` prints the folder to reuse as `TSESSION_DIR`. Choose a
+separate folder for each simultaneous run. At 1×, 1.5× and 2× the
+benchmark runs each app
 (the kit's gallery, Tracker twice, StyledEdit, Terminal, Viewer,
 Notifications, Activity Monitor, DeskCalc, DiskUsage, Logs,
 Preferences, the palette, the emoji picker (shown, typed in, walked,
@@ -29961,8 +29965,10 @@ rex-agents/KEY`), never where `XDG_STATE_HOME` points, so everyone who
 finds the socket finds the same registry; a home that isn't the
 account's own (by /etc/passwd) has a socket of its own beside it
 (`KEY-HOME.sock`); `OLO_REX_AGENTS_DIR` puts all of it in one folder
-(tests, and every `tsession`, which also has `REX_SERVER_SOCKET` at a
-socket nothing listens on). A running service hands over only to a
+for tests. Every `tsession` also points `REX_SERVER_SOCKET` and
+`REX_SERVER` at the same unused socket. Pass the test server's socket
+as `REX_SERVER_SOCKET` to `tsession run` to override both settings.
+A running service hands over only to a
 helper put beside its own file, written later; never to a build
 elsewhere, nor to a program that isn't the helper. A registry that is
 there and can't be read ends the service's start with its file named
@@ -43478,7 +43484,11 @@ client has an ignored test for a private keyring:
 busd --root /var/tmp/olo-dev/busd`, else dbus-daemon, plus its own
 gnome-keyring), then
 `DBUS_SESSION_BUS_ADDRESS=unix:path=/var/tmp/olo-dev/keyring/bus jato dev test
--p olo-system secrets -- --ignored`; it refuses any other bus.
+-p olo-system secrets -- --ignored`. The test refuses any other bus.
+Run `tools/dev/private-keyring stop` when the group finishes. Start a
+fresh keyring for each group. Startup refuses an occupied folder.
+Stop only the group you started. The helper leaves an older folder
+without a matching instance record alone.
 
 ```sh
 "$CARGO_TARGET_DIR/debug/onepassword-fake" --socket olo-fake --accounts $acc &
@@ -53066,9 +53076,10 @@ so the app says how things stand and Preferences draws it:
   and closes; a failed host says why once; This computer has the one
   tab; the app ended, the server's window closes and the page says the
   app isn't running; the app back, the page fills in by itself and the
-  server's window does not come back. It prints each step, keeps a
-  picture of each (`/var/tmp/olo-rex-pane-check`, or the folder named),
-  and ends 0 on `PASS`. About 90 s; needs `jato dev build -p olo-rex -p
+  server's window does not come back. The check prints each step
+  and saves a picture in the new folder it prints at startup, or in
+  the folder you name. It exits 0 on `PASS`. Allow about 90 seconds.
+  Build the programs with `jato dev build -p olo-rex -p
   olo-preferences -p app_server`. Run it after any change to the manage
   socket, `rex_live`, or what either program does with a host's page
   (and no `jato` or `cargo` command in the checkout while it runs:

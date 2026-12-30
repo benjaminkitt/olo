@@ -110,7 +110,7 @@ impl ArmadaEngine {
         let allowed = cli == goal.receipt.cli && !stored.lineage.read_only_fork && !persons_terminal(stored) && self.who(&goal.caller).and_then(|who| self.authorize(&who, &mut request)).is_ok();
         if let Some((before, sent)) = goal.awaiting.take() {
             let (draw, _, fresh) = sess.screen_since_typed(u16::MAX);
-            if !fresh && sent.elapsed() < Duration::from_secs(5) && sess.human_input() == before {
+            if !fresh && self.clock_at().saturating_duration_since(sent) < Duration::from_secs(5) && sess.human_input() == before {
                 return true;
             }
             if fresh && cli == CliKind::Codex && draw.lines().any(|row| row.trim() == "Replace goal?") && draw.contains("Replace current goal") {
@@ -119,7 +119,7 @@ impl ArmadaEngine {
                     && allowed
                     && !survey
                     && !self.codex_wait_holds(stored, &draw)
-                    && sent.elapsed() < Duration::from_secs(5)
+                    && self.clock_at().saturating_duration_since(sent) < Duration::from_secs(5)
                     && default_keys != Some(false)
                     && self.current_codex_keys(stored).is_ok()
                     && let Some(current) = sess.input_screen()
@@ -137,7 +137,7 @@ impl ArmadaEngine {
             let Some(status) = self.write_goal(stored, sess, &action, human_input) else { return true };
             goal.receipt.status = status;
             if status == GoalStatus::Sent {
-                goal.awaiting = Some((human_input, Instant::now()));
+                goal.awaiting = Some((human_input, self.clock_at()));
             }
         }
         self.with_run(key, |m| {

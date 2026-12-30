@@ -38,13 +38,13 @@ change. Needs the dev builds: tools/dev/dev-build -p olo-rex -p app_server.
 Nothing of the person's is touched: the test desktop has a home, a Rex
 server socket and a manage socket of its own (`tsession`).
 """
-import json, os, runpy, select, shutil, socket, subprocess, sys, time
+import json, os, runpy, select, socket, subprocess, sys, time
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 TSESSION = os.path.join(REPO, "tools/dev/tsession")
 OUT = os.path.join(REPO, "apps/preferences/fixtures")
 # (Where `tsession` keeps each test desktop's folder.)
-BASE, _ = runpy.run_path(TSESSION + "-paths")["paths"](os.getuid())
+PATHS = runpy.run_path(TSESSION + "-paths")
 # The demo's far hosts, and the tab each page is asked at. (dev-box at
 # Tweaks, so that what root found of the machine is in its page: the
 # pane's Tweaks tab draws from it. Written down at its first tab.)
@@ -76,10 +76,6 @@ def ts(*args, env=None):
         e.pop(k, None)
     e.update(env or {})
     return subprocess.run(["/usr/bin/python3", TSESSION, *args], capture_output=True, text=True, env=e)
-
-
-def session_dir(name):
-    return os.path.join(BASE, name)
 
 
 class Asked:
@@ -148,12 +144,16 @@ def demo(name, more, then):
     """The app's demo in a test desktop of its own (`more`: what else its
     environment has), and what `then` makes of it (its manage socket,
     asked; the desktop's folder)."""
+    with PATHS["check_folders"](name) as folders:
+        return capture(name, os.path.join(folders.desks, name), more, then)
+
+
+def capture(name, d, more, then):
     r = ts("start", name, "1280x800", "--light", "--scale", "1", "--owner", str(os.getpid()))
     if r.returncode:
         raise SystemExit("rex-pages: tsession start: " + (r.stderr or r.stdout).strip()[-400:])
     try:
-        d = session_dir(name)
-        env = json.load(open(os.path.join(d, "env.json")))
+        env = runpy.run_path(TSESSION)["load_env"](name)
         sock = env.get("OLO_REX_MANAGE_SOCK")
         if not sock:
             raise SystemExit("rex-pages: the test desktop has no manage socket of its own (tsession's OLO_REX_MANAGE_SOCK)")
@@ -170,8 +170,6 @@ def demo(name, more, then):
         return then(a, d)
     finally:
         ts("stop", name)
-        # (Its folder too: the test desktop was this run's own.)
-        shutil.rmtree(session_dir(name), ignore_errors=True)
 
 
 def windows():

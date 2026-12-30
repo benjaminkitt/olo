@@ -6,6 +6,14 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### Armada keeps the last job list while it reconnects
+
+*05:25*
+
+The build and lint jobs were running when the connection dropped. Cancel Jobs stays disabled until Armada can reach the host again.
+
+![Armada keeps the last job list while it reconnects](2026-12-30/052520-armada-keeps-the-last-job-list-while-it-reconnec.png)
+
 ### Choosing a host again in Restore
 
 *04:12*

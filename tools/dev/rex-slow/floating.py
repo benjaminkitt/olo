@@ -22,7 +22,6 @@ beside it is; moves and sizes by the whole of a drag in several steps; and is cl
 """
 import base64, json, os, socket, struct, sys, time
 
-os.environ.setdefault("REX_SLOW_DIR", "/var/tmp/olo-rex-floating")
 os.environ.setdefault("REX_SLOW_NAME", "rex-floating")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from rig import Rig, D

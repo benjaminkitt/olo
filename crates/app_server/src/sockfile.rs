@@ -95,6 +95,10 @@ pub fn bind_wayland() -> std::io::Result<Wayland> {
 }
 
 #[cfg(test)]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -102,8 +106,8 @@ mod tests {
     /// name: not once it was unlinked, nor when another was made there.
     #[test]
     fn a_lock_on_an_unlinked_file_isnt_the_names() {
-        let dir = std::env::temp_dir().join(format!("olo-sockfile-lock-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let scratch = super::test_dir::new("olo-sockfile-lock-");
+        let dir = scratch.path();
         let path = dir.join("wayland-7.lock");
         let open = || std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(&path).unwrap();
         let first = open();
@@ -115,13 +119,12 @@ mod tests {
         let second = open();
         assert!(!still_named(&first, &path));
         assert!(still_named(&second, &path));
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn leaves_a_replaced_file_alone() {
-        let dir = std::env::temp_dir().join(format!("olo-sockfile-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let scratch = super::test_dir::with_limit("olo-sockfile-", 107 - "/s.sock".len());
+        let dir = scratch.path();
         let path = dir.join("s.sock");
         let first = UnixListener::bind(&path).unwrap();
         let owned = Owned::new(&path);
@@ -136,6 +139,5 @@ mod tests {
         let mine = Owned::new(&path);
         drop(mine);
         assert!(!path.exists());
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

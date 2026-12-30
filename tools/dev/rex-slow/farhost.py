@@ -16,8 +16,8 @@ through it. Without, the address is the SSH server's own.
 sshd runs as you (it can log nobody else in), with keys of its own under REX_SLOW_DIR/far, lets in only the rig's
 own key, and gives every session a scratch HOME (SetEnv): nothing of yours is read or written (not ~/.ssh, not your Rex server, not your agent). It listens on 127.0.0.1 alone and ends with the
 `with`. The shell it runs is your login shell, with the scratch HOME (so none of your profile)."""
-import getpass, json, os, signal, socket, subprocess, sys, time
-D = os.environ.get("REX_SLOW_DIR", "/var/tmp/olo-rex-slow")
+import getpass, json, os, re, secrets, signal, socket, subprocess, sys, time
+from rig import D
 
 def started(proc):
     """A process the rig started, noted with when it began (`REX_SLOW_DIR/started`): a run that is killed (a
@@ -71,7 +71,8 @@ class FarHost:
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0)); self.port = s.getsockname()[1]
         env = {"HOME": self.home, "XDG_RUNTIME_DIR": f"{D}/runtime", "XDG_STATE_HOME": f"{D}/state", "XDG_CONFIG_HOME": f"{self.home}/.config", "XDG_CACHE_HOME": f"{self.home}/.cache",
-               "REX_SERVER_SOCKET": f"{D}/rex/rex.sock", "TMPDIR": f"{D}/tmp",
+               "REX_SERVER_SOCKET": f"{D}/rex/rex.sock", "REX_SERVER": f"unix://{D}/rex/rex.sock",
+               "OLO_REX_AGENTS_DIR": f"{D}/agents", "TMPDIR": f"{D}/tmp",
                # (A Token Manager put there by a test: on ports of the rig's own, the person's pool being on this
                # computer too, and asking a provider that isn't there.)
                "OLO_POOL_PORT": "27891", "OLO_POOL_PROXY_PORT": "27892", "OLO_POOL_UPSTREAM": os.environ.get("FAR_POOL_UPSTREAM", "http://127.0.0.1:9"),
@@ -166,7 +167,9 @@ class ContainerHost:
 
     def __init__(self, network=None):
         self.dir = f"{D}/{self.KIND}"; self.agent = f"{self.dir}/agent.sock"; self.procs = []
-        self.name = f"olo-rig-{self.KIND}-{os.getpid()}"; self.network = network
+        self.name = f"olo-rig-{self.KIND}-{secrets.token_hex(8)}"
+        self.network = network
+        self.container = None
     def __enter__(self):
         try:
             return self.begin()
@@ -183,11 +186,15 @@ class ContainerHost:
             s.bind(("127.0.0.1", 0)); self.port = s.getsockname()[1]
         # (systemd as its first process, as on a machine: privileged, its own /run.)
         on = ["--network", self.network, "--hostname", self.name] if self.network else []
-        subprocess.run(["sudo", "-n", "docker", "run", "-d", "--rm", "--name", self.name, "--privileged", "--tmpfs", "/run", "--tmpfs", "/tmp", *on,
-                        "-p", f"127.0.0.1:{self.port}:22", self.IMAGE], check=True, **quiet)
+        launched = subprocess.run(["sudo", "-n", "docker", "run", "-d", "--rm", "--name", self.name, "--privileged", "--tmpfs", "/run", "--tmpfs", "/tmp", *on,
+                        "-p", f"127.0.0.1:{self.port}:22", self.IMAGE], check=True, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+        identity = launched.stdout.strip()
+        if not re.fullmatch("[0-9a-f]{64}", identity):
+            raise RuntimeError("The test container returned no ID.")
+        self.container = identity
         key = open(f"{self.dir}/client_key.pub").read()
         home = f"/home/{self.USER}"
-        subprocess.run(["sudo", "-n", "docker", "exec", "-i", self.name, "sh", "-c",
+        subprocess.run(["sudo", "-n", "docker", "exec", "-i", self.container, "sh", "-c",
                         f"cat > {home}/.ssh/authorized_keys && chown {self.USER}:{self.USER} {home}/.ssh/authorized_keys && chmod 600 {home}/.ssh/authorized_keys"],
                        input=key, text=True, check=True, capture_output=True)
         if os.path.exists(self.agent): os.remove(self.agent)
@@ -202,7 +209,9 @@ class ContainerHost:
         self.address = f"ssh://{self.USER}@127.0.0.1:{self.port}"
         return self
     def __exit__(self, *exc):
-        subprocess.run(["sudo", "-n", "docker", "rm", "-f", self.name], capture_output=True)
+        if self.container:
+            subprocess.run(["sudo", "-n", "docker", "rm", "-f", self.container], capture_output=True)
+            self.container = None
         for p in self.procs:
             try: os.killpg(p.pid, signal.SIGTERM)
             except OSError: pass
@@ -233,12 +242,15 @@ class rig_network:
     """A container network of the rig's own, for hosts that reach each other by name (a move between two hosts);
     removed with the `with`."""
     def __init__(self):
-        self.name = f"olo-rig-net-{os.getpid()}"
+        self.name = f"olo-rig-net-{secrets.token_hex(8)}"
     def __enter__(self):
-        subprocess.run(["sudo", "-n", "docker", "network", "create", self.name], check=True, capture_output=True)
+        made = subprocess.run(["sudo", "-n", "docker", "network", "create", self.name], check=True, capture_output=True, text=True)
+        self.network_id = made.stdout.strip()
+        if not re.fullmatch("[0-9a-f]{64}", self.network_id):
+            raise RuntimeError("The test network returned no ID.")
         return self.name
     def __exit__(self, *exc):
-        subprocess.run(["sudo", "-n", "docker", "network", "rm", self.name], capture_output=True)
+        subprocess.run(["sudo", "-n", "docker", "network", "rm", self.network_id], capture_output=True)
 
 if __name__ == "__main__" and sys.argv[1:2] in (["fedora"], ["ubuntu"]):
     # A host for a test run by hand: its address and agent printed, kept until Enter (or the end of stdin).

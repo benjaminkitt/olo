@@ -781,7 +781,17 @@ mod tests {
             s
         };
         let like = |requests: Vec<Sent>| Like {
-            capture: Arc::new(Capture { provider: Provider::Codex, version: "0".into(), installed: String::new(), account: "a".into(), at: 0, requests, account_uuid: None, hellos: vec![] }),
+            capture: Arc::new(Capture {
+                provider: Provider::Codex,
+                version: "0".into(),
+                installed: String::new(),
+                account: "a".into(),
+                at: 0,
+                requests,
+                login: None,
+                account_uuid: None,
+                hellos: vec![],
+            }),
             org: None,
             email: None,
             jar: Default::default(),
@@ -916,6 +926,7 @@ mod tests {
                     account: "a".into(),
                     at: 0,
                     requests: vec![usage],
+                    login: None,
                     account_uuid: None,
                     hellos: vec![],
                 }),
@@ -995,6 +1006,7 @@ mod tests {
                 account: "agy-1".into(),
                 at: 0,
                 requests: vec![usage],
+                login: None,
                 account_uuid: None,
                 hellos: vec![],
             }),

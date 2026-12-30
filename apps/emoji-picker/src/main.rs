@@ -1255,6 +1255,9 @@ fn main() {
             }
             let (colour, draws) = data::how_drawn(data::font_check(), data::colour_check, data::fallback_check);
             proxy.send(Found::Drawn(data::Drawn::early(colour, &draws)));
+            if !colour {
+                data::preload_fallbacks();
+            }
             let all = data::load(&draws);
             let drawn = data::Drawn::new(&all, colour, &draws);
             proxy.send(Found::Emoji(all, drawn));
