@@ -365,6 +365,10 @@ fn card(tone: Tone, title: SharedString, detail: SharedString, actions: Option<E
         let p = theme::palette();
         style::fill_rect(g, b, style::c(tone.fill(&p)));
         style::frame_rect(g, b, tone.ink(&p));
+        // The mark shares the title's top inset. Wrapping the detail or
+        // adding a row of buttons below it leaves the mark in place.
+        let side = px(MARK + 2. * m::SPACING);
+        crate::review::band(g, Bounds::new(b.origin, olo_interface::size(side, side)));
         g.agent(agent::Node { role: "Alert", name: Some(name.clone()), value: Some(value.clone()), bounds: b, enabled: true, ..Default::default() });
     })
     .paint_key(style::key(("alert-card", tone, &title, &detail)))
@@ -476,6 +480,41 @@ pub fn countdown_box_about(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_alerts_icon_is_judged_beside_the_words_above_its_actions() {
+        use crate::{
+            lint,
+            widgets::{Button, button_row},
+        };
+        use olo_interface::{Cx, View};
+        use olo_kit_base::layout_review::{Parts, review};
+
+        struct Warning;
+        impl View for Warning {
+            type Message = ();
+            fn body(&mut self, _: &mut Cx<Self>) -> Element {
+                let actions = button_row().child(Button::new("OK"));
+                div().flex().flex_col().w_full().child(alert_card(Tone::Warning, "Temporary files", "The temporary folder setting was refused.", actions))
+            }
+        }
+
+        let _lint = lint::Lint::new();
+        let window = crate::open_window(crate::WindowOptions::new("Warning", 570., 160.), |_| Warning);
+        for scale in [1., 1.25, 1.5, 1.75, 2.] {
+            lint::drawn(&window, move |cx| cx.set_headless_scale(scale));
+            lint::until_drawn(&window, "the warning icon", move |_, cx| cx.scale_factor() == scale && icons::bitmap("warning", (MARK * scale).round() as u32).is_some());
+            let mut card = lint::drawn(&window, crate::review::drawn_parts);
+            let off = |p: &Parts| review(p, 570., 160., scale).into_iter().filter(|f| f.kind == "off-centre").count();
+            let normal = off(&card);
+            // Move only the icon in the recorded picture.
+            let icon = card.icons.iter_mut().find(|i| i.whole && i.rect.height() == MARK).expect("complete warning icon");
+            icon.rect.min.y += 4.;
+            icon.rect.max.y += 4.;
+            assert_eq!((normal, off(&card)), (0, 1), "warning icon at {scale}×");
+        }
+        window.close();
+    }
 
     /// A banner's words read on its own fill in every look the kit is checked in (light,
     /// dark, night), whatever its tone (a note's and a warning's, and every tone's set

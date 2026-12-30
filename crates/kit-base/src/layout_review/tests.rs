@@ -523,6 +523,28 @@ fn pieces_of_a_line_a_pixel_off_are_one_line() {
     assert_eq!(found(&p), 1, "another line, as near");
 }
 
+/// At 1.25× the seek bar's two inner bevels are five device pixels
+/// apart. Subtracting their point coordinates gives 3.9999847.
+#[test]
+fn a_four_point_gap_between_bevels_is_enough_at_fractional_scale() {
+    let scale = 1.25;
+    for vertical in [false, true] {
+        let line = |pixel: f32| {
+            let start = pixel / scale;
+            let end = start + 1. / scale;
+            let at = |x, y| if vertical { pos2(y, x) } else { pos2(x, y) };
+            Fill { rect: Rect::from_min_max(at(94.4, start), at(310.4, end)), cut: [false; 4], color: [0.; 4] }
+        };
+        let crowded = |apart: f32| {
+            let p = Parts { fills: vec![line(197.), line(198. + apart)], ..Parts::default() };
+            review(&p, 400., 400., scale).iter().any(|f| f.kind == "crowded-lines")
+        };
+        assert!(!crowded(5.), "five pixels are exactly four points");
+        assert!(crowded(4.), "a whole pixel too close");
+        assert!(crowded(4.75), "an unsnapped line is still too close");
+    }
+}
+
 /// Two long lines a few points apart are found; a thin level bar's
 /// own (its edge, the gloss along its fill) aren't.
 #[test]
