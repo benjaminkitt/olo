@@ -6,6 +6,14 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### A tab menu without switching panes
+
+*07:26*
+
+Rex outlines server-logs while its menu is open. The olo-rex tab stays selected and its terminals remain visible.
+
+![A tab menu without switching panes](2026-12-30/072652-a-tab-menu-without-switching-panes.png)
+
 ### Japanese counts in Olo Doctor
 
 *07:03*
