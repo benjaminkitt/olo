@@ -1270,12 +1270,6 @@ impl BladeRenderer {
                 }
             };
         }
-        match scissor {
-            // (Its contents are kept: only `scissor` is drawn again.)
-            Some(_) => self.command_encoder.init_texture_kept(frame.texture()),
-            None => self.command_encoder.init_texture(frame.texture()),
-        }
-
         let globals = GlobalParams {
             viewport_size: [self.surface_config.size.width as f32, self.surface_config.size.height as f32],
             premultiplied_alpha: match self.surface.info().alpha {
@@ -1290,24 +1284,25 @@ impl BladeRenderer {
             },
         };
 
-        let mut pass = self.command_encoder.render(
-            "main",
-            gpu::RenderTargetSet {
-                colors: &[gpu::RenderTarget {
-                    view: frame.texture_view(),
-                    init_op: if scissor.is_some() { gpu::InitOp::Load } else { gpu::InitOp::Clear(gpu::TextureColor::TransparentBlack) },
-                    finish_op: gpu::FinishOp::Store,
-                }],
-                depth_stencil: None,
-            },
-        );
-        if let Some(rects) = &scissor {
-            // What changed starts afresh, as a whole frame's clear would
-            // have it; nothing outside it is touched.
-            for rect in rects.iter().filter(|r| r.w > 0 && r.h > 0) {
-                pass.clear_rect(rect);
+        let target = |init_op| gpu::RenderTarget { view: frame.texture_view(), init_op, finish_op: gpu::FinishOp::Store };
+        let mut pass = match &scissor {
+            // Only Vulkan identifies a previously presented image.
+            // Keep its contents outside the rectangles we draw again.
+            #[cfg(all(not(gles), any(vulkan, windows, target_os = "linux", target_os = "android", target_os = "freebsd")))]
+            Some(rects) => {
+                self.command_encoder.init_texture_kept(frame.texture());
+                let mut pass = self.command_encoder.render("main", gpu::RenderTargetSet { colors: &[target(gpu::InitOp::Load)], depth_stencil: None });
+                for rect in rects.iter().filter(|r| r.w > 0 && r.h > 0) {
+                    pass.clear_rect(rect);
+                }
+                pass
             }
-        }
+            _ => {
+                self.command_encoder.init_texture(frame.texture());
+                let clear = gpu::InitOp::Clear(gpu::TextureColor::TransparentBlack);
+                self.command_encoder.render("main", gpu::RenderTargetSet { colors: &[target(clear)], depth_stencil: None })
+            }
+        };
 
         profiling::scope!("render pass");
         let mut next_picture = 0;
