@@ -555,7 +555,7 @@ fn highlighted_as(text: &str, kinds: &[(Range<usize>, highlight::Kind)], font: &
         Kind::Str => c(p.success),
         Kind::Number => c(mix(p.failure, p.keyboard_navigation, 0.5)),
         Kind::Path => c(mix(p.success, p.keyboard_navigation, 0.5)),
-        Kind::Type => c(mix(p.failure, p.tab_focused, 0.5)),
+        Kind::Type => c(olo_theme::readable(mix(p.failure, p.tab_focused, 0.5), bg, 4.5)),
         Kind::Bad => c(p.failure),
     };
     let spans: Vec<(Range<usize>, Hsla)> = kinds.iter().map(|(r, k)| (r.clone(), color(*k))).collect();
@@ -2377,6 +2377,20 @@ mod tests {
             let result = olo_kit::lint::follow(child, olo_kit::lint::HANG_GUARD, |line| lines.push(line.to_owned())).unwrap();
             let expected = if both { "test result: ok. 2 passed;" } else { "test result: ok. 1 passed;" };
             assert!(result.status.success() && lines.iter().any(|line| line.starts_with(expected)), "{marker}: {lines:?} {result:?}");
+        }
+    }
+
+    #[test]
+    fn a_type_in_a_log_message_is_legible_on_the_page() {
+        let font = super::style::ui_font(super::FontWeight::NORMAL);
+        for look in olo_theme::looks::THEMES {
+            for mode in [olo_theme::ThemeMode::Light, olo_theme::ThemeMode::Dark] {
+                let p = olo_theme::looks::palette(look.id, mode);
+                let runs = super::highlighted("TemporaryFailure(5ms)", 0, &font, super::c(p.document_text), &p, &Default::default());
+                let ink = super::rgba(runs[0].color);
+                let ratio = olo_theme::contrast(ink, p.document_background);
+                assert!(ratio >= 4.5, "{} {mode:?} type name reads at {ratio:.2} to 1", look.id);
+            }
         }
     }
 
