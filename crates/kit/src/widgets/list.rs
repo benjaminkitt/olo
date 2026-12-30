@@ -944,14 +944,14 @@ impl Cell<'_> {
 }
 
 /// Text in a cell `b`: inset, kept to `align`'s side, cut short to fit.
-fn cell_text(g: &mut Painter, b: Bounds<Pixels>, align: style::Align, text: SharedString, font: Font, color: Hsla) {
+fn cell_text(g: &mut Painter, b: Bounds<Pixels>, align: style::Align, text: SharedString, font: Font, color: Hsla) -> Bounds<Pixels> {
     let inset = px(m::CELL_INSET);
     let x = match align {
         style::Align::Left => b.left() + inset,
         style::Align::Center => b.center().x,
         style::Align::Right => b.right() - inset,
     };
-    style::label_fit(g, x, b.center().y, align, text, style::PLAIN_SIZE, font, color, b.size.width - inset * 2.0);
+    style::label_fit(g, x, b.center().y, align, text, style::PLAIN_SIZE, font, color, b.size.width - inset * 2.0)
 }
 
 type RowFn = Rc<dyn Fn(&usize, &mut WindowCx)>;
@@ -1379,9 +1379,30 @@ fn spans(widths: &[f32], left: Pixels, right: Pixels, sideways: bool) -> Vec<(Pi
         .collect()
 }
 
-/// The room a title keeps at its right for the sort arrow, where its list
-/// is sorted by it.
+/// Space beside the sorted column's title.
 const SORT_ARROW_ROOM: f32 = 12.0;
+
+/// Draw the sorted title and return the arrow's center. A right-aligned
+/// title keeps its edge over the numbers. Put the arrow just before
+/// the first letter of the title that actually fits.
+fn sort_arrow_place(g: &mut Painter, mut b: Bounds<Pixels>, col: &Column, color: Hsla) -> Option<Pixels> {
+    let font = style::ui_font(FontWeight::BOLD);
+    let room = b.size.width - px(SORT_ARROW_ROOM + 2.0 * m::CELL_INSET);
+    if col.title.is_empty() || (room < style::text_width("…", style::PLAIN_SIZE, font.clone()) && room < style::text_width(col.title.clone(), style::PLAIN_SIZE, font.clone())) {
+        // Even an ellipsis would overlap the arrow. Keep the title in
+        // the tip and leave a point on either side of the 7-point arrow.
+        g.note_cut(col.title.clone(), b);
+        return (b.size.width >= px(9.0)).then(|| b.center().x);
+    }
+    let right = b.right();
+    let before = col.align == style::Align::Right;
+    b.size.width -= px(SORT_ARROW_ROOM);
+    if before {
+        b.origin.x += px(SORT_ARROW_ROOM);
+    }
+    let label = cell_text(g, b, col.align, col.title.clone(), font, color);
+    Some(if before { label.left() - px(8.0) } else { right - px(10.0) })
+}
 
 /// The sort arrow, centred on (`x`, `y`): its point up when ascending.
 pub fn sort_arrow(g: &mut Painter, x: Pixels, y: Pixels, ascending: bool, color: Hsla) {
@@ -2375,12 +2396,14 @@ fn header(id: &SharedString, model: &ListModel, columns: &Rc<[Column]>, handlers
                     style::vline_left_of(g, r.right(), r.top() + px(2.0), r.bottom() - px(2.0), style::c(colors.divider));
                 }
                 let sorted = sort.filter(|(c, _)| *c == i);
-                let font = style::ui_font(if sorted.is_some() { FontWeight::BOLD } else { FontWeight::NORMAL });
-                let text = Bounds::from_corners(r.origin, point(r.right() - px(if sorted.is_some() { SORT_ARROW_ROOM } else { 0.0 }), r.bottom()));
-                cell_text(g, text, col.align, col.title.clone(), font, style::c(p.panel_text));
+                let ink = style::c(p.panel_text);
                 if let Some((_, ascending)) = sorted {
-                    let y = style::snap_coord(g, r.center().y);
-                    sort_arrow(g, r.right() - px(10.0), y, ascending, style::c(p.panel_text));
+                    if let Some(x) = sort_arrow_place(g, r, col, ink) {
+                        let y = style::snap_coord(g, r.center().y);
+                        sort_arrow(g, x, y, ascending, ink);
+                    }
+                } else {
+                    cell_text(g, r, col.align, col.title.clone(), style::ui_font(FontWeight::NORMAL), ink);
                 }
                 // (One scrolled out of view is there, none wide, at the
                 // view's edge: not to be clicked.)
