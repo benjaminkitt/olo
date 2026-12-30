@@ -1338,6 +1338,13 @@ impl Looked {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Inspection {
+    State,
+    WatchFile,
+    Status,
+}
+
 pub struct Service {
     pub rex: Arc<Rex>,
     pub paths: Paths,
@@ -3329,10 +3336,14 @@ impl Service {
     /// in, its last message whole, the tool call it waits on, what it
     /// runs. What was found of a conversation is kept.
     pub async fn inspect(self: &Arc<Self>, entries: &[NativeSubagent]) -> HashMap<String, Value> {
-        self.inspect_watching(entries, false).await.0
+        self.inspect_for(entries, Inspection::State).await.0
     }
 
-    async fn inspect_watching(self: &Arc<Self>, entries: &[NativeSubagent], watch: bool) -> (HashMap<String, Value>, Option<RolloutFile>) {
+    pub(super) async fn inspect_status(self: &Arc<Self>, entry: &NativeSubagent) -> HashMap<String, Value> {
+        self.inspect_for(std::slice::from_ref(entry), Inspection::Status).await.0
+    }
+
+    async fn inspect_for(self: &Arc<Self>, entries: &[NativeSubagent], purpose: Inspection) -> (HashMap<String, Value>, Option<RolloutFile>) {
         let entries: Vec<&NativeSubagent> = entries.iter().filter(|e| e.cli.is_agent()).collect();
         if entries.is_empty() {
             return (HashMap::new(), None);
@@ -3363,7 +3374,9 @@ impl Service {
             let mut file = None;
             let mut readers = readers.into_iter();
             let arm = |path: Option<&std::path::Path>| {
-                if watch && let Some(path) = path {
+                if purpose == Inspection::WatchFile
+                    && let Some(path) = path
+                {
                     file = RolloutWatch::arm(path);
                 }
                 readers.next().flatten()
@@ -3371,7 +3384,7 @@ impl Service {
             #[cfg(test)]
             let found = crate::agent::inspect_fixture(items, &fixture, arm);
             #[cfg(not(test))]
-            let found = crate::agent::inspect_watching(&items, arm);
+            let found = crate::agent::inspect_watching(&items, purpose == Inspection::Status, arm);
             (found, file)
         })
         .await
@@ -4551,7 +4564,8 @@ impl Service {
             // record can arrive after this idle prompt, with no other
             // output and no pending send to check again for an answer.
             let watch_answer = again.cls.state == SubagentLiveState::Idle && (entry.cli != olo_rex_link::agents::AgentCli::Codex || !again.reports);
-            let (inspected, rollout) = service.inspect_watching(std::slice::from_ref(&entry), watch_questions || watch_answer).await;
+            let purpose = if watch_questions || watch_answer { Inspection::WatchFile } else { Inspection::State };
+            let (inspected, rollout) = service.inspect_for(std::slice::from_ref(&entry), purpose).await;
             // (What took a while to read may have been overtaken.)
             if !current(&service) {
                 return;
