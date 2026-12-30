@@ -6,6 +6,38 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### Choosing a host again in Restore
+
+*04:12*
+
+If the host or its connection changes, Show All Hosts returns to the host list in the same Rex profile. The previous confirmation no longer applies.
+
+![Choosing a host again in Restore](2026-12-30/041245-choosing-a-host-again-in-restore.png)
+
+### Switching hosts during an Agent Settings update
+
+*04:12*
+
+Rex finishes updating Studio before Try Again can compare settings on Builder.
+
+![Switching hosts during an Agent Settings update](2026-12-30/041245-switching-hosts-during-an-agent-settings-update.png)
+
+### Comparing two Activity layouts
+
+*04:12*
+
+Both versions use the same sample readings. Trying a command in the proposed layout leaves the current layout alone.
+
+![Comparing two Activity layouts](2026-12-30/041244-comparing-two-activity-layouts.png)
+
+### An agent adapts Activity to an OTalk update
+
+*04:12*
+
+The proposal keeps Graphs first and Memory second in the sidebar. Compare the two versions, ask the agent for a revision or stay on the current version.
+
+![An agent adapts Activity to an OTalk update](2026-12-30/041244-an-agent-adapts-activity-to-an-otalk-update.png)
+
 ### A Fedora virtual display that starts Olo
 
 *03:49*
