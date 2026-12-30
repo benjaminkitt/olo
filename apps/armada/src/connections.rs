@@ -1525,6 +1525,14 @@ impl ArmadaApp {
         }
     }
 
+    pub(super) fn host_waiting_for_network(&self, id: &str) -> bool {
+        self.network_known && !self.online && self.connections.hosts.get(id).is_some_and(|slot| !slot.entry.is_local() && matches!(slot.state, State::Queued))
+    }
+
+    pub(super) fn waiting_for_network(&self) -> bool {
+        self.connecting && self.config.active_host_id.as_deref().is_some_and(|id| self.host_waiting_for_network(id))
+    }
+
     /// What the network is as the window opens: the remote hosts that waited to know are
     /// dialed if there is a way out. Nothing changed, so no host is probed and no dial is
     /// marked as begun on another network.
@@ -1532,6 +1540,7 @@ impl ArmadaApp {
         self.network_known = true;
         self.online = online;
         self.pump(cx);
+        cx.invalidate();
     }
 
     pub(super) fn network_changed(&mut self, online: bool, cx: &mut Cx<Self>) {
@@ -1566,6 +1575,7 @@ impl ArmadaApp {
             }
             self.pump(cx);
         }
+        cx.invalidate();
     }
 }
 
