@@ -4231,7 +4231,7 @@ mod tests {
                 let from = Arc::downgrade(app.conn.as_ref().unwrap());
                 if screen == "web" {
                     let view: AgentView = serde_json::from_value(serde_json::json!({ "agent_id": "term-9", "handle": "term-9", "tree_id": "website", "cli": CliKind::Command, "cwd": "/home/dana", "state": AgentState::Working, "updated_at": 2, "role": olo_armada_proto::TERMINAL_ROLE })).unwrap();
-                    app.message(Msg::TerminalOpened(from, Ok(Box::new(view))), cx);
+                    app.message(Msg::TerminalOpened(from, None, Ok(Box::new(view))), cx);
                 } else {
                     let mut trees = app.trees.clone();
                     trees.push(crate::projects::test_host::project("jade", "Jade", 0));

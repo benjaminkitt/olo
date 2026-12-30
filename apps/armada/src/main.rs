@@ -446,6 +446,9 @@ type CallWatch = Option<std::sync::mpsc::Sender<()>>;
 #[derive(Clone)]
 struct CallWatch;
 
+/// The focused field and its write count when a launch began. No draft text leaves the window.
+type LaunchEdit = Option<(olo_kit::ViewRef<TextField>, u64)>;
+
 #[derive(Clone)]
 enum Msg {
     Helm(helm::Message),
@@ -543,7 +546,7 @@ enum Msg {
     /// A project's accent colour changed, or not: the host's projects, or its words.
     ProjectRecoloured(std::sync::Weak<ArmadaConn>, Recolour, Result<Vec<TreeSummary>, String>),
     /// A lead launched on a connection (taken only while it is still the app's).
-    LeadLaunched(std::sync::Weak<ArmadaConn>, Box<AgentView>),
+    LeadLaunched(std::sync::Weak<ArmadaConn>, LaunchEdit, Box<AgentView>),
     /// Launch Lead Agent's request sent on a connection, for project `.1`.
     LeadAsked(std::sync::Weak<ArmadaConn>, String),
     /// A terminal on the host, in the project shown, in the folder given (else the project's).
@@ -553,7 +556,7 @@ enum Msg {
     NewTerminalIn(std::sync::Weak<ArmadaConn>, String, String),
     ChooseTerminalFolder,
     /// A terminal opened on a connection (taken only while it is still the app's).
-    TerminalOpened(std::sync::Weak<ArmadaConn>, Result<Box<AgentView>, String>),
+    TerminalOpened(std::sync::Weak<ArmadaConn>, LaunchEdit, Result<Box<AgentView>, String>),
     ToggleAgentAutoApprove(bool),
     ToggleAgentKeepGoing(bool),
     ChangeAnswered(Arc<agent_head::Question>, bool),
@@ -2342,6 +2345,7 @@ impl ArmadaApp {
         let host = self.connection_name();
         let messenger = cx.messenger();
         let from_conn = from.clone();
+        let editing = self.launch_edit(cx);
         cx.work(
             move || match conn.call_reply(Request::AgentUpsert { manifest, start_now: true }) {
                 Ok(reply) if reply.ok => match reply.data {
@@ -2356,7 +2360,7 @@ impl ArmadaApp {
                     Err(said)
                 }
             },
-            move |opened| Msg::TerminalOpened(from, opened),
+            move |opened| Msg::TerminalOpened(from, editing, opened),
         );
     }
 
@@ -3053,6 +3057,20 @@ impl ArmadaApp {
     /// Whether what is shown of `view`'s agent is newer than it.
     fn shown_newer(&self, view: &AgentView) -> bool {
         self.views_ordered() && self.agents.iter().any(|a| view.older_than(a))
+    }
+
+    fn launch_edit(&self, cx: &Cx<Self>) -> LaunchEdit {
+        let field = match self.edit_field(cx)? {
+            EditTarget::Field(field) => field,
+            EditTarget::Search(search) => search.read(cx).field(),
+        };
+        Some((field.downgrade(), field.read(cx).written()))
+    }
+
+    /// An unchanged field yields to the launch. If the person started editing
+    /// while the host was answering, list the new agent without redirecting the next key.
+    fn keep_page_on_launch(&self, before: LaunchEdit, cx: &Cx<Self>) -> bool {
+        self.question_open() || self.launch_edit(cx).is_some_and(|now| now.1 != 0 && Some(now) != before)
     }
 
     /// The first launch can arrive before the project list. Once the user has
@@ -7617,6 +7635,7 @@ impl ArmadaApp {
                 let messenger = cx.messenger();
                 let from = Arc::downgrade(&conn);
                 let tree = project.tree_id.clone();
+                let editing = self.launch_edit(cx);
                 LaunchLeadDialog::open(
                     self.providers.iter().filter_map(|p| p.program.as_ref().map(|s| s.target.clone())).collect(),
                     conn,
@@ -7628,14 +7647,14 @@ impl ArmadaApp {
                     Arc::new(move |news| {
                         messenger.send(match news {
                             LeadLaunch::Asked => Msg::LeadAsked(from.clone(), tree.clone()),
-                            LeadLaunch::Launched(view) => Msg::LeadLaunched(from.clone(), view),
+                            LeadLaunch::Launched(view) => Msg::LeadLaunched(from.clone(), editing, view),
                         });
                     }),
                 );
             }
             // (A launch answered after the app connected to another host, or the same one
             // again: let go before it showed its tree, which was then saved as this host's.)
-            Msg::LeadLaunched(from, _) | Msg::LeadAsked(from, _) | Msg::TerminalOpened(from, _) if !self.still_connected_by(&from) => {}
+            Msg::LeadLaunched(from, ..) | Msg::LeadAsked(from, _) | Msg::TerminalOpened(from, ..) if !self.still_connected_by(&from) => {}
             // (Launch pressed in the dialog: the person has chosen to go to the lead, so the
             // page's question is put away at once, as for a terminal asked for. One for a
             // project no longer shown, whose answer won't be brought forward, leaves it.)
@@ -7645,13 +7664,13 @@ impl ArmadaApp {
                     cx.invalidate();
                 }
             }
-            Msg::LeadLaunched(_, view) => {
+            Msg::LeadLaunched(_, editing, view) => {
                 // (It arrives while the window asks, launched from another window or `oa`, or
                 // asked for before the question came: kept in the tree of the project shown,
                 // and said, and the page, its question, the agent chosen, a file manager
                 // chosen and the keyboard stay as they are, as for a terminal. One for another
                 // project is left for its project's listing.)
-                let listed = if self.question_open() { self.active_tree.as_deref() == Some(view.tree_id.as_str()) } else { self.select_launch(&view, cx) };
+                let listed = if self.keep_page_on_launch(editing, cx) { self.active_tree.as_deref() == Some(view.tree_id.as_str()) } else { self.select_launch(&view, cx) };
                 if !listed {
                     return;
                 }
@@ -7802,12 +7821,12 @@ impl ArmadaApp {
                     }),
                 );
             }
-            Msg::TerminalOpened(_, Ok(view)) => {
+            Msg::TerminalOpened(_, editing, Ok(view)) => {
                 // (It arrives while the window asks: kept in the tree of the project shown,
                 // and the page, its question, the agent chosen and the keyboard stay as they
                 // are. One for another project, or with none chosen, is left for its
                 // project's listing, as `select_launch` leaves it.)
-                if self.question_open() {
+                if self.keep_page_on_launch(editing, cx) {
                     if self.active_tree.as_deref() == Some(view.tree_id.as_str()) {
                         let tree_id = view.tree_id.clone();
                         self.show_launched(*view);
@@ -7829,7 +7848,7 @@ impl ArmadaApp {
                 self.handle(Msg::ShowAgent(handle), cx);
                 self.ask_status_and_agents(tree_id, cx);
             }
-            Msg::TerminalOpened(_, Err(e)) => {
+            Msg::TerminalOpened(_, _, Err(e)) => {
                 self.say(olo_kit::tr!("The terminal didn’t open: {}", e), true, cx);
                 cx.invalidate();
             }
@@ -17227,7 +17246,7 @@ mod tree_rows {
             let from = Arc::downgrade(app.conn.as_ref().expect("connected"));
             let mut term = agent("term-1", AgentState::Working);
             term.role = Some(TERMINAL_ROLE.into());
-            app.message(Msg::TerminalOpened(from, Ok(Box::new(term))), cx);
+            app.message(Msg::TerminalOpened(from, None, Ok(Box::new(term))), cx);
             (app.agent_in_front().map(str::to_owned), app.shown_file_manager().is_some(), app.file_managers.len())
         });
         assert_eq!((front.as_deref(), files), (Some("term-1"), false), "the terminal opened isn't in front");
@@ -18363,7 +18382,7 @@ mod projects_shown {
         ask(&window, |app, cx| {
             let from = Arc::downgrade(app.conn.as_ref().unwrap());
             let site = AgentView { role: Some(TERMINAL_ROLE.into()), ..in_project("site", "term-9", None, AgentState::Starting, 1) };
-            app.message(Msg::TerminalOpened(from, Ok(Box::new(site))), cx);
+            app.message(Msg::TerminalOpened(from, None, Ok(Box::new(site))), cx);
         });
         assert_eq!(held(&window).0, still, "Site's terminal came while Vault asks");
         assert!(!ask(&window, |app, _| app.agents.iter().any(|a| a.handle == "term-9")), "Site's terminal is listed in Shop");
@@ -18704,12 +18723,23 @@ mod projects_shown {
         assert_eq!((before.0, before.1, before.3.is_some()), (MainTab::Vault, true, true), "Vault asks, a file manager chosen");
         let came = ask(&window, move |app, cx| {
             let from = Arc::downgrade(app.conn.as_ref().unwrap());
-            app.message(Msg::LeadLaunched(from, Box::new(in_project("amber", "oa-lead", None, AgentState::Starting, 2))), cx);
+            app.message(Msg::LeadLaunched(from, None, Box::new(in_project("amber", "oa-lead", None, AgentState::Starting, 2))), cx);
             (state(app), app.agents.iter().any(|a| a.handle == "oa-lead" && a.tree_id == "amber"))
         });
         assert_eq!(came, (before, true), "a lead that came while Vault asks");
         // (Launch Lead Agent, its Launch pressed once it has lit it.)
         ask(&window, |app, cx| app.command("lead.launch", cx));
+        press_launch_lead();
+        let until = std::time::Instant::now() + WAIT;
+        while ask(&window, |app, _| app.selected_agent.as_deref() != Some("lead")) {
+            assert!(std::time::Instant::now() < until, "the lead launched was never chosen");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(!ask(&window, |app, _| app.question_open()), "Vault's question stayed after Launch");
+        window.close();
+    }
+
+    fn press_launch_lead() {
         let launch = || {
             olo_kit::ask_windows(WAIT, |cx| {
                 (cx.window_title() == olo_kit::words::tr("Launch Lead Agent")).then(|| {
@@ -18734,13 +18764,52 @@ mod projects_shown {
                 cx.headless_click(at);
             })
         });
-        let until = std::time::Instant::now() + WAIT;
-        while ask(&window, |app, _| app.selected_agent.as_deref() != Some("lead")) {
-            assert!(std::time::Instant::now() < until, "the lead launched was never chosen");
-            std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+
+    #[test]
+    fn a_late_launch_leaves_the_next_key_in_the_message_being_written() {
+        use crate::projects::test_host::{alone_in, press_key};
+        if !alone_in("en", "projects_shown::a_late_launch_leaves_the_next_key_in_the_message_being_written") {
+            return;
         }
-        assert!(!ask(&window, |app, _| app.question_open()), "Vault's question stayed after Launch");
-        window.close();
+        let _lint = olo_kit::lint::Lint::new();
+        let mut lost = Vec::new();
+        for command in ["terminal.new", "lead.launch"] {
+            let dir = crate::test_dir::TestDir::new("launch-typing");
+            let sock = dir.join("d.sock");
+            let agent = in_project("amber", "ana", None, AgentState::Idle, 1);
+            let answer = host_answers(Arc::new(Mutex::new(amber_and_blue())), vec![agent], true, None);
+            let (asked, launch) = std::sync::mpsc::channel();
+            let (send, wait) = std::sync::mpsc::channel();
+            let wait = Mutex::new(wait);
+            let _host = serve(&sock, move |request| {
+                if let Request::AgentUpsert { manifest, .. } = request {
+                    asked.send(manifest.handle.clone()).unwrap();
+                    wait.lock().unwrap().recv_timeout(WAIT).expect("release the launch reply");
+                }
+                answer(request)
+            });
+            let window = window_on(vec![local_host("box", &sock)], None);
+            wait_for_row(&window, "ana");
+            press_row(&window, "ana");
+            assert!(ask(&window, move |app, cx| app.command(command, cx)));
+            if command == "lead.launch" {
+                press_launch_lead();
+            }
+            let handle = launch.recv_timeout(WAIT).expect("the host receives the launch");
+            press_key(&window, "x->x");
+            let writing = |app: &mut ArmadaApp, cx: &mut Cx<ArmadaApp>| (app.selected_agent.clone(), app.agent_message.field.is_focused(cx), app.agent_message.field.read(cx).text().to_owned());
+            assert_eq!(ask(&window, writing), (Some("ana".into()), true, "x".into()), "{command} before the reply");
+            send.send(()).unwrap();
+            wait_for_row(&window, &handle);
+            press_key(&window, "y->y");
+            let after = ask(&window, writing);
+            if after != (Some("ana".into()), true, "xy".into()) {
+                lost.push((command, after));
+            }
+            window.close();
+        }
+        assert!(lost.is_empty(), "the launch took the keyboard from Ana's message: {lost:?}");
     }
 
     /// While Full Permissions asks, the window asks, as under a page's question: a terminal,
@@ -18759,8 +18828,8 @@ mod projects_shown {
             assert!(app.command("agent.full_permissions", cx));
             let from = Arc::downgrade(app.conn.as_ref().unwrap());
             let terminal = AgentView { role: Some(TERMINAL_ROLE.into()), cli: CliKind::Command, ..in_project("shop", "term-9", None, AgentState::Working, 2) };
-            app.message(Msg::TerminalOpened(from.clone(), Ok(Box::new(terminal))), cx);
-            app.message(Msg::LeadLaunched(from.clone(), Box::new(in_project("shop", "oa-lead", None, AgentState::Starting, 2))), cx);
+            app.message(Msg::TerminalOpened(from.clone(), None, Ok(Box::new(terminal))), cx);
+            app.message(Msg::LeadLaunched(from.clone(), None, Box::new(in_project("shop", "oa-lead", None, AgentState::Starting, 2))), cx);
             let mut made = app.trees.clone();
             made.push(project("jade", "Jade", 0));
             let generation = app.project_generation;
@@ -19889,30 +19958,48 @@ mod projects_shown {
         // (Each answer asked as the window stands, so its projects are taken, not the news since.)
         type Reply = Box<dyn FnOnce(u64) -> Msg + Send>;
         let replies: [(&str, Reply); 6] = [
-            ("terminal", Box::new({
-                let from = from.clone();
-                move |_| Msg::TerminalOpened(from, Ok(Box::new(terminal)))
-            })),
-            ("lead", Box::new({
-                let from = from.clone();
-                move |_| Msg::LeadLaunched(from, Box::new(lead))
-            })),
-            ("new project", Box::new({
-                let (from, made) = (from.clone(), made.clone());
-                move |asked| Msg::ProjectMade(from, "jade".into(), asked, made, Some(opened))
-            })),
-            ("rename", Box::new({
-                let (from, old) = (from.clone(), old.clone());
-                move |asked| Msg::ProjectMade(from, "amber".into(), asked, old, None)
-            })),
-            ("move", Box::new({
-                let (from, old) = (from.clone(), old.clone());
-                move |asked| Msg::ProjectMoved(from, "amber".into(), asked, Ok(old))
-            })),
-            ("status", Box::new({
-                let from = from.clone();
-                move |asked| Msg::StatusLoaded(from, asked, Some(Box::new((status(true), old))))
-            })),
+            (
+                "terminal",
+                Box::new({
+                    let from = from.clone();
+                    move |_| Msg::TerminalOpened(from, None, Ok(Box::new(terminal)))
+                }),
+            ),
+            (
+                "lead",
+                Box::new({
+                    let from = from.clone();
+                    move |_| Msg::LeadLaunched(from, None, Box::new(lead))
+                }),
+            ),
+            (
+                "new project",
+                Box::new({
+                    let (from, made) = (from.clone(), made.clone());
+                    move |asked| Msg::ProjectMade(from, "jade".into(), asked, made, Some(opened))
+                }),
+            ),
+            (
+                "rename",
+                Box::new({
+                    let (from, old) = (from.clone(), old.clone());
+                    move |asked| Msg::ProjectMade(from, "amber".into(), asked, old, None)
+                }),
+            ),
+            (
+                "move",
+                Box::new({
+                    let (from, old) = (from.clone(), old.clone());
+                    move |asked| Msg::ProjectMoved(from, "amber".into(), asked, Ok(old))
+                }),
+            ),
+            (
+                "status",
+                Box::new({
+                    let from = from.clone();
+                    move |asked| Msg::StatusLoaded(from, asked, Some(Box::new((status(true), old))))
+                }),
+            ),
         ];
         let mut moved = Vec::new();
         for (name, reply) in replies {
@@ -19959,7 +20046,7 @@ mod projects_shown {
             let shown = ask(&window, move |app, cx| {
                 assert_eq!(app.host_makes_projects(), makes_projects);
                 let from = Arc::downgrade(app.conn.as_ref().unwrap());
-                let launch = if terminal { Msg::TerminalOpened(from, Ok(Box::new(view))) } else { Msg::LeadLaunched(from, Box::new(view)) };
+                let launch = if terminal { Msg::TerminalOpened(from, None, Ok(Box::new(view))) } else { Msg::LeadLaunched(from, None, Box::new(view)) };
                 app.message(launch, cx);
                 app.active_tree.as_deref() == Some("amber") && app.selected_agent.as_deref() == Some(handle)
             });
