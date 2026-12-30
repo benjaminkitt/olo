@@ -23,6 +23,98 @@ use std::{
 use common::bus;
 use zbus::blocking::connection::Builder;
 
+struct AddressTest(std::path::PathBuf);
+
+impl AddressTest {
+    fn new() -> Self {
+        let reserved = common::socket("room-for-an-escaped-socket");
+        Self(std::path::Path::new(&reserved).parent().unwrap().to_owned())
+    }
+
+    fn start(&self, address: &str) -> (common::Bus, bool) {
+        common::start_at(self.0.join("unused").to_str().unwrap().to_owned(), address, Duration::from_secs(20)).expect("the bus neither started nor exited")
+    }
+}
+
+impl Drop for AddressTest {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn stop(bus: &mut common::Bus) {
+    assert!(bus.0.try_wait().unwrap().is_none());
+    // SAFETY: the private child has not been reaped, so its PID cannot be reused.
+    assert_eq!(unsafe { libc::kill(bus.0.id() as i32, libc::SIGTERM) }, 0);
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while bus.0.try_wait().unwrap().is_none() {
+        assert!(std::time::Instant::now() < until, "the private bus did not stop");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(bus.0.wait().unwrap().success());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn private_bus_accepts_abstract_names() {
+    use std::os::{linux::net::SocketAddrExt, unix::net::SocketAddr};
+
+    let dir = AddressTest::new();
+    let name = format!("olo-test-bus-{:016x}", fastrand::u64(..));
+    let (mut child, ready) = dir.start(&format!("unix:abstract={name}%20test"));
+    assert!(ready, "the abstract bus did not start");
+    let addr = SocketAddr::from_abstract_name(format!("{name} test").as_bytes()).unwrap();
+    UnixStream::connect_addr(&addr).unwrap();
+    stop(&mut child);
+}
+
+#[test]
+fn private_bus_decodes_the_socket_name_once() {
+    let dir = AddressTest::new();
+    let socket = dir.0.join("my bus,%20");
+    let literal = dir.0.join("my%20bus%2C%2520");
+    std::fs::write(&literal, "keep").unwrap();
+    let (mut child, ready) = dir.start(&format!("unix:path={},guid=0123456789abcdef0123456789abcdef", literal.display()));
+    assert!(ready, "the escaped bus did not start");
+    UnixStream::connect(&socket).unwrap();
+    stop(&mut child);
+    assert!(!socket.exists());
+    assert_eq!(std::fs::read(literal).unwrap(), b"keep");
+}
+
+#[test]
+fn private_bus_leaves_an_occupied_name_alone() {
+    use std::os::unix::net::UnixListener;
+
+    for live in [false, true] {
+        let dir = AddressTest::new();
+        let socket = dir.0.join("bus");
+        let _listener = if live {
+            Some(UnixListener::bind(&socket).unwrap())
+        } else {
+            std::fs::write(&socket, "keep").unwrap();
+            None
+        };
+        let before = std::fs::symlink_metadata(&socket).unwrap();
+        let (_child, ready) = dir.start(&format!("unix:path={}", socket.display()));
+        assert!(!ready, "the bus replaced an occupied name");
+        assert_eq!(std::fs::symlink_metadata(&socket).unwrap().ino(), before.ino());
+    }
+}
+
+#[test]
+fn private_bus_recovers_a_stale_socket_and_keeps_its_replacement() {
+    let dir = AddressTest::new();
+    let socket = dir.0.join("bus");
+    drop(std::os::unix::net::UnixListener::bind(&socket).unwrap());
+    let (mut child, ready) = dir.start(&format!("unix:path={}", socket.display()));
+    assert!(ready, "the old bus socket blocked startup");
+    std::fs::remove_file(&socket).unwrap();
+    let _other = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    stop(&mut child);
+    UnixStream::connect(socket).expect("the old bus removed the new listener");
+}
+
 /// Many buses started at once (each waits for its own services' client,
 /// whose `Hello` it must hear), then many programs connecting to one at
 /// once: every one is answered. Before, with the machine busy, one start
