@@ -5524,6 +5524,33 @@ Eliminar evento
 Delete Item
 Eliminar elemento
 
+Delete Items
+Eliminar elementos
+
+Delete {n} Items
+one: Eliminar {n} elemento
+other: Eliminar {n} elementos
+
+Merge {n} Items…
+one: Combinar {n} elemento…
+other: Combinar {n} elementos…
+
+Delete {n} Items…
+one: Eliminar {n} elemento…
+other: Eliminar {n} elementos…
+
+Delete {n} items? You can restore them with {} until Passwords locks.
+one: ¿Eliminar {n} elemento? Puedes deshacer la eliminación con {} hasta que Passwords se bloquee.
+other: ¿Eliminar {n} elementos? Puedes deshacer la eliminación con {} hasta que Passwords se bloquee.
+
+Delete {n} items permanently? At least one contains a file. You can’t undo this deletion.
+one: ¿Eliminar {n} elemento de forma permanente? Al menos un elemento contiene un archivo. No podrás deshacer la eliminación.
+other: ¿Eliminar {n} elementos de forma permanente? Al menos un elemento contiene un archivo. No podrás deshacer la eliminación.
+
+Deleted {n} items.
+one: Se eliminó {n} elemento.
+other: Se eliminaron {n} elementos.
+
 Delete List
 Eliminar lista
 
@@ -12771,6 +12798,30 @@ Movida a {}, cuyo Token Manager guarda ahora este inicio de sesión. Para usar l
 Moved “{}” to the Archive.
 Se movió «{}» al Archivo.
 
+Archive {n} Items
+one: Archivar {n} elemento
+other: Archivar {n} elementos
+
+Unarchive {n} Items
+one: Desarchivar {n} elemento
+other: Desarchivar {n} elementos
+
+Move {n} Items to {}
+one: Mover {n} elemento a «{}»
+other: Mover {n} elementos a «{}»
+
+Moved {n} items to the Archive.
+one: Se movió {n} elemento al Archivo.
+other: Se movieron {n} elementos al Archivo.
+
+Restored {n} items from the Archive.
+one: Se restauró {n} elemento desde el Archivo.
+other: Se restauraron {n} elementos desde el Archivo.
+
+Moved {n} items to {}.
+one: Se movió {n} elemento a «{}».
+other: Se movieron {n} elementos a «{}».
+
 Move…
 Mover…
 
@@ -17506,6 +17557,15 @@ Restablecer el tamaño de los paneles
 
 Reset Passwords
 Restablecer contraseñas
+
+Erase everything Passwords keeps on this computer and start again? Its items, changes not yet sent to 1Password, and the choice of account all go. Nothing in 1Password is changed. This can’t be undone.
+¿Borrar todo lo que Passwords guarda en este equipo y empezar de nuevo? Se eliminarán los elementos, los cambios que aún no se han enviado a 1Password y la selección de cuenta. Nada cambiará en 1Password. Esta acción no se puede deshacer.
+
+Erase and Start Again
+Borrar y empezar de nuevo
+
+Allow {} to restore “{}” from the Archive?
+¿Permitir que {} restaure «{}» del archivo?
 
 Reset Passwords…
 Restablecer contraseñas…
@@ -32187,6 +32247,24 @@ Para enviar mensajes, conecta una cuenta en Preferencias ▸ Integraciones.
 
 Archive “{}”
 Archivar «{}»
+
+Unarchive “{}”
+Desarchivar «{}»
+
+Already in {}.
+Ya en «{}».
+
+Restored “{}” from the Archive.
+Se restauró «{}» desde el Archivo.
+
+Moved “{}” to {}.
+Se movió «{}» a «{}».
+
+Undid {}.
+Se deshizo la acción «{}».
+
+Redid {}.
+Se rehízo la acción «{}».
 
 Ask about your mail
 Pregunta sobre tu correo

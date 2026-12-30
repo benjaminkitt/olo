@@ -5608,6 +5608,45 @@ Delete Event
 Delete Item
 Удалить запись
 
+Delete Items
+Удалить записи
+
+Delete {n} Items
+one: Удалить {n} запись
+few: Удалить {n} записи
+many: Удалить {n} записей
+other: Удалить {n} записи
+
+Merge {n} Items…
+one: Объединить {n} элемент…
+few: Объединить {n} элемента…
+many: Объединить {n} элементов…
+other: Объединить {n} элемента…
+
+Delete {n} Items…
+one: Удалить {n} запись…
+few: Удалить {n} записи…
+many: Удалить {n} записей…
+other: Удалить {n} записи…
+
+Delete {n} items? You can restore them with {} until Passwords locks.
+one: Удалить {n} запись? До блокировки Passwords удаление можно отменить командой «{}».
+few: Удалить {n} записи? До блокировки Passwords удаление можно отменить командой «{}».
+many: Удалить {n} записей? До блокировки Passwords удаление можно отменить командой «{}».
+other: Удалить {n} записи? До блокировки Passwords удаление можно отменить командой «{}».
+
+Delete {n} items permanently? At least one contains a file. You can’t undo this deletion.
+one: Удалить {n} запись навсегда? Как минимум в одной записи есть файл. Отменить удаление не удастся.
+few: Удалить {n} записи навсегда? Как минимум в одной записи есть файл. Отменить удаление не удастся.
+many: Удалить {n} записей навсегда? Как минимум в одной записи есть файл. Отменить удаление не удастся.
+other: Удалить {n} записи навсегда? Как минимум в одной записи есть файл. Отменить удаление не удастся.
+
+Deleted {n} items.
+one: Удалена {n} запись.
+few: Удалено {n} записи.
+many: Удалено {n} записей.
+other: Удалено {n} записи.
+
 Delete List
 Удалить список
 
@@ -12961,6 +13000,42 @@ Moved to {}, whose Token Manager keeps this sign-in now. To use the account on {
 Moved “{}” to the Archive.
 Запись «{}» перенесена в архив.
 
+Archive {n} Items
+one: Архивировать {n} запись
+few: Архивировать {n} записи
+many: Архивировать {n} записей
+other: Архивировать {n} записи
+
+Unarchive {n} Items
+one: Вернуть {n} запись из архива
+few: Вернуть {n} записи из архива
+many: Вернуть {n} записей из архива
+other: Вернуть {n} записи
+
+Move {n} Items to {}
+one: Переместить {n} запись в «{}»
+few: Переместить {n} записи в «{}»
+many: Переместить {n} записей в «{}»
+other: Переместить {n} записи в «{}»
+
+Moved {n} items to the Archive.
+one: {n} запись перемещена в архив.
+few: {n} записи перемещены в архив.
+many: {n} записей перемещено в архив.
+other: {n} записи перемещено в архив.
+
+Restored {n} items from the Archive.
+one: {n} запись восстановлена из архива.
+few: {n} записи восстановлены из архива.
+many: {n} записей восстановлено из архива.
+other: {n} записи восстановлено из архива.
+
+Moved {n} items to {}.
+one: {n} запись перемещена в «{}».
+few: {n} записи перемещены в «{}».
+many: {n} записей перемещено в «{}».
+other: {n} записи перемещено в «{}».
+
 Move…
 Переместить…
 
@@ -17730,6 +17805,15 @@ Reset Pane Sizes
 
 Reset Passwords
 Сбросить Passwords
+
+Erase everything Passwords keeps on this computer and start again? Its items, changes not yet sent to 1Password, and the choice of account all go. Nothing in 1Password is changed. This can’t be undone.
+Стереть всё, что Passwords хранит на этом компьютере, и начать заново? Записи, ещё не отправленные в 1Password изменения и выбор аккаунта будут удалены. В 1Password ничего не изменится. Отменить это действие нельзя.
+
+Erase and Start Again
+Стереть и начать заново
+
+Allow {} to restore “{}” from the Archive?
+Разрешить {} восстановить «{}» из архива?
 
 Reset Passwords…
 Сбросить Passwords…
@@ -32871,6 +32955,24 @@ To send mail, connect an account in Preferences ▸ Integrations.
 
 Archive “{}”
 Архивировать «{}»
+
+Unarchive “{}”
+Вернуть «{}» из архива
+
+Already in {}.
+Уже в «{}».
+
+Restored “{}” from the Archive.
+Запись «{}» восстановлена из архива.
+
+Moved “{}” to {}.
+Запись «{}» перемещена в «{}».
+
+Undid {}.
+Действие «{}» отменено.
+
+Redid {}.
+Действие «{}» повторено.
 
 Ask about your mail
 Задайте вопрос о своей почте

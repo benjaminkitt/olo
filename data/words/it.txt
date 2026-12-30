@@ -5524,6 +5524,33 @@ Elimina evento
 Delete Item
 Elimina elemento
 
+Delete Items
+Elimina elementi
+
+Delete {n} Items
+one: Elimina {n} elemento
+other: Elimina {n} elementi
+
+Merge {n} Items…
+one: Unisci {n} elemento…
+other: Unisci {n} elementi…
+
+Delete {n} Items…
+one: Elimina {n} elemento…
+other: Elimina {n} elementi…
+
+Delete {n} items? You can restore them with {} until Passwords locks.
+one: Eliminare {n} elemento? Puoi annullare l’operazione con {} finché Passwords non si blocca.
+other: Eliminare {n} elementi? Puoi annullare l’operazione con {} finché Passwords non si blocca.
+
+Delete {n} items permanently? At least one contains a file. You can’t undo this deletion.
+one: Eliminare definitivamente {n} elemento? Almeno un elemento contiene un file. Non potrai annullare l’eliminazione.
+other: Eliminare definitivamente {n} elementi? Almeno un elemento contiene un file. Non potrai annullare l’eliminazione.
+
+Deleted {n} items.
+one: {n} elemento eliminato.
+other: {n} elementi eliminati.
+
 Delete List
 Elimina elenco
 
@@ -12771,6 +12798,30 @@ Spostato su {}, il cui Token Manager ora conserva questo accesso. Per usare l’
 Moved “{}” to the Archive.
 “{}” è stato spostato nell’archivio.
 
+Archive {n} Items
+one: Archivia {n} elemento
+other: Archivia {n} elementi
+
+Unarchive {n} Items
+one: Togli {n} elemento dall’archivio
+other: Togli {n} elementi dall’archivio
+
+Move {n} Items to {}
+one: Sposta {n} elemento in “{}”
+other: Sposta {n} elementi in “{}”
+
+Moved {n} items to the Archive.
+one: {n} elemento spostato nell’archivio.
+other: {n} elementi spostati nell’archivio.
+
+Restored {n} items from the Archive.
+one: {n} elemento ripristinato dall’archivio.
+other: {n} elementi ripristinati dall’archivio.
+
+Moved {n} items to {}.
+one: {n} elemento spostato in “{}”.
+other: {n} elementi spostati in “{}”.
+
 Move…
 Sposta…
 
@@ -17506,6 +17557,15 @@ Reimposta dimensioni pannelli
 
 Reset Passwords
 Reimposta Passwords
+
+Erase everything Passwords keeps on this computer and start again? Its items, changes not yet sent to 1Password, and the choice of account all go. Nothing in 1Password is changed. This can’t be undone.
+Cancellare tutto ciò che Passwords conserva su questo computer e ricominciare? Verranno eliminati gli elementi, le modifiche non ancora inviate a 1Password e la scelta dell’account. In 1Password non cambierà nulla. Non potrai annullare l’operazione.
+
+Erase and Start Again
+Cancella e ricomincia
+
+Allow {} to restore “{}” from the Archive?
+Consentire a {} di ripristinare “{}” dall’archivio?
 
 Reset Passwords…
 Reimposta Passwords…
@@ -32187,6 +32247,24 @@ Per inviare messaggi, collega un account in Preferenze ▸ Integrazioni.
 
 Archive “{}”
 Archivia “{}”
+
+Unarchive “{}”
+Togli “{}” dall’archivio
+
+Already in {}.
+Già in “{}”.
+
+Restored “{}” from the Archive.
+“{}” è stato ripristinato dall’archivio.
+
+Moved “{}” to {}.
+“{}” è stato spostato in “{}”.
+
+Undid {}.
+L’azione “{}” è stata annullata.
+
+Redid {}.
+L’azione “{}” è stata ripetuta.
 
 Ask about your mail
 Chiedi informazioni sulla tua posta

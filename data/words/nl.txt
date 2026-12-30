@@ -5524,6 +5524,33 @@ Afspraak verwijderen
 Delete Item
 Onderdeel verwijderen
 
+Delete Items
+Onderdelen verwijderen
+
+Delete {n} Items
+one: {n} onderdeel verwijderen
+other: {n} onderdelen verwijderen
+
+Merge {n} Items…
+one: {n} onderdeel samenvoegen…
+other: {n} onderdelen samenvoegen…
+
+Delete {n} Items…
+one: {n} onderdeel verwijderen…
+other: {n} onderdelen verwijderen…
+
+Delete {n} items? You can restore them with {} until Passwords locks.
+one: {n} onderdeel verwijderen? U kunt het verwijderen met {} ongedaan maken totdat Passwords wordt vergrendeld.
+other: {n} onderdelen verwijderen? U kunt het verwijderen met {} ongedaan maken totdat Passwords wordt vergrendeld.
+
+Delete {n} items permanently? At least one contains a file. You can’t undo this deletion.
+one: {n} onderdeel definitief verwijderen? Minstens één onderdeel bevat een bestand. U kunt deze verwijdering niet ongedaan maken.
+other: {n} onderdelen definitief verwijderen? Minstens één onderdeel bevat een bestand. U kunt deze verwijdering niet ongedaan maken.
+
+Deleted {n} items.
+one: {n} onderdeel verwijderd.
+other: {n} onderdelen verwijderd.
+
 Delete List
 Lijst verwijderen
 
@@ -12771,6 +12798,30 @@ Verhuisd naar {}, waarvan de Token Manager deze aanmelding nu bewaart. Om het ac
 Moved “{}” to the Archive.
 ‘{}’ naar het archief verplaatst.
 
+Archive {n} Items
+one: {n} onderdeel archiveren
+other: {n} onderdelen archiveren
+
+Unarchive {n} Items
+one: {n} onderdeel dearchiveren
+other: {n} onderdelen dearchiveren
+
+Move {n} Items to {}
+one: {n} onderdeel naar ‘{}’ verplaatsen
+other: {n} onderdelen naar ‘{}’ verplaatsen
+
+Moved {n} items to the Archive.
+one: {n} onderdeel naar het archief verplaatst.
+other: {n} onderdelen naar het archief verplaatst.
+
+Restored {n} items from the Archive.
+one: {n} onderdeel teruggezet uit het archief.
+other: {n} onderdelen teruggezet uit het archief.
+
+Moved {n} items to {}.
+one: {n} onderdeel naar ‘{}’ verplaatst.
+other: {n} onderdelen naar ‘{}’ verplaatst.
+
 Move…
 Verplaatsen…
 
@@ -17506,6 +17557,15 @@ Paneelgrootten herstellen
 
 Reset Passwords
 Passwords opnieuw instellen
+
+Erase everything Passwords keeps on this computer and start again? Its items, changes not yet sent to 1Password, and the choice of account all go. Nothing in 1Password is changed. This can’t be undone.
+Alles wissen wat Passwords op deze computer bewaart en opnieuw beginnen? De onderdelen, de wijzigingen die nog niet naar 1Password zijn verstuurd en de accountkeuze worden gewist. In 1Password verandert er niets. U kunt dit niet ongedaan maken.
+
+Erase and Start Again
+Wissen en opnieuw beginnen
+
+Allow {} to restore “{}” from the Archive?
+Mag {} ‘{}’ uit het archief terugzetten?
 
 Reset Passwords…
 Passwords opnieuw instellen…
@@ -32187,6 +32247,24 @@ Verbind een account via Voorkeuren ▸ Integraties om e-mail te versturen.
 
 Archive “{}”
 ‘{}’ archiveren
+
+Unarchive “{}”
+‘{}’ dearchiveren
+
+Already in {}.
+Al in ‘{}’.
+
+Restored “{}” from the Archive.
+‘{}’ teruggezet uit het archief.
+
+Moved “{}” to {}.
+‘{}’ naar ‘{}’ verplaatst.
+
+Undid {}.
+‘{}’ ongedaan gemaakt.
+
+Redid {}.
+‘{}’ opnieuw uitgevoerd.
 
 Ask about your mail
 Stel een vraag over je e-mail

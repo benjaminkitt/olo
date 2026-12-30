@@ -5524,6 +5524,33 @@ Termin löschen
 Delete Item
 Objekt löschen
 
+Delete Items
+Objekte löschen
+
+Delete {n} Items
+one: {n} Objekt löschen
+other: {n} Objekte löschen
+
+Merge {n} Items…
+one: {n} Objekt zusammenführen …
+other: {n} Objekte zusammenführen …
+
+Delete {n} Items…
+one: {n} Objekt löschen …
+other: {n} Objekte löschen …
+
+Delete {n} items? You can restore them with {} until Passwords locks.
+one: {n} Objekt löschen? Mit {} können Sie die Löschung widerrufen, bis sich Passwords sperrt.
+other: {n} Objekte löschen? Mit {} können Sie die Löschung widerrufen, bis sich Passwords sperrt.
+
+Delete {n} items permanently? At least one contains a file. You can’t undo this deletion.
+one: {n} Objekt endgültig löschen? Mindestens ein Objekt enthält eine Datei. Sie können diesen Löschvorgang nicht widerrufen.
+other: {n} Objekte endgültig löschen? Mindestens ein Objekt enthält eine Datei. Sie können diesen Löschvorgang nicht widerrufen.
+
+Deleted {n} items.
+one: {n} Objekt gelöscht.
+other: {n} Objekte gelöscht.
+
 Delete List
 Liste löschen
 
@@ -12771,6 +12798,30 @@ Nach {} umgezogen, dessen Token Manager diese Anmeldung jetzt hält. Um das Kont
 Moved “{}” to the Archive.
 „{}“ ins Archiv verschoben.
 
+Archive {n} Items
+one: {n} Objekt archivieren
+other: {n} Objekte archivieren
+
+Unarchive {n} Items
+one: {n} Objekt aus dem Archiv holen
+other: {n} Objekte aus dem Archiv holen
+
+Move {n} Items to {}
+one: {n} Objekt nach „{}“ verschieben
+other: {n} Objekte nach „{}“ verschieben
+
+Moved {n} items to the Archive.
+one: {n} Objekt ins Archiv verschoben.
+other: {n} Objekte ins Archiv verschoben.
+
+Restored {n} items from the Archive.
+one: {n} Objekt aus dem Archiv wiederhergestellt.
+other: {n} Objekte aus dem Archiv wiederhergestellt.
+
+Moved {n} items to {}.
+one: {n} Objekt nach „{}“ verschoben.
+other: {n} Objekte nach „{}“ verschoben.
+
 Move…
 Umziehen …
 
@@ -17506,6 +17557,15 @@ Bereichsgrößen zurücksetzen
 
 Reset Passwords
 Passwörter zurücksetzen
+
+Erase everything Passwords keeps on this computer and start again? Its items, changes not yet sent to 1Password, and the choice of account all go. Nothing in 1Password is changed. This can’t be undone.
+Alle Daten löschen, die Passwords auf diesem Computer speichert, und neu beginnen? Alle Objekte, noch nicht an 1Password gesendete Änderungen und die Kontoauswahl werden gelöscht. In 1Password ändert sich nichts. Das lässt sich nicht widerrufen.
+
+Erase and Start Again
+Löschen und neu beginnen
+
+Allow {} to restore “{}” from the Archive?
+{} erlauben, „{}“ aus dem Archiv wiederherzustellen?
 
 Reset Passwords…
 Passwörter zurücksetzen …
@@ -32187,6 +32247,24 @@ Verbinden Sie zum Senden ein Konto unter Einstellungen ▸ Integrationen.
 
 Archive “{}”
 „{}“ archivieren
+
+Unarchive “{}”
+„{}“ aus dem Archiv holen
+
+Already in {}.
+Bereits in „{}“.
+
+Restored “{}” from the Archive.
+„{}“ aus dem Archiv wiederhergestellt.
+
+Moved “{}” to {}.
+„{}“ nach „{}“ verschoben.
+
+Undid {}.
+»{}« wurde widerrufen.
+
+Redid {}.
+»{}« wurde wiederholt.
 
 Ask about your mail
 Fragen zu Ihren E-Mails

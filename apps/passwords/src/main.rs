@@ -3461,7 +3461,12 @@ impl Passwords {
             self.flash(olo_kit::tr!("Already in {}.", to_title));
             return;
         }
-        let name = if targets.len() == 1 { olo_kit::tr!("Move “{}” to {}", targets[0].title, to_title) } else { olo_kit::tr!("Move {} Items to {}", targets.len(), to_title) };
+        let name = if targets.len() == 1 {
+            olo_kit::tr!("Move “{}” to {}", targets[0].title, to_title)
+        } else {
+            let label = olo_kit::words::count(targets.len() as u64, "Move 1 Item to {}", "Move {n} Items to {}");
+            olo_kit::words::fill(&label, &[&to_title])
+        };
         let targets = targets.iter().map(undo::Target::from).collect();
         let tag = Some(store::Tag { purpose: olo_kit::undo::Purpose::Do, name, before: None });
         self.store.send(Job::MoveItems { targets, to_vault: dest.id, to_title, unarchive: true, tag });
@@ -3513,7 +3518,7 @@ impl Passwords {
             } else {
                 olo_kit::tr!("Delete “{}” for good? Its attached files can’t come back.", o.title)
             };
-            let tag = back.then(|| store::Tag { purpose: olo_kit::undo::Purpose::Do, name: format!("Delete “{}”", o.title), before: None });
+            let tag = back.then(|| store::Tag { purpose: olo_kit::undo::Purpose::Do, name: olo_kit::tr!("Delete “{}”", o.title), before: None });
             self.alert("Delete Item", "warning", message, &["Cancel", "Delete"], move |a, choice| {
                 if choice == Some(1) {
                     a.store.send(Job::DeleteItems { targets: vec![undo::Target::from(&o)], tag: tag.clone() });
@@ -3524,9 +3529,15 @@ impl Passwords {
         let n = targets.len();
         let back = targets.iter().all(|o| self.details.get(&o.id).is_none_or(undo::can_come_back) && self.index.get(&o.id).is_none_or(|s| !s.files));
         let message = if back {
-            olo_kit::tr!("Delete {} items? Edit ▸ Undo makes them again until Passwords locks.", n)
+            let question =
+                olo_kit::words::grouped_count(n as u64, "Delete 1 item? You can restore it with {} until Passwords locks.", "Delete {n} items? You can restore them with {} until Passwords locks.");
+            olo_kit::words::fill(&question, &[&olo_kit::words::menu_path(&["Edit", "Undo"])])
         } else {
-            olo_kit::tr!("Delete {} items for good? Items with attached files can’t come back.", n)
+            olo_kit::words::grouped_count(
+                n as u64,
+                "Delete 1 item permanently? It contains a file. You can’t undo this deletion.",
+                "Delete {n} items permanently? At least one contains a file. You can’t undo this deletion.",
+            )
         };
         let targets: Vec<_> = targets.iter().map(undo::Target::from).collect();
         let tag = back.then(|| store::Tag { purpose: olo_kit::undo::Purpose::Do, name: olo_kit::words::count(n as u64, "Delete 1 Item", "Delete {n} Items"), before: None });

@@ -5482,6 +5482,27 @@ Delete Event
 Delete Item
 刪除項目
 
+Delete Items
+刪除項目
+
+Delete {n} Items
+other: 刪除 {n} 個項目
+
+Merge {n} Items…
+other: 合併 {n} 個項目…
+
+Delete {n} Items…
+other: 刪除 {n} 個項目…
+
+Delete {n} items? You can restore them with {} until Passwords locks.
+other: 要刪除 {n} 個項目嗎？在 Passwords 鎖定前，可透過「{}」回復。
+
+Delete {n} items permanently? At least one contains a file. You can’t undo this deletion.
+other: 要永久刪除 {n} 個項目嗎？至少有一個項目包含檔案。無法復原這次刪除。
+
+Deleted {n} items.
+other: 已刪除 {n} 個項目。
+
 Delete List
 刪除清單
 
@@ -12676,6 +12697,24 @@ Moved to {}, whose Token Manager keeps this sign-in now. To use the account on {
 Moved “{}” to the Archive.
 已將「{}」移至封存。
 
+Archive {n} Items
+other: 封存 {n} 個項目
+
+Unarchive {n} Items
+other: 取消封存 {n} 個項目
+
+Move {n} Items to {}
+other: 將 {n} 個項目移到「{}」
+
+Moved {n} items to the Archive.
+other: 已將 {n} 個項目移至封存項目。
+
+Restored {n} items from the Archive.
+other: 已從封存項目中還原 {n} 個項目。
+
+Moved {n} items to {}.
+other: 已將 {n} 個項目移至「{}」。
+
 Move…
 搬移…
 
@@ -17394,6 +17433,15 @@ Reset Pane Sizes
 
 Reset Passwords
 重設 Passwords
+
+Erase everything Passwords keeps on this computer and start again? Its items, changes not yet sent to 1Password, and the choice of account all go. Nothing in 1Password is changed. This can’t be undone.
+要清除 Passwords 在這部電腦上儲存的所有資料並重新開始嗎？所有項目、尚未傳送至 1Password 的更改及所選帳號都會清除。1Password 的內容不會改變。此操作無法復原。
+
+Erase and Start Again
+清除並重新開始
+
+Allow {} to restore “{}” from the Archive?
+要允許 {} 從封存區回復「{}」嗎？
 
 Reset Passwords…
 重設 Passwords…
@@ -31845,6 +31893,24 @@ To send mail, connect an account in Preferences ▸ Integrations.
 
 Archive “{}”
 封存「{}」
+
+Unarchive “{}”
+取消封存「{}」
+
+Already in {}.
+已在「{}」中。
+
+Restored “{}” from the Archive.
+已從封存項目中還原「{}」。
+
+Moved “{}” to {}.
+已將「{}」移至「{}」。
+
+Undid {}.
+已復原「{}」操作。
+
+Redid {}.
+已重做「{}」操作。
 
 Ask about your mail
 詢問有關郵件的問題

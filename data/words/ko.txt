@@ -5482,6 +5482,27 @@ Delete Event
 Delete Item
 항목 삭제
 
+Delete Items
+항목 삭제
+
+Delete {n} Items
+other: 항목 {n}개 삭제
+
+Merge {n} Items…
+other: 항목 {n}개 병합…
+
+Delete {n} Items…
+other: 항목 {n}개 삭제…
+
+Delete {n} items? You can restore them with {} until Passwords locks.
+other: 항목 {n}개를 삭제할까요? Passwords가 잠기기 전까지 {}로 복원할 수 있습니다.
+
+Delete {n} items permanently? At least one contains a file. You can’t undo this deletion.
+other: 항목 {n}개를 영구적으로 삭제할까요? 파일이 포함된 항목이 있어 삭제를 취소할 수 없습니다.
+
+Deleted {n} items.
+other: 항목 {n}개를 삭제했습니다.
+
 Delete List
 목록 삭제
 
@@ -12676,6 +12697,24 @@ Moved to {}, whose Token Manager keeps this sign-in now. To use the account on {
 Moved “{}” to the Archive.
 ‘{}’ 항목을 보관함으로 옮겼습니다.
 
+Archive {n} Items
+other: 항목 {n}개 보관
+
+Unarchive {n} Items
+other: 항목 {n}개 보관 해제
+
+Move {n} Items to {}
+other: 항목 {n}개를 ‘{}’(으)로 이동
+
+Moved {n} items to the Archive.
+other: 항목 {n}개를 보관함으로 옮겼습니다.
+
+Restored {n} items from the Archive.
+other: 항목 {n}개를 보관함에서 복원했습니다.
+
+Moved {n} items to {}.
+other: 항목 {n}개를 ‘{}’(으)로 옮겼습니다.
+
 Move…
 이동…
 
@@ -17394,6 +17433,15 @@ Reset Pane Sizes
 
 Reset Passwords
 Passwords 초기화
+
+Erase everything Passwords keeps on this computer and start again? Its items, changes not yet sent to 1Password, and the choice of account all go. Nothing in 1Password is changed. This can’t be undone.
+이 컴퓨터에 Passwords가 저장한 데이터를 모두 지우고 다시 시작할까요? 항목, 1Password에 아직 전송하지 않은 변경 내용, 계정 선택 정보가 모두 삭제됩니다. 1Password의 내용은 변경되지 않습니다. 이 작업은 취소할 수 없습니다.
+
+Erase and Start Again
+지우고 다시 시작
+
+Allow {} to restore “{}” from the Archive?
+{}에서 보관함의 ‘{}’을(를) 복원하도록 허용할까요?
 
 Reset Passwords…
 Passwords 초기화…
@@ -31845,6 +31893,24 @@ To send mail, connect an account in Preferences ▸ Integrations.
 
 Archive “{}”
 ‘{}’ 보관
+
+Unarchive “{}”
+‘{}’ 보관 해제
+
+Already in {}.
+이미 ‘{}’에 있습니다.
+
+Restored “{}” from the Archive.
+보관함에서 ‘{}’ 항목을 복원했습니다.
+
+Moved “{}” to {}.
+‘{}’ 항목을 ‘{}’(으)로 옮겼습니다.
+
+Undid {}.
+‘{}’ 작업을 취소했습니다.
+
+Redid {}.
+‘{}’ 작업을 다시 실행했습니다.
 
 Ask about your mail
 메일에 대해 질문하기

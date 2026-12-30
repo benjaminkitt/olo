@@ -1825,6 +1825,13 @@ Delete All…
 Delete Column
 Delete Event
 Delete Item
+Delete Items
+Delete {n} Items
+Merge {n} Items…
+Delete {n} Items…
+Delete {n} items? You can restore them with {} until Passwords locks.
+Delete {n} items permanently? At least one contains a file. You can’t undo this deletion.
+Deleted {n} items.
 Delete List
 Delete Mark
 Delete Row
@@ -4223,6 +4230,12 @@ Moved to {}
 Moved to {}, whose Token Manager keeps this sign-in now. To use the account on {} too, choose Sign In Again.
 Moved to {}, whose Token Manager keeps this sign-in now. To use the account on {} too, sign in to {} there again, then choose Sign In Again.
 Moved “{}” to the Archive.
+Archive {n} Items
+Unarchive {n} Items
+Move {n} Items to {}
+Moved {n} items to the Archive.
+Restored {n} items from the Archive.
+Moved {n} items to {}.
 Move…
 Moving Rex over
 Moving {} to the Trash
@@ -5796,6 +5809,9 @@ Reset Display Settings
 Reset Display Settings…
 Reset Pane Sizes
 Reset Passwords
+Erase everything Passwords keeps on this computer and start again? Its items, changes not yet sent to 1Password, and the choice of account all go. Nothing in 1Password is changed. This can’t be undone.
+Erase and Start Again
+Allow {} to restore “{}” from the Archive?
 Reset Passwords…
 Reset Terminal
 Reset Thresholds
@@ -10613,6 +10629,12 @@ The servers couldn’t all be searched: {}
 This conversation can’t be snoozed: its messages have no Message-ID to find them by again.
 To send mail, connect an account in Preferences ▸ Integrations.
 Archive “{}”
+Unarchive “{}”
+Already in {}.
+Restored “{}” from the Archive.
+Moved “{}” to {}.
+Undid {}.
+Redid {}.
 Ask about your mail
 Ask about your mail here: the assistant is given what's kept of your accounts and the conversation open. It can draft replies and propose changes; nothing is sent or changed until you press the button on its card.
 Dismissed: nothing was done.

@@ -5524,6 +5524,33 @@ Supprimer l’événement
 Delete Item
 Supprimer l’élément
 
+Delete Items
+Supprimer les éléments
+
+Delete {n} Items
+one: Supprimer {n} élément
+other: Supprimer {n} éléments
+
+Merge {n} Items…
+one: Fusionner {n} élément…
+other: Fusionner {n} éléments…
+
+Delete {n} Items…
+one: Supprimer {n} élément…
+other: Supprimer {n} éléments…
+
+Delete {n} items? You can restore them with {} until Passwords locks.
+one: Supprimer {n} élément ? Vous pouvez annuler la suppression avec {} tant que Passwords reste déverrouillé.
+other: Supprimer {n} éléments ? Vous pouvez annuler la suppression avec {} tant que Passwords reste déverrouillé.
+
+Delete {n} items permanently? At least one contains a file. You can’t undo this deletion.
+one: Supprimer définitivement {n} élément ? Au moins un élément contient un fichier. Vous ne pourrez pas annuler cette suppression.
+other: Supprimer définitivement {n} éléments ? Au moins un élément contient un fichier. Vous ne pourrez pas annuler cette suppression.
+
+Deleted {n} items.
+one: {n} élément supprimé.
+other: {n} éléments supprimés.
+
 Delete List
 Supprimer la liste
 
@@ -12771,6 +12798,30 @@ Déplacé vers {}, dont le Token Manager garde désormais cette connexion. Pour 
 Moved “{}” to the Archive.
 « {} » déplacé dans l’Archive.
 
+Archive {n} Items
+one: Archiver {n} élément
+other: Archiver {n} éléments
+
+Unarchive {n} Items
+one: Désarchiver {n} élément
+other: Désarchiver {n} éléments
+
+Move {n} Items to {}
+one: Déplacer {n} élément vers « {} »
+other: Déplacer {n} éléments vers « {} »
+
+Moved {n} items to the Archive.
+one: {n} élément déplacé dans les Archives.
+other: {n} éléments déplacés dans les Archives.
+
+Restored {n} items from the Archive.
+one: {n} élément restauré depuis les Archives.
+other: {n} éléments restaurés depuis les Archives.
+
+Moved {n} items to {}.
+one: {n} élément déplacé vers « {} ».
+other: {n} éléments déplacés vers « {} ».
+
 Move…
 Déplacer…
 
@@ -17506,6 +17557,15 @@ Réinitialiser la taille des volets
 
 Reset Passwords
 Réinitialiser les mots de passe
+
+Erase everything Passwords keeps on this computer and start again? Its items, changes not yet sent to 1Password, and the choice of account all go. Nothing in 1Password is changed. This can’t be undone.
+Effacer tout ce que Passwords conserve sur cet ordinateur et recommencer ? Les éléments, les modifications non encore envoyées à 1Password et le choix du compte seront supprimés. Rien ne changera dans 1Password. Cette opération est irréversible.
+
+Erase and Start Again
+Effacer et recommencer
+
+Allow {} to restore “{}” from the Archive?
+Autoriser {} à restaurer « {} » depuis les archives ?
 
 Reset Passwords…
 Réinitialiser les mots de passe…
@@ -32187,6 +32247,24 @@ Pour envoyer des messages, connectez un compte dans Préférences ▸ Intégrati
 
 Archive “{}”
 Archiver « {} »
+
+Unarchive “{}”
+Désarchiver « {} »
+
+Already in {}.
+Déjà dans « {} ».
+
+Restored “{}” from the Archive.
+« {} » a été restauré depuis les Archives.
+
+Moved “{}” to {}.
+« {} » a été déplacé vers « {} ».
+
+Undid {}.
+L’action « {} » a été annulée.
+
+Redid {}.
+L’action « {} » a été rétablie.
 
 Ask about your mail
 Posez une question sur vos messages

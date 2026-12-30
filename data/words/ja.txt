@@ -5482,6 +5482,27 @@ Delete Event
 Delete Item
 項目を削除
 
+Delete Items
+項目を削除
+
+Delete {n} Items
+other: {n}件の項目を削除
+
+Merge {n} Items…
+other: {n}件を統合…
+
+Delete {n} Items…
+other: {n}件の項目を削除…
+
+Delete {n} items? You can restore them with {} until Passwords locks.
+other: {n}件の項目を削除しますか？ Passwords がロックされるまでは「{}」で復元できます。
+
+Delete {n} items permanently? At least one contains a file. You can’t undo this deletion.
+other: {n}件の項目を完全に削除しますか？ ファイルを含む項目があるため、この削除は取り消せません。
+
+Deleted {n} items.
+other: {n}件の項目を削除しました。
+
 Delete List
 リストを削除
 
@@ -12676,6 +12697,24 @@ Moved to {}, whose Token Manager keeps this sign-in now. To use the account on {
 Moved “{}” to the Archive.
 「{}」をアーカイブに移動しました。
 
+Archive {n} Items
+other: {n}件の項目をアーカイブ
+
+Unarchive {n} Items
+other: {n}件の項目のアーカイブを解除
+
+Move {n} Items to {}
+other: {n}件の項目を「{}」に移動
+
+Moved {n} items to the Archive.
+other: {n}件の項目をアーカイブに移動しました。
+
+Restored {n} items from the Archive.
+other: {n}件の項目をアーカイブから復元しました。
+
+Moved {n} items to {}.
+other: {n}件の項目を「{}」に移動しました。
+
 Move…
 移動…
 
@@ -17394,6 +17433,15 @@ Reset Pane Sizes
 
 Reset Passwords
 Passwordsをリセット
+
+Erase everything Passwords keeps on this computer and start again? Its items, changes not yet sent to 1Password, and the choice of account all go. Nothing in 1Password is changed. This can’t be undone.
+このコンピュータに Passwords が保存しているデータをすべて消去し、最初からやり直しますか？ 項目、1Password にまだ送信していない変更、アカウントの選択がすべて削除されます。1Password の内容は変わりません。この操作は取り消せません。
+
+Erase and Start Again
+消去してやり直す
+
+Allow {} to restore “{}” from the Archive?
+{} がアーカイブから「{}」を復元することを許可しますか？
 
 Reset Passwords…
 Passwordsをリセット…
@@ -31845,6 +31893,24 @@ To send mail, connect an account in Preferences ▸ Integrations.
 
 Archive “{}”
 「{}」をアーカイブ
+
+Unarchive “{}”
+「{}」のアーカイブを解除
+
+Already in {}.
+すでに「{}」にあります。
+
+Restored “{}” from the Archive.
+「{}」をアーカイブから復元しました。
+
+Moved “{}” to {}.
+「{}」を「{}」に移動しました。
+
+Undid {}.
+「{}」を元に戻しました。
+
+Redid {}.
+「{}」をやり直しました。
 
 Ask about your mail
 メールについて質問

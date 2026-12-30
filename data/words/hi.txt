@@ -5524,6 +5524,33 @@ Delete Event
 Delete Item
 आइटम मिटाएँ
 
+Delete Items
+आइटम मिटाएँ
+
+Delete {n} Items
+one: {n} आइटम मिटाएँ
+other: {n} आइटम मिटाएँ
+
+Merge {n} Items…
+one: {n} आइटम मिलाएँ…
+other: {n} आइटम मिलाएँ…
+
+Delete {n} Items…
+one: {n} आइटम मिटाएँ…
+other: {n} आइटम मिटाएँ…
+
+Delete {n} items? You can restore them with {} until Passwords locks.
+one: {n} आइटम मिटाएँ? Passwords लॉक होने तक आप {} से इसे वापस ला सकते हैं।
+other: {n} आइटम मिटाएँ? Passwords लॉक होने तक आप {} से इन्हें वापस ला सकते हैं।
+
+Delete {n} items permanently? At least one contains a file. You can’t undo this deletion.
+one: {n} आइटम हमेशा के लिए मिटाएँ? कम से कम एक आइटम में फ़ाइल है। इस कार्रवाई को पूर्ववत नहीं किया जा सकता।
+other: {n} आइटम हमेशा के लिए मिटाएँ? कम से कम एक आइटम में फ़ाइल है। इस कार्रवाई को पूर्ववत नहीं किया जा सकता।
+
+Deleted {n} items.
+one: {n} आइटम मिटाया गया।
+other: {n} आइटम मिटाए गए।
+
 Delete List
 सूची मिटाएँ
 
@@ -12771,6 +12798,30 @@ Moved to {}, whose Token Manager keeps this sign-in now. To use the account on {
 Moved “{}” to the Archive.
 “{}” संग्रह में भेज दिया गया।
 
+Archive {n} Items
+one: {n} आइटम संग्रह में रखें
+other: {n} आइटम संग्रह में रखें
+
+Unarchive {n} Items
+one: {n} आइटम संग्रह से निकालें
+other: {n} आइटम संग्रह से निकालें
+
+Move {n} Items to {}
+one: {n} आइटम “{}” में ले जाएँ
+other: {n} आइटम “{}” में ले जाएँ
+
+Moved {n} items to the Archive.
+one: {n} आइटम संग्रह में भेज दिया गया।
+other: {n} आइटम संग्रह में भेज दिए गए।
+
+Restored {n} items from the Archive.
+one: {n} आइटम संग्रह से वापस लाया गया।
+other: {n} आइटम संग्रह से वापस लाए गए।
+
+Moved {n} items to {}.
+one: {n} आइटम “{}” में ले जाया गया।
+other: {n} आइटम “{}” में ले जाए गए।
+
 Move…
 स्थानांतरित करें…
 
@@ -17506,6 +17557,15 @@ Reset Pane Sizes
 
 Reset Passwords
 Passwords रीसेट करें
+
+Erase everything Passwords keeps on this computer and start again? Its items, changes not yet sent to 1Password, and the choice of account all go. Nothing in 1Password is changed. This can’t be undone.
+क्या इस कंप्यूटर पर Passwords का सारा डेटा मिटाकर फिर से शुरू करें? सभी आइटम, 1Password को अब तक न भेजे गए बदलाव और खाते का चयन मिट जाएँगे। 1Password में कुछ नहीं बदलेगा। इस कार्रवाई को पूर्ववत नहीं किया जा सकता।
+
+Erase and Start Again
+मिटाकर फिर से शुरू करें
+
+Allow {} to restore “{}” from the Archive?
+क्या {} को आर्काइव से “{}” वापस लाने दें?
 
 Reset Passwords…
 Passwords रीसेट करें…
@@ -32187,6 +32247,24 @@ To send mail, connect an account in Preferences ▸ Integrations.
 
 Archive “{}”
 “{}” को संग्रह में रखें
+
+Unarchive “{}”
+“{}” को संग्रह से निकालें
+
+Already in {}.
+पहले से “{}” में।
+
+Restored “{}” from the Archive.
+“{}” को संग्रह से वापस लाया गया।
+
+Moved “{}” to {}.
+“{}” को “{}” में ले जाया गया।
+
+Undid {}.
+“{}” को पूर्ववत किया गया।
+
+Redid {}.
+“{}” को फिर से किया गया।
 
 Ask about your mail
 अपने मेल के बारे में पूछें

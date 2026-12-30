@@ -5524,6 +5524,33 @@ Excluir evento
 Delete Item
 Excluir item
 
+Delete Items
+Excluir itens
+
+Delete {n} Items
+one: Excluir {n} item
+other: Excluir {n} itens
+
+Merge {n} Items…
+one: Mesclar {n} item…
+other: Mesclar {n} itens…
+
+Delete {n} Items…
+one: Excluir {n} item…
+other: Excluir {n} itens…
+
+Delete {n} items? You can restore them with {} until Passwords locks.
+one: Excluir {n} item? Você pode desfazer a exclusão com {} até o Passwords ser bloqueado.
+other: Excluir {n} itens? Você pode desfazer a exclusão com {} até o Passwords ser bloqueado.
+
+Delete {n} items permanently? At least one contains a file. You can’t undo this deletion.
+one: Excluir {n} item permanentemente? Pelo menos um item contém um arquivo. Não é possível desfazer esta exclusão.
+other: Excluir {n} itens permanentemente? Pelo menos um item contém um arquivo. Não é possível desfazer esta exclusão.
+
+Deleted {n} items.
+one: {n} item excluído.
+other: {n} itens excluídos.
+
 Delete List
 Excluir lista
 
@@ -12771,6 +12798,30 @@ Movida para {}, cujo Token Manager guarda este login agora. Para usar a conta ta
 Moved “{}” to the Archive.
 “{}” foi movido para o arquivo.
 
+Archive {n} Items
+one: Arquivar {n} item
+other: Arquivar {n} itens
+
+Unarchive {n} Items
+one: Desarquivar {n} item
+other: Desarquivar {n} itens
+
+Move {n} Items to {}
+one: Mover {n} item para “{}”
+other: Mover {n} itens para “{}”
+
+Moved {n} items to the Archive.
+one: {n} item foi movido para o arquivo.
+other: {n} itens foram movidos para o arquivo.
+
+Restored {n} items from the Archive.
+one: {n} item foi restaurado do arquivo.
+other: {n} itens foram restaurados do arquivo.
+
+Moved {n} items to {}.
+one: {n} item foi movido para “{}”.
+other: {n} itens foram movidos para “{}”.
+
 Move…
 Mover…
 
@@ -17506,6 +17557,15 @@ Redefinir tamanho dos painéis
 
 Reset Passwords
 Redefinir Passwords
+
+Erase everything Passwords keeps on this computer and start again? Its items, changes not yet sent to 1Password, and the choice of account all go. Nothing in 1Password is changed. This can’t be undone.
+Apagar tudo o que o Passwords armazena neste computador e recomeçar? Os itens, as alterações ainda não enviadas ao 1Password e a escolha da conta serão apagados. Nada mudará no 1Password. Não é possível desfazer esta ação.
+
+Erase and Start Again
+Apagar e recomeçar
+
+Allow {} to restore “{}” from the Archive?
+Permitir que {} restaure “{}” do arquivo?
 
 Reset Passwords…
 Redefinir Passwords…
@@ -32187,6 +32247,24 @@ Para enviar mensagens, conecte uma conta em Preferências ▸ Integrações.
 
 Archive “{}”
 Arquivar “{}”
+
+Unarchive “{}”
+Desarquivar “{}”
+
+Already in {}.
+Já em “{}”.
+
+Restored “{}” from the Archive.
+“{}” foi restaurado do arquivo.
+
+Moved “{}” to {}.
+“{}” foi movido para “{}”.
+
+Undid {}.
+A ação “{}” foi desfeita.
+
+Redid {}.
+A ação “{}” foi refeita.
 
 Ask about your mail
 Pergunte sobre seus e-mails
