@@ -327,13 +327,11 @@ fn cert_path() -> PathBuf {
 /// The certificate's SHA-256 as `AA:BB:…`, as the service gives it. None
 /// for anything that isn't a certificate's PEM, an empty one too.
 fn fingerprint_of(pem: &str) -> Option<String> {
-    use base64::Engine as _;
+    use rustls::pki_types::{CertificateDer, pem::PemObject as _};
     use sha2::Digest as _;
-    let mut lines = pem.lines().skip_while(|l| !l.starts_with("-----BEGIN CERTIFICATE"));
-    lines.next()?;
-    let body: String = lines.take_while(|l| !l.starts_with("-----END")).collect();
-    let der = base64::engine::general_purpose::STANDARD.decode(body.trim()).ok().filter(|der| !der.is_empty())?;
-    Some(sha2::Sha256::digest(&der).iter().map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(":"))
+    let cert = CertificateDer::from_pem_slice(pem.as_bytes()).ok()?;
+    rustls::server::ParsedCertificate::try_from(&cert).ok()?;
+    Some(sha2::Sha256::digest(cert.as_ref()).iter().map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(":"))
 }
 
 /// `user`'s home folder is one systemd-homed keeps locked until sign-in.
@@ -361,10 +359,16 @@ impl Reading {
         // newer than what it listens with, after a restore.)
         let (fingerprint, certificate) = match &published.fingerprint {
             Some(print) => (Some(print.clone()), true),
-            None => match std::fs::read_to_string(cert_path()) {
-                Ok(pem) => (fingerprint_of(&pem), true),
-                Err(e) => (None, e.kind() != std::io::ErrorKind::NotFound),
-            },
+            None => {
+                let path = cert_path();
+                match std::fs::read_to_string(&path) {
+                    Ok(pem) => (fingerprint_of(&pem), true),
+                    Err(e) => {
+                        let missing = e.kind() == std::io::ErrorKind::NotFound && matches!(path.symlink_metadata(), Err(m) if m.kind() == std::io::ErrorKind::NotFound);
+                        (None, !missing)
+                    }
+                }
+            }
         };
         let user = olo_system::auth::current_user().unwrap_or_default();
         let me = if published.user.is_empty() { user.clone() } else { published.user.clone() };
@@ -1423,6 +1427,10 @@ fn recent_connections(ui: &mut Ui, st: &mut State, recent: &Recent, published: &
 }
 
 #[cfg(test)]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -1762,18 +1770,52 @@ mod tests {
         assert!(!s.untold, "service restart clears untold");
     }
 
-    /// The fingerprint the panel shows is the one the service gives
-    /// devices: the SHA-256 of the certificate's DER, as `AA:BB:…`. A
-    /// panel that hashed the PEM's text would show a fingerprint no
-    /// device ever matches, and one that hashed nothing (a file that
-    /// isn't a certificate) would show the same made-up one on every
-    /// computer.
     #[test]
     fn the_fingerprint_is_the_certificates_sha256() {
-        let pem = "-----BEGIN CERTIFICATE-----\nAAEC\n-----END CERTIFICATE-----\n";
-        // SHA-256 of the bytes 00 01 02.
-        assert_eq!(fingerprint_of(pem).as_deref(), Some("AE:4B:32:80:E5:6E:2F:AF:83:F4:14:A6:E3:DA:BE:9D:5F:BE:18:97:65:44:C0:5F:ED:12:1A:CC:B8:5B:53:FC"));
-        assert_eq!(fingerprint_of("no certificate here\n"), None, "a file without one");
-        assert_eq!(fingerprint_of("-----BEGIN CERTIFICATE-----\n-----END CERTIFICATE-----\n"), None, "an empty one");
+        use base64::Engine as _;
+        let home = test_dir::new("remote-fingerprint-");
+        if olo_kit::lint::own_program_with("remote_desktop::tests::the_fingerprint_is_the_certificates_sha256", |child| {
+            child.env_clear().env("OLO_REMOTE_DESKTOP_DEMO", "1");
+            for key in ["HOME", "TMPDIR", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "XDG_STATE_HOME"] {
+                child.env(key, home.path());
+            }
+        })
+        .is_some()
+        {
+            return;
+        }
+        let path = cert_path();
+        assert!(path.starts_with(std::env::var_os("HOME").unwrap()));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let made = olo_pqc::tls::generate_mldsa87_self_signed("desktop.test").unwrap();
+        let expected = made.sha256_hex.as_bytes().chunks_exact(2).map(|pair| std::str::from_utf8(pair).unwrap().to_ascii_uppercase()).collect::<Vec<_>>().join(":");
+        let body = base64::engine::general_purpose::STANDARD.encode(made.cert.as_ref());
+        let start = format!("-----BEGIN CERTIFICATE-----\n{body}\n");
+        let target = path.with_extension("kept");
+        std::fs::write(&target, format!("{start}-----END CERTIFICATE-----\n")).unwrap();
+        std::os::unix::fs::symlink(&target, &path).unwrap();
+        assert_eq!(Reading::now().fingerprint.as_deref(), Some(expected.as_str()));
+        let mut failures = Vec::new();
+        for (problem, bad) in [
+            ("missing header", "no certificate here"),
+            ("empty", "-----BEGIN CERTIFICATE-----\n-----END CERTIFICATE-----\n"),
+            ("invalid certificate", "-----BEGIN CERTIFICATE-----\nAAEC\n-----END CERTIFICATE-----\n"),
+            ("missing end", start.as_str()),
+        ] {
+            std::fs::write(&target, bad).unwrap();
+            let reading = Reading::now();
+            if !reading.certificate || reading.fingerprint.is_some() {
+                failures.push(problem);
+            }
+        }
+        std::fs::remove_file(target).unwrap();
+        let reading = Reading::now();
+        if !reading.certificate || reading.fingerprint.is_some() {
+            failures.push("dangling link");
+        }
+        assert!(failures.is_empty(), "the panel failed to recognize a damaged certificate: {failures:?}");
+        // The listener may still be using the valid certificate it loaded earlier.
+        Published { pid: std::process::id(), fingerprint: Some(expected.clone()), ..Default::default() }.save_to(&Published::path()).unwrap();
+        assert_eq!(Reading::now().fingerprint, Some(expected));
     }
 }

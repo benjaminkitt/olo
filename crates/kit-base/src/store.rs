@@ -46,6 +46,12 @@ pub fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
     write_with_mode(path, bytes, 0o600, &WRITES, false)
 }
 
+/// Write the new file with `mode` and sync it before replacing `path`.
+/// Remote Desktop needs its private key in place before its certificate.
+pub fn write_synced(path: &Path, bytes: &[u8], mode: u32) -> io::Result<()> {
+    write_with_mode(path, bytes, mode, &WRITES, true)
+}
+
 fn write_with_mode(path: &Path, bytes: &[u8], mode: u32, writes: &AtomicU64, sync: bool) -> io::Result<()> {
     let name = path.file_name().ok_or_else(|| io::Error::other(format!("{}: no file name", path.display())))?;
     let dir = path.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
