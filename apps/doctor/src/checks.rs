@@ -6193,7 +6193,7 @@ fn thunderbolt_usb2(roots: &Roots, pcis: &[Pci], r: &mut Report) {
     let power = |value: &str| -> Vec<Step> {
         std::iter::once(sys.join("power/control")).chain(hubs.iter().map(|h| sys.join(h).join("power/control"))).map(|path| Step::WriteSysfs { path, value: value.into() }).collect()
     };
-    if rule && xhci.power_control.as_deref() == Some("on") {
+    if rule && xhci.power_control.as_deref() == Some("on") && hubs.iter().all(|hub| read(&xhci.dir.join(hub).join("power/control")).as_deref() == Some("on")) {
         let title = "The Thunderbolt 5 ports' USB is kept awake";
         r.fine.push(Fine {
             title: title.into(),
@@ -8773,8 +8773,15 @@ mod tests {
         let r = scan(&roots);
         let f = r.find("usb2:thunderbolt5:0000:a9:00.0").expect("awake only until the next start");
         assert!(matches!(&f.fix.as_ref().unwrap().steps[0], Step::WriteFile { content, .. } if content == THUNDERBOLT_USB_RULE));
-        // With the rule: as it should be, and a way back.
+        // An installed rule doesn't prove that both root hubs stayed awake.
         w("etc/udev/rules.d/75-olo-thunderbolt-usb.rules", THUNDERBOLT_USB_RULE);
+        w(&format!("{dev}/usb5/power/control"), "auto\n");
+        w(&format!("{dev}/usb6/power/control"), "on\n");
+        let r = scan(&roots);
+        let f = r.find("usb2:thunderbolt5:0000:a9:00.0").expect("the USB 2 root hub can still sleep");
+        assert!(f.fix.as_ref().unwrap().steps.iter().any(|s| matches!(s, Step::WriteSysfs { path, value } if path.ends_with("usb5/power/control") && value == "on")));
+        assert!(!r.fine.iter().any(|f| f.title == "The Thunderbolt 5 ports' USB is kept awake"));
+        w(&format!("{dev}/usb5/power/control"), "on\n");
         let r = scan(&roots);
         assert!(r.find("usb2:thunderbolt5:0000:a9:00.0").is_none());
         assert!(r.fine.iter().any(|f| f.title == "The Thunderbolt 5 ports' USB is kept awake"));
