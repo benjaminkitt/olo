@@ -123,6 +123,11 @@ def exercise(desk, root, package, pictures, https, gpu, engine):
             desk.shot(pictures / "about.png")
         print("About verified the installed engine.")
         desk.button("Close")
+        # Dismissing About restores a hidden page. Check the first visible
+        # frame before closing the window can discard it.
+        if not https:
+            desk.wait_page_colour((37, 71, 96), gpu=gpu)
+            print("Browser restored the article after closing About.")
         family.close()
 
 

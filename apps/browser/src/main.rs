@@ -1178,5 +1178,7 @@ fn run() -> std::io::Result<()> {
         }
         olo_kit::message_handler(cx, move |message, _| application.message(message));
     });
+    #[cfg(any(debug_assertions, feature = "development"))]
+    trace::finish();
     Ok(())
 }

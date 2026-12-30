@@ -16,11 +16,9 @@ use std::{
     time::Duration,
 };
 
-struct Event {
-    time: u64,
-    phase: &'static str,
-    buffer: u64,
-    ticket: u64,
+enum Event {
+    Record { time: u64, phase: &'static str, buffer: u64, ticket: u64 },
+    Finish(mpsc::Sender<()>),
 }
 
 static WRITER: OnceLock<Option<SyncSender<Event>>> = OnceLock::new();
@@ -37,8 +35,12 @@ impl Trace {
         if private || agent {
             return Self { writer: None, film: false };
         }
-        let tx = WRITER.get_or_init(|| {
-            let path = std::env::var_os("OLO_BROWSER_FRAME_TRACE")?;
+        Self::open_at(&WRITER, || std::env::var_os("OLO_BROWSER_FRAME_TRACE"))
+    }
+
+    fn open_at(writer: &'static OnceLock<Option<SyncSender<Event>>>, path: impl FnOnce() -> Option<std::ffi::OsString>) -> Self {
+        let tx = writer.get_or_init(|| {
+            let path = path()?;
             if !std::path::Path::new(&path).is_absolute() {
                 return None;
             }
@@ -64,9 +66,18 @@ impl Trace {
                                 }
                             }
                         };
-                        let Ok(event) = event else { break };
+                        let (time, phase, buffer, ticket) = match event {
+                            Ok(Event::Record { time, phase, buffer, ticket }) => (time, phase, buffer, ticket),
+                            Ok(Event::Finish(done)) => {
+                                if file.flush().is_ok() {
+                                    let _ = done.send(());
+                                }
+                                return;
+                            }
+                            Err(_) => break,
+                        };
                         let lost = LOST.load(Ordering::Relaxed);
-                        if writeln!(file, "{},{},{},{},{lost}", event.time, event.phase, event.buffer, event.ticket).is_err() {
+                        if writeln!(file, "{time},{phase},{buffer},{ticket},{lost}").is_err() {
                             break;
                         }
                     }
@@ -95,6 +106,21 @@ impl Trace {
             Ticket { tx, buffer: 0, number: 0 }.mark("scroll");
         }
     }
+}
+
+// The display thread can return the last frame as its connection closes.
+// Only wait after the kit has joined it. A stalled trace must not hold Browser open.
+pub fn finish() {
+    if let Some(Some(tx)) = WRITER.get()
+        && !finish_writer(tx)
+    {
+        eprintln!("Browser could not finish the frame trace");
+    }
+}
+
+fn finish_writer(tx: &SyncSender<Event>) -> bool {
+    let (done, written) = mpsc::channel();
+    tx.try_send(Event::Finish(done)).is_ok() && written.recv_timeout(Duration::from_secs(2)).is_ok()
 }
 
 // Each picture in tools/browser/video-fixture.cpp has eleven light or dark
@@ -155,8 +181,27 @@ impl Ticket {
     }
 
     fn record(self, phase: &'static str, time: u64) {
-        if self.tx.try_send(Event { time, phase, buffer: self.buffer, ticket: self.number }).is_err() {
+        if self.tx.try_send(Event::Record { time, phase, buffer: self.buffer, ticket: self.number }).is_err() {
             LOST.fetch_add(1, Ordering::Relaxed);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn closing_browser_writes_the_last_release() {
+        static STREAM: OnceLock<Option<SyncSender<Event>>> = OnceLock::new();
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("frames.csv");
+        let trace = Trace::open_at(&STREAM, || Some(path.clone().into_os_string()));
+        let tx = trace.writer.unwrap();
+        let ticket = Ticket { tx, buffer: 7, number: 11 };
+        ticket.record("presented", 23);
+        ticket.record("released", 29);
+        assert!(finish_writer(tx));
+        assert_eq!(std::fs::read_to_string(path).unwrap(), "23,presented,7,11,0\n29,released,7,11,0\n");
     }
 }
