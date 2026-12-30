@@ -652,7 +652,7 @@ mod tests {
     fn a_late_move_button_cannot_replace_the_work_in_progress() {
         use olo_rex_panels::move_panel::MoveDo;
         let Some(hub) = move_fixture() else { return };
-        for (stage, button) in [("copying", MoveDo::Go), ("switching", MoveDo::GoBack), ("going-back", MoveDo::Close), ("switching", MoveDo::Cancel)] {
+        for (stage, button) in [("choosing", MoveDo::AddHost), ("copying", MoveDo::Go), ("switching", MoveDo::GoBack), ("going-back", MoveDo::Close), ("switching", MoveDo::Cancel)] {
             assert!(crate::moving::show_demo(stage));
             let before = crate::asks::move_page();
             let what = Do::Move(serde_json::to_value(button).unwrap());

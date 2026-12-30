@@ -2027,6 +2027,34 @@ def exercise_commands(session, title, target, intent, sample, invoke):
     close(diagnostics)
     evidence["diagnostics"] = dict(surface=diagnostics["surface"], protected=True)
 
+    # Only the local Studio shell is running. The request comes through
+    # the menu socket, while the answer must come from the keyboard.
+    toggle = "agent.auto_approve_toggle"
+    request = dict(surface=owner["surface"], command=toggle)
+
+    def approval(on):
+        entries = session.menu(menus_window=owner["surface"])["entries"]
+        return any(e["command"] == toggle and e["enabled"] and e["checked"] == on for e in entries)
+
+    session.pid = owner["pid"]
+    for keys, enable in [((28,), False), ((1,), False), ((15, 57), True)]:
+        check(focused(True) and current() == active and tabs() == (active, original) and approval(False),
+              "Expected Auto Approve off in the original Studio pane.")
+        previous = {w["id"] for w in session.screen()}
+        check(session.menu(invoke_window=request)["ok"], "Studio declined the Auto Approve request.")
+        question = wait_for("private Auto Approve consent", lambda: protected("Olo Rex Client", previous))
+        check(not session.menu(menus_window=question["surface"])["entries"], "Consent exposed a command.")
+        for code in keys:
+            live = protected("Olo Rex Client", previous)
+            check(live and all(live[k] == question[k] for k in ("id", "pid", "surface")),
+                  "Auto Approve lost its original question.")
+            session.kit("key", code)
+        wait_for("the Auto Approve decision", lambda: focused(True) and approval(enable)
+                 and all(w["id"] != question["id"] for w in session.screen()))
+    check(session.menu(invoke_window=request)["ok"], "Studio declined to turn Auto Approve off.")
+    wait_for("Auto Approve off without another prompt", lambda: focused(True) and approval(False))
+    evidence["auto_approve"] = dict(protected=True, enter=False, escape=False, turn_on=True, restored=True)
+
     # About has the same title as Studio. Identify its new surface and
     # close it with OK. Escape opens the desktop's Software Update panel.
     previous = {w["id"] for w in session.screen()}

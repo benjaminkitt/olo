@@ -165,10 +165,9 @@ pub struct SavedAppState {
 const COUNTDOWN_SHORT: f32 = 480.0;
 
 /// Auto Approve on or off for a pane (`said`: its name, for the
-/// question). Turning it on is the person's (Terminal's rule): asked for
-/// through the commands socket (an agent, the palette), they are asked
-/// first in an alert whose Return is Cancel, so an agent can't answer its
-/// own questions; turning it off needs no asking.
+/// question). Only the user can turn it on. A command from the palette
+/// or an agent opens a protected alert. Return and Escape both cancel.
+/// Turning it off takes effect immediately.
 pub fn toggle_auto_approve(hub: &Arc<RexHub>, key: &BlockKey, said: &str) {
     let on = !hub.help(key).auto_approve;
     if !on || !olo_kit::agent::invoking() {
@@ -183,8 +182,8 @@ pub fn toggle_auto_approve(hub: &Arc<RexHub>, key: &BlockKey, said: &str) {
         secs
     );
     let (hub, key) = (hub.clone(), key.clone());
-    olo_kit::widgets::open_app_alert("Olo Rex Client", "warning", &message, &["Turn On", "Cancel"], move |chosen| {
-        if chosen == Some(0) {
+    widgets::alert::open_protected_alert("Olo Rex Client", "warning", &message, &["Turn On", "Cancel"], move |chosen| {
+        if chosen == Some(0) && !agent::invoking() {
             hub.set_help(&key, |h| h.auto_approve = true);
         }
     });

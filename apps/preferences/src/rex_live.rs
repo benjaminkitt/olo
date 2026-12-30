@@ -809,6 +809,12 @@ pub fn show_move(key: Option<&str>) {
     }
 }
 
+/// The demo has no Rex client to open Add Host for it.
+pub(crate) fn demo_move_needs_host() -> bool {
+    let live = live();
+    live.demo.is_some() && matches!(&live.moving, Of::Said(mv) if matches!(&mv.stage, olo_rex_panels::moving::Stage::Choosing { choices, .. } if choices.is_empty()))
+}
+
 /// What a button of the move's window asks, asked of the app.
 pub fn move_do(what: &MoveDo) {
     if let Ok(what) = serde_json::to_value(what) {

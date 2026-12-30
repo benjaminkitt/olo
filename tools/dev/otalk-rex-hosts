@@ -502,6 +502,49 @@ def exercise_hosts(session, title, studio, intent, invoke, client_id, *, check, 
         return
     local_label = invoke("inventory")["hosts"][0]["name"]
 
+    def move_to_new_host(row):
+        # A disconnected SSH record can show the chooser. Only choosing a
+        # destination would inspect a host. This profile has no destinations.
+        before = dict(initial, hosts=[row])
+        check(settings()["rex"] == before and row["endpoint"].startswith("ssh://tester@127.0.0.1:")
+              and not row["connect_at_start"] and not any(row["grants"].values()), "Expected only the private SSH record.")
+        switch(row["id"], row["label"])
+        workspace()
+        prior = {w["id"] for w in session.screen()}
+        wait_for("Move on the selected host", lambda: any(e["command"] == "host.move" and e["enabled"]
+                 for e in session.menu(menus_window=owner["surface"])["entries"]), 8)
+        check(session.menu(invoke_window=dict(surface=owner["surface"], command="host.move"))["ok"], "Move was refused.")
+        move = wait_for("the private Move Account window", lambda: window("Move Account", None), 10)
+        pid = move["pid"]
+        parent = "Olo Rex Client (otalk) Preferences"
+        pane = wait_for("the OTalk Hosts panel behind Move", lambda: next((w for w in session.screen()
+                        if w["pid"] == pid and w["title"] == parent and w.get("content") and not w.get("settling")), None), 8)
+        check(move["id"] not in prior and pid != owner["pid"] and Path(f"/proc/{pid}/exe").samefile("/target/debug/olo-preferences"),
+              "The private Preferences client did not open Move.")
+        session.pid = pid
+        session.find("No other host to move to", "Move Account", role="Label")
+        wait_for("the empty chooser to paint", lambda: session.menu(window_picture=move["surface"]).get("ready"), 6)
+        check(same(window("Move Account", pid) or {}, move), "The move changed before Add Host.")
+        session.click("Add Host…", "Move Account")
+        form = wait_for("Add Host on the same profile", lambda: window("Add Host", pid), 10)
+        session.gone("Move Account")
+        ready, field = session.find("Address", "Add Host", role="TextInput", enabled=True, focused=True)
+        check(same(ready, form) and not field.get("value") and len([w for w in session.screen() if w["title"] == "Add Host"]) == 1,
+              "Move must open one fresh Add Host form.")
+        session.find("Add", "Add Host", role="Button", enabled=False)
+        session.click("Cancel", "Add Host")
+        session.gone("Add Host")
+        check(same(wait_for("the original Hosts panel", lambda: window(parent, pid), 8), pane)
+              and settings()["rex"] == before, "Cancel changed the saved host or the Preferences panel.")
+        session.ipc("close", id=pane["id"])
+        session.gone(parent)
+        workspace()
+        switch("local", local_label)
+        selected("local", studio, studio_tab)
+        guard_local()
+        followed_by_rex([row])
+        record("host.move", empty_chooser=True, add_host=True, cancelled=True, kept_studio=True)
+
     def no_invitation():
         status = rpc("server.status")
         pairing = status.get("pairing") or {}
@@ -777,6 +820,9 @@ def exercise_hosts(session, title, studio, intent, invoke, client_id, *, check, 
                 quiet()
                 check(not apps(remote) and not any(w["title"] == "Sign In" for w in session.screen()),
                       "Saving a host started a connection or asked a sign-in question.")
+                if scheme == "SSH":
+                    move_to_new_host(row)
+                    quiet()
                 install([])
                 record("client.host.add", outcome="saved", scheme=scheme, endpoint_preserved=True, grants=False, automatic=False)
             add_host(True)

@@ -1063,9 +1063,8 @@ impl View for MoveWindow {
                 return;
             }
             MoveMsg::Tick => self.phase += 0.05,
-            // (No other host to move to: Add Host, this move given up.)
-            MoveMsg::Do(MoveDo::AddHost) => {
-                rex_live::move_do(&MoveDo::Close);
+            // Rex checks the current move before opening Add Host in its profile.
+            MoveMsg::Do(MoveDo::AddHost) if rex_live::demo_move_needs_host() => {
                 let owner = crate::prefs().window_of(crate::Panel::Rex).map(|w| w.id());
                 open_add_host(owner);
             }
