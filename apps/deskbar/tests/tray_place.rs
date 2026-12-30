@@ -21,6 +21,7 @@ use std::{
 
 use serde_json::{Value, json};
 
+#[expect(dead_code, reason = "This test uses with_limit instead of new to leave room for Deskbar’s menu socket.")]
 #[path = "../../../tools/dev/test_dir.rs"]
 mod test_dir;
 #[path = "../../../tools/dev/test_invocation.rs"]
