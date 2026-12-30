@@ -1522,7 +1522,14 @@ impl ArmadaApp {
             }
             Err(_) => self.lost(id, generation, "independent probe failed", cx),
             Ok(()) if again => self.probe_host(id, cx),
-            Ok(()) => {}
+            Ok(()) => {
+                // The status probe can be the first answer on a new route.
+                // Only the host whose connection is in front can clear its warning.
+                let current = self.conn.as_ref().is_some_and(|conn| Arc::ptr_eq(conn.calls(), live.payload.conn.calls()));
+                if current && !stale && self.online && self.foreground_host(id) && !self.leaving_host() && self.call_trouble.take().is_some() {
+                    cx.invalidate();
+                }
+            }
         }
     }
 

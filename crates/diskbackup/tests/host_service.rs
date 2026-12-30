@@ -223,15 +223,20 @@ fn host_service_backs_up_watches_lists_and_restores_end_to_end() {
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].name, "hello.txt");
 
-    // 8. Delete original hello.txt, verify CheckExists, and Restore both in-place and to an alternate path.
+    // 8. Restore the original and a second copy in the folder the host checked.
     let orig = home.join("docs/hello.txt");
     fs::remove_file(&orig).unwrap();
-    let alt = home.join("restored_hello.txt");
-    let check = ctl(&data, &home, &Ask::CheckExists { paths: vec![orig.display().to_string(), home.join("keep.txt").display().to_string()] });
+    let alt = orig.with_file_name("restored_hello.txt");
+    let check = ctl(&data, &home, &Ask::CheckExists { paths: vec![orig.display().to_string(), home.join("keep.txt").display().to_string()], check_parent: true });
+    let parent = serde_json::from_value(check["parent"].clone()).expect("the checked restore folder");
     let existing: Vec<String> = serde_json::from_value(check["existing"].clone()).unwrap();
     assert_eq!(existing, vec![home.join("keep.txt").display().to_string()]);
 
-    let rest = ctl(&data, &home, &Ask::Restore { snapshot: snap_id, pairs: vec![(orig.display().to_string(), orig.display().to_string()), (orig.display().to_string(), alt.display().to_string())] });
+    let rest = ctl(
+        &data,
+        &home,
+        &Ask::Restore { snapshot: snap_id, parent: Some(parent), pairs: vec![(orig.display().to_string(), orig.display().to_string()), (orig.display().to_string(), alt.display().to_string())] },
+    );
     assert_eq!(rest["ok"], true);
 
     // Wait for watch stream to report restore completion.

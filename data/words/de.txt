@@ -21896,6 +21896,78 @@ Die leistungsstärkste (der Prozessor)
 The most powerful ({})
 Die leistungsstärkste ({})
 
+Olo’s helper has no build for a host
+Für einen Host gibt es keinen passenden Olo-Helfer
+
+Olo’s helper couldn’t be put on a host
+Der Olo-Helfer konnte auf einem Host nicht installiert werden
+
+The new host couldn’t be looked at
+Der neue Host konnte nicht geprüft werden
+
+The old host couldn’t be looked at
+Der alte Host konnte nicht geprüft werden
+
+The old host couldn’t be measured
+Der Platzbedarf auf dem alten Host ließ sich nicht ermitteln
+
+The old host isn’t connected
+Der alte Host ist nicht verbunden
+
+Its sessions couldn’t be read
+Die Sitzungen des alten Hosts konnten nicht gelesen werden
+
+rsync isn’t ready on the old host
+rsync ist auf dem alten Host nicht bereit
+
+rsync isn’t ready on the new host
+rsync ist auf dem neuen Host nicht bereit
+
+The move’s key couldn’t be made
+Der Schlüssel für den Umzug konnte nicht erstellt werden
+
+The move’s key couldn’t be let in
+Der Schlüssel für den Umzug konnte nicht zugelassen werden
+
+The new host’s key isn’t known
+Der Schlüssel des neuen Hosts ist unbekannt
+
+The old host can’t reach the new one
+Der alte Host erreicht den neuen Host nicht
+
+The new host’s own files couldn’t be kept aside
+Die Dateien des neuen Hosts konnten nicht gesichert werden
+
+The copy didn’t start
+Der Kopiervorgang wurde nicht gestartet
+
+The copy didn’t finish
+Der Kopiervorgang wurde nicht abgeschlossen
+
+Something on the old host wouldn’t stop
+Auf dem alten Host ließ sich nicht alles stoppen
+
+The old host couldn’t be stopped
+Der alte Host konnte nicht gestoppt werden
+
+The last copy didn’t start
+Der letzte Kopiervorgang wurde nicht gestartet
+
+The last copy didn’t finish
+Der letzte Kopiervorgang wurde nicht abgeschlossen
+
+The new host isn’t connected
+Der neue Host ist nicht verbunden
+
+A session couldn’t be made again
+Eine Sitzung konnte nicht wiederhergestellt werden
+
+Rex closed in the middle of the move
+Rex wurde während des Umzugs geschlossen
+
+Rex closed before the move was done
+Rex wurde vor Abschluss des Umzugs geschlossen
+
 The move didn’t finish, and {} is stopped
 Der Umzug wurde nicht abgeschlossen, und {} ist gestoppt
 
@@ -31108,6 +31180,34 @@ Ein fiktiver Ort
 
 Prepare the Upgrade to Fedora {}…
 Upgrade auf Fedora {} vorbereiten …
+
+No screens
+Leer
+
+{} (no screens)
+{} (keine Bildschirme)
+
+Unarchive Screen
+Bildschirm aus dem Archiv holen
+
+Start {n} Screens
+one: {n} Bildschirm starten
+other: {n} Bildschirme starten
+
+Archive {n} Screens
+one: {n} Bildschirm archivieren
+other: {n} Bildschirme archivieren
+
+Unarchive {n} Screens
+one: {n} Bildschirm aus dem Archiv holen
+other: {n} Bildschirme aus dem Archiv holen
+
+Stop {n} Screens…
+one: {n} Bildschirm stoppen …
+other: {n} Bildschirme stoppen …
+
+New Screen On
+Neuer Bildschirm auf
 
 New Screen on This Computer…
 Neuer Bildschirm auf diesem Computer …

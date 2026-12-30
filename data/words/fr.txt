@@ -21896,6 +21896,78 @@ Le plus puissant (le processeur)
 The most powerful ({})
 Le plus puissant ({})
 
+Olo’s helper has no build for a host
+Aucune version de l’assistant Olo ne convient à l’un des hôtes
+
+Olo’s helper couldn’t be put on a host
+Impossible d’installer l’assistant Olo sur l’un des hôtes
+
+The new host couldn’t be looked at
+Impossible de vérifier le nouvel hôte
+
+The old host couldn’t be looked at
+Impossible de vérifier l’ancien hôte
+
+The old host couldn’t be measured
+Impossible de calculer l’espace nécessaire sur l’ancien hôte
+
+The old host isn’t connected
+L’ancien hôte n’est pas connecté
+
+Its sessions couldn’t be read
+Impossible de lire les sessions de l’ancien hôte
+
+rsync isn’t ready on the old host
+rsync n’est pas prêt sur l’ancien hôte
+
+rsync isn’t ready on the new host
+rsync n’est pas prêt sur le nouvel hôte
+
+The move’s key couldn’t be made
+Impossible de créer la clé du déplacement
+
+The move’s key couldn’t be let in
+Impossible d’autoriser la clé du déplacement
+
+The new host’s key isn’t known
+La clé du nouvel hôte est inconnue
+
+The old host can’t reach the new one
+L’ancien hôte ne peut pas joindre le nouveau
+
+The new host’s own files couldn’t be kept aside
+Impossible de mettre de côté les fichiers du nouvel hôte
+
+The copy didn’t start
+La copie n’a pas démarré
+
+The copy didn’t finish
+La copie n’a pas abouti
+
+Something on the old host wouldn’t stop
+Certains programmes de l’ancien hôte n’ont pas pu s’arrêter
+
+The old host couldn’t be stopped
+Impossible d’arrêter l’ancien hôte
+
+The last copy didn’t start
+La dernière copie n’a pas démarré
+
+The last copy didn’t finish
+La dernière copie n’a pas abouti
+
+The new host isn’t connected
+Le nouvel hôte n’est pas connecté
+
+A session couldn’t be made again
+Impossible de recréer une session
+
+Rex closed in the middle of the move
+Rex s’est fermé pendant le déplacement
+
+Rex closed before the move was done
+Rex s’est fermé avant la fin du déplacement
+
 The move didn’t finish, and {} is stopped
 Le déplacement n’a pas abouti, et {} est arrêté
 
@@ -31108,6 +31180,34 @@ Un lieu fictif
 
 Prepare the Upgrade to Fedora {}…
 Préparer la mise à niveau vers Fedora {}…
+
+No screens
+Aucun écran
+
+{} (no screens)
+{} (aucun écran)
+
+Unarchive Screen
+Désarchiver l’écran
+
+Start {n} Screens
+one: Démarrer {n} écran
+other: Démarrer {n} écrans
+
+Archive {n} Screens
+one: Archiver {n} écran
+other: Archiver {n} écrans
+
+Unarchive {n} Screens
+one: Désarchiver {n} écran
+other: Désarchiver {n} écrans
+
+Stop {n} Screens…
+one: Arrêter {n} écran…
+other: Arrêter {n} écrans…
+
+New Screen On
+Nouvel écran sur
 
 New Screen on This Computer…
 Nouvel écran sur cet ordinateur…

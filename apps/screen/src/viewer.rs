@@ -1316,7 +1316,7 @@ fn collapsed_summary(running: usize, stopped: usize, archived: usize) -> Option<
     } else if archived > 0 {
         Some(SharedString::from(format!("{archived} archived")))
     } else {
-        Some(SharedString::from("No screens"))
+        Some(olo_kit::words::tr("No screens").into())
     }
 }
 
@@ -1764,8 +1764,9 @@ pub struct Viewer {
     show_archived: bool,
     /// A named archive stays visible until the selection or filter changes.
     revealed_archive: Option<ScreenId>,
-    /// Cached multi-host outline rebuilt only on structural changes (B.11 / #29).
+    /// Rebuild the host list when the screens or the desktop language change.
     outline_cache: Option<MultiOutlineCache>,
+    outline_language: &'static str,
     /// Replay activity shown in the sidebar for the selected screen.
     replay_sidebar_used: Option<(ScreenId, u64)>,
     /// The window of what every screen has.
@@ -1924,6 +1925,7 @@ impl Viewer {
             show_archived: !saved.hide_archived,
             revealed_archive: None,
             outline_cache: None,
+            outline_language: olo_kit::words::current().code,
             replay_sidebar_used: None,
             shares_everywhere: None,
         };
@@ -2964,7 +2966,8 @@ impl Viewer {
             screen_base = screen_base.item("New Screen…", "new").key("n").enabled(!self.busy);
         } else {
             let target_host = self.selected_startable_host();
-            let target_label = if target_host == LOCAL_HOST_KEY { "New Screen on This Computer…".to_owned() } else { format!("New Screen on {}…", self.host_label_for(&target_host)) };
+            let target_label =
+                if target_host == LOCAL_HOST_KEY { olo_kit::words::tr("New Screen on This Computer…").to_owned() } else { olo_kit::tr!("New Screen on {}…", self.host_label_for(&target_host)) };
             let target_cmd = if target_host == LOCAL_HOST_KEY { "new-local".to_owned() } else { format!("new-host:{target_host}") };
             screen_base = screen_base.item(target_label, target_cmd).keyed_as("new").key("n").enabled(!self.busy);
             let mut sub = Menu::new("New Screen On").item("This Computer", "new-local").enabled(!self.busy).separator();
@@ -3260,7 +3263,7 @@ impl Viewer {
         let Some(host) = self.rex_hosts.iter().find(|h| h.key == host_key) else { return };
         let mut menu = Menu::new("");
         if host.can_start_screen() {
-            menu = menu.item(format!("New Screen on {}…", host.label), format!("new-host:{}", host.key)).enabled(!self.busy).separator();
+            menu = menu.item(olo_kit::tr!("New Screen on {}…", host.label), format!("new-host:{}", host.key)).enabled(!self.busy).separator();
         }
         menu = menu.item("Show in Olo Rex Client", format!("open-host:{}", host.key));
         self.menu_at(menu, at, cx);
@@ -3281,7 +3284,9 @@ impl Viewer {
         let running = |id: &ScreenId| self.is_id_running(id);
         let archived = |id: &ScreenId| self.is_id_archived(id);
         let (stop, archive, unarchive, delete) = (count(&running), count(&|id| !running(id) && !archived(id)), count(&archived), count(&|id| !running(id)));
-        let say = |verb: &str, k: usize, dots: &str| if k > 1 { format!("{verb} {k} Screens{dots}") } else { format!("{verb} Screen{dots}") };
+        let say = |k: usize, one: &'static str, many: &'static str| {
+            if k > 1 { olo_kit::words::count(k as u64, one, many) } else { olo_kit::words::tr(one).to_owned() }
+        };
         let menu = match chosen.as_slice() {
             [one] if one.is_local() && running(one) => menu.submenu(Menu::airplay("Show on TV", &olo_kit::airplay::paired(), "")).separator(),
             _ => menu,
@@ -3290,16 +3295,16 @@ impl Viewer {
             .item("Rename…", "rename")
             .enabled(active.len() == 1 && chosen.len() == 1)
             .separator()
-            .item(say("Start", delete, ""), "start-stopped")
+            .item(say(delete, "Start Screen", "Start {n} Screens"), "start-stopped")
             .enabled(delete > 0 && !self.busy)
-            .item(say("Archive", archive, ""), "archive")
+            .item(say(archive, "Archive Screen", "Archive {n} Screens"), "archive")
             .enabled(archive > 0)
-            .item(say("Unarchive", unarchive, ""), "unarchive")
+            .item(say(unarchive, "Unarchive Screen", "Unarchive {n} Screens"), "unarchive")
             .enabled(unarchive > 0)
-            .item(say("Stop", stop, "…"), "stop")
+            .item(say(stop, "Stop Screen…", "Stop {n} Screens…"), "stop")
             .enabled(stop > 0)
             .separator()
-            .item(say("Delete", delete, "…"), "delete")
+            .item(say(delete, "Delete Screen…", "Delete {n} Screens…"), "delete")
             .enabled(delete > 0);
         for item in &mut menu.items {
             if let olo_kit::menu::MenuItem::Action(action) = item
@@ -3594,7 +3599,7 @@ impl Viewer {
         let local_total = local_running + local_stopped + local_archived;
         let local_open = !self.collapsed_hosts.contains(LOCAL_HOST_KEY);
         let local_slot = if local_total == 0 {
-            Some(SharedString::from("No screens"))
+            Some(olo_kit::words::tr("No screens").into())
         } else if !local_open {
             collapsed_summary(local_running, local_stopped, local_archived)
         } else {
@@ -3602,14 +3607,14 @@ impl Viewer {
         };
         entries.push(Entry::Heading {
             key: LOCAL_HOST_KEY.into(),
-            label: "This Computer".into(),
+            label: olo_kit::words::tr("This Computer").into(),
             icon: "desktop".into(),
             disconnected: false,
             open: local_open,
             has_children: local_total > 0,
             status: local_slot,
             status_error: false,
-            agent_name: "This Computer".into(),
+            agent_name: olo_kit::words::tr("This Computer").into(),
         });
         targets.push(SidebarTarget::Host(LOCAL_HOST_KEY.into()));
         timestamps.push(None);
@@ -3645,7 +3650,7 @@ impl Viewer {
                 RexHostConn::Reconnecting => (Some(SharedString::from("Reconnecting…")), false, format!("{} (reconnecting)", host.label)),
                 RexHostConn::Connecting => (Some(SharedString::from("Connecting…")), false, format!("{} (connecting)", host.label)),
                 RexHostConn::Connected if !host.has_olo_screens() => (Some(SharedString::from("Not set up")), false, format!("{} (not set up)", host.label)),
-                RexHostConn::Connected if visible.is_empty() => (Some(SharedString::from("No screens")), false, format!("{} (no screens)", host.label)),
+                RexHostConn::Connected if visible.is_empty() => (Some(olo_kit::words::tr("No screens").into()), false, olo_kit::tr!("{} (no screens)", host.label)),
                 RexHostConn::Connected if !open => {
                     let r = visible.iter().filter(|s| s.state == HostScreenState::Running).count();
                     let st = visible.iter().filter(|s| s.state == HostScreenState::Stopped).count();
@@ -3704,7 +3709,9 @@ impl Viewer {
         let latest = self.replay_sidebar_used.as_ref();
         let now_ms = history::now_ms();
         let now_inst = Instant::now();
-        if self.outline_cache.is_none() {
+        let language = olo_kit::words::current().code;
+        if self.outline_cache.is_none() || self.outline_language != language {
+            self.outline_language = language;
             self.outline_cache = Some(self.build_multi_outline(latest, now_ms, now_inst));
         }
         let (entries, targets) = {
@@ -4245,7 +4252,7 @@ fn format_counts(running: usize, stopped: usize, archived: usize) -> String {
     if archived > 0 {
         parts.push(format!("{archived} archived"));
     }
-    if parts.is_empty() { "No screens".into() } else { parts.join(", ") }
+    if parts.is_empty() { olo_kit::words::tr("No screens").into() } else { parts.join(", ") }
 }
 
 impl View for Viewer {
@@ -4935,6 +4942,77 @@ mod tests {
         let after = order();
         window.close();
         assert_eq!(after, ["B", "A"]);
+    }
+
+    #[test]
+    fn the_new_screen_menu_uses_the_chosen_host_and_keeps_its_name() {
+        use olo_kit::menu::MenuItem;
+
+        let own = crate::test_dir::with_limit("screen-menu-", 107 - "/olo-menus-4294967295.sock".len());
+        if !in_own_program(std::thread::current().name().unwrap(), own.path()) {
+            return;
+        }
+        let _lint = olo_kit::lint::Lint::new();
+        olo_kit::words::set("de");
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Agent Screens", 1000.0, 680.0), |cx| Viewer::new(None, cx));
+        window.update(|v, cx| hosts_are(v, cx, vec![sample_host("h1", "Open", RexHostConn::Connected, true)]));
+        let menu = |key: &'static str| {
+            olo_kit::lint::drawn(&window, move |cx| {
+                cx.update_main_view(move |v: &mut Viewer, cx| {
+                    v.select(Some(Selection::Host(key.into())), cx);
+                    v.menus(cx).remove(0)
+                })
+                .unwrap()
+            })
+        };
+        let local = menu(LOCAL_HOST_KEY);
+        let remote = menu("h1");
+        window.close();
+        for (screen, command, label) in [(&local, "new-local", "Neuer Bildschirm auf diesem Computer …"), (&remote, "new-host:h1", "Neuer Bildschirm auf Open …")] {
+            let new = screen.find_action(command).unwrap();
+            assert_eq!(new.label.as_ref(), label);
+            assert_eq!(new.keyed_as, Some("new"));
+            assert!(new.enabled);
+        }
+        let destinations = remote.items.iter().find_map(|entry| match entry {
+            MenuItem::Submenu(m) if m.find_action("new-host:h1").is_some() => Some(m),
+            _ => None,
+        });
+        let destinations = destinations.expect("the destination submenu");
+        assert_eq!(destinations.title.as_ref(), "Neuer Bildschirm auf");
+        assert_eq!(destinations.find_action("new-host:h1").unwrap().label.as_ref(), "Open");
+        assert_eq!(destinations.find_action("new-local").unwrap().label.as_ref(), "Dieser Computer");
+    }
+
+    #[test]
+    fn screen_headings_follow_the_language_and_stop_counts_only_the_selection() {
+        let own = crate::test_dir::with_limit("screen-labels-", 107 - "/olo-menus-4294967295.sock".len());
+        if !in_own_program(std::thread::current().name().unwrap(), own.path()) {
+            return;
+        }
+        let _lint = olo_kit::lint::Lint::new();
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Agent Screens", 1000.0, 680.0), |cx| Viewer::new(None, cx));
+        window.update(|v, cx| hosts_are(v, cx, vec![sample_host("h1", "Open", RexHostConn::Connected, true)]));
+        let headings = || olo_kit::lint::drawn(&window, |cx| olo_kit::agent::tree(cx).nodes.into_iter().filter(|n| n.role == "Heading").filter_map(|n| n.name).collect::<Vec<_>>());
+        assert_eq!(headings(), ["This Computer", "Open (no screens)"]);
+        olo_kit::words::set("de");
+        window.update(|v, cx| v.select(Some(Selection::Host("h1".into())), cx));
+        assert_eq!(headings(), ["Dieser Computer", "Open (keine Bildschirme)"]);
+        let menu = olo_kit::lint::drawn(&window, |cx| {
+            cx.update_main_view(|v: &mut Viewer, cx| {
+                two_screens(v, cx, &[]);
+                choose(v, cx, &["a", "b"]);
+                v.menus(cx).remove(0)
+            })
+            .unwrap()
+        });
+        window.close();
+        let stop = menu.find_action("stop").unwrap();
+        assert_eq!(stop.label.as_ref(), "2 Bildschirme stoppen …");
+        assert!(stop.enabled);
+        let start = menu.find_action("start-stopped").unwrap();
+        assert_eq!(start.label.as_ref(), "Bildschirm starten");
+        assert!(!start.enabled);
     }
 
     #[test]

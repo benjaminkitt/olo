@@ -2667,7 +2667,7 @@ impl Shared {
         let model_at = a.model_cooldown_at.clone();
         let stands = |at: Option<i64>| (agy || recovered) && at.is_some_and(|at| at >= sent);
         if cleared_shared {
-            let covers_hold = (recovered && a.cooldown_at.is_none()) || scope.covers_account_hold(a, credit);
+            let covers_hold = (recovered && a.cooldown_at.is_none()) || scope.covers_account_hold(a, credit, a.cooldown_until);
             if covers_hold && !stands(a.cooldown_at) && !(recovered && a.windows.iter().any(|w| w.is_shared() && w.exhausted(now()) && !credit.clears(provider, w))) {
                 a.cooldown_until = None;
                 a.cooldown_at = None;
@@ -5695,7 +5695,14 @@ impl Shared {
                 // another shared limit leaves this one in force.
                 let stands = |model: Option<&str>, until: i64| {
                     let mut meters = windows.iter().filter(|w| w.used >= 100.0 && w.resets_at == Some(until) && model.map_or_else(|| w.is_shared(), |m| !w.is_shared() && w.applies_to(m))).peekable();
-                    if meters.peek().is_some() { meters.any(current) } else { !resets().any(|r| model.map_or_else(|| r.scope.cleared_shared, |m| r.scope.covers_model(m))) }
+                    if meters.peek().is_some() {
+                        meters.any(current)
+                    } else {
+                        !resets().any(|r| match model {
+                            Some(family) => r.scope.covers_model(family),
+                            None => r.scope.covers_account_hold(a, &r.credit, Some(until)),
+                        })
+                    }
                 };
                 let cooldown = cooldown.filter(|&until| stands(None, until));
                 let model_cooldown = model_cooldown.filter(|(family, until)| stands(Some(family), *until));
@@ -7108,6 +7115,34 @@ mod tests {
             assert_eq!(schedule::blocked_until(a, "model", now()), Some(until + 1800), "lost the in-flight refusal");
             assert_eq!(schedule::blocked_until(a, "other", now()), Some(until), "lost the original account limit");
             assert_eq!(a.cooldown_at, stamp);
+        }
+    }
+
+    #[test]
+    fn reset_scope_keeps_a_sparse_handover_refusal_with_another_deadline() {
+        let t = now();
+        let week = t + 5 * 86400;
+        let other = t + 4 * 86400;
+        for (until, full, expected) in [(week, false, None), (other, true, None), (other, false, Some(other))] {
+            let mut a = Account::new("a".into(), "Work".into(), Provider::Claude);
+            a.windows.push(Window { name: "seven_day".into(), label: "Weekly".into(), used: 0.0, resets_at: Some(week), models: vec![] });
+            let mut grant = crate::model::ResetCredit { clears: vec!["seven_day".into()], ..Default::default() };
+            if full {
+                grant.clears.push("five_hour".into());
+            }
+            let scope = a.grant_scope(&grant);
+            let s = Shared::new(Saved { accounts: vec![a], ..Saved::default() }, None, Upstreams::fake("http://127.0.0.1:0"), || {});
+            let reset = now_ms();
+            s.pool.lock().unwrap().record_reset("a", reset, Some(&grant), scope);
+
+            // The previous copy's 429 names no meter. A weekly grant
+            // alone can explain it only if the deadlines match.
+            let mut headers = HeaderMap::new();
+            headers.insert("anthropic-ratelimit-unified-status", "rejected".parse().unwrap());
+            headers.insert("anthropic-ratelimit-unified-reset", until.to_string().parse().unwrap());
+            let (windows, rejection) = upstream::header_windows(&headers, Provider::Claude, "opus", 429, t);
+            s.book_late(Late::Seen { id: "a".into(), at: reset - 1000, windows, cooldown: Some(rejection.unwrap().until), model_cooldown: None, paid: None, bucket: None });
+            assert_eq!(schedule::blocked_until(s.snapshot().account("a").unwrap(), "opus", t), expected, "deadline {until}, full reset {full}");
         }
     }
 

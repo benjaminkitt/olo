@@ -542,7 +542,7 @@ pub struct ClearedScope {
 impl ClearedScope {
     // Claude's representative meter gets the refusal's exact deadline
     // in header_windows. Another shared meter can run out separately.
-    pub(crate) fn covers_account_hold(&self, a: &Account, credit: &ResetCredit) -> bool {
+    pub(crate) fn covers_account_hold(&self, a: &Account, credit: &ResetCredit, until: Option<i64>) -> bool {
         if !self.cleared_shared {
             return false;
         }
@@ -550,7 +550,7 @@ impl ClearedScope {
             return true;
         }
         let full = credit.clears.iter().any(|c| c == "five_hour") && (credit.gives_back_weekly || credit.clears.iter().any(|c| c == "seven_day"));
-        full || a.windows.iter().any(|w| w.is_shared() && w.resets_at == a.cooldown_until && credit.clears(a.provider, w))
+        full || a.windows.iter().any(|w| w.is_shared() && w.resets_at == until && credit.clears(a.provider, w))
     }
 
     pub(crate) fn covers_model(&self, family: &str) -> bool {
@@ -897,7 +897,7 @@ impl Account {
         }
         let scope = self.grant_scope(credit);
         let covered = |key: &str| !family_matches(key, family) || scope.covers_model(key);
-        (self.cooldown_until.is_none_or(|t| t <= now) || scope.covers_account_hold(self, credit))
+        (self.cooldown_until.is_none_or(|t| t <= now) || scope.covers_account_hold(self, credit, self.cooldown_until))
             && self.model_cooldowns.iter().all(|(key, &t)| t <= now || covered(key))
             && self.paid.as_ref().is_none_or(|p| p.until <= now || scope.covers_paid(credit, &p.meter))
             && self.model_paid.iter().all(|(key, p)| p.until <= now || covered(key))

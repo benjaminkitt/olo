@@ -21896,6 +21896,78 @@ De krachtigste (de processor)
 The most powerful ({})
 De krachtigste ({})
 
+Olo’s helper has no build for a host
+Voor een van de hosts is geen versie van de Olo-helper beschikbaar
+
+Olo’s helper couldn’t be put on a host
+De Olo-helper kon niet op een van de hosts worden geïnstalleerd
+
+The new host couldn’t be looked at
+De nieuwe host kon niet worden gecontroleerd
+
+The old host couldn’t be looked at
+De oude host kon niet worden gecontroleerd
+
+The old host couldn’t be measured
+De benodigde ruimte op de oude host kon niet worden bepaald
+
+The old host isn’t connected
+De oude host is niet verbonden
+
+Its sessions couldn’t be read
+De sessies van de oude host konden niet worden gelezen
+
+rsync isn’t ready on the old host
+rsync is niet klaar op de oude host
+
+rsync isn’t ready on the new host
+rsync is niet klaar op de nieuwe host
+
+The move’s key couldn’t be made
+De sleutel voor de verhuizing kon niet worden gemaakt
+
+The move’s key couldn’t be let in
+De sleutel voor de verhuizing kon niet worden goedgekeurd
+
+The new host’s key isn’t known
+De sleutel van de nieuwe host is onbekend
+
+The old host can’t reach the new one
+De oude host kan de nieuwe niet bereiken
+
+The new host’s own files couldn’t be kept aside
+De bestanden van de nieuwe host konden niet apart worden bewaard
+
+The copy didn’t start
+Het kopiëren is niet gestart
+
+The copy didn’t finish
+Het kopiëren is niet voltooid
+
+Something on the old host wouldn’t stop
+Niet alles op de oude host kon worden gestopt
+
+The old host couldn’t be stopped
+De oude host kon niet worden gestopt
+
+The last copy didn’t start
+De laatste kopie is niet gestart
+
+The last copy didn’t finish
+De laatste kopie is niet voltooid
+
+The new host isn’t connected
+De nieuwe host is niet verbonden
+
+A session couldn’t be made again
+Een sessie kon niet opnieuw worden gemaakt
+
+Rex closed in the middle of the move
+Rex is tijdens de verhuizing afgesloten
+
+Rex closed before the move was done
+Rex is afgesloten voordat de verhuizing klaar was
+
 The move didn’t finish, and {} is stopped
 De verhuizing is niet afgemaakt en {} is gestopt
 
@@ -31108,6 +31180,34 @@ Een fictieve plaats
 
 Prepare the Upgrade to Fedora {}…
 Upgrade naar Fedora {} voorbereiden…
+
+No screens
+Leeg
+
+{} (no screens)
+{} (geen schermen)
+
+Unarchive Screen
+Scherm dearchiveren
+
+Start {n} Screens
+one: {n} scherm starten
+other: {n} schermen starten
+
+Archive {n} Screens
+one: {n} scherm archiveren
+other: {n} schermen archiveren
+
+Unarchive {n} Screens
+one: {n} scherm dearchiveren
+other: {n} schermen dearchiveren
+
+Stop {n} Screens…
+one: {n} scherm stoppen…
+other: {n} schermen stoppen…
+
+New Screen On
+Nieuw scherm op
 
 New Screen on This Computer…
 Nieuw scherm op deze computer…

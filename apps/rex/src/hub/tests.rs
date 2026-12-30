@@ -390,7 +390,13 @@ fn an_agent_program_is_titled_by_the_agent() {
     assert_eq!(b.program_title().as_deref(), Some("htop"));
     // (What the pane's head says by it, a folder after.)
     b.process = Some(running("2.1.331", "/home/u/.local/share/claude/versions/2.1.331"));
-    assert_eq!(b.said(None), "Claude Code");
+    assert_eq!(b.heading(None), ("Claude Code".to_owned(), false));
+    b.pwd = "/home/you/work".to_owned();
+    let name = "Claude Code — ~/work".to_owned();
+    assert_eq!(b.heading(Some("/home/you")), (name.clone(), true));
+    // A program can supply exactly the same text as its own title.
+    b.title = name.clone();
+    assert_eq!(b.heading(Some("/home/you")), (name, false));
 }
 
 #[test]

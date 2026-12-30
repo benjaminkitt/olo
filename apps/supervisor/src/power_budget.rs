@@ -17,7 +17,7 @@ pub struct Budget {
     /// The quota we installed can differ from today's if a core went offline.
     limited: BTreeMap<String, u64>,
     dirty: bool,
-    state: PathBuf,
+    state: Option<PathBuf>,
     quota: u64,
     read: crate::Weight,
     set: crate::SetWeight,
@@ -30,8 +30,9 @@ impl Budget {
         let followed = Followed::path(Path::new("/"));
         let paths = [pressure.clone(), followed];
         let flag = wanted.clone();
-        let state = olo_xdg::state_runtime_dir().join("background-power-quota.json");
         let real = !cfg!(test) && olo_system::env::at_the_computer();
+        // Resolving the quota path creates the session's state folder.
+        let state = real.then(|| olo_xdg::state_runtime_dir().join("background-power-quota.json"));
         let watch = if real {
             olo_kit::watch::follow(paths, move |_| {
                 let hot = std::fs::read_to_string(&pressure).is_ok_and(|s| matches!(s.trim(), "background" | "hot"));
@@ -42,16 +43,16 @@ impl Budget {
             None
         };
         let cpus = std::thread::available_parallelism().map_or(1, usize::from);
-        let mut budget = Self::with_units(state, cpus as u64 * 500_000, real, Box::new(systemd::user_cpu_quota), Box::new(systemd::set_user_cpu_quota));
+        let mut budget = Self::with_units(state, cpus as u64 * 500_000, Box::new(systemd::user_cpu_quota), Box::new(systemd::set_user_cpu_quota));
         budget.wanted = wanted;
         budget._watch = watch;
         budget
     }
 
-    fn with_units(state: PathBuf, quota: u64, real: bool, read: crate::Weight, set: crate::SetWeight) -> Self {
-        let limited = real
-            .then(|| olo_protocol::performance::read_regular(&state).ok())
-            .flatten()
+    fn with_units(state: Option<PathBuf>, quota: u64, read: crate::Weight, set: crate::SetWeight) -> Self {
+        let limited = state
+            .as_deref()
+            .and_then(|path| olo_protocol::performance::read_regular(path).ok())
             .and_then(|data| {
                 serde_json::from_str(&data).ok().or_else(|| {
                     // Older supervisors recorded the names alone.
@@ -72,7 +73,9 @@ impl Budget {
     }
 
     fn save(&mut self) -> std::io::Result<()> {
-        olo_xdg::replace_file(&self.state, &serde_json::to_vec(&self.limited)?)?;
+        if let Some(state) = &self.state {
+            olo_xdg::replace_file(state, &serde_json::to_vec(&self.limited)?)?;
+        }
         self.dirty = false;
         Ok(())
     }
@@ -135,9 +138,8 @@ mod tests {
         fn open(&self, state: &Path, quota: u64) -> Budget {
             let (read, set) = (self.clone(), self.clone());
             Budget::with_units(
-                state.to_owned(),
+                Some(state.to_owned()),
                 quota,
-                true,
                 Box::new(move |_| Ok(*read.quota.lock().unwrap())),
                 Box::new(move |_, value| {
                     if set.refusing.load(Ordering::Relaxed) {

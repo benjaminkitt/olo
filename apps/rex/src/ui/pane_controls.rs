@@ -454,7 +454,7 @@ impl RexWindow {
         frame
     }
 
-    fn session_strip(&self, tabs: Tabs, hk: &str, sess: &SessionView, active_theme: &TerminalTheme, preferences: Option<&SettingsModel>, cx: &olo_kit::Cx<Self>) -> Option<TabStrip> {
+    fn session_strip(&self, tabs: Tabs, hk: &str, sess: &SessionView, active_theme: &TerminalTheme, preferences: Option<&SettingsModel>, cx: &mut olo_kit::Cx<Self>) -> Option<TabStrip> {
         let hub = the_hub().clone();
         let mut strip_tabs = Vec::new();
         let icons = preferences.filter(|_| tabs.icons).map(|model| {
@@ -470,9 +470,15 @@ impl RexWindow {
         // presentation must keep the child currently on screen.
         let mut shown_ids = Vec::new();
         let mut active_tab_idx = 0usize;
+        let mut menu_owner = None;
         {
             let marks = quick_terminal::markers(hk, &sess.session_id);
             let st = hub.state.lock().unwrap_or_else(|e| e.into_inner());
+            let owner = cx
+                .window_state::<Option<TabPopup>>()
+                .as_ref()
+                .map(|popup| &popup.target)
+                .filter(|target| target.host == hk && target.session == sess.session_id && target.connection == st.hosts.get(hk).map(|h| (h.host_instance_id, h.screens_conn_id)));
             let names = crate::hub::session_tab_names(&st, hk, sess);
             let tree = st.tab_tree(hk, &sess.session_id);
             let (live, top_indices) = top_level_window_indices(tree, hk, sess);
@@ -487,6 +493,9 @@ impl RexWindow {
                 let shown = active_raw_id.filter(|_| is_active_root).map(str::to_owned).unwrap_or_else(|| self.tab_to_show(&st, hk, sess, &w.window_id, &live));
                 if is_active_root {
                     active_tab_idx = strip_idx;
+                }
+                if owner.is_some_and(|target| target.top == w.window_id && target.shown == shown) {
+                    menu_owner = Some(strip_idx);
                 }
                 let descendants = tree.descendants_tree(hk, &sess.session_id, &w.window_id, &live);
                 let children_count = if tabs.child_tabs { descendants.len() } else { 0 };
@@ -575,42 +584,43 @@ impl RexWindow {
         let win_id = self.id;
         let (hk, sid) = (hk.to_owned(), sess.session_id.clone());
         let ids = top_ids;
-        let mut strip = TabStrip::new("rex-tabs", strip_tabs, active_tab_idx).tree_open(self.open_tree_tab).in_window(cx.surface_id()).on_action(cx.msg_with(move |act: &StripAction| {
-            match act {
-                StripAction::Select(i) => {
-                    crate::activity_watch::close_viewer();
-                    if let Some(id) = shown_ids.get(*i)
-                        && !quick_terminal::reveal_tab(win_id, &hk, &sid, id)
-                    {
-                        hub.select_window(&hk, &sid, if *i == active_tab_idx { &ids[*i] } else { id });
+        let mut strip =
+            TabStrip::new("rex-tabs", strip_tabs, active_tab_idx).tree_open(self.open_tree_tab).menu_owner(menu_owner).in_window(cx.surface_id()).on_action(cx.msg_with(move |act: &StripAction| {
+                match act {
+                    StripAction::Select(i) => {
+                        crate::activity_watch::close_viewer();
+                        if let Some(id) = shown_ids.get(*i)
+                            && !quick_terminal::reveal_tab(win_id, &hk, &sid, id)
+                        {
+                            hub.select_window(&hk, &sid, if *i == active_tab_idx { &ids[*i] } else { id });
+                        }
                     }
-                }
-                StripAction::Close(i) => {
-                    if let Some(id) = ids.get(*i) {
-                        workspace_actions::close_target(win_id, &hk, &sid, Some(id), None);
+                    StripAction::Close(i) => {
+                        if let Some(id) = ids.get(*i) {
+                            workspace_actions::close_target(win_id, &hk, &sid, Some(id), None);
+                        }
                     }
-                }
-                StripAction::New => return WinMsg::NewTab(hk.clone(), sid.clone()),
-                StripAction::TearOff { tab, .. } if crate::alternate::profile().is_some() => {
-                    if let Some(id) = shown_ids.get(*tab) {
-                        quick_terminal::detach(win_id, &hk, &sid, id, true).local(win_id);
+                    StripAction::New => return WinMsg::NewTab(hk.clone(), sid.clone()),
+                    StripAction::TearOff { tab, .. } if crate::alternate::profile().is_some() => {
+                        if let Some(id) = shown_ids.get(*tab) {
+                            quick_terminal::detach(win_id, &hk, &sid, id, true).local(win_id);
+                        }
                     }
-                }
-                StripAction::Menu(i, at) => {
-                    if let (Some(top), Some(shown)) = (ids.get(*i), shown_ids.get(*i)) {
-                        return WinMsg::TabMenu { host: hk.clone(), session: sid.clone(), top: top.clone(), shown: shown.clone(), at: *at };
+                    StripAction::Menu(i, at) => {
+                        if let (Some(top), Some(shown)) = (ids.get(*i), shown_ids.get(*i)) {
+                            return WinMsg::TabMenu { host: hk.clone(), session: sid.clone(), top: top.clone(), shown: shown.clone(), at: *at };
+                        }
                     }
-                }
-                StripAction::TreeMenu(i, bounds) => return WinMsg::TabTreeMenu(*i, *bounds),
-                StripAction::Move { from, to, .. } => {
-                    if let Some(before) = crate::hub::moved_before(&ids, *from, *to) {
-                        hub.move_window(&hk, &sid, &ids[*from], before);
+                    StripAction::TreeMenu(i, bounds) => return WinMsg::TabTreeMenu(*i, *bounds),
+                    StripAction::Move { from, to, .. } => {
+                        if let Some(before) = crate::hub::moved_before(&ids, *from, *to) {
+                            hub.move_window(&hk, &sid, &ids[*from], before);
+                        }
                     }
+                    _ => return WinMsg::Redraw,
                 }
-                _ => return WinMsg::Redraw,
-            }
-            WinMsg::TabChanged
-        }));
+                WinMsg::TabChanged
+            }));
         for (index, icons, hidden) in extra_icons {
             strip = strip.extra_icons(index, icons, hidden);
         }

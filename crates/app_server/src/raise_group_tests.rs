@@ -526,6 +526,39 @@ fn active_borders_follow_focus_and_stay_with_their_own_toplevel() {
 }
 
 #[test]
+fn dragging_the_document_keeps_its_alerts_tab_active() {
+    isolated("input_handler::touch_input_tests::raise_group_tests::dragging_the_document_keeps_its_alerts_tab_active", || {
+        use olo_protocol::SyntheticEvent as Input;
+        let mut rig = Rig::start();
+        let mut app = Program::connect(&mut rig, "olo.test.editor", false);
+        let (document, alert) = (app.surface(), app.surface());
+        let editor = app.make(&mut rig, document);
+        app.heard.sizes.push((app.heard.surfaces[alert].clone(), (128, 72)));
+        app.begin_alert(&mut rig, alert, Some(document));
+        let question = app.drawn(&mut rig, alert);
+        tick(&mut rig);
+        let before = frame(&rig, editor);
+        let tab = listed(&mut rig, editor).tab_frame.expect("a document tab");
+        let (x, y) = (f64::from(tab.x + tab.width / 2), f64::from(tab.y + tab.height / 2));
+        assert_eq!((focused(&rig), active(&rig, question), active(&rig, editor)), (Some(question), true, false));
+        for event in [
+            Input::Move { x, y },
+            Input::Button { button: 0x110, pressed: true },
+            Input::Move { x: x + 30.0, y: y + 10.0 },
+            Input::Move { x: x + 60.0, y: y + 20.0 },
+            Input::Button { button: 0x110, pressed: false },
+        ] {
+            assert!(rig.state.synthetic_input(event));
+            app.sync(&mut rig);
+        }
+        tick(&mut rig);
+        assert_ne!(frame(&rig, editor).loc, before.loc, "the drag must move the document");
+        assert_eq!((top(&rig, 1), focused(&rig)), (vec![question], Some(question)));
+        assert_eq!((active(&rig, question), active(&rig, editor)), (true, false), "the highlighted tab should match the window receiving keys");
+    });
+}
+
+#[test]
 fn the_active_tab_dims_while_the_palette_has_the_keyboard() {
     isolated("input_handler::touch_input_tests::raise_group_tests::the_active_tab_dims_while_the_palette_has_the_keyboard", || {
         let mut rig = Rig::start();

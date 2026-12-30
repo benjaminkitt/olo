@@ -412,6 +412,12 @@ impl Held {
         &self.path
     }
 
+    /// A saved relative folder's ancestors end at the daemon's folder.
+    /// Continue a project search above the same folder the start held.
+    pub(crate) fn above_daemon(&self) -> Option<&Path> {
+        self.turns.first().filter(|_| self.path.is_relative())?.full.parent()
+    }
+
     /// Whether `there` is what had the name `full` on the way.
     fn is(&self, full: &Path, there: &OwnedFd) -> bool {
         id_of(there).is_ok_and(|id| self.steps.get(full) == Some(&Step::There(id)))

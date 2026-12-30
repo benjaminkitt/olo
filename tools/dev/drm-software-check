@@ -45,12 +45,43 @@ def root(*args):
 runtime = Path(f"/run/user/{os.getuid()}")
 root("install", "-Z", "-m755", "olo-app-server", "/usr/local/bin/olo-app-server")
 root("chvt", "7")
-root("systemd-run", "--unit=olo-display-check", "-p", "User=sam", "-p", "PAMName=login",
-     "-p", "TTYPath=/dev/tty7", "-p", "StandardInput=tty", "-p", "StandardOutput=journal",
-     "-p", "StandardError=journal", "-p", "RuntimeMaxSec=90",
-     "--setenv=XDG_RUNTIME_DIR=" + str(runtime), "--setenv=XDG_SESSION_TYPE=wayland",
-     "--setenv=XDG_SEAT=seat0", "--setenv=XDG_VTNR=7", "--setenv=LIBSEAT_BACKEND=logind",
-     "/usr/local/bin/olo-app-server", "--tty-udev")
+seat = ("-p", "User=sam", "-p", "PAMName=login", "-p", "TTYPath=/dev/tty7",
+        "-p", "StandardInput=tty", "-p", "StandardOutput=journal", "-p", "StandardError=journal",
+        "--setenv=XDG_SESSION_TYPE=wayland", "--setenv=XDG_SEAT=seat0", "--setenv=XDG_VTNR=7",
+        "--setenv=LIBSEAT_BACKEND=logind")
+server = ("/usr/local/bin/olo-app-server", "--tty-udev")
+
+if render:
+    # EGL can open the display even when GLES lacks a required format.
+    # The session must see a normal failure and be able to start again.
+    unit = "olo-display-missing-format"
+    extension = "GL_EXT_texture_format_BGRA8888"
+    with tempfile.TemporaryDirectory(dir=runtime) as private:
+        result = subprocess.run(["sudo", "-n", "systemd-run", "--unit=" + unit, "--wait", *seat,
+                                 "-p", "RuntimeMaxSec=30", "--setenv=XDG_RUNTIME_DIR=" + private,
+                                 "--setenv=MESA_EXTENSION_OVERRIDE=-" + extension, "--setenv=RUST_LOG=warn",
+                                 *server], timeout=45)
+    show = subprocess.check_output(["systemctl", "show", unit, "-p", "ExecMainCode", "-p", "ExecMainStatus", "-p", "ExecMainPID"],
+                                   text=True, timeout=5)
+    status = dict(line.split("=", 1) for line in show.splitlines())
+    if result.returncode != 1 or status.get("ExecMainCode") != "1" or status.get("ExecMainStatus") != "1":
+        sys.exit(f"Expected a clean exit after the missing {extension}, got {show}")
+    # PAM can move this process into its own login session. The service
+    # remembers the process ID even after the compositor has exited.
+    pid = int(status["ExecMainPID"])
+    if pid <= 0:
+        sys.exit("Missing compositor process ID")
+    log = subprocess.check_output(["sudo", "-n", "journalctl", "-b", f"_PID={pid}", "-o", "cat", "--no-pager", "-n", "60"],
+                                  text=True, timeout=10)
+    # Mesa can also name the extension in its own startup warning.
+    lines = log.splitlines()
+    rejected = any("Skipping GbmDevice" in line and extension in line for line in lines)
+    failed = any(f"Can't start the desktop without a working renderer on {node.name}" in log for node in render)
+    if not rejected or not failed:
+        sys.exit(f"Expected a renderer failure identifying the device and {extension}, got {log}")
+    root("chvt", "7")
+root("systemd-run", "--unit=olo-display-check", *seat, "-p", "RuntimeMaxSec=90",
+     "--setenv=XDG_RUNTIME_DIR=" + str(runtime), *server)
 
 def ask(command, **args):
     with socket.socket(socket.AF_UNIX) as client:

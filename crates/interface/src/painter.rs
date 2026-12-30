@@ -577,19 +577,17 @@ impl<'a> Painter<'a> {
         if let Some(outline) = &outline
             && color.tag == crate::BackgroundTag::Solid
             && let Some(placed) = crate::outline::place(outline, path.bounds, scale_factor)
-            && let Ok(tile) = self.gfx.outlines.tile(self.gfx.sprite_atlas.as_ref(), &placed.key)
+            && let Ok(Some(tile)) = self.gfx.outlines.tile(self.gfx.sprite_atlas.as_ref(), &placed.key)
         {
-            if let Some(tile) = tile {
-                self.scene.insert_primitive(MonochromeSprite {
-                    order: 0,
-                    coverage: self.mask_flags() | 1,
-                    bounds: placed.bounds,
-                    content_mask: content_mask.scale(scale_factor),
-                    color: color.solid.opacity(opacity),
-                    tile,
-                    transformation: TransformationMatrix::unit(),
-                });
-            }
+            self.scene.insert_primitive(MonochromeSprite {
+                order: 0,
+                coverage: self.mask_flags() | 1,
+                bounds: placed.bounds,
+                content_mask: content_mask.scale(scale_factor),
+                color: color.solid.opacity(opacity),
+                tile,
+                transformation: TransformationMatrix::unit(),
+            });
             return;
         }
         // Drawn by its triangles after all: a polygon built without

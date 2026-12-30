@@ -8424,7 +8424,7 @@ mod tests {
             file_limits_demo(&mut r);
             offer_chime(&mut r, Vec::new());
             let ja = crate::app::shown(&r, "ja");
-            for text in ["問題 3 件、推奨事項 1 件と提案 1 件。", "Oloの入力ルール", "USB入力機器", "95-olo-input.rulesに", "Oloのディスプレイルール", "接続中のモニターはStudio Displayです。"]
+            for text in ["問題 3件、推奨事項 1件と提案 1件。", "Oloの入力ルール", "USB入力機器", "95-olo-input.rulesに", "Oloのディスプレイルール", "接続中のモニターはStudio Displayです。"]
             {
                 assert!(ja.contains(text), "missing {text} in {ja}");
             }

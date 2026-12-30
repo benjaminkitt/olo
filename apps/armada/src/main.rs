@@ -22126,6 +22126,9 @@ mod heard_while_listed {
         let original = ask(&window, |app, cx| {
             let n = app.connections.generation("box").unwrap();
             let original = Arc::downgrade(app.conn.as_ref().unwrap());
+            app.message(Msg::CallTrouble(original.clone(), "the host didn’t answer".into()), cx);
+            app.message(Msg::HostProbed("box".into(), n + 1, Ok(())), cx);
+            assert!(app.call_trouble.is_some(), "a different connection cleared the current warning");
             app.message(Msg::PipeFailed("box".into(), n + 1), cx);
             assert_eq!(app.connections.probes, 0);
             for _ in 0..3 {
@@ -22139,6 +22142,7 @@ mod heard_while_listed {
             assert!(std::time::Instant::now() < guard, "the probe never answered");
         }
         assert!(ask(&window, move |app, _| app.connections.probes == 1 && app.still_connected_by(&original)));
+        assert!(ask(&window, |app, _| app.call_trouble.is_none()), "the host answered but the old warning remained");
         assert!(comes_saying(&window, "a", "still here", || push(ServerPush::AgentUpdated(working("a", "still here", 3)))));
         window.close();
     }

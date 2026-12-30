@@ -1560,6 +1560,7 @@ def set_look(name, theme, scale, look=None):
     for o in st["display"].get("outputs", {}).values():
         o.pop("scale", None)
     ipc(name, {"type": "set_settings", "settings": st})
+    return st
 
 
 def thread_waits(pid):
@@ -1863,7 +1864,19 @@ NOT_TILED = {
 TILE_HANG_GUARD = 60
 
 
-def tiled(name, pid, wid, part):
+def tile_span(length, start, share, gap):
+    """Use app_server's part_span. The inner edges share the gap."""
+    lo, hi = int(length * start + .5), int(length * (start + share) + .5)
+    before = gap - gap // 2 if lo > 0 else 0
+    after = gap // 2 if hi < length else 0
+    room = (hi - lo) // 2
+    total = before + after
+    if total > room:
+        before, after = before * room // total, after * room // total
+    return lo + before, max(1, hi - lo - before - after)
+
+
+def tiled(name, pid, wid, part, gap):
     """Return the frame app_server reports settled, the tile, and the least size."""
     area = ipc(name, {"type": "arrangement"}).get("area")
     if not area:
@@ -1871,7 +1884,9 @@ def tiled(name, pid, wid, part):
     arranged = ipc(name, {"type": "arrange", "windows": [{"id": wid, "x": part[0], "y": part[1], "w": part[2], "h": part[3]}]})
     if arranged.get("type") != "ok":
         return arranged.get("message", "app_server refused the tile")
-    tile = (area["x"] + area["width"] * part[0], area["y"] + area["height"] * part[1], area["width"] * part[2], area["height"] * part[3])
+    x, width = tile_span(area["width"], part[0], part[2], gap)
+    y, height = tile_span(area["height"], part[1], part[3], gap)
+    tile = (area["x"] + x, area["y"] + y, width, height)
     guard = time.monotonic() + TILE_HANG_GUARD
     while time.monotonic() < guard:
         w = next((w for w in windows_of(name, pid) if w["id"] == wid), None)
@@ -2284,14 +2299,15 @@ def lint_one(spec, slot, master, screen, scales, show_review, work, all_themes=F
             # size in points asked for: 2560x1600 at 2× is the smallest,
             # 1280 × 800.)
             scale = float(first)
-            set_look(name, "light", scale)
+            settings = set_look(name, "light", scale)
+            gap = min(200, settings["tiling"]["gap"])
             drawn(pid, layers, scale, False)
             for w in windows_of(name, pid):
                 if w.get("floating") or w.get("floats_always"):
                     continue
                 tiled_windows.append(w["title"])
                 for layout, part in (l for l in LAYOUTS if l[0] in tiles):
-                    got = tiled(name, pid, w["id"], part)
+                    got = tiled(name, pid, w["id"], part, gap)
                     if isinstance(got, str):
                         seen.setdefault(("Error", w["title"], None, "tiling", f"never settled in {layout}, {got}"), []).append(f"{scale:g}×")
                         continue
@@ -3555,8 +3571,16 @@ def looks_self_test(scratch, missing):
         moved = dict(f, x=20)
         states = iter([[dict(parent, settling=True)]] * 4 + [[dict(parent, frame=ready)]] + [[dict(parent, frame=moved)]] * 3)
         g["ipc"] = lambda name, req: {"area": f} if req["type"] == "arrangement" else {"type": "ok"}
-        tile = tiled("s", me, 1, (0, 0, 1, 1))
+        tile = tiled("s", me, 1, (0, 0, 1, 1), 8)
         checks.append((f"the compositor's first settled frame after Arrange: {tile}", tile == ((64, 0, 10, 10), (0, 0, 10, 10), None)))
+
+        # Token Manager used to take four points of the gap above a bottom third.
+        area = dict(x=8, y=8, width=1264, height=784)
+        oversized = dict(x=8, y=531, width=1264, height=261)
+        g["ipc"] = lambda name, req: {"area": area} if req["type"] == "arrangement" else {"type": "ok"}
+        g["windows_of"] = lambda name, pid: [dict(parent, frame=oversized, least=[356, 261])]
+        tile = tiled("s", me, 1, (0, 2 / 3, 1, 1 / 3), 8)
+        checks.append((f"the bottom third with the default gap: {tile}", tile == ((8, 531, 1264, 261), (8, 535, 1264, 257), [356, 261])))
 
         # A ready frame can already be on screen. The app answers for it explicitly.
         from PIL import Image

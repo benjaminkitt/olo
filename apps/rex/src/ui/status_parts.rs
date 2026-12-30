@@ -57,6 +57,10 @@ impl Default for StatusParts {
     }
 }
 
+fn folder_leaf(folder: &str) -> &str {
+    folder.trim_end_matches('/').rsplit('/').next().filter(|s| !s.is_empty()).unwrap_or(folder)
+}
+
 impl StatusParts {
     /// Read each StatusItem's kind, optional name and detail flag in view order.
     pub fn new(items: impl IntoIterator<Item = (String, String, bool)>) -> Result<Self, String> {
@@ -105,7 +109,7 @@ impl StatusParts {
         for item in self.0.iter() {
             let part = match item.kind {
                 Host => host,
-                Folder if !item.detail => folder.trim_end_matches('/').rsplit('/').next().filter(|s| !s.is_empty()).unwrap_or(folder),
+                Folder if !item.detail => folder_leaf(folder),
                 Folder => folder,
                 Grid => grid,
                 _ => continue,
@@ -118,6 +122,58 @@ impl StatusParts {
             }
         }
         label
+    }
+
+    pub(super) fn location(&self, host: &str, folder: &str, grid: &str) -> Element {
+        let text: SharedString = self.text(host, folder, grid).into();
+        if !self.shows(Folder) && !self.shows(Grid) {
+            return label(text.to_string());
+        }
+        let parts = self.clone();
+        let host = if self.shows(Host) { host } else { "" }.to_owned();
+        let folder = if self.shows(Folder) { folder } else { "" }.to_owned();
+        let grid = if self.shows(Grid) { grid } else { "" }.to_owned();
+        let key = style::key(("rex-folder", &text, &host, &folder, &grid, self.detailed(Folder)));
+        olo_kit::canvas(move |g, b| {
+            let font = style::ui_font(olo_kit::FontWeight::NORMAL);
+            let size = style::SMALL_SIZE;
+            let room = b.size.width;
+            let width = |s: &str| style::text_width(s.to_owned(), size, font.clone());
+            let mut shown = text.clone();
+            if width(&text) > room {
+                // Cut only the path. The grid may be anywhere in a custom
+                // line, and a host name may contain the field separator.
+                let leaf = folder_leaf(&folder);
+                shown = if !grid.is_empty() && width(&grid) <= room { grid.clone().into() } else { style::fit_middle(g, leaf.to_owned().into(), size, &font, room) };
+                for name in std::iter::once(host.as_str()).chain((!host.is_empty()).then_some("")) {
+                    let compact = parts.text(name, leaf, &grid);
+                    let need = width(&compact);
+                    if need > room {
+                        continue;
+                    }
+                    shown = compact.into();
+                    if parts.detailed(Folder) && leaf != folder.trim_end_matches('/') && !leaf.is_empty() {
+                        let space = room - need + width(leaf);
+                        let path = style::fit_middle(g, folder.clone().into(), size, &font, space);
+                        let path = if path.ends_with(leaf) { path } else { format!("…/{leaf}").into() };
+                        let line = parts.text(name, &path, &grid);
+                        if width(&line) <= room {
+                            shown = line.into();
+                        }
+                    }
+                    break;
+                }
+            }
+            let bounds = style::label(g, b.left(), b.center().y, style::Align::Left, shown.clone(), size, font, style::secondary_text(&olo_kit::theme::palette()));
+            if shown != text {
+                g.note_cut(text.clone(), bounds);
+            }
+            g.agent(olo_kit::agent::Node::label(text.clone(), bounds));
+        })
+        .paint_key(key)
+        .w_full()
+        .min_w_0()
+        .h(px(super::STATUS_ROW_H))
     }
 
     pub(super) fn row(&self, fields: Fields, cx: &Cx<RexWindow>) -> Vec<Element> {
@@ -168,12 +224,16 @@ impl StatusParts {
     }
 }
 
+pub(super) fn label(text: String) -> Element {
+    widgets::StringView::new(text).size(style::SMALL_SIZE).height(super::STATUS_ROW_H).dim(true).cut(true).into_element()
+}
+
 pub(super) struct Fields {
     pub line: Element,
     pub cancel: Option<Element>,
     pub transfer: Option<FileTransfer>,
     pub transcript: Option<Element>,
-    pub connection: Option<String>,
+    pub connection: Option<HostWait>,
     pub indicators: Option<(String, HostHas)>,
 }
 
@@ -196,15 +256,24 @@ impl Item {
     }
 }
 
-fn waiting_host(said: String) -> Element {
+pub(super) struct HostWait {
+    pub text: String,
+    pub reserve: Option<String>,
+}
+
+fn waiting_host(wait: HostWait) -> Element {
+    // Reserve the width of the translated two-digit count before it
+    // arrives. The icon and text start at the same place on both ticks.
+    let width = |label: &str| f32::from(style::text_width(label.to_owned(), style::SMALL_SIZE, style::ui_font(olo_kit::FontWeight::NORMAL))).ceil();
+    let room = width(&wait.text).max(wait.reserve.as_deref().map_or(0.0, width));
     div()
-        .flex_shrink_0()
+        .min_w_0()
         .flex()
         .flex_row()
         .items_center()
         .gap(px((m::TIGHT * style::SMALL_SIZE / style::PLAIN_SIZE).round()))
         .child(crate::panels::light_of(crate::panels::Light::Waiting, (crate::panels::LIGHT * style::SMALL_SIZE / style::PLAIN_SIZE).round()))
-        .child(widgets::StringView::new(said).size(style::SMALL_SIZE).height(m::LABEL_ROW))
+        .child(div().w(px(room)).min_w_0().child(widgets::StringView::new(wait.text).size(style::SMALL_SIZE).height(super::STATUS_ROW_H).name(true)))
         .into_element()
 }
 

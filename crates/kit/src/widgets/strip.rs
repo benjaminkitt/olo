@@ -361,6 +361,7 @@ pub struct TabStrip {
     tint: bool,
     /// Tab index whose child-tab tree popover is currently open (drawn sunken).
     tree_open: Option<usize>,
+    menu_owner: Option<usize>,
     /// The window it's in, as app_server knows it (its surface).
     window: Option<u32>,
     on_action: Option<ActionFn>,
@@ -384,6 +385,7 @@ impl TabStrip {
             closed: false,
             tint: false,
             tree_open: None,
+            menu_owner: None,
             window: None,
             on_action: None,
         }
@@ -393,6 +395,17 @@ impl TabStrip {
     pub fn tree_open(mut self, open: Option<usize>) -> Self {
         self.tree_open = open;
         self
+    }
+
+    /// Outline the tab whose context menu is open. The selected tab
+    /// still identifies the visible content.
+    pub fn menu_owner(mut self, owner: Option<usize>) -> Self {
+        self.menu_owner = owner;
+        self
+    }
+
+    fn tab_outline(&self, index: usize, usual: Hsla) -> Hsla {
+        if self.menu_owner == Some(index) { style::c(theme::palette().keyboard_navigation) } else { usual }
     }
 
     /// The colours of what the tabs show (Terminal's ground and text):
@@ -1149,7 +1162,7 @@ impl IntoElement for TabStrip {
                 (Some(Drag::Tab(i)), Some(at), Some((_, _, from))) => Some((i, if s.side { at.y - from.y } else { at.x - from.x })),
                 _ => None,
             };
-            let under = under.filter(|_| drag.is_none());
+            let under = under.filter(|_| drag.is_none() && s.menu_owner.is_none());
             let pressed_part = press.map(|(p, _, _)| p);
             if s.side {
                 paint_side(g, &s, full, &l, under, pressed_part, drag, lift);
@@ -1778,7 +1791,7 @@ fn paint_top(g: &mut Painter, s: &TabStrip, full: Bounds<Pixels>, l: &Layout, un
         let tab = &s.tabs[i];
         let r = l.slots[i];
         let back = if pointed(i) { f.hover } else { f.behind };
-        folder(g, r, back, f.light, f.shadow, f.soft, sh);
+        folder(g, r, back, f.light, f.shadow, s.tab_outline(i, f.soft), sh);
         // Each tab starts below the drag gutter. Its icons and label
         // share the centre of this face, including multi-icon tabs.
         crate::review::band(g, r);
@@ -1809,7 +1822,7 @@ fn paint_top(g: &mut Painter, s: &TabStrip, full: Bounds<Pixels>, l: &Layout, un
     }
     if let Some(r) = chosen {
         let c = s.chosen_folder(Folder::of(s.content), s.active);
-        folder(g, r, c.front, c.front_light, c.front_shadow, f.outline, sh);
+        folder(g, r, c.front, c.front_light, c.front_shadow, s.tab_outline(s.active, f.outline), sh);
         if !open {
             foot(g, dev(g, r.left()), dev(g, r.right()));
             if s.tinted(s.active) && contrast(c.front, f.front) < TINT_OFF {
@@ -1927,7 +1940,7 @@ fn paint_side(g: &mut Painter, s: &TabStrip, full: Bounds<Pixels>, l: &Layout, u
             // ends: it opens onto the content.)
             let c = s.chosen_folder(Folder::of(s.content), i);
             let room = Bounds::from_corners(row.origin, point(px(dev(g, rx) / sc), row.bottom()));
-            side_folder(g, room, c.front, c.front_light, c.front_shadow, f.outline, false, sh);
+            side_folder(g, room, c.front, c.front_light, c.front_shadow, s.tab_outline(i, f.outline), false, sh);
             if !open {
                 edge(g, dev(g, row.top()), dev(g, row.bottom()));
                 if s.tinted(i) && contrast(c.front, f.front) < TINT_OFF {
@@ -1935,6 +1948,9 @@ fn paint_side(g: &mut Painter, s: &TabStrip, full: Bounds<Pixels>, l: &Layout, u
                 }
             }
             (c.front, c.front_ink)
+        } else if s.menu_owner == Some(i) {
+            side_folder(g, row, f.ground, f.light, f.shadow, s.tab_outline(i, f.soft), true, sh);
+            (f.ground, f.ink)
         } else if pointed {
             let b = (dev(g, lx), dev(g, row.top()) + hair, dev(g, rx - px(8.0)), dev(g, row.bottom()) - hair);
             let q = if sh.rounded { (5.0 * sc).round() } else { 0.0 };

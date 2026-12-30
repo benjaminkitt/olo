@@ -1266,14 +1266,13 @@ impl BlockRuntime {
         }
     }
 
-    /// What the pane is called (its head, its name to agents): see
-    /// [`pane_title`]. `local_home`: this computer's home, for a pane of
-    /// its own server (a far one's is the server's word, if it gave it).
-    pub fn said(&self, local_home: Option<&str>) -> String {
+    /// The pane title and whether Rex appended a folder. Use the local
+    /// home only for this computer's own server.
+    pub(crate) fn heading(&self, local_home: Option<&str>) -> (String, bool) {
         let process = self.process.as_ref();
         let program = self.program_title();
         let home = process.and_then(|p| p.home.as_deref()).or(local_home);
-        pane_title(&self.title, &self.label, program.as_deref(), &folder_said(&self.pwd, home))
+        pane_heading(&self.title, &self.label, program.as_deref(), &folder_said(&self.pwd, home))
     }
 
     /// The screen changed: what an agent is doing there, guessed from
@@ -1856,12 +1855,16 @@ pub fn tab_title(title: &str, label: &str, program: Option<&str>, pwd: &str, hom
 /// session aren't three heads that say "shell" (Opus's review,
 /// 2026-11-22).
 pub fn pane_title(title: &str, label: &str, program: Option<&str>, folder: &str) -> String {
+    pane_heading(title, label, program, folder).0
+}
+
+fn pane_heading(title: &str, label: &str, program: Option<&str>, folder: &str) -> (String, bool) {
     let (title, label) = (title.trim(), label.trim());
     if !title.is_empty() && title != label {
-        return title.to_owned();
+        return (title.to_owned(), false);
     }
     let what = program.map(str::trim).filter(|p| !p.is_empty()).or(Some(label).filter(|l| !l.is_empty())).map(str::to_owned).unwrap_or_else(|| olo_kit::words::tr("Shell").into());
-    if folder.is_empty() { what } else { format!("{what} — {folder}") }
+    if folder.is_empty() { (what, false) } else { (format!("{what} — {folder}"), true) }
 }
 
 /// A folder as it is said: under `home`, from `~`.

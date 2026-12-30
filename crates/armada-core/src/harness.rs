@@ -1205,12 +1205,38 @@ pub(crate) fn codex_has_default_picker_keys(manifest: &AgentManifest, codex_home
 pub(crate) fn codex_picker_keys_in_start(manifest: &AgentManifest, codex_home: &Path, account: &CodexAccount, own: &Held) -> bool {
     // A home outside UTF-8 cannot be recorded in the manifest. The open
     // folder still has the exact path that Codex starts in.
-    codex_picker_keys_in(manifest, own.path(), codex_home, Some(account), Path::new(CODEX_SYSTEM_CONFIG), |path| own.is_file(By::Daemon, path), |by, path| own.read_to_string(by, path))
+    codex_picker_keys_in_folders(
+        manifest,
+        (own.path(), own.above_daemon()),
+        codex_home,
+        Some(account),
+        Path::new(CODEX_SYSTEM_CONFIG),
+        |path| own.is_file(By::Daemon, path),
+        |by, path| own.read_to_string(by, path),
+    )
 }
 
 fn codex_picker_keys_in(
     manifest: &AgentManifest,
     cwd: &Path,
+    codex_home: &Path,
+    account: Option<&CodexAccount>,
+    system_config: &Path,
+    is_file: impl Fn(&Path) -> bool,
+    read_config: impl FnMut(By, &Path) -> std::io::Result<String>,
+) -> bool {
+    let here = if cwd.is_relative() {
+        let Ok(dir) = std::env::current_dir() else { return false };
+        Some(dir)
+    } else {
+        None
+    };
+    codex_picker_keys_in_folders(manifest, (cwd, here.as_deref().and_then(Path::parent)), codex_home, account, system_config, is_file, read_config)
+}
+
+fn codex_picker_keys_in_folders(
+    manifest: &AgentManifest,
+    (cwd, above): (&Path, Option<&Path>),
     codex_home: &Path,
     account: Option<&CodexAccount>,
     system_config: &Path,
@@ -1249,8 +1275,17 @@ fn codex_picker_keys_in(
         return false;
     }
     // Codex loads project settings from its nearest project root through its cwd.
-    let root = cwd.ancestors().find(|dir| is_file(&dir.join(".git")) || is_file(&dir.join(".git/HEAD"))).unwrap_or(cwd);
-    cwd.ancestors().take_while(|dir| dir.starts_with(root)).all(|dir| file_allows(By::Daemon, &dir.join(".codex/config.toml")))
+    let folders = || cwd.ancestors().chain(above.into_iter().flat_map(Path::ancestors));
+    let root = folders().find(|dir| is_file(&dir.join(".git")) || is_file(&dir.join(".git/HEAD"))).unwrap_or(cwd);
+    for dir in folders() {
+        if !file_allows(By::Daemon, &dir.join(".codex/config.toml")) {
+            return false;
+        }
+        if dir == root {
+            break;
+        }
+    }
+    true
 }
 
 /// Codex's own approval policy where nothing says otherwise, outside its auto mode.
@@ -4061,6 +4096,36 @@ mod tests {
         std::os::unix::fs::symlink("settings", &config).unwrap();
         assert!(matches!(at_start(), CodexAccount::Read(_)));
         assert!(matches!(CodexAccount::of(&home), CodexAccount::Read(_)));
+    }
+
+    #[test]
+    fn a_saved_relative_agent_folder_keeps_its_project_keymap() {
+        // Model just the marker and the remapping. The file callbacks
+        // never read the machine's actual project or Codex settings.
+        let here = std::env::current_dir().unwrap();
+        let project = here.parent().expect("the test package has a parent");
+        let keys = project.join(".codex/config.toml");
+        let check = |cwd: &Path, marker: &Path| {
+            let manifest = AgentManifest::minimal("site", "builder", CliKind::Codex, cwd.to_string_lossy());
+            codex_picker_keys_in(
+                &manifest,
+                cwd,
+                Path::new("account"),
+                Some(&CodexAccount::NoFile),
+                Path::new("system"),
+                |p| here.join(p) == marker,
+                |_, p| {
+                    if here.join(p) == keys { Ok("[tui.keymap.list]\naccept = [\"2\"]\n".into()) } else { Err(std::io::ErrorKind::NotFound.into()) }
+                },
+            )
+        };
+        let cwd = Path::new("work");
+        for marker in [project.join(".git/HEAD"), project.join(".git")] {
+            assert!(!check(&here.join(cwd), &marker));
+            assert!(!check(cwd, &marker), "a remapped picker offered a default shortcut");
+        }
+        assert!(check(cwd, &here.join(".git/HEAD")), "read settings above the nearest project");
+        assert!(check(cwd, Path::new("absent")), "read an unmarked ancestor's settings");
     }
 
     #[test]

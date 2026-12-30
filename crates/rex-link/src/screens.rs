@@ -5174,9 +5174,12 @@ wait
         let invocation = test_invocation::Invocation { marker: IN_SANDBOX, test, args: &["--exact", test, "--nocapture", "--test-threads", "1"] };
         if invocation.is_child() {
             let base = std::env::current_dir().unwrap();
-            assert!(root_unmapped_owner(Path::new("/var"), std::fs::metadata("/var").unwrap().uid()), "/var isn't the overflow user's here");
-            // (Only the system's own folders: another user's has that owner here too.)
-            assert!(!root_unmapped_owner(Path::new("/var/lib/someone"), std::fs::metadata("/var").unwrap().uid()), "any folder of the overflow user's was trusted");
+            // stay-home builds /var as the test user. Use the kernel's
+            // unmapped ID for both paths, regardless of who made /var.
+            let overflow = std::fs::read_to_string("/proc/sys/kernel/overflowuid").unwrap();
+            let owner = overflow.trim().parse().unwrap();
+            assert!(root_unmapped_owner(Path::new("/var"), owner), "an unmapped system folder was refused");
+            assert!(!root_unmapped_owner(Path::new("/var/lib/someone"), owner), "any folder of the overflow user was trusted");
             let made = TrustedTempDir::create(&base.join("views"), "stream-shot", "stream-");
             assert!(made.is_ok(), "no scratch folder in the sandbox: {:?}", made.err());
             let shared = base.join("shared");

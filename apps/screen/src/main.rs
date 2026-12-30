@@ -5395,7 +5395,7 @@ mod tests {
             let windows = if arrived.load(Ordering::Acquire) { vec![window(2)] } else { vec![] };
             json!({"type":"windows", "windows":windows})
         });
-        // Window transfers use the same private runtime folder as the screen registry.
+        // A move asks the screen registry's own runtime for the app.
         let kit_socket = own_folders().join("runtime").join(format!("olo-menus-{pid}.sock"));
         let delivered = moved.clone();
         let kit = CliFixtureServer::new(kit_socket, move |line| {

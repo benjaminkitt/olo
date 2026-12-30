@@ -190,7 +190,7 @@ impl Dock {
             }
             let title = layer.blocks.first().map(|b| {
                 let key = BlockKey { host_key: target.host.clone(), session_id: target.pin.session.clone(), block_id: b.block_id.clone() };
-                let (name, activity, runs_agent) = float_said(&key, &b.label, local);
+                let (name, _, activity, runs_agent) = float_said(&key, &b.label, local);
                 (name, activity, runs_agent || activity != AgentActivity::Idle, crate::hub::help_of(&key))
             });
             let (title, activity, agent, help) = title.unwrap_or_else(|| (olo_kit::words::tr("Floating Window").to_string(), AgentActivity::Idle, false, crate::agent::Help::default()));

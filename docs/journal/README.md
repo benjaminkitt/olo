@@ -6,6 +6,54 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### Three Token Manager windows at 1280 × 800
+
+*07:53*
+
+Accounts, Activity and Service each fit in one horizontal third. Both gaps measure eight points.
+
+![Three Token Manager windows at 1280 × 800](2026-12-30/075314-three-token-manager-windows-at-1280-800.png)
+
+### When an account move stops
+
+*07:53*
+
+Rex wraps the German heading for a long host name. The original copy error sits above the choices to undo the move or try again.
+
+![When an account move stops](2026-12-30/075314-when-an-account-move-stops.png)
+
+### Agent Screens menus in French
+
+*07:53*
+
+The Screen menu uses French for the actions and keeps the host’s name, Open.
+
+![Agent Screens menus in French](2026-12-30/075314-agent-screens-menus-in-french.png)
+
+### A tab menu without switching panes
+
+*07:26*
+
+Rex outlines server-logs while its menu is open. The olo-rex tab stays selected and its terminals remain visible.
+
+![A tab menu without switching panes](2026-12-30/072652-a-tab-menu-without-switching-panes.png)
+
+### Japanese counts in Olo Doctor
+
+*07:03*
+
+The findings at the top and the Fix button use the same spacing between a number and its counter.
+
+![Japanese counts in Olo Doctor](2026-12-30/070337-japanese-counts-in-olo-doctor.png)
+
+### The gold tab stays with the keyboard
+
+*06:56*
+
+When you drag the document behind a question, the question keeps its gold tab. Cancel returns the keyboard to the document.
+
+![The gold tab stays with the keyboard](2026-12-30/065604-the-gold-tab-stays-with-the-keyboard.png)
+
 ### Stopping a group of Rex tabs
 
 *06:51*

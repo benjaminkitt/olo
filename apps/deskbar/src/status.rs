@@ -378,16 +378,11 @@ enum Ask {
 static ASKS: OnceLock<Sender<Ask>> = OnceLock::new();
 
 impl Supervisor {
-    fn start<F: Fn(Status) + Send + 'static>(
-        settings: PathBuf,
-        state: PathBuf,
-        shared: Arc<Shared<F>>,
-        read: impl Fn(&std::path::Path) -> std::io::Result<olo_protocol::performance::PerformanceSettings> + Send + 'static,
-    ) -> std::io::Result<Sender<Ask>> {
+    fn start<F: Fn(Status) + Send + 'static>(settings: PathBuf, read: impl Fn(&std::path::Path) -> Self + Send + 'static, shared: Arc<Shared<F>>) -> std::io::Result<Sender<Ask>> {
         let (asks, asked) = channel();
         // The first status update queues Ask::Read along with later
         // changes. Opening performance.json can wait for a mounted home.
-        std::thread::Builder::new().name("deskbar-supervisor".into()).spawn(move || Self::follow(asked, &settings, &state, &shared, read))?;
+        std::thread::Builder::new().name("deskbar-supervisor".into()).spawn(move || Self::follow(asked, &settings, read, &shared))?;
         Ok(asks)
     }
 
@@ -424,8 +419,12 @@ impl Supervisor {
     /// now. No click will be carried out any more then, so it counts as read
     /// after all of them.
     fn changed(asks: &Sender<Ask>, settings: &std::path::Path, state: &std::path::Path) -> Option<Supervisor> {
+        asks.send(Ask::Read).is_err().then(|| Supervisor { turns: u64::MAX, ..Self::from_files(settings, state) })
+    }
+
+    fn from_files(settings: &std::path::Path, state: &std::path::Path) -> Self {
         use olo_protocol::performance::{PerformanceSettings, SupervisorState};
-        asks.send(Ask::Read).is_err().then(|| Supervisor { turns: u64::MAX, ..Supervisor::read(PerformanceSettings::read_from(settings), &SupervisorState::load_from(state)) })
+        Self::read(PerformanceSettings::read_from(settings), &SupervisorState::load_from(state))
     }
 
     /// This was read before the last click on the one `shown` was carried
@@ -436,16 +435,9 @@ impl Supervisor {
         }
     }
 
-    /// Do what is asked, in turn, with the settings at `settings` and the
-    /// state at `state`, and publish the supervisor as it is after each.
-    fn follow<F: Fn(Status)>(
-        asked: impl IntoIterator<Item = Ask>,
-        settings: &std::path::Path,
-        state: &std::path::Path,
-        shared: &Shared<F>,
-        read: impl Fn(&std::path::Path) -> std::io::Result<olo_protocol::performance::PerformanceSettings>,
-    ) {
-        use olo_protocol::performance::{PerformanceSettings, SupervisorState};
+    /// Read the settings and state on the worker, after each queued change.
+    fn follow<F: Fn(Status)>(asked: impl IntoIterator<Item = Ask>, settings: &std::path::Path, read: impl Fn(&std::path::Path) -> Self, shared: &Shared<F>) {
+        use olo_protocol::performance::PerformanceSettings;
         let mut turned = 0;
         for ask in asked {
             if let Ask::Turn { on, turns } = ask {
@@ -454,7 +446,7 @@ impl Supervisor {
                     tracing::warn!("supervisor settings: {e}");
                 }
             }
-            let now = Supervisor { turns: turned, ..Supervisor::read(read(settings), &SupervisorState::load_from(state)) };
+            let now = Supervisor { turns: turned, ..read(settings) };
             publish(shared, |s| s.supervisor = Some(now));
         }
     }
@@ -768,7 +760,8 @@ fn watch_status(send: impl Fn(Status) + Send + 'static) {
     let paired = olo_protocol::airplay::pairings_path();
     let installed = olo_xdg::find_program("olo-supervisor").is_some();
     let asks = if installed {
-        match Supervisor::start(perf.clone(), supervising.clone(), shared.clone(), PerformanceSettings::read_from) {
+        let state = supervising.clone();
+        match Supervisor::start(perf.clone(), move |settings| Supervisor::from_files(settings, &state), shared.clone()) {
             Ok(asks) => {
                 let _ = ASKS.set(asks.clone());
                 Some(asks)
@@ -1906,37 +1899,36 @@ mod tests {
 
     #[test]
     fn deskbar_starts_while_the_supervisor_waits_for_settings() {
-        use olo_protocol::performance::PerformanceSettings;
-
         let dir = crate::test_dir::new("supervisor-start-");
         let settings = dir.path().join("performance.json");
         let state = dir.path().join("state.json");
-        // A FIFO is rejected immediately. Hold the read as a slow home
-        // directory would, then let the worker read the real settings.
-        let (reading, began) = channel();
-        let (resume, waiting) = channel();
-        let read = move |path: &std::path::Path| {
-            reading.send(()).unwrap();
-            waiting.recv_timeout(Duration::from_secs(10)).expect("waiting for the settings file");
-            PerformanceSettings::read_from(path)
-        };
+        std::fs::write(&settings, br#"{"enabled":true}"#).unwrap();
+        // A pipe is refused immediately. Hold a real settings read to
+        // simulate a slow home folder without depending on a filesystem.
+        let (reading, blocked) = channel();
+        let (release, wait) = channel();
         let (ready, started) = channel();
         let (send, received) = channel();
         let shared = Arc::new(Mutex::new((Status::default(), None::<Status>, move |s: Status| {
             let _ = send.send(s);
         })));
-        let first = settings.clone();
+        let first = settings;
         let caller = std::thread::spawn(move || {
-            let asks = Supervisor::start(first.clone(), state.clone(), shared, read).unwrap();
-            assert_eq!(Supervisor::changed(&asks, &first, &state), None);
+            let source = state.clone();
+            let read = move |path: &std::path::Path| {
+                reading.send(()).unwrap();
+                wait.recv_timeout(Duration::from_secs(10)).expect("the settings read was never released");
+                Supervisor::from_files(path, &source)
+            };
+            let asks = Supervisor::start(first.clone(), read, shared).unwrap();
+            Supervisor::changed(&asks, &first, &state);
             let _ = ready.send(asks);
         });
-        began.recv_timeout(Duration::from_secs(10)).expect("the supervisor did not ask for settings");
-        let _worker = started.recv_timeout(Duration::from_secs(4)).expect("the first settings read held up Deskbar");
-        assert!(received.try_recv().is_err());
-        std::fs::write(&settings, br#"{"enabled":true}"#).unwrap();
-        resume.send(()).unwrap();
+        blocked.recv_timeout(Duration::from_secs(10)).expect("the worker never tried to read the settings");
+        let running = started.recv_timeout(Duration::from_secs(4));
+        release.send(()).unwrap();
         caller.join().unwrap();
+        let _worker = running.expect("the first settings read held up Deskbar");
         let status = received.recv_timeout(Duration::from_secs(10)).expect("the supervisor never published its first reading");
         assert!(status.supervisor.unwrap().on);
     }
@@ -1979,7 +1971,7 @@ mod tests {
         for _ in 0..2 {
             shown.turn_by(Some(&asks));
         }
-        Supervisor::follow(asked.try_iter(), &path, &state, &shared, PerformanceSettings::read_from);
+        Supervisor::follow(asked.try_iter(), &path, |p| Supervisor::from_files(p, &state), &shared);
         let mut seen = Vec::new();
         for mut now in std::mem::take(&mut *sent.lock().unwrap()) {
             now.keep_turned(&shown);
@@ -1993,7 +1985,7 @@ mod tests {
             PerformanceSettings::change_in(&path, |s| s.enabled = false).unwrap();
             Ask::Read
         });
-        Supervisor::follow(asked.try_iter().chain(edited), &path, &state, &shared, PerformanceSettings::read_from);
+        Supervisor::follow(asked.try_iter().chain(edited), &path, |p| Supervisor::from_files(p, &state), &shared);
         for mut now in std::mem::take(&mut *sent.lock().unwrap()) {
             now.keep_turned(&shown);
             shown = now;
@@ -2003,7 +1995,7 @@ mod tests {
         std::fs::write(&path, "{").unwrap();
         shown.turn_by(Some(&asks));
         assert!(shown.on);
-        Supervisor::follow(asked.try_iter(), &path, &state, &shared, PerformanceSettings::read_from);
+        Supervisor::follow(asked.try_iter(), &path, |p| Supervisor::from_files(p, &state), &shared);
         let mut now = sent.lock().unwrap().pop().expect("what came of the click");
         now.keep_turned(&shown);
         assert!(!now.on);

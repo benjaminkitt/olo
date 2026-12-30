@@ -3641,6 +3641,72 @@ mod tests {
         assert_eq!(both_ways(&pair(false, false), &pair(false, true)), whole);
     }
 
+    fn check_solid_path(width: f32, height: f32, available: bool, use_mask: bool) {
+        use crate::{AtlasKey, Painter, PathBuilder, PlatformAtlas, px};
+        use std::borrow::Cow;
+
+        struct Atlas(bool);
+        impl PlatformAtlas for Atlas {
+            fn get_or_insert_with<'a>(&self, _: &AtlasKey, build: &mut dyn FnMut() -> anyhow::Result<Option<(Size<DevicePixels>, Cow<'a, [u8]>)>>) -> anyhow::Result<Option<AtlasTile>> {
+                if !self.0 {
+                    return Ok(None);
+                }
+                Ok(build()?.map(|(size, _)| {
+                    let mut tile = sprite(0., 0, 7).tile;
+                    tile.bounds.size = size;
+                    tile
+                }))
+            }
+
+            fn remove(&self, _: &AtlasKey) {}
+        }
+
+        let mut gfx = super::test_glyph_gfx(sprite(0., 0, 7).tile);
+        gfx.sprite_atlas = Arc::new(Atlas(available));
+        let mut frame = Scene::default();
+        let (mut notes, mut state) = (crate::painter::Notes::default(), None);
+        let mut painter = Painter::new(&mut gfx, &mut frame, &mut notes, &mut state, Bounds::default(), 1., vec![]);
+        let at = |x, y| point(px(x), px(y));
+        let mut path = PathBuilder::fill();
+        path.move_to(at(8. - width, 0.));
+        path.line_to(at(8., 0.));
+        path.line_to(at(8., height));
+        path.line_to(at(8. - width, height));
+        path.close();
+        let clip = ContentMask { bounds: Bounds::new(at(0., 0.), size(px(8.), px(1.))) };
+        painter.with_content_mask(Some(clip), |p| p.paint_path(path.build().unwrap(), crate::black()));
+        frame.finish();
+        let strip = mask(0., 0., 8., 1.).bounds;
+        if use_mask && std::env::var("OLO_EXACT_PATHS").as_deref() != Ok("0") {
+            let sprites = frame.drawn_glyphs();
+            assert_eq!(sprites.len(), 1, "{width} × {height}");
+            assert_eq!(sprites[0].bounds.intersect(&sprites[0].content_mask.bounds), strip);
+        } else {
+            assert_eq!(frame.paths.len(), 1, "{width} × {height}");
+            assert_eq!(frame.paths[0].clipped_bounds(), strip);
+        }
+    }
+
+    #[test]
+    fn a_solid_path_larger_than_four_billion_pixels_keeps_its_visible_strip() {
+        check_solid_path(33_554_440., 126., true, false);
+    }
+
+    #[test]
+    fn a_solid_path_needs_a_mask_that_fits_the_texture() {
+        // The exact mask adds a pixel along each edge.
+        check_solid_path(254., 254., true, true);
+        check_solid_path(255., 254., true, false);
+        check_solid_path(4094., 1., true, true);
+        check_solid_path(20_000., 1., true, false);
+        check_solid_path(8., 4095., true, false);
+    }
+
+    #[test]
+    fn a_solid_path_survives_a_missing_atlas_tile() {
+        check_solid_path(8., 1., false, false);
+    }
+
     #[test]
     fn cached_glyphs_change_only_when_their_source_gamut_changes() {
         use crate::painter::Notes;
