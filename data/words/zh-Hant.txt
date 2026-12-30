@@ -1213,6 +1213,18 @@ Agent Screens:
 Agent Settings
 代理程式設定
 
+Another client is comparing agent settings. Close that comparison, then try again.
+另一個用戶端正在比較代理程式設定。請結束該次比較後再試一次。
+
+Close the agent settings comparison, then try again.
+請結束代理程式設定比較後再試一次。
+
+Compare settings on “{}”
+比較「{}」上的設定
+
+{}, {} new
+{}，新增 {}
+
 Agent Settings on “{}”
 「{}」上的代理程式設定
 

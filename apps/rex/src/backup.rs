@@ -353,8 +353,25 @@ fn prepare_google_drive(address: &str) -> Result<PreparedDrive, String> {
 
 // ---- Live page & restore session state (served over manage socket) ------
 
+// A saved key can be reassigned while a page or a worker is still open.
+#[derive(Clone, PartialEq, Eq)]
+struct BackupHost {
+    key: String,
+    instance: u64,
+}
+
+impl BackupHost {
+    fn matches(&self, key: &str, instance: u64) -> bool {
+        self.key == key && self.instance == instance
+    }
+
+    fn owns(&self, page: &HostBackupRestorePage) -> bool {
+        self.matches(&page.host_key, page.host_instance_id)
+    }
+}
+
 struct ActiveWatch {
-    host_key: String,
+    host: BackupHost,
     id: u64,
     task: tokio::task::JoinHandle<()>,
 }
@@ -362,7 +379,7 @@ struct ActiveWatch {
 #[derive(Default)]
 struct Manager {
     /// Host currently shown on the Backups/Host page in Preferences, if any.
-    shown_host: Option<String>,
+    shown_host: Option<BackupHost>,
     /// Live state for the Backups tab of `shown_host`.
     page: HostBackupPage,
     /// Open Host Restore window state, if any.
@@ -390,10 +407,26 @@ fn notify() {
     crate::manage::changed();
 }
 
+// Keep host replacement and handoff ordered. Never take the hub lock
+// while holding the backup manager, or hold either across host I/O.
+fn with_live_host<T>(hub: &RexHub, key: &str, instance: u64, apply: impl FnOnce(&mut Manager) -> T) -> Option<T> {
+    let state = hub.state.lock().unwrap_or_else(|e| e.into_inner());
+    if instance == 0 || !state.has_host_instance(key, instance) {
+        return None;
+    }
+    Some(apply(&mut mgr()))
+}
+
+pub(crate) fn retire(key: &str, instance: u64) {
+    if mgr().retire(key, instance) {
+        notify();
+    }
+}
+
 /// Current live `HostBackupPage` for `key` (embedded in `HostPage::backup_page`).
 pub fn page_for(key: &str) -> Option<HostBackupPage> {
     let m = mgr();
-    (m.shown_host.as_deref() == Some(key)).then(|| m.page.clone())
+    m.shown_host.as_ref().filter(|h| h.key == key).map(|_| m.page.clone())
 }
 
 /// Current live `HostBackupRestorePage` (served as `Page::BackupRestore`).
@@ -410,20 +443,22 @@ pub fn show_host(hub: &Arc<RexHub>, key: Option<&str>) {
     if crate::server::demo_mode() {
         return;
     }
-    let changed_host = {
+    let (shown, changed_host) = {
+        let state = hub.state.lock().unwrap_or_else(|e| e.into_inner());
+        let host = key.and_then(|k| state.hosts.get(k).map(|h| BackupHost { key: k.to_owned(), instance: h.host_instance_id }));
         let mut m = mgr();
-        let same = m.shown_host.as_deref() == key;
-        if !same {
-            m.shown_host = key.map(str::to_owned);
+        let changed = m.shown_host != host;
+        if changed {
+            m.shown_host = host.clone();
             m.page = HostBackupPage::default();
         }
-        !same
+        (host, changed)
     };
-    if let Some(key) = key {
+    if let Some(host) = shown {
         if changed_host {
-            refresh_drive_choices(hub, key);
+            refresh_drive_choices(hub, &host.key);
         }
-        ensure_watch(hub, key);
+        ensure_watch(hub, &host);
     } else {
         maybe_stop_watch(hub);
     }
@@ -434,12 +469,12 @@ pub fn refresh_drive_choices(hub: &Arc<RexHub>, key: &str) {
     if crate::server::demo_mode() {
         return;
     }
-    let key = key.to_owned();
+    let Some(host) = mgr().shown_host.as_ref().filter(|h| h.key == key).cloned() else { return };
     hub.rt.spawn(async move {
         let choices = tokio::task::spawn_blocking(drive_choices).await.unwrap_or_default();
         {
             let mut m = mgr();
-            if m.shown_host.as_deref() == Some(key.as_str()) {
+            if m.shown_host.as_ref() == Some(&host) {
                 m.page.drive_choices = choices;
             }
         }
@@ -448,9 +483,9 @@ pub fn refresh_drive_choices(hub: &Arc<RexHub>, key: &str) {
 }
 
 fn maybe_stop_watch(hub: &Arc<RexHub>) {
-    let want: Option<String> = {
+    let want = {
         let mut m = mgr();
-        let wanted = m.shown_host.clone().or_else(|| m.restore.as_ref().map(|r| r.host_key.clone()));
+        let wanted = m.shown_host.clone().or_else(|| m.restore.as_ref().map(|r| BackupHost { key: r.host_key.clone(), instance: r.host_instance_id }));
         if wanted.is_none()
             && let Some(w) = m.watch.take()
         {
@@ -458,37 +493,34 @@ fn maybe_stop_watch(hub: &Arc<RexHub>) {
         }
         wanted
     };
-    if let Some(key) = want {
-        ensure_watch(hub, &key);
+    if let Some(host) = want {
+        ensure_watch(hub, &host);
     }
 }
 
-/// Ensure a single `olo-diskbackup-host watch` task is running for `key` if the
-/// host is reachable over SSH.
-fn ensure_watch(hub: &Arc<RexHub>, key: &str) {
-    let Some((reach, _)) = crate::pool::reach(hub, key) else { return };
-    let (hub_c, key_s) = (hub.clone(), key.to_owned());
-    let mut m = mgr();
-    if let Some(w) = &m.watch {
-        if w.host_key == key && !w.task.is_finished() {
+/// Keep one watch for the instance being shown.
+fn ensure_watch(hub: &Arc<RexHub>, host: &BackupHost) {
+    let Some((reach, _)) = crate::pool::reach(hub, &host.key).filter(|(r, _)| r.host_instance_id == host.instance) else { return };
+    let _ = with_live_host(hub, &host.key, host.instance, |m| {
+        if !m.wants(host) {
             return;
         }
-        w.task.abort();
-    }
-    m.next_watch += 1;
-    let id = m.next_watch;
-    let task = hub.rt.spawn(watch_loop(hub_c, key_s.clone(), reach, id));
-    m.watch = Some(ActiveWatch { host_key: key_s, id, task });
-}
-
-fn restart_watch(hub: &Arc<RexHub>, key: &str) {
-    {
-        let mut m = mgr();
-        if let Some(w) = m.watch.take() {
+        if let Some(w) = &m.watch {
+            if w.host == *host && !w.task.is_finished() {
+                return;
+            }
             w.task.abort();
         }
-    }
-    ensure_watch(hub, key);
+        m.next_watch += 1;
+        let id = m.next_watch;
+        let task = hub.rt.spawn(watch_loop(hub.clone(), host.clone(), reach, id));
+        m.watch = Some(ActiveWatch { host: host.clone(), id, task });
+    });
+}
+
+fn restart_watch(hub: &Arc<RexHub>, host: &BackupHost) {
+    mgr().stop_watch(&host.key, host.instance);
+    ensure_watch(hub, host);
 }
 
 fn probe_status_from_view(v: &View) -> ProbeStatus {
@@ -531,25 +563,23 @@ fn format_restore_progress(rp: &RestoreProgress) -> (String, bool) {
     }
 }
 
-async fn watch_loop(hub: Arc<RexHub>, key: String, reach: Reach, id: u64) {
+async fn watch_loop(hub: Arc<RexHub>, host: BackupHost, reach: Reach, id: u64) {
     let mut quick_ends = 0u32;
     let mut looked_target: Option<Target> = None;
     loop {
-        let still_mine = {
-            let m = mgr();
-            let wanted = m.shown_host.as_deref() == Some(key.as_str()) || m.restore.as_ref().is_some_and(|r| r.host_key == key);
-            wanted && m.watch.as_ref().is_some_and(|w| w.id == id)
-        };
-        if !still_mine {
+        if !mgr().watching(&host, id) {
             return;
         }
         let probed = probe(&reach).await;
-        hub.set_backup(&key, probed.clone());
+        hub.set_backup(&host.key, reach.host_instance_id, probed.clone());
         let runs = probed.as_ref().is_ok_and(|p| p.installed && p.running && p.speaks);
         if !runs {
             {
                 let mut m = mgr();
-                if m.shown_host.as_deref() == Some(key.as_str()) {
+                if !m.watching(&host, id) {
+                    return;
+                }
+                if m.shown_host.as_ref() == Some(&host) {
                     m.page.view = None;
                     m.page.where_ = None;
                 }
@@ -586,14 +616,17 @@ async fn watch_loop(hub: Arc<RexHub>, key: String, reach: Reach, id: u64) {
                         updated_stands.running = true;
                         updated_stands.speaks = true;
                         updated_stands.status = Some(ps);
-                        hub.set_backup(&key, Ok(updated_stands));
+                        hub.set_backup(&host.key, reach.host_instance_id, Ok(updated_stands));
 
                         {
                             let mut m = mgr();
-                            if m.shown_host.as_deref() == Some(key.as_str()) {
+                            if !m.watching(&host, id) {
+                                return;
+                            }
+                            if m.shown_host.as_ref() == Some(&host) {
                                 m.page.view = Some(view.clone());
                             }
-                            if let Some(r) = m.restore.as_mut().filter(|r| r.host_key == key) {
+                            if let Some(r) = m.restore.as_mut().filter(|r| host.owns(r)) {
                                 r.home = view.home.clone();
                                 r.snapshots = view.snapshots.clone();
                                 if let Some(rp) = &view.restore {
@@ -606,12 +639,12 @@ async fn watch_loop(hub: Arc<RexHub>, key: String, reach: Reach, id: u64) {
 
                         if target_now != Target::None && looked_target.as_ref() != Some(&target_now) {
                             looked_target = Some(target_now);
-                            let (r2, k2) = (reach.clone(), key.clone());
+                            let (r2, owner) = (reach.clone(), host.clone());
                             tokio::spawn(async move {
                                 let res = ask(&r2, &Ask::LookAt).await.and_then(|v| serde_json::from_value::<Where>(v).map_err(|e| e.to_string()));
                                 {
                                     let mut m = mgr();
-                                    if m.shown_host.as_deref() == Some(k2.as_str()) {
+                                    if m.watching(&owner, id) && m.shown_host.as_ref() == Some(&owner) {
                                         m.page.where_ = Some(res);
                                     }
                                 }
@@ -620,7 +653,7 @@ async fn watch_loop(hub: Arc<RexHub>, key: String, reach: Reach, id: u64) {
                         } else if target_now == Target::None {
                             looked_target = None;
                             let mut m = mgr();
-                            if m.shown_host.as_deref() == Some(key.as_str()) {
+                            if m.watching(&host, id) && m.shown_host.as_ref() == Some(&host) {
                                 m.page.where_ = None;
                             }
                         }
@@ -638,10 +671,10 @@ async fn watch_loop(hub: Arc<RexHub>, key: String, reach: Reach, id: u64) {
     }
 }
 
-fn set_busy_note(key: &str, busy: bool, note: Option<(String, bool)>) {
+fn set_busy_note(host: &BackupHost, busy: bool, note: Option<(String, bool)>) {
     {
         let mut m = mgr();
-        if m.shown_host.as_deref() == Some(key) {
+        if m.shown_host.as_ref() == Some(host) {
             m.page.busy = busy;
             if note.is_some() || !busy {
                 m.page.note = note;
@@ -684,22 +717,26 @@ pub fn handle_act(hub: &Arc<RexHub>, key: &str, act: BackupAct) {
     }
 
     let Some((reach, host_name)) = crate::pool::reach(hub, key) else { return };
-    let key = key.to_owned();
+    let host = BackupHost { key: key.to_owned(), instance: reach.host_instance_id };
     let hub_c = hub.clone();
 
     // Settings-mutating actions apply to current host settings and push via Ask::SetSettings.
     {
-        let current_settings = mgr().page.view.as_ref().map(|v| v.settings.clone());
-        if let Some(mut next_s) = current_settings
+        let mut m = mgr();
+        if m.shown_host.as_ref() != Some(&host) {
+            return;
+        }
+        if let Some(mut next_s) = m.page.view.as_ref().map(|v| v.settings.clone())
             && apply_settings_act(&mut next_s, &act)
         {
-            if let Some(v) = mgr().page.view.as_mut() {
+            if let Some(v) = m.page.view.as_mut() {
                 v.settings = next_s.clone();
             }
+            drop(m);
             notify();
             hub.rt.spawn(async move {
                 if let Err(e) = ask(&reach, &Ask::SetSettings { settings: next_s }).await {
-                    set_busy_note(&key, false, Some((e, true)));
+                    set_busy_note(&host, false, Some((e, true)));
                 }
             });
             return;
@@ -710,35 +747,35 @@ pub fn handle_act(hub: &Arc<RexHub>, key: &str, act: BackupAct) {
         BackupAct::BackUpNow => {
             hub.rt.spawn(async move {
                 if let Err(e) = ask(&reach, &Ask::BackUpNow).await {
-                    set_busy_note(&key, false, Some((e, true)));
+                    set_busy_note(&host, false, Some((e, true)));
                 }
             });
         }
         BackupAct::Stop => {
             hub.rt.spawn(async move {
                 if let Err(e) = ask(&reach, &Ask::Stop).await {
-                    set_busy_note(&key, false, Some((e, true)));
+                    set_busy_note(&host, false, Some((e, true)));
                 }
             });
         }
         BackupAct::Validate { snapshots, full } => {
             hub.rt.spawn(async move {
                 if let Err(e) = ask(&reach, &Ask::Validate { snapshots, full }).await {
-                    set_busy_note(&key, false, Some((e, true)));
+                    set_busy_note(&host, false, Some((e, true)));
                 }
             });
         }
         BackupAct::Delete { snapshots, unfinished } => {
             hub.rt.spawn(async move {
                 if let Err(e) = ask(&reach, &Ask::Delete { snapshots, unfinished }).await {
-                    set_busy_note(&key, false, Some((e, true)));
+                    set_busy_note(&host, false, Some((e, true)));
                 }
             });
         }
         BackupAct::EraseAll => {
             hub.rt.spawn(async move {
                 if let Err(e) = ask(&reach, &Ask::EraseAll).await {
-                    set_busy_note(&key, false, Some((e, true)));
+                    set_busy_note(&host, false, Some((e, true)));
                 }
             });
         }
@@ -747,7 +784,7 @@ pub fn handle_act(hub: &Arc<RexHub>, key: &str, act: BackupAct) {
                 let res = ask(&reach, &Ask::LookAt).await.and_then(|v| serde_json::from_value::<Where>(v).map_err(|e| e.to_string()));
                 {
                     let mut m = mgr();
-                    if m.shown_host.as_deref() == Some(key.as_str()) {
+                    if m.shown_host.as_ref() == Some(&host) {
                         m.page.where_ = Some(res);
                     }
                 }
@@ -755,18 +792,18 @@ pub fn handle_act(hub: &Arc<RexHub>, key: &str, act: BackupAct) {
             });
         }
         BackupAct::ConnectGoogleDrive { account } => {
-            set_busy_note(&key, true, Some((olo_kit::tr!("Setting up backups on {}…", host_name), false)));
+            set_busy_note(&host, true, Some((olo_kit::tr!("Setting up backups on {}…", host_name), false)));
             hub.rt.spawn(async move {
                 let result: Result<(), String> = async {
                     let probed = probe(&reach).await?;
                     if !(probed.installed && probed.running && probed.speaks) {
-                        set_busy_note(&key, true, Some((olo_kit::tr!("Installing backup service on {}…", host_name), false)));
+                        set_busy_note(&host, true, Some((olo_kit::tr!("Installing backup service on {}…", host_name), false)));
                         install(&reach).await?;
                     }
-                    set_busy_note(&key, true, Some((olo_kit::tr!("Preparing {}’s Google Drive…", account), false)));
+                    set_busy_note(&host, true, Some((olo_kit::tr!("Preparing {}’s Google Drive…", account), false)));
                     let acct = account.clone();
                     let prep = tokio::task::spawn_blocking(move || prepare_google_drive(&acct)).await.map_err(|e| e.to_string())??;
-                    set_busy_note(&key, true, Some((olo_kit::tr!("Connecting {} directly to Google Drive…", host_name), false)));
+                    set_busy_note(&host, true, Some((olo_kit::tr!("Connecting {} directly to Google Drive…", host_name), false)));
                     ask(
                         &reach,
                         &Ask::SetGoogleDrive {
@@ -784,30 +821,30 @@ pub fn handle_act(hub: &Arc<RexHub>, key: &str, act: BackupAct) {
                 .await;
                 match result {
                     Ok(()) => {
-                        set_busy_note(&key, false, None);
-                        restart_watch(&hub_c, &key);
+                        set_busy_note(&host, false, None);
+                        restart_watch(&hub_c, &host);
                     }
                     Err(e) => {
-                        set_busy_note(&key, false, Some((e, true)));
-                        hub_c.ask_backup(&key);
+                        set_busy_note(&host, false, Some((e, true)));
+                        hub_c.ask_backup(&host.key);
                     }
                 }
             });
         }
         BackupAct::DisconnectDrive => {
-            set_busy_note(&key, true, Some((olo_kit::words::tr("Disconnecting Google Drive…").into(), false)));
+            set_busy_note(&host, true, Some((olo_kit::words::tr("Disconnecting Google Drive…").into(), false)));
             hub.rt.spawn(async move {
                 match ask(&reach, &Ask::Disconnect).await {
                     Ok(_) => {
-                        set_busy_note(&key, false, Some((olo_kit::words::tr("Disconnected from Google Drive. Existing backups in Drive stay as they are.").into(), false)));
-                        hub_c.ask_backup(&key);
+                        set_busy_note(&host, false, Some((olo_kit::words::tr("Disconnected from Google Drive. Existing backups in Drive stay as they are.").into(), false)));
+                        hub_c.ask_backup(&host.key);
                     }
-                    Err(e) => set_busy_note(&key, false, Some((e, true))),
+                    Err(e) => set_busy_note(&host, false, Some((e, true))),
                 }
             });
         }
         BackupAct::KeepKeyInPasswords => {
-            set_busy_note(&key, true, Some((olo_kit::words::tr("Saving encryption key in Passwords…").into(), false)));
+            set_busy_note(&host, true, Some((olo_kit::words::tr("Saving encryption key in Passwords…").into(), false)));
             hub.rt.spawn(async move {
                 let res: Result<(), String> = async {
                     let reply = ask(&reach, &Ask::ExportKey).await?;
@@ -822,64 +859,62 @@ pub fn handle_act(hub: &Arc<RexHub>, key: &str, act: BackupAct) {
                 }
                 .await;
                 match res {
-                    Ok(()) => set_busy_note(&key, false, Some((olo_kit::words::tr("Encryption key saved in Passwords (“DiskBackup Key”).").into(), false))),
-                    Err(e) => set_busy_note(&key, false, Some((e, true))),
+                    Ok(()) => set_busy_note(&host, false, Some((olo_kit::words::tr("Encryption key saved in Passwords (“DiskBackup Key”).").into(), false))),
+                    Err(e) => set_busy_note(&host, false, Some((e, true))),
                 }
             });
         }
         BackupAct::StartService => {
-            set_busy_note(&key, true, Some((olo_kit::tr!("Starting backup service on {}…", host_name), false)));
+            set_busy_note(&host, true, Some((olo_kit::tr!("Starting backup service on {}…", host_name), false)));
             hub.rt.spawn(async move {
                 match start_service(&reach).await {
                     Ok(()) => {
-                        set_busy_note(&key, false, None);
-                        restart_watch(&hub_c, &key);
+                        set_busy_note(&host, false, None);
+                        restart_watch(&hub_c, &host);
                     }
                     Err(e) => {
-                        set_busy_note(&key, false, Some((e, true)));
-                        hub_c.ask_backup(&key);
+                        set_busy_note(&host, false, Some((e, true)));
+                        hub_c.ask_backup(&host.key);
                     }
                 }
             });
         }
         BackupAct::UpdateService => {
-            set_busy_note(&key, true, Some((olo_kit::tr!("Updating backup service on {}…", host_name), false)));
+            set_busy_note(&host, true, Some((olo_kit::tr!("Updating backup service on {}…", host_name), false)));
             hub.rt.spawn(async move {
                 match install(&reach).await {
                     Ok(()) => {
-                        set_busy_note(&key, false, Some((olo_kit::tr!("Backup service on {} is up to date.", host_name), false)));
-                        restart_watch(&hub_c, &key);
+                        set_busy_note(&host, false, Some((olo_kit::tr!("Backup service on {} is up to date.", host_name), false)));
+                        restart_watch(&hub_c, &host);
                     }
                     Err(e) => {
-                        set_busy_note(&key, false, Some((e, true)));
-                        hub_c.ask_backup(&key);
+                        set_busy_note(&host, false, Some((e, true)));
+                        hub_c.ask_backup(&host.key);
                     }
                 }
             });
         }
         BackupAct::RemoveService => {
-            set_busy_note(&key, true, Some((olo_kit::tr!("Removing backup service from {}…", host_name), false)));
+            set_busy_note(&host, true, Some((olo_kit::tr!("Removing backup service from {}…", host_name), false)));
             hub.rt.spawn(async move {
                 match remove(&reach).await {
                     Ok(()) => {
                         {
                             let mut m = mgr();
-                            if m.shown_host.as_deref() == Some(key.as_str()) {
+                            if m.shown_host.as_ref() == Some(&host) {
                                 m.page.busy = false;
                                 m.page.view = None;
                                 m.page.where_ = None;
                                 m.page.note = Some((olo_kit::tr!("Backup service removed from {}. Backups already in Google Drive stay as they are.", host_name), false));
                             }
-                            if let Some(w) = m.watch.take() {
-                                w.task.abort();
-                            }
+                            m.stop_watch(&host.key, host.instance);
                         }
-                        hub_c.set_backup(&key, Ok(BackupStands::default()));
+                        hub_c.set_backup(&host.key, reach.host_instance_id, Ok(BackupStands::default()));
                         notify();
                     }
                     Err(e) => {
-                        set_busy_note(&key, false, Some((e, true)));
-                        hub_c.ask_backup(&key);
+                        set_busy_note(&host, false, Some((e, true)));
+                        hub_c.ask_backup(&host.key);
                     }
                 }
             });
@@ -902,36 +937,32 @@ pub fn show_restore(hub: &Arc<RexHub>, key: Option<&str>) -> bool {
         return true;
     };
     let Some((reach, host_name)) = crate::pool::reach(hub, key) else { return false };
-    let existing_view = {
-        let m = mgr();
-        (m.shown_host.as_deref() == Some(key)).then(|| m.page.view.clone()).flatten()
-    };
-    let (home, snapshots) = match existing_view {
-        Some(v) => (v.home, v.snapshots),
-        None => (String::new(), Vec::new()),
-    };
-    let selected_snapshot = snapshots.first().map(|s| s.id.clone());
-    let init_dir = home.clone();
-    {
-        let mut m = mgr();
+    let host = BackupHost { key: key.to_owned(), instance: reach.host_instance_id };
+    let Some((selected_snapshot, init_dir, request)) = with_live_host(hub, key, host.instance, |m| {
+        let cached = m.page.view.as_ref().filter(|_| m.shown_host.as_ref() == Some(&host));
+        let (home, snapshots) = cached.map(|v| (v.home.clone(), v.snapshots.clone())).unwrap_or_default();
+        let selected_snapshot = snapshots.first().map(|s| s.id.clone());
         m.replace_restore_page(Some(HostBackupRestorePage {
             host_key: key.to_owned(),
+            host_instance_id: host.instance,
             host_name,
-            home,
+            home: home.clone(),
             snapshots,
             selected_snapshot: selected_snapshot.clone(),
-            dir: init_dir.clone(),
+            dir: home.clone(),
             entries: Vec::new(),
             loading: true,
             status: (olo_kit::words::tr("Opening backups…").into(), false),
             restoring: false,
             confirm_replace: None,
         }));
-    }
-    ensure_watch(hub, key);
+        (selected_snapshot, home, m.restore_request)
+    }) else {
+        return false;
+    };
+    ensure_watch(hub, &host);
     notify();
 
-    let key_s = key.to_owned();
     hub.rt.spawn(async move {
         // Fetch fresh view if we didn't already have snapshots or home dir.
         let (snap_id, dir) = match selected_snapshot {
@@ -942,15 +973,14 @@ pub fn show_restore(hub: &Arc<RexHub>, key: Option<&str>) -> bool {
                     let home = view.home.clone();
                     {
                         let mut m = mgr();
-                        if let Some(r) = m.restore.as_mut().filter(|r| r.host_key == key_s) {
-                            r.home = home.clone();
-                            r.snapshots = view.snapshots;
-                            r.selected_snapshot = first.clone();
-                            r.dir = home.clone();
-                            if first.is_none() {
-                                r.loading = false;
-                                r.status = (olo_kit::words::tr("No backups have finished yet.").into(), false);
-                            }
+                        let Some(r) = m.restore_for(&host.key, host.instance, request) else { return };
+                        r.home = home.clone();
+                        r.snapshots = view.snapshots;
+                        r.selected_snapshot = first.clone();
+                        r.dir = home.clone();
+                        if first.is_none() {
+                            r.loading = false;
+                            r.status = (olo_kit::words::tr("No backups have finished yet.").into(), false);
                         }
                     }
                     notify();
@@ -961,26 +991,25 @@ pub fn show_restore(hub: &Arc<RexHub>, key: Option<&str>) -> bool {
                 }
                 Err(e) => {
                     let mut m = mgr();
-                    if let Some(r) = m.restore.as_mut().filter(|r| r.host_key == key_s) {
-                        r.loading = false;
-                        r.status = (e, true);
-                    }
+                    let Some(r) = m.restore_for(&host.key, host.instance, request) else { return };
+                    r.loading = false;
+                    r.status = (e, true);
                     drop(m);
                     notify();
                     return;
                 }
             },
         };
-        load_restore_dir(&reach, &key_s, snap_id, dir).await;
+        load_restore_dir(&reach, &host.key, request, snap_id, dir).await;
     });
     true
 }
 
-async fn load_restore_dir(reach: &Reach, key: &str, snapshot: String, path: String) {
+async fn load_restore_dir(reach: &Reach, key: &str, request: u64, snapshot: String, path: String) {
     let reply = ask(reach, &Ask::ListDir { snapshot: snapshot.clone(), path }).await;
     {
         let mut m = mgr();
-        let Some(r) = m.restore.as_mut().filter(|r| r.host_key == key) else { return };
+        let Some(r) = m.restore_for(key, reach.host_instance_id, request) else { return };
         if r.selected_snapshot.as_deref() != Some(snapshot.as_str()) {
             return;
         }
@@ -1007,18 +1036,18 @@ async fn load_restore_dir(reach: &Reach, key: &str, snapshot: String, path: Stri
 /// Handle one [`BackupRestoreDo`] action from Preferences' Host Restore window.
 pub fn restore_do(hub: &Arc<RexHub>, target: RestoreTarget, what: BackupRestoreDo) -> bool {
     let key = target.host.clone();
-    if key.is_empty() {
+    if key.is_empty() || target.host_instance_id == 0 {
         return false;
     }
-    // The connection comes from the requested key. Validate the page
-    // again when taking its question or changing its selection.
+    // A saved key can now point to a different endpoint. Only use a
+    // connection to the instance whose files the person reviewed.
     let (home, snapshot_time) = {
         let m = mgr();
         let Some(r) = m.restore.as_ref().filter(|r| r.target() == target) else { return false };
         let time = target.snapshot.as_deref().and_then(|id| r.snapshots.iter().find(|s| s.id == id)).map_or(0, |s| s.time);
         (r.home.clone(), time)
     };
-    let Some((reach, _)) = crate::pool::reach(hub, &key) else { return false };
+    let Some((reach, _)) = crate::pool::reach(hub, &key).filter(|(r, _)| r.host_instance_id == target.host_instance_id) else { return false };
 
     match what {
         BackupRestoreDo::SelectSnapshot { id } => {
@@ -1045,7 +1074,7 @@ pub fn restore_do(hub: &Arc<RexHub>, target: RestoreTarget, what: BackupRestoreD
             return begin_restore_check(hub, reach, &target, snapshot_time, dest, names);
         }
         BackupRestoreDo::ConfirmRestore { keep_both } => {
-            let Some(choice) = mgr().confirmed_restore(&target) else { return false };
+            let Some(choice) = with_live_host(hub, &key, reach.host_instance_id, |m| m.confirmed_restore(&target)).flatten() else { return false };
             return start_remote_restore(hub, reach, choice, keep_both);
         }
         BackupRestoreDo::CancelConfirm => {
@@ -1056,6 +1085,10 @@ pub fn restore_do(hub: &Arc<RexHub>, target: RestoreTarget, what: BackupRestoreD
             m.retire_choice();
         }
         BackupRestoreDo::Stop => {
+            let state = hub.state.lock().unwrap_or_else(|e| e.into_inner());
+            if !state.has_host_instance(&key, reach.host_instance_id) {
+                return false;
+            }
             let mut m = mgr();
             let Some(r) = m.restore.as_mut().filter(|r| r.target() == target) else { return false };
             r.status = (olo_kit::words::tr("Stopping…").into(), false);
@@ -1070,16 +1103,21 @@ pub fn restore_do(hub: &Arc<RexHub>, target: RestoreTarget, what: BackupRestoreD
 }
 
 fn list_restore_dir(hub: &Arc<RexHub>, reach: Reach, target: RestoreTarget, snapshot: String, path: String) -> bool {
-    {
-        let mut m = mgr();
+    let queued = with_live_host(hub, &target.host, reach.host_instance_id, |m| {
         let Some(r) = m.restore.as_mut().filter(|r| r.target() == target) else { return false };
         r.selected_snapshot = Some(snapshot.clone());
         r.loading = true;
         m.retire_choice();
+        let request = m.restore_request;
+        let key = target.host.clone();
+        hub.rt.spawn(async move { load_restore_dir(&reach, &key, request, snapshot, path).await });
+        true
+    })
+    .unwrap_or(false);
+    if queued {
+        notify();
     }
-    notify();
-    hub.rt.spawn(async move { load_restore_dir(&reach, &target.host, snapshot, path).await });
-    true
+    queued
 }
 
 fn begin_restore_check(hub: &Arc<RexHub>, reach: Reach, target: &RestoreTarget, snapshot_time: i64, dest_dir: &str, names: Vec<String>) -> bool {
@@ -1095,26 +1133,67 @@ fn begin_restore_check(hub: &Arc<RexHub>, reach: Reach, target: &RestoreTarget, 
     let keep_both_pairs: Vec<(String, String)> = names.iter().map(|n| (join(&target.dir, n), join(dest_dir, &beside_name(n, snapshot_time)))).collect();
     let dest_paths: Vec<String> = replace_pairs.iter().map(|(_, to)| to.clone()).collect();
     let plan = RestoreConfirm { question: String::new(), snapshot_id: snap, snapshot_time, existing: Vec::new(), replace_pairs, keep_both_pairs };
-    let Some(choice) = mgr().prepare_restore(target, plan) else { return false };
-    let hub_c = hub.clone();
-    hub.rt.spawn(async move {
-        let reply = ask(&reach, &Ask::CheckExists { paths: dest_paths }).await;
-        if let Some(ready) = checked_destinations(manager(), choice, reply) {
-            start_remote_restore(&hub_c, reach, ready, false);
-        } else {
-            notify();
-        }
-    });
-    true
+    with_live_host(hub, &target.host, reach.host_instance_id, |m| {
+        let Some(choice) = m.prepare_restore(target, plan) else { return false };
+        let hub_c = hub.clone();
+        hub.rt.spawn(async move {
+            let reply = ask(&reach, &Ask::CheckExists { paths: dest_paths }).await;
+            if let Some(ready) = checked_destinations(manager(), choice, reply) {
+                start_remote_restore(&hub_c, reach, ready, false);
+            } else {
+                notify();
+            }
+        });
+        true
+    })
+    .unwrap_or(false)
 }
 
 struct RestoreChoice {
     key: String,
+    host_instance_id: u64,
     request: u64,
     plan: RestoreConfirm,
 }
 
 impl Manager {
+    fn wants(&self, host: &BackupHost) -> bool {
+        self.shown_host.as_ref() == Some(host) || self.restore.as_ref().is_some_and(|r| host.owns(r))
+    }
+
+    fn watching(&self, host: &BackupHost, id: u64) -> bool {
+        self.wants(host) && self.watch.as_ref().is_some_and(|w| w.id == id && w.host == *host)
+    }
+
+    fn stop_watch(&mut self, key: &str, instance: u64) {
+        if self.watch.as_ref().is_some_and(|w| w.host.matches(key, instance))
+            && let Some(w) = self.watch.take()
+        {
+            w.task.abort();
+        }
+    }
+
+    fn retire(&mut self, key: &str, instance: u64) -> bool {
+        self.stop_watch(key, instance);
+        let shown = self.shown_host.as_ref().is_some_and(|host| host.matches(key, instance));
+        if shown {
+            self.shown_host = None;
+            self.page = HostBackupPage::default();
+        }
+        let restoring = self.restore.as_ref().is_some_and(|r| r.host_key == key && r.host_instance_id == instance);
+        if restoring {
+            self.replace_restore_page(None);
+        }
+        shown || restoring
+    }
+
+    fn restore_for(&mut self, key: &str, instance: u64, request: u64) -> Option<&mut HostBackupRestorePage> {
+        if request != self.restore_request {
+            return None;
+        }
+        self.restore.as_mut().filter(|r| r.host_key == key && r.host_instance_id == instance)
+    }
+
     fn replace_restore_page(&mut self, page: Option<HostBackupRestorePage>) {
         self.restore_request += 1;
         self.restore = page;
@@ -1130,7 +1209,7 @@ impl Manager {
     fn prepare_restore(&mut self, target: &RestoreTarget, plan: RestoreConfirm) -> Option<RestoreChoice> {
         self.restore.as_ref().filter(|r| &r.target() == target && !r.loading && !r.restoring)?;
         self.retire_choice();
-        Some(RestoreChoice { key: target.host.clone(), request: self.restore_request, plan })
+        Some(RestoreChoice { key: target.host.clone(), host_instance_id: target.host_instance_id, request: self.restore_request, plan })
     }
 
     fn confirmed_restore(&mut self, target: &RestoreTarget) -> Option<RestoreChoice> {
@@ -1139,19 +1218,19 @@ impl Manager {
         }
         let page = self.restore.as_mut().filter(|r| &r.target() == target && !r.loading && !r.restoring)?;
         let plan = page.confirm_replace.take()?;
-        Some(RestoreChoice { key: target.host.clone(), request: self.restore_request, plan })
+        Some(RestoreChoice { key: target.host.clone(), host_instance_id: target.host_instance_id, request: self.restore_request, plan })
     }
 
     fn current_choice(&mut self, choice: &RestoreChoice) -> Option<&mut HostBackupRestorePage> {
-        if self.restore_request != choice.request {
-            return None;
-        }
-        self.restore.as_mut().filter(|r| r.host_key == choice.key && r.selected_snapshot.as_deref() == Some(choice.plan.snapshot_id.as_str()) && !r.loading && !r.restoring)
+        self.restore_for(&choice.key, choice.host_instance_id, choice.request).filter(|r| r.selected_snapshot.as_deref() == Some(choice.plan.snapshot_id.as_str()) && !r.loading && !r.restoring)
     }
 
     // Check and queue under one lock. The callback only enqueues a
     // worker. The worker does all the communication with the host.
-    fn queue_restore(&mut self, choice: RestoreChoice, keep_both: bool, submit: impl FnOnce(String, Ask)) -> bool {
+    fn queue_restore(&mut self, choice: RestoreChoice, instance: u64, keep_both: bool, submit: impl FnOnce(String, Ask)) -> bool {
+        if choice.host_instance_id != instance {
+            return false;
+        }
         let Some(page) = self.current_choice(&choice) else { return false };
         page.restoring = true;
         page.confirm_replace = None;
@@ -1162,8 +1241,8 @@ impl Manager {
         true
     }
 
-    fn restore_refused(&mut self, key: &str, request: &Ask, error: String) {
-        let Some(page) = self.restore.as_mut().filter(|r| r.host_key == key) else { return };
+    fn restore_refused(&mut self, key: &str, instance: u64, generation: u64, request: &Ask, error: String) {
+        let Some(page) = self.restore_for(key, instance, generation) else { return };
         page.restoring = false;
         let why = if matches!(request, Ask::RestoreBeside { .. }) && error.starts_with("bad request: unknown variant `restore_beside`") {
             // Never retry this as Restore. It can replace an edited copy.
@@ -1210,14 +1289,24 @@ fn checked_destinations(manager: &Mutex<Manager>, mut choice: RestoreChoice, rep
 }
 
 fn start_remote_restore(hub: &Arc<RexHub>, reach: Reach, choice: RestoreChoice, keep_both: bool) -> bool {
-    let queued = mgr().queue_restore(choice, keep_both, |key, request| {
-        hub.rt.spawn(async move {
-            if let Err(e) = ask(&reach, &request).await {
-                mgr().restore_refused(&key, &request, e);
-                notify();
-            }
-        });
-    });
+    let generation = choice.request;
+    let instance = reach.host_instance_id;
+    let key = choice.key.clone();
+    let queued = with_live_host(hub, &key, instance, |m| {
+        m.queue_restore(choice, instance, keep_both, |key, request| {
+            let hub_c = hub.clone();
+            hub.rt.spawn(async move {
+                if !hub_c.state.lock().unwrap_or_else(|e| e.into_inner()).has_host_instance(&key, instance) {
+                    return;
+                }
+                if let Err(e) = ask(&reach, &request).await {
+                    mgr().restore_refused(&key, instance, generation, &request, e);
+                    notify();
+                }
+            });
+        })
+    })
+    .unwrap_or(false);
     notify();
     queued
 }
@@ -1261,8 +1350,10 @@ mod tests {
     use super::*;
     use olo_protocol::diskbackup::Target;
 
+    const STUDIO: u64 = 17;
+
     fn restore_window() -> Mutex<Manager> {
-        let page = HostBackupRestorePage { host_key: "studio".into(), selected_snapshot: Some("morning".into()), ..Default::default() };
+        let page = HostBackupRestorePage { host_key: "studio".into(), host_instance_id: STUDIO, selected_snapshot: Some("morning".into()), ..Default::default() };
         Mutex::new(Manager { restore: Some(page), ..Default::default() })
     }
 
@@ -1303,18 +1394,54 @@ mod tests {
         let mut m = state.into_inner().unwrap();
         let mut wrong = next.clone();
         wrong.host = "other".into();
-        for stale in [first, wrong] {
+        let mut wrong_instance = next.clone();
+        wrong_instance.host_instance_id = STUDIO + 1;
+        for stale in [first, wrong, wrong_instance] {
             assert!(m.confirmed_restore(&stale).is_none());
             assert_eq!(m.restore.as_ref().unwrap().target(), next);
         }
         let choice = m.confirmed_restore(&next).expect("the new question can still be answered");
         let mut queued = false;
-        assert!(m.queue_restore(choice, false, |key, request| {
+        assert!(m.queue_restore(choice, STUDIO, false, |key, request| {
             assert_eq!(key, "studio");
             assert!(matches!(request, Ask::Restore { pairs, .. } if pairs == [("/src/one".to_owned(), "/dst/one".to_owned())]));
             queued = true;
         }));
         assert!(queued);
+    }
+
+    #[test]
+    fn a_host_replacement_cannot_inherit_a_restore_confirmation() {
+        let state = restore_window();
+        let ask = || {
+            let choice = choose(&state, "one");
+            assert!(checked_destinations(&state, choice, Ok(serde_json::json!({"existing":["/dst/one"]}))).is_none());
+            state.lock().unwrap().restore.as_ref().unwrap().target()
+        };
+        let replacement = STUDIO + 1;
+        let old = ask();
+        {
+            let mut m = state.lock().unwrap();
+            let accepted = m.confirmed_restore(&old).unwrap();
+            // The address changed after the click but before the worker was queued.
+            assert!(!m.queue_restore(accepted, replacement, false, |_, _| panic!("the replacement received the old restore")));
+            assert!(!m.restore.as_ref().unwrap().restoring);
+        }
+        let unanswered = ask();
+        {
+            let mut m = state.lock().unwrap();
+            assert!(m.retire("studio", STUDIO));
+            assert!(m.restore.is_none());
+            m.replace_restore_page(Some(HostBackupRestorePage { host_key: "studio".into(), host_instance_id: replacement, selected_snapshot: Some("morning".into()), ..Default::default() }));
+        }
+        let fresh = ask();
+        let mut m = state.into_inner().unwrap();
+        assert!(!m.retire("studio", STUDIO));
+        assert!(m.confirmed_restore(&unanswered).is_none());
+        let choice = m.confirmed_restore(&fresh).expect("the new host still has its own question");
+        let mut sent = None;
+        assert!(m.queue_restore(choice, replacement, false, |_, request| sent = Some(request)));
+        assert!(matches!(sent, Some(Ask::Restore { snapshot, pairs }) if snapshot == "morning" && pairs == [("/src/one".to_owned(), "/dst/one".to_owned())]));
     }
 
     #[test]
@@ -1335,7 +1462,7 @@ mod tests {
             } else if change == "new choice" {
                 let _ = choose(&state, "two");
             }
-            state.lock().unwrap().queue_restore(clear, false, |key, request| {
+            state.lock().unwrap().queue_restore(clear, STUDIO, false, |key, request| {
                 let Ask::Restore { snapshot, pairs } = request else { panic!("expected a Restore request") };
                 assert_eq!((key.as_str(), snapshot.as_str()), ("studio", "morning"));
                 assert_eq!(pairs, [("/src/one".to_owned(), "/dst/one".to_owned())]);
@@ -1359,7 +1486,8 @@ mod tests {
             let mut choice = choose(&state, "one");
             choice.plan.keep_both_pairs = vec![("/src/one".into(), "/dst/one copy".into())];
             let mut sent = None;
-            state.lock().unwrap().queue_restore(choice, keep, |_, request| {
+            let generation = choice.request;
+            state.lock().unwrap().queue_restore(choice, STUDIO, keep, |_, request| {
                 sent = Some(serde_json::to_value(request).unwrap());
             });
             let wire = sent.expect("Rex queued the chosen restore");
@@ -1371,7 +1499,7 @@ mod tests {
                 let mut m = state.into_inner().unwrap();
                 m.restore.as_mut().unwrap().host_name = "Studio".into();
                 let request: Ask = serde_json::from_value(wire).unwrap();
-                m.restore_refused("studio", &request, format!("bad request: {}", old.err().unwrap()));
+                m.restore_refused("studio", STUDIO, generation, &request, format!("bad request: {}", old.err().unwrap()));
                 let page = m.restore.unwrap();
                 let expected = olo_kit::tr!("{}’s backup service is from an older Olo. Update it to manage backups here: existing settings and backups stay untouched.", "Studio");
                 assert_eq!(page.status, (expected.to_string(), true));
@@ -1396,7 +1524,7 @@ mod tests {
             ..Default::default()
         };
         let check = |reply| {
-            let page = HostBackupRestorePage { host_key: "studio".into(), selected_snapshot: Some("morning".into()), ..Default::default() };
+            let page = HostBackupRestorePage { host_key: "studio".into(), host_instance_id: STUDIO, selected_snapshot: Some("morning".into()), ..Default::default() };
             let state = Mutex::new(Manager { restore: Some(page), ..Default::default() });
             let choice = prepare(&state, plan.clone());
             let next = checked_destinations(&state, choice, reply).map(|ready| ready.plan);
@@ -1428,9 +1556,9 @@ mod tests {
         }
         // A valid result belongs only to the host and snapshot that
         // requested it. A later selection must remain untouched.
-        for (key, snapshot) in [("studio", "evening"), ("elsewhere", "morning")] {
-            let old = HostBackupRestorePage { host_key: key.into(), selected_snapshot: Some(snapshot.into()), ..Default::default() };
-            let original = HostBackupRestorePage { host_key: "studio".into(), selected_snapshot: Some("morning".into()), ..Default::default() };
+        for (key, instance, snapshot) in [("studio", STUDIO, "evening"), ("elsewhere", STUDIO, "morning"), ("studio", STUDIO + 1, "morning")] {
+            let old = HostBackupRestorePage { host_key: key.into(), host_instance_id: instance, selected_snapshot: Some(snapshot.into()), ..Default::default() };
+            let original = HostBackupRestorePage { host_key: "studio".into(), host_instance_id: STUDIO, selected_snapshot: Some("morning".into()), ..Default::default() };
             let state = Mutex::new(Manager { restore: Some(original), ..Default::default() });
             let choice = prepare(&state, plan.clone());
             state.lock().unwrap().restore = Some(old.clone());

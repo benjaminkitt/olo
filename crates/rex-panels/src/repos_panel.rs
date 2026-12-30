@@ -56,7 +56,11 @@ pub enum ReposAsk {
     /// connection has identified exactly one account.
     Clone,
     /// Clone on the host named on the button's page.
-    CloneOn { host: String },
+    CloneOn {
+        host: String,
+        #[serde(default, skip_serializing_if = "crate::account::legacy_instance")]
+        host_instance_id: u64,
+    },
 }
 
 /// The repositories' page as the app says it (the manage socket's

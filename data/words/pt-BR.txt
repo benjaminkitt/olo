@@ -1220,6 +1220,18 @@ Telas de agente:
 Agent Settings
 Ajustes dos agentes
 
+Another client is comparing agent settings. Close that comparison, then try again.
+Outro cliente está comparando os ajustes dos agentes. Feche essa comparação e tente novamente.
+
+Close the agent settings comparison, then try again.
+Feche a comparação dos ajustes dos agentes e tente novamente.
+
+Compare settings on “{}”
+Comparar ajustes em “{}”
+
+{}, {} new
+{}, {} de dados novos
+
 Agent Settings on “{}”
 Ajustes dos agentes em “{}”
 

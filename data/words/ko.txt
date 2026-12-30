@@ -1213,6 +1213,18 @@ Agent Screens:
 Agent Settings
 에이전트 설정
 
+Another client is comparing agent settings. Close that comparison, then try again.
+다른 클라이언트에서 에이전트 설정을 비교하고 있습니다. 해당 비교를 닫은 후 다시 시도하세요.
+
+Close the agent settings comparison, then try again.
+에이전트 설정 비교를 닫은 후 다시 시도하세요.
+
+Compare settings on “{}”
+“{}”의 설정 비교
+
+{}, {} new
+{}, 새 데이터 {}
+
 Agent Settings on “{}”
 ‘{}’의 에이전트 설정
 

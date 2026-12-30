@@ -3162,6 +3162,8 @@ pub struct HostRuntime {
     /// (`olo_rex_client::carry`), asked with the account: summary of
     /// files to copy, conflicts, new items, and remembered choices.
     pub carried: Option<olo_rex_client::carry::Summary>,
+    /// A newer comparison or write supersedes pending account reads.
+    carry_revision: u64,
     /// The agents' sessions there, asked with the account
     /// (`olo_rex_client::sessions`).
     pub agent_sessions: Option<olo_rex_client::sessions::Summary>,
@@ -3525,6 +3527,16 @@ struct HeldPaneNotice {
 }
 
 impl HostRuntime {
+    fn begin_carry_read(&mut self) -> u64 {
+        self.carry_revision = self.carry_revision.wrapping_add(1);
+        self.carry_revision
+    }
+
+    pub(crate) fn publish_carried(&mut self, summary: Option<olo_rex_client::carry::Summary>) {
+        self.begin_carry_read();
+        self.carried = summary;
+    }
+
     /// Use the socket that completed the control handshake for every
     /// companion stream. Keep the configured endpoint for host management.
     pub(crate) fn stream_endpoint(&self) -> Option<RexEndpoint> {
@@ -3608,6 +3620,7 @@ impl HostRuntime {
             verified_ssh: None,
             account: None,
             carried: None,
+            carry_revision: 0,
             agent_sessions: None,
             repos_there: None,
             tailscale: None,
@@ -3676,6 +3689,7 @@ impl HostRuntime {
             verified_ssh: None,
             account: None,
             carried: None,
+            carry_revision: 0,
             agent_sessions: None,
             repos_there: None,
             tailscale: None,
@@ -3709,6 +3723,32 @@ impl HostRuntime {
 }
 
 impl HubState {
+    /// Capture the route and its lifetime together. A connection can
+    /// restart on this host, but a new host cannot inherit the account.
+    fn account_endpoint(&self, key: &str, expected: Option<u64>) -> Option<(RexEndpoint, u64)> {
+        let host = self.hosts.get(key).filter(|host| expected.is_none_or(|id| id == host.host_instance_id))?;
+        Some((host.endpoint.clone()?, host.host_instance_id))
+    }
+
+    fn update_account(
+        &mut self,
+        key: &str,
+        instance: u64,
+        account: olo_rex_client::ready::Account,
+        (revision, carried): (u64, Option<olo_rex_client::carry::Summary>),
+        sessions: Option<olo_rex_client::sessions::Summary>,
+        repos: Option<Vec<olo_rex_client::repos::There>>,
+    ) {
+        if let Some(host) = self.hosts.get_mut(key).filter(|host| host.host_instance_id == instance) {
+            host.account = Some(account);
+            if host.carry_revision == revision {
+                host.carried = carried;
+            }
+            host.agent_sessions = sessions;
+            host.repos_there = repos;
+        }
+    }
+
     pub fn active_theme(&self) -> Arc<TerminalTheme> {
         self.active_theme.borrow().clone()
     }
@@ -4041,6 +4081,10 @@ impl HubState {
         });
         let backup = backup_stands.as_ref().map(|stands| crate::backup::indicator_has(name, stands));
         Some(HostHas { helper, bridge, skill, pool, backup })
+    }
+
+    pub(crate) fn has_host_instance(&self, key: &str, instance: u64) -> bool {
+        self.hosts.get(key).is_some_and(|host| host.host_instance_id == instance)
     }
 
     /// How the host `host_key` stands, for the Host window.
@@ -5594,6 +5638,7 @@ impl RexHub {
                 verified_ssh: None,
                 account: None,
                 carried: None,
+                carry_revision: 0,
                 agent_sessions: None,
                 repos_there: None,
                 tailscale: None,
@@ -5665,6 +5710,7 @@ impl RexHub {
                         verified_ssh: None,
                         account: None,
                         carried: None,
+                        carry_revision: 0,
                         agent_sessions: None,
                         repos_there: None,
                         tailscale: None,
@@ -6523,6 +6569,7 @@ impl RexHub {
             verified_ssh: None,
             account: None,
             carried: None,
+            carry_revision: 0,
             agent_sessions: None,
             repos_there: None,
             tailscale: None,
@@ -6947,6 +6994,7 @@ impl RexHub {
                     verified_ssh: None,
                     account: None,
                     carried: None,
+                    carry_revision: 0,
                     agent_sessions: None,
                     repos_there: None,
                     tailscale: None,
@@ -6978,6 +7026,8 @@ impl RexHub {
                 },
             );
             let old_inst = if let Some(mut old) = replaced {
+                st.pools.remove(&id);
+                st.backups.remove(&id);
                 if let Some(retry) = old.retry.take() {
                     retry.notify_one();
                 }
@@ -6985,7 +7035,8 @@ impl RexHub {
                     ctrl.close();
                 }
                 st.host_screens.remove(&id);
-                Some((old.host_instance_id, old.endpoint.take()))
+                let abandoned = crate::account::retire(&id, old.host_instance_id) | crate::carry::retire(&id, old.host_instance_id);
+                Some((old.host_instance_id, old.endpoint.take(), abandoned))
             } else {
                 None
             };
@@ -6998,7 +7049,11 @@ impl RexHub {
             st.bump_topology();
             old_inst
         };
-        if let Some((old_inst, old_endpoint)) = replaced_inst {
+        if let Some((old_inst, old_endpoint, abandoned)) = replaced_inst {
+            crate::backup::retire(&id, old_inst);
+            if abandoned {
+                self.account_interrupted();
+            }
             self.inner.screens_service.host_removed(&id, old_inst);
             // (Another server under the same name: nothing of the old
             // one's streams or forwarded agent goes to it.)
@@ -7194,6 +7249,10 @@ impl RexHub {
         Ok(())
     }
 
+    fn account_interrupted(&self) {
+        (self.notify)(HubNotice::Said(olo_kit::words::tr("The host or its connection changed. Choose the host again.").into()));
+    }
+
     fn remove_host_as(&self, host_key: &str, tell_server: bool, tell_desktop: bool) {
         if host_key == "local" {
             return;
@@ -7210,11 +7269,14 @@ impl RexHub {
                 if let Some(retry) = host.retry {
                     retry.notify_one();
                 }
-                Some((id, endpoint))
+                let abandoned = crate::account::retire(&key, id) | crate::carry::retire(&key, id);
+                Some((id, endpoint, abandoned))
             } else {
                 None
             };
             st.host_order.retain(|k| k != &key);
+            st.pools.remove(&key);
+            st.backups.remove(&key);
             st.host_screens.remove(&key);
             st.screens_rev = st.screens_rev.wrapping_add(1);
             st.bump_topology();
@@ -7235,10 +7297,14 @@ impl RexHub {
         self.inner.invalidate_agents_follower(&key, false);
         {
             let _in_runtime = self.rt.enter();
-            self.inner.cancel_agent_watcher(&key, removed.as_ref().map(|(id, _)| *id), removed.as_ref().and_then(|(_, ep)| ep.as_ref()));
+            self.inner.cancel_agent_watcher(&key, removed.as_ref().map(|(id, _, _)| *id), removed.as_ref().and_then(|(_, ep, _)| ep.as_ref()));
         }
         self.inner.forget_streams_of(&key);
-        if let Some((inst_id, _)) = removed {
+        if let Some((inst_id, _, abandoned)) = removed {
+            crate::backup::retire(&key, inst_id);
+            if abandoned {
+                self.account_interrupted();
+            }
             self.inner.screens_service.host_removed(&key, inst_id);
         }
         if tell_desktop {
@@ -9081,13 +9147,14 @@ impl RexHub {
     /// (a script typed into a pane): it is asked what it has once that
     /// has had time to run, and once more for a slow one.
     fn look_again_at_what_the_host_has(&self, host_key: &str) {
+        let Some(instance) = self.state.lock().unwrap_or_else(|e| e.into_inner()).hosts.get(host_key).map(|host| host.host_instance_id) else { return };
         let (inner, host_key) = (self.inner.clone(), host_key.to_owned());
         self.rt.spawn(async move {
             for wait in [3, 12] {
                 tokio::time::sleep(Duration::from_secs(wait)).await;
-                let endpoint = inner.state.lock().unwrap_or_else(|e| e.into_inner()).hosts.get(&host_key).and_then(|h| h.endpoint.clone());
-                let Some(endpoint) = endpoint else { return };
-                inner.look_at_what_the_host_has(&host_key, &endpoint);
+                let sampled = inner.state.lock().unwrap_or_else(|e| e.into_inner()).account_endpoint(&host_key, Some(instance));
+                let Some((endpoint, _)) = sampled else { return };
+                inner.look_at_what_the_host_has(&host_key, instance, &endpoint);
             }
         });
     }
@@ -9122,10 +9189,21 @@ impl RexHub {
     /// said if it couldn't. The host is asked what it has again
     /// before that.
     pub fn change_host(&self, host_key: &str, thing: HostThing, op: HostOp, done: impl FnOnce(Result<(), String>) + Send + 'static) {
-        let sampled = self.inner.state.lock().unwrap_or_else(|e| e.into_inner()).hosts.get(host_key).and_then(|h| Some((h.endpoint.clone()?, h.host_instance_id)));
+        let _ = self.change_host_for(host_key, None, thing, op, done);
+    }
+
+    pub(crate) fn change_host_for(
+        &self,
+        host_key: &str,
+        expected: Option<u64>,
+        thing: HostThing,
+        op: HostOp,
+        done: impl FnOnce(Result<(), String>) + Send + 'static,
+    ) -> Option<tokio::task::AbortHandle> {
+        let sampled = self.inner.state.lock().unwrap_or_else(|e| e.into_inner()).account_endpoint(host_key, expected);
         let Some((RexEndpoint::Ssh { target, pool, askpass }, inst_id)) = sampled else {
             done(Err(olo_kit::words::tr("This host isn’t reached over SSH.").into()));
-            return;
+            return None;
         };
         let (inner, host_key) = (self.inner.clone(), host_key.to_owned());
         let (putting, putting_on) = (thing == HostThing::Screens && op != HostOp::Remove, host_key.clone());
@@ -9197,7 +9275,7 @@ impl RexHub {
                 // or taken away, its accounts' sign-ins with it: `pool`.
                 // How it stands then is asked of the host.)
                 (HostThing::Pool, op) => {
-                    let reach = crate::pool::Reach { ssh: pool.clone(), target: target.clone(), askpass: askpass.clone() };
+                    let reach = crate::pool::Reach { host_instance_id: inst_id, ssh: pool.clone(), target: target.clone(), askpass: askpass.clone() };
                     let done = match op {
                         HostOp::Install | HostOp::Update => crate::pool::install(&reach).await,
                         HostOp::Remove => crate::pool::remove(&reach).await,
@@ -9261,7 +9339,7 @@ impl RexHub {
                 (HostThing::Screens, HostOp::Remove) => run(script(&crate::host_screens::helper_script("remove"))).await.map_err(|said| crate::host_screens::why_not_removed(&said)),
             };
             if thing != HostThing::Helper && thing != HostThing::Pool {
-                inner.ask_what_the_host_has(&host_key, &pool, &target, askpass, false).await;
+                inner.ask_what_the_host_has(&host_key, inst_id, &pool, &target, askpass, false).await;
             }
             inner.screens_putting.lock().unwrap_or_else(|e| e.into_inner()).remove(&host_key);
             (inner.notify)(HubNotice::StateChanged);
@@ -9270,6 +9348,7 @@ impl RexHub {
         if putting {
             self.inner.screens_putting.lock().unwrap_or_else(|e| e.into_inner()).insert(putting_on, task.abort_handle());
         }
+        Some(task.abort_handle())
     }
 
     /// Olo being put on a far host for its screens is stopped where it
@@ -9312,7 +9391,7 @@ impl RexHub {
             let result = inner.screens_service.stop_screen_for_host_instance(&host_key, host_instance_id, &name, expected_started, expected_pid).await;
             let still_same = inner.state.lock().unwrap_or_else(|e| e.into_inner()).hosts.get(&host_key).is_some_and(|h| h.host_instance_id == host_instance_id);
             if still_same {
-                inner.ask_what_the_host_has(&host_key, &pool, &target, askpass, false).await;
+                inner.ask_what_the_host_has(&host_key, host_instance_id, &pool, &target, askpass, false).await;
                 (inner.notify)(HubNotice::StateChanged);
             }
             done(result);
@@ -9324,8 +9403,8 @@ impl RexHub {
     /// always was. The host's helper keeps the word there (`olo screen
     /// default`); the host is asked again after.
     pub fn screens_default(&self, host_key: &str, on_host: bool, done: impl FnOnce(Result<(), String>) + Send + 'static) {
-        let endpoint = self.inner.state.lock().unwrap_or_else(|e| e.into_inner()).hosts.get(host_key).and_then(|h| h.endpoint.clone());
-        let Some(RexEndpoint::Ssh { target, pool, askpass }) = endpoint else {
+        let sampled = self.inner.state.lock().unwrap_or_else(|e| e.into_inner()).account_endpoint(host_key, None);
+        let Some((RexEndpoint::Ssh { target, pool, askpass }, inst_id)) = sampled else {
             done(Err(olo_kit::words::tr("This host isn’t reached over SSH.").into()));
             return;
         };
@@ -9337,7 +9416,7 @@ impl RexHub {
                 Ok(ran) => Err(ran.output.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("it didn’t say why").trim().to_owned()),
                 Err(e) => Err(e.to_string()),
             };
-            inner.ask_what_the_host_has(&host_key, &pool, &target, askpass, false).await;
+            inner.ask_what_the_host_has(&host_key, inst_id, &pool, &target, askpass, false).await;
             (inner.notify)(HubNotice::StateChanged);
             done(result);
         });
@@ -9357,8 +9436,8 @@ impl RexHub {
 
     /// How host `host_key`'s Token Manager stands, as something that asked
     /// it found (its own window, `pool`): kept, and the windows told.
-    pub fn set_pool(&self, host_key: &str, stands: Result<crate::pool::PoolStands, String>) {
-        self.inner.set_pool(host_key, stands);
+    pub fn set_pool(&self, host_key: &str, instance: u64, stands: Result<crate::pool::PoolStands, String>) {
+        self.inner.set_pool(host_key, instance, stands);
     }
 
     /// Probe a far host's direct-to-cloud backup service once over SSH.
@@ -9371,8 +9450,8 @@ impl RexHub {
     }
 
     /// Update cached backup status for `host_key` and notify windows if changed.
-    pub fn set_backup(&self, host_key: &str, stands: Result<olo_rex_panels::records::BackupStands, String>) {
-        self.inner.set_backup(host_key, stands);
+    pub fn set_backup(&self, host_key: &str, instance: u64, stands: Result<olo_rex_panels::records::BackupStands, String>) {
+        self.inner.set_backup(host_key, instance, stands);
     }
 
     /// A far host is asked again what it has of Olo's (the Host
@@ -9381,7 +9460,11 @@ impl RexHub {
     /// app's build of the typing helper is there. `done` once it has
     /// answered.
     pub fn check_host(&self, host_key: &str, done: impl FnOnce() + Send + 'static) {
-        let sampled = self.inner.state.lock().unwrap_or_else(|e| e.into_inner()).hosts.get(host_key).and_then(|h| Some((h.endpoint.clone()?, h.host_instance_id)));
+        self.check_host_for(host_key, None, done);
+    }
+
+    pub(crate) fn check_host_for(&self, host_key: &str, expected: Option<u64>, done: impl FnOnce() + Send + 'static) {
+        let sampled = self.inner.state.lock().unwrap_or_else(|e| e.into_inner()).account_endpoint(host_key, expected);
         let Some((RexEndpoint::Ssh { target, pool, askpass }, inst_id)) = sampled else {
             done();
             return;
@@ -9389,11 +9472,12 @@ impl RexHub {
         let (inner, host_key) = (self.inner.clone(), host_key.to_owned());
         self.rt.spawn(async move {
             use olo_rex_client::helper::{Asked, ask};
-            inner.ask_what_the_host_has(&host_key, &pool, &target, askpass.clone(), false).await;
-            let reach = crate::pool::Reach { ssh: pool.clone(), target: target.clone(), askpass: askpass.clone() };
+            inner.ask_what_the_host_has(&host_key, inst_id, &pool, &target, askpass.clone(), false).await;
+            let reach = crate::pool::Reach { host_instance_id: inst_id, ssh: pool.clone(), target: target.clone(), askpass: askpass.clone() };
             inner.ask_the_pool(&host_key, &reach).await;
             inner.ask_the_backup(&host_key, &reach).await;
             let wake_kind = if crate::link::carried()
+                && inner.has_host_instance(&host_key, inst_id)
                 && let Ok(Ok(asked)) = ask(&pool, &target, askpass, crate::link::ID, &crate::link::BUILDS).await
             {
                 let mut st = inner.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -9447,14 +9531,18 @@ impl RexHub {
     /// its agents, its path, git's identity), over SSH, and keeps the
     /// answer for the Account window (`HostStands::account`).
     pub fn ask_account(&self, host_key: &str, done: impl FnOnce() + Send + 'static) {
-        let endpoint = self.inner.state.lock().unwrap_or_else(|e| e.into_inner()).hosts.get(host_key).and_then(|h| h.endpoint.clone());
-        let Some(RexEndpoint::Ssh { target, pool, askpass }) = endpoint else {
+        self.ask_account_for(host_key, None, done);
+    }
+
+    pub(crate) fn ask_account_for(&self, host_key: &str, expected: Option<u64>, done: impl FnOnce() + Send + 'static) {
+        let sampled = self.inner.state.lock().unwrap_or_else(|e| e.into_inner()).account_endpoint(host_key, expected);
+        let Some((RexEndpoint::Ssh { target, pool, askpass }, inst_id)) = sampled else {
             done();
             return;
         };
         let (inner, host_key) = (self.inner.clone(), host_key.to_owned());
         self.rt.spawn(async move {
-            inner.ask_the_account(&host_key, &pool, &target, askpass).await;
+            inner.ask_the_account(&host_key, inst_id, &pool, &target, askpass).await;
             (inner.notify)(HubNotice::StateChanged);
             done();
         });
@@ -9471,6 +9559,7 @@ impl RexHub {
     pub fn ready_step(
         &self,
         host_key: &str,
+        instance: u64,
         step: olo_rex_client::ready::Step,
         who: Option<(String, String)>,
         said: impl Fn(&str) + Send + Sync + 'static,
@@ -9482,14 +9571,14 @@ impl RexHub {
             done(Err(olo_kit::words::tr("This computer’s git doesn’t say who you are.").into()));
             return None;
         };
-        self.account_script(host_key, script, said, done)
+        self.account_script(host_key, instance, script, said, done)
     }
 
     /// Clones and sets up, on a host, those of the person's
     /// repositories that aren't there yet (`olo_rex_client::repos`),
     /// one after another, as [`Self::ready_step`] does a step: its
     /// lines heard, stopped by what comes back.
-    pub fn clone_repos(&self, host_key: &str, said: impl Fn(&str) + Send + Sync + 'static, done: impl FnOnce(Result<(), String>) + Send + 'static) -> Option<tokio::task::AbortHandle> {
+    pub fn clone_repos(&self, host_key: &str, instance: u64, said: impl Fn(&str) + Send + Sync + 'static, done: impl FnOnce(Result<(), String>) + Send + 'static) -> Option<tokio::task::AbortHandle> {
         let script: String = {
             let st = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
             let there = st.hosts.get(host_key).and_then(|h| h.repos_there.clone()).filter(|there| there.len() == st.repos.len());
@@ -9507,7 +9596,7 @@ impl RexHub {
             done(Ok(()));
             return None;
         }
-        self.account_script(host_key, script, said, done)
+        self.account_script(host_key, instance, script, said, done)
     }
 
     /// A script run on a host as the account, for its Account window:
@@ -9515,10 +9604,17 @@ impl RexHub {
     /// when what comes back is aborted (`ready::cancellable`); the host
     /// asked again how the account stands before `done` hears how it
     /// went.
-    fn account_script(&self, host_key: &str, script: String, said: impl Fn(&str) + Send + Sync + 'static, done: impl FnOnce(Result<(), String>) + Send + 'static) -> Option<tokio::task::AbortHandle> {
+    fn account_script(
+        &self,
+        host_key: &str,
+        instance: u64,
+        script: String,
+        said: impl Fn(&str) + Send + Sync + 'static,
+        done: impl FnOnce(Result<(), String>) + Send + 'static,
+    ) -> Option<tokio::task::AbortHandle> {
         use olo_rex_client::ready;
-        let endpoint = self.inner.state.lock().unwrap_or_else(|e| e.into_inner()).hosts.get(host_key).and_then(|h| h.endpoint.clone());
-        let Some(RexEndpoint::Ssh { target, pool, askpass }) = endpoint else {
+        let endpoint = self.inner.state.lock().unwrap_or_else(|e| e.into_inner()).account_endpoint(host_key, Some(instance));
+        let Some((RexEndpoint::Ssh { target, pool, askpass }, inst_id)) = endpoint else {
             done(Err(olo_kit::words::tr("This host isn’t reached over SSH.").into()));
             return None;
         };
@@ -9536,7 +9632,7 @@ impl RexHub {
                 Ok(ran) => Err(ran.output.lines().rev().map(ready::plain_line).find(|l| !l.is_empty()).unwrap_or_else(|| olo_kit::words::tr("it didn’t say why").into())),
                 Err(e) => Err(e.to_string()),
             };
-            inner.ask_the_account(&host_key, &pool, &target, askpass).await;
+            inner.ask_the_account(&host_key, inst_id, &pool, &target, askpass).await;
             (inner.notify)(HubNotice::StateChanged);
             done(result);
         });
@@ -9584,13 +9680,13 @@ impl RexHub {
     pub fn ask_sessions(&self, host_key: &str) {
         let (endpoint, window) = {
             let st = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
-            (st.hosts.get(host_key).and_then(|h| h.endpoint.clone()), st.sessions_window)
+            (st.account_endpoint(host_key, None), st.sessions_window)
         };
-        let Some(RexEndpoint::Ssh { target, pool, askpass }) = endpoint else { return };
+        let Some((RexEndpoint::Ssh { target, pool, askpass }, inst_id)) = endpoint else { return };
         let (inner, host_key) = (self.inner.clone(), host_key.to_owned());
         self.rt.spawn(async move {
             let summary = sessions_stands(&pool, &target, askpass, window).await.map(|(stands, _)| stands.summary());
-            if let Some(host) = inner.state.lock().unwrap_or_else(|e| e.into_inner()).hosts.get_mut(&host_key) {
+            if let Some(host) = inner.state.lock().unwrap_or_else(|e| e.into_inner()).hosts.get_mut(&host_key).filter(|h| h.host_instance_id == inst_id) {
                 host.agent_sessions = summary;
             }
             (inner.notify)(HubNotice::StateChanged);
@@ -9602,13 +9698,19 @@ impl RexHub {
     /// archive, made as it is sent; `said` told how far it is now and
     /// then. Stopped by what comes back (the channel closed, the
     /// archive's making ended with it); then the host asked again.
-    pub fn copy_sessions(&self, host_key: &str, said: impl Fn(&str) + Send + Sync + 'static, done: impl FnOnce(Result<(), String>) + Send + 'static) -> Option<tokio::task::AbortHandle> {
+    pub fn copy_sessions(
+        &self,
+        host_key: &str,
+        instance: u64,
+        said: impl Fn(&str) + Send + Sync + 'static,
+        done: impl FnOnce(Result<(), String>) + Send + 'static,
+    ) -> Option<tokio::task::AbortHandle> {
         use olo_rex_client::sessions;
         let (endpoint, window) = {
             let st = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
-            (st.hosts.get(host_key).and_then(|h| h.endpoint.clone()), st.sessions_window)
+            (st.account_endpoint(host_key, Some(instance)), st.sessions_window)
         };
-        let Some(RexEndpoint::Ssh { target, pool, askpass }) = endpoint else {
+        let Some((RexEndpoint::Ssh { target, pool, askpass }, inst_id)) = endpoint else {
             done(Err(olo_kit::words::tr("This host isn’t reached over SSH.").into()));
             return None;
         };
@@ -9682,7 +9784,7 @@ impl RexHub {
                 Ok(())
             }
             .await;
-            inner.ask_the_account(&host_key, &pool, &target, askpass).await;
+            inner.ask_the_account(&host_key, inst_id, &pool, &target, askpass).await;
             (inner.notify)(HubNotice::StateChanged);
             done(result);
         });
@@ -9696,12 +9798,12 @@ impl RexHub {
     }
 
     /// Persist per-item remembered choice edits for `host_key` (`Some(choice)` sets/updates, `None` removes).
-    pub fn update_carry_choices(&self, host_key: &str, edits: Vec<(String, Option<olo_protocol::RexCarryChoice>)>) {
-        if edits.is_empty() {
-            return;
-        }
+    pub fn update_carry_choices(&self, host_key: &str, instance: u64, edits: Vec<(String, Option<olo_protocol::RexCarryChoice>)>) -> bool {
         let next = {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if !st.has_host_instance(host_key, instance) {
+                return false;
+            }
             for (item, choice) in edits {
                 st.carry_choices.retain(|r| !(r.host == host_key && r.item == item));
                 if let Some(c) = choice {
@@ -9712,66 +9814,82 @@ impl RexHub {
         };
         olo_kit::settings::update(move |s| s.rex.carry_choices = next);
         (self.notify)(HubNotice::StateChanged);
+        true
     }
 
     /// Forget specific remembered items (`Some(ids)`) or all remembered items (`None`) for `host_key`.
-    pub fn forget_carry_choices(&self, host_key: &str, items: Option<&[String]>) {
+    pub fn forget_carry_choices(&self, host_key: &str, instance: u64, items: Option<&[String]>) -> bool {
         let next = {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if !st.has_host_instance(host_key, instance) || crate::account::settings_copy(host_key, instance).is_some() {
+                return false;
+            }
             match items {
                 Some(ids) => st.carry_choices.retain(|r| !(r.host == host_key && ids.contains(&r.item))),
                 None => st.carry_choices.retain(|r| r.host != host_key),
             }
             if let Some(host) = st.hosts.get_mut(host_key) {
-                host.carried = None;
+                host.publish_carried(None);
             }
             st.carry_choices.clone()
         };
         olo_kit::settings::update(move |s| s.rex.carry_choices = next);
         (self.notify)(HubNotice::StateChanged);
+        true
     }
 
     /// Inspect item-level differences between this computer's carried agent settings
     /// and `host_key`, respecting remembered choices.
-    pub fn inspect_carry_plan(&self, host_key: &str, done: impl FnOnce(Result<olo_rex_client::carry::Plan, String>) + Send + 'static) {
+    pub fn inspect_carry_plan(&self, host_key: &str, instance: u64, done: impl FnOnce(Result<olo_rex_client::carry::Plan, String>) -> bool + Send + 'static) -> Option<tokio::task::AbortHandle> {
         let (endpoint, remembered) = {
             let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            let endpoint = st.hosts.get(host_key).and_then(|h| h.endpoint.clone());
+            let endpoint = st.account_endpoint(host_key, Some(instance));
             let remembered: HashMap<String, olo_protocol::RexCarryChoice> = st.carry_choices.iter().filter(|r| r.host == host_key).map(|r| (r.item.clone(), r.choice)).collect();
             (endpoint, remembered)
         };
-        let Some(RexEndpoint::Ssh { target, pool, askpass }) = endpoint else {
+        let Some((RexEndpoint::Ssh { target, pool, askpass }, inst_id)) = endpoint else {
             done(Err(olo_kit::words::tr("This host isn’t reached over SSH.").into()));
-            return;
+            return None;
         };
         let (inner, host_key) = (self.inner.clone(), host_key.to_owned());
-        self.rt.spawn(async move {
-            let res = match carried_plan(&pool, &target, askpass.clone(), &remembered).await {
-                Some(plan) => {
-                    let summary = plan.summary();
-                    if let Some(host) = inner.state.lock().unwrap_or_else(|e| e.into_inner()).hosts.get_mut(&host_key) {
-                        host.carried = Some(summary);
-                    }
-                    (inner.notify)(HubNotice::StateChanged);
-                    Ok(plan)
-                }
-                None => Err(olo_kit::words::tr("The host didn’t say what it has.").into()),
-            };
-            done(res);
+        let job = self.rt.spawn(async move {
+            if !inner.has_host_instance(&host_key, inst_id) {
+                return;
+            }
+            let res = carried_plan(&pool, &target, askpass, &remembered).await.ok_or_else(|| olo_kit::words::tr("The host didn’t say what it has.").to_string());
+            if done(res) {
+                (inner.notify)(HubNotice::StateChanged);
+            }
         });
+        Some(job.abort_handle())
     }
 
     /// Write an explicit set of resolved carried files to `host_key` in one tar archive,
     /// then refresh the host's account summary.
-    pub fn apply_carry_files(&self, host_key: &str, files: Vec<olo_rex_client::carry::File>, done: impl FnOnce(Result<(), String>) + Send + 'static) {
+    pub fn apply_carry_files(
+        &self,
+        host_key: &str,
+        instance: u64,
+        files: Vec<olo_rex_client::carry::File>,
+        done: impl FnOnce(Result<(), String>) + Send + 'static,
+    ) -> Option<tokio::task::AbortHandle> {
         use olo_rex_client::carry;
-        let endpoint = self.inner.state.lock().unwrap_or_else(|e| e.into_inner()).hosts.get(host_key).and_then(|h| h.endpoint.clone());
-        let Some(RexEndpoint::Ssh { target, pool, askpass }) = endpoint else {
+        let endpoint = {
+            let mut st = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(host) = st.hosts.get_mut(host_key).filter(|h| h.host_instance_id == instance) {
+                host.publish_carried(None);
+            }
+            st.account_endpoint(host_key, Some(instance))
+        };
+        let Some((RexEndpoint::Ssh { target, pool, askpass }, inst_id)) = endpoint else {
             done(Err(olo_kit::words::tr("This host isn’t reached over SSH.").into()));
-            return;
+            return None;
         };
         let (inner, host_key) = (self.inner.clone(), host_key.to_owned());
-        self.rt.spawn(async move {
+        let job = self.rt.spawn(async move {
+            if !inner.has_host_instance(&host_key, inst_id) {
+                return;
+            }
             let result = if files.is_empty() {
                 Ok(())
             } else {
@@ -9781,10 +9899,15 @@ impl RexHub {
                     Err(e) => Err(e.to_string()),
                 }
             };
-            inner.ask_the_account(&host_key, &pool, &target, askpass).await;
+            if result.is_ok() {
+                inner.ask_the_account(&host_key, inst_id, &pool, &target, askpass).await;
+            } else if let Some(host) = inner.state.lock().unwrap_or_else(|e| e.into_inner()).hosts.get_mut(&host_key).filter(|h| h.host_instance_id == inst_id) {
+                host.publish_carried(None);
+            }
             (inner.notify)(HubNotice::StateChanged);
             done(result);
         });
+        Some(job.abort_handle())
     }
 
     /// Puts on a host what it lacks of the person's settings for their
@@ -9792,20 +9915,23 @@ impl RexHub {
     /// files that are missing or differ in one archive, respecting
     /// remembered per-item choices; what was there kept beside each;
     /// then asked again how the account stands.
-    pub fn carry_settings(&self, host_key: &str, done: impl FnOnce(Result<(), String>) + Send + 'static) {
+    pub fn carry_settings(&self, host_key: &str, instance: u64, done: impl FnOnce(Result<(), String>) + Send + 'static) -> Option<tokio::task::AbortHandle> {
         use olo_rex_client::carry;
         let (endpoint, remembered) = {
-            let st = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
-            let endpoint = st.hosts.get(host_key).and_then(|h| h.endpoint.clone());
+            let mut st = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(host) = st.hosts.get_mut(host_key).filter(|h| h.host_instance_id == instance) {
+                host.publish_carried(None);
+            }
+            let endpoint = st.account_endpoint(host_key, Some(instance));
             let remembered: HashMap<String, olo_protocol::RexCarryChoice> = st.carry_choices.iter().filter(|r| r.host == host_key).map(|r| (r.item.clone(), r.choice)).collect();
             (endpoint, remembered)
         };
-        let Some(RexEndpoint::Ssh { target, pool, askpass }) = endpoint else {
+        let Some((RexEndpoint::Ssh { target, pool, askpass }, inst_id)) = endpoint else {
             done(Err(olo_kit::words::tr("This host isn’t reached over SSH.").into()));
-            return;
+            return None;
         };
         let (inner, host_key) = (self.inner.clone(), host_key.to_owned());
-        self.rt.spawn(async move {
+        let task = self.rt.spawn(async move {
             let result = match carried_stands(&pool, &target, askpass.clone(), &remembered).await {
                 None => Err(olo_kit::words::tr("The host didn’t say what it has.").into()),
                 Some(stands) if stands.to_copy.is_empty() => Ok(()),
@@ -9815,10 +9941,15 @@ impl RexHub {
                     Err(e) => Err(e.to_string()),
                 },
             };
-            inner.ask_the_account(&host_key, &pool, &target, askpass).await;
+            if result.is_ok() {
+                inner.ask_the_account(&host_key, inst_id, &pool, &target, askpass).await;
+            } else if let Some(host) = inner.state.lock().unwrap_or_else(|e| e.into_inner()).hosts.get_mut(&host_key).filter(|h| h.host_instance_id == inst_id) {
+                host.publish_carried(None);
+            }
             (inner.notify)(HubNotice::StateChanged);
             done(result);
         });
+        Some(task.abort_handle())
     }
 
     pub fn install_remote_skill_in_pane(&self, key: &BlockKey) {
@@ -10071,15 +10202,24 @@ impl RexHubInner {
         }
     }
 
+    fn has_host_instance(&self, key: &str, instance: u64) -> bool {
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).has_host_instance(key, instance)
+    }
+
     /// How host `host_key`'s Token Manager stands is asked of the host,
     /// and kept; the windows are told where it differs.
     async fn ask_the_pool(&self, host_key: &str, reach: &crate::pool::Reach) {
-        self.set_pool(host_key, crate::pool::probe(reach).await);
+        if self.has_host_instance(host_key, reach.host_instance_id) {
+            self.set_pool(host_key, reach.host_instance_id, crate::pool::probe(reach).await);
+        }
     }
 
-    fn set_pool(&self, host_key: &str, stands: Result<crate::pool::PoolStands, String>) {
+    fn set_pool(&self, host_key: &str, instance: u64, stands: Result<crate::pool::PoolStands, String>) {
         let changed = {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if !st.has_host_instance(host_key, instance) {
+                return;
+            }
             let changed = st.pools.get(host_key) != Some(&stands);
             st.pools.insert(host_key.to_owned(), stands);
             changed
@@ -10090,12 +10230,17 @@ impl RexHubInner {
     }
 
     async fn ask_the_backup(&self, host_key: &str, reach: &crate::pool::Reach) {
-        self.set_backup(host_key, crate::backup::probe(reach).await);
+        if self.has_host_instance(host_key, reach.host_instance_id) {
+            self.set_backup(host_key, reach.host_instance_id, crate::backup::probe(reach).await);
+        }
     }
 
-    fn set_backup(&self, host_key: &str, stands: Result<olo_rex_panels::records::BackupStands, String>) {
+    fn set_backup(&self, host_key: &str, instance: u64, stands: Result<olo_rex_panels::records::BackupStands, String>) {
         let changed = {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if !st.has_host_instance(host_key, instance) {
+                return;
+            }
             let changed = st.backups.get(host_key) != Some(&stands);
             st.backups.insert(host_key.to_owned(), stands);
             changed
@@ -10541,15 +10686,15 @@ impl RexHubInner {
     /// A host reached over SSH is asked whether Olo's bridge and the
     /// skill for agents are on it (one command, off the connection's
     /// path), for the status bar's marks.
-    fn look_at_what_the_host_has(self: &Arc<Self>, host_key: &str, endpoint: &RexEndpoint) {
+    fn look_at_what_the_host_has(self: &Arc<Self>, host_key: &str, inst_id: u64, endpoint: &RexEndpoint) {
         let RexEndpoint::Ssh { target, pool, askpass } = endpoint else { return };
         let (target, pool, askpass) = (target.clone(), pool.clone(), askpass.clone());
         let (hub, host_key) = (self.clone(), host_key.to_owned());
         tokio::spawn(async move {
-            hub.ask_what_the_host_has(&host_key, &pool, &target, askpass.clone(), true).await;
+            hub.ask_what_the_host_has(&host_key, inst_id, &pool, &target, askpass.clone(), true).await;
             // (And how its Token Manager and backup service stand: the status
             // bar's marks, said without Preferences opened.)
-            let reach = crate::pool::Reach { ssh: pool, target, askpass };
+            let reach = crate::pool::Reach { host_instance_id: inst_id, ssh: pool, target, askpass };
             hub.ask_the_pool(&host_key, &reach).await;
             hub.ask_the_backup(&host_key, &reach).await;
         });
@@ -10557,8 +10702,13 @@ impl RexHubInner {
 
     /// The host asked how its account stands, and its answer kept
     /// (`RexHub::ask_account`).
-    async fn ask_the_account(&self, host_key: &str, pool: &olo_rex_client::SshSessionPool, target: &olo_rex_client::SshTarget, askpass: Option<Arc<dyn olo_rex_client::SshAskpass>>) {
+    async fn ask_the_account(&self, host_key: &str, instance: u64, pool: &olo_rex_client::SshSessionPool, target: &olo_rex_client::SshTarget, askpass: Option<Arc<dyn olo_rex_client::SshAskpass>>) {
         use olo_rex_client::ready;
+        let revision = {
+            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(host) = st.hosts.get_mut(host_key).filter(|h| h.host_instance_id == instance) else { return };
+            host.begin_carry_read()
+        };
         let Ok(ran) = pool.exec(target, askpass.clone(), &format!("sh -c {}", shell_quote(ready::LOOK)), &mut |_| {}).await else { return };
         if !ran.ok() {
             return;
@@ -10568,23 +10718,33 @@ impl RexHubInner {
         // and of their sessions.)
         let remembered: HashMap<String, olo_protocol::RexCarryChoice> = {
             let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if !st.has_host_instance(host_key, instance) {
+                return;
+            }
             st.carry_choices.iter().filter(|r| r.host == host_key).map(|r| (r.item.clone(), r.choice)).collect()
         };
         let carried = carried_stands(pool, target, askpass.clone(), &remembered).await.map(|stands| stands.summary);
-        let window = self.state.lock().unwrap_or_else(|e| e.into_inner()).sessions_window;
+        let window = {
+            let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if !st.has_host_instance(host_key, instance) {
+                return;
+            }
+            st.sessions_window
+        };
         let sessions = sessions_stands(pool, target, askpass.clone(), window).await.map(|(stands, _)| stands.summary());
         // (And how each of the person's repositories stands there.)
-        let repos = self.state.lock().unwrap_or_else(|e| e.into_inner()).repos.clone();
+        let repos = {
+            let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if !st.has_host_instance(host_key, instance) {
+                return;
+            }
+            st.repos.clone()
+        };
         let repos_there = match repos.is_empty() {
             true => Some(Vec::new()),
             false => pool.put(target, askpass, "sh", olo_rex_client::repos::look(&repos).as_bytes()).await.ok().and_then(|ran| olo_rex_client::repos::There::read(&ran.output, &repos)),
         };
-        if let Some(host) = self.state.lock().unwrap_or_else(|e| e.into_inner()).hosts.get_mut(host_key) {
-            host.account = Some(account);
-            host.carried = carried;
-            host.agent_sessions = sessions;
-            host.repos_there = repos_there;
-        }
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).update_account(host_key, instance, account, (revision, carried), sessions, repos_there);
     }
 
     /// [`Self::look_at_what_the_host_has`], waited for: the host is
@@ -10596,14 +10756,16 @@ impl RexHubInner {
     async fn ask_what_the_host_has(
         &self,
         host_key: &str,
+        probe_inst_id: u64,
         pool: &olo_rex_client::SshSessionPool,
         target: &olo_rex_client::SshTarget,
         askpass: Option<Arc<dyn olo_rex_client::SshAskpass>>,
         auto_sync: bool,
     ) {
-        let (probe_inst_id, probe_conn_id) = {
+        let probe_conn_id = {
             let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            st.hosts.get(host_key).map_or((0, 0), |h| (h.host_instance_id, h.screens_conn_id))
+            let Some(host) = st.hosts.get(host_key).filter(|h| h.host_instance_id == probe_inst_id) else { return };
+            host.screens_conn_id
         };
         let Ok(ran) = pool.exec(target, askpass.clone(), bridge::PRESENT, &mut |_| {}).await else { return };
         if !ran.ok() {
@@ -10668,7 +10830,7 @@ impl RexHubInner {
             let live_screens = st.host_screens.get(host_key).cloned();
             let Some(host) = st.hosts.get_mut(host_key) else { return };
             // Drop stale probe completions if the host was replaced or reconnected.
-            if probe_inst_id != 0 && (host.host_instance_id != probe_inst_id || (probe_conn_id != 0 && host.screens_conn_id != probe_conn_id)) {
+            if host.host_instance_id != probe_inst_id || (probe_conn_id != 0 && host.screens_conn_id != probe_conn_id) {
                 return;
             }
             // On a read-only check (`!auto_sync`), preserve a prior auto-sync error
@@ -13159,7 +13321,7 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
                     if !helper_seen {
                         self.look_after_helper(&host_key, &endpoint);
                     }
-                    self.look_at_what_the_host_has(&host_key, &endpoint);
+                    self.look_at_what_the_host_has(&host_key, host_inst_id, &endpoint);
                     // (And what its panes had on, kept there.)
                     self.read_kept_panes(&host_key, &endpoint);
                     self.give_the_agent_for(&host_key, Some(&endpoint), Some((host_inst_id, &ctrl)));

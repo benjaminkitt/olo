@@ -1234,6 +1234,18 @@ Agent Screens:
 Agent Settings
 Настройки агентов
 
+Another client is comparing agent settings. Close that comparison, then try again.
+Другой клиент сравнивает настройки агентов. Закройте это сравнение и повторите попытку.
+
+Close the agent settings comparison, then try again.
+Закройте сравнение настроек агентов и повторите попытку.
+
+Compare settings on “{}”
+Сравнить настройки на «{}»
+
+{}, {} new
+{}, {} новых данных
+
 Agent Settings on “{}”
 Настройки агентов на «{}»
 

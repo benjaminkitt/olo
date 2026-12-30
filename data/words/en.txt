@@ -402,6 +402,10 @@ Agent Screens waits for running screens to stop: {}.
 Agent Screens will update automatically once {} stops. Running screens were not interrupted.
 Agent Screens:
 Agent Settings
+Another client is comparing agent settings. Close that comparison, then try again.
+Close the agent settings comparison, then try again.
+Compare settings on “{}”
+{}, {} new
 Agent Settings on “{}”
 Merge
 Remembered

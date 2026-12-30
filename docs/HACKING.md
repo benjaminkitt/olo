@@ -41026,6 +41026,12 @@ Keep Both sends `restore_beside`. An older service rejects that
 command. Rex explains that the service needs an update. It never
 retries the request as `restore`, which can replace a file.
 
+For a Restore action over `olo-rex-manage`, copy the host key,
+`host_instance_id`, snapshot, directory and pending question from
+the page you reviewed. Read the next page before answering another
+question, even when the same files appear again. If Rex reconnects,
+wait for a fresh page and review the selection again.
+
 **The service** (apps/diskbackup, `olo-diskbackup --service`; olo-session
 runs it in the logged-in session): every thread at the priority chosen
 (`Settings::priority`, This Computer ▸ Back up): Idle (SCHED_IDLE and
@@ -49317,6 +49323,11 @@ to set them up").
   `host.carry.choose:KEY:{JSON}`, `host.carry.apply:KEY[:{JSON}]`,
   `host.carry.forget:KEY[:ITEM_ID]`, and the Carry window's `carry-diff`
   agent node JSON snapshot.
+  The Agent Settings window keeps the host and its progress visible
+  while Apply runs. If Rex refuses to switch hosts during the write,
+  **Try Again** requests a comparison when the write finishes. It
+  never repeats Apply. A failed Check Again invalidates the previous
+  comparison, so you need a successful check before applying changes.
 - *The agents' sessions* (`crates/rex/src/sessions.rs`; Ben,
   2026-11-23: "an Agent Sessions item that copies over the
   transcripts/session logs for all the agents … a dropdown to choose
@@ -49420,15 +49431,17 @@ to set them up").
   connected SSH host. It reads “Set Up N” when only the setup
   commands remain. Select a row to read the address, setup command
   or reason a clone failed.
-  Clone sends the host key from the displayed page in
-  `{"repos":{"clone_on":{"host":"KEY"}}}` inside the manage socket's
-  `do.what`. Rex compares the key with the selected account while
-  holding its queue lock. For an older client that sends
-  `{"repos":"clone"}`, the connection must have identified only one
-  account through its requests and page updates. Otherwise Rex asks
-  the person to choose the host again. Set Up on the Account page
-  sends `account.run_on` with the host key and the items to set up.
-  An older `account.run` follows the same rule as Clone.
+  Clone takes the key and `host_instance_id` from the Account page
+  that displayed the button. For example, with instance 17, send
+  `{"repos":{"clone_on":{"host":"KEY","host_instance_id":17}}}` in
+  `do.what` on the manage socket. Set Up sends the same two fields
+  and the selected items in `account.run_on`. Check and Stop use
+  `account.on_host`. A rename keeps the instance. Replacing the
+  destination changes it, even when the key stays the same.
+  An older client that sends a key alone can act on the first
+  instance it saw for that key. For `{"repos":"clone"}` or
+  `account.run`, the connection must also have identified only one
+  account. After a replacement, reconnect and select the host again.
   *Add Repository* and *Edit Repository* show the folder the address
   implies (`~/src/NAME`) and explain any invalid address or folder.
   The form waits for Rex to accept its own save request before

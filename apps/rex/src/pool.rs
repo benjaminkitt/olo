@@ -20,6 +20,7 @@ pub use olo_pool_ui::remote::carried;
 /// How a host is reached: its SSH connection, as the hub has it.
 #[derive(Clone)]
 pub struct Reach {
+    pub host_instance_id: u64,
     pub ssh: Arc<SshSessionPool>,
     pub target: SshTarget,
     pub askpass: Option<Arc<dyn SshAskpass>>,
@@ -63,19 +64,22 @@ pub fn reach(hub: &RexHub, key: &str) -> Option<(Reach, String)> {
     if crate::server::demo_mode() {
         return None;
     }
-    let (name, target) = {
+    let (name, target, host_instance_id) = {
         let st = hub.state.lock().unwrap_or_else(|e| e.into_inner());
         let h = st.hosts.get(key).filter(|h| !h.is_local)?;
         match &h.endpoint {
-            Some(RexEndpoint::Ssh { target, pool, askpass }) => return Some((Reach { ssh: pool.clone(), target: target.clone(), askpass: askpass.clone() }, h.label.clone())),
+            Some(RexEndpoint::Ssh { target, pool, askpass }) => {
+                let reach = Reach { host_instance_id: h.host_instance_id, ssh: pool.clone(), target: target.clone(), askpass: askpass.clone() };
+                return Some((reach, h.label.clone()));
+            }
             _ => match crate::setup::address(&h.endpoint_raw) {
-                crate::setup::Address::Ssh(target) => (h.label.clone(), target),
+                crate::setup::Address::Ssh(target) => (h.label.clone(), target, h.host_instance_id),
                 _ => return None,
             },
         }
     };
     let over = hub.over_ssh(hub.with_agent(target), None, olo_rex_client::provision::RootBy::Sudo);
-    Some((Reach { ssh: over.pool, target: over.target, askpass: over.askpass }, name))
+    Some((Reach { host_instance_id, ssh: over.pool, target: over.target, askpass: over.askpass }, name))
 }
 
 /// How a host's pool stands, as the Host page keeps it.
@@ -107,8 +111,8 @@ pub async fn move_accounts(from: &Reach, from_name: &str, to: &Reach, to_key: &s
 /// Host `key`'s Token Manager window opened (or brought forward).
 pub fn open(hub: &Arc<RexHub>, key: &str) {
     let Some((reach, name)) = reach(hub, key) else { return };
-    let (told, host) = (hub.clone(), key.to_owned());
-    remote::open(reach, key, name, Arc::new(move |stood| told.set_pool(&host, stood.map(stands))), |task| {
+    let (told, host, instance) = (hub.clone(), key.to_owned(), reach.host_instance_id);
+    remote::open(reach, key, name, Arc::new(move |stood| told.set_pool(&host, instance, stood.map(stands))), |task| {
         hub.spawn(task);
     });
 }

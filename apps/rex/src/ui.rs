@@ -4084,15 +4084,19 @@ impl RexWindow {
             // on the window's `carry-diff` node; `host.carry.choose:KEY:{JSON}` sets
             // choices; `host.carry.apply:KEY` or `host.carry.apply:KEY:{JSON}` applies;
             // `host.carry.forget:KEY` or `host.carry.forget:KEY:ITEM_ID` forgets.)
-            "host.carry" => crate::asks::open_carry(&hub, &self.active_host),
-            c if c.starts_with("host.carry:") => crate::asks::open_carry(&hub, c.trim_start_matches("host.carry:")),
+            c if c == "host.carry" || c.starts_with("host.carry:") => {
+                let key = c.strip_prefix("host.carry:").unwrap_or(&self.active_host);
+                if let Err(why) = crate::asks::open_carry(&hub, key, None) {
+                    Feedback::start(self.id).failed(why);
+                }
+            }
             c if c.starts_with("host.carry.choose:") => {
                 let rest = c.trim_start_matches("host.carry.choose:");
                 if let Some((key, json)) = rest.split_once(':')
-                    && crate::carry::current().is_some_and(|s| s.key == key)
+                    && let Some(instance) = crate::carry::selected(key)
                     && let Ok(batch) = serde_json::from_str::<crate::carry::AgentChoiceBatch>(json)
                 {
-                    crate::carry::apply_agent_batch(key, &batch);
+                    crate::carry::apply_agent_batch(key, instance, &batch);
                 }
             }
             c if c.starts_with("host.carry.apply:") => {
@@ -4101,21 +4105,26 @@ impl RexWindow {
                     Some((k, j)) => (k, Some(j)),
                     None => (rest, None),
                 };
-                if crate::carry::current().is_some_and(|s| s.key == key) {
-                    if let Some(j) = json
-                        && let Ok(batch) = serde_json::from_str::<crate::carry::AgentChoiceBatch>(j)
-                    {
-                        crate::carry::apply_agent_batch(key, &batch);
+                if let Some(instance) = crate::carry::selected(key) {
+                    if let Some(why) = crate::carry::blocked(key, instance, true) {
+                        Feedback::start(self.id).failed(why);
+                    } else {
+                        let accepted = json.is_none_or(|j| serde_json::from_str::<crate::carry::AgentChoiceBatch>(j).is_ok_and(|batch| crate::carry::apply_agent_batch(key, instance, &batch)));
+                        if !accepted || !crate::carry::apply(&hub, key, instance) {
+                            Feedback::start(self.id).failed(crate::asks::account_changed());
+                        }
                     }
-                    crate::carry::apply(&hub, key);
                 }
             }
             c if c.starts_with("host.carry.forget:") => {
                 let rest = c.trim_start_matches("host.carry.forget:");
-                match rest.split_once(':') {
+                let result = match rest.split_once(':') {
                     Some((key, item_id)) if !item_id.is_empty() => crate::carry::forget(&hub, key, Some(&[item_id.to_owned()])),
                     Some((key, _)) => crate::carry::forget(&hub, key, None),
                     None => crate::carry::forget(&hub, rest, None),
+                };
+                if let Err(why) = result {
+                    Feedback::start(self.id).failed(why);
                 }
             }
             "host.ready.stop" => crate::account::stop(&hub),

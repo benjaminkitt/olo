@@ -1220,6 +1220,18 @@ Agentschermen:
 Agent Settings
 Agentinstellingen
 
+Another client is comparing agent settings. Close that comparison, then try again.
+Een andere client vergelijkt de agentinstellingen. Sluit die vergelijking en probeer het opnieuw.
+
+Close the agent settings comparison, then try again.
+Sluit de vergelijking van de agentinstellingen en probeer het opnieuw.
+
+Compare settings on “{}”
+Instellingen op ‘{}’ vergelijken
+
+{}, {} new
+{}, {} nieuw
+
 Agent Settings on “{}”
 Agentinstellingen op ‘{}’
 

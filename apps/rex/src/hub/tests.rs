@@ -1150,12 +1150,13 @@ fn letting_a_host_go_in_a_test_leaves_the_accounts_folders_alone() {
 ///    subsequent backoff.
 #[test]
 fn give_the_agent_revokes_on_remove_replace_and_hands_off_shared_target() {
+    let scratch = crate::test_dir::with_limit("rex-handoff-", 88);
     let hub = RexHub::test_offline(|_| {});
     let pool = Arc::new(SshSessionPool::default());
     // Unreachable local port with an explicit non-existent agent socket so
     // spawned tasks never query live Passwords or touch ~/.config/olo/rex.json.
     let mut target = olo_rex_client::SshTarget::parse("ssh://tester@127.0.0.1:1").unwrap();
-    target.agent_socket = Some(PathBuf::from("/var/tmp/olo-test-no-agent.sock"));
+    target.agent_socket = Some(scratch.path().join("no-agent.sock"));
     // (No SSH config of the account's is read: none of its ProxyCommands started.)
     target.config_file = Some(PathBuf::from("/dev/null"));
     let ep = RexEndpoint::Ssh { target: target.clone(), pool: pool.clone(), askpass: None };
@@ -1255,6 +1256,159 @@ fn give_the_agent_revokes_on_remove_replace_and_hands_off_shared_target() {
         srv_idle.abort();
         srv_c.abort();
     });
+}
+
+#[test]
+fn a_replacement_cannot_inherit_an_agent_settings_plan_or_its_clicks() {
+    use crate::{asks, carry};
+    use olo_rex_panels::carry::CarryAsk;
+
+    let _turn = crate::account::tests::turn();
+    let hub = RexHub::test_offline(|_| {});
+    let add = |address: &str| hub.add_host_as("lab".into(), "Build".into(), address.into(), false, false, false);
+    add("ssh://old.invalid");
+    assert!(asks::show_carry(&hub, Some("lab")).is_ok());
+    let old = carry::current().unwrap().host_instance_id;
+    // A synthetic inspection lets us test a completed plan without a
+    // transport, settings writes or a live account.
+    assert!(carry::edit("lab", old, |slot| {
+        *slot = carry::demo_shown("lab", "Build");
+        slot.host_instance_id = old;
+    }));
+    assert!(asks::show_carry(&hub, Some("lab")).is_ok());
+    assert!(carry::current().unwrap().plan.is_some());
+    add("ssh://new.invalid");
+    assert!(asks::carry_page().is_null());
+    assert!(asks::show_carry(&hub, Some("lab")).is_ok());
+    let shown = carry::current().unwrap();
+    assert!(shown.plan.is_none());
+    let new = shown.host_instance_id;
+    assert_ne!(new, old);
+    for action in [CarryAsk::Tab(1), CarryAsk::Check, CarryAsk::Apply, CarryAsk::Forget { items: None }] {
+        assert!(asks::carry_ask(&hub, "lab", old, action).is_err());
+    }
+    assert_eq!(asks::carry_page()["tab"], 0);
+    assert!(asks::carry_ask(&hub, "lab", new, CarryAsk::Tab(1)).is_ok());
+    assert_eq!(asks::carry_page()["tab"], 1);
+    hub.remove_host_as("lab", false, false);
+    assert!(asks::carry_page().is_null());
+}
+
+#[test]
+fn account_copy_retires_an_unattended_plan_and_keeps_other_hosts_independent() {
+    use crate::{account, asks, carry};
+    let _turn = account::tests::turn();
+    let hub = RexHub::test_offline(|_| {});
+    for key in ["lab", "build"] {
+        hub.add_host_as(key.into(), key.into(), format!("ssh://{key}.invalid"), false, false, false);
+    }
+    assert!(asks::show_account(&hub, Some("lab")));
+    let instance = account::current().unwrap().host_instance_id;
+    // Copy waits behind another task. Agent Settings cannot slip in
+    // before it starts, and stopping the queue releases the comparison.
+    let step = account::tests::hold_step(&hub);
+    assert!(account::run_on(&hub, &[account::Item::Carry], "lab", instance));
+    assert_eq!(account::current().unwrap().queue, [account::Item::Carry]);
+    let queued = asks::show_carry(&hub, Some("lab")).unwrap_err();
+    assert!(queued.0.contains(olo_kit::words::tr("Queued")));
+    assert!(account::stop_for(&hub, "lab", instance));
+    hub.rt.block_on(async {
+        let ended = tokio::time::timeout(Duration::from_secs(3), step).await.expect("the earlier step did not stop");
+        assert!(ended.unwrap_err().is_cancelled());
+    });
+    let revision = hub.state.lock().unwrap().hosts.get_mut("lab").unwrap().begin_carry_read();
+    asks::show_carry(&hub, Some("lab")).unwrap();
+    // The new comparison failed. An older account read can still report
+    // the account, but it cannot restore the old settings summary.
+    {
+        let mut st = hub.state.lock().unwrap();
+        let report = olo_rex_client::ready::Account { codex: Some("new".into()), ..Default::default() };
+        st.update_account("lab", instance, report, (revision, Some(Default::default())), None, None);
+        let latest = st.host_stands("lab").unwrap();
+        assert_eq!(latest.account.unwrap().codex.as_deref(), Some("new"));
+        assert!(latest.carried.is_none());
+    }
+
+    // No client is watching this comparison. The private runtime never
+    // polls the worker, so Copy remains pending without contacting a host.
+    assert!(carry::edit("lab", instance, |slot| {
+        *slot = carry::demo_shown("lab", "Lab");
+        slot.host_instance_id = instance;
+    }));
+    let endpoint = RexEndpoint::parse("ssh://you@lab.invalid", Arc::new(SshSessionPool::default()), None).unwrap();
+    hub.state.lock().unwrap().hosts.get_mut("lab").unwrap().endpoint = Some(endpoint);
+    assert!(account::run_on(&hub, &[account::Item::Carry], "lab", instance));
+    assert!(account::current().unwrap().doing(account::Item::Carry).is_some());
+    assert!(carry::current().is_none());
+    let copying = asks::show_carry(&hub, Some("lab")).unwrap_err();
+    assert!(copying.0.contains(olo_kit::words::tr("Copying…")));
+    assert!(carry::forget(&hub, "lab", None).is_err());
+    asks::show_carry(&hub, Some("build")).unwrap();
+    assert_eq!(carry::current().unwrap().key, "build");
+    hub.add_host_as("lab".into(), "Replacement".into(), "ssh://other.invalid".into(), false, false, false);
+    assert!(account::current().is_none());
+    asks::show_carry(&hub, Some("lab")).unwrap();
+    assert_ne!(carry::current().unwrap().host_instance_id, instance);
+    carry::close();
+}
+
+#[test]
+fn replacing_an_account_cancels_its_queue_and_discards_late_reports() {
+    use crate::{account, asks};
+    let _turn = account::tests::turn();
+    let (sent, feedback) = std::sync::mpsc::channel();
+    let hub = RexHub::test_offline(move |notice| {
+        if let HubNotice::Said(message) = notice {
+            sent.send(message).unwrap();
+        }
+    });
+    // No transport is created. The first step stays pending while the
+    // user edits the address of this saved host.
+    let add = |address: &str| hub.add_host_as("lab".into(), "Build".into(), address.into(), false, false, false);
+    add("ssh://old.invalid");
+    assert!(asks::show_account(&hub, Some("lab")));
+    let old = account::current().unwrap().host_instance_id;
+    let step = account::tests::hold_step(&hub);
+    assert!(account::run_on(&hub, &[account::Item::Repos], "lab", old));
+    assert_eq!(account::current().unwrap().queue, [account::Item::Repos]);
+    let old_status = || {
+        hub.set_pool("lab", old, Err("Old host is unavailable".into()));
+        hub.set_backup("lab", old, Err("Old host is unavailable".into()));
+    };
+    old_status();
+    add("ssh://new.invalid");
+    let stands = || hub.state.lock().unwrap().host_stands("lab").unwrap();
+    let fresh = stands();
+    assert!(fresh.pool.is_none() && fresh.backup.is_none());
+    hub.rt.block_on(async {
+        let joined = tokio::time::timeout(std::time::Duration::from_secs(3), step).await.expect("old step was left running");
+        assert!(joined.unwrap_err().is_cancelled());
+    });
+    assert_eq!(feedback.try_iter().count(), 1, "the interruption should be reported once");
+    assert!(asks::account_page(&hub).is_null());
+    assert!(asks::show_account(&hub, Some("lab")));
+    let new = account::current().unwrap().host_instance_id;
+    assert_ne!(old, new);
+    assert!(!account::current().unwrap().busy());
+    // Release the replacement's refresh first. The old answer arrives
+    // afterward and must not replace the new account's details.
+    let report = |id, name: &str| {
+        let account = olo_rex_client::ready::Account { codex: Some(name.into()), ..Default::default() };
+        hub.state.lock().unwrap().update_account("lab", id, account, (0, None), None, None);
+    };
+    report(new, "new");
+    hub.set_pool("lab", new, Ok(Default::default()));
+    hub.set_backup("lab", new, Ok(Default::default()));
+    report(old, "old");
+    old_status();
+    let latest = stands();
+    assert_eq!(latest.pool, Some(Ok(Default::default())));
+    assert_eq!(latest.backup, Some(Ok(Default::default())));
+    assert_eq!(asks::account_page(&hub)["stands"]["account"]["codex"], "new");
+    assert!(!account::run_on(&hub, &[account::Item::Repos], "lab", old));
+    assert_eq!(account::current().unwrap().ran, 0);
+    hub.remove_host_as("lab", false, false);
+    assert!(asks::account_page(&hub).is_null());
 }
 
 /// A connected host reached over SSH, as Tracker reaches it: the

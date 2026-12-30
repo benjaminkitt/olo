@@ -34,14 +34,14 @@ use olo_rex_panels::{
     carry_panel::{self, CarryDo, ChangeRow, RememberedRow},
     move_panel::{self, MoveDo},
     moving,
-    records::RestoreTarget,
+    records::{HostBackupRestorePage, RestoreTarget},
     repos_panel::{self, RepoRow, ReposAsk, ReposDo},
     setup,
     setup_panel::{self, SetupAsk, SetupDo},
 };
 use olo_sync::Mutex;
 
-use crate::rex_live::{self, Of};
+use crate::rex_live::{self, CarryTarget, Of};
 use olo_kit::WindowId;
 
 /// A restored account can outlive its Preferences window. In that case
@@ -133,6 +133,13 @@ fn no_page(other: bool, page: Page, needs: &'static str) -> Element {
         rex_live::REOPEN
     } else if !rex_live::there() {
         needs
+    } else if page == Page::BackupRestore && rex_live::restore_needs_host() {
+        return div().size_full().bg(style::c(p.panel_background)).child(
+            widgets::EmptyState::new("Choose a Host").icon("diskbackup").detail("The host or its connection changed. Choose the host again.").action("Show All Hosts", |_, cx| {
+                cx.request_close();
+                crate::prefs().handle_args(&["rex".into(), "--tab".into(), "Hosts".into()]);
+            }),
+        );
     } else {
         "Asking Olo Rex Client…"
     };
@@ -159,7 +166,7 @@ fn bar<V: View>(waited_for: bool, tick: &mut Option<olo_kit::TimerId>, phase: &m
 
 pub enum AccountMsg {
     Changed,
-    Do(AccountDo),
+    Do(AccountDo, u64),
 }
 
 pub struct AccountWindow;
@@ -212,20 +219,26 @@ impl View for AccountWindow {
         match message {
             AccountMsg::Changed => cx.set_window_title(account_title()),
             // (Windows of this pane's own: opened here.)
-            AccountMsg::Do(AccountDo::Repos) => {
+            AccountMsg::Do(AccountDo::Repos, _) => {
                 open_repos(Some(cx.window_id()));
             }
-            AccountMsg::Do(AccountDo::OnHost { host, action: AccountAction::Carry }) => open_carry(Some(cx.window_id()), &host),
-            AccountMsg::Do(AccountDo::OnHost { host, action: AccountAction::Host }) => {
-                crate::prefs().handle_args(&["rex".to_owned(), "--tab".to_owned(), olo_rex_manage::host_tab(&host, None)]);
+            AccountMsg::Do(AccountDo::OnHost { host, host_instance_id, action: AccountAction::Carry }, epoch) => {
+                if rex_live::showing_account(&host, host_instance_id, epoch) {
+                    open_carry(Some(cx.window_id()), &host);
+                }
             }
-            AccountMsg::Do(what) => rex_live::account_do(&what),
+            AccountMsg::Do(AccountDo::OnHost { host, host_instance_id, action: AccountAction::Host }, epoch) => {
+                if rex_live::showing_account(&host, host_instance_id, epoch) {
+                    crate::prefs().handle_args(&["rex".to_owned(), "--tab".to_owned(), olo_rex_manage::host_tab(&host, None)]);
+                }
+            }
+            AccountMsg::Do(what, epoch) => rex_live::account_do(&what, epoch),
         }
         cx.invalidate();
     }
 
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {
-        let account = rex_live::account();
+        let (epoch, account) = rex_live::displayed_account();
         if rex_live::otalk()
             && matches!(&account, Of::Nothing)
             && let Some(rex_live::Said::Problem(title, _)) = rex_live::said(Page::Account)
@@ -238,7 +251,7 @@ impl View for AccountWindow {
                 &page.stands,
                 &page.shown,
                 problem(Page::Account),
-                cx.msg_with(|what: &AccountDo| AccountMsg::Do(what.clone())),
+                cx.msg_with(move |what: &AccountDo| AccountMsg::Do(what.clone(), epoch)),
             )),
             said => no_page(matches!(said, Of::Other), Page::Account, "Olo Rex Client isn’t running. It asks the host how its account stands: open it, and this fills in."),
         }
@@ -286,13 +299,14 @@ fn an_otalk_account_resumes_only_in_its_own_profile_and_only_while_open() {
 
 pub enum CarryMsg {
     Changed,
+    Retry(u64),
     ChangesChosen,
     RememberedChosen,
-    Do(String, CarryDo),
+    Do(CarryTarget, CarryDo),
 }
 
 pub struct CarryWindow {
-    host: Option<String>,
+    host: Option<CarryTarget>,
     changes_list: ListModel,
     changes_rows: Rc<Vec<ChangeRow>>,
     remembered_list: ListModel,
@@ -376,6 +390,10 @@ impl View for CarryWindow {
     fn message(&mut self, message: CarryMsg, cx: &mut Cx<Self>) {
         match message {
             CarryMsg::Changed => cx.set_window_title(carry_title()),
+            CarryMsg::Retry(id) => {
+                rex_live::retry_carry(id);
+                cx.set_window_title(carry_title());
+            }
             CarryMsg::ChangesChosen => {
                 self.here_scroll.set_offset(cx, point(px(0.0), px(0.0)));
                 self.there_scroll.set_offset(cx, point(px(0.0), px(0.0)));
@@ -384,43 +402,69 @@ impl View for CarryWindow {
             CarryMsg::Do(host, _) if !rex_live::carry_selected(&host) => {}
             CarryMsg::Do(host, what) => match what {
                 CarryDo::Tab(i) => {
-                    rex_live::carry_ask(&host, &CarryAsk::Tab(i));
+                    rex_live::carry_ask(&host, CarryAsk::Tab(i));
                     if i == 0 {
                         self.changes_list.focus(cx);
                     } else {
                         self.remembered_list.focus(cx);
                     }
                 }
-                CarryDo::Check => rex_live::carry_ask(&host, &CarryAsk::Check),
+                CarryDo::Check => rex_live::carry_ask(&host, CarryAsk::Check),
                 CarryDo::SelectAll => {
                     let len = self.changes_rows.len();
                     self.changes_list.state_mut().select_all(len);
                     self.changes_list.focus(cx);
                 }
                 // (Which rows a choice is for is this window's to say.)
-                CarryDo::SetChoice(choice) => rex_live::carry_ask(&host, &CarryAsk::SetChoice { ids: self.chosen_changes(), choice }),
-                CarryDo::SetRemember(remember) => rex_live::carry_ask(&host, &CarryAsk::SetRemember { ids: self.chosen_changes(), remember }),
-                CarryDo::SetPreviewResult(result) => rex_live::carry_ask(&host, &CarryAsk::SetPreviewResult(result)),
-                CarryDo::Apply => rex_live::carry_ask(&host, &CarryAsk::Apply),
+                CarryDo::SetChoice(choice) => rex_live::carry_ask(&host, CarryAsk::SetChoice { ids: self.chosen_changes(), choice }),
+                CarryDo::SetRemember(remember) => rex_live::carry_ask(&host, CarryAsk::SetRemember { ids: self.chosen_changes(), remember }),
+                CarryDo::SetPreviewResult(result) => rex_live::carry_ask(&host, CarryAsk::SetPreviewResult(result)),
+                CarryDo::Apply => rex_live::carry_ask(&host, CarryAsk::Apply),
                 CarryDo::Close => cx.request_close(),
                 CarryDo::ForgetSelected => {
                     let ids: Vec<String> = self.remembered_list.state().selected.iter().filter_map(|&i| self.remembered_rows.get(i).map(|r| r.id.clone())).collect();
                     if !ids.is_empty() {
-                        rex_live::carry_ask(&host, &CarryAsk::Forget { items: Some(ids) });
+                        rex_live::carry_ask(&host, CarryAsk::Forget { items: Some(ids) });
                     }
                 }
-                CarryDo::ForgetAll => rex_live::carry_ask(&host, &CarryAsk::Forget { items: None }),
+                CarryDo::ForgetAll => rex_live::carry_ask(&host, CarryAsk::Forget { items: None }),
             },
         }
         cx.invalidate();
     }
 
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {
-        let shown = match rex_live::carry() {
+        let (epoch, page, refused) = rex_live::displayed_carry();
+        let notice = refused.map(|r| {
+            let applying = matches!(&page, Of::Said(p) if p.applying);
+            let label = match r.why {
+                Some(why) => format!("{}\n{why}", r.title),
+                None => r.title,
+            };
+            let id = r.id;
+            div()
+                .w_full()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(olo_kit::metrics::SPACING))
+                .bg(style::c(theme::palette().panel_background))
+                .px(px(olo_kit::metrics::WINDOW_INSET))
+                .pt(px(olo_kit::metrics::WINDOW_INSET))
+                .pb(px(if matches!(page, Of::Said(_)) { 0.0 } else { olo_kit::metrics::WINDOW_INSET }))
+                .child(div().flex_1().min_w_0().child(StringView::new(label).wrap(true)))
+                .child(widgets::Button::new("Try Again").id("carry-retry").enabled(!applying).on_click(cx.msg_with(move |_| CarryMsg::Retry(id))))
+        });
+        let shown = match page {
             Of::Said(shown) => shown,
-            said => return no_page(matches!(said, Of::Other), Page::Carry, "Olo Rex Client isn’t running. It compares the host’s agent settings with this computer’s: open it, and this fills in."),
+            said => {
+                return notice.unwrap_or_else(|| {
+                    no_page(matches!(said, Of::Other), Page::Carry, "Olo Rex Client isn’t running. It compares the host’s agent settings with this computer’s: open it, and this fills in.")
+                });
+            }
         };
-        if self.host.as_deref().is_some_and(|key| key != shown.key) {
+        let host = CarryTarget { key: shown.key.clone(), host_instance_id: shown.host_instance_id, epoch };
+        if self.host.as_ref().is_some_and(|previous| previous != &host) {
             for list in [&self.changes_list, &self.remembered_list] {
                 let mut state = list.state_mut();
                 state.selected.clear();
@@ -428,8 +472,7 @@ impl View for CarryWindow {
                 state.cursor = None;
             }
         }
-        self.host = Some(shown.key.clone());
-        let host = shown.key.clone();
+        self.host = Some(host.clone());
         self.changes_rows = Rc::new(carry_panel::change_rows(&shown));
         self.remembered_rows = Rc::new(carry_panel::remembered_rows(&shown));
         // (The rows chosen: those still there; the first of the
@@ -466,6 +509,9 @@ impl View for CarryWindow {
                     cx.request_close();
                 }
             }))
+            .flex()
+            .flex_col()
+            .children(notice)
             .child(carry_panel::render_carry_panel(
                 cx,
                 &shown,
@@ -487,7 +533,7 @@ impl View for CarryWindow {
 pub enum ReposMsg {
     Changed,
     Chosen,
-    Do(ReposDo, String),
+    Do { what: ReposDo, host: String, host_instance_id: u64, epoch: u64 },
 }
 
 pub struct ReposWindow {
@@ -558,18 +604,18 @@ impl View for ReposWindow {
         match message {
             ReposMsg::Changed => {}
             ReposMsg::Chosen => rex_live::forget(Page::Repos),
-            ReposMsg::Do(ReposDo::Add, _) => open_repo_form(cx.window_id(), None),
-            ReposMsg::Do(ReposDo::Edit(i), _) => open_repo_form(cx.window_id(), Some(i)),
-            ReposMsg::Do(ReposDo::Remove(i), _) => {
+            ReposMsg::Do { what: ReposDo::Add, .. } => open_repo_form(cx.window_id(), None),
+            ReposMsg::Do { what: ReposDo::Edit(i), .. } => open_repo_form(cx.window_id(), Some(i)),
+            ReposMsg::Do { what: ReposDo::Remove(i), epoch, .. } => {
                 if let Of::Said(page) = rex_live::repos() {
                     let mut repos = page.repos;
                     if i < repos.len() {
                         repos.remove(i);
-                        rex_live::repos_ask(&ReposAsk::Set(repos));
+                        rex_live::repos_ask(&ReposAsk::Set(repos), epoch);
                     }
                 }
             }
-            ReposMsg::Do(ReposDo::Clone, host) => rex_live::repos_ask(&ReposAsk::CloneOn { host }),
+            ReposMsg::Do { what: ReposDo::Clone, host, host_instance_id, epoch } => rex_live::repos_ask(&ReposAsk::CloneOn { host, host_instance_id }, epoch),
         }
         cx.invalidate();
     }
@@ -580,7 +626,8 @@ impl View for ReposWindow {
             said => return no_page(matches!(said, Of::Other), Page::Repos, "Olo Rex Client isn’t running. It keeps your repositories and clones them on a host: open it, and this fills in."),
         };
         // (How each stands is said of the host whose account is shown.)
-        let account = match rex_live::account() {
+        let (epoch, account) = rex_live::displayed_account();
+        let account = match account {
             Of::Said(account) => Some(account),
             _ => None,
         };
@@ -613,7 +660,7 @@ impl View for ReposWindow {
             failed_line,
             problem(Page::Repos),
             cx.msg_with(|_: &()| ReposMsg::Chosen),
-            cx.msg_with(move |what: &ReposDo| ReposMsg::Do(what.clone(), shown.key.clone())),
+            cx.msg_with(move |what: &ReposDo| ReposMsg::Do { what: what.clone(), host: shown.key.clone(), host_instance_id: shown.host_instance_id, epoch }),
         ))
     }
 }
@@ -1153,19 +1200,25 @@ impl View for MoveWindow {
 
 // ---- A far host's Restore window (reusing `olo_diskbackup_ui::restore`)
 
+#[derive(Clone, PartialEq, Eq)]
+pub struct RestoreSelection {
+    epoch: u64,
+    target: RestoreTarget,
+}
+
 pub enum BackupRestoreMsg {
     Changed,
     SelectFile,
-    Do(RestoreTarget, olo_diskbackup_ui::restore::RestoreUiAct),
-    ConfirmReplace(RestoreTarget, Option<usize>),
+    Do(RestoreSelection, olo_diskbackup_ui::restore::RestoreUiAct),
+    ConfirmReplace(RestoreSelection, Option<usize>),
 }
 
 pub struct BackupRestoreWindow {
     snap_list: ListModel,
     file_list: ListModel,
     dest_field: Child<TextField>,
-    last_page: Option<RestoreTarget>,
-    prompted_confirm: Option<RestoreTarget>,
+    last_page: Option<RestoreSelection>,
+    prompted_confirm: Option<RestoreSelection>,
 }
 
 fn backup_restore_title() -> String {
@@ -1205,7 +1258,31 @@ impl BackupRestoreWindow {
         Self::new(cx)
     }
 
-    fn selected_names(&self, page: &olo_rex_panels::records::HostBackupRestorePage) -> Vec<String> {
+    // Rex may send another page between a change message and the next draw.
+    fn selection(&mut self, epoch: u64, page: &HostBackupRestorePage, cx: &mut Cx<Self>) -> RestoreSelection {
+        let target = page.target();
+        if let Some(last) = &self.last_page {
+            let changed_host = last.epoch != epoch || last.target.host != target.host || last.target.host_instance_id != target.host_instance_id;
+            if changed_host {
+                let mut state = self.snap_list.state_mut();
+                state.selected.clear();
+                state.anchor = None;
+                state.cursor = None;
+                self.dest_field.update(cx, |field, cx| field.set_text("", cx));
+            }
+            if changed_host || last.target.snapshot != target.snapshot || last.target.dir != target.dir {
+                let mut state = self.file_list.state_mut();
+                state.selected.clear();
+                state.anchor = None;
+                state.cursor = None;
+            }
+        }
+        let selected = RestoreSelection { epoch, target };
+        self.last_page = Some(selected.clone());
+        selected
+    }
+
+    fn selected_names(&self, page: &HostBackupRestorePage) -> Vec<String> {
         let mut names = Vec::new();
         for &i in &self.file_list.state().selected {
             if let Some(e) = page.entries.get(i) {
@@ -1229,21 +1306,9 @@ impl View for BackupRestoreWindow {
         match msg {
             BackupRestoreMsg::Changed => {
                 cx.set_window_title(backup_restore_title());
-                if let Of::Said(page) = rex_live::backup_restore() {
-                    let target = page.target();
-                    if let Some(last) = &self.last_page {
-                        if last.host != target.host {
-                            self.snap_list.state_mut().selected.clear();
-                            self.dest_field.update(cx, |field, cx| field.set_text("", cx));
-                        }
-                        if last.host != target.host || last.snapshot != target.snapshot || last.dir != target.dir {
-                            let mut state = self.file_list.state_mut();
-                            state.selected.clear();
-                            state.anchor = None;
-                            state.cursor = None;
-                        }
-                    }
-                    self.last_page = Some(target.clone());
+                let (epoch, page) = rex_live::displayed_restore();
+                if let Of::Said(page) = page {
+                    let target = self.selection(epoch, &page, cx);
                     if let Some(sel) = &page.selected_snapshot
                         && let Some(idx) = page.snapshots.iter().position(|s| &s.id == sel)
                         && self.snap_list.state().single() != Some(idx)
@@ -1252,6 +1317,7 @@ impl View for BackupRestoreWindow {
                     }
                     if let Some(confirm) = &page.confirm_replace
                         && self.prompted_confirm.is_none()
+                        && rex_live::restore_pending(epoch, &target.target)
                     {
                         let body = if confirm.existing.len() == 1 {
                             olo_kit::tr!("“{}” is already on {}. Replace it, or keep both?", confirm.existing[0], page.host_name)
@@ -1267,9 +1333,9 @@ impl View for BackupRestoreWindow {
                 }
             }
             BackupRestoreMsg::SelectFile => {}
-            BackupRestoreMsg::Do(target, action) => {
-                let Of::Said(page) = rex_live::backup_restore() else { return };
-                if page.target() != target {
+            BackupRestoreMsg::Do(selection, action) => {
+                let (epoch, Of::Said(page)) = rex_live::displayed_restore() else { return };
+                if selection.epoch != epoch || page.target() != selection.target {
                     return;
                 }
                 let request = match action {
@@ -1305,24 +1371,22 @@ impl View for BackupRestoreWindow {
                     }
                     RestoreUiAct::Stop => BackupRestoreDo::Stop,
                 };
-                rex_live::backup_restore_do(&target, &request);
+                rex_live::backup_restore_do(epoch, &selection.target, &request);
             }
-            BackupRestoreMsg::ConfirmReplace(target, choice) => {
-                if self.prompted_confirm.as_ref() != Some(&target) {
+            BackupRestoreMsg::ConfirmReplace(selection, choice) => {
+                if self.prompted_confirm.as_ref() != Some(&selection) {
                     return;
                 }
                 self.prompted_confirm = None;
-                if !rex_live::restore_selected(&target) {
-                    // Another question arrived while the alert was open.
-                    cx.send(BackupRestoreMsg::Changed);
-                    return;
-                }
                 let answer = match choice {
                     Some(1) => BackupRestoreDo::ConfirmRestore { keep_both: true },
                     Some(2) => BackupRestoreDo::ConfirmRestore { keep_both: false },
                     _ => BackupRestoreDo::CancelConfirm,
                 };
-                rex_live::backup_restore_do(&target, &answer);
+                if !rex_live::backup_restore_do(selection.epoch, &selection.target, &answer) {
+                    // Another question arrived while the alert was open.
+                    cx.send(BackupRestoreMsg::Changed);
+                }
             }
         }
         cx.invalidate();
@@ -1330,13 +1394,20 @@ impl View for BackupRestoreWindow {
 
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {
         use olo_diskbackup_ui::restore::{RestoreSnapshot, RestoreUiAct, render_restore};
-        match rex_live::backup_restore() {
+        let (epoch, page) = rex_live::displayed_restore();
+        match page {
             Of::Said(page) => {
-                let target = page.target();
+                let target = self.selection(epoch, &page, cx);
                 let snapshots: Rc<Vec<RestoreSnapshot>> = Rc::new(page.snapshots.iter().map(|s| RestoreSnapshot { id: s.id.clone(), time: s.time, files: s.files, new_bytes: s.new_bytes }).collect());
                 let entries = Rc::new(page.entries.clone());
                 let can_up = !page.dir.is_empty() && page.dir != "/" && std::path::Path::new(&page.dir).parent().is_some();
-                let status = if page.loading && page.status.0.is_empty() { (words::tr("Loading…").into(), false) } else { page.status.clone() };
+                let status = if let Some(why) = problem(Page::BackupRestore) {
+                    (why, true)
+                } else if page.loading && page.status.0.is_empty() {
+                    (words::tr("Loading…").into(), false)
+                } else {
+                    page.status.clone()
+                };
                 render_restore(
                     cx,
                     &self.snap_list,

@@ -74,12 +74,14 @@
 //! - `carry`: this computer's agent settings against that host's, item
 //!   by item (`carry::Shown`: the items and their previews, never the
 //!   files). [`Do::ShowCarry`] chooses the host. [`Do::Carry`] sends the
-//!   host key and a `CarryAsk`, as in
-//!   `{"target":"3f2a…","action":{"tab":1}}`.
+//!   host key as `target`, the page’s `host_instance_id`, and a `CarryAsk`,
+//!   as in `{"target":"3f2a…","host_instance_id":17,"action":{"tab":1}}`.
+//!   Older clients without an instance follow the same rule as Account.
 //! - `backup_restore` (since protocol 4) shows a host's snapshots and
 //!   the files in one folder. [`Do::ShowBackupRestore`] chooses the
 //!   host. [`Do::BackupRestore`] sends `target` beside `action`. Copy
-//!   `host_key` to `target.host`, `selected_snapshot` to `target.snapshot`
+//!   `host_key` to `target.host`, `host_instance_id` to `target.host_instance_id`,
+//!   `selected_snapshot` to `target.snapshot`
 //!   and `dir` to `target.dir`. Set `target.question` to
 //!   `confirm_replace.question` if an alert is pending, otherwise null.
 //!   A later question about the same files has a different identifier.
@@ -99,15 +101,19 @@
 //! ```json
 //! {"show":["hosts","account"]}
 //! {"do":{"id":6,"what":{"show_account":{"host":"3f2a…"}}}}
-//! {"do":{"id":7,"what":{"account":{"on_host":{"host":"3f2a…","action":"check"}}}}}
-//! {"do":{"id":8,"what":{"account":{"run_on":{"host":"3f2a…","items":[{"step":"codex"},"skill"]}}}}}
-//! {"do":{"id":9,"what":{"repos":{"clone_on":{"host":"3f2a…"}}}}}
+//! {"do":{"id":7,"what":{"account":{"on_host":{"host":"3f2a…","host_instance_id":17,"action":"check"}}}}}
+//! {"do":{"id":8,"what":{"account":{"run_on":{"host":"3f2a…","host_instance_id":17,"items":[{"step":"codex"},"skill"]}}}}}
+//! {"do":{"id":9,"what":{"repos":{"clone_on":{"host":"3f2a…","host_instance_id":17}}}}}
 //! ```
 //!
-//! Rex checks that the Account window still has the requested host
-//! before acting. Older clients omit the key in `run`, `clone` and
-//! other account actions such as `"stop"`. Rex accepts them only when
-//! the connection has identified one account and it is still selected.
+//! Copy `shown.host_instance_id` from the account page into `run_on`,
+//! `clone_on` and `on_host` alongside `host`. A new connection to the
+//! same host keeps its instance. Changing the destination replaces it.
+//! Older requests without this field are bound to the first instance
+//! of that key seen on the management connection. A request without
+//! a key also requires that the connection has shown only one account.
+//! After replacement, an older client must reconnect and select the
+//! host again. Rex checks the selection before applying any action.
 //! Older Agent Settings and Restore requests also use the single host
 //! their connection identified. Rex refuses an answer that could refer
 //! to two outstanding Restore alerts. A current client always includes
@@ -538,7 +544,7 @@ pub enum Do {
     ShowCarry {
         host: Option<String>,
     },
-    /// Agent Settings sends a `PageAction<String, CarryAsk>` from `olo-rex-panels`.
+    /// Agent Settings sends a `CarryAction` from `olo-rex-panels`.
     Carry(serde_json::Value),
     /// What the `repos` page asks: a `ReposAsk` of `olo-rex-panels`.
     Repos(serde_json::Value),

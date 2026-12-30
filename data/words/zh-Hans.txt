@@ -1213,6 +1213,18 @@ Agent Screens:
 Agent Settings
 智能体设置
 
+Another client is comparing agent settings. Close that comparison, then try again.
+另一个客户端正在比较智能体设置。请结束该比较后重试。
+
+Close the agent settings comparison, then try again.
+请结束智能体设置比较后重试。
+
+Compare settings on “{}”
+比较“{}”上的设置
+
+{}, {} new
+{}，新增 {}
+
 Agent Settings on “{}”
 “{}”上的智能体设置
 

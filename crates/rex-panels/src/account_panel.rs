@@ -34,9 +34,19 @@ pub enum AccountDo {
     /// connection identified one account.
     Run(Vec<Item>),
     /// Set Up applies to the account shown when the button was drawn.
-    RunOn { host: String, items: Vec<Item> },
+    RunOn {
+        host: String,
+        #[serde(default, skip_serializing_if = "crate::account::legacy_instance")]
+        host_instance_id: u64,
+        items: Vec<Item>,
+    },
     /// The host shown when the person pressed a button.
-    OnHost { host: String, action: AccountAction },
+    OnHost {
+        host: String,
+        #[serde(default, skip_serializing_if = "crate::account::legacy_instance")]
+        host_instance_id: u64,
+        action: AccountAction,
+    },
     /// The skill taken off.
     RemoveSkill,
     /// What is being done stopped, and what waits let go.
@@ -69,9 +79,9 @@ pub enum AccountAction {
 impl AccountDo {
     /// Bind a button to its page. Older versions sent these actions
     /// without a key, so Rex also uses this for a known account.
-    pub fn on_host(self, host: &str) -> Self {
+    pub fn on_host(self, host: &str, host_instance_id: u64) -> Self {
         let action = match self {
-            Self::Run(items) => return Self::RunOn { host: host.to_owned(), items },
+            Self::Run(items) => return Self::RunOn { host: host.to_owned(), host_instance_id, items },
             Self::RemoveSkill => AccountAction::RemoveSkill,
             Self::Stop => AccountAction::Stop,
             Self::Check => AccountAction::Check,
@@ -80,7 +90,7 @@ impl AccountDo {
             Self::Host => AccountAction::Host,
             Self::Window(_) | Self::Repos | Self::RunOn { .. } | Self::OnHost { .. } => return self,
         };
-        Self::OnHost { host: host.to_owned(), action }
+        Self::OnHost { host: host.to_owned(), host_instance_id, action }
     }
 }
 
@@ -446,10 +456,10 @@ pub fn render_account_panel(host: &HostStands, shown: &Shown, problem: Option<St
         .iter()
         .map(|l| button_width(l, false))
         .fold(m::BUTTON_MIN_WIDTH, f32::max);
-    let run = |items| AccountDo::RunOn { host: shown.key.clone(), items };
+    let run = |items| AccountDo::RunOn { host: shown.key.clone(), host_instance_id: shown.host_instance_id, items };
     let button = |label: String, id: String, what: AccountDo, enabled: bool| {
         let on_do = on_do.clone();
-        let what = what.on_host(&shown.key);
+        let what = what.on_host(&shown.key, shown.host_instance_id);
         Button::new(label).id(id).min_width(wide).enabled(enabled).on_click(move |_, cx| on_do(&what, cx))
     };
     let reached = host.conn == HostConnState::Connected && host.ssh;
@@ -503,7 +513,7 @@ pub fn render_account_panel(host: &HostStands, shown: &Shown, problem: Option<St
         olo_kit::words::en("Installed in your home folder there, as you; nothing runs as root.")
     };
     let on_host = on_do.clone();
-    let manage = AccountDo::Host.on_host(&shown.key);
+    let manage = AccountDo::Host.on_host(&shown.key, shown.host_instance_id);
     let head = head.child(Button::new("Manage Host…").id("account-host").on_click(move |_, cx| on_host(&manage, cx)));
     let promise = StringView::new(olo_kit::words::tr(promise)).small(true).dim(true).wrap(true);
 

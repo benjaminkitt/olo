@@ -1220,6 +1220,18 @@ Agent Screens:
 Agent Settings
 एजेंट सेटिंग्स
 
+Another client is comparing agent settings. Close that comparison, then try again.
+कोई दूसरा क्लाइंट एजेंट सेटिंग्स की तुलना कर रहा है। वह तुलना बंद करके फिर कोशिश करें।
+
+Close the agent settings comparison, then try again.
+एजेंट सेटिंग्स की तुलना बंद करके फिर कोशिश करें।
+
+Compare settings on “{}”
+“{}” पर सेटिंग्स की तुलना करें
+
+{}, {} new
+{}, {} नया डेटा
+
 Agent Settings on “{}”
 “{}” पर एजेंट सेटिंग्स
 

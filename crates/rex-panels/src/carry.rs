@@ -33,6 +33,9 @@ impl Compared {
 pub struct Shown {
     /// Host key in `RexHub`.
     pub key: String,
+    /// The host behind this saved key when Rex made the comparison.
+    #[serde(default, skip_serializing_if = "crate::account::legacy_instance")]
+    pub host_instance_id: u64,
     /// Host display name.
     pub name: String,
     /// Active tab: 0 = Changes, 1 = Remembered.
@@ -68,6 +71,15 @@ pub struct Shown {
     /// Optional demo initial selection for headless visual QA (row indices).
     #[serde(default)]
     pub demo_selection: Option<Vec<usize>>,
+}
+
+/// Earlier Preferences versions sent only the key and action.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CarryAction {
+    pub target: String,
+    #[serde(default, skip_serializing_if = "crate::account::legacy_instance")]
+    pub host_instance_id: u64,
+    pub action: CarryAsk,
 }
 
 /// What the window asks of the app. (Which rows a choice is for is the
@@ -189,6 +201,8 @@ impl Shown {
         #[derive(Serialize)]
         struct AgentSnapshot<'a> {
             host: &'a str,
+            #[serde(skip_serializing_if = "crate::account::legacy_instance")]
+            host_instance_id: u64,
             host_name: &'a str,
             checking: bool,
             applying: bool,
@@ -220,6 +234,7 @@ impl Shown {
         let remembered = self.remembered.iter().map(|r| AgentRemembered { item: &r.item, choice: r.choice }).collect();
         let snap = AgentSnapshot {
             host: &self.key,
+            host_instance_id: self.host_instance_id,
             host_name: &self.name,
             checking: self.checking,
             applying: self.applying,

@@ -32,7 +32,7 @@ use std::{
 use olo_rex_manage::{Access, Ask, Diagnostics, Do, Hosts, Page, Ports, Step, Tell};
 use olo_rex_panels::{
     account_panel::AccountDo,
-    carry::CarryAsk,
+    carry::CarryAction,
     records::{BackupRestoreDo, PageAction, RestoreTarget},
     repos_panel::ReposAsk,
 };
@@ -60,6 +60,10 @@ struct Conn {
     /// What each page was last said as, to this connection.
     said: HashMap<Page, String>,
     pages: SeenPages,
+    // Receiving the broadcast is not the same as opening a comparison.
+    comparison: Option<(String, u64)>,
+    opened: u64,
+    carry_epoch: u64,
     tx: mpsc::UnboundedSender<String>,
 }
 
@@ -88,6 +92,9 @@ impl SeenKey {
 #[derive(Default)]
 struct SeenPages {
     account: SeenKey,
+    // Without a generation an older request can only refer to the
+    // first instance of that saved key on this connection.
+    host_instances: HashMap<String, u64>,
     carry: SeenKey,
     restore: SeenKey,
     question: SeenKey,
@@ -95,31 +102,82 @@ struct SeenPages {
 }
 
 impl SeenPages {
+    fn saw_account(&mut self, key: &str, instance: u64) {
+        self.account.saw(key);
+        self.saw_host(key, instance);
+    }
+
+    fn saw_carry(&mut self, key: &str, instance: u64) {
+        self.carry.saw(key);
+        self.saw_host(key, instance);
+    }
+
+    fn saw_restore(&mut self, key: &str, instance: u64) {
+        self.restore.saw(key);
+        self.saw_host(key, instance);
+    }
+
+    fn saw_host(&mut self, key: &str, instance: u64) {
+        if instance != 0 && self.host_instances.len() < olo_screen_pane::rex_sock::MAX_HOSTS {
+            self.host_instances.entry(key.to_owned()).or_insert(instance);
+        }
+    }
+
+    fn first_instance(&self, key: &str) -> u64 {
+        self.host_instances.get(key).copied().unwrap_or_default()
+    }
+
     // A later page cannot tell us which button was pressed. Bind
     // older requests before they enter the UI queue.
-    fn bind(&mut self, what: &mut Do) -> bool {
+    fn bind(&mut self, what: &mut Do, opening_instance: u64) -> bool {
         match what {
-            Do::ShowAccount { host: Some(key) } => self.account.saw(key),
-            Do::ShowCarry { host: Some(key) } => self.carry.saw(key),
-            Do::ShowBackupRestore { host: Some(key) } => self.restore.saw(key),
+            Do::ShowAccount { host: Some(key) } => self.saw_account(key, opening_instance),
+            Do::ShowCarry { host: Some(key) } => self.saw_carry(key, opening_instance),
+            Do::ShowBackupRestore { host: Some(key) } => self.saw_restore(key, opening_instance),
             Do::Account(value) if value.get("run").is_some() || value.is_string() => {
                 if let Some(host) = self.account.only()
                     && let Ok(action) = serde_json::from_value::<AccountDo>(value.clone())
                 {
-                    *value = serde_json::to_value(action.on_host(host)).unwrap_or_default();
+                    *value = serde_json::to_value(action.on_host(host, self.first_instance(host))).unwrap_or_default();
                 }
             }
             Do::Repos(value) if value.as_str() == Some("clone") => {
                 if let Some(host) = self.account.only() {
-                    *value = serde_json::to_value(ReposAsk::CloneOn { host: host.to_owned() }).unwrap_or_default();
+                    *value = serde_json::to_value(ReposAsk::CloneOn { host: host.to_owned(), host_instance_id: self.first_instance(host) }).unwrap_or_default();
                 }
             }
-            Do::Carry(value) if value.get("target").is_none() => {
-                let Some(host) = self.carry.only() else { return false };
-                *value = serde_json::to_value(PageAction { target: host, action: value.take() }).unwrap_or_default();
+            // The first keyed clients included the host but not the
+            // instance. Keep explicit generations exactly as sent.
+            Do::Account(value) | Do::Repos(value) => {
+                for verb in ["run_on", "on_host", "clone_on"] {
+                    if let Some(action) = value.get_mut(verb)
+                        && action.get("host_instance_id").is_none_or(|id| id.as_u64() == Some(0))
+                        && let Some(host) = action.get("host").and_then(|v| v.as_str())
+                    {
+                        let instance = self.first_instance(host);
+                        action["host_instance_id"] = instance.into();
+                    }
+                }
+            }
+            Do::Carry(value) => {
+                if value.get("target").is_none() {
+                    let Some(host) = self.carry.only() else { return false };
+                    *value = serde_json::to_value(PageAction { target: host, action: value.take() }).unwrap_or_default();
+                }
+                if value.get("host_instance_id").is_none_or(|id| id.as_u64() == Some(0))
+                    && let Some(host) = value["target"].as_str()
+                {
+                    let instance = self.first_instance(host);
+                    if instance != 0 {
+                        value["host_instance_id"] = instance.into();
+                    }
+                }
             }
             Do::BackupRestore(value) if value.get("target").is_none() => {
                 let Some(target) = self.restore_page.as_ref().filter(|p| self.restore.only() == Some(p.host.as_str())) else { return false };
+                if target.host_instance_id != self.first_instance(&target.host) {
+                    return false;
+                }
                 if matches!(value["do"].as_str(), Some("confirm_restore" | "cancel_confirm")) {
                     if target.question.is_none() || target.question.as_deref() != self.question.only() {
                         return false;
@@ -127,6 +185,17 @@ impl SeenPages {
                     self.question = SeenKey::default();
                 }
                 *value = serde_json::to_value(PageAction { target, action: value.take() }).unwrap_or_default();
+            }
+            Do::BackupRestore(value) => {
+                let target = &mut value["target"];
+                if target.get("host_instance_id").is_none_or(|id| id.as_u64() == Some(0))
+                    && let Some(key) = target["host"].as_str()
+                {
+                    let instance = self.first_instance(key);
+                    if instance != 0 {
+                        target["host_instance_id"] = instance.into();
+                    }
+                }
             }
             _ => {}
         }
@@ -137,6 +206,12 @@ impl SeenPages {
 #[derive(Default)]
 struct Server {
     conns: Mutex<HashMap<u64, Conn>>,
+    // A subscription and the hub notifier can sample the same pages
+    // concurrently. Order their snapshots under the connection lock.
+    next_snapshot: AtomicU64,
+    published: AtomicU64,
+    // A deferred last-viewer release cannot dismiss a later open.
+    carry_opened: AtomicU64,
     /// How many connections show a page: none, and a change is nobody's
     /// to hear of.
     showing: AtomicUsize,
@@ -164,6 +239,35 @@ pub struct Asked {
     conn: u64,
     id: u64,
     what: Do,
+    carry: Option<CarryRequest>,
+}
+
+enum CarryRequest {
+    Show { epoch: u64, instance: u64 },
+    Release { opened: u64, target: (String, u64) },
+}
+
+impl Conn {
+    fn leaving_carry(&mut self, server: &Server) -> Option<Asked> {
+        self.carry_epoch = self.carry_epoch.wrapping_add(1);
+        let target = self.comparison.take()?;
+        let opened = server.carry_opened.load(Ordering::Relaxed);
+        Some(Asked { conn: 0, id: 0, what: Do::ShowCarry { host: None }, carry: Some(CarryRequest::Release { opened, target }) })
+    }
+
+    fn holds(&self, key: &str, instance: u64) -> bool {
+        self.shows.contains(&Page::Carry) && self.comparison.as_ref().is_some_and(|(k, i)| k == key && *i == instance)
+    }
+}
+
+pub(crate) fn carry_shown(key: &str, instance: u64) -> bool {
+    SERVER.get().is_some_and(|server| server.conns.lock().unwrap_or_else(|e| e.into_inner()).values().any(|c| c.holds(key, instance)))
+}
+
+pub(crate) fn carry_opened() {
+    if let Some(server) = SERVER.get() {
+        server.carry_opened.fetch_add(1, Ordering::Relaxed);
+    }
 }
 
 fn tell(conn: u64, what: &Tell) {
@@ -212,6 +316,57 @@ fn no_host_said(host: Option<&str>) -> (String, Option<String>) {
 }
 
 impl Asked {
+    // Opening and closing run on the app thread. Never hold the client
+    // list while taking a host or comparison lock.
+    fn show_carry(&self, hub: &Arc<RexHub>, key: Option<&str>) -> crate::asks::Went {
+        let Some(server) = SERVER.get() else { return Err(crate::asks::account_changed()) };
+        let current = crate::carry::comparison();
+        let (epoch, instance) = match &self.carry {
+            Some(CarryRequest::Release { opened, target }) => {
+                if *opened == server.carry_opened.load(Ordering::Relaxed) && current.as_ref() == Some(target) && !carry_shown(&target.0, target.1) {
+                    crate::carry::close();
+                }
+                return Ok(());
+            }
+            Some(CarryRequest::Show { epoch, instance }) => (*epoch, *instance),
+            None => return Err(crate::asks::account_changed()),
+        };
+        {
+            let mut conns = server.conns.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(owner) = conns.get_mut(&self.conn).filter(|c| c.carry_epoch == epoch) else { return Err(crate::asks::account_changed()) };
+            if key.is_none() && owner.comparison.take() != current {
+                return Ok(());
+            }
+            if let Some((active, id)) = current.as_ref()
+                && key != Some(active.as_str())
+                && conns.iter().any(|(other, c)| *other != self.conn && c.holds(active, *id))
+            {
+                if key.is_none() {
+                    return Ok(());
+                }
+                // The blocked viewer retains its prior target until
+                // the switch succeeds or it leaves.
+                return Err((olo_kit::words::tr("Another client is comparing agent settings. Close that comparison, then try again.").into(), None));
+            }
+        }
+        let Some(key) = key else { return crate::asks::show_carry(hub, None) };
+        crate::carry::open(hub, key, Some(instance))?;
+        // A window can close while its request waits on the app thread.
+        // Register only the accepted host and the same subscription.
+        {
+            let mut conns = server.conns.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(owner) = conns.get_mut(&self.conn).filter(|c| c.carry_epoch == epoch) {
+                owner.comparison = Some((key.to_owned(), instance));
+                owner.opened = server.carry_opened.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
+                return Ok(());
+            }
+        }
+        if !carry_shown(key, instance) {
+            crate::carry::close();
+        }
+        Err(crate::asks::account_changed())
+    }
+
     /// Done, on the app's own thread.
     pub fn go(&self, hub: &Arc<RexHub>) {
         let (conn, id) = (self.conn, self.id);
@@ -322,9 +477,9 @@ impl Asked {
                 Ok(what) => crate::asks::account_do(hub, what),
                 Err(e) => Err(not_understood(&e)),
             },
-            Do::ShowCarry { host } => crate::asks::show_carry(hub, host.as_deref()).then_some(()).ok_or_else(|| no_host_said(host.as_deref())),
-            Do::Carry(what) => match serde_json::from_value::<PageAction<String, CarryAsk>>(what.clone()) {
-                Ok(request) => crate::asks::carry_ask(hub, &request.target, request.action),
+            Do::ShowCarry { host } => self.show_carry(hub, host.as_deref()),
+            Do::Carry(what) => match serde_json::from_value::<CarryAction>(what.clone()) {
+                Ok(request) => crate::asks::carry_ask(hub, &request.target, request.host_instance_id, request.action),
                 Err(e) => Err(not_understood(&e)),
             },
             Do::Repos(what) => match serde_json::from_value(what.clone()) {
@@ -491,7 +646,11 @@ fn say_pages(server: &Server, hub: &Arc<RexHub>) {
 }
 
 fn say_current(server: &Server, current: impl Fn(Page) -> Tell) {
-    let wanted: BTreeSet<Page> = server.conns.lock().unwrap_or_else(|e| e.into_inner()).values().flat_map(|c| c.shows.iter().copied()).collect();
+    let (snapshot, wanted) = {
+        let conns = server.conns.lock().unwrap_or_else(|e| e.into_inner());
+        let wanted: BTreeSet<Page> = conns.values().flat_map(|c| c.shows.iter().copied()).collect();
+        (server.next_snapshot.fetch_add(1, Ordering::Relaxed), wanted)
+    };
     // (Worked out with no lock of this module's held: the hub's own are
     // taken there.)
     let mut account = None;
@@ -502,13 +661,17 @@ fn say_current(server: &Server, current: impl Fn(Page) -> Tell) {
         .filter_map(|page| {
             let tell = current(page);
             match &tell {
-                Tell::Account(value) => account = value["shown"]["key"].as_str().map(str::to_owned),
-                Tell::Carry(value) => carry = value["key"].as_str().map(str::to_owned),
+                Tell::Account(value) => {
+                    let shown = &value["shown"];
+                    account = shown["key"].as_str().map(|key| (key.to_owned(), shown["host_instance_id"].as_u64().unwrap_or_default()));
+                }
+                Tell::Carry(value) => carry = value["key"].as_str().map(|key| (key.to_owned(), value["host_instance_id"].as_u64().unwrap_or_default())),
                 Tell::BackupRestore(value) => {
                     // Read the identity from the very page being sent.
                     // The manager may already have received another.
                     restore = value["host_key"].as_str().map(|host| RestoreTarget {
                         host: host.to_owned(),
+                        host_instance_id: value["host_instance_id"].as_u64().unwrap_or_default(),
                         snapshot: value["selected_snapshot"].as_str().map(str::to_owned),
                         dir: value["dir"].as_str().unwrap_or_default().to_owned(),
                         question: value["confirm_replace"]["question"].as_str().map(str::to_owned),
@@ -520,24 +683,28 @@ fn say_current(server: &Server, current: impl Fn(Page) -> Tell) {
         })
         .collect();
     let mut conns = server.conns.lock().unwrap_or_else(|e| e.into_inner());
+    if server.published.load(Ordering::Relaxed) > snapshot {
+        return;
+    }
+    server.published.store(snapshot, Ordering::Relaxed);
     for conn in conns.values_mut() {
         for (page, line) in &now {
             if conn.shows.contains(page) && conn.said.get(page) != Some(line) {
                 match *page {
                     Page::Account => {
-                        if let Some(key) = &account {
-                            conn.pages.account.saw(key);
+                        if let Some((key, instance)) = &account {
+                            conn.pages.saw_account(key, *instance);
                         }
                     }
                     Page::Carry => {
-                        if let Some(key) = &carry {
-                            conn.pages.carry.saw(key);
+                        if let Some((key, instance)) = &carry {
+                            conn.pages.saw_carry(key, *instance);
                         }
                     }
                     Page::BackupRestore => {
                         conn.pages.restore_page = restore.clone();
                         if let Some(target) = &restore {
-                            conn.pages.restore.saw(&target.host);
+                            conn.pages.saw_restore(&target.host, target.host_instance_id);
                             if let Some(question) = &target.question {
                                 conn.pages.question.saw(question);
                             }
@@ -560,7 +727,7 @@ fn held(page: Page) -> Option<Do> {
         Page::Host => Do::ShowHost { host: None, tab: None },
         Page::Server => Do::ShowServer { host: None, update: false },
         Page::Account => Do::ShowAccount { host: None },
-        Page::Carry => Do::ShowCarry { host: None },
+        Page::Carry => return None, // Each window releases its own comparison.
         // (Back to the form: work that changes nothing on the host is
         // ended; a step being carried out is let finish.)
         Page::Setup => Do::Setup(serde_json::json!({"do": "back"})),
@@ -583,7 +750,7 @@ fn of_a_host(server: &Server) -> BTreeSet<Page> {
 fn let_go(server: &Server, before: BTreeSet<Page>, carry: &Arc<dyn Fn(Asked) + Send + Sync>) {
     let now = of_a_host(server);
     for what in before.difference(&now).filter_map(|page| held(*page)) {
-        carry(Asked { conn: 0, id: 0, what });
+        carry(Asked { conn: 0, id: 0, what, carry: None });
     }
 }
 
@@ -665,7 +832,11 @@ async fn serve(server: Arc<Server>, hub: Arc<RexHub>, id: u64, stream: UnixStrea
     }
     let (reading, mut writing) = stream.into_split();
     let (tx, mut rx) = mpsc::unbounded_channel::<String>();
-    server.conns.lock().unwrap_or_else(|e| e.into_inner()).insert(id, Conn { shows: BTreeSet::new(), said: HashMap::new(), pages: SeenPages::default(), tx });
+    server
+        .conns
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(id, Conn { shows: BTreeSet::new(), said: HashMap::new(), pages: SeenPages::default(), comparison: None, opened: 0, carry_epoch: 0, tx });
     tell(id, &Tell::Hello { protocol: olo_rex_manage::PROTOCOL, version: env!("CARGO_PKG_VERSION").to_owned() });
     let writer = tokio::spawn(async move {
         while let Some(mut line) = rx.recv().await {
@@ -688,11 +859,17 @@ async fn serve(server: Arc<Server>, hub: Arc<RexHub>, id: u64, stream: UnixStrea
         match serde_json::from_slice::<Ask>(&line) {
             Ok(Ask::Show(pages)) => {
                 let before = of_a_host(&server);
-                {
+                let release = {
                     let mut conns = server.conns.lock().unwrap_or_else(|e| e.into_inner());
                     let Some(conn) = conns.get_mut(&id) else { break };
                     let was = !conn.shows.is_empty();
+                    let had_carry = conn.shows.contains(&Page::Carry);
                     conn.shows = pages.into_iter().collect();
+                    // A client can select a host before subscribing. An
+                    // intervening open supersedes that unattended request.
+                    if !had_carry && conn.shows.contains(&Page::Carry) && conn.opened != server.carry_opened.load(Ordering::Relaxed) {
+                        conn.comparison = None;
+                    }
                     // (A page shown again is said again, as it stands.)
                     let shows = conn.shows.clone();
                     conn.said.retain(|page, _| shows.contains(page));
@@ -705,18 +882,32 @@ async fn serve(server: Arc<Server>, hub: Arc<RexHub>, id: u64, stream: UnixStrea
                         }
                         _ => {}
                     }
+                    if had_carry && !conn.shows.contains(&Page::Carry) { conn.leaving_carry(&server) } else { None }
+                };
+                if let Some(asked) = release {
+                    carry(asked);
                 }
                 let_go(&server, before, &carry);
                 say_pages(&server, &hub);
             }
             Ok(Ask::Do { id: ask, mut what }) => {
-                let bound = {
+                // Some clients select a host and immediately request an
+                // action, before the first page arrives. Sample its instance
+                // before locking the connection list.
+                let opening_instance = match &what {
+                    Do::ShowAccount { host: Some(key) } | Do::ShowCarry { host: Some(key) } | Do::ShowBackupRestore { host: Some(key) } => {
+                        hub.state.lock().unwrap_or_else(|e| e.into_inner()).hosts.get(key).map_or(0, |h| h.host_instance_id)
+                    }
+                    _ => 0,
+                };
+                let (bound, request) = {
                     let mut conns = server.conns.lock().unwrap_or_else(|e| e.into_inner());
                     let Some(conn) = conns.get_mut(&id) else { break };
-                    conn.pages.bind(&mut what)
+                    let request = matches!(what, Do::ShowCarry { .. }).then_some(CarryRequest::Show { epoch: conn.carry_epoch, instance: opening_instance });
+                    (conn.pages.bind(&mut what, opening_instance), request)
                 };
                 if bound {
-                    carry(Asked { conn: id, id: ask, what });
+                    carry(Asked { conn: id, id: ask, what, carry: request });
                 } else {
                     let (title, why) = crate::asks::account_changed();
                     tell(id, &Tell::Failed { id: ask, title, why });
@@ -727,10 +918,17 @@ async fn serve(server: Arc<Server>, hub: Arc<RexHub>, id: u64, stream: UnixStrea
         }
     }
     let before = of_a_host(&server);
-    if let Some(conn) = server.conns.lock().unwrap_or_else(|e| e.into_inner()).remove(&id)
-        && !conn.shows.is_empty()
-    {
-        server.showing.fetch_sub(1, Ordering::Relaxed);
+    let release = {
+        let mut conns = server.conns.lock().unwrap_or_else(|e| e.into_inner());
+        conns.remove(&id).and_then(|mut conn| {
+            if !conn.shows.is_empty() {
+                server.showing.fetch_sub(1, Ordering::Relaxed);
+            }
+            conn.leaving_carry(&server)
+        })
+    };
+    if let Some(asked) = release {
+        carry(asked);
     }
     let_go(&server, before, &carry);
     writer.abort();
@@ -757,6 +955,132 @@ mod tests {
             return None;
         }
         Some(RexHub::test_offline(|_| {}))
+    }
+
+    #[test]
+    fn only_clients_comparing_a_host_keep_its_agent_settings_open() {
+        use tokio::io::Lines;
+        use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
+
+        struct Peer {
+            input: Lines<BufReader<OwnedReadHalf>>,
+            output: OwnedWriteHalf,
+        }
+
+        impl Peer {
+            async fn next(&mut self) -> Tell {
+                serde_json::from_str(&self.input.next_line().await.unwrap().unwrap()).unwrap()
+            }
+
+            async fn send(&mut self, what: Ask) {
+                let line = serde_json::to_string(&what).unwrap() + "\n";
+                self.output.write_all(line.as_bytes()).await.unwrap();
+            }
+
+            async fn open(&mut self, id: u64, host: Option<&str>) -> Tell {
+                self.send(Ask::Do { id, what: Do::ShowCarry { host: host.map(str::to_owned) } }).await;
+                self.next().await
+            }
+        }
+
+        let Some(hub) = move_fixture() else { return };
+        for key in ["a", "b"] {
+            hub.state.lock().unwrap().hosts.insert(key.to_owned(), HostRuntime::test_connected(key, HashMap::new()));
+        }
+        let server = SERVER.get_or_init(Default::default).clone();
+        hub.rt.block_on(async {
+            tokio::time::timeout(Duration::from_secs(5), async {
+                let (release, mut delayed) = mpsc::unbounded_channel();
+                let connect = |id| {
+                    let (client, socket) = UnixStream::pair().unwrap();
+                    let (input, output) = client.into_split();
+                    let (app, release) = (hub.clone(), release.clone());
+                    let serving = tokio::spawn(serve(
+                        server.clone(),
+                        hub.clone(),
+                        id,
+                        socket,
+                        Arc::new(move |request| {
+                            if request.conn == 0 {
+                                assert!(release.send(request).is_ok());
+                            } else {
+                                request.go(&app);
+                            }
+                        }),
+                    ));
+                    (Peer { input: BufReader::new(input).lines(), output }, serving)
+                };
+                let (mut window, w) = connect(1);
+                let (mut agent, a) = connect(2);
+                assert!(matches!(window.next().await, Tell::Hello { .. }));
+                assert!(matches!(agent.next().await, Tell::Hello { .. }));
+                assert_eq!(agent.open(20, Some("a")).await, Tell::Done { id: 20 });
+                window.send(Ask::Show(vec![Page::Carry])).await;
+                assert!(matches!(window.next().await, Tell::Carry(v) if v["key"] == "a"));
+                assert_eq!(window.open(1, Some("b")).await, Tell::Done { id: 1 });
+                // An agent with no window cannot replace or close the
+                // comparison. The original window can still switch tabs.
+                assert!(matches!(agent.open(2, Some("a")).await, Tell::Failed { id: 2, title, why: None } if !title.is_empty()));
+                let b = crate::carry::selected("b").unwrap();
+                let tab = serde_json::json!({"target":"b","host_instance_id":b,"action":{"tab":1}});
+                window.send(Ask::Do { id: 4, what: Do::Carry(tab) }).await;
+                assert_eq!(window.next().await, Tell::Done { id: 4 });
+                say_pages(&server, &hub);
+                assert!(matches!(window.next().await, Tell::Carry(v) if v["key"] == "b" && v["tab"] == 1));
+
+                // Watching alone cannot veto a switch. Explicitly opening
+                // that host shares it until this viewer lets go.
+                agent.send(Ask::Show(vec![Page::Carry])).await;
+                assert!(matches!(agent.next().await, Tell::Carry(v) if v["key"] == "b"));
+                assert_eq!(window.open(5, Some("a")).await, Tell::Done { id: 5 });
+                // Merely subscribing does not revive the agent's old A.
+                assert_eq!(window.open(21, Some("b")).await, Tell::Done { id: 21 });
+                assert_eq!(agent.open(3, None).await, Tell::Done { id: 3 });
+                assert_eq!(crate::asks::carry_page()["key"], "b");
+                assert_eq!(window.open(22, Some("a")).await, Tell::Done { id: 22 });
+                assert_eq!(agent.open(6, Some("a")).await, Tell::Done { id: 6 });
+                assert!(matches!(agent.open(7, Some("b")).await, Tell::Failed { id: 7, .. }));
+                assert!(matches!(window.open(8, Some("b")).await, Tell::Failed { id: 8, .. }));
+                assert_eq!(agent.open(9, None).await, Tell::Done { id: 9 });
+                assert_eq!(crate::asks::carry_page()["key"], "a");
+                assert_eq!(window.open(10, Some("b")).await, Tell::Done { id: 10 });
+
+                // The last viewer disconnects. A passive subscriber must
+                // neither keep B alive nor dismiss a later agent request.
+                drop(window);
+                w.await.unwrap();
+                let close = delayed.recv().await.unwrap();
+                agent.send(Ask::Show(vec![])).await;
+                assert_eq!(agent.open(11, Some("b")).await, Tell::Done { id: 11 });
+                close.go(&hub);
+                assert_eq!(crate::asks::carry_page()["key"], "b");
+                agent.send(Ask::Show(vec![Page::Carry])).await;
+                assert!(matches!(agent.next().await, Tell::Carry(v) if v["key"] == "b"));
+                agent.send(Ask::Show(vec![])).await;
+                delayed.recv().await.unwrap().go(&hub);
+                assert!(crate::asks::carry_page().is_null());
+
+                // The same saved key can point to a different runtime.
+                // Work selected on the old page cannot reserve the new host.
+                agent.send(Ask::Show(vec![Page::Carry])).await;
+                assert!(matches!(agent.next().await, Tell::Carry(v) if v.is_null()));
+                assert_eq!(agent.open(12, Some("a")).await, Tell::Done { id: 12 });
+                let old = crate::carry::selected("a").unwrap();
+                let fresh = HostRuntime::test_connected("a", HashMap::new());
+                let replacement = fresh.host_instance_id;
+                crate::carry::retire("a", old);
+                hub.state.lock().unwrap().hosts.insert("a".into(), fresh);
+                assert!(!carry_shown("a", replacement));
+                assert_eq!(agent.open(13, Some("a")).await, Tell::Done { id: 13 });
+                assert!(carry_shown("a", replacement));
+                drop(agent);
+                a.await.unwrap();
+                delayed.recv().await.unwrap().go(&hub);
+                assert!(crate::asks::carry_page().is_null());
+            })
+            .await
+            .expect("timed out on the two private Agent Settings connections");
+        });
     }
 
     #[test]
@@ -832,6 +1156,35 @@ mod tests {
                 assert!(queued.try_recv().is_err());
                 write.write_all(b"{\"do\":{\"id\":6,\"what\":{\"carry\":{\"target\":\"beta\",\"action\":{\"tab\":1}}}}}\n").await.unwrap();
                 assert_eq!(queued.recv().await.unwrap(), Do::Carry(json!({"target":"beta","action":{"tab":1}})));
+
+                // Replacing the server under this key must not redirect
+                // either an older keyed request or an explicit old click.
+                for instance in [81, 82] {
+                    say_current(&server, |page| match page {
+                        Page::Carry => Tell::Carry(json!({"key":"beta", "host_instance_id":instance})),
+                        Page::BackupRestore => Tell::BackupRestore(json!({"host_key":"beta", "host_instance_id":instance, "dir":"/src"})),
+                        _ => unreachable!(),
+                    });
+                    assert!(matches!(next(&mut lines).await, Tell::Carry(_) | Tell::BackupRestore(_)));
+                    assert!(matches!(next(&mut lines).await, Tell::Carry(_) | Tell::BackupRestore(_)));
+                }
+                for (id, sent, expected) in [(7, None, 81), (8, Some(81), 81), (9, Some(82), 82)] {
+                    let mut action = json!({"target":"beta","action":"apply"});
+                    if let Some(instance) = sent {
+                        action["host_instance_id"] = instance.into();
+                    }
+                    let request = json!({"do":{"id":id,"what":{"carry":action}}});
+                    write.write_all(format!("{request}\n").as_bytes()).await.unwrap();
+                    assert_eq!(queued.recv().await.unwrap(), Do::Carry(json!({"target":"beta","host_instance_id":expected,"action":"apply"})));
+
+                    let mut target = json!({"host":"beta","dir":"/src"});
+                    if let Some(instance) = sent {
+                        target["host_instance_id"] = instance.into();
+                    }
+                    let request = json!({"do":{"id":id+10,"what":{"backup_restore":{"target":target,"action":{"do":"stop"}}}}});
+                    write.write_all(format!("{request}\n").as_bytes()).await.unwrap();
+                    assert_eq!(queued.recv().await.unwrap(), Do::BackupRestore(json!({"target":{"host":"beta","host_instance_id":expected,"dir":"/src"},"action":{"do":"stop"}})));
+                }
                 drop(write);
                 serving.await.unwrap();
             })
@@ -917,6 +1270,52 @@ mod tests {
                 write.write_all(b"{\"do\":{\"id\":10,\"what\":{\"account\":{\"on_host\":{\"host\":\"beta\",\"action\":\"stop\"}}}}}\n").await.unwrap();
                 assert_eq!(next(&mut lines).await, Tell::Done { id: 10 });
                 assert!(!account::current().unwrap().busy());
+                // Reopen a different machine under exactly the same key.
+                // Old requests with a key alone stay bound to the first
+                // instance seen on this connection.
+                let old = account::current().unwrap().host_instance_id;
+                account::retire("beta", old);
+                let new_host = HostRuntime::test_connected("beta", HashMap::new());
+                let fresh = new_host.host_instance_id;
+                hub.state.lock().unwrap().hosts.insert("beta".into(), new_host);
+                assert!(crate::asks::show_account(&hub, Some("beta")));
+                let worker = account::tests::hold_step(&hub);
+                // A read that saw the account between removal and reopen
+                // finishes after the replacement was sent. It must not
+                // leave an old null page ahead of the next action reply.
+                say_current(&server, |page| match page {
+                    Page::Account => {
+                        say_pages(&server, &hub);
+                        Tell::Account(serde_json::Value::Null)
+                    }
+                    _ => page_now(&hub, page),
+                });
+                assert!(matches!(next(&mut lines).await, Tell::Account(v) if v["shown"]["host_instance_id"] == fresh));
+                for (id, what) in [
+                    (11, serde_json::json!({"repos":{"clone_on":{"host":"beta"}}})),
+                    (12, serde_json::json!({"account":{"on_host":{"host":"beta","action":"stop"}}})),
+                    (13, serde_json::json!({"account":{"on_host":{"host":"beta","host_instance_id":old,"action":"stop"}}})),
+                    (14, serde_json::json!({"account":{"run_on":{"host":"beta","host_instance_id":old,"items":["repos"]}}})),
+                    (15, serde_json::json!({"repos":{"clone_on":{"host":"beta","host_instance_id":fresh}}})),
+                    (16, serde_json::json!({"account":{"on_host":{"host":"beta","host_instance_id":fresh,"action":"stop"}}})),
+                ] {
+                    let line = serde_json::json!({"do":{"id":id,"what":what}});
+                    write.write_all(format!("{line}\n").as_bytes()).await.unwrap();
+                    let reply = next(&mut lines).await;
+                    let shown = account::current().unwrap();
+                    if id < 15 {
+                        assert!(matches!(reply, Tell::Failed { id: got, .. } if got == id));
+                        assert!(shown.doing.is_some() && shown.queue.is_empty());
+                    } else {
+                        assert_eq!(reply, Tell::Done { id });
+                        if id == 15 {
+                            assert_eq!(shown.queue, [Item::Repos]);
+                        } else {
+                            assert!(!shown.busy());
+                        }
+                    }
+                }
+                assert!(worker.await.unwrap_err().is_cancelled());
                 drop(write);
                 serving.await.unwrap();
             })
@@ -929,7 +1328,7 @@ mod tests {
     fn closing_the_move_window_leaves_copy_switch_and_undo_running() {
         use olo_rex_panels::move_panel::MoveDo;
         let Some(hub) = move_fixture() else { return };
-        let dispatch = |what| Asked { conn: 0, id: 0, what }.go(&hub);
+        let dispatch = |what| Asked { conn: 0, id: 0, what, carry: None }.go(&hub);
         assert!(crate::moving::show_demo("copying"));
         dispatch(Do::Move(serde_json::to_value(MoveDo::Cancel).unwrap()));
         assert!(crate::asks::move_page().is_null(), "explicit Cancel must stop the first copy");
@@ -953,13 +1352,13 @@ mod tests {
             assert!(crate::moving::show_demo(stage));
             let before = crate::asks::move_page();
             let what = Do::Move(serde_json::to_value(button).unwrap());
-            Asked { conn: 0, id: 0, what }.go(&hub);
+            Asked { conn: 0, id: 0, what, carry: None }.go(&hub);
             assert_eq!(crate::asks::move_page(), before, "{stage}");
         }
     }
 
     fn move_button(hub: &Arc<RexHub>, button: olo_rex_panels::move_panel::MoveDo) {
-        Asked { conn: 0, id: 0, what: Do::Move(serde_json::to_value(button).unwrap()) }.go(hub);
+        Asked { conn: 0, id: 0, carry: None, what: Do::Move(serde_json::to_value(button).unwrap()) }.go(hub);
     }
 
     fn recover_move(hub: &Arc<RexHub>, done: &[&str]) {
@@ -1046,7 +1445,7 @@ mod tests {
         assert!(matches!(moving::current().map(|mv| mv.stage), Some(Stage::GoingBack)));
         assert!(moving::held_hosts().is_empty());
         // Losing the window and then restarting Rex must not restart the copy.
-        Asked { conn: 0, id: 0, what: held(Page::Move).unwrap() }.go(&hub);
+        Asked { conn: 0, id: 0, carry: None, what: held(Page::Move).unwrap() }.go(&hub);
         assert!(moving::show_demo("choosing"));
         moving::cancel(&hub);
         assert!(moving::resume_unfinished());
@@ -1264,6 +1663,13 @@ mod tests {
                 }
             };
             assert_eq!((shown.key.as_str(), shown.tab), ("far", 0));
+            // Account Copy must leave a subscribed comparison intact.
+            assert!(crate::asks::show_account(&hub, Some("far")));
+            let copy = crate::account::Item::Carry;
+            assert!(crate::account::run_on(&hub, &[copy], "far", shown.host_instance_id));
+            let account = crate::account::current().unwrap();
+            assert_eq!(account.failed(copy), Some(olo_kit::words::tr("Close the agent settings comparison, then try again.")));
+            crate::account::close();
             assert!(client.say(&Ask::Do { id: 15, what: Do::Carry(serde_json::to_value(CarryAsk::Tab(1)).unwrap()) }));
             loop {
                 match next("carry page at tab 1") {

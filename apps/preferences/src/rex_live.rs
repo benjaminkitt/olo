@@ -37,7 +37,7 @@ use std::{collections::HashMap, sync::OnceLock};
 use olo_rex_manage::{Access, Ask, Client, Diagnostics, Do, Hosts, Page, Ports, Tell};
 use olo_rex_panels::{
     account_panel::AccountDo,
-    carry::CarryAsk,
+    carry::{CarryAction, CarryAsk},
     host_panel::HostDo,
     move_panel::MoveDo,
     moving::Move,
@@ -122,8 +122,20 @@ struct Live {
     /// agent settings: asked for again of an app that comes back.
     account_asked: Option<String>,
     account_request: Option<u64>,
+    /// Instance IDs increase within one connection, even if the page
+    /// briefly disappears during replacement. Older Rex clients send zero.
+    account_instance: u64,
+    /// Clone belongs to this account. Edits to the list are shared.
+    clone_request: Option<u64>,
     carry_asked: Option<String>,
+    carry_instance: u64,
+    // While Apply runs, the displayed host can differ from the one requested.
+    carry_request: Option<(u64, String)>,
+    carry_refused: Option<CarryRefusal>,
     backup_restore_asked: Option<String>,
+    restore_instance: u64,
+    // Acknowledgment can arrive before the host clears the question.
+    restore_answered: Option<RestoreTarget>,
     /// The host a move was asked to begin from before any app had said
     /// hello: asked once it has (and never again: a move is begun once).
     move_asked: Option<String>,
@@ -222,11 +234,14 @@ fn asked_pages(live: &Live) -> Vec<Page> {
     pages
 }
 
-/// Says `what` to the app, by an id of this side's own that nothing is
-/// kept for (how it went shows on the page it is of).
+/// Ask Rex to show a page. A refusal can arrive without a new page.
 fn say_do(live: &mut Live, what: Do) {
     live.next += 1;
     let id = live.next;
+    if let Do::ShowCarry { host: Some(key) } = &what {
+        live.carry_request = Some((id, key.clone()));
+        live.carry_refused = None;
+    }
     if otalk() && matches!(what, Do::ShowAccount { .. }) {
         live.account_request = Some(id);
         live.said.remove(&Page::Account);
@@ -291,7 +306,7 @@ fn heard(epoch: u64, tell: Tell) {
                 if protocol >= 4
                     && let Some(host) = live.backup_restore_asked.clone().filter(|_| live.windows.contains(&Page::BackupRestore))
                 {
-                    say_do(&mut live, Do::ShowBackupRestore { host: Some(host) });
+                    send_ask(&mut live, Page::BackupRestore, Do::ShowBackupRestore { host: Some(host) });
                 }
             }
             Tell::Host(said) => {
@@ -307,15 +322,43 @@ fn heard(epoch: u64, tell: Tell) {
             // reply must leave the requested page and its actions alone.
             Tell::Account(said) => {
                 let page = Of::<olo_rex_panels::account::Page>::read(said);
-                if matches!(&page, Of::Said(p) if live.account_asked.as_ref() != Some(&p.shown.key)) {
-                    return;
+                if let Of::Said(p) = &page {
+                    if live.account_asked.as_ref() != Some(&p.shown.key) || p.shown.host_instance_id < live.account_instance {
+                        return;
+                    }
+                    if p.shown.host_instance_id != live.account_instance {
+                        forget_account_actions(&mut live);
+                        live.account_instance = p.shown.host_instance_id;
+                    }
+                } else if matches!(live.account, Of::Said(_)) {
+                    forget_account_actions(&mut live);
                 }
                 live.account = page;
             }
             Tell::Carry(said) => {
                 let page = Of::<olo_rex_panels::carry::Shown>::read(said);
-                if matches!(&page, Of::Said(p) if live.carry_asked.as_ref() != Some(&p.key)) {
-                    return;
+                if let Of::Said(p) = &page {
+                    // The new page can arrive before the acknowledgment.
+                    if live.carry_asked.as_ref() != Some(&p.key) && live.carry_request.as_ref().is_some_and(|(_, key)| key == &p.key) {
+                        select_carry(&mut live, Some(&p.key));
+                    }
+                    if live.carry_asked.as_ref() != Some(&p.key) || p.host_instance_id < live.carry_instance {
+                        return;
+                    }
+                    if p.host_instance_id != live.carry_instance {
+                        forget_page_actions(&mut live, Page::Carry);
+                        live.carry_instance = p.host_instance_id;
+                    }
+                    // A refusal can precede the first progress report.
+                    if p.applying
+                        && let Some(r) = &mut live.carry_refused
+                        && r.why.is_some()
+                        && r.key != p.key
+                    {
+                        r.blocked = true;
+                    }
+                } else if matches!(live.carry, Of::Said(_)) {
+                    forget_page_actions(&mut live, Page::Carry);
                 }
                 live.carry = page;
             }
@@ -324,8 +367,19 @@ fn heard(epoch: u64, tell: Tell) {
             Tell::Move(said) => live.moving = Of::read(said),
             Tell::BackupRestore(said) => {
                 let page = Of::<HostBackupRestorePage>::read(said);
-                if matches!(&page, Of::Said(p) if live.backup_restore_asked.as_ref() != Some(&p.host_key)) {
-                    return;
+                if let Of::Said(p) = &page {
+                    if live.backup_restore_asked.as_ref() != Some(&p.host_key) || p.host_instance_id < live.restore_instance {
+                        return;
+                    }
+                    if p.host_instance_id != live.restore_instance || matches!(&live.backup_restore, Of::Said(old) if old.target() != p.target()) {
+                        forget_page_actions(&mut live, Page::BackupRestore);
+                        live.restore_instance = p.host_instance_id;
+                        live.restore_answered = None;
+                    }
+                } else if matches!(page, Of::Nothing) && matches!(live.backup_restore, Of::Said(_)) {
+                    // Rex retired this page on a live connection. A disconnect
+                    // goes through gone instead and keeps the requested key.
+                    select_restore(&mut live, None);
                 }
                 live.backup_restore = page;
             }
@@ -336,6 +390,19 @@ fn heard(epoch: u64, tell: Tell) {
             // (Taken up: what it did shows on the page. A window that
             // waits on it is told: Add Host closes once its host is
             // taken.)
+            Tell::Done { id } if live.carry_request.as_ref().is_some_and(|(request, _)| *request == id) => {
+                if let Some((_, key)) = live.carry_request.take() {
+                    select_carry(&mut live, Some(&key));
+                }
+            }
+            Tell::Failed { id, title, why } if live.carry_request.as_ref().is_some_and(|(request, _)| *request == id) => {
+                if let Some((_, key)) = live.carry_request.take() {
+                    // Rex still owns the comparison we were looking at.
+                    // A refused switch must not throw away its choices.
+                    let blocked = why.is_some() && matches!(&live.carry, Of::Said(p) if p.key != key && p.applying);
+                    live.carry_refused = Some(CarryRefusal { id, key, title, why, blocked });
+                }
+            }
             Tell::Done { id } if live.account_request == Some(id) => live.account_request = None,
             Tell::Failed { id, title, why } if live.account_request == Some(id) => {
                 live.account_request = None;
@@ -681,10 +748,10 @@ pub fn window_closed(page: Page) {
     }
     match page {
         Page::Account => select_account(&mut live, None),
-        Page::Carry => (live.carry, live.carry_asked) = (Of::Nothing, None),
+        Page::Carry => select_carry(&mut live, None),
         Page::Setup => live.setup = Of::Nothing,
         Page::Move => (live.moving, live.move_asked) = (Of::Nothing, None),
-        Page::BackupRestore => (live.backup_restore, live.backup_restore_asked) = (Of::Nothing, None),
+        Page::BackupRestore => select_restore(&mut live, None),
         _ => {}
     }
     live.said.remove(&page);
@@ -736,6 +803,37 @@ pub fn account() -> Of<olo_rex_panels::account::Page> {
     live().account.clone()
 }
 
+/// Read the page and its connection together. A restarted Rex can
+/// assign the same instance number to another host.
+pub(super) fn displayed_account() -> (u64, Of<olo_rex_panels::account::Page>) {
+    let live = live();
+    (live.epoch, live.account.clone())
+}
+
+fn matches_host(live: &Live, page: Page, key: &str, instance: u64, epoch: u64) -> bool {
+    if live.epoch != epoch {
+        return false;
+    }
+    match page {
+        Page::Account | Page::Repos => matches!(&live.account, Of::Said(p) if p.shown.key == key && p.shown.host_instance_id == instance),
+        Page::Carry => live.carry_request.as_ref().is_none_or(|(_, requested)| requested == key) && matches!(&live.carry, Of::Said(p) if p.key == key && p.host_instance_id == instance),
+        _ => false,
+    }
+}
+
+pub(super) fn showing_account(key: &str, instance: u64, epoch: u64) -> bool {
+    matches_host(&live(), Page::Account, key, instance, epoch)
+}
+
+fn forget_account_actions(live: &mut Live) {
+    live.said.remove(&Page::Account);
+    live.asks.retain(|_, page| *page != Page::Account);
+    if let Some(id) = live.clone_request.take() {
+        live.asks.remove(&id);
+        live.said.remove(&Page::Repos);
+    }
+}
+
 // A refresh keeps the last refusal. A different account cannot
 // inherit the message or any reply that is still on its way.
 fn select_account(live: &mut Live, key: Option<&str>) {
@@ -743,8 +841,8 @@ fn select_account(live: &mut Live, key: Option<&str>) {
         live.account = Of::Nothing;
         live.account_asked = key.map(str::to_owned);
         live.account_request = None;
-        live.said.remove(&Page::Account);
-        live.asks.retain(|_, page| *page != Page::Account);
+        live.account_instance = 0;
+        forget_account_actions(live);
     }
 }
 
@@ -762,9 +860,13 @@ pub fn show_account(key: &str) {
 }
 
 /// What a button of the account's window asks, asked of the app.
-pub fn account_do(what: &AccountDo) {
+pub fn account_do(what: &AccountDo, epoch: u64) {
+    let host = match what {
+        AccountDo::RunOn { host, host_instance_id, .. } | AccountDo::OnHost { host, host_instance_id, .. } => Some((host.as_str(), *host_instance_id, epoch)),
+        _ => None,
+    };
     if let Ok(what) = serde_json::to_value(what) {
-        ask(Page::Account, Do::Account(what));
+        ask_on_host(Page::Account, Do::Account(what), host);
     }
 }
 
@@ -774,47 +876,108 @@ pub fn carry() -> Of<olo_rex_panels::carry::Shown> {
     live().carry.clone()
 }
 
+/// The host and connection that supplied the visible comparison.
+#[derive(Clone, PartialEq, Eq)]
+pub struct CarryTarget {
+    pub key: String,
+    pub host_instance_id: u64,
+    pub epoch: u64,
+}
+
+#[derive(Clone)]
+pub struct CarryRefusal {
+    pub id: u64,
+    key: String,
+    pub title: String,
+    pub why: Option<String>,
+    blocked: bool,
+}
+
+pub fn displayed_carry() -> (u64, Of<olo_rex_panels::carry::Shown>, Option<CarryRefusal>) {
+    let live = live();
+    let mut refused = live.carry_refused.clone();
+    if let Some(r) = &mut refused
+        && r.blocked
+    {
+        // The comparison already shows progress on the current host.
+        // Name the destination next to Try Again, even before it is enabled.
+        let name = live.hosts.as_ref().and_then(|h| h.rows.iter().find(|row| row.key == r.key)).map_or(&r.key, |row| &row.name);
+        r.title = olo_kit::tr!("Compare settings on “{}”", name).into();
+        r.why = None;
+    }
+    (live.epoch, live.carry.clone(), refused)
+}
+
+fn forget_page_actions(live: &mut Live, page: Page) {
+    live.said.remove(&page);
+    live.taken.retain(|p| *p != page);
+    live.asks.retain(|_, p| *p != page);
+}
+
+fn select_carry(live: &mut Live, key: Option<&str>) {
+    if live.carry_asked.as_deref() != key || key.is_none() {
+        live.carry = Of::Nothing;
+        live.carry_asked = key.map(str::to_owned);
+        live.carry_instance = 0;
+        live.carry_request = None;
+        live.carry_refused = None;
+        forget_page_actions(live, Page::Carry);
+    }
+}
+
 /// The host whose agent settings their window compares from now.
 pub fn show_carry(key: &str) {
+    request_carry(&mut live(), key);
+}
+
+/// Retry only the comparison that produced this notice. Never replay Apply.
+pub fn retry_carry(id: u64) {
     let mut live = live();
-    if live.carry_asked.as_deref() != Some(key) {
-        live.carry = Of::Nothing;
+    if !matches!(&live.carry, Of::Said(p) if p.applying)
+        && let Some(refused) = live.carry_refused.take_if(|r| r.id == id)
+    {
+        request_carry(&mut live, &refused.key);
     }
-    live.carry_asked = Some(key.to_owned());
+}
+
+fn request_carry(live: &mut Live, key: &str) {
+    // Apply can already be running when the first progress page is still
+    // on its way. Keep the current page until Rex accepts the switch.
+    if live.demo.is_some() || live.protocol < 3 || live.client.is_none() || !matches!(live.carry, Of::Said(_)) {
+        select_carry(live, Some(key));
+    }
     if live.demo.is_some() {
         live.carry = live.demo_windows.pages.carry.get(&live.demo_windows.carry).cloned().map_or(Of::Nothing, |page| Of::Said(Box::new(page)));
         return;
     }
     if live.protocol >= 3 {
-        say_do(&mut live, Do::ShowCarry { host: Some(key.to_owned()) });
+        say_do(live, Do::ShowCarry { host: Some(key.to_owned()) });
     }
 }
 
-pub fn carry_selected(host: &str) -> bool {
-    matches!(&live().carry, Of::Said(shown) if shown.key == host)
+pub fn carry_selected(host: &CarryTarget) -> bool {
+    matches_host(&live(), Page::Carry, &host.key, host.host_instance_id, host.epoch)
 }
 
 /// What the agent settings' window asks, asked of the app.
-pub fn carry_ask(host: &str, what: &CarryAsk) {
+pub fn carry_ask(host: &CarryTarget, action: CarryAsk) {
     {
         let mut live = live();
         if live.demo.is_some() {
-            // (The made-up page: which tab and which preview show are
-            // the things of it a click changes.)
-            if let Of::Said(shown) = &mut live.carry
-                && shown.key == host
+            if matches_host(&live, Page::Carry, &host.key, host.host_instance_id, host.epoch)
+                && let Of::Said(shown) = &mut live.carry
             {
-                match what {
-                    CarryAsk::Tab(tab) => shown.tab = *tab,
-                    CarryAsk::SetPreviewResult(result) => shown.preview_result = *result,
+                match action {
+                    CarryAsk::Tab(tab) => shown.tab = tab,
+                    CarryAsk::SetPreviewResult(result) => shown.preview_result = result,
                     _ => {}
                 }
             }
             return;
         }
     }
-    if let Ok(what) = serde_json::to_value(PageAction { target: host, action: what }) {
-        ask(Page::Carry, Do::Carry(what));
+    if let Ok(what) = serde_json::to_value(CarryAction { target: host.key.clone(), host_instance_id: host.host_instance_id, action }) {
+        ask_on_host(Page::Carry, Do::Carry(what), Some((&host.key, host.host_instance_id, host.epoch)));
     }
 }
 
@@ -824,7 +987,7 @@ pub fn repos() -> Of<olo_rex_panels::repos_panel::Page> {
 }
 
 /// What the repositories' window asks, asked of the app.
-pub fn repos_ask(what: &ReposAsk) {
+pub fn repos_ask(what: &ReposAsk, epoch: u64) {
     {
         let mut live = live();
         if live.demo.is_some() {
@@ -834,8 +997,11 @@ pub fn repos_ask(what: &ReposAsk) {
             return;
         }
     }
-    if let Ok(what) = serde_json::to_value(what) {
-        ask(Page::Repos, Do::Repos(what));
+    if let Ok(value) = serde_json::to_value(what) {
+        match what {
+            ReposAsk::CloneOn { host, host_instance_id } => ask_on_host(Page::Repos, Do::Repos(value), Some((host, *host_instance_id, epoch))),
+            _ => ask(Page::Repos, Do::Repos(value)),
+        }
     }
 }
 
@@ -913,55 +1079,88 @@ pub fn backup_restore() -> Of<HostBackupRestorePage> {
     live().backup_restore.clone()
 }
 
+pub fn displayed_restore() -> (u64, Of<HostBackupRestorePage>) {
+    let live = live();
+    (live.epoch, live.backup_restore.clone())
+}
+
+fn select_restore(live: &mut Live, key: Option<&str>) {
+    if live.backup_restore_asked.as_deref() != key || key.is_none() {
+        live.backup_restore = Of::Nothing;
+        live.backup_restore_asked = key.map(str::to_owned);
+        live.restore_instance = 0;
+        live.restore_answered = None;
+        forget_page_actions(live, Page::BackupRestore);
+    }
+}
+
 /// Ask the app to open/focus the Host Restore session for `key`.
 pub fn show_backup_restore(key: &str) {
     let mut live = live();
-    if live.backup_restore_asked.as_deref() != Some(key) {
-        live.backup_restore = Of::Nothing;
-    }
-    live.backup_restore_asked = Some(key.to_owned());
+    select_restore(&mut live, Some(key));
     if live.demo.is_some() {
         live.backup_restore = live.demo_backup_restore.clone().map_or(Of::Nothing, |p| Of::Said(Box::new(p)));
         return;
     }
     if live.protocol >= 4 {
-        say_do(&mut live, Do::ShowBackupRestore { host: Some(key.to_owned()) });
+        forget_page_actions(&mut live, Page::BackupRestore);
+        send_ask(&mut live, Page::BackupRestore, Do::ShowBackupRestore { host: Some(key.to_owned()) });
     }
 }
 
-pub fn restore_selected(target: &RestoreTarget) -> bool {
-    matches!(&live().backup_restore, Of::Said(page) if &page.target() == target)
+pub(super) fn restore_needs_host() -> bool {
+    let live = live();
+    live.backup_restore_asked.is_none() || matches!(live.said.get(&Page::BackupRestore), Some(Said::Problem(..)))
 }
 
-/// Send an action from Preferences' Host Restore window to Olo Rex Client.
-pub fn backup_restore_do(target: &RestoreTarget, what: &BackupRestoreDo) {
-    {
-        let mut live = live();
-        if live.demo.is_some() {
-            if let Of::Said(page) = &mut live.backup_restore
-                && &page.target() == target
-            {
-                match what {
-                    BackupRestoreDo::SelectSnapshot { id } => {
-                        page.selected_snapshot = Some(id.clone());
-                    }
-                    BackupRestoreDo::ListDir { path } => {
-                        page.dir = path.clone();
-                    }
-                    BackupRestoreDo::Up => {
-                        let parent = std::path::Path::new(&page.dir).parent().map(|p| p.display().to_string()).unwrap_or_else(|| "/".into());
-                        page.dir = parent;
-                    }
-                    BackupRestoreDo::CancelConfirm => page.confirm_replace = None,
-                    _ => {}
+fn matches_restore(live: &Live, epoch: u64, target: &RestoreTarget) -> bool {
+    live.epoch == epoch && matches!(&live.backup_restore, Of::Said(page) if &page.target() == target)
+}
+
+fn unanswered(live: &Live, target: &RestoreTarget) -> bool {
+    target.question.is_some() && live.restore_answered.as_ref() != Some(target)
+}
+
+pub(super) fn restore_pending(epoch: u64, target: &RestoreTarget) -> bool {
+    let live = live();
+    matches_restore(&live, epoch, target) && unanswered(&live, target)
+}
+
+/// Send an action only while the window still shows the reviewed host,
+/// snapshot, directory and question on the same connection.
+pub fn backup_restore_do(epoch: u64, target: &RestoreTarget, what: &BackupRestoreDo) -> bool {
+    let Ok(value) = serde_json::to_value(PageAction { target, action: what }) else { return false };
+    let mut live = live();
+    // Rex can refuse a reply while the page still shows the question.
+    // Stop and navigation remain available on the same host and snapshot.
+    let answering = matches!(what, BackupRestoreDo::ConfirmRestore { .. } | BackupRestoreDo::CancelConfirm);
+    if !matches_restore(&live, epoch, target) || answering && !unanswered(&live, target) {
+        return false;
+    }
+    if live.demo.is_some() {
+        if let Of::Said(page) = &mut live.backup_restore {
+            match what {
+                BackupRestoreDo::SelectSnapshot { id } => {
+                    page.selected_snapshot = Some(id.clone());
                 }
+                BackupRestoreDo::ListDir { path } => {
+                    page.dir = path.clone();
+                }
+                BackupRestoreDo::Up => {
+                    let parent = std::path::Path::new(&page.dir).parent().map(|p| p.display().to_string()).unwrap_or_else(|| "/".into());
+                    page.dir = parent;
+                }
+                BackupRestoreDo::CancelConfirm => page.confirm_replace = None,
+                _ => {}
             }
-            return;
         }
+    } else {
+        if answering {
+            live.restore_answered = Some(target.clone());
+        }
+        send_ask(&mut live, Page::BackupRestore, Do::BackupRestore(value));
     }
-    if let Ok(what) = serde_json::to_value(PageAction { target, action: what }) {
-        ask(Page::BackupRestore, Do::BackupRestore(what));
-    }
+    true
 }
 
 /// Whether the app that answers is one from before a host's own pages
@@ -975,16 +1174,29 @@ pub fn from_before_host_pages() -> bool {
 /// Asks the app for `what`, from `page`: what was last said of something
 /// asked there goes, and how this goes is [`said`] of that page.
 pub fn ask(page: Page, what: Do) {
+    ask_on_host(page, what, None);
+}
+
+fn ask_on_host(page: Page, what: Do, host: Option<(&str, u64, u64)>) {
     let mut live = live();
-    if live.demo.is_some() {
+    // The selection can change before the window handles a click.
+    // Check it under the lock that assigns a reply to the visible page.
+    if live.demo.is_some() || host.is_some_and(|(key, instance, epoch)| !matches_host(&live, page, key, instance, epoch)) {
         return;
     }
+    let id = send_ask(&mut live, page, what);
+    if page == Page::Repos {
+        live.clone_request = host.map(|_| id);
+    }
+}
+
+fn send_ask(live: &mut Live, page: Page, what: Do) -> u64 {
     live.next += 1;
     let id = live.next;
     live.said.remove(&page);
     live.taken.retain(|taken| *taken != page);
-    if page == Page::Account {
-        live.asks.retain(|_, previous| *previous != Page::Account);
+    if matches!(page, Page::Account | Page::Repos) {
+        live.asks.retain(|_, previous| *previous != page);
     }
     if live.asks.len() >= 64 {
         let oldest = live.asks.keys().copied().min();
@@ -997,6 +1209,7 @@ pub fn ask(page: Page, what: Do) {
     if !sent {
         live.said.insert(page, Said::Problem(disconnected(), None));
     }
+    id
 }
 
 /// The last word of what was asked from `page`, if the app said one.
@@ -1528,6 +1741,7 @@ fn enrich_demo_backups(hosts: &mut HashMap<String, HostPage>, restore: &mut Opti
 
     *restore = Some(HostBackupRestorePage {
         host_key: "dev-box".into(),
+        host_instance_id: 0,
         host_name: "dev-box".into(),
         home: "/home/dev".into(),
         selected_snapshot: snapshots.first().map(|s| s.id.clone()),
@@ -1594,7 +1808,9 @@ mod tests {
         private.set_nonblocking(true).unwrap();
         window_open(Page::Account);
         window_open(Page::Setup);
+        window_open(Page::BackupRestore);
         show_account("work:lab");
+        show_backup_restore("work:lab");
 
         let next = |peer: &mut BufReader<UnixStream>| {
             let mut line = String::new();
@@ -1616,13 +1832,17 @@ mod tests {
             loop {
                 let Ask::Show(pages) = next(&mut peer) else { panic!("expected page subscription") };
                 if !pages.is_empty() {
-                    assert_eq!(pages, [Page::Account, Page::Setup]);
+                    assert_eq!(pages, [Page::Account, Page::Setup, Page::BackupRestore]);
                     break;
                 }
             }
             assert!(matches!(next(&mut peer),Ask::Do{what:Do::ShowAccount{host:Some(host)},..} if host=="work:lab"));
+            let Ask::Do { id: restore_id, what: Do::ShowBackupRestore { host: Some(host) } } = next(&mut peer) else { panic!("missing Restore request") };
+            assert_eq!(host, "work:lab");
             assert_eq!(standalone.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
             if attempt == 1 {
+                let failure = Tell::Failed { id: restore_id, title: "No such host".into(), why: None };
+                writeln!(peer.get_mut(), "{}", serde_json::to_string(&failure).unwrap()).unwrap();
                 show_account("missing");
                 let Ask::Do { id, what: Do::ShowAccount { host: Some(host) } } = next(&mut peer) else { panic!("expected an account request") };
                 assert_eq!(host, "missing");
@@ -1634,6 +1854,7 @@ mod tests {
                 }
                 assert!(matches!(said(Page::Account), Some(Said::Problem(title, _)) if title == "No such host"));
                 assert!(matches!(account(), Of::Nothing));
+                assert!(matches!(said(Page::BackupRestore), Some(Said::Problem(title, _)) if title == "No such host"));
 
                 // The same saved ID can now refer to a different machine.
                 // Drive the inspector through the private connection above.
@@ -1683,6 +1904,7 @@ mod tests {
                 assert_eq!(panel.inspector(&saved), Some((0, "Renamed".into(), crate::rex::SECTIONS.len())));
                 show_host(None, None);
                 assert!(matches!(next(&mut peer), Ask::Do { what: Do::ShowHost { host: None, .. }, .. }), "a duplicate request was queued");
+                window_closed(Page::BackupRestore);
                 window_closed(Page::Setup);
                 window_closed(Page::Account);
                 assert!(saved_account().is_none());
@@ -1825,10 +2047,197 @@ mod tests {
     }
 
     #[test]
+    fn applying_agent_settings_stays_with_the_host_that_was_compared() {
+        use super::*;
+        use crate::rex_windows::{CarryMsg, CarryWindow, carry_options};
+        use olo_kit::{lint, point, px};
+
+        let Some((_lint, client, mut next)) = private_rex_window() else { return };
+        made_up_state(Page::Carry, "plain");
+        let window = olo_kit::open_window(carry_options(), |cx| CarryWindow::of("dev-box", cx));
+        lint::settle(&window);
+        let Of::Said(page) = carry() else { panic!("expected Agent Settings") };
+        let epoch = {
+            let mut live = live();
+            assert_eq!(live.demo.take(), Some(true));
+            live.client = Some(client);
+            live.epoch
+        };
+        let snapshot = |instance| {
+            let mut shown = page.clone();
+            shown.host_instance_id = instance;
+            Tell::Carry(serde_json::to_value(shown).unwrap())
+        };
+        let press = |label: &'static str, replacement: Option<(u64, Tell)>| {
+            window.messenger().send(CarryMsg::Changed);
+            let nodes = settled_nodes(&window);
+            let button = nodes.iter().find(|n| n.role == "Button" && n.enabled && !n.offscreen && n.name.as_deref() == Some(label)).expect(label);
+            let at = point(px(button.x + button.width / 2.), px(button.y + button.height / 2.));
+            lint::drawn(&window, move |cx| {
+                cx.click_at(at);
+                // The click waits for this turn of the window's looper to end.
+                if let Some((epoch, page)) = replacement {
+                    live().epoch = epoch;
+                    heard(epoch, page);
+                }
+            });
+            lint::settle(&window);
+        };
+        let mut expect = |instance, action| {
+            let Ask::Do { id, what: Do::Carry(value) } = next() else { panic!("expected a Carry action") };
+            assert_eq!(serde_json::from_value::<CarryAction>(value).unwrap(), CarryAction { target: "dev-box".into(), host_instance_id: instance, action });
+            id
+        };
+
+        heard(epoch, snapshot(41));
+        press("Apply", None);
+        let previous = expect(41, CarryAsk::Apply);
+        press("Apply", Some((epoch, snapshot(42))));
+        heard(epoch, Tell::Failed { id: previous, title: "Old comparison".into(), why: None });
+        assert_eq!(said(Page::Carry), None);
+        heard(epoch, snapshot(41));
+        // A stale Apply would reach the private peer before Check Again.
+        press("Check Again", None);
+        expect(42, CarryAsk::Check);
+        press("Apply", None);
+        expect(42, CarryAsk::Apply);
+
+        // A new Rex process can reuse both the saved key and instance.
+        press("Apply", Some((epoch + 1, snapshot(42))));
+        press("Check Again", None);
+        expect(42, CarryAsk::Check);
+        window.close();
+    }
+
+    #[test]
+    fn a_refused_switch_keeps_the_active_write_and_retries_only_the_comparison() {
+        use super::*;
+        use crate::rex_windows::{CarryMsg, CarryWindow, carry_options};
+        use olo_kit::{lint, point, px};
+
+        let Some((_lint, client, mut next)) = private_rex_window() else { return };
+        made_up_state(Page::Carry, "plain");
+        let window = olo_kit::open_window(carry_options(), |cx| CarryWindow::of("dev-box", cx));
+        lint::settle(&window);
+        let Of::Said(page) = carry() else { panic!("expected Agent Settings") };
+        let epoch = {
+            let mut live = live();
+            assert_eq!(live.demo.take(), Some(true));
+            live.client = Some(client);
+            live.protocol = 4;
+            live.epoch
+        };
+        let controls = || {
+            window.messenger().send(CarryMsg::Changed);
+            settled_nodes(&window)
+        };
+        let publish = |key: &str, applying| {
+            let mut shown = page.clone();
+            shown.host_instance_id = if key == "dev-box" { 41 } else { 42 };
+            shown.key = key.into();
+            shown.name = key.into();
+            shown.applying = applying;
+            heard(epoch, Tell::Carry(serde_json::to_value(shown).unwrap()));
+        };
+        // Click Apply and switch immediately, before Rex acknowledges
+        // either command or reports that it started writing.
+        publish("dev-box", false);
+        let nodes = controls();
+        let apply = nodes.iter().find(|n| n.role == "Button" && n.enabled && !n.offscreen && n.name.as_deref() == Some("Apply")).expect("Apply");
+        let at = point(px(apply.x + apply.width / 2.), px(apply.y + apply.height / 2.));
+        lint::drawn(&window, move |cx| cx.click_at(at));
+        lint::settle(&window);
+        show_carry("build");
+        let Ask::Do { id: write, what: Do::Carry(value) } = next() else { panic!("expected Apply") };
+        assert_eq!(serde_json::from_value::<CarryAction>(value).unwrap(), CarryAction { target: "dev-box".into(), host_instance_id: 41, action: CarryAsk::Apply });
+        let mut comparison = |key: &str| {
+            let Ask::Do { id, what: Do::ShowCarry { host } } = next() else { panic!("expected a comparison, never another Apply") };
+            assert_eq!(host.as_deref(), Some(key));
+            id
+        };
+        let request = comparison("build");
+        // A queued click from the old page cannot send a second Apply.
+        carry_ask(&CarryTarget { key: "dev-box".into(), host_instance_id: 41, epoch }, CarryAsk::Apply);
+        heard(epoch, Tell::Done { id: write });
+        let wait = "Applying… Wait for it to finish, then try again.";
+        heard(epoch, Tell::Failed { id: request, title: "Agent Settings on “dev-box”".into(), why: Some(wait.into()) });
+        publish("dev-box", true);
+        let nodes = controls();
+        assert_eq!(nodes.iter().filter(|n| !n.offscreen && n.name.as_deref() == Some("Applying settings…")).count(), 1);
+        assert!(nodes.iter().any(|n| !n.offscreen && n.name.as_deref().is_some_and(|name| name.starts_with("Compare settings on “"))));
+        assert!(nodes.iter().any(|n| n.role == "Button" && !n.enabled && !n.offscreen && n.name.as_deref() == Some("Try Again")));
+
+        publish("dev-box", false);
+        let nodes = controls();
+        assert!(!nodes.iter().any(|n| n.name.as_deref() == Some(wait)));
+        let retry = nodes.iter().find(|n| n.role == "Button" && n.enabled && !n.offscreen && n.name.as_deref() == Some("Try Again")).expect("retry after Apply");
+        let at = point(px(retry.x + retry.width / 2.), px(retry.y + retry.height / 2.));
+        lint::drawn(&window, move |cx| cx.click_at(at));
+        lint::settle(&window);
+        let retry = comparison("build");
+        publish("build", false);
+        heard(epoch, Tell::Done { id: retry });
+        assert!(matches!(carry(), Of::Said(p) if p.key == "build"));
+        assert!(!controls().iter().any(|n| n.name.as_deref() == Some("Try Again")));
+
+        // A write can finish before Rex receives the request. Accept
+        // either reply order without leaving the old settings on screen.
+        for (key, next_host, page_first) in [("build", "dev-box", false), ("dev-box", "build", true)] {
+            publish(key, true);
+            show_carry(next_host);
+            let id = comparison(next_host);
+            if page_first {
+                publish(next_host, false);
+            }
+            heard(epoch, Tell::Done { id });
+            if !page_first {
+                publish(next_host, false);
+            }
+            assert!(matches!(carry(), Of::Said(p) if p.key == next_host));
+        }
+
+        // Another client can already be applying when this window opens.
+        show_carry("first");
+        let superseded = comparison("first");
+        show_carry("second");
+        let current = comparison("second");
+        heard(epoch, Tell::Failed { id: current, title: "Server busy".into(), why: None });
+        heard(epoch, Tell::Failed { id: superseded, title: "Earlier request".into(), why: None });
+        let nodes = controls();
+        assert!(nodes.iter().any(|n| !n.offscreen && n.name.as_deref() == Some("Server busy")));
+        assert!(nodes.iter().any(|n| n.role == "Button" && n.enabled && !n.offscreen && n.name.as_deref() == Some("Try Again")));
+        let button = nodes.iter().find(|n| n.role == "Button" && n.enabled && n.name.as_deref() == Some("Check Again")).expect("the previous comparison remains usable");
+        let at = point(px(button.x + button.width / 2.), px(button.y + button.height / 2.));
+        lint::drawn(&window, move |cx| cx.click_at(at));
+        lint::settle(&window);
+        let Ask::Do { what: Do::Carry(value), .. } = next() else { panic!("expected Check Again") };
+        assert_eq!(serde_json::from_value::<CarryAction>(value).unwrap(), CarryAction { target: "build".into(), host_instance_id: 42, action: CarryAsk::Check });
+        window.close();
+    }
+
+    fn answer_restore(window: &olo_kit::WindowHandle<crate::rex_windows::BackupRestoreWindow>, label: &'static str) {
+        use olo_kit::{lint, point, px};
+
+        let pressed = olo_kit::ask_windows_with(std::time::Duration::from_secs(5), move |cx, tx| {
+            cx.flush_then(move |cx| {
+                let nodes = olo_kit::agent::tree(cx).nodes;
+                if nodes.iter().any(|n| n.role == "Button" && n.name.as_deref() == Some("Keep Both"))
+                    && let Some(b) = nodes.iter().find(|n| n.role == "Button" && n.name.as_deref() == Some(label))
+                {
+                    cx.click_at(point(px(b.x + b.width / 2.0), px(b.y + b.height / 2.0)));
+                    let _ = tx.send(());
+                }
+            });
+        });
+        assert_eq!(pressed.len(), 1, "expected one Restore alert");
+        lint::settle(window);
+    }
+
+    #[test]
     fn a_stale_window_answer_cannot_dismiss_another_hosts_restore_question() {
         use super::*;
         use crate::rex_windows::{BackupRestoreMsg, BackupRestoreWindow, backup_restore_options};
-        use olo_kit::{lint, point, px};
+        use olo_kit::lint;
         use olo_rex_panels::records::RestoreConfirm;
 
         let Some(_lint) = window_in_demo() else { return };
@@ -1840,19 +2249,7 @@ mod tests {
         let window = olo_kit::open_window(backup_restore_options(), |cx| BackupRestoreWindow::of("dev-box", cx));
         lint::settle(&window);
         let cancel = || {
-            let pressed = olo_kit::ask_windows_with(std::time::Duration::from_secs(5), |cx, tx| {
-                cx.flush_then(move |cx| {
-                    let nodes = olo_kit::agent::tree(cx).nodes;
-                    if nodes.iter().any(|n| n.role == "Button" && n.name.as_deref() == Some("Keep Both"))
-                        && let Some(b) = nodes.iter().find(|n| n.role == "Button" && n.name.as_deref() == Some("Cancel"))
-                    {
-                        cx.click_at(point(px(b.x + b.width / 2.0), px(b.y + b.height / 2.0)));
-                        let _ = tx.send(());
-                    }
-                });
-            });
-            assert_eq!(pressed.len(), 1, "expected one Restore alert");
-            lint::settle(&window);
+            answer_restore(&window, "Cancel");
             let Of::Said(page) = backup_restore() else { panic!("missing Restore page") };
             assert_eq!(page.host_key, "build");
             page.confirm_replace.is_some()
@@ -1870,6 +2267,112 @@ mod tests {
         window.messenger().send(BackupRestoreMsg::Changed);
         lint::settle(&window);
         assert!(!cancel(), "Cancel ignored the current host's question");
+    }
+
+    #[test]
+    fn restore_answers_stay_with_the_reviewed_host_even_when_the_question_repeats() {
+        use super::*;
+        use crate::rex_windows::{BackupRestoreMsg, BackupRestoreWindow, backup_restore_options};
+        use olo_kit::lint;
+        use olo_rex_panels::records::RestoreConfirm;
+
+        let Some((_lint, client, mut next)) = private_rex_window() else { return };
+        {
+            let mut live = live();
+            let page = live.demo_backup_restore.as_mut().unwrap();
+            page.confirm_replace = Some(RestoreConfirm { question: "1".into(), snapshot_id: page.selected_snapshot.clone().unwrap(), existing: vec!["notes.md".into()], ..Default::default() });
+        }
+        let window = olo_kit::open_window(backup_restore_options(), |cx| BackupRestoreWindow::of("dev-box", cx));
+        let changed = || {
+            window.messenger().send(BackupRestoreMsg::Changed);
+            lint::settle(&window);
+        };
+        changed();
+        let Of::Said(page) = backup_restore() else { panic!("expected Restore") };
+        let epoch = {
+            let mut live = live();
+            assert_eq!(live.demo.take(), Some(true));
+            live.client = Some(client);
+            live.epoch
+        };
+        let snapshot = |instance| {
+            let mut shown = page.clone();
+            shown.host_instance_id = instance;
+            Tell::BackupRestore(serde_json::to_value(shown).unwrap())
+        };
+        let mut expect = |instance, action| {
+            let Ask::Do { id, what: Do::BackupRestore(value) } = next() else { panic!("expected Restore") };
+            assert_eq!(value["target"].get("host_instance_id").is_some(), instance != 0);
+            let reply: PageAction<RestoreTarget, BackupRestoreDo> = serde_json::from_value(value).unwrap();
+            assert_eq!(reply.target, RestoreTarget { host_instance_id: instance, ..page.target() });
+            assert_eq!(reply.action, action);
+            id
+        };
+        let answered = |epoch, feedback| {
+            // A redraw before the new page arrives must not repeat the alert.
+            heard(epoch, feedback);
+            changed();
+            let prompts = olo_kit::ask_windows_with(std::time::Duration::from_secs(5), |cx, tx| {
+                cx.flush_then(move |cx| {
+                    if olo_kit::agent::tree(cx).nodes.iter().any(|n| n.role == "Button" && n.name.as_deref() == Some("Keep Both")) {
+                        let _ = tx.send(());
+                    }
+                });
+            });
+            assert!(prompts.is_empty(), "the answered question reopened before Rex cleared it");
+        };
+
+        // A peer that omits the instance still gets its original target.
+        heard(epoch, snapshot(0));
+        answer_restore(&window, "Cancel");
+        answered(epoch, Tell::Done { id: expect(0, BackupRestoreDo::CancelConfirm) });
+        assert!(backup_restore_do(epoch, &page.target(), &BackupRestoreDo::Up));
+        expect(0, BackupRestoreDo::Up);
+
+        // Only the server behind the key changes. Even the question ID
+        // and the names of the files being replaced are identical.
+        heard(epoch, snapshot(41));
+        changed();
+        heard(epoch, snapshot(42));
+        answer_restore(&window, "Cancel");
+        heard(epoch, snapshot(41));
+        changed();
+
+        // Rex can restart and reuse the host instance and question ID.
+        live().epoch = epoch + 1;
+        heard(epoch + 1, snapshot(42));
+        answer_restore(&window, "Cancel");
+        changed();
+        // The host began another restore while the question was open.
+        // Rex rejects this answer but the watch still shows the same target.
+        let mut busy = page.clone();
+        busy.host_instance_id = 42;
+        busy.restoring = true;
+        heard(epoch + 1, Tell::BackupRestore(serde_json::to_value(&busy).unwrap()));
+        answer_restore(&window, "Keep Both");
+        let id = expect(42, BackupRestoreDo::ConfirmRestore { keep_both: true });
+        answered(epoch + 1, Tell::Failed { id, title: "Busy".into(), why: None });
+        assert!(!backup_restore_do(epoch + 1, &busy.target(), &BackupRestoreDo::ConfirmRestore { keep_both: false }));
+        assert!(backup_restore_do(epoch + 1, &busy.target(), &BackupRestoreDo::Stop));
+        expect(42, BackupRestoreDo::Stop);
+
+        // Removing the host retires this window's selection. Even a
+        // replacement using the same key requires an explicit choice.
+        heard(epoch + 1, Tell::BackupRestore(serde_json::Value::Null));
+        heard(epoch + 1, snapshot(43));
+        changed();
+        assert!(settled_nodes(&window).iter().any(|n| !n.offscreen && n.name.as_deref() == Some("The host or its connection changed. Choose the host again.")));
+        live().protocol = 4;
+        show_backup_restore(&page.host_key);
+        assert!(matches!(next(), Ask::Do { what: Do::ShowBackupRestore { host: Some(host) }, .. } if host == page.host_key));
+        heard(epoch + 1, snapshot(43));
+        changed();
+        answer_restore(&window, "Cancel");
+        let Ask::Do { what: Do::BackupRestore(value), .. } = next() else { panic!("expected a fresh Cancel") };
+        let reply: PageAction<RestoreTarget, BackupRestoreDo> = serde_json::from_value(value).unwrap();
+        assert_eq!(reply.target.host_instance_id, 43);
+        assert_eq!(reply.action, BackupRestoreDo::CancelConfirm);
+        window.close();
     }
 
     fn private_rex_window() -> Option<(olo_kit::lint::Lint, super::Client, impl FnMut() -> super::Ask)> {
@@ -1939,7 +2442,7 @@ mod tests {
         let mut submit = || {
             lint::drawn(&window, move |cx| cx.headless_click(at)).recv_timeout(lint::DRAWN_GUARD).unwrap();
             let Ask::Do { id, what: Do::Account(value) } = next() else { panic!("expected Account") };
-            assert!(matches!(serde_json::from_value(value), Ok(AccountDo::RunOn { host, items }) if host == "dev-box" && !items.is_empty()));
+            assert!(matches!(serde_json::from_value(value), Ok(AccountDo::RunOn { host, host_instance_id: 0, items }) if host == "dev-box" && !items.is_empty()));
             id
         };
         let visible = |message: &'static str| {
@@ -1960,11 +2463,125 @@ mod tests {
         assert!(visible(OTHER_RELEASE));
 
         let pending = submit();
-        show_account("other");
-        page.shown.key = "other".into();
-        heard(epoch, Tell::Account(serde_json::to_value(page).unwrap()));
+        let nodes = settled_nodes(&window);
+        let check = nodes.iter().find(|n| n.role == "Button" && n.enabled && n.name.as_deref() == Some("Check Again")).unwrap();
+        let point = point(px(check.x + check.width / 2.), px(check.y + check.height / 2.));
+        // The old buttons are still on screen when a second account
+        // with the same display name arrives. Queue Check before redraw.
+        let queued = lint::drawn(&window, move |cx| {
+            let queued = cx.headless_click(point);
+            show_account("other");
+            page.shown.key = "other".into();
+            heard(epoch, Tell::Account(serde_json::to_value(page).unwrap()));
+            queued
+        });
+        queued.recv_timeout(lint::DRAWN_GUARD).unwrap();
         heard(epoch, Tell::Failed { id: pending, title: CHANGED.into(), why: None });
         assert!(!visible(CHANGED) && !visible(OTHER_RELEASE));
+
+        // Neither the old Check nor a Clone from the old page may
+        // consume the new account's next reply.
+        repos_ask(&ReposAsk::CloneOn { host: "dev-box".into(), host_instance_id: 0 }, epoch);
+        let at = setup();
+        lint::drawn(&window, move |cx| cx.headless_click(at)).recv_timeout(lint::DRAWN_GUARD).unwrap();
+        let Ask::Do { id, what: Do::Account(value) } = next() else { panic!("expected Set Up on the second host") };
+        assert!(matches!(serde_json::from_value(value), Ok(AccountDo::RunOn { host, .. }) if host == "other"));
+        heard(epoch, Tell::Failed { id, title: CHANGED.into(), why: None });
+        assert!(visible(CHANGED));
+        window.close();
+    }
+
+    #[test]
+    fn a_replaced_account_keeps_its_own_stop_and_clone_replies() {
+        use super::*;
+        use crate::rex_windows::{AccountMsg, AccountWindow, account_options};
+        use olo_kit::{lint, point, px};
+        use olo_rex_panels::account_panel::AccountAction;
+
+        let Some((_lint, client, mut next)) = private_rex_window() else { return };
+        set_profile(olo_rex_manage::Profile::Otalk(71));
+        made_up_state(Page::Account, "doing");
+        let window = olo_kit::open_window(account_options(), |cx| AccountWindow::of("dev-box", cx));
+        lint::settle(&window);
+        let Of::Said(page) = account() else { panic!("expected the demo account") };
+        let epoch = {
+            let mut live = live();
+            assert_eq!(live.demo.take(), Some(true));
+            live.client = Some(client);
+            live.epoch
+        };
+        let snapshot = |instance| {
+            let mut shown = page.clone();
+            shown.shown.host_instance_id = instance;
+            Tell::Account(serde_json::to_value(shown).unwrap())
+        };
+        let controls = || {
+            window.messenger().send(AccountMsg::Changed);
+            settled_nodes(&window)
+        };
+        let stop = || {
+            let nodes = controls();
+            let button = nodes.iter().find(|n| n.role == "Button" && n.enabled && !n.offscreen && n.name.as_deref() == Some("Stop")).expect("Stop");
+            point(px(button.x + button.width / 2.), px(button.y + button.height / 2.))
+        };
+        let mut submit = |instance, epoch| {
+            let at = stop();
+            lint::drawn(&window, move |cx| cx.headless_click(at)).recv_timeout(lint::DRAWN_GUARD).unwrap();
+            let Ask::Do { id, what: Do::Account(value) } = next() else { panic!("expected Stop") };
+            let action = AccountDo::OnHost { host: "dev-box".into(), host_instance_id: instance, action: AccountAction::Stop };
+            assert_eq!(serde_json::from_value::<AccountDo>(value).unwrap(), action);
+            repos_ask(&ReposAsk::CloneOn { host: "dev-box".into(), host_instance_id: instance }, epoch);
+            let Ask::Do { id: clone, what: Do::Repos(value) } = next() else { panic!("expected Clone") };
+            assert_eq!(serde_json::from_value::<ReposAsk>(value).unwrap(), ReposAsk::CloneOn { host: "dev-box".into(), host_instance_id: instance });
+            (id, clone)
+        };
+
+        heard(epoch, snapshot(41));
+        let (old_stop, old_clone) = submit(41, epoch);
+        // The same saved key now points to a replacement. Deliver its
+        // page while a click on the old Stop is still queued.
+        let at = stop();
+        let replacement = snapshot(42);
+        let queued = lint::drawn(&window, move |cx| {
+            let queued = cx.headless_click(at);
+            heard(epoch, replacement);
+            queued
+        });
+        queued.recv_timeout(lint::DRAWN_GUARD).unwrap();
+        repos_ask(&ReposAsk::CloneOn { host: "dev-box".into(), host_instance_id: 41 }, epoch);
+        let refuse = |id, message: &str| heard(epoch, Tell::Failed { id, title: message.into(), why: None });
+        refuse(old_stop, "Old stop");
+        refuse(old_clone, "Old clone");
+        assert!(!controls().iter().any(|n| n.name.as_deref() == Some("Old stop")));
+        assert_eq!(said(Page::Repos), None);
+
+        // The first requests to reach Rex since replacement must both
+        // name the new instance. A late page cannot erase its feedback.
+        let (current, clone) = submit(42, epoch);
+        refuse(current, "Current stop");
+        refuse(clone, "Current clone");
+        heard(epoch, snapshot(42));
+        heard(epoch, snapshot(41));
+        assert!(controls().iter().any(|n| !n.offscreen && n.name.as_deref() == Some("Current stop")));
+        assert_eq!(said(Page::Repos), Some(Said::Problem("Current clone".into(), None)));
+
+        // A fast restart can reuse the same saved key and instance.
+        // Keep the private peer and simulate the new connection's first page.
+        let at = stop();
+        let reopened = snapshot(42);
+        let queued = lint::drawn(&window, move |cx| {
+            let queued = cx.headless_click(at);
+            live().epoch += 1;
+            heard(epoch + 1, reopened);
+            queued
+        });
+        queued.recv_timeout(lint::DRAWN_GUARD).unwrap();
+        repos_ask(&ReposAsk::CloneOn { host: "dev-box".into(), host_instance_id: 42 }, epoch);
+        // A stale Stop or Clone would be ahead of this fresh Check.
+        let check = AccountDo::OnHost { host: "dev-box".into(), host_instance_id: 42, action: AccountAction::Check };
+        account_do(&check, epoch + 1);
+        let Ask::Do { what: Do::Account(value), .. } = next() else { panic!("expected a fresh Check") };
+        assert_eq!(serde_json::from_value::<AccountDo>(value).unwrap(), check);
         window.close();
     }
 

@@ -1220,6 +1220,18 @@ Schermi agente:
 Agent Settings
 Impostazioni degli agenti
 
+Another client is comparing agent settings. Close that comparison, then try again.
+Un altro client sta confrontando le impostazioni degli agenti. Chiudi quel confronto e riprova.
+
+Close the agent settings comparison, then try again.
+Chiudi il confronto delle impostazioni degli agenti e riprova.
+
+Compare settings on “{}”
+Confronta le impostazioni su “{}”
+
+{}, {} new
+{}, {} di nuovi dati
+
 Agent Settings on “{}”
 Impostazioni degli agenti su “{}”
 

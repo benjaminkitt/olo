@@ -1213,6 +1213,18 @@ Agent Screens:
 Agent Settings
 エージェント設定
 
+Another client is comparing agent settings. Close that comparison, then try again.
+別のクライアントでエージェント設定を比較しています。その比較を閉じてから、もう一度お試しください。
+
+Close the agent settings comparison, then try again.
+エージェント設定の比較を閉じてから、もう一度お試しください。
+
+Compare settings on “{}”
+「{}」の設定を比較
+
+{}, {} new
+{}、新規データ {}
+
 Agent Settings on “{}”
 「{}」のエージェント設定
 
