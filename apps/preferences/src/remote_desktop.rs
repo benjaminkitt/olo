@@ -518,7 +518,12 @@ fn work(shared: &Mutex<Shared>, proxy: &olo_kit::Proxy, tell: mpsc::Sender<Job>,
         if io.locked() {
             return Err(Said::LockedPassword);
         }
-        io.password().ok().flatten().ok_or(Said::Password)
+        match io.password() {
+            Ok(Some(value)) => Ok(value),
+            // The keyring may have locked since the first check.
+            Err(_) if io.locked() => Err(Said::LockedPassword),
+            _ => Err(Said::Password),
+        }
     };
     // The service reads its password again; the settings are left as
     // they are. Until it has been told, the panel says so and offers to
@@ -1587,6 +1592,20 @@ mod tests {
         p.link.read_again();
         p.answered("read", true);
         assert_eq!(failed(), None);
+        assert!(p.with(|s| s.password.is_none()));
+
+        // The keyring can lock while the read itself is under way.
+        p.link.show_or_hide();
+        p.reached("password");
+        std::fs::write(&locked, b"").unwrap();
+        p.go(false);
+        p.link.read_again();
+        p.answered("read", true);
+        assert_eq!(failed(), Some(unreadable()));
+        std::fs::remove_file(&locked).unwrap();
+        p.link.read_again();
+        p.answered("read", true);
+        assert_eq!(failed(), None, "the warning survived the unlock");
         assert!(p.with(|s| s.password.is_none()));
 
         std::fs::write(&locked, b"").unwrap();
