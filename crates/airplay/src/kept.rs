@@ -107,10 +107,12 @@ fn read(text: &str) -> io::Result<Vec<Kept>> {
 /// its name only, and the one kept without an id where there is one:
 /// that's its key (`olo_protocol::airplay::key_of`), and another has its
 /// id for one.
-pub fn among(all: Vec<Kept>, which: &str) -> Vec<Kept> {
+pub fn among(mut all: Vec<Kept>, which: &str) -> Vec<Kept> {
     let (cast, name) = which.strip_prefix(CAST_NAME).map_or((false, which), |name| (true, name));
-    if let Some(one) = all.iter().find(|k| !cast && !k.device_id.is_empty() && k.device_id.eq_ignore_ascii_case(which)) {
-        return vec![one.clone()];
+    let by_id = |k: &Kept| k.device_id.eq_ignore_ascii_case(which);
+    if !cast && !which.is_empty() && all.iter().any(by_id) {
+        all.retain(by_id);
+        return all;
     }
     let lower = name.to_lowercase();
     let mut all: Vec<Kept> = all.into_iter().filter(|k| k.name.to_lowercase() == lower && (!cast || k.speaks == Speaks::Cast)).collect();
@@ -221,6 +223,19 @@ pub fn forget(speaks: Speaks, device_id: &str, name: &str) -> io::Result<bool> {
     let is = |k: &Kept| k.speaks == speaks && k.device_id.eq_ignore_ascii_case(device_id) && (!device_id.is_empty() || k.name == name);
     let Some(at) = all.iter().position(is) else { return Ok(false) };
     all.remove(at);
+    write(&all)?;
+    Ok(true)
+}
+
+/// A typed command can name either protocol. Under the writer's lock,
+/// check that it still selects exactly the pairing the command saw.
+pub fn forget_selected(which: &str, selected: &Kept) -> io::Result<bool> {
+    let _alone = alone()?;
+    let mut all = written()?;
+    if among(all.clone(), which).as_slice() != std::slice::from_ref(selected) {
+        return Ok(false);
+    }
+    all.retain(|k| k != selected);
     write(&all)?;
     Ok(true)
 }

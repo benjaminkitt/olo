@@ -85,11 +85,15 @@ impl Playing {
 
     /// Kept (whole or not at all) where the others find it.
     pub fn write(&self) -> std::io::Result<()> {
-        let path = path_of(self.pid);
-        std::fs::create_dir_all(dir())?;
-        let tmp = path.with_extension("new");
-        std::fs::write(&tmp, serde_json::to_vec(self).unwrap_or_default())?;
-        std::fs::rename(tmp, path)
+        olo_xdg::replace_file(&path_of(self.pid), &serde_json::to_vec(self)?)
+    }
+}
+
+/// Retire only the status this process published for this play.
+pub fn unpublish(pid: u32, started: u64) {
+    let path = path_of(pid);
+    if read_play(&path).is_some_and(|p| p.pid == pid && p.started == started) {
+        let _ = std::fs::remove_file(path);
     }
 }
 
