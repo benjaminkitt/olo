@@ -4203,7 +4203,7 @@ fn pci_devices(fs: &Path) -> Vec<Pci> {
                 vendor,
                 driver: std::fs::read_link(dir.join("driver")).ok().and_then(|d| d.file_name().map(|n| n.to_string_lossy().into_owned())),
                 secondary_match: (display && matches!(vendor, 0x10de | 0x1002)).then(|| SecondaryGpuMatch::read(&dir, class)).flatten(),
-                product: display.then(|| hex(&dir.join("device")).and_then(|n| u16::try_from(n).ok())).flatten(),
+                product: (display || vendor == 0x8086).then(|| hex(&dir.join("device")).and_then(|n| u16::try_from(n).ok())).flatten(),
                 power_control: read(&dir.join("power/control")).map(|s| s.trim().to_owned()),
                 dir,
             })
@@ -6194,21 +6194,39 @@ fn thunderbolt(roots: &Roots, r: &mut Report) {
 /// 2026-11-10, "olo should just set ephemeral stuff like that"), and
 /// the way back takes the rule away.
 fn thunderbolt_usb2(roots: &Roots, pcis: &[Pci], r: &mut Report) {
-    let Some(xhci) = pcis.iter().find(|p| p.vendor == 0x8086 && read(&p.dir.join("device")).is_some_and(|d| d.trim().trim_start_matches("0x").eq_ignore_ascii_case("5782"))) else { return };
-    // Its root hubs (usbN), kept awake with it.
-    let mut hubs: Vec<String> = std::fs::read_dir(&xhci.dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|e| e.file_name().to_str().filter(|n| n.starts_with("usb") && n[3..].parse::<u32>().is_ok()).map(str::to_owned))
-        .collect();
-    hubs.sort();
-    let sys = PathBuf::from("/sys/bus/pci/devices").join(&xhci.address);
+    // The installed rule covers all matching controllers. Keep one
+    // action and use the first PCI address as its existing identifier.
+    let mut controllers = pcis.iter().filter(|p| p.vendor == 0x8086 && p.product == Some(0x5782)).peekable();
+    let Some(&first) = controllers.peek() else { return };
+    let mut controls = Vec::new();
+    let mut awake = true;
+    for controller in controllers {
+        // A controller may disappear during the scan. An incomplete
+        // list cannot confirm the setting or supply a complete undo.
+        let Ok(entries) = std::fs::read_dir(&controller.dir) else { return };
+        let mut hubs = Vec::new();
+        for entry in entries {
+            let Ok(entry) = entry else { return };
+            let name = entry.file_name();
+            if name.to_str().and_then(|n| n.strip_prefix("usb")).is_some_and(|n| n.parse::<u32>().is_ok()) {
+                hubs.push(name);
+            }
+        }
+        if hubs.is_empty() {
+            return;
+        }
+        hubs.sort();
+        let sys = PathBuf::from("/sys/bus/pci/devices").join(&controller.address);
+        controls.push(sys.join("power/control"));
+        awake &= controller.power_control.as_deref() == Some("on");
+        for hub in hubs {
+            controls.push(sys.join(&hub).join("power/control"));
+            awake &= read(&controller.dir.join(hub).join("power/control")).as_deref() == Some("on");
+        }
+    }
     let rule = std::fs::read_to_string(roots.fs.join(THUNDERBOLT_USB_RULE_PATH)).ok().as_deref() == Some(THUNDERBOLT_USB_RULE);
-    let power = |value: &str| -> Vec<Step> {
-        std::iter::once(sys.join("power/control")).chain(hubs.iter().map(|h| sys.join(h).join("power/control"))).map(|path| Step::WriteSysfs { path, value: value.into() }).collect()
-    };
-    if rule && xhci.power_control.as_deref() == Some("on") && hubs.iter().all(|hub| read(&xhci.dir.join(hub).join("power/control")).as_deref() == Some("on")) {
+    let power = |value: &str| controls.iter().map(|path| Step::WriteSysfs { path: path.clone(), value: value.into() }).collect::<Vec<_>>();
+    if rule && awake {
         let title = "The Thunderbolt 5 ports' USB is kept awake";
         r.fine.push(Fine {
             title: title.into(),
@@ -6217,7 +6235,7 @@ fn thunderbolt_usb2(roots: &Roots, pcis: &[Pci], r: &mut Report) {
         // The way back: the rule away, and asleep when idle again.
         let mut steps = vec![Step::RemoveFile { path: PathBuf::from("/").join(THUNDERBOLT_USB_RULE_PATH) }];
         steps.extend(power("auto"));
-        r.undo.push(Undo { id: format!("usb2:thunderbolt5:{}:undo", xhci.address), title: title.into(), fix: Fix { label: en!("Let It Sleep").into(), root: true, steps } });
+        r.undo.push(Undo { id: format!("usb2:thunderbolt5:{}:undo", first.address), title: title.into(), fix: Fix { label: en!("Let It Sleep").into(), root: true, steps } });
         return;
     }
     // The rule, for every start from now; and awake now.
@@ -6227,7 +6245,7 @@ fn thunderbolt_usb2(roots: &Roots, pcis: &[Pci], r: &mut Report) {
     }
     steps.extend(power("on"));
     r.findings.push(Finding {
-        id: format!("usb2:thunderbolt5:{}", xhci.address),
+        id: format!("usb2:thunderbolt5:{}", first.address),
         severity: Severity::Advice,
         title: "A USB 2 device in a Thunderbolt 5 port may go unseen".into(),
         detail: "This computer's Thunderbolt 5 ports have a USB controller of their own, and a USB 2 device in one (a security key, a keyboard, a mouse's receiver) wasn't seen at all here, though USB 3 drives were and the same key worked at once in another port. Meanwhile, plug such devices into another USB-C port. To find out whether the controller misses the plug while it sleeps, the fix keeps it awake, now and at every start (a little power; Olo Doctor can let it sleep again): then plug the device in again.".into(),
@@ -8770,6 +8788,75 @@ mod tests {
         assert!(r.find("secrets:two-logins").is_none());
         let fine = r.fine.iter().find(|f| f.title == "Programs' secrets are in one login keyring").expect("said");
         assert!(fine.detail.contains("a second login keyring merged in") && fine.detail.contains("2 secrets kept twice"), "{}", fine.detail);
+    }
+
+    fn two_thunderbolt5_controllers() -> (Scratch, Roots) {
+        let (fs, roots) = machine("tb5-pair");
+        for (slot, hubs) in [("0000:a9:00.0", [5, 6]), ("0000:b9:00.0", [7, 8])] {
+            let controller = fs.join("sys/bus/pci/devices").join(slot);
+            std::fs::create_dir_all(controller.join("power")).unwrap();
+            for (file, value) in [("vendor", "0x8086"), ("device", "0x5782"), ("class", "0x0c0330"), ("power/control", "on")] {
+                std::fs::write(controller.join(file), value).unwrap();
+            }
+            for hub in hubs {
+                let power = controller.join(format!("usb{hub}/power"));
+                std::fs::create_dir_all(&power).unwrap();
+                std::fs::write(power.join("control"), "on").unwrap();
+            }
+        }
+        let rule = fs.join(THUNDERBOLT_USB_RULE_PATH);
+        std::fs::create_dir_all(rule.parent().unwrap()).unwrap();
+        std::fs::write(rule, THUNDERBOLT_USB_RULE).unwrap();
+        (fs, roots)
+    }
+
+    #[test]
+    fn thunderbolt5_usb2_checks_every_controller_the_rule_covers() {
+        let (fs, roots) = two_thunderbolt5_controllers();
+        let second = fs.join("sys/bus/pci/devices/0000:b9:00.0/usb7/power/control");
+        let inspect = || {
+            let mut report = Report::default();
+            thunderbolt_usb2(&roots, &pci_devices(&roots.fs), &mut report);
+            report
+        };
+        let writes = |fix: &Fix, value: &str| {
+            fix.steps
+                .iter()
+                .filter_map(|step| match step {
+                    Step::WriteSysfs { path, value: v } if v == value => Some(path.clone()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let all = ["0000:a9:00.0", "0000:a9:00.0/usb5", "0000:a9:00.0/usb6", "0000:b9:00.0", "0000:b9:00.0/usb7", "0000:b9:00.0/usb8"]
+            .map(|name| PathBuf::from("/sys/bus/pci/devices").join(name).join("power/control"));
+        std::fs::write(&second, "auto").unwrap();
+        let report = inspect();
+        assert!(report.fine.is_empty(), "the second controller's USB 2 hub can still sleep");
+        assert_eq!(report.findings.len(), 1);
+        let fix = report.action("usb2:thunderbolt5:0000:a9:00.0").expect("one action for the shared rule");
+        assert_eq!(writes(fix, "on"), all);
+        std::fs::write(&second, "on").unwrap();
+        let report = inspect();
+        assert_eq!((report.fine.len(), report.undo.len()), (1, 1));
+        let undo = report.action("usb2:thunderbolt5:0000:a9:00.0:undo").unwrap();
+        assert_eq!(writes(undo, "auto"), all);
+        assert_eq!(undo.steps.iter().filter(|s| matches!(s, Step::RemoveFile { .. })).count(), 1);
+    }
+
+    #[test]
+    fn thunderbolt5_usb2_never_confirms_an_incomplete_hub_scan() {
+        let (fs, roots) = two_thunderbolt5_controllers();
+        let pcis = pci_devices(&roots.fs);
+        let second = fs.join("sys/bus/pci/devices/0000:b9:00.0");
+        // The controller disappeared after the PCI scan and before
+        // Doctor could list its hubs. No permissions or delays required.
+        std::fs::rename(second, fs.join("unplugged")).unwrap();
+        let mut report = Report::default();
+        thunderbolt_usb2(&roots, &pcis, &mut report);
+        assert!(report.fine.is_empty(), "Doctor reported success without checking every root hub");
+        assert!(report.undo.is_empty());
+        assert!(report.findings.iter().all(|f| f.fix.is_none()));
     }
 
     /// Barlow Ridge's USB controller found: said, with a fix keeping it and
