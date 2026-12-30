@@ -159,7 +159,7 @@ impl Destination {
     pub fn row(self, width: f32, cx: &Cx<ArmadaApp>) -> Element {
         let Self { title, icon, badge, tip, selected, action } = self;
         let text = tr(title);
-        let hint = tip.clone().unwrap_or_else(|| text.into());
+        let hint = tip.clone();
         // Give the whole row the same hit area as its selection band.
         let edge = style::line_pixels(cx.scale_factor()) / cx.scale_factor();
         let look = (
@@ -208,8 +208,9 @@ impl Destination {
         })
         .look(look)
         .focusable()
-        .tip(hint)
         .on_click(cx.msg(action));
+        // label_fit already shows the full title when a row is too narrow.
+        let button = if let Some(hint) = hint { button.tip(hint) } else { button };
         div().relative().w_full().h(px(ROW)).flex_shrink_0().child(div().absolute().left(-px(m::SPACING)).child(button)).into_element()
     }
 }
@@ -267,5 +268,73 @@ impl ArmadaApp {
             rows.push((self.shown_project().map_or(heading.clone(), |tree| heading.value(projects::running_said(tree))), None));
         }
         rows.into_iter().unzip()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::projects::test_host::{ask, drawn_sized, project};
+
+    #[test]
+    fn the_project_picker_lines_up_with_page_headings_and_the_activity_search() {
+        let _lint = olo_kit::lint::Lint::new();
+        let window = crate::tree_rows::sidebar_with_a_host();
+        ask(&window, |app, cx| {
+            app.trees = vec![project("t", "Cedar Market", 1)];
+            app.active_tree = Some("t".into());
+            cx.invalidate();
+        });
+        drawn_sized(&window, 1060.0, 680.0, |_| true);
+        let mut offsets = Vec::new();
+        for (page, label) in [(MainTab::Pins, "Agent Pins"), (MainTab::Activity, "Search: words, kind:, by:"), (MainTab::Vault, "Vault")] {
+            ask(&window, move |app, cx| {
+                app.tab = page;
+                cx.invalidate();
+            });
+            let lines = olo_kit::lint::drawn(&window, olo_kit::review::drawn_text);
+            let baseline = |name: &str| lines.iter().filter(|line| line.label == name).map(|line| line.baseline).min_by(f32::total_cmp).unwrap_or_else(|| panic!("missing {name} in {lines:?}"));
+            let (project, title) = (baseline("Cedar Market"), baseline(tr(label)));
+            if project != title {
+                offsets.push((label, project, title));
+            }
+        }
+        window.close();
+        assert!(offsets.is_empty(), "uneven first lines beside the project field: {offsets:?}");
+    }
+
+    #[test]
+    fn a_short_helm_keeps_space_below_the_project_switcher() {
+        let _lint = olo_kit::lint::Lint::new();
+        let window = crate::tree_rows::sidebar_with_a_host();
+        ask(&window, |app, cx| app.command("helm", cx));
+        ask(&window, |_, cx| cx.resize_window(olo_kit::size(px(1264.0), px(230.0))));
+        olo_kit::lint::until_drawn(&window, "the horizontal third", |_, cx| !cx.resize_pending() && f32::from(cx.viewport_size().height) == 230.0);
+        let nodes = olo_kit::lint::nodes(&window);
+        let section = nodes.iter().find(|n| n.role == "ComboBox" && n.name.as_deref() == Some(tr("Section"))).expect("Helm's section menu");
+        let lines = olo_kit::lint::drawn(&window, olo_kit::review::drawn_fills);
+        let rule = lines
+            .iter()
+            .map(|fill| fill.rect)
+            .filter(|r| r.min.x <= section.x && r.max.x >= section.x + section.width && r.max.y <= section.y && r.height() <= 1.0)
+            .max_by(|a, b| a.max.y.total_cmp(&b.max.y))
+            .expect("line below the project switcher");
+        assert!(section.y - rule.max.y >= m::TIGHT, "only {} points before the menu", section.y - rule.max.y);
+        for scale in [1., 1.25, 1.5, 1.75, 2.] {
+            ask(&window, move |_, cx| cx.set_headless_scale(scale));
+            olo_kit::lint::until_drawn(&window, "the Helm scale", move |_, cx| !cx.resize_pending() && cx.scale_factor() == scale);
+            let text = olo_kit::lint::drawn(&window, olo_kit::review::drawn_text);
+            let baseline = |name: &'static str| {
+                let line = text.iter().find(|l| l.label == tr(name)).unwrap_or_else(|| panic!("{scale}× missing {name} in {text:?}"));
+                (line.baseline * scale).round() as i32
+            };
+            let nodes = olo_kit::lint::nodes(&window);
+            for name in ["New Project…", "Hosts…"] {
+                let button = nodes.iter().find(|n| n.role == "Button" && n.name.as_deref() == Some(tr(name))).expect("sidebar button");
+                assert!(button.y + button.height <= 230. - m::WINDOW_INSET, "{name} at {scale}×: {button:?}");
+                assert_eq!(baseline(name), baseline("Open Project"), "{name} at {scale}×");
+            }
+        }
+        window.close();
     }
 }

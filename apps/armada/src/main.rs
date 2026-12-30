@@ -6692,10 +6692,14 @@ impl View for ArmadaApp {
         } else {
             m::WINDOW_INSET
         };
-        // (Over the page: the menu bar, the status line, the room round the tabs, and the
-        // tabs' strip with their panel's insets; folded, the pop-up's row in their place.)
-        let chrome_h =
-            olo_kit::menu::BAR_HEIGHT + if show_status_bar { 22.0 } else { 0.0 } + 2.0 * if tight_v { 4.0 } else { m::SPACING } + if folded { m::CONTROL_HEIGHT + m::STACK } else { 0. } + foot;
+        let edge = if tight_v { 4.0 } else { m::SPACING };
+        // Center the first row of controls on the project picker beside it.
+        let top = if matches!(panes, Panes::Both(_)) && matches!(self.tab, MainTab::Board | MainTab::Pins | MainTab::Activity | MainTab::Vault) && !self.is_disconnected() {
+            (self.sidebar_header(cx) - m::CONTROL_HEIGHT) / 2.0
+        } else {
+            edge
+        };
+        let chrome_h = olo_kit::menu::BAR_HEIGHT + if show_status_bar { 22.0 } else { 0.0 } + top + edge + if folded { m::CONTROL_HEIGHT + m::STACK } else { 0. } + foot;
         // When the settings notice takes the menu bar, Update needs a row of its
         // own. A horizontal third then leaves the page less than 120 points.
         let tab_h = (win_h - chrome_h).max(0.0);
@@ -6727,8 +6731,7 @@ impl View for ArmadaApp {
             }
         };
 
-        let edge = if tight_v { 4.0 } else { m::SPACING };
-        let right_workspace = div().flex_1().min_w_0().h_full().px(px(gutter)).pt(px(edge)).pb(px(edge + foot));
+        let right_workspace = div().flex_1().min_w_0().h_full().px(px(gutter)).pt(px(top)).pb(px(edge + foot));
         let right_workspace = if sidebar {
             right_workspace.child(active_page)
         } else {

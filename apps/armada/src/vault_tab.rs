@@ -857,7 +857,8 @@ impl ArmadaApp {
         // Its heading, beside the way back to the agents where a page has that in its head.
         // (No count over the empty well, which says it.)
         let count = if has_project && !self.vault.items.is_empty() { olo_kit::words::count(self.vault_pane.rows.len() as u64, "1 item", "{n} items") } else { String::new() };
-        let mut heading = div().flex().flex_row().items_center().justify_between().w_full().flex_shrink_0().child(StringView::new("Vault").bold(true).height(m::LABEL_ROW));
+        let label_h = if self.tabs_folded { m::LABEL_ROW } else { m::CONTROL_HEIGHT };
+        let mut heading = div().flex().flex_row().items_center().justify_between().w_full().flex_shrink_0().child(StringView::new("Vault").bold(true).height(label_h));
         if self.vault.supports_key_use && !self.vault.items.is_empty() {
             heading = heading.gap(px(m::SPACING)).child(div().flex_1().min_w_0().child(&self.vault_pane.search));
         }

@@ -805,21 +805,13 @@ impl ArmadaApp {
             div().flex_1().min_h_0().w_full().child(list.build(cx)).into_element()
         };
         let header = shell::header_height(height);
-        let bottom = if tiny { m::WINDOW_INSET } else { (shell::FOOTER - shell::ROW) / 2. };
-        let mut side = div()
-            .relative()
-            .flex()
-            .flex_col()
-            .px(px(m::SPACING))
-            .pb(px(bottom))
-            .w(px(width))
-            .flex_shrink_0()
-            .h_full()
-            .bg(shell::ground())
-            .child(shell::backdrop(header));
+        // The rule sits below the header. Leave the full gap after it.
+        let picker_gap = 1. + m::TIGHT;
+        let bottom = (shell::FOOTER - if tiny { m::SMALL_BUTTON_HEIGHT } else { shell::ROW }) / 2.;
+        let mut side = div().relative().flex().flex_col().px(px(m::SPACING)).pb(px(bottom)).w(px(width)).flex_shrink_0().h_full().bg(shell::ground()).child(shell::backdrop(header));
         side = side.child(self.mode_header(width, header, alone, cx));
         if tiny {
-            side = side.child(div().h(px(shell::picker_gap(header))).flex_shrink_0());
+            side = side.child(div().h(px(picker_gap)).flex_shrink_0());
         }
         side = side.child(self.helm_sections(w, tiny, cx));
         // Give the last two host rows their full height before adding space around the rules.
@@ -847,8 +839,8 @@ impl ArmadaApp {
         if view.page == Page::Overview {
             let mark = if tiny { m::SPACING } else { m::WINDOW_INSET };
             // Leave the bottom inset below New Project and Hosts even at the minimum height.
-            let fields = header + shell::picker_gap(header) + 3. * (m::CONTROL_HEIGHT + m::TIGHT) + m::SMALL_BUTTON_HEIGHT;
-            let pitch = if tiny && height < fields + 2. * shell::ROW + bottom { m::MARK_ROW } else { shell::ROW };
+            let fields = header + picker_gap + 3. * (m::CONTROL_HEIGHT + m::TIGHT) + m::SMALL_BUTTON_HEIGHT;
+            let pitch = if tiny { ((height - fields - bottom) / 2.).clamp(m::LABEL_ROW, shell::ROW) } else { shell::ROW };
             let toggle = |label, checked, message: fn(bool) -> Message| {
                 CheckBox::new(label, checked).height(pitch).label_gap(shell::LABEL_X - mark - m::MARK_SIZE).on_toggle(cx.msg_with(move |v: &bool| Msg::Helm(message(*v))))
             };
@@ -873,8 +865,8 @@ impl ArmadaApp {
                     .w_full()
                     .justify_between()
                     .pt(px(m::TIGHT))
-                    .child(Button::new("New Project…").small().on_click(cx.listener(|app: &mut Self, _, cx| app.new_project_here(cx))))
-                    .child(Button::new("Hosts…").small().on_click(cx.msg(Msg::OpenManageHosts))),
+                    .child(Button::new("New Project…").small().beside(style::PLAIN_SIZE).on_click(cx.listener(|app: &mut Self, _, cx| app.new_project_here(cx))))
+                    .child(Button::new("Hosts…").small().beside(style::PLAIN_SIZE).on_click(cx.msg(Msg::OpenManageHosts))),
             );
         } else {
             // Leave two whole host rows when the list first replaces the menu.
