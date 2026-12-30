@@ -751,9 +751,6 @@ Une ligne épaisse
 A thin line
 Une ligne fine
 
-A touch of a security key (a YubiKey) can stand for your password once you’re signed in: sudo in Terminal, Passwords and administrator requests. Not to unlock the computer or sign in: someone who found it with the key plugged in could.
-Une touche sur une clé de sécurité (une YubiKey) peut remplacer votre mot de passe une fois connecté : sudo dans Terminal, Passwords et les demandes d’administrateur. Pas pour déverrouiller l’ordinateur ni se connecter : quelqu’un qui le trouverait avec la clé branchée le pourrait.
-
 A touch starts at pressure
 Un toucher commence à la pression
 

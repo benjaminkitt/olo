@@ -686,10 +686,10 @@ A recording is already in progress.\n\nOlo makes one recording at a time. To sta
 すでに録画中です。\n\nOloが一度に行う録画は1つだけです。別の録画を始めるには、まず「録画…」メニューで「録画を停止」を選んでください。
 
 A red dot beside a window’s or a tab’s name says something there is unread.
-ウインドウやタブの名前の横の赤いドットは、そこに未読のものがあることを示します。
+ウィンドウやタブの名前の横の赤いドットは、そこに未読のものがあることを示します。
 
 A red dot beside a window’s or a tab’s name says something there is unread. It goes the moment you look.
-ウインドウやタブの名前の横の赤いドットは、そこに未読のものがあることを示します。見た瞬間に消えます。
+ウィンドウやタブの名前の横の赤いドットは、そこに未読のものがあることを示します。見た瞬間に消えます。
 
 A red dot for an app with something unread in it
 未読項目があるアプリに赤い点を表示
@@ -747,9 +747,6 @@ A thick line
 
 A thin line
 細線
-
-A touch of a security key (a YubiKey) can stand for your password once you’re signed in: sudo in Terminal, Passwords and administrator requests. Not to unlock the computer or sign in: someone who found it with the key plugged in could.
-サインイン後は、セキュリティキー（YubiKey）に触れるだけで、Terminalのsudo、Passwords、管理者の承認に使えます。キーを挿したままでも第三者に使われないよう、画面のロック解除とサインインには使えません。
 
 A touch starts at pressure
 タッチを検出する圧力
@@ -5408,7 +5405,7 @@ Deskbar clock
 Deskbarの時計
 
 Deskbar folds only at the top right, where it covers no window.
-Deskbarを折りたためるのは、ウインドウを隠さない右上だけです。
+Deskbarを折りたためるのは、ウィンドウを隠さない右上だけです。
 
 Deskbar shows: {}
 Deskbarの表示：{}
@@ -8468,7 +8465,7 @@ In Use for Internet Traffic
 インターネット通信に使用中
 
 In a corner, windows stop beside it. Along the top or the bottom, it keeps that edge from windows.
-隅に置くと、ウインドウはその横で止まります。上端か下端に置くと、その端をウインドウに使わせません。
+隅に置くと、ウィンドウはその横で止まります。上端か下端に置くと、その端をウィンドウに使わせません。
 
 In a group
 グループ内
@@ -9983,7 +9980,7 @@ Its skills couldn’t be installed: {}
 スキルをインストールできませんでした：{}
 
 Its terminal shows once this window is connected to the host.
-このウインドウがホストに接続されると、そのターミナルが表示されます。
+このウィンドウがホストに接続されると、そのターミナルが表示されます。
 
 Its vault is gone from 1Password
 保管庫は1Passwordから削除されました
@@ -11483,7 +11480,7 @@ Open Transition Wizard…
 移行アシスタントを開く…
 
 Manage its accounts and service in its window. Sync from Desktop… there moves yours over.
-アカウントとサービスはそのウインドウで管理します。そこの「デスクトップから同期…」であなたのアカウントを移せます。
+アカウントとサービスはそのウィンドウで管理します。そこの「デスクトップから同期…」であなたのアカウントを移せます。
 
 Managed policy keeps PostQuantumKeyAgreementEnabled on for Chrome/Chromium.
 管理ポリシーにより、Chrome/Chromium の PostQuantumKeyAgreementEnabled は常に有効です。
@@ -13829,7 +13826,7 @@ Olo Rex Client couldn’t confirm which tabs closed.
 Olo Rex Client はどのタブが閉じたかを確認できませんでした。
 
 Olo Rex Client has no such window for this host.
-Olo Rex Clientには、このホスト用のそのウインドウはありません。
+Olo Rex Clientには、このホスト用のそのウィンドウはありません。
 
 Olo Rex Client isn’t running
 Olo Rex Clientは起動していません
@@ -13847,7 +13844,7 @@ Olo Rex Client isn’t running. It keeps your repositories and clones them on a 
 Olo Rex Clientは起動していません。リポジトリを管理してホストにクローンするのはOlo Rex Clientが行います。起動すると内容が表示されます。
 
 Olo Rex Client isn’t running. It looks after the host’s Rex server: open it, then open this again.
-Olo Rex Clientは起動していません。ホストのRexサーバーの管理はOlo Rex Clientが行います。起動してから、このウインドウを開き直してください。
+Olo Rex Clientは起動していません。ホストのRexサーバーの管理はOlo Rex Clientが行います。起動してから、このウィンドウを開き直してください。
 
 Olo Rex Client isn’t running. It moves the account: open it, then begin the move again.
 Olo Rex Clientは起動していません。アカウントの移動はOlo Rex Clientが行います。起動してから、もう一度移動を始めてください。
@@ -14381,7 +14378,7 @@ other: 異常終了{n}件
 {}（{} スレッド）
 
 Olo’s window server
-Olo のウインドウサーバー
+Olo のウィンドウサーバー
 
 Olo’s session
 Olo セッション
@@ -20555,7 +20552,7 @@ The repository has a worktree called {} already.
 このリポジトリには「{}」というワークツリーがすでにあります。
 
 The rest of this host’s page (its Rex server, Olo’s integration, its files, screens and tweaks) shows in a wider window.
-このホストのページの残り（Rexサーバー、Olo連携、ファイル、スクリーン、調整）は、ウインドウを広げると表示されます。
+このホストのページの残り（Rexサーバー、Olo連携、ファイル、スクリーン、調整）は、ウィンドウを広げると表示されます。
 
 The right edge
 右端
@@ -20747,7 +20744,7 @@ Their windows float over the tiles, and over the window Focus shows. Uncheck an 
 これらのアプリはタイルの手前に表示され、フォーカスモードでも前面に残ります。チェックを外すと再びタイル表示になります。
 
 Their windows keep their own size and place, and aren’t tiled. Uncheck an app to tile its windows again.
-これらのAppのウインドウは独自のサイズと位置を保ち、タイル表示されません。ウインドウを再びタイル表示するには、Appのチェックを外してください。
+これらのAppのウィンドウは独自のサイズと位置を保ち、タイル表示されません。ウィンドウを再びタイル表示するには、Appのチェックを外してください。
 
 Theme
 テーマ
@@ -21224,7 +21221,7 @@ This picture is {} (too large to preview here). Save it to open it.
 この画像は {} です（プレビューの上限を超えています）。開くには保存してください。
 
 This picture wasn’t copied. Close this window and open the picture again.
-この画像はコピーされませんでした。このウインドウを閉じて、画像をもう一度開いてください。
+この画像はコピーされませんでした。このウィンドウを閉じて、画像をもう一度開いてください。
 
 This pin is no longer pinned in this project.
 このピンはこのプロジェクトから削除されました。
@@ -24245,7 +24242,7 @@ Your backups are encrypted before they leave this computer. Their key is kept in
 バックアップは送信前に暗号化します。鍵はPasswordsに「DiskBackup Key」として保存されており、どのコンピューターでも復元できます。
 
 Your browser was signed in as that account. Sign out of it there first, or choose Accounts ▸ Copy Sign-In Link once the page opens and paste it into a private window.
-ブラウザがそのアカウントでサインインしていました。先にそちらでサインアウトするか、ページが開いたら「アカウント」▸「サインインリンクをコピー」を選び、プライベートウインドウに貼り付けてください。
+ブラウザがそのアカウントでサインインしていました。先にそちらでサインアウトするか、ページが開いたら「アカウント」▸「サインインリンクをコピー」を選び、プライベートウィンドウに貼り付けてください。
 
 Your face wasn’t recognized. Type your password.
 顔を認識できませんでした。パスワードを入力してください。
@@ -28754,7 +28751,7 @@ other: このウィンドウで「{}」とほか{n}個のプログラムが実�
 「{}」はこのプロジェクトから削除されました。
 
 “{}” is on the agent screen “{}”.\n\nA window it opens now opens there. Bring Here moves all of its windows to your screen, the ones the agent is using too.
-「{}」はエージェント画面「{}」にあります。\n\n今開くウインドウはそこに開きます。「ここに持ってくる」は、エージェントが使っているものも含めて、すべてのウインドウをあなたの画面に移します。
+「{}」はエージェント画面「{}」にあります。\n\n今開くウィンドウはそこに開きます。「ここに持ってくる」は、エージェントが使っているものも含めて、すべてのウィンドウをあなたの画面に移します。
 
 “{}” is out of reach or its Bluetooth is off. It’s tried again by itself.
 「{}」は通信範囲外か、Bluetoothがオフです。自動的に再接続を試みます。
@@ -29504,7 +29501,7 @@ Mixed {}
 混在 {}
 
 Window {}
-ウインドウ {}
+ウィンドウ {}
 
 Unknown app
 不明なアプリ
@@ -29555,10 +29552,10 @@ Release input first.
 先に入力の占有を解除してください。
 
 This window must stay visible.
-このウインドウは表示したままにしてください。
+このウィンドウは表示したままにしてください。
 
 This window is being shared.
-このウインドウは共有中です。
+このウィンドウは共有中です。
 
 Bundle {n} Tabs
 other: {n} 個のタブを束ねる
@@ -29576,7 +29573,7 @@ Put Back in Bundle
 束に戻す
 
 Show in Separate Window
-別のウインドウで表示
+別のウィンドウで表示
 
 Hide Group
 グループを隠す
@@ -34055,7 +34052,7 @@ The account was changed elsewhere while you edited it.
 編集中に、このアカウントが別の場所で変更されました。
 
 Close this window and edit the account again.
-このウインドウを閉じて、もう一度アカウントを編集してください。
+このウィンドウを閉じて、もう一度アカウントを編集してください。
 
 The account was changed elsewhere, so Olo didn’t remove it.
 アカウントが別の場所で変更されたため、Oloは削除しませんでした。
@@ -34388,7 +34385,7 @@ Choose a username to fill.
 入力するユーザー名を選んでください。
 
 Choose a window or screen to share with this site.
-このサイトと共有するウインドウまたは画面を選んでください。
+このサイトと共有するウィンドウまたは画面を選んでください。
 
 Choose how to use a passkey.
 パスキーの使用方法を選んでください。
@@ -35042,7 +35039,7 @@ Sharing a screen
 画面を共有中
 
 Sharing a window
-ウインドウを共有中
+ウィンドウを共有中
 
 Sharing location. Click to stop.
 位置情報を共有中です。クリックすると停止します。
@@ -36611,7 +36608,7 @@ App Rules
 アプリ別のルール
 
 Applies to standard and floating windows.
-標準ウインドウとフローティングウインドウに適用します。
+標準ウィンドウとフローティングウィンドウに適用します。
 
 Apply immediately
 すぐに適用
@@ -36629,7 +36626,7 @@ Bell count color:
 ベルの件数の色:
 
 Between windows
-ウインドウの間
+ウィンドウの間
 
 Choose Current workspace to remove only the workspace rule.
 「現在のワークスペース」を選ぶとワークスペースのルールだけが削除されます。
@@ -36656,7 +36653,7 @@ Current workspace
 現在のワークスペース
 
 Drag inside windows:
-ウインドウ内でドラッグ:
+ウィンドウ内でドラッグ:
 
 Dragging
 ドラッグ
@@ -36686,16 +36683,16 @@ Let go at a side for half the screen, in a corner for a quarter, or at the top f
 左右の端で離すと画面の半分、隅で離すと4分の1、上端で離すと画面全体に配置します。
 
 Main windows:
-メインウインドウ数:
+メインウィンドウ数:
 
 Move read notifications to Cleared
 既読の通知を「消去済み」に移動
 
 New windows
-新規ウインドウ
+新規ウィンドウ
 
 New windows:
-新規ウインドウ:
+新規ウィンドウ:
 
 No app rules
 アプリ別のルールはありません
@@ -36743,7 +36740,7 @@ Show the placement guide when dragging a tab
 タブのドラッグ中に配置ガイドを表示
 
 Skip spacing for a single auto-tiled window
-自動タイル表示のウインドウが1つのときは余白をなくす
+自動タイル表示のウィンドウが1つのときは余白をなくす
 
 Snap at screen edges
 画面の端でスナップ
@@ -39569,7 +39566,7 @@ StyledEdit is about to restart. Save again after it restarts.
 まもなくStyledEditが再起動します。再起動後にもう一度保存してください。
 
 {} is busy. Try moving its windows again later.
-{}は処理中です。しばらくしてからもう一度ウインドウを移動してください。
+{}は処理中です。しばらくしてからもう一度ウィンドウを移動してください。
 
 StyledEdit couldn’t read the picture on the clipboard.
 StyledEditはクリップボードの画像を読み込めませんでした。
@@ -42380,7 +42377,7 @@ Vertical padding
 上下の余白
 
 Hide the Rex windows to review the update after transfers finish.
-Rex のウインドウを隠すと、転送の完了後にアップデートを確認できます。
+Rex のウィンドウを隠すと、転送の完了後にアップデートを確認できます。
 
 Waiting for input
 入力待ち
@@ -44003,10 +44000,10 @@ The terminal or its input mode changed. Check the pane and paste again.
 端末または入力モードが変わりました。ペインを確認してからもう一度ペーストしてください。
 
 The window closed before confirming the change.
-変更を確認する前にウインドウが閉じられました。
+変更を確認する前にウィンドウが閉じられました。
 
 The window did not confirm the change.
-ウインドウから変更の確認が届きませんでした。
+ウィンドウから変更の確認が届きませんでした。
 
 There is no adjacent session.
 隣のセッションがありません。
@@ -44030,7 +44027,7 @@ This server cannot undo the close.
 このサーバーでは閉じる操作を取り消せません。
 
 This window is already closing.
-このウインドウはすでに閉じかけています。
+このウィンドウはすでに閉じかけています。
 
 Too many file transfers are in progress.
 同時に転送中のファイルが多すぎます。
@@ -44450,7 +44447,7 @@ The terminal or its input mode changed.
 端末または入力モードが変わりました。
 
 The window closed before the paste could finish.
-ペーストが完了する前にウインドウが閉じられました。
+ペーストが完了する前にウィンドウが閉じられました。
 
 This drag has expired. Drag the files again.
 ドラッグがタイムアウトしました。ファイルをもう一度ドラッグしてください。
@@ -44948,7 +44945,7 @@ Rex’s server, shared by everyone on {}, gets its new limits when it next start
 {} の共有 Rex サーバーは次回の起動時に新しい上限を使います。再起動すると全員のすべてのタブでプログラムが終了するため、Olo は自動で再起動しません。
 
 Rex’s service changed; Olo writes its limit file again from the new one, keeping your limits. This changes the Rex server everyone on {} shares. They take effect when it next starts. Restarting it ends the programs in everyone’s tabs, so Rex leaves that to you: restart it from the Server window when you’re ready.
-Rex のサービスが変更されました。Olo は現在の上限を保持して新しいサービスに合わせて設定ファイルを作り直します。変更は {} で全員が共有する Rex サーバーの次回起動時に反映されます。再起動すると全員のすべてのタブでプログラムが終了します。準備ができたら「サーバー」ウインドウから再起動してください。
+Rex のサービスが変更されました。Olo は現在の上限を保持して新しいサービスに合わせて設定ファイルを作り直します。変更は {} で全員が共有する Rex サーバーの次回起動時に反映されます。再起動すると全員のすべてのタブでプログラムが終了します。準備ができたら「サーバー」ウィンドウから再起動してください。
 
 Rex’s service changed; Olo writes your limit file again from the new one, keeping your limits. Only your Rex server on this host is changed; other accounts aren’t touched. Restarting ends every tab’s program.
 Rex のサービスが変更されました。Olo は現在の上限を保持してあなたの設定ファイルを作り直します。変更するのはこのホスト上のあなたの Rex サーバーだけです。他のアカウントに影響はありません。再起動するとすべてのタブでプログラムが終了します。
@@ -44990,7 +44987,7 @@ Then {} can use the shared server, the next time they sign in. Every terminal on
 次回のサインインから {} は共有サーバーを使えます。サーバー上のすべてのターミナルは rex アカウントで動作します。
 
 This changes the Rex server everyone on {} shares. The new limits take effect when it next starts. Restarting it ends the programs in everyone’s tabs, so Rex leaves that to you: restart it from the Server window when you’re ready. You can put the old limits back with Put Back… in Tweaks.
-新しい上限は {} で全員が共有する Rex サーバーの次回起動時に反映されます。再起動すると全員のすべてのタブでプログラムが終了します。準備ができたら「サーバー」ウインドウから再起動してください。「詳細設定」の「元に戻す…」で以前の上限に戻せます。
+新しい上限は {} で全員が共有する Rex サーバーの次回起動時に反映されます。再起動すると全員のすべてのタブでプログラムが終了します。準備ができたら「サーバー」ウィンドウから再起動してください。「詳細設定」の「元に戻す…」で以前の上限に戻せます。
 
 Updating Rex
 Rex を更新中

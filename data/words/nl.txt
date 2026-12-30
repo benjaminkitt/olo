@@ -751,9 +751,6 @@ Dikke lijn
 A thin line
 Dunne lijn
 
-A touch of a security key (a YubiKey) can stand for your password once you’re signed in: sudo in Terminal, Passwords and administrator requests. Not to unlock the computer or sign in: someone who found it with the key plugged in could.
-Na het aanmelden kunt u voor sudo in Terminal, Passwords en beheerdersverzoeken een beveiligingssleutel (YubiKey) aanraken in plaats van uw wachtwoord te typen. Voor aanmelden en ontgrendelen blijft een wachtwoord vereist. Zo kan iemand die de computer met aangesloten sleutel vindt er niet zomaar in.
-
 A touch starts at pressure
 Minimale druk voor een aanraking
 

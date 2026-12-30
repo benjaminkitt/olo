@@ -751,9 +751,6 @@ Una línea gruesa
 A thin line
 Una línea fina
 
-A touch of a security key (a YubiKey) can stand for your password once you’re signed in: sudo in Terminal, Passwords and administrator requests. Not to unlock the computer or sign in: someone who found it with the key plugged in could.
-Un toque en una llave de seguridad (una YubiKey) puede sustituir a tu contraseña una vez que has iniciado sesión: sudo en Terminal, Passwords y las peticiones de administrador. No para desbloquear el ordenador ni para iniciar sesión: quien lo encontrara con la llave puesta podría hacerlo.
-
 A touch starts at pressure
 Un toque empieza con una presión de
 

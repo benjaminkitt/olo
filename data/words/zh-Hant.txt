@@ -748,9 +748,6 @@ A thick line
 A thin line
 細線
 
-A touch of a security key (a YubiKey) can stand for your password once you’re signed in: sudo in Terminal, Passwords and administrator requests. Not to unlock the computer or sign in: someone who found it with the key plugged in could.
-登入後，觸碰安全金鑰（YubiKey）即可在 Terminal 的 sudo、Passwords 和管理員權限要求中代替輸入密碼。登入和解鎖電腦時不能使用，以免他人撿到插著金鑰的電腦就能進入。
-
 A touch starts at pressure
 觸碰起始壓力
 
@@ -3521,7 +3518,7 @@ Choose Conversation…
 選擇對話…
 
 Choose Open Token Manager… to sign in to a Claude or ChatGPT account. The programs set to use Token Manager share it.
-選擇「打開 Token Manager…」登入 Claude 或 ChatGPT 帳號。設為使用 Token Manager 的程式會共用它。
+選擇「開啟 Token Manager…」登入 Claude 或 ChatGPT 帳號。設為使用 Token Manager 的程式會共用它。
 
 Choose None
 取消全選
@@ -9317,10 +9314,10 @@ Open Page…
 開啟網頁…
 
 Open Pictures Folder
-打開圖片檔案夾
+開啟圖片檔案夾
 
 Open Videos Folder
-打開影片檔案夾
+開啟影片檔案夾
 
 Opens in your browser
 在瀏覽器中開啟
@@ -9368,10 +9365,10 @@ Removing this account permanently deletes the Vault’s passwords and keys on th
 移除此帳號會永久刪除此主機保險庫中的密碼和金鑰。
 
 Reopen
-重新打開
+重新開啟
 
 Reopen Pin
-重新打開釘選
+重新開啟釘選
 
 Reply withheld
 回覆被扣留
@@ -9596,7 +9593,7 @@ There isn’t enough USB bandwidth for {}.
 USB 頻寬不足，無法使用 {}。
 
 These keys can’t be changed. They open Olo Rescue whatever your settings are.
-這些按鍵無法更改。無論您如何設定，它們都會打開 Olo Rescue。
+這些按鍵無法更改。無論您如何設定，它們都會開啟 Olo Rescue。
 
 These still work, so you can always get the keyboard back:
 以下按鍵仍然有效，您隨時可以收回鍵盤：
@@ -11477,10 +11474,10 @@ Manage Rex Server…
 管理 Rex 伺服器…
 
 Open Token Manager…
-打開 Token Manager…
+開啟 Token Manager…
 
 Open Transition Wizard…
-打開移轉輔助程式…
+開啟移轉輔助程式…
 
 Manage its accounts and service in its window. Sync from Desktop… there moves yours over.
 在它的視窗中管理帳號和服務。那裡的「從桌面同步…」可把您的帳號移過去。
@@ -12677,10 +12674,10 @@ No account is listed: nobody can sign in through the login server.
 清單中沒有帳號：沒有人能透過登入伺服器登入。
 
 No accounts yet. Choose Open Token Manager… to sign in to one.
-尚無帳號。選擇「打開 Token Manager…」登入一個帳號。
+尚無帳號。選擇「開啟 Token Manager…」登入一個帳號。
 
 No accounts yet. Open Token Manager to add one.
-尚無帳號。打開 Token Manager 加入一個。
+尚無帳號。開啟 Token Manager 加入一個。
 
 No accounts yet.
 還沒有帳號。
@@ -14447,10 +14444,10 @@ Open There
 在那裡開啟
 
 Open Token Manager
-打開 Token Manager
+開啟 Token Manager
 
 Open Token Manager to sign in to a Claude or ChatGPT account. The programs set to use Token Manager share it.
-打開 Token Manager 登入 Claude 或 ChatGPT 帳號。設為使用 Token Manager 的程式會共用它。
+開啟 Token Manager 登入 Claude 或 ChatGPT 帳號。設為使用 Token Manager 的程式會共用它。
 
 Open Weather to set up its data provider
 開啟 Weather 設定資料提供方
@@ -14513,7 +14510,7 @@ Open the sign-in page on this computer, or scan the code with your phone. After 
 在這台電腦上開啟登入頁面，或用手機掃描條碼。登入後，此頁面會顯示配對碼。
 
 Open the website
-打開網站
+開啟網站
 
 Open the {} Tab
 開啟「{}」標籤頁
@@ -14549,7 +14546,7 @@ Opening the backup…
 正在開啟備份…
 
 Opening the accounts…
-正在打開帳號…
+正在開啟帳號…
 
 Opening {}…
 正在開啟 {}…
@@ -14564,10 +14561,10 @@ Opens with this computer’s app for its kind; a program is never opened.
 用這台電腦上對應類型的應用程式開啟；絕不開啟程式。
 
 Opens {}’s sign-in page in your browser. The sign-in goes to {}’s Token Manager.
-在瀏覽器中打開 {} 的登入頁面。登入會交給 {} 的 Token Manager。
+在瀏覽器中開啟 {} 的登入頁面。登入會交給 {} 的 Token Manager。
 
 Opens {}’s sign-in page in your browser. The sign-in is this Token Manager’s own.
-在瀏覽器中打開 {} 的登入頁面。此登入只屬於這個 Token Manager。
+在瀏覽器中開啟 {} 的登入頁面。此登入只屬於這個 Token Manager。
 
 Open…
 開啟…
@@ -19685,7 +19682,7 @@ That job is another project’s: “{}”.
 該工作屬於另一個專案：「{}」。
 
 That passphrase didn’t open “{}”.
-該通關密語未能打開「{}」。
+該通關密語未能開啟「{}」。
 
 That password isn’t right.
 密碼不正確。
@@ -19805,7 +19802,7 @@ Token Manager’s accounts are in {}’s Token Manager now.
 Token Manager 的帳號現在位於 {} 的 Token Manager 中。
 
 Token Manager’s accounts are still on {} ({}). Open {}’s Token Manager there to use them, or sign in again on {}.
-Token Manager 的帳號仍在 {} 上（{}）。請在那裡打開 {} 的 Token Manager 來使用它們，或在 {} 上重新登入。
+Token Manager 的帳號仍在 {} 上（{}）。請在那裡開啟 {} 的 Token Manager 來使用它們，或在 {} 上重新登入。
 
 Token Manager’s accounts are still on {}: both hosts must be in Olo Rex Client to bring them back.
 Token Manager 的帳號仍在 {} 上：兩台主機都必須在 Olo Rex Client 中，才能把它們取回。
@@ -20045,10 +20042,10 @@ Couldn’t reset the display settings. {}
 無法重置顯示器設定。{}
 
 Opening {}. Changes take effect when you leave Rescue.
-正在打開「{}」。變更將在離開 Rescue 後生效。
+正在開啟「{}」。變更將在離開 Rescue 後生效。
 
 Couldn’t open Preferences. {}
-無法打開偏好設定。{}
+無法開啟偏好設定。{}
 
 {} ({}) was made to quit.
 已強制結束 {}（{}）。
@@ -21530,13 +21527,13 @@ Token Manager is on.
 Token Manager 已開啟。
 
 Token Manager is running on “{}”, with 1 account. Click to open it.
-Token Manager 正在「{}」上執行，有 1 個帳號。按一下來打開。
+Token Manager 正在「{}」上執行，有 1 個帳號。按一下來開啟。
 
 Token Manager is running on “{}”, with {} accounts. Click to open it.
-Token Manager 正在「{}」上執行，有 {} 個帳號。按一下來打開。
+Token Manager 正在「{}」上執行，有 {} 個帳號。按一下來開啟。
 
 Token Manager is running on “{}”. Click to open it.
-Token Manager 正在「{}」上執行。按一下來打開。
+Token Manager 正在「{}」上執行。按一下來開啟。
 
 That account left Token Manager while its sign-in was read.
 讀取登入資訊時，該帳號已從 Token Manager 移除。
@@ -21854,7 +21851,7 @@ Token Manager isn’t running on this computer.
 Token Manager 未在這台電腦上執行。
 
 Token Manager isn’t running on this computer. Open it, then try again.
-這台電腦上沒有執行 Token Manager。請打開它，然後再試一次。
+這台電腦上沒有執行 Token Manager。請開啟它，然後再試一次。
 
 Token Manager on {}
 {} 上的 Token Manager
@@ -21863,10 +21860,10 @@ Token Manager on “{}” couldn’t be asked: {}
 無法詢問「{}」上的 Token Manager：{}
 
 Token Manager on “{}” is stopped. Click to open it.
-「{}」上的 Token Manager 已停止。按一下來打開。
+「{}」上的 Token Manager 已停止。按一下來開啟。
 
 Token Manager on “{}” is turned off: the agents there use their own sign-ins. Click to open it.
-「{}」上的 Token Manager 已關閉：那裡的代理程式使用各自的登入。按一下來打開。
+「{}」上的 Token Manager 已關閉：那裡的代理程式使用各自的登入。按一下來開啟。
 
 Token Manager · {} · {}
 Token Manager · {} · {}
@@ -24245,7 +24242,7 @@ Your backups are encrypted before they leave this computer. Their key is kept in
 備份離開本機前會先加密。金鑰儲存在 Passwords 的「DiskBackup Key」項中，可用它在任意電腦上還原備份。
 
 Your browser was signed in as that account. Sign out of it there first, or choose Accounts ▸ Copy Sign-In Link once the page opens and paste it into a private window.
-您的瀏覽器當時登入的是那個帳號。請先在那裡登出，或在頁面打開後選擇「帳號」▸「拷貝登入連結」，並將其貼到私密視窗中。
+您的瀏覽器當時登入的是那個帳號。請先在那裡登出，或在頁面開啟後選擇「帳號」▸「拷貝登入連結」，並將其貼到私密視窗中。
 
 Your face wasn’t recognized. Type your password.
 未能辨識您的臉，請輸入密碼。
@@ -27215,10 +27212,10 @@ The histories and pictures of {} will be deleted. Each screen’s Chrome profile
 {} 小時 {} 分鐘
 
 {} has changed since Armada read it. Open Armada again to read it.
-自 Armada 讀取後，{} 已變更。請再次打開 Armada 以讀取它。
+自 Armada 讀取後，{} 已變更。請再次開啟 Armada 以讀取它。
 
 {} has changed · open Armada again
-{} 已變更 · 請再次打開 Armada
+{} 已變更 · 請再次開啟 Armada
 
 {} has had this since {} and hasn’t answered.
 {} 自 {} 起已收到，尚未回覆。
@@ -28856,13 +28853,13 @@ other: 「{}」和另外 {n} 個程式仍在此視窗中執行。仍要關閉嗎
 無法連線「{}」。請確認裝置在附近、已解鎖並已開啟藍牙。
 
 “{}” isn’t taking this computer’s connection. On the phone, open its Bluetooth settings and tap this computer’s name there; if it isn’t listed, pair the two again.
-「{}」不接受這部電腦的連線。請在手機上打開藍牙設定，點一下其中這部電腦的名稱；如果列表中沒有，請重新配對。
+「{}」不接受這部電腦的連線。請在手機上開啟藍牙設定，點一下其中這部電腦的名稱；如果列表中沒有，請重新配對。
 
 “{}” may have closed: Olo Rex Client couldn’t confirm it.
 「{}」可能已關閉：Olo Rex Client 無法確認。
 
 “{}” may still be in {}’s folder. To remove all files pasted there, open {} and choose {}.
-「{}」可能還留在 {} 的資料夾中。若要移除貼上到那裡的所有檔案，請打開 {}，然後選擇 {}。
+「{}」可能還留在 {} 的資料夾中。若要移除貼上到那裡的所有檔案，請開啟 {}，然後選擇 {}。
 
 “{}” needs you
 「{}」需要你處理
@@ -31580,7 +31577,7 @@ The pin “{}” was changed {} times, last by {}
 {} 解決了「{}」
 
 {} reopened “{}”
-{} 重新打開了「{}」
+{} 重新開啟了「{}」
 
 {} removed the pin “{}”
 {} 移除了釘選項目「{}」
@@ -32564,7 +32561,7 @@ Olo needs {n} packages that aren't installed
 other: 缺少 Olo 所需的 {n} 個套件
 
 Open Kache
-打開 Kache
+開啟 Kache
 
 The build cache isn't running
 建置快取未執行
@@ -32639,7 +32636,7 @@ Disable Copy-on-Write
 關閉寫入時複製
 
 Programs' “Show in folder” opens Tracker
-「在檔案夾中顯示」會打開 Tracker
+「在檔案夾中顯示」會開啟 Tracker
 
 While Olo runs, D-Bus starts Tracker when a program asks for the file manager and none is running yet (Olo's session names it, in {}).
 在 Olo 中，程式要求檔案管理器且尚無檔案管理器執行時，D-Bus 會依 Olo 工作階段在 {} 中的設定啟動 Tracker。
@@ -32648,13 +32645,13 @@ D-Bus starts Tracker when a program asks for the file manager and none is runnin
 程式要求檔案管理器且尚無檔案管理器執行時，D-Bus 會啟動 Tracker（{}）。
 
 Programs may open GNOME's Files instead of Tracker
-程式可能打開 GNOME 檔案而非 Tracker
+程式可能開啟 GNOME 檔案而非 Tracker
 
 D-Bus starts GNOME's Files (Nautilus) for it, which then keeps the name till Tracker waits it out
 D-Bus 會啟動 GNOME 檔案（Nautilus），它會佔用服務名稱，讓 Tracker 等待
 
 Programs may open {} instead of Tracker
-程式可能打開 {} 而非 Tracker
+程式可能開啟 {} 而非 Tracker
 
 D-Bus starts {} for it
 D-Bus 會啟動 {}
@@ -34751,7 +34748,7 @@ On for {}
 已為 {} 開啟
 
 Open Link in New Tab
-在新分頁中打開連結
+在新分頁中開啟連結
 
 Open File…
 開啟檔案…
@@ -36173,7 +36170,7 @@ No background apps
 沒有背景應用程式
 
 Open Home
-打開個人資料夾
+開啟個人資料夾
 
 Beside the tray
 系統匣旁
@@ -39080,7 +39077,7 @@ Next Lead
 下一位負責人
 
 Open Screen
-打開螢幕
+開啟螢幕
 
 Play or Pause
 播放或暫停
@@ -39296,16 +39293,16 @@ Its Own Sign-In
 其自己的登入
 
 Open Activity File
-打開活動檔案
+開啟活動檔案
 
 Open Picture
-打開圖片
+開啟圖片
 
 Open Pin File
-打開釘選項目檔案
+開啟釘選項目檔案
 
 Open Selected Activity
-打開所選活動
+開啟所選活動
 
 Program…
 程式…
@@ -40421,7 +40418,7 @@ It couldn’t be disconnected.
 {} · 螢幕錄製
 
 {} may still be in {}’s folder. To remove all files pasted there, open {} and choose {}.
-{}可能還留在 {} 的資料夾中。若要移除貼上到那裡的所有檔案，請打開 {}，然後選擇 {}。
+{}可能還留在 {} 的資料夾中。若要移除貼上到那裡的所有檔案，請開啟 {}，然後選擇 {}。
 
 {} may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes them.
 {}可能還留在 {} 的資料夾中：用代理程式 ▸ 移除貼上的檔案… 移除它們。
@@ -40922,7 +40919,7 @@ The Trash on this host can’t be made: {}.
 無法建立此主機上的垃圾桶：{}。
 
 The Trash on this host can’t be opened: {}
-無法打開此主機上的垃圾桶：{}
+無法開啟此主機上的垃圾桶：{}
 
 The Trash on this host can’t take a record: {}.
 此主機上的垃圾桶無法寫入記錄：{}。
@@ -40997,7 +40994,7 @@ This download is more than 16 TiB. Download fewer at a time.
 此次下載超過 16 TiB。請分批下載。
 
 This host’s home can’t be opened: {}.
-無法打開此主機上的個人資料夾：{}。
+無法開啟此主機上的個人資料夾：{}。
 
 Where “{}” came from is on another disk now, so it was left in the Trash.
 「{}」的原位置現在在另一個磁碟上，因此已將其留在垃圾桶中。
@@ -41006,7 +41003,7 @@ You don’t have permission to make a folder in ~/{}.
 您沒有在 ~/{} 中建立資料夾的權限。
 
 You don’t have permission to open {}.
-您沒有打開 {} 的權限。
+您沒有開啟 {} 的權限。
 
 Your home folder itself can’t be changed from here.
 個人資料夾本身無法從這裡變更。
@@ -43748,7 +43745,7 @@ Couldn’t insert the files.
 無法插入檔案。
 
 Couldn’t open the selection.
-無法打開所選內容。
+無法開啟所選內容。
 
 Couldn’t read the file browser menu.
 無法讀取檔案瀏覽器選單。
@@ -43766,7 +43763,7 @@ Download Selection
 下載所選項目
 
 Download and open this file from {}?\n\n{}
-要從{}下載並打開這個檔案嗎？\n\n{}
+要從{}下載並開啟這個檔案嗎？\n\n{}
 
 Enter Copy Mode first.
 請先進入複製模式。
@@ -43778,7 +43775,7 @@ Folder link
 資料夾連結
 
 Forward the port from {} and open this link?\n\n{}
-要轉送{}的連接埠並打開這個連結嗎？\n\n{}
+要轉送{}的連接埠並開啟這個連結嗎？\n\n{}
 
 Go to Directory
 前往目錄
@@ -43811,16 +43808,16 @@ No matching files or folders.
 沒有相符的檔案或資料夾。
 
 Open Folder
-打開資料夾
+開啟資料夾
 
 Open a workspace to view diagnostics.
-請打開工作區以查看診斷資訊。
+請開啟工作區以查看診斷資訊。
 
 Open another tab in this session first.
 請先在這個工作階段中開啟另一個分頁。
 
 Open this link from {}?\n\n{}
-要打開來自{}的這個連結嗎？\n\n{}
+要開啟來自{}的這個連結嗎？\n\n{}
 
 Paste into this terminal?\n\nThe text contains line breaks or control characters. Pasting it could run commands immediately.
 貼到這個終端機？\n\n文字含有換行符號或控制字元。貼上時可能會立即執行指令。
@@ -43934,7 +43931,7 @@ The pane or selection changed.
 窗格或選取範圍已變更。
 
 The pane or selection changed. Open the menu again.
-窗格或所選項目已更改。請重新打開選單。
+窗格或所選項目已更改。請重新開啟選單。
 
 The request ended or the host permissions changed.
 要求已結束或主機權限已更改。
@@ -44177,7 +44174,7 @@ The server took too long. Try refreshing.
 伺服器回應逾時。請嘗試重新整理。
 
 This connection ended. Open Host Tools again to check the current server.
-這個連線已結束。請重新打開「Host Tools」檢查目前的伺服器。
+這個連線已結束。請重新開啟「Host Tools」檢查目前的伺服器。
 
 {} to {}
 {} 到 {}

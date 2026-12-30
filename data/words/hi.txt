@@ -751,9 +751,6 @@ A thick line
 A thin line
 पतली रेखा
 
-A touch of a security key (a YubiKey) can stand for your password once you’re signed in: sudo in Terminal, Passwords and administrator requests. Not to unlock the computer or sign in: someone who found it with the key plugged in could.
-लॉगिन के बाद Terminal के sudo, Passwords और प्रशासकीय अनुरोधों में पासवर्ड की जगह सुरक्षा कुंजी (YubiKey) छू सकते हैं। कंप्यूटर में लॉगिन करने या उसका ताला खोलने के लिए इसका इस्तेमाल नहीं होता, ताकि कुंजी लगी हुई मिले तो कोई और कंप्यूटर न खोल सके।
-
 A touch starts at pressure
 स्पर्श पहचानने का न्यूनतम दबाव
 
