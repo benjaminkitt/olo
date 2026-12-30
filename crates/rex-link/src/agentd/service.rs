@@ -12493,6 +12493,31 @@ mod box_tests {
         assert_eq!(told_of_models(&mock), 1);
     }
 
+    /// Codex 0.180 shows a normal input field after a capacity notice.
+    /// The /model menus take Return until the field reappears.
+    #[tokio::test]
+    async fn a_message_cannot_choose_a_model_or_reasoning_level_for_codex() {
+        use olo_rex_link::agents::AgentCli;
+        let notice = "› Check the task.\n■ Selected model is at capacity. Please try a different model.";
+        for picker in [
+            "  Select Model and Effort\n  1. First\n› 2. Second (current)\n  3. Third\n↓\n  enter select · esc back",
+            "  Select Reasoning Level for a\n  long model name\n› 1. Low (default)\n  2. Medium\n  3. High\n  enter session · esc back",
+            "  Advanced Reasoning\n  ⚠ Consumes usage limits faster\n› 1. Max\n  2. Ultra\n  enter session · esc back",
+        ] {
+            let target = MessageTarget::new(AgentCli::Codex, None).await;
+            let menu = format!("{notice}\n\n{picker}\n");
+            let ready = format!("{menu}────────────────────────\n› Ask Codex to do anything\n────────────────────────\n  gpt-5.4 default · ~/review");
+            assert!(olo_agent_screen::at_prompt(olo_agent_screen::Agent::Codex, &ready));
+            assert!(olo_agent_screen::parse_question(olo_agent_screen::Agent::Codex, &ready).is_none());
+            *target.screen.lock().unwrap() = json!({"content": menu});
+            let status = target.ask("status", &["worker", "--json"]).await;
+            let sent = target.ask("send", &["worker", "--text", "2 tasks left", "--paste", "--enter", "--json"]).await;
+            let writes = target.writes.lock().unwrap();
+            assert!(!sent.ok && writes.is_empty(), "{sent:?} {writes:?}");
+            assert_eq!(status.data["state"], "waiting_question", "{:?}", status.data);
+        }
+    }
+
     /// A message is never typed into Codex's menu over a slow response:
     /// its Return would choose the answer the mark stands on ("Retry with a
     /// faster model": an agent's model changed by a message). The child is

@@ -1212,7 +1212,7 @@ pub fn classify(agent: Agent, screen: &str) -> State {
         return State::Blocked;
     }
     // (Codex's menu over a slow response: a chooser, whatever is at work under it.)
-    if agent == Agent::Codex && (codex_wait_menu(chooser_rows).is_some() || codex_rate_limit_switch(screen).is_some()) {
+    if agent == Agent::Codex && (codex_wait_menu(chooser_rows).is_some() || codex_model_menu(chooser_lines).is_some() || codex_rate_limit_switch(screen).is_some()) {
         return State::Blocked;
     }
     // (Its questions asked while it works: it works on, and they wait for an answer.)
@@ -1324,6 +1324,34 @@ fn codex_chooser_rows<'a, 'screen>(lines: &'a [&'screen str]) -> &'a [&'screen s
         _ => lines,
     };
     rows.iter().rposition(|line| prompt(line) || codex_status(line)).map_or(rows, |i| &rows[i + 1..])
+}
+
+/// Codex 0.180 can leave a capacity notice above the /model menus.
+/// Return chooses the highlighted row. When the input field comes
+/// back, the same words are part of the conversation.
+fn codex_model_menu(rows: &[&str]) -> Option<&'static str> {
+    let mut lines = rows.iter().rev().map(|row| row.trim()).filter(|s| !s.is_empty());
+    let footer = without_codex_warning(lines.next()?);
+    if !matches!(footer, "enter select · esc back" | "enter session · esc back") {
+        return None;
+    }
+    let mut marked = false;
+    for line in lines {
+        if let Some(answer) = line.strip_prefix(['›', '»']) {
+            if !numbered_choice_text(answer.trim_start()) {
+                return None;
+            }
+            marked = true;
+        } else if marked {
+            match line {
+                "Select Model" | "Select Model and Effort" => return Some("Choose a model in Codex."),
+                "Advanced Reasoning" | "Select Reasoning Level" => return Some("Choose a reasoning level in Codex."),
+                _ if line.starts_with("Select Reasoning Level for") => return Some("Choose a reasoning level in Codex."),
+                _ => {}
+            }
+        }
+    }
+    None
 }
 
 fn codex_dialog_ended(below: &[&str]) -> bool {
@@ -1443,7 +1471,7 @@ pub fn at_prompt(agent: Agent, screen: &str) -> bool {
     // and its history's `›` rows above it were read as one, where a message's first letter
     // is its key: r, f, q. Its Command Center's list has the keyboard, its conversation's
     // field dim beside it; its offer at the account's rate limits, a chooser.)
-    if agent == Agent::Codex && (codex_persons_screen(screen) || codex_rate_limit_switch(screen).is_some()) {
+    if agent == Agent::Codex && (codex_persons_screen(screen) || codex_rate_limit_switch(screen).is_some() || codex_model_menu(&lines).is_some()) {
         return false;
     }
     if agent == Agent::Codex
@@ -4436,7 +4464,11 @@ pub fn parse_question(agent: Agent, screen: &str) -> Option<String> {
         if codex_rate_limit_switch(screen).is_some() {
             return None;
         }
-        codex_chooser_rows(&lines)
+        let active = codex_chooser_rows(&lines);
+        if let Some(question) = codex_model_menu(active) {
+            return Some(question.to_owned());
+        }
+        active
     } else {
         &lines
     };
