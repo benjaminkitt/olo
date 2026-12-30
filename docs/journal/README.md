@@ -6,6 +6,22 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### Armada uses the host’s terminal size on first display
+
+*12:08*
+
+The same program fills all 37 rows on the first frame. Line 264 is visible at the top and the prompt sits at the bottom.
+
+![Armada uses the host’s terminal size on first display](2026-12-30/120850-armada-uses-the-host-s-terminal-size-on-first-di.png)
+
+### Armada left seven terminal rows empty
+
+*12:08*
+
+The program reported 108 columns and 37 rows. Armada replayed its text at 100 columns and 30 rows, leaving a gap below the prompt.
+
+![Armada left seven terminal rows empty](2026-12-30/120850-armada-left-seven-terminal-rows-empty.png)
+
 ### Armada keeps line 253 in view
 
 *12:04*

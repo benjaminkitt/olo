@@ -18285,32 +18285,18 @@ spaces when another filter changes. Four tests, each failing on main
      `/var/tmp/olo-hs/nvidia-judder/` (`catcher.py`, `lead-notes.md`).
   3. [x] **QA-001-004: Tracker, from QA's first walk** (below, 9). **Done 2026-12-01 (bundle 9).** 001: the Trash window's path field says "Trash" (and a folder in it "Trash/…": `fs::shown_place`), and Go ▸ Favorites doesn't offer its hidden folder, "files", as a favourite. 002: Go to File or Folder's names come folders first, then by name, as folder windows list them (`goto::Names::list`; they came in the disk's order). 003: Get Info's kind is told to agents as its name is. 004: Tracker's failures wear the warning icon, "Couldn’t rename" has the panel's apostrophe (the key renamed in every catalog), and after a rename that clashes the name field is open again with what was typed, once the alert is read (under the alert it was taken as a second try, and the failure said twice). Test: `a_folders_names_are_offered_by_name`. Looked at: the Trash window, and the clash's alert and what follows it, at 1× light.
   3a. [~] **QA-P: Preferences, from QA's pass on 659581e56** (2026-11-30; files in `/var/tmp/olo-pair/qa/findings/`). **Done 2026-12-01 (bundle 8):** 005, Keyboard ▸ Shortcuts' "… was taken from …" is said only while the shortcuts stand as that change left them (after Revert or Defaults it was still said); 006, "Show the day of the week" is gone from Date & Time ▸ Clock (Deskbar never followed it: its date line names the day) and "Deskbar shows:" is Deskbar's own date and time (`ClockSettings::date`, which Deskbar uses too); 007, Backup ▸ Export's status line is the kit's text, in the tree (and its apostrophe the panel's); 009, Add Kind is greyed until there is a name and an extension. **Closed, as meant:** 014's titles: a panel named for an app is "… Preferences" so its tab is told from the app's own window (decided 2026-11-24; `Panel::window_title`). **Left:** 013, Default Apps' note breaks before "with" (the menu path is one unbreakable run, `words::menu_path`, and the wrapper takes the word before it down with it: the kit's line breaker to read, not the note's words); 014's two notes' wording ("An extension another kind had is this one's now."; "Tracker's Open With ▸ offers these …"), each a change in thirteen catalogs.
-  3b. [~] **QA-R: Rex, from QA's pass on 659581e56** (**008 done 2026-12-01, bundle 10:** a row's right-click stops there, so the tip's own press handler round the row never heard it and the tip came a second later, over the menu; the three rows' right-click handlers put their tip away themselves, `tip::pressed`; seen fixed for a screen's row and an agent's; **011 done too:** Hosts' contents start where General's boxes do): 008 in Activity,
-     about a second after a screen row's right-click, its tooltip is
-     drawn over the open menu, hiding "Show Screen" (seen three times);
-     010 Archive Screen makes the row vanish with no word that it's kept
-     or how to get it back; 011 Rex Preferences ▸ Hosts inset about 30 pt
-     against General's 16; 012 a selected Activity row's status word
-     against the selection band's edge.
-     **Read by the lead, 2026-12-01 (seen in the demo, `OLO_REX_DEMO=1
-     OLO_REX_DEMO_ACTIVITY=screens`; not fixed):** 012 is as found: the
-     status words end where the selection band ends. The words are
-     where they were put on purpose (`activity_marks::RIGHT_PAD` 0: in
-     line with the filter field's right edge), and the band is the row's
-     own rectangle (drawn past it, a press there missed the row's menu),
-     so the fix is the row made wider on both sides with its words kept
-     where they are (the list's 12-point margin split: 6 outside the
-     row, 6 inside it, left and right), not the words moved. 008: screen
-     rows and agent rows put their tip on the same way
-     (`tip::on_row` + `retext`, and any press hides a tip until the
-     pointer leaves), so why only a screen row's comes back over its
-     menu isn't in what was read: to reproduce with pictures at 0.3 s,
-     2 s and 3 s, and look at what the menu's opening does to the row's
-     hover (its key, its bounds). 011: Hosts' list starts where
-     General's boxes' *contents* start (the tab's 16 points and a box's
-     14), General's boxes where the tab's inset ends: one or the other
-     for both. 010 needs a line saying where an archived screen went, in
-     thirteen catalogs.
+  3b. [x] **QA-R. Rex Activity rows (`659581e56`).**
+     - 012. The selection and its click target now extend six points
+       past the row’s contents on each side. The status still lines
+       up with the filter when there’s no scrollbar. Right-clicks in
+       the new space open the row’s menu. Checked in the screens demo
+       in all three looks at five scales.
+     - 008 and 011 were fixed on December 1. A right-click dismisses
+       the row’s tip. Hosts and General share the same inset.
+     - 010 no longer applies to Activity. Since BUG-44
+       (`2f7a343d6`), the list shows only running screens. Archive
+       needs a stopped screen. Use Agent Screens to archive it or
+       find it again with View ▸ Show Archived.
   4. [x] **BUG-7: Terminal asks GitHub about each tab's branch once a minute at rest** (the entry under Not started, `apps/terminal/src/git.rs`'s `github` thread). **Done 2026-12-01 (bundle 7).** GitHub is asked about a branch when a tab first shows it, when the branch's own files change (its ref, a remote's ref of its name, the packed refs: a commit, a push, a fetch; the `git` thread follows them and says `Ask::Moved`), and when a Terminal window comes to the front and what is known is older than a minute (five without a token). By the clock only a pull request whose checks are still going, or a branch that moved in the last two minutes, and only for fifteen minutes after someone last looked or something last moved (`git::Asking`). At rest: no request, no timer. Test: `github_is_asked_when_something_changed_and_never_at_rest` (the policy against a clock of the test's own). Measured headless against a stand-in for the API that logs each request: one request as the tab opened, none after. Not done: `If-None-Match` (nothing is asked at rest now for a 304 to make cheaper).
   5. [ ] **PAIR-2: the launcher and the watch** (below, 10): ahead of
      the rest while what it fixes can tell an agent to do something
@@ -20859,9 +20845,11 @@ spaces when another filter changes. Four tests, each failing on main
   - [ ] Request a signal when another page of `oa watch` events is
     available. It reports a cursor and event count. The default
     limit is 100 events and `--limit N` changes it.
-  - [ ] Check which banners still make an agent’s terminal jump.
-    Compare the visible rows and the sizes sent to the terminal
-    when a banner appears and when it clears.
+  - [x] Clearing a provider retry notice keeps the same terminal
+    line in view after a wheel scroll or a scrollbar drag
+    (`b5fa1da71`). In a private desktop, the typing, upload and
+    update notices resized a running terminal. Its top history
+    line stayed in place through each redraw.
   - [x] Keep the account's proxy settings when Token Manager is
     off for an agent. Claude Code accepts a per-run override for
     inline settings, including with `--bare`. If its final
@@ -31984,6 +31972,20 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Armada left seven terminal rows empty on an ANSI
+  replay.**~~ Armada uses the size in the host’s reply
+  for plain and compressed ANSI replays (`303e75344`). A private
+  program filled all 37 rows on its first frame. Shrinking the
+  terminal to 28 rows and restoring it brought the first line
+  back. Two writes to the last line left only the replacement.
+- ~~**Armada Live and Stop with desktop screen tools (PR #295).**~~
+  A private Fedora guest kept its account screen open while
+  Armada Live showed two documents on a worker’s screen.
+  Stop Screen ended only the selected worker’s screen. The
+  account screen kept its original process. No separate host
+  bundle appeared. This check used a local connection and
+  a helper already on the guest.
 
 - ~~**Phone lost notifications and delayed incoming calls.**~~
   Phone skips removed notifications in the queue. If Bluetooth
