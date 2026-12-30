@@ -6326,7 +6326,11 @@ impl RexWindow {
         let sidebar_size = crate::alternate::profile().map_or(style::PLAIN_SIZE, |_| crate::settings::otalk::current().number("client.setting.interface.window.sidebar_text_size"));
         let row_growth = sidebar_growth(sidebar_size);
         let row_metrics = (width - 2.0 * m::SPACING, sidebar_size);
-        let mut list = div().flex_shrink_0().w_full().p(px(m::SPACING)).flex().flex_col().gap(px(m::SPACING)).children(filter);
+        // In a horizontal third, keep room for two hosts and their
+        // first sessions without shrinking a row or its click target.
+        let short = rail.list() == NavigationList::HostTree && crate::alternate::profile().is_none() && cx.viewport_size().height < px(300.);
+        let gap = if short { m::TIGHT } else { m::SPACING };
+        let mut list = div().flex_shrink_0().w_full().px(px(m::SPACING)).py(px(gap)).flex().flex_col().gap(px(gap)).children(filter);
         let host_order_labels: Vec<_> = hosts_snap.iter().map(|(hk, hl, .., instance)| (hk.clone(), hl.clone(), *instance)).collect();
         if rail.list() == NavigationList::HostTree {
             if !session_terms.is_empty() && hosts_snap.is_empty() {
@@ -9208,8 +9212,14 @@ fn render_single_pane(
     let repaint = pane_m2.clone();
     let swipe = preferences.as_deref().map(preferences::gestures::Swipe::mode).unwrap_or_default();
     let screen_canvas = canvas(move |g, rect| {
-        // Auto-resize terminal grid cleanly when layout bounds change!
-        let (want_cols, want_rows) = metrics_paint.grid_size(f32::from(rect.size.width), f32::from(rect.size.height), pad);
+        let (width, height) = (f32::from(rect.size.width), f32::from(rect.size.height));
+        let (want_cols, mut want_rows) = metrics_paint.grid_size(width, height, pad);
+        if want_rows == 1 && show_header && !hosted {
+            // Keep the last line above the cursor when a short pane has
+            // room for both. Budget one inset in total. Painting and hit
+            // testing keep the usual top inset and use the space below.
+            want_rows = metrics_paint.grid_size(width, height, (pad.0, pad.1 / 2.)).1.min(2);
+        }
         let (cw_px, ch_px) = metrics_paint.device_cell();
         let resize = {
             // (The grid here may be that size already while its host isn't
