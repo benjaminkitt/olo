@@ -56110,6 +56110,17 @@ the daemon's part `crates/armada-core/src/replies.rs`, what it keeps
   typed into any terminal. An agent answers only what was sent to it;
   any other id is refused with "no such message for you". It can answer
   one message more than once.
+- **An answer can reach the sender before the next prompt.** Reading
+  `oa inbox TREE HANDLE --id ID` leaves the queue alone. When the
+  recipient replies to a queued message, the same transaction saves the
+  answer and marks that message consumed. Earlier messages in the
+  conversation keep their place. A person's one-line slash command
+  still needs the typed route. If a hook or terminal already has the
+  message, its handoff can finish. A failed handoff or daemon restart
+  returns only unanswered messages to the queue. The others keep the
+  reply time in `consumed_at` and `delivered_at`, with no delivery
+  route. At startup, `Db::take_in_older` checks pending messages against
+  saved answers by message ID and recipient agent ID.
 - **The line that asks for an answer.** A message a person or an agent
   sent to a harness ends with `[Olo Agent Armada: answer with `oa reply
   ID TEXT`]` (`deliver::answer_line`). There is none under an agent's
@@ -57591,7 +57602,12 @@ Seen on Codex 0.174 against `tools/dev/mock-openai` and on Antigravity
   nor a `final_answer` item closes it. Codex must complete or abort
   the turn. Antigravity can finish a first turn before the watcher
   finds the conversation. The watcher reports that end if the screen
-  hasn't already reported it.
+  hasn't already reported it. Before it finds a conversation, the
+  watcher can also recognize a short Antigravity turn from two idle
+  screens. It needs a new submission, a different prompt above the
+  empty editor and an answer below that prompt. Typing a draft or
+  redrawing an old prompt does not end a turn. `oa wait` and `oa last`
+  identify these words as coming from the screen.
   At an in-place update the daemon passes on open turns it saw begin.
   It keys them by terminal ID in `handoff-v2.json` (`codex_turns` and
   `agy_turns`). Before reading the terminal, the next build resumes at
@@ -62774,7 +62790,18 @@ in it is a fixture, a demo or a painted stand-in):
   on its own channel, and is queued for them where none is; the app
   says it in its status line, but never one about the agent in front of
   the person (its banner says it), and a burst once, as more of the
-  first ("… (and 19 more)": twenty agents ending at once). An agent
+  first ("… (and 19 more)": twenty agents ending at once).
+  The app asks for queued notices on its persistent RPC stream.
+  It sends an empty `caller.notice_receipt` with `Hello`, saves up to
+  200 notices for that host and user, then returns their IDs in order
+  with `DaemonStatus` on the same stream. The daemon keeps the batch
+  until that user confirms those IDs. If the stream closes or the
+  receipt is missing after 30 seconds, the next reader can get the
+  notices. If the app misses the host's reply to the receipt, it
+  remembers the IDs and timestamps to avoid showing that batch twice.
+  Older clients omit the field. For them the daemon still marks the
+  notices delivered after writing the reply to its socket.
+  An agent
   reads who is here by asking (`oa who TREE`, `Request::PeopleHere`, its
   own tree's agents and people): each person's handle, name, and what
   each of their apps has in front of it in that tree (the tab, the

@@ -355,6 +355,30 @@ impl GhosttyTerminal {
         unsafe { ffi::ghostty_terminal_reset(self.raw()) };
     }
 
+    /// The terminal's last directory report, empty until it has one.
+    /// OSC 7 reports a URI. The caller must check its host before use.
+    pub fn reported_directory(&self, limit: usize) -> Result<String, VtError> {
+        let _access = self.lock();
+        let mut pwd = ffi::GhosttyString::default();
+        // SAFETY: PWD writes a GhosttyString. The terminal stays locked
+        // until we have copied the borrowed bytes.
+        unsafe {
+            check(ffi::ghostty_terminal_get(self.raw(), ffi::GHOSTTY_TERMINAL_DATA_PWD, ptr::from_mut(&mut pwd).cast()))?;
+        }
+        if pwd.len == 0 {
+            return Ok(String::new());
+        }
+        if pwd.len > limit {
+            return Err(VtError::LimitExceeded);
+        }
+        if pwd.ptr.is_null() {
+            return Err(VtError::InvalidValue);
+        }
+        // SAFETY: the nonempty report remains borrowed under the lock.
+        let bytes = unsafe { slice::from_raw_parts(pwd.ptr, pwd.len) };
+        std::str::from_utf8(bytes).map(str::to_owned).map_err(|_| VtError::InvalidValue)
+    }
+
     /// Current `(cols, rows)`.
     pub fn size(&self) -> (u16, u16) {
         let _access = self.lock();

@@ -307,7 +307,8 @@ pub struct Db {
 }
 
 /// A socket reply holds at most 200 IDs. The rows stay unread on disk
-/// until the complete reply has been written. No lock spans that write.
+/// until the app confirms receipt, or the reply reaches a legacy
+/// client socket. No database lock spans the exchange.
 pub(crate) struct NoticeBatch<'a> {
     db: &'a Db,
     user: String,
@@ -340,6 +341,10 @@ impl NoticeBatch<'_> {
 
     pub(crate) fn matches(&self, items: &[QueuedNotification]) -> bool {
         !self.ids.is_empty() && self.ids.iter().copied().eq(items.iter().map(|item| item.id as i64))
+    }
+
+    pub(crate) fn received_by(&self, user: &str, ids: &[u64]) -> bool {
+        self.user == user && !self.ids.is_empty() && self.ids.iter().map(|id| *id as u64).eq(ids.iter().copied())
     }
 
     pub(crate) fn delivered(self) -> Result<(), DbError> {
@@ -3265,6 +3270,11 @@ impl Db {
                 still_there(&tx, tree_id, handle, agent_id)?;
             }
             let item = Self::add_entry_in(&tx, tree_id, handle, body, envelope, pinned, kind, given, of)?;
+            // A person's follow-up also has a reply_to. Only a reply by
+            // the receiving agent takes the original out of its queue.
+            if let (Some(id), Some(writer)) = (&of.reply_to, &of.writer) {
+                replies::consume_answered(&tx, id, writer, item.created_at)?;
+            }
             // (Before it can be given: an agent that took it at once left no word that it had,
             // where the others' roads were still being tried. Nothing where the comment has
             // other words now, or none: those would reach the agent after the newer ones.)
@@ -3487,15 +3497,16 @@ impl Db {
         Ok(taken)
     }
 
-    /// Entries given by a road put back in the queue, where they were (what was handed
-    /// over wasn't taken: a typed line its hook never answered, a waiter ended first).
+    /// Return a failed handoff to its place in the queue. A message
+    /// answered in the meantime keeps its reply time and loses the
+    /// failed route, including when a daemon restart returns it.
     pub fn put_back(&self, ids: &[String]) -> Result<(), DbError> {
         if ids.is_empty() {
             return Ok(());
         }
         let c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let tx = write_tx(&c)?;
-        let mut stmt = tx.prepare_cached("UPDATE inbox SET delivered_at = NULL, via = NULL, handing = 0 WHERE id = ?1 AND (drain_notice = 0 OR handing = 1)")?;
+        let mut stmt = tx.prepare_cached("UPDATE inbox SET delivered_at = consumed_at, via = NULL, handing = 0 WHERE id = ?1 AND (drain_notice = 0 OR handing = 1)")?;
         let mut receipt = tx.prepare_cached("UPDATE pin_comment_receipts SET delivered_at = NULL WHERE msg_id = ?1")?;
         for id in ids {
             if stmt.execute(params![id])? > 0 {
@@ -3503,6 +3514,7 @@ impl Db {
             }
         }
         drop((stmt, receipt));
+        replies::retract_stale_reminders(&tx)?;
         tx.commit()?;
         self.bump_inbox_gen();
         Ok(())
@@ -3548,11 +3560,14 @@ impl Db {
     pub(crate) fn put_back_unconfirmed_except(&self, drafts: &[String]) -> Result<Vec<(String, String)>, DbError> {
         let drafts = serde_json::to_string(drafts)?;
         let c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let tx = write_tx(&c)?;
         let agents = {
-            let mut stmt = c.prepare("SELECT DISTINCT tree_id, agent_handle FROM inbox WHERE handing = 1 AND id NOT IN (SELECT value FROM json_each(?1))")?;
+            let mut stmt = tx.prepare("SELECT DISTINCT tree_id, agent_handle FROM inbox WHERE handing = 1 AND id NOT IN (SELECT value FROM json_each(?1))")?;
             stmt.query_map([&drafts], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?.collect::<Result<Vec<_>, _>>()?
         };
-        c.execute("UPDATE inbox SET delivered_at = NULL, via = NULL, handing = 0 WHERE handing = 1 AND id NOT IN (SELECT value FROM json_each(?1))", [&drafts])?;
+        tx.execute("UPDATE inbox SET delivered_at = consumed_at, via = NULL, handing = 0 WHERE handing = 1 AND id NOT IN (SELECT value FROM json_each(?1))", [&drafts])?;
+        replies::retract_stale_reminders(&tx)?;
+        tx.commit()?;
         if !agents.is_empty() {
             self.bump_inbox_gen();
         }
@@ -3588,6 +3603,11 @@ impl Db {
         }
         found.sort_by_key(|i| i.created_at);
         Ok(found)
+    }
+
+    /// The recipient replied while the sender was waiting for a delivery receipt.
+    pub(crate) fn answered_in_queue(&self, id: &str) -> Result<bool, DbError> {
+        Ok(self.read_conn().prepare_cached("SELECT 1 FROM inbox WHERE id = ?1 AND consumed_at IS NOT NULL AND via IS NULL")?.exists([id])?)
     }
 
     /// Of `ids`, those still in `inbox` and not yet delivered or consumed.

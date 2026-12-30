@@ -2597,13 +2597,17 @@ impl RpcPipe {
     /// Enqueues `request` on the ordered pipe without waiting for earlier answers. Returns
     /// the envelope's `id` so the caller matches replies in order.
     pub fn send(&self, request: Request) -> Result<u64, String> {
+        self.send_with_receipt(request, None)
+    }
+
+    fn send_with_receipt(&self, request: Request, notice_receipt: Option<Vec<u64>>) -> Result<u64, String> {
         let (user, next_id) = match &*self.conn {
             #[cfg(unix)]
             ArmadaConn::LocalUnix { user, next_id, .. } => (user, next_id),
             ArmadaConn::RemoteQuic { user, next_id, .. } | ArmadaConn::RemoteSshStdio { user, next_id, .. } => (user, next_id),
         };
         let id = next_id.sequence.fetch_add(1, Ordering::Relaxed);
-        let env = RpcEnvelope { id, caller: CallerContext { user: Some(user.clone()), ..Default::default() }, request };
+        let env = RpcEnvelope { id, caller: CallerContext { user: Some(user.clone()), notice_receipt, ..Default::default() }, request };
         let mut body = env.line_for_daemon(olo_armada_proto::WIRE_LEVEL, self.conn.daemon_wire()).map_err(|e| e.to_string())?;
         body.push('\n');
         let ok = match &self.tx {

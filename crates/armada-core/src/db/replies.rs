@@ -98,6 +98,7 @@ pub(super) fn init(c: &Connection) -> rusqlite::Result<()> {
          CREATE INDEX IF NOT EXISTS idx_inbox_people ON inbox(tree_id, agent_handle, created_at) WHERE person IS NOT NULL;
          CREATE INDEX IF NOT EXISTS idx_inbox_owes ON inbox(tree_id, agent_handle) WHERE owes > 0;
          CREATE INDEX IF NOT EXISTS idx_inbox_older ON inbox(id) WHERE owes IS NULL;
+         CREATE INDEX IF NOT EXISTS idx_inbox_pending ON inbox(tree_id, agent_handle) WHERE delivered_at IS NULL OR handing = 1;
          CREATE INDEX IF NOT EXISTS idx_inbox_reminded ON inbox(reminded_by) WHERE reminded_by IS NOT NULL;",
     )
 }
@@ -219,7 +220,7 @@ pub struct StoodIn {
     ended_at: i64,
 }
 
-const ENTRY: &str = "id, tree_id, agent_handle, COALESCE(thread, id), reply_to, envelope_json, body, files, created_at, (SELECT e.seq FROM events e WHERE e.seq = event_seq), CASE WHEN handing = 0 THEN delivered_at END, writer,
+const ENTRY: &str = "id, tree_id, agent_handle, COALESCE(thread, id), reply_to, envelope_json, body, files, created_at, (SELECT e.seq FROM events e WHERE e.seq = event_seq), CASE WHEN handing = 0 THEN delivered_at ELSE consumed_at END, writer,
     (SELECT e.seq FROM events e WHERE e.seq = sender_seq), (SELECT a.agent_id FROM agents a WHERE a.tree_id = inbox.tree_id AND a.handle = inbox.agent_handle AND a.pruned = 0), person";
 
 fn entry(r: &rusqlite::Row<'_>) -> rusqlite::Result<Kept> {
@@ -340,7 +341,7 @@ pub(super) fn leave_messages(tx: &Connection, tree_id: &str, handle: &str) -> ru
     tx.execute(
         &format!(
             "INSERT OR IGNORE INTO left_messages(id, tree_id, agent_handle, thread, reply_to, envelope_json, writer, body, files, created_at, delivered_at, event_seq, sender_seq)
-             SELECT id, tree_id, agent_handle, COALESCE(thread, id), reply_to, envelope_json, writer, body, files, created_at, CASE WHEN handing = 0 THEN delivered_at END, event_seq, sender_seq
+             SELECT id, tree_id, agent_handle, COALESCE(thread, id), reply_to, envelope_json, writer, body, files, created_at, CASE WHEN handing = 0 THEN delivered_at ELSE consumed_at END, event_seq, sender_seq
              FROM inbox WHERE tree_id = ?1 AND agent_handle = ?2 AND {IS_MESSAGE}"
         ),
         params![tree_id, handle],
@@ -438,6 +439,19 @@ fn take_back_reminders(tx: &Connection, which: &[String]) -> rusqlite::Result<()
     Ok(())
 }
 
+/// A reminder in a failed hook can name a message answered while the
+/// hook was writing. The next turn can remind the agent about the rest.
+pub(super) fn retract_stale_reminders(tx: &Connection) -> rusqlite::Result<()> {
+    let stale = tx
+        .prepare_cached(
+            "SELECT r.id FROM inbox r WHERE r.kind = 'reply_unanswered' AND r.delivered_at IS NULL
+             AND EXISTS (SELECT 1 FROM inbox q WHERE q.reminded_by = r.id AND q.owes = ?1)",
+        )?
+        .query_map([OWES_NOTHING], |r| r.get(0))?
+        .collect::<Result<Vec<String>, _>>()?;
+    take_back_reminders(tx, &stale)
+}
+
 /// Entry `id` was given to its agent, in the transaction that keeps that. Where it is a
 /// reminder, the agent has had it of the messages it names, and of no other: its next turn's
 /// end says whether it replied.
@@ -457,6 +471,44 @@ fn stand_in(tx: &Connection, agent: &super::StoredAgent, of: &OwedReply, words: 
     Ok(id)
 }
 
+/// An answer can arrive through `oa reply` before a hook or the terminal
+/// takes the message. Keep any pending handoff intact. If it fails, the
+/// reply time takes the place of the provisional delivery time.
+pub(super) fn consume_answered(tx: &Connection, id: &str, writer: &str, at: i64) -> Result<(), DbError> {
+    let columns = super::INBOX_COLUMNS;
+    let mut find = tx.prepare_cached(&format!("SELECT {columns} FROM inbox WHERE id = ?1 AND consumed_at IS NULL AND (delivered_at IS NULL OR handing = 1) AND {IS_MESSAGE}"))?;
+    let Some(item) = find.query_row([id], |r| super::inbox_row(r, super::unknown_sender)).optional()? else { return Ok(()) };
+    super::still_there(tx, &item.tree_id, &item.agent_handle, writer)?;
+    // A reply cannot run a person's command. Only the typed route can.
+    if item.body.starts_with('/') && crate::engine::deliver::given_as_command(&item, super::read_agent(tx, &item.tree_id, &item.agent_handle)?.manifest.cli) {
+        return Ok(());
+    }
+    tx.prepare_cached("UPDATE inbox SET consumed_at = ?2, delivered_at = COALESCE(delivered_at, ?2) WHERE id = ?1")?.execute(params![id, at])?;
+    Ok(())
+}
+
+/// An older daemon could keep an answer and leave the original queued.
+/// Read each pending thread once, including replies from removed agents.
+/// Without a forced index, a new database can scan the entire inbox.
+fn older_answers(c: &Connection) -> rusqlite::Result<Vec<(String, String, i64)>> {
+    let mut find = c.prepare(
+        "WITH pending AS MATERIALIZED (
+             SELECT q.id, a.agent_id, COALESCE(q.thread, q.id) AS thread
+             FROM inbox q INDEXED BY idx_inbox_pending
+             JOIN agents a ON a.tree_id = q.tree_id AND a.handle = q.agent_handle AND a.pruned = 0
+             WHERE q.consumed_at IS NULL AND (q.delivered_at IS NULL OR q.handing = 1) AND q.kind = 'message'
+         ), answers AS (
+             SELECT reply_to, agent_id AS writer, thread, created_at FROM replies WHERE last_words = 0 AND thread IN (SELECT thread FROM pending)
+             UNION ALL SELECT reply_to, writer, thread, created_at FROM inbox WHERE writer IS NOT NULL AND thread IN (SELECT thread FROM pending)
+             UNION ALL SELECT reply_to, writer, thread, created_at FROM left_messages WHERE last_words = 0 AND thread IN (SELECT thread FROM pending)
+         )
+         SELECT p.id, p.agent_id, MIN(r.created_at) FROM answers r
+         JOIN pending p ON p.id = r.reply_to AND p.agent_id = r.writer AND p.thread = r.thread
+         GROUP BY p.id",
+    )?;
+    find.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?.collect()
+}
+
 impl Db {
     /// As the daemon starts, before it answers: what an earlier build wrote since this one last
     /// ran, or before it ever did. Each entry's person, or the agent that wrote it where that
@@ -467,10 +519,14 @@ impl Db {
         let older = |c: &Connection| c.prepare("SELECT 1 FROM inbox WHERE owes IS NULL LIMIT 1")?.exists([]);
         let gone = "NOT EXISTS (SELECT 1 FROM agents a WHERE a.agent_id = replies.agent_id AND a.pruned = 0)";
         let left = |c: &Connection| c.prepare(&format!("SELECT 1 FROM replies WHERE {gone} LIMIT 1"))?.exists([]);
-        if !older(&c)? && !left(&c)? {
+        let answers = older_answers(&c)?;
+        if answers.is_empty() && !older(&c)? && !left(&c)? {
             return Ok(());
         }
         let tx = write_tx(&c)?;
+        for (id, writer, at) in answers {
+            consume_answered(&tx, &id, &writer, at)?;
+        }
         // (Read as JSON only where it is: a `CASE` goes no further than it has to.)
         let of = |kinds: &str, what: &str| {
             format!("CASE WHEN {IS_MESSAGE} THEN CASE WHEN json_valid(envelope_json) THEN CASE WHEN json_extract(envelope_json, '$.envelope') IN ({kinds}) THEN {what} END END END")
@@ -590,9 +646,11 @@ impl Db {
                      AND NOT EXISTS (SELECT 1 FROM inbox p WHERE p.thread = ?1 AND p.person IS NOT NULL AND p.id > replies.id)",
                 params![to.thread, to.id],
             )?;
+            let at = now_ms();
+            consume_answered(&tx, &to.id, &agent.agent_id, at)?;
             tx.execute(
                 "INSERT INTO replies(id, tree_id, agent_handle, agent_id, person, reply_to, thread, body, created_at) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-                params![id, to.tree_id, to.handle, agent.agent_id, person, to.id, to.thread, body, now_ms()],
+                params![id, to.tree_id, to.handle, agent.agent_id, person, to.id, to.thread, body, at],
             )?;
             let ev = Self::write_new_event(&tx, told(&id))?;
             tx.commit()?;
@@ -784,7 +842,7 @@ impl Db {
 
     /// How many messages of people and agents `handle` has not been given.
     pub fn messages_not_given(&self, tree_id: &str, handle: &str) -> Result<u64, DbError> {
-        let sql = format!("SELECT COUNT(*) FROM inbox WHERE tree_id = ?1 AND agent_handle = ?2 AND (delivered_at IS NULL OR handing <> 0) AND {IS_MESSAGE}");
+        let sql = format!("SELECT COUNT(*) FROM inbox WHERE tree_id = ?1 AND agent_handle = ?2 AND consumed_at IS NULL AND (delivered_at IS NULL OR handing = 1) AND {IS_MESSAGE}");
         Ok(self.read_conn().prepare_cached(&sql)?.query_row(params![tree_id, handle], |r| r.get::<_, i64>(0))?.max(0) as u64)
     }
 

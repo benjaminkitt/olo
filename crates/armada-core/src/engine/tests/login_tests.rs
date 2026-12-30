@@ -415,8 +415,9 @@ printf 'finished\n'
         child.kill().unwrap();
         test_child::wait_until(&mut child, std::time::Instant::now() + pool_wait()).expect("the login client did not exit");
         served.recv_timeout(pool_wait()).expect("the old connection did not finish");
-        if !known && !handoff {
-            // Without a process identity, keep the usual reconnect rule.
+        if !known && !handoff && eng.sign_ins.detached(open.program) {
+            // The disconnect can precede confirmation that the process exited.
+            // The app can still return when neither exit check proves it.
             next = Some(reattach());
         }
         if let Some(mut next) = next {

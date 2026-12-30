@@ -142,14 +142,14 @@ impl ArmadaConn {
         }
         let now = Instant::now();
         line.connect(now + ANSWER_WAIT, session)?;
-        Ok(line.send([request], now + HARD_LIMIT, None, || stop.mark_dispatched())?.pop().unwrap())
+        Ok(line.send([request], now + HARD_LIMIT, None, || stop.mark_dispatched(), None)?.pop().unwrap())
     }
 
     /// SSH refused a new session before dispatch. The existing stream
     /// retains its reply slot if the pane closes while waiting.
     pub(crate) fn read_existing_terminal(&self, request: Request, stop: &crate::terminal_work::Stop) -> Answer {
         let line = self.navigation_line().ok_or_else(|| olo_kit::en!("the bridge on the host ended").to_owned())?;
-        Ok(line.terminal.send([request], Instant::now() + HARD_LIMIT, Some(stop), || stop.mark_dispatched())?.pop().unwrap())
+        Ok(line.terminal.send([request], Instant::now() + HARD_LIMIT, Some(stop), || stop.mark_dispatched(), None)?.pop().unwrap())
     }
 
     #[cfg(test)]
@@ -192,10 +192,17 @@ impl NavigationLine {
         self.call_until(request, Instant::now() + HARD_LIMIT)
     }
 
+    /// Stay on the stream that returned Hello. Never open a replacement
+    /// to acknowledge a disconnected stream's batch.
+    pub(crate) fn received_notices(&self, ids: Vec<u64>, deadline: Instant) -> Result<(), String> {
+        let reply = self.terminal.send([Request::DaemonStatus], deadline, None, || {}, Some(ids))?.pop().unwrap();
+        if reply.ok { Ok(()) } else { Err(reply.error.unwrap_or_else(|| "the host refused the notification receipt".into())) }
+    }
+
     pub(super) fn call_until(&self, request: Request, deadline: Instant) -> Answer {
         let line = match request {
-            Request::Hello { .. } | Request::DaemonStatus | Request::PtyAttach { .. } | Request::PtyAttachPacked { .. }
-            | Request::PtyDetach { .. } | Request::PtyColors { .. } | Request::PtyResize { .. } => &self.terminal,
+            Request::Hello { .. } => return Ok(self.terminal.send([request], deadline, None, || {}, Some(Vec::new()))?.pop().unwrap()),
+            Request::DaemonStatus | Request::PtyAttach { .. } | Request::PtyAttachPacked { .. } | Request::PtyDetach { .. } | Request::PtyColors { .. } | Request::PtyResize { .. } => &self.terminal,
             _ => &self.lists,
         };
         Ok(line.batch_until([request], deadline)?.pop().unwrap())
@@ -300,7 +307,7 @@ impl Line {
 
     fn batch_until(&self, requests: impl IntoIterator<Item = Request>, deadline: Instant) -> Result<Vec<RpcReply>, String> {
         self.connect(deadline, None)?;
-        self.send(requests, deadline, None, || {})
+        self.send(requests, deadline, None, || {}, None)
     }
 
     fn send(
@@ -309,6 +316,7 @@ impl Line {
         deadline: Instant,
         stop: Option<&crate::terminal_work::Stop>,
         dispatched: impl FnOnce(),
+        mut receipt: Option<Vec<u64>>,
     ) -> Result<Vec<RpcReply>, String> {
         let (to, answers) = mpsc::channel();
         if let Some(stop) = stop {
@@ -331,7 +339,7 @@ impl Line {
                 if pending.waiting.len() >= MAX_PENDING {
                     return Err(pending.fail("too many pending navigation requests".into(), "capacity"));
                 }
-                let id = pending.pipe.as_ref().unwrap().send(request).map_err(|e| pending.fail(e, "writer"))?;
+                let id = pending.pipe.as_ref().unwrap().send_with_receipt(request, receipt.take()).map_err(|e| pending.fail(e, "writer"))?;
                 pending.waiting.push_back(Waiting { id, to: to.clone(), queued: start, deadline: start + ANSWER_WAIT, bytes: 0 });
                 count += 1;
             }

@@ -1,4 +1,4 @@
-//! Test the public Wayland socket with disposable listeners. Both the
+//! Test the Wayland and IPC sockets with disposable listeners. Both the
 //! server and the proxy answer with the PID that accepted a connection.
 use super::*;
 use serde_json::json;
@@ -13,7 +13,7 @@ use std::{
 const LISTENER: &str = r#"#!/usr/bin/python3 -I
 import os, select, socket
 listeners = [socket.socket(fileno=int(os.environ[key])) for key in
-             ("OLO_WAYLAND_FD", "OLO_WAYLAND_PROXY_FD") if key in os.environ]
+             ("OLO_WAYLAND_FD", "OLO_WAYLAND_PROXY_FD", "OLO_IPC_FD") if key in os.environ]
 peers = listeners.copy()
 while True:
     ready, _, _ = select.select(peers, [], [], 12)
@@ -39,9 +39,15 @@ fn program(name: &str) {
 }
 
 fn private(test: impl FnOnce(&mut Session)) {
+    private_session(None, test);
+}
+
+fn private_session(screen: Option<&str>, test: impl FnOnce(&mut Session)) {
     const CASE: &str = "OLO_TEST_PROXY_LISTENERS";
     const PREFIX: &str = "proxy-";
-    let vars = |root: &Path| -> BTreeMap<OsString, OsString> { [CASE, "PATH", "HOME", "TMPDIR", "XDG_RUNTIME_DIR"].into_iter().map(|v| (v.into(), root.into())).collect() };
+    let vars = |root: &Path| -> BTreeMap<OsString, OsString> {
+        [CASE, "PATH", "HOME", "TMPDIR", "XDG_RUNTIME_DIR"].into_iter().map(|v| (v.into(), root.into())).chain(screen.map(|name| ("OLO_SCREEN".into(), name.into()))).collect()
+    };
     if std::env::var_os(CASE).is_none() {
         let scratch = test_dir::with_limit(PREFIX, 75);
         let root = scratch.path().canonicalize().unwrap();
@@ -99,6 +105,27 @@ fn stop_proxy(s: &mut Session) {
         s.reap_matching(old);
         std::thread::sleep(Duration::from_millis(10));
     }
+}
+
+#[test]
+fn an_agent_screen_recovers_a_lost_ipc_name_while_the_old_server_still_answers() {
+    private_session(Some("private"), |s| {
+        s.backend = vec!["--headless".into(), "1280x800".into()];
+        s.no_proxy = true;
+        fs::rename("lock", "wayland.lock").unwrap();
+        s.own_files();
+        s.start_server();
+        let old = s.server.pid;
+        let held = UnixStream::connect(&s.ipc_path).unwrap();
+        fs::remove_file(&s.ipc_path).unwrap();
+        assert_eq!(answer(&held), old);
+
+        s.server_timeout(Duration::from_secs(13));
+        assert_ne!(s.server.pid, old);
+        assert_eq!(s.server.restarts, 1);
+        assert_eq!(answer(&UnixStream::connect(&s.ipc_path).unwrap()), s.server.pid);
+        assert_eq!(answer(&connect(s)), s.server.pid);
+    });
 }
 
 #[test]

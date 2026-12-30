@@ -1910,7 +1910,14 @@ fn validate_bridge_identity(ident: &olo_armada_proto::UserIdentity) -> bool {
 
 /// Commit a delivery only for the notices in the final wire reply.
 /// A peer that stops reading must not keep a batch reserved indefinitely.
-fn write_notices(out: &mut UnixStream, bytes: &[u8], reply: &RpcReply, batch: crate::db::NoticeBatch<'_>, until: Instant) -> bool {
+fn write_notices<'a>(
+    out: &mut UnixStream,
+    bytes: &[u8],
+    reply: &RpcReply,
+    batch: crate::db::NoticeBatch<'a>,
+    until: Instant,
+    receipt: Option<&mut Option<(crate::db::NoticeBatch<'a>, Instant)>>,
+) -> bool {
     use olo_armada_proto::ResponseData;
 
     let Some(ResponseData::Hello { queued_notifications: items, .. } | ResponseData::Notifications(items)) = reply.data.as_ref() else {
@@ -1926,8 +1933,12 @@ fn write_notices(out: &mut UnixStream, bytes: &[u8], reply: &RpcReply, batch: cr
     let written = crate::keys::write_by(out, bytes, deadline);
     // A persistent connection must give later requests their usual timeout.
     let restored = out.set_write_timeout(previous).is_ok();
-    if written && let Err(error) = batch.delivered() {
-        tracing::warn!(%error, "could not mark the notices delivered, the next connection may repeat them");
+    if written {
+        if let Some(waiting) = receipt {
+            *waiting = Some((batch, deadline.min(Instant::now() + Duration::from_secs(30))));
+        } else if let Err(error) = batch.delivered() {
+            tracing::warn!(%error, "could not mark the notices delivered, the next connection may repeat them");
+        }
     }
     written && restored
 }
@@ -1939,9 +1950,27 @@ fn serve_counted(engine: &Arc<ArmadaEngine>, stream: UnixStream, principal: Prin
     let mut bridge_identity: Option<olo_armada_proto::UserIdentity> = None;
     let mut first_line = true;
     let cached_cred = peer_cred(&out);
-    while let Some(line) = read_line_bounded(&mut reader, MAX_REQUEST_LINE) {
+    let mut awaiting: Option<(crate::db::NoticeBatch<'_>, Instant)> = None;
+    loop {
+        // A bridge can accept the local write after its app has gone.
+        // Wait only for clients that explicitly request a receipt. A
+        // timeout or disconnect releases the reservation for a retry.
+        let line = if let Some((_, deadline)) = &awaiting {
+            let Ok(previous) = out.read_timeout() else { break };
+            let line = read_line_by(&mut reader, 16 * 1024, *deadline);
+            if out.set_read_timeout(previous).is_err() {
+                break;
+            }
+            line
+        } else {
+            read_line_bounded(&mut reader, MAX_REQUEST_LINE)
+        };
+        let Some(line) = line else { break };
         let text = String::from_utf8_lossy(&line);
         let trimmed = text.trim();
+        if awaiting.is_some() && !trimmed.starts_with('{') {
+            break;
+        }
         if trimmed.is_empty() {
             continue;
         }
@@ -2095,6 +2124,7 @@ fn serve_counted(engine: &Arc<ArmadaEngine>, stream: UnixStream, principal: Prin
         }
         // Parse the RPC envelope and its `"wire"` level in a single JSON pass.
         let mut notices = None;
+        let mut require_receipt = false;
         let reply = match RpcEnvelope::from_line(trimmed) {
             Ok((mut env, wire)) => {
                 if waits(&env.request)
@@ -2129,6 +2159,23 @@ fn serve_counted(engine: &Arc<ArmadaEngine>, stream: UnixStream, principal: Prin
                     verified_from_socket: cached_cred.is_some(),
                     ..env.caller
                 };
+                if let Some((batch, _)) = awaiting.take() {
+                    let Some(user) = env.caller.user.as_ref() else { break };
+                    if !matches!(env.request, olo_armada_proto::Request::DaemonStatus) || !env.caller.notice_receipt.as_ref().is_some_and(|ids| batch.received_by(&user.handle, ids)) {
+                        break;
+                    }
+                    if let Err(error) = batch.delivered() {
+                        tracing::warn!(%error, "could not record the app’s notification receipt");
+                        break;
+                    }
+                } else if let Some(ids) = &env.caller.notice_receipt {
+                    // An acknowledgment that reached a replacement socket
+                    // cannot apply to another user's batch or a later page.
+                    if !people || !ids.is_empty() || !matches!(env.request, olo_armada_proto::Request::Hello { .. }) {
+                        break;
+                    }
+                    require_receipt = true;
+                }
                 if matches!(env.request, olo_armada_proto::Request::Hello { .. } | olo_armada_proto::Request::NotificationsDrain { .. }) {
                     notices = Some((engine.db.notice_batch(), Instant::now() + env.request.answered_within()));
                 }
@@ -2146,7 +2193,7 @@ fn serve_counted(engine: &Arc<ArmadaEngine>, stream: UnixStream, principal: Prin
         };
         json.push('\n');
         let written = match notices {
-            Some((batch, deadline)) => write_notices(&mut out, json.as_bytes(), &reply, batch, deadline),
+            Some((batch, deadline)) => write_notices(&mut out, json.as_bytes(), &reply, batch, deadline, require_receipt.then_some(&mut awaiting)),
             None => out.write_all(json.as_bytes()).is_ok(),
         };
         // (What a hook's answer handed over is given once it is written, and put back where
@@ -2227,6 +2274,56 @@ mod tests {
         std::fs::set_permissions(&legacy, std::fs::Permissions::from_mode(0o775)).unwrap();
         assert!(account_screens_to_watch(runtime.path()).is_none());
         assert!(!runtime.path().join("olo-screens").exists());
+    }
+
+    /// A bridge can read the daemon's entire reply and then lose the
+    /// connection to the app. Only a receipt on that stream completes it.
+    #[test]
+    fn a_bridge_cannot_consume_notices_the_app_never_received() {
+        use olo_armada_proto::{AuthLevel, PROTOCOL_VERSION, ResponseData, UserIdentity};
+
+        let dir = crate::engine::tests::short_test_dir("notice-bridge");
+        let run = dir.join("run");
+        make_private_dir(&run).unwrap();
+        let engine = ArmadaEngine::open_in(dir.join("state"), dir.join("daemon.sock"), dir.join("home"), "olo-agent-armada".into(), run).unwrap();
+        let asks = Arc::new(Asks::default());
+        let first = engine.db.queue_notification("dana", "site", None, "Site", "First", false).unwrap();
+        let other = engine.db.queue_notification("sam", "site", None, "Site", "Other", false).unwrap();
+        let last = engine.db.queue_notification("dana", "site", None, "Site", "Last", false).unwrap();
+        let visit = |receipt: Option<Vec<u64>>| {
+            let (mut bridge, daemon) = UnixStream::pair().unwrap();
+            for end in [&bridge, &daemon] {
+                end.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                end.set_write_timeout(Some(Duration::from_secs(5))).unwrap();
+            }
+            std::thread::scope(|s| {
+                let engine = &engine;
+                let ask = asks.ask();
+                s.spawn(move || serve_peoples_with_bridge(engine, daemon, ask, true));
+                let auth_level = AuthLevel::ClaimedHandle { handle: "dana".into(), email: String::new() };
+                let user = UserIdentity { handle: "dana".into(), email: String::new(), display_name: "Dana".into(), auth_level };
+                writeln!(bridge, "BRIDGE_RPC {}", serde_json::to_string(&user).unwrap()).unwrap();
+                let mut reader = BufReader::new(bridge.try_clone().unwrap());
+                assert_eq!(read_line_bounded(&mut reader, 1024).as_deref(), Some(b"OK".as_slice()));
+                let packet = |id: u64, request: Request, ids: Vec<u64>| serde_json::json!({"id":id,"request":request,"wire":olo_armada_proto::WIRE_LEVEL,"caller":{"user":user,"notice_receipt":ids}});
+                let hello = Request::Hello { protocol_version: PROTOCOL_VERSION, client_name: "olo-armada".into(), user: user.clone() };
+                writeln!(bridge, "{}", packet(1, hello, Vec::new())).unwrap();
+                let reply: RpcReply = serde_json::from_slice(&read_line_bounded(&mut reader, 512 * 1024).expect("Hello")).unwrap();
+                let Some(ResponseData::Hello { queued_notifications, .. }) = reply.data else { panic!("expected Hello") };
+                if let Some(ids) = receipt {
+                    writeln!(bridge, "{}", packet(2, Request::DaemonStatus, ids)).unwrap();
+                    let _ = read_line_bounded(&mut reader, 512 * 1024);
+                }
+                bridge.shutdown(std::net::Shutdown::Both).unwrap();
+                queued_notifications
+            })
+        };
+        let expected = [first.clone(), last.clone()];
+        assert_eq!(visit(None), expected);
+        assert_eq!(visit(Some(vec![first.id, other.id])), expected);
+        assert_eq!(visit(Some(vec![first.id, last.id])), expected);
+        assert!(visit(None).is_empty());
+        assert_eq!(engine.db.drain_notifications("sam").unwrap(), [other]);
     }
 
     #[test]

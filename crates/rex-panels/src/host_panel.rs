@@ -570,6 +570,16 @@ pub fn thing_stands(host: &HostStands, shown: &Shown, thing: HostThing) -> Stand
     if !reached {
         return stands(Light::Off, "Not known");
     }
+    // The host may have switched from its own bundle to Olo Desktop
+    // since an install or removal failed. Its old retry no longer applies.
+    if thing == HostThing::Screens
+        && let Some(s) = host.screens.as_ref().filter(|s| s.desktop_managed)
+    {
+        let Some(summary) = s.summary() else { return stands(Light::Off, "Not installed") };
+        let why = s.lacking();
+        let state = if why.is_some() { stands(Light::Down, "Can’t run") } else { stands(Light::On, "Installed") };
+        return Stands { more: Some(summary), why, which: s.running_said().filter(|_| s.rows.is_empty()), keeps_note: true, ..state };
+    }
     if let Some((op, said)) = shown.failed(thing) {
         let word = match op {
             HostOp::Install => "Couldn’t install",
@@ -1858,6 +1868,7 @@ pub fn render_host_panel<V: crate::Holds>(
     let screens = || {
         let scr_s = thing_stands(host, shown, HostThing::Screens);
         let olo_there = host.screens.as_ref().is_some_and(|s| s.installed.is_some());
+        let desktop_managed = host.screens.as_ref().is_some_and(|s| s.desktop_managed);
         let mut scr_actions = Vec::new();
         match scr_s.can {
             Some((op, true)) => scr_actions.push(button("Try Again", "host-screens-again", HostDo::Change(HostThing::Screens, op), reached)),
@@ -1877,7 +1888,7 @@ pub fn render_host_panel<V: crate::Holds>(
             // (Not known yet what is there, or being taken off: no button
             // that guesses it. Both reviewers, of a greyed Install beside
             // "Asking…" that became Remove as the host answered.)
-            None if host.screens.is_none() || scr_s.busy => {}
+            None if desktop_managed || host.screens.is_none() || scr_s.busy => {}
             None => scr_actions.push(button(if olo_there { "Remove" } else { "Install" }, "host-screens-wait", HostDo::Check, false)),
         }
         // (What it does, then how it is updated, a line each, as the Rex
@@ -1892,17 +1903,16 @@ pub fn render_host_panel<V: crate::Holds>(
         // (Filled in the neutral slate of every meter: the palette's blue
         // is a choice's, and this window's lights have green and amber.)
         let putting = host.screens_doing.as_ref().map(|(_, far)| olo_kit::widgets::StatusBar::new(*far).bar_height(8.0).color(style::neutral_bar(&olo_kit::theme::palette())).into_element());
-        let screens_block = block_with(
-            // ("Agent Screens": with "Screens on this host" two sections
-            // down, "Agent Screens on this host" read as the list's heading.)
-            "Agent Screens",
-            &scr_s,
-            scr_actions,
-            putting,
-            olo_kit::words::tr("Puts Olo and Chrome on this host so agents’ screens can run on it.").into(),
-            olo_kit::words::tr("Updates when you choose: a 600 MB download, 2.2 GB on the host.").into(),
-            Some("~/.local/share/olo/desktop"),
-        );
+        let (note, policy, path) = if desktop_managed {
+            (olo_kit::words::tr("This host uses the Agent Screens tools from Olo Desktop."), "", None)
+        } else {
+            (
+                olo_kit::words::tr("Puts Olo and Chrome on this host so agents’ screens can run on it."),
+                olo_kit::words::tr("Updates when you choose: a 600 MB download, 2.2 GB on the host."),
+                Some("~/.local/share/olo/desktop"),
+            )
+        };
+        let screens_block = block_with("Agent Screens", &scr_s, scr_actions, putting, note.into(), policy.into(), path);
         // Where screens open by default: one of two, as chosen there (shown
         // as chosen at the click, until the host has answered). The host's
         // own can't be chosen where a screen couldn't run there, and its
@@ -1916,6 +1926,7 @@ pub fn render_host_panel<V: crate::Holds>(
             Some(s) if !s.helper => "Needs the typing helper first.",
             // During installation the button says Cancel.
             Some(s) if s.installed.is_none() && host.screens_doing.is_some() => "You can choose this once Agent Screens are installed.",
+            Some(s) if s.installed.is_none() && desktop_managed => "Agent Screens can’t run on this host.",
             Some(s) if s.installed.is_none() => "Install Agent Screens above to choose this.",
             Some(s) if s.lacking().is_some() => "Agent Screens can’t run on this host.",
             _ => "Keeps working with this computer off.",
@@ -1932,6 +1943,19 @@ pub fn render_host_panel<V: crate::Holds>(
         // order, each flag with what it means: a reviewer's.)
         let option_inset = RadioButton::LABEL_INSET;
         let said = |words: &'static str| StringView::new(olo_kit::words::tr(words).to_string()).size(style::SMALL_SIZE).dim(true).height(style::line_row(style::SMALL_SIZE));
+        let default_failure = shown.screens_default_failed.as_ref().filter(|(asked, _)| *asked != on_host).map(|(asked, reason)| {
+            let p = olo_kit::theme::palette();
+            let red = style::c(olo_theme::readable(p.failure, p.panel_background, 5.5));
+            div()
+                .w_full()
+                .pt(px(m::TIGHT))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(m::SPACING))
+                .child(div().flex_1().min_w_0().child(StringView::new(olo_kit::tr!("Couldn’t save the setting: {}", reason)).color(red).wrap(true)))
+                .child(button("Try Again", "host-screens-default-again", HostDo::ScreensDefault(*asked), can_choose && (!*asked || could_run)))
+        });
         let where_block = div()
             .w_full()
             .flex()
@@ -1958,6 +1982,7 @@ pub fn render_host_panel<V: crate::Holds>(
                         .note(olo_kit::words::tr(host_note)),
                 ),
             )
+            .children(default_failure)
             .child(div().h(px(m::SPACING + 2.0)).flex_shrink_0())
             .child(
                 div()
@@ -2158,6 +2183,27 @@ mod tests {
         let s = of(&h, &shown);
         assert_eq!((said(&s), s.can, s.behind), ((Light::Waiting, "Update available", Some("2026.11.26 → 2026.11.27")), Some((HostOp::Update, false)), false));
         assert_eq!(s.which.as_deref(), Some("1 screen is running (review). Update once they are stopped."));
+        // Preferences receives this field over the manage socket.
+        // A stale Retry for a host bundle must not act on Olo Desktop.
+        let mut page = serde_json::to_value(h.screens.as_ref().unwrap()).unwrap();
+        page["desktop_managed"] = serde_json::json!(true);
+        let mut desktop = h.clone();
+        desktop.screens = Some(serde_json::from_value(page).unwrap());
+        let s = of(&desktop, &shown);
+        assert_eq!((said(&s), s.can), ((Light::On, "Installed", Some("Olo 2026.11.26, Chrome 158")), None));
+        assert_eq!(s.which.as_deref(), Some("1 screen is running (review)."));
+        let failed = Shown { failed: vec![(HostThing::Screens, HostOp::Update, "timed out".into())], ..shown.clone() };
+        assert_eq!(of(&h, &failed).can, Some((HostOp::Update, true)));
+        assert_eq!(of(&desktop, &failed).can, None);
+        desktop.this_olo = None;
+        assert_eq!(of(&desktop, &shown).can, None);
+        let tools = desktop.screens.as_mut().unwrap();
+        tools.rows.push(row("review", true));
+        tools.missing.push("libgbm.so.1".into());
+        let s = of(&desktop, &shown);
+        assert_eq!((s.light, s.can), (Light::Down, None));
+        assert!(s.why.unwrap().contains("libgbm.so.1"));
+        assert_eq!(screen_lines(&desktop, &shown)[0].row.name, "review");
         // (The same release, or a host's later one: none.)
         h.this_olo = Some((200, "2026.11.26-c2a7db3c".into()));
         assert_eq!(said(&of(&h, &shown)).1, "Installed");

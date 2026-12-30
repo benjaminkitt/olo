@@ -8966,10 +8966,7 @@ impl ArmadaApp {
             // (Auto Approve's countdown is set on the terminal's rows: placed again where they
             // are now.)
             Msg::Terminal(TerminalEvent::RowsChanged) => cx.invalidate(),
-            Msg::Terminal(TerminalEvent::LookPath(ask)) => {
-                let folder = self.current_agent().map(|a| a.cwd.clone());
-                self.look_path(crate::file_manager_pane::PathsOf::Agent, ask, folder, cx);
-            }
+            Msg::Terminal(TerminalEvent::LookPath(ask)) => self.look_terminal_path(ask, cx),
             Msg::Terminal(TerminalEvent::OpenPath(found)) => self.show_path(found, cx),
             Msg::PathLooked(of, written, look, host) => self.path_looked(of, written, look, host, cx),
             Msg::Terminal(TerminalEvent::AskUnlock) => self.ask_unlock(cx),
@@ -10695,8 +10692,8 @@ fn state_mark(state: &AgentState) -> StatusMark {
         // (Working turns, as Rex's Activity's does: an agent at work and
         // one at rest were the same green dot, told apart only by the
         // words under the name. Ben, request 58.)
-        // (Pausing: its turn runs on until it says it has stopped.)
-        AgentState::Working | AgentState::Starting | AgentState::Draining { .. } | AgentState::Paused { acked: false } => StatusMark::Busy,
+        // An agent can still be working until it acknowledges a pause or drain.
+        AgentState::Working | AgentState::Starting | AgentState::Draining { acked: false, .. } | AgentState::Paused { acked: false } => StatusMark::Busy,
         AgentState::WaitingApproval(_)
         | AgentState::WaitingQuestion(_)
         | AgentState::QueuedQuestion(_)
@@ -10706,7 +10703,9 @@ fn state_mark(state: &AgentState) -> StatusMark {
         | AgentState::ContentFiltered { .. } => StatusMark::Warning,
         AgentState::AuthExpired { .. } | AgentState::ResumeMismatch { .. } => StatusMark::Error,
         AgentState::Exited { code } if *code != 0 => StatusMark::Error,
-        AgentState::Paused { acked: true } | AgentState::Stopped | AgentState::Done | AgentState::Exited { .. } | AgentState::Unknown { .. } => StatusMark::Off,
+        AgentState::Paused { acked: true } | AgentState::Draining { acked: true, .. } | AgentState::Stopped | AgentState::Done | AgentState::Exited { .. } | AgentState::Unknown { .. } => {
+            StatusMark::Off
+        }
     }
 }
 
@@ -11696,8 +11695,8 @@ fn agent_subline_in(agent: &AgentView, project_root: Option<&str>) -> String {
 
 /// [`agent_subline_in`], and whether what it says stands in for the agent's state (what auto
 /// mode refused it, whom it waits for, its own note or wait): its row's words for an agent,
-/// and for a person who can't see its mark turn, then say the state as well. A paused one's
-/// line says it is paused itself.
+/// and for a person who can't see its mark turn, then say the state as well. During a pause
+/// or drain the line already starts with the state.
 pub(crate) fn agent_line_in(agent: &AgentView, project_root: Option<&str>) -> (String, bool) {
     if let Some(hold) = &agent.account_hold {
         return (account_hold_action(hold).to_owned(), true);
@@ -11706,8 +11705,8 @@ pub(crate) fn agent_line_in(agent: &AgentView, project_root: Option<&str>) -> (S
         return (said, false);
     }
     let (line, stands_in) = own_line_in(agent, project_root);
-    // (Paused, that is what it was doing, or waits for: that it is paused, first.)
-    if stands_in && matches!(agent.state, AgentState::Paused { .. }) {
+    let draining = matches!(agent.state, AgentState::Draining { .. }) && agent.role.as_deref() != Some(TERMINAL_ROLE);
+    if stands_in && (matches!(agent.state, AgentState::Paused { .. }) || draining) {
         return (format!("{} · {line}", state_word(&agent.state)), false);
     }
     (line, stands_in)
@@ -17269,6 +17268,10 @@ mod tree_rows {
     /// of `items` (paths from home; a name with a dot a file, any other a folder): what it
     /// is asked to look at, as the stream names it, to `looked`.
     fn paths_host(sock: &std::path::Path, items: &'static [&'static str]) -> std::sync::mpsc::Receiver<String> {
+        paths_host_waiting(sock, items, None)
+    }
+
+    fn paths_host_waiting(sock: &std::path::Path, items: &'static [&'static str], mut first: Option<mpsc::Receiver<()>>) -> mpsc::Receiver<String> {
         use olo_armada_proto::folders::{FolderAsk as Ask, FolderItem, FolderSaid as Said, ItemKind};
         use std::io::{BufRead, Write};
         let listener = std::os::unix::net::UnixListener::bind(sock).unwrap();
@@ -17276,6 +17279,7 @@ mod tree_rows {
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
                 let looked = looked.clone();
+                let mut first = first.take();
                 std::thread::spawn(move || {
                     let mut out = stream.try_clone().unwrap();
                     let mut lines = std::io::BufReader::new(stream).lines();
@@ -17302,6 +17306,9 @@ mod tree_rows {
                             }
                             Ask::Stat { id, path, .. } => {
                                 let _ = looked.send(path.clone());
+                                if let Some(answer) = first.take() {
+                                    answer.recv_timeout(WAIT).expect("waiting to answer the first Stat");
+                                }
                                 let item = items.contains(&path.as_str()).then(|| item(&path));
                                 vec![Said::Info { id, item, path, details: None }]
                             }
@@ -17317,6 +17324,93 @@ mod tree_rows {
             }
         });
         asked
+    }
+
+    #[test]
+    fn a_terminal_link_follows_cd_in_the_persons_shell() {
+        let _lint = olo_kit::lint::Lint::new();
+        for (host, hover) in [("shell-path-test", false), ("shell-hover-test", true)] {
+            let dir = crate::test_dir::TestDir::new(host);
+            let sock = dir.join("d.sock");
+            let (answer, first) = mpsc::channel();
+            let looked = paths_host_waiting(&sock, &["start", "start/src", "start/src/main.rs", "work tree", "work tree/src", "work tree/src/main.rs", "work tree/src/neighbor.txt"], Some(first));
+            let window = files_window();
+            connect_files(&window, host, sock, true);
+            ask(&window, |app, cx| {
+                app.active_tree = Some("t".into());
+                let mut shell = agent("term-1", AgentState::Working);
+                shell.role = Some(TERMINAL_ROLE.into());
+                shell.cli = CliKind::Command;
+                shell.cwd = "/home/sam/start".into();
+                app.agents = vec![shell];
+                app.choose_agent("term-1".into());
+                app.terminal.update(cx, |t, cx| t.load_content(b" --> src/main.rs:12:5\r\n", cx));
+                cx.invalidate();
+            });
+            ask(&window, |_, _| ());
+            ask(&window, move |app, cx| {
+                app.terminal.update(cx, |t, cx| {
+                    if hover {
+                        t.hover_cell(8, 0, true, cx);
+                    } else {
+                        t.press_cell(8, 0, true, cx);
+                    }
+                })
+            });
+            assert_eq!(looked.recv_timeout(WAIT).as_deref(), Ok("start/src/main.rs"));
+
+            // Both files exist. Let the old answer arrive only after the next
+            // prompt has reported its folder and the same link was clicked.
+            ask(&window, move |app, cx| {
+                app.terminal.update(cx, |t, cx| {
+                    if hover {
+                        t.hover_cell(8, 0, false, cx);
+                    }
+                    t.write_vt(b"\x1b]7;file://build-box/home/sam/work%2", cx);
+                    t.write_vt(b"0tree\x1b\\", cx);
+                    t.press_cell(8, 0, true, cx);
+                })
+            });
+            answer.send(()).unwrap();
+            assert_eq!(looked.recv_timeout(WAIT).as_deref(), Ok("work tree/src/main.rs"));
+            assert!(comes_listed(&window, "neighbor.txt"), "the file manager opened the starting folder");
+            window.close();
+        }
+    }
+
+    #[test]
+    fn a_foreign_shell_folder_does_not_redirect_a_link_or_poison_the_next_click() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("shell-path-host-test");
+        let sock = dir.join("d.sock");
+        let looked = paths_host(&sock, &["start/src/main.rs", "other/src/main.rs", "here/src/main.rs", "here/src/local.txt"]);
+        let window = files_window();
+        connect_files(&window, "shell-path-host-test", sock, true);
+        ask(&window, |app, cx| {
+            app.active_tree = Some("t".into());
+            let mut shell = agent("term-2", AgentState::Working);
+            shell.role = Some(TERMINAL_ROLE.into());
+            shell.cli = CliKind::Command;
+            shell.cwd = "/home/sam/start".into();
+            app.agents = vec![shell];
+            app.choose_agent("term-2".into());
+            app.terminal.update(cx, |t, cx| t.load_content(b"\x1b]7;file://other-box/home/sam/other\x07 --> src/main.rs:12:5\r\n", cx));
+            cx.invalidate();
+        });
+        ask(&window, |_, _| ());
+        ask(&window, |app, cx| app.terminal.update(cx, |t, cx| t.show_path_at_cell(8, 0, cx)));
+        assert!(comes(&window, "foreign folder", |said| said.contains("src/main.rs isn’t on the host.")));
+        assert!(looked.try_recv().is_err(), "a folder reported by another host reached this host’s file manager");
+        // The same visible word must be looked up again after a new prompt.
+        ask(&window, |app, cx| {
+            app.terminal.update(cx, |t, cx| {
+                t.write_vt(b"\x1b]7;file:///home/sam/here\x07", cx);
+                t.press_cell(8, 0, true, cx);
+            })
+        });
+        assert_eq!(looked.recv_timeout(WAIT).as_deref(), Ok("here/src/main.rs"));
+        assert!(comes_listed(&window, "local.txt"));
+        window.close();
     }
 
     /// Request 89: a path an agent's terminal names (a compiler's `src/main.rs:12:5`), read
@@ -17339,7 +17433,9 @@ mod tree_rows {
             a.cwd = "/home/sam/proj".into();
             app.agents = vec![a];
             app.choose_agent("a".into());
-            app.terminal.update(cx, |t, cx| t.load_content(b"error[E0425]: cannot find value `x`\r\n --> src/main.rs:12:5\r\n --> src/lib.rs:3:1\r\n --> src/gone.rs:1:1\r\n", cx));
+            app.terminal.update(cx, |t, cx| {
+                t.load_content(b"\x1b]7;file:///home/sam/elsewhere\x07error[E0425]: cannot find value `x`\r\n --> src/main.rs:12:5\r\n --> src/lib.rs:3:1\r\n --> src/gone.rs:1:1\r\n", cx)
+            });
             cx.invalidate();
         });
         ask(&window, |_, _| ());

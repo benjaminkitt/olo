@@ -1429,6 +1429,8 @@ struct RunMarks {
     person_typed_at: Option<Instant>,
     /// The terminal's input count when we recorded that key.
     person_input: u64,
+    // An ordinary Return sent to this terminal, never a key replay.
+    person_return: u64,
     // Immediate sends, the first brief and inbox drains compete for one
     // composer. A busy writer leaves the next message for the watcher.
     codex_send: Arc<Mutex<()>>,
@@ -1575,6 +1577,7 @@ impl RunMarks {
             idle_since: None,
             person_typed_at: None,
             person_input: 0,
+            person_return: 0,
             codex_send: Arc::default(),
             codex_return: None,
             codex_wait: codex_wait::WaitPicker::default(),
@@ -3447,6 +3450,11 @@ impl ArmadaEngine {
                 keep_going: bool,
                 last_full_look: Instant,
             }
+            #[derive(Clone, Copy)]
+            struct AgyPrompt {
+                input: (u64, u64),
+                question: Option<[u8; 32]>,
+            }
             #[derive(Default)]
             struct State {
                 owner: std::sync::Weak<ArmadaEngine>,
@@ -3464,6 +3472,9 @@ impl ArmadaEngine {
                 // The reader can retire a Codex preview when new input
                 // arrives. The terminal can also close before another read.
                 codex_screen: Option<u64>,
+                // One saved prompt per terminal. Store only the submission
+                // counters and a digest, never the person's draft.
+                agy_prompt: Option<AgyPrompt>,
                 // Keep the submission count at a saved prompt or the screen
                 // that acknowledged Pause before its step could be saved.
                 last_prompt: HashMap<String, PreviousTurn>,
@@ -3860,7 +3871,7 @@ impl ArmadaEngine {
 
                         // A delivery after this point belongs to a later screen.
                         // Wait for Restore to try the message before settling Working.
-                        let prompt = eng.with_run(&key, |m| m.prompt.clone());
+                        let (prompt, person_return) = eng.with_run(&key, |m| (m.prompt.clone(), m.person_return));
                         if let Some(pending) = unsent_idle.get(&sess.pty_id) {
                             if pending.generation == prompt.generation && stored.lineage.conversation_id.as_ref() == Some(&pending.conversation) && same_pty() {
                                 let mut event = stored.clone();
@@ -5090,6 +5101,28 @@ impl ArmadaEngine {
                                 false
                             }
                         };
+                        // A short Antigravity turn can be over before a
+                        // first record exists. Require a new submission and
+                        // a different prompt with its own answer. Clearing a
+                        // draft can leave the previous exchange on screen.
+                        let mut agy_prompt = None;
+                        if cli == CliKind::Antigravity && idle_screen && stored.lineage.conversation_id.is_none()
+                            && !survey_holds && !reset_passed && !compacted && matches!(prompt.restore, Restore::None)
+                            && olo_agent_screen::field_empty(olo_agent_screen::Agent::Antigravity, &bottom)
+                        {
+                            let (question, answer) = crate::harness::agy_exchange(&bottom);
+                            let source = (prompt.submissions, person_return);
+                            let id = question.filter(|q| !q.is_empty() && !q.starts_with('/') && !answer.trim().is_empty()).map(crate::harness::TurnRecord::input_id);
+                            let previous = state.agy_prompt;
+                            let submitted = previous.is_some_and(|p| p.input != source);
+                            let fresh = id.is_some() && previous.is_some_and(|p| p.question != id);
+                            if matches!(prev_state, AgentState::Idle) && submitted && fresh {
+                                record_turn_end = true;
+                            }
+                            if !submitted || fresh || !matches!(prev_state, AgentState::Idle) {
+                                agy_prompt = Some(AgyPrompt { input: source, question: id });
+                            }
+                        }
                         // On transition from Working -> Idle / Done, capture real last_message from transcript
                         // AND run Stage-2 verified resume progression check if pending!
                         // (Never a person's terminal's: see its exit's.)
@@ -5330,6 +5363,9 @@ impl ArmadaEngine {
                             let settled = matches!(saved.state, AgentState::Idle);
                             if settled && note_prompt {
                                 settled_prompt = position;
+                            }
+                            if settled && agy_prompt.is_some() {
+                                state.agy_prompt = agy_prompt;
                             }
                             if idle && (settled || held || on_hold(&saved.state)) && last_prompt.get(&sess.pty_id) != Some(&PreviousTurn::Settled(prompt.submissions)) {
                                 last_prompt.insert(sess.pty_id.clone(), PreviousTurn::Settled(prompt.submissions));
@@ -8101,7 +8137,7 @@ impl ArmadaEngine {
                 let typist = self.typist_of(caller)?;
                 sess.write_human_input(bytes).map_err(|e| ("pty_write_err".into(), e.to_string()))?;
                 self.typed(&tree_id, &handle, typist);
-                self.persons_key(&sess);
+                self.note_persons_key(&sess, key == "enter");
                 let _ = self.db.record_audit(caller.user.as_ref(), "send_key", &format!("{tree_id}/{handle}"), serde_json::json!({ "key": key }));
                 Ok(ResponseData::Ok)
             }
@@ -8374,6 +8410,7 @@ impl ArmadaEngine {
                 }
                 let (n_bytes, n_keys) = (bytes.len(), keys.len());
                 let enter = bytes.iter().any(|b| matches!(b, b'\r' | b'\n')) || keys.iter().any(|k| k.key == "enter");
+                let submit = if keys.is_empty() { bytes.ends_with(b"\r") && !bytes.contains(&0x1b) } else { keys.iter().any(|k| k.key == "enter" && !k.shift && !k.ctrl && !k.alt) };
                 // (A job's spell before its answer is written: the one answered.)
                 let spell = match &target {
                     PtyTarget::Job(_, job) if enter => self.jobs.spell_of(&job.job_id),
@@ -8407,7 +8444,7 @@ impl ArmadaEngine {
                 // reply to a query) are nobody's. A person's terminal has no agent to tell.)
                 if wrote && typed && !sess.personal {
                     self.typed(&tree_id, &handle, hooks::Typist::of(caller, None));
-                    self.persons_key(sess);
+                    self.note_persons_key(sess, submit);
                     // (A person typing in its terminal stops Auto Approve's countdowns, as in
                     // Rex Terminal, a request held among them: the box standing is theirs,
                     // whether one was over it yet or not.)
@@ -11944,6 +11981,18 @@ impl ArmadaEngine {
                     }
                 }
             })
+            .map(|mut receipt| {
+                // The recipient can answer during a paste that fails, or
+                // while we wait for other recipients of the same send.
+                if receipt.via.is_none()
+                    && matches!(receipt.status, DeliveryStatus::StoredInInbox | DeliveryStatus::QueuedForStep | DeliveryStatus::HeldWaitingApproval)
+                    && self.db.answered_in_queue(&receipt.msg_id).unwrap_or(false)
+                {
+                    receipt.status = DeliveryStatus::Delivered;
+                    receipt.kept_because = None;
+                }
+                receipt
+            })
             .collect()
     }
 
@@ -13783,15 +13832,23 @@ impl ArmadaEngine {
         ))
     }
 
+    #[cfg(test)]
+    fn persons_key(&self, sess: &olo_armada_pty::PtySession) {
+        self.note_persons_key(sess, false);
+    }
+
     /// Record the key and the start of the pause together. If a key
     /// has reached the terminal but not this point, the writer will
     /// refuse a paste based on the previous count.
-    fn persons_key(&self, sess: &olo_armada_pty::PtySession) {
+    fn note_persons_key(&self, sess: &olo_armada_pty::PtySession, submit: bool) {
         self.with_run(&(sess.tree_id.clone(), sess.handle.clone()), |marks| {
             if marks.trust.is_some() {
                 marks.trust = Some(TrustKey::Left);
             }
             marks.person_input = sess.human_input();
+            if submit {
+                marks.person_return = marks.person_input;
+            }
             marks.person_typed_at = Some(self.clock_at());
         });
         self.on_codex_human_terminal_input(&sess.tree_id, &sess.handle);

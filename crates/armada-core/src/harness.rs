@@ -3493,7 +3493,13 @@ pub(crate) fn screen_output(cli: CliKind, screen: &str) -> &str {
     if cli != CliKind::Antigravity {
         return screen;
     }
-    let Some((top, _)) = olo_agent_screen::field_span(olo_agent_screen::Agent::Antigravity, screen) else { return screen };
+    agy_exchange(screen).1
+}
+
+/// The last submitted prompt and the output below it. Only count a
+/// prompt above the editor and separated from its answer by a blank row.
+pub(crate) fn agy_exchange(screen: &str) -> (Option<&str>, &str) {
+    let Some((top, _)) = olo_agent_screen::field_span(olo_agent_screen::Agent::Antigravity, screen) else { return (None, screen) };
     let end = screen.split_inclusive('\n').take(top).map(str::len).sum::<usize>();
     let mut output = screen[..end].trim_end();
     // Antigravity 1.5.26 shows this notice between the answer and the editor.
@@ -3505,23 +3511,29 @@ pub(crate) fn screen_output(cli: CliKind, screen: &str) -> &str {
     }
     // A submitted message follows a rule. The first blank line after
     // that message separates it from the reply. Keep quotes in the reply.
+    let mut prompt = None;
+    let mut submitted = 0;
     let mut answer = output;
     let mut after_rule = true;
     let mut message = false;
     let mut offset = 0;
     for row in output.split_inclusive('\n') {
+        let start = offset;
         offset += row.len();
         let row = row.trim_end();
         if after_rule && row.starts_with("> ") {
             message = true;
+            prompt = None;
+            submitted = start + 2;
             answer = "";
         } else if message && row.is_empty() {
             message = false;
+            prompt = Some(output[submitted..offset].trim());
             answer = &output[offset..];
         }
         after_rule = row.starts_with('─') && row.chars().all(|c| c == '─');
     }
-    answer
+    (prompt, answer)
 }
 
 /// Stop before Pi's input field. If only the bottom rule of a

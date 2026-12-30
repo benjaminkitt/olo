@@ -1013,6 +1013,11 @@ pub struct CallerContext {
     /// checks and version probes can skip the extra socket request.
     #[serde(default, skip_serializing_if = "is_false")]
     pub include_token_pool: bool,
+    /// On a persistent stream an empty list asks Hello to reserve the
+    /// notices. Send their IDs in order with the next DaemonStatus on
+    /// the same stream to confirm receipt. Older daemons ignore this.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notice_receipt: Option<Vec<u64>>,
     #[serde(default)]
     pub user: Option<UserIdentity>,
     /// Live harness session ID inspected by `oa` from the calling process/harness.

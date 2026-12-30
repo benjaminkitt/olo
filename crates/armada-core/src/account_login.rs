@@ -79,6 +79,13 @@ enum Visit {
     Waiting(Arc<UnixStream>),
 }
 
+// Only a direct connection identifies the app's process. A bridge
+// can exit while the app still has the means to reconnect.
+enum LocalClient {
+    Held(olo_armada_proto::Asker),
+    Pid(u32),
+}
+
 impl Session {
     fn attach(&self) -> bool {
         let mut visit = self.visit.lock().unwrap();
@@ -89,13 +96,24 @@ impl Session {
         true
     }
 
-    fn detach(self: Arc<Self>, peer: Option<olo_armada_proto::Asker>) {
+    fn detach(self: Arc<Self>, peer: Option<LocalClient>, pair: fn() -> io::Result<(UnixStream, UnixStream)>) {
         if self.events.send(Event::Disconnect).is_err() {
             return;
         }
-        let Some((peer, (wait, wake))) = peer.and_then(|p| UnixStream::pair().ok().map(|pair| (p, pair))) else {
-            *self.visit.lock().unwrap() = Visit::Away;
-            return;
+        let (peer, wait, wake) = match peer {
+            Some(LocalClient::Held(peer)) => match pair() {
+                Ok((wait, wake)) => (peer, wait, wake),
+                Err(_) => return self.without_watch(local_client_exited(peer, None)),
+            },
+            Some(LocalClient::Pid(pid)) => {
+                // ESRCH proves the original process is gone. A reused PID,
+                // a zombie or a permission error leaves reconnect available.
+                // SAFETY: peer_cred returned a positive PID. Signal zero
+                // checks existence without delivering a signal.
+                let gone = unsafe { libc::kill(pid as libc::pid_t, 0) } < 0 && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH);
+                return self.without_watch(gone);
+            }
+            None => return self.without_watch(false),
         };
         let wake = Arc::new(wake);
         let mine = Arc::downgrade(&wake);
@@ -103,7 +121,7 @@ impl Session {
         // Waiting must not keep the session or its key alive.
         let login = Arc::downgrade(&self);
         drop(self);
-        if !local_client_exited(peer, wait) {
+        if !local_client_exited(peer, Some(wait)) {
             return;
         }
         let Some(login) = login.upgrade() else { return };
@@ -116,20 +134,37 @@ impl Session {
             // Reserve this visit until the worker has discarded the sign-in.
             *visit = Visit::Attached;
         }
-        let _ = login.events.send(Event::Command(Kind::Cancel, Zeroizing::new(Vec::new())));
+        login.cancel();
+    }
+
+    // The old visit is still reserved. Release it for reconnect only
+    // when the daemon cannot confirm that its owner exited.
+    fn without_watch(&self, gone: bool) {
+        if gone {
+            self.cancel();
+        } else {
+            *self.visit.lock().unwrap() = Visit::Away;
+        }
+    }
+
+    fn cancel(&self) {
+        let _ = self.events.send(Event::Command(Kind::Cancel, Zeroizing::new(Vec::new())));
     }
 }
 
 // Socket EOF alone is not proof of a crash. A dying process can close its
 // files before its pidfd signals exit, so wait for the first of the two
 // descriptors. A failed wait leaves the ordinary reconnect deadline intact.
-fn local_client_exited(peer: olo_armada_proto::Asker, wait: UnixStream) -> bool {
+fn local_client_exited(peer: olo_armada_proto::Asker, wait: Option<UnixStream>) -> bool {
     use std::os::fd::AsRawFd;
-    let mut fds = [libc::pollfd { fd: peer.0.as_raw_fd(), events: libc::POLLIN, revents: 0 }, libc::pollfd { fd: wait.as_raw_fd(), events: libc::POLLIN, revents: 0 }];
-    let by = Instant::now() + DEADLINE;
+    // Without the wake socket we can check once, never wait.
+    let wake = wait.as_ref().map_or(-1, AsRawFd::as_raw_fd);
+    let mut fds = [libc::pollfd { fd: peer.0.as_raw_fd(), events: libc::POLLIN, revents: 0 }, libc::pollfd { fd: wake, events: libc::POLLIN, revents: 0 }];
+    let by = Instant::now() + if wait.is_some() { DEADLINE } else { Duration::ZERO };
     loop {
         let remaining = by.saturating_duration_since(Instant::now());
-        // SAFETY: both descriptors stay open and poll can only fill these two entries.
+        // SAFETY: each descriptor stays open. poll ignores a negative
+        // descriptor and can only fill these two entries.
         let ready = unsafe { libc::poll(fds.as_mut_ptr(), 2, remaining.as_millis() as i32) };
         if ready >= 0 {
             return ready > 0 && fds[0].revents & libc::POLLIN != 0 && fds[1].revents == 0;
@@ -318,14 +353,15 @@ impl ArmadaEngine {
         if out.set_read_timeout(None).is_err() || !self.login_person(&open) {
             return;
         }
-        // A remote socket belongs to the bridge. Its exit can mean the
-        // network went away while the app still has its key.
+        // Pin a local client before replying. Before Linux 6.5 the
+        // socket gives only its PID, which pidfd_open can still pin.
         let peer = match &open.user.auth_level {
-            olo_armada_proto::AuthLevel::LocalPeer { .. } => crate::endpoints::peer_pidfd(&out).or_else(|| {
-                // Before Linux 6.5 the socket gives us only the PID.
-                // Watch for exit before replying with the reconnect key.
+            olo_armada_proto::AuthLevel::LocalPeer { .. } => crate::endpoints::peer_pidfd(&out).map(LocalClient::Held).or_else(|| {
                 let (pid, _) = crate::endpoints::peer_cred(&out)?;
-                super::waits::exit_fd(pid).map(olo_armada_proto::Asker)
+                Some(match super::waits::exit_fd(pid) {
+                    Some(fd) => LocalClient::Held(olo_armada_proto::Asker(fd)),
+                    None => LocalClient::Pid(pid),
+                })
             }),
             _ => None,
         };
@@ -348,7 +384,7 @@ impl ArmadaEngine {
             }
         }
         drop(reader);
-        s.detach(peer);
+        s.detach(peer, UnixStream::pair);
     }
 
     fn begin_login(self: &Arc<Self>, open: &Open, out: &UnixStream) -> Option<Arc<Session>> {
@@ -861,9 +897,40 @@ impl ArmadaEngine {
 }
 
 #[cfg(test)]
+#[path = "../../../tools/dev/test_child.rs"]
+mod test_child;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::os::fd::AsRawFd as _;
+
+    /// A disconnected dialog may return. A local process that has exited
+    /// cannot, even if the daemon cannot open a new descriptor to wait.
+    #[test]
+    fn a_confirmed_local_exit_releases_the_sign_in_without_a_wait_socket() {
+        let mut child = std::process::Command::new("/bin/true").env_clear().spawn().unwrap();
+        let pid = child.id();
+        let pinned = super::super::waits::exit_fd(pid).map(olo_armada_proto::Asker);
+        assert!(test_child::wait(&mut child, Instant::now() + Duration::from_secs(5)).success());
+        let disconnect = |local: Option<LocalClient>| {
+            let (events, worker) = mpsc::sync_channel(2);
+            let owner = UserIdentity { handle: "zoe".into(), email: String::new(), display_name: String::new(), auth_level: olo_armada_proto::AuthLevel::LocalPeer { uid: 0 } };
+            let session =
+                Arc::new(Session { owner, key: Zeroizing::new([0; wire::KEY_BYTES]), events, stop: false.into(), pool: Mutex::default(), visit: Mutex::default(), recheck: Mutex::default() });
+            assert!(session.attach());
+            session.clone().detach(local, || Err(io::Error::from_raw_os_error(libc::EMFILE)));
+            assert!(matches!(worker.try_recv(), Ok(Event::Disconnect)));
+            let canceled = matches!(worker.try_recv(), Ok(Event::Command(Kind::Cancel, _)));
+            assert_eq!(session.attach(), !canceled, "only a disconnected session should accept another visit");
+            canceled
+        };
+        assert!(!disconnect(None), "a lost relay must allow reconnect");
+        assert!(!disconnect(Some(LocalClient::Pid(std::process::id()))), "the local process can still return");
+        let gone = disconnect(Some(LocalClient::Pid(pid)));
+        let seen = pinned.map(|fd| disconnect(Some(LocalClient::Held(fd))));
+        assert!(gone && seen != Some(false), "reaped local process left a sign-in open (PID {gone}, pidfd {seen:?})");
+    }
 
     #[test]
     fn ending_a_private_login_stops_helpers_after_the_leader_exits() {

@@ -1071,6 +1071,8 @@ impl ArmadaApp {
         // itself, as the kit's drop targets do, a little outside its controls; what it won't
         // take, it says why in its line, at once and, dropped, until the person goes on.)
         let bar = div()
+            // A pending picture belongs to this draft and recipient.
+            .id(format!("message-{}-{key}-{}", from.index(), to.as_ref().map_or("", |to| to.agent_id.as_str())))
             .relative()
             .flex()
             .flex_col()
@@ -1122,7 +1124,7 @@ impl ArmadaApp {
     /// anything else is said, with why, in its line. (A drag of this program's own isn't
     /// handed to it: none is shown.)
     pub(crate) fn bar_dragged_over(&mut self, from: MessageFrom, offer: Option<olo_kit::DropOffer>, cx: &mut Cx<Self>) {
-        let dragged = offer.filter(|offer| !offer.from_us).map(|offer| {
+        let dragged = offer.filter(|offer| !offer.from_us && offer.copy).map(|offer| {
             if offer.paths.is_empty() && olo_kit::dropped::contents_type(&offer.types).is_none() {
                 return Err(olo_kit::tr!("Only files and pictures can be attached, not text or links.").to_owned());
             }
@@ -1139,10 +1141,9 @@ impl ArmadaApp {
     }
 
     /// What was dropped on the bar and wasn't attached, why (`why`), said in its line; none:
-    /// it all was. What is dragged over it is over by then.
+    /// it all was. The worker may finish during a later drag.
     pub(crate) fn bar_dropped(&mut self, from: MessageFrom, why: Option<String>) {
         let row = self.message_row_mut(from);
-        row.dragged = None;
         row.nothing_refused();
         if let (Some(key), Some(why)) = (row.holds.clone(), why) {
             row.refused.insert(key, FileWarning::Drop(why));
@@ -1794,6 +1795,7 @@ mod tests {
     fn files_dropped_anywhere_on_the_bar_are_attached_and_what_it_wont_take_is_said() {
         use olo_kit::{DropOffer, FileDropEvent};
         use olo_kit_base::commands::UiNode;
+        let Some(home) = crate::pins::pin_files::tests::in_a_home_of_its_own(std::thread::current().name().unwrap()) else { return };
         let _lint = olo_kit::lint::Lint::new();
         let dir = TestDir::new("bar-drop-test");
         std::fs::create_dir_all(dir.join("Trip")).unwrap();
@@ -1878,6 +1880,21 @@ mod tests {
         assert!(shows(&window, only_files), "text dragged over the bar wasn't said to be refused");
         leave(&window);
         assert!(!shows(&window, only_files), "why text is refused stayed after the drag left");
+
+        // A file in place of the cache directory makes the worker's save fail.
+        // The outline must disappear without another pointer event.
+        let cache = home.join("cache/olo");
+        std::fs::create_dir_all(&cache).unwrap();
+        std::fs::write(cache.join("dropped"), b"occupied").unwrap();
+        let offer = DropOffer { types: vec![r#"application/octet-stream;name="sky.png""#.into()], copy: true, ..Default::default() };
+        let position = olo_kit::point(px(x), px(y));
+        let outlined = |event| {
+            ask(&window, move |_, cx| cx.headless_drop(event)).recv_timeout(WAIT).expect("drag queued");
+            ask(&window, |app, _| matches!(app.agent_message.dragged, Some(Ok(()))))
+        };
+        assert!(outlined(FileDropEvent::Offered { offer, position }), "the bar did not outline itself");
+        assert!(!outlined(FileDropEvent::Contents { position, name: "sky.png".into(), data: b"picture".to_vec() }), "the outline stayed after release");
+        assert!(!attached(&window, "sky.png"));
 
         // A folder: not attached, named until the person writes.
         drag(&window, x, y, &["Trip"], true);

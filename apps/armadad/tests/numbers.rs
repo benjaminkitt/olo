@@ -105,6 +105,41 @@ fn a_number_oa_cant_read_is_refused_in_words_and_never_asked() {
         Ok(asked)
     };
 
+    // An invalid lookup must not list the whole inbox, and an extra
+    // argument to unpin must not remove the first reminder.
+    let mut sent = Vec::new();
+    for args in [
+        &["inbox", "t", "a", "--id=one"][..],
+        &["inbox", "t", "a", "--id", "one", "--id", "two"],
+        &["inbox", "t", "a", "--id", "--pinned"],
+        &["inbox", "t", "a", "--id", "one", "--pinned"],
+        &["inbox", "t", "a", "one"],
+        &["inbox", "unpin", "t", "a", "one", "two"],
+        &["inbox", "unpin", "t", "--pinned", "one"],
+        &["inbox", "unpin", "t", "--id=one", "two"],
+        &["inbox", "unpin", "--id", "a", "one"],
+        &["inbox", "t", "--pinned"],
+        &["inbox", "t", "--id"],
+    ] {
+        match request(args) {
+            Err(refusal) => assert!(refusal.status.code() == Some(2) && String::from_utf8_lossy(&refusal.stderr).contains("oa inbox"), "{args:?}: {refusal:?}"),
+            Ok(call) => sent.push((args, call["request"].clone())),
+        }
+    }
+    assert!(sent.is_empty(), "malformed inbox requests reached the daemon: {sent:?}");
+    for tree in ["t", "unpin"] {
+        for (args, method) in [(&["--json", "inbox", tree, "--build", "--id", "one"][..], "inbox_get"), (&["inbox", "unpin", tree, "--build", "one", "--json"], "inbox_unpin")] {
+            let call = request(args).unwrap();
+            assert_eq!(call["request"]["method"], method);
+            assert_eq!(call["request"]["params"], serde_json::json!({"tree_id":tree, "handle":"--build", "item_id":"one"}));
+        }
+        for (args, pinned) in [(&["inbox", tree, "--build"][..], false), (&["inbox", tree, "--build", "--pinned"], true)] {
+            let call = request(args).unwrap();
+            assert_eq!(call["request"]["method"], "inbox_list");
+            assert_eq!(call["request"]["params"], serde_json::json!({"tree_id":tree,"handle":"--build","pinned_only":pinned}));
+        }
+    }
+
     // Unrecognized words must not turn a filtered watch into an
     // acknowledgment of every event in the role's inbox.
     let mut asked = Vec::new();

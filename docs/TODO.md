@@ -7409,14 +7409,8 @@ spaces when another filter changes. Four tests, each failing on main
   picture dragged out of Chrome's page on an Agent Screen (the saved
   copy has the page's bytes). With the bar's `on_drop` line taken out,
   the new test fails: "a picture dropped on the field wasn't attached".
-- **Left open by request 88, from the lead's reading:** the bar's
-  outline can stay drawn until the pointer leaves it when a contents
-  save fails or the draft has no owner (that return skips
-  `bar_dropped`); and a contents drag is accepted as Copy over the whole
-  of a window that takes no drops, so the pointer says copy where
-  nothing takes it. From builder-6: Edit ▸ Paste of a picture into the
-  bar isn't wired; "sun.png (2 KB)" is said of 1,089 bytes (`size_said`
-  rounds up).
+- **Armada, request 88.** Edit ▸ Paste still takes text alone when
+  the message field has the keyboard. It should attach a copied picture.
 - **Request 90, builder-10, `81dd0b76a`: one New button under the side
   list** in place of the three icon buttons. Its menu is the menu bar's
   own four commands (New File Manager, New Terminal, New Terminal in
@@ -7535,12 +7529,6 @@ spaces when another filter changes. Four tests, each failing on main
   a `.gnu_debuglink` file beside the program or in `.debug/` and
   zlib-compressed sections, not zstd-compressed ones. On Ben's decisions
   pin as four choices.
-- **Left open by request 88, where each would be mended** (builder-6): a
-  draft with no owner is one line in `attachments.rs`
-  (`AttachMsg::Dropped`); a failed contents save only logs in the
-  toolkit (`dispatch.rs`, `olo-drop-save`), so the view needs an event
-  to hear of it; Copy over a window that takes no drops is the Wayland
-  client's accept.
 - **Request 92, builder-4, READY 07:48 as `112c5757a` on `2e02e7738`,
   read whole by the lead.** What, Who and When sort Activity's list on
   the host (`ActivityList.sort` and `skip`,
@@ -7579,9 +7567,10 @@ spaces when another filter changes. Four tests, each failing on main
   in the Agent tab never gave its list the keyboard
   (`FolderWin::take_keyboard`). Sent back once for the journal entry it
   lacked.
-  - Left open: a person's terminal reads a relative path against the
-    folder it started in, so after a `cd` the host is asked of the wrong
-    place. The shell's own folder (OSC 7) would mend it.
+  - After `cd`, a relative link in a person's terminal follows
+    the latest folder reported over OSC 7 on that host. A shell
+    that sends no report still leaves Armada with the starting
+    folder.
   - Left open (builder-7): paths in Activity's messages, pins' blocks,
     the Jobs view's command and folder, and the Status Board are not
     links; the kit's text views find only web, mail and phone links and
@@ -8987,21 +8976,6 @@ spaces when another filter changes. Four tests, each failing on main
   alone in German too; the guard stands before the local connect, and
   three more test sockets go to `test_dir::nowhere()`. Its gate ran on
   the chain less two rustfmt lines and the journal entries.
-- **THE TAB STRIP, for Ben (builder 8's account; not built):** in
-  Russian at the window's own size, with counts on Pins and Activity,
-  the strip shows short names; clicking Pins hides its count, the long
-  names then fit, and every tab is renamed and moves (the one clicked 22
-  points under the pointer). Pins' count comes back on leaving it,
-  Activity's goes for good. The layout check meets it as "clicked twice,
-  another tab still shown" and, on the chain, "nobody looked at Закрепы
-  in dark 2×" (unproven the same). Three ways: (1) the ratchet (written,
-  unbuilt: branch `tabs-ratchet`, `0cf91e55a`, `main.rs` alone): at one
-  width the strip only shortens, and lengthens again when the room
-  changes; it leaves the strip's form depending on what happened before.
-  (2) The check judges a click by the tab's place, not its name: only
-  the false finding goes. (3) A badge's room counted whether shown or
-  not, so hiding a count frees no room: long names give way a little
-  sooner.
 - **Scratch after the landing:** the builders cleared what their landed
   items kept (builder 1 14 GB, builder 4 11 GB, builder 10 9 GB, builder
   6 1.2 GB, and their landed branches); I cleared the build folders of
@@ -9367,13 +9341,6 @@ spaces when another filter changes. Four tests, each failing on main
   approve … 2` meant as No is typed at "don't ask again". Mend
   "pi-box-numbers", builder-7: the number shown, or the box unread and
   nothing typed.
-- **Not built, Ben's to say (on the pin):** Armada's tab strip renames
-  and moves its tabs when a count goes (builder-8, Russian at 1,060 ×
-  680: choosing Pins clears its count, the long names then fit, "Экраны"
-  moves 26 pt under the pointer). Two mends: the strip's form only
-  shortens at one width until the width changes (a design change in
-  every language), or the layout check judges a click by the tab's place
-  (leaves the jump).
 - **Run 14 (`a7c72d540`), one line of the live tool's self-test fails:**
   `pin_kind` adds its lead in the run's shared project (found-2 b's
   rule: a project of its own). The case passes on both daemons with
@@ -13523,10 +13490,9 @@ spaces when another filter changes. Four tests, each failing on main
   core dump; no abort since 22:44:01. The same program ran 8 s without
   fault in a private runtime folder and an empty home (the lead's probe,
   no core kept).
-  - [ ] **A screen whose app server aborts at every start is started
-    again every 13 s without end, and nothing says so** (no back-off, no
-    giving up, nothing in `oa screen list` or the app). Wanted: a few
-    tries, then stopped, with why, where a person and its agent see it.
+  - [ ] **Show why an Agent Screen stopped.** The session now
+    stops after five consecutive restarts. Show the reason in
+    `oa screen list` and in the stopped screen’s row.
   - [ ] **A screen can lose its record and run on**: `oa screen stop
     NAME` says there's no such screen while its session process and app
     server run. Likely the account's runtime folder removed under it
@@ -16444,12 +16410,6 @@ spaces when another filter changes. Four tests, each failing on main
     kit's rule for a bar whose end isn't known is a timer "a few times a
     second" (`StatusBar::busy`): the wizard's `cx.every(33 ms)` to be
     brought in line, where it moves nothing else.
-  - [ ] **The shared terminal: the letter under a block caret is hard
-    to read**, and all but gone on a shell's grey suggestion (that
-    review: about 1.4 to 1). The caret is a tint over the letter
-    (`terminal_pane::paint_cursor`, 82 % of the caret's colour): to draw
-    the letter in the ground's colour over a solid block, as terminals
-    do. Olo Rex Client's too.
   - [ ] **Armada's terminal doesn't ask its host what Rex's asks its
     server**: whether the shell itself reads at a known prompt (then a
     line's first letters are drawn at once: `Predictor::wants_prompt`,
@@ -16468,16 +16428,6 @@ spaces when another filter changes. Four tests, each failing on main
     apps is; and to check what that leave covers (the session id of an
     app with no terminal is its launcher's: every app the desktop
     started?). Passwords' own, and one for a second reader.
-  - [ ] **app_server: a window that has the keyboard can be under
-    another.** Seen in a headless session: Passwords' prompt (made
-    second, drawn first) kept the keyboard while Armada's dialog (made
-    first, drawn second) was mapped over it. Armada no longer makes it
-    happen; the window server should not allow it.
-  - [ ] **On an Olo desktop, This Computer's screens are not the
-    desktop's own.** Agent Screens for a host looks for an Olo put under
-    the account (`~/.local/share/olo/desktop`) and offers to fetch one,
-    on a computer that is itself Olo. To show the desktop's own Agent
-    Screens there instead.
   - [x] **The Fleet in rows: a line between a ship and the one it waits
     on crosses the names between them.** Seen in a third of the screen's
     width (three ships a row). Left out in rows; and in the top-down chart
@@ -16608,27 +16558,7 @@ spaces when another filter changes. Four tests, each failing on main
     and its `.pub` "Document", and opens with nothing chosen though the
     field names the file (it could start on it); the host wizard's and
     Deprovision's hints wrap well short of their field's edge, leaving
-    two words on a line ("stay untouched."); in a vertical third the
-    Status Board's "Nothing has passed yet." and the status line are 4
-    points off each other's left edge.
-  - [ ] **The Fleet: a tree restored starts its stopped agents too**
-    (seen picturing it: `oa tree restore` after a pause started `qa`,
-    which had been stopped, not paused). To check against what restore
-    is for, and keep a stopped agent stopped if so.
-  - [ ] **A paused agent with a summary says "paused" nowhere** (Opus 5.5,
-    the Fleet's sixth review, 2026-12-05): b-api and b-web keep their
-    summaries under a ▲, which also means a decision for you or blocked;
-    only furled sails tell them apart. In the Fleet and the tree list:
-    lead the line with the state where the mark alone is ambiguous
-    ("paused · billing endpoints: 14 of 22 done"). And a drained agent
-    (`Draining { acked: true }`, done) has the busy mark (↻), "in
-    progress" (`main.rs`, `AgentState::Draining { .. } => StatusMark::Busy`).
-  - [ ] **The Fleet: at some heights a rows passage starts under the
-    crane's jib** (Opus 5.5, the seventh review): in one row with the
-    harbour strip, when the well is about 150–165 pt tall (captions on
-    two lines) or 113–125 pt (one line), the person's passage leaves the
-    quay where the jib reaches over the water. Start it a jib-length out
-    there, or under the crate.
+    two words on a line ("stay untouched.").
   - [x] The switcher (⌘Tab) and Deskbar drawing the generic icon (found
     2026-12-05: the drawing was gone from Ben's installed icons; after
     each release's install his session copied the data of the tree it
@@ -17082,11 +17012,6 @@ spaces when another filter changes. Four tests, each failing on main
     that closes, so a desktop watching is not its person's presence for
     notifications (keep a presence-bearing connection for the app's
     session).
-    Fill Password…'s sheet, open in a window a quarter
-    of the smallest screen, presses the screen's Live view above it to a
-    strip about 13 points high (its four rows as before the bundle: Item,
-    Field and the buttons on one row where an item's title allows, or the
-    pane's tabs giving way while it is open).
   - [ ] **The toolchain's clippy fails `-D warnings` in `olo-images`
     and `olo-onepassword`** (met 2026-12-07, checking the keys bundle):
     `chunks_exact_to_as_chunks` and `type_complexity` in the images
@@ -17095,31 +17020,12 @@ spaces when another filter changes. Four tests, each failing on main
   - [x] **History in short Agent Screens panes.** The shared player
     and action list stay inside the tab, including in Armada's
     716 × 112 point pane.
-  - [ ] **An agent's screen selected in Armada isn't kept when its
-    agent starts again** (its id carries the run): the first screen is
-    selected instead. Keep it by its owner and name.
   - [ ] **Armada: `allow_sudo` can't work in the sandbox**: the closed
     paths are always there, so every agent runs under bwrap, whose user
     namespace has no root for sudo to become. Say so where the choice is
     made, or run an agent that may use sudo some other way.
   - [ ] **Armada's terminal has no Find, Clear Scrollback or Copy Mode**,
     which Rex's and Terminal's have, with their keys (⌘F, ⌘G, ⌘K, ⌥⌘C).
-  - [ ] **Armada's layout lint, what to look at** (`ui-lint --dev
-    --review --tiles armada`, 2026-12-05; the Board's line past the
-    window's edge in a vertical third, its one error, fixed then): "“23
-    points” and “Sprint 12” beside it are almost level, 1 px apart: line
-    them up" (Pins, every scale and look, zoomed and in the halves and
-    thirds). Again on 2026-12-07 (the smallest screen), with two more:
-    the Status Board's "“· 1 blocked” and “1 running” under it almost
-    line up on the left" (4 px; 2× and zoomed), and the Agent tab's head
-    in a quarter, "“/var/tmp/…” and “Stop” beside it are almost level,
-    2 px apart". (The Vault's "an icon sits 44 px high in its 144-px
-    band", its shares' empty well stacked under the items, was fixed
-    then: that strip has its words without the icon.) Again on
-    2026-12-08 (builder-3's lint of ARMADA-HOST-16), all three still
-    there, and a fourth where a daemon update waits: "“Daemon update
-    ready” and “Update…” beside it are almost level, 1 px apart" (the
-    sidebar's line, under every tab; 1× and 1.5×).
   - [ ] **The kit's `caution_mark` sits a little low** (a reviewer's,
     2026-12-05, Olo Agent Armada's Edit Host): "Its centre is 1.25–2 pt
     below the middle of the capital letters, and its bottom hangs about
@@ -18460,14 +18366,6 @@ spaces when another filter changes. Four tests, each failing on main
   - *What the client tests prove* (Astra #24 R2 of `pool-agy-signin`):
     assert the synthetic file token at the incoming test boundary with a
     private keyring holding a distinct synthetic identity.
-  - *Kit-side tip & ellipsis & `CheckBox` fractional alignment* (Opus
-    #5 / Neon #3/#4 of `pool-agy-signin`, plus `pool-hardening` R3):
-    cut-text tip padding/baseline/in-place alignment and `tip::Reach`
-    extension; unify ASCII `...` vs `…` across kit buttons and cut text;
-    fix `CheckBox` snapping its box left edge separately before adding
-    `MARK_SIZE + MARK_GAP` (12+6=18 pt), which leaves a 1 px fractional-
-    scale near-edge offset at 1.25×/1.75× against 18 pt indented detail
-    lines.
   - *Olo bus `DESTINATION` routing (`crates/bus/src/peers.rs:189`):*
     `broadcast_msg` ignores `DESTINATION` on D-Bus signals; deliver
     addressed signals only to their destination plus eavesdroppers so
@@ -19982,14 +19880,13 @@ spaces when another filter changes. Four tests, each failing on main
   SSH keys, and `op` in Rex in stages after the release ships, tested in
   private homes with a fake 1Password desktop socket. Leave issue #131
   open until this work lands.
-- **Armada Add Account after a crash (P2).** Armada releases
-  the sign-in if it cannot send the first reconnect key to
-  the app or its relay. Once a relay accepts that key, an SSH
-  or QUIC disconnect cannot tell the daemon whether the app
-  exited. A crash can still leave Add Account disabled for up
-  to ten minutes. This also applies locally when the kernel
-  cannot confirm the app’s exit. The owner can reconnect with
-  the key held in memory.
+- **Armada Add Account after a crash (P2).** Once an SSH or
+  QUIC relay accepts the reconnect key, a lost connection
+  can’t tell the daemon whether the app exited. Locally, if
+  Linux can’t watch the app, the connection may close before
+  the daemon can confirm its exit. In either case Add Account
+  can stay disabled for up to ten minutes. A surviving app
+  can still reconnect with the key it holds in memory.
 - **Reviewing a release before publication.** A single publisher
   run checks the same files through upload. A separate dry run still
   builds its own copies. The proposed workflow would let the lead
@@ -20721,9 +20618,11 @@ spaces when another filter changes. Four tests, each failing on main
     command in the Armada menu. Command diagnostics stay in English.
   - [x] When an older host refuses to remove an agent or accept
     pasted files, Armada names the current command to update it.
-  - [ ] Show Armada notices as desktop notifications. A reply
-    written to an SSH or QUIC bridge may still be lost before
-    the app receives it. The daemon gets no receipt from the app.
+  - [ ] Show Armada notices as desktop notifications.
+  - [x] Armada confirms the IDs of the queued notices it receives.
+    If the bridge loses the reply before the app receives it, the
+    daemon offers the same batch again. Older clients still rely
+    on the daemon's socket write.
   - [x] The daemon keeps queued notices when it cannot write
     the whole reply to its socket. A second reader can receive
     newer notices without claiming the earlier ones.
@@ -21056,10 +20955,13 @@ spaces when another filter changes. Four tests, each failing on main
   - [x] Rex and Armada draw Claude Code’s dashed box lines
     at the same height as solid lines. The renderer checks the
     box-drawing characters at all three scales.
-  - [ ] **For H1 (builder-2's note):** once Codex's hooks are on,
-    Auto Approve still answers Codex's box on its screen after the
-    countdown, and through the hook only where the countdown is 0.
-    To say to Ben with H1's answer, and to mend then.
+  - [x] With Codex’s reviewer enabled, Armada returns no decision
+    from the hook. Codex handles the review. Auto Approve can
+    answer a prompt that Codex shows afterward.
+  - [ ] Without the reviewer, check whether Codex can hold a
+    permission hook through a nonzero countdown. Armada currently
+    answers on screen when the countdown ends. At zero seconds
+    it can answer the hook directly.
   - [x] The `long-at-turn-end` test allows the Read tool for
     the file containing an incoming message.
   - [x] An earlier empty field cannot confirm delivery. Armada
@@ -21316,9 +21218,14 @@ spaces when another filter changes. Four tests, each failing on main
     the tool went on in a new traced daemon, said). `MAIN` told to all
     four builders. **Pushed 13:11 UTC** (`eb7dad138`, with
     ARMADA-HOST-1 D and item 26; the pre-push checks passed, 266 s).
-  - [ ] Verify short turns on programs that have neither a usable
-    turn record nor a hook. Codex's recorded first and later turns
-    now reach `oa wait` even when the screen misses all of the turn.
+  - [x] When Antigravity finishes between screen reads before
+    creating its record, `oa wait` and `oa last` can report a
+    new prompt's answer from the screen. A draft and a redraw
+    of the previous exchange stay quiet.
+  - [ ] Check other programs with no usable turn record or hook.
+    Identical prompts remain ambiguous when only the screen is
+    available. Codex's recorded first and later turns reach
+    `oa wait` even when the screen misses all of the turn.
   - [ ] **Pi coverage in `armada-live`.** Add the private
     startup, resume, first message and project trust checks.
     Verify other permission questions on a real Pi. Until
@@ -21333,18 +21240,12 @@ spaces when another filter changes. Four tests, each failing on main
     lead hears turn-ends, not idleness. The lead's waiter now says it
     after eight minutes. Wanted in Armada: `oa wait TREE --idle-for
     5m`, and the tree's row saying how long an agent has been idle.
-  - [ ] **Pictures of the builders' UI changes on Agent Pins** (Ben,
-    2026-12-08, request 63: "if putting images on the agent pins tab
-    is alredy supported can you also start adding the screenshots
-    you're getting from the agents on there so i can see their ui
-    changes too"). Not supported: `pins.rs` has no picture block. Added
-    to ARMADA-HOST-3 W as points 7 to 11 (a picture block from a file
-    on the host, kept by the daemon with the pin and sent to the app
-    by content hash only when in view; several at once, a before and
-    after pair side by side; PNG and JPEG alone, with caps refused at
-    `oa pin set`; a click opens one large; and a block for a command a
-    person copies whole). When it lands the lead keeps a `pictures`
-    pin: each READY's pictures as it reads them.
+  - [x] **Pictures on Agent Pins.** Request 63 landed in
+    `4bb1276dc`. An agent can attach PNG or JPEG files with
+    `oa pin set --picture KEY=PATH`. The app can show a pair
+    side by side and open either one at full size. The lead can
+    post screenshots to a `pictures` pin as each change is ready.
+    The following notes describe the review before the merge.
     **Coded whole by builder-2 (`~/src/olo-b2w`, `host-3w`), unbuilt;
     read ahead of its build by the lead on 2026-12-08 at 12:17 UTC**
     (35 files, +2387 −93: a `grid` block on a new kit `WrapTable`, a
@@ -21870,7 +21771,16 @@ spaces when another filter changes. Four tests, each failing on main
 - **Calendar: a meeting's context menu, with its RSVP and Delete (Ben, 2026-12-01, CAL-RSVP):** "in calendar i need to be able to right click a meeting and change the rsvp status (and delete)". A right click (and the Menu key) on an event, in every view that shows one (day, week, month, the day list), opens a menu of that event: Going, Maybe, Not Going (the one it stands at checked; only for an event the person is invited to, and sent to its organiser as the editor's Going does), then Delete… (asked first; for a repeating event, this one or all, as the editor asks). The same commands in the Event menu for the event chosen, and for agents through the window's commands. A feature: after the bug fixes (CLAUDE.md, "The order of work").
 
 - **Mail's assistant: a conversation, with the tools to do things, Agent Screens among them (Ben, 2026-11-29, with a picture of the pane: a one-line field, its words scrolled away, and "Ask"):** "the mail app assistant needs work. it should be like the weather app with a proper multi-line text area editor that supports copy/paste, selecting stuff, etc and should be 'Send' not ask it's not a one off question it's a conversation also make sure the assistant has access to all the tools needed to do stuff like apply labels, archive, move between folders, draft/send messages, and so on. it should also have access to olo's agent screens so that i could ask it to e.g. find all newsletters and unsubscribe me and it can use an agent screen to do it". Cut by the lead into four changes (`/var/tmp/olo-hs/mail-assistant/plan.md`): **M1** a conversation's composer in the kit (a multi-line editor that grows, selects, copies and pastes; Return sends; "Send"), used by Mail's, Weather's and Calendar's assistants (brief `m1-brief.md`; Weather's field is the same one-line `TextControl` today); **M2** a tool loop in `crates/ai` (it answers one question with one JSON object now); **M3** Mail's tools: reading at once (search, a place, a conversation, mailboxes and labels), changing by a card the person approves (labels and drafts and a new message are new; archive, move, mark, star, snooze, trash and a reply are there); **M4** unsubscribing: `List-Unsubscribe` one-click and mailto natively first (RFC 8058), an Agent Screen with a browser profile of its own for senders that only link to a page, design first. His rule of 2026-11-17 stands through all four: the assistant "should always ask for approval before making a change or taking a non-read-only action" (a mail's words are someone else's, and can ask for anything).
-- **Rex: other places that keep where something was painted and use it later (Astra's review of the Activity menu fix, `astra-0d053e65da`, 2026-11-29; "to check", its words):** "Terminal pane · storage certain, stale input to check. `paint_pane` stores the canvas rectangle in `PaneVisualState.bounds`. Click, drag, wheel, release and link-tip handlers read it later. If layout translates an idle pane by one cell without repainting it, a click can select the adjacent cell or open its link. This canvas has no paint key and repaints when reconciled … Use event-time bounds for ordinary pointer handlers and a layout-updated rectangle for release-outside"; "Child-tab tree menu … The kit tab strip saves its absolute slot layout during paint. On release it hit-tests that layout and derives the tree-menu anchor from it … Store strip-local hit regions and translate using current strip bounds at dispatch" (`crates/kit/src/widgets/strip.rs:971`, `:1203`). And of `tools/dev/rex-slow/scrolled_menu.py`: the demo has no screens, so a screen's row is not tried live ("Select a known screen by identity … choose “Show Screen” at the expected position"): give the demo a screen. (The same two habits of the kit's month and Rex's rows, fixed that day: a kept painting is moved by a scrolling parent without being painted again.)
+- **Rex input after a pane or tab strip moves** (`astra-0d053e65da`).
+  - Move an idle terminal by one cell without changing its text.
+    Check the target of a click, drag, wheel step, release outside
+    the pane and link tip against the visible cells.
+  - Move a child tab's tree button with the strip. Check which
+    button receives the release and where its menu opens.
+  - Update `tools/dev/rex-slow/screen_menu.py`. It waits for a
+    stopped screen that Activity no longer shows. Use the running
+    Checkout QA row in `OLO_REX_DEMO_ACTIVITY=screens`. Verify the
+    scrolled menu position, Copy Reference and Show Screen.
 - **Artwork from the November 29 Tray review.** Consider the
   tray glyphs and the three file icons in `tray-icons.patch`.
 - **Sort arrows in apps.** Check a right-aligned sorted column
@@ -21914,10 +21824,8 @@ spaces when another filter changes. Four tests, each failing on main
     Some agents show none. Should an edit that shows only a
     filename or a trust prompt with no folder path count down?
     Both do today.
-  - Check how the agents service can learn of a key a different
-    Rex client sends without a visible change to the prompt. The
-    server reports the same connections for reads and writes.
-    Connecting or reading alone must leave automatic answers on.
+  - The agents service also needs the input signal described in
+    “Auto Approve and input from another Rex client” below.
 - **README and website figures still to review.** The November 29
   review kept five figures and set 28 aside for staging, framing or
   sample data changes. Check the sample people and computer names
@@ -22124,11 +22032,6 @@ spaces when another filter changes. Four tests, each failing on main
   default by host (`olo screen default host`), what the host lacks said
   (`olo screen status`), the desktop's screens as before; at rest a
   screen costs no processor time, about 250 MB each. Left:
-  - **A desktop with no separate host bundle (PR #295).** Armada
-    can ask for setup while the desktop's own viewer already
-    runs a screen. Decide whether to use the desktop's tools
-    across releases when they support a separate folder for each
-    agent. Test first use with an account screen already open.
   - **Screens in the Host window.** Show each screen's memory and
     processor use. Check which commands for stopped screens still need
     to be available here, including Start, Rename, Archive and Delete.
@@ -31870,6 +31773,79 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Armada repeated messages after an agent answered (#338).**~~
+  Reading a message with `oa inbox` keeps it in the queue. A saved
+  reply now retires the exact message the recipient answered. A
+  failed reply leaves it queued. A one-line slash command still
+  reaches the prompt. In a private run, the agent answered nine of
+  ten messages during a turn. Only the tenth arrived afterward.
+- ~~**An inbox lookup could remove a reminder.**~~ A project named
+  `unpin` works with `oa inbox TREE HANDLE --id ID`. The command
+  rejects missing or misplaced arguments before it asks the daemon.
+
+- ~~**Resume a project in Agent Armada.**~~ Project Resume and
+  `oa tree restore` resume only the runs still paused or draining.
+  A stopped agent stays stopped, even during an account swap.
+  Use `oa tree up` to start stopped agents (`618d7b859`).
+- ~~**Paused and drained agents in Armada.**~~ The tree and Fleet
+  put the state before an agent’s summary. A draining agent keeps
+  its busy mark until it acknowledges the drain. Then the mark
+  stops turning and the line says “drained”.
+- ~~**Messages in a short Fleet window.**~~ Where the crane
+  reaches over a message’s path, the line and its moving light
+  start beyond the jib and crate. Other messages still leave
+  from the edge of the quay.
+- ~~**Armada Add Account after a confirmed local exit.**~~
+  When Linux can’t set up an exit watch, Armada checks once
+  as the local connection closes. It releases the sign-in
+  if the kernel confirms that the app already exited.
+- ~~**Relative links after `cd` in Armada.**~~ A person's terminal
+  uses the folder reported over OSC 7. The connected host checks
+  the link. A late reply about an earlier folder can't open its
+  file. Agents and jobs keep their own working folders.
+- ~~**Terminal folder names on reattachment.**~~ Terminal accepts
+  a local file URI with a capitalized scheme or a final dot in
+  the host name. It keeps spaces and non-ASCII names, rejects
+  malformed percent escapes and ignores reports from other hosts.
+- ~~**Pictures dragged onto Armada’s message bar.**~~ The pointer shows
+  Copy over an enabled file receiver that accepts the picture. The bar
+  clears its outline when the drop ends, even if the cache can’t save
+  the picture or the draft has no recipient. Armada now uses the same
+  file sizes as Tracker.
+- ~~**Short Armada windows.**~~ The Fleet log and status line share
+  a left edge when the sidebar folds. Fill Password… leaves the larger
+  preview by putting the form beside or below the screen. Agent Pins
+  aligns the value and choice in a row. The host update and its button
+  also line up. Stop moved to the Agent menu, and Status has a separate
+  Jobs view.
+- ~~**Armada's page names after reading Agent Pins.**~~ Armada now
+  shows the pages in the sidebar or a menu. Clearing the unread count
+  no longer shifts the tabs under the pointer (`83ea48349`).
+- ~~**A block cursor over a faint suggestion.**~~ Rex and Armada draw
+  a solid block and repaint the letter in a contrasting color. A wide
+  letter gets one block over both cells.
+- ~~**Screens supplied by Olo Desktop.**~~ Armada can use them on
+  This Computer. Rex recognizes them in the Host window and leaves
+  their updates to the desktop. Try Again after a failed default
+  setting retries that setting. Checked seven states in English,
+  German and Japanese in all three looks at five scales.
+- ~~**Armada’s selected screen after an agent restarts.**~~ The new
+  run stays selected when its screen name and agent ID match. A
+  queued command cannot move to the new run.
+- ~~**Windows after a workspace switch.**~~ Show Desktop restores
+  the windows it hid on that workspace in their previous order.
+  Opening Home from the desktop gives the folder the keyboard.
+  A dialog that draws late stays behind the active prompt.
+- ~~**Replacement Agent Screens.**~~ Stop checks that it still has
+  the original launch. A session that loses its display lock leaves
+  the new owner’s layout and sockets alone. The window server can
+  recover a lost control socket without an unnecessary abort.
+  Screen and window crops use the current display scale.
+- ~~**Truncated labels and fractional alignment.**~~ The kit opens
+  the full text over the clipped label and keeps the tip reachable.
+  Buttons and cut text use the same ellipsis. The check box label
+  and its indented detail now share the same rounded position.
 
 - ~~**Table layouts in another language.**~~ The kit remembers each
   column's order and width when the language changes. Resizing one

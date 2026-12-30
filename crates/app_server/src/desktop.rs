@@ -127,6 +127,9 @@ pub struct WindowMeta {
     /// belongs to that display's workspace, and comes back there.
     pub parked_on: RefCell<Option<String>>,
     pub minimized: Cell<bool>,
+    /// The workspace and stack position Show Desktop should return it to.
+    /// A pinned window can change workspace even while minimized.
+    pub(crate) hidden_for_desktop: Cell<Option<crate::shell::tiling::DesktopSlot>>,
     /// Where it was when it left the space (minimize / workspace switch).
     pub saved_location: Cell<Point<i32, Logical>>,
     /// Set on the first commit, once placement memory has been consulted.
@@ -437,6 +440,7 @@ impl WindowElement {
             workspace: Cell::new(None),
             parked_on: RefCell::new(None),
             minimized: Cell::new(false),
+            hidden_for_desktop: Cell::new(None),
             saved_location: Cell::new(Point::default()),
             placed: Cell::new(false),
             no_buffer: Cell::new(false),
@@ -540,8 +544,9 @@ pub struct Twitch {
     /// (back first): each window passed over goes back into it, so only
     /// the one chosen ends up raised.
     stacks: Vec<((String, u32), Vec<WindowElement>)>,
-    /// The minimized window being shown now, hidden again when passed.
-    unhidden: Option<WindowElement>,
+    /// The minimized window being previewed and where Show Desktop
+    /// should restore it if the preview is canceled.
+    unhidden: Option<(WindowElement, Option<crate::shell::tiling::DesktopSlot>)>,
 }
 
 /// Twitcher's candidates: its rows, the displays it groups them by and
@@ -2764,6 +2769,7 @@ impl<B: Backend + 'static> AnvilState<B> {
         let ws = self.workspace_of(window);
         self.parked.0.borrow_mut().retain(|w| w != window);
         window.meta().minimized.set(false);
+        window.meta().hidden_for_desktop.set(None);
         window.meta().workspace.set(Some(ws));
         let mut loc = window.meta().saved_location.get();
         let (left, now) = (window.meta().left_among.borrow().clone(), self.display_frames());
@@ -2958,6 +2964,13 @@ impl<B: Backend + 'static> AnvilState<B> {
 
     /// Parks mapped windows in stacking order, then hands off their keyboard focus once.
     pub(crate) fn minimize_mapped(&mut self, windows: &[WindowElement]) {
+        if self.park_minimized(windows) {
+            self.focus_topmost();
+        }
+    }
+
+    /// Returns whether the caller needs to choose a new keyboard focus.
+    pub(crate) fn park_minimized(&mut self, windows: &[WindowElement]) -> bool {
         let focus = self.seat.get_keyboard().and_then(|keyboard| keyboard.current_focus());
         let had_focus = match &focus {
             Some(KeyboardFocusTarget::Popup(popup)) => find_popup_root_surface(popup).is_ok_and(|root| windows.iter().any(|w| w.wl_surface().as_deref() == Some(&root))),
@@ -2968,12 +2981,10 @@ impl<B: Backend + 'static> AnvilState<B> {
             self.park(window);
             window.meta().minimized.set(true);
         }
-        if had_focus {
-            if matches!(focus, Some(KeyboardFocusTarget::Popup(_))) {
-                self.put_away_menus_for(None);
-            }
-            self.focus_topmost();
+        if had_focus && matches!(focus, Some(KeyboardFocusTarget::Popup(_))) {
+            self.put_away_menus_for(None);
         }
+        had_focus
     }
 
     /// A program opened in Rescue can bring its own windows forward.
@@ -3352,7 +3363,7 @@ impl<B: Backend + 'static> AnvilState<B> {
             let row = (t.row as i32 + dy).clamp(0, t.rows.len() as i32 - 1) as usize;
             if row == t.row {
                 let chosen = (dy > 0 && t.apps).then(|| t.rows[t.row].1[t.index]);
-                let preview = t.unhidden.as_ref().map(|w| w.id());
+                let preview = t.unhidden.as_ref().map(|(w, _)| w.id());
                 if let Some(w) = chosen.and_then(|id| self.window_by_id(id)).filter(|w| w.alive()) {
                     self.twitch_app_overview(w.app_id(), preview);
                 }
@@ -3387,8 +3398,9 @@ impl<B: Backend + 'static> AnvilState<B> {
         let showing: Vec<(String, u32)> = self.space.outputs().map(|o| (o.name(), self.showing(o))).collect();
         let Some(t) = self.twitch.as_ref() else { return };
         let stacks: Vec<Vec<WindowElement>> = t.stacks.iter().filter(|s| showing.contains(&s.0)).map(|s| s.1.clone()).collect();
-        if let Some(u) = unhidden {
+        if let Some((u, slot)) = unhidden {
             self.minimize(&u);
+            u.meta().hidden_for_desktop.set(slot);
         }
         for stack in &stacks {
             for s in stack {
@@ -3424,6 +3436,7 @@ impl<B: Backend + 'static> AnvilState<B> {
             self.twitch_restack();
         }
         let was_hidden = w.meta().minimized.get();
+        let slot = w.meta().hidden_for_desktop.get();
         // An app comes forward with all its windows here, in their order,
         // as BeOS's roster activates an app; the chosen one in front.
         let app = (self.twitch.as_ref().is_some_and(|t| t.apps)).then(|| w.app_id());
@@ -3434,7 +3447,7 @@ impl<B: Backend + 'static> AnvilState<B> {
         self.restore(&w);
         crate::spotlight::show(self.spotlit(&w, app.is_some()));
         if let Some(t) = self.twitch.as_mut() {
-            t.unhidden = was_hidden.then_some(w);
+            t.unhidden = was_hidden.then_some((w, slot));
         }
     }
 
@@ -4181,6 +4194,9 @@ impl<B: Backend + 'static> AnvilState<B> {
     /// [`Self::move_to_workspace`], its own windows left where they are.
     fn move_to_workspace_alone(&mut self, window: &WindowElement, index: u32) {
         let index = index.min(self.settings.workspace_count.max(1) - 1);
+        if window.meta().workspace.get() != Some(index) {
+            window.meta().hidden_for_desktop.set(None);
+        }
         // Put on one workspace: on that one only.
         window.meta().all_workspaces.set(false);
         let output = self.display_of(window);
@@ -4562,6 +4578,8 @@ impl<B: Backend + 'static> AnvilState<B> {
         // as they did.
         for w in windows {
             let minimized = w.meta().minimized.get();
+            // The destination's Show Desktop never hid this window.
+            w.meta().hidden_for_desktop.set(None);
             if from != to {
                 if self.parked.0.borrow().contains(w) {
                     // Into the space where it was, to go as a window

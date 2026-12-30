@@ -852,23 +852,25 @@ impl ArmadaApp {
             .iter()
             .map(|&s| f32::from(style::text_width(short_label(s), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL))).ceil() + SECTION_LEFT + SECTION_RIGHT + 1.0)
             .fold(0.0, f32::max);
-        // Only the displayed column changes. The saved sort still uses “Item”.
-        let item_title = olo_kit::words::lookup("Board Item").map(SharedString::new).unwrap_or_else(|| "Item".into());
+        // The saved sort and column layout both use “Item” in every language.
+        let item = |width| {
+            let mut column = Column::new("Item", width);
+            if let Some(title) = olo_kit::words::lookup("Board Item") {
+                column.title = SharedString::new(title);
+            }
+            column
+        };
         let cols = if wide {
             let section = section.min(table_w - 122.0 - 84.0 - 88.0).max(96.0);
             let owner = owner_w(84.0, section + 88.0);
-            crate::fit_titles(
-                vec![Column::new(item_title, (table_w - section - 88.0 - owner).max(122.0)), Column::new("Section", section), Column::new("Owner", owner), Column::new("Updated", 88.0).right()],
-                0,
-                122.0,
-            )
+            crate::fit_titles(vec![item((table_w - section - 88.0 - owner).max(122.0)), Column::new("Section", section), Column::new("Owner", owner), Column::new("Updated", 88.0).right()], 0, 122.0)
         } else if table_w >= 300.0 {
             let section = section.min(table_w - 120.0 - 90.0).max(90.0);
             let owner = owner_w(90.0, section);
-            crate::fit_titles(vec![Column::new(item_title, (table_w - section - owner).max(120.0)), Column::new("Section", section), Column::new("Owner", owner)], 0, 120.0)
+            crate::fit_titles(vec![item((table_w - section - owner).max(120.0)), Column::new("Section", section), Column::new("Owner", owner)], 0, 120.0)
         } else {
             let section = section.min(table_w - 100.0).max(84.0);
-            crate::fit_titles(vec![Column::new(item_title, (table_w - section).max(100.0)), Column::new("Section", section)], 0, 100.0)
+            crate::fit_titles(vec![item((table_w - section).max(100.0)), Column::new("Section", section)], 0, 100.0)
         };
         let n_cols = cols.len();
         let rows = self.board.len();

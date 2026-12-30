@@ -68,6 +68,9 @@ pub type PathLook = Result<Option<FoundPath>, String>;
 pub(super) struct Paths {
     /// Whether its paths are asked of its host ([`TerminalView::finds_paths`]).
     pub(super) on: bool,
+    /// A relative lookup in a shell belongs to the folder at its prompt.
+    directory: Option<Result<String, olo_rex_vt::VtError>>,
+    revision: u64,
     /// What the host said of each path asked (none yet: asked), by what was written; let
     /// go when the key that opens links is, and when the terminal shows another's text.
     looked: HashMap<String, Option<PathLook>>,
@@ -89,10 +92,20 @@ impl Paths {
         }
     }
 
-    /// Everything said let go: the text is another's, or the key is up.
-    pub(super) fn forget(&mut self) {
+    /// A click can still need its answer after Super is released.
+    /// Retire an old hover before it can answer a later click.
+    fn forget_hover(&mut self) {
         self.looked.clear();
+        if self.clicked.is_none() {
+            self.directory = None;
+            self.revision = self.revision.wrapping_add(1);
+        }
+    }
+
+    pub(super) fn forget(&mut self) {
         self.clicked = None;
+        self.menu = None;
+        self.forget_hover();
     }
 }
 
@@ -187,6 +200,34 @@ impl TerminalView {
         self.paths.on = true;
     }
 
+    fn directory_report(&self) -> Result<String, olo_rex_vt::VtError> {
+        // Allow for a percent-encoded path and its file URI authority.
+        self.drawn.borrow().term.reported_directory(4 * olo_armada_proto::folders::MAX_PATH)
+    }
+
+    pub(crate) fn shell_directory(&mut self) -> Result<String, olo_rex_vt::VtError> {
+        let report = self.directory_report();
+        self.paths.directory = Some(report.clone());
+        report
+    }
+
+    pub(crate) fn path_revision(&self) -> u64 {
+        self.paths.revision
+    }
+
+    /// A new prompt may leave the same word at the same cell. Forget the
+    /// old hover and pending click before the host answers for that word.
+    pub(super) fn check_path_folder(&mut self, cx: &mut Cx<Self>) {
+        let Some(was) = &self.paths.directory else { return };
+        if self.paths.looked.is_empty() && self.paths.clicked.is_none() {
+            self.paths.forget_hover();
+        } else if *was != self.directory_report() {
+            self.paths.forget();
+            self.visual.clear_hover_cache();
+            self.find_link(None, cx);
+        }
+    }
+
     /// Which paths its text has links for.
     fn finding(&self) -> links::Paths {
         if self.paths.on { links::Paths::Relative } else { links::Paths::Named }
@@ -268,7 +309,7 @@ impl TerminalView {
     /// forgotten (asked again at the next press: a file may come or go meanwhile).
     fn links_held(&mut self, held: bool) {
         if self.paths.held && !held {
-            self.paths.looked.clear();
+            self.paths.forget_hover();
             self.visual.clear_hover_cache();
         }
         self.paths.held = held;

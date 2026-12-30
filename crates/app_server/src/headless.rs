@@ -563,6 +563,14 @@ fn headless_display() -> Result<(EGLDisplay, Option<std::path::PathBuf>), String
 }
 
 pub fn run_headless(size_arg: Option<&str>, running: std::sync::Arc<std::sync::atomic::AtomicBool>) -> ExitCode {
+    // An Agent Screen can outlive its runtime folder. Hold the original
+    // lock file so a replacement on this display cannot reuse its inode.
+    let screen_lock = (std::env::var_os("OLO_WAYLAND_FD").is_some() && olo_xdg::screen().is_some()).then(|| {
+        use std::os::unix::fs::OpenOptionsExt;
+        let path = olo_xdg::runtime_dir().join(format!("{}.lock", olo_xdg::display_name()));
+        let lock = OpenOptions::new().read(true).custom_flags(libc::O_PATH | libc::O_NOFOLLOW).open(&path).ok();
+        (path, lock)
+    });
     // The timings count each picture drawn, a display's or a share's.
     let _ = smithay::backend::renderer::PHASE_HOOK.set(crate::render::add_part);
     let sizes = parse_sizes(size_arg);
@@ -925,8 +933,14 @@ pub fn run_headless(size_arg: Option<&str>, running: std::sync::Arc<std::sync::a
         let _ = state.display_handle.flush_clients();
         state.timings.handled(|| "flushing to clients".into(), start);
     }
-    state.save_layout();
-    state.save_handover();
+    if screen_lock.as_ref().is_none_or(|(path, lock)| {
+        use std::os::unix::fs::MetadataExt;
+        let Some(held) = lock.as_ref().and_then(|f| f.metadata().ok()) else { return false };
+        held.is_file() && std::fs::symlink_metadata(path).is_ok_and(|current| (held.dev(), held.ino()) == (current.dev(), current.ino()))
+    }) {
+        state.save_layout();
+        state.save_handover();
+    }
     // The dmabuf worker ends while EGL is still up.
     if let Some(checks) = state.backend_data.dmabuf_checks.as_mut() {
         checks.stop();

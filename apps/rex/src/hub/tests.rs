@@ -4330,6 +4330,7 @@ fn round3_f12_f13_f32_host_screens_merge_preserves_probe_fields_and_older_helper
     let base_probe = crate::host_screens::ScreensThere {
         helper: true,
         helper_follow: false,
+        desktop_managed: false,
         installed: Some("2026.11.20".into()),
         committed: Some(100),
         on_host: false,
@@ -4403,10 +4404,60 @@ fn round3_f12_f13_f32_host_screens_merge_preserves_probe_fields_and_older_helper
     assert!(!kept.software);
     assert_eq!(kept.bytes, 12_345);
 
+    // Removing a separate bundle can expose the same release from
+    // Olo Desktop without changing the default or any running screen.
+    let mut desktop = live_now.clone();
+    desktop.status.as_mut().unwrap().desktop_managed = true;
+    assert!(!merge_live_screens_into_there(&mut kept, &desktop, 8));
+    assert!(merge_live_screens_into_there(&mut kept, &desktop, 7));
+    assert_eq!(serde_json::to_value(&kept).unwrap()["desktop_managed"], true);
+    assert!(!merge_live_screens_into_there(&mut kept, &desktop, 7));
+    assert!(merge_live_screens_into_there(&mut kept, &live_now, 7));
+    assert!(serde_json::to_value(&kept).unwrap().get("desktop_managed").is_none());
+
     // Verify `HostRuntime::test_connected` constructs an SSH host runtime cleanly.
     let rt_host = HostRuntime::test_connected("dev-box", HashMap::new());
     assert_eq!(rt_host.key, "dev-box");
     assert!(crate::screens_sock::is_ssh_endpoint(&rt_host.endpoint_raw));
+}
+
+#[test]
+fn a_stale_host_action_cannot_change_desktop_screen_tools() {
+    let hub = RexHub::test_offline(|_| {});
+    let mut host = HostRuntime::test_connected("box", HashMap::new());
+    host.screens = crate::host_screens::read(Some(0), r#"{"installed":"2026.11.26","desktop_managed":true}"#);
+    // No transport. The decision uses the last status before looking
+    // for an SSH connection or starting any install or removal.
+    hub.state.lock().unwrap().hosts.insert("box".into(), host);
+    let refused = |op| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        hub.change_host("box", HostThing::Screens, op, move |result| tx.send(result).unwrap());
+        rx.recv_timeout(std::time::Duration::from_secs(2)).unwrap().unwrap_err()
+    };
+    let desktop = olo_kit::words::tr("This host uses the Agent Screens tools from Olo Desktop.");
+    for op in [HostOp::Install, HostOp::Update, HostOp::Remove] {
+        assert_eq!(refused(op), desktop);
+    }
+
+    // The follower can report the desktop before the host's library
+    // and size checks finish. Only this connection's snapshot counts.
+    {
+        let mut state = hub.state.lock().unwrap();
+        let host = state.hosts.get_mut("box").unwrap();
+        host.screens = None;
+        let live = crate::screens_sock::LiveHostScreens {
+            host_instance_id: host.host_instance_id,
+            conn_id: host.screens_conn_id,
+            conn_state: olo_screen_pane::rex_sock::RexHostConn::Connected,
+            has_follow_snapshot: true,
+            status: Some(olo_rex_link::screen_wire::HostScreenStatus { desktop_managed: true, installed: Some("2026.11.26".into()), ..Default::default() }),
+            ..Default::default()
+        };
+        state.host_screens.insert("box".into(), live);
+    }
+    assert_eq!(refused(HostOp::Update), desktop);
+    hub.state.lock().unwrap().hosts.get_mut("box").unwrap().screens_conn_id += 1;
+    assert_eq!(refused(HostOp::Update), olo_kit::words::tr("This host isn’t reached over SSH."));
 }
 
 #[test]
