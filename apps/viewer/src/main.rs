@@ -776,6 +776,10 @@ impl Hub {
 
     /// [`Self::open_file`], shown as it was (after an upgrade in place).
     fn open_file_as(&mut self, path: PathBuf, edit: Option<EditRequest>, speed: Option<f64>, shown: Shown) {
+        self.open_file_at(path, edit, speed, shown, None);
+    }
+
+    fn open_file_at(&mut self, path: PathBuf, edit: Option<EditRequest>, speed: Option<f64>, shown: Shown, place: Option<olo_kit::RaisePlace>) {
         self.docs.retain(|d| d.window.is_open());
         let edit = shown.recording.filter(|r| r.edit).map(|r| EditRequest::Recording(r.id)).or(edit);
         if let Some(doc) = self.docs.iter().find(|d| d.path == path) {
@@ -794,7 +798,11 @@ impl Hub {
                 });
                 return;
             }
-            olo_kit::raise(Some(&doc.window));
+            if let Some(place) = place {
+                place.add(&doc.window);
+            } else {
+                olo_kit::raise(Some(&doc.window));
+            }
             if let Some(edit) = edit {
                 doc.window.messenger().send(DocMsg::EditVideo(edit));
             }
@@ -804,6 +812,9 @@ impl Hub {
         let least = least_size(&path);
         let (w, h) = at_least(shown.size.unwrap_or((720.0, 560.0)), least);
         let mut options = WindowOptions::new(title, w, h).min_size(least.0, least.1);
+        if let Some(place) = place {
+            options = options.raised_at(place);
+        }
         // A look floats over the panel that asked, as Quick Look does:
         // never a tile or a tab.
         if self.shared.look {
@@ -860,21 +871,39 @@ impl Hub {
             }
             return;
         }
-        let mut opened = false;
         // `--edit`: a video opened in its editor (Screenshot's card's Edit).
         let edit = args.iter().any(|a| a == "--edit");
-        for a in args.iter().filter(|a| !a.starts_with("--")) {
+        let mut files = args.iter().filter(|a| !a.starts_with("--")).map(|a| {
             let p = PathBuf::from(a);
-            let p = match (p.is_absolute(), cwd) {
+            match (p.is_absolute(), cwd) {
                 (false, Some(cwd)) => cwd.join(p),
                 _ => p,
-            };
-            self.open_file(p, edit, None);
-            opened = true;
+            }
+        });
+        let Some(first) = files.next() else {
+            self.docs.retain(|d| d.window.is_open());
+            if self.docs.is_empty() {
+                self.open_panel();
+            }
+            return;
+        };
+        let mut rest = files.peekable();
+        if rest.peek().is_none() && self.docs.is_empty() {
+            return self.open_file(first, edit, None);
         }
-        self.docs.retain(|d| d.window.is_open());
-        if !opened && self.docs.is_empty() {
-            self.open_panel();
+        // Keep first-seen order for Save All. Quick Look names its
+        // selection last, so reserve places from the end. A later launch
+        // with one file can also supersede a batch still opening.
+        let paths = std::iter::once(first).chain(rest).collect::<Vec<_>>();
+        let mut group = olo_kit::RaiseGroup::new();
+        let mut places = std::collections::BTreeMap::new();
+        for path in paths.iter().rev() {
+            places.entry(path).or_insert_with(|| (!group.is_full()).then(|| group.place()));
+        }
+        for path in &paths {
+            if let Some(place) = places.remove(path) {
+                self.open_file_at(path.clone(), edit.then_some(EditRequest::Video), None, Shown::default(), place);
+            }
         }
     }
 

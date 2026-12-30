@@ -6,6 +6,22 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### Quick Look keeps the selection in front
+
+*14:01*
+
+Viewer gives the orange image, “B.bmp”, the front position before the three windows open. The other two files stay behind it.
+
+![Quick Look keeps the selection in front](2026-12-30/140139-quick-look-keeps-the-selection-in-front.png)
+
+### Quick Look gave another image the keyboard
+
+*14:01*
+
+The selection in Rex is “B.bmp”. Three Viewer windows opened. The blue image, “A.png”, took focus because its window finished drawing last.
+
+![Quick Look gave another image the keyboard](2026-12-30/140138-quick-look-gave-another-image-the-keyboard.png)
+
 ### Viewer describes a drawing in German
 
 *12:43*

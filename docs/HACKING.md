@@ -3101,9 +3101,12 @@ the Book: a worker with progress, a child view, a drawing, a menu.)
   `group.is_full()` says when every place is given out, so a program
   can raise a window past them as it would without the group.
   `WindowOptions::raised_at(place)` opens a window at a place taken
-  beforehand (`group.place()`), so it comes up ahead of windows opened
-  before it, and `RaisePlace::is_past_last()` says whether a place came
-  after the group's last. `widgets::AppAlert::new(title, icon, message,
+  beforehand (`group.place()`). Give an existing window the same place
+  with `place.add(&handle)`. Viewer reserves these places in reverse
+  argument order. Quick Look puts the selected file last so it gets
+  the keyboard even if another image draws later. Use
+  `RaisePlace::is_past_last()` to check whether a place came after the
+  group's last. `widgets::AppAlert::new(title, icon, message,
   buttons, on_choose)` is an app's alert, and `.at(place)` puts it at a
   place of a group, where it asks for no activation of its own.
   `widgets::AlertChain` holds an app's alerts about one thing, asked
