@@ -4510,6 +4510,12 @@ Copy Command
 Copy Conversation
 बातचीत कॉपी करें
 
+Me
+मैं
+
+Copy {}
+{} कॉपी करें
+
 Copy Debug Info
 डीबग जानकारी कॉपी करें
 
@@ -12943,6 +12949,47 @@ No power profiles daemon is running, so there's no power mode to follow.
 No precipitation in the next hour
 अगले घंटे में बारिश या बर्फ़ की संभावना नहीं
 
+Cloud ceiling
+बादलों की ऊपरी सीमा
+
+Now ({}): {}. {}.
+अभी ({}): {}। {}।
+
+{}: {}, {} to {}, precipitation {}
+{}: {}, {} से {} तक, वर्षण की संभावना {}
+
+Rain starting in about {n} minutes
+one: लगभग {n} मिनट में बारिश शुरू होगी
+other: लगभग {n} मिनट में बारिश शुरू होगी
+
+Rain stopping in about {n} minutes
+one: लगभग {n} मिनट में बारिश रुक जाएगी
+other: लगभग {n} मिनट में बारिश रुक जाएगी
+
+Snow starting in about {n} minutes
+one: लगभग {n} मिनट में बर्फ़बारी शुरू होगी
+other: लगभग {n} मिनट में बर्फ़बारी शुरू होगी
+
+Snow stopping in about {n} minutes
+one: लगभग {n} मिनट में बर्फ़बारी रुक जाएगी
+other: लगभग {n} मिनट में बर्फ़बारी रुक जाएगी
+
+Sleet starting in about {n} minutes
+one: लगभग {n} मिनट में बर्फ़-मिश्रित बारिश शुरू होगी
+other: लगभग {n} मिनट में बर्फ़-मिश्रित बारिश शुरू होगी
+
+Sleet stopping in about {n} minutes
+one: लगभग {n} मिनट में बर्फ़-मिश्रित बारिश रुक जाएगी
+other: लगभग {n} मिनट में बर्फ़-मिश्रित बारिश रुक जाएगी
+
+Freezing rain starting in about {n} minutes
+one: लगभग {n} मिनट में जमने वाली बारिश शुरू होगी
+other: लगभग {n} मिनट में जमने वाली बारिश शुरू होगी
+
+Freezing rain stopping in about {n} minutes
+one: लगभग {n} मिनट में जमने वाली बारिश रुक जाएगी
+other: लगभग {n} मिनट में जमने वाली बारिश रुक जाएगी
+
 No precipitation this hour
 इस घंटे बारिश या बर्फ़ नहीं
 
@@ -14379,6 +14426,60 @@ Open Notifications
 
 Open Olo Doctor
 Olo Doctor खोलें
+
+Olo Doctor found a critical problem
+Olo Doctor को एक गंभीर समस्या मिली
+
+Olo Doctor found {n} problems
+one: Olo Doctor को एक समस्या मिली
+other: Olo Doctor को {n} समस्याएँ मिलीं
+
+Olo has {n} suggestions
+one: Olo का एक सुझाव है
+other: Olo के {n} सुझाव हैं
+
+Show in Olo Doctor
+Olo Doctor में दिखाएँ
+
+Show in Logs
+Logs में दिखाएँ
+
+{} crashed
+{} अचानक बंद हो गया
+
+{n} crashes
+one: {n} क्रैश
+other: {n} क्रैश
+
+{} (in its {} thread)
+{} (इसके {} थ्रेड में)
+
+Olo’s window server
+Olo का विंडो सर्वर
+
+Olo’s session
+Olo का सत्र
+
+Terminal’s shells
+टर्मिनल के शेल
+
+Olo fixed Bluetooth
+Olo ने ब्लूटूथ ठीक कर दिया
+
+Olo fixed the Wi-Fi
+Olo ने वाई-फ़ाई ठीक कर दिया
+
+Bluetooth isn’t answering
+ब्लूटूथ जवाब नहीं दे रहा
+
+Wi-Fi couldn’t join
+वाई-फ़ाई से कनेक्ट नहीं हो सका
+
+Bluetooth’s hardware had stopped answering ({}). Olo started it again: devices connect again.
+ब्लूटूथ अडैप्टर ने जवाब देना बंद कर दिया था ({}). Olo ने इसे फिर से शुरू कर दिया। अब डिवाइस फिर से कनेक्ट हो सकते हैं।
+
+The Wi-Fi chip had stopped joining networks ({}). Olo started it again and joined {}.
+वाई-फ़ाई चिप नेटवर्क से कनेक्ट नहीं हो रही थी ({}). Olo ने इसे फिर से शुरू किया और “{}” से कनेक्ट किया।
 
 Open Olo Doctor…
 Olo Doctor खोलें…

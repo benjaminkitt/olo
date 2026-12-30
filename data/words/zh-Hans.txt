@@ -4480,6 +4480,12 @@ Copy Command
 Copy Conversation
 复制对话
 
+Me
+我
+
+Copy {}
+复制 {}
+
 Copy Debug Info
 复制调试信息
 
@@ -12859,6 +12865,39 @@ No power profiles daemon is running, so there's no power mode to follow.
 No precipitation in the next hour
 未来一小时无降水
 
+Cloud ceiling
+云幕高度
+
+Now ({}): {}. {}.
+现在（{}）：{}。{}。
+
+{}: {}, {} to {}, precipitation {}
+{}：{}，{} 至 {}，降水概率 {}
+
+Rain starting in about {n} minutes
+other: 约 {n} 分钟后开始下雨
+
+Rain stopping in about {n} minutes
+other: 雨约 {n} 分钟后停止
+
+Snow starting in about {n} minutes
+other: 约 {n} 分钟后开始下雪
+
+Snow stopping in about {n} minutes
+other: 雪约 {n} 分钟后停止
+
+Sleet starting in about {n} minutes
+other: 约 {n} 分钟后开始下雨夹雪
+
+Sleet stopping in about {n} minutes
+other: 雨夹雪约 {n} 分钟后停止
+
+Freezing rain starting in about {n} minutes
+other: 约 {n} 分钟后开始下冻雨
+
+Freezing rain stopping in about {n} minutes
+other: 冻雨约 {n} 分钟后停止
+
 No precipitation this hour
 本小时无降水
 
@@ -14295,6 +14334,57 @@ Open Notifications
 
 Open Olo Doctor
 打开 Olo Doctor
+
+Olo Doctor found a critical problem
+Olo Doctor 发现了一个严重问题
+
+Olo Doctor found {n} problems
+other: Olo Doctor 发现了 {n} 个问题
+
+Olo has {n} suggestions
+other: Olo 有 {n} 条建议
+
+Show in Olo Doctor
+在 Olo Doctor 中显示
+
+Show in Logs
+在 Logs 中显示
+
+{} crashed
+{} 意外退出
+
+{n} crashes
+other: {n} 次意外退出
+
+{} (in its {} thread)
+{}（线程 {}）
+
+Olo’s window server
+Olo 窗口服务器
+
+Olo’s session
+Olo 会话
+
+Terminal’s shells
+终端的 shell
+
+Olo fixed Bluetooth
+Olo 已修复蓝牙
+
+Olo fixed the Wi-Fi
+Olo 已修复 Wi-Fi
+
+Bluetooth isn’t answering
+蓝牙无响应
+
+Wi-Fi couldn’t join
+无法连接 Wi-Fi
+
+Bluetooth’s hardware had stopped answering ({}). Olo started it again: devices connect again.
+蓝牙适配器停止响应（{}）。Olo 已将其重启，设备可以重新连接。
+
+The Wi-Fi chip had stopped joining networks ({}). Olo started it again and joined {}.
+Wi-Fi 芯片无法连接网络（{}）。Olo 已重启芯片并连接到“{}”。
 
 Open Olo Doctor…
 打开 Olo Doctor…

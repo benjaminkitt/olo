@@ -4510,6 +4510,12 @@ Befehl kopieren
 Copy Conversation
 Unterhaltung kopieren
 
+Me
+Ich
+
+Copy {}
+{} kopieren
+
 Copy Debug Info
 Debug-Infos kopieren
 
@@ -12943,6 +12949,47 @@ Kein Energieprofil-Dienst läuft, daher gibt es keinen Energiemodus, dem zu folg
 No precipitation in the next hour
 Kein Niederschlag in der nächsten Stunde
 
+Cloud ceiling
+Wolkenuntergrenze
+
+Now ({}): {}. {}.
+Jetzt ({}): {}. {}.
+
+{}: {}, {} to {}, precipitation {}
+{}: {}, {} bis {}, Niederschlagswahrscheinlichkeit {}
+
+Rain starting in about {n} minutes
+one: Regen beginnt in etwa {n} Minute
+other: Regen beginnt in etwa {n} Minuten
+
+Rain stopping in about {n} minutes
+one: Regen hört in etwa {n} Minute auf
+other: Regen hört in etwa {n} Minuten auf
+
+Snow starting in about {n} minutes
+one: Schnee beginnt in etwa {n} Minute
+other: Schnee beginnt in etwa {n} Minuten
+
+Snow stopping in about {n} minutes
+one: Schnee hört in etwa {n} Minute auf
+other: Schnee hört in etwa {n} Minuten auf
+
+Sleet starting in about {n} minutes
+one: Schneeregen beginnt in etwa {n} Minute
+other: Schneeregen beginnt in etwa {n} Minuten
+
+Sleet stopping in about {n} minutes
+one: Schneeregen hört in etwa {n} Minute auf
+other: Schneeregen hört in etwa {n} Minuten auf
+
+Freezing rain starting in about {n} minutes
+one: Gefrierender Regen beginnt in etwa {n} Minute
+other: Gefrierender Regen beginnt in etwa {n} Minuten
+
+Freezing rain stopping in about {n} minutes
+one: Gefrierender Regen hört in etwa {n} Minute auf
+other: Gefrierender Regen hört in etwa {n} Minuten auf
+
 No precipitation this hour
 Kein Niederschlag in dieser Stunde
 
@@ -14379,6 +14426,60 @@ Mitteilungen öffnen
 
 Open Olo Doctor
 Olo Doctor öffnen
+
+Olo Doctor found a critical problem
+Olo Doctor hat ein kritisches Problem gefunden
+
+Olo Doctor found {n} problems
+one: Olo Doctor hat ein Problem gefunden
+other: Olo Doctor hat {n} Probleme gefunden
+
+Olo has {n} suggestions
+one: Olo hat einen Vorschlag
+other: Olo hat {n} Vorschläge
+
+Show in Olo Doctor
+In Olo Doctor anzeigen
+
+Show in Logs
+In Logs anzeigen
+
+{} crashed
+Absturz von {}
+
+{n} crashes
+one: {n} Absturz
+other: {n} Abstürze
+
+{} (in its {} thread)
+{} (im Thread „{}“)
+
+Olo’s window server
+Olos Fensterserver
+
+Olo’s session
+Olo-Sitzung
+
+Terminal’s shells
+Shells des Terminals
+
+Olo fixed Bluetooth
+Olo hat Bluetooth repariert
+
+Olo fixed the Wi-Fi
+Olo hat das WLAN repariert
+
+Bluetooth isn’t answering
+Bluetooth reagiert nicht
+
+Wi-Fi couldn’t join
+WLAN-Verbindung fehlgeschlagen
+
+Bluetooth’s hardware had stopped answering ({}). Olo started it again: devices connect again.
+Der Bluetooth-Adapter reagierte nicht mehr ({}). Olo hat ihn neu gestartet. Geräte können sich wieder verbinden.
+
+The Wi-Fi chip had stopped joining networks ({}). Olo started it again and joined {}.
+Der WLAN-Chip konnte keine Verbindung mehr herstellen ({}). Olo hat ihn neu gestartet und die Verbindung mit „{}“ hergestellt.
 
 Open Olo Doctor…
 Olo Doctor öffnen …

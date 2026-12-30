@@ -4570,6 +4570,12 @@ Copy Command
 Copy Conversation
 Скопировать беседу
 
+Me
+Я
+
+Copy {}
+Копировать {}
+
 Copy Debug Info
 Копировать отладочные сведения
 
@@ -13111,6 +13117,63 @@ No power profiles daemon is running, so there's no power mode to follow.
 No precipitation in the next hour
 В ближайший час без осадков
 
+Cloud ceiling
+Высота нижней границы облаков
+
+Now ({}): {}. {}.
+Сейчас ({}): {}. {}.
+
+{}: {}, {} to {}, precipitation {}
+{}: {}, от {} до {}, вероятность осадков {}
+
+Rain starting in about {n} minutes
+one: Дождь начнётся примерно через {n} минуту
+few: Дождь начнётся примерно через {n} минуты
+many: Дождь начнётся примерно через {n} минут
+other: Дождь начнётся примерно через {n} минуты
+
+Rain stopping in about {n} minutes
+one: Дождь закончится примерно через {n} минуту
+few: Дождь закончится примерно через {n} минуты
+many: Дождь закончится примерно через {n} минут
+other: Дождь закончится примерно через {n} минуты
+
+Snow starting in about {n} minutes
+one: Снег начнётся примерно через {n} минуту
+few: Снег начнётся примерно через {n} минуты
+many: Снег начнётся примерно через {n} минут
+other: Снег начнётся примерно через {n} минуты
+
+Snow stopping in about {n} minutes
+one: Снег закончится примерно через {n} минуту
+few: Снег закончится примерно через {n} минуты
+many: Снег закончится примерно через {n} минут
+other: Снег закончится примерно через {n} минуты
+
+Sleet starting in about {n} minutes
+one: Мокрый снег начнётся примерно через {n} минуту
+few: Мокрый снег начнётся примерно через {n} минуты
+many: Мокрый снег начнётся примерно через {n} минут
+other: Мокрый снег начнётся примерно через {n} минуты
+
+Sleet stopping in about {n} minutes
+one: Мокрый снег закончится примерно через {n} минуту
+few: Мокрый снег закончится примерно через {n} минуты
+many: Мокрый снег закончится примерно через {n} минут
+other: Мокрый снег закончится примерно через {n} минуты
+
+Freezing rain starting in about {n} minutes
+one: Ледяной дождь начнётся примерно через {n} минуту
+few: Ледяной дождь начнётся примерно через {n} минуты
+many: Ледяной дождь начнётся примерно через {n} минут
+other: Ледяной дождь начнётся примерно через {n} минуты
+
+Freezing rain stopping in about {n} minutes
+one: Ледяной дождь закончится примерно через {n} минуту
+few: Ледяной дождь закончится примерно через {n} минуты
+many: Ледяной дождь закончится примерно через {n} минут
+other: Ледяной дождь закончится примерно через {n} минуты
+
 No precipitation this hour
 В этом часу без осадков
 
@@ -14547,6 +14610,66 @@ Open Notifications
 
 Open Olo Doctor
 Открыть Olo Doctor
+
+Olo Doctor found a critical problem
+Olo Doctor обнаружил критическую проблему
+
+Olo Doctor found {n} problems
+one: Olo Doctor обнаружил {n} проблему
+few: Olo Doctor обнаружил {n} проблемы
+many: Olo Doctor обнаружил {n} проблем
+other: Olo Doctor обнаружил {n} проблемы
+
+Olo has {n} suggestions
+one: У Olo {n} предложение
+few: У Olo {n} предложения
+many: У Olo {n} предложений
+other: У Olo {n} предложения
+
+Show in Olo Doctor
+Показать в Olo Doctor
+
+Show in Logs
+Показать в Logs
+
+{} crashed
+Сбой в работе {}
+
+{n} crashes
+one: {n} сбой
+few: {n} сбоя
+many: {n} сбоев
+other: {n} сбоя
+
+{} (in its {} thread)
+{} (в потоке «{}»)
+
+Olo’s window server
+Оконный сервер Olo
+
+Olo’s session
+Сеанс Olo
+
+Terminal’s shells
+Оболочки терминала
+
+Olo fixed Bluetooth
+Olo восстановил работу Bluetooth
+
+Olo fixed the Wi-Fi
+Olo восстановил работу Wi-Fi
+
+Bluetooth isn’t answering
+Bluetooth не отвечает
+
+Wi-Fi couldn’t join
+Не удалось подключиться к Wi-Fi
+
+Bluetooth’s hardware had stopped answering ({}). Olo started it again: devices connect again.
+Адаптер Bluetooth перестал отвечать ({}). Olo перезапустил его. Устройства снова могут подключаться.
+
+The Wi-Fi chip had stopped joining networks ({}). Olo started it again and joined {}.
+Модуль Wi-Fi перестал подключаться к сетям ({}). Olo перезапустил его и подключился к сети «{}».
 
 Open Olo Doctor…
 Открыть Olo Doctor…

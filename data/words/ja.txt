@@ -4480,6 +4480,12 @@ Copy Command
 Copy Conversation
 会話をコピー
 
+Me
+自分
+
+Copy {}
+{}をコピー
+
 Copy Debug Info
 デバッグ情報をコピー
 
@@ -12859,6 +12865,39 @@ No power profiles daemon is running, so there's no power mode to follow.
 No precipitation in the next hour
 今後1時間は降水なし
 
+Cloud ceiling
+雲高
+
+Now ({}): {}. {}.
+現在（{}）：{}。{}。
+
+{}: {}, {} to {}, precipitation {}
+{}：{}、{}〜{}、降水確率{}
+
+Rain starting in about {n} minutes
+other: 約{n}分後に雨が降り始めます
+
+Rain stopping in about {n} minutes
+other: 約{n}分後に雨がやみます
+
+Snow starting in about {n} minutes
+other: 約{n}分後に雪が降り始めます
+
+Snow stopping in about {n} minutes
+other: 約{n}分後に雪がやみます
+
+Sleet starting in about {n} minutes
+other: 約{n}分後にみぞれが降り始めます
+
+Sleet stopping in about {n} minutes
+other: 約{n}分後にみぞれがやみます
+
+Freezing rain starting in about {n} minutes
+other: 約{n}分後に着氷性の雨が降り始めます
+
+Freezing rain stopping in about {n} minutes
+other: 約{n}分後に着氷性の雨がやみます
+
 No precipitation this hour
 この時間帯は降水なし
 
@@ -14295,6 +14334,57 @@ Open Notifications
 
 Open Olo Doctor
 Olo Doctorを開く
+
+Olo Doctor found a critical problem
+Olo Doctor が重大な問題を検出しました
+
+Olo Doctor found {n} problems
+other: Olo Doctor が{n}件の問題を検出しました
+
+Olo has {n} suggestions
+other: Olo から{n}件の提案があります
+
+Show in Olo Doctor
+Olo Doctor で表示
+
+Show in Logs
+Logs で表示
+
+{} crashed
+{} が異常終了しました
+
+{n} crashes
+other: 異常終了{n}件
+
+{} (in its {} thread)
+{}（{} スレッド）
+
+Olo’s window server
+Olo のウインドウサーバー
+
+Olo’s session
+Olo セッション
+
+Terminal’s shells
+ターミナルのシェル
+
+Olo fixed Bluetooth
+Olo が Bluetooth を復旧しました
+
+Olo fixed the Wi-Fi
+Olo が Wi-Fi を復旧しました
+
+Bluetooth isn’t answering
+Bluetooth が応答していません
+
+Wi-Fi couldn’t join
+Wi-Fi に接続できませんでした
+
+Bluetooth’s hardware had stopped answering ({}). Olo started it again: devices connect again.
+Bluetooth アダプターが応答しなくなりました（{}）。Olo が再起動したため、デバイスを再接続できます。
+
+The Wi-Fi chip had stopped joining networks ({}). Olo started it again and joined {}.
+Wi-Fi チップがネットワークに接続できなくなったため（{}）、Olo が再起動して「{}」に接続しました。
 
 Open Olo Doctor…
 Olo Doctorを開く…

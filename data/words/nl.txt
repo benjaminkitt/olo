@@ -4510,6 +4510,12 @@ Opdracht kopiëren
 Copy Conversation
 Gesprek kopiëren
 
+Me
+Ik
+
+Copy {}
+{} kopiëren
+
 Copy Debug Info
 Foutopsporingsinfo kopiëren
 
@@ -12943,6 +12949,47 @@ Zonder actieve dienst voor energieprofielen is er geen energiemodus om te volgen
 No precipitation in the next hour
 Geen neerslag in het komende uur
 
+Cloud ceiling
+Wolkenplafond
+
+Now ({}): {}. {}.
+Nu ({}): {}. {}.
+
+{}: {}, {} to {}, precipitation {}
+{}: {}, {} tot {}, neerslagkans {}
+
+Rain starting in about {n} minutes
+one: De regen begint over ongeveer {n} minuut
+other: De regen begint over ongeveer {n} minuten
+
+Rain stopping in about {n} minutes
+one: De regen stopt over ongeveer {n} minuut
+other: De regen stopt over ongeveer {n} minuten
+
+Snow starting in about {n} minutes
+one: De sneeuw begint over ongeveer {n} minuut
+other: De sneeuw begint over ongeveer {n} minuten
+
+Snow stopping in about {n} minutes
+one: De sneeuw stopt over ongeveer {n} minuut
+other: De sneeuw stopt over ongeveer {n} minuten
+
+Sleet starting in about {n} minutes
+one: De natte sneeuw begint over ongeveer {n} minuut
+other: De natte sneeuw begint over ongeveer {n} minuten
+
+Sleet stopping in about {n} minutes
+one: De natte sneeuw stopt over ongeveer {n} minuut
+other: De natte sneeuw stopt over ongeveer {n} minuten
+
+Freezing rain starting in about {n} minutes
+one: De ijzel begint over ongeveer {n} minuut
+other: De ijzel begint over ongeveer {n} minuten
+
+Freezing rain stopping in about {n} minutes
+one: De ijzel stopt over ongeveer {n} minuut
+other: De ijzel stopt over ongeveer {n} minuten
+
 No precipitation this hour
 Dit uur geen neerslag
 
@@ -14379,6 +14426,60 @@ Meldingen openen
 
 Open Olo Doctor
 Olo Doctor openen
+
+Olo Doctor found a critical problem
+Olo Doctor heeft een kritiek probleem gevonden
+
+Olo Doctor found {n} problems
+one: Olo Doctor heeft een probleem gevonden
+other: Olo Doctor heeft {n} problemen gevonden
+
+Olo has {n} suggestions
+one: Olo heeft een suggestie
+other: Olo heeft {n} suggesties
+
+Show in Olo Doctor
+Tonen in Olo Doctor
+
+Show in Logs
+Tonen in Logs
+
+{} crashed
+{} is gecrasht
+
+{n} crashes
+one: {n} crash
+other: {n} crashes
+
+{} (in its {} thread)
+{} (in de thread {})
+
+Olo’s window server
+Vensterserver van Olo
+
+Olo’s session
+Olo-sessie
+
+Terminal’s shells
+Shells van Terminal
+
+Olo fixed Bluetooth
+Olo heeft Bluetooth hersteld
+
+Olo fixed the Wi-Fi
+Olo heeft wifi hersteld
+
+Bluetooth isn’t answering
+Bluetooth reageert niet
+
+Wi-Fi couldn’t join
+Verbinden met wifi is mislukt
+
+Bluetooth’s hardware had stopped answering ({}). Olo started it again: devices connect again.
+De Bluetooth-adapter reageerde niet meer ({}). Olo heeft hem opnieuw gestart. Apparaten kunnen weer verbinding maken.
+
+The Wi-Fi chip had stopped joining networks ({}). Olo started it again and joined {}.
+De wifi-chip maakte geen verbinding meer ({}). Olo heeft hem opnieuw gestart en verbinding gemaakt met ‘{}’.
 
 Open Olo Doctor…
 Olo Doctor openen…

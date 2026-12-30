@@ -655,11 +655,15 @@ pub fn next_hour_sentence(minutes: &[(f64, Kind)], hour: Option<&Step>) -> Strin
     }
     let wet_now = minutes[0].0 >= WET;
     let what = minutes.iter().find(|(r, _)| *r >= WET).map_or(Kind::Rain, |(_, k)| if *k == Kind::None { Kind::Rain } else { *k });
-    let name = what.said();
     // The first minute it's dry (or wet) for ten minutes on.
     let turns = |wet: bool| (1..minutes.len()).find(|&i| minutes[i..(i + 10).min(minutes.len())].iter().all(|(r, _)| (*r >= WET) == wet));
     match (wet_now, turns(!wet_now)) {
-        (true, Some(i)) => olo_kit::tr!("{} stopping in about {} minutes", name, i.max(1)),
+        (true, Some(i)) => match what {
+            Kind::Rain | Kind::None => olo_kit::words::count(i as u64, "Rain stopping in about 1 minute", "Rain stopping in about {n} minutes"),
+            Kind::Snow => olo_kit::words::count(i as u64, "Snow stopping in about 1 minute", "Snow stopping in about {n} minutes"),
+            Kind::Sleet => olo_kit::words::count(i as u64, "Sleet stopping in about 1 minute", "Sleet stopping in about {n} minutes"),
+            Kind::FreezingRain => olo_kit::words::count(i as u64, "Freezing rain stopping in about 1 minute", "Freezing rain stopping in about {n} minutes"),
+        },
         (true, None) => {
             let peak = minutes.iter().map(|(r, _)| *r).fold(0.0, f64::max);
             let strength = if peak >= 7.6 {
@@ -671,7 +675,12 @@ pub fn next_hour_sentence(minutes: &[(f64, Kind)], hour: Option<&Step>) -> Strin
             };
             olo_kit::tr!("{} for the next hour", what.said_with(strength))
         }
-        (false, Some(i)) => olo_kit::tr!("{} starting in about {} minutes", name, i.max(1)),
+        (false, Some(i)) => match what {
+            Kind::Rain | Kind::None => olo_kit::words::count(i as u64, "Rain starting in about 1 minute", "Rain starting in about {n} minutes"),
+            Kind::Snow => olo_kit::words::count(i as u64, "Snow starting in about 1 minute", "Snow starting in about {n} minutes"),
+            Kind::Sleet => olo_kit::words::count(i as u64, "Sleet starting in about 1 minute", "Sleet starting in about {n} minutes"),
+            Kind::FreezingRain => olo_kit::words::count(i as u64, "Freezing rain starting in about 1 minute", "Freezing rain starting in about {n} minutes"),
+        },
         (false, None) => olo_kit::words::tr("No precipitation in the next hour").into(),
     }
 }
@@ -1102,28 +1111,46 @@ fn assistant_pane(w: &mut Weather, column: f32, alone: bool, cx: &mut Cx<Weather
 /// What's shown, as text (Edit ▸ Copy).
 pub fn summary(w: &Weather) -> String {
     let (Some(place), Some(f)) = (w.place(), w.entry().and_then(|e| e.forecast.clone())) else { return String::new() };
-    let u = &w.settings.units;
-    let now = provider::now();
-    let local = local_of(place, &f);
+    forecast_text(place, &f, &w.settings.units, provider::now())
+}
+
+fn forecast_text(place: &Place, f: &Forecast, u: &Units, now: i64) -> String {
+    let local = local_of(place, f);
     let mut out = vec![match place.found_as() {
         Some(found) => format!("{} ({found}; {})", place.title(), place.coordinates()),
         None => format!("{} ({})", place.title(), place.coordinates()),
     }];
     if let Some(s) = f.now(now) {
-        let say = |l: Layer| s.get(l).map(|v| format!("{} {}", l.info().label, u.say(l.info().quantity, v)));
+        let say = |l: Layer| {
+            let v = s.get(l)?;
+            let info = l.info();
+            // The card says “Ceiling {}”. Only the copied forecast uses the full label.
+            let label = match l {
+                Layer::CloudCeiling => olo_kit::words::tr("Cloud ceiling"),
+                _ => olo_kit::words::tr(info.label),
+            };
+            let value = match info.quantity {
+                Quantity::Percent => olo_kit_base::numbers::percent(v, 0),
+                _ => u.say(info.quantity, v),
+            };
+            Some(format!("{label} {value}"))
+        };
         let parts: Vec<String> =
             [Layer::Temperature, Layer::TemperatureApparent, Layer::CloudBase, Layer::CloudCeiling, Layer::CloudCover, Layer::Visibility, Layer::WindSpeed, Layer::WindGust, Layer::Humidity]
                 .iter()
                 .filter_map(|l| say(*l))
                 .collect();
-        out.push(format!("Now ({}): {}. {}.", hhmm(local(now as f64)), model::describe(s.code()), parts.join(", ")));
+        out.push(olo_kit::tr!("Now ({}): {}. {}.", hhmm(local(now as f64)), model::describe_said(s.code()), parts.join(", ")));
     }
     for d in f.daily.iter().filter(|d| d.time + 86_400 > now) {
         let day = CalendarDay::from_number(local(d.time as f64 + 6.0 * 3600.0).div_euclid(86_400));
         let hi = d.get(Layer::Temperature, Stat::Max).map(|v| u.degrees(v)).unwrap_or_default();
         let lo = d.get(Layer::Temperature, Stat::Min).map(|v| u.degrees(v)).unwrap_or_default();
-        let chance = d.get(Layer::PrecipitationProbability, Stat::Max).map(|c| format!(", precipitation {}%", c.round())).unwrap_or_default();
-        out.push(format!("{}: {}, {lo} to {hi}{chance}", day_label(day), model::describe(d.code(Layer::WeatherCodeDay).max(d.code(Layer::WeatherCode)))));
+        let sky = model::describe_said(d.code(Layer::WeatherCodeDay).max(d.code(Layer::WeatherCode)));
+        out.push(match d.get(Layer::PrecipitationProbability, Stat::Max) {
+            Some(chance) => olo_kit::tr!("{}: {}, {} to {}, precipitation {}", day_label(day), sky, lo, hi, olo_kit_base::numbers::percent(chance, 0)),
+            None => olo_kit::tr!("{}: {}, {} to {}", day_label(day), sky, lo, hi),
+        });
     }
     out.join("\n")
 }
@@ -1246,6 +1273,25 @@ mod tests {
         if let Some(phase) = match language { "en" => Some(" · full moon"), "de" => Some(" · Vollmond"), _ => None } {
             assert!(rows.iter().any(|row| row.value.as_ref().is_some_and(|text| text.ends_with(phase))), "{rows:#?}");
         }
+    }
+
+    #[test]
+    fn the_copied_forecast_and_next_hour_follow_the_language() {
+        crate::test_language::in_language("fr", || {
+            let mut place = Place::demo();
+            place.name = "O'Neil".into();
+            let now = 1_794_711_600;
+            let f = crate::provider::Provider::parse(&crate::demo::Demo, &crate::demo::raw(&place, now), now).unwrap();
+            let copy = forecast_text(&place, &f, &Units::default(), now);
+            assert!(copy.starts_with("O'Neil") && copy.contains("Maintenant (") && copy.contains("Humidité ") && copy.contains("risque de précipitations"), "{copy}");
+            let rain = [(1.0, Kind::Rain), (0.0, Kind::None)];
+            assert_eq!(next_hour_sentence(&rain, None), "La pluie cessera dans environ 1 minute");
+            let snow = [(0.0, Kind::None), (0.0, Kind::None), (1.0, Kind::Snow)];
+            olo_kit::words::set("es");
+            assert_eq!(next_hour_sentence(&snow, None), "La nieve empezará en aprox. 2 minutos");
+            olo_kit::words::set("en");
+            assert_eq!(next_hour_sentence(&rain, None), "Rain stopping in about 1 minute");
+        });
     }
 
     #[test]

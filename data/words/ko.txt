@@ -4480,6 +4480,12 @@ Copy Command
 Copy Conversation
 대화 복사
 
+Me
+나
+
+Copy {}
+{} 복사
+
 Copy Debug Info
 디버그 정보 복사
 
@@ -12859,6 +12865,39 @@ No power profiles daemon is running, so there's no power mode to follow.
 No precipitation in the next hour
 앞으로 한 시간 동안 강수 없음
 
+Cloud ceiling
+운고
+
+Now ({}): {}. {}.
+현재({}): {}. {}.
+
+{}: {}, {} to {}, precipitation {}
+{}: {}, {}~{}, 강수 확률 {}
+
+Rain starting in about {n} minutes
+other: 약 {n}분 후 비가 내리기 시작합니다
+
+Rain stopping in about {n} minutes
+other: 약 {n}분 후 비가 그칩니다
+
+Snow starting in about {n} minutes
+other: 약 {n}분 후 눈이 내리기 시작합니다
+
+Snow stopping in about {n} minutes
+other: 약 {n}분 후 눈이 그칩니다
+
+Sleet starting in about {n} minutes
+other: 약 {n}분 후 진눈깨비가 내리기 시작합니다
+
+Sleet stopping in about {n} minutes
+other: 약 {n}분 후 진눈깨비가 그칩니다
+
+Freezing rain starting in about {n} minutes
+other: 약 {n}분 후 어는 비가 내리기 시작합니다
+
+Freezing rain stopping in about {n} minutes
+other: 약 {n}분 후 어는 비가 그칩니다
+
 No precipitation this hour
 이번 시간대 강수 없음
 
@@ -14295,6 +14334,57 @@ Open Notifications
 
 Open Olo Doctor
 Olo Doctor 열기
+
+Olo Doctor found a critical problem
+Olo Doctor가 심각한 문제를 발견했습니다
+
+Olo Doctor found {n} problems
+other: Olo Doctor가 문제 {n}개를 발견했습니다
+
+Olo has {n} suggestions
+other: Olo의 제안 {n}개
+
+Show in Olo Doctor
+Olo Doctor에서 보기
+
+Show in Logs
+Logs에서 보기
+
+{} crashed
+{} 앱이 예기치 않게 종료되었습니다
+
+{n} crashes
+other: 비정상 종료 {n}건
+
+{} (in its {} thread)
+{}({} 스레드)
+
+Olo’s window server
+Olo 창 서버
+
+Olo’s session
+Olo 세션
+
+Terminal’s shells
+터미널 셸
+
+Olo fixed Bluetooth
+Olo가 Bluetooth를 복구했습니다
+
+Olo fixed the Wi-Fi
+Olo가 Wi-Fi를 복구했습니다
+
+Bluetooth isn’t answering
+Bluetooth가 응답하지 않습니다
+
+Wi-Fi couldn’t join
+Wi-Fi에 연결할 수 없습니다
+
+Bluetooth’s hardware had stopped answering ({}). Olo started it again: devices connect again.
+Bluetooth 어댑터가 응답하지 않아({}) Olo가 다시 시작했습니다. 이제 기기를 연결할 수 있습니다.
+
+The Wi-Fi chip had stopped joining networks ({}). Olo started it again and joined {}.
+Wi-Fi 칩이 네트워크에 연결되지 않아({}) Olo가 칩을 다시 시작하고 “{}”에 연결했습니다.
 
 Open Olo Doctor…
 Olo Doctor 열기…

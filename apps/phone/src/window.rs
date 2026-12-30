@@ -782,8 +782,10 @@ impl Phone {
     fn as_text(&self) -> String {
         let Some(t) = self.thread() else { return String::new() };
         let mut out = vec![format!("{} ({})", t.name, t.address)];
+        let now = when::now();
         for m in &t.messages {
-            out.push(format!("{} {}  {}: {}", when::day_en(m.at, when::now()), when::time(m.at, self.h24), if m.outgoing { "Me" } else { t.name.as_str() }, m.text));
+            let who = if m.outgoing { olo_kit::words::tr("Me") } else { t.name.as_str() };
+            out.push(format!("{} {}  {}", when::day(m.at, now), when::time(m.at, self.h24), olo_kit::tr!("{}: {}", who, &m.text)));
         }
         out.join("\n")
     }
@@ -2089,15 +2091,14 @@ impl Phone {
                             continue;
                         }
                         look.paint(g, bl, r);
-                        if let Some(code) = &bl.code {
-                            let chip = code_chip(bl, b);
-                            let words = format!("Copy {code}");
+                        if bl.code.is_some() {
+                            let (chip, words) = code_chip(bl, b);
                             style::pill(g, chip.origin.x, chip.center().y, &words, META + 0.5, style::ui_font(FontWeight::BOLD), look.chip, look.chip_text);
                             agent::record(g, agent::Node::button(words, chip));
                         }
                         if let Some(m) = t.messages.get(bl.index) {
-                            let who = if m.outgoing { "Me" } else { them.as_str() };
-                            agent::record(g, agent::Node { role: "ListItem", value: Some(bl.time.clone()), ..agent::Node::label(format!("{who}: {}", m.text), r) });
+                            let who = if m.outgoing { olo_kit::words::tr("Me") } else { them.as_str() };
+                            agent::record(g, agent::Node { role: "ListItem", value: Some(bl.time.clone()), ..agent::Node::label(olo_kit::tr!("{}: {}", who, &m.text), r) });
                         }
                     }
                 }
@@ -2116,7 +2117,7 @@ impl Phone {
                 }
                 let b = cx.listener_bounds();
                 let hit = click_laid.borrow().iter().find_map(|item| match item {
-                    Item::Balloon(bl) if bl.code.is_some() && code_chip(bl, b).contains(&e.position()) => bl.code.clone(),
+                    Item::Balloon(bl) if bl.code.is_some() && code_chip(bl, b).0.contains(&e.position()) => bl.code.clone(),
                     _ => None,
                 });
                 if let Some(code) = hit {
@@ -2258,11 +2259,11 @@ fn balloon_at(bl: &Balloon, b: Bounds<Pixels>) -> Bounds<Pixels> {
 }
 
 /// The Copy button under a balloon with a code.
-fn code_chip(bl: &Balloon, b: Bounds<Pixels>) -> Bounds<Pixels> {
+fn code_chip(bl: &Balloon, b: Bounds<Pixels>) -> (Bounds<Pixels>, String) {
     let r = balloon_at(bl, b);
-    let words = format!("Copy {}", bl.code.as_deref().unwrap_or_default());
+    let words = olo_kit::tr!("Copy {}", bl.code.as_deref().unwrap_or_default());
     let w = style::pill_width(&words, META + 0.5, &style::ui_font(FontWeight::BOLD));
-    Bounds { origin: point(r.origin.x + px(2.0), r.bottom() + px(4.0)), size: size(px(w), px(style::pill_height(META + 0.5))) }
+    (Bounds { origin: point(r.origin.x + px(2.0), r.bottom() + px(4.0)), size: size(px(w), px(style::pill_height(META + 0.5))) }, words)
 }
 
 /// A conversation's colours.
@@ -2351,6 +2352,33 @@ mod tel_tests {
 #[cfg(test)]
 mod look_tests {
     use super::*;
+
+    #[test]
+    fn a_copied_conversation_and_the_code_button_follow_the_language() {
+        crate::test_language::in_language("de", || {
+            let mut lint = olo_kit::lint::Lint::new();
+            let nodes = lint.tree_after(
+                &options(),
+                |cx| Phone::for_lint(cx, LintState::Conversation),
+                |v, cx| {
+                    let key = v.thread().unwrap().key.clone();
+                    let thread = v.threads.iter_mut().find(|t| t.key == key).unwrap();
+                    thread.name = "O'Neil".into();
+                    let now = when::now();
+                    for m in &mut thread.messages {
+                        m.at = now;
+                    }
+                    thread.messages[0].text = "It's Friday".into();
+                    let copy = v.as_text();
+                    assert!(copy.lines().any(|line| line.starts_with("Heute ") && line.ends_with("  O'Neil: It's Friday")), "{copy}");
+                    assert!(copy.contains("  Ich: Yes! The usual place?"), "{copy}");
+                    let bank = v.threads.iter().find(|t| t.name == "22395").unwrap().key.clone();
+                    v.open_thread(&bank, cx);
+                },
+            );
+            assert!(nodes.iter().any(|n| n.role == "Button" && n.name.as_deref() == Some("482913 kopieren")), "{nodes:?}");
+        });
+    }
 
     /// One Dark's time was readable, but the message itself was 3.46 to 1.
     #[test]

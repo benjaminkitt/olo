@@ -4510,6 +4510,12 @@ Copier la commande
 Copy Conversation
 Copier la conversation
 
+Me
+Moi
+
+Copy {}
+Copier {}
+
 Copy Debug Info
 Copier les infos de débogage
 
@@ -12943,6 +12949,47 @@ Aucun service de profils d’énergie ne tourne : il n’y a donc pas de mode 
 No precipitation in the next hour
 Pas de précipitations dans l’heure qui vient
 
+Cloud ceiling
+Plafond nuageux
+
+Now ({}): {}. {}.
+Maintenant ({}) : {}. {}.
+
+{}: {}, {} to {}, precipitation {}
+{} : {}, de {} à {}, risque de précipitations : {}
+
+Rain starting in about {n} minutes
+one: La pluie commencera dans environ {n} minute
+other: La pluie commencera dans environ {n} minutes
+
+Rain stopping in about {n} minutes
+one: La pluie cessera dans environ {n} minute
+other: La pluie cessera dans environ {n} minutes
+
+Snow starting in about {n} minutes
+one: La neige commencera dans environ {n} minute
+other: La neige commencera dans environ {n} minutes
+
+Snow stopping in about {n} minutes
+one: La neige cessera dans environ {n} minute
+other: La neige cessera dans environ {n} minutes
+
+Sleet starting in about {n} minutes
+one: La neige fondue commencera dans environ {n} minute
+other: La neige fondue commencera dans environ {n} minutes
+
+Sleet stopping in about {n} minutes
+one: La neige fondue cessera dans environ {n} minute
+other: La neige fondue cessera dans environ {n} minutes
+
+Freezing rain starting in about {n} minutes
+one: La pluie verglaçante commencera dans environ {n} minute
+other: La pluie verglaçante commencera dans environ {n} minutes
+
+Freezing rain stopping in about {n} minutes
+one: La pluie verglaçante cessera dans environ {n} minute
+other: La pluie verglaçante cessera dans environ {n} minutes
+
 No precipitation this hour
 Pas de précipitations cette heure-ci
 
@@ -14379,6 +14426,60 @@ Ouvrir Notifications
 
 Open Olo Doctor
 Ouvrir Olo Doctor
+
+Olo Doctor found a critical problem
+Olo Doctor a détecté un problème critique
+
+Olo Doctor found {n} problems
+one: Olo Doctor a détecté un problème
+other: Olo Doctor a détecté {n} problèmes
+
+Olo has {n} suggestions
+one: Olo a une suggestion
+other: Olo a {n} suggestions
+
+Show in Olo Doctor
+Afficher dans Olo Doctor
+
+Show in Logs
+Afficher dans Logs
+
+{} crashed
+Arrêt inopiné de {}
+
+{n} crashes
+one: {n} arrêt inopiné
+other: {n} arrêts inopinés
+
+{} (in its {} thread)
+{} (dans le fil d’exécution « {} »)
+
+Olo’s window server
+Serveur de fenêtres d’Olo
+
+Olo’s session
+Session Olo
+
+Terminal’s shells
+Interpréteurs de commandes du Terminal
+
+Olo fixed Bluetooth
+Olo a réparé le Bluetooth
+
+Olo fixed the Wi-Fi
+Olo a rétabli le Wi-Fi
+
+Bluetooth isn’t answering
+Le Bluetooth ne répond pas
+
+Wi-Fi couldn’t join
+Connexion Wi-Fi impossible
+
+Bluetooth’s hardware had stopped answering ({}). Olo started it again: devices connect again.
+L’adaptateur Bluetooth ne répondait plus ({}). Olo l’a redémarré. Les appareils peuvent à nouveau se connecter.
+
+The Wi-Fi chip had stopped joining networks ({}). Olo started it again and joined {}.
+La puce Wi-Fi ne se connectait plus aux réseaux ({}). Olo l’a redémarrée et s’est connecté à « {} ».
 
 Open Olo Doctor…
 Ouvrir Olo Doctor…

@@ -1491,6 +1491,8 @@ Copy Address
 Copy Code
 Copy Command
 Copy Conversation
+Me
+Copy {}
 Copy Debug Info
 Copy Here
 Copy Latest Code
@@ -4284,6 +4286,17 @@ No picture from then
 No power profiles daemon is running (power-profiles-daemon, or tuned-ppd on Fedora): Olo sets the power mode through it.
 No power profiles daemon is running, so there's no power mode to follow.
 No precipitation in the next hour
+Cloud ceiling
+Now ({}): {}. {}.
+{}: {}, {} to {}, precipitation {}
+Rain starting in about {n} minutes
+Rain stopping in about {n} minutes
+Snow starting in about {n} minutes
+Snow stopping in about {n} minutes
+Sleet starting in about {n} minutes
+Sleet stopping in about {n} minutes
+Freezing rain starting in about {n} minutes
+Freezing rain stopping in about {n} minutes
 No precipitation this hour
 No process uses much of it now
 No processes match.
@@ -4763,6 +4776,23 @@ Open Location
 Open Log File…
 Open Notifications
 Open Olo Doctor
+Olo Doctor found a critical problem
+Olo Doctor found {n} problems
+Olo has {n} suggestions
+Show in Olo Doctor
+Show in Logs
+{} crashed
+{n} crashes
+{} (in its {} thread)
+Olo’s window server
+Olo’s session
+Terminal’s shells
+Olo fixed Bluetooth
+Olo fixed the Wi-Fi
+Bluetooth isn’t answering
+Wi-Fi couldn’t join
+Bluetooth’s hardware had stopped answering ({}). Olo started it again: devices connect again.
+The Wi-Fi chip had stopped joining networks ({}). Olo started it again and joined {}.
 Open Olo Doctor…
 Open Olo Rex Client
 Open Olo Rex Client Preferences
