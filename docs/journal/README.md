@@ -6,6 +6,30 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### Three Token Manager windows at 1280 × 800
+
+*07:53*
+
+Accounts, Activity and Service each fit in one horizontal third. Both gaps measure eight points.
+
+![Three Token Manager windows at 1280 × 800](2026-12-30/075314-three-token-manager-windows-at-1280-800.png)
+
+### When an account move stops
+
+*07:53*
+
+Rex wraps the German heading for a long host name. The original copy error sits above the choices to undo the move or try again.
+
+![When an account move stops](2026-12-30/075314-when-an-account-move-stops.png)
+
+### Agent Screens menus in French
+
+*07:53*
+
+The Screen menu uses French for the actions and keeps the host’s name, Open.
+
+![Agent Screens menus in French](2026-12-30/075314-agent-screens-menus-in-french.png)
+
 ### A tab menu without switching panes
 
 *07:26*
