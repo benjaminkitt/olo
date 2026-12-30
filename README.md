@@ -364,6 +364,15 @@ curl -fLO https://github.com/benmyles/olo/releases/latest/download/olo-installer
 
 Pass `--console` on minimal or headless installs, or `--login-screen` and `--boot-splash` to add Olo’s login screen and Plymouth theme. Log out and choose **Olo Desktop** at the login screen to start.
 
+**Fedora 44.** If the installer closes before the license screen and
+the terminal shows `LLVM ERROR` with `X86ISD::MGATHER`, update the
+graphics packages. Then run the installer again as your regular user.
+
+```sh
+sudo dnf upgrade mesa-vulkan-drivers mesa-dri-drivers llvm-libs &&
+    ./olo-installer-x86_64
+```
+
 **Standalone Olo Agent Armada** runs on any `x86_64` Wayland Linux desktop (glibc 2.39+):
 
 - Desktop AppImage: [`Olo-Agent-Armada-x86_64.AppImage`](https://github.com/benmyles/olo/releases/latest/download/Olo-Agent-Armada-x86_64.AppImage)

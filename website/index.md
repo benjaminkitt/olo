@@ -163,7 +163,18 @@ curl -fLO https://github.com/benmyles/olo/releases/latest/download/olo-installer
 Or download the Installer itself:
 <https://github.com/benmyles/olo/releases/latest/download/olo-installer-x86_64>.
 Agree, then Begin; log out and choose Olo (GNOME stays installed); upgrade
-from Deskbar's tray, in place. From source (Fedora 44 or 45, x86_64 or
+from Deskbar's tray, in place.
+
+**Fedora 44.** If the installer closes before the license screen and
+the terminal shows `LLVM ERROR` with `X86ISD::MGATHER`, update the
+graphics packages. Then run the installer again as your regular user.
+
+```sh
+sudo dnf upgrade mesa-vulkan-drivers mesa-dri-drivers llvm-libs &&
+    ./olo-installer-x86_64
+```
+
+From source (Fedora 44 or 45, x86_64 or
 aarch64):
 
 ```sh
