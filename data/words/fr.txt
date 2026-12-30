@@ -2335,8 +2335,8 @@ Une question sur la météo…
 Ask about your calendars
 Une question sur vos calendriers
 
-Ask about your calendars here: the assistant is given the events of the ones you show, a month back and four months on. It can draft events; nothing is added until you save it.
-Posez ici vos questions sur vos calendriers : l’assistant reçoit les événements de ceux que vous affichez, un mois en arrière et quatre en avant. Il peut rédiger des événements ; rien n’est ajouté avant que vous enregistriez.
+Ask about your calendars here: the assistant is given the events of the ones you show, a month back and four months on. It can propose new events and changes; nothing is written until you press the button on its card.
+Posez ici vos questions sur vos calendriers. L’assistant reçoit les événements des calendriers affichés, du mois écoulé aux quatre mois à venir. Il peut proposer de nouveaux événements et des modifications. Rien n’est enregistré tant que vous n’appuyez pas sur le bouton de la fiche correspondante.
 
 Ask an agent for a standup, a burn-down or anything else it can keep up to date, and it pins it here (oa pin set). What you press on a pin is said to the agent that made it.
 Demandez à un agent un point d’équipe, un burn-down ou tout ce qu’il peut tenir à jour, et il l’épingle ici (oa pin set). Ce que vous touchez sur une épingle est dit à l’agent qui l’a faite.

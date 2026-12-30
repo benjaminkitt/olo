@@ -2353,8 +2353,8 @@ Ask about the weather…
 Ask about your calendars
 Спросить о календарях
 
-Ask about your calendars here: the assistant is given the events of the ones you show, a month back and four months on. It can draft events; nothing is added until you save it.
-Задайте вопрос о календарях. Помощник видит события открытых календарей за прошлый месяц и на четыре месяца вперёд. Он может подготовить событие, а в календарь оно попадёт после сохранения.
+Ask about your calendars here: the assistant is given the events of the ones you show, a month back and four months on. It can propose new events and changes; nothing is written until you press the button on its card.
+Задавайте здесь вопросы о календарях. Помощник получает события видимых календарей за прошедший месяц и на четыре месяца вперёд. Он может предложить новые события и изменения. Пока вы не нажмёте кнопку на карточке предложения, ничего не сохранится.
 
 Ask an agent for a standup, a burn-down or anything else it can keep up to date, and it pins it here (oa pin set). What you press on a pin is said to the agent that made it.
 Попросите агента о стендапе, диаграмме сгорания или о чём-то ещё, что он может держать в актуальном виде, и он закрепит это здесь (oa pin set). То, что вы нажимаете на закрепе, передаётся агенту, который его сделал.

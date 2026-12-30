@@ -2335,8 +2335,8 @@ Vraag iets over het weer…
 Ask about your calendars
 Vraag iets over uw agenda’s
 
-Ask about your calendars here: the assistant is given the events of the ones you show, a month back and four months on. It can draft events; nothing is added until you save it.
-Stel hier een vraag over uw agenda’s. De assistent krijgt de afspraken uit de zichtbare agenda’s van één maand terug tot vier maanden vooruit. Voorgestelde afspraken worden pas toegevoegd als u ze opslaat.
+Ask about your calendars here: the assistant is given the events of the ones you show, a month back and four months on. It can propose new events and changes; nothing is written until you press the button on its card.
+Stel hier vragen over je agenda’s. De assistent krijgt de afspraken uit de zichtbare agenda’s van een maand geleden tot vier maanden vooruit. De assistent kan nieuwe afspraken en wijzigingen voorstellen. Er wordt pas iets opgeslagen als je op de knop op de kaart van het voorstel drukt.
 
 Ask an agent for a standup, a burn-down or anything else it can keep up to date, and it pins it here (oa pin set). What you press on a pin is said to the agent that made it.
 Vraag een agent om een standup, een burn-down of iets anders dat hij bij kan houden, en hij zet het hier vast (oa pin set). Wat u op een pin indrukt, wordt gezegd tegen de agent die hem maakte.

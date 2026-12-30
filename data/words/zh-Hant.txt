@@ -2326,8 +2326,8 @@ Ask about the weather…
 Ask about your calendars
 詢問行事曆
 
-Ask about your calendars here: the assistant is given the events of the ones you show, a month back and four months on. It can draft events; nothing is added until you save it.
-在這裡詢問行事曆。助手可查看已顯示行事曆中過去一個月到未來四個月的行程，也可以起草行程，由您儲存後才會新增。
+Ask about your calendars here: the assistant is given the events of the ones you show, a month back and four months on. It can propose new events and changes; nothing is written until you press the button on its card.
+在這裡詢問日曆相關問題。助理會收到目前顯示的日曆中過去一個月和未來四個月的行程。助理可以建議新行程和變更。只有按下建議卡片上的按鈕後，才會儲存相關內容。
 
 Ask an agent for a standup, a burn-down or anything else it can keep up to date, and it pins it here (oa pin set). What you press on a pin is said to the agent that made it.
 請代理做一份站會、燃盡圖或其他它能保持更新的內容，它就會釘選在這裡（oa pin set）。您在釘選上按下的內容會告訴製作它的代理。

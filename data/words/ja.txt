@@ -2326,8 +2326,8 @@ Ask about the weather…
 Ask about your calendars
 カレンダーについて質問
 
-Ask about your calendars here: the assistant is given the events of the ones you show, a month back and four months on. It can draft events; nothing is added until you save it.
-表示中のカレンダーについて質問できます。アシスタントには過去1か月から今後4か月までの予定を渡します。予定の下書きも作れます。保存するまでは追加されません。
+Ask about your calendars here: the assistant is given the events of the ones you show, a month back and four months on. It can propose new events and changes; nothing is written until you press the button on its card.
+カレンダーについてここで質問できます。アシスタントには、表示中のカレンダーにある 1 か月前から 4 か月先までの予定が渡されます。新しい予定や変更を提案できますが、提案カードのボタンを押すまで何も保存されません。
 
 Ask an agent for a standup, a burn-down or anything else it can keep up to date, and it pins it here (oa pin set). What you press on a pin is said to the agent that made it.
 スタンドアップ、バーンダウン、そのほか最新に保てるものをエージェントに頼むと、ここにピン留めされます（oa pin set）。ピン上で押したものは、それを作ったエージェントに伝えられます。

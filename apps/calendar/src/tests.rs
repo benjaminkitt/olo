@@ -204,6 +204,13 @@ fn calendar_proposals_translate_the_card_and_keep_the_event_data() {
         assert!(nodes.iter().any(|n| n.name.as_ref().is_some_and(|s| s.as_str() == label)), "missing {label:?}");
     }
     assert!(nodes.iter().any(|n| n.name.as_ref().is_some_and(|s| s.starts_with("Wann: ") && s.contains("ganztägig"))));
+    on(&view, |v, cx| {
+        v.turns.clear();
+        cx.invalidate();
+    });
+    let nodes = lint::drawn(&view, |cx| cx.agent_nodes());
+    let labels: Vec<_> = nodes.iter().filter_map(|n| n.name.as_ref().map(|s| s.as_str())).collect();
+    assert!(labels.iter().any(|s| s.contains("neue Termine und Änderungen vorschlagen")), "{labels:?}");
 }
 
 #[test]

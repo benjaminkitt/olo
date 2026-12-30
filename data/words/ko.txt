@@ -2326,8 +2326,8 @@ Ask about the weather…
 Ask about your calendars
 캘린더에 대해 질문
 
-Ask about your calendars here: the assistant is given the events of the ones you show, a month back and four months on. It can draft events; nothing is added until you save it.
-캘린더에 대해 질문하세요. 도우미는 표시 중인 캘린더에서 지난 한 달부터 앞으로 넉 달까지의 일정을 봅니다. 일정 초안을 만들 수 있으며 저장해야 추가됩니다.
+Ask about your calendars here: the assistant is given the events of the ones you show, a month back and four months on. It can propose new events and changes; nothing is written until you press the button on its card.
+여기에서 캘린더에 관해 질문하세요. 어시스턴트는 표시 중인 캘린더에서 한 달 전부터 네 달 후까지의 일정을 받습니다. 새 일정이나 변경 사항을 제안할 수 있으며, 제안 카드의 버튼을 누르기 전에는 아무것도 저장되지 않습니다.
 
 Ask an agent for a standup, a burn-down or anything else it can keep up to date, and it pins it here (oa pin set). What you press on a pin is said to the agent that made it.
 에이전트에게 스탠드업, 번다운 등 최신으로 유지할 수 있는 것을 요청하면 여기에 고정합니다(oa pin set). 핀에서 누른 것은 그 핀을 만든 에이전트에게 전달됩니다.

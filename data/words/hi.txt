@@ -2335,8 +2335,8 @@ Ask about the weather…
 Ask about your calendars
 अपने कैलेंडर के बारे में पूछें
 
-Ask about your calendars here: the assistant is given the events of the ones you show, a month back and four months on. It can draft events; nothing is added until you save it.
-यहाँ अपने कैलेंडर के बारे में पूछें। सहायक दिखाए जा रहे कैलेंडर में पिछले एक महीने से अगले चार महीनों तक के कार्यक्रम देख सकता है। वह नया कार्यक्रम तैयार कर सकता है, लेकिन उसे आपके सहेजने पर ही जोड़ा जाएगा।
+Ask about your calendars here: the assistant is given the events of the ones you show, a month back and four months on. It can propose new events and changes; nothing is written until you press the button on its card.
+यहाँ अपने कैलेंडर के बारे में पूछें। सहायक को आपके दिखाए गए कैलेंडर के पिछले एक महीने और अगले चार महीनों के इवेंट मिलते हैं। वह नए इवेंट और बदलाव सुझा सकता है। जब तक आप सुझाव के कार्ड पर बटन नहीं दबाते, कुछ भी सहेजा नहीं जाता।
 
 Ask an agent for a standup, a burn-down or anything else it can keep up to date, and it pins it here (oa pin set). What you press on a pin is said to the agent that made it.
 किसी एजेंट से स्टैंडअप, बर्न-डाउन या कुछ भी ऐसा माँगें जिसे वह अद्यतन रख सके, और वह उसे यहाँ पिन कर देगा (oa pin set)। पिन पर आप जो दबाते हैं, वह उसे बनाने वाले एजेंट को बताया जाता है।
