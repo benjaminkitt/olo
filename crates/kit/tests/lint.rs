@@ -1490,6 +1490,27 @@ impl View for Month {
     }
 }
 
+// Open the first window in a fresh program. Earlier windows in this
+// suite can initialize the palette before the test chooses a language.
+#[test]
+fn the_first_lint_window_uses_its_chosen_language() {
+    use olo_kit::{lint, review, words};
+    if lint::own_program_with(std::thread::current().name().unwrap(), |child| {
+        child.env("OLO_LANGUAGE", "fr");
+    })
+    .is_some()
+    {
+        return;
+    }
+    let _lint = Lint::new();
+    assert_eq!(words::current().code, "fr");
+    words::set("de");
+    let window = olo_kit::open_window(WindowOptions::new("Month", 520., 320.), |_| Month);
+    let text = lint::drawn(&window, review::drawn_text);
+    window.close();
+    assert!(text.iter().any(|line| line.label == "Heute"), "the first window drew {text:?}");
+}
+
 #[test]
 fn ui_lint_a_month_and_its_arrows_are_clean() {
     use olo_kit::widgets::month;
