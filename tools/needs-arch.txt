@@ -51,6 +51,15 @@ pc:libelf libelf
 glob:/usr/lib64/dri/*.so mesa glob:/usr/lib/dri/*.so
 lib:libvulkan.so.1 vulkan-icd-loader
 lib:libpulse.so.0 libpulse
+lib:libnss3.so nss
+lib:libasound.so.2 alsa-lib
+lib:libcups.so.2 libcups
+lib:libpango-1.0.so.0 pango
+lib:libatk-bridge-2.0.so.0 at-spi2-core
+lib:libGLESv2.so.2 libglvnd
+lib:libXcomposite.so.1 libxcomposite
+lib:libXdamage.so.1 libxdamage
+lib:libXrandr.so.2 libxrandr
 glob:/usr/share/vulkan/icd.d/*.json vulkan-swrast glob:/usr/share/vulkan/icd.d/lvp_icd*.json
 file:/usr/libexec/fprintd fprintd file:/usr/lib/fprintd
 cmd:pipewire pipewire

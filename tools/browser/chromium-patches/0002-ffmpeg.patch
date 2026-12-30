@@ -1,0 +1,187 @@
+diff --git a/third_party/ffmpeg/BUILD.gn b/third_party/ffmpeg/BUILD.gn
+index a00ce51..fb4fc81 100644
+--- a/third_party/ffmpeg/BUILD.gn
++++ b/third_party/ffmpeg/BUILD.gn
+@@ -13,6 +13,62 @@ import("//build/config/sanitizers/sanitizers.gni")
+ platform_config_root =
+     "chromium/config/$ffmpeg_branding/$os_config/$ffmpeg_arch"
+
++# Chromium supplies complete access units to FFmpeg. Enable only the HEVC
++# decoder and its dependencies from libavcodec's Makefiles. The Chrome config
++# already includes the code shared with H.264.
++if (ffmpeg_branding == "Chrome" && os_config == "linux" &&
++    (ffmpeg_arch == "x64" || ffmpeg_arch == "arm64")) {
++  ffmpeg_c_sources += [
++    "libavcodec/hevc/autorename_hevc_cabac.c",
++    "libavcodec/hevc/data.c",
++    "libavcodec/hevc/dsp.c",
++    "libavcodec/hevc/filter.c",
++    "libavcodec/hevc/hevcdec.c",
++    "libavcodec/hevc/mvs.c",
++    "libavcodec/hevc/autorename_hevc_parse.c",
++    "libavcodec/hevc/pred.c",
++    "libavcodec/hevc/ps.c",
++    "libavcodec/hevc/refs.c",
++    "libavcodec/hevc/sei.c",
++  ]
++  if (ffmpeg_arch == "x64") {
++    ffmpeg_c_sources += [
++      "libavcodec/x86/h26x/h2656dsp.c",
++      "libavcodec/x86/hevc/dsp_init.c",
++      "libavcodec/x86/hevc/pred_init.c",
++    ]
++    ffmpeg_asm_deps += [
++      "libavcodec/x86/h26x/h2656_sao.asm",
++      "libavcodec/x86/h26x/h2656_sao_10bit.asm",
++    ]
++    ffmpeg_asm_sources += [
++      "libavcodec/x86/h26x/h2656_inter.asm",
++      "libavcodec/x86/hevc/add_res.asm",
++      "libavcodec/x86/hevc/deblock.asm",
++      "libavcodec/x86/hevc/dequant.asm",
++      "libavcodec/x86/hevc/idct.asm",
++      "libavcodec/x86/hevc/mc.asm",
++      "libavcodec/x86/hevc/pred.asm",
++      "libavcodec/x86/hevc/sao.asm",
++      "libavcodec/x86/hevc/sao_10bit.asm",
++    ]
++  } else {
++    ffmpeg_c_sources += [
++      "libavcodec/aarch64/hevcdsp_init_aarch64.c",
++      "libavcodec/aarch64/hevcpred_init_aarch64.c",
++    ]
++    ffmpeg_gas_sources += [
++      "libavcodec/aarch64/h26x/epel_neon.S",
++      "libavcodec/aarch64/h26x/qpel_neon.S",
++      "libavcodec/aarch64/h26x/sao_neon.S",
++      "libavcodec/aarch64/hevcdsp_deblock_neon.S",
++      "libavcodec/aarch64/hevcdsp_dequant_neon.S",
++      "libavcodec/aarch64/hevcdsp_idct_neon.S",
++      "libavcodec/aarch64/hevcpred_neon.S",
++    ]
++  }
++}
++
+ has_nasm_deps =
+     ffmpeg_asm_sources != [] &&
+     (current_cpu == "x86" || current_cpu == "x64") && os_config != "linux-noasm"
+diff --git a/third_party/ffmpeg/chromium/config/Chrome/linux/arm64/config.h b/third_party/ffmpeg/chromium/config/Chrome/linux/arm64/config.h
+index c78cdae..95adc85 100644
+--- a/third_party/ffmpeg/chromium/config/Chrome/linux/arm64/config.h
++++ b/third_party/ffmpeg/chromium/config/Chrome/linux/arm64/config.h
+@@ -752,8 +752,8 @@
+ #define CONFIG_H264PRED 1
+ #define CONFIG_H264QPEL 1
+ #define CONFIG_H264_SEI 1
+-#define CONFIG_HEVCPARSE 0
+-#define CONFIG_HEVC_SEI 0
++#define CONFIG_HEVCPARSE 1
++#define CONFIG_HEVC_SEI 1
+ #define CONFIG_HPELDSP 0
+ #define CONFIG_HUFFMAN 0
+ #define CONFIG_HUFFYUVDSP 0
+diff --git a/third_party/ffmpeg/chromium/config/Chrome/linux/arm64/config_components.h b/third_party/ffmpeg/chromium/config/Chrome/linux/arm64/config_components.h
+index 88f6b26..d05379a 100644
+--- a/third_party/ffmpeg/chromium/config/Chrome/linux/arm64/config_components.h
++++ b/third_party/ffmpeg/chromium/config/Chrome/linux/arm64/config_components.h
+@@ -145,7 +145,7 @@
+ #define CONFIG_H264_QSV_DECODER 0
+ #define CONFIG_H264_RKMPP_DECODER 0
+ #define CONFIG_HAP_DECODER 0
+-#define CONFIG_HEVC_DECODER 0
++#define CONFIG_HEVC_DECODER 1
+ #define CONFIG_HEVC_QSV_DECODER 0
+ #define CONFIG_HEVC_RKMPP_DECODER 0
+ #define CONFIG_HEVC_V4L2M2M_DECODER 0
+diff --git a/third_party/ffmpeg/chromium/config/Chrome/linux/arm64/libavcodec/codec_list.c b/third_party/ffmpeg/chromium/config/Chrome/linux/arm64/libavcodec/codec_list.c
+index fe5adb0..8e616c6 100644
+--- a/third_party/ffmpeg/chromium/config/Chrome/linux/arm64/libavcodec/codec_list.c
++++ b/third_party/ffmpeg/chromium/config/Chrome/linux/arm64/libavcodec/codec_list.c
+@@ -1,5 +1,6 @@
+ static const FFCodec * const codec_list[] = {
+     &ff_h264_decoder,
++    &ff_hevc_decoder,
+     &ff_aac_decoder,
+     &ff_flac_decoder,
+     &ff_mp3_decoder,
+diff --git a/third_party/ffmpeg/chromium/config/Chrome/linux/x64/config.asm b/third_party/ffmpeg/chromium/config/Chrome/linux/x64/config.asm
+index 0fec966..17e1d32 100644
+--- a/third_party/ffmpeg/chromium/config/Chrome/linux/x64/config.asm
++++ b/third_party/ffmpeg/chromium/config/Chrome/linux/x64/config.asm
+@@ -737,8 +737,8 @@
+ %define CONFIG_H264PRED 1
+ %define CONFIG_H264QPEL 1
+ %define CONFIG_H264_SEI 1
+-%define CONFIG_HEVCPARSE 0
+-%define CONFIG_HEVC_SEI 0
++%define CONFIG_HEVCPARSE 1
++%define CONFIG_HEVC_SEI 1
+ %define CONFIG_HPELDSP 0
+ %define CONFIG_HUFFMAN 0
+ %define CONFIG_HUFFYUVDSP 0
+diff --git a/third_party/ffmpeg/chromium/config/Chrome/linux/x64/config.h b/third_party/ffmpeg/chromium/config/Chrome/linux/x64/config.h
+index 6e1c553..43a5d98 100644
+--- a/third_party/ffmpeg/chromium/config/Chrome/linux/x64/config.h
++++ b/third_party/ffmpeg/chromium/config/Chrome/linux/x64/config.h
+@@ -751,8 +751,8 @@
+ #define CONFIG_H264PRED 1
+ #define CONFIG_H264QPEL 1
+ #define CONFIG_H264_SEI 1
+-#define CONFIG_HEVCPARSE 0
+-#define CONFIG_HEVC_SEI 0
++#define CONFIG_HEVCPARSE 1
++#define CONFIG_HEVC_SEI 1
+ #define CONFIG_HPELDSP 0
+ #define CONFIG_HUFFMAN 0
+ #define CONFIG_HUFFYUVDSP 0
+diff --git a/third_party/ffmpeg/chromium/config/Chrome/linux/x64/config_components.asm b/third_party/ffmpeg/chromium/config/Chrome/linux/x64/config_components.asm
+index fabbfbf..af146d0 100644
+--- a/third_party/ffmpeg/chromium/config/Chrome/linux/x64/config_components.asm
++++ b/third_party/ffmpeg/chromium/config/Chrome/linux/x64/config_components.asm
+@@ -143,7 +143,7 @@
+ %define CONFIG_H264_QSV_DECODER 0
+ %define CONFIG_H264_RKMPP_DECODER 0
+ %define CONFIG_HAP_DECODER 0
+-%define CONFIG_HEVC_DECODER 0
++%define CONFIG_HEVC_DECODER 1
+ %define CONFIG_HEVC_QSV_DECODER 0
+ %define CONFIG_HEVC_RKMPP_DECODER 0
+ %define CONFIG_HEVC_V4L2M2M_DECODER 0
+diff --git a/third_party/ffmpeg/chromium/config/Chrome/linux/x64/config_components.h b/third_party/ffmpeg/chromium/config/Chrome/linux/x64/config_components.h
+index 88f6b26..d05379a 100644
+--- a/third_party/ffmpeg/chromium/config/Chrome/linux/x64/config_components.h
++++ b/third_party/ffmpeg/chromium/config/Chrome/linux/x64/config_components.h
+@@ -145,7 +145,7 @@
+ #define CONFIG_H264_QSV_DECODER 0
+ #define CONFIG_H264_RKMPP_DECODER 0
+ #define CONFIG_HAP_DECODER 0
+-#define CONFIG_HEVC_DECODER 0
++#define CONFIG_HEVC_DECODER 1
+ #define CONFIG_HEVC_QSV_DECODER 0
+ #define CONFIG_HEVC_RKMPP_DECODER 0
+ #define CONFIG_HEVC_V4L2M2M_DECODER 0
+diff --git a/third_party/ffmpeg/chromium/config/Chrome/linux/x64/libavcodec/codec_list.c b/third_party/ffmpeg/chromium/config/Chrome/linux/x64/libavcodec/codec_list.c
+index fe5adb0..8e616c6 100644
+--- a/third_party/ffmpeg/chromium/config/Chrome/linux/x64/libavcodec/codec_list.c
++++ b/third_party/ffmpeg/chromium/config/Chrome/linux/x64/libavcodec/codec_list.c
+@@ -1,5 +1,6 @@
+ static const FFCodec * const codec_list[] = {
+     &ff_h264_decoder,
++    &ff_hevc_decoder,
+     &ff_aac_decoder,
+     &ff_flac_decoder,
+     &ff_mp3_decoder,
+diff --git a/third_party/ffmpeg/libavcodec/hevc/autorename_hevc_parse.c b/third_party/ffmpeg/libavcodec/hevc/autorename_hevc_parse.c
+new file mode 100644
+--- /dev/null
++++ b/third_party/ffmpeg/libavcodec/hevc/autorename_hevc_parse.c
+@@ -0,0 +1,2 @@
++// Keep this object distinct from the other parse.o in ffmpeg_internal.
++#include "parse.c"
+diff --git a/third_party/ffmpeg/libavcodec/hevc/autorename_hevc_cabac.c b/third_party/ffmpeg/libavcodec/hevc/autorename_hevc_cabac.c
+new file mode 100644
+--- /dev/null
++++ b/third_party/ffmpeg/libavcodec/hevc/autorename_hevc_cabac.c
+@@ -0,0 +1,2 @@
++// Keep this object distinct from the other cabac.o in ffmpeg_internal.
++#include "cabac.c"

@@ -176,7 +176,7 @@ fn desktop(socket: &Path, dmabuf_version: u32, layouts: Vec<u64>) {
 /// What Browser starts its engine with on a desktop whose linux-dmabuf is
 /// of `dmabuf_version` and takes `layouts`. None in the test's own program,
 /// once the one that asks has passed.
-fn launched(test: &str, dmabuf_version: u32, layouts: Vec<u64>, software: bool) -> Option<io::Result<Launch>> {
+fn launched(test: &str, dmabuf_version: u32, layouts: Vec<u64>, software: bool, backend: Backend) -> Option<io::Result<Launch>> {
     let home = tempfile::tempdir().unwrap();
     let own = lint::own_program_with(test, |child| {
         for name in ["HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "TMPDIR"] {
@@ -195,6 +195,7 @@ fn launched(test: &str, dmabuf_version: u32, layouts: Vec<u64>, software: bool) 
     if own.is_some() {
         return None;
     }
+    preferences::override_backend(backend);
     desktop(Path::new("desktop"), dmabuf_version, layouts);
     let (running, runs) = mpsc::channel();
     std::thread::spawn(move || {
@@ -206,26 +207,33 @@ fn launched(test: &str, dmabuf_version: u32, layouts: Vec<u64>, software: bool) 
     runs.recv_timeout(lint::HANG_GUARD).expect("the program runs");
     let folder = Arc::new(crate::Home::current().unwrap().select(None).unwrap());
     let profile = Profile::new(true, folder, &mut Writers::default(), Arc::default(), Arc::default());
-    Some(profile.launch("/engine".into(), false))
+    let layouts = olo_kit::external_layouts(u32::from_le_bytes(*b"XR24"));
+    Some(profile.launch("/engine".into(), false, layouts))
 }
 
-/// Without a GPU named, the engine paints on the discrete one, and every
-/// frame crosses from there to the desktop's by way of the processor.
+/// On a laptop, using the discrete GPU for an integrated display can
+/// cause a copy through main memory for every frame.
 #[test]
 fn the_engine_is_told_the_desktops_gpu_and_the_layouts_that_gpu_reads() {
-    let Some(launch) = launched("profile::gpu_tests::the_engine_is_told_the_desktops_gpu_and_the_layouts_that_gpu_reads", 4, vec![0, TILED], false) else { return };
+    let Some(launch) = launched("profile::gpu_tests::the_engine_is_told_the_desktops_gpu_and_the_layouts_that_gpu_reads", 4, vec![0, TILED], false, Backend::Ladybird) else { return };
     let launch = launch.unwrap();
-    assert!(!launch.software);
+    assert_eq!(launch.software, Some(false));
     assert_eq!((launch.gpu, launch.modifiers), (Some(INTEL), vec![0, TILED]));
 }
 
-/// A compositor with version 3 lists the layouts another way and never
-/// says which GPU it draws with. Pages still come as GPU buffers there.
+/// Ladybird can use the layouts from linux-dmabuf v3 even though that
+/// version does not name a device. Chromium needs the device number.
 #[test]
 fn a_desktop_that_names_no_gpu_still_takes_pages_from_the_gpu() {
-    let Some(launch) = launched("profile::gpu_tests::a_desktop_that_names_no_gpu_still_takes_pages_from_the_gpu", 3, vec![0, TILED], false) else { return };
+    let Some(launch) = launched("profile::gpu_tests::a_desktop_that_names_no_gpu_still_takes_pages_from_the_gpu", 3, vec![0, TILED], false, Backend::Ladybird) else { return };
     let launch = launch.unwrap();
-    assert_eq!((launch.gpu, launch.modifiers), (None, vec![0, TILED]));
+    assert_eq!((launch.software, launch.gpu, launch.modifiers), (Some(false), None, vec![0, TILED]));
+}
+
+#[test]
+fn chromium_needs_a_device_number_instead_of_switching_to_software() {
+    let Some(launch) = launched("profile::gpu_tests::chromium_needs_a_device_number_instead_of_switching_to_software", 3, vec![0, TILED], false, Backend::Chromium) else { return };
+    assert_eq!(launch.err().unwrap().to_string(), gpu_start_error());
 }
 
 /// The engine worker refuses a launch with more layouts than it can hold,
@@ -233,20 +241,20 @@ fn a_desktop_that_names_no_gpu_still_takes_pages_from_the_gpu() {
 #[test]
 fn a_desktop_with_more_layouts_than_the_engine_holds_gives_it_its_favourites() {
     let many = (0..=olo_browser_engine::MAX_MODIFIERS as u64).collect::<Vec<_>>();
-    let Some(launch) = launched("profile::gpu_tests::a_desktop_with_more_layouts_than_the_engine_holds_gives_it_its_favourites", 4, many.clone(), false) else { return };
+    let Some(launch) = launched("profile::gpu_tests::a_desktop_with_more_layouts_than_the_engine_holds_gives_it_its_favourites", 4, many.clone(), false, Backend::Ladybird) else { return };
     let launch = launch.unwrap();
     assert_eq!((launch.gpu, &launch.modifiers[..]), (Some(INTEL), &many[..256]));
 }
 
 #[test]
 fn an_ordinary_desktop_without_gpu_buffers_cannot_start_a_software_page() {
-    let Some(launch) = launched("profile::gpu_tests::an_ordinary_desktop_without_gpu_buffers_cannot_start_a_software_page", 0, vec![], false) else { return };
+    let Some(launch) = launched("profile::gpu_tests::an_ordinary_desktop_without_gpu_buffers_cannot_start_a_software_page", 0, vec![], false, Backend::Ladybird) else { return };
     assert!(launch.is_err());
 }
 
 #[test]
 fn a_software_test_screen_asks_the_same_engine_for_bitmaps() {
-    let Some(launch) = launched("profile::gpu_tests::a_software_test_screen_asks_the_same_engine_for_bitmaps", 0, vec![], true) else { return };
+    let Some(launch) = launched("profile::gpu_tests::a_software_test_screen_asks_the_same_engine_for_bitmaps", 0, vec![], true, Backend::Ladybird) else { return };
     let launch = launch.unwrap();
-    assert!(launch.software && launch.gpu.is_none() && launch.modifiers.is_empty());
+    assert!(launch.software == Some(true) && launch.gpu.is_none() && launch.modifiers.is_empty());
 }

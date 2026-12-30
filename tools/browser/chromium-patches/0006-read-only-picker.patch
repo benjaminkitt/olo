@@ -1,0 +1,682 @@
+diff --git a/content/public/browser/file_select_listener.h b/content/public/browser/file_select_listener.h
+--- a/content/public/browser/file_select_listener.h
++++ b/content/public/browser/file_select_listener.h
+@@ -5,6 +5,7 @@
+ #ifndef CONTENT_PUBLIC_BROWSER_FILE_SELECT_LISTENER_H_
+ #define CONTENT_PUBLIC_BROWSER_FILE_SELECT_LISTENER_H_
+
++#include <utility>
+ #include <vector>
+
+ #include "base/memory/ref_counted.h"
+@@ -30,6 +31,15 @@
+       const base::FilePath& base_dir,
+       blink::mojom::FileChooserParams::Mode mode) = 0;
+
++  // Only the standalone upload panel supplies confirmed copies. File
++  // System Access needs to distinguish them from ordinary local paths.
++  virtual void UploadSnapshots(
++      std::vector<blink::mojom::FileChooserFileInfoPtr> files,
++      const base::FilePath& base_dir,
++      blink::mojom::FileChooserParams::Mode mode) {
++    FileSelected(std::move(files), base_dir, mode);
++  }
++
+   // This function should be called if a user cancels a file selection
+   // dialog, or we open no file selection dialog for some reason.
+   virtual void FileSelectionCanceled() = 0;
+diff --git a/chrome/browser/file_select_helper.cc b/chrome/browser/file_select_helper.cc
+--- a/chrome/browser/file_select_helper.cc
++++ b/chrome/browser/file_select_helper.cc
+@@ -543,7 +543,11 @@
+
+ void FileSelectHelper::NotifyListenerAndEnd(
+     std::vector<blink::mojom::FileChooserFileInfoPtr> list) {
+-  listener_->FileSelected(std::move(list), base_dir_, dialog_mode_);
++  if (upload_panel_) {
++    listener_->UploadSnapshots(std::move(list), base_dir_, dialog_mode_);
++  } else {
++    listener_->FileSelected(std::move(list), base_dir_, dialog_mode_);
++  }
+   listener_.reset();
+
+   // No members should be accessed from here on.
+diff --git a/content/browser/file_system_access/file_system_chooser.h b/content/browser/file_system_access/file_system_chooser.h
+--- a/content/browser/file_system_access/file_system_chooser.h
++++ b/content/browser/file_system_access/file_system_chooser.h
+@@ -8,14 +8,17 @@
+ #include <string>
+ #include <vector>
+
++#include "base/containers/flat_set.h"
+ #include "base/files/file_path.h"
+ #include "base/functional/callback_helpers.h"
++#include "base/memory/ref_counted.h"
+ #include "base/sequence_checker.h"
+ #include "base/task/task_runner.h"
+ #include "base/thread_annotations.h"
+ #include "build/build_config.h"
+ #include "content/common/content_export.h"
+ #include "content/public/browser/file_system_access_permission_context.h"
++#include "content/public/browser/weak_document_ptr.h"
+ #include "content/public/browser/web_contents_based_canceller.h"
+ #include "third_party/blink/public/mojom/file_system_access/file_system_access_manager.mojom.h"
+ #include "ui/shell_dialogs/select_file_dialog.h"
+@@ -36,6 +39,8 @@
+       base::OnceCallback<void(blink::mojom::FileSystemAccessErrorPtr,
+                               std::vector<content::PathInfo>)>;
+
++  using SnapshotPaths = base::RefCountedData<base::flat_set<base::FilePath>>;
++
+   class CONTENT_EXPORT Options {
+    public:
+     Options(ui::SelectFileDialog::Type type,
+@@ -45,6 +50,11 @@
+             base::FilePath suggested_name);
+     Options(const Options&);
+     ~Options();
++
++    // Set only when the embedder returns a read-only selection. Copies
++    // of these options share the list across asynchronous policy checks.
++    WeakDocumentPtr requesting_document;
++    scoped_refptr<SnapshotPaths> snapshot_paths;
+
+     ui::SelectFileDialog::Type type() const { return type_; }
+     const ui::SelectFileDialog::FileTypeInfo& file_type_info() const {
+diff --git a/content/browser/file_system_access/file_system_access_manager_impl.h b/content/browser/file_system_access/file_system_access_manager_impl.h
+--- a/content/browser/file_system_access/file_system_access_manager_impl.h
++++ b/content/browser/file_system_access/file_system_access_manager_impl.h
+@@ -115,6 +115,9 @@
+     // file-handler launches); always `std::nullopt` for directory handles and
+     // picker-selected handles, and no longer matches if the handle is moved.
+     const std::optional<base::FilePath> read_blocklist_exempt_path;
++
++    // Children share this exact list of approved copies and directories.
++    scoped_refptr<const FileSystemChooser::SnapshotPaths> snapshot_paths;
+   };
+
+   // The caller is responsible for ensuring that `permission_context` outlives
+diff --git a/content/browser/file_system_access/file_system_access_transfer_token_impl.h b/content/browser/file_system_access/file_system_access_transfer_token_impl.h
+--- a/content/browser/file_system_access/file_system_access_transfer_token_impl.h
++++ b/content/browser/file_system_access/file_system_access_transfer_token_impl.h
+@@ -49,6 +49,7 @@
+   }
+   const storage::FileSystemURL& url() const { return url_; }
+   const url::Origin& origin() const { return origin_; }
++  bool is_snapshot() const { return !!handle_state_.snapshot_paths; }
+
+   // Returns permission grants associated with this token. These can
+   // return nullptr if this token does not have associated permission grants.
+diff --git a/content/browser/file_system_access/file_system_access_observer_host.cc b/content/browser/file_system_access/file_system_access_observer_host.cc
+--- a/content/browser/file_system_access/file_system_access_observer_host.cc
++++ b/content/browser/file_system_access/file_system_access_observer_host.cc
+@@ -77,7 +77,7 @@
+     FileSystemAccessTransferTokenImpl* resolved_token) {
+   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+
+-  if (!resolved_token ||
++  if (!resolved_token || resolved_token->is_snapshot() ||
+       resolved_token->origin() != binding_context_.storage_key.origin()) {
+     std::move(callback).Run(
+         file_system_access_error::FromStatus(
+diff --git a/content/browser/file_system_access/file_system_access_directory_handle_impl.cc b/content/browser/file_system_access/file_system_access_directory_handle_impl.cc
+--- a/content/browser/file_system_access/file_system_access_directory_handle_impl.cc
++++ b/content/browser/file_system_access/file_system_access_directory_handle_impl.cc
+@@ -983,6 +983,13 @@
+           : parent.virtual_path().Append(
+                 base::FilePath::FromUTF8Unsafe(basename));
+ #endif
++  // Never expose later additions to the staging directory. Both lookup
++  // and iteration pass through this check.
++  if (handle_state().snapshot_paths &&
++      !handle_state().snapshot_paths->data.contains(child_path)) {
++    return file_system_access_error::FromFileError(
++        base::File::FILE_ERROR_NOT_FOUND);
++  }
+   *result = CreateChildURL(child_path);
+   return file_system_access_error::Ok();
+ }
+diff --git a/content/browser/file_system_access/file_system_access_manager_impl.cc b/content/browser/file_system_access/file_system_access_manager_impl.cc
+--- a/content/browser/file_system_access/file_system_access_manager_impl.cc
++++ b/content/browser/file_system_access/file_system_access_manager_impl.cc
+@@ -32,6 +32,7 @@
+ #include "build/build_config.h"
+ #include "components/services/storage/public/cpp/buckets/bucket_id.h"
+ #include "components/services/storage/public/cpp/buckets/bucket_locator.h"
++#include "content/browser/back_forward_cache/back_forward_cache_disable.h"
+ #include "content/browser/blob_storage/chrome_blob_storage_context.h"
+ #include "content/browser/file_system_access/features.h"
+ #include "content/browser/file_system_access/file_system_access.pb.h"
+@@ -47,12 +48,15 @@
+ #include "content/browser/file_system_access/file_system_chooser.h"
+ #include "content/browser/file_system_access/fixed_file_system_access_permission_grant.h"
+ #include "content/browser/renderer_host/frame_tree_node.h"
++#include "content/public/browser/back_forward_cache.h"
+ #include "content/public/browser/browser_task_traits.h"
+ #include "content/public/browser/browser_thread.h"
+ #include "content/public/browser/child_process_security_policy.h"
+ #include "content/public/browser/content_browser_client.h"
++#include "content/public/browser/file_select_listener.h"
+ #include "content/public/browser/render_frame_host.h"
+ #include "content/public/browser/web_contents.h"
++#include "content/public/browser/web_contents_delegate.h"
+ #include "content/public/common/content_client.h"
+ #include "content/public/common/content_switches.h"
+ #include "mojo/public/cpp/bindings/callback_helpers.h"
+@@ -67,6 +71,7 @@
+ #include "third_party/blink/public/common/features.h"
+ #include "third_party/blink/public/common/features_generated.h"
+ #include "third_party/blink/public/common/storage_key/storage_key.h"
++#include "third_party/blink/public/mojom/choosers/file_chooser.mojom.h"
+ #include "third_party/blink/public/mojom/file_system_access/file_system_access_data_transfer_token.mojom.h"
+ #include "third_party/blink/public/mojom/file_system_access/file_system_access_error.mojom.h"
+ #include "third_party/blink/public/mojom/file_system_access/file_system_access_file_modification_host.mojom.h"
+@@ -83,13 +88,6 @@
+ #include "base/files/scoped_file.h"
+ #include "base/posix/eintr_wrapper.h"
+ #include "base/threading/scoped_blocking_call.h"
+-#endif
+-
+-#if BUILDFLAG(IS_ANDROID)
+-#include "base/strings/utf_string_conversions.h"
+-#include "content/public/browser/file_select_listener.h"
+-#include "content/public/browser/web_contents_delegate.h"
+-#include "third_party/blink/public/mojom/choosers/file_chooser.mojom.h"
+ #endif
+
+ namespace content {
+@@ -169,6 +167,123 @@
+   }
+   return ResolvedFrame{rfh, web_contents, outermost_rfh};
+ }
++
++// A denied selection will never get a handle. Release the large copies
++// now instead of retaining them for the lifetime of the main document.
++// Only unlink entries from this worker's own upload list, never a tree.
++void DiscardRejectedCopies(base::flat_set<base::FilePath> paths) {
++  base::FilePath worker;
++  if (!base::GetCurrentDirectory(&worker) ||
++      !worker.BaseName().value().starts_with("olo-chromium-")) {
++    return;
++  }
++  for (auto it = paths.rbegin(); it != paths.rend(); ++it) {
++    base::FilePath relative;
++    if (!it->ReferencesParent() && worker.AppendRelativePath(*it, &relative) &&
++        relative.value().starts_with("upload-") &&
++        relative.DirName() != base::FilePath(".")) {
++      base::DeleteFile(*it);
++    }
++  }
++}
++
++// Only the requesting document can read these copies. No permission
++// context grant, remembered directory or ambient parent access is needed.
++class SnapshotReadGrant final : public FixedFileSystemAccessPermissionGrant {
++ public:
++  SnapshotReadGrant(const WeakDocumentPtr& document, const PathInfo& entry)
++      : FixedFileSystemAccessPermissionGrant(PermissionStatus::GRANTED, entry),
++        document_(document) {}
++
++  PermissionStatus GetStatus() override {
++    auto* host = document_.AsRenderFrameHostIfValid();
++    return host && host->IsActive() && host->IsRenderFrameLive()
++               ? PermissionStatus::GRANTED
++               : PermissionStatus::DENIED;
++  }
++
++ private:
++  ~SnapshotReadGrant() override = default;
++  const WeakDocumentPtr document_;
++};
++
++class SnapshotListener final : public FileSelectListener {
++ public:
++  using Mode = blink::mojom::FileChooserParams::Mode;
++
++  SnapshotListener(Mode mode,
++                   scoped_refptr<FileSystemChooser::SnapshotPaths> paths,
++                   FileSystemChooser::ResultCallback callback,
++                   FileSystemChooser::ScopedObjects blockers)
++      : mode_(mode),
++        paths_(std::move(paths)),
++        callback_(std::move(callback)),
++        blockers_(std::move(blockers)) {}
++
++ private:
++  ~SnapshotListener() override = default;
++
++  // A native chooser or any other delegate could supply arbitrary paths.
++  // Accept only the confirmed copies returned by the standalone panel.
++  void FileSelected(std::vector<blink::mojom::FileChooserFileInfoPtr>,
++                    const base::FilePath&,
++                    Mode) override {
++    FileSelectionCanceled();
++  }
++
++  void FileSelectionCanceled() override {
++    std::move(callback_).Run(
++        file_system_access_error::FromStatus(
++            FileSystemAccessStatus::kOperationAborted),
++        {});
++  }
++
++  void UploadSnapshots(std::vector<blink::mojom::FileChooserFileInfoPtr> files,
++                       const base::FilePath& root,
++                       Mode mode) override {
++    const bool folder = mode == Mode::kUploadFolder;
++    if (mode != mode_ || files.empty() || !paths_->data.empty() ||
++        (mode == Mode::kOpen && files.size() != 1) ||
++        (folder && (!root.IsAbsolute() || root.ReferencesParent()))) {
++      FileSelectionCanceled();
++      return;
++    }
++
++    std::vector<PathInfo> selected;
++    if (folder) {
++      selected.emplace_back(root);
++      paths_->data.insert(root);
++    }
++    for (const auto& file : files) {
++      if (!file || !file->is_native_file()) {
++        FileSelectionCanceled();
++        return;
++      }
++      const auto& path = file->get_native_file()->file_path;
++      if (!path.IsAbsolute() || path.ReferencesParent() ||
++          (folder && !root.IsParent(path))) {
++        FileSelectionCanceled();
++        return;
++      }
++      paths_->data.insert(path);
++      if (folder) {
++        for (auto parent = path.DirName(); root.IsParent(parent);
++             parent = parent.DirName()) {
++          paths_->data.insert(parent);
++        }
++      } else {
++        selected.emplace_back(path);
++      }
++    }
++    std::move(callback_).Run(file_system_access_error::Ok(),
++                             std::move(selected));
++  }
++
++  const Mode mode_;
++  const scoped_refptr<FileSystemChooser::SnapshotPaths> paths_;
++  FileSystemChooser::ResultCallback callback_;
++  const FileSystemChooser::ScopedObjects blockers_;
++};
+
+ #if BUILDFLAG(IS_ANDROID)
+ // Adaptor between FileSystemChooser::ResultCallback and FileSelectListener
+@@ -359,6 +474,51 @@
+           ->browser()
+           ->MaybeGetScopedPictureInPictureTucker(web_contents));
+
++  if (options.snapshot_paths) {
++    auto* delegate = web_contents->GetDelegate();
++    if (!delegate || !delegate->IsContentsActive(web_contents) ||
++        web_contents->GetVisibility() != Visibility::VISIBLE ||
++        options.requesting_document.AsRenderFrameHostIfValid() != rfh ||
++        rfh->GetLastCommittedOrigin() != requesting_origin ||
++        outermost_rfh->GetLastCommittedOrigin() != requesting_origin) {
++      std::move(callback).Run(
++          file_system_access_error::FromStatus(
++              FileSystemAccessStatus::kOperationAborted),
++          {});
++      return;
++    }
++    blink::mojom::FileChooserParams params;
++    using Mode = blink::mojom::FileChooserParams::Mode;
++    switch (options.type()) {
++      case ui::SelectFileDialog::SELECT_OPEN_FILE:
++        params.mode = Mode::kOpen;
++        break;
++      case ui::SelectFileDialog::SELECT_OPEN_MULTI_FILE:
++        params.mode = Mode::kOpenMultiple;
++        break;
++      case ui::SelectFileDialog::SELECT_FOLDER:
++        params.mode = Mode::kUploadFolder;
++        break;
++      default:
++        std::move(callback).Run(
++            file_system_access_error::FromStatus(
++                FileSystemAccessStatus::kPermissionDenied),
++            {});
++        return;
++    }
++    for (const auto& extensions : options.file_type_info().extensions) {
++      for (const auto& extension : extensions) {
++        params.accept_types.push_back(
++            u"." + base::FilePath(extension).AsUTF16Unsafe());
++      }
++    }
++    auto listener = base::MakeRefCounted<SnapshotListener>(
++        params.mode, options.snapshot_paths, std::move(callback),
++        std::move(scoped_objects));
++    delegate->RunFileChooser(rfh, std::move(listener), params);
++    return;
++  }
++
+   FileSystemChooser::CreateAndShow(rfh, options, std::move(callback),
+                                    std::move(scoped_objects));
+ }
+@@ -410,7 +570,9 @@
+ bool IsValidTransferToken(FileSystemAccessTransferTokenImpl* token,
+                           const blink::StorageKey& expected_storage_key,
+                           HandleType expected_handle_type) {
+-  if (!token) {
++  // Snapshots can be compared within a document. They cannot be
++  // redeemed as new handles or serialized for IndexedDB.
++  if (!token || token->is_snapshot()) {
+     return false;
+   }
+
+@@ -700,6 +862,23 @@
+     return;
+   }
+
++  auto* command_line = base::CommandLine::ForCurrentProcess();
++  const bool use_panel = command_line->HasSwitch("olo-file-picker");
++  const auto& picker = options->type_specific_options;
++  if (use_panel &&
++      (!command_line->HasSwitch("olo-read-only-picker") ||
++       !permission_context_ || context.storage_key.IsThirdPartyContext() ||
++       picker->is_save_file_picker_options() ||
++       (picker->is_directory_picker_options() &&
++        picker->get_directory_picker_options()->permission_mode !=
++            blink::mojom::FileSystemAccessPermissionMode::kRead))) {
++    std::move(callback).Run(
++        file_system_access_error::FromStatus(
++            FileSystemAccessStatus::kPermissionDenied),
++        {});
++    return;
++  }
++
+   if (permission_context_) {
+     // When site setting is block, it's better not to show file chooser.
+     // Write permission will be requested for either a save file picker or
+@@ -785,6 +964,41 @@
+   ChooseEntriesCallback wrapped_callback = std::move(callback).Then(
+       base::BindOnce(&FileSystemAccessManagerImpl::FilePickerDeactivated,
+                      weak_factory_.GetWeakPtr(), global_rfh_id));
++
++  if (use_panel) {
++    // The panel owns its start location. Never resolve a page-provided
++    // handle or restore an earlier chooser location for this request.
++    BackForwardCache::DisableForRenderFrameHost(
++        rfh, BackForwardCacheDisable::DisabledReason(
++                 BackForwardCacheDisable::DisabledReasonId::kFileChooser));
++    FileSystemChooser::Options panel(
++        GetSelectFileDialogType(picker), GetAndMoveAcceptsTypesInfo(picker),
++        std::u16string(), base::FilePath(), base::FilePath());
++    panel.requesting_document = rfh->GetWeakDocumentPtr();
++    panel.snapshot_paths =
++        base::MakeRefCounted<FileSystemChooser::SnapshotPaths>();
++    wrapped_callback = base::BindOnce(
++        [](scoped_refptr<FileSystemChooser::SnapshotPaths> paths,
++           ChooseEntriesCallback done, blink::mojom::FileSystemAccessErrorPtr result,
++           std::vector<blink::mojom::FileSystemAccessEntryPtr> handles) {
++          if (result->status != FileSystemAccessStatus::kOk &&
++              !paths->data.empty()) {
++            base::ThreadPool::PostTask(
++                FROM_HERE, {base::MayBlock()},
++                base::BindOnce(&DiscardRejectedCopies, std::move(paths->data)));
++          }
++          std::move(done).Run(std::move(result), std::move(handles));
++        },
++        panel.snapshot_paths, std::move(wrapped_callback));
++    ShowFilePickerOnUIThread(
++        permission_context(), context.storage_key.origin(), context.frame_id,
++        panel,
++        base::BindOnce(&FileSystemAccessManagerImpl::DidChooseEntries,
++                       weak_factory_.GetWeakPtr(), context, panel,
++                       std::string(), /*request_directory_write_access=*/false,
++                       std::move(wrapped_callback)));
++    return;
++  }
+
+   if (!options->start_in_options.is_null() &&
+       options->start_in_options->is_directory_token() &&
+@@ -1949,9 +2163,11 @@
+     permission_context_->ConfirmSensitiveEntryAccess(
+         binding_context.storage_key.origin(), entry,
+         is_directory ? HandleType::kDirectory : HandleType::kFile,
+-        options.type() == ui::SelectFileDialog::SELECT_SAVEAS_FILE
+-            ? AccessTrigger::kSave
+-            : AccessTrigger::kOpen,
++        options.snapshot_paths
++            ? AccessTrigger::kProgrammaticRead
++            : options.type() == ui::SelectFileDialog::SELECT_SAVEAS_FILE
++                  ? AccessTrigger::kSave
++                  : AccessTrigger::kOpen,
+         binding_context.frame_id,
+         base::BindOnce(&FileSystemAccessManagerImpl::
+                            DidVerifySensitiveDirectoryAccessForIndex,
+@@ -2061,6 +2277,69 @@
+         file_system_access_error::FromStatus(
+             blink::mojom::FileSystemAccessStatus::kOperationAborted),
+         std::vector<blink::mojom::FileSystemAccessEntryPtr>());
++    return;
++  }
++
++  if (options.snapshot_paths) {
++    auto* host = options.requesting_document.AsRenderFrameHostIfValid();
++    auto* tab = host ? WebContents::FromRenderFrameHost(host) : nullptr;
++    const bool folder = options.type() == ui::SelectFileDialog::SELECT_FOLDER;
++    if (!host || !host->IsActive() || !host->IsRenderFrameLive() ||
++        !tab || tab->GetVisibility() != Visibility::VISIBLE ||
++        !tab->GetDelegate() || !tab->GetDelegate()->IsContentsActive(tab) ||
++        host->GetGlobalId() != binding_context.frame_id ||
++        host->GetLastCommittedOrigin() != binding_context.storage_key.origin() ||
++        request_directory_write_access ||
++        entries.size() != (folder ? 1u : options.snapshot_paths->data.size())) {
++      std::move(callback).Run(
++          file_system_access_error::FromStatus(
++              FileSystemAccessStatus::kOperationAborted),
++          {});
++      return;
++    }
++    // Directory lookup and iteration apply Chromium's local filename
++    // policy. Reject the selection here if those checks would silently
++    // return fewer files than the user confirmed.
++    if (folder) {
++      for (const auto& path : options.snapshot_paths->data) {
++        if (path != entries.front().path &&
++            !IsSafePathComponent(storage::kFileSystemTypeLocal,
++                                 path.BaseName().AsUTF8Unsafe())) {
++          std::move(callback).Run(
++              file_system_access_error::FromStatus(
++                  FileSystemAccessStatus::kPermissionDenied),
++              {});
++          return;
++        }
++      }
++    }
++    std::vector<blink::mojom::FileSystemAccessEntryPtr> handles;
++    for (const auto& entry : entries) {
++      if (entry.type != PathType::kLocal ||
++          !options.snapshot_paths->data.contains(entry.path)) {
++        std::move(callback).Run(
++            file_system_access_error::FromStatus(
++                FileSystemAccessStatus::kPermissionDenied),
++            {});
++        return;
++      }
++      const auto url = CreateFileSystemURLFromPath(entry);
++      SharedHandleState state(
++          base::MakeRefCounted<SnapshotReadGrant>(
++              options.requesting_document, entry),
++          base::MakeRefCounted<FixedFileSystemAccessPermissionGrant>(
++              PermissionStatus::DENIED, entry));
++      state.snapshot_paths = options.snapshot_paths;
++      auto handle =
++          folder ? blink::mojom::FileSystemAccessHandle::NewDirectory(
++                       CreateDirectoryHandle(binding_context, url, state))
++                 : blink::mojom::FileSystemAccessHandle::NewFile(
++                       CreateFileHandle(binding_context, url,
++                                        entry.display_name, state));
++      handles.push_back(blink::mojom::FileSystemAccessEntry::New(
++          std::move(handle), entry.display_name));
++    }
++    std::move(callback).Run(file_system_access_error::Ok(), std::move(handles));
+     return;
+   }
+
+@@ -2510,7 +2789,7 @@
+                        base::BindOnce(
+                            [](ResolveTransferTokenCallback callback,
+                               FileSystemAccessTransferTokenImpl* token) {
+-                             if (!token) {
++                             if (!token || token->is_snapshot()) {
+                                std::move(callback).Run(std::nullopt);
+                                return;
+                              }
+diff --git a/third_party/blink/renderer/modules/file_system_access/file_system_handle.h b/third_party/blink/renderer/modules/file_system_access/file_system_handle.h
+--- a/third_party/blink/renderer/modules/file_system_access/file_system_handle.h
++++ b/third_party/blink/renderer/modules/file_system_access/file_system_handle.h
+@@ -45,6 +45,8 @@
+                  : V8FileSystemHandleKind::Enum::kDirectory);
+   }
+   const String& name() const { return name_; }
++  bool IsSnapshot() const { return is_snapshot_; }
++  void SetSnapshot(bool snapshot) { is_snapshot_ = snapshot; }
+
+   ScriptPromise<V8PermissionState> queryPermission(
+       ScriptState*,
+@@ -113,6 +115,7 @@
+                Vector<mojom::blink::FileSystemAccessCloudIdentifierPtr>)>) = 0;
+
+   String name_;
++  bool is_snapshot_ = false;
+ };
+
+ }  // namespace blink
+diff --git a/third_party/blink/renderer/modules/file_system_access/global_file_system_access.cc b/third_party/blink/renderer/modules/file_system_access/global_file_system_access.cc
+--- a/third_party/blink/renderer/modules/file_system_access/global_file_system_access.cc
++++ b/third_party/blink/renderer/modules/file_system_access/global_file_system_access.cc
+@@ -6,6 +6,7 @@
+
+ #include <utility>
+
++#include "base/command_line.h"
+ #include "base/notreached.h"
+ #include "mojo/public/cpp/bindings/pending_remote.h"
+ #include "third_party/blink/public/mojom/file_system_access/file_system_access_error.mojom-blink.h"
+@@ -295,12 +296,19 @@
+                     local_frame, mojom::blink::UserActivationNotificationType::
+                                      kFileSystemAccess);
+
++                // Reject cloning in the caller before it can send a
++                // message or start an IndexedDB write. The browser
++                // independently rejects token redemption.
++                const bool snapshot =
++                    base::CommandLine::ForCurrentProcess()->HasSwitch(
++                        "olo-read-only-picker");
+                 if (type == ShowFilePickerType::kSequence) {
+                   HeapVector<Member<FileSystemFileHandle>> results;
+                   results.ReserveInitialCapacity(entries.size());
+                   for (auto& entry : entries) {
+                     auto* handle = FileSystemHandle::CreateFromMojoEntry(
+                         std::move(entry), context);
++                    handle->SetSnapshot(snapshot);
+                     results.push_back(To<FileSystemFileHandle>(handle));
+                   }
+                   resolver->DowncastTo<IDLSequence<FileSystemFileHandle>>()
+@@ -309,6 +317,7 @@
+                   DCHECK_EQ(1u, entries.size());
+                   auto* handle = FileSystemHandle::CreateFromMojoEntry(
+                       std::move(entries[0]), context);
++                  handle->SetSnapshot(snapshot);
+                   if (type == ShowFilePickerType::kHandle) {
+                     resolver->DowncastTo<FileSystemFileHandle>()->Resolve(
+                         To<FileSystemFileHandle>(handle));
+diff --git a/third_party/blink/renderer/modules/file_system_access/file_system_directory_handle.cc b/third_party/blink/renderer/modules/file_system_access/file_system_directory_handle.cc
+--- a/third_party/blink/renderer/modules/file_system_access/file_system_directory_handle.cc
++++ b/third_party/blink/renderer/modules/file_system_access/file_system_directory_handle.cc
+@@ -68,9 +68,10 @@
+     }
+     if (result->status == mojom::blink::FileSystemAccessStatus::kOk) {
+       for (auto& entry : entries) {
+-        file_system_handle_queue_.push_back(
+-            FileSystemHandle::CreateFromMojoEntry(std::move(entry),
+-                                                  execution_context));
++        auto* handle = FileSystemHandle::CreateFromMojoEntry(
++            std::move(entry), execution_context);
++        handle->SetSnapshot(directory_->IsSnapshot());
++        file_system_handle_queue_.push_back(handle);
+       }
+     } else {
+       CHECK(!has_more_entries);
+@@ -160,7 +161,7 @@
+   mojo_ptr_->GetFile(
+       name, options->create(),
+       BindOnce(
+-          [](FileSystemDirectoryHandle*,
++          [](FileSystemDirectoryHandle* parent,
+              ScriptPromiseResolver<FileSystemFileHandle>* resolver,
+              const String& name, FileSystemAccessErrorPtr result,
+              mojo::PendingRemote<mojom::blink::FileSystemAccessFileHandle>
+@@ -175,8 +176,10 @@
+               file_system_access_error::Reject(resolver, *result);
+               return;
+             }
+-            resolver->Resolve(MakeGarbageCollected<FileSystemFileHandle>(
+-                context, name, std::move(handle)));
++            auto* child = MakeGarbageCollected<FileSystemFileHandle>(
++                context, name, std::move(handle));
++            child->SetSnapshot(parent->IsSnapshot());
++            resolver->Resolve(child);
+           },
+           WrapPersistent(this), WrapPersistent(resolver), name));
+
+@@ -203,7 +206,7 @@
+   mojo_ptr_->GetDirectory(
+       name, options->create(),
+       BindOnce(
+-          [](FileSystemDirectoryHandle*,
++          [](FileSystemDirectoryHandle* parent,
+              ScriptPromiseResolver<FileSystemDirectoryHandle>* resolver,
+              const String& name, FileSystemAccessErrorPtr result,
+              mojo::PendingRemote<mojom::blink::FileSystemAccessDirectoryHandle>
+@@ -218,8 +221,10 @@
+               file_system_access_error::Reject(resolver, *result);
+               return;
+             }
+-            resolver->Resolve(MakeGarbageCollected<FileSystemDirectoryHandle>(
+-                context, name, std::move(handle)));
++            auto* child = MakeGarbageCollected<FileSystemDirectoryHandle>(
++                context, name, std::move(handle));
++            child->SetSnapshot(parent->IsSnapshot());
++            resolver->Resolve(child);
+           },
+           WrapPersistent(this), WrapPersistent(resolver), name));
+
+diff --git a/third_party/blink/renderer/bindings/modules/v8/serialization/v8_script_value_serializer_for_modules.cc b/third_party/blink/renderer/bindings/modules/v8/serialization/v8_script_value_serializer_for_modules.cc
+--- a/third_party/blink/renderer/bindings/modules/v8/serialization/v8_script_value_serializer_for_modules.cc
++++ b/third_party/blink/renderer/bindings/modules/v8/serialization/v8_script_value_serializer_for_modules.cc
+@@ -233,12 +233,24 @@
+             ExecutionContext::From(GetScriptState()))) {
+       return false;
+     }
++    if (file_handle->IsSnapshot()) {
++      exception_state.ThrowDOMException(
++          DOMExceptionCode::kDataCloneError,
++          "File picker handles are limited to the current document.");
++      return false;
++    }
+     return WriteFileSystemHandle(kFileSystemFileHandleTag, file_handle);
+   }
+   if (auto* dir_handle =
+           dispatcher.ToMostDerived<FileSystemDirectoryHandle>()) {
+     if (!RuntimeEnabledFeatures::FileSystemAccessEnabled(
+             ExecutionContext::From(GetScriptState()))) {
++      return false;
++    }
++    if (dir_handle->IsSnapshot()) {
++      exception_state.ThrowDOMException(
++          DOMExceptionCode::kDataCloneError,
++          "File picker handles are limited to the current document.");
+       return false;
+     }
+     return WriteFileSystemHandle(kFileSystemDirectoryHandleTag, dir_handle);

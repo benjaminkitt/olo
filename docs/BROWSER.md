@@ -1,12 +1,46 @@
 # Olo Browser
 
-Browser opens the Start Page, history, bookmarks and session review in
-the Olo kit. Opening a page starts Ladybird. File > About Browser shows
-the version and checks the engine files. You can run that check again
+The first time you open Browser, choose **Ladybird** or **Chromium**.
+Browser waits for the desktop to save your choice before it opens a
+page. Cancel leaves the choice open for next time. One choice covers
+all your profiles, including private windows. It survives signing out,
+restarting Olo and upgrading Browser.
+
+To switch, go to **Preferences > Browser > General > Browser engine**.
+Quit Browser and reopen it. Choose **Ask when Browser opens** to see
+the choice again. The Start Page, tabs, history and bookmarks belong
+to Browser. Each engine keeps its own cookies and site data, so you
+may need to sign in to sites again after a switch. Switching back
+reuses that engine's data.
+
+File > About Browser shows the active engine and version and checks
+the engine files. You can run that check again
 after replacing an incomplete download. When the first page takes time
 to open, the status bar shows how much of the engine Browser has
 checked. On a first visit, choose Stop to cancel the page request and
 Reload to try again.
+
+Press Enter in Address to open an address or search for words with
+the provider you chose in Preferences. Down and Up select a suggestion
+from your tabs, bookmarks or history. Press Enter to open that match or
+Shift+Delete to remove a selected visit. Browser keeps local paths out
+of searches. For a malformed address or something that looks like a
+sign-in, choose Search explicitly if you mean to send it.
+
+F6 selects Address. F5 reloads and Shift+F5 skips the cache. Ctrl+Tab
+and Ctrl+Shift+Tab cycle through tabs. The other shortcuts follow
+your keyboard settings.
+
+| Action | Mac keys | Windows keys | BeOS keys |
+| --- | --- | --- | --- |
+| Select Address | Cmd+L | Ctrl+L | Alt+L |
+| Go to tabs 1 through 8 | Cmd+1 to Cmd+8 | Ctrl+1 to Ctrl+8 | Alt+1 to Alt+8 |
+| Go to the last tab | Cmd+9 | Ctrl+9 | Alt+9 |
+| Reopen a closed tab | Shift+Cmd+T | Ctrl+Shift+T | Alt+Shift+T |
+| Bookmark this tab | Cmd+D | Ctrl+D | Alt+D |
+| Show bookmarks | Shift+Cmd+B | Ctrl+Shift+B | Alt+Shift+B |
+| Show history | Cmd+Y | Ctrl+H | Alt+Y |
+| Show downloads | Alt+Cmd+L | Ctrl+J | Alt+Shift+L |
 
 When you follow a link from an open page, the address bar keeps that
 page's address until the next page takes over. If you choose Stop while
@@ -54,6 +88,58 @@ read a long path or query. Browser sends only the address to Chrome.
 It leaves cookies and form entries in Browser. Private windows and
 Agent Screens do not offer that handoff.
 
+## Choose an engine at launch
+
+`olo-browser --engine chromium URL` and `olo-browser --engine ladybird URL`
+override the saved choice for that run. Both accept `--private` and
+`--profile ID`. The `--engine=chromium` form works too. A running
+Browser using the same engine can take the launch. An in-place
+upgrade keeps the active engine until you quit. Quit Browser before
+requesting a different engine. A missing engine never sends the address
+to another one. A package that includes only one engine shows the
+other one disabled in the first window.
+
+On a desktop, agents can invoke `about-app` and read the value of the
+`Browser engine` group. The desktop setting `browser.engine` holds
+`ask`, `ladybird` or `chromium`. The first choice uses
+`SetBrowserEngine` and waits for `Ok` after the write. On Agent
+Screens, Browser uses Ladybird to mask sensitive fields before a
+picture leaves the renderer.
+
+### Engine differences
+
+Chromium runs in a separate windowless [CEF](https://github.com/chromiumembedded/cef)
+worker. Olo displays the frames and handles input and dialogs. The
+Chromium adapter supports navigation, Find, downloads, printing and
+media playback. It exposes the main document to accessibility tools.
+Clear Site Data applies to the current origin.
+Embedded sites can retain data in other partitions.
+
+Browser requires DMA-BUF frames on a desktop or a hardware Agent
+Screen. If the engine cannot start GPU rendering or the desktop
+rejects a frame, Browser explains the problem and offers Reload.
+Only an Agent Screen or test desktop configured for software rendering
+can request shared bitmaps.
+
+After the first frame, About Browser shows **Compositor GPU** or
+**Software rendering**. Agents can read `DMA-BUF` or `Shared bitmap`
+in the visible Document node's `detail` field.
+
+Both engines include H.264, HEVC (H.265) Main and Main 10, VP9, AV1
+and AAC playback. Chromium can decode HEVC in software when its GPU
+decoder cannot play the stream. Video decoding and the GPU that draws
+the page are separate choices. No codec download is needed at startup.
+Neither engine includes Widevine for protected streams.
+
+Use Ladybird for the Olo Web Inspector, site permissions for devices,
+screen sharing, Picture in Picture and Browser's subtitle menu.
+Chromium declines device requests. Both engines show which site
+will receive the files you choose, including an embedded site.
+Save Download lets you choose a new file name. Closing a tab with a
+transfer in progress can stop the
+transfer. The Hub, renderer budgets and per-page process reports
+described below apply to Ladybird.
+
 ## Profiles
 
 `olo-browser profiles list` prints JSON with the saved `default` ID and
@@ -72,9 +158,10 @@ as `null`. Use the ID even after a rename.
 
 Each profile has its own cookies, site data, permissions, cache,
 bookmarks, history, saved windows and recent account choices. Browser
-starts one Hub when the profile first needs a page. All profiles use
-the same engine installation, memory budget, desktop settings and
-Passwords service. An Agent Screen has only its own `original` profile.
+starts a worker when a profile first needs a page. Ladybird keeps its
+files under `Profile/` and Chromium under `Chromium/` inside that
+profile. A private session has a temporary directory of its own.
+An Agent Screen has only its own `original` profile.
 
 The original files stay in `$XDG_DATA_HOME/olo/Browser`, usually
 `~/.local/share/olo/Browser`. The first profile edit creates
@@ -102,11 +189,12 @@ when the default has changed. If Browser cannot read the window
 list or has no windows to restore, it opens one ordinary Start Page
 in the saved default profile. Private windows do not reopen.
 
-An older Browser opens the original folder and leaves `Profiles.json`
-and `Profiles/` alone. On a live downgrade it reopens the saved windows
-if they all belong to `original`. If any belong to another profile,
-Browser saves the whole list with profile IDs in a format the older
-version skips. The older version then opens a blank Start Page.
+Browser versions from before named profiles open the original folder
+and leave `Profiles.json` and `Profiles/` alone. On a live downgrade,
+they reopen the saved windows if they all belong to `original`.
+If any window belongs to another profile, Browser saves the whole
+list with profile IDs in a format the older version skips. The older
+version then opens a blank Start Page.
 The kit leaves out the launch arguments so no address can reopen
 in the wrong profile.
 
@@ -122,10 +210,18 @@ On a dark desktop, Browser asks sites for their dark version. By
 default it also darkens light pages. To stop that, open Preferences >
 Browser > Appearance and clear **Darken light pages when the desktop
 is dark**. Sites with their own dark version still follow the desktop.
-If a dark page declares no color scheme, Browser still darkens its
-light panels and dims bright accent borders. Pages that require
-`color-scheme: only light` stay light. Browser leaves PDFs and printed
-pages alone.
+The engines check the page background and adapt light pages as
+they paint. A site can keep its own dark palette, including light
+callouts. A page that requires `color-scheme: only light` keeps its
+light colors.
+
+While automatic darkening is on, the compositor limits the brightness
+of the page, including photos, canvas, video and embedded frames. The
+ceiling is 82% of each color channel, or 64% while Night Light is
+active on a dark desktop. The effect follows full-screen video and
+Ladybird's separate player. It leaves downloaded media and print output
+unchanged. Turning automatic darkening off for a site also removes the
+brightness limit there.
 
 To make an exception for the site in front, uncheck **Darken This
 Site** in View, More or the page's menu. The shortcut is Shift+Cmd+D
@@ -227,13 +323,13 @@ Applying that interval to the next picture gives the first frame after
 a pause the old camera cadence. Every packet of one picture must carry
 the same timestamp, including when the counter wraps.
 
-Start with the [Linux build instructions for the pinned release](https://github.com/LadybirdBrowser/ladybird/blob/2026.50.2/Documentation/BuildInstructionsLadybird.md).
+Start with the [Linux build instructions for the pinned Ladybird release](https://github.com/LadybirdBrowser/ladybird/blob/2026.50.2/Documentation/BuildInstructionsLadybird.md).
 The Fedora 44 test build used Clang 22.1.8, CMake 4.3.0, Ninja and
 Rust 1.98.0. Staging also needs `patchelf`, `strip` and Python 3.
-The commands below use `$TMPDIR/ladybird`. To keep the engine checkout
+The commands below use `$TMPDIR/ladybird`. To keep the checkout
 elsewhere, export `OLO_LADYBIRD_SRC` as an absolute path.
 
-On the native Fedora 44 builder for x86_64 or aarch64, include
+On a native Fedora 44 builder for x86_64 or aarch64, include
 `vulkan-headers`, `vulkan-loader-devel`, `glslang`, `libdrm-devel` and
 `libva-devel`. Ladybird’s [Vulkan port](https://github.com/LadybirdBrowser/ladybird/blob/d43b0f6e43e4be440db2fd6a34e4b9d38c64eaf4/Meta/CMake/vcpkg/overlay-ports/vulkan/portfile.cmake)
 leaves the loader to the system. The [CMake checks](https://github.com/LadybirdBrowser/ladybird/blob/d43b0f6e43e4be440db2fd6a34e4b9d38c64eaf4/Meta/CMake/check_for_dependencies.cmake#L74-L108)
@@ -245,19 +341,23 @@ packages for a private build directory, include `noarch` alongside
 linker name. Run `tools/browser/build-engine --check-deps` to check the
 native packages before fetching Ladybird.
 
-Every engine needs `HAS_VULKAN=ON` and `USE_VULKAN_DMABUF_IMAGES=ON`,
-including development sets and builds used for software rendering.
-`tools/browser/build-engine` checks the CMake result before compiling.
-`stage-engine --develop` selects a test signing key. Check a configured build
-with `tools/browser/stage-engine --check-native "$OLO_LADYBIRD_SRC/Build/olo"`.
-The staged `share/Browser/build.json` records both flags, `USE_VAAPI`
-and the digest of the adapter and backports. Staging checks that digest
-in the linked library. If you changed the sources or only reconfigured
-CMake, run `tools/browser/build-engine` again before staging.
+Every Ladybird build needs `HAS_VULKAN=ON` and
+`USE_VULKAN_DMABUF_IMAGES=ON`, even for software tests.
+`tools/browser/build-engine` checks both flags before compiling.
+To check the configured build and see whether it supports VA-API, run
 
-Build release engines against the oldest supported Fedora libraries.
-The publisher brings the prebuilt engine into its Fedora 44 container.
-It does not relink the engine there. On a host with glibc 2.44,
+```sh
+tools/browser/stage-engine --check-native "${OLO_LADYBIRD_SRC:-$TMPDIR/ladybird}/Build/olo"
+```
+
+Staging records both flags, `USE_VAAPI` and the digest of Ladybird's
+adapter sources and backports in `share/Browser/build.json`. It checks
+that digest in the linked library. If you changed the sources or only
+reconfigured CMake, run `tools/browser/build-engine` again before staging.
+
+Build both engines and the extra decoders against the oldest supported
+Fedora libraries. The publisher takes the prebuilt files into its
+Fedora 44 container without relinking them. On a host with glibc 2.44,
 `ladybird-gpu` and `libavutil-ladybird.so.61` can require the 2.44
 versions of `sinh` and `cosh`. Fedora 44 provides glibc 2.43.
 
@@ -290,12 +390,123 @@ optimizations, add `--profile release --features development` to the
 `$stage/release` and stage with `--profile release --develop`. Keep
 these builds out of the distribution channel.
 
+### Build both engines and the extra decoders
+
+Use an absolute `TMPDIR` on disk. The Chromium build needs Python
+3.12 or later, Git, GNU tar, xz, patch, a C++20 compiler, GNU Make, binutils, pkg-config,
+development files for libdrm, GBM, EGL, OpenGL ES 2 and Fontconfig,
+and the Linux
+runtime libraries listed by `ldd` on the staged `libcef.so`. The
+decoder build needs a C compiler, `patchelf` and, on x86_64, NASM.
+The scripts check each downloaded archive against its pinned SHA-256.
+Use fresh output directories.
+
+After building the Rust programs and Ladybird above, stage a combined
+set with the same `$stage/debug` link and a new destination.
+
+```sh
+tools/browser/build-chromium "$TMPDIR/chromium"
+tools/browser/build-codecs "$TMPDIR/codecs"
+export OLO_BROWSER_ENGINE="$TMPDIR/Browser"
+CARGO_TARGET_DIR="$stage" tools/browser/stage-engine --profile debug --develop \
+    --chromium "$TMPDIR/chromium" --codecs "$TMPDIR/codecs" \
+    "$OLO_BROWSER_ENGINE" > "$TMPDIR/both.log"
+export OLO_BROWSER_ENGINE_DEV_KEY="$(sed -n 's/^OLO_BROWSER_ENGINE_DEV_KEY=//p' "$TMPDIR/both.log")"
+"$built/olo-browser-package" verify "$OLO_BROWSER_ENGINE"
+```
+
+For a Chromium-only development set, skip building Ladybird and
+`build-codecs`, replace `--codecs "$TMPDIR/codecs"` with
+`--chromium-only`, and keep `--chromium`. For a local development
+build with uncommitted edits, add `--develop-tree working`. Staging
+records the working tree using a temporary index. Release staging
+requires clean sources.
+
+[build-chromium](../tools/browser/build-chromium) builds the Linux
+runtime, resources, locales and notices. On x86_64 the first run builds
+[Olo's CEF SDK](../tools/browser/build-chromium-sdk) from pinned Chromium
+and CEF sources. Allow several hours and keep the work on a large local
+disk. Chromium's source archive includes the compiler, sysroot, GN and
+Ninja. The build applies CEF's patches and then the
+[Browser patches](../tools/browser/chromium-patches) for HEVC, passkeys
+and file selection. Browser needs user namespaces for Chromium's sandbox.
+
+The default work directory is `target/chromium`. To put it elsewhere,
+export `OLO_CHROMIUM_WORK` before the build. The SDK stays in its
+`cef` directory. An interrupted compile can resume in the same work
+directory. Use a fresh one if the SDK sources or patches change.
+To prepare an ARM64 build, run
+`tools/browser/build-chromium-sdk --target arm64 "$TMPDIR/cef"`
+on x86_64. Copy that entire directory, including `Olo.json`, to
+`$OLO_CHROMIUM_WORK/cef` on ARM64 before running `build-chromium`
+there. The builder checks each SDK file against the inventory.
+
+[build-codecs](../tools/browser/build-codecs)
+builds additional FFmpeg libraries for Ladybird from the pinned source
+archive. Ladybird can then decode H.264 even on systems where the
+distribution's libavcodec omits it.
+
+Release staging takes the prebuilt components from the release work
+directory's `ladybird`, `chromium` and `codecs` directories. Set
+`OLO_LADYBIRD_SRC`, `OLO_BROWSER_CHROMIUM` and `OLO_BROWSER_CODECS`
+to use other absolute paths. Build all three for the target architecture.
+
+The [backend registry](../crates/browser-engine/src/backend.rs) pairs
+each worker with its adapter, revision and protocol. Both adapters
+implement [Engine.h](../tools/browser/adapter/Engine.h).
+
+| Engine | Worker | Adapter |
+| --- | --- | --- |
+| Ladybird | `bin/olo-browser-engine` | `lib/libolo-ladybird.so` |
+| Chromium | `lib/chromium/olo-browser-engine` | `lib/chromium/libolo-chromium.so` |
+
+Ladybird's worker links its adapter at startup for thread-local storage.
+Chromium's worker runs without that dependency. Both adapters must
+support DMA-BUF even when the test desktop uses software rendering.
+
+`OLO_BROWSER_ENGINE` names the directory containing `Browser.json`.
+Ladybird-only sets use signed inventory format 1. Any set containing
+Chromium uses format 2, which lists the engines in the package.
+Browser checks the signed inventory before offering a choice. A missing
+worker or adapter invalidates the whole set, even if the other engine
+is complete. Before starting a worker, Browser checks every file and
+the running window executable. The pins, ABI, profile format and
+architecture must match. Test an older release with its own signed
+set, Browser executable and package tool.
+
 ## Check a private desktop
 
 The drivers use [tsession](../tools/dev/tsession), a temporary home and a
 private session bus. They start the copy of `olo-browser` in the staged
 set. Build the desktop programs used by the selected checks in the same
 profile. Run the Python programs with the system interpreter.
+
+With a combined set, build the desktop programs and run the checks below.
+The codec checks read video samples from the pinned Ladybird source
+tree, including when testing Chromium.
+
+```sh
+desktop=$(tools/dev/dev-build -p app_server -p olo-bus -p olo-fakesound -p olo-preferences)
+export TSESSION_TARGET="${desktop%/*}" TSESSION_PROFILE="${desktop##*/}"
+/usr/bin/python3 tools/browser/backend-check
+for engine in ladybird chromium; do
+    tools/browser/about-check "$TMPDIR/about-$engine" --engine "$engine"
+    tools/browser/night-check "$TMPDIR/night-$engine" --engine "$engine"
+    tools/browser/interaction-check --engine "$engine"
+    tools/browser/transfer-check --engine "$engine"
+    tools/browser/upload-check --engine "$engine"
+done
+tools/browser/shortcuts-check
+tools/browser/codec-check "$TMPDIR/video-ladybird" --engine ladybird --h264 --hevc --aac
+tools/browser/codec-check "$TMPDIR/video-chromium" --engine chromium --h264 --hevc --aac
+```
+
+`backend-check` cancels the first launch, chooses Chromium, quits and
+reopens Browser on the same desktop and a new one, checks private
+storage and changes the saved engine to Ladybird. It checks the
+loaded worker and library, page pixels, typed
+form input and navigation in each engine. Use `--engine NAME` for
+the navigation check alone.
 
 For the profile check, build Notifications with the private desktop
 and tell the test where to find both.
@@ -319,16 +530,18 @@ that profile's last window with the download under way and opens a
 blank window for the profile. Downloads there lists nothing, and the
 badge shows no count.
 
-To check an upgrade and a return to an older Browser, point
-`OLO_BROWSER_OLD_ENGINE` at the earlier release's signed directory
-under `share/olo/Browser/Engine/Versions`. Use the programs and
-libraries from the same release. Leave `OLO_BROWSER_OLD_KEY` unset
-for a release. For an older development build, set it to that build's
-verification key.
+To check an upgrade and a return to an older Browser, set
+`OLO_BROWSER_OLD_ENGINE` before running the profile check. Give the full
+path to the earlier release's `share/olo/Browser/Engine/Versions/DIGEST`
+directory. Keep its signed programs and libraries together. Leave
+`OLO_BROWSER_OLD_KEY` unset for a release. For an older development
+build, set it to that build's public verification key.
 
-The test uses a temporary data directory for both versions. It opens
-the original profile again after choosing a new default. Releases with
-a single profile ignore the `--profile=original` option.
+The test uses one temporary data directory for both versions. After
+changing the default, it asks the older Browser to open
+`--profile=original`. Versions from before named profiles ignore the
+option and use the original folder. Without an older set the test
+reopens the original profile with the current build.
 
 ```sh
 /usr/bin/python3 -I tools/browser/about-check "$TMPDIR/about"
@@ -465,6 +678,10 @@ touches no process:
 
 ### Sign in with Passwords
 
+Both engines use Olo Passwords for logins, save and update offers,
+authenticator codes, cards and passkeys. Chromium fills only the main
+document and leaves embedded card fields untouched.
+
 Focus a username or password field. Browser shows matching logins below
 it. Choose a row with the pointer or use the arrow keys and Return. You
 can keep typing in the field. Escape closes the list.
@@ -473,9 +690,13 @@ can keep typing in the field. Escape closes the list.
 login form. Browser puts an account named on the page first, then the
 last one you used on this site in this profile. Other accounts stay in
 Passwords order. The **Passwords** submenu lets you fill one part or
-choose a different account. A site that asks for a passkey while you
-type can offer **Sign In with Passkey** here too. Passwords asks for
-approval and holds the keys.
+choose a different account.
+
+Use the site's passkey button or choose **Sign In with Passkey** in
+the field menu. Sites that support the second option start a WebAuthn
+request with `mediation: "conditional"` and mark a login field with
+`autocomplete="username webauthn"`. You see the suggestion when you
+focus that field. Passwords asks for approval and keeps the private key.
 
 On a site that asks for each part separately, choose the account once.
 Use the site's own Next button. Browser can fill an empty password
@@ -487,8 +708,8 @@ bar ends this sequence.
 For a one-time code, Browser asks Passwords for the current value when
 you choose the suggestion. Phone and Mail can offer a texted or emailed
 code while the field is waiting. A card security code stays separate.
-Choosing a card can fill a checkout split between the site and a
-supported payment provider. Browser checks that the original fields are
+In Ladybird, choosing a card can fill a checkout split between the
+site and a supported payment provider. Browser checks that the original fields are
 still there before filling.
 
 After a sign-in, use **Save Login** or **Update Password** below the
@@ -502,15 +723,18 @@ Run these checks on a private test desktop with `olo-passwords` built
 in the same profile. Each driver creates its own test accounts.
 
 ```sh
-/usr/bin/python3 -I tools/browser/account-check "$TMPDIR/accounts"
-/usr/bin/python3 -I tools/browser/wallet-check "$TMPDIR/wallet"
-/usr/bin/python3 -I tools/browser/otp-check "$TMPDIR/setup"
+for engine in ladybird chromium; do
+    /usr/bin/python3 -I tools/browser/account-check "$TMPDIR/accounts-$engine" --engine "$engine"
+    /usr/bin/python3 -I tools/browser/wallet-check "$TMPDIR/wallet-$engine" --engine "$engine"
+    /usr/bin/python3 -I tools/browser/otp-check "$TMPDIR/setup-$engine" --engine "$engine"
+done
 /usr/bin/python3 -I tools/browser/field-layout-check "$TMPDIR/fields" \
     --languages en fr --scales 1 1.5 2 --themes light dark night
 ```
 
 `account-check` uses a temporary Passwords vault. The local site checks
-the credentials and passkey signature. It also tests the default button
+the credentials and verifies the signatures after a passkey button
+and a field suggestion. It also tests the default button
 on Return and a script that intercepts Return. `wallet-check` uses local
 test sockets for Passwords and Phone. It checks login order, cancellation
 between pages, a removed login, code rotation and card fields in frames. `otp-check` shows
@@ -593,7 +817,9 @@ sure escaping them does not lose a record.
 
 ### Check files from Tracker
 
-Run `/usr/bin/python3 -I tools/browser/drop-check "$TMPDIR/drop"` with
+Run `tools/browser/upload-check --engine chromium` and
+`tools/browser/drop-check "$TMPDIR/drop-chromium" --engine chromium`.
+Repeat with `ladybird` and a new output directory. Use
 `olo-tracker` built in the same profile. The test moves Tracker to the
 second headless display. It drops a text file, three files at once and
 one HTML file on the Start Page. Only the last one opens. A second HTML
@@ -609,11 +835,27 @@ press Open to send them. Cancel leaves the page empty. Browser shows
 the full origin, including any nonstandard port, inside the panel.
 The window tab can be too narrow to show it.
 
-When an embedded frame opens the picker, Hub identifies the frame's
-origin. Browser checks the tab and Ladybird checks the document again
-before sending the files. The test moves the file input to a different
-document, then replaces the frame in a separate trial. Neither change
-allows the new document to receive the file.
+When an embedded frame opens the picker, the engine identifies that
+frame's origin. Browser checks the tab and the engine checks the
+document again before sending the files. The test replaces and removes
+frames while the panel is open. It also opens an HTML form from disk,
+chooses a file from a temporary input and disables an input before
+the selection returns. A temporary input still gets its selection
+in the document that created it. A disabled input gets a cancel event.
+
+For a Chromium folder request, select a folder and check the site and
+file count before clicking **Upload Folder**. Return and Escape both
+cancel at the confirmation. Browser skips hidden entries and symbolic
+links, keeps the selected folder's relative paths and accepts at most
+128 files. A file that changes during preparation cancels the selection.
+
+Chromium also supports sites that use `showOpenFilePicker()` and
+read-only `showDirectoryPicker()`. The site gets read-only copies for
+the requesting document. It cannot save those handles in IndexedDB,
+pass them to another document or write changes back to the originals.
+Private windows expose ordinary HTML file inputs and keep origin-private
+storage separate. They do not expose local file handles. Run
+`tools/browser/handles-check` to exercise these cases.
 
 Browser accepts up to 128 files from one folder in a drop. It prepares
 a copy on a worker so a later edit or truncation of the original cannot
@@ -839,9 +1081,10 @@ value. A successful `set` can still put that value in the next tree.
 
 ## What a restored tab contains
 
-Each profile directory holds `Library.sqlite` and the Ladybird
-`Profile` folder. Its library worker records windows, tab order, titles,
-navigation entries, scroll positions and reading choices. Opening and
+Both engines use the profile's `Library.sqlite` for Browser data.
+Ladybird keeps its site data in `Profile/` and Chromium in `Chromium/`.
+The library worker records windows, tab order, titles, navigation
+entries, scroll positions and reading choices. Opening and
 closing an unused Start Page leaves no history database. Pin a Start
 Page to keep it in the next session. A blank tab also keeps its place
 in a window with other tabs.
@@ -920,32 +1163,30 @@ check that reopening the window loads only its selected page. Keep
    [the profile](../apps/browser/src/profile.rs). The profile assigns
    messages to a tab and a generation. Retiring the tab invalidates that
    generation.
-2. The engine worker loads [the C adapter](../tools/browser/adapter/Engine.h).
-   Hub routes requests to the page. Ladybird composites the web content,
-   including video, before Browser presents it.
-   Browser tells the worker which GPU the desktop draws with, by its
-   DRM device number, and the layouts that GPU reads. The worker
-   rejects an adapter built without DMA-BUF support. When the desktop
-   supplies a GPU and layouts, the adapter looks
-   the number up in Vulkan and gives Ladybird the device's UUIDs. A child
-   process does the lookup and has ten seconds. If a driver crashes or
-   hangs there, Browser starts without the answer. Hub's helpers load
-   the drivers for themselves later, and a broken one can still stop
-   them. Hub starts `ladybird-gpu` with the UUIDs, and the video decoder
-   follows the GPU that `ladybird-gpu` paints on. If the desktop names
-   no GPU, or the lookup finds none, Ladybird chooses one and prefers a
-   discrete GPU.
+2. The worker checks the [adapter](../tools/browser/adapter/Engine.h)
+   for its engine. Browser sends the XR24 layouts the compositor can
+   read and, when available, its DRM device number. On a desktop or a
+   hardware Agent Screen the worker must deliver DMA-BUF frames.
+   * Ladybird accepts layouts from version 3 of the Wayland linux-dmabuf
+     protocol, which supplies no device number. When the compositor
+     names a device, a child process has ten seconds to look up its
+     UUIDs in Vulkan. Hub passes them to `ladybird-gpu`. The video
+     decoder follows the GPU that draws the page.
+   * Chromium needs both the device number and the layouts. It finds
+     the matching DRM render node, passes it to Ozone Wayland and
+     checks EGL's device before sharing a frame.
+
+   A software Agent Screen or test desktop can explicitly request
+   shared bitmaps when the compositor offers no linux-dmabuf interface.
+   A failed query or a missing format never authorizes that request.
 3. [The page view](../apps/browser/src/page.rs) gives Stage a frame for
-   the page rectangle. Browser requires GPU painting and DMA-BUF frames
-   on the desktop and on hardware Agent Screens. A software test desktop
-   or a GPU-less Agent Screen can ask the same engine for shared bitmaps.
-   If GPU painting stops, the page switches to bitmaps or Stage rejects a
-   GPU buffer, Browser explains the problem and offers Reload. The kit can
-   reject a frame if the desktop has moved to a GPU that doesn't take its
-   layout. The kit still draws the toolbar, tabs and panels. When a
-   new page surface takes the same space, Stage draws a pixel of the
-   parent so Wayland can apply the placement even if the toolbar and
-   tabs stayed the same.
+   the page rectangle. Stage checks the compositor's device even when
+   reusing a cached DMA-BUF. If the engine cannot recover GPU painting,
+   sends a bitmap on the hardware path or Stage rejects the buffer,
+   Browser explains the failure and offers Reload. The kit still draws
+   the toolbar, tabs and panels. When a new page surface takes the
+   same space, Stage draws a pixel of the parent so Wayland can apply
+   the placement even if the toolbar and tabs stayed the same.
 4. The compositor may keep reading a submitted buffer. Return the
    credit when it releases the buffer, including after a tab switch or
    window close. A compositor can also copy a picture, release its buffer
@@ -1030,23 +1271,28 @@ renderer to another page on the site.
 
 ### Check which GPU paints a page
 
-On a machine with a render node, run one private hardware desktop at a time.
-The installed check reads the page's pixels at five scales. After a keypress
-it checks the new title and colour. At each step the visible Document in
-the agent tree must report `DMA-BUF` for the frame Browser gave Stage.
+On a machine with a render node, check one engine at a time. For an
+activated test package with both engines, run
 
 ```sh
-tools/browser/installed-check --gpu "$store/Current"
-tools/browser/installed-check --gpu --prefix "$prefix"
+for engine in ladybird chromium; do
+    tools/browser/installed-check --gpu "$store/Current" --engine "$engine"
+done
 ```
 
-Use the first command for a staged engine and the second for a desktop
-installation. Without `--gpu` or `TSESSION_GPU=1`, the check runs on a
-software desktop. In a development build, the frame trace also records
-`dmabuf` or `bitmap` with each received ticket. Match that ticket to its
-presentation feedback to see which frames reached the display.
+For a desktop installation replace `"$store/Current"` with
+`--prefix "$prefix"`. The check verifies the worker and adapter in
+use, reads the page's pixels at five scales, presses N and checks the
+new title and colour. At every step the visible Document in the agent
+tree must report `DMA-BUF`. About Browser must show **Compositor GPU**.
 
-Use the same staged set for the compositor restart checks.
+`--gpu` sets `TSESSION_GPU=1`. Without either setting the driver creates
+a private software desktop and expects **Software rendering** in About
+Browser. In a development build the frame trace records `dmabuf` or
+`bitmap` with each received ticket. Match the ticket to its presentation
+feedback to see which frames reached the display.
+
+Use the staged Ladybird set for the compositor restart checks.
 
 ```sh
 TSESSION_GPU=1 tools/browser/fault-check "$TMPDIR/restart" gpu-start gpu gpu-limit
@@ -1062,35 +1308,42 @@ a fresh GPU frame. The navigation check stops the compositor while a new
 page waits for its tab. The warning must show that page’s address. Reload
 must fetch the same address once and display it from a DMA-BUF.
 
-The frame check uses a private software display so
-it can read the frame back. It withholds a release until a replacement
+The frame check asks the Ladybird worker for software frames so it
+can read them back. It withholds a release until a replacement
 compositor has reused the old bitmap number. The released buffer must
 stay separate from the visible one and the next paint must arrive.
 
-To check startup on a packaged engine, run
-`tools/browser/gpu-check --startup "$OLO_BROWSER_ENGINE"`. The check
-offers the worker two layouts that a desktop can import. It starts Hub
-in a temporary profile, checks that the adapter did not request CPU
-painting, then checks that the worker exits cleanly. The
-release upgrade test runs it after About verifies the installed engine.
-The software desktop alone can miss a startup failure because it can
-offer no layouts.
-
-[The GPU check](../tools/browser/gpu-check) needs no GPU and no display.
-It gives the worker a Vulkan driver that stands in for a laptop with two
-GPUs, then reads the GPU that `ladybird-gpu` and the system probe were
-given. It also covers a computer with no Vulkan driver and one whose
-drivers don't list the desktop's GPU. In the other cases the adapter's
-lookup goes wrong, as when the driver crashes or hangs. The driver works
-again once Hub's helpers load it, so the check says nothing about a
-helper with a broken one. Use a signed development set.
+To test Ladybird startup without opening a page, run
 
 ```sh
-tools/browser/gpu-check "$OLO_BROWSER_ENGINE"
+tools/browser/gpu-check --startup "$OLO_BROWSER_ENGINE"
 ```
 
-It can't show that frames reach the desktop as GPU buffers. For that,
-use a computer with two GPUs and a release build. Open a long page, run
+The check sends two XR24 layouts without a device number, as a version
+3 compositor would. It starts Hub in a temporary profile, checks that
+the adapter did not force CPU painting and waits for a clean exit.
+The release upgrade check runs it after About verifies the installed
+engine. A private software desktop alone cannot test this launch.
+
+With a signed development set, run
+`tools/browser/gpu-check "$OLO_BROWSER_ENGINE"` for the full
+[GPU check](../tools/browser/gpu-check). Its Vulkan driver simulates
+two GPUs. The check compares the device given to `ladybird-gpu` with
+the system probe's report. It also tests a missing driver, an unknown
+GPU and a lookup that crashes or hangs. The simulated faults affect
+the lookup only. Hub's helpers load their own working driver.
+
+To check Chromium's device selection and buffer ownership, set
+`OLO_CHROMIUM_WORK` to the build directory you used and name the
+desktop's actual render node. For example, on a desktop using
+`/dev/dri/renderD128`, run
+
+```sh
+tools/browser/chromium-gpu-check --node /dev/dri/renderD128
+```
+
+To check traffic between two GPUs, use a computer with two GPUs and
+a release build. Open a long page, run
 the report and scroll the page while it counts. Do the same with the
 release before the change, on the same page and display.
 
@@ -1103,33 +1356,41 @@ program opened or closed the GPU while it counted.
 `tools/tests/test_browser_gpu_report.py` tests the arithmetic with a
 made-up `/proc`.
 
-With the desktop on Intel's GPU, `ladybird-gpu` should name a GPU and its
-Intel engines should be busy during the scroll. Before the change they
-stayed at 0. Browser's log should no longer say "falling back to shareable
-bitmaps". Play a video as well and check that `ladybird-video` uses the
-same GPU. NVIDIA's device can still be open in both programs, because
-Vulkan opens each GPU to list it.
+With the desktop on Intel's GPU, `ladybird-gpu` should name a GPU and
+its Intel engines should be busy during the scroll. Check that the
+visible Document keeps reporting `DMA-BUF`. Play a video and check
+that `ladybird-video` uses the same GPU. Both programs can also have
+NVIDIA's device open because Vulkan opens each GPU to list it.
 
 ## Release a matched set
 
-The Browser maintainer owns the adapter, the patches and compatibility
+The Browser maintainer owns both adapters, the patches and compatibility
 results. Olo's release lead owns the signing decision and withdrawal.
 Name both people in the release record before offering a build.
 
 1. Review the [upstream releases](https://github.com/LadybirdBrowser/ladybird/releases)
    and [security policy](https://github.com/LadybirdBrowser/ladybird/security/policy).
    Record the supported revision, upstream date, fixes, local patches
-   and their owners. Check both revisions with `build-engine` and
-   `build-engine --previous`. A change to the Hub protocol requires
-   reviewing both IPC files, updating the adapter and matching the
-   protocol hash in the Rust worker. Only stage the pinned release.
+   and their owners. Check both Ladybird revisions with `build-engine`
+   and `build-engine --previous`. A change to the Hub protocol requires
+   reviewing both IPC files, updating the Ladybird adapter and matching
+   the protocol hash in the Rust worker. For Chromium, check the CEF
+   revision and adapter protocol against the backend registry. Only
+   stage the pinned versions.
 2. Set `OLO_LADYBIRD_SRC` to the absolute path of the pinned
    `build-engine` checkout, including Git metadata, vcpkg, the WebRTC
    archive and the native build. The default is `$OLO_RELEASE_WORK/ladybird`.
    Keep it unchanged during publication. The release VM and the Fedora
    build container mount the checkout read only. The builder checks
-   all three source trees and the revision and Hub protocol in the
-   adapter, UI, worker and package tool.
+   Ladybird, vcpkg and the patched WebRTC sources. Staging checks the
+   engine pins in the UI, workers and package tool.
+   Build Chromium and the extra decoders with the commands above. The
+   publisher looks for the results in `$OLO_RELEASE_WORK/chromium` and
+   `$OLO_RELEASE_WORK/codecs`. Set `OLO_BROWSER_CHROMIUM` and
+   `OLO_BROWSER_CODECS` to use other absolute paths. The publisher
+   mounts them read-only and checks their records before signing.
+   A missing component stops the release. Review the redistribution
+   terms and notices for both engines and the decoders.
 3. `tools/publish-release.sh` calls `tools/browser/release-engine` for
    the workspace build. It generates an Ed25519 key for this release in
    the container's private tmpfs. Build scripts running as the same user
@@ -1140,7 +1401,7 @@ Name both people in the release record before offering a build.
    signs the exact bytes of `Browser.json` and writes a detached 64 byte
    `Browser.sig`. The script removes the private key before running
    `olo-browser-package verify` and also cleans up on failure. Replacing
-   that engine later requires a new Olo build. The release record in
+   either engine later requires a new Olo build. The release record in
    `publish.log` says when the build created and destroyed its own key.
 4. To use an external signer, provide both `OLO_BROWSER_SIGNING_PUBLIC`
    and `OLO_BROWSER_SIGNATURE`, the path to the detached signature for
@@ -1165,20 +1426,21 @@ newline. Browser uses the Olo version compiled into its own executable
 to find `Versions/DIGEST`. It verifies its running executable as well as
 the signed set. Each open window keeps its original version even when
 an update replaces the desktop executable. The archive has no `Current`
-link and puts the worker only inside the signed set.
+link and keeps both workers inside the signed set.
 
 Older updaters running with umask 0002 create directories with mode
 0775. After checking the receipt and signature, Browser removes group
 write permission from those directories in its own set. It only changes
 directories the user owns and the signed file list requires. The normal
-permission and file checks still run before Browser starts Ladybird.
+permission and file checks still run before Browser starts either worker.
 
 The publish checks install the archive under a temporary home and
 exercise the upgraded Browser on a private desktop. To check another
 installation with a test desktop, run
 `tools/browser/installed-check --prefix PREFIX --pictures DIRECTORY`.
 Add `--https` to visit Example Domain. To roll back, reinstall the
-previous Olo archive with its matching Browser executable and receipt.
+previous Olo archive with its matching Browser executable, receipt and
+signed set. Keep each worker and adapter with its release.
 [Cleanup after an upgrade](HACKING.md#old-browser-engines) keeps the
 previous version and any set still serving an open Browser.
 
@@ -1201,10 +1463,11 @@ package. The check needs a filesystem that supports reflinks. It signs
 two temporary copies with different build records and the same test
 key. It interrupts one update, stops a navigation during the first
 package check and reloads the same address. It switches versions while
-the Start Page is open. As the replacement Hub opens the profile, the check
-commits a pending transaction in the old database. It checks which
-executables ran and reads the same local storage record after the
-upgrade and rollback.
+the Start Page is open. On Ladybird's second visit, the check commits
+a pending transaction as the replacement Hub opens the profile. It
+checks which executables ran and follows each engine's local storage
+record through upgrade and rollback. To require the same engine on
+both sides, pass `--engine ladybird` or `--engine chromium`.
 Repeat with the actual release packages on each target distribution.
 
 ### Evidence for a decision
@@ -1574,8 +1837,15 @@ back to the start of each one. It checks the reported dimensions and
 samples the pixels in Browser's window. Look for neutral bars in the
 8-bit and 12-bit AV1 clips, the landscape in 4K VP9 and the colour
 changes when a seek takes the VP9 clip from 640 × 480 to 320 × 240.
-Add `--h264` to require the system H.264 decoder and exercise the
-854 × 480 MP4 clip too.
+Add `--h264` for H.264 in MP4, `--hevc` for 8-bit and 10-bit HEVC in MP4 and
+`--aac` for two seconds of silent AAC-LC. The Chromium check uses fixed-size AV1 and
+4K VP9 streams and checks the dimensions Chromium reports after
+applying the pixel aspect ratio. For HEVC it also appends a fragment
+through MediaSource and checks the displayed video. For offline checks,
+put Chromium's `bear-320x240-v-2frames_frag-hevc.mp4` in `TMPDIR`.
+The driver checks its hash or downloads the pinned sample if missing.
+Repeat with `--gpu` on a hardware desktop. This requires DMA-BUF
+presentation and checks the Main 10 image in the window and on a canvas.
 
 Each ordinary software decoder can reserve 40 MiB for reference
 pictures and 16 MiB for output pictures. Browser admits at most
@@ -1588,7 +1858,8 @@ allocations. FFmpeg's other software decoders must accept a custom
 picture allocator. Browser builds the code that installs the allocator
 against the headers for each supported libavcodec version. It checks
 both the libavcodec and libavutil versions before accessing those
-fields. The engine bundles no H.264 or HEVC decoder.
+fields. Without the extra codec component, Ladybird looks for H.264
+and HEVC decoders in the system libavcodec.
 
 The display queue holds two frames per stream. The output pool
 has five slots so a seek can decode the pictures on either side of
@@ -1771,13 +2042,13 @@ tools/browser/policy-check
 
 With `--packages`, the update check runs [runtime-check](../tools/browser/runtime-check).
 The loader must resolve each executable and library in both copies.
-An update missing the Hub and a copy with a file from the previous
-build must both leave the original version active. The check then
-switches versions with a window open. It follows the same local storage
-record through the switch and back. Read `run.json` in the output
-directory for the two activation times. The previous set is active
-at the end of the check. The next command activates the candidate
-for the page and process checks.
+Removing either engine's helper or mixing files from two builds must
+leave the original version active. The check switches versions with a
+window open. An engine new to the second set starts with empty storage.
+Rolling back must recover the first engine's record. Read `run.json`
+in the output directory for activation times and visits by engine. The
+previous set is active at the end. The next command activates the
+candidate for the page and process checks.
 
 [The installed page check](../tools/browser/installed-check) opens
 a local file in Browser. It checks the pixels from 1× through 2× in

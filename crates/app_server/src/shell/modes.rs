@@ -74,7 +74,9 @@ impl<B: Backend + 'static> AnvilState<B> {
         let outputs = vec![output.name()];
         let shown = vec![output.clone()];
         if ws == showing && mode == WindowingMode::AutoTiling {
-            let windows: Vec<WindowElement> = shown.iter().flat_map(|o| self.windows_on(o)).collect();
+            let mut windows = self.windows_on(&output);
+            // A minimized window can join the tiles before Auto is undone.
+            windows.extend(self.parked.0.borrow().iter().filter(|w| w.meta().minimized.get() && self.shown_on(w).as_ref() == Some(&output)).cloned());
             self.remember_arrangement(&windows, "Auto-Tiling");
             self.auto_turned_on(ws, outputs.clone(), was);
         }

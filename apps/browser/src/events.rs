@@ -14,7 +14,7 @@ use olo_kit::{
     point, px, size,
     words::tr,
 };
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 impl Browser {
     // `run` is the engine run that sent the event. Its tokens and request numbers mean
@@ -72,8 +72,9 @@ impl Browser {
                 cx.invalidate();
             }
             Change::AppAskUserForDownloadPath { request_id, file } => {
-                let name =
-                    Path::new(&file).file_name().and_then(|p| p.to_str()).map(session::clean_title).filter(|s| !s.is_empty() && !s.starts_with('.')).unwrap_or_else(|| tr("Download").to_owned());
+                // The title limit could cut off the file's extension.
+                let name = crate::downloads::file_name(&file).replace('\\', "_");
+                let name = if name.is_empty() || name.starts_with('.') || name.len() > 255 { tr("Download").to_owned() } else { name };
                 cx.work(
                     || olo_xdg::user_dir("DOWNLOAD").unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join("Downloads")),
                     move |folder| Msg::ChooseDownload(run, request_id, name, folder),
@@ -343,6 +344,7 @@ impl Browser {
         tab.awaiting.clear();
         tab.state.loading = false;
         tab.transition = None;
+        tab.last_frame = None;
         tab.error = Some(PageError::Gpu);
         tab.sync_inspector_reload();
         if self.selected == i {
@@ -407,7 +409,27 @@ impl Browser {
             | Change::ViewDismissPasskeyPrompt => {
                 return self.passkey_event(i, change, cx);
             }
-            Change::FilePicker { request, origin, multiple, accepts } => return self.choose_files(i, request, origin, multiple, accepts, cx),
+            Change::FilePicker { request, origin, multiple, accepts, directory } => {
+                use crate::upload::Picker;
+                let picker = if directory {
+                    Picker::Folder
+                } else if multiple {
+                    Picker::Multiple
+                } else {
+                    Picker::Single
+                };
+                return self.choose_files(i, request, origin, picker, accepts, cx);
+            }
+            Change::FilePickerClosed { request } => return self.picker_closed(id, request, cx),
+            Change::FileUploadFailed { document, issue } if active && self.tabs[i].state.document_serial == document => {
+                self.status = match issue.as_str() {
+                    "space" => tr("Browser needs more disk space to prepare these files."),
+                    "name" => tr("This folder is too large or has unsupported file names."),
+                    _ => tr("Browser couldn’t open the selected files."),
+                }
+                .into();
+                cx.invalidate();
+            }
             Change::ViewOfferLogin { origin, username, password } if active => {
                 return self.offer_login(origin, username, password, cx);
             }

@@ -1,0 +1,36 @@
+#!/usr/bin/python3 -I
+"""Check CEF texture copies on a DRM render node using the objects from build-chromium."""
+
+import argparse
+import os
+from pathlib import Path
+import shlex
+import socket
+import subprocess
+import tempfile
+
+here = Path(__file__).resolve().parent
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--work", type=Path, default=Path(os.environ.get("OLO_CHROMIUM_WORK", here.parents[1] / "target/chromium")))
+parser.add_argument("--node", type=Path, default=Path("/dev/dri/renderD128"))
+args = parser.parse_args()
+work = args.work.resolve()
+obj, sdk = work / "obj", work / "cef"
+objects = [obj / "Gpu.o", obj / "GpuFrames.o", obj / "libcef_dll_wrapper.a", sdk / "Release/libcef.so"]
+if not all(path.is_file() for path in objects):
+    parser.error(f"Run build-chromium with OLO_CHROMIUM_WORK={work} first")
+if not args.node.is_char_device():
+    parser.error(f"Expected a DRM render node at {args.node}")
+
+flags = subprocess.check_output(["pkg-config", "--cflags", "--libs", "libdrm", "gbm", "egl", "glesv2"], text=True)
+with tempfile.TemporaryDirectory(dir=work) as tmp, socket.socket(socket.AF_UNIX) as private:
+    test = Path(tmp) / "chromium-gpu"
+    subprocess.run([*shlex.split(os.environ.get("CXX", "c++")), "-std=c++20", "-DNDEBUG", "-DCEF_USE_SANDBOX",
+                    "-pthread", "-I", sdk, "-I", here / "adapter", here / "chromium-gpu-fixture.cpp",
+                    *objects, *shlex.split(flags), f"-Wl,-rpath,{sdk}/Release", "-ldl", "-o", test],
+                   env=dict(os.environ, TMPDIR=tmp), check=True, timeout=120)
+    # The selector needs a display socket. No browser or Wayland client runs.
+    private.bind(str(Path(tmp) / "fixture"))
+    env = dict(os.environ, WAYLAND_DISPLAY="fixture", XDG_RUNTIME_DIR=tmp)
+    env.pop("WAYLAND_SOCKET", None)
+    subprocess.run([test, args.node], env=env, check=True, timeout=30)

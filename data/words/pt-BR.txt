@@ -33908,6 +33908,9 @@ Os espaços de trabalho e as páginas acompanham os dedos.
 Fingers to the right bring in the next workspace and go forward.
 Os dedos para a direita trazem o próximo espaço de trabalho e avançam.
 
+A selected file changed. Choose the files again.
+Um arquivo selecionado mudou. Escolha os arquivos novamente.
+
 About Browser
 Sobre o Browser
 
@@ -33955,6 +33958,9 @@ Permitido uma vez
 
 Ask to save or update passwords
 Perguntar se quero salvar ou atualizar senhas
+
+Ask when Browser opens
+Perguntar ao abrir o Browser
 
 Audio
 Áudio
@@ -34004,8 +34010,8 @@ Browser (privado)
 Browser Task Manager
 Gerenciador de tarefas do Browser
 
-Browser and Ladybird update together.
-O Browser e o Ladybird são atualizados juntos.
+Browser and {} update together.
+O Browser e o {} são atualizados juntos.
 
 Browser and services
 Browser e serviços
@@ -34049,6 +34055,9 @@ Não foi possível encontrar “{}”
 Browser couldn’t clear all site data.
 O Browser não conseguiu limpar todos os dados do site.
 
+Browser couldn’t find {}. Choose another engine in Browser Preferences, then restart Browser.
+O Browser não encontrou o {}. Escolha outro mecanismo nas preferências do Browser e reinicie o aplicativo.
+
 Browser couldn’t open the selected files.
 O Browser não conseguiu abrir os arquivos selecionados.
 
@@ -34058,8 +34067,11 @@ O Browser não conseguiu preparar o PDF desta página.
 Browser couldn’t read the document tree.
 O Browser não conseguiu ler a árvore do documento.
 
-Browser couldn’t verify Ladybird. Reinstall Browser, then check again.
-O Browser não conseguiu verificar o Ladybird. Reinstale o Browser e verifique de novo.
+Browser couldn’t save your choice. Try again.
+O Browser não conseguiu salvar sua escolha. Tente novamente.
+
+Browser couldn’t verify {}. Reinstall Browser, then check again.
+O Browser não conseguiu verificar o {}. Reinstale o Browser e verifique de novo.
 
 This Ladybird build lacks GPU support. Update Olo to use Browser.
 Esta versão do Ladybird não tem suporte a GPU. Atualize o Olo para usar o Browser.
@@ -34079,6 +34091,9 @@ O Browser não conseguiu verificar o certificado do site.
 Browser doesn’t trust the issuer of this certificate.
 O Browser não confia no emissor deste certificado.
 
+Browser engine
+Mecanismo do navegador
+
 Browser enforces post-quantum TLS key exchange
 O navegador exige a troca de chaves TLS pós-quântica
 
@@ -34091,6 +34106,9 @@ O Browser está usando a câmera. Clique para desligá-la.
 Browser is using the microphone. Click to stop it.
 O Browser está usando o microfone. Clique para desligá-lo.
 
+Browser needs more disk space to prepare these files.
+Falta espaço em disco para o Browser preparar estes arquivos.
+
 Browser opens only HTML files from this computer.
 O Browser abre apenas arquivos HTML deste computador.
 
@@ -34100,14 +34118,20 @@ Uma política do navegador desativa a troca de chaves TLS pós-quântica
 Browser reloads these pages when you return. If memory runs low, it can free sleeping tabs sooner.
 O Browser recarrega estas páginas quando você volta a elas. Se faltar memória, ele poderá liberar as abas suspensas mais cedo.
 
-Browser sends what you type to this provider only when you choose Search.
-O Browser só envia o que você digita para este provedor quando você escolhe Pesquisar.
+Press Enter to search with this provider. Browser keeps your typing private until you search.
+Pressione Enter para pesquisar com este provedor. O Browser só envia o que você digita quando você pesquisa.
 
 Browser will forget your visits when you close the last private window. Files you save will stay.
 O Browser esquecerá suas visitas ao fechar a última janela privada. Os arquivos salvos permanecerão no computador.
 
+Browser will remember your choice. You can change it in Preferences under Browser.
+O Browser vai lembrar sua escolha. Você pode alterá-la na seção “Browser” das Preferências.
+
 Browser will remove cookies and stored data for this site and its embedded content. You may be signed out.
 O Browser removerá os cookies e os dados salvos do site e do conteúdo incorporado. Talvez seja preciso entrar de novo.
+
+Browser will remove cookies and stored data for this site. You may be signed out.
+O Browser removerá os cookies e os dados salvos deste site. Talvez seja preciso entrar de novo.
 
 Browser will remove your recent pages and history suggestions. Bookmarks will stay.
 O Browser removerá suas páginas recentes e sugestões do histórico. Os favoritos serão mantidos.
@@ -34139,6 +34163,12 @@ Escolher arquivos
 Choose Search to send these words to the search provider.
 Escolha Pesquisar para enviar estas palavras ao provedor de pesquisa.
 
+Choose a browser engine
+Escolha o mecanismo do navegador
+
+Choose a folder with up to {} files.
+Escolha uma pasta com até {} arquivos.
+
 Choose a passkey in Passwords to sign in.
 Escolha uma chave de acesso no Passwords para entrar.
 
@@ -34168,6 +34198,9 @@ Escolha a conta que deseja usar.
 
 Choose up to {} files at a time.
 Escolha até {} arquivos por vez.
+
+Chromium
+Chromium
 
 Clear Data
 Limpar dados
@@ -34210,6 +34243,9 @@ Concluído
 
 Compositor
 Compositor
+
+Compositor GPU
+GPU do compositor
 
 Computed value
 Valor calculado
@@ -34364,6 +34400,9 @@ HTTPS, Mail, Calendário e atualizações (TLS 1.3)
 Handles
 Identificadores
 
+Hardware acceleration
+Aceleração de hardware
+
 Hidden for {} min
 Oculta há {} min
 
@@ -34390,6 +34429,9 @@ Inclui renderizadores compartilhados com outras abas.
 
 Keep Awake
 Manter ativa
+
+Ladybird
+Ladybird
 
 Large Text
 Texto grande
@@ -34631,6 +34673,9 @@ Página protegida
 Put tabs to sleep after
 Suspender abas após
 
+Quit and reopen Browser to switch engines. Each engine keeps its own cookies and site data.
+Para mudar de mecanismo, encerre o Browser e abra-o novamente. Cada mecanismo tem seus próprios cookies e dados de sites.
+
 RSS
 RSS
 
@@ -34730,6 +34775,9 @@ O PDF foi salvo.
 Saved the PDF. Viewer couldn’t open it. {}
 O PDF foi salvo. O Viewer não conseguiu abri-lo. {}
 
+Saving your choice…
+Salvando sua escolha…
+
 Scan the code with your phone or touch your security key.
 Leia o código com o celular ou toque na sua chave de segurança.
 
@@ -34763,8 +34811,14 @@ Com serifa
 Set up Passwords on this computer first.
 Configure o Passwords neste computador primeiro.
 
+Share files from “{}” with {}?
+Compartilhar os arquivos de “{}” com {}?
+
 Share files with {}
 Compartilhar arquivos com {}
+
+Share the files in this folder and its subfolders with {}
+Compartilhar com {} os arquivos desta pasta e das subpastas
 
 Share your location until you stop or leave this page?
 Compartilhar sua localização até você parar ou sair desta página?
@@ -34810,6 +34864,9 @@ Sites sem alterações
 
 Sleep Tab
 Suspender aba
+
+Software rendering
+Renderização por software
 
 Start Page
 Página inicial
@@ -34908,6 +34965,10 @@ A chave de segurança não tem uma chave de acesso para este site.
 The security key rejected that PIN. Try again.
 A chave de segurança rejeitou o PIN. Tente de novo.
 
+The selection contains {n} files. Browser skips hidden files and links.
+one: A seleção contém {n} arquivo. O Browser ignora arquivos ocultos e links simbólicos.
+other: A seleção contém {n} arquivos. O Browser ignora arquivos ocultos e links simbólicos.
+
 These files are no longer downloading.
 O download desses arquivos terminou.
 
@@ -34916,6 +34977,12 @@ Este computador permite até {} por página. Esse é o limite em uso.
 
 This connection is not encrypted.
 Esta conexão não é criptografada.
+
+This copy of Browser doesn’t include {}.
+Esta cópia do Browser não inclui o {}.
+
+This folder has no visible files to share.
+Esta pasta não tem arquivos visíveis para compartilhar.
 
 This library needs a newer version of Browser.
 Esta biblioteca requer uma versão mais recente do Browser.
@@ -34950,8 +35017,8 @@ Ativar para este site
 Turn on Bluetooth to use a phone, or touch your security key.
 Ative o Bluetooth para usar um celular ou toque na chave de segurança.
 
-Type an address above. Choose Search to send words to the web.
-Digite um endereço acima. Escolha Pesquisar para enviar palavras à Web.
+Type an address or search terms above, then press Enter.
+Digite um endereço ou termos de pesquisa acima e pressione Enter.
 
 Under 1 MiB
 Menos de 1 MiB
@@ -35016,6 +35083,9 @@ Aviso
 Web Inspector
 Inspetor da Web
 
+Web Pages
+Páginas da web
+
 Whole browser
 Todo o navegador
 
@@ -35024,6 +35094,9 @@ Você pode perder as alterações feitas nesta página.
 
 You stopped this page.
 Você parou esta página.
+
+{} stopped ({}).
+O {} parou ({}).
 
 {n} nodes
 one: {n} nó

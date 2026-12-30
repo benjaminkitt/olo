@@ -108,7 +108,8 @@ pub struct Tab {
     pub hidden: Option<Instant>,
     pub error: Option<PageError>,
     pub visible_frame: bool,
-    pub bitmap: bool,
+    /// Toggling About hides the surface but keeps the last presentation path.
+    pub last_frame: Option<olo_kit::ExternalMemory>,
     pub generation: u64,
     pub awaiting: VecDeque<(u64, Instant)>,
     pub hung: bool,
@@ -147,7 +148,7 @@ impl Tab {
             hidden: None,
             error: None,
             visible_frame: false,
-            bitmap: false,
+            last_frame: None,
             generation: 0,
             awaiting: VecDeque::new(),
             hung: false,
@@ -177,16 +178,29 @@ impl Tab {
         }
         let entries = self.record.entries.iter().map(|e| crate::HistoryEntry { url: Some(e.url.as_str().to_owned()), x: e.x, y: e.y }).collect();
         let passwords = !profile.private && !profile.agent && *crate::passwords::AVAILABLE;
+        let settings = crate::preferences::options();
         let (reading, at, related, visible) = (self.record.reading.flags(), self.record.at, self.related, self.hidden.is_none());
         // A token means something only to the engine run that gave it.
-        let open = move |run| Action::Open { url, passwords, reading, at, entries, hz, viewport, related: related.filter(|r| r.run == run).map(|r| r.token), visible };
+        let open = move |run| Action::Open {
+            url,
+            passwords,
+            accounts: settings.accounts,
+            save_logins: settings.save_logins,
+            reading,
+            at,
+            entries,
+            hz,
+            viewport,
+            related: related.filter(|r| r.run == run).map(|r| r.token),
+            visible,
+        };
         let result = grant.and_then(|_| profile.open(check, self.id, open));
         match result {
             Ok((run, request)) => {
                 self.open_request = request;
                 self.requested = true;
                 self.run = run;
-                self.bitmap = false;
+                self.last_frame = None;
                 if related.is_none_or(|related| related.run != run) {
                     self.adopting_view = None;
                 }
@@ -498,6 +512,7 @@ impl Tab {
         self.surface = next_id();
         self.requested = false;
         self.open_request = 0;
+        self.last_frame = None;
         self.run = 0;
         self.icon = None;
         self.view = 0;

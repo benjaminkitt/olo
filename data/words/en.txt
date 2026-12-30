@@ -11185,6 +11185,7 @@ Dragging with four fingers is on, so four-finger swipes do nothing.
 Natural swiping
 Workspaces and pages follow your fingers.
 Fingers to the right bring in the next workspace and go forward.
+A selected file changed. Choose the files again.
 About Browser
 About Olo Desktop…
 Add Bookmark
@@ -11201,6 +11202,7 @@ Allow this site to use your microphone for this call?
 Allowed
 Allowed once
 Ask to save or update passwords
+Ask when Browser opens
 Audio
 Autofill
 Autofill Card
@@ -11217,7 +11219,7 @@ Brave Search
 Browser
 Browser (Private)
 Browser Task Manager
-Browser and Ladybird update together.
+Browser and {} update together.
 Browser and services
 Browser saves downloads in your Downloads folder.
 Browser can be moved once its private windows and the windows of its other profiles are closed.
@@ -11232,26 +11234,32 @@ Browser could not display the page bitmap.
 Browser could not open the page.
 “{}” could not be found
 Browser couldn’t clear all site data.
+Browser couldn’t find {}. Choose another engine in Browser Preferences, then restart Browser.
 Browser couldn’t open the selected files.
 Browser couldn’t prepare a PDF of this page.
 Browser couldn’t read the document tree.
-Browser couldn’t verify Ladybird. Reinstall Browser, then check again.
+Browser couldn’t save your choice. Try again.
+Browser couldn’t verify {}. Reinstall Browser, then check again.
 This Ladybird build lacks GPU support. Update Olo to use Browser.
 Browser couldn’t start GPU rendering. Check your graphics driver and reload the page.
 Browser couldn’t display this page on the GPU. Reload the page to try again.
 Browser couldn’t display the video on the GPU. The video returned to its tab.
 Browser couldn’t verify the site’s certificate.
 Browser doesn’t trust the issuer of this certificate.
+Browser engine
 Browser enforces post-quantum TLS key exchange
 Browser is using the camera and microphone. Click to stop both.
 Browser is using the camera. Click to stop it.
 Browser is using the microphone. Click to stop it.
+Browser needs more disk space to prepare these files.
 Browser opens only HTML files from this computer.
 Browser policy disables post-quantum TLS key exchange
 Browser reloads these pages when you return. If memory runs low, it can free sleeping tabs sooner.
-Browser sends what you type to this provider only when you choose Search.
+Press Enter to search with this provider. Browser keeps your typing private until you search.
 Browser will forget your visits when you close the last private window. Files you save will stay.
+Browser will remember your choice. You can change it in Preferences under Browser.
 Browser will remove cookies and stored data for this site and its embedded content. You may be signed out.
+Browser will remove cookies and stored data for this site. You may be signed out.
 Browser will remove your recent pages and history suggestions. Bookmarks will stay.
 CPU (s)
 Camera and microphone in use
@@ -11262,6 +11270,8 @@ Card
 Certificate error
 Choose Files
 Choose Search to send these words to the search provider.
+Choose a browser engine
+Choose a folder with up to {} files.
 Choose a passkey in Passwords to sign in.
 Choose a saved passkey to use on this page.
 Choose a username to fill.
@@ -11272,6 +11282,7 @@ Choose the account that needs a one-time code.
 Choose the account whose password you want to fill.
 Choose the account you want to use.
 Choose up to {} files at a time.
+Chromium
 Clear Data
 Clear Site Data…
 Clear browsing history?
@@ -11286,6 +11297,7 @@ Closing this window will stop this profile’s unfinished downloads.
 Closing Browser now will stop unfinished downloads.
 Complete
 Compositor
+Compositor GPU
 Computed value
 Connect and touch a security key to create the passkey.
 Connect and touch your security key to sign in.
@@ -11337,6 +11349,7 @@ Get Code
 HTTPS connection
 HTTPS, Mail, Calendar & Updates (TLS 1.3)
 Handles
+Hardware acceleration
 Hidden for {} min
 Hidden for {} s
 High resolution · 256 MiB
@@ -11346,6 +11359,7 @@ Image decoder
 Inactive Tabs
 Includes renderers shared with other tabs.
 Keep Awake
+Ladybird
 Large Text
 Last hour
 Leave Page
@@ -11426,6 +11440,7 @@ Private Window
 Property
 Protected page
 Put tabs to sleep after
+Quit and reopen Browser to switch engines. Each engine keeps its own cookies and site data.
 RSS
 RSS counts shared pages in every process.
 Read the clipboard?
@@ -11459,6 +11474,7 @@ Save the login for “{}” in Passwords?
 Saved password
 Saved the PDF.
 Saved the PDF. Viewer couldn’t open it. {}
+Saving your choice…
 Scan the code with your phone or touch your security key.
 Screen sharing
 Search provider
@@ -11470,7 +11486,9 @@ Sending the document…
 Sent job {} to {}.
 Serif
 Set up Passwords on this computer first.
+Share files from “{}” with {}?
 Share files with {}
+Share the files in this folder and its subfolders with {}
 Share your location until you stop or leave this page?
 Shared bitmap
 Sharing a screen
@@ -11486,6 +11504,7 @@ Sign In with Passkey ({})
 Site Permissions
 Sites left as they are
 Sleep Tab
+Software rendering
 Start Page
 Stop Capture
 Stop Downloads
@@ -11518,9 +11537,12 @@ The process showing this page stopped.
 The security key has blocked PIN entry.
 The security key has no passkey for this site.
 The security key rejected that PIN. Try again.
+The selection contains {n} files. Browser skips hidden files and links.
 These files are no longer downloading.
 This computer allows {} per page, so that is the limit.
 This connection is not encrypted.
+This copy of Browser doesn’t include {}.
+This folder has no visible files to share.
 This library needs a newer version of Browser.
 This page ran out of memory.
 This phone cannot complete the request.
@@ -11532,7 +11554,7 @@ Transferring data
 Turn Off for This Site
 Turn On for This Site
 Turn on Bluetooth to use a phone, or touch your security key.
-Type an address above. Choose Search to send words to the web.
+Type an address or search terms above, then press Enter.
 Under 1 MiB
 Unlock Passwords to check whether you already saved this login.
 Unlock Passwords to see your accounts for this site.
@@ -11554,9 +11576,11 @@ Wait
 Waiting for the page
 Warning
 Web Inspector
+Web Pages
 Whole browser
 You may lose changes you made on this page.
 You stopped this page.
+{} stopped ({}).
 {n} nodes
 {n} requests blocked
 {n} tabs

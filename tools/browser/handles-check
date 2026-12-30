@@ -1,0 +1,96 @@
+#!/usr/bin/python3
+"""Check Chromium's read-only file and folder handles on a disposable desktop."""
+
+import json
+from pathlib import Path
+import runpy
+import socket
+
+upload = runpy.run_path(Path(__file__).with_name("upload-check"))
+backend = upload["backend"]
+until = upload["until"]
+page = (upload["fixtures"] / "handles.html").read_bytes()
+
+
+class Handles(upload["Reports"]):
+    def do_GET(self):
+        if self.path in ("/", "/private"):
+            return self.send(page)
+        self.send_error(404)
+
+
+def exercise(desk, site):
+    folder, env = upload["documents"](desk)
+    # TMPDIR can be a cache directory. Chromium should receive copies in
+    # a separate working folder and keep its local-access exclusions.
+    cache = folder.parent / ".cache"
+    cache.mkdir(exist_ok=True)
+    env.setdefault("TMPDIR", str(cache))
+    report = "June report.txt"
+    files = {report: "Crescent", "Ridge notes.txt": "Pine"}
+    for name, text in files.items():
+        (folder / name).write_text(text)
+    (folder / "Archive.bin").write_bytes(b"Unrequested")
+    url = upload["origin"](site)
+    window = desk.launch("--engine", "chromium", url, env=env)
+    desk.wait_title("Open reports", 45)
+    until(lambda: desk.control("Reload"))
+    worker = backend["check_worker"](desk, window["pid"], "chromium")
+    scratch = Path("/proc", str(worker), "cwd").resolve(strict=True)
+    document = until(lambda: next((n for n in desk.nodes() if n["role"] == "Document"), None))
+
+    def click():
+        # Each permission request starts with a fresh user gesture.
+        desk.point(round(document["x"]) + 80, round(document["y"]) + 60)
+
+    def received():
+        return json.loads(until(lambda: site.received, 45).pop())
+
+    click()
+    upload["select"](desk, multiple=True)
+    desk.point(499, 387)
+    desk.wait_title("Read reports")
+    (folder / report).write_text("Changed on disk")
+    click()
+    desk.wait_title("Open folder")
+    assert sorted(received()) == sorted([name, text] for name, text in files.items())
+    print("Both handles read the original reports. Chromium blocked writing and sharing the first handle.")
+
+    survey, entries = upload["survey_folder"](folder, report)
+    blocked = survey / "notes.url"
+    blocked.write_text("A file name Chromium rejects in a directory handle")
+    click()
+    desk.point(*upload["folder_confirmation"](desk))
+    desk.wait_title("Open safe folder")
+    until(lambda: not any(scratch.glob(f"upload-*/{survey.name}/**/*.txt")) and
+          not any(scratch.glob(f"upload-*/{survey.name}/notes.url")))
+    assert blocked.is_file() and any(scratch.glob(f"upload-*/*/{report}"))
+    blocked.unlink()
+    print("The rejected folder left no file copies. The original and the earlier selection survived.")
+    click()
+    desk.point(*upload["folder_confirmation"](desk))
+    desk.wait_title("Read folder")
+    click()
+    desk.wait_title("Try saving")
+    assert sorted(received()) == sorted([f"{survey.name}/{name}", text] for name, text in entries.items())
+    assert not (survey / "extra.txt").exists()
+    click()
+    desk.wait_title("Try writing")
+    click()
+    desk.wait_title("Writes denied")
+    assert len(desk.windows()) == 1 and (folder / report).read_text() == "Changed on disk"
+    print("The folder exposed only visible files. Save and write requests opened no panel.")
+    backend["cache"]["close"](desk)
+
+    desk.launch("--engine", "chromium", "--private", url + "/private", env=env)
+    result = received()
+    assert result == "Private storage works" and not desk.ask(tree=True), result
+    backend["cache"]["close"](desk)
+    print("Private windows hid all three local pickers and kept the site's own storage separate.")
+
+
+if __name__ == "__main__":
+    socket.setdefaulttimeout(10)
+    with backend["cache"]["origins"](1, Handles) as (site,), backend["desktop"]["private"]() as desk:
+        site.received = []
+        exercise(desk, site)

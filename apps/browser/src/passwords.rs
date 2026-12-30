@@ -102,6 +102,13 @@ impl Field {
     pub fn passkeys(&self) -> bool {
         self.info.webauthn && matches!(self.purpose, USERNAME | PASSWORD)
     }
+    pub fn update_passkey_anchor(&mut self, next: &Self) -> bool {
+        self.info.x = next.info.x;
+        self.info.y = next.info.y;
+        self.info.width = next.info.width;
+        self.info.height = next.info.height;
+        self == next
+    }
     fn shown(&self, name: &str) -> bool {
         !name.is_empty() && self.info.shown.iter().any(|n| n.trim().eq_ignore_ascii_case(name.trim()))
     }
@@ -414,7 +421,11 @@ impl Browser {
         }
         if i == self.selected {
             self.close_suggestions(cx);
-            self.passkey_field_changed(field.as_ref(), cx);
+            if self.passkey_field_changed(field.as_ref(), cx) {
+                self.tabs[i].login.field = field;
+                self.show_suggestions(cx);
+                return;
+            }
         }
         let tab = &mut self.tabs[i];
         tab.login.forget_field();
@@ -449,6 +460,9 @@ impl Browser {
             && !self.profile.agent
             && !self.profile.private
             && !self.editing
+            // Address can return focus to the old field while the next
+            // page is loading. Discard both lookups and pending replies.
+            && self.tab().pending_url.is_none()
             && !self.finding
             && self.tab().login.field.as_ref().is_some_and(|f| f.origin == self.tab().origin() && (!suggested || f.purpose != UNLABELLED || f.learned(self)))
     }

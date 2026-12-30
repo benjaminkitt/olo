@@ -2,7 +2,7 @@
 
 The compositor library app_server is built on. It began as Smithay 0.7.0
 at upstream's commit 24647fc8d00131eb7f388efed26e35ea316b0018 (Smithay's
-authors, under the MIT licence, [smithay/LICENSE.txt](smithay/LICENSE.txt);
+authors, under the MIT license, [smithay/LICENSE.txt](smithay/LICENSE.txt);
 https://github.com/Smithay/smithay), and is Olo's own now: changed as
 Olo needs, never synced with upstream.
 
@@ -16,10 +16,24 @@ docs aren't here: app_server (`crates/app_server`) is Olo's anvil.
 What Olo changed, so far (see "Every frame on time" in
 [docs/HACKING.md](../docs/HACKING.md)):
 
+- `xdg-output` includes the last partial point in the display size it
+  reports, as `Space` does for layout and input. A display 1372 pixels
+  wide at 3× has 458 addressable points across.
+- Smithay clips opaque regions at the surface edges before combining
+  them. Adjacent rectangles can cover a page together. When a window
+  fades, the page hides the background once, and Pixman keeps the
+  edge pixels’ own alpha when scaling an ARGB page.
+- `OutputDamageTracker` remembers the commit of each visible copy of
+  a surface. A copy one frame behind now repaints when it catches up.
+- `WaylandSurfaceRenderElement::surface_kind` keeps the role assigned
+  in the window’s surface tree. A document that needs color conversion
+  stays below a bundle’s tab tip and off the direct scanout plane.
+- The GLES renderer converts a single-pixel buffer from the color
+  space the client set on its surface, as it does for a texture.
 - A synchronized subsurface's position belongs to its parent. On the
   parent commit, `MultiCache` commits only that position. The other
   pending surface state waits for the child to commit it.
-- A surface that needs colour conversion or group clipping offers no
+- A surface that needs color conversion or group clipping offers no
   buffer for direct scanout. The primary DRM plane can accept even
   `Kind::Unspecified`, which would bypass the renderer.
 
@@ -221,8 +235,8 @@ What Olo changed, so far (see "Every frame on time" in
   the display's texture (HACKING, "Capture"). If `damage_output` finds
   damage, `shows_picture` answers false until that tracker has drawn
   again, and it then draws the whole picture.
-- A commit that changes a surface's colours (`SurfaceColor`) damages its
+- A commit that changes a surface's colors (`SurfaceColor`) damages its
   whole buffer, also when it attaches none. Before, the display and its
-  shares kept the old colours until the program next drew. The surface's
-  render element takes its colours from `RendererSurfaceState`, which
+  shares kept the old colors until the program next drew. The surface's
+  render element takes its colors from `RendererSurfaceState`, which
   also keeps the damage.

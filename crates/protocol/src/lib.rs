@@ -604,6 +604,11 @@ pub enum Request {
     SetChromeChoice {
         use_installed: bool,
     },
+    /// Save only Browser's engine choice. Browser waits for `Reply::Ok`
+    /// before starting the selected engine.
+    SetBrowserEngine {
+        engine: browser::Engine,
+    },
     /// Keep the machine awake (no display sleep, system sleep, screen
     /// saver or lock) until turned off, or for `minutes`. With `lid`,
     /// closing the lid doesn't sleep either. Not persisted.

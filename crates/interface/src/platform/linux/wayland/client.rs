@@ -146,6 +146,7 @@ pub struct Globals {
     /// `crate::RaiseGroup`); only app_server's direct socket has it.
     pub raise_group: Option<super::raise_group::OloRaiseGroupManagerV1>,
     _key_cancel: Option<key_cancel::OloKeyCancelV1>,
+    _pointer_entry: Option<pointer_entry::OloPointerEntryV1>,
     /// Olo: asked before the session ends (olo-session-end-v1,
     /// `on_session_ending`). Bound, it tells app_server this program
     /// answers; only app_server's direct socket has it.
@@ -186,6 +187,7 @@ impl Globals {
             close_group: globals.bind(&qh, 1..=1, ()).ok(),
             raise_group: globals.bind(&qh, 1..=1, ()).ok(),
             _key_cancel: globals.bind(&qh, 1..=1, ()).ok(),
+            _pointer_entry: globals.bind(&qh, 1..=1, ()).ok(),
             session_end: globals.bind(&qh, 1..=1, ()).ok(),
             registry: Rc::new(globals),
             executor,
@@ -446,11 +448,9 @@ pub(crate) struct WaylandClientState {
     /// Olo: what the scroll going on comes from (fingers, their glide).
     scroll_kind: crate::ScrollKind,
     pub mouse_location: Option<Point<Pixels>>,
-    /// Where the pointer came into a window, until its first move after:
-    /// a move to the very place it came in is app_server saying it was
-    /// brought there, not that the window appeared under it
-    /// (`PlatformInput::PointerArrived`).
-    pub entered_at: Option<Point<Pixels>>,
+    /// Only a matching wl_pointer.enter can arm the guard. A compositor
+    /// without this event accepts a click as soon as the window opens.
+    stationary_entry: Option<(ObjectId, u32)>,
     continuous_scroll_delta: Option<Point<Pixels>>,
     /// A wheel's notches this pointer frame.
     discrete_scroll_delta: Option<Point<f32>>,
@@ -1429,7 +1429,7 @@ impl WaylandClient {
             axis_source: AxisSource::Wheel,
             scroll_kind: crate::ScrollKind::Wheel,
             mouse_location: None,
-            entered_at: None,
+            stationary_entry: None,
             continuous_scroll_delta: None,
             discrete_scroll_delta: None,
             vertical_modifier: -1.0,
@@ -2867,6 +2867,25 @@ fn linux_button(button: u32) -> Option<MouseButton> {
     })
 }
 
+#[allow(non_upper_case_globals, non_camel_case_types, unused_imports, dead_code, missing_docs, clippy::all)]
+mod pointer_entry {
+    use wayland_client::{self, protocol::*};
+    pub mod __interfaces {
+        use wayland_client::{backend as wayland_backend, protocol::__interfaces::*};
+        wayland_scanner::generate_interfaces!("protocols/olo-pointer-entry-v1.xml");
+    }
+    use self::__interfaces::*;
+    wayland_scanner::generate_client_code!("protocols/olo-pointer-entry-v1.xml");
+    pub(super) use olo_pointer_entry_v1::{Event, OloPointerEntryV1};
+}
+
+impl Dispatch<pointer_entry::OloPointerEntryV1, ()> for WaylandClientStatePtr {
+    fn event(this: &mut Self, _: &pointer_entry::OloPointerEntryV1, event: pointer_entry::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+        let pointer_entry::Event::Stationary { surface, serial } = event;
+        this.get_client().borrow_mut().stationary_entry = Some((surface.id(), serial));
+    }
+}
+
 impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
     fn event(this: &mut Self, wl_pointer: &wl_pointer::WlPointer, event: wl_pointer::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
         let mut client = this.get_client();
@@ -2876,7 +2895,7 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
             wl_pointer::Event::Enter { serial, surface, surface_x, surface_y, .. } => {
                 state.serial_tracker.update(SerialKind::MouseEnter, serial);
                 state.mouse_location = Some(point(px(surface_x as f32), px(surface_y as f32)));
-                state.entered_at = state.mouse_location;
+                let stationary = state.stationary_entry.take() == Some((surface.id(), serial));
                 state.button_pressed = None;
 
                 if let Some(window) = get_window(&mut state, &surface.id()) {
@@ -2900,7 +2919,8 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                     // the cursor follow from now, not from its first move
                     // (a window opened or brought forward under a still
                     // pointer: Olo's app_server enters it as it shows).
-                    let moved = PlatformInput::MouseMove(MouseMoveEvent { position: point(px(surface_x as f32), px(surface_y as f32)), pressed_button: None, modifiers: state.modifiers });
+                    let event = MouseMoveEvent { position: point(px(surface_x as f32), px(surface_y as f32)), pressed_button: None, modifiers: state.modifiers };
+                    let moved = if stationary { PlatformInput::MouseMove(event) } else { PlatformInput::PointerArrived(event) };
                     drop(state);
                     window.set_hovered(true);
                     window.handle_input(moved);
@@ -2911,7 +2931,6 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                     let input = PlatformInput::MouseExited(MouseExitEvent { position: state.mouse_location.unwrap(), pressed_button: state.button_pressed, modifiers: state.modifiers });
                     state.mouse_focused_window = None;
                     state.mouse_location = None;
-                    state.entered_at = None;
                     state.button_pressed = None;
 
                     drop(state);
@@ -2924,10 +2943,6 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                     return;
                 }
                 state.mouse_location = Some(point(px(surface_x as f32), px(surface_y as f32)));
-                // (The first move after coming in, to the very place it
-                // came in: app_server's word that the pointer was brought
-                // here, not the window appearing under it.)
-                let arrived = state.entered_at.take() == state.mouse_location;
                 // app_server moves the pointer with the pen. The tablet
                 // frame carries the same point and its pressure together.
                 if state.button_pressed.is_none() && state.pens.values().any(|pen| pen.down) {
@@ -2939,14 +2954,13 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                         state.enter_token = None;
                     }
                     let event = MouseMoveEvent { position: state.mouse_location.unwrap(), pressed_button: state.button_pressed, modifiers: state.modifiers };
-                    let input = if arrived { PlatformInput::PointerArrived(event) } else { PlatformInput::MouseMove(event) };
+                    let input = PlatformInput::MouseMove(event);
                     drop(state);
                     window.handle_input(input);
                 }
             }
             wl_pointer::Event::Button { serial, button, state: WEnum::Value(button_state), .. } => {
                 state.serial_tracker.button(button_state, serial);
-                state.entered_at = None;
                 let button = linux_button(button);
                 let Some(button) = button else { return };
                 if state.mouse_focused_window.is_none() {

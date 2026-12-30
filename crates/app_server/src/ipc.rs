@@ -20,7 +20,7 @@ use smithay::utils::IsAlive;
 use tracing::{debug, info, warn};
 
 use crate::{
-    desktop::UnreadTarget,
+    desktop::{UnreadTarget, settings_writer::Choice},
     state::{AnvilState, Backend},
 };
 
@@ -351,9 +351,12 @@ pub enum Frameish {
 /// The first two windows (in the order asked) of `asked` (each with the
 /// frame it is in) that would put one frame in two places: the same
 /// window twice, or two tabs of one group.
-pub fn asked_twice(asked: &[(Frameish, u64)]) -> Option<(u64, u64)> {
+pub fn asked_twice<T: std::borrow::Borrow<(Frameish, u64)>>(asked: impl IntoIterator<Item = T>) -> Option<(u64, u64)> {
     let mut seen = std::collections::HashMap::new();
-    asked.iter().find_map(|&(frame, id)| seen.insert(frame, id).map(|first| (first, id)))
+    asked.into_iter().find_map(|entry| {
+        let &(frame, id) = entry.borrow();
+        seen.insert(frame, id).map(|first| (first, id))
+    })
 }
 
 /// Something a synthetic event puts down and a later one lets go: a key,
@@ -1215,23 +1218,14 @@ impl<B: Backend + 'static> AnvilState<B> {
             },
             Request::UsableAreas => Reply::UsableAreas { areas: self.usable_areas() },
             Request::Arrange { windows } => {
-                // (Each frame once: a window asked for twice was settled
-                // against its own copy, at a cost that grew with the copies,
-                // and counted as two placed (Astra's review, 2026-11-28);
-                // two tabs of one group are one frame, which went where the
-                // last of them said, both "placed".)
-                // (Each window's group looked up once, from one list of the
-                // windows: by id each, the whole list was made again for
-                // every placement asked: Astra's review, 2026-11-29.)
-                let group_of: std::collections::HashMap<u64, u64> = self.all_windows().iter().filter_map(|w| Some((w.id(), self.groups.number_of(w)?))).collect();
-                let frames: Vec<(Frameish, u64)> = windows
-                    .iter()
-                    .map(|p| match group_of.get(&p.id) {
-                        Some(&group) => (Frameish::Group(group), p.id),
-                        None => (Frameish::Window(p.id), p.id),
-                    })
-                    .collect();
-                if let Some((first, again)) = asked_twice(&frames) {
+                // Index the tabs once. Stop at the first pair that would
+                // put a single frame in two places.
+                let group_of: std::collections::HashMap<_, _> = self.groups.tab_groups().collect();
+                let frames = windows.iter().map(|p| match group_of.get(&p.id) {
+                    Some(&group) => (Frameish::Group(group), p.id),
+                    None => (Frameish::Window(p.id), p.id),
+                });
+                if let Some((first, again)) = asked_twice(frames) {
                     let message = if first == again {
                         format!("window {again} is asked for more than once: nothing was moved")
                     } else {
@@ -1612,7 +1606,8 @@ impl<B: Backend + 'static> AnvilState<B> {
                 self.set_settings(settings);
                 Reply::Ok
             }
-            Request::SetChromeChoice { use_installed } => return self.set_chrome_choice(use_installed, conn),
+            Request::SetChromeChoice { use_installed } => return self.save_choice(Choice::Chrome(use_installed), conn),
+            Request::SetBrowserEngine { engine } => return self.save_choice(Choice::BrowserEngine(engine), conn),
             Request::SetPowerMode { mode } => match self.select_power_mode(mode) {
                 Ok(()) => Reply::Ok,
                 Err(message) => Reply::Error { message },

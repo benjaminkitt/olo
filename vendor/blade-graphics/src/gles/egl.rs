@@ -3,7 +3,7 @@ use std::{
     ffi,
     os::raw,
     ptr,
-    sync::{Mutex, MutexGuard},
+    sync::{Mutex, MutexGuard, mpsc},
 };
 
 const EGL_CONTEXT_FLAGS_KHR: i32 = 0x30FC;
@@ -129,10 +129,12 @@ pub struct PlatformSurface {
 pub(super) struct ContextInner {
     glow: glow::Context,
     egl: EglContext,
+    retired: mpsc::Receiver<glow::Fence>,
 }
 
 pub struct PlatformContext {
     inner: Mutex<ContextInner>,
+    retire: mpsc::Sender<glow::Fence>,
 }
 
 pub struct ContextLock<'a> {
@@ -246,11 +248,14 @@ impl super::Context {
             egl_context.load_functions(&desc);
         egl_context.unmake_current();
 
+        let (retire, retired) = mpsc::channel();
         Ok(Self {
             platform: PlatformContext {
+                retire,
                 inner: Mutex::new(ContextInner {
                     glow,
                     egl: egl_context,
+                    retired,
                 }),
             },
             capabilities,
@@ -481,11 +486,23 @@ impl super::Context {
     pub(super) fn lock(&self) -> ContextLock {
         let inner = self.platform.inner.lock().unwrap();
         inner.egl.make_current();
-        ContextLock { guard: inner }
+        let gl = ContextLock { guard: inner };
+        for fence in gl.guard.retired.try_iter() {
+            // Each submission contributes its handle once, to its own context.
+            unsafe { gl.delete_sync(fence) };
+        }
+        gl
     }
 }
 
 impl PlatformContext {
+    pub(super) fn fence(&self, raw: glow::Fence) -> super::Fence {
+        super::Fence {
+            raw,
+            retire: self.retire.clone(),
+        }
+    }
+
     pub(super) fn present(&self, frame: PlatformFrame) {
         let sc = frame.swapchain;
         let inner = self.inner.lock().unwrap();

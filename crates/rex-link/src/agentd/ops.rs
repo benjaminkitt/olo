@@ -5132,7 +5132,12 @@ impl Service {
         }
 
         let (rex, to) = (&self.rex, &entry);
-        let write = |data: String| async move { rex.write(&to.session_id, &to.block_id, &data).await.map_err(|e| e.to_string()) };
+        let write = |data: String| async move {
+            let pending = self.pending_key(&to.id)?;
+            rex.write(&to.session_id, &to.block_id, &data).await.map_err(|e| e.to_string())?;
+            self.accepted_key(&to.id, pending);
+            Ok::<(), String>(())
+        };
         let mut total = 0usize;
         let mut slept_before_enter = false;
         let mut out_before_writes = self.out_seq(&entry.id);
@@ -5208,7 +5213,12 @@ impl Service {
             // where the server has no such word.)
             if let Some(press) = spec.post_presses.get(i).and_then(Option::as_ref) {
                 let event = |action: &str| json!({ "session_id": entry.session_id, "block_id": entry.block_id, "event": { "type": "key", "payload": { "key": press.key, "mods": press.mods, "action": action } } });
+                let pending = match self.pending_key(&entry.id) {
+                    Ok(key) => key,
+                    Err(e) => return err(e, 1),
+                };
                 if self.rex.call("block.event", event("press")).await.is_ok() {
+                    self.accepted_key(&entry.id, pending);
                     let _ = self.rex.call("block.event", event("release")).await;
                     total += 1;
                     continue;
@@ -5619,14 +5629,14 @@ impl Service {
             struct NavigatingGuard<'a> {
                 service: &'a Service,
                 id: &'a str,
+                number: u64,
             }
             impl Drop for NavigatingGuard<'_> {
                 fn drop(&mut self) {
-                    self.service.set_navigating(self.id, false);
+                    self.service.expect_arrow(self.id, self.number, None, false);
                 }
             }
-            self.set_navigating(&entry.id, true);
-            let _nav_guard = NavigatingGuard { service: self, id: &entry.id };
+            let _nav_guard = NavigatingGuard { service: self, id: &entry.id, number: standing_box.number };
             let mut last_out = self.out_seq(&entry.id);
             let mut last_sgen = self.stream_gen(&entry.id);
             // Where the mark began, and how many arrows it is to its choice:
@@ -5724,6 +5734,10 @@ impl Service {
                         }
                     }
                 }
+                let gate = match self.list_key(&entry.id, spec.by_list).await {
+                    Ok(gate) => gate,
+                    Err(e) => return err(e, 1),
+                };
                 if !grant_holds(&verified_ap) {
                     return err(
                         if spec.by_list {
@@ -5735,9 +5749,14 @@ impl Service {
                     );
                 }
                 let out_before_arrow = self.out_seq(&entry.id);
+                let next = start + dir * ((step as isize).max(best_along) + 1);
+                if !self.expect_arrow(&entry.id, standing_box.number, Some(next as usize), spec.by_list) {
+                    return err("the approval changed before the next arrow. Nothing more was pressed".into(), 1);
+                }
                 if let Err(e) = write(if delta > 0 { "\x1b[B" } else { "\x1b[A" }).await {
                     return err(format!("failed to navigate approval dialog: {e}"), 1);
                 }
+                drop(gate);
                 step += 1;
                 if step < todo {
                     // (The next look once the agent has drawn what the arrow did:
@@ -5902,6 +5921,10 @@ impl Service {
         if spec.by_list {
             let _ = self.leave_of(&entry.id);
         }
+        let gate = match self.list_key(&entry.id, spec.by_list).await {
+            Ok(gate) => gate,
+            Err(e) => return err(e, 1),
+        };
         let (standing_num, answer_event_gen) = {
             let mut st = self.lock();
             if entry.cli.is_agent() && st.live.get(&entry.id).is_some_and(|l| l.survey_active_locked()) {
@@ -5949,6 +5972,7 @@ impl Service {
         if let Err(e) = write("\r").await {
             return err(format!("failed to confirm approval dialog: {e}"), 1);
         }
+        drop(gate);
 
         // Wait up to 2s for the box to dismiss or change via per-child
         // `output_notify` + `state_notify` + single expiry timer (zero 100ms

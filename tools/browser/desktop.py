@@ -413,7 +413,7 @@ printf '%s\\n' "$@" > "${0%/*}/asked.part" && mv "${0%/*}/asked.part" "${0%/*}/a
 
 
 @contextmanager
-def private(size="1280x800", *flags):
+def private(size="1280x800", *flags, first_run=False):
     saved = os.environ.copy()
     try:
         with tempfile.TemporaryDirectory(prefix="bt", dir=saved["TMPDIR"]) as root:
@@ -423,6 +423,14 @@ def private(size="1280x800", *flags):
             desk = Desktop("br")
             desk.command("start", size, "--light", *flags, *([] if "--scale" in flags else ["--scale", "1"]))
             try:
+                # Most drivers need a page to open immediately. Leave an
+                # existing selection alone, including one in TSESSION_SETTINGS.
+                if not first_run:
+                    settings = desk.ipc("get_settings")["settings"]
+                    if settings["browser"].get("engine") == "ask":
+                        settings["browser"]["engine"] = "ladybird"
+                        if desk.ipc("set_settings", settings=settings)["type"] != "ok":
+                            raise RuntimeError("Could not select Ladybird on the test desktop")
                 yield desk
             finally:
                 desk.command("stop")

@@ -1,25 +1,35 @@
 #!/usr/bin/python3
-"""Play Ladybird's sample videos and inspect the window at the end and after a seek."""
+"""Play local clips in Browser and inspect the video at the end and after seeking."""
 
 import argparse
+from hashlib import sha256
 from http.server import ThreadingHTTPServer
 import os
 from pathlib import Path
 import runpy
+import socket
+import tempfile
 import threading
+from urllib.request import urlopen
 
 here = Path(__file__).resolve().parent
 desktop = runpy.run_path(here / "desktop.py")
-clips = {
+ladybird = {
     "av1_gray_8_bit": ("1920x1080", "1920x1080"),
     "vp9_resize": ("640x480", "320x240"),
     "av1_gray_12_bit": ("1920x1080", "1920x1080"),
     "vp9_4k": ("3840x2160", "3840x2160"),
     "av1_sequence_size_increase": ("640x480", "320x240"),
 }
-page = b"""<!doctype html><title>Ready NAME</title>
-<style>body{margin:0;background:#1a2532}video{width:100%;height:100vh}</style>
-<video muted playsinline src="/FILE"></video>
+# Exercise ordinary 8-bit streams in Chromium. The resize and 12-bit
+# fixtures above check Ladybird's own decoder and picture allocator.
+chromium = {
+    "av1_in_webm": ("854x481", "854x481"),
+    "vp9_4k": ladybird["vp9_4k"],
+}
+video_page = b"""<!doctype html>
+<style>body{margin:0;background:#1a2532}video{display:block;width:100%;height:100vh;object-fit:contain}</style>
+<video muted playsinline></video>
 <script>
 const video = document.querySelector("video");
 function report(step) {
@@ -27,22 +37,156 @@ function report(step) {
 }
 function failed(e) { document.title = "Failed " + (video.error || e).message; }
 video.onerror = failed;
-video.onended = () => report("End");
 document.onclick = () => video.play().catch(failed);
-document.onkeydown = e => {
-    if (e.key !== "s" || e.repeat) return;
-    video.onseeked = () => report("Start");
-    video.currentTime = 0;
+"""
+page = video_page + b"""
+const hevc = "NAME".startsWith("hevc_");
+video.src = "/FILE";
+video.onended = () => {
+    if (hevc) {
+        const {totalVideoFrames, droppedVideoFrames} = video.getVideoPlaybackQuality();
+        if (totalVideoFrames - droppedVideoFrames < 2)
+            return failed(new Error("Fewer than two video frames reached the display"));
+        const duration = "NAME" === "hevc_open_gop" ? 2 : 1;
+        if (Math.abs(video.currentTime - duration) > .1)
+            return failed(new Error("Playback ended at " + video.currentTime));
+        if ("NAME" === "hevc_10bit") {
+            // On Linux a failed XB30 import left a black video and a
+            // black canvas even though all 30 frames were counted.
+            const canvas = document.createElement("canvas");
+            canvas.width = canvas.height = 80;
+            const ctx = canvas.getContext("2d", {willReadFrequently: true});
+            ctx.drawImage(video, 260, 140, 80, 80, 0, 0, 80, 80);
+            const pixels = ctx.getImageData(0, 0, 80, 80).data;
+            let red = 0, blue = 0;
+            for (let i = 0; i < pixels.length; i += 4) {
+                red += pixels[i];
+                blue += pixels[i + 2];
+            }
+            if ((red - blue) / (80 * 80) < 100)
+                return failed(new Error("Missing red model in Main 10 canvas"));
+        }
+    }
+    report("End");
 };
+document.onkeydown = e => {
+    const middle = e.key === "m" && hevc;
+    if ((!middle && e.key !== "s") || e.repeat) return;
+    const target = middle ? ("NAME" === "hevc_open_gop" ? 1 : .5) : 0;
+    video.onseeked = () => {
+        if (hevc && Math.abs(video.currentTime - target) > .05)
+            return failed(new Error("Seek landed at " + video.currentTime));
+        report(middle ? "Middle" : "Start");
+    };
+    video.currentTime = target;
+};
+document.title = "Ready NAME";
+</script>"""
+
+mse_page = video_page + b"""
+async function prepare() {
+    // The fragmented Main clip and the Main 10 clip use these hev1 sample entries.
+    const main = 'video/mp4; codecs="hev1.1.6.L60.90"';
+    for (const type of [main, 'video/mp4; codecs="hev1.2.4.L63.90"']) {
+        if (video.canPlayType(type) !== "probably")
+            throw new Error("canPlayType did not confirm " + type);
+        if (!MediaSource.isTypeSupported(type))
+            throw new Error("MediaSource rejected " + type);
+    }
+    const source = new MediaSource();
+    video.src = URL.createObjectURL(source);
+    await new Promise(resolve => source.onsourceopen = resolve);
+    URL.revokeObjectURL(video.src);
+    const track = source.addSourceBuffer(main);
+    const response = await fetch("/fragment.mp4");
+    if (!response.ok) throw new Error("Fragment HTTP " + response.status);
+    const bytes = await response.arrayBuffer();
+    await new Promise((resolve, reject) => {
+        track.onerror = () => reject(new Error("Could not append the HEVC fragment"));
+        track.onupdateend = resolve;
+        track.appendBuffer(bytes);
+    });
+    source.endOfStream();
+    if (video.readyState < video.HAVE_CURRENT_DATA)
+        await new Promise(resolve => video.onloadeddata = resolve);
+    report("Ready");
+}
+video.onended = () => {
+    const {totalVideoFrames, droppedVideoFrames} = video.getVideoPlaybackQuality();
+    if (totalVideoFrames < 2 || totalVideoFrames === droppedVideoFrames)
+        return failed(new Error("No picture from the two HEVC frames"));
+    if (Math.abs(video.currentTime - 2002 / 30000) > .005)
+        return failed(new Error("Fragment ended at " + video.currentTime));
+    report("End");
+};
+prepare().catch(failed);
+</script>"""
+
+
+def hevc_fragment():
+    path = Path("media/test/data/bear-320x240-v-2frames_frag-hevc.mp4")
+    digest = "a6040eac74ceff8fb3d90295b3c1e2c0c893939619ace650f10330a1fd3ce2f8"
+    root = os.environ.get("OLO_CHROMIUM_SRC")
+    file = Path(root) / path if root else None
+    if not file or not file.is_file():
+        file = Path(os.environ["TMPDIR"]) / path.name
+    if file.is_file():
+        data = file.read_bytes()
+    else:
+        url = f"https://raw.githubusercontent.com/chromium/chromium/158.0.8127.108/{path}"
+        print(f"Downloading {url}", flush=True)
+        with urlopen(url, timeout=20) as response:
+            data = response.read(6182)
+    if sha256(data).hexdigest() != digest:
+        raise SystemExit(f"Wrong SHA-256 for {file}")
+    if not file.exists():
+        with tempfile.TemporaryDirectory(dir=file.parent) as scratch:
+            part = Path(scratch) / path.name
+            part.write_bytes(data)
+            part.replace(file)
+    return data
+
+
+# The silent stereo AAC-LC frame in crates/video/src/trim.rs with a
+# 48 kHz ADTS header. 94 frames of 1,024 samples last 2.005 seconds.
+silence = bytes.fromhex("ff f1 4c 80 01 df fc 20 00 00 00 00 00 0e") * 94
+audio_page = b"""<!doctype html><audio></audio>
+<style>button {position:fixed;inset:0;border:0;background:#274b7c;color:white}</style>
+<button>Play AAC</button>
+<script>
+const audio = document.querySelector("audio");
+let advanced = false;
+function failed(e) { document.title = "Failed " + (audio.error || e).message; }
+audio.onerror = failed;
+audio.ontimeupdate = () => {
+    if (audio.currentTime > 0 && !audio.ended) advanced = true;
+};
+audio.onended = () => {
+    document.title = advanced && Math.abs(audio.currentTime - 2) < 0.1
+        ? "End AAC" : "Failed AAC playback at " + audio.currentTime;
+};
+document.querySelector("button").onclick = () => {
+    audio.src = "/silence.aac";
+    audio.play().catch(failed);
+};
+document.title = "Ready AAC";
 </script>"""
 
 
 class Samples(runpy.run_path(here / "fixture-site")["Site"]):
     def do_GET(self):
+        if self.path == "/mse" and self.server.fragment:
+            return self.send(mse_page)
+        if self.path == "/fragment.mp4" and self.server.fragment:
+            return self.send(self.server.fragment, "video/mp4")
+        if self.path == "/audio":
+            return self.send(audio_page)
+        if self.path == "/silence.aac":
+            return self.send(silence, "audio/aac")
         name = self.path[1:].partition("?")[0]
         clip, _, extension = name.partition(".")
-        if clip in clips:
-            kind = "mp4" if clip == "avc" else "webm"
+        if clip in self.server.clips:
+            kind = "mp4" if clip == "avc" or clip.startswith("hevc_") else "webm"
             if not extension:
                 filename = f"{clip}.{kind}"
                 return self.send(page.replace(b"NAME", clip.encode()).replace(b"FILE", filename.encode()))
@@ -51,10 +195,45 @@ class Samples(runpy.run_path(here / "fixture-site")["Site"]):
         self.send_error(404)
 
 
-def visible(image, name, step):
+def video_pixel(image, area, width, height, x, y):
+    scale = min(area["width"] / width, area["height"] / height)
+    x = area["x"] + area["width"] / 2 + (x - width / 2) * scale
+    y = area["y"] + area["height"] / 2 + (y - height / 2) * scale
+    return image.getpixel((round(x), round(y)))[:3]
+
+
+def visible(image, name, step, area):
+    if name == "mse_hevc":
+        light = video_pixel(image, area, 320, 240, 60, 135)
+        dark = video_pixel(image, area, 320, 240, 195, 140)
+        red, _, blue = video_pixel(image, area, 320, 240, 275, 85)
+        return min(light) > 210 and max(dark) < 35 and blue > red + 30
+    if name == "hevc_open_gop":
+        # The square test chart has a moving color strip near its bottom.
+        # Check it after playing, seeking to the second keyframe and rewinding.
+        red, green, blue = video_pixel(image, area, 128, 128, 52, 105)
+        if step == "End":
+            return blue > 200 and blue - green > 155 and blue - red > 120
+        if step == "Middle":
+            return blue > 200 and 75 < green < 200 and blue - red > 150
+        # The GPU and software YUV conversions give this green patch
+        # different red levels. Its dominant channel survives both.
+        return green > 200 and green - red > 140 and green - blue > 75
     # Sample the middle of the video, away from the toolbar and black bars.
     row = image.convert("RGB").crop((212, 340, 813, 341))
     left, middle, right = (row.getpixel((x, 0)) for x in (0, 300, 600))
+    if name == "hevc_10bit":
+        # A player can reach the end of this MP4 on its audio track alone.
+        # Check the blue handle and red body of the model in the video.
+        handle = image.getpixel((518, 176))
+        body = image.getpixel((535, 404))
+        return handle[2] > handle[0] + 90 and body[0] > body[2] + 160
+    if name == "av1_in_webm":
+        from PIL import ImageStat
+        # The patch to the left of center darkens over this one-second clip.
+        # A bright point elsewhere in the row rules out the page background.
+        light = ImageStat.Stat(image.crop((376, 340, 424, 390)).convert("L")).mean[0]
+        return row.convert("L").getextrema()[1] > 125 and (30 < light < 65 if step == "End" else 68 < light < 105)
     if name == "avc":
         from PIL import ImageStat
         red, green, blue = ImageStat.Stat(image.convert("RGB").crop((412, 340, 502, 390))).mean
@@ -73,31 +252,89 @@ def visible(image, name, step):
     return left[0] > 200 and left[1] < 80 and right[0] < 80 and right[2] > 200
 
 
+def wait_for(desk, clip, expected):
+    def report():
+        title = (desk.window() or {}).get("title", "").partition(" · ")[0]
+        if title.startswith("Failed "):
+            raise RuntimeError(f"{clip} playback failed. {title}")
+        if title == expected:
+            return title
+
+    try:
+        return desktop["until"](report, 45)
+    except TimeoutError:
+        raise TimeoutError(f"Expected {expected!r} for {clip}, found {(desk.window() or {}).get('title')!r}") from None
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("destination", type=Path)
-    parser.add_argument("--h264", action="store_true", help="Also require H.264 from the system libavcodec")
+    parser.add_argument("--engine", choices=("ladybird", "chromium"), help="Choose the Browser engine")
+    parser.add_argument("--h264", action="store_true", help="Also require H.264 playback in MP4")
+    parser.add_argument("--hevc", action="store_true",
+                        help="Require 8-bit and 10-bit HEVC in MP4 and test MediaSource in Chromium")
+    parser.add_argument("--aac", action="store_true", help="Also require AAC-LC playback in ADTS")
+    parser.add_argument("--gpu", action="store_true", help="Require DMA-BUF presentation on a hardware desktop")
     args = parser.parse_args()
+    if args.gpu:
+        os.environ["TSESSION_GPU"] = "1"
+    clips = (chromium if args.engine == "chromium" else ladybird).copy()
     if args.h264:
-        clips["avc"] = ("854x480", "854x480")
+        # Chromium rounds the display height up for this track's pixel aspect ratio.
+        size = "854x481" if args.engine == "chromium" else "854x480"
+        clips["avc"] = (size, size)
+    if args.hevc:
+        clips["hevc_open_gop"] = ("128x128", "128x128")
+        clips["hevc_10bit"] = ("560x320", "560x320")
+    fragment = hevc_fragment() if args.hevc and args.engine == "chromium" else None
     args.destination.mkdir(parents=True, exist_ok=True)
     source = Path(os.environ.get("OLO_LADYBIRD_SRC") or Path(os.environ["TMPDIR"]) / "ladybird")
+    socket.setdefaulttimeout(10)
     with ThreadingHTTPServer(("127.0.0.1", 0), Samples) as site, desktop["private"]() as desk:
         site.samples = source / "Tests/LibMedia"
+        site.clips = clips
+        site.fragment = fragment
+        origin = f"http://127.0.0.1:{site.server_port}"
         threading.Thread(target=site.serve_forever, daemon=True).start()
         try:
             for index, (name, sizes) in enumerate(clips.items()):
-                visit = desk.navigate if index else desk.launch
-                visit(f"http://127.0.0.1:{site.server_port}/{name}")
-                desk.wait_title("Ready " + name, 45)
+                url = origin + "/" + name
+                if index:
+                    desk.navigate(url)
+                else:
+                    window = desk.launch(*(["--engine", args.engine] if args.engine else []), url)
+                wait_for(desk, name, "Ready " + name)
+                if not index and args.engine:
+                    runpy.run_path(here / "backend-check")["check_worker"](desk, window["pid"], args.engine)
+                area = desktop["until"](lambda: next((n for n in desk.nodes() if n["role"] == "Document"), None))
                 desk.point(260, 340)
-                for step, size in zip(("End", "Start"), sizes):
-                    if step == "Start":
-                        desk.key(31)
-                    desk.wait_title(f"{step} {size}")
+                steps = ("End", "Middle", "Start") if name.startswith("hevc_") else ("End", "Start")
+                for step in steps:
+                    if step != "End":
+                        desk.type_ascii("m" if step == "Middle" else "s")
+                    size = sizes[0] if step == "End" else sizes[1]
+                    title = wait_for(desk, name, f"{step} {size}")
                     desk.wait_picture(args.destination / f"{name}-{step}.png",
-                                      lambda frame: visible(frame, name, step))
-                    print(name, step, size)
+                                      lambda frame: visible(frame, name, step, area))
+                    if args.gpu and not any(n["role"] == "Document" and n.get("detail") == "DMA-BUF" for n in desk.nodes()):
+                        raise RuntimeError(f"{name} {step} did not use DMA-BUF presentation")
+                    print(name, title, flush=True)
+            if fragment:
+                desk.navigate(origin + "/mse")
+                wait_for(desk, "MSE HEVC", "Ready 320x240")
+                area = desktop["until"](lambda: next((n for n in desk.nodes() if n["role"] == "Document"), None))
+                desk.wait_picture(args.destination / "mse_hevc.png",
+                                  lambda frame: visible(frame, "mse_hevc", "Ready", area))
+                desk.point(260, 340)
+                print("MSE HEVC", wait_for(desk, "MSE HEVC", "End 320x240"), flush=True)
+            if args.aac:
+                desk.navigate(origin + "/audio")
+                wait_for(desk, "AAC", "Ready AAC")
+                # The title can arrive while the previous clip still has the input surface.
+                desk.wait_picture(args.destination / "AAC.png", lambda frame: frame.getpixel((260, 340))[:3] == (39, 75, 124))
+                desk.point(260, 340)
+                wait_for(desk, "AAC", "End AAC")
+                print("AAC-LC played to the end.")
         except Exception:
             if desk.window():
                 desk.shot(args.destination / "problem.png")

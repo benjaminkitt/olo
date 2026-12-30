@@ -73,7 +73,7 @@ fn tool() -> Value {
 /// is in, where that is its own).
 fn find_tab(asker: &Asker, cwd: Option<&Path>) -> Option<TabInfo> {
     let snapshot = agent_context::read_all()?;
-    agent_context::tab_of(&snapshot, &asker.lineage, cwd.or(asker.own.as_deref()), asker.agent).cloned()
+    agent_context::tab_of(&snapshot, asker, cwd.or(asker.own.as_deref())).cloned()
 }
 
 /// Set the title of the tab of the agent that asks (`cwd`: the folder it

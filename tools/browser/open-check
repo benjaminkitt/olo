@@ -2,7 +2,7 @@
 """Open local pages every way a person can, and keep web pages away from them."""
 
 import argparse
-from contextlib import redirect_stdout
+from contextlib import ExitStack, redirect_stdout
 from http.server import BaseHTTPRequestHandler
 from io import StringIO
 import os
@@ -109,10 +109,54 @@ def loaded(desk, title):
 
 def stop_page(desk):
     """End the process of the only page this Browser shows."""
-    pages = [pid for pid in desk.sample(desk.window()["pid"])["tree"] if os.readlink(f"/proc/{pid}/exe").endswith("/ladybird-render")]
-    assert pages, "No page process under this Browser"
-    for pid in pages:
-        os.kill(int(pid), signal.SIGKILL)
+    package = Path(os.environ["OLO_BROWSER_ENGINE"]).resolve(strict=True)
+    root = desk.window()["pid"]
+
+    def renderer(pid):
+        proc = Path("/proc", str(pid))
+        try:
+            exe = (proc / "exe").readlink()
+            if exe == package / "libexec/ladybird-render":
+                return True
+            if exe != package / "lib/chromium/olo-cef":
+                return False
+            # After a zygote forks, Chromium writes its command line as
+            # one process title. Leave extension renderers running.
+            title, _, tail = (proc / "cmdline").read_bytes().partition(b"\0")
+            prefix = os.fsencode(exe) + b" "
+            args = title[len(prefix):].split() if title.startswith(prefix) else tail.split(b"\0")
+            return args[:1] == [b"--type=renderer"] and b"--extension-process" not in args
+        except (FileNotFoundError, ProcessLookupError):
+            return False
+
+    # Pin the renderers under this test window before checking their
+    # identity and ancestry again. Never signal a recycled process ID.
+    with ExitStack() as stack:
+        tree = desk.sample(root)["tree"]
+        if Path(f"/proc/{root}/exe").readlink() != package / "bin/olo-browser":
+            raise RuntimeError("The test desktop is running another Browser")
+        pages = {}
+        for pid in tree:
+            if pid != root and renderer(pid):
+                try:
+                    pages[pid] = os.pidfd_open(pid)
+                except ProcessLookupError:
+                    continue
+                stack.callback(os.close, pages[pid])
+        active = desk.sample(root)["tree"]
+        if active[root]["born"] != tree[root]["born"]:
+            raise RuntimeError("Browser changed while selecting its page")
+        stopped = 0
+        for pid, fd in pages.items():
+            if pid not in active or any(active[pid][key] != tree[pid][key] for key in ("parent", "born")) or not renderer(pid):
+                continue
+            try:
+                signal.pidfd_send_signal(fd, signal.SIGKILL)
+                stopped += 1
+            except ProcessLookupError:
+                continue
+        if not stopped:
+            raise RuntimeError("No page process under this Browser")
     until(lambda: showing(desk, "Browser could not open the page."))
 
 

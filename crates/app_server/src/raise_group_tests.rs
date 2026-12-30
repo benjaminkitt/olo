@@ -1520,6 +1520,72 @@ fn an_act_waits_for_a_window_waiting_for_its_display() {
 }
 
 #[test]
+fn a_dialog_shown_before_its_parents_display_returns_follows_unless_moved() {
+    isolated("input_handler::touch_input_tests::raise_group_tests::a_dialog_shown_before_its_parents_display_returns_follows_unless_moved", || {
+        let mut rig = Rig::start();
+        let mut before = Program::connect(&mut rig, "olo.test.editor", false);
+        before.open(&mut rig);
+        before.quit(&mut rig);
+        let saved = rig.state.layout.iter_mut().find(|p| p.title == "olo.test.editor 0").unwrap();
+        saved.screen = Some(("DP-9".into(), [0, 0, WIDTH, HEIGHT]));
+        saved.screen_key = None;
+        saved.focused = false;
+        saved.x = 170;
+        saved.y = 90;
+        rig.state.display_wait_until = Some(Instant::now() + Duration::from_secs(3600));
+
+        // Other Wayland clients can draw their dialogs while the parent
+        // waits. Olo's own dialogs stay hidden until it has a place.
+        let mut editor = Program::connect(&mut rig, "olo.test.editor", false);
+        editor.heard.hold = true;
+        let (parent, first, second) = (editor.surface(), editor.surface(), editor.surface());
+        let document = editor.begin(&mut rig, parent);
+        editor.draw(&mut rig, parent);
+        assert!(rig.state.waiting_for_display.iter().any(|w| w.id() == document));
+        let waiting = editor.begin_child(&mut rig, first, Some(parent));
+        editor.draw(&mut rig, first);
+        let moved = editor.begin_child(&mut rig, second, Some(parent));
+        editor.draw(&mut rig, second);
+        let there = frame(&rig, moved);
+        rig.request_ok(Request::Place { id: moved, frame: olo_protocol::Frame { x: 35, y: 50, width: there.size.w, height: there.size.h } });
+        let moved_window = window(&rig, moved);
+        rig.state.glide_finish(&moved_window);
+        let kept = frame(&rig, moved);
+        let mut other = Program::connect(&mut rig, "olo.test.other", false);
+        let front = other.open(&mut rig);
+        rig.request_ok(Request::Activate { id: front });
+        assert_eq!((top(&rig, 1), focused(&rig)), (vec![front], Some(front)));
+        rig.state.display_wait_until = Some(Instant::now());
+        rig.state.displays_changed();
+        assert_eq!(frame(&rig, moved), kept);
+        assert_eq!((top(&rig, 1), focused(&rig)), (vec![front], Some(front)));
+        assert_eq!(frame(&rig, waiting).loc, crate::layout::over_parent(frame(&rig, document), frame(&rig, waiting).size));
+    });
+}
+
+#[test]
+fn arrange_refuses_two_places_for_one_tab_group_before_moving_any_windows() {
+    isolated("input_handler::touch_input_tests::raise_group_tests::arrange_refuses_two_places_for_one_tab_group_before_moving_any_windows", || {
+        let mut rig = Rig::start();
+        let mut app = Program::connect(&mut rig, "olo.test.editor", true);
+        let mut other = Program::connect(&mut rig, "olo.test.other", true);
+        let (a, b, c) = (app.open(&mut rig), app.open(&mut rig), other.open(&mut rig));
+        tick(&mut rig);
+        assert!(rig.state.behind_in_group(&window(&rig, a)));
+        let before = frame(&rig, c);
+        let place = |id, x| olo_protocol::Placement { id, x, y: 0.0, w: 0.25, h: 1.0 };
+        for last in [b, a] {
+            let (reply, _) = rig.ask(&Request::Arrange { windows: vec![place(c, 0.0), place(b, 0.25), place(last, 0.5)] });
+            assert!(matches!(reply, Reply::Error { .. }), "{reply:?}");
+            let untouched = window(&rig, c);
+            rig.state.glide_finish(&untouched);
+            assert_eq!(frame(&rig, c), before);
+        }
+        rig.request_ok(Request::Arrange { windows: vec![place(c, 0.0), place(b, 0.25)] });
+    });
+}
+
+#[test]
 fn a_group_waiting_for_its_display_uses_the_last_buffers_committed() {
     isolated("input_handler::touch_input_tests::raise_group_tests::a_group_waiting_for_its_display_uses_the_last_buffers_committed", || {
         use crate::shell::groups::{GroupKey, Grouping};

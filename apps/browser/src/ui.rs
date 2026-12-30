@@ -196,6 +196,9 @@ impl Browser {
         let mut menu = Menu::new("All Tabs");
         for (i, tab) in self.tabs.iter().enumerate() {
             menu = menu.item(format!("{} · {}", tab.label(), tab.activity()), format!("tab:{}", tab.id.tab)).checked(self.selected == i);
+            if let Some(&key) = crate::shortcuts::NUMBERED_TABS.get(i) {
+                menu = menu.keyed_as(key);
+            }
         }
         menu
     }
@@ -273,7 +276,7 @@ impl Browser {
             .enabled(!self.profile.private && !self.profile.agent && !self.tab().origin().is_empty())
     }
 
-    fn menus(&self, cx: &Cx<Self>) -> Vec<Menu> {
+    pub(super) fn menus(&self, cx: &Cx<Self>) -> Vec<Menu> {
         let tab = self.tab();
         let s = &tab.state;
         let live = tab.requested;
@@ -336,6 +339,8 @@ impl Browser {
             .item("Stop", "stop")
             .enabled(s.loading || self.preparing_files().is_some())
             .separator()
+            .item(if cx.is_fullscreen() { "Exit Full Screen" } else { "Enter Full Screen" }, "full-screen")
+            .enabled(!self.profile.agent)
             .item("Zoom In", "zoom-in")
             .key("=")
             .enabled(live)
@@ -392,7 +397,17 @@ impl Browser {
                 bookmarks = if folder.is_empty() { add(bookmarks) } else { bookmarks.submenu(add(Menu::new(folder.clone()))) };
             }
         }
-        let tabs = self.tab_menu(self.selected, false).separator().submenu(self.list_menu());
+        let several = self.tabs.len() > 1;
+        let tabs = self
+            .tab_menu(self.selected, false)
+            .separator()
+            .item("Previous Tab", "prev-tab")
+            .enabled(several)
+            .item("Next Tab", "next-tab")
+            .enabled(several)
+            .item("Show Last Tab", "last-tab")
+            .enabled(several)
+            .submenu(self.list_menu());
         let window = Menu::new("Window").item("Web Inspector", "inspector").enabled(self.can_inspect()).item("Task Manager", "tasks");
         vec![file, edit, view, go, bookmarks, tabs, window]
     }
@@ -611,11 +626,10 @@ impl Browser {
             self.page_body(body, cx)
         });
         let tab = self.tab();
-        let diagnostic = tab.requested && tab.bitmap;
+        let diagnostic = tab.requested && tab.visible_frame && tab.last_frame == Some(olo_kit::ExternalMemory::Bitmap);
         let sharing = tab.state.camera || tab.state.microphone || tab.state.location || tab.capture.display.is_some();
         let preparing = self.preparing_files();
-        // Link previews and uploads share this line. Bring back the warning
-        // when they finish, even in a tile that normally hides the footer.
+        // Link previews and uploads share this line with any library error.
         let failure = self.profile.store.as_ref().and_then(|store| store.failure());
         let message = self.page.link.as_deref().filter(|_| self.showing_page()).unwrap_or(&self.status);
         let status_line = !self.expanded() && (failure.is_some() || (height > STATUS_LINE_THRESHOLD && (!message.is_empty() || tab.requested)));
@@ -851,7 +865,7 @@ impl Browser {
             let (title, detail) = if self.profile.private {
                 ("Private Window", "Browser will forget your visits when you close the last private window. Files you save will stay.")
             } else {
-                ("Start Page", "Type an address above. Choose Search to send words to the web.")
+                ("Start Page", "Type an address or search terms above, then press Enter.")
             };
             let empty = EmptyState::new(title).icon("browser").detail(detail).compact(height < 340.);
             page = page.child(empty);
@@ -888,18 +902,26 @@ impl Browser {
     }
 
     fn engine_panel(&self, cx: &Cx<Self>, width: f32, height: f32) -> Element {
-        use crate::about::Status;
+        use crate::about::{Status, failed_verification, missing_engine};
+        let backend = crate::preferences::backend();
         let status = self.engine_check.as_ref().map_or(Status::Checking(0), |check| check.status);
         let detail = match status {
-            Status::Checking(_) => "Checking…",
-            Status::Ready => "The installed engine matches this Browser build.",
-            Status::Missing => "Reinstall Browser to restore the missing engine.",
-            Status::Failed => "Browser couldn’t verify Ladybird. Reinstall Browser, then check again.",
+            Status::Checking(_) => tr("Checking…").to_owned(),
+            Status::Ready => tr("The installed engine matches this Browser build.").to_owned(),
+            Status::MissingPackage => tr("Reinstall Browser to restore the missing engine.").to_owned(),
+            Status::MissingEngine => missing_engine(backend),
+            Status::Failed => failed_verification(backend),
         };
+        let problem = matches!(status, Status::MissingPackage | Status::MissingEngine | Status::Failed);
         let compact = height < 350.;
         let inset = if compact { m::TIGHT } else { m::SPACING };
         let mut panel = div().flex().flex_col().w_full().max_w(px(484.)).gap(px(inset));
-        let versions = format!("{} {}  ·  Ladybird {}", tr("Version"), env!("CARGO_PKG_VERSION"), olo_browser_engine::VERSION);
+        let versions = if self.engine_check.is_some() {
+            panel = panel.agent("Group", tr("Browser engine")).agent_value(backend.id()).agent_busy(matches!(status, Status::Checking(_)));
+            format!("{} {}  ·  {} {}", tr("Version"), env!("CARGO_PKG_VERSION"), backend.name(), backend.version())
+        } else {
+            format!("{} {}", tr("Version"), env!("CARGO_PKG_VERSION"))
+        };
         let mut header = div().flex().items_center().gap(px(m::SPACING));
         if width >= 420. && !compact {
             header = header.child(
@@ -916,11 +938,17 @@ impl Browser {
                 .child(tool(cx, "dismiss", "Close", true, false)),
         );
         let mut body = div().flex().flex_col().gap(px(m::TIGHT));
-        if !compact {
-            body = body.child(StringView::new("Browser and Ladybird update together.").wrap(true));
+        if self.tab().requested
+            && let Some(memory) = self.tab().last_frame
+        {
+            let rendering = if memory == olo_kit::ExternalMemory::Bitmap { "Software rendering" } else { "Compositor GPU" };
+            body = body.child(div().agent("Group", tr("Hardware acceleration")).agent_value(rendering).child(StringView::new(rendering).wrap(true)));
+        }
+        if !compact && self.engine_check.is_some() && !matches!(status, Status::MissingEngine) {
+            body = body.child(StringView::new(olo_kit::tr!("Browser and {} update together.", backend.name())).wrap(true));
         }
         let mut result = StringView::new(detail).wrap(true);
-        if matches!(status, Status::Missing | Status::Failed) {
+        if problem {
             result = result.color(style::c(theme::palette().failure));
         }
         body = body.child(result);
@@ -928,7 +956,7 @@ impl Browser {
             body = body.child(StatusBar::new(f32::from(percent) / 100.).color(style::neutral_bar(&theme::palette())));
         }
         let ordinary = !self.profile.private && !self.profile.agent;
-        let fallback = ordinary && matches!(status, Status::Missing | Status::Failed) && self.tab().state.certificate_error.is_none() && crate::session::address(self.tab().url()).is_some();
+        let fallback = ordinary && problem && self.tab().state.certificate_error.is_none() && crate::session::address(self.tab().url()).is_some();
         let mut footer = div().flex().flex_wrap().gap(px(m::TIGHT)).items_center().justify_end();
         if fallback {
             footer = footer.child(button(cx, "Open in Chrome…", "chrome"));
@@ -959,9 +987,10 @@ impl Browser {
             Panel::Engine | Panel::Print => unreachable!(),
             Panel::Suggestions => {
                 let choices = self.suggestions(cx);
+                let selected = self.selected_suggestion(&choices);
                 let nothing = choices.is_empty();
                 for (i, choice) in choices.into_iter().enumerate() {
-                    let line = self.link(cx, choice.label, &choice.url, choice.command, self.suggestion == i).child(StringView::new(choice.kind).dim(true));
+                    let line = self.link(cx, choice.label, &choice.url, choice.command, selected == Some(i)).child(StringView::new(choice.kind).dim(true));
                     if let Some(url) = choice.history {
                         rows = rows.child(
                             div()

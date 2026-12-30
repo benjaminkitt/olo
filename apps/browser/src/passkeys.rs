@@ -301,19 +301,24 @@ impl crate::passwords::LoginState {
 }
 
 impl Browser {
-    pub fn passkey_field_changed(&mut self, next: Option<&Field>, cx: &mut Cx<Self>) {
-        let Some(sheet) = self.tab_mut().login.conditional.as_mut() else {
-            return;
-        };
+    // Keep the existing suggestions only when the bound field moved.
+    pub fn passkey_field_changed(&mut self, next: Option<&Field>, cx: &mut Cx<Self>) -> bool {
+        let login = &mut self.tab_mut().login;
+        let Some(sheet) = login.conditional.as_mut() else { return false };
         if let Kind::Passwords { ceremony, field, .. } = &mut sheet.kind
             && let Some(target) = next
             && target.matches_passkey(&ceremony.url, ceremony.space, ceremony.document)
-            && field.as_ref().is_none_or(|old| old == target)
         {
-            *field = Some(target.clone());
-        } else {
-            self.cancel_conditional(cx);
+            let Some(old) = field else {
+                *field = Some(target.clone());
+                return false;
+            };
+            if login.field.as_ref() == Some(old) && old.update_passkey_anchor(target) {
+                return true;
+            }
         }
+        self.cancel_conditional(cx);
+        false
     }
 
     pub fn cancel_conditional(&mut self, cx: &mut Cx<Self>) {

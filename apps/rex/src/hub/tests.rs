@@ -5340,6 +5340,11 @@ fn minded_subagent_stale_blocked_snapshot_visibility_follower_and_timer_regressi
 }
 
 impl RexHub {
+    /// Seed the offline hub without starting the desktop bridge.
+    pub(crate) fn test_demo_workspace(&self) {
+        self.populate_demo_workspace();
+    }
+
     /// Drive a single generation of the host's follow stream without
     /// starting a helper. None represents the end of that stream.
     pub(crate) fn test_agent_follower(&self, host: &'static str) -> impl Fn(Option<&str>) + '_ {

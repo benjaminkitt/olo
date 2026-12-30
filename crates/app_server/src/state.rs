@@ -126,6 +126,8 @@ pub struct ClientState {
     pub(crate) opened: std::sync::atomic::AtomicBool,
     /// The client's optional listener for interrupted menu shortcuts.
     pub(crate) key_cancel: crate::chord::cancel::Listener,
+    /// The client's optional listener for stationary pointer entries.
+    pub(crate) pointer_entry: crate::focus::entry::Listener,
     /// The order of the client's last raise group raised: one of an
     /// order no higher is superseded (raise_group.rs).
     pub(crate) raised: std::sync::Mutex<Option<u32>>,
@@ -289,11 +291,9 @@ pub struct AnvilState<BackendData: Backend + 'static> {
     pub held_stop: Option<(WlSurface, std::time::Instant)>,
     /// A `repoint` waits for the end of this turn of the loop.
     pub repoint_queued: bool,
-    /// The pointer's focus is being set where the pointer already is
-    /// (what's under it changed: a window shown or moved under it, a
-    /// display's windows put back), not because it moved: what it comes
-    /// into isn't told it was brought there (`focus::PointerFocusTarget`).
-    pub repointing: bool,
+    /// The input moving the pointer now. A grab restoring focus at the
+    /// current position has no motion serial of its own.
+    pub(crate) moving_pointer: Option<smithay::utils::Serial>,
     /// Programs controlling the computer over libei (`remote.rs`).
     pub remote: crate::remote::Remote,
     /// A device connected over Remote Desktop, on a display of its own
@@ -2029,6 +2029,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
         // Olo's own programs hear of a copy that is refused.
         crate::copy_answers::init::<BackendData>(&dh);
         crate::chord::cancel::init::<BackendData>(&dh);
+        crate::focus::entry::init::<BackendData>(&dh);
         // Log Out, Restart and Shut Down ask Olo's own programs first.
         crate::session_end::init::<BackendData>(&dh);
         // Several windows of one of Olo's own programs raised as one act
@@ -2103,7 +2104,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             scroll_direction: (smithay::backend::input::AxisRelativeDirection::Identical, smithay::backend::input::AxisRelativeDirection::Identical),
             held_stop: None,
             repoint_queued: false,
-            repointing: false,
+            moving_pointer: None,
             remote: Default::default(),
             remote_desktop: Default::default(),
             last_paced_move: None,

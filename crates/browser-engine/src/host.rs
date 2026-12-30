@@ -1,12 +1,12 @@
-//! The helper's main thread owns Ladybird's event loop. A Hub exit or a
-//! fault in the adapter leaves the Browser window and its restore data live.
-use crate::{HUB_PROTOCOL, Launch, REVISION, wire};
+//! The worker's main thread owns the engine's event loop. An adapter
+//! crash leaves the Browser window and its restore data live.
+use crate::{Backend, Launch, wire};
 use libloading::Library;
 use rustix::io::{FdFlags, fcntl_setfd};
 use std::{
     ffi::{CStr, CString, c_char, c_int, c_void},
     io,
-    mem::size_of,
+    mem::{ManuallyDrop, size_of},
     os::fd::{AsRawFd, BorrowedFd},
     panic::catch_unwind,
     slice,
@@ -44,9 +44,9 @@ struct Api {
     revision: *const c_char,
     protocol: *const c_char,
     features: u64,
-    open: unsafe extern "C" fn(*const Options) -> *mut c_void,
-    run: unsafe extern "C" fn(*mut c_void) -> c_int,
-    close: unsafe extern "C" fn(*mut c_void),
+    open: Option<unsafe extern "C" fn(*const Options) -> *mut c_void>,
+    run: Option<unsafe extern "C" fn(*mut c_void) -> c_int>,
+    close: Option<unsafe extern "C" fn(*mut c_void)>,
 }
 
 // Engine.h keeps the event bytes and each file descriptor alive for this call.
@@ -78,18 +78,23 @@ pub fn serve() -> Result<i32, Box<dyn std::error::Error>> {
         || !launch.root.is_absolute()
         || !launch.profile.is_absolute()
         || launch.modifiers.len() > crate::MAX_MODIFIERS
-        || launch.software != launch.modifiers.is_empty()
+        || launch.memory_limit_mib == 0
+        || launch.software.unwrap_or(false) != launch.modifiers.is_empty()
+        || (launch.modifiers.is_empty() && launch.gpu.is_some())
+        || (launch.backend == Backend::Chromium && !launch.modifiers.is_empty() && launch.gpu.unwrap_or(0) == 0)
     {
         return Err("Invalid Browser launch".into());
     }
+    let backend = launch.backend;
     let root = launch.root.canonicalize()?;
-    if std::env::current_exe()? != root.join(crate::package::WORKER) {
+    if std::env::current_exe()? != root.join(backend.worker()) {
         return Err("Browser worker and engine are in different packages".into());
     }
     let _private = fds.pop().map(|fd| crate::private::Private::receive(&launch.profile, fd)).transpose()?;
     let bin = CString::new(root.join("bin").as_os_str().as_encoded_bytes())?;
     let profile = CString::new(launch.profile.as_os_str().as_encoded_bytes())?;
     let language = CString::new(launch.language)?;
+    let modifier_count = launch.modifiers.len();
     let options = Options {
         size: size_of::<Options>() as u32,
         fd: socket.as_raw_fd(),
@@ -100,7 +105,7 @@ pub fn serve() -> Result<i32, Box<dyn std::error::Error>> {
         private: launch.private.into(),
         spelling: launch.spelling.into(),
         modifiers: launch.modifiers.as_ptr(),
-        modifier_count: launch.modifiers.len(),
+        modifier_count,
         gpu_device: launch.gpu.unwrap_or(0),
         memory_limit_mib: launch.memory_limit_mib,
         event: forward,
@@ -111,35 +116,37 @@ pub fn serve() -> Result<i32, Box<dyn std::error::Error>> {
     // fixed header before accessing a function pointer. All backing strings,
     // the socket and the library live through close on this thread.
     unsafe {
-        let library = Library::new(root.join("lib/libolo-ladybird.so"))?;
+        // Thread-local destructors can still call the adapter as this
+        // process exits, even after a failed launch.
+        let library = ManuallyDrop::new(Library::new(root.join(backend.adapter()))?);
         let entry = library.get::<unsafe extern "C" fn() -> *const Api>(b"olo_browser_engine_v1\0")?;
         let ptr = entry();
         if ptr.is_null() || (*ptr).size as usize != size_of::<Api>() || (*ptr).version != 1 {
             return Err("Unsupported Browser adapter".into());
         }
         let api = &*ptr;
+        let (Some(open), Some(run), Some(close)) = (api.open, api.run, api.close) else {
+            return Err("Incomplete Browser adapter".into());
+        };
         if api.revision.is_null()
             || api.protocol.is_null()
-            || CStr::from_ptr(api.revision).to_bytes() != REVISION.as_bytes()
-            || CStr::from_ptr(api.protocol).to_bytes() != HUB_PROTOCOL.as_bytes()
+            || CStr::from_ptr(api.revision).to_bytes() != backend.revision().as_bytes()
+            || CStr::from_ptr(api.protocol).to_bytes() != backend.protocol().as_bytes()
             || api.features & REQUIRED_FEATURES != REQUIRED_FEATURES
         {
-            return Err("Browser and its engine have different versions or features".into());
+            return Err(format!("Browser and {} have different versions or features", backend.name()).into());
         }
         if api.features & DMA_BUF == 0 {
             wire::send(&socket, br#"{"type":"gpu_unsupported"}"#, &[])?;
-            return Err("Browser needs a Ladybird build with Vulkan DMA-BUF support".into());
+            return Err(format!("Browser needs a {} build with DMA-BUF support", backend.name()).into());
         }
         crate::package::check_profile(&launch.profile)?;
-        let handle = (api.open)(&options);
+        let handle = open(&options);
         if handle.is_null() {
-            return Err("Ladybird rejected the Browser launch".into());
+            return Err(format!("{} rejected the Browser launch", backend.name()).into());
         }
-        let status = (api.run)(handle);
-        (api.close)(handle);
-        // Ladybird's static destructors run at process exit. Some of its
-        // workers can still have thread-local destructors in this library.
-        std::mem::forget(library);
+        let status = run(handle);
+        close(handle);
         Ok(status)
     }
 }

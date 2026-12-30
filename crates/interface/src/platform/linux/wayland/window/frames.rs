@@ -237,6 +237,12 @@ impl External {
         if self.frames.import.is_some() {
             return;
         }
+        // Also check cached buffers. Two GPUs can advertise the same
+        // format and modifier but require a copy between devices.
+        if frame.gpu.is_some() && dmabuf.and_then(Dmabuf::gpu) != frame.gpu {
+            self.frames.next.take().unwrap().reject();
+            return;
+        }
         let b = &frame.buffer;
         if let Some((_, buffer)) = self.frames.buffers.iter().find(|(id, _)| *id == b.id) {
             self.submit(buffer.clone());
@@ -378,6 +384,7 @@ mod tests {
                 sub,
                 viewport,
                 place: Some(crate::Bounds::new(crate::point(7, 9), crate::size(5, 4))),
+                opacity: None,
                 imported: Vec::new(),
                 frames: Frames::default(),
                 pending: None,
@@ -446,6 +453,49 @@ mod tests {
             }),
             refused: None,
         }
+    }
+
+    #[test]
+    fn a_dimmed_picture_can_return_to_full_opacity_after_its_buffer_is_released() {
+        use super::super::opacity::Control;
+        use wayland_client::protocol::wl_subsurface;
+        use wayland_protocols::wp::alpha_modifier::v1::client::{wp_alpha_modifier_surface_v1 as alpha, wp_alpha_modifier_v1::WpAlphaModifierV1};
+
+        let (mut display, mut external) = Display::open();
+        let qh = display.queue.handle();
+        let manager: WpAlphaModifierV1 = display.client.display().get_registry(&qh, ()).bind(6, 1, &qh, ());
+        let (release, released) = mpsc::channel();
+        let place = external.place.take().unwrap();
+        let surface = external.surface.id().protocol_id();
+        let sub = external.sub.id().protocol_id();
+        let dim = u32::MAX / 2;
+        let mut modifier = 0;
+        display.messages();
+        external.frames.next = Some(ExternalFrame::checked(buffer(1, 272, true, release), ExternalMemory::Bitmap, [5, 4], [0; 4], Arc::new(|_| panic!())).unwrap());
+        assert!(external.place(place, dim, |surface| {
+            let control = manager.get_surface(surface, &qh, ());
+            modifier = control.id().protocol_id();
+            Control::Modifier(control)
+        }));
+        external.import_frame(&display.shm, Some(&display.dma), &qh, display.parent.id(), 17);
+        let first = display.messages();
+        let dimmed = first.iter().position(|request| *request == (modifier, alpha::REQ_SET_MULTIPLIER_OPCODE, vec![dim])).unwrap();
+        let attached = first.iter().position(|(id, op, _)| *id == surface && *op == wl_surface::REQ_ATTACH_OPCODE).unwrap();
+        assert!(dimmed < attached);
+        display.event(first[attached].2[0], wl_buffer::EVT_RELEASE_OPCODE);
+        assert_eq!(released.try_recv(), Ok(1));
+        assert!(!external.place(place, dim, |_| unreachable!()));
+        assert!(display.messages().is_empty());
+
+        assert!(external.place(place, u32::MAX, |_| unreachable!()));
+        assert_eq!(
+            display.messages(),
+            [(sub, wl_subsurface::REQ_SET_SYNC_OPCODE, vec![]), (modifier, alpha::REQ_SET_MULTIPLIER_OPCODE, vec![u32::MAX]), (surface, wl_surface::REQ_COMMIT_OPCODE, vec![]),]
+        );
+        external.destroy();
+        let close = display.messages();
+        let destroyed = |id, op| close.iter().position(|(object, opcode, _)| (*object, *opcode) == (id, op)).unwrap();
+        assert!(destroyed(modifier, alpha::REQ_DESTROY_OPCODE) < destroyed(surface, wl_surface::REQ_DESTROY_OPCODE));
     }
 
     #[test]
@@ -637,6 +687,12 @@ mod tests {
         let id = sent.iter().find(|(to, op, _)| *to == surface && *op == wl_surface::REQ_ATTACH_OPCODE).unwrap().2[0];
         display.event(id, wl_buffer::EVT_RELEASE_OPCODE);
         assert_eq!(rx.try_recv(), Ok(1));
+
+        // This device used to be named. A matching layout alone
+        // cannot tell us it is still the compositor's device.
+        display.submit(&mut external, frame(4, &tx).for_compositor(Some(123)));
+        assert_eq!(rx.try_iter().collect::<Vec<_>>(), [104, 4]);
+        assert!(!create(&mut display));
 
         // The desktop's feedback now names another GPU's layout alone.
         display.dma.known.replace(Dmabufs::new("/nonexistent"));

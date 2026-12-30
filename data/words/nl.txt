@@ -33908,6 +33908,9 @@ Werkbladen en pagina’s volgen uw vingers.
 Fingers to the right bring in the next workspace and go forward.
 Vingers naar rechts halen het volgende werkblad erbij en gaan vooruit.
 
+A selected file changed. Choose the files again.
+Een geselecteerd bestand is gewijzigd. Kies de bestanden opnieuw.
+
 About Browser
 Over Browser
 
@@ -33955,6 +33958,9 @@ Eenmalig toegestaan
 
 Ask to save or update passwords
 Vragen om wachtwoorden te bewaren of bij te werken
+
+Ask when Browser opens
+Vragen bij het starten van Browser
 
 Audio
 Audio
@@ -34004,8 +34010,8 @@ Browser (Privé)
 Browser Task Manager
 Taakbeheer van Browser
 
-Browser and Ladybird update together.
-Browser en Ladybird worden samen bijgewerkt.
+Browser and {} update together.
+Browser en {} worden samen bijgewerkt.
 
 Browser and services
 Browser en diensten
@@ -34049,6 +34055,9 @@ Browser kan de pagina niet openen.
 Browser couldn’t clear all site data.
 Browser kon niet alle sitegegevens wissen.
 
+Browser couldn’t find {}. Choose another engine in Browser Preferences, then restart Browser.
+Browser kon {} niet vinden. Kies in de voorkeuren van Browser een andere engine en start de app opnieuw.
+
 Browser couldn’t open the selected files.
 Browser kan de geselecteerde bestanden niet openen.
 
@@ -34058,8 +34067,11 @@ Browser kan geen pdf van deze pagina maken.
 Browser couldn’t read the document tree.
 Browser kan de documentstructuur niet lezen.
 
-Browser couldn’t verify Ladybird. Reinstall Browser, then check again.
-Browser kon Ladybird niet verifiëren. Installeer Browser opnieuw en controleer nogmaals.
+Browser couldn’t save your choice. Try again.
+Browser kon je keuze niet opslaan. Probeer het opnieuw.
+
+Browser couldn’t verify {}. Reinstall Browser, then check again.
+Browser kon {} niet verifiëren. Installeer Browser opnieuw en controleer nogmaals.
 
 This Ladybird build lacks GPU support. Update Olo to use Browser.
 Deze versie van Ladybird heeft geen GPU-ondersteuning. Werk Olo bij om Browser te gebruiken.
@@ -34079,6 +34091,9 @@ Browser kon het certificaat van de site niet controleren.
 Browser doesn’t trust the issuer of this certificate.
 Browser vertrouwt de uitgever van dit certificaat niet.
 
+Browser engine
+Browserengine
+
 Browser enforces post-quantum TLS key exchange
 De browser dwingt de post-kwantumsleuteluitwisseling voor TLS af
 
@@ -34091,6 +34106,9 @@ Browser gebruikt de camera. Klik om deze uit te schakelen.
 Browser is using the microphone. Click to stop it.
 Browser gebruikt de microfoon. Klik om deze uit te schakelen.
 
+Browser needs more disk space to prepare these files.
+Browser heeft te weinig schijfruimte om de bestanden klaar te zetten.
+
 Browser opens only HTML files from this computer.
 Browser opent alleen HTML-bestanden van deze computer.
 
@@ -34100,14 +34118,20 @@ Browserbeleid schakelt de post-kwantumsleuteluitwisseling voor TLS uit
 Browser reloads these pages when you return. If memory runs low, it can free sleeping tabs sooner.
 Browser laadt deze pagina’s opnieuw als u terugkeert. Als er weinig geheugen vrij is, kan Browser slapende tabbladen eerder uit het geheugen verwijderen.
 
-Browser sends what you type to this provider only when you choose Search.
-Browser stuurt wat u typt pas naar deze zoekmachine als u Zoeken kiest.
+Press Enter to search with this provider. Browser keeps your typing private until you search.
+Druk op Enter om deze zoekmachine te gebruiken. Browser verstuurt wat je typt pas als je zoekt.
 
 Browser will forget your visits when you close the last private window. Files you save will stay.
 Browser vergeet uw bezoeken zodra u het laatste privévenster sluit. Bestanden die u bewaart, blijven staan.
 
+Browser will remember your choice. You can change it in Preferences under Browser.
+Browser onthoudt je keuze. Je kunt die wijzigen in Voorkeuren onder ‘Browser’.
+
 Browser will remove cookies and stored data for this site and its embedded content. You may be signed out.
 Browser wist de cookies en opgeslagen gegevens van deze site en de ingesloten inhoud. Mogelijk word je uitgelogd.
+
+Browser will remove cookies and stored data for this site. You may be signed out.
+Browser wist de cookies en opgeslagen gegevens van deze site. Mogelijk word je uitgelogd.
 
 Browser will remove your recent pages and history suggestions. Bookmarks will stay.
 Browser verwijdert recente pagina’s en suggesties uit uw geschiedenis. Uw bladwijzers blijven behouden.
@@ -34139,6 +34163,12 @@ Bestanden kiezen
 Choose Search to send these words to the search provider.
 Kies Zoeken om deze woorden naar de zoekmachine te sturen.
 
+Choose a browser engine
+Kies een browserengine
+
+Choose a folder with up to {} files.
+Kies een map met maximaal {} bestanden.
+
 Choose a passkey in Passwords to sign in.
 Kies een passkey in Passwords om in te loggen.
 
@@ -34168,6 +34198,9 @@ Kies het account dat u wilt gebruiken.
 
 Choose up to {} files at a time.
 Kies maximaal {} bestanden tegelijk.
+
+Chromium
+Chromium
 
 Clear Data
 Gegevens wissen
@@ -34210,6 +34243,9 @@ Voltooid
 
 Compositor
 Compositor
+
+Compositor GPU
+GPU van de compositor
 
 Computed value
 Berekende waarde
@@ -34364,6 +34400,9 @@ HTTPS, Mail, Agenda en updates (TLS 1.3)
 Handles
 Handles
 
+Hardware acceleration
+Hardwareversnelling
+
 Hidden for {} min
 {} min verborgen
 
@@ -34390,6 +34429,9 @@ Inclusief renderprocessen die andere tabbladen ook gebruiken.
 
 Keep Awake
 Actief houden
+
+Ladybird
+Ladybird
 
 Large Text
 Grote tekst
@@ -34631,6 +34673,9 @@ Beveiligde pagina
 Put tabs to sleep after
 Tabbladen laten slapen na
 
+Quit and reopen Browser to switch engines. Each engine keeps its own cookies and site data.
+Sluit Browser af en open de app opnieuw om van engine te wisselen. Elke engine bewaart zijn eigen cookies en sitegegevens.
+
 RSS
 RSS
 
@@ -34730,6 +34775,9 @@ Pdf bewaard.
 Saved the PDF. Viewer couldn’t open it. {}
 Pdf bewaard. Viewer kan het bestand niet openen. {}
 
+Saving your choice…
+Keuze opslaan…
+
 Scan the code with your phone or touch your security key.
 Scan de code met uw telefoon of raak uw beveiligingssleutel aan.
 
@@ -34763,8 +34811,14 @@ Met schreef
 Set up Passwords on this computer first.
 Stel eerst Passwords in op deze computer.
 
+Share files from “{}” with {}?
+Bestanden uit ‘{}’ delen met {}?
+
 Share files with {}
 Bestanden delen met {}
+
+Share the files in this folder and its subfolders with {}
+Bestanden in deze map en de submappen delen met {}
 
 Share your location until you stop or leave this page?
 Je locatie delen tot je stopt of deze pagina verlaat?
@@ -34810,6 +34864,9 @@ Ongewijzigde sites
 
 Sleep Tab
 Tabblad laten slapen
+
+Software rendering
+Softwarerendering
 
 Start Page
 Startpagina
@@ -34908,6 +34965,10 @@ De beveiligingssleutel heeft geen passkey voor deze site.
 The security key rejected that PIN. Try again.
 De beveiligingssleutel heeft die pincode geweigerd. Probeer het opnieuw.
 
+The selection contains {n} files. Browser skips hidden files and links.
+one: De selectie bevat {n} bestand. Browser slaat verborgen bestanden en symbolische koppelingen over.
+other: De selectie bevat {n} bestanden. Browser slaat verborgen bestanden en symbolische koppelingen over.
+
 These files are no longer downloading.
 Deze bestanden worden niet meer gedownload.
 
@@ -34916,6 +34977,12 @@ Deze computer staat maximaal {} per pagina toe. Dat is de limiet.
 
 This connection is not encrypted.
 Deze verbinding is niet versleuteld.
+
+This copy of Browser doesn’t include {}.
+{} ontbreekt in dit exemplaar van Browser.
+
+This folder has no visible files to share.
+Deze map bevat geen zichtbare bestanden om te delen.
 
 This library needs a newer version of Browser.
 Deze bibliotheek vereist een nieuwere versie van Browser.
@@ -34950,8 +35017,8 @@ Inschakelen voor deze site
 Turn on Bluetooth to use a phone, or touch your security key.
 Schakel Bluetooth in om een telefoon te gebruiken of raak uw beveiligingssleutel aan.
 
-Type an address above. Choose Search to send words to the web.
-Typ hierboven een adres. Kies ‘Zoeken’ om woorden naar het web te sturen.
+Type an address or search terms above, then press Enter.
+Typ hierboven een adres of zoektermen en druk op Enter.
 
 Under 1 MiB
 Minder dan 1 MiB
@@ -35016,6 +35083,9 @@ Waarschuwing
 Web Inspector
 Webinspectie
 
+Web Pages
+Webpagina’s
+
 Whole browser
 Hele browser
 
@@ -35024,6 +35094,9 @@ Wijzigingen op deze pagina kunnen verloren gaan.
 
 You stopped this page.
 U hebt deze pagina gestopt.
+
+{} stopped ({}).
+{} is gestopt ({}).
 
 {n} nodes
 one: {n} knooppunt

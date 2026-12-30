@@ -19,12 +19,16 @@ mod test_invocation;
 mod headless;
 use headless::Server;
 
-/// The Wayland client type headless's pump is written for: this test has
-/// none in process.
+/// The test can give the program a Wayland socket without Olo's private
+/// extensions, as on a compositor predating the pointer entry signal.
 pub struct Client;
 
 use std::{
     io::{BufRead as _, BufReader},
+    os::{
+        fd::AsFd,
+        unix::net::{UnixListener, UnixStream},
+    },
     process::{Child, Command, Stdio},
     sync::mpsc,
     time::Instant,
@@ -32,6 +36,32 @@ use std::{
 
 use olo_interface::{Cx, Element, FocusHandle, InteractiveElement as _, IntoElement as _, KeyDownEvent, ParentElement as _, Styled as _, View, WindowSpec, div};
 use olo_protocol::{EventKind, Reply, Request, SyntheticEvent};
+use wayland_client::{
+    Connection, Dispatch, QueueHandle,
+    globals::{GlobalListContents, registry_queue_init},
+    protocol::wl_registry,
+};
+use wayland_protocols::wp::security_context::v1::client::{wp_security_context_manager_v1::WpSecurityContextManagerV1, wp_security_context_v1::WpSecurityContextV1};
+
+impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for Client {
+    fn event(_: &mut Self, _: &wl_registry::WlRegistry, _: wl_registry::Event, _: &GlobalListContents, _: &Connection, _: &QueueHandle<Self>) {}
+}
+wayland_client::delegate_noop!(Client: ignore WpSecurityContextManagerV1);
+wayland_client::delegate_noop!(Client: ignore WpSecurityContextV1);
+
+fn without_extensions(server: &Server, socket: &std::path::Path) -> UnixStream {
+    let connection = Connection::from_socket(UnixStream::connect(&server.wayland).unwrap()).unwrap();
+    let (globals, queue) = registry_queue_init::<Client>(&connection).unwrap();
+    let qh = queue.handle();
+    let manager: WpSecurityContextManagerV1 = globals.bind(&qh, 1..=1, ()).unwrap();
+    let listener = UnixListener::bind(socket).unwrap();
+    let (end, keep) = UnixStream::pair().unwrap();
+    let context = manager.create_listener(listener.as_fd(), end.as_fd(), &qh, ());
+    context.set_sandbox_engine("olo-test".into());
+    context.commit();
+    connection.roundtrip().unwrap();
+    keep
+}
 
 /// Set where this binary runs as the program.
 const PROGRAM: &str = "OLO_KIT_KEYS_PROGRAM";
@@ -74,6 +104,10 @@ impl Drop for Program {
 
 impl Program {
     fn start(server: &Server, test: &str) -> Self {
+        Self::start_on(server, test, &server.wayland)
+    }
+
+    fn start_on(server: &Server, test: &str, socket: &std::path::Path) -> Self {
         let dir = server.dir.path();
         let compose = dir.join("Compose");
         std::fs::write(&compose, "<dead_circumflex> <e> : \"ê\" ecircumflex\n").unwrap();
@@ -84,7 +118,7 @@ impl Program {
             .env("TMPDIR", dir)
             .env("HOME", dir.join("h"))
             .env("XDG_RUNTIME_DIR", dir.join("r"))
-            .env("WAYLAND_DISPLAY", server.wayland.file_name().unwrap())
+            .env("WAYLAND_DISPLAY", socket.file_name().unwrap())
             .env(olo_protocol::SOCKET_ENV, server.ipc_path())
             .env("XCOMPOSEFILE", compose)
             .env("OLO_REALTIME", "0")
@@ -128,6 +162,75 @@ impl Program {
         let left = server.deadline.saturating_duration_since(Instant::now());
         self.told.recv_timeout(left).unwrap_or_else(|e| panic!("the program was told of no key {keys:?} on {layout}: {e}"))
     }
+}
+
+struct Guarded;
+
+impl View for Guarded {
+    type Message = ();
+
+    fn body(&mut self, _: &mut Cx<Self>) -> Element {
+        div()
+            .size_full()
+            .guards_clicks()
+            .on_window_mouse_down(|_, _| println!("\n{TOLD}down"))
+            .on_window_mouse_up(|_, _| println!("\n{TOLD}up"))
+            .on_click(|_, _| println!("\n{TOLD}click"))
+            .on_window_key_down(|_, _| println!("\n{TOLD}done"))
+            .into_element()
+    }
+}
+
+fn click_after_opening(test: &str, legacy: bool) {
+    let invocation = test_invocation::Invocation { marker: PROGRAM, test, args: &["--ignored", "--exact", test, "--nocapture", "--test-threads=1"] };
+    if invocation.is_child() {
+        return olo_interface::run("olo.test.kit-keys", |app| {
+            app.open_window(WindowSpec { no_parent: true, ..WindowSpec::new("Keys", 360.0, 240.0) }, |_| Guarded);
+        });
+    }
+    let server = Server::start();
+    let Reply::Settings { mut settings } = server.request(&Request::GetSettings) else { panic!("no settings") };
+    settings.tiling.new_window_place = Some(olo_protocol::NewWindowPlace::Center);
+    server.ask(Request::SetSettings { settings });
+    let Reply::UsableAreas { areas } = server.request(&Request::UsableAreas) else { panic!("no usable areas") };
+    let area = &areas[0].area;
+    server.ask(Request::Synthetic { events: vec![SyntheticEvent::Move { x: f64::from(area.width / 2), y: f64::from(area.height / 2) }] });
+    let older = server.wayland.with_file_name("older");
+    let _socket = legacy.then(|| without_extensions(&server, &older));
+    let program = Program::start_on(&server, test, if legacy { &older } else { &server.wayland });
+    let button = |pressed| SyntheticEvent::Button { button: 0x110, pressed };
+    // Release the first press after a move. Its release still belongs
+    // to it. A fresh press at the new position goes through as usual.
+    server.ask(Request::Synthetic {
+        events: vec![
+            button(true),
+            SyntheticEvent::MoveBy { dx: 48., dy: 0. },
+            button(false),
+            button(true),
+            button(false),
+            SyntheticEvent::Key { key: E, pressed: true },
+            SyntheticEvent::Key { key: E, pressed: false },
+        ],
+    });
+    let heard: Vec<_> = std::iter::from_fn(|| {
+        let message = program.told.recv_timeout(server.deadline.saturating_duration_since(Instant::now())).expect("the key after the clicks");
+        (message != "done").then_some(message)
+    })
+    .collect();
+    let click = ["down", "up", "click"];
+    assert_eq!(heard, click.repeat(if legacy { 2 } else { 1 }));
+}
+
+#[test]
+#[ignore = "live: a kit program on a headless app_server"]
+fn a_guarded_press_and_release_skip_the_windows_listeners() {
+    click_after_opening("a_guarded_press_and_release_skip_the_windows_listeners", false);
+}
+
+#[test]
+#[ignore = "live: a kit program on a headless app_server"]
+fn a_click_without_an_entry_signal_reaches_the_window() {
+    click_after_opening("a_click_without_an_entry_signal_reaches_the_window", true);
 }
 
 #[test]

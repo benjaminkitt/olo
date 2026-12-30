@@ -1,0 +1,127 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Checking storage</title>
+<style>button { position:fixed; left:32px; top:32px; width:220px; height:56px; font-size:20px }</style>
+<button></button>
+<iframe hidden></iframe>
+<script>
+const button = document.querySelector('button');
+const privatePage = location.pathname === '/private';
+const write = {mode:'readwrite'};
+const report = body => fetch('/reports', {method:'POST', body:JSON.stringify(body)});
+
+function failed(error) {
+    document.title = error.message;
+    if (privatePage) report(error.message);
+}
+
+function offer(title, action) {
+    button.textContent = document.title = title;
+    button.onclick = () => action().catch(failed);
+}
+
+async function denied(label, action, expected) {
+    try { await action(); }
+    catch (error) {
+        // postMessage can throw the receiving frame's DOMException.
+        if (expected ? error.name === expected : error instanceof DOMException) return;
+        throw error;
+    }
+    throw Error('Allowed ' + label);
+}
+
+async function readOnly(handle) {
+    if (await handle.requestPermission(write) !== 'denied' ||
+        await handle.queryPermission(write) !== 'denied' ||
+        await handle.queryPermission() !== 'granted') throw Error('Wrong permissions');
+    if (handle.kind === 'file')
+        await denied('write', () => handle.createWritable());
+    else
+        await denied('file creation', () => handle.getFileHandle('extra.txt', {create:true}));
+    await denied('clone', () => structuredClone(handle), 'DataCloneError');
+    await denied('transfer', () => frames[0].postMessage(handle, location.origin), 'DataCloneError');
+
+    const db = await new Promise((resolve, reject) => {
+        const request = indexedDB.open('archive', 1);
+        request.onupgradeneeded = () => request.result.createObjectStore('reports');
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+    });
+    try {
+        await denied('persistence', () => new Promise((resolve, reject) => {
+            const tx = db.transaction('reports', 'readwrite');
+            tx.oncomplete = resolve;
+            tx.onabort = () => reject(tx.error);
+            tx.objectStore('reports').put(handle, 1);
+        }), 'DataCloneError');
+    } finally { db.close(); }
+}
+
+async function read(handle, prefix = '') {
+    const path = prefix + handle.name;
+    if (handle.kind === 'file') {
+        const file = await handle.getFile();
+        if (file.name !== handle.name) throw Error('File name changed');
+        return [[path, await file.text()]];
+    }
+    const files = [];
+    for await (const child of handle.values()) {
+        await denied('copy of an iterated handle', () => structuredClone(child), 'DataCloneError');
+        files.push(...await read(child, path + '/'));
+    }
+    return files;
+}
+
+async function openReports() {
+    const handles = await showOpenFilePicker({
+        multiple:true, types:[{accept:{'text/plain':['.txt']}}], excludeAcceptAllOption:true
+    });
+    offer('Read reports', async () => {
+        await readOnly(handles[0]);
+        await report((await Promise.all(handles.map(handle => read(handle)))).flat());
+        offer('Open folder', async () => {
+            await denied('part of a folder', () => showDirectoryPicker({mode:'read'}));
+            offer('Open safe folder', openFolder);
+        });
+    });
+}
+
+async function openFolder() {
+    const folder = await showDirectoryPicker({mode:'read'});
+    offer('Read folder', async () => {
+        await readOnly(folder);
+        const east = await folder.getDirectoryHandle('East');
+        const note = await east.getFileHandle('note.txt');
+        await denied('copy of a nested handle', () => structuredClone(note), 'DataCloneError');
+        const entries = await read(folder);
+        const named = await (await note.getFile()).text();
+        if (!entries.some(([path, text]) => path === folder.name + '/East/note.txt' && text === named))
+            throw Error('Looking up the note by name returned different contents');
+        await report(entries);
+        offer('Try saving', trySaving);
+    });
+}
+
+async function trySaving() {
+    await denied('save', () => showSaveFilePicker());
+    offer('Try writing', async () => {
+        await denied('writable folder', () => showDirectoryPicker(write));
+        document.title = 'Writes denied';
+    });
+}
+
+async function start() {
+    for (const name of ['showOpenFilePicker', 'showDirectoryPicker', 'showSaveFilePicker'])
+        if (typeof window[name] !== (privatePage ? 'undefined' : 'function')) throw Error('Unexpected ' + name);
+    const root = await navigator.storage.getDirectory();
+    const handle = await root.getFileHandle('survey.txt', {create:true});
+    if ((await handle.getFile()).size) throw Error('Shared storage');
+    const stream = await handle.createWritable();
+    await stream.write('Creek');
+    await stream.close();
+    if (await (await handle.getFile()).text() !== 'Creek') throw Error('Missing local note');
+    if (privatePage) return report('Private storage works');
+    offer('Open reports', openReports);
+}
+start().catch(failed);
+</script>

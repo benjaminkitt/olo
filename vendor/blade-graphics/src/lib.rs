@@ -202,6 +202,24 @@ mod drawable {
 
     impl Context {
         pub fn release_surface(&self, _surface: &mut Surface) {}
+
+        /// Metal and GLES upload a copy of each video plane. The decoder
+        /// keeps its pages and can reuse them once the copy is made.
+        pub fn import_host_buffer(
+            &self,
+            _name: &str,
+            _ptr: *const u8,
+            _size: u64,
+        ) -> Option<Buffer> {
+            None
+        }
+
+        /// These buffers hold no separate allocation from the decoder.
+        #[must_use]
+        pub fn release_buffer(&self, buffer: Buffer) -> bool {
+            traits::ResourceDevice::destroy_buffer(self, buffer);
+            true
+        }
     }
 }
 

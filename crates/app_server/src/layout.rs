@@ -124,6 +124,10 @@ pub struct Placement {
     pub tile: Option<olo_protocol::Tile>,
     #[serde(default)]
     pub part: Option<(f32, f32, f32, f32)>,
+    /// Windows placed by the same Arrange request or Tile All command.
+    /// Older layouts kept only their fractions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arrangement: Option<u64>,
     /// Zoomed to a part of its display (0.75, 0.5), and its own frame to
     /// go back to (x, y, width, height): so again after a reload (they
     /// were lost, and a window that fits what it shows took its own size
@@ -368,6 +372,9 @@ pub fn load() -> Vec<Placement> {
     // after theirs.
     for p in &fresh {
         crate::shell::groups::reserve_restored(&p.grouping, p.tab_order);
+        if let Some(id) = p.arrangement {
+            crate::shell::tiling::reserve_arrangement(id);
+        }
     }
     fresh
 }
@@ -441,6 +448,7 @@ impl<B: Backend + 'static> AnvilState<B> {
         Some(Placement {
             tile,
             part,
+            arrangement: Self::arranged_part(w).and_then(|p| p.arrangement),
             to_part,
             own_frame,
             app_id: olo_xdg::legacy::new_app_id(&app_id),
@@ -959,7 +967,8 @@ impl<B: Backend + 'static> AnvilState<B> {
         }
         meta.restored_part.set(p.tile.map(|t| p.part.unwrap_or(t.fraction())));
         if !in_tile {
-            Self::set_tile_state(&window, p.tile, p.part);
+            let part = p.part.map(|fraction| crate::shell::tiling::ArrangedPart { fraction, arrangement: p.arrangement });
+            Self::restore_tile(&window, p.tile, part);
             // (Zoomed to a part again, with its own frame to go back to.)
             if let Some(part) = p.to_part {
                 Self::set_zoomed_to_part(&window, Some(part));
@@ -1743,7 +1752,18 @@ impl<B: Backend + 'static> AnvilState<B> {
         };
         let Some(parent) = self.parent_window(&window) else { return };
         let g = smithay::desktop::space::SpaceElement::geometry(&window);
-        let Some(at) = self.child_frame(&parent, g.size) else { return };
+        let Some(at) = self.child_frame(&parent, g.size) else {
+            // A client can show its dialog while the parent waits for
+            // a display. Remember where it first appeared so the parent
+            // can bring it along unless someone moved it meanwhile.
+            if raise
+                && !parent.meta().placed.get()
+                && let Some(frame) = self.parent_frame(&window)
+            {
+                window.meta().centred.set(Some(Centred::placed(Centre::Parent, frame, frame.loc.x)));
+            }
+            return;
+        };
         let to = at.frame.loc - g.loc;
         window.meta().centred.set(Some(at));
         let parent_shows = self.space.element_location(&parent).is_some();

@@ -113,21 +113,24 @@ describe the incidents in which they were used.
   To see them on a private desktop, set
   `RUST_LOG=info,app_server::headless=debug` before starting
   `tsession`. Keep that setting out of performance runs.
-- **Test a change to Browser's window with the released engine.** A
-  change that touches only `apps/browser` needs no Ladybird build. Check
-  `git log TAG..HEAD -- crates/browser-engine tools/browser/adapter
-  tools/browser/patches` first: it must list nothing. Unpack the
-  release and copy its set from `share/olo/Browser/Engine/Versions/`
-  into `$TMPDIR`. Replace `bin/olo-browser` and `bin/olo-browser-engine`
-  with your dev builds, copy `data/words/*.txt` over
-  `share/olo/words/` (the set reads its own catalogs, so new words stay
-  English without this) and delete `Browser.json` and `Browser.sig`.
-  Link the worker to the adapter as `stage-engine` does (`patchelf
-  --set-rpath '$ORIGIN/../lib' --add-needed libolo-ladybird.so`), or it
-  stops at once with exit status 1. `target/debug/olo-browser-package
-  develop DIR` signs the set and prints the key for
-  `OLO_BROWSER_ENGINE_DEV_KEY`. Sign again after each rebuild. A second
-  set with the old window gives the failing run of the same check.
+- **Test a Browser window change with the released adapters.** For
+  edits confined to `apps/browser`, check `git diff TAG -- crates/browser-engine
+  tools/browser` and look for new files there. If the engine code or
+  pins differ, [stage a fresh set](BROWSER.md#build-a-test-copy).
+  Otherwise copy the release's entire `share/olo/Browser/Engine/Versions/DIGEST`
+  directory to a new test directory under `$TMPDIR`. Work on that copy.
+  Replace `bin/olo-browser` with your development build and copy the
+  current `data/words/*.txt` to `share/olo/words/`. Browser reads the
+  catalogs from its own set.
+  Replace each included worker with a separate copy of your development
+  `olo-browser-engine`. Leave `lib/chromium/olo-browser-engine` as built.
+  For Ladybird run `patchelf --set-rpath '$ORIGIN/../lib' --add-needed
+  libolo-ladybird.so bin/olo-browser-engine` in the test directory.
+  After each rebuild, remove `Browser.json` and `Browser.sig` from the
+  test copy. Run the development build's `olo-browser-package develop DIR`
+  and set `OLO_BROWSER_ENGINE_DEV_KEY` to the public key it prints.
+  Run `olo-browser-package verify DIR` before the private desktop check.
+  Keep a separate copy of the previous build to reproduce the failure.
 - **Give each page of a Browser check its own title.** A check that waits
   for a title can be satisfied by the page before it, and its click then
   lands there (`tools/browser/open-check`).
@@ -145,10 +148,34 @@ describe the incidents in which they were used.
   click in one place within half a second if the control there has changed
   (`guards_clicks`). Stop becomes Reload in the same place, so the click
   can do nothing. Use `desk.ask(invoke="reload")`.
+- **Check Browser's GPU support before staging.** A private SDK that
+  drops `noarch` drops Fedora's Vulkan headers. CMake can finish with
+  DMA-BUF images disabled. Check the native cache and the packaged
+  adapter, then run [the presentation test](BROWSER.md#check-which-gpu-paints-a-page)
+  on a render node. A running GPU process alone says nothing about the
+  frame the desktop received.
+- **Test a canvas on the first load of a new GPU profile.** Hub can
+  answer its UI while probing the GPU. A script's first canvas draws
+  then arrive before its compositor exists and are lost. The Hub patch
+  dispatches the existing probe before taking requests. Reloading or
+  testing a profile that has saved SystemFacts can hide the bug.
+- **A Chromium DevTools reply can arrive during the call.** Install the
+  observer before making the request. Sleep Tab matches an early reply
+  on the next UI turn. Passwords enables Page events before creating
+  its isolated world. On navigation, returning focus from Address can
+  wake the *previous* field. Hold lookups until the new page commits.
+- **Keep Chromium's temporary socket path short.** Chromium adds
+  `org.chromium.Chromium.XXXXXX/SingletonSocket` to `TMPDIR`. Even
+  under a short test desktop path, a private profile can push that past
+  the Linux socket limit and abort the worker before Ready. Browser
+  starts it in its temporary directory and sets `TMPDIR` to
+  `/proc/self/cwd`. [backend-check](../tools/browser/backend-check)
+  waits for a request from the private page because its title stays
+  “Browser (Private)” and the window has no control tree.
 - **Keep the Browser window with the engine you staged.** A rebuild
   can replace `olo-browser` in the dev build while a long check is running.
   Browser compares its own executable to the signed manifest before
-  starting Hub. [The desktop driver](../tools/browser/desktop.py) starts
+  starting a worker. [The desktop driver](../tools/browser/desktop.py) starts
   `bin/olo-browser` from the set named by `OLO_BROWSER_ENGINE` and
   keeps the test desktop in its own directory under `TMPDIR`. Keep that
   set until the last test using it exits.
@@ -10223,6 +10250,35 @@ with `TMPDIR` there. A rename between two subvolumes fails with `EXDEV`,
 so a test that uses this computer's Trash needs `XDG_DATA_HOME` in the
 same one. Emptied, it is removed with `rmdir`.
 
+### Separating file operations from syncs (2026-12-29)
+
+Two smaller tests used fresh Fedora 44 Btrfs guests with four CPUs,
+3 GiB of RAM, normal disk flushes and four writers. In the first,
+the writers stayed on the main subvolume. We moved the test folder.
+The times below are milliseconds for each loaded run. In each pair,
+we ran the main subvolume first, then reversed that order for the
+second pair.
+
+| Operation | Main subvolume | Separate subvolume |
+| --- | --- | --- |
+| Create and remove 1,000 empty files | 27, 28 | 21, 22 |
+| Sync 16 files and their directories | 649, 691 | 1,072, 1,005 |
+| Armada’s small and large upload test | 536, 533 | 636, 655 |
+
+The upload test was `upload_waits_for_other_programs_writes_only_when_it_is_large`.
+In separate traces it made 84 `fsync` and two `syncfs` calls. A
+subvolume shares the filesystem, so `syncfs` still waits for writes
+elsewhere on that filesystem.
+
+In the second guest, the upload stayed in the main subvolume. Moving
+the writers to a separate subvolume increased the two upload times
+from 408 and 450 ms to 540 and 584 ms for repeated 4 KiB replacements.
+With 32 KiB objects and 256-byte indexes the times went from 525 and
+448 ms to 749 and 690 ms. The writers generated files. The test ran
+neither Git nor Zig and did not reproduce the load of 300 above. Use
+the December 22 result for the busy host’s scratch directories. These
+guest results give no reason to move worktrees or caches by default.
+
 ## A held Btrfs folder lists what it had when it was opened (2026-12-24)
 
 On Btrfs a folder's descriptor lists the names it had as it was opened. A
@@ -10422,7 +10478,7 @@ behind the app. A first launch creates the app's private Rex profile.
 The installer owns the record store in its unpublished directory.
 Asking the live broker to open that store too used to fail before
 the first tool appeared. A test that stopped at Cancel missed this.
-Try it from a 58 byte runtime path too. The app's launch and offer
+Try it from a 58-byte runtime path too. The app's launch and offer
 sockets both need to fit.
 
 The second click must raise the existing Rex window. Check the focused
@@ -10430,3 +10486,37 @@ surface on the private desktop, then try a different tool and revoke
 the first one. A background Rex process needs the Wayland activation
 token from the calling window. Keep that token out of script events
 and saved state.
+
+## Check the video track when changing Chromium
+
+Chromium 158 can play an MP4's AAC track to the end without showing
+a single HEVC picture. Run `tools/browser/codec-check` with a fresh
+picture directory and `--engine chromium --h264 --hevc --aac`. The
+check reads the HEVC pixels at the end and after two seeks. Ladybird's
+separate libavcodec cannot supply a missing decoder to CEF.
+
+Repeat with `--gpu` to set `TSESSION_GPU=1` and require DMA-BUF frames.
+On NVIDIA, Chromium selected an XB30 shared buffer for Main 10 frames
+decoded in software. The video and canvas were black even though the
+dimensions, time and frame count looked right. Passing the original
+I010 planes to Chromium's texture uploader kept GPU presentation working.
+
+Dawn runs the Go compiler from the Chromium source archive. An inherited
+`GOROOT` paired that compiler with the host's Go tools and stopped source
+generation. Keep the host's `GOROOT` out of the SDK build.
+
+## Chromium file choices
+
+Chromium checks the paths of read-only upload copies. If `TMPDIR` points
+under `/run` or into the user's cache, a site's `showOpenFilePicker()`
+can abort after the user clicks Open. The ordinary worker now uses its
+own temporary folder under `/var/tmp`, with `/tmp` as a fallback.
+`tools/browser/handles-check` tests a cache directory and checks that
+declining a folder leaves no copies of the files behind.
+
+## Reusing Ladybird's build helpers
+
+On a second build of the same Ladybird pin in a different directory,
+a cached Rust helper looked for the IPC generator in the first checkout.
+The helper now reads `LADYBIRD_SOURCE_DIR` when it runs. Test a pin
+change with a second source directory and the same build cache.

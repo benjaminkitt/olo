@@ -254,6 +254,9 @@ def held_accents(desk, server):
     assert desk.ipc("set_settings", settings=settings)["type"] == "ok"
     desk.launch(f"http://127.0.0.1:{server.server_port}/accents")
     desk.wait_title("City ready")
+    # The page sets its title during focus. Wait for Browser to publish
+    # the field's text-input purpose to the compositor before keydown.
+    desk.acted()
     desk.synth(dict(type="key", key=18, pressed=True))
     try:
         accent = until(lambda: desk.ipc("accents").get("accents"), 4)
@@ -264,6 +267,8 @@ def held_accents(desk, server):
     desk.wait_title("City é", 4)
     desk.key(15)
     desk.wait_title("Password ready")
+    until(lambda: not desk.ask(tree=True))
+    desk.acted()
     desk.synth(dict(type="key", key=18, pressed=True))
     try:
         desk.wait_title("Repeated", 4)
@@ -411,6 +416,10 @@ def exercise(desk, ime, server, folder):
     until(lambda: (desk.mapped(desk.window()) or {}).get("title") == "Browser (Private)")
     desk.navigate(url + "private")
     assert server.focused.wait(20), "The private field did not take focus"
+    # Drain the address field's activation and leave before looking for
+    # the new control. Both can be active with an empty context.
+    desk.acted()
+    ime.sync()
     ime.wait(lambda: ime.active and (not ime.context or ime.context == ("", 0, 0)))
     # The previous field offered text. The private field offered none.
     # A replacement for the old field must not become a new insertion.
@@ -466,6 +475,22 @@ def exercise(desk, ime, server, folder):
     until(lambda: not desk.control("Wait"))
     ime.wait(lambda: ime.active and ime.context and ime.context[0] == entered + "雪")
     print("The page offered Wait while entering 雪, then accepted it once.")
+
+    # A one-pixel caret at fractional scale used to reach the candidate
+    # window with a width of zero in Wayland's whole points.
+    desk.command("scale", 1.5)
+    desk.wait_appearance("light", 1.5)
+    desk.navigate(url + "accents")
+    desk.wait_title("City ready")
+    desk.acted()
+    ime.sync()
+    ime.wait(lambda: ime.active and ime.caret and ime.context == ("", 0, 0))
+    left = ime.caret[0]
+    ime.edit(marked="に")
+    desk.wait_title("City に")
+    ime.wait(lambda: ime.caret and ime.caret[0] > left)
+    assert ime.caret[2] > 0 and ime.caret[3] > 0, ime.caret
+    print("The input method received a nonempty caret rectangle at 1.5×.")
 
 
 def main():

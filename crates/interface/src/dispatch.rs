@@ -324,6 +324,9 @@ pub(crate) struct Guarding {
     /// That press was let go by. Kept apart from the guard: the next press
     /// of the same quick run goes with it wherever the hand has drifted to.
     let_by: bool,
+    /// A suppressed press still owns its release after the pointer
+    /// moves, leaves the window or passes over another control.
+    suppress_left_release: bool,
 }
 
 impl Guarding {
@@ -800,20 +803,19 @@ impl WindowCx<'_> {
         self.core.mouse = event.position;
         self.core.modifiers = event.modifiers;
         self.update_hover();
-        self.to_window_listeners(|i| &i.window_mouse_down, &event);
-        let hovered = self.core.hovered.clone();
-        // Come under a still pointer since a click there (`ClickGuard`): a
-        // guarded element under it takes the press for itself and does
-        // nothing with it, and nothing behind it gets it either (passed
-        // over, the press went on to a card or a row under the button:
-        // Neon's review, 2026-11-28).
+        // Check before the window's listeners. Even a press that never
+        // reached the button could dismiss a menu or cancel a shortcut.
         if event.button == MouseButton::Left && guarding(self.core.mouse_from, crate::display::display().headless) {
             let nodes = &self.core.nodes;
-            let guarded = hovered.iter().copied().filter(|id| nodes.get(*id).and_then(|n| n.inter.as_ref()).is_some_and(|i| i.guarded));
-            if self.core.guarding.pressed(guarded, event.position, event.click_count, Instant::now()) {
+            let guarded = self.core.hovered.iter().copied().filter(|id| nodes.get(*id).and_then(|n| n.inter.as_ref()).is_some_and(|i| i.guarded));
+            let suppress = self.core.guarding.pressed(guarded, event.position, event.click_count, Instant::now());
+            self.core.guarding.suppress_left_release = suppress;
+            if suppress {
                 return;
             }
         }
+        self.to_window_listeners(|i| &i.window_mouse_down, &event);
+        let hovered = self.core.hovered.clone();
         // What it went down on is held until it's let go: a click is
         // both on the same thing.
         let mut focus = None;
@@ -847,22 +849,25 @@ impl WindowCx<'_> {
         self.core.mouse = event.position;
         self.core.modifiers = event.modifiers;
         self.update_hover();
-        self.to_window_listeners(|i| &i.window_mouse_up, &event);
         let button = event.button;
-        // A release anywhere but over them, for those that asked.
-        let outside: Vec<Listener<MouseUpEvent>> = self
-            .core
-            .window_listeners
-            .iter()
-            .filter(|id| !self.core.hovered.contains(id) && self.core.is_shown(**id))
-            .filter_map(|id| self.core.nodes.get(*id).and_then(|n| n.inter.as_ref()))
-            .flat_map(|i| i.mouse_up_out.iter().filter(|(b, _)| b.is_none_or(|b| b == button)).map(|(_, l)| l.clone()))
-            .collect();
-        for listener in outside {
-            listener(&event, self);
+        let suppressed = button == MouseButton::Left && self.core.mouse_from != 0 && std::mem::take(&mut self.core.guarding.suppress_left_release);
+        if !suppressed {
+            self.to_window_listeners(|i| &i.window_mouse_up, &event);
+            // A release anywhere but over them, for those that asked.
+            let outside: Vec<Listener<MouseUpEvent>> = self
+                .core
+                .window_listeners
+                .iter()
+                .filter(|id| !self.core.hovered.contains(id) && self.core.is_shown(**id))
+                .filter_map(|id| self.core.nodes.get(*id).and_then(|n| n.inter.as_ref()))
+                .flat_map(|i| i.mouse_up_out.iter().filter(|(b, _)| b.is_none_or(|b| b == button)).map(|(_, l)| l.clone()))
+                .collect();
+            for listener in outside {
+                listener(&event, self);
+            }
+            self.core.propagate = true;
+            self.to_hovered(|i| i.mouse_up.iter().filter(|(b, _)| b.is_none_or(|b| b == button)).map(|(_, l)| l.clone()).collect(), &event);
         }
-        self.core.propagate = true;
-        self.to_hovered(|i| i.mouse_up.iter().filter(|(b, _)| b.is_none_or(|b| b == button)).map(|(_, l)| l.clone()).collect(), &event);
         // Let go: what was held is no longer; pressed and released on
         // the same thing is a click.
         let held: Vec<(NodeId, MouseDownEvent)> = {
@@ -877,7 +882,7 @@ impl WindowCx<'_> {
                 node.pressed = false;
                 self.core.state_changed(id);
             }
-            if !self.core.hovered.contains(&id) || !self.core.propagate {
+            if suppressed || !self.core.hovered.contains(&id) || !self.core.propagate {
                 continue;
             }
             let listeners: SmallVec<[Listener<ClickEvent>; 1]> = self.core.nodes.get(id).and_then(|n| n.inter.as_ref()).map(|i| i.click.clone()).unwrap_or_default();
@@ -891,7 +896,7 @@ impl WindowCx<'_> {
         // (What a guarded element's next press is checked against: what's
         // under the pointer as this click is let go; for the person's
         // clicks, not the looper's own or a headless run's.)
-        if button == MouseButton::Left && guarding(self.core.mouse_from, crate::display::display().headless) {
+        if !suppressed && button == MouseButton::Left && guarding(self.core.mouse_from, crate::display::display().headless) {
             let under = self.core.hovered.clone();
             self.core.guarding.clicked(event.position, under, Instant::now());
         }

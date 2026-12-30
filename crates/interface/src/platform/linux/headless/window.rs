@@ -164,8 +164,8 @@ impl PlatformWindow for HeadlessWindow {
         self.activations.get()
     }
 
-    fn place_externals(&self, places: &[(u64, Bounds<Pixels>)]) {
-        self.state.borrow_mut().externals = places.to_vec();
+    fn place_externals(&self, places: &[crate::ExternalPlacement]) {
+        self.state.borrow_mut().externals = places.iter().map(|place| (place.key, place.bounds)).collect();
     }
 
     fn placed_externals(&self) -> Vec<(u64, Bounds<Pixels>)> {

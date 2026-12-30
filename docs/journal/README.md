@@ -6,6 +6,94 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-29
 
+### Rex Transcript in a narrow window
+
+*20:29*
+
+Find and the Transcript and Terminal buttons move below the title so you can still see Working at a width of 380 points.
+
+![Rex Transcript in a narrow window](2026-12-29/202914-rex-transcript-in-a-narrow-window.png)
+
+### Choosing a slot for a window
+
+*20:29*
+
+The tiling guide marks where you can lock the window. Leaving Auto clears the lock badge from its tab.
+
+![Choosing a slot for a window](2026-12-29/202914-choosing-a-slot-for-a-window.png)
+
+### Restarting kache in French
+
+*20:29*
+
+The status line below the test list confirms in French that kache is running again.
+
+![Restarting kache in French](2026-12-29/202914-restarting-kache-in-french.png)
+
+### Home in the Disk Usage chart
+
+*20:29*
+
+The chart uses “Privat” where “Benutzerordner” would crowd the center. The window title and agent tree keep the full name.
+
+![Home in the Disk Usage chart](2026-12-29/202914-home-in-the-disk-usage-chart.png)
+
+### Noise suppression resumes
+
+*20:29*
+
+On the German Voice tab, the warning gives way to the processing delay when the model starts working again.
+
+![Noise suppression resumes](2026-12-29/202914-noise-suppression-resumes.png)
+
+### Voice after a microphone change
+
+*20:29*
+
+Sound warns that noise suppression is unavailable. The call continues on the new microphone with the old audio cleared.
+
+![Voice after a microphone change](2026-12-29/202914-voice-after-a-microphone-change.png)
+
+### When Doctor cannot save an ignored finding
+
+*20:29*
+
+Doctor leaves the installation button in place and reports the unreadable file beside Ignore. Trying again cannot start the installation by mistake.
+
+![When Doctor cannot save an ignored finding](2026-12-29/202913-when-doctor-cannot-save-an-ignored-finding.png)
+
+### An ignored recommendation in Doctor
+
+*20:29*
+
+The German recommendation stays legible on the dark panel. You can restore the finding or install the fan service.
+
+![An ignored recommendation in Doctor](2026-12-29/202913-an-ignored-recommendation-in-doctor.png)
+
+### Critical and Problem labels in Doctor
+
+*20:29*
+
+Doctor uses white text on red for a critical finding and dark text on amber for a problem. Both labels fit above the repair options.
+
+![Critical and Problem labels in Doctor](2026-12-29/202913-critical-and-problem-labels-in-doctor.png)
+
+### Keyboard focus in a Rex tab group
+
+*20:29*
+
+Rex highlights Term Project when the tab has keyboard focus. The highlight changes when the keyboard moves into its terminal.
+
+![Keyboard focus in a Rex tab group](2026-12-29/202913-the-active-terminal-tab-in-a-group.png)
+
+### Browser confirms folder uploads
+
+*19:45*
+
+Chromium shows the folder name, receiving site and number of files. Upload Folder sends read-only copies. Return and Escape cancel.
+
+![Browser confirms folder uploads](2026-12-29/194527-browser-confirms-folder-uploads.png)
+
 ### Host Sync shows how access survives a restart
 
 *19:03*
@@ -246,6 +334,14 @@ Browser already shows the page address and lets you go back while the image load
 
 ![A new tab waiting for an image](2026-12-29/165026-a-new-tab-waiting-for-an-image.png)
 
+### Read a page at night in Browser
+
+*16:37*
+
+The compositor dims the video, chart and canvas with the rest of the page. The yellow survey button keeps its dark lettering.
+
+![Read a page at night in Browser](2026-12-29/163745-read-a-page-at-night-in-browser.png)
+
 ### A voice message at 1.5×
 
 *16:35*
@@ -301,6 +397,22 @@ The German dialog keeps the name field in focus and explains why Armada needs a 
 Armada shows the same selection count in the panel and the footer. Stop stays disabled because both screens have already stopped.
 
 ![Delete two stopped Agent Screens](2026-12-29/154822-delete-two-stopped-agent-screens.png)
+
+### Switch engines in Browser Preferences
+
+*15:14*
+
+Choose an engine under General, then quit and reopen Browser. Each engine keeps its own cookies and site data.
+
+![Switch engines in Browser Preferences](2026-12-29/151400-switch-engines-in-browser-preferences.png)
+
+### Choose a browser engine
+
+*15:14*
+
+Browser waits for Olo to save Ladybird or Chromium before opening the requested page.
+
+![Choose a browser engine](2026-12-29/151400-choose-a-browser-engine.png)
 
 ### The dialog shrinks when the list goes away
 

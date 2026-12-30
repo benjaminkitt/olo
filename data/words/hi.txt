@@ -33908,6 +33908,9 @@ Workspaces and pages follow your fingers.
 Fingers to the right bring in the next workspace and go forward.
 दाईं ओर उँगलियाँ चलाने से अगला कार्यक्षेत्र आता है और पन्ना आगे जाता है।
 
+A selected file changed. Choose the files again.
+चुनी गई एक फ़ाइल बदल गई है। फ़ाइलें फिर से चुनें।
+
 About Browser
 Browser के बारे में
 
@@ -33955,6 +33958,9 @@ Allowed once
 
 Ask to save or update passwords
 पासवर्ड सहेजने या अपडेट करने के लिए पूछें
+
+Ask when Browser opens
+Browser खोलते समय पूछें
 
 Audio
 ऑडियो
@@ -34004,8 +34010,8 @@ Browser (निजी)
 Browser Task Manager
 Browser कार्य प्रबंधक
 
-Browser and Ladybird update together.
-Browser और Ladybird एक साथ अपडेट होते हैं।
+Browser and {} update together.
+Browser और {} एक साथ अपडेट होते हैं।
 
 Browser and services
 Browser और सेवाएँ
@@ -34049,6 +34055,9 @@ Browser पेज नहीं खोल सका।
 Browser couldn’t clear all site data.
 Browser साइट का पूरा डेटा नहीं मिटा सका।
 
+Browser couldn’t find {}. Choose another engine in Browser Preferences, then restart Browser.
+Browser को {} नहीं मिला। Browser की वरीयताओं में कोई दूसरा इंजन चुनें, फिर ऐप दोबारा शुरू करें।
+
 Browser couldn’t open the selected files.
 Browser चुनी गई फ़ाइलें नहीं खोल सका।
 
@@ -34058,8 +34067,11 @@ Browser इस पेज का PDF नहीं बना सका।
 Browser couldn’t read the document tree.
 Browser दस्तावेज़ की संरचना नहीं पढ़ सका।
 
-Browser couldn’t verify Ladybird. Reinstall Browser, then check again.
-Browser, Ladybird की पुष्टि नहीं कर सका। Browser फिर से इंस्टॉल करें और दोबारा जाँचें।
+Browser couldn’t save your choice. Try again.
+Browser आपकी पसंद सहेज नहीं सका। फिर कोशिश करें।
+
+Browser couldn’t verify {}. Reinstall Browser, then check again.
+Browser में {} की पुष्टि नहीं हो सकी। Browser फिर से इंस्टॉल करें और दोबारा जाँचें।
 
 This Ladybird build lacks GPU support. Update Olo to use Browser.
 Ladybird का यह बिल्ड GPU का समर्थन नहीं करता। Browser का उपयोग करने के लिए Olo अपडेट करें।
@@ -34079,6 +34091,9 @@ Browser इस साइट के प्रमाणपत्र की पु�
 Browser doesn’t trust the issuer of this certificate.
 Browser को इस प्रमाणपत्र के जारीकर्ता पर भरोसा नहीं है।
 
+Browser engine
+ब्राउज़र इंजन
+
 Browser enforces post-quantum TLS key exchange
 ब्राउज़र पोस्ट-क्वांटम TLS कुंजी विनिमय अनिवार्य करता है
 
@@ -34091,6 +34106,9 @@ Browser कैमरे का इस्तेमाल कर रहा है�
 Browser is using the microphone. Click to stop it.
 Browser माइक्रोफ़ोन का इस्तेमाल कर रहा है। उसे बंद करने के लिए क्लिक करें।
 
+Browser needs more disk space to prepare these files.
+इन फ़ाइलों को तैयार करने के लिए Browser को डिस्क पर और जगह चाहिए।
+
 Browser opens only HTML files from this computer.
 Browser इस कंप्यूटर की सिर्फ़ HTML फ़ाइलें खोलता है।
 
@@ -34100,14 +34118,20 @@ Browser policy disables post-quantum TLS key exchange
 Browser reloads these pages when you return. If memory runs low, it can free sleeping tabs sooner.
 जब आप इन पेजों पर लौटते हैं, तो Browser इन्हें फिर लोड करता है। मेमोरी कम होने पर वह सोए हुए टैब की मेमोरी पहले भी खाली कर सकता है।
 
-Browser sends what you type to this provider only when you choose Search.
-आपके “खोजें” चुनने पर ही Browser आपका लिखा पाठ इस प्रदाता को भेजता है।
+Press Enter to search with this provider. Browser keeps your typing private until you search.
+इस प्रदाता से खोजने के लिए Enter दबाएँ। Browser आपका लिखा हुआ पाठ खोज शुरू होने पर ही भेजता है।
 
 Browser will forget your visits when you close the last private window. Files you save will stay.
 आखिरी निजी विंडो बंद करते ही Browser आपके देखे हुए पेज भूल जाएगा। जो फ़ाइलें आपने सहेजी हैं वे बनी रहेंगी।
 
+Browser will remember your choice. You can change it in Preferences under Browser.
+Browser आपकी पसंद याद रखेगा। आप इसे “वरीयताएँ” के “Browser” अनुभाग में बदल सकते हैं।
+
 Browser will remove cookies and stored data for this site and its embedded content. You may be signed out.
 Browser इस साइट और इसमें एम्बेड की गई सामग्री की कुकी और सेव किया गया डेटा मिटा देगा। आपको दोबारा साइन इन करना पड़ सकता है।
+
+Browser will remove cookies and stored data for this site. You may be signed out.
+Browser इस साइट की कुकी और सेव किया गया डेटा मिटा देगा। आपको दोबारा साइन इन करना पड़ सकता है।
 
 Browser will remove your recent pages and history suggestions. Bookmarks will stay.
 Browser हाल में देखे गए पेज और इतिहास के सुझाव हटा देगा। बुकमार्क बने रहेंगे।
@@ -34139,6 +34163,12 @@ Choose Files
 Choose Search to send these words to the search provider.
 ये शब्द खोज प्रदाता को भेजने के लिए “खोजें” चुनें।
 
+Choose a browser engine
+ब्राउज़र इंजन चुनें
+
+Choose a folder with up to {} files.
+ऐसा फ़ोल्डर चुनें जिसमें अधिकतम {} फ़ाइलें हों।
+
 Choose a passkey in Passwords to sign in.
 साइन इन करने के लिए Passwords में पासकी चुनें।
 
@@ -34168,6 +34198,9 @@ Choose the account you want to use.
 
 Choose up to {} files at a time.
 एक बार में अधिकतम {} फ़ाइलें चुनें।
+
+Chromium
+Chromium
 
 Clear Data
 डेटा मिटाएँ
@@ -34210,6 +34243,9 @@ Complete
 
 Compositor
 कंपोज़िटर
+
+Compositor GPU
+कंपोज़िटर का GPU
 
 Computed value
 परिकलित मान
@@ -34364,6 +34400,9 @@ HTTPS, Mail, कैलेंडर और अपडेट (TLS 1.3)
 Handles
 हैंडल
 
+Hardware acceleration
+हार्डवेयर एक्सेलेरेशन
+
 Hidden for {} min
 {} मिनट से छिपा है
 
@@ -34390,6 +34429,9 @@ Includes renderers shared with other tabs.
 
 Keep Awake
 सक्रिय रखें
+
+Ladybird
+Ladybird
 
 Large Text
 बड़ा टेक्स्ट
@@ -34631,6 +34673,9 @@ Protected page
 Put tabs to sleep after
 टैब सुलाने से पहले प्रतीक्षा
 
+Quit and reopen Browser to switch engines. Each engine keeps its own cookies and site data.
+इंजन बदलने के लिए Browser बंद करके फिर से खोलें। हर इंजन अपनी कुकी और साइटों का डेटा अलग रखता है।
+
 RSS
 RSS
 
@@ -34730,6 +34775,9 @@ PDF सहेज लिया।
 Saved the PDF. Viewer couldn’t open it. {}
 PDF सहेज लिया। Viewer उसे नहीं खोल सका। {}
 
+Saving your choice…
+आपकी पसंद सहेजी जा रही है…
+
 Scan the code with your phone or touch your security key.
 फ़ोन से कोड स्कैन करें या अपनी सुरक्षा कुंजी छुएँ।
 
@@ -34763,8 +34811,14 @@ Serif
 Set up Passwords on this computer first.
 पहले इस कंप्यूटर पर Passwords सेट अप करें।
 
+Share files from “{}” with {}?
+“{}” की फ़ाइलें {} के साथ साझा करें?
+
 Share files with {}
 {} के साथ फ़ाइलें साझा करें
+
+Share the files in this folder and its subfolders with {}
+इस फ़ोल्डर और इसके सबफ़ोल्डरों की फ़ाइलें {} के साथ साझा करें
 
 Share your location until you stop or leave this page?
 जब तक आप रोकें या यह पेज छोड़ें, तब तक अपनी लोकेशन शेयर करें?
@@ -34810,6 +34864,9 @@ Sites left as they are
 
 Sleep Tab
 टैब सुलाएँ
+
+Software rendering
+सॉफ़्टवेयर रेंडरिंग
 
 Start Page
 आरंभ पृष्ठ
@@ -34908,6 +34965,10 @@ The security key has no passkey for this site.
 The security key rejected that PIN. Try again.
 सुरक्षा कुंजी ने यह PIN स्वीकार नहीं किया। फिर कोशिश करें।
 
+The selection contains {n} files. Browser skips hidden files and links.
+one: चयन में {n} फ़ाइल है। Browser छिपी फ़ाइलों और सिम्बॉलिक लिंक को छोड़ देता है।
+other: चयन में {n} फ़ाइलें हैं। Browser छिपी फ़ाइलों और सिम्बॉलिक लिंक को छोड़ देता है।
+
 These files are no longer downloading.
 इन फ़ाइलों का डाउनलोड अब नहीं चल रहा है।
 
@@ -34916,6 +34977,12 @@ This computer allows {} per page, so that is the limit.
 
 This connection is not encrypted.
 यह कनेक्शन एन्क्रिप्ट नहीं है।
+
+This copy of Browser doesn’t include {}.
+Browser की इस प्रति में {} शामिल नहीं है।
+
+This folder has no visible files to share.
+इस फ़ोल्डर में छिपी फ़ाइलों को छोड़कर साझा करने के लिए कोई फ़ाइल नहीं है।
 
 This library needs a newer version of Browser.
 इस लाइब्रेरी के लिए Browser का नया संस्करण चाहिए।
@@ -34950,8 +35017,8 @@ Turn On for This Site
 Turn on Bluetooth to use a phone, or touch your security key.
 फ़ोन इस्तेमाल करने के लिए ब्लूटूथ चालू करें या सुरक्षा कुंजी को छुएँ।
 
-Type an address above. Choose Search to send words to the web.
-ऊपर पता लिखें। वेब पर शब्द भेजने के लिए “खोजें” चुनें।
+Type an address or search terms above, then press Enter.
+ऊपर पता या खोज के शब्द लिखें, फिर Enter दबाएँ।
 
 Under 1 MiB
 1 MiB से कम
@@ -35016,6 +35083,9 @@ Warning
 Web Inspector
 वेब इंस्पेक्टर
 
+Web Pages
+वेब पेज
+
 Whole browser
 पूरा ब्राउज़र
 
@@ -35024,6 +35094,9 @@ You may lose changes you made on this page.
 
 You stopped this page.
 आपने यह पेज रोक दिया।
+
+{} stopped ({}).
+{} बंद हो गया ({})।
 
 {n} nodes
 one: {n} नोड

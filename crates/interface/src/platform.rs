@@ -489,10 +489,8 @@ pub(crate) trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     /// Olo: where the window takes what's dragged over it now (None:
     /// nowhere), as its last frame found.
     fn set_drop_accept(&self, _accept: Option<DropAccept>) {}
-    /// Olo: where each of the window's external pictures shows
-    /// ([`crate::Window::place_external`]), in the frame about to be
-    /// presented: those not listed are hidden. Called right before `draw`.
-    fn place_externals(&self, _places: &[(u64, Bounds<Pixels>)]) {}
+    /// Place the external pictures for this frame and hide any omitted ones.
+    fn place_externals(&self, _places: &[ExternalPlacement]) {}
     /// Where it was last told its external pictures show
     /// (`place_externals`): the headless window's, for tests.
     fn placed_externals(&self) -> Vec<(u64, Bounds<Pixels>)> {
@@ -694,6 +692,14 @@ pub enum DragAction {
 
 mod frame;
 pub use frame::{ExternalFrame, ExternalMemory, FramePresentation};
+
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct ExternalPlacement {
+    pub key: u64,
+    pub bounds: Bounds<Pixels>,
+    /// The compositor's alpha multiplier. Full opacity is `u32::MAX`.
+    pub opacity: u32,
+}
 
 /// Olo: a picture in another program's GPU memory (a dmabuf: an Agent
 /// Screen's frame), shown in a window by the compositor itself, never

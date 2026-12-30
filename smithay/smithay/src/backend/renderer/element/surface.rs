@@ -312,12 +312,7 @@ impl<R: Renderer + ImportAll> WaylandSurfaceRenderElement<R> {
             id,
             location,
             alpha,
-            // (Converted as drawn, so never straight to a plane.)
-            kind: if data.color.is_some() {
-                Kind::Unspecified
-            } else {
-                kind
-            },
+            kind,
             view: data.view()?,
             buffer,
             buffer_scale: data.buffer_scale(),
@@ -348,17 +343,24 @@ impl<R: Renderer + ImportAll> WaylandSurfaceRenderElement<R> {
             return;
         }
         let group = std::sync::Arc::new(());
+        let area = |s: Size<i32, Logical>| i64::from(s.w) * i64::from(s.h);
         for surface in tree {
             // A client alpha modifier can make even an XRGB layer translucent.
+            // RendererSurfaceState clips the regions to the destination
+            // and removes overlap, so each covered pixel counts once.
             let opaque = surface.alpha == alpha
-                && surface
-                    .opaque_regions
-                    .contains(&Rectangle::from_size(surface.view.dst));
+                && surface.opaque_regions.iter().map(|r| area(r.size)).sum::<i64>() == area(surface.view.dst);
             surface.opacity_group = Some(OpacityGroup {
                 tree: group.clone(),
                 opaque,
             });
         }
+    }
+
+    /// The role assigned when building the surface tree, before color
+    /// conversion rules out direct scanout.
+    pub fn surface_kind(&self) -> Kind {
+        self.kind
     }
 
     /// Get the buffer dimensions in logical coordinates
@@ -469,7 +471,11 @@ impl<R: Renderer + ImportAll> Element for WaylandSurfaceRenderElement<R> {
     }
 
     fn kind(&self) -> Kind {
-        self.kind
+        if self.color.is_some() {
+            Kind::Unspecified
+        } else {
+            self.kind
+        }
     }
 }
 
@@ -496,26 +502,24 @@ where
         opaque_regions: &[Rectangle<i32, Physical>],
         _cache: Option<&UserDataMap>,
     ) -> Result<(), R::Error> {
-        match self.texture {
-            WaylandSurfaceTexture::Texture(ref texture) => {
-                if self.color.is_some() {
-                    frame.set_texture_color(self.color);
-                }
-                let drawn = frame.render_texture_from_to(
-                    texture,
-                    src,
-                    dst,
-                    damage,
-                    opaque_regions,
-                    self.buffer_transform,
-                    self.alpha,
-                );
-                if self.color.is_some() {
-                    frame.set_texture_color(None);
-                }
-                drawn
-            }
-            WaylandSurfaceTexture::SolidColor(color) => frame.draw_solid(dst, damage, color * self.alpha),
+        if self.color.is_some() {
+            frame.set_texture_color(self.color);
         }
+        let drawn = match self.texture {
+            WaylandSurfaceTexture::Texture(ref texture) => frame.render_texture_from_to(
+                texture,
+                src,
+                dst,
+                damage,
+                opaque_regions,
+                self.buffer_transform,
+                self.alpha,
+            ),
+            WaylandSurfaceTexture::SolidColor(color) => frame.draw_solid(dst, damage, color * self.alpha),
+        };
+        if self.color.is_some() {
+            frame.set_texture_color(None);
+        }
+        drawn
     }
 }

@@ -3,12 +3,15 @@
 
 import argparse
 from contextlib import ExitStack
+import json
 import os
 from pathlib import Path
+import re
 import runpy
 
 HERE = Path(__file__).resolve().parent
-desktop = runpy.run_path(HERE / "desktop.py")
+backend = runpy.run_path(HERE / "backend-check")
+desktop = backend["desktop"]
 Family = runpy.run_path(HERE / "fault-check")["Family"]
 
 PAGE = """<!doctype html><meta charset=utf-8><title>West ridge</title>
@@ -26,21 +29,54 @@ onkeydown = e => {
 </script>"""
 
 
-def exercise(desk, root, pictures, https, gpu):
+def installed_package(prefix):
+    # The release archive has VERSION. Setup writes share/olo/version.
+    share = prefix / "share/olo"
+    version = share / "version"
+    name = (version if version.exists() else prefix / "VERSION").read_text().strip()
+    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]*", name):
+        raise RuntimeError("Invalid installed Olo version")
+    store = share / "Browser/Engine"
+    digest = (store / "Releases" / name).read_text()
+    if not re.fullmatch(r"[a-f0-9]{64}\n", digest):
+        raise RuntimeError("Invalid installed Browser receipt")
+    return (store / "Versions" / digest.strip()).resolve(strict=True)
+
+
+def exercise(desk, root, package, pictures, https, gpu, engine):
     home = Path(desk.ts["client_env"](desk.name)["HOME"])
     if not home.resolve().is_relative_to(desk.directory.resolve()):
         raise RuntimeError("The check needs a private desktop home")
     page = home / "Ridge notes.html"
     page.write_text(PAGE)
-    process = desk.spawn_browser(page, binary=root / "bin/olo-browser")
+    manifest = json.loads((package / "Browser.json").read_bytes())
+    ladybird_only = manifest["format"] == 1
+    if ladybird_only:
+        # Earlier releases have no --engine option. Newer Ladybird-only
+        # builds use the same format and read the desktop preference.
+        if engine == "chromium":
+            raise RuntimeError("This package only includes Ladybird")
+        settings = desk.ipc("get_settings")["settings"]
+        if settings["browser"].get("engine") == "chromium":
+            settings["browser"]["engine"] = "ladybird"
+            if desk.ipc("set_settings", settings=settings)["type"] != "ok":
+                raise RuntimeError("Could not select Ladybird on the test desktop")
+        engine = "ladybird"
+        options = []
+    else:
+        options = ["--engine", engine] if engine else []
+        engine = engine or desk.ipc("get_settings")["settings"]["browser"].get("engine", "ladybird")
+    process = desk.spawn_browser(*options, page, binary=root / "bin/olo-browser")
     window = desktop["until"](lambda: desk.mapped(desk.window()), 45)
     desk.wait_title("West ridge", 45)
     pid = window["pid"]
     if not (root / "bin/olo-browser").samefile(f"/proc/{pid}/exe"):
         raise RuntimeError("A different Browser answered the request")
 
+    backend["check_worker"](desk, pid, engine, package=package)
+    print("Browser loaded", package / backend["ENGINES"][engine][1], flush=True)
     with ExitStack() as stack:
-        family = Family(desk, pid, stack, process)
+        family = Family(desk, pid, stack, process, engine=engine)
         for scale in (1, 1.25, 1.5, 1.75, 2, 1):
             desk.command("scale", scale)
             desk.wait_appearance("light", scale)
@@ -61,6 +97,19 @@ def exercise(desk, root, pictures, https, gpu):
         assert desk.ask(invoke="about-app")["ok"]
         desktop["until"](lambda: desk.control("Check Again") and any(
             n.get("name") == "The installed engine matches this Browser build." for n in desk.nodes()), 30)
+        nodes = desk.nodes()
+        # Older About panels identify Ladybird by its signed version.
+        # If either newer field appears, require both to match this run.
+        details = any(n.get("name") in ("Browser engine", "Hardware acceleration") for n in nodes)
+        if ladybird_only and not details:
+            if not any((n.get("name") or "").endswith("Ladybird " + manifest["engine"]) for n in nodes):
+                raise RuntimeError("About did not identify the installed Ladybird version")
+        else:
+            if not any(n.get("name") == "Browser engine" and n.get("value") == engine for n in nodes):
+                raise RuntimeError(f"About did not identify {engine}")
+            rendering = "Compositor GPU" if gpu else "Software rendering"
+            if not any(n.get("name") == "Hardware acceleration" and n.get("value") == rendering for n in nodes):
+                raise RuntimeError(f"About did not identify the last page's rendering path as {rendering}")
         desk.command("review")
         if pictures:
             desk.shot(pictures / "about.png")
@@ -74,6 +123,7 @@ def main():
     parser.add_argument("current", type=Path, nargs="?", help="The active Engine/Current link for a standalone set")
     parser.add_argument("--prefix", type=Path, help="The Olo installation containing bin/olo-browser")
     parser.add_argument("--pictures", type=Path)
+    parser.add_argument("--engine", choices=backend["ENGINES"], help="Select and verify the Browser engine")
     parser.add_argument("--https", action="store_true", help="Also open https://example.com/")
     parser.add_argument("--gpu", action="store_true", help="Use a real render node and require a visible DMA-BUF page")
     args = parser.parse_args()
@@ -82,6 +132,7 @@ def main():
     root = (args.current or args.prefix).resolve(strict=True)
     if args.current and (not args.current.is_symlink() or root.parent != args.current.parent.resolve() / "Versions"):
         parser.error("Activate the signed set before running this check")
+    package = installed_package(root) if args.prefix else root
     if args.pictures:
         args.pictures.mkdir(parents=True, exist_ok=True)
     os.environ.pop("OLO_BROWSER_ENGINE", None)
@@ -91,7 +142,7 @@ def main():
         os.environ.pop("OLO_BROWSER_ENGINE_DEV_KEY", None)
     with desktop["private"]("2560x1600") as desk:
         try:
-            exercise(desk, root, args.pictures, args.https, os.environ.get("TSESSION_GPU") == "1")
+            exercise(desk, root, package, args.pictures, args.https, os.environ.get("TSESSION_GPU") == "1", args.engine)
         finally:
             log = desk.directory / "olo-browser.log"
             if log.is_file():

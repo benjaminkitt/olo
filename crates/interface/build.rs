@@ -3,6 +3,7 @@
 
 fn main() {
     println!("cargo::rustc-check-cfg=cfg(gles)");
+    println!("cargo::rustc-check-cfg=cfg(vulkan)");
     for path in ["./src/platform/blade/shaders.wgsl"] {
         println!("cargo:rerun-if-changed={path}");
         let source = std::fs::read_to_string(path).unwrap();

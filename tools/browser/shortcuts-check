@@ -1,0 +1,298 @@
+#!/usr/bin/python3
+"""Drive Browser shortcuts through the private compositor with each staged engine."""
+
+import argparse
+from pathlib import Path
+import runpy
+import socket
+
+backend = runpy.run_path(Path(__file__).with_name("backend-check"))
+desktop = backend["desktop"]
+until = desktop["until"]
+
+
+class Trails(backend["fixture"]["Site"]):
+    def do_GET(self):
+        if self.path not in {f"/trail/{n}" for n in range(1, 13)}:
+            return self.send_error(404)
+        self.server.loads += 1
+        title = "Trail " + self.path.rsplit("/", 1)[1]
+        self.send(f"""<!doctype html><title>{title}</title><link rel=icon href="data:,">
+            <p>Heron at the footbridge</p><p>Another heron downstream</p><p>The heron took flight.</p>
+            <input aria-label="Notes" style="position:fixed;inset:25%;width:50%;height:50%">
+            <script>
+            const field = document.querySelector('input');
+            field.oninput = () => document.title = '{title}' + (field.value ? ' ' + field.value : '');
+            </script>""".encode(), headers={"Cache-Control": "no-store"})
+
+
+def exercise(desk, site, engine):
+    origin = f"http://127.0.0.1:{site.server_port}/trail/"
+    urls = {i: origin + str(i) for i in range(1, 13)}
+    keys = dict(desk.ts["KEYS"], cmd=125, ctrl=29, shift=42, alt=56, tab=15, esc=1,
+                pageup=104, pagedown=109, enter=28, backspace=14, left=105, right=106,
+                f3=61, f5=63, f6=64, f11=87)
+    last = "launch"
+
+    def press(*names):
+        nonlocal last
+        last = "+".join(names)
+        # A slow delivery between down and up must not start key repeat.
+        desk.synth(*(dict(type="key", key=keys[name], pressed=down)
+                     for down, order in ((True, names), (False, reversed(names))) for name in order))
+
+    def wait(what, check, seconds=8):
+        try:
+            return until(check, seconds)
+        except TimeoutError:
+            actual = (desk.window() or {}).get("title")
+            raise TimeoutError(f"{engine} after {last} expected {what}, window title was {actual!r}") from None
+
+    def menu():
+        return desk.ask(menus=True)["entries"]
+
+    def tabs():
+        # All Tabs includes pages outside the visible part of the tab strip.
+        return [item for item in menu() if item["command"].startswith("tab:")]
+
+    def profile(name, command, address_key):
+        settings = desk.ipc("get_settings")["settings"]
+        settings["keyboard"]["profile"].update(
+            name=name, platform=name.lower(), command_key=command, shortcuts={},
+            palette_on_tap=name == "Windows", caps_lock_control=name == "Mac")
+        if desk.ipc("set_settings", settings=settings)["type"] != "ok":
+            raise RuntimeError(f"Cannot select the {name} keyboard profile")
+        wait(f"{address_key} in Go", lambda: any(i["command"] == "address" and address_key in (i["keys"] or "") for i in menu()))
+
+    def field(name, value=None):
+        return any(n.get("name") == name and n["role"] == "TextInput" and
+                   (value is None or n.get("value", "") == value) for n in desk.nodes())
+
+    def label(text):
+        return any(n.get("name") == text for n in desk.nodes())
+
+    def page(n):
+        def ready():
+            if not (desk.window() or {}).get("title", "").startswith(f"Trail {n} ·"):
+                return False
+            nodes = desk.nodes()
+            return (any(x["role"] == "Button" and x.get("name") == "Address" and x.get("value") == urls[n] for x in nodes)
+                    and any(x.get("name") == "Reload" and x.get("enabled") for x in nodes)
+                    and any(x["role"] == "Document" for x in nodes))
+        wait(f"Trail {n}", ready, 20)
+
+    def address(n, modifier="cmd"):
+        press(modifier, "l")
+        wait("the address field", lambda: field("Address"))
+        desk.type_ascii(urls[n])
+        # Only submit an exact loopback address, even if focus or selection failed.
+        wait("the local address", lambda: field("Address", urls[n]))
+        press("enter")
+        page(n)
+
+    def reload(n, *chord):
+        before = site.loads
+        press(*chord)
+        wait("a reload request", lambda: site.loads == before + 1)
+        page(n)
+
+    def zoom():
+        return next((int(n["name"][:-1]) for n in desk.nodes() if n.get("clickable") and
+                     n.get("name", "").endswith("%") and n["name"][:-1].isdigit()), 100)
+
+    def search(n, *chord):
+        press(*chord)
+        wait("the selected address", lambda: field("Address", urls[n]))
+        desk.type_ascii("water birds")
+        wait("a search offer", lambda: field("Address", "water birds") and any(
+            n.get("name", "").startswith("Search ") and "water birds" in n["name"] for n in desk.nodes()))
+        # Wait for the second press before checking that it selected the
+        # unfinished text. The field already held these words before the press.
+        press(*chord)
+        desk.ask(tree_after_input=True)
+        if not field("Address", "water birds"):
+            raise AssertionError(f"{engine} lost the address edit on a second {last}")
+        desk.type_ascii("rocks")
+        wait("the replacement query", lambda: field("Address", "rocks"))
+        # Leave the query in Browser. Never submit it to the search provider.
+        press("esc")
+        wait("the original address", lambda: (desk.control("Address") or {}).get("value") == urls[n])
+
+    def links():
+        return {n.get("value") for n in desk.nodes() if n["role"] == "Link"}
+
+    def find(primary, next_key, previous_key, *, first=False):
+        press(primary, "f")
+        wait("Find", lambda: field("Find"))
+        if first:
+            desk.type_ascii("heron")
+        # Opening Find again already searches for the last query. Typing it
+        # twice would leave two requests with indistinguishable results.
+        # Three matches distinguish Next from Previous, even across the ends.
+        wait("three matches", lambda: field("Find", "heron") and label("1 / 3"))
+        steps = [(previous_key, 3), (next_key, 1)]
+        if first:
+            steps.append((("enter",), 2))
+        elif next_key == ("f3",):
+            steps.append((("shift", "enter"), 3))
+        for chord, match in steps:
+            press(*chord)
+            wait(f"match {match}", lambda: label(f"{match} / 3"))
+        press("esc")
+        wait("Find to close", lambda: not desk.control("Close Find"))
+
+    window = desk.launch("--engine", engine, *(urls[i] for i in range(1, 11)))
+    desk.wait_title("Trail 1", 45)
+    page(1)
+    backend["check_worker"](desk, window["pid"], engine)
+    wait("ten tabs", lambda: len(tabs()) == 10)
+    desk.point(window["content"]["width"] // 2, window["content"]["height"] // 2)
+    desk.type_ascii("pines")
+    desk.wait_title("Trail 1 pines")
+    press("cmd", "a")
+    desk.type_ascii("oak")
+    desk.wait_title("Trail 1 oak")
+    search(1, "cmd", "l")
+    desk.type_ascii("s")
+    desk.wait_title("Trail 1 oaks")
+    press("cmd", "a")
+    press("backspace")
+    page(1)
+    find("cmd", ("cmd", "g"), ("cmd", "shift", "g"), first=True)
+    press("cmd", "shift", "=")
+    wait("zoom above 100%", lambda: zoom() > 100)
+    press("cmd", "0")
+    wait("actual size", lambda: zoom() == 100)
+    print(engine, "restored page focus after Escape, wrapped Find and reset zoom.", flush=True)
+
+    wait("bookmarking enabled", lambda: desk.control("Add Bookmark"))
+    press("cmd", "d")
+    wait("bookmark folder", lambda: field("Response"))
+    desk.type_ascii("Trails")
+    press("enter")
+    wait("saved bookmark", lambda: any(i["command"] == "page:" + urls[1] for i in menu()))
+    address(11)
+    press("cmd", "[")
+    page(1)
+    press("cmd", "]")
+    page(11)
+    reload(11, "cmd", "r")
+    reload(11, "cmd", "shift", "r")
+    desk.button("More")
+    wait("the More menu", lambda: any(w["title"] == "More" for w in desk.ask(tree=True)))
+    desk.type_ascii("hi")
+    press("enter")
+    wait("both visits in History", lambda: {urls[1], urls[11]} <= links())
+    press("esc")
+    page(11)
+    print(engine, "saved a bookmark, navigated, reloaded and chose History from More.", flush=True)
+
+    for chord, target in [(("ctrl", "shift", "tab"), 10), (("ctrl", "tab"), 11),
+                          (("ctrl", "pageup"), 10), (("ctrl", "pagedown"), 11)]:
+        press(*chord)
+        page(target)
+    press("cmd", "t")
+    wait("a new tab", lambda: len(tabs()) == 11 and field("Address", ""))
+    address(12)
+    press("cmd", "w")
+    wait("ten remaining tabs", lambda: len(tabs()) == 10)
+    page(11)
+    press("cmd", "shift", "t")
+    wait("the closed tab to return", lambda: len(tabs()) == 11)
+    page(12)
+    press("cmd", "l")
+    wait("the address field in the restored tab", lambda: field("Address", urls[12]))
+    press("ctrl", "shift", "tab")
+    page(11)
+    press("ctrl", "tab")
+    page(12)
+    print(engine, "wrapped through ten tabs in both directions and reopened the eleventh.", flush=True)
+
+    profile("Windows", "control", "Ctrl+L")
+    address(1, "ctrl")
+    press("alt", "left")
+    page(12)
+    press("alt", "right")
+    page(1)
+    reload(1, "ctrl", "r")
+    find("ctrl", ("ctrl", "g"), ("ctrl", "shift", "g"))
+    profile("BeOS", "alt", "Alt+L")
+    press("alt", "[")
+    page(12)
+    press("alt", "]")
+    page(1)
+    press("alt", "-")
+    wait("zoom below 100%", lambda: zoom() < 100)
+    press("alt", "0")
+    wait("actual size", lambda: zoom() == 100)
+    profile("Mac", "command", "⌘L")
+    print(engine, "followed Windows and BeOS shortcuts as the keyboard profile changed.", flush=True)
+
+    # Position 1 contains Trail 11. Position 2 has its own Back entry.
+    # The tab shortcuts must not navigate within either document.
+    for i, trail in enumerate([11, 1, 2, 3, 4, 5, 6, 7, 10], 1):
+        press("cmd", str(i))
+        target = 11 if i == 9 else i
+        wait(f"tab {target} selected", lambda: tabs()[target - 1]["checked"])
+        page(trail)
+    press("cmd", "shift", "]")
+    page(11)
+    press("cmd", "shift", "[")
+    page(10)
+    print(engine, "selected tabs 1 through 8 and the last tab, then wrapped with shifted brackets.", flush=True)
+
+    def panels(primary, history, downloads):
+        search(10, primary, "k")
+        press(primary, "shift", "b")
+        wait("the bookmark and its folder", lambda: links() == {urls[1]} and label("Trails"))
+        press("esc")
+        page(10)
+        press(primary, history)
+        wait("History", lambda: {urls[1], urls[11]} <= links() and desk.control("Clear History…"))
+        press("esc")
+        page(10)
+        press(*downloads)
+        wait("Downloads", lambda: label("No downloads to show."))
+        press("esc")
+        page(10)
+
+    panels("cmd", "y", ("alt", "cmd", "l"))
+    press("cmd", "shift", "backspace")
+    wait("a Clear History confirmation", lambda: desk.control("Clear History") and desk.control("Cancel"))
+    desk.button("Cancel")
+    page(10)
+    profile("BeOS", "alt", "Alt+L")
+    panels("alt", "y", ("alt", "shift", "l"))
+    profile("Windows", "control", "Ctrl+L")
+    panels("ctrl", "h", ("ctrl", "j"))
+    print(engine, "opened search, bookmarks, history and downloads with all three profiles.", flush=True)
+
+    search(10, "alt", "d")
+    search(10, "f6")
+    reload(10, "f5")
+    reload(10, "shift", "f5")
+    reload(10, "ctrl", "f5")
+    find("ctrl", ("f3",), ("shift", "f3"))
+    original = desk.drawn()["frame"]
+    press("f11")
+    wait("a full-screen window", lambda: (w := desk.mapped(desk.window())) and
+         (w["content"]["width"], w["content"]["height"]) == (1280, 800))
+    press("f11")
+    wait("the previous window size", lambda: (w := desk.mapped(desk.window())) and w["frame"] == original)
+    press("shift", "esc")
+    wait("Task Manager", lambda: (desk.window() or {}).get("title") == "Browser Task Manager")
+    press("ctrl", "w")
+    page(10)
+    wait("all tabs after closing Task Manager", lambda: len(desk.windows()) == 1 and len(tabs()) == 11)
+    print(engine, "checked alternate address, reload and Find keys, Full Screen and Task Manager.", flush=True)
+    backend["cache"]["close"](desk)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--engine", choices=backend["ENGINES"], help="Check a single engine")
+    args = parser.parse_args()
+    socket.setdefaulttimeout(10)
+    for engine in ([args.engine] if args.engine else backend["ENGINES"]):
+        with backend["cache"]["origins"](1, Trails) as (site,), desktop["private"]() as desk:
+            exercise(desk, site, engine)

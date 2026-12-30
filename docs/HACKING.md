@@ -7445,9 +7445,10 @@ it.
   run these three kinds of command themselves (`app_menu::run`) before
   the app's `command`.
   A window can call `app_menu::on_about(cx, handler)` to handle
-  `about-app` itself. Browser uses this to check the installed Ladybird
-  engine from File > About Browser. The bar, palette and agent run the
-  same handler. Other windows keep the standard About alert.
+  `about-app` itself. Browser uses this to check the selected engine
+  and its signed package from File > About Browser. The bar, palette
+  and agent run the same handler. Other windows keep the standard
+  About alert.
   Use `app_menu::clear_about(cx)` to restore that alert if a live
   edit removes a window’s handler. The otalk host does this when
   a revision removes `on about`.
@@ -7991,20 +7992,31 @@ it.
     places it. A key not placed is hidden, as is one placed by a view
     the window doesn't show now (another tab chosen), and None lets it
     go with its buffers.
+  - `Painter::place_external_with_opacity(key, bounds, opacity)` keeps
+    a multiplier from 0 to 1 with that placement. Browser draws black
+    underneath to dim a page and its video together. Wayland changes
+    the alpha modifier without reading the producer's buffer again.
+    Older compositors can use a translucent black overlay if they
+    support the single-pixel buffer protocol.
   - `Painter::external_bounds(bounds)` is where it shows, to the device
     pixel: corners at whole points, then the device pixels the compositor
     rounds them to. Draw round that.
   - `olo_kit::external_modifiers(fourcc)` lists the modifiers the compositor
     takes. It's empty without a subcompositor, viewporter or linux-dmabuf.
-    `olo_kit::external_layouts(fourcc)` gives them with the GPU the desktop
-    draws with, as a DRM device number. A program that has another process
-    paint the pictures needs both, as Browser does for its engine. The kit
-    reads them from the default feedback of linux-dmabuf version 4 and
-    keeps only the layouts for the main device. A compositor with version
-    3 sends its modifiers as events and names no GPU. `bitmap_only` means
-    a connected compositor supports the external surface but offers no
-    linux-dmabuf global. A missing format or a failed query leaves it false.
-    Browser checks it before requesting software frames on an Agent Screen.
+    `olo_kit::external_layouts(fourcc)` also returns the compositor's
+    DRM device number when available. Chromium requires both the
+    layouts and the number. Ladybird can use layouts alone. The kit
+    reads the default feedback from linux-dmabuf version 4 and
+    keeps only layouts for the main device. A compositor with version
+    3 sends its modifiers as events and names no GPU. `bitmap_only`
+    means the connected compositor supports external surfaces but
+    offers no linux-dmabuf global. A failed query or a missing format
+    leaves it false. Browser checks this flag before requesting software
+    frames on an Agent Screen or test desktop.
+    Pass the GPU from the same feedback as the layouts to
+    `ExternalFrame::for_compositor(gpu)`. When the feedback names a GPU,
+    the kit checks it even before reusing a cached DMA-BUF. A shared
+    bitmap can move between GPUs.
   - The desktop can move to another GPU while a program runs. The kit
     then refuses a picture whose layout the compositor no longer takes,
     since importing it can end the program's connection. It calls the
@@ -38279,8 +38291,8 @@ names as X11 and the web write them (`Page_Down`), points as `X,Y` and
 
 ## Browser (apps/browser)
 
-[Building and checking Browser](BROWSER.md) covers the optional Ladybird
-engine, [input methods](BROWSER.md#check-typing-and-composition), screen
+[Building and checking Browser](BROWSER.md) covers Ladybird, Chromium,
+the extra media decoders, [input methods](BROWSER.md#check-typing-and-composition), screen
 commands, the local journeys and recovery after a partial update. A
 normal Olo build only builds the Rust side.
 

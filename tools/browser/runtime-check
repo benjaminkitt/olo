@@ -22,7 +22,15 @@ check_runtime() {
     local root file links count=0
     root=$(readlink -e "$current")
     "$1" verify "$root"
-    for file in "$root"/bin/* "$root"/libexec/* "$root"/lib/*; do
+    local -a binaries=("$root"/bin/* "$root"/lib/*)
+    if [[ -d $root/libexec ]]; then
+        binaries+=("$root"/libexec/*)
+    fi
+    if [[ -d $root/lib/chromium ]]; then
+        binaries+=("$root"/lib/chromium/{olo-browser-engine,olo-cef,*.so*})
+    fi
+    for file in "${binaries[@]}"; do
+        [[ -d $file ]] && continue
         if ! links=$(ldd -r "$file" 2>&1) ||
            grep -Eq 'not found|undefined symbol|cannot open shared object' <<<"$links"; then
             printf '%s\n%s\n' "$file" "$links" >&2
@@ -39,17 +47,25 @@ first=$(readlink -e "$current")
 check_runtime "$prior"
 
 cp -a "$5" "$work/update"
-mv "$work/update/libexec/ladybird-hub" "$work/pending"
-if "$candidate" activate "$work/update" "$store" 2>"$work/incomplete.log"; then
-    echo "The incomplete version became active." >&2
-    exit 1
-fi
-test "$(readlink -e "$current")" = "$first"
-mv "$work/pending" "$work/update/libexec/ladybird-hub"
+"$candidate" verify "$work/update"
+# A combined set must fail even if only the unused engine is incomplete.
+for helper in libexec/ladybird-hub lib/chromium/olo-cef; do
+    [[ -f $work/update/$helper ]] || continue
+    mv "$work/update/$helper" "$work/pending"
+    if "$candidate" activate "$work/update" "$store" 2>>"$work/incomplete.log"; then
+        echo "The version missing $helper became active." >&2
+        exit 1
+    fi
+    test "$(readlink -e "$current")" = "$first"
+    mv "$work/pending" "$work/update/$helper"
+    echo "The installer rejected the update without $helper."
+done
 
 # The previous executable can have a valid signature in its own set.
 mixed=0
-for piece in bin/olo-browser bin/olo-browser-engine libexec/ladybird-hub lib/libolo-ladybird.so share/Browser/build.json; do
+for piece in bin/olo-browser bin/olo-browser-engine libexec/ladybird-hub lib/libolo-ladybird.so \
+             lib/chromium/{olo-browser-engine,olo-cef,libolo-chromium.so,libcef.so} share/Browser/build.json; do
+    [[ -f $first/$piece && -f $work/update/$piece ]] || continue
     if ! cmp -s "$first/$piece" "$work/update/$piece"; then
         mv "$work/update/$piece" "$work/pending"
         cp -a "$first/$piece" "$work/update/$piece"

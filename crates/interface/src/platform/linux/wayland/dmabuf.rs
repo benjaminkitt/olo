@@ -44,6 +44,10 @@ pub struct Dmabuf {
 }
 
 impl Dmabuf {
+    pub(super) fn gpu(&self) -> Option<u64> {
+        self.known.borrow().gpu
+    }
+
     /// Binds linux-dmabuf and, where the compositor has version 4, asks
     /// for its feedback. The answer is there after the next roundtrip.
     pub(super) fn bind(globals: &GlobalList, qh: &QueueHandle<WaylandClientStatePtr>) -> Option<Self> {

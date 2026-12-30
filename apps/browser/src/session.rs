@@ -22,9 +22,8 @@ const MAX_RECENT: usize = 256;
 const WRITE_WAIT: Duration = Duration::from_secs(2);
 
 /// A web address. Pages and notifications may name only these.
-/// Saved tabs and library entries use `SavedUrl` instead. Typing words
-/// into the address field never sends them to a search provider. Search
-/// is a separate command.
+/// Saved tabs and library entries use `SavedUrl` instead. Only the address
+/// field can turn a person's words into a search.
 pub fn address(input: &str) -> Option<Url> {
     let input = input.trim();
     if input.is_empty() || input.len() > olo_browser_engine::MAX_ADDRESS || input.contains(['\\', '\n', '\r', '\t']) {
@@ -55,7 +54,7 @@ fn is_file_uri(input: &str) -> bool {
 fn is_local(input: &str) -> bool {
     let account = |user: &str| user.is_empty() || (user.starts_with(|c: char| c.is_alphabetic() || c == '_') && !user.contains(char::is_whitespace));
     let home = input.strip_prefix('~').is_some_and(|rest| rest.is_empty() || rest.split_once('/').is_some_and(|(user, _)| account(user)));
-    home || input.starts_with('/') || (is_file_uri(input) && input[5..].starts_with(|c: char| !c.is_whitespace()))
+    home || input.starts_with('/') || input.starts_with("./") || input.starts_with("../") || (is_file_uri(input) && input[5..].starts_with(|c: char| !c.is_whitespace()))
 }
 
 // A path copied from a shell or a document can keep its quotes.
@@ -70,6 +69,28 @@ fn unquoted(input: &str) -> &str {
 pub fn names_file(input: &str) -> bool {
     let input = unquoted(input);
     is_local(input.strip_prefix(['"', '\'']).unwrap_or(input))
+}
+
+/// After a failed address parse, keep unsupported schemes, malformed
+/// hosts and credentials local unless the person explicitly chooses Search.
+pub fn search_terms(input: &str) -> bool {
+    let input = unquoted(input);
+    if input.is_empty() || names_file(input) || input.contains(['\\', '\n', '\r', '\t']) {
+        return false;
+    }
+    let authority = input.split(['/', '?', '#']).next().unwrap_or_default();
+    if !authority.contains(char::is_whitespace) && (authority.starts_with('[') || authority.contains(['.', '@'])) {
+        return false;
+    }
+    // “file: address syntax” is a phrase. “about:settings” is an address.
+    if let Some((scheme, rest)) = input.split_once(':')
+        && scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+        && scheme.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
+        && (!rest.starts_with(char::is_whitespace) || rest.trim_start().starts_with('/'))
+    {
+        return false;
+    }
+    true
 }
 
 /// The files Browser opens as pages. Their names decide it, so a drag
@@ -134,10 +155,6 @@ pub fn reopen(input: &str) -> Option<Url> {
     address(input).or_else(|| Url::parse(input).ok().filter(|url| url.scheme() == "file" && url.host().is_none() && input.len() <= olo_browser_engine::MAX_ADDRESS))
 }
 
-pub fn launch_file(input: &str) -> bool {
-    names_file(input) || input.starts_with("./") || input.starts_with("../")
-}
-
 /// Tracker opens a local URI. A second invocation can instead pass a path
 /// relative to its own working directory. Keep both out of web navigation.
 pub fn launch_address(input: &str, cwd: Option<&Path>) -> Option<String> {
@@ -148,7 +165,7 @@ pub fn launch_address(input: &str, cwd: Option<&Path>) -> Option<String> {
     if is_page(path) && (path.is_absolute() || !input.split('/').next()?.contains(':')) {
         return page_at(&if path.is_absolute() { path.to_owned() } else { cwd?.join(path) }).map(String::from);
     }
-    if launch_file(input) {
+    if names_file(input) {
         return None;
     }
     address(input).map(String::from)

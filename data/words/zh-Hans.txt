@@ -33562,6 +33562,9 @@ Workspaces and pages follow your fingers.
 Fingers to the right bring in the next workspace and go forward.
 手指向右移动会显示下一个工作区，并前进一页。
 
+A selected file changed. Choose the files again.
+所选文件发生了变化。请重新选择文件。
+
 About Browser
 关于 Browser
 
@@ -33609,6 +33612,9 @@ Allowed once
 
 Ask to save or update passwords
 询问是否保存或更新密码
+
+Ask when Browser opens
+打开 Browser 时询问
 
 Audio
 音频
@@ -33658,8 +33664,8 @@ Browser（隐私浏览）
 Browser Task Manager
 Browser 任务管理器
 
-Browser and Ladybird update together.
-Browser 和 Ladybird 会一起更新。
+Browser and {} update together.
+Browser 和 {} 会一起更新。
 
 Browser and services
 Browser 和服务
@@ -33703,6 +33709,9 @@ Browser 无法打开页面。
 Browser couldn’t clear all site data.
 Browser 未能清除全部网站数据。
 
+Browser couldn’t find {}. Choose another engine in Browser Preferences, then restart Browser.
+Browser 找不到 {}。请在 Browser 偏好设置中选择其他引擎，然后重新启动 Browser。
+
 Browser couldn’t open the selected files.
 Browser 无法打开所选文件。
 
@@ -33712,8 +33721,11 @@ Browser 无法生成此页面的 PDF。
 Browser couldn’t read the document tree.
 Browser 无法读取文档树。
 
-Browser couldn’t verify Ladybird. Reinstall Browser, then check again.
-Browser 无法验证 Ladybird。请重新安装 Browser，然后再次检查。
+Browser couldn’t save your choice. Try again.
+Browser 无法保存你的选择。请重试。
+
+Browser couldn’t verify {}. Reinstall Browser, then check again.
+Browser 无法验证 {}。请重新安装 Browser，然后再次检查。
 
 This Ladybird build lacks GPU support. Update Olo to use Browser.
 此版本的 Ladybird 不支持 GPU。请更新 Olo 以使用 Browser。
@@ -33733,6 +33745,9 @@ Browser 无法验证网站证书。
 Browser doesn’t trust the issuer of this certificate.
 Browser 不信任此证书的颁发者。
 
+Browser engine
+浏览器引擎
+
 Browser enforces post-quantum TLS key exchange
 浏览器强制使用后量子 TLS 密钥交换
 
@@ -33745,6 +33760,9 @@ Browser 正在使用摄像头。点击可停用。
 Browser is using the microphone. Click to stop it.
 Browser 正在使用麦克风。点击可停用。
 
+Browser needs more disk space to prepare these files.
+Browser 需要更多磁盘空间来准备这些文件。
+
 Browser opens only HTML files from this computer.
 Browser 只能打开这台电脑上的 HTML 文件。
 
@@ -33754,14 +33772,20 @@ Browser policy disables post-quantum TLS key exchange
 Browser reloads these pages when you return. If memory runs low, it can free sleeping tabs sooner.
 返回标签页时，Browser 会重新加载页面。内存不足时，Browser 可能提前释放休眠标签页占用的内存。
 
-Browser sends what you type to this provider only when you choose Search.
-只有在你选择“搜索”后，Browser 才会将输入的内容发送给此搜索服务。
+Press Enter to search with this provider. Browser keeps your typing private until you search.
+按回车键即可使用此搜索服务。只有在你搜索时，Browser 才会发送你输入的内容。
 
 Browser will forget your visits when you close the last private window. Files you save will stay.
 关闭最后一个隐私窗口时，Browser 会清除浏览记录。你保存的文件将保留。
 
+Browser will remember your choice. You can change it in Preferences under Browser.
+Browser 会记住你的选择。你可以在“偏好设置”的“Browser”中更改。
+
 Browser will remove cookies and stored data for this site and its embedded content. You may be signed out.
 Browser 将删除此网站及其嵌入内容的 Cookie 和已存数据。你可能需要重新登录。
+
+Browser will remove cookies and stored data for this site. You may be signed out.
+Browser 将删除此网站的 Cookie 和已存数据。你可能需要重新登录。
 
 Browser will remove your recent pages and history suggestions. Bookmarks will stay.
 Browser 会移除最近访问的页面和历史记录建议。书签将保留。
@@ -33793,6 +33817,12 @@ Choose Files
 Choose Search to send these words to the search provider.
 选择“搜索”即可将这些字词发送给搜索服务。
 
+Choose a browser engine
+选择浏览器引擎
+
+Choose a folder with up to {} files.
+请选择文件数不超过 {} 个的文件夹。
+
 Choose a passkey in Passwords to sign in.
 请在 Passwords 中选择通行密钥以登录。
 
@@ -33822,6 +33852,9 @@ Choose the account you want to use.
 
 Choose up to {} files at a time.
 一次最多选择 {} 个文件。
+
+Chromium
+Chromium
 
 Clear Data
 清除数据
@@ -33864,6 +33897,9 @@ Complete
 
 Compositor
 合成器
+
+Compositor GPU
+使用合成器的 GPU
 
 Computed value
 计算值
@@ -34018,6 +34054,9 @@ HTTPS、Mail、日历和更新（TLS 1.3）
 Handles
 句柄
 
+Hardware acceleration
+硬件加速
+
 Hidden for {} min
 已隐藏 {} 分钟
 
@@ -34044,6 +34083,9 @@ Includes renderers shared with other tabs.
 
 Keep Awake
 保持唤醒
+
+Ladybird
+Ladybird
 
 Large Text
 大号文字
@@ -34285,6 +34327,9 @@ Protected page
 Put tabs to sleep after
 标签页休眠等待时间
 
+Quit and reopen Browser to switch engines. Each engine keeps its own cookies and site data.
+要切换引擎，请退出并重新打开 Browser。每个引擎单独保存 Cookie 和网站数据。
+
 RSS
 RSS
 
@@ -34384,6 +34429,9 @@ Saved the PDF.
 Saved the PDF. Viewer couldn’t open it. {}
 已保存 PDF。Viewer 无法打开它。{}
 
+Saving your choice…
+正在保存你的选择…
+
 Scan the code with your phone or touch your security key.
 请用手机扫描二维码或触碰安全密钥。
 
@@ -34417,8 +34465,14 @@ Serif
 Set up Passwords on this computer first.
 请先在此计算机上设置 Passwords。
 
+Share files from “{}” with {}?
+要与 {1} 共享“{0}”中的文件吗？
+
 Share files with {}
 与 {} 共享文件
+
+Share the files in this folder and its subfolders with {}
+与 {} 共享此文件夹及其子文件夹中的文件
 
 Share your location until you stop or leave this page?
 共享位置，直到你停止共享或离开此页面？
@@ -34464,6 +34518,9 @@ Sites left as they are
 
 Sleep Tab
 让标签页休眠
+
+Software rendering
+软件渲染
 
 Start Page
 起始页
@@ -34561,6 +34618,9 @@ The security key has no passkey for this site.
 The security key rejected that PIN. Try again.
 安全密钥的 PIN 码不正确，请重试。
 
+The selection contains {n} files. Browser skips hidden files and links.
+other: 已选择 {n} 个文件。Browser 会跳过隐藏文件和符号链接。
+
 These files are no longer downloading.
 这些文件的下载已结束。
 
@@ -34569,6 +34629,12 @@ This computer allows {} per page, so that is the limit.
 
 This connection is not encrypted.
 此连接未加密。
+
+This copy of Browser doesn’t include {}.
+当前安装的 Browser 不包含 {}。
+
+This folder has no visible files to share.
+此文件夹中没有可供共享的非隐藏文件。
 
 This library needs a newer version of Browser.
 此资料库需要更新版本的 Browser。
@@ -34603,8 +34669,8 @@ Turn On for This Site
 Turn on Bluetooth to use a phone, or touch your security key.
 要使用手机，请打开蓝牙。若要使用安全密钥，请触碰它。
 
-Type an address above. Choose Search to send words to the web.
-在上方输入地址。选择“搜索”可将输入的字词发送到网上。
+Type an address or search terms above, then press Enter.
+在上方输入网址或搜索词，然后按回车键。
 
 Under 1 MiB
 不足 1 MiB
@@ -34669,6 +34735,9 @@ Warning
 Web Inspector
 网页检查器
 
+Web Pages
+网页
+
 Whole browser
 整个浏览器
 
@@ -34677,6 +34746,9 @@ You may lose changes you made on this page.
 
 You stopped this page.
 你已停止此页面。
+
+{} stopped ({}).
+{} 已停止运行（{}）。
 
 {n} nodes
 other: {n} 个节点

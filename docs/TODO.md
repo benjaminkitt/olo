@@ -19666,18 +19666,12 @@ spaces when another filter changes. Four tests, each failing on main
   requests, and keeps no partial wake lock (`b314ca206`). The portal
   still needs session-state notifications and a way to hold up logout
   before it can grant those requests.
-- **P2 · Btrfs contention on Armada hosts (`crates/armada-core/src/temp.rs`).**
-  Armada temporary folders (`~/tmp/olo-armada/<id>`), users' Git
-  worktrees and the Zig cache (`~/.cache/olo/zig`) share one Btrfs root
-  tree. Investigate whether dedicated subvolumes for temporary
-  storage and worktrees reduce `fsync` contention across concurrent agents.
-  Retain ordinary directories on other filesystems.
 
-- **Control messages during heavy terminal output (P2).** Check how
-  long a control message waits behind data already in the ordered
-  QUIC stream. The app now recovers from more than 8 MiB of output
-  during a snapshot. Separating the data stream would need a way
-  for older hosts and apps to keep the current protocol.
+- **Control messages on a slow Armada connection (P2).** At
+  1 MiB/s a test reader took 2.62 seconds to reach a presence
+  update queued behind 2 MiB of terminal output. Bound that delay
+  without slowing down file transfers or requiring older hosts
+  and apps to change how they connect.
 
 #### P3
 
@@ -19725,7 +19719,7 @@ spaces when another filter changes. Four tests, each failing on main
   an idle host. Consider a balloon device with free page reporting
   for the release guest and a separate scratch folder for the
   Armada Core and graphical suites.
-- **P3 · Review follow-ups across Deskbar, Bluetooth, Supervisor, Activity, Pins, Host Files, Backup, `#222`, PR `#237`, PR `#238`, `#241`, `#221`, and Browser (`apps/deskbar`, `apps/preferences`, `apps/supervisor`, `apps/activity`, `apps/greeter`, `apps/tracker`, `apps/armada`, `apps/browser`, `crates/system`, `crates/protocol`, `crates/app_server`, `crates/armada-core`, `crates/remote-desktop`, `crates/watch`, `crates/kit`, `tools/browser`, `data/words`):** (a) Deskbar and Bluetooth. Consider warning before disconnecting the last keyboard or pointing device. (b) Supervisor & Activity Monitor: sleep instead of polling every 2 s while Supervisor is off, check `self.limit.to.is_empty()` before copying `left_behind()` in `taken_up`, handle `/proc` open/read and sysfs online-CPU errors cleanly, format core lists as ranges, localize Supervisor "Lately" lines and German Doctor findings, fix multi-language Preferences layout lint items (`fr`/`ja`/`nl`/`ru`), fix `group.rs` generation counter, `sample.rs` `cmdline` retry, `cores.rs` 64-entry `born` cap, `pass_on` failed-count tracking on mask change, and `OLO_SUPERVISOR_ONLY_UNDER` incomplete-look exclusion (Activity Monitor inspector PID start time landed in `45f72bdd1`, `2460c4338`; Deskbar AirPlay strings localized in `5058b0249`); (c) Keyboard `#222` & Greeter: deduplicate non-adjacent `keyboard.recorded_on`, preserve `last.keyboard` on Remote Desktop sign-in, defer `Rows::of`/`Rows::written` work and tighten reversed partial edits of future metadata, retry backup lock on recreated config dir, allow Cancel during `folder.lock()` and localize `"Cancelled."`, handle atomic-save misses in `backup::collect`, and add legacy damaged-settings + undated-commands import fixture; (d) Browser `#221`/`#241`: normalize 35 `打開` -> `開啟` entries in `data/words/zh-Hant.txt`, avoid opening `/dev/nvidia0` during Vulkan GPU enumeration on Intel desktops, move `sigaction(SIGCHLD, SIG_DFL)` to start of `Adapter.cpp::drive()`, and close `sockets[0]` before `waitpid` on `PresentationGpu.inc` error path; (e) PR `#237`/`#238`: refresh title-tab padlock badge when leaving tiles, preserve 75%/axis-zoom flags and minimized Standard frames across Auto lock/Undo, fix Redo display selection before seam-drop redraw, filter drag-guide swap targets by tree/clip and minimized targets, clear tab-join hover on display loss, skip empty-`mins` scans and double `display_of` lookups, unify `signalfd` stop-handoff across `remote-desktop` upgrades, hold `O_DIRECTORY|O_NOFOLLOW` dirfd for `olo-upgrade-waits`, and escape literal backslashes in systemd `ExecStart`; (f) Armada/Pins/Activity/Host Files/Tracker/Watch: reject empty pin name on `PinRemove`, check `(tree_id, pin)` in `says_its_pin`, fix `pin_band_add` synthetic `Resolved` reply order, map only `NotFound` to missing project in `PinBands`, avoid double thread push on instant hook delivery, fix `forget_agent` leaving waiting comment receipts and check `agent_id` in `deliver_begin`, keep `fleet.rs:703` `"You → ..."` scoped to the current user, handle long >64-char handles in `deliver.rs` and atomic daemon allocation for `term-N`, fix `presence_queue.rs` idle-reselect latency sample and tie alignment, ignore `UNREAD` on already-archived pending rows via CLI, fix clock-rollback+downgrade/retention edge cases in Activity `db.rs` and linear `seqs` scans, share `HashSet` in automatic Look/flush, localize `home_trash::not_removed` OS strings, recover leftover `.emptying` items before saying "The Trash is empty.", refuse destructive requests on `Part::Record` at source, recheck destination in `home_trash` Restore loop, keep canonical prefix/key in linked-Trash Undo history, refuse `.emptying` on direct destination requests, sync new Trash parent entries, cap `home_files` Get Info `readdir`, recheck Stop after `trash_turn` sleep and multi-link record scans, report inconclusive post-rename verification in Tracker restore, and suppress obsolete child paths when a watched symlinked directory flips in `crates/watch`.
+- **P3 · Review follow-ups across Deskbar, Bluetooth, Supervisor, Activity, Pins, Host Files, Backup, `#222`, PR `#237`, PR `#238`, `#241`, `#221`, and Browser (`apps/deskbar`, `apps/preferences`, `apps/supervisor`, `apps/activity`, `apps/greeter`, `apps/tracker`, `apps/armada`, `apps/browser`, `crates/system`, `crates/protocol`, `crates/app_server`, `crates/armada-core`, `crates/remote-desktop`, `crates/watch`, `crates/kit`, `tools/browser`, `data/words`):** (a) Deskbar and Bluetooth. Consider warning before disconnecting the last keyboard or pointing device. (b) Supervisor & Activity Monitor: sleep instead of polling every 2 s while Supervisor is off, check `self.limit.to.is_empty()` before copying `left_behind()` in `taken_up`, handle `/proc` open/read and sysfs online-CPU errors cleanly, format core lists as ranges, localize Supervisor "Lately" lines and German Doctor findings, fix multi-language Preferences layout lint items (`fr`/`ja`/`nl`/`ru`), fix `group.rs` generation counter, `sample.rs` `cmdline` retry, `cores.rs` 64-entry `born` cap, `pass_on` failed-count tracking on mask change, and `OLO_SUPERVISOR_ONLY_UNDER` incomplete-look exclusion (Activity Monitor inspector PID start time landed in `45f72bdd1`, `2460c4338`; Deskbar AirPlay strings localized in `5058b0249`); (c) Keyboard `#222` & Greeter: deduplicate non-adjacent `keyboard.recorded_on`, preserve `last.keyboard` on Remote Desktop sign-in, defer `Rows::of`/`Rows::written` work and tighten reversed partial edits of future metadata, retry backup lock on recreated config dir, allow Cancel during `folder.lock()` and localize `"Cancelled."`, handle atomic-save misses in `backup::collect`, and add legacy damaged-settings + undated-commands import fixture; (d) Browser `#221`/`#241`: normalize 35 `打開` -> `開啟` entries in `data/words/zh-Hant.txt`, avoid opening `/dev/nvidia0` during Vulkan GPU enumeration on Intel desktops, move `sigaction(SIGCHLD, SIG_DFL)` to start of `Adapter.cpp::drive()`, and close `sockets[0]` before `waitpid` on `PresentationGpu.inc` error path; (e) PR `#237`/`#238`: unify `signalfd` stop-handoff across `remote-desktop` upgrades, hold `O_DIRECTORY|O_NOFOLLOW` dirfd for `olo-upgrade-waits`, and escape literal backslashes in systemd `ExecStart`; (f) Armada/Pins/Activity/Host Files/Tracker/Watch: reject empty pin name on `PinRemove`, check `(tree_id, pin)` in `says_its_pin`, fix `pin_band_add` synthetic `Resolved` reply order, map only `NotFound` to missing project in `PinBands`, avoid double thread push on instant hook delivery, fix `forget_agent` leaving waiting comment receipts and check `agent_id` in `deliver_begin`, keep `fleet.rs:703` `"You → ..."` scoped to the current user, handle long >64-char handles in `deliver.rs` and atomic daemon allocation for `term-N`, fix `presence_queue.rs` idle-reselect latency sample and tie alignment, ignore `UNREAD` on already-archived pending rows via CLI, fix clock-rollback+downgrade/retention edge cases in Activity `db.rs` and linear `seqs` scans, share `HashSet` in automatic Look/flush, localize `home_trash::not_removed` OS strings, recover leftover `.emptying` items before saying "The Trash is empty.", refuse destructive requests on `Part::Record` at source, recheck destination in `home_trash` Restore loop, keep canonical prefix/key in linked-Trash Undo history, refuse `.emptying` on direct destination requests, sync new Trash parent entries, cap `home_files` Get Info `readdir`, recheck Stop after `trash_turn` sleep and multi-link record scans, report inconclusive post-rename verification in Tracker restore, and suppress obsolete child paths when a watched symlinked directory flips in `crates/watch`.
 - **Other intermittent failures during the release checks (P3).**
   - Check Supervisor's concurrent `/proc` scans in `look_tests` and
     `can_show` on SMT systems and machines with one efficiency core.
@@ -19739,36 +19733,15 @@ spaces when another filter changes. Four tests, each failing on main
 - **P3 · Pre-release P1 review follow-ups across Backup, Passwords, Armada core, and Agent Pins (`apps/preferences/src/backup.rs`, `apps/passwords/src/{view.rs,edit.rs}`, `apps/armada/src/{vault_details.rs,activity_tab.rs,message_row.rs,navigation.rs,pin_attach.rs,pins.rs,pins/comments.rs,pins/blocks.rs,pins/folds.rs,pins/forms.rs,pins/press.rs}`, `crates/armada-core/src/{follow.rs,account_pool.rs,account_holds.rs,home_changes_tests.rs,managed_tests.rs,engine.rs}`, `crates/armada-proto/src/pin_view/controls.rs`, `crates/app_server/src/keyboard_layout_tests.rs`, `crates/kit/src/{file_panel.rs,widgets/text_field.rs}`):** (b) Passwords: reuse `style::label_secret_fit` in `vault_details.rs:409` (SSH key Show/Hide, scrollbar overlap, and public-key wrap landed in `2c82560d5`, `db9f2ccd0`); (c) Armada core & tests: validate derived-only Claude files against actual managed scope when Account Pool is offline/held (`follow.rs:1487`), fix 2 s `/clear` parent-rechoose slack (`follow.rs:93,375`), restore `manifest.conversation_id` in `harness_change_tests.rs:5143`, restore writable permissions in `home_changes_tests.rs` teardown so read-only test dirs clean up, add a test at `engine.rs:15688` invalidating all three `list_checked` attempts and asserting `None` after 3 calls with saved rows intact, and investigate `a_refused_update_returns_the_same_writer_to_the_running_daemon` under heavy load (shared inotify overflow).
 - **Window server, Kit and sign-in follow-ups (P3).**
   - Support `xdg_toplevel.show_window_menu` for apps that draw their
-    own frames. Resolve Ctrl+Alt+Backspace on the Mac keyboard profile,
-    where Restore and emergency exit share the keys. Check left Alt
-    with the BeOS profile too.
-  - Check that a Saver refresh change at the same resolution can
-    reuse the GL target. Keep a test for restoring a panel after
-    Rescue when its resolution changed with the lid closed.
-  - Check a still screen share for extra frames from the once-a-second
-    `keep_warm` pixel. In `render.rs`, invalidate the saved content
-    comparison when a frame is drawn without a watcher. Check the
-    one-pixel cursor offset on rotated fractional mirrors, reuse of
-    waiting share frames on software displays and 90° HDR rotation
-    with little room for floating-point textures.
-  - Check Smithay damage tracking when one element ID has different
-    commits. Apply PQ conversion to single-pixel surfaces. Check opaque
-    child coverage across several rectangles, clip negative regions
-    and check Pixman edge padding for opaque ARGB. Check tab tips on
-    non-sRGB children in a bundle. Compare Space with xdg-output at
-    1372 pixels and 3×, where they can differ by one point.
-  - Check the Vulkan allocator’s failure path before releasing
-    the decoder’s `YuvFrame`. Reject a missing surface before
-    reconfiguration. Keep Vulkan-only test helpers out of GLES builds.
+    own frames.
   - Check the Mac clipboard trait methods and the native window,
-    input, drag and frame callbacks on macOS. In Blade, delete the
-    GLES fence when `SyncPoint` drops. Limit `hold_queue` to tests.
+    input, drag and frame callbacks on macOS.
     Check staged video uploads and buffer release on GLES and Metal.
   - Consider a Kit helper for inline shortcut keycaps.
   - Decide how Lock should start when PAM asks for a code first,
     and how Greeter should count security-key touches with several
     users. Check redundant wakeups in `system/src/unanswered.rs`.
-- **P3 · Preferences, Passwords, `olo-op`, Tracker, Deskbar, Notifications, Telegram, AirPlay/Cast, Screenshot, Viewer, Doctor, Supervisor, Portal, and Agent Screens follow-ups:** (a) Preferences: check the five-second ticks for display-off time and whether an offline Backup import can overwrite newer live settings. (b) Passwords and `olo-op`: `places` Back/Forward history following `Reply::Renamed` IDs (`passwords/src/main.rs`), Undo of multi-item merge and renamed IDs (`undo.rs`), status line lingering `"Your edits are kept."` after `Use Saved`, `make_field` monospaced face by `concealed(f.kind)` (`edit.rs:1241`), website/field/reference Copy migrating to `write_then`, `migrate.rs:80-82` pre-assigned ID on dir-sync retry, `onepassword/src/fields.rs:140-151` zeroizing `for_core` address/details temporaries, `apps/op` explicit unsupported-option message for `--config`/`--encoding`/`--session`, `--dry-run` hint, and `cli_write.rs:530,631-653` legacy `Text` `private_key` empty-template replacement, plus `apps/rex` bridge `run_op` cancel cleanup (`bridge.rs:393`), `--help`/`--strict` FIFO skip and `--template` last-wins (`bridge_olo.lua:204-237`), `item get -` stdin restriction (`bridge_olo.sh:221`), and local install symlink order (`bridge.rs:91-125`); (c) Tracker and Deskbar: (DESIGN READY) covered desktop icons using `nearest_free` and spared by Clean Up (`tracker/src/desktop.rs:345-359,429-438`), rigid-translation vs greedy group snap evaluation, skip empty `tidied()`/`grid()`/`save()` work, retain spring-loaded folder timer across unrelated rescans (`desktop.rs:734-759`), reversible key encoding for non-UTF-8 desktop names (`desktop.rs:480-491`), tiny 120x124 viewport `nearest_free` overflow (`desktop.rs:134-146`), prune missing paths from `Band.paths` on `items_changed` (`desktop.rs:801-803`), `filemanager.rs` skipping empty `Launch([])` and byte-preserving `reveal_all`, `quicklook.rs` slow opener lookup independence and save-status matching latest ID (`:151-158,528-567`), Deskbar hovered button contrast in light mode (`team_row`, needs design), keeping `last_focused` bold/recessed during drags, `tray_point` 1 pt fractional-scale/exclusive-zone origin (`deskbar/src/main.rs:3742-3751`), `placing` active-ID and ambiguous-colon checks (`:1327-1383`), multi-display `trees` deterministic order (`kit/src/agent.rs:251`), and SNI watcher subscribe-before-snapshot, retry-snapshot ordering, well-known name handoff ordering, concurrent `GetAll` ordering, `Event::Menu` path/revision, and failed repeat `GetAll` retry (`deskbar/src/sni.rs`); (d) Notifications, Telegram, AirPods, AirPlay/Cast: Telegram `disabled_text` -> `secondary_text` at 5 sites (`conv.rs:435,1302,1384`, `main.rs:2126,2210`), channel views eye width reservation (`bubble.rs:293,505,888-896,980-991`), One Dark sent-bubble primary text contrast 3.46:1 (`bubble.rs:107,915`, `phone/src/window.rs:2298`), `document_text` in layout key (`conv.rs:531-542`); `olo-airpods` AVRCP Pause interaction and Bluetooth 2-player wear-sensor note; AirPlay/Cast shared colliding-suffix `Paired::label` (`protocol/src/airplay.rs:250`), `kept.rs` keyless old/new sentinel and typed-command ID collision (`kept.rs:36-48,87-90`), `dns.rs`/`receiver.rs` RFC 6763 case-insensitive first-wins TXT keys and hex-only feature parsing (`dns.rs:144`, `receiver.rs:145,151`), `olo-airplay` non-UTF-8 args/JSON (`main.rs:98`), `show --at --notify` ordering (`main.rs:149-163`), remote URL safe error label (`main.rs:658-662`), `SIGINT` terminal-report recheck (`main.rs:806-821`), `show.rs` `Playing::write` error handling and sequenced pause/resume replacing `signalfd` `SIGUSR1`/`SIGUSR2` priority, `timing.rs` `eventfd` wakeup on local IP loss, `older/live.rs` RFC 8216 playlist cadence and in-progress GET lock, `older/play.rs` `NaN` rate guard and pre-scrub `stopping` check, `receiver.rs` bit-4/bit-7 HLS `Show Display` and missing-AAC UX, `mirror/mod.rs` transport error vs clean stop, and `pairing/http.rs` `204` + `Content-Length` rejection; (e) Video: verify OpenH264 stderr during CPU export and the export documentation. Check leading empty edits, `av01` and `hvc1` fragment duration, `vp09` descriptions, zero durations, NAL validation, `next_time` and NVDEC picture timestamps. (f) Doctor, Supervisor, Crash, Portal, Agent Screens: Doctor `pqc.rs` native LUKS header inspection (`cryptsetup`); Supervisor `Z`/`X` thread-group leader findings and `de_thread` `'Z'` check (`supervisor/src/main.rs:1750-1778`), `ONLY_UNDER` incomplete-scan handling (`sample.rs:142-149`), condvar wait clamped to `LOOK_MOST` (`sample.rs:226-230`), exited-process alert UX (for design); `olo-portal` `inhibit.rs` startup `NameHasOwner` race, blocked D-Bus write past `COOKIES_OUT`, pending first-grant deadline across snapshot, retry disconnect during live share, and `stream.rs:187-199` prompt end and clearer message on ambiguous window match; Agent Screens `viewer.rs` stale readable row before post-refusal refresh (`:2459-2462`), PID-recycle listing ticks (`:418-435`), `screens_sock.rs:420-424` `0775` ancestor group check, `hidepid=2` `tkill(tid, 0)` non-leader check (`screen-pane/src/screens.rs:2510`, `rex-link/src/screens.rs:1333`), `screen-pane/src/pane.rs:3162,3265` reusing `style::warning_text(p)`, and Linux <6.16 `pidfd_open` `EINVAL` start-tick recheck in `crates/pool/src/signin.rs:553`, `crates/armada-core/src/managed.rs:385`, and Python dev helpers.
+- **P3 · Preferences, Passwords, `olo-op`, Tracker, Deskbar, Notifications, Telegram, AirPlay/Cast, Screenshot, Viewer, Doctor, Supervisor, Portal, and Agent Screens follow-ups:** (a) Preferences: check the five-second ticks for display-off time and whether an offline Backup import can overwrite newer live settings. (b) Passwords and `olo-op`: `places` Back/Forward history following `Reply::Renamed` IDs (`passwords/src/main.rs`), Undo of multi-item merge and renamed IDs (`undo.rs`), status line lingering `"Your edits are kept."` after `Use Saved`, `make_field` monospaced face by `concealed(f.kind)` (`edit.rs:1241`), website/field/reference Copy migrating to `write_then`, `migrate.rs:80-82` pre-assigned ID on dir-sync retry, `onepassword/src/fields.rs:140-151` zeroizing `for_core` address/details temporaries, `apps/op` explicit unsupported-option message for `--config`/`--encoding`/`--session`, `--dry-run` hint, and `cli_write.rs:530,631-653` legacy `Text` `private_key` empty-template replacement, plus `apps/rex` bridge `run_op` cancel cleanup (`bridge.rs:393`), `--help`/`--strict` FIFO skip and `--template` last-wins (`bridge_olo.lua:204-237`), `item get -` stdin restriction (`bridge_olo.sh:221`), and local install symlink order (`bridge.rs:91-125`); (c) Tracker and Deskbar: (DESIGN READY) covered desktop icons using `nearest_free` and spared by Clean Up (`tracker/src/desktop.rs:345-359,429-438`), rigid-translation vs greedy group snap evaluation, skip empty `tidied()`/`grid()`/`save()` work, retain spring-loaded folder timer across unrelated rescans (`desktop.rs:734-759`), reversible key encoding for non-UTF-8 desktop names (`desktop.rs:480-491`), tiny 120x124 viewport `nearest_free` overflow (`desktop.rs:134-146`), prune missing paths from `Band.paths` on `items_changed` (`desktop.rs:801-803`), `filemanager.rs` skipping empty `Launch([])` and byte-preserving `reveal_all`, `quicklook.rs` slow opener lookup independence and save-status matching latest ID (`:151-158,528-567`), Deskbar hovered button contrast in light mode (`team_row`, needs design), keeping `last_focused` bold/recessed during drags, `tray_point` 1 pt fractional-scale/exclusive-zone origin (`deskbar/src/main.rs:3742-3751`), `placing` active-ID and ambiguous-colon checks (`:1327-1383`), multi-display `trees` deterministic order (`kit/src/agent.rs:251`), and SNI watcher subscribe-before-snapshot, retry-snapshot ordering, well-known name handoff ordering, concurrent `GetAll` ordering, `Event::Menu` path/revision, and failed repeat `GetAll` retry (`deskbar/src/sni.rs`); (d) Notifications, Telegram, AirPods, AirPlay/Cast: Telegram `disabled_text` -> `secondary_text` at 5 sites (`conv.rs:435,1302,1384`, `main.rs:2126,2210`), channel views eye width reservation (`bubble.rs:293,505,888-896,980-991`), One Dark sent-bubble primary text contrast 3.46:1 (`bubble.rs:107,915`, `phone/src/window.rs:2298`), `document_text` in layout key (`conv.rs:531-542`); `olo-airpods` AVRCP Pause interaction and Bluetooth 2-player wear-sensor note; AirPlay/Cast shared colliding-suffix `Paired::label` (`protocol/src/airplay.rs:250`), `kept.rs` keyless old/new sentinel (`kept.rs:36-48`), `dns.rs`/`receiver.rs` RFC 6763 case-insensitive first-wins TXT keys and hex-only feature parsing (`dns.rs:144`, `receiver.rs:145,151`), `olo-airplay` non-UTF-8 args/JSON (`main.rs:98`), `show --at --notify` ordering (`main.rs:149-163`), `SIGINT` terminal-report recheck (`main.rs:806-821`), `timing.rs` `eventfd` wakeup on local IP loss, `older/live.rs` RFC 8216 playlist cadence and in-progress GET lock, `older/play.rs` `NaN` rate guard and pre-scrub `stopping` check, `receiver.rs` bit-4/bit-7 HLS `Show Display` and missing-AAC UX, `mirror/mod.rs` transport error vs clean stop, and `pairing/http.rs` `204` + `Content-Length` rejection; (e) Video: verify OpenH264 stderr during CPU export and the export documentation. Check leading empty edits, `av01` and `hvc1` fragment duration, `vp09` descriptions, zero durations, NAL validation, `next_time` and NVDEC picture timestamps. (f) Doctor, Supervisor, Crash, Portal, Agent Screens: Doctor `pqc.rs` native LUKS header inspection (`cryptsetup`); Supervisor `Z`/`X` thread-group leader findings and `de_thread` `'Z'` check (`supervisor/src/main.rs:1750-1778`), `ONLY_UNDER` incomplete-scan handling (`sample.rs:142-149`), condvar wait clamped to `LOOK_MOST` (`sample.rs:226-230`), exited-process alert UX (for design); `olo-portal` `inhibit.rs` startup `NameHasOwner` race, blocked D-Bus write past `COOKIES_OUT`, pending first-grant deadline across snapshot, retry disconnect during live share, and `stream.rs:187-199` prompt end and clearer message on ambiguous window match; Agent Screens `viewer.rs` stale readable row before post-refusal refresh (`:2459-2462`), PID-recycle listing ticks (`:418-435`), `screens_sock.rs:420-424` `0775` ancestor group check, `hidepid=2` `tkill(tid, 0)` non-leader check (`screen-pane/src/screens.rs:2510`, `rex-link/src/screens.rs:1333`), `screen-pane/src/pane.rs:3162,3265` reusing `style::warning_text(p)`, and Linux <6.16 `pidfd_open` `EINVAL` start-tick recheck in `crates/pool/src/signin.rs:553`, `crates/armada-core/src/managed.rs:385`, and Python dev helpers.
 - **Armada Status and Agent Pins (P3).** An ordinary Status draft
   follows the selection. A reply stays with its original recipient.
   Confirm that distinction and whether When should use the saved
@@ -19794,6 +19767,16 @@ spaces when another filter changes. Four tests, each failing on main
 
 #### Features and enhancements
 
+- **Identify a Codex tab by session.** Two Codex tabs can share
+  a folder and a server. The start hook's session ID helps Terminal
+  avoid repeating group instructions. It carries no tab ID. Find
+  a way to associate that session with a shell before using the ID
+  for group instructions and tab titles (Ben, 2026-11-21).
+- **Identify a saved Agent Screen in a copied reference.** Rex
+  copies a name and optional title. A person or agent following
+  `rex-screen://` checks the current screen by name. Consider an ID
+  that survives a stop and changes when someone deletes the screen
+  and creates another with the same name.
 - **Design request for Armada Activity.** Providers shows when
   someone changes the sign-in mode of a program. When no agent uses
   it, no project receives the notice. Decide where Activity should
@@ -20168,8 +20151,6 @@ spaces when another filter changes. Four tests, each failing on main
   targets for End Vault Share, Edit Vault Item, Review Signing
   and the elevation sign-in window.
 - **Kit, Interface, and test utilities (P3, pre-existing).**
-  (4) After a `1x ->
-  2x -> 1x` scale round-trip, windows shrunk to fit 2x stay shrunk.
   (6) `opus-decoder` 0.1.1 emits full-scale samples on
   PLC; any future live Opus caller (including Voice Assist) must not use
   its PLC. (7) Clean up ~130 pre-existing clippy warnings in
@@ -22488,15 +22469,11 @@ spaces when another filter changes. Four tests, each failing on main
   - *What the looks of Round 2 leave, in their words* (the builder's report, § C): Display: "the Headless and Panel boxes' bottom edges still don't meet", "the rows still drift out of line after the checkbox row", with two screens "the boxes' bottoms are now about 73 pt apart", "'Looks like 1280 × 800' now reads as a note on 'Use as:'", "the Identify button breaks the control column"; Touchpad & Mouse: "notes still wrap short of their column, leaving one-word second lines", "Slider readouts are still mixed"; Backup: "the file-name line leaves 'comes back:' alone on its second line", "the no-backup empty state doesn't meet the rest of the house rule"; Terminal: "Command Suggestions stretched to about twice its content", "the gap between label and field differs on the two field rows", the window about 150 points taller than most (main's 600); Date & Time and Default Apps 24 points narrower than main (the page inset gone, the content main's width); a narrow window's frame scrolls its footer away with the content (the kit's). Astra R2 9 to 11 and Opus R2 6 are listed by number in the report.
 - **Copied references in Rex Activity** (November 29,
   `astra-405bb12f3e`, `agyrev-ea6c76cfd2`).
-  - A host label such as `lab` can identify a different endpoint
-    on a different desktop. Check references moved between desktops.
-    Resolve the original endpoint before acting on a copied label.
-    The current bridge checks the connected desktop's own hosts.
-  - A `rex-screen://` reference names a screen and may carry its
-    title. A new screen with the same name can match it. Consider
-    including an identity that survives a stop and changes when
-    someone deletes and recreates the screen. The checks on Archive
-    apply to a listed screen, not to a saved reference.
+  - `olo agent tell` requires both a unique host on the connected
+    desktop and an exact pane ID (`1b9b85748`). Two desktops can
+    give different computers the same label, such as `lab`. Decide
+    how a copied address should identify the original computer on
+    another desktop. Older addresses carry no endpoint.
 - **Rex and Agent Screens checks left from the November 29 cuts.**
   The reports and proposed patches were under
   `/var/tmp/olo-hs/wave2-patches/rex/` (`patches/`, `patches/cut3/`,
@@ -22644,19 +22621,12 @@ spaces when another filter changes. Four tests, each failing on main
     retired launcher.
 - **Kit and chrome polish (Wave 1A), non-critical follow-ups (Round 3 reviews `astra-21f7015ac2` and Opus's `kit-chrome-polish/shots/round3/opus-look.md`, 2026-11-29; the lead set these aside for after landing; reviewers' words):**
   - *Found by the builder's final pass, not changed (its report, 2026-11-29):*
-    - *`list_windows` says no window is focused while a menu is open (`crates/app_server/src/desktop.rs`, `focused`):* it "compares the keyboard's focus surface with the window's own. While a window's menu is open, it reads false for every window, though that window is drawn active. An agent reading the list can't tell which window is in front during a menu."
     - *A menu open at rest costs app_server about 60 k instructions a second more than before* (2.93 M against 2.68 M in 4 s; 0.0 % of a core): "not looked into".
     - Check named window presses in `screen-pane` and verify that
       Rex refuses an input batch it cannot forward in full. Check
       Palette's window menu for `zoom-75` and `zoom-50`.
       Review the spare four points in Speed Test's running bar and
       the proposed text buttons in Backup, Doctor, Calendar and Weather.
-  - *Arrangements solved by their own membership (Astra #5, `crates/app_server/src/shell/tiling.rs` `arranged_frame`/`refit`):* "Separate Arrange requests expressly operate on their named subset. Preserve membership of each accepted arrangement, updating it when a window is rearranged, and solve each affected set once per area change. The current refit also repeats both all-pairs passes for every member on the compositor thread." (A and B arranged at 600/400, then C arranged full width: a shrink to 900 solves all three as one, fails, and A and B overlap by 60.)
-  - *A dialog first shown while its parent waits for its display (Astra #7, `crates/app_server/src/layout.rs` `keep_centred`/`recentre_children`):* "Record the dialog's temporary position and pending parent when initial centering cannot find the parent. Consume that record after placement if the dialog has stayed there, using the existing non-raising relocation."
-  - *A guarded press still reaches the window's listeners (Astra #11, `crates/interface/src/dispatch.rs` mouse down/up, kit `app.rs` Frame):* "Decide whether to consume the press before invoking application listeners, remember the suppressed button through its matching release, and preserve internal hover and physical button cleanup."
-  - *The arrival marker as a capability (Astra #12, `crates/app_server/src/focus.rs`, `crates/interface/src/platform/linux/wayland/client.rs`, `shell/xdg.rs` popup grab end):* "Advertise support and arm the entry guard only with a reliable cause. Mark actual pointer-driven entry positively at its source so a focus restoration cannot manufacture that cause." (A new kit against an older app_server guards a deliberate early click; Smithay's `unset_grab(.., true)` restores focus outside `repointing`.)
-  - *Shadow culling at a full-screen output (Astra #17, `crates/app_server/src/render.rs` `in_front_of_fullscreen`):* "Use shadow-expanded bounds in the fullscreen render enumeration too. Keep input hit testing on the actual surface."
-  - *Duplicate validation in one pass (Astra #18, `crates/app_server/src/ipc.rs` arrange, `shell/groups.rs` `number_of`):* "Build the ID-to-group map by iterating the actual groups and their members once, then feed placements directly into the seen map and stop at the first duplicate."
   - *Vertical rhythm round text-only rows (Opus #9, `crates/kit/examples/polish.rs` and the kit's spacing for text rows):* "Pick one section gap, ≈15pt from ink to ink, and use it above and below Reset, the legend and each progress group. That trims ≈1–8pt from the current gaps. Bring the bottom inset down to 17pt to match the sides."
   - *Kache's window count (Opus #10).* The menu note now uses the
     smaller secondary text. Decide whether to put “2 windows” beside
@@ -22671,7 +22641,6 @@ spaces when another filter changes. Four tests, each failing on main
 - **QA core fixes, out-of-scope follow-ups (Round 1 reviews `astra-715c0e8140`, `agyrev-0d0ce92e6c`, Opus and Gemini looks at `shots-qacore-r1`, 2026-11-28; reviewers' words):**
   - *Translations for the new and reworded strings (Astra #24, `data/words`):* "The new Broken Link label, target explanations and preview diagnostics have translation calls but are absent from the shipped catalogs. In a German session, opening a missing link produces an English alert. Add the new keys and translations using the project's catalog workflow." Also reworded, so their translations no longer match: "Division by zero" → "Can’t divide by zero" (DeskCalc), and the curly apostrophes in Backup's "Saves Olo’s settings…", "Puts what you choose from a backup in place of what’s here…" and "What’s checked comes back:"; new: the link alerts' sentences (`fs::cannot_open_text`), the preview's plain failures (`load::check_file`, `io_failure`, `image_failure`), "Colour emoji aren’t installed, so some can’t be shown.", "Show in Tracker" on Viewer's card.
   - *Rex folders' dangling links (Astra #13, `crates/rex-link`):* "Both list and stat conversions hard-code `broken: false`. The host falls back to link metadata when following fails in `crates/rex-link/src/fs_op.rs:123`. A dangling remote `.txt` thus still appears as Text with a byte count, and Open attempts a transfer. Carry target status in the Rex reply and decode it in both places. Make the field optional across upgrades and use a generic unresolved-link message when older metadata only establishes that following failed. A remote diagnostic must use the Rex path, independently of the desktop filesystem."
-  - *Arrange: minimum sizes overlapping a neighbour (Astra #9, `shell/tiling.rs`):* "In a 1000-point area with zero gap, request two adjacent 500-point halves. With frame minima of 600 and 300, the left frame becomes 600 wide and the right still starts at 500. The windows overlap by 100 points, and their remembered cells still put the common edge at 500. Resolve the shared edge once for the batch and store the adjusted cells, or reject the conflicting batch before moving either window." (Each window is still given way inside the area on its own; a batch solver is to do.)
   - *Tracker: a link to a folder gone since it was listed (Astra #11):* "Route directory-link activation through that check too." Files and broken links are checked as they are, on the worker, as they're opened now; a link listed as a folder still goes to its window (Tracker's own listing of it), not through that check.
   - *One inline error look (Opus #3):* "Define one inline error style: text in the error colour … after a 12pt version of Olo's warning triangle. Clear it as soon as the input changes." Find, Viewer and DeskCalc now say theirs in the error ink, each its own way; a kit widget with the triangle is to do, and Phone's "Bluetooth isn’t running…" (Opus #13) to move to it.
   - *DeskCalc's line while typing (Opus #2):* "When it overflows, scroll to the caret and replace the hidden head with a leading "…". Clip on whole glyphs only." Done for the worked-out line; the line being typed is a kit TextField following its caret, which still cuts a glyph at its edge.
@@ -22711,17 +22680,6 @@ spaces when another filter changes. Four tests, each failing on main
       have only 2.4 pt below them. At 1.75× only the seam remains.
   - *Tiling on 1440 × 900 at 2× (720 × 450 points, under the smallest screen; `ui-lint --tiles --screens 1440x900@2`, least sizes as before this change):* "error tile-fit in Home: its least size, 250 × 191, is more than a vertical third's tile, 235 × 434 (2×)" and a horizontal third's (704 × 145); StyledEdit's 290 × 211 the same two; Viewer's 370 × 251 more than a vertical half's (352 × 434), a horizontal half's (704 × 217), a quarter's (352 × 217) and both thirds'. On the smallest screen (2560 × 1600 at 2×) all fit: 0 errors.
   - *Tracker's List View (`tsession review`, every look and scale, before this change too):* "error window-edge: Button "Scroll Up" is 2.0 pt from the window's right edge: inset it" (and "Scroll Down"); and to look at: "“View” (x 89) and “/var/tmp/…” under it (x 90) almost line up on the left".
-- **Rex and Agent Screens in small tiles** (November 29 review,
-  `rr3-tiles`, 2560 × 1600 and 2208 × 1600 at 2×).
-  - **Host list in a horizontal third.** Check the last visible
-    icon and label when the list stops partway through the api-prod
-    row. Scrolling already reaches the hosts below it.
-  - **Node in a short pane.** In the original picture the cursor
-    was above an empty row and the last line of output was gone.
-    Measure the usable rows after padding in the 39-point pane.
-    A private terminal replay at 56, 46 and 73 columns kept
-    `Listening: http://localhost:3000` above the cursor in two rows.
-    Check the actual tile before changing how the terminal reflows.
 - **Screenshot files opened by another program (P3).** An external
   Open handler or an app receiving a URI through paste or drag can
   read a replacement at the same path. Decide how a recipient can
@@ -22802,22 +22760,26 @@ spaces when another filter changes. Four tests, each failing on main
     running. Status reports `waiting_on: own_run` for a Claude Code
     build or an Antigravity task listed in the footer. Document the
     decision in the bridge skill.
-  - **16.** Find a reliable signal for a Codex answer still streaming
-    when there is neither a working clock nor a program report.
-    A prompt can be visible during a turn. A goal timer can also keep
-    redrawing after an interrupted turn whose transcript still says
-    `working`. Neither proves that a turn started or ended.
+  - **16.** Check a streaming Codex answer when there is no working
+    clock or program report. For a child managed by Rex, the helper
+    can see an open turn in its own transcript while Activity sees
+    an idle prompt. The helper also reports `working` until its first
+    reading. A prompt or a moving goal timer alone cannot say whether
+    the turn is running.
 
 
 - **Auto Approve on another desktop and pointer input in a chooser.**
-  With one second left in a private test, another desktop clicked
-  the second answer. The automatic Return on the first desktop
-  chose that answer before the redraw arrived. A brief Rex command
-  produced the same result. The server reports the same connection
-  events for brief reads and writes. Decide when another client
-  should pause Auto Approve. Check wheel and drag behavior on
-  private Claude Code and Codex screens. Make the test programs
-  reproduce the moves that affect the answer
+  Leave the current question to the person when another client
+  sends input to that pane or changes the selected answer. Joining
+  a session or reading it must leave the countdown running.
+  A brief Rex command can send a key that the program never echoes.
+  On API revision 31 that gives observers the same events as a
+  read. The server needs to report accepted input per pane and
+  reject an automatic Return if more input arrived after the last
+  check. No keystroke or text needs to cross between clients.
+  Check wheel and drag behavior on private Claude Code and Codex
+  screens. Make the test programs reproduce the moves that affect
+  the answer
   (Astra, 2026-11-27, `astra-e95bcee5e0`).
 
 
@@ -23917,13 +23879,6 @@ spaces when another filter changes. Four tests, each failing on main
     (BlueZ keeps it per program on the bus and doesn't say whose: to
     be read from bluetoothd itself, or found by the programs on the
     bus one by one).
-- **Identify two Codex tabs in the same folder.** Terminal now leaves
-  both titles and groups alone if the shared Codex server and the
-  folder cannot identify a single tab. Check whether a session
-  start hook can give each session an identifier for its own tab.
-  Use it for both title and group requests if the hook can tell
-  which tab started the session (Ben, 2026-11-21).
-
 - **The command key's Shift in a terminal** (found 2026-11-21, making
   Rex's keys). A terminal-style window (Terminal, Rex) gets ⌘X and ⇧⌘X
   as one chord: app_server adds a Shift to the command key's chords for
@@ -32768,6 +32723,96 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Still and changing screen shares.**~~ The compositor keeps its
+  graphics memory warm without sending a frame each second to a
+  viewer. A real change to the same top left pixel still arrives.
+  The next viewer sees a window disappear even if that takes the
+  desktop back to the last picture an earlier viewer saw. A software
+  display can supply its finished picture when the share matches it.
+  On a rotated mirror of a 1.5× display the pointer’s picture and
+  hotspot agree. A 90° HDR rotation needs one floating-point buffer.
+- ~~**Scaled displays, page edges and color in Smithay.**~~ A display
+  1372 pixels wide at 3× gives apps the same 458 points Olo uses for
+  input and layout, including after rotation. Two copies of one
+  surface repaint as each catches up. Smithay clips opaque regions
+  before combining them. A faded page keeps even edges and lets its
+  background show through a clear pixel. A tab bundle’s tip stays
+  above a page that needs color conversion. Single-pixel buffers
+  now use the same PQ colors as textures.
+- ~~**Restore and emergency exit.**~~ The Mac profile gives
+  Ctrl+Alt+Backspace to Restore. In the BeOS profile, left Alt is
+  Command. Ctrl+left Alt+Backspace reaches the app and
+  Ctrl+Super+Backspace restores the window. On the US layout,
+  Ctrl+right Alt+Backspace requests an exit with the BeOS profile.
+  An app that captures the keyboard receives these keys.
+- ~~**Battery Saver and Rescue.**~~ A 3071 × 2047 viewer reused its
+  display buffer when the rate went from 120 to 60 Hz and back.
+  The panel test now checks that a resolution change under a closed
+  lid survives Rescue, reopening the lid and leaving Battery Saver.
+- ~~**Rex in a horizontal third.**~~ The Sessions list shows both
+  api-prod's icon and its label on opening. The short node pane
+  keeps the listening address above the cursor. Private checks at
+  2× found two rows at both 2560 × 1600 and 2208 × 1600. All
+  105 tile reviews passed in light, dark and night modes
+  (`41ddc1e3f`).
+- ~~**Measured when Armada receives a presence update.**~~ All
+  24 paired observations at 120 ms round-trip time arrived with
+  continuous terminal output. During a 2 MiB burst, a smaller
+  QUIC stream window cut the median extra delay from 77 ms to
+  25 ms. It also cut bulk throughput from 23.7 to 7.2 MiB/s.
+  Armada keeps its 8 MiB window.
+- ~~**Armada on Btrfs.**~~ Moving work between subvolumes on a
+  four-CPU Fedora guest changed file creation and removal times,
+  but did not consistently shorten waits for syncs. Armada still
+  uses ordinary directories. See the [two placement tests](AGENT-NOTES.md#separating-file-operations-from-syncs-2026-12-29)
+  (`c143dc19f`).
+
+- ~~**Two Terminal tabs while Codex starts.**~~ A request from the
+  shared Codex server now waits for Terminal to identify a single
+  candidate before giving the session its tab group. If a new tab
+  in the same folder could be the caller, Terminal leaves both titles
+  alone. A request from a tab's own shell still finds its tab
+  (`5e4a9f220`).
+- ~~**Video uploads after a graphics failure.**~~ A refused upload
+  releases its temporary buffers. If the allocator cannot release a
+  driver’s reference, the decoder keeps the frame alive. The nine
+  private Vulkan checks passed on llvmpipe, including late frames and
+  a missing surface. The non-Vulkan calls were checked in source.
+- ~~**Window placement and clicks.**~~ Two arrangements on one
+  display keep their own shared edges as the display shrinks, leaves
+  and returns. Undo and reload retain them. A waiting dialog follows
+  its parent unless moved. A menu keeps its window active in the
+  window list. A menu shadow can cross a full-screen display edge
+  without taking input. Guarded clicks leave window listeners alone,
+  and a deliberate click still works with an older server or client.
+- ~~**Changing scale.**~~ A window shrunk at 2× gets its frame back
+  at 1× unless it was moved, resized, tiled or sent to another display.
+  Quick Look can be placed at the same size again after it resizes
+  itself. The compositor waits for the new buffer before reporting
+  the window ready.
+- ~~**Pausing a live AirPlay or Cast show.**~~ A quick Pause, Resume
+  and Pause leaves the last picture on the receiver. Earlier controllers
+  and receivers still accept their original commands.
+- ~~**Playback status.**~~ A link or pipe left beside the status file
+  cannot hold up a play or overwrite another file. If the new status
+  cannot be published, the command ends playback and reports the
+  failure. It also reports a receiver that refused to stop the film.
+- ~~**AirPlay failure notices and saved receivers.**~~ A failure
+  notice shows the film’s name without credentials, query parameters
+  or fragments from its web address. `olo-airplay unpair` leaves the
+  pairings alone if several receivers share the supplied ID. A unique
+  saved name can still select one of them.
+- ~~**Cancel, Undo and Redo when moving a window.**~~ A minimized
+  window keeps its size and stays out of the drop targets. Escape
+  restores the previous zoom. A change of display clears the tab
+  guide and the old lock badge. Redo can now put the window back
+  on the right display before the next draw (`f95aecc71`).
+- ~~**Fences after a GLES submission.**~~ The last sync point
+  queues the fence for deletion on its own context. A software
+  EGL test checked both the surviving copy and the final release.
+  The WebGL library compiled for WebAssembly. Only the Vulkan
+  tests can hold a queue (`5bfe7b8e4`, `b2b6a3b77`).
 
 - ~~**SSH and QUIC after a route change.**~~ Rex closes a forwarded
   agent channel if the connection carrying it belonged to the old

@@ -64,8 +64,7 @@ impl Browser {
         if let Some(url) = session::typed(input) {
             choices.push(Suggestion { history: None, kind: tr("Go to"), label: crate::ui::address_label(url.as_str()), url: String::new(), command: "go".into() });
         }
-        // Return takes the first row. A site whose address holds the same
-        // words must not open for a path on this computer.
+        // A local path should never suggest a site with the same path.
         if session::names_file(input) || !crate::preferences::options().local_suggestions {
             return choices;
         }
@@ -104,17 +103,36 @@ impl Browser {
         choices
     }
 
+    // Position zero acts on the typed text. A valid address has a Go to
+    // row there. For words, Search is in the footer and Down picks row one.
+    fn suggestion_offset(choices: &[Suggestion]) -> usize {
+        usize::from(choices.first().is_none_or(|c| c.command != "go"))
+    }
+
+    pub fn selected_suggestion(&self, choices: &[Suggestion]) -> Option<usize> {
+        self.suggestion.checked_sub(Self::suggestion_offset(choices)).filter(|&i| i < choices.len())
+    }
+
     pub fn enter(&mut self, cx: &mut Cx<Self>) {
         let input = self.address.read(cx).text().trim();
-        if input.is_empty() {
+        if self.suggestion != 0 {
+            let choices = self.suggestions(cx);
+            if let Some(i) = self.selected_suggestion(&choices) {
+                self.perform(&choices[i].command, cx);
+            } else {
+                // A local match disappeared. Don't send its text to the web.
+                self.suggestion = 0;
+                self.show_panel(Some(Panel::Suggestions), cx);
+            }
+        } else if input.is_empty() {
             self.show_panel(None, cx);
-        } else if let Some(choice) = self.suggestions(cx).get(self.suggestion) {
-            self.perform(&choice.command, cx);
         } else if let Some(url) = session::typed(input) {
             self.navigate(url.into(), cx);
         } else if session::names_file(input) {
             // The panel says which files Browser opens.
             self.show_panel(Some(Panel::Suggestions), cx);
+        } else if session::search_terms(input) {
+            self.perform("search", cx);
         } else {
             self.status = tr("Choose Search to send these words to the search provider.").into();
             self.show_panel(Some(Panel::Suggestions), cx);
@@ -147,13 +165,35 @@ impl Browser {
         // One press can close the selected tab. A repeat would act on a
         // different tab, possibly before its title reaches the screen.
         if e.is_held
-            && (k.modifiers.control || k.modifiers.platform || k.modifiers.alt)
-            && matches!(menu::shortcut_command(cx, k).as_deref(), Some("close" | "close-window" | "quit" | "window" | "private" | "new-tab" | "reopen" | "darken-site"))
+            && matches!(
+                menu::shortcut_command(cx, k).as_deref(),
+                Some(
+                    "close"
+                        | "close-window"
+                        | "quit"
+                        | "window"
+                        | "private"
+                        | "new-tab"
+                        | "reopen"
+                        | "darken-site"
+                        | "bookmark"
+                        | "prev-tab"
+                        | "next-tab"
+                        | "last-tab"
+                        | "full-screen"
+                        | "inspector"
+                        | "tasks"
+                        | "reload"
+                        | "hard-reload"
+                        | "forget"
+                )
+            )
         {
             cx.stop_propagation();
             return;
         }
-        if k.key == "escape" && self.exit_fullscreen(None, cx) {
+        let escape = k.key == "escape" && !k.modifiers.modified();
+        if escape && self.exit_fullscreen(None, cx) {
             cx.stop_propagation();
             return;
         }
@@ -161,7 +201,7 @@ impl Browser {
             return;
         }
         let step = olo_kit::tab_step(k);
-        if k.key == "escape" {
+        if escape {
             if self.prompt.is_some() {
                 self.dismiss_prompt(cx);
             } else if self.panel.is_some() || self.editing {
@@ -178,21 +218,26 @@ impl Browser {
             let Question::Chrome(_, scroll) = &prompt.question else { return };
             Self::scroll_by_key(scroll, &k.key, cx);
             return;
-        } else if k.key == "f12" && self.can_inspect() {
-            self.open_inspector(cx);
+        } else if self.extra_shortcut(e, cx) {
+            return;
         } else if step != 0 {
-            let i = (self.selected as i32 + step).rem_euclid(self.tabs.len() as i32);
-            self.select(i as usize, cx);
-        } else if self.address.is_focused(cx) && self.panel == Some(Panel::Suggestions) && k.key == "delete" && k.modifiers.shift {
+            cx.capture_press(e);
+            if !e.is_held {
+                self.step_tab(step, cx);
+            }
+            return;
+        } else if self.address.is_focused(cx) && self.panel == Some(Panel::Suggestions) && k.key == "delete" && k.modifiers == olo_kit::Modifiers::shift() {
             let choices = self.suggestions(cx);
-            if let Some(url) = choices.get(self.suggestion).and_then(|c| c.history.clone())
+            if let Some(url) = self.selected_suggestion(&choices).and_then(|i| choices[i].history.clone())
                 && let Some(store) = self.library_writer(cx)
             {
                 store.edit(Edit::Remove(url));
-                self.suggestion = self.suggestion.min(choices.len().saturating_sub(2));
+                let n = choices.len() + Self::suggestion_offset(&choices);
+                self.suggestion = self.suggestion.min(n.saturating_sub(2));
             }
         } else if self.address.is_focused(cx) && matches!(k.key.as_str(), "down" | "up") {
-            let n = self.suggestions(cx).len().max(1);
+            let choices = self.suggestions(cx);
+            let n = choices.len() + Self::suggestion_offset(&choices);
             self.suggestion = (self.suggestion + if k.key == "down" { 1 } else { n - 1 }) % n;
             self.show_panel(Some(Panel::Suggestions), cx);
         } else if self.panel.is_none() && self.tab().shows_failure() && !self.address.is_focused(cx) && self.failure_scroll.max_offset().height > px(0.) {
@@ -754,6 +799,14 @@ impl Browser {
         };
         match command {
             "exit-fullscreen" => return self.exit_fullscreen(None, cx),
+            "full-screen" if !self.profile.agent => {
+                if !self.exit_fullscreen(None, cx) {
+                    cx.toggle_fullscreen();
+                }
+            }
+            "prev-tab" => self.step_tab(-1, cx),
+            "next-tab" => self.step_tab(1, cx),
+            "last-tab" => self.select(self.tabs.len() - 1, cx),
             "print" => self.open_print(cx),
             "print-now" | "pdf-save" | "pdf-view" | "print-next" | "print-previous" => self.print_command(command, cx),
             "window" => app(AppEvent::Open(self.profile.clone(), Open::pages(Vec::new()))),
@@ -784,8 +837,10 @@ impl Browser {
             }
             "address" => {
                 self.suggestion = 0;
+                if !self.editing || !self.address.is_focused(cx) {
+                    self.sync_address(cx);
+                }
                 self.editing = true;
-                self.sync_address(cx);
                 self.address.focus(cx);
                 self.address.update(cx, |field, cx| field.select_all_text(cx));
                 cx.invalidate();
@@ -795,7 +850,13 @@ impl Browser {
                 if session::names_file(text) {
                     self.show_panel(Some(Panel::Suggestions), cx);
                 } else if !text.is_empty() {
-                    self.navigate(crate::preferences::search_url(text), cx);
+                    let url = crate::preferences::search_url(text);
+                    if url.len() <= olo_browser_engine::MAX_ADDRESS {
+                        self.navigate(url, cx);
+                    } else {
+                        self.status = tr("Search is too long").into();
+                        self.show_panel(Some(Panel::Suggestions), cx);
+                    }
                 }
             }
             "back" => self.action(Action::Back, cx),
@@ -1057,9 +1118,14 @@ mod tests {
             ("/srv/a.html?next=b.html".into(), Some("file:///srv/a.html?next=b.html".into()), false),
             ("'/srv/it's.html'".into(), Some("file:///srv/it's.html".into()), false),
             ("example.org/ridge.html".into(), Some("https://example.org/ridge.html".into()), true),
-            ("ridge weather".into(), None, true),
-            ("file: address syntax".into(), None, true),
-            ("~1/2 cup in grams".into(), None, true),
+            ("ridge weather".into(), Some("https://duckduckgo.com/?q=ridge+weather".into()), true),
+            ("file: address syntax".into(), Some("https://duckduckgo.com/?q=file%3A+address+syntax".into()), true),
+            ("~1/2 cup in grams".into(), Some("https://duckduckgo.com/?q=%7E1%2F2+cup+in+grams".into()), true),
+            ("about:settings".into(), None, true),
+            ("https://user:secret@example.org/".into(), None, true),
+            ("example.org:bad-port".into(), None, true),
+            ("./notes.txt".into(), None, false),
+            ("../private/report.html".into(), None, false),
         ];
         for path in ["file://other-host/srv/ridge.html", "~someone.example/ridge.html", "/srv/notes.txt", "~/", "file:///opt/reports/", "'/srv/notes.txt'", "\"/srv/plan.html"] {
             cases.push((path.into(), None, false));
@@ -1093,6 +1159,34 @@ mod tests {
             });
             assert_eq!(searched, search, "{input}: the Search command");
             assert_eq!(entered, address, "{input}: Return");
+        }
+        opened.close();
+    }
+
+    #[test]
+    fn enter_searches_with_the_chosen_provider_unless_an_arrow_selects_a_match() {
+        let Some(opened) = window_test::open("commands::tests::enter_searches_with_the_chosen_provider_unless_an_arrow_selects_a_match") else { return };
+        let mut settings = olo_protocol::Settings::default();
+        settings.browser.search = olo_protocol::browser::Search::Brave;
+        crate::preferences::received(Some(settings));
+        const QUERY: &str = "café & tea";
+        const PAGE: &str = "https://example.org/menu";
+        const SEARCH: &str = "https://search.brave.com/search?q=caf%C3%A9+%26+tea";
+        let key = |name: &'static str| lint::drawn(&opened.window, move |cx| cx.headless_key(name)).recv_timeout(lint::HANG_GUARD).unwrap();
+        for (text, arrow, expected) in [("", true, PAGE), (QUERY, false, SEARCH), (QUERY, true, PAGE)] {
+            opened.with(move |browser, cx| {
+                browser.perform("new-tab", cx);
+                let bookmarks = vec![session::Place { url: PAGE.to_owned().try_into().unwrap(), title: QUERY.into(), folder: String::new(), visited: 1 }];
+                browser.library = std::sync::Arc::new(session::Library { bookmarks, ..Default::default() });
+                browser.address.update(cx, |field, cx| field.set_text(text, cx));
+                browser.show_panel(Some(Panel::Suggestions), cx);
+            });
+            if arrow {
+                key("down");
+            }
+            assert!(opened.with(|browser, _| browser.tab().start_page()));
+            key("enter");
+            assert_eq!(opened.with(|browser, _| browser.tab().url().to_owned()), expected);
         }
         opened.close();
     }

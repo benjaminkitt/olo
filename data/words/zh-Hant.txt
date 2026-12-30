@@ -33562,6 +33562,9 @@ Workspaces and pages follow your fingers.
 Fingers to the right bring in the next workspace and go forward.
 手指向右移動會顯示下一個工作區，並前進一頁。
 
+A selected file changed. Choose the files again.
+所選檔案已變更。請重新選擇檔案。
+
 About Browser
 關於 Browser
 
@@ -33609,6 +33612,9 @@ Allowed once
 
 Ask to save or update passwords
 詢問是否儲存或更新密碼
+
+Ask when Browser opens
+開啟 Browser 時詢問
 
 Audio
 音訊
@@ -33658,8 +33664,8 @@ Browser（私密瀏覽）
 Browser Task Manager
 Browser 工作管理員
 
-Browser and Ladybird update together.
-Browser 和 Ladybird 會一起更新。
+Browser and {} update together.
+Browser 和 {} 會一起更新。
 
 Browser and services
 Browser 和服務
@@ -33703,6 +33709,9 @@ Browser 無法開啟網頁。
 Browser couldn’t clear all site data.
 Browser 無法清除所有網站資料。
 
+Browser couldn’t find {}. Choose another engine in Browser Preferences, then restart Browser.
+Browser 找不到 {}。請在 Browser 偏好設定中選擇其他引擎，然後重新啟動 Browser。
+
 Browser couldn’t open the selected files.
 Browser 無法開啟所選的檔案。
 
@@ -33712,8 +33721,11 @@ Browser 無法製作此網頁的 PDF。
 Browser couldn’t read the document tree.
 Browser 無法讀取文件樹。
 
-Browser couldn’t verify Ladybird. Reinstall Browser, then check again.
-Browser 無法驗證 Ladybird。請重新安裝 Browser，然後再檢查一次。
+Browser couldn’t save your choice. Try again.
+Browser 無法儲存你的選擇。請再試一次。
+
+Browser couldn’t verify {}. Reinstall Browser, then check again.
+Browser 無法驗證 {}。請重新安裝 Browser，然後再檢查一次。
 
 This Ladybird build lacks GPU support. Update Olo to use Browser.
 此版本的 Ladybird 不支援 GPU。請更新 Olo 以使用 Browser。
@@ -33733,6 +33745,9 @@ Browser 無法驗證網站憑證。
 Browser doesn’t trust the issuer of this certificate.
 Browser 不信任此憑證的簽發者。
 
+Browser engine
+瀏覽器引擎
+
 Browser enforces post-quantum TLS key exchange
 瀏覽器強制使用後量子 TLS 金鑰交換
 
@@ -33745,6 +33760,9 @@ Browser 正在使用相機。按一下即可停用。
 Browser is using the microphone. Click to stop it.
 Browser 正在使用麥克風。按一下即可停用。
 
+Browser needs more disk space to prepare these files.
+Browser 需要更多磁碟空間來準備這些檔案。
+
 Browser opens only HTML files from this computer.
 Browser 只能開啟這台電腦上的 HTML 檔案。
 
@@ -33754,14 +33772,20 @@ Browser policy disables post-quantum TLS key exchange
 Browser reloads these pages when you return. If memory runs low, it can free sleeping tabs sooner.
 返回分頁時，Browser 會重新載入網頁。記憶體不足時，Browser 可能會提早釋放休眠分頁佔用的記憶體。
 
-Browser sends what you type to this provider only when you choose Search.
-你選擇「搜尋」後，Browser 才會將輸入的內容傳送給這個搜尋服務。
+Press Enter to search with this provider. Browser keeps your typing private until you search.
+按 Enter 鍵即可使用這項搜尋服務。只有當你搜尋時，Browser 才會傳送你輸入的內容。
 
 Browser will forget your visits when you close the last private window. Files you save will stay.
 關閉最後一個私密視窗時，Browser 會清除瀏覽記錄。你儲存的檔案會保留。
 
+Browser will remember your choice. You can change it in Preferences under Browser.
+Browser 會記住你的選擇。你可以在「偏好設定」的「Browser」中更改。
+
 Browser will remove cookies and stored data for this site and its embedded content. You may be signed out.
 Browser 會刪除此網站及其嵌入內容的 Cookie 和已儲存資料。你可能需要重新登入。
+
+Browser will remove cookies and stored data for this site. You may be signed out.
+Browser 會刪除此網站的 Cookie 和已儲存資料。你可能需要重新登入。
 
 Browser will remove your recent pages and history suggestions. Bookmarks will stay.
 Browser 將移除最近瀏覽的網頁和歷史記錄建議。書籤會保留。
@@ -33793,6 +33817,12 @@ Choose Files
 Choose Search to send these words to the search provider.
 選擇「搜尋」即可將這些字詞傳送給搜尋服務。
 
+Choose a browser engine
+選擇瀏覽器引擎
+
+Choose a folder with up to {} files.
+請選擇檔案數不超過 {} 個的資料夾。
+
 Choose a passkey in Passwords to sign in.
 請在 Passwords 中選擇通行密鑰來登入。
 
@@ -33822,6 +33852,9 @@ Choose the account you want to use.
 
 Choose up to {} files at a time.
 一次最多可選擇 {} 個檔案。
+
+Chromium
+Chromium
 
 Clear Data
 清除資料
@@ -33864,6 +33897,9 @@ Complete
 
 Compositor
 合成器
+
+Compositor GPU
+使用合成器的 GPU
 
 Computed value
 計算值
@@ -34018,6 +34054,9 @@ HTTPS、Mail、行事曆和更新（TLS 1.3）
 Handles
 控制代碼
 
+Hardware acceleration
+硬體加速
+
 Hidden for {} min
 已隱藏 {} 分鐘
 
@@ -34044,6 +34083,9 @@ Includes renderers shared with other tabs.
 
 Keep Awake
 保持喚醒
+
+Ladybird
+Ladybird
 
 Large Text
 大型文字
@@ -34285,6 +34327,9 @@ Protected page
 Put tabs to sleep after
 分頁休眠等候時間
 
+Quit and reopen Browser to switch engines. Each engine keeps its own cookies and site data.
+若要切換引擎，請結束並重新開啟 Browser。每個引擎都會各自儲存 Cookie 和網站資料。
+
 RSS
 RSS
 
@@ -34384,6 +34429,9 @@ Saved the PDF.
 Saved the PDF. Viewer couldn’t open it. {}
 已儲存 PDF。Viewer 無法開啟。{}
 
+Saving your choice…
+正在儲存你的選擇…
+
 Scan the code with your phone or touch your security key.
 請用手機掃描條碼或觸碰安全金鑰。
 
@@ -34417,8 +34465,14 @@ Serif
 Set up Passwords on this computer first.
 請先在此電腦上設定 Passwords。
 
+Share files from “{}” with {}?
+要與 {1} 共享「{0}」中的檔案嗎？
+
 Share files with {}
 與 {} 共享檔案
+
+Share the files in this folder and its subfolders with {}
+與 {} 共享此資料夾及其子資料夾中的檔案
 
 Share your location until you stop or leave this page?
 要分享位置，直到你停止分享或離開此頁面嗎？
@@ -34464,6 +34518,9 @@ Sites left as they are
 
 Sleep Tab
 讓分頁休眠
+
+Software rendering
+軟體算繪
 
 Start Page
 起始頁
@@ -34561,6 +34618,9 @@ The security key has no passkey for this site.
 The security key rejected that PIN. Try again.
 安全金鑰的 PIN 碼不正確。請再試一次。
 
+The selection contains {n} files. Browser skips hidden files and links.
+other: 已選取 {n} 個檔案。Browser 會略過隱藏檔案和符號連結。
+
 These files are no longer downloading.
 這些檔案的下載已結束。
 
@@ -34569,6 +34629,12 @@ This computer allows {} per page, so that is the limit.
 
 This connection is not encrypted.
 此連線未加密。
+
+This copy of Browser doesn’t include {}.
+目前安裝的 Browser 未包含 {}。
+
+This folder has no visible files to share.
+此資料夾中沒有可供共享的非隱藏檔案。
 
 This library needs a newer version of Browser.
 此資料庫需要較新版本的 Browser。
@@ -34603,8 +34669,8 @@ Turn On for This Site
 Turn on Bluetooth to use a phone, or touch your security key.
 如要使用手機，請開啟藍牙。如要使用安全金鑰，請觸碰金鑰。
 
-Type an address above. Choose Search to send words to the web.
-在上方輸入網址。選擇「搜尋」可將輸入的字詞傳送到網路上。
+Type an address or search terms above, then press Enter.
+在上方輸入網址或搜尋字詞，再按 Enter 鍵。
 
 Under 1 MiB
 不到 1 MiB
@@ -34669,6 +34735,9 @@ Warning
 Web Inspector
 網頁檢閱器
 
+Web Pages
+網頁
+
 Whole browser
 整個瀏覽器
 
@@ -34677,6 +34746,9 @@ You may lose changes you made on this page.
 
 You stopped this page.
 你已停止此網頁。
+
+{} stopped ({}).
+{} 已停止執行（{}）。
 
 {n} nodes
 other: {n} 個節點

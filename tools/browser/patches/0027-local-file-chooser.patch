@@ -1,0 +1,46 @@
+diff --git a/Libraries/LibWebView/ViewImplementation.cpp b/Libraries/LibWebView/ViewImplementation.cpp
+--- a/Libraries/LibWebView/ViewImplementation.cpp
++++ b/Libraries/LibWebView/ViewImplementation.cpp
+@@ -3799,6 +3799,12 @@
+             return IterationDecision::Continue;
+         if (!document.origin().is_opaque())
+             origin = document.origin().serialize();
++        // Local documents have distinct opaque origins. Only the active
++        // top-level file can name itself as the recipient. A sandboxed
++        // file, a child frame or a data URL cannot use this label.
++        else if (navigable.is_top_level_traversable() && document.origin().is_opaque_file_origin()
++            && document.creation_url().scheme() == "file"sv)
++            origin = "file://"_string;
+         return IterationDecision::Break;
+     });
+     return origin;
+diff --git a/Libraries/LibWeb/Page/Page.cpp b/Libraries/LibWeb/Page/Page.cpp
+--- a/Libraries/LibWeb/Page/Page.cpp
++++ b/Libraries/LibWeb/Page/Page.cpp
+@@ -174,6 +174,10 @@
+     m_active_media_session_tracker->visit_edges(visitor);
+     visitor.visit(m_window_rect_observer);
+     visitor.visit(m_on_pending_dialog_closed);
++    // Keep an input made inside a click handler alive until the
++    // picker returns, even if the handler kept no other reference.
++    if (m_pending_non_blocking_dialog == PendingNonBlockingDialog::FilePicker)
++        visitor.visit(m_pending_non_blocking_dialog_target.ptr());
+     visitor.visit(m_pending_clipboard_requests);
+     visitor.visit(m_pending_spell_check_requests);
+     visitor.visit(m_spell_checking_settled_callbacks);
+@@ -1649,10 +1653,12 @@
+             m_pending_non_blocking_dialog_target = nullptr;
+             // A script can move the input to another document while the
+             // panel is open. Only the input that asked may take the files.
+-            if (input_element.is_connected() && input_element.document().id() == m_file_picker_document_id
+-                && input_element.document().is_fully_active() && input_element.is_mutable()
++            // Scripts often remove a temporary input after click(). It
++            // can still receive the result in its original document.
++            if (input_element.document().id() == m_file_picker_document_id
++                && input_element.document().is_fully_active()
+                 && input_element.type_state() == HTML::HTMLInputElement::TypeAttributeState::FileUpload) {
+-                if (selected_files.size() > 1 && !input_element.has_attribute(HTML::AttributeNames::multiple))
++                if (!input_element.is_mutable() || (selected_files.size() > 1 && !input_element.has_attribute(HTML::AttributeNames::multiple)))
+                     selected_files = {};
+                 input_element.did_select_files(selected_files);
+             }

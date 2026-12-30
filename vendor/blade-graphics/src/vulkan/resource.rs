@@ -3,7 +3,7 @@ use gpu_alloc_ash::AshMemoryDevice;
 use std::{mem, ptr};
 
 /// Olo's isolated GPU tests can refuse one call on their own thread.
-#[cfg(debug_assertions)]
+#[cfg(feature = "test-support")]
 #[doc(hidden)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResourceRefusal {
@@ -13,12 +13,12 @@ pub enum ResourceRefusal {
     ExternalTypes,
 }
 
-#[cfg(debug_assertions)]
+#[cfg(feature = "test-support")]
 thread_local! {
     static REFUSE: std::cell::Cell<Option<ResourceRefusal>> = const { std::cell::Cell::new(None) };
 }
 
-#[cfg(debug_assertions)]
+#[cfg(feature = "test-support")]
 impl ResourceRefusal {
     pub fn once(self) {
         REFUSE.set(Some(self));
@@ -42,8 +42,16 @@ struct Allocation {
 }
 
 impl super::Context {
+    /// Interrupt an allocation inside its lock in Olo's isolated GPU test.
+    #[cfg(feature = "test-support")]
+    #[doc(hidden)]
+    pub fn interrupt_allocator_for_test(&self) {
+        let _guard = self.memory.lock().unwrap();
+        panic!("interrupted GPU allocator");
+    }
+
     fn bind_buffer(&self, raw: vk::Buffer, allocation: &Allocation) -> Result<(), vk::Result> {
-        #[cfg(debug_assertions)]
+        #[cfg(feature = "test-support")]
         ResourceRefusal::BufferBind.check()?;
         unsafe {
             self.device
@@ -53,7 +61,7 @@ impl super::Context {
     }
 
     fn bind_image(&self, raw: vk::Image, allocation: &Allocation) -> Result<(), vk::Result> {
-        #[cfg(debug_assertions)]
+        #[cfg(feature = "test-support")]
         ResourceRefusal::ImageBind.check()?;
         unsafe {
             self.device
@@ -63,7 +71,7 @@ impl super::Context {
     }
 
     fn image_view(&self, info: &vk::ImageViewCreateInfo<'_>) -> Result<vk::ImageView, vk::Result> {
-        #[cfg(debug_assertions)]
+        #[cfg(feature = "test-support")]
         ResourceRefusal::ImageView.check()?;
         unsafe { self.device.core.create_image_view(info, None) }
     }
@@ -102,7 +110,7 @@ impl super::Context {
         let memory_types = requirements.memory_type_bits & manager.valid_ash_memory_types;
         let mut block = match memory {
             crate::Memory::External(e) => {
-                #[cfg(debug_assertions)]
+                #[cfg(feature = "test-support")]
                 let memory_types = if ResourceRefusal::ExternalTypes.check().is_err() {
                     0
                 } else {
@@ -184,6 +192,9 @@ impl super::Context {
                 }
             }
             _ => unsafe {
+                #[cfg(not(feature = "test-support"))]
+                let size = requirements.size;
+                #[cfg(feature = "test-support")]
                 let size = match &mut manager.refuse_after {
                     None => requirements.size,
                     Some(0) => u64::MAX,
@@ -348,12 +359,26 @@ impl super::Context {
         self.device.host_memory.as_ref().map(|(_, align)| *align)
     }
 
-    fn free_memory(&self, handle: usize) {
+    /// Olo needs to know when it can give an imported buffer's backing
+    /// page back to the decoder. Destroying the buffer alone leaves
+    /// the page imported until its memory allocation is freed.
+    #[must_use]
+    pub fn release_buffer(&self, buffer: super::Buffer) -> bool {
+        log::debug!(
+            "Destroying buffer {:?}, handle {:?}",
+            buffer.raw,
+            buffer.memory_handle
+        );
+        unsafe { self.device.core.destroy_buffer(buffer.raw, None) };
+        self.free_memory(buffer.memory_handle)
+    }
+
+    fn free_memory(&self, handle: usize) -> bool {
         // Olo: whatever panicked while it held this lock may have left the
         // allocator half changed. Its memory then goes with the device.
         let Ok(mut manager) = self.memory.lock() else {
             log::error!("The GPU's allocator is broken: memory {handle} is kept");
-            return;
+            return false;
         };
         let block = manager.slab.remove(handle);
         unsafe {
@@ -361,6 +386,7 @@ impl super::Context {
                 .allocator
                 .dealloc(AshMemoryDevice::wrap(&self.device.core), block);
         }
+        true
     }
 
     //TODO: move these into `ResourceDevice` trait when ready
@@ -550,13 +576,7 @@ impl crate::traits::ResourceDevice for super::Context {
     fn sync_buffer(&self, _buffer: super::Buffer) {}
 
     fn destroy_buffer(&self, buffer: super::Buffer) {
-        log::debug!(
-            "Destroying buffer {:?}, handle {:?}",
-            buffer.raw,
-            buffer.memory_handle
-        );
-        unsafe { self.device.core.destroy_buffer(buffer.raw, None) };
-        self.free_memory(buffer.memory_handle);
+        let _ = self.release_buffer(buffer);
     }
 
     fn create_texture(&self, desc: crate::TextureDesc) -> super::Texture {

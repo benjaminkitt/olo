@@ -443,6 +443,7 @@ pub const PREFERENCE_SETTINGS: &[Setting] = &[
     Setting { panel: "windows", tab: "App Rules", group: "Opacity", name: "When active", role: "Slider" },
     Setting { panel: "windows", tab: "App Rules", group: "Opacity", name: "When not active", role: "Slider" },
     Setting { panel: "workspaces", tab: "", group: "", name: "Workspaces", role: "Slider" },
+    Setting { panel: "browser", tab: "General", group: "Web Pages", name: "Browser engine", role: "ComboBox" },
     Setting { panel: "browser", tab: "General", group: "Address Bar", name: "Search provider", role: "ComboBox" },
     Setting { panel: "browser", tab: "General", group: "Address Bar", name: "Suggest tabs, bookmarks and history as I type", role: "CheckBox" },
     Setting { panel: "browser", tab: "Appearance", group: "Dark Pages", name: "Darken light pages when the desktop is dark", role: "CheckBox" },

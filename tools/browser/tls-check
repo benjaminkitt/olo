@@ -90,11 +90,13 @@ def exercise(desk, station, bad, dest):
     until(lambda: not desk.windows())
     # An older profile could ask Ladybird to offer a certificate exception.
     # Browser must still show its own warning and keep the failed address.
-    settings = desk.directory / "home/.local/share/olo/Browser/Profile/config/Settings.json"
-    profile = json.loads(settings.read_text())
-    profile["configVariables"]["security.certificates.offer_to_trust_self_signed"] = True
-    profile["configVariables"]["security.certificates.offer_to_trust_invalid"] = True
-    settings.write_text(json.dumps(profile))
+    engine = desk.ipc("get_settings")["settings"]["browser"]["engine"]
+    if engine == "ladybird":
+        settings = desk.directory / "home/.local/share/olo/Browser/Profile/config/Settings.json"
+        profile = json.loads(settings.read_text())
+        profile["configVariables"]["security.certificates.offer_to_trust_self_signed"] = True
+        profile["configVariables"]["security.certificates.offer_to_trust_invalid"] = True
+        settings.write_text(json.dumps(profile))
     desk.launch(base + "/")
     desk.wait_title("Ridge log")
     desk.navigate(base + "/redirect")

@@ -2271,7 +2271,7 @@ mod tests {
             rig.state.configure_output(&panel.name(), olo_protocol::OutputConfig { mode: Some(mode), ..Default::default() }).unwrap();
             assert_eq!(panel.current_mode(), Some(fast));
             let modes = Modes { active: Mode::PowerSaver, available: Mode::ALL.to_vec(), degraded: None, drivers: vec![] };
-            rig.state.apply_power_policy(State { modes: Some(modes), ..Default::default() });
+            rig.state.apply_power_policy(State { modes: Some(modes.clone()), ..Default::default() });
             assert_eq!(panel.current_mode(), Some(slow));
 
             let monitor = rig.attach("DP-1");
@@ -2285,6 +2285,24 @@ mod tests {
             assert_eq!(panel.current_mode(), Some(slow));
             rig.state.apply_power_policy(State::default());
             assert_eq!(panel.current_mode(), Some(fast));
+
+            // On the next trip the panel changes resolution under the
+            // closed lid. Restoring its old rate must not undo that change.
+            rig.state.apply_power_policy(State { modes: Some(modes), ..Default::default() });
+            assert_eq!(panel.current_mode(), Some(slow));
+            rig.state.lid_changed(true);
+            rig.state.enter_rescue();
+            assert!(rig.state.lid_hidden.contains(&panel));
+            let smaller = smithay::output::Mode { size: (slow.size.w - 100, slow.size.h).into(), ..slow };
+            panel.add_mode(smaller);
+            panel.change_current_state(Some(smaller), None, None, None);
+            rig.state.backend_data.allow_resolution_change = true;
+            rig.state.leave_rescue();
+            rig.state.lid_changed(false);
+            assert!(rig.state.space.outputs().any(|o| o == &panel));
+            assert_eq!(panel.current_mode(), Some(smaller));
+            rig.state.apply_power_policy(State::default());
+            assert_eq!(panel.current_mode(), Some(smaller));
         });
     }
 

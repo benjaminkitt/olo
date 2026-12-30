@@ -343,27 +343,35 @@ fn the_chrome_choice_survives_older_clients_and_reports_a_failed_save() {
     assert!(!get().chrome.use_installed, "an explicit reset must still choose Olo's copy");
 
     let config = server.guard.dir.join("h/.config/olo/app_server.json");
+    // SetSettings queues its write. Both edits must reach disk before
+    // the next request can reliably exercise a failed save.
     let mut saved = wait_until(&server, &mut [], "reset Chrome choice and six workspaces on disk", |_| {
         let bytes = std::fs::read(&config).unwrap();
-        let saved: olo_protocol::Settings = serde_json::from_slice(&bytes).unwrap();
-        (saved.workspace_count == 6 && !saved.chrome.use_installed).then_some(bytes)
+        let settings: olo_protocol::Settings = serde_json::from_slice(&bytes).unwrap();
+        (!settings.chrome.use_installed && settings.workspace_count == 6).then_some(bytes)
     });
-    // The writer reads the existing settings before creating a replacement beside them.
-    use std::os::unix::fs::PermissionsExt as _;
-    let folder = config.parent().unwrap();
-    let permissions = std::fs::metadata(folder).unwrap().permissions();
-    if rustix::process::geteuid().is_root() {
-        // Root can still write in a read-only folder. The writer must also refuse incomplete settings.
-        saved.truncate(1);
-        std::fs::write(&config, &saved).unwrap();
-    } else {
+    let choose = Request::SetChromeChoice { use_installed: true };
+    let unchanged = |reply: Reply, expected: &[u8]| {
+        assert!(matches!(reply, Reply::Error { .. }));
+        assert!(!get().chrome.use_installed, "an unsuccessful save must leave the current choice in place");
+        assert_eq!(std::fs::read(&config).unwrap(), expected);
+    };
+    // The writer can read the file but cannot create its replacement.
+    // Root can still write in a read-only folder.
+    if !rustix::process::geteuid().is_root() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let folder = config.parent().unwrap();
+        let permissions = std::fs::metadata(folder).unwrap().permissions();
         std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o500)).unwrap();
+        let reply = TestServer::ipc_request(&server.ipc_socket, &choose);
+        std::fs::set_permissions(folder, permissions).unwrap();
+        unchanged(reply.unwrap(), &saved);
     }
-    let reply = TestServer::ipc_request(&server.ipc_socket, &Request::SetChromeChoice { use_installed: true });
-    std::fs::set_permissions(folder, permissions).unwrap();
-    assert!(matches!(reply.unwrap(), Reply::Error { .. }));
-    assert!(!get().chrome.use_installed, "an unsuccessful save must leave the current choice in place");
-    assert_eq!(std::fs::read(&config).unwrap(), saved);
+
+    // An interrupted edit must survive the next save attempt.
+    saved.truncate(saved.len() / 2);
+    std::fs::write(&config, &saved).unwrap();
+    unchanged(server.request(&choose), &saved);
 }
 
 struct ClientState {

@@ -198,6 +198,9 @@ def wake(desk, base, site, folder, method):
 
 
 def exercise(desk, base, second, dest):
+    engine = desk.ipc("get_settings")["settings"]["browser"]["engine"]
+    highlight = (255, 150, 50) if engine == "chromium" else (255, 255, 0)
+
     def find(index):
         until(lambda: any(n.get("name") == f"{index} / 2" for n in desk.nodes()))
 
@@ -209,7 +212,7 @@ def exercise(desk, base, second, dest):
             desk.shot(image)
         with Image.open(image) as frame:
             page = frame.crop((0, frame.height // 2, frame.width, frame.height)).convert("RGB")
-            highlighted = any(count > 100 and color == (255, 255, 0)
+            highlighted = any(count > 100 and color == highlight
                               for count, color in page.getcolors(page.width * page.height))
         return highlighted == expected
 
@@ -361,7 +364,12 @@ def cancel_navigation(desk, base, second, delayed, folder):
 
 
 def related_child(desk, base, site, folder, stack, lose_gpu=False):
-    """Open a tab after its document has committed but before the image finishes."""
+    """Check a child tab after its document commits and before its image arrives."""
+    engine = desk.ipc("get_settings")["settings"]["browser"]["engine"]
+    if lose_gpu and engine != "ladybird":
+        raise RuntimeError("--related-gpu-loss needs Ladybird on the private desktop")
+    chromium = engine == "chromium"
+    hardware = os.environ.get("TSESSION_GPU") == "1"
     site.clicked, site.open_child = threading.Event(), threading.Event()
     process = desk.spawn_browser(base + "/opener")
     window = until(lambda: desk.mapped(desk.window()), 45)
@@ -369,7 +377,7 @@ def related_child(desk, base, site, folder, stack, lose_gpu=False):
     until(lambda: desk.control("Reload"))
     pid = window["pid"]
     faults = runpy.run_path(Path(__file__).with_name("fault-check"))
-    family = faults["Family"](desk, pid, stack, process)
+    family = faults["Family"](desk, pid, stack, process, engine=engine)
 
     def interrupt():
         family.record()
@@ -398,17 +406,23 @@ def related_child(desk, base, site, folder, stack, lose_gpu=False):
         desk.point(170, 190)
         if not site.clicked.wait(15):
             raise TimeoutError("The opener didn't receive the click")
-        signal.pidfd_send_signal(handle, signal.SIGSTOP)
-        try:
-            until(lambda: Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] == "T")
+        # Ladybird creates a page in Hub before Browser binds its tab.
+        # Chromium waits for Browser to open the tab before it navigates.
+        if chromium:
             site.open_child.set()
             if not site.requested.wait(15):
-                raise TimeoutError("The child didn't ask for its image before adoption")
-            if lose_gpu:
-                interrupt()
-        finally:
-            signal.pidfd_send_signal(handle, signal.SIGCONT)
-        hardware = os.environ.get("TSESSION_GPU") == "1"
+                raise TimeoutError("The child did not start loading its image")
+        else:
+            signal.pidfd_send_signal(handle, signal.SIGSTOP)
+            try:
+                until(lambda: Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] == "T")
+                site.open_child.set()
+                if not site.requested.wait(15):
+                    raise TimeoutError("The child didn't ask for its image before adoption")
+                if lose_gpu:
+                    interrupt()
+            finally:
+                signal.pidfd_send_signal(handle, signal.SIGCONT)
         desk.wait_title("Trail map")
         if lose_gpu:
             until(lambda: any("GPU" in (n.get("name") or "") for n in desk.nodes()))
@@ -428,6 +442,10 @@ def related_child(desk, base, site, folder, stack, lose_gpu=False):
         print("Child before its image arrived", address, enabled, flush=True)
         desk.shot(folder / "adopted.png")
         assert address == base + "/north-fork" and all(enabled.get(k) for k in ("back", "reload", "stop")), (address, enabled)
+        # Chromium skips history entries created by a script until the
+        # user has interacted with that document. Click its heading.
+        if chromium:
+            desk.point(160, 161)
         desk.button("Back")
         until(lambda: any(n.get("name") == "Address" and n.get("value") == base + "/trail-map" for n in desk.nodes()))
         desk.wait_page_colour(COLOURS["Lake"], gpu=hardware)
@@ -444,8 +462,8 @@ def main():
     parser.add_argument("destination", type=Path)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--wake", choices=["click", "keyboard"], help="measure 100 switches to sleeping tabs")
-    mode.add_argument("--related", action="store_true", help="check Back and Reload when a child commits before it gets a tab")
-    mode.add_argument("--related-gpu-loss", action="store_true", help="interrupt GPU rendering before a child gets its tab and reload its own address")
+    mode.add_argument("--related", action="store_true", help="check Back and Reload while a new tab waits for an image")
+    mode.add_argument("--related-gpu-loss", action="store_true", help="interrupt Ladybird's GPU before a child gets its tab and reload its own address")
     args = parser.parse_args()
     if args.related_gpu_loss and os.environ.get("TSESSION_GPU") != "1":
         parser.error("--related-gpu-loss needs a private hardware desktop. Set TSESSION_GPU=1")

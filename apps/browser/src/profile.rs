@@ -8,8 +8,8 @@ use crate::{
     session::{Library, Store, Writers},
 };
 use olo_browser::profiles::Folder;
-use olo_browser_engine::{Action, Change, Command, Engine, Event, Frame, Identity, Launch, PageTheme, Viewport};
-use olo_kit::{ExternalBuffer, ExternalFrame, ExternalMemory, ExternalPlane, Messenger, settings::light_sites};
+use olo_browser_engine::{Action, Backend, Change, Command, Engine, Event, Failure, Frame, Identity, Launch, PageTheme, Viewport};
+use olo_kit::{ExternalBuffer, ExternalFrame, ExternalMemory, ExternalPlane, Messenger, settings::light_sites, words::tr};
 use std::{
     collections::{HashMap, HashSet},
     fs::File,
@@ -109,7 +109,6 @@ impl GpuStop {
 
 pub struct Profile {
     pub folder: Arc<Folder>,
-    directory: PathBuf,
     pub number: u64,
     pub watch: Arc<crate::watchdog::Watch>,
     pub private: bool,
@@ -235,7 +234,6 @@ impl Profile {
             agent,
             #[cfg(any(debug_assertions, feature = "development"))]
             trace: crate::trace::Trace::open(private, agent),
-            directory: if private { olo_xdg::runtime_dir() } else { folder.root.join("Profile") },
             folder,
             store,
             recent: Default::default(),
@@ -310,39 +308,43 @@ impl Profile {
         Ok((run, request))
     }
 
-    fn launch(&self, root: PathBuf, dark: bool) -> io::Result<Launch> {
-        // The pages are painted in another program and shown here from
-        // GPU memory, so they need the desktop's own GPU and its layouts.
-        let olo_kit::ExternalLayouts { mut modifiers, gpu, bitmap_only } = olo_kit::external_layouts(u32::from_le_bytes(*b"XR24"));
-        // A hardware Agent Screen uses the same path as a local desktop.
-        // An unsupported format or a failed display query isn't permission
-        // to start the compositor in software.
+    fn launch(&self, root: PathBuf, dark: bool, layouts: olo_kit::ExternalLayouts) -> io::Result<Launch> {
+        // The first profile can exist before the desktop sends its settings.
+        // Tabs wait for that answer before starting a worker.
+        let backend = preferences::backend();
+        let olo_kit::ExternalLayouts { mut modifiers, gpu, bitmap_only } = layouts;
+        // Hardware Agent Screens follow the desktop path. Only a deliberate
+        // software screen can start without GPU buffers. Chromium also needs
+        // the device number from version 4 of linux-dmabuf.
         let software = bitmap_only && (self.agent || std::env::var("OLO_HEADLESS_RENDERER").as_deref() == Ok("software"));
-        if modifiers.is_empty() && !software {
+        if !software && (modifiers.is_empty() || backend == Backend::Chromium && gpu.is_none()) {
             return Err(io::Error::other(gpu_start_error()));
         }
-        // The desktop's favourites come first.
+        // The desktop's favorites come first.
         modifiers.truncate(olo_browser_engine::MAX_MODIFIERS);
         Ok(Launch {
+            backend,
             root,
-            profile: self.directory.clone(),
+            // The engine allocates a fresh directory for each private run.
+            profile: if self.private { olo_xdg::runtime_dir() } else { self.folder.engine_profile(backend) },
             memory_limit_mib: 0,
             private: self.private,
             agent: self.agent,
             spelling: !self.private && !self.agent,
             dark,
             language: olo_kit::words::current().code.to_owned(),
+            software: Some(software),
             modifiers,
-            software,
             gpu,
         })
     }
 
     // Called with the engine's lock held.
     fn start(self: &Arc<Self>, check: Option<olo_browser_engine::Verification>) -> io::Result<Running> {
-        let root = engine_directory()?;
+        let root = engine_directory().map_err(|error| io::Error::new(error.kind(), verification_error(error)))?;
         let theme = preferences::page_theme(self.light_sites.hosts().unwrap_or_default());
-        let options = self.launch(root, theme.dark)?;
+        let layouts = olo_kit::external_layouts(u32::from_le_bytes(*b"XR24"));
+        let options = self.launch(root, theme.dark, layouts)?;
         let generation = next_id();
         let mut receiver = Receiver {
             _folder: self.folder.clone(),
@@ -353,6 +355,7 @@ impl Profile {
             generation,
             buffers: HashMap::new(),
             members: Vec::new(),
+            compositor_gpu: options.gpu,
             modifiers: options.modifiers.clone(),
             gpu: false,
             last_child: 0,
@@ -413,6 +416,7 @@ struct Receiver {
     owner: Weak<Profile>,
     generation: u64,
     members: Vec<olo_browser_engine::Member>,
+    compositor_gpu: Option<u64>,
     modifiers: Vec<u64>,
     gpu: bool,
     last_child: u64,
@@ -460,7 +464,11 @@ fn other_browser(profile: &std::path::Path) -> Option<i32> {
 }
 
 fn gpu_start_error() -> &'static str {
-    olo_kit::words::tr("Browser couldn’t start GPU rendering. Check your graphics driver and reload the page.")
+    tr("Browser couldn’t start GPU rendering. Check your graphics driver and reload the page.")
+}
+
+fn verification_error(error: io::Error) -> String {
+    if error.kind() == io::ErrorKind::NotFound { tr("Reinstall Browser to restore the missing engine.").to_owned() } else { crate::about::failed_verification(preferences::backend()) }
 }
 
 impl Receiver {
@@ -478,10 +486,14 @@ impl Receiver {
             }
             match event.change {
                 Change::GpuUnsupported => {
-                    event.change = Change::Lost(olo_kit::words::tr("This Ladybird build lacks GPU support. Update Olo to use Browser.").into());
+                    let message = match preferences::backend() {
+                        Backend::Ladybird => tr("This Ladybird build lacks GPU support. Update Olo to use Browser."),
+                        Backend::Chromium => gpu_start_error(),
+                    };
+                    event.change = Change::Lost(Failure::Other(io::Error::other(message)));
                 }
                 Change::Ready { gpu: false, .. } if !self.modifiers.is_empty() => {
-                    event.change = Change::Lost(gpu_start_error().into());
+                    event.change = Change::Lost(Failure::Other(io::Error::other(gpu_start_error())));
                 }
                 Change::AppGpuPaintingChanged { gpu_painting_enabled } => {
                     if !self.modifiers.is_empty() && self.gpu != gpu_painting_enabled {
@@ -505,7 +517,7 @@ impl Receiver {
                 }
                 _ => {}
             }
-            if let Change::Lost(mut error) = event.change {
+            if let Change::Lost(failure) = event.change {
                 // The run ends under the lock that begins the next one, and its downloads
                 // go with it.
                 let ended = running.take();
@@ -513,11 +525,28 @@ impl Receiver {
                 let starting = owner.hub.swap(0, Ordering::AcqRel) == 0;
                 drop(running);
                 drop(ended);
-                // The adapter reports a failed initialization as exit 1.
-                // Preserve any more specific error, and any failure after Ready.
-                if starting && !owner.private && error == "Ladybird stopped (exit status: 1)" && other_browser(&owner.directory).is_some() {
-                    error = olo_kit::words::tr("Another copy of Browser is using this profile. Close that copy, then reload the page.").to_owned();
-                }
+                let backend = preferences::backend();
+                let error = match failure {
+                    Failure::Missing => crate::about::missing_engine(backend),
+                    Failure::Verification(error) => verification_error(error),
+                    Failure::Other(error) => error.to_string(),
+                    Failure::Exited(exit) => {
+                        let busy = starting
+                            && !owner.private
+                            && match (backend, exit.code()) {
+                                // Ladybird reports any startup failure as exit 1.
+                                (Backend::Ladybird, Some(1)) => other_browser(&owner.folder.engine_profile(backend)).is_some(),
+                                // Chromium reports a locked profile or a running process it notified.
+                                (Backend::Chromium, Some(21 | 24)) => true,
+                                _ => false,
+                            };
+                        if busy {
+                            tr("Another copy of Browser is using this profile. Close that copy, then reload the page.").to_owned()
+                        } else {
+                            olo_kit::tr!("{} stopped ({}).", backend.name(), exit)
+                        }
+                    }
+                };
                 owner.broadcast(|| Msg::DownloadsChanged(true));
                 owner.broadcast(|| Msg::Lost(self.generation, error.clone()));
                 return false;
@@ -616,7 +645,7 @@ impl Receiver {
             return true;
         }
         if let (Some(id), Change::Frame(frame)) = (id, &change) {
-            // Ladybird can switch a single view to bitmaps without a
+            // An engine can switch a single view to bitmaps without a
             // compositor restart or a separate fallback event.
             if !self.modifiers.is_empty() && (frame.fourcc.is_none() || !self.gpu) {
                 route.send(Msg::Event(self.generation, Box::new(Event { id: Some(id), view, change: Change::Fallback })));
@@ -688,7 +717,7 @@ impl Receiver {
             }
             route.send(Msg::Rejected(id, view, memory, viewport));
         });
-        let frame = ExternalFrame::checked(buffer, memory, [frame.width, frame.height], frame.damage, reject)?;
+        let frame = ExternalFrame::checked(buffer, memory, [frame.width, frame.height], frame.damage, reject)?.for_compositor(self.compositor_gpu);
         #[cfg(any(debug_assertions, feature = "development"))]
         let frame = match ticket {
             Some(ticket) => frame.on_submit(move |_| ticket.mark("submitted")).on_presentation(move |outcome| ticket.presentation(outcome)),
@@ -715,6 +744,36 @@ mod tests {
 
     // Ends a broken test. Nothing here is timed.
     const HANG_GUARD: Duration = Duration::from_secs(75);
+
+    #[test]
+    fn a_later_engine_setting_leaves_ordinary_and_private_launches_on_the_startup_engine() {
+        use olo_protocol::browser::Engine;
+        let Some(opened) = crate::window_test::open("profile::tests::a_later_engine_setting_leaves_ordinary_and_private_launches_on_the_startup_engine") else { return };
+        let mut settings = olo_protocol::Settings::default();
+        settings.browser.engine = Some(Engine::Chromium);
+        preferences::received(Some(settings.clone()));
+        // The headless window has no compositor. Give its launches the
+        // same hardware offer before and after the preference changes.
+        fn desktop() -> olo_kit::ExternalLayouts {
+            olo_kit::ExternalLayouts { gpu: Some(1), modifiers: vec![0], bitmap_only: false }
+        }
+        let first = opened.with(|browser, _| browser.profile.launch("/engine".into(), false, desktop()).unwrap());
+        assert_eq!(first.software, Some(false));
+        assert_eq!(first.backend, Backend::Chromium);
+        assert_eq!(first.profile, olo_xdg::data_dir().join("Browser/Chromium"));
+
+        settings.browser.engine = Some(Engine::Ladybird);
+        preferences::received(Some(settings));
+        let (restart, private) = opened.with(|browser, _| {
+            let private = Profile::new(true, browser.profile.folder.clone(), &mut Writers::default(), Arc::default(), Arc::default());
+            (browser.profile.launch("/engine".into(), false, desktop()).unwrap(), private.launch("/engine".into(), false, desktop()).unwrap())
+        });
+        assert_eq!((restart.backend, restart.profile), (Backend::Chromium, first.profile));
+        assert_eq!(private.backend, Backend::Chromium);
+        assert!(private.private && !private.spelling);
+        assert_eq!(private.profile, olo_xdg::runtime_dir());
+        opened.close();
+    }
 
     /// Stands in for an engine. Its end tells the test and then waits to be let go.
     struct Held {
