@@ -399,7 +399,7 @@ fn list_column(v: &mut Mail, width: f32, no_sidebar: bool, cx: &mut Cx<Mail>) ->
         let words = canvas(move |g, b| {
             let p = theme::palette();
             let base = style::baseline_at(g, b.center().y, style::PLAIN_SIZE);
-            let ink = if wrong { style::c(p.failure) } else { style::secondary_text(&p) };
+            let ink = if wrong { style::failure_ink(&p, p.panel_background) } else { style::secondary_text(&p) };
             let plain = style::ui_font(olo_kit::FontWeight::NORMAL);
             // (Beside the mailboxes, whose chosen row names the place, only
             // what it has: its name said again on the line read as a

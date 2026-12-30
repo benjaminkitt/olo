@@ -567,8 +567,12 @@ impl View for NewApp {
             )),
         );
         let request = div().flex().flex_col().gap(px(GAP)).child(StringView::new("What should it do?").height(m::LABEL_ROW)).child(div().h(px(request_height)).child(field));
-        let label =
-            if self.error { StringView::new("Problem").color(style::c(theme::palette().failure)) } else { StringView::new(if !self.external && self.stage.is_some() { "Status" } else { "Preview" }) };
+        let label = if self.error {
+            let p = theme::palette();
+            StringView::new("Problem").color(style::failure_ink(&p, p.panel_background))
+        } else {
+            StringView::new(if !self.external && self.stage.is_some() { "Status" } else { "Preview" })
+        };
         let mut preview = row().child(div().flex_1().child(label.height(button_height).bold(true)));
         if self.stage.is_some() {
             preview = if self.external {

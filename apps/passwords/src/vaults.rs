@@ -77,7 +77,7 @@ impl View for VaultInfo {
         let p = theme::palette();
         let act = if self.id.is_some() { "Save" } else { "Create" };
         let bw = button_width(act, false).max(button_width("Cancel", false));
-        let note = StringView::new(self.note.clone()).wrap(true).color(if self.wrong { style::c(p.failure) } else { style::disabled_text(&p) });
+        let note = StringView::new(self.note.clone()).wrap(true).color(if self.wrong { style::failure_ink(&p, p.panel_background) } else { style::disabled_text(&p) });
         div()
             .p(px(m::WINDOW_INSET))
             .flex()

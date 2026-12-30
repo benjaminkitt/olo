@@ -215,7 +215,7 @@ impl View for VersionsWindow {
         .on_open(cx.listener(|w: &mut VersionsWindow, _: &usize, cx| w.restore(cx)));
         let shown = self.path.display().to_string().replace(&target::home().display().to_string(), "~");
         let (text, error) = self.status.clone();
-        let status = StringView::new(if text.is_empty() { " ".to_owned() } else { text }).wrap(true).color(if error { style::c(p.failure) } else { style::disabled_text(&p) });
+        let status = StringView::new(if text.is_empty() { " ".to_owned() } else { text }).wrap(true).color(if error { style::failure_ink(&p, p.panel_background) } else { style::disabled_text(&p) });
         let can = self.chosen().is_some_and(|v| !v.current) && self.restoring.is_none();
         let mut buttons = div().flex().flex_row().items_center().justify_end().gap(px(m::SPACING));
         if let Some(stop) = self.restoring.clone() {

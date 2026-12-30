@@ -430,7 +430,7 @@ impl Screen {
             .child(Button::new("Leave Rescue").id("leave").default(true).on_click(cx.msg(ScreenMsg::Leave)));
         let note = main.note.clone().map(|(text, bad)| {
             let v = StringView::new(text).wrap(true);
-            if bad { v.color(style::c(p.failure)) } else { v.dim(true) }
+            if bad { v.color(style::failure_ink(&p, p.panel_background)) } else { v.dim(true) }
         });
 
         // The left: the displays, Preferences, the desktop.
@@ -481,7 +481,7 @@ impl Screen {
         // The right: the terminal, the processes.
         let mut shell = div().flex_1().min_h_0().flex().flex_col().gap(px(m::TIGHT)).child(heading("Terminal"));
         if let Some(e) = &main.session.error {
-            shell = shell.child(StringView::new(e.clone()).color(style::c(p.failure)));
+            shell = shell.child(StringView::new(e.clone()).color(style::failure_ink(&p, p.panel_background)));
         } else if main.session.exited() {
             shell = shell.child(StringView::new("The shell has ended.").dim(true));
         }

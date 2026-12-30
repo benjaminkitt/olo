@@ -256,7 +256,7 @@ impl View for ManualSignInSheet {
             .child(small(where_note).color(sec));
 
         if let Some(why) = &self.failed {
-            frame = frame.child(gap(m::SPACING)).child(small(why.clone()).color(style::c(p.failure)));
+            frame = frame.child(gap(m::SPACING)).child(small(why.clone()).color(style::failure_ink(&p, p.panel_background)));
         }
 
         let sign_in_w = button_width("Sign In", true).max(button_width("Signing In…", true));

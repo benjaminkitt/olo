@@ -10598,10 +10598,20 @@ fn detail_cli_prefix(detail: &str) -> Option<&str> {
 /// followed by `<rollup>` (bold Waiting-orange / failure-red when urgent, else
 /// secondary text — no truncated activity text after the rollup, Opus #6).
 #[allow(clippy::too_many_arguments)]
-fn paint_collapsed_sub_line(g: &mut olo_kit::Painter, left_x: Pixels, y_center: Pixels, cli_prefix: Option<&str>, rollup: &str, urg: u8, sub_max: Pixels, p: &olo_theme::Palette) {
+fn paint_collapsed_sub_line(
+    g: &mut olo_kit::Painter,
+    left_x: Pixels,
+    y_center: Pixels,
+    cli_prefix: Option<&str>,
+    rollup: &str,
+    urg: u8,
+    sub_max: Pixels,
+    p: &olo_theme::Palette,
+    behind: olo_theme::Rgba,
+) {
     let quiet = style::secondary_text(p);
     let rollup_ink = match urg {
-        2 => style::c(p.failure),
+        2 => style::failure_ink(p, behind),
         1 => crate::transcript_view::waiting_chrome_color(p),
         _ => quiet,
     };
@@ -10813,7 +10823,7 @@ fn paint_activity_row(g: &mut Painter, b: Bounds<Pixels>, look: &RowLook) {
     if let Some((word, kind)) = &look.word {
         let color = match kind {
             WordInk::Waiting => crate::transcript_view::waiting_chrome_color(&p),
-            WordInk::Failed => style::c(p.failure),
+            WordInk::Failed => style::failure_ink(&p, ground_rgba.unwrap_or(p.panel_background)),
             WordInk::Muted => muted,
         };
         style::label_on_baseline(g, b.left() + px(t.word_right), baseline, style::Align::Right, word.clone(), style::SMALL_SIZE, word_font(*kind), color);
@@ -10838,7 +10848,7 @@ fn paint_activity_row(g: &mut Painter, b: Bounds<Pixels>, look: &RowLook) {
         match &look.line2 {
             Line2::None => {}
             Line2::Plain(text) => paint_query_label(g, left_x, line2_y, text, style::SMALL_SIZE, FontWeight::NORMAL, quiet, sub_max, &look.terms, &p),
-            Line2::Rollup(pfx, rollup, urg) => paint_collapsed_sub_line(g, left_x, line2_y, pfx.as_deref(), rollup, *urg, sub_max, &p),
+            Line2::Rollup(pfx, rollup, urg) => paint_collapsed_sub_line(g, left_x, line2_y, pfx.as_deref(), rollup, *urg, sub_max, &p, ground_rgba.unwrap_or(p.panel_background)),
             Line2::Screen(parts, controlled) => {
                 let fitted = crate::activity_screens::fit_screen_subtitle(parts, f32::from(sub_max), style::SMALL_SIZE);
                 if !fitted.is_empty() {

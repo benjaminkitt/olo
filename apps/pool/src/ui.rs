@@ -2500,7 +2500,7 @@ impl LegendLine<'_> {
             let suffix = if with_tokens { self.tokens.as_str() } else { "" };
             item = item.child(part(&format!("{requests}{suffix}"), ink));
         } else {
-            let mut counts = div().flex().flex_row().items_center().child(part(requests, ink)).child(part(&self.failed, style::c(p.failure)));
+            let mut counts = div().flex().flex_row().items_center().child(part(requests, ink)).child(part(&self.failed, style::failure_ink(p, p.panel_background)));
             if with_tokens && !self.tokens.is_empty() {
                 counts = counts.child(part(&self.tokens, ink));
             }
@@ -5398,7 +5398,7 @@ impl PoolWindow {
             .items_center()
             .gap(px(5.0))
             .child(div().w(px(13.0)).flex_shrink_0().flex().justify_center().child(mark))
-            .child(StringView::new(state).bold(true).color(if bad { style::c(p.failure) } else { style::c(p.panel_text) }).height(DETAIL_ROW));
+            .child(StringView::new(state).bold(true).color(if bad { style::failure_ink(p, p.panel_background) } else { style::c(p.panel_text) }).height(DETAIL_ROW));
         if let Some(brief) = brief {
             state_row = state_row.child(StringView::new("·").color(sec).height(DETAIL_ROW)).child(div().flex_1().min_w_0().child(StringView::new(brief).color(sec).cut(true).height(DETAIL_ROW)));
         }
@@ -5480,7 +5480,7 @@ impl PoolWindow {
                 // one under the other pushed the footer out of it.)
                 .child({
                     let both = div().w_full().flex();
-                    let codex = row(switch(Provider::Codex, codex_on), codex_count, if needs_restart { style::c(p.failure) } else { sec });
+                    let codex = row(switch(Provider::Codex, codex_on), codex_count, if needs_restart { style::failure_ink(p, p.panel_background) } else { sec });
                     if compact_h {
                         // (The second after the first, with the rest of
                         // the row for what it says: not at the window's
@@ -5505,7 +5505,7 @@ impl PoolWindow {
                         .flex_row()
                         .items_center()
                         .gap(px(m::SPACING))
-                        .child(div().flex_1().min_w_0().child(StringView::new(why).size(style::SMALL_SIZE).color(style::c(p.failure)).wrap(true)))
+                        .child(div().flex_1().min_w_0().child(StringView::new(why).size(style::SMALL_SIZE).color(style::failure_ink(p, p.panel_background)).wrap(true)))
                         .child(
                             Button::new(if self.told.restarting_codex { "Restarting…" } else { "Restart Codex" })
                                 .id("pool-restart-codex")
@@ -5515,8 +5515,13 @@ impl PoolWindow {
                 );
             }
             if let Some((msg, err)) = &self.told.codex_note {
-                clients = clients
-                    .child(div().w_full().max_w(px(MEASURE)).pl(px(INDENT)).child(StringView::new(msg.clone()).size(style::SMALL_SIZE).color(if *err { style::c(p.failure) } else { sec }).wrap(true)));
+                clients = clients.child(
+                    div()
+                        .w_full()
+                        .max_w(px(MEASURE))
+                        .pl(px(INDENT))
+                        .child(StringView::new(msg.clone()).size(style::SMALL_SIZE).color(if *err { style::failure_ink(p, p.panel_background) } else { sec }).wrap(true)),
+                );
             }
             top = top.child(div().w_full().pt(px(if compact_h { 2.0 } else { 6.0 })).child(clients));
         }

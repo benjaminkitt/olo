@@ -2259,7 +2259,7 @@ impl Phone {
             );
         let mut bottom = div().flex().flex_col().gap(px(m::TIGHT)).px(px(m::WINDOW_INSET)).pt(px(m::SPACING)).pb(px(m::WINDOW_INSET)).bg(c(p.panel_background)).flex_shrink_0();
         if let Some(why) = &self.trouble {
-            bottom = bottom.child(StringView::new(olo_kit::tr!("Not sent: {}", why)).color(c(p.failure)).wrap(true));
+            bottom = bottom.child(StringView::new(olo_kit::tr!("Not sent: {}", why)).color(style::failure_ink(&p, p.panel_background)).wrap(true));
         }
         bottom = bottom.child(div().flex().flex_row().items_end().gap(px(m::SPACING)).child(field).child(send));
         let rule = canvas(move |g, b| style::hline(g, b.left(), b.right(), b.top(), shadow.opacity(0.5))).w_full().h(px(0.0)).flex_shrink_0();

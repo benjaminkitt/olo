@@ -484,7 +484,7 @@ impl View for MainWindow {
             );
         }
         if let Some((text, error)) = self.note.clone() {
-            body = body.child(StringView::new(text).wrap(true).color(if error { style::c(p.failure) } else { style::disabled_text(&p) }));
+            body = body.child(StringView::new(text).wrap(true).color(if error { style::failure_ink(&p, p.panel_background) } else { style::disabled_text(&p) }));
         }
         div().size_full().flex().flex_col().child(bar).child(body)
     }

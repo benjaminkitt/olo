@@ -366,7 +366,7 @@ impl ManageHostsDialog {
                     let (tag, ink) = match this.states.get(&host.id) {
                         Some(HostState::Connected) => ("Connected", cell.text_color),
                         Some(HostState::Connecting) => ("Connecting…", quiet),
-                        Some(HostState::Unreachable(_)) => ("Unreachable", style::c(p.failure)),
+                        Some(HostState::Unreachable(_)) => ("Unreachable", style::failure_ink(&p, cell.ground)),
                         _ => ("Disconnected", quiet),
                     };
                     cell.text_with(g, olo_kit::words::tr(tag), font, ink);

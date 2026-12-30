@@ -148,7 +148,7 @@ impl View for DriveSetup {
         }
         let (text, error) = self.status.clone();
         if !text.is_empty() {
-            body = body.child(StringView::new(text).wrap(true).color(if error { style::c(p.failure) } else { style::disabled_text(&p) }));
+            body = body.child(StringView::new(text).wrap(true).color(if error { style::failure_ink(&p, p.panel_background) } else { style::disabled_text(&p) }));
         }
         body.child(buttons).into_element()
     }

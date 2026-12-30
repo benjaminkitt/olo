@@ -276,7 +276,7 @@ impl View for SyncSheet {
             }
         }
         if let Some(why) = &self.failed {
-            frame = frame.child(gap(m::SPACING)).child(small(why.clone()).color(style::c(p.failure)));
+            frame = frame.child(gap(m::SPACING)).child(small(why.clone()).color(style::failure_ink(&p, p.panel_background)));
         }
         let label = match (syncing, chosen) {
             (true, _) => olo_kit::words::tr("Syncing…").to_string(),
