@@ -8,6 +8,7 @@ use std::{
     fs::File,
     io::{BufRead, BufReader, Read},
     path::Path,
+    sync::atomic::{AtomicBool, Ordering},
 };
 
 use olo_theme::Syntax;
@@ -110,8 +111,15 @@ const MAX_PICTURE: u32 = 2400;
 // ---- Markdown -------------------------------------------------------------
 
 pub fn markdown(path: &Path) -> Result<Update, String> {
+    markdown_while(path, &AtomicBool::new(false))
+}
+
+pub(crate) fn markdown_while(path: &Path, cancel: &AtomicBool) -> Result<Update, String> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err(std::io::ErrorKind::Interrupted.to_string());
+    }
     let text = read_text(path)?;
-    let blocks = parse_markdown_in(&text, path.parent());
+    let blocks = parse_markdown_while(&text, path.parent(), cancel);
     Ok(Update::Body(Body::Rich { blocks, note: "Markdown document".into() }))
 }
 
@@ -315,10 +323,20 @@ fn entities(s: &str) -> String {
 /// and alerts, and typographer's quotes and dashes) as blocks; pictures
 /// are read from `dir`, the document's folder.
 pub fn parse_markdown_in(text: &str, dir: Option<&Path>) -> Vec<Block> {
+    parse_markdown_while(text, dir, &AtomicBool::new(false))
+}
+
+fn parse_markdown_while(text: &str, dir: Option<&Path>, cancel: &AtomicBool) -> Vec<Block> {
     use pulldown_cmark::{BlockQuoteKind, CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
     let mut md = Md { dir, ..Default::default() };
     let options = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS | Options::ENABLE_SMART_PUNCTUATION | Options::ENABLE_GFM;
+    if cancel.load(Ordering::Relaxed) {
+        return Vec::new();
+    }
     for ev in Parser::new_ext(text, options) {
+        if cancel.load(Ordering::Relaxed) {
+            return Vec::new();
+        }
         match ev {
             Event::Start(Tag::Heading { .. }) => md.flush(),
             Event::End(TagEnd::Heading(level)) => {
@@ -371,7 +389,7 @@ pub fn parse_markdown_in(text: &str, dir: Option<&Path>) -> Vec<Block> {
             }
             Event::End(TagEnd::CodeBlock) => {
                 if let Some((lang, c)) = md.code.take() {
-                    let (lines, tokens) = super::text::fenced(&lang, c.trim_end_matches('\n'));
+                    let (lines, tokens) = super::text::fenced_while(&lang, c.trim_end_matches('\n'), cancel);
                     md.blocks.push(Block::Code { lines, tokens, depth: md.lists.len() as u8 });
                 }
             }

@@ -155,7 +155,7 @@ pub fn load(entry: &Item, want: Want, cancel: &Arc<AtomicBool>, send: Send) {
             (_, "svg" | "svgz") => svg(&entry.path, max_image / 2),
             (_, "pdf") => return pdf::load(&entry.path, cancel, send),
             (_, "pptx" | "ppsx" | "potx") => return crate::pptx::load(&entry.path, cancel, send),
-            (_, "md" | "markdown" | "mdown") => doc::markdown(&entry.path),
+            (_, "md" | "markdown" | "mdown") => doc::markdown_while(&entry.path, cancel),
             (_, "docx" | "odt" | "rtf" | "odp") => doc::office_while(&entry.path, &ext, cancel),
             (_, "xlsx" | "xlsm" | "xlsb" | "xls" | "ods" | "csv" | "tsv") => doc::table(&entry.path, &ext),
             (_, "ttf" | "otf" | "ttc" | "otc") => font(&entry.path),

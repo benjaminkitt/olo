@@ -65,7 +65,7 @@ pub(crate) fn load_from(path: &Path, reader: impl Read, cancel: &Arc<AtomicBool>
     let source = String::from_utf8_lossy(&data);
     // (One more than are shown, to know there are more: a line made for
     // each of a 4 MiB file's two million was 80 MB.)
-    let mut lines = shown(&source, MAX_LINES + 1);
+    let mut lines = shown(&source, MAX_LINES + 1, cancel);
     if lines.len() > MAX_LINES {
         lines.truncate(MAX_LINES);
         truncated = true;
@@ -93,14 +93,18 @@ pub(crate) fn load_from(path: &Path, reader: impl Read, cancel: &Arc<AtomicBool>
 /// classes, in the language its fence names ("rust", "py", "sh": no
 /// classes where Olo colours no such language).
 pub fn fenced(lang: &str, code: &str) -> (Vec<String>, Vec<Spans>) {
-    let lines = shown(code, usize::MAX);
-    let tokens = olo_syntax::by_name(lang).and_then(|l| colour(l, code, lines.len(), &AtomicBool::new(false))).unwrap_or_default();
+    fenced_while(lang, code, &AtomicBool::new(false))
+}
+
+pub(crate) fn fenced_while(lang: &str, code: &str, cancel: &AtomicBool) -> (Vec<String>, Vec<Spans>) {
+    let lines = shown(code, usize::MAX, cancel);
+    let tokens = olo_syntax::by_name(lang).and_then(|l| colour(l, code, lines.len(), cancel)).unwrap_or_default();
     (lines, tokens)
 }
 
 /// `source`'s first `most` lines as they're shown: a tab is four spaces.
-fn shown(source: &str, most: usize) -> Vec<String> {
-    source.lines().take(most).map(|l| l.replace('\t', "    ")).collect()
+fn shown(source: &str, most: usize, cancel: &AtomicBool) -> Vec<String> {
+    source.lines().take(most).take_while(|_| !cancel.load(Ordering::Relaxed)).map(|l| l.replace('\t', "    ")).collect()
 }
 
 /// The token classes of `source`'s first `lines` lines (`MAX_HIGHLIGHT`
@@ -108,9 +112,12 @@ fn shown(source: &str, most: usize) -> Vec<String> {
 /// source is parsed as it is, tabs and all (a Makefile's mean something).
 /// None if cancelled.
 fn colour(lang: &'static olo_syntax::Language, source: &str, lines: usize, cancel: &AtomicBool) -> Option<Vec<Spans>> {
+    if cancel.load(Ordering::Relaxed) {
+        return None;
+    }
     let found = olo_syntax::colour(lang, source, lines.min(MAX_HIGHLIGHT), cancel)?;
     // (A line as it is shown has no `\r` at its end: a file from Windows.)
-    Some(source.split('\n').zip(found).map(|(line, found)| as_shown(line.strip_suffix('\r').unwrap_or(line), found)).collect())
+    source.split('\n').zip(found).map(|(line, found)| (!cancel.load(Ordering::Relaxed)).then(|| as_shown(line.strip_suffix('\r').unwrap_or(line), found))).collect()
 }
 
 /// A line's ranges moved to where they are once each tab before them is
@@ -160,21 +167,35 @@ mod tests {
     /// as olo-voice counts its own.
     struct Counting;
     thread_local! {
-        static ALLOCATIONS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+        static ALLOCATIONS: std::cell::Cell<(u64, u64)> = const { std::cell::Cell::new((0, 0)) };
+        static CANCEL: std::cell::Cell<Option<Arc<AtomicBool>>> = const { std::cell::Cell::new(None) };
     }
     fn counted() -> u64 {
-        ALLOCATIONS.with(|a| a.get())
+        ALLOCATIONS.with(|a| a.get().0)
+    }
+    fn allocated() {
+        let _ = ALLOCATIONS.try_with(|a| {
+            let (n, stop) = a.get();
+            a.set((n + 1, stop));
+            if n + 1 == stop {
+                let _ = CANCEL.try_with(|slot| {
+                    if let Some(flag) = slot.take() {
+                        flag.store(true, Ordering::Relaxed);
+                    }
+                });
+            }
+        });
     }
     unsafe impl std::alloc::GlobalAlloc for Counting {
         unsafe fn alloc(&self, l: std::alloc::Layout) -> *mut u8 {
-            let _ = ALLOCATIONS.try_with(|a| a.set(a.get() + 1));
+            allocated();
             unsafe { std::alloc::System.alloc(l) }
         }
         unsafe fn dealloc(&self, p: *mut u8, l: std::alloc::Layout) {
             unsafe { std::alloc::System.dealloc(p, l) }
         }
         unsafe fn realloc(&self, p: *mut u8, l: std::alloc::Layout, n: usize) -> *mut u8 {
-            let _ = ALLOCATIONS.try_with(|a| a.set(a.get() + 1));
+            allocated();
             unsafe { std::alloc::System.realloc(p, l, n) }
         }
     }
@@ -197,6 +218,35 @@ mod tests {
         assert_eq!((t.lines.len(), t.note.as_str()), (MAX_LINES, "Plain text, 100000 lines (start shown)"));
         // (Each line shown is made, and copied once as it's sent.)
         assert!(made < 4 * MAX_LINES as u64, "{made} allocations for {} lines shown", t.lines.len());
+    }
+
+    /// Switching files must stop work inside a single code block.
+    /// Count allocations on this worker so cancellation needs no timer.
+    #[test]
+    fn leaving_a_markdown_preview_stops_work_inside_a_code_block() {
+        let files = Files::new();
+        let path = files.0.path().join("notes.md");
+        let code = "fn total() -> usize { 42 }\n".repeat(4096);
+        std::fs::write(&path, format!("~~~rust\n{code}~~~\n")).unwrap();
+        let item = crate::Item::stat(&path).unwrap();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let preview = || {
+            let mut shown = None;
+            let before = counted();
+            crate::load::load(&item, crate::load::Want { max_image: 256 }, &cancel, &mut |update| shown = Some(update));
+            (counted() - before, shown)
+        };
+        // Compile the language's query before counting either load.
+        let _ = fenced("rust", "fn total() {}");
+        let (full, shown) = preview();
+        let Some(Update::Body(Body::Rich { blocks, .. })) = shown else { panic!("missing Markdown preview") };
+        assert!(matches!(blocks.as_slice(), [crate::doc::Block::Code { tokens, .. }] if tokens.len() == 4096 && !tokens[0].is_empty()));
+
+        CANCEL.with(|slot| slot.set(Some(cancel.clone())));
+        ALLOCATIONS.with(|a| a.set((0, full / 2)));
+        let (made, shown) = preview();
+        assert!(cancel.load(Ordering::Relaxed) && shown.is_none());
+        assert!(made < full * 3 / 4, "canceled preview still made {made} of {full} allocations");
     }
 
     #[test]
