@@ -18079,7 +18079,8 @@ spaces when another filter changes. Four tests, each failing on main
      confirmed that Force Close closed only the child tab
      (`3145f2327`).
   1b05. [x] **BUG-32 (done 2026-12-01, bundle 1)**: Tracker's Undo keeps a step it couldn't do (QA 020), names the item it takes back, records a move that happened but left part of its source and says it plainly (QA 021), and drops steps the emptied Trash ended (QA 023).
-  1b1. [ ] **BUG-30: the Trash can't say where an item came from, what is left** (QA 018, 022): done 2026-12-01 (bundle 2): Get Info says where it came from and when it was deleted. Left: the preview pane, List View's two columns in the Trash (read from the records once, as the window lists them), and QA 022 (a deleted To-Do list shows as "list-fdad417c": trash it under its title, its record still pointing at the list's folder).
+  1b1. [ ] **BUG-30. Show the original folder and deletion date in the Trash** (QA 018). Get Info has shown both since 2026-12-01 (bundle 2). The preview pane and two List View columns still need them. Read each Trash record once as Tracker lists the items.
+  1b11. [x] **BUG-30. Show deleted To-Do lists by title in the Trash** (QA 022). The Trash adds a number to repeated titles. The Trash record keeps the original folder path so To-Do’s Undo and Tracker’s Restore bring back the right list.
   1b2. [x] **BUG-31 (done 2026-12-01, bundle 1)**: a move's progress counts what was chosen and knows its bytes before it starts (QA 019). BUG-27's note (a mixed Rex/local Move counts a local copy's bytes twice) stays with BUG-27.
   1b25. [x] **BUG-35 (done 2026-12-01, bundle 1)**: an item moved into the folder it is already in is left as it is (QA 025).
   1b3. [x] **BUG-33 (done 2026-12-01, bundle 1)**: long names are cut in the middle in List and Column View (QA 024).
@@ -23699,8 +23700,9 @@ spaces when another filter changes. Four tests, each failing on main
   task lists); to-dos due on a day shown in Calendar on that day (the
   item as first written said "in Calendar once that is there"); a
   to-do that repeats (RRULE: Calendar's engine reads them); several
-  to-dos chosen at once (to move, to check off); weekdays' and months'
-  names in the person's language (with Calendar's: Language, below).
+  to-dos chosen at once (to move, to check off). To-Do shows weekday
+  and month names in the chosen language. Quick entry still recognizes
+  only English names.
   (Done 2026-11-24: ↑ and ↓ on a board down a lane, ← → across.)
 
 - **The chord panel in the menu's words** (2026-11-20; both reviewers
@@ -31763,6 +31765,27 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**To-Do lists in Trash (`3eb67b308`, QA 022).**~~ To-Do’s
+  Undo and Tracker’s Restore recovered the original list folders
+  and contents in English and German. The naming tests also cover
+  two identical titles, blank titles and long names.
+- ~~**A changing Display menu (#224, `1a8b67d3d`).**~~ A resolution
+  choice uses refresh rates the monitor still offers. A replacement
+  display on the same connector never receives the old choice.
+  The original missing resolution needs a check on the affected
+  computer.
+- ~~**Remote Desktop replies (#323, `a0adbd556`).**~~ A rejected
+  clipboard request waits for earlier text. If the graphics channel
+  closes, an open session can send a picture of a still desktop as
+  a bitmap. In the private tests the two IronRDP ends exchanged
+  Unicode in both directions. Thincast and TailRemote remain open.
+- ~~**Playback and power controls.**~~ Sound follows an output’s
+  card when the device address is missing (`6e707b549`). The
+  startup chime skips the Dummy and Loopback drivers (`0642799c2`).
+  Doctor checks every controller and hub power control before it
+  offers to keep a dock awake (`168bdac51`). These checks used
+  simulated devices.
 
 - ~~**Phone builds (`3f45dbc37`).**~~ The app and service now use
   the Bluetooth error type from Olo’s system library. The test build
