@@ -1261,6 +1261,15 @@ Clear All
 Clear All Tabs
 Clear All {n} Notifications
 Clear Both Notifications
+Snooze until more is waiting
+Dismiss it in {}
+Dealt with in its app
+{n} pinned stay
+{n} waiting stay
+{} pinned and {} waiting stay
+Clear all {n} notifications
+Clear {n} notifications
+Clear both notifications
 Clear Browsing Data
 Clear Filter
 Clear History

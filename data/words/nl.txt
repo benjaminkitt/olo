@@ -3813,6 +3813,37 @@ other: Alle {n} meldingen wissen
 Clear Both Notifications
 Beide meldingen wissen
 
+Snooze until more is waiting
+Uitstellen tot er meer is
+
+Dismiss it in {}
+Sluiten in {}
+
+Dealt with in its app
+Afhandelen in de app
+
+{n} pinned stay
+one: {n} blijft vastgezet
+other: {n} blijven vastgezet
+
+{n} waiting stay
+one: {n} blijft wachten
+other: {n} blijven wachten
+
+{} pinned and {} waiting stay
+Vastgezet: {}. Wachtend: {}.
+
+Clear all {n} notifications
+one: {n} melding wissen
+other: Alle {n} meldingen wissen
+
+Clear {n} notifications
+one: {n} melding wissen
+other: {n} meldingen wissen
+
+Clear both notifications
+Beide meldingen wissen
+
 Clear Browsing Data
 Browsegegevens wissen
 

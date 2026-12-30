@@ -3790,6 +3790,33 @@ other: 알림 {n}개 모두 지우기
 Clear Both Notifications
 알림 2개 모두 지우기
 
+Snooze until more is waiting
+다음 항목이 올 때까지 미루기
+
+Dismiss it in {}
+{}에서 닫기
+
+Dealt with in its app
+해당 앱에서 처리
+
+{n} pinned stay
+other: 고정한 알림 {n}개가 남습니다
+
+{n} waiting stay
+other: 대기 중인 항목 {n}개가 남습니다
+
+{} pinned and {} waiting stay
+고정 {}개, 대기 중 {}개가 남습니다
+
+Clear all {n} notifications
+other: 알림 {n}개 모두 지우기
+
+Clear {n} notifications
+other: 알림 {n}개 지우기
+
+Clear both notifications
+알림 2개 모두 지우기
+
 Clear Browsing Data
 인터넷 사용 기록 삭제
 

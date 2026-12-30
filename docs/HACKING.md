@@ -39016,9 +39016,11 @@ Dismiss stays in its place, off, its tip saying where it's dealt with;
 its foot's marks are a point wide at every scale (a part-covered row on
 their lower right at 1.25×, 1.5× and 1.75×), Previous's and Next's a
 point and a half toward the card's edge, on its inner margin
-(`inbox_mark_place`: "<" is narrow), every foot tip centered on its
-button, inside the bar and under the stack's peek (`inbox_tip_anchor`),
-Clear All's in sentence case as the others are (`inbox_clear_all_tip`).
+(`inbox_mark_place`). The Kit centers each footer tip on its button
+below the stack. `inbox_foot_tip` wraps long translations within
+the bar’s four-point margins. Deskbar keeps the number and unit
+together in a Snooze duration. `inbox_clear_all_tip` names the
+number of notifications the button will clear.
 An application's row or button can be dragged to another place in its
 list (`BarView::app_moved`): the row stays lit, a 2 pt line in the accent
 shows where it will go (`drop_among`), and the release puts it there

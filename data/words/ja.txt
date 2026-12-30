@@ -3790,6 +3790,33 @@ other: {n}件の通知をすべて消去
 Clear Both Notifications
 2件の通知をどちらも消去
 
+Snooze until more is waiting
+次の項目が届くまで延期
+
+Dismiss it in {}
+{}で閉じる
+
+Dealt with in its app
+アプリで対応
+
+{n} pinned stay
+other: ピン留めした{n}件は残ります
+
+{n} waiting stay
+other: 保留中の{n}件は残ります
+
+{} pinned and {} waiting stay
+ピン留め{}件と保留中{}件は残ります
+
+Clear all {n} notifications
+other: {n}件の通知をすべて消去
+
+Clear {n} notifications
+other: {n}件の通知を消去
+
+Clear both notifications
+2件の通知をどちらも消去
+
 Clear Browsing Data
 閲覧履歴データを削除
 

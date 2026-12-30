@@ -1248,6 +1248,27 @@ mod tests {
         assert_eq!(gl.next_deadline(false), None, "the minute clock will handle the next change");
     }
 
+    #[test]
+    fn inbox_tips_explain_what_clears_and_what_stays_in_german() {
+        crate::test_language::in_language("de", || {
+            let mut gl = Glances::default();
+            let mut cards = vec![card(1, false, false, 100), card(2, false, false, 101)];
+            let mut tip = |cards: &[InboxCard]| {
+                set_cards(&mut gl, 12, cards.to_vec());
+                let snapshot = gl.inbox_snapshot(12).unwrap();
+                let count = snapshot.clear_plan.unwrap().0.len();
+                (olo_kit::glance::inbox_clear_all_tip(count, count < snapshot.count), snapshot.stays)
+            };
+            assert_eq!(tip(&cards), ("Beide Mitteilungen löschen".into(), None));
+            cards.push(card(3, false, false, 102));
+            assert_eq!(tip(&cards), ("Alle 3 Mitteilungen löschen".into(), None));
+            cards.push(card(4, true, false, 103));
+            assert_eq!(tip(&cards), ("3 Mitteilungen löschen".into(), Some("1 bleibt offen".into())));
+            cards.push(card(5, false, true, 104));
+            assert_eq!(tip(&cards).1.as_deref(), Some("1 angeheftet, 1 offen"));
+        });
+    }
+
     fn card(id: u32, attention: bool, pinned: bool, time: u64) -> InboxCard {
         InboxCard { id, app: "Rex".into(), title: format!("Card {id}"), attention, pinned, time, instance: if attention { 0 } else { u64::from(id) * 10 }, ..Default::default() }
     }

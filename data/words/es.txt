@@ -3813,6 +3813,37 @@ other: Borrar las {n} notificaciones
 Clear Both Notifications
 Borrar ambas notificaciones
 
+Snooze until more is waiting
+Posponer hasta que haya más
+
+Dismiss it in {}
+Descartar en {}
+
+Dealt with in its app
+Se gestiona en su app
+
+{n} pinned stay
+one: Queda {n} fijada
+other: Quedan {n} fijadas
+
+{n} waiting stay
+one: Queda {n} pendiente
+other: Quedan {n} pendientes
+
+{} pinned and {} waiting stay
+Fijadas: {}. Pendientes: {}.
+
+Clear all {n} notifications
+one: Borrar {n} notificación
+other: Borrar las {n} notificaciones
+
+Clear {n} notifications
+one: Borrar {n} notificación
+other: Borrar {n} notificaciones
+
+Clear both notifications
+Borrar ambas notificaciones
+
 Clear Browsing Data
 Borrar datos de navegación
 

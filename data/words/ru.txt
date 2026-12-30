@@ -3859,6 +3859,45 @@ other: Очистить все {n} уведомления
 Clear Both Notifications
 Очистить оба уведомления
 
+Snooze until more is waiting
+Отложить до следующего
+
+Dismiss it in {}
+Закрыть в {}
+
+Dealt with in its app
+В самом приложении
+
+{n} pinned stay
+one: Останется {n} закреплённое
+few: Останутся {n} закреплённых
+many: Останется {n} закреплённых
+other: Останется {n} закреплённого
+
+{n} waiting stay
+one: Останется {n} в ожидании
+few: Останутся {n} в ожидании
+many: Останется {n} в ожидании
+other: Останется {n} в ожидании
+
+{} pinned and {} waiting stay
+Закреплено: {}. Ожидают: {}.
+
+Clear all {n} notifications
+one: Очистить все {n} уведомление
+few: Очистить все {n} уведомления
+many: Очистить все {n} уведомлений
+other: Очистить все {n} уведомления
+
+Clear {n} notifications
+one: Очистить {n} уведомление
+few: Очистить {n} уведомления
+many: Очистить {n} уведомлений
+other: Очистить {n} уведомления
+
+Clear both notifications
+Очистить оба уведомления
+
 Clear Browsing Data
 Очистить историю
 

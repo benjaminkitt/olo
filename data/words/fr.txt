@@ -3813,6 +3813,37 @@ other: Effacer les {n} notifications
 Clear Both Notifications
 Effacer les deux notifications
 
+Snooze until more is waiting
+Reporter au prochain élément
+
+Dismiss it in {}
+Fermer dans {}
+
+Dealt with in its app
+À traiter dans son app
+
+{n} pinned stay
+one: {n} reste épinglée
+other: {n} restent épinglées
+
+{n} waiting stay
+one: {n} reste en attente
+other: {n} restent en attente
+
+{} pinned and {} waiting stay
+Épinglées : {}. En attente : {}.
+
+Clear all {n} notifications
+one: Effacer {n} notification
+other: Effacer les {n} notifications
+
+Clear {n} notifications
+one: Effacer {n} notification
+other: Effacer {n} notifications
+
+Clear both notifications
+Effacer les deux notifications
+
 Clear Browsing Data
 Effacer les données de navigation
 

@@ -3790,6 +3790,33 @@ other: 清除全部 {n} 条通知
 Clear Both Notifications
 清除这两条通知
 
+Snooze until more is waiting
+推迟到有新事项时
+
+Dismiss it in {}
+在{}中关闭
+
+Dealt with in its app
+请在相应应用中处理
+
+{n} pinned stay
+other: 保留 {n} 条已置顶的通知
+
+{n} waiting stay
+other: 保留 {n} 项待处理事项
+
+{} pinned and {} waiting stay
+保留 {} 条置顶通知和 {} 项待处理事项
+
+Clear all {n} notifications
+other: 清除全部 {n} 条通知
+
+Clear {n} notifications
+other: 清除 {n} 条通知
+
+Clear both notifications
+清除这两条通知
+
 Clear Browsing Data
 清除浏览数据
 

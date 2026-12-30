@@ -3813,6 +3813,37 @@ other: सभी {n} सूचनाएँ साफ़ करें
 Clear Both Notifications
 दोनों सूचनाएँ साफ़ करें
 
+Snooze until more is waiting
+और आने तक टालें
+
+Dismiss it in {}
+{} में हटाएँ
+
+Dealt with in its app
+इसके ऐप में देखें
+
+{n} pinned stay
+one: {n} पिन की गई सूचना रहेगी
+other: {n} पिन की गई सूचनाएँ रहेंगी
+
+{n} waiting stay
+one: {n} लंबित सूचना रहेगी
+other: {n} लंबित सूचनाएँ रहेंगी
+
+{} pinned and {} waiting stay
+पिन की गई: {}। लंबित: {}।
+
+Clear all {n} notifications
+one: {n} सूचना साफ़ करें
+other: सभी {n} सूचनाएँ साफ़ करें
+
+Clear {n} notifications
+one: {n} सूचना साफ़ करें
+other: {n} सूचनाएँ साफ़ करें
+
+Clear both notifications
+दोनों सूचनाएँ साफ़ करें
+
 Clear Browsing Data
 ब्राउज़िंग डेटा मिटाएँ
 

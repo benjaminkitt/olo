@@ -3813,6 +3813,37 @@ other: Alle {n} Mitteilungen löschen
 Clear Both Notifications
 Beide Mitteilungen löschen
 
+Snooze until more is waiting
+Warten, bis mehr ansteht
+
+Dismiss it in {}
+In {} schließen
+
+Dealt with in its app
+In der App erledigen
+
+{n} pinned stay
+one: {n} bleibt angeheftet
+other: {n} bleiben angeheftet
+
+{n} waiting stay
+one: {n} bleibt offen
+other: {n} bleiben offen
+
+{} pinned and {} waiting stay
+{} angeheftet, {} offen
+
+Clear all {n} notifications
+one: {n} Mitteilung löschen
+other: Alle {n} Mitteilungen löschen
+
+Clear {n} notifications
+one: {n} Mitteilung löschen
+other: {n} Mitteilungen löschen
+
+Clear both notifications
+Beide Mitteilungen löschen
+
 Clear Browsing Data
 Browserdaten löschen
 
