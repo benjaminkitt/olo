@@ -945,7 +945,7 @@ mod pidfd_tests {
 
     #[test]
     fn a_writer_that_exits_during_pidfd_open_does_not_block_the_save() {
-        let mut child = std::process::Command::new("/bin/true").env_clear().spawn().unwrap();
+        let mut child = olo_armada_proto::fds::command("/bin/true").env_clear().spawn().unwrap();
         let pid = child.id() as i32;
         PIDFD_FAILURE.set(Some(Box::new(move || {
             assert!(child.wait().unwrap().success());
