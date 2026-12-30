@@ -394,11 +394,15 @@ if [ "$own" = 0 ]; then
   write_unit > "$stage/next"
   ln -- "$stage/next" "$stage/ours"
   mv -fT -- "$stage/next" "$service"
+  systemctl --user daemon-reload && systemctl --user start {UNIT} || {{
+    failed=$?
+    restore
+    exit "$failed"
+  }}
 else
   write_unit > "$service"
-fi
-systemctl --user daemon-reload
-[ "$up" = 1 ] || systemctl --user start {UNIT}"#
+  systemctl --user daemon-reload
+fi"#
     );
     let restore = format!(
         r#"restore() {{
@@ -1458,6 +1462,18 @@ case "$*" in *new*ctl*) exit {code} ;; *) echo '{{"accounts":[]}}' ;; esac"#
         }
     }
 
+    #[test]
+    fn setup_after_a_failed_reload_restores_the_unit_without_starting_it() {
+        late_owner(Some("18241 18242\n"), "failed-reload");
+    }
+
+    #[test]
+    fn setup_after_a_failed_start_keeps_prior_settings_and_allows_a_retry() {
+        for startup in ["failed-start", "failed-edited", "failed-fresh"] {
+            late_owner(None, startup);
+        }
+    }
+
     fn late_owner(previous: Option<&str>, startup: &str) {
         use std::os::unix::fs::PermissionsExt as _;
         let root = crate::test_dir::new("late-pool-");
@@ -1471,7 +1487,7 @@ case "$*" in *new*ctl*) exit {code} ;; *) echo '{{"accounts":[]}}' ;; esac"#
             std::fs::set_permissions(at, std::fs::Permissions::from_mode(0o700)).unwrap();
         };
         let link = pool.join("olo-pool-host");
-        if startup != "custom" {
+        if !matches!(startup, "custom" | "failed-fresh") {
             std::os::unix::fs::symlink("old", &link).unwrap();
         }
         let ports = pool.join("ports");
@@ -1487,7 +1503,9 @@ case "$*" in *new*ctl*) exit {code} ;; *) echo '{{"accounts":[]}}' ;; esac"#
         } else {
             "[Service]\nType=simple\n"
         };
-        std::fs::write(&service, original).unwrap();
+        if startup != "failed-fresh" {
+            std::fs::write(&service, original).unwrap();
+        }
         // The old process took a default port between the probe and
         // start. Do not inspect this machine's listening sockets.
         tool(bin.join("awk"), &format!(r#"[ "$2" = "p={}" ]"#, olo_token_pool::gateway::PORT));
@@ -1496,9 +1514,21 @@ case "$*" in *new*ctl*) exit {code} ;; *) echo '{{"accounts":[]}}' ;; esac"#
         tool(
             bin.join("systemctl"),
             r#"echo "$*" >> "$HOME/calls"
+if [ ! -f "$HOME/refused" ]; then
+  case "$2:$STARTUP" in
+    daemon-reload:failed-reload|start:failed-*)
+      grep -q 'ExecStart=.*olo-pool-host serve' "$HOME/.config/systemd/user/olo-pool.service" || exit 1
+      if [ "$STARTUP" = failed-edited ]; then
+        echo edited > "$HOME/.config/systemd/user/olo-pool.service"
+        echo '18301 18302' > "$HOME/.local/share/olo/pool/ports"
+      fi
+      echo failed > "$HOME/refused"
+      exit 42 ;;
+  esac
+fi
 if [ "$2" = start ]; then
   [ "$(readlink "$HOME/.local/share/olo/pool/olo-pool-host")" = new ] || exit 1
-  if [ "$STARTUP" = new ]; then
+  if [ "$STARTUP" = new ] || [ "$STARTUP" = failed-fresh ]; then
     [ ! -e "$HOME/.local/share/olo/pool/ports" ] || exit 1
     echo new > "$HOME/owner"
     exit 0
@@ -1535,6 +1565,23 @@ esac"#,
         };
         let out = install();
         let calls = std::fs::read_to_string(home.join("calls")).unwrap();
+        if startup.starts_with("failed-") {
+            assert_eq!(out.status.code(), Some(42), "{out:?}");
+            assert_eq!(calls.contains("--user start "), startup != "failed-reload");
+            assert!(!calls.contains("prune") && !calls.contains("restart") && !calls.contains("stop"), "{calls}");
+            assert!(!std::fs::read_dir(service.parent().unwrap()).unwrap().any(|f| f.unwrap().file_name().as_encoded_bytes().starts_with(b".olo-pool.")));
+            if startup == "failed-fresh" {
+                assert!(!service.exists() && !ports.exists());
+                let retry = install();
+                assert!(retry.status.success() && service.exists() && ports.exists(), "{retry:?}");
+            } else {
+                let edited = startup == "failed-edited";
+                assert_eq!(std::fs::read_to_string(&service).unwrap(), if edited { "edited\n" } else { original });
+                assert_eq!(std::fs::read_to_string(ports).ok().as_deref(), if edited { Some("18301 18302\n") } else { previous });
+                assert_eq!(std::fs::read_link(link).unwrap(), std::path::Path::new("old"));
+            }
+            return;
+        }
         assert!(calls.contains("if_running") && calls.contains("--user start olo-pool.service") && home.join("owner").exists(), "{calls}");
         if startup == "new" {
             assert!(out.status.success() && calls.contains("prune"), "{out:?}");
