@@ -17408,8 +17408,7 @@ fi
         let bin = engine.screens.prefix().join("bin");
         assert!(bin.starts_with(&engine.home_dir));
         std::fs::create_dir_all(&bin).unwrap();
-        // The first two lists read the state and are held until they are let go (or for 75 s,
-        // so a failed test ends).
+        // Hold the first request and change, then each attempt at the second request.
         write_fake_script(
             &bin,
             "olo-screen",
@@ -17417,7 +17416,13 @@ fi
 set -eu
 cd "$XDG_RUNTIME_DIR"
 state=$(cat state)
-for held in request change; do
+if [ -f attempts ]; then
+    printf . >> attempts
+    set -- one two three
+else
+    set -- request change
+fi
+for held do
     if mkdir "$held" 2>/dev/null; then
         touch "$held/asked"
         tries=0
@@ -17448,6 +17453,27 @@ printf '[{"name":"web","state":"%s"}]\n' "$state"
         });
         assert!(answer.complete && answer.account_complete, "a list that was answered was called unavailable: {answer:?}");
         assert!(answer.screens.iter().any(|s| s.screen_id == "web" && !s.running), "the request was given the list from before the change: {answer:?}");
+
+        // If every answer is stale, none may remove a screen from disk.
+        let saved = olo_armada_proto::RemoteScreenInfo { screen_id: "qa".into(), name: "qa".into(), created_at: 1, ..Default::default() };
+        engine.db.upsert_screen(&saved).unwrap();
+        let attempts = runtime.join("attempts");
+        std::fs::write(&attempts, "").unwrap();
+        let answer = std::thread::scope(|scope| {
+            let request = scope.spawn(|| engine.screens.list_checked(true));
+            for held in ["one", "two", "three"] {
+                until("another screen list", 75, &|| runtime.join(held).join("asked").exists() || request.is_finished());
+                if request.is_finished() {
+                    break;
+                }
+                engine.screens.invalidate_listings();
+                go(held);
+            }
+            request.join().unwrap()
+        });
+        assert_eq!(std::fs::read_to_string(attempts).unwrap(), "...");
+        assert_eq!(answer, None);
+        assert_eq!(engine.db.list_screens().unwrap(), [saved]);
     }
 
     #[test]

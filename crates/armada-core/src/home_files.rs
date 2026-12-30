@@ -1648,6 +1648,17 @@ mod tests {
     pub(super) struct Stream {
         pub(super) to: UnixStream,
         pub(super) from: BufReader<UnixStream>,
+        closed: Option<std::sync::mpsc::Receiver<()>>,
+    }
+
+    impl Drop for Stream {
+        fn drop(&mut self) {
+            let Some(closed) = &self.closed else { return };
+            let _ = self.to.shutdown(std::net::Shutdown::Both);
+            if !std::thread::panicking() {
+                closed.recv_timeout(REPLY_HANG_GUARD).expect("the folders stream still holds its test engine");
+            }
+        }
     }
 
     impl Stream {
@@ -1655,11 +1666,16 @@ mod tests {
             let (ours, theirs) = UnixStream::pair().unwrap();
             let people = principal == Principal::Operator;
             let serving = eng.clone();
-            std::thread::spawn(move || crate::endpoints::serve_rpc(&serving, theirs, principal, people));
+            let (done, closed) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                crate::endpoints::serve_rpc(&serving, theirs, principal, people);
+                drop(serving);
+                let _ = done.send(());
+            });
             let mut to = ours.try_clone().unwrap();
             ours.set_read_timeout(Some(REPLY_HANG_GUARD)).unwrap();
             to.write_all(format!("{} {}\n", fo::FOLDERS_HEADER, serde_json::to_string(&FolderHeader::default()).unwrap()).as_bytes()).unwrap();
-            Stream { to, from: BufReader::new(ours) }
+            Stream { to, from: BufReader::new(ours), closed: Some(closed) }
         }
 
         /// A person's stream, past its hello.
@@ -1799,7 +1815,7 @@ mod tests {
         std::fs::create_dir(&folder).unwrap();
         let (ours, theirs) = UnixStream::pair().unwrap();
         ours.set_read_timeout(Some(Duration::from_secs(75))).unwrap();
-        let mut s = Stream { to: ours.try_clone().unwrap(), from: BufReader::new(ours) };
+        let mut s = Stream { to: ours.try_clone().unwrap(), from: BufReader::new(ours), closed: None };
         let dirs = HashMap::from([(folder.clone(), vec!["many".to_owned()])]);
         let mut changed: Vec<PathBuf> = (0..3000).map(|i| folder.join(format!("{i:04} from the harbour survey, the second copy.txt"))).collect();
         for path in &changed {
@@ -1829,7 +1845,7 @@ mod tests {
         std::fs::write(&sibling, b"changed").unwrap();
         let (ours, theirs) = UnixStream::pair().unwrap();
         ours.set_read_timeout(Some(REPLY_HANG_GUARD)).unwrap();
-        let mut stream = Stream { to: ours.try_clone().unwrap(), from: BufReader::new(ours) };
+        let mut stream = Stream { to: ours.try_clone().unwrap(), from: BufReader::new(ours), closed: None };
         let out = Out(Arc::new(Mutex::new(theirs)));
         assert!(said_changes(&home, &out, &dirs, &[parent, child, sibling]));
         let Some(FolderSaid::Changed { dir, items, gone, relist: false }) = stream.next() else { panic!("missing parent update") };
