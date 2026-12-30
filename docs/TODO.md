@@ -19680,7 +19680,7 @@ spaces when another filter changes. Four tests, each failing on main
   lead can already read the whole project.
 - **Rex key labels (P3).** Decide whether sequence hints and the
   key recorder should use the Hyper mark ✦ for Rex’s keys.
-- **P3 · Localization, Flat Icons, Visual Polish, Tooling, and New Test Hygiene / Flakes (`data/words`, `data/themes/flat`, `tools/dev`, workspace tests):** (a) Translate the remaining GUI messages. Keep commands, service diagnostics, app-supplied labels, filenames and host data as supplied; (b) remaining Flat white icons (non-`page()` icons: letters, AirPods, phones, backgrounds, passwords, sensors, slack) rim check and 0.25 px alignment tweak on `presentation` and `header-footer` at 16 px; StyledEdit 1.25x `600x328` cramped ruler digits 1-8; Preferences Shortcuts `uneven-rows` lint; (c) Check the `app_server` builds with `--no-default-features` and `--features egl,winit`. The Jato 0.23 proposals cover `test-threads` measurements and environment hashes across workers. (d) Check the dynamic loop bounds in `host_setup.rs::waits_in`. Proposed coverage includes a single button under a Passwords field, outgoing Deskbar signals, all four edges of a Flat page icon, Telegram video length and Screenshot sibling file modes. The `tray_place` target warns about the unused `test_dir::new`. The 5 s goal confirmation, 2 s `/branch` interval and 1 s login shell probe are Armada runtime limits. Check tests that depend on those limits under load. Recheck wall-clock/load-sensitive flakes (`kit-base` `instance.rs:379` 50 ms and `moving.rs:273` 500 ms, `armada-core` `codex_wait_tests.rs:563`, `home_upload.rs:1836`, `engine.rs:13691,16126,29284`, Codex handover `confirm_given`, `apps/armada` `saving.rs:699`, `main.rs:15493,19138,23830`, `home_ops_tests.rs:400`, `apps/preferences/src/backup.rs` fsync/75 s guards and `passwords_names_a_selective_undo...`, `apps/calendar` and `apps/mail` `upgrade.rs` 75 s, `apps/styled-edit` `save_all_acts.rs:866`, `apps/tracker/src/ops.rs:4800`, `apps/notifications/src/store.rs:1424`, `apps/rex/src/bridge.rs:1789`, `crates/airplay` `a_film_played_to_its_end`/`waiting_is_interrupted`, `crates/app_server` `keyboard_layout_tests.rs:1396`, `layout.rs:99`, `closed_tiles_keep_their_places`, `pointer_frames.rs:201`, `bundle_input_tests.rs:118`, `crates/screen-pane` `local.rs:2179,2660,2800,3155`, `screens.rs:3383,3549,4566`, keychain-append history test).
+- **P3 · Localization, Flat Icons, Visual Polish, Tooling, and New Test Hygiene / Flakes (`data/words`, `data/themes/flat`, `tools/dev`, workspace tests):** (a) Translate the remaining GUI messages. Keep commands, service diagnostics, app-supplied labels, filenames and host data as supplied; (c) The Jato 0.23 proposals cover `test-threads` measurements and environment hashes across workers. (d) Check the dynamic loop bounds in `host_setup.rs::waits_in`. Proposed coverage includes a single button under a Passwords field, outgoing Deskbar signals, all four edges of a Flat page icon, Telegram video length and Screenshot sibling file modes. The `tray_place` target warns about the unused `test_dir::new`. The 5 s goal confirmation, 2 s `/branch` interval and 1 s login shell probe are Armada runtime limits. Check tests that depend on those limits under load. Recheck wall-clock/load-sensitive flakes (`kit-base` `instance.rs:379` 50 ms and `moving.rs:273` 500 ms, `armada-core` `codex_wait_tests.rs:563`, `home_upload.rs:1836`, `engine.rs:13691,16126,29284`, Codex handover `confirm_given`, `apps/armada` `saving.rs:699`, `main.rs:15493,19138,23830`, `home_ops_tests.rs:400`, `apps/preferences/src/backup.rs` fsync/75 s guards and `passwords_names_a_selective_undo...`, `apps/calendar` and `apps/mail` `upgrade.rs` 75 s, `apps/styled-edit` `save_all_acts.rs:866`, `apps/tracker/src/ops.rs:4800`, `apps/notifications/src/store.rs:1424`, `apps/rex/src/bridge.rs:1789`, `crates/airplay` `a_film_played_to_its_end`/`waiting_is_interrupted`, `crates/app_server` `keyboard_layout_tests.rs:1396`, `layout.rs:99`, `closed_tiles_keep_their_places`, `pointer_frames.rs:201`, `bundle_input_tests.rs:118`, `crates/screen-pane` `local.rs:2179,2660,2800,3155`, `screens.rs:3383,3549,4566`, keychain-append history test).
 
 #### Features and enhancements
 
@@ -22052,8 +22052,8 @@ spaces when another filter changes. Four tests, each failing on main
     and snoozes against the patches (2, 3, 5). Keep Astra R2 9 to 12,
     the pane’s controls, the Notes and Repeat marks, and the proposal
     to reuse Calendar’s list colors for review.
-  - `terminal.patch` (the process directory given PID reuse: Astra R2 27; one tab repeating the window, the Tabs menu).
-  - `calendar-rest.patch` (watches installed on the UI thread: Astra R2 24; staggered events' styling, the all-day band, the last week cut off, the day list out of sight in some tiles; Go ▸ Back and Forward and the keys for Previous and Next; to-dos due shown in Calendar).
+  - `terminal.patch` (one tab repeating the window, the Tabs menu).
+  - `calendar-rest.patch` (staggered events' styling, the all-day band, the last week cut off, the day list out of sight in some tiles; Go ▸ Back and Forward and the keys for Previous and Next; to-dos due shown in Calendar).
   - `viewer.patch`, `weather.patch` (the forecast off screen in a half and a third, the now marker, hourly icons off their hours), `deskcalc.patch`, `emoji-picker.patch` (with the leaf icon and Flags greyed: Astra R2 31, 32), `styled-edit.patch`, `diskbackup.patch`, `passwords.patch`, `phone.patch`, `disk-usage.patch`.
   - *One wording, "Auto-Approve", everywhere* (**Ben's to say**: the feature's name is his, "Auto Approve" in every menu, in Preferences and in the catalogs today; two looks asked for the hyphen. Not landed in halves, and not at all without his word. If yes: Terminal, Rex, the kit's countdown and marks (`crates/kit/src/agent.rs`, `widgets/banner.rs`, `widgets/agent_marks.rs`), Preferences, and the seven phrases of every catalog in `data/words` renamed with them, in one change; Terminal's half is in `land.patch` as the builder gave it.)
   - *Selected overdue dates.* The current row uses the selection’s
@@ -22182,11 +22182,10 @@ spaces when another filter changes. Four tests, each failing on main
 - **Website User's Guide non-critical follow-ups (Round 3 reviews `astra-d39e272f71`, `opus-shots-manual-r3-curated`, 2026-11-28):**
   - *Screenshot recaptures outside `website/` (`tools/dev/readme-shots`):* (1) Recapture Figure 2-2 (`Viewer`) showing `Poster.jpg` framed whole and centred. (2) Spread the synthetic Home folder sizes in Figure 2-3 (`DiskUsage`, currently `.local` = 408 of 417 MB) so five or six colour wedges show. (3) Recapture the `DiskUsage` and `Tracker` lightbox plates with their yellow window tabs included, and size `Tracker`'s plate window to its contents (~240 pt height). (4) Give Figure 3-3's live view a larger crop so StyledEdit's text is legible.
 - **QA core fixes, out-of-scope follow-ups (Round 1 reviews `astra-715c0e8140`, `agyrev-0d0ce92e6c`, Opus and Gemini looks at `shots-qacore-r1`, 2026-11-28; reviewers' words):**
-  - *Translations for the new and reworded strings (Astra #24, `data/words`):* "The new Broken Link label, target explanations and preview diagnostics have translation calls but are absent from the shipped catalogs. In a German session, opening a missing link produces an English alert. Add the new keys and translations using the project's catalog workflow." Also reworded, so their translations no longer match: "Division by zero" → "Can’t divide by zero" (DeskCalc), and the curly apostrophes in Backup's "Saves Olo’s settings…", "Puts what you choose from a backup in place of what’s here…" and "What’s checked comes back:"; new: the link alerts' sentences (`fs::cannot_open_text`), the preview's plain failures (`load::check_file`, `io_failure`, `image_failure`), "Colour emoji aren’t installed, so some can’t be shown.", "Show in Tracker" on Viewer's card.
-  - *Rex folders' dangling links (Astra #13, `crates/rex-link`):* "Both list and stat conversions hard-code `broken: false`. The host falls back to link metadata when following fails in `crates/rex-link/src/fs_op.rs:123`. A dangling remote `.txt` thus still appears as Text with a byte count, and Open attempts a transfer. Carry target status in the Rex reply and decode it in both places. Make the field optional across upgrades and use a generic unresolved-link message when older metadata only establishes that following failed. A remote diagnostic must use the Rex path, independently of the desktop filesystem."
-  - *Tracker: a link to a folder gone since it was listed (Astra #11):* "Route directory-link activation through that check too." Files and broken links are checked as they are, on the worker, as they're opened now; a link listed as a folder still goes to its window (Tracker's own listing of it), not through that check.
   - *One inline error look (Opus #3):* "Define one inline error style: text in the error colour … after a 12pt version of Olo's warning triangle. Clear it as soon as the input changes." Find, Viewer and DeskCalc now say theirs in the error ink, each its own way; a kit widget with the triangle is to do, and Phone's "Bluetooth isn’t running…" (Opus #13) to move to it.
-  - *DeskCalc's line while typing (Opus #2):* "When it overflows, scroll to the caret and replace the hidden head with a leading "…". Clip on whole glyphs only." Done for the worked-out line; the line being typed is a kit TextField following its caret, which still cuts a glyph at its edge.
+  - *DeskCalc's line while typing (Opus #2).* Consider an ellipsis
+    at the left of a long expression and clipping only between
+    characters. While you type, the field scrolls with the caret.
   - *DeskCalc keypad (Opus #17):* swap C and = as the review asks.
   - *Preferences hub icons (Opus #9):* "Rex with its own non-monitor silhouette; AirPlay as a screen with broadcast rings; Deskbar as the panel itself: the blue-grey bar with the logo row and two app rows."
   - *Terminal Preferences (Opus #7, NEON-01):* "window much bigger than its content, and walls of grey prose".
@@ -22199,7 +22198,8 @@ spaces when another filter changes. Four tests, each failing on main
     - Emoji Picker (Opus #6): "Draw the nine tabs as Olo's own 16 pt category icons and use them in both modes"; "Without the colour font, show Flags disabled (40% opacity) instead of removing it"; "scale every monochrome glyph to a common 20 pt box"; "Leave out characters the monochrome emoji font doesn't have, rather than letting a text font stand in." (Done: plain tab symbols by group, single glyphs only, no swatches.)
     - Terminal Preferences (Opus #8): "Move Keep It Going into its own box at the bottom of the right column"; "Set descriptions at 11 pt on a 15 pt line, in the secondary-text grey"; "Size the window to the taller column, plus 16 pt, plus the button row"; "Indent "Open Olo Doctor…" to 541"; "Use the UI font in both text fields."
     - Viewer, tiny image (Opus #9): "Open images smaller than 64 pt at the largest whole-number zoom that fits in 128 pt, with nearest-neighbour scaling"; "Add a caption 8 pt below: "16 × 16 pixels · 800%"".
-    - Backup's empty Import well (Opus #10): "Make it a designed empty state", "the Hub's Backup icon … 8 pt above it, at 32 pt and 40% opacity". And (Opus #7) one tri-state "All" checkbox in place of Select All / Select None, its box at the list's checkboxes' x (they're flush with the list's right edge now).
+    - Consider putting the Backup icon above the instructions in
+      the empty Import list (Opus #10).
     - Emoji search field and grid (Opus #11, #12): "use the 12 pt system plain size in a 22 pt field"; "Add 6 pt padding inside the well and use 37 pt cells", "the standard 14 pt Olo vertical scroll bar", "Align the header's left edge with the glyphs in column 1", "Make the well's height exactly the header plus whole rows."
     - Date & Time, light (Opus #13): "use the same light selection colour as the Hub and the emoji grid. When the list has focus, use accent blue with white text, as menus do."
     - Preferences Hub icons (Opus #15): "Redraw Keyboard in a ¾ isometric view", "Redraw Phone at an angle", "Fatten Power and AI", "Give Rex its own silhouette and colour."
@@ -22207,22 +22207,18 @@ spaces when another filter changes. Four tests, each failing on main
     - Tracker, small window (Opus #17): "When only one column fits, let it fill the width with its scroll bar flush right"; "Hide the horizontal scroll bar until a second column opens"; "a minimum window height that shows at least 6 rows".
     - Deskbar (Opus #18, #19): menu shortcuts "with no spaces: "⌥⌘Space", "⌘F3", "⌃⌘Q"" and U+2303 for Control, a separator before "Lock Screen"; the tray's four icons "as 16 pt Olo isometric icons".
     - Small items (Opus #20): "Keyboard Shortcuts" needs its "…"; Display's four pop-ups "all four 112 pt"; Date & Time's 28-pt tab inset to 12; a web-document icon for .html; tone hands "16 pt glyphs in 22 pt squares, on a sunken white strip".
-    - Folded Deskbar (Astra #22): "Fitted panels reserve Deskbar space even when it is folded … Use the actual output's usable area once the window is placed and update it on a usable-area change. Keep a conservative estimate for the initial unknown output." (Needs the output's usable area from app_server through `crates/interface`/`crates/protocol`.)
     - Tests (Astra #26): "Reverting FindView to read shared search state at deferred delivery would leave `replace_says_whether_it_replaced` green … Exercise two queued dialog submissions"; the emoji warm-size test "calls only `emoji_size`": both want a window-level harness StyledEdit and the picker don't have.
-    - Backup's Export list scrolls about 39 pt (a row and a half) past its last row (measured, 1× and 2×, 2026-11-28: ten rows of 26 and 4 of padding, 264 pt, in a 134-pt list, scrolled to an offset of 169.3 where its end is 130; held at its height with `flex_shrink_0`, the same). Scrolled there, the row above the list (out of sight, `offscreen` to agents) is recorded by the layout review where it's painted, over Select All / Select None: "error text-over-text: “sealed” and “Select None” overlap" and a near-edge, in that state only. Both look to be how a `ScrollView`'s reach and its clip are measured (`crates/interface` `measure_scroll`, `review::with_parts`), not Backup's.
     - The Emoji Picker with no colour font at all loads its grid in 5.8 s on a dev build (measured: the panel at 0.26 s; with a colour font, COLR or CBDT, everything at 0.26 s): `fallback_check` shapes each single-character emoji through the kit's fallbacks, about 4 ms each. Stream the grid group by group, or ask the fonts' character maps first.
-    - Viewer: a PDF that can't be read shows one grey line ("This PDF can't be read.") in a 720 × 560 window, not the card a picture that can't be shown has (icon, name, why, Show in Tracker).
-    - The card's room over its art (`CARD_HEADROOM`, the picture icon's 9.5 of 96 points) is the one icon's the Viewer shows a card with; the kit could say where any icon's art starts (`icons::bitmap`'s first row with ink, kept), so Quick Look's cards centre as they're seen too.
+    - Consider showing a card for an unreadable PDF in Viewer, as
+      for a damaged picture. It could include the icon, filename,
+      reason and Show in Tracker.
+    - Consider using `icons::headroom` to center Quick Look cards
+      according to the visible art. Viewer reserves 9.5 of 96 points
+      above its picture icon.
     - Tracker's window: "review near-edge: “View” (x 89) and “/var/tmp/…” under it (x 90) almost line up on the left" (the menu bar's View and the path field's text; at 1× and 2×, in Round 2's runs too).
     - Preferences' Themes on a screen under the smallest (1440 × 900 at 2×, 534 pt across): a fixed 824-pt panel, it scrolls across as Display and Backup did; it could lay its list over its preview there the same way (`Panel::least_width`). There the lint has "review off-centre in Themes: an icon sits 5 px high in its 66-px band": the preview's mini window, wide enough for a band only in a window under about 675 pt, its folder stood over its label's bar (an illustration; marking the preview `review::unrecorded`, or the bar as its label, would say so).
     - The tiled lint of every app on a screen under the smallest (1440 × 900 at 2×, 720 × 450 points; 2026-11-28, none of them this change's): tile-fit for every app whose least is over a third's or a quarter's tile there (Activity, Calendar, Disk Usage, Doctor, Kache, Log Viewer, OS Updates, Passwords, Phone, Rex, Telegram, To-Do, Token Pool, Weather, besides Tracker's, StyledEdit's and Viewer's noted above); and at their least sizes there, Token Pool ("overflow", "text-outside": “Remove Host…”, “5 configured ·” and the Activity chart's times; "collapsed"), OS Updates ("overlap: ComboBox “Chosen” and Button “Scroll Right”", “Update” and “Installed” over Button “Update 21”, "collapsed") and Log Viewer ("overlap", "crowded-lines"). On the smallest screen all have 0 errors; its review notes are Calendar's near-levels and cramped month cells, Token Pool's uneven Machines rows, Weather's cramped “Freezing”, Rex's “14 files to copy” near-edge, Disk Usage's and Phone's near-levels.
-  - *StyledEdit at 1.75× (`tsession review`, light and dark; not of this change, whose Ruler edit only leaves out numbers by a marker):* "error seam: a line (36.57,119.43–533.71,120.00) and what it borders (36.57,93.14–534.29,118.86) are 1 device px apart at 1.75× (meant to touch): inset from a rect on device pixels (style::inset)" (the Ruler's band and the line under it).
-    - The same seam shows at 1.25×. Group two documents in a 520 × 415
-      pt window at (73, 43) and switch from 1×. The ruler ends at
-      119.2 pt and the rule starts at 120 pt. The first eight numbers
-      have only 2.4 pt below them. At 1.75× only the seam remains.
   - *Tiling on 1440 × 900 at 2× (720 × 450 points, under the smallest screen; `ui-lint --tiles --screens 1440x900@2`, least sizes as before this change):* "error tile-fit in Home: its least size, 250 × 191, is more than a vertical third's tile, 235 × 434 (2×)" and a horizontal third's (704 × 145); StyledEdit's 290 × 211 the same two; Viewer's 370 × 251 more than a vertical half's (352 × 434), a horizontal half's (704 × 217), a quarter's (352 × 217) and both thirds'. On the smallest screen (2560 × 1600 at 2×) all fit: 0 errors.
-  - *Tracker's List View (`tsession review`, every look and scale, before this change too):* "error window-edge: Button "Scroll Up" is 2.0 pt from the window's right edge: inset it" (and "Scroll Down"); and to look at: "“View” (x 89) and “/var/tmp/…” under it (x 90) almost line up on the left".
 - **Screenshot files opened by another program (P3).** An external
   Open handler or an app receiving a URI through paste or drag can
   read a replacement at the same path. Decide how a recipient can
@@ -32122,6 +32118,63 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Building app_server with and without a display backend.**~~
+  The shared display and capture code gets the graphics types it
+  needs in both builds. The library passed its checks with no
+  default features and with only `egl,winit`. Both runnable
+  backends keep the same Smithay features.
+- ~~**StyledEdit's ruler.**~~ The first eight numbers clear both
+  edges at 1.25×. The rule meets the ruler in single windows and
+  in groups at all five scales.
+- ~~**Missing links and preview messages.**~~ Tracker explains
+  why a link won't open, including a folder link whose target
+  disappeared after the window opened. Tracker also checks links
+  on a Rex host. The link and preview messages have translations
+  in all 13 catalogs. The catalog scanner includes the shared
+  Preview code.
+- ~~**Audio details in Viewer.**~~ Viewer translates Year, Genre
+  and Format and leaves the titles, names and tags in the file
+  as supplied. The three labels use the panel text color. If the
+  sound server is missing, Viewer shows the reason in the desktop
+  language and uses the error color.
+- ~~**Checking the spacing in Keyboard Shortcuts.**~~ Scrolling part
+  of a row past the fixed heading no longer produces a warning about
+  uneven rows. The review still catches an uneven gap inside the list.
+- ~~**Touchpad delays over a full minute.**~~ Activity used to drop
+  the earliest reports after 15,000. At 300 reports per second a
+  96 ms delay vanished ten seconds early. The test now shows all
+  18,000 reports and the peak. Above 2,048 reports in one second,
+  Activity counts the rest by millisecond at the slowest time in
+  each group. This can raise percentiles for a burst. The original
+  delay on the laptop still needs a trace.
+- ~~**Command Palette search.**~~ The desktop language applies to
+  the command names, categories, Web row and hints for `/ws` and
+  `/ask`. English searches still find translated shortcuts. Recent
+  choices and typed queries retain their original values.
+- ~~**Mail and Calendar suggestions.**~~ Mail’s eight suggestions
+  and Calendar’s event changes follow the desktop language. A
+  proposed meeting named “Open” in a room named “Save” keeps both
+  names.
+- ~~**Rex host settings and backup progress.**~~ Preferences shows
+  the saved choices for a host in the desktop language. The backup
+  indicator and Restore use local counts and sizes. The host name
+  and service errors stay as supplied.
+- ~~**Warnings in Rex and Passwords.**~~ The connection notices
+  translate the explanation, badge and action. SSH key names,
+  hosts and algorithm names stay as supplied.
+- ~~**Deleting and moving items in Passwords.**~~ The confirmation
+  explains when Edit ▸ Undo can restore the selection and when a
+  file makes the deletion permanent. The reset warning says which
+  copy will be erased. Archive, Move, Undo and Redo follow the
+  desktop language and keep the vault name.
+
+- ~~**Terminal folders after a shell exits.**~~ New Tab and Undo
+  no longer take a folder from another process that reused the
+  old shell’s process ID.
+- ~~**Calendar opens while a file watch is busy.**~~ Calendar sets
+  up the account watch on the worker before reading the first list.
+  A slow folder no longer holds up the first frame.
 
 - ~~**Armada at an offline start.**~~ While a remote host is
   waiting for the network, Armada no longer says it is asking for
