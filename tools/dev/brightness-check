@@ -34,6 +34,7 @@ Exits 1 on a mismatch.
 import json
 import math
 import os
+import runpy
 import socket
 import subprocess
 import sys
@@ -112,11 +113,12 @@ def main():
 
     near = lambda a, b, tol=0.01: a is not None and abs(a - b) <= tol
 
-    ts("stop", NAME)
-    ts("start", NAME, "1280x800", env={"OLO_HEADLESS_COLOR": "p3-hdr", "OLO_INTERNAL_OUTPUT": SCREEN})
+    start = ts("start", NAME, "1280x800", env={"OLO_HEADLESS_COLOR": "p3-hdr", "OLO_INTERNAL_OUTPUT": SCREEN})
+    if start.returncode:
+        sys.exit(start.stderr.strip() or "brightness-check: the test desktop did not start")
     try:
-        env = dict(line.split("=", 1) for line in ts("env", NAME).stdout.replace("export ", "").split() if "=" in line)
-        events = Events(env["OLO_SOCKET"].strip('"'))
+        env = runpy.run_path(TSESSION[1])["load_env"](NAME)
+        events = Events(env["OLO_SOCKET"])
         events.since()
 
         print("Not in HDR (the backlight):")
@@ -192,4 +194,5 @@ def main():
     print("all as it should be")
 
 
-main()
+with runpy.run_path(TSESSION[1] + "-paths")["check_folders"](NAME):
+    main()
