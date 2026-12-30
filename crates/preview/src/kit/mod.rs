@@ -203,6 +203,7 @@ pub struct PreviewView {
     want: load::Want,
     image: Child<ImageView>,
     picture_source: Option<load::PictureStamp>,
+    picture_format: Option<String>,
     text_size: f32,
     quick_look: bool,
     more_pixels: bool,
@@ -475,6 +476,7 @@ impl PreviewView {
             want: load::Want { max_image: if zoomable { load::MAX_ZOOMABLE } else { load::MAX_IMAGE } },
             image,
             picture_source: None,
+            picture_format: None,
             text_size: style::MONO_SIZE,
             quick_look: false,
             more_pixels: false,
@@ -657,6 +659,7 @@ impl PreviewView {
         self.first_page = false;
         self.more_pixels = false;
         self.picture_source = None;
+        self.picture_format = None;
         self.page_pixels = 0;
         self.pages.clear();
         self.pages_asked.clear();
@@ -797,6 +800,9 @@ impl PreviewView {
             self.read_text_soon(cx);
         }
         self.picture_source = source;
+        if source.is_none() {
+            self.picture_format = None;
+        }
         self.body = Some(b);
         self.failed = None;
         if self.find.is_some() && !self.query.is_empty() && self.text.is_some() {
@@ -808,7 +814,14 @@ impl PreviewView {
     fn apply(&mut self, u: Update, cx: &mut Cx<Self>) {
         match u {
             Update::Body(body) => self.apply_body(body, None, None, cx),
-            Update::Picture(load::FilePicture { image, full, note, source }) => self.apply_body(Body::Image { image, full, note }, Some(source), None, cx),
+            Update::Picture(load::FilePicture { image, full, source, raster, .. }) => {
+                let (note, format) = match raster {
+                    Some((format, pixels)) => (picture_note(&format, pixels), Some(format)),
+                    None => (olo_kit::tr!("SVG drawing, {} × {}", full[0].round(), full[1].round()), None),
+                };
+                self.picture_format = format;
+                self.apply_body(Body::Image { image, full, note }, Some(source), None, cx);
+            }
             // A PDF's first page, as a picture (Ben, 2026-11-07: Quick
             // Look showed a PDF as its icon; pages are the Viewer's, its
             // Open with Viewer).
@@ -854,6 +867,7 @@ impl PreviewView {
                 self.clear_plain_text();
                 self.body = None;
                 self.picture_source = None;
+                self.picture_format = None;
                 self.shown_path = None;
                 self.failed = Some(e);
                 cx.emit(PreviewEvent::Shown);
@@ -1215,10 +1229,18 @@ impl PreviewView {
 
     /// Show an edited picture in place of the one loaded (see
     /// [`edit`](crate::edit)).
-    pub fn show_edited(&mut self, image: load::Image, full: [f32; 2], note: String, cx: &mut Cx<Self>) {
+    pub fn show_edited(&mut self, image: load::Image, pixels: [u32; 2], cx: &mut Cx<Self>) {
         self.clear_plain_text();
         let picture = image.clone();
-        self.image.update(cx, |v, cx| v.set_picture(picture, full, cx));
+        let full = pixels.map(|n| n as f32);
+        let note = match &self.picture_format {
+            Some(format) if self.quick_look => picture_note(format, pixels),
+            _ => olo_kit::tr!("Edited image, {} × {}", pixels[0], pixels[1]),
+        };
+        self.image.update(cx, |v, cx| {
+            v.set_name(note.clone());
+            v.set_picture(picture, full, cx);
+        });
         self.body = Some(Body::Image { image, full, note });
         self.picture_source = None;
         self.failed = None;
@@ -1465,6 +1487,10 @@ impl PreviewView {
             cx.invalidate();
         }));
     }
+}
+
+fn picture_note(format: &str, [w, h]: [u32; 2]) -> String {
+    olo_kit::tr!("{} image, {} × {}", format, w, h)
 }
 
 fn note_of(b: &Body) -> String {

@@ -9100,6 +9100,15 @@ Ignored ({})
 Image
 Изображение
 
+{} image, {} × {}
+Изображение {}, {} × {}
+
+SVG drawing, {} × {}
+Рисунок SVG, {} × {}
+
+Edited image, {} × {}
+Изменённое изображение, {} × {}
+
 Immediately
 Сразу
 
@@ -12639,6 +12648,9 @@ Looking at both hosts
 
 Looking at its disk…
 Проверка диска…
+
+This host uses the Agent Screens tools from Olo Desktop.
+Этот хост использует инструменты Olo Desktop для экранов агентов.
 
 Looking at the Host’s Screens
 Просмотр экранов хоста
@@ -16969,6 +16981,9 @@ Pinch to zoom
 Pink
 Розовый
 
+Pinned
+Закреплены
+
 Pins
 Закрепы
 
@@ -18777,6 +18792,9 @@ Rotate Left
 
 Rotate Right
 Повернуть вправо
+
+Rotating…
+Поворот…
 
 Rotate the tiles
 Повернуть плитки
@@ -22095,6 +22113,9 @@ The connection to the host ended first.
 
 The connection to this host ended.
 Соединение с этим хостом прервано.
+
+The connection to the Rex server closed.
+Соединение с сервером Rex закрыто.
 
 The copy is no longer available. Copy the picture again.
 Копия больше недоступна. Скопируйте изображение ещё раз.

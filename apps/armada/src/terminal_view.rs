@@ -1761,6 +1761,25 @@ impl TerminalView {
         // (Following the host, its size is asked, and the copy made it as the host is.)
         if self.follows_host {
             self.tell_size(cx);
+            // A wheel step starts from the line the person can see, even
+            // when a card hides the first few rows of the host's grid.
+            // As space returns, keep that line at the top of the pane.
+            let hidden = self.foot_left_out.get();
+            if hidden > 0 {
+                let shown = rows.saturating_sub((self.band(&metrics) / metrics.cell.1).round() as u16);
+                let keep = self.rows.saturating_sub(shown);
+                if keep < hidden {
+                    let drawn = self.drawn.get_mut();
+                    let at = drawn.term.scrollbar();
+                    let shift = u64::from(hidden).min(at.offset).saturating_sub(u64::from(keep));
+                    if shift > 0 && at.display_offset_from_bottom() > 0 {
+                        let _ = drawn.term.scroll_delta(shift as isize);
+                        drawn.frame_current = false;
+                        cx.invalidate();
+                    }
+                    self.foot_left_out.set(keep);
+                }
+            }
             return;
         }
         if (cols, rows) == (self.cols, self.rows) {

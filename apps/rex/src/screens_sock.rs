@@ -3340,6 +3340,7 @@ impl ScreensService {
                     h.follow_status = Some(sanitize_host_status(HostScreenStatus {
                         installed: saved.host.installed,
                         committed: saved.host.committed,
+                        desktop_managed: false,
                         default_on_host: saved.host.default_on_host,
                         not_set_up_reason: saved.host.not_set_up_reason,
                     }));
@@ -6694,7 +6695,7 @@ mod tests {
     }
 
     fn sample_status(installed: Option<&str>, default_on_host: bool, reason: Option<&str>) -> HostScreenStatus {
-        HostScreenStatus { installed: installed.map(str::to_owned), committed: installed.map(|_| 1_795_700_000), default_on_host, not_set_up_reason: reason.map(str::to_owned) }
+        HostScreenStatus { installed: installed.map(str::to_owned), committed: installed.map(|_| 1_795_700_000), desktop_managed: false, default_on_host, not_set_up_reason: reason.map(str::to_owned) }
     }
 
     async fn send_follow_event(w: &mut tokio::io::DuplexStream, ev: &FollowEvent) {

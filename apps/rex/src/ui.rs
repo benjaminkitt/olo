@@ -10789,22 +10789,20 @@ fn row_title_width(look: &RowLook) -> f32 {
 }
 
 /// Paints an Activity row (`look`) in `b`.
-fn paint_activity_row(g: &mut Painter, b: Bounds<Pixels>, look: &RowLook) {
+fn paint_activity_row(g: &mut Painter, b: Bounds<Pixels>, inset: Pixels, look: &RowLook) {
     use crate::activity_marks as am;
     let p = theme::palette();
     let ground_rgba = activity_row_ground(&p, look.selected, look.menu_elsewhere);
-    // (The selection, greyed or not, and a menu's outline on one rectangle,
-    // square: the row's own, where its handlers are (drawn 12 points past
-    // it, a press there missed the row's menu: Astra's confirming review);
-    // the outline on the fill's edge, never inside it beside it.)
-    let full = b;
+    // The selection and the menu outline cover the whole click target.
     if let Some(fill) = ground_rgba {
-        style::fill_rect(g, full, style::c(fill));
+        style::fill_rect(g, b, style::c(fill));
     }
     let ground = style::c(ground_rgba.unwrap_or(p.panel_background));
     if look.menu_target {
-        g.paint_quad(olo_kit::outline(style::snap(g, full), style::c(p.keyboard_navigation), olo_kit::BorderStyle::Solid));
+        g.paint_quad(olo_kit::outline(style::snap(g, b), style::c(p.keyboard_navigation), olo_kit::BorderStyle::Solid));
     }
+    // Keep the contents aligned with the filters above the list.
+    let b = Bounds::from_corners(point(b.left() + inset, b.top()), point(b.right() - inset, b.bottom()));
     let (ink, quiet, muted) = (style::c(p.panel_text), style::secondary_text(&p), style::disabled_text(&p));
     let line1_y = b.top() + px(look.title_middle());
     let baseline = style::baseline_at(g, line1_y, look.title_size());
@@ -10900,9 +10898,13 @@ fn activity_row_element(look: RowLook, agent_node: agent::Node, latch: FoldLatch
     let height = look.height();
     let key = style::key((&look, &row_id, agent_node.name.as_deref(), agent_node.value.as_deref()));
     let depth = look.depth;
+    // Give the row half of each list margin. Round once so the latch
+    // and words stay put at fractional scales.
+    let scale = olo_kit::scale_factor();
+    let inset = px((m::TIGHT * scale).round() / scale);
     let look_paint = look.clone();
     let paint = move |g: &mut Painter, b| {
-        paint_activity_row(g, b, &look_paint);
+        paint_activity_row(g, b, inset, &look_paint);
         g.agent(agent::Node { bounds: b, ..agent_node.clone() });
     };
     let row_canvas = match keyboard {
@@ -10925,7 +10927,7 @@ fn activity_row_element(look: RowLook, agent_node: agent::Node, latch: FoldLatch
         cx.stop_propagation();
     });
 
-    let mut wrapper = div().relative().w_full().h(px(height)).child(row_canvas);
+    let mut wrapper = div().relative().mx(-inset).h(px(height)).child(row_canvas);
     if let Some((expanded, name, on_fold)) = latch {
         // Clicking the icon opens the pane, even at its leading edge.
         let (left, band) = if depth == 0 { (0.0, am::icon_x(depth)) } else { ((am::latch_x(depth) - 8.0).max(0.0), 16.0) };
@@ -10943,7 +10945,7 @@ fn activity_row_element(look: RowLook, agent_node: agent::Node, latch: FoldLatch
         })
         .paint_key(latch_key)
         .absolute()
-        .left(px(left))
+        .left(px(left) + inset)
         .top(px(0.0))
         .w(px(band))
         .h(px(height))
@@ -12672,6 +12674,63 @@ mod activity_tests {
         }
         seen.push(read());
         assert_eq!(seen, ["Idle", "Idle", "Working", "Idle", "Working", "Idle", "Idle", "Idle"]);
+    }
+
+    #[test]
+    fn activity_keeps_the_status_inside_the_clickable_selection() {
+        use olo_kit::{lint::drawn, review};
+        let Some(desk) = client_tests::Desk::open("ui::activity_tests::activity_keeps_the_status_inside_the_clickable_selection") else { return };
+        let pane = client_tests::select_copy_test_pane(&desk);
+        desk.hub.state.lock().unwrap().settings.sidebar_mode = SidebarMode::Activity;
+        {
+            let mut pane = pane.lock().unwrap();
+            pane.program_statuses = vec![olo_rex_client::ProgramStatusRecord { state: "blocked".into(), msg: Some("Check layout".into()), ..Default::default() }];
+            pane.recompute_activity();
+        }
+        drawn(&desk.window, |cx| {
+            cx.update_main_view(|v: &mut RexWindow, cx| {
+                v.side_pane.set_collapsed(false);
+                v.message(WinMsg::Redraw, cx);
+            })
+            .unwrap();
+        });
+        let indent = || {
+            drawn(&desk.window, |cx| {
+                let left = cx.agent_nodes().iter().filter(|n| n.role == "ComboBox").map(|n| f32::from(n.bounds.left())).reduce(f32::min).expect("Activity filters");
+                let detail = review::drawn_text(cx).into_iter().find(|t| t.label == "Check layout").expect("pane detail");
+                detail.left - left
+            })
+        };
+        let original = indent();
+        drawn(&desk.window, |cx| cx.set_headless_scale(1.25));
+        olo_kit::lint::until_drawn(&desk.window, "fractional scale", |_, cx| cx.scale_factor() == 1.25);
+        assert_eq!(indent(), original, "the pane detail moved relative to the filter");
+        let at = drawn(&desk.window, |cx| {
+            let nodes = cx.agent_nodes();
+            let row = nodes.iter().find(|n| n.role == "ListItem" && n.selected == Some(true)).expect("the waiting pane").bounds;
+            let filter_end = nodes.iter().filter(|n| n.role == "ComboBox" && n.bounds.bottom() < row.top()).map(|n| f32::from(n.bounds.right())).reduce(f32::max).expect("Activity filters");
+            let word = review::drawn_text(cx)
+                .into_iter()
+                .find(|t| t.label == olo_kit::words::tr("Waiting") && (f32::from(row.top())..f32::from(row.bottom())).contains(&t.baseline))
+                .expect("status on the selected row");
+            let end = word.rect.right();
+            assert!((end - filter_end).abs() <= 1., "the status should line up with the filters: {end}, {filter_end}");
+            let scale = cx.scale_factor();
+            let pixel = |x: f32| (x * scale).round() as i32;
+            let band = review::drawn_fills(cx)
+                .into_iter()
+                .map(|f| f.rect)
+                .find(|r| pixel(r.top()) == pixel(row.top().into()) && pixel(r.bottom()) == pixel(row.bottom().into()) && r.width() > 100.)
+                .expect("selection fill");
+            assert_eq!((pixel(band.left()), pixel(band.right())), (pixel(row.left().into()), pixel(row.right().into())));
+            assert!(band.right() - end >= m::TIGHT - 1., "the status ends at {end} on {band:?}");
+            point(px(filter_end + 3.), row.center().y)
+        });
+        // The newly visible part of the selection opens the same menu as the name.
+        for down in [true, false] {
+            drawn(&desk.window, move |cx| cx.headless_button(at, MouseButton::Right, down)).recv_timeout(Duration::from_secs(3)).unwrap();
+        }
+        assert!(drawn(&desk.window, |cx| menu::shown(cx).is_some()));
     }
 
     #[test]

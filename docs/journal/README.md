@@ -6,6 +6,118 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### Viewer describes a drawing in German
+
+*12:43*
+
+Viewer keeps the filename Open.svg. The accessible image description gives the drawing type in German and the size, 480 × 314.
+
+![Viewer describes a drawing in German](2026-12-30/124331-viewer-describes-a-drawing-in-german.png)
+
+### The picture size in Quick Look after a turn
+
+*12:43*
+
+The Japanese caption and the image’s accessible name both give the saved size of 1380 × 2100 pixels.
+
+![The picture size in Quick Look after a turn](2026-12-30/124331-the-picture-size-in-quick-look-after-a-turn.png)
+
+### Quick Look turns a picture in German
+
+*12:43*
+
+“Wird gedreht …” appears while the edit is being saved. The file keeps its name, Open.png.
+
+![Quick Look turns a picture in German](2026-12-30/124331-quick-look-turns-a-picture-in-german.png)
+
+### The pinned notice stays visible
+
+*12:43*
+
+Closing the group dismissed its other two notifications. The German label “Angeheftet” identifies the one that stayed.
+
+![The pinned notice stays visible](2026-12-30/124331-the-pinned-notice-stays-visible.png)
+
+### Rex names the disconnected host in German
+
+*12:43*
+
+Rex translates the notice and leaves the sample host name “Open {0} 東京” intact.
+
+![Rex names the disconnected host in German](2026-12-30/124331-rex-names-the-disconnected-host-in-german.png)
+
+### Armada uses the host’s terminal size on first display
+
+*12:08*
+
+The same program fills all 37 rows on the first frame. Line 264 is visible at the top and the prompt sits at the bottom.
+
+![Armada uses the host’s terminal size on first display](2026-12-30/120850-armada-uses-the-host-s-terminal-size-on-first-di.png)
+
+### Armada left seven terminal rows empty
+
+*12:08*
+
+The program reported 108 columns and 37 rows. Armada replayed its text at 100 columns and 30 rows, leaving a gap below the prompt.
+
+![Armada left seven terminal rows empty](2026-12-30/120850-armada-left-seven-terminal-rows-empty.png)
+
+### Armada keeps line 253 in view
+
+*12:04*
+
+When the notice clears, line 253 stays at the top. The extra room shows more of the following lines.
+
+![Armada keeps line 253 in view](2026-12-30/120400-armada-keeps-line-253-in-view.png)
+
+### Reading Armada history while a provider retries
+
+*12:04*
+
+The terminal is scrolled back to line 253. The retry notice takes up three rows above the text.
+
+![Reading Armada history while a provider retries](2026-12-30/120400-reading-armada-history-while-a-provider-retries.png)
+
+### A right-click at the edge of an Activity row
+
+*11:59*
+
+The entire highlighted row opens the menu for Checkout QA, including the space at the right edge.
+
+![A right-click at the edge of an Activity row](2026-12-30/115923-a-right-click-at-the-edge-of-an-activity-row.png)
+
+### Rex Activity keeps space beside the status
+
+*11:59*
+
+The selection extends past “Waiting” on the right. The icons, names and status stay aligned with the rows around them.
+
+![Rex Activity keeps space beside the status](2026-12-30/115923-rex-activity-keeps-space-beside-the-status.png)
+
+### Rex Activity before the spacing fix
+
+*11:59*
+
+The last letter of “Waiting” sat against the right edge of the selection.
+
+![Rex Activity before the spacing fix](2026-12-30/115923-rex-activity-before-the-spacing-fix.png)
+
+### Checking Agent Screens in a German window
+
+*11:40*
+
+The same explanation and action fit the narrow view. Olo Desktop handles updates to these programs.
+
+![Checking Agent Screens in a German window](2026-12-30/114023-checking-agent-screens-in-a-german-window.png)
+
+### Armada recognizes the desktop’s screen tools
+
+*11:40*
+
+This host already has compatible tools. Check Again refreshes their status without starting a host installation.
+
+![Armada recognizes the desktop’s screen tools](2026-12-30/114022-armada-recognizes-the-desktop-s-screen-tools.png)
+
 ### Agent Screens setup in a narrow window
 
 *11:25*

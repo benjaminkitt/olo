@@ -418,17 +418,23 @@ pub fn gpu_clients(gpus: &[crate::gpu_load::Probe], pids: &[(i32, String)], befo
     // users, while it's awake.
     for (i, g) in gpus.iter().enumerate() {
         let crate::gpu_load::Kind::Nvidia { bus } = &g.kind else { continue };
-        // (Asleep, or idle when last asked: its users aren't asked for,
-        // which would keep it awake.)
-        // (Busy when last asked, which only an awake card is; and awake
-        // and well still: `askable`.)
-        if !crate::gpu_load::nvidia_busy(bus) || !crate::gpu_load::askable(&g.device) {
+        // A driver may not implement every per-process counter. Keep
+        // the available results unless the driver lost the device.
+        let Some((samples, graphics, compute)) = crate::gpu_load::nvidia_clients(&g.device, bus, |d| {
+            use nvml_wrapper::error::NvmlError;
+            fn optional<T: Default>(result: Result<T, NvmlError>) -> Result<T, NvmlError> {
+                match result {
+                    Err(e @ (NvmlError::GpuLost | NvmlError::ResetRequired | NvmlError::Uninitialized)) => Err(e),
+                    other => Ok(other.unwrap_or_default()),
+                }
+            }
+            let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |t| t.as_micros() as u64).saturating_sub((elapsed * 1e6) as u64);
+            Ok((optional(d.process_utilization_stats(since))?, optional(d.running_graphics_processes())?, optional(d.running_compute_processes())?))
+        }) else {
             continue;
-        }
-        let Some(d) = crate::gpu_load::nvml().and_then(|n| n.device_by_pci_bus_id(bus.as_str()).ok()) else { continue };
-        let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |t| t.as_micros() as u64).saturating_sub((elapsed * 1e6) as u64);
-        let util: HashMap<u32, u32> = d.process_utilization_stats(since).map(|v| v.into_iter().map(|u| (u.pid, u.sm_util.max(u.enc_util).max(u.dec_util))).collect()).unwrap_or_default();
-        let procs = d.running_graphics_processes().unwrap_or_default().into_iter().chain(d.running_compute_processes().unwrap_or_default());
+        };
+        let util: HashMap<u32, u32> = samples.into_iter().map(|u| (u.pid, u.sm_util.max(u.enc_util).max(u.dec_util))).collect();
+        let procs = graphics.into_iter().chain(compute);
         for pr in procs {
             let pid = pr.pid as i32;
             let memory = match pr.used_gpu_memory {

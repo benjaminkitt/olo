@@ -970,7 +970,7 @@ pub struct StreamScreenSource {
     max_retained_frames: usize,
     frame_at_timeout: Duration,
     /// What a refusal for want of a capability tells the person to do.
-    remedy: Remedy,
+    remedy: Mutex<Remedy>,
 }
 
 impl StreamScreenSource {
@@ -1010,15 +1010,20 @@ impl StreamScreenSource {
             max_retained_action_bytes: DEFAULT_MAX_RETAINED_ACTION_BYTES,
             max_retained_frames: DEFAULT_MAX_RETAINED_FRAMES,
             frame_at_timeout: DEFAULT_FRAME_AT_TIMEOUT,
-            remedy: Remedy::default(),
+            remedy: Mutex::new(Remedy::default()),
         }
     }
 
     /// What a refusal for want of a capability tells the person to do (Rex's,
     /// "Update Olo", unless said).
-    pub fn with_remedy(mut self, remedy: Remedy) -> StreamScreenSource {
-        self.remedy = remedy;
+    pub fn with_remedy(self, remedy: Remedy) -> StreamScreenSource {
+        self.set_remedy(remedy);
         self
+    }
+
+    /// Update the advice for future refusals without replacing an open screen.
+    pub fn set_remedy(&self, remedy: Remedy) {
+        *self.remedy.lock().unwrap_or_else(|e| e.into_inner()) = remedy;
     }
 
     /// What the host can do, for an action that needs what `can` asks: the answer
@@ -1047,7 +1052,7 @@ impl StreamScreenSource {
             crate::source::ScreenLocation::Host { host_label, .. } => host_label.as_str(),
             crate::source::ScreenLocation::Local => "this host",
         };
-        self.remedy.say(host, what)
+        self.remedy().say(host, what)
     }
 
     /// Probe (once per host) or return cached [`HostCapabilities`] and sync
@@ -3237,7 +3242,7 @@ impl ScreenSource for StreamScreenSource {
     }
 
     fn remedy(&self) -> Remedy {
-        self.remedy
+        *self.remedy.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     fn async_control(&self) -> bool {
@@ -3246,7 +3251,7 @@ impl ScreenSource for StreamScreenSource {
 
     fn watch_live(&self, _modifiers: Vec<u64>, on_event: Box<dyn Fn(LiveEvent) + Send + Sync>) -> Box<dyn LiveHandle> {
         let explicit_ack = self.info.lock().unwrap_or_else(|e| e.into_inner()).capabilities.explicit_control_ack;
-        let ctrl = StreamControl::new(explicit_ack, self.remedy);
+        let ctrl = StreamControl::new(explicit_ack, self.remedy());
         *self.active.lock().unwrap_or_else(|e| e.into_inner()) = Some(ctrl.clone());
 
         let deliver_ctrl = ctrl.clone();

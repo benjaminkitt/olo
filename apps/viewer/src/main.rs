@@ -1284,11 +1284,11 @@ impl Doc {
         let Some(e) = &mut self.edit else { return };
         e.editor.handle(&ev);
         match ev {
-            EditEvent::Shown { image, full, note, steps, source } => {
+            EditEvent::Shown { image, pixels, steps, source, .. } => {
                 if steps == e.editor.ops().len()
                     && let Content::Other(prev) = &self.content
                 {
-                    prev.update(cx, |p, cx| p.show_edited(image, full, note, cx));
+                    prev.update(cx, |p, cx| p.show_edited(image, pixels, cx));
                 }
                 // (What the edits are made on, as the editor read it, until
                 // a save here writes the file.)
@@ -6058,9 +6058,21 @@ mod key_tests {
         let title = || olo_kit::lint::drawn(&window, |cx| cx.window_title().to_string());
         window.update(|d, cx| d.run("rotate-right", cx));
         assert_eq!(title(), "Hafen.png · Bearbeitet");
+        let image_names = |w: &olo_kit::WindowHandle<Doc>| olo_kit::lint::nodes(w).into_iter().filter(|n| n.role == "Image").filter_map(|n| n.name).collect::<Vec<_>>();
+        olo_kit::lint::until_drawn(&window, "the turned picture", |d, _| d.edit.as_ref().is_some_and(|e| !e.editor.busy));
+        let turned = image_names(&window);
         window.update(|d, cx| d.run("undo", cx));
         assert_eq!(title(), "Hafen.png");
         window.close();
+
+        let path = dir.path().join("Open.svg");
+        std::fs::write(&path, r#"<svg xmlns="http://www.w3.org/2000/svg" width="31" height="17"><rect width="31" height="17"/></svg>"#).unwrap();
+        let drawing = open(path, false);
+        loaded(&drawing, "Open.svg");
+        let names = image_names(&drawing);
+        assert_eq!(olo_kit::lint::drawn(&drawing, |cx| cx.window_title().to_string()), "Open.svg");
+        drawing.close();
+        assert!(turned.iter().any(|name| name == "Bearbeitetes Bild, 10 × 30") && names.iter().any(|name| name == "SVG-Zeichnung, 31 × 17"), "turned {turned:?}, drawing {names:?}");
     }
 
     /// A late answer from the worker of the PDF shown before (opened, a

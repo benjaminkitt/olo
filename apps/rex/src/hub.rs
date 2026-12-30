@@ -13559,8 +13559,8 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
                         owner: None,
                         activity: None,
                         target: Target::Host(host_key.clone()),
-                        title: format!("{} disconnected", dropped_host.0),
-                        body: "The connection to the Rex server closed.".into(),
+                        title: olo_kit::words::fill(olo_kit::words::tr_keyed("“{}” is disconnected.", "{} disconnected"), &[&dropped_host.0]),
+                        body: olo_kit::words::tr("The connection to the Rex server closed.").into(),
                         kind: olo_kit::notify::NoteKind::Important,
                     });
                     self.write_palette_index();

@@ -50,6 +50,8 @@ fn main() {
         // code review, 2026-11-27.)
         "crates/screen-codec/src",
         "crates/screen-codec/Cargo.toml",
+        "crates/screen-runtime/src",
+        "crates/screen-runtime/Cargo.toml",
         "crates/files/src",
         "crates/files/Cargo.toml",
         "crates/rex-sync/src",

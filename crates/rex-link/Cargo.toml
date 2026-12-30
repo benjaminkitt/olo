@@ -37,7 +37,7 @@ move = ["sync", "agents", "dep:russh", "dep:olo-files"]
 # account (olo-release: TLS and zstd, C both, so built where zig is, as
 # `quic` and `sync` are), its `olo-screen` run, and live screen streaming
 # (shared tile-delta codec in `olo-screen-codec`).
-screens = ["dep:olo-release", "dep:olo-screen-codec", "screen-process"]
+screens = ["dep:olo-release", "dep:olo-screen-codec", "dep:olo-screen-runtime", "screen-process"]
 screen-process = ["dep:libc"]
 
 [dependencies]
@@ -68,6 +68,7 @@ olo-pqc = { workspace = true, optional = true, features = ["tls", "quic"] }
 olo-rex-sync = { workspace = true, optional = true }
 olo-release = { workspace = true, optional = true }
 olo-screen-codec = { workspace = true, optional = true }
+olo-screen-runtime = { workspace = true, optional = true }
 libc = { version = "0.2", optional = true }
 russh = { version = "0.65", optional = true, default-features = false, features = ["aws-lc-rs"] }
 tungstenite = { version = "0.30", optional = true, default-features = false, features = ["handshake"] }

@@ -74,6 +74,32 @@ impl std::fmt::Debug for Reminded {
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum Question {
+    Notification(u32),
+    App(String),
+}
+
+impl Question {
+    // A late fragment can start with the same command byte as
+    // the answer we expect. Compare as much of its echo as arrived.
+    fn starts(&self, packet: &[u8]) -> bool {
+        match (self, packet) {
+            (Self::Notification(uid), [0, rest @ ..]) => uid.to_le_bytes().iter().zip(rest).all(|(a, b)| a == b),
+            (Self::App(id), [1, rest @ ..]) => id.bytes().chain([0]).zip(rest).all(|(a, &b)| a == b),
+            _ => false,
+        }
+    }
+
+    fn matches(&self, answer: &Answer) -> bool {
+        match (self, answer) {
+            (Self::Notification(uid), Answer::Notification(n)) => *uid == n.uid,
+            (Self::App(id), Answer::App(app, _)) => id == app,
+            _ => false,
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct Others {
     /// Text messages come whole another way: theirs aren't shown twice.
@@ -89,8 +115,9 @@ pub struct Others {
     /// Answered, their app's name still asked for.
     unnamed: Vec<Notification>,
     /// Questions not yet asked, and since when one is out.
-    queue: VecDeque<Vec<u8>>,
-    asked: Option<Instant>,
+    queue: VecDeque<Question>,
+    asked: Option<(Instant, Question)>,
+    number: u64,
     reader: ancs::Reader,
     shown: HashSet<u32>,
 }
@@ -115,7 +142,7 @@ impl Others {
             Event::Modified if !self.live.contains_key(&t.uid) => {}
             Event::Added | Event::Modified => {
                 self.live.insert(t.uid, t);
-                self.ask(ancs::get_notification(t.uid));
+                self.ask(Question::Notification(t.uid));
             }
         }
         self.next(now, &mut effects);
@@ -125,7 +152,15 @@ impl Others {
     /// An answer's packet came (the Data Source).
     pub fn data(&mut self, packet: &[u8], now: Instant) -> Vec<Effect> {
         let mut effects = Vec::new();
+        let Some((_, question)) = &self.asked else { return effects };
+        if !self.reader.waiting() && !question.starts(packet) {
+            return effects;
+        }
         for answer in self.reader.push(packet) {
+            // An answer can outlast the request and arrive during the next one.
+            if !self.asked.as_ref().is_some_and(|(_, q)| q.matches(&answer)) {
+                continue;
+            }
             self.asked = None;
             match answer {
                 Answer::Notification(n) => {
@@ -150,7 +185,7 @@ impl Others {
                         self.show(n, &mut effects);
                     } else {
                         if !self.unnamed.iter().any(|u| u.app == n.app) {
-                            self.ask(ancs::get_app(&n.app));
+                            self.ask(Question::App(n.app.clone()));
                         }
                         self.unnamed.push(n);
                     }
@@ -163,7 +198,12 @@ impl Others {
                     let (named, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.unnamed).into_iter().partition(|n| n.app == id);
                     self.unnamed = rest;
                     for n in named {
-                        self.show(n, &mut effects);
+                        // Messages can reconnect while the name is on its way.
+                        if self.messages_elsewhere && n.app == ancs::MESSAGES_APP {
+                            self.live.remove(&n.uid);
+                        } else {
+                            self.show(n, &mut effects);
+                        }
                     }
                 }
             }
@@ -178,12 +218,38 @@ impl Others {
         if self.live.contains_key(&uid) { vec![Effect::Write(ancs::act(uid, positive))] } else { Vec::new() }
     }
 
+    // Writes finish on another thread. An error can arrive after this
+    // request timed out or another lookup of the same UID began.
+    pub(crate) fn lookup_number(&self, command: &[u8]) -> Option<u64> {
+        let (_, question) = self.asked.as_ref()?;
+        match (question, ancs::command(command)?) {
+            (Question::Notification(uid), ancs::Command::GetNotification(id)) if *uid == id => Some(self.number),
+            (Question::App(app), ancs::Command::GetApp(id)) if *app == id => Some(self.number),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn write_failed(&mut self, number: Option<u64>, error: &zbus::Error, now: Instant) -> Vec<Effect> {
+        tracing::info!("phone: it didn't take a question of its notifications: {error}");
+        // BlueZ explicitly refused this lookup. A removal alone, or a
+        // transport error, cannot tell us whether an answer is on its way.
+        if number == Some(self.number) && !self.reader.waiting() && matches!(error, zbus::Error::MethodError(name, ..) if name.as_str() == "org.bluez.Error.InvalidArguments") {
+            if let Some((_, question)) = self.asked.take() {
+                self.abandon(question);
+            }
+            return self.tick(now);
+        }
+        Vec::new()
+    }
+
     /// Time passed: a question never answered is given up on, and the
     /// next asked.
     pub fn tick(&mut self, now: Instant) -> Vec<Effect> {
         let mut effects = Vec::new();
-        if self.asked.is_some_and(|at| now.duration_since(at) >= ANSWER_WITHIN) {
-            self.asked = None;
+        if self.due().is_some_and(|at| now >= at)
+            && let Some((_, question)) = self.asked.take()
+        {
+            self.abandon(question);
             self.reader.reset();
         }
         self.next(now, &mut effects);
@@ -192,26 +258,45 @@ impl Others {
 
     /// When `tick` next has something to do.
     pub fn due(&self) -> Option<Instant> {
-        self.asked.map(|at| at + ANSWER_WITHIN)
+        self.asked.as_ref().map(|(at, _)| *at + ANSWER_WITHIN)
     }
 
-    fn ask(&mut self, command: Vec<u8>) {
-        if self.queue.contains(&command) {
+    fn abandon(&mut self, question: Question) {
+        // Waiting for a name that will never come would stop the next
+        // notification from asking for it.
+        if let Question::App(id) = question {
+            self.unnamed.retain(|n| n.app != id);
+        }
+    }
+
+    fn ask(&mut self, question: Question) {
+        if self.queue.contains(&question) {
             return;
         }
-        if self.queue.len() >= MOST_WAITING {
-            self.queue.pop_front();
+        if self.queue.len() >= MOST_WAITING
+            && let Some(old) = self.queue.pop_front()
+        {
+            self.abandon(old);
         }
-        self.queue.push_back(command);
+        self.queue.push_back(question);
     }
 
     /// Ask the next question, if none is out.
     fn next(&mut self, now: Instant, effects: &mut Vec<Effect>) {
-        if self.asked.is_none()
-            && let Some(command) = self.queue.pop_front()
-        {
-            self.asked = Some(now);
+        if self.asked.is_some() {
+            return;
+        }
+        while let Some(question) = self.queue.pop_front() {
+            let command = match &question {
+                Question::Notification(uid) if self.live.contains_key(uid) => ancs::get_notification(*uid),
+                Question::App(id) if self.unnamed.iter().any(|n| &n.app == id) => ancs::get_app(id),
+                _ => continue,
+            };
+            self.reader.reset();
+            self.number = self.number.wrapping_add(1);
+            self.asked = Some((now, question));
             effects.push(Effect::Write(command));
+            break;
         }
     }
 
@@ -342,6 +427,102 @@ mod tests {
         let mut plain = Others::default();
         plain.told(&told(Event::Added, 7, Category::Other, false, (false, true)), now);
         assert_eq!(plain.data(&says(7, "com.apple.mobilecal", "Design review", "Today at 2:00 PM", ("", "Clear")), now), [Effect::Write(ancs::get_app("com.apple.mobilecal"))]);
+    }
+
+    #[test]
+    fn a_refused_notification_lookup_releases_the_next_call() {
+        let (mut o, now) = (Others::default(), Instant::now());
+        let rejected = zbus::Error::MethodError(
+            zbus::names::OwnedErrorName::try_from("org.bluez.Error.InvalidArguments").unwrap(),
+            Some("0xa2: no such notification".into()),
+            zbus::Message::method_call("/", "WriteValue").unwrap().build(&()).unwrap(),
+        );
+        let first = o.told(&told(Event::Added, 1, Category::Other, false, (false, false)), now);
+        let [Effect::Write(command)] = &first[..] else { panic!("expected the first lookup") };
+        let number = o.lookup_number(command);
+        o.told(&told(Event::Removed, 1, Category::Other, false, (false, false)), now);
+        o.told(&told(Event::Added, 2, Category::IncomingCall, false, (true, true)), now);
+        o.told(&told(Event::Added, 3, Category::Other, false, (false, false)), now);
+
+        // A refused action or a missing confirmation doesn't mean the
+        // outstanding question was rejected.
+        assert!(o.write_failed(o.lookup_number(&ancs::act(1, false)), &rejected, now).is_empty());
+        assert!(o.write_failed(number, &zbus::Error::Failure("no reply".into()), now).is_empty());
+        assert_eq!(o.write_failed(number, &rejected, now), [Effect::Write(ancs::get_notification(2))]);
+        assert!(o.write_failed(number, &rejected, now).is_empty());
+
+        // Once the reply starts, keep its fragments together.
+        let call = says(2, "test.call", "Call", "", ("", ""));
+        let second = o.lookup_number(&ancs::get_notification(2));
+        assert!(o.data(&call[..7], now).is_empty());
+        assert!(o.write_failed(second, &rejected, now).is_empty());
+        assert_eq!(o.data(&call[7..], now), [Effect::Write(ancs::get_notification(3))]);
+
+        // A refused app name must also let the next incoming call through.
+        let name = o.data(&says(3, "test.call", "Alert", "", ("", "")), now);
+        let [Effect::Write(lookup)] = &name[..] else { panic!("expected the app lookup") };
+        assert_eq!(*lookup, ancs::get_app("test.call"));
+        let name_number = o.lookup_number(lookup);
+        o.told(&told(Event::Added, 4, Category::IncomingCall, false, (true, true)), now);
+        assert_eq!(o.write_failed(name_number, &rejected, now), [Effect::Write(ancs::get_notification(4))]);
+    }
+
+    #[test]
+    fn a_partial_app_name_does_not_hide_future_notifications_from_the_app() {
+        let (mut o, now) = (Others::default(), Instant::now());
+        let app = "test.clock";
+        let name = ancs::answer_bytes(&Answer::App(app.into(), "Clock".into()));
+        o.told(&told(Event::Added, 1, Category::Other, false, (false, false)), now);
+        assert_eq!(o.data(&says(1, app, "One", "", ("", "")), now), [Effect::Write(ancs::get_app(app))]);
+        // The late fragment starts at the app identifier's terminating
+        // zero, which also starts a notification answer.
+        let split = 1 + app.len();
+        assert!(o.data(&name[..split], now).is_empty());
+        let later = now + ANSWER_WITHIN;
+        o.tick(later);
+
+        o.told(&told(Event::Added, 2, Category::Other, false, (false, false)), later);
+        assert!(o.data(&name[split..], later).is_empty());
+        let second = says(2, app, "Two", "", ("", ""));
+        assert!(o.data(&second[..2], later).is_empty());
+        assert_eq!(o.data(&second[2..], later), [Effect::Write(ancs::get_app(app))]);
+        let shown = o.data(&name, later);
+        assert!(shown.iter().any(|e| matches!(e, Effect::Show(s) if s.uid == 2 && s.app == "Clock")));
+    }
+
+    #[test]
+    fn a_late_notification_answer_cannot_finish_the_next_request() {
+        let (mut o, now) = (Others::default(), Instant::now());
+        for uid in [1, 2, 3] {
+            o.told(&told(Event::Added, uid, Category::Other, false, (false, false)), now);
+        }
+        let later = now + ANSWER_WITHIN;
+        assert_eq!(o.tick(later), [Effect::Write(ancs::get_notification(2))]);
+        assert!(o.data(&says(1, "test.clock", "Old", "", ("", "")), later).is_empty());
+        assert_eq!(o.due(), Some(later + ANSWER_WITHIN));
+        assert_eq!(o.data(&says(2, "test.clock", "New", "", ("", "")), later), [Effect::Write(ancs::get_notification(3))]);
+    }
+
+    #[test]
+    fn removed_notifications_do_not_hold_up_a_call_in_the_queue() {
+        let (mut o, now) = (Others::default(), Instant::now());
+        for uid in [1, 2] {
+            o.told(&told(Event::Added, uid, Category::Other, false, (false, false)), now);
+        }
+        o.told(&told(Event::Removed, 2, Category::Other, false, (false, false)), now);
+        o.told(&told(Event::Added, 3, Category::IncomingCall, false, (true, true)), now);
+        assert_eq!(o.data(&says(1, "test.clock", "One", "", ("", "")), now), [Effect::Write(ancs::get_notification(3))]);
+    }
+
+    #[test]
+    fn a_delayed_app_name_does_not_duplicate_a_text_when_messages_return() {
+        let (mut o, now) = (Others::default(), Instant::now());
+        o.told(&told(Event::Added, 7, Category::Other, false, (false, true)), now);
+        assert_eq!(o.data(&says(7, ancs::MESSAGES_APP, "Test", "Two", ("", "Clear")), now), [Effect::Write(ancs::get_app(ancs::MESSAGES_APP))]);
+        o.messages_elsewhere = true;
+        let name = ancs::answer_bytes(&Answer::App(ancs::MESSAGES_APP.into(), "Messages".into()));
+        assert!(o.data(&name, now).is_empty());
+        assert!(o.act(7, false).is_empty());
     }
 
     /// A question never answered is given up on after a while, half an

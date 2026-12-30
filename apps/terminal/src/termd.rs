@@ -2006,6 +2006,17 @@ mod tests {
                 assert_eq!(shell.attached(&replay, &shell.shared()).as_ref(), Some(expected), "sync={sync}, directory_last={directory_last}");
             }
         }
+        // Changing the pointer in the same frame leaves the folder
+        // title alone, including the space at the end of the name.
+        let spaced = format!("\x1b]2;{}@{}:{}\x07", here.user, here.host, last.display());
+        for pointer in ["", "\x1b]22;pointer\x07"] {
+            let (daemon, mut term) = shell.daemon();
+            let mut feed = super::io::Feeder::default();
+            let frame = format!("\x1b[?2026h{spaced}{pointer}\x1b[?2026l");
+            feed.feed(&mut term, &daemon, frame.as_bytes(), &mut Vec::new());
+            let replay = super::replay_of(&mut term, None, &daemon);
+            assert_eq!(shell.attached(&replay, &shell.shared()).as_ref(), Some(&last), "pointer={pointer:?}");
+        }
         // A later title from this shell still counts. A report from a
         // different host cannot supersede it, even on timeout.
         let (daemon, mut term) = shell.daemon();

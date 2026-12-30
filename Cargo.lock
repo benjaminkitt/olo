@@ -8307,6 +8307,7 @@ dependencies = [
  "olo-pqc",
  "olo-rex-vt",
  "olo-screen-fill-wire",
+ "olo-screen-runtime",
  "olo-ssh-sign",
  "olo-sync",
  "olo-watch",
@@ -10121,6 +10122,7 @@ dependencies = [
  "olo-kit",
  "olo-kit-base",
  "olo-ocr",
+ "olo-protocol",
  "olo-richtext",
  "olo-sync",
  "olo-syntax",
@@ -10416,6 +10418,7 @@ dependencies = [
  "olo-rex-client",
  "olo-rex-sync",
  "olo-screen-codec",
+ "olo-screen-runtime",
  "olo-secret-vault",
  "quinn",
  "regex",
@@ -10599,6 +10602,13 @@ dependencies = [
  "tracing",
  "zbus",
  "zstd 0.14.3",
+]
+
+[[package]]
+name = "olo-screen-runtime"
+version = "0.1.0"
+dependencies = [
+ "memchr",
 ]
 
 [[package]]

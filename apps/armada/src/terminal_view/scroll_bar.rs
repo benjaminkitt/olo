@@ -28,6 +28,9 @@ impl TerminalView {
         let mut drawn = self.drawn.borrow_mut();
         if want != drawn.term.scrollbar().offset {
             let _ = drawn.term.scroll_to_row(want as usize);
+            // The thumb chooses the first visible line. Only a live
+            // prompt needs to hide rows above it to stay in view.
+            self.foot_left_out.set(0);
             drawn.frame_current = false;
             drop(drawn);
             cx.invalidate();

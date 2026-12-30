@@ -222,7 +222,7 @@ WAITING FOR AGENTS (a lead's loop: oa tell → oa wait → read → answer → o
 INBOX, MESSAGING & APPROVALS:
   Every TEXT below may be given as --file PATH instead, or --file - for what is on stdin:
   long words, or words that begin with “--”.
-  oa watch TREE [--since SEQ] [--role ROLE] [--ack SEQ] [--auto-ack] [--timeout S] [--full]
+  oa watch TREE [--since SEQ] [--role ROLE] [--ack SEQ] [--auto-ack] [--timeout S] [--limit N] [--full]
          [--handle H]... [--kind K]...           Durable event inbox (standing boxes FIRST + explicit ack cursor).
                                                  --handle: only those agents'; --kind: only those kinds
                                                  (agent_idle, agent_done, approval_needed, question_needed,
@@ -2216,18 +2216,7 @@ pub(crate) fn parse_request(args: &[String]) -> Result<Request, String> {
             source_cwd: flag_val(args, "--cwd").ok_or("missing --cwd")?,
             target_cwd: flag_val(args, "--target-cwd"),
         }),
-        Some("watch") => Ok(Request::Watch {
-            tree_id: a(1).ok_or("missing TREE")?.into(),
-            since: number(args, "--since")?,
-            role_cursor: flag_val(args, "--role"),
-            kinds: crate::cli_wait::kinds_of(&flag_vals(args, "--kind"))?,
-            timeout_secs: number(args, "--timeout")?.unwrap_or(60),
-            limit: number(args, "--limit")?.unwrap_or(100),
-            ack_seq: number(args, "--ack")?,
-            auto_ack: args.iter().any(|x| x == "--auto-ack"),
-            handles: flag_vals(args, "--handle"),
-            full: args.iter().any(|x| x == "--full"),
-        }),
+        Some("watch") => watch_request(&args[1..]),
         Some("wait") => crate::cli_wait::parse(&args[1..]),
         Some("last") => Ok(Request::Last { tree_id: a(1).ok_or("usage: oa last TREE HANDLE")?.into(), handle: a(2).ok_or("usage: oa last TREE HANDLE")?.into() }),
         // (What a lead tried first, for what is `oa watch` and `oa wait`.)
@@ -3215,10 +3204,57 @@ fn whole<T: std::str::FromStr>(named: &str, given: &[&str]) -> Result<Option<T>,
     }
 }
 
-/// Every value of `flag`, given once or more (`--handle a --handle b`), each also split at
-/// commas (`--handle a,b`).
-fn flag_vals(args: &[String], flag: &str) -> Vec<String> {
-    args.windows(2).filter(|w| w[0] == flag).flat_map(|w| w[1].split(',').map(str::trim).filter(|v| !v.is_empty()).map(str::to_owned).collect::<Vec<_>>()).collect()
+/// An empty filter asks for every event. Refuse an incomplete one before
+/// `--auto-ack` can move a role's cursor past an unintended page.
+fn watch_request(words: &[String]) -> Result<Request, String> {
+    let (tree, args) = words.split_first().ok_or("missing TREE")?;
+    let mut handles = Vec::new();
+    let mut kinds = Vec::new();
+    let mut role_cursor = None;
+    let mut words = args.iter();
+    while let Some(flag) = words.next() {
+        match flag.as_str() {
+            "--auto-ack" | "--full" => continue,
+            "--since" | "--timeout" | "--limit" | "--ack" => {
+                // `number` below checks the value and refuses duplicate options.
+                words.next();
+                continue;
+            }
+            "--role" | "--handle" | "--kind" => {}
+            _ => return Err(format!("Unexpected argument `{flag}` for oa watch. See `oa watch --help`.")),
+        }
+        let missing = || format!("{flag} needs a value");
+        let value = words.next().filter(|s| !s.trim().is_empty()).ok_or_else(missing)?;
+        // A handle can start with two hyphens. Only the watch options
+        // themselves would also be read as flags.
+        if matches!(value.as_str(), "--role" | "--handle" | "--kind" | "--since" | "--ack" | "--auto-ack" | "--timeout" | "--limit" | "--full") {
+            return Err(missing());
+        }
+        if flag == "--role" {
+            if role_cursor.replace(value.clone()).is_some() {
+                return Err("--role is given twice".into());
+            }
+            continue;
+        }
+        let names = if flag == "--kind" { &mut kinds } else { &mut handles };
+        let before = names.len();
+        names.extend(value.split(',').map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned));
+        if names.len() == before {
+            return Err(missing());
+        }
+    }
+    Ok(Request::Watch {
+        tree_id: tree.clone(),
+        since: number(args, "--since")?,
+        role_cursor,
+        kinds: crate::cli_wait::kinds_of(&kinds)?,
+        timeout_secs: number(args, "--timeout")?.unwrap_or(60),
+        limit: number(args, "--limit")?.unwrap_or(100),
+        ack_seq: number(args, "--ack")?,
+        auto_ack: args.iter().any(|x| x == "--auto-ack"),
+        handles,
+        full: args.iter().any(|x| x == "--full"),
+    })
 }
 
 /// The words of `--file PATH`: the file's, or what is on stdin for `-`.

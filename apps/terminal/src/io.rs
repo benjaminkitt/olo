@@ -527,15 +527,19 @@ impl Feeder {
                     title.extend_from_slice(&bytes[..at]);
                     title.as_slice()
                 };
-                let spelling = raw.strip_prefix(b";").filter(|_| matches!(bytes[at], 0x07 | 0x1b)).and_then(|text| std::str::from_utf8(text).ok()).filter(|text| text.ends_with(char::is_whitespace));
-                let queued = self.parser.sync_bytes_count() != 0 && raw.starts_with(b";") && matches!(bytes[at], 0x07 | 0x1b);
-                if queued || spelling.is_some() || self.raw_title_pending {
-                    let mut said = shared.said.lock().unwrap();
-                    if queued {
-                        said.title_queued();
+                // OSC 22 starts with the same three bytes as OSC 2.
+                // Only a complete title can replace a queued spelling.
+                if let Some(text) = raw.strip_prefix(b";").filter(|_| matches!(bytes[at], 0x07 | 0x1b)) {
+                    let spelling = std::str::from_utf8(text).ok().filter(|text| text.ends_with(char::is_whitespace));
+                    let queued = self.parser.sync_bytes_count() != 0;
+                    if queued || spelling.is_some() || self.raw_title_pending {
+                        let mut said = shared.said.lock().unwrap();
+                        if queued {
+                            said.title_queued();
+                        }
+                        said.raw_title = spelling.map(str::to_owned);
+                        self.raw_title_pending = queued || spelling.is_some();
                     }
-                    said.raw_title = spelling.map(str::to_owned);
-                    self.raw_title_pending = queued || spelling.is_some();
                 }
             } else if bytes.len() <= room {
                 title.extend_from_slice(bytes);

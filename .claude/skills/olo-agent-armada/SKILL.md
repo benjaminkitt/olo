@@ -1252,10 +1252,11 @@ oa agy status --json
 oa agy login                                               # Prints Google OAuth URL, prompts for authorization code
 # (Or from the desktop app: Providers tab -> per-harness Token Manager toggles & Switch… buttons, or Armada → Sign In / Change Antigravity Account…)
 
-# Agent Screens on the host: real, headless Olo desktops (Olo's Agent Screens), each a session of
-# its own drawn in software, with Chrome. The person sets them up once from the app's Agent Screens
-# tab, watches a screen live there and can take it over (your actions are then refused until they
-# hand it back: wait with `olo-screen wait NAME --free`).
+# Start a screen in your own run. If the host has no separate bundle,
+# Armada can use Olo Desktop's tools when they keep each agent's screens separate.
+# For setup or a live view, open the project's Agent Screens tab.
+# Wait for the person to hand control back with `olo-screen wait NAME --free`.
+# Leave the account screens in the standalone Agent Screens app alone.
 oa screen start qa-chrome [--width 1280 --height 800]      # a screen of your own, in your run (`qa-chrome@RUN`)
 oa screen start qa-chrome --assign billing                 # one for an agent below you, in its run
 oa screen list --json                                      # each screen you may act on, with its screen_id
@@ -1265,10 +1266,10 @@ oa screen fill <NAME> <ITEM_ID> [username|password] --window <ID> --name "Passwo
 oa screen paste-secret <TREE_ID> <HANDLE> <NAME> "op://Vault/Item/password" --window <ID> --match "PasswordInput:Password"   # a person's, on the host
 oa screen stop <SCREEN>...                                 # if one stop fails, oa tries the rest
 # See the olo-screens skill and `olo-screen --help`.
-# If Agent Screens was set up after this agent started, its PATH may lack olo-screen.
-# On a standard installation, use the full path in the commands below. For example,
-# "$HOME/.local/share/olo/desktop/bin/olo-screen" tree qa-chrome
-# If the daemon uses OLO_HOST_DESKTOP, use bin/olo-screen under that folder.
+# If Agent Screens became available after you started, your PATH may lack olo-screen.
+# Use the program from the installation the host reports. The separate bundle uses
+# "$HOME/.local/share/olo/desktop/bin/olo-screen" or "$OLO_HOST_DESKTOP/bin/olo-screen".
+# If Olo Desktop supplies the tools, use "$HOME/.local/bin/olo-screen".
 olo-screen run qa-chrome olo-chrome https://staging.example.com
 olo-screen tree qa-chrome                                  # what is on it, as text: read this first
 olo-screen click qa-chrome --role Button --name "Sign in"

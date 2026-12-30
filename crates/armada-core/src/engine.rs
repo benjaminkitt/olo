@@ -2272,7 +2272,7 @@ impl ArmadaEngine {
         ptys.set_scrollback(scrollback::kept(&db) as usize);
         let (job_pty_tx, job_pty_rx) = mpsc::channel();
         let jobs = Arc::new(JobRunner::new(db.clone(), state_dir.clone(), push_subs.clone(), ptys.clone()));
-        let screens = Arc::new(ScreenManager::with_prefix(db.clone(), screen_prefix, runtime));
+        let screens = Arc::new(ScreenManager::with_prefix(db.clone(), &home_dir, screen_prefix, runtime));
         let agy_auth = Arc::new(AgyAuthManager::new(state_dir.clone(), home_dir.clone()));
         let (vault, vault_wake) = vault_backend::Vault::open(&state_dir, &home_dir, db.vault_was_moved()?)?;
         let endpoints = crate::endpoints::Endpoints::new(&agents, &state_dir);
@@ -12683,7 +12683,13 @@ impl ArmadaEngine {
 
     fn missing_screen_tool_paths(&self) -> Vec<PathBuf> {
         let program = self.screens.prefix().join("bin/olo-screen");
-        program.ancestors().take_while(|path| *path != self.home_dir.as_path() && !path.as_os_str().is_empty()).map(std::path::Path::to_owned).collect()
+        let mut paths: Vec<_> = program.ancestors().take_while(|path| *path != self.home_dir.as_path() && !path.as_os_str().is_empty()).map(std::path::Path::to_owned).collect();
+        // The shared version file is in the bundle's parent, already watched.
+        // Any of the four desktop programs can be the last file installed.
+        if let Some(local) = olo_screen_runtime::desktop_with_version(&self.home_dir, self.screens.prefix()) {
+            paths.push(local.join("bin"));
+        }
+        paths
     }
 
     fn watch_missing_screen_tool(&self, ticket: u64, epoch: u64, retry_on_failure: bool) {
@@ -18488,8 +18494,30 @@ esac
     }
 
     #[test]
+    fn the_last_desktop_program_wakes_an_uninstalled_host() {
+        let (engine, _dir) = test_engine();
+        let kept = crate::screens::tests::desktop_olo(&engine.home_dir);
+        std::fs::write(kept.join("personal.state"), "running").unwrap();
+        let program = engine.home_dir.join(".local/bin/olo-chrome");
+        let pending = engine.home_dir.join("pending-chrome");
+        std::fs::rename(&program, &pending).unwrap();
+        let pushes = engine.subscribe_push();
+        assert!(!engine.inventory_for_request().complete);
+        assert!(!engine.screen_publication.order.lock().unwrap().retry_pending);
+        std::fs::rename(pending, program).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let seen = std::iter::from_fn(|| pushes.recv_timeout(deadline.saturating_duration_since(Instant::now())).ok())
+            .any(|push| matches!(push, ServerPush::ScreensUpdated(rows) if rows.iter().any(|row| row.screen_id == "personal" && row.running)));
+        assert!(seen, "the parked inventory missed the completed desktop installation");
+    }
+
+    #[test]
     fn issue209_uninstalled_host_does_not_retry_its_inventory() {
         let (engine, _dir) = test_engine();
+        // An unrelated program directory must not wake the screen inventory.
+        let local = engine.home_dir.join(".local");
+        std::fs::create_dir_all(local.join("programs")).unwrap();
+        std::os::unix::fs::symlink("programs", local.join("bin")).unwrap();
         let ep = engine.endpoints.open(&engine, "t", "lead", "ordinary-agent", true).unwrap();
         let pushes = engine.subscribe_push();
         let reply = engine.handle(RpcEnvelope { id: 1, caller: CallerContext::operator(), request: Request::ScreenInventory });

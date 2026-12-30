@@ -1205,13 +1205,16 @@ pub fn start(control: Control, send_sources: impl FnOnce(Vec<Source>) + Send + '
             let mut owners: (HashMap<u64, i32>, Option<Instant>) = (HashMap::new(), None);
             let mut health_at: Option<(Instant, Vec<Health>)> = None;
             let idle_names = idle_states(&probe.cpus);
+            let mut gpu_readers = None;
             while !control.stopped.load(Ordering::Relaxed) {
                 if control.paused.load(Ordering::Relaxed) {
-                    // The helper measures; start afresh when it stops.
+                    // The helper samples the cards until it stops.
+                    gpu_readers = None;
                     prev = None;
                     std::thread::sleep(Duration::from_millis(100));
                     continue;
                 }
+                gpu_readers.get_or_insert_with(|| crate::gpus::NvidiaReaders::new(&probe.gpus));
                 let now = Instant::now();
                 let mut c = Counters::default();
                 let mut values = Vec::with_capacity(probe.sources.len());

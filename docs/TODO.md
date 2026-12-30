@@ -18285,32 +18285,18 @@ spaces when another filter changes. Four tests, each failing on main
      `/var/tmp/olo-hs/nvidia-judder/` (`catcher.py`, `lead-notes.md`).
   3. [x] **QA-001-004: Tracker, from QA's first walk** (below, 9). **Done 2026-12-01 (bundle 9).** 001: the Trash window's path field says "Trash" (and a folder in it "Trash/…": `fs::shown_place`), and Go ▸ Favorites doesn't offer its hidden folder, "files", as a favourite. 002: Go to File or Folder's names come folders first, then by name, as folder windows list them (`goto::Names::list`; they came in the disk's order). 003: Get Info's kind is told to agents as its name is. 004: Tracker's failures wear the warning icon, "Couldn’t rename" has the panel's apostrophe (the key renamed in every catalog), and after a rename that clashes the name field is open again with what was typed, once the alert is read (under the alert it was taken as a second try, and the failure said twice). Test: `a_folders_names_are_offered_by_name`. Looked at: the Trash window, and the clash's alert and what follows it, at 1× light.
   3a. [~] **QA-P: Preferences, from QA's pass on 659581e56** (2026-11-30; files in `/var/tmp/olo-pair/qa/findings/`). **Done 2026-12-01 (bundle 8):** 005, Keyboard ▸ Shortcuts' "… was taken from …" is said only while the shortcuts stand as that change left them (after Revert or Defaults it was still said); 006, "Show the day of the week" is gone from Date & Time ▸ Clock (Deskbar never followed it: its date line names the day) and "Deskbar shows:" is Deskbar's own date and time (`ClockSettings::date`, which Deskbar uses too); 007, Backup ▸ Export's status line is the kit's text, in the tree (and its apostrophe the panel's); 009, Add Kind is greyed until there is a name and an extension. **Closed, as meant:** 014's titles: a panel named for an app is "… Preferences" so its tab is told from the app's own window (decided 2026-11-24; `Panel::window_title`). **Left:** 013, Default Apps' note breaks before "with" (the menu path is one unbreakable run, `words::menu_path`, and the wrapper takes the word before it down with it: the kit's line breaker to read, not the note's words); 014's two notes' wording ("An extension another kind had is this one's now."; "Tracker's Open With ▸ offers these …"), each a change in thirteen catalogs.
-  3b. [~] **QA-R: Rex, from QA's pass on 659581e56** (**008 done 2026-12-01, bundle 10:** a row's right-click stops there, so the tip's own press handler round the row never heard it and the tip came a second later, over the menu; the three rows' right-click handlers put their tip away themselves, `tip::pressed`; seen fixed for a screen's row and an agent's; **011 done too:** Hosts' contents start where General's boxes do): 008 in Activity,
-     about a second after a screen row's right-click, its tooltip is
-     drawn over the open menu, hiding "Show Screen" (seen three times);
-     010 Archive Screen makes the row vanish with no word that it's kept
-     or how to get it back; 011 Rex Preferences ▸ Hosts inset about 30 pt
-     against General's 16; 012 a selected Activity row's status word
-     against the selection band's edge.
-     **Read by the lead, 2026-12-01 (seen in the demo, `OLO_REX_DEMO=1
-     OLO_REX_DEMO_ACTIVITY=screens`; not fixed):** 012 is as found: the
-     status words end where the selection band ends. The words are
-     where they were put on purpose (`activity_marks::RIGHT_PAD` 0: in
-     line with the filter field's right edge), and the band is the row's
-     own rectangle (drawn past it, a press there missed the row's menu),
-     so the fix is the row made wider on both sides with its words kept
-     where they are (the list's 12-point margin split: 6 outside the
-     row, 6 inside it, left and right), not the words moved. 008: screen
-     rows and agent rows put their tip on the same way
-     (`tip::on_row` + `retext`, and any press hides a tip until the
-     pointer leaves), so why only a screen row's comes back over its
-     menu isn't in what was read: to reproduce with pictures at 0.3 s,
-     2 s and 3 s, and look at what the menu's opening does to the row's
-     hover (its key, its bounds). 011: Hosts' list starts where
-     General's boxes' *contents* start (the tab's 16 points and a box's
-     14), General's boxes where the tab's inset ends: one or the other
-     for both. 010 needs a line saying where an archived screen went, in
-     thirteen catalogs.
+  3b. [x] **QA-R. Rex Activity rows (`659581e56`).**
+     - 012. The selection and its click target now extend six points
+       past the row’s contents on each side. The status still lines
+       up with the filter when there’s no scrollbar. Right-clicks in
+       the new space open the row’s menu. Checked in the screens demo
+       in all three looks at five scales.
+     - 008 and 011 were fixed on December 1. A right-click dismisses
+       the row’s tip. Hosts and General share the same inset.
+     - 010 no longer applies to Activity. Since BUG-44
+       (`2f7a343d6`), the list shows only running screens. Archive
+       needs a stopped screen. Use Agent Screens to archive it or
+       find it again with View ▸ Show Archived.
   4. [x] **BUG-7: Terminal asks GitHub about each tab's branch once a minute at rest** (the entry under Not started, `apps/terminal/src/git.rs`'s `github` thread). **Done 2026-12-01 (bundle 7).** GitHub is asked about a branch when a tab first shows it, when the branch's own files change (its ref, a remote's ref of its name, the packed refs: a commit, a push, a fetch; the `git` thread follows them and says `Ask::Moved`), and when a Terminal window comes to the front and what is known is older than a minute (five without a token). By the clock only a pull request whose checks are still going, or a branch that moved in the last two minutes, and only for fifteen minutes after someone last looked or something last moved (`git::Asking`). At rest: no request, no timer. Test: `github_is_asked_when_something_changed_and_never_at_rest` (the policy against a clock of the test's own). Measured headless against a stand-in for the API that logs each request: one request as the tab opened, none after. Not done: `If-None-Match` (nothing is asked at rest now for a 304 to make cheaper).
   5. [ ] **PAIR-2: the launcher and the watch** (below, 10): ahead of
      the rest while what it fixes can tell an agent to do something
@@ -18323,9 +18309,13 @@ spaces when another filter changes. Four tests, each failing on main
      replaced the link to the forwarded socket, closing the older
      connection leaves that link alone. Checked with a loopback
      SSH server and two socket owners (`9e3bd29ca`).
-  8. [ ] **BUG-8: the command key's Shift in a terminal.** Menus and
-     Find now distinguish Shift. See the remaining binding choices
-     under "The command key's Shift in a terminal".
+  8. [x] **BUG-8. Shift in Terminal and Rex.** Undo and Redo,
+     Find Again and Find Previous now follow the keys pressed.
+     The fix preserves Copy across mixed versions. Held keys and
+     partial shortcuts stay with the window that received them
+     (`510490c2d`, `76efe8096`, `2b192d722`, `f908f52d7`).
+     See “The command key's Shift in a terminal” for the remaining
+     binding choices.
   8g. [x] **BUG-17: the agents service ends a running child on one error at startup** (Codex Astra, BUG-1's takeover review, its 2 and 4's second half: `/var/tmp/olo-reviews/astra-22c4b85048/astra-review.md`). **Done 2026-12-01 (bundle 3).** An error's code ends no child now; only its tab seen to be gone does. Startup reconciliation: a `session_not_found` from a view, or from the attach after a good view, removes the session only where the list, read again, no longer holds it (`session_certainly_gone`); else its children stay and are retried. The watcher's two shortcuts (the attach's `session_not_found`, a stream error's `gone()`, which took a generic `not_found` from the data ticket) are gone: `anchor_presence` decides, which already had the rule. A negative presence reading is read once more before it is Gone (one asked before a move and answered after it ended a live child). Test: `a_running_child_outlives_an_error_that_proves_nothing` (a restart over a running child: its view refused, its attach refused, its watcher afterwards; and a session the list no longer holds, whose child ends).
   8h. [x] **BUG-18. Stale replies about a Rex session.** A
      delayed read can no longer undo a move, restore a destroyed
@@ -19654,14 +19644,22 @@ spaces when another filter changes. Four tests, each failing on main
   an idle host. Consider a balloon device with free page reporting
   for the release guest and a separate scratch folder for the
   Armada Core and graphical suites.
-- **P3 · Review follow-ups across Deskbar, Bluetooth, Supervisor, Activity, Pins, Host Files, Backup, `#222`, PR `#237`, PR `#238`, `#241`, `#221`, and Browser (`apps/deskbar`, `apps/preferences`, `apps/supervisor`, `apps/activity`, `apps/greeter`, `apps/tracker`, `apps/armada`, `apps/browser`, `crates/system`, `crates/protocol`, `crates/app_server`, `crates/armada-core`, `crates/remote-desktop`, `crates/watch`, `crates/kit`, `tools/browser`, `data/words`):** (a) Deskbar and Bluetooth. Consider warning before disconnecting the last keyboard or pointing device. (d) Browser `#241`. On an Intel and NVIDIA laptop, check that startup, scrolling and video on the Intel desktop leave `/dev/nvidia0` closed. Verify GPU buffer sharing on each desktop GPU and compare scrolling CPU use on release builds.
+- **Bluetooth and Browser follow-ups (P3).**
+  - Decide whether Deskbar should warn before disconnecting the
+    last keyboard or pointing device.
+  - On a laptop with Intel and NVIDIA graphics, check that Browser
+    leaves `/dev/nvidia0` closed during startup, scrolling and video
+    on the Intel desktop (#241). Check buffer sharing on each GPU
+    and compare the CPU use of release builds while scrolling.
 - **Window server, Kit and sign-in follow-ups (P3).**
   - Support `xdg_toplevel.show_window_menu` for apps that draw their
     own frames.
-  - Update the Mac window and clipboard implementations to match the
-    Interface Kit. Test frame requests, input, drag completion and
-    clipboard ownership on macOS. Verify staged video uploads and
-    buffer release on Metal.
+  - The Mac window code still has the old signatures for
+    `on_request_frame`, `on_input` and `start_drag`. It discards
+    the frame and input callbacks. Bring the window and clipboard
+    implementations up to date with the Interface Kit. On macOS,
+    check drawing, input, drag completion and clipboard ownership.
+    Verify staged video uploads and buffer release on Metal.
   - Consider a Kit helper for inline shortcut keycaps.
   - Decide how Lock should start when PAM asks for a code first,
     and how Greeter should count security-key touches with several
@@ -19672,12 +19670,12 @@ spaces when another filter changes. Four tests, each failing on main
     whole minutes. The lock delay already accepts seconds.
   - **Tracker.** Decide how to place a group of desktop icons when
     the whole group cannot move by the same offset.
-  - **AirPods.** Check which events arrive with two players and
-    Bluetooth AVRCP Pause enabled. In a private test, the Bluetooth
-    button paused Radio. The ear sensor then paused Music. On
-    return, both commands went to Music and Radio stayed paused.
-    Record the order of events with the real AirPods before
-    changing which player the Bluetooth button controls.
+  - **AirPods.** With two players and Bluetooth AVRCP Pause
+    enabled, record the order of the button and ear events on
+    real AirPods. Check which player gets each command. In a
+    private test that sent Pause to Radio before the ear event
+    paused Music, both resume requests went to Music. Check the
+    actual sequence before changing the Bluetooth button’s target.
   - **AirPlay.** Decide whether the desktop should warn when an
     older receiver plays video without AAC sound.
   - **Video.** Decide whether Trim and Export should write a leading
@@ -20172,15 +20170,18 @@ spaces when another filter changes. Four tests, each failing on main
   automatic setup supports ARM64, check an older release that
   has no ARM64 desktop archive. Armada should explain this
   before offering Set Up.
-- **Menu placement and terminology from the reviews of 2026-12-17 (P3).**
-  - A native Japanese reader should check the remaining wording.
-    Doctor, StyledEdit and other windows now keep a number and
-    its counter together. The check covered 344 messages with
-    numeric values. It left file names and formatted ranges alone.
-  - Consider a menu named for each Armada page in place of
-    View ▸ Actions. Decide where to put Add Item…, Import from
-    Passwords… and Dismiss Item. The first two are available in the
-    Vault footer and the Armada menu. Dismiss Item is in Project.
+- **Japanese wording and Armada menus (P3, 2026-12-17).**
+  - Ask a native Japanese reader about ranges, ordinals and
+    counters after names or formatted totals. The first check
+    covered 344 messages with numeric values. Armada’s disconnect
+    count, three otalk durations and its line number now follow
+    the same spacing.
+  - Decide whether each Armada page needs its own menu in place
+    of View ▸ Actions. Review where Add Item…, Import from Passwords…
+    and Dismiss Item belong. The Vault footer offers Add Item… and,
+    when space permits, Import from Passwords…. The Armada menu has
+    Add to the Vault… and Import from Passwords…. Project has
+    Dismiss Item.
 - **An ARM64 Linux desktop in every release (Ben's decision ARM1,
   issue #126).** Ben, 2026-12-17 at 18:35 UTC, chose "Publish every
   release" over a private trial and over source builds only: every
@@ -20806,9 +20807,11 @@ spaces when another filter changes. Four tests, each failing on main
   with `FOUND ARMADA:`. What his word does not cover stays his:
   anything that widens what an agent may see or do, anything that
   deletes what a host keeps, pushes, releases, the live daemon.
-  - [ ] A newer host no longer gets an update offer from an older app.
-    Keep the request for a person to be able to choose a downgrade
-    explicitly. Set Up should otherwise leave the newer daemon in place.
+  - [x] An older app directs the person to update the app first.
+    Set Up warns before replacing a newer daemon. It keeps newer
+    versions of the helper, Token Manager and Agent Screens.
+  - [ ] Request a separate choice to downgrade the daemon. Without
+    that choice, Set Up should keep the newer daemon.
   - [ ] `oa board` has no "done" (`oa board move TREE ID done` is
     refused; the lead removed the line): `oa board done`, a short
     "Done today", and the sections by the words the app shows.
@@ -20847,11 +20850,21 @@ spaces when another filter changes. Four tests, each failing on main
     The skill now explains `oa slot exec`, project limits with
     `oa slot set NAME PLACES --tree TREE` and how to list the
     holders and waiters.
-  - [ ] `oa watch` prints a cursor and event count. It defaults to
-    100 events per page and accepts `--limit`. Say whether another
-    page is available. Check the window that stays on screen after
-    its drawing thread panics and the terminal that jumps when
-    a banner changes its height.
+  - [x] Interface Kit removes a window whose drawing thread panics.
+    The other windows keep working. When the last one closes, the
+    program exits (`b1a592971`).
+  - [x] `oa watch` refuses incomplete filters and unexpected arguments
+    before contacting the daemon. A typo such as `--kind=agent_idle`
+    cannot make `--auto-ack` advance the role’s cursor through an
+    unfiltered page. Use `--kind agent_idle`.
+  - [ ] Request a signal when another page of `oa watch` events is
+    available. It reports a cursor and event count. The default
+    limit is 100 events and `--limit N` changes it.
+  - [x] Clearing a provider retry notice keeps the same terminal
+    line in view after a wheel scroll or a scrollbar drag
+    (`b5fa1da71`). In a private desktop, the typing, upload and
+    update notices resized a running terminal. Its top history
+    line stayed in place through each redraw.
   - [x] Keep the account's proxy settings when Token Manager is
     off for an agent. Claude Code accepts a per-run override for
     inline settings, including with `--bare`. If its final
@@ -21147,10 +21160,11 @@ spaces when another filter changes. Four tests, each failing on main
     checks passed with and without Auto Approve.
   - [x] When a held approval box changes width, Armada shows
     the redrawn request immediately and keeps its countdown.
-  - [ ] Check whether Claude Code can hold two permission hooks
-    at once (`two-held`). If so, check whether stopping one
-    suppresses the other prompt or leaves its countdown over a
-    different command.
+  - [x] Claude Code 2.1.340 asked about two commands in one message
+    one at a time. The second request waited for the first answer
+    (`armada-live two-held`, 2026-12-09).
+  - [ ] If a version holds two requests at once, check that stopping
+    one leaves the other prompt and its own countdown visible.
   - [x] Rex and Armada draw Claude Code’s dashed box lines
     at the same height as solid lines. The renderer checks the
     box-drawing characters at all three scales.
@@ -21507,11 +21521,12 @@ spaces when another filter changes. Four tests, each failing on main
   - [ ] **Start `oa watch` at the newest events.** Add
     `oa watch TREE --last N` so a caller can see the latest pin
     presses without finding a cursor. Filtering by kind already works.
-  - [ ] **A pin's maker can't see its pin.** An agent sets a view and
-    never sees how it draws; the lead ran a headless app on a scratch
-    daemon to find a table cut to "Harness u…" and a button out of
-    its box. Wanted: `oa pin lint` (what will be cut, at one, two and
-    three columns), in ARMADA-HOST-3.
+  - [x] `oa pin look TREE NAME` shows the author what was cut.
+    With a connected app it can return a picture at the narrowest
+    column width and another at the current width when it differs
+    enough. The size warnings also work offline (`59655ece3`).
+  - [ ] Request a check of one, two and three columns in a single
+    `oa pin lint` command.
   - [x] **The December 8 push.** Release `v2026.12.08` includes
     `49ed44b84` and the three fixes to `tools/dev/rest-check`.
     Each run reserves its own desktop, reads that desktop’s widgets
@@ -21651,13 +21666,11 @@ spaces when another filter changes. Four tests, each failing on main
     shared, not a copy; Stop is a person's alone; A1's No is "No with
     words", the typed line saying it was Auto Approve's answer with
     nobody asked.
-  - [ ] **Olo's tests leave scratch folders in `/var/tmp`** (490 of
-    this account's there at 10:00 UTC on 2026-12-08, hours after Ben
-    emptied it: `olo-sync-test-PID…` 55, `olo-vault-test-PID…` 30,
-    `olo-screen-userns-test…` 10, `olo-pool-socket…`,
-    `olo-waiting-test…`). Each test removes what it made, on a failure
-    too (a guard dropped at its end), and makes it under the account's
-    temporary folder once ARMADA-HOST-15 B gives every run `~/tmp`.
+  - [x] The Passwords sync and vault tests, Agent Screens,
+    Notifications and the Token Manager socket test now clean up
+    their private temporary folders. The socket test waits for its
+    final save before cleanup (`e509a662c`, `59d49a47d`,
+    `aea0d62f2`, `6eec4017e`, `d8e43f859`).
   - **Where `main` is** (the lead, 2026-12-08): every builder works on
     a branch of its own (`host-1` in `~/src/olo`, `host-4` in
     `~/src/olo-b2`, `host-2` in `~/src/olo-b3`, `host-15` in
@@ -21871,12 +21884,11 @@ spaces when another filter changes. Four tests, each failing on main
     armada-core 114), the build, and the whole live suite, 41 passed, 0
     failed, 0 could not run (`1208-151600`; HOME as found but for
     its sessions).
-    **`COMMIT` sent 15:28.** Three small things go with its next round
-    (the fold over HOST-15 C): `TurnRecord::read_on` passes over a
-    short line lying across a look's end after a long one (modelled by
-    the lead: a `task_started` never read); a start asked again while
-    one waits puts back `starting` if it then fails; "2% CPU" beside a
-    start that waits.
+    **`COMMIT` sent 15:28.** The three C2 follow-ups landed in
+    `6f843601e`. Armada reads a short turn record split across two
+    reads after a long line. If a second start fails, the agent
+    returns to its state before the wait. The heading shows no CPU
+    figure while the agent waits to start.
     **`COMMITTED` `80e2cd67b` (its tree the one read and run); on
     `main` as `c3023afcf`, 15:30 UTC.** The others rebase over it at
     their next READY (`items/MAIN-after-C2.md`).
@@ -22166,12 +22178,14 @@ spaces when another filter changes. Four tests, each failing on main
   - **Other details.** Review Deskbar’s 16-point tray icons, shortcut spacing
     and separator before Lock Screen, StyledEdit’s bold, italic and
     underline marks and a web-page icon for HTML files.
-- **Screenshot files opened by another program (P3).** An external
-  Open handler or an app receiving a URI through paste or drag can
-  read a replacement at the same path. Decide how a recipient can
-  keep the saved file's identity while preserving the filename and
-  the destination for edits. Viewer checks the file sent by
-  Recordings for both Play and Edit.
+- **Opening a saved screenshot or recording by name (P3).**
+  Screenshot checks the saved file before Open passes its path
+  to the chosen app. If another file takes that name before the
+  app reads it, the app can open the replacement. File URIs sent
+  by paste or drag have the same limitation. Decide how to keep
+  the original file’s identity, name and destination for edits.
+  Recordings already sends a receipt to Viewer for Play and Edit.
+  The notification’s Edit action sends one too.
 - **Screenshot notifications: follow-ups from the Round 1 reviews (2026-11-28; reviewers' words, outside this change's scope or deferred):**
   - Opus visual #15: "History rows repeat one app icon and show no picture. In screenshot and recording rows, put a 32×20pt thumbnail in the icon column (a 16:10 slot with the picture fitted inside and a 1pt frame), and move the text column right to clear it. Keep app icons for other apps' rows."
   - Opus visual #17 (before this change): "Text used as buttons, in two colours: 'Mark All Read' (grey text in the Unread band) and 'Cleared (0)' (blue text in the status bar). Olo's controls are bevelled buttons and menus; these are web links, and they don't even share a colour role. Move them to Edit ▸ Mark All Read and View ▸ Show Cleared, or make them small bevelled buttons." (With nothing cleared the link is gone now; the kit's `LinkButton` drawn disabled is still a link's blue.)
@@ -23094,9 +23108,7 @@ spaces when another filter changes. Four tests, each failing on main
      where the card has a connector (this laptop's HDMI port is the
      card's): start with Mesa's alone and restart in place, with
      NVIDIA's, when a display is plugged into the card, tried with a
-     display on that port; a Deskbar already running on an agent's
-     screen keeps NVML until it starts again (the panels' letting go
-     of it, below); programs the person starts (GTK's, a game) load
+     display on that port. Programs the person starts (GTK, a game) load
      NVIDIA's EGL library as glvnd has it, which only a setting for
      the whole session would change, and that would take NVIDIA's
      card from a program put on it by its variables: Ben's to decide,
@@ -23107,12 +23119,15 @@ spaces when another filter changes. Four tests, each failing on main
      have no widgets. Activity Monitor and Power now distinguish a
      sleeping card from an unavailable one. The shared sampler also
      rejects a complete failure after the driver opens a device.
-     **Remaining work.** When a card stops answering, release NVML
-     in the panels on a worker. Keep the follower's separate handle
-     open so the driver's clock setting survives. Simulate driver
-     loads, starts and device opens to verify the whole library
-     lifecycle. The private sampler test covers the decision to read
-     and the data returned after opening a card.
+     Activity Monitor and Deskbar now release the monitoring
+     handle on the worker when a card fails or the last sampler
+     stops. The tuning follower retains its own handle for the
+     clock setting. A private driver recorded loads, opens and
+     shutdowns. A late reply could not overwrite a newer sample.
+     A replacement at the same PCI address started fresh.
+     **Remaining work.** Check actual device opens, wakeups and
+     sleep on the affected laptop. A worker inside a driver call
+     can only release its handle once the call returns.
      Review the other driver calls from the same report
      (`/var/tmp/claude-blueferry/review1/answer.md`). Before each
      Bluetooth or Wi-Fi unbind, reset or bind, verify the device and
@@ -23323,8 +23338,13 @@ spaces when another filter changes. Four tests, each failing on main
     from Rex puts the Preferences tab over the first four menu
     titles in Rex. Decide whether to change that placement.
   - **Private end-to-end checks.** Use test keys to review the
-    Passwords question and a forwarded signature. Clone over SSH
-    and open a real Agent Screen from the private host. Exercise
+    Passwords question and a forwarded signature. The private
+    Git check cloned a repository from both SSH address formats
+    through a local stand-in. It verified the files, the origin
+    and the setup command. It also checked that Git left an
+    occupied folder alone and skipped setup after a failed
+    transfer. Still test Clone from Rex over a real SSH connection
+    and open an Agent Screen on the private host. Exercise
     agent settings whose hooks or status lines name a program
     missing on the destination. Check Token Manager during install,
     after a failed install and with an older version on the host.
@@ -31970,6 +31990,85 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Quick Look and Viewer gave the wrong picture details.**~~
+  Quick Look translates Open and Rotating…. Both apps keep the
+  file’s name and show picture descriptions in the window’s
+  language. The accessible image name follows the edited dimensions.
+  In private checks, Quick Look wrote the turn to disk and Viewer
+  kept its unsaved change in the window.
+- ~~**Rex disconnect notices and notification actions stayed in
+  English.**~~ The notice keeps the host’s name intact. Notifications
+  translates Close and Pinned. Pinning a notice leaves its label
+  legible in all three appearances. The Hindi, Japanese and both
+  Chinese group actions now say they close notifications. In the
+  private check the pinned notice and another app’s notice stayed
+  open when the two ordinary notices closed (`d056ccb83`).
+
+- ~~**The startup chime could stall while contacting the sound
+  server.**~~ The connection and setup replies share a deadline
+  (`401d4c66d`). A full accept queue and a reply that arrived
+  a byte at a time both expired. A prompt reply still worked.
+  The output query has its own deadline.
+- ~~**A stale NVIDIA reading survived a failed or replaced card.**~~
+  Activity Monitor and Deskbar discard late results and let go
+  of the monitoring handle when the last sampler stops
+  (`48d7117be`). In a private check with two meters, the driver
+  stayed open until the second meter closed.
+
+- ~~**Armada left seven terminal rows empty on an ANSI
+  replay.**~~ Armada uses the size in the host’s reply
+  for plain and compressed ANSI replays (`303e75344`). A private
+  program filled all 37 rows on its first frame. Shrinking the
+  terminal to 28 rows and restoring it brought the first line
+  back. Two writes to the last line left only the replacement.
+- ~~**Armada Live and Stop with desktop screen tools (PR #295).**~~
+  A private Fedora guest kept its account screen open while
+  Armada Live showed two documents on a worker’s screen.
+  Stop Screen ended only the selected worker’s screen. The
+  account screen kept its original process. No separate host
+  bundle appeared. This check used a local connection and
+  a helper already on the guest.
+
+- ~~**Phone lost notifications and delayed incoming calls.**~~
+  Phone skips removed notifications in the queue. If Bluetooth
+  refuses a lookup, Phone can ask about the next call right away.
+  A reply that already started still has time to finish. Late
+  replies no longer advance another request. A missing app name
+  no longer hides later notifications from the same app. If
+  Messages reconnects while Phone waits for the name, the text
+  appears once. The checks used synthetic Bluetooth packets.
+- ~~**The startup chime could wait forever for the sound output.**~~
+  The output query keeps its deadline even if the sound server
+  sends a few bytes and stops or replies one byte at a time.
+  The missing chime on the CachyOS laptop still needs a check.
+- ~~**Armada could read a whole program to check Agent Screens
+  support.**~~ It now reads 64 KiB at a time and stops once it
+  finds the markers. The check also found a marker that crossed
+  a read boundary in a 64 MiB test file.
+- ~~**Armada kept checking for a missing desktop.**~~ A link at
+  `~/.local/bin` no longer keeps the watcher busy on a host
+  without an Olo version file.
+- ~~**Rex repository addresses.**~~ Rex keeps an explicit port with
+  the host when it checks a clone’s origin. A folder named `2234`
+  cannot stand in for port 2234. The check keeps the complete path,
+  including `@`, and recognizes SSH addresses with brackets around
+  an IPv6 host.
+- ~~**Terminal folders with a trailing space.**~~ When a shell reports
+  its folder in the title and changes the mouse pointer in the same
+  frame, Terminal keeps the space at the end of the folder name. A
+  private test reattached to the tab and distinguished `draft ` from
+  its sibling `draft`.
+
+- ~~**Armada asked for a second Agent Screens installation
+  (PR #295).**~~ In `2fb5c30b7` and `0718879b0`, Armada and the
+  host helper use Olo Desktop’s screen tools when no separate
+  host bundle exists and the tools keep each agent’s screens
+  separate. The desktop handles their updates. A partial bundle
+  still takes priority for repair. A private Fedora guest kept
+  an account screen open across an upgrade. An agent started
+  and stopped its own same-named screen on both versions. The
+  two screens showed different documents. No host bundle appeared.
 
 - ~~**Agent Screens setup on an unsupported host (#126).**~~ Armada
   names the processor when the helper can’t fetch a desktop for it.

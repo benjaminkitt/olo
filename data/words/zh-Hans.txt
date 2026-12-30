@@ -4190,7 +4190,7 @@ Close All
 全部关闭
 
 Close All from {}
-关闭 {} 的所有窗口
+关闭 {} 的所有通知
 
 Close File Manager
 关闭文件管理器
@@ -8896,6 +8896,15 @@ Ignored ({})
 Image
 图像
 
+{} image, {} × {}
+{} 图像，{} × {}
+
+SVG drawing, {} × {}
+SVG 图形，{} × {}
+
+Edited image, {} × {}
+已编辑的图像，{} × {}
+
 Immediately
 立即
 
@@ -12312,6 +12321,9 @@ Looking at both hosts
 
 Looking at its disk…
 正在检查磁盘…
+
+This host uses the Agent Screens tools from Olo Desktop.
+此主机使用 Olo Desktop 提供的智能体屏幕工具。
 
 Looking at the Host’s Screens
 正在查看主机的屏幕
@@ -16582,6 +16594,9 @@ Pinch to zoom
 Pink
 粉红
 
+Pinned
+已固定
+
 Pins
 置顶
 
@@ -18381,6 +18396,9 @@ Rotate Left
 
 Rotate Right
 向右旋转
+
+Rotating…
+正在旋转…
 
 Rotate the tiles
 旋转平铺块
@@ -21645,6 +21663,9 @@ The connection to the host ended first.
 
 The connection to this host ended.
 与此主机的连接已结束。
+
+The connection to the Rex server closed.
+与 Rex 服务器的连接已关闭。
 
 The copy is no longer available. Copy the picture again.
 副本已不可用。请重新复制图片。

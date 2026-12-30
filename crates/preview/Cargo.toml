@@ -22,6 +22,7 @@ olo-sync.workspace = true
 olo-kit = { workspace = true, optional = true }
 # The text in a picture, read for the views' selecting and copying.
 olo-ocr = { workspace = true, optional = true }
+olo-protocol.workspace = true
 smallvec = { version = "1.6", optional = true }
 olo-xdg.workspace = true
 olo-kit-base.workspace = true

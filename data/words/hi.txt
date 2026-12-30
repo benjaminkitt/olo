@@ -4226,7 +4226,7 @@ Close All
 सभी बंद करें
 
 Close All from {}
-{} की सभी विंडो बंद करें
+{} की सभी सूचनाएँ बंद करें
 
 Close File Manager
 फ़ाइल मैनेजर बंद करें
@@ -8964,6 +8964,15 @@ Ignored ({})
 Image
 छवि
 
+{} image, {} × {}
+{} चित्र, {} × {}
+
+SVG drawing, {} × {}
+SVG आरेख, {} × {}
+
+Edited image, {} × {}
+संपादित चित्र, {} × {}
+
 Immediately
 तुरंत
 
@@ -12421,6 +12430,9 @@ Looking at both hosts
 
 Looking at its disk…
 डिस्क देख रहे हैं…
+
+This host uses the Agent Screens tools from Olo Desktop.
+यह होस्ट Olo Desktop के एजेंट स्क्रीन टूल का इस्तेमाल करता है।
 
 Looking at the Host’s Screens
 होस्ट की स्क्रीन देखी जा रही हैं
@@ -16711,6 +16723,9 @@ Pinch to zoom
 Pink
 गुलाबी
 
+Pinned
+पिन की गई
+
 Pins
 पिन
 
@@ -18513,6 +18528,9 @@ Rotate Left
 
 Rotate Right
 दाएँ घुमाएँ
+
+Rotating…
+घुमाया जा रहा है…
 
 Rotate the tiles
 टाइलें घुमाएँ
@@ -21795,6 +21813,9 @@ The connection to the host ended first.
 
 The connection to this host ended.
 इस होस्ट से कनेक्शन समाप्त हो गया।
+
+The connection to the Rex server closed.
+Rex सर्वर से कनेक्शन बंद हो गया।
 
 The copy is no longer available. Copy the picture again.
 कॉपी अब उपलब्ध नहीं है। तस्वीर फिर से कॉपी करें।
