@@ -1568,7 +1568,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         if window.meta().put_back.get() || window.meta().pip.get() || window.meta().launch_place.borrow().is_some() {
             return None;
         }
-        if window.0.toplevel().is_some_and(|t| t.parent().is_some()) || super::groups::is_parentless_alert(window) {
+        if super::groups::placed_as_dialog(window) {
             return None;
         }
         if window.meta().fullscreen.get() || self.is_zoomed(window) || Self::tiled(window).is_some() || self.settings.tiling.app_pin(&window.app_id()).is_some() {
@@ -1626,7 +1626,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         if self.settings.tiling.new_window_place() != olo_protocol::NewWindowPlace::Center {
             return;
         }
-        if window.0.toplevel().is_some_and(|t| t.parent().is_some()) || super::groups::is_parentless_alert(window) || crate::layout::opens_under_pointer(surface) {
+        if super::groups::placed_as_dialog(window) || crate::layout::opens_under_pointer(surface) {
             return;
         }
         if window.meta().fullscreen.get() || self.is_zoomed(window) || Self::tiled(window).is_some() {
@@ -1799,7 +1799,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                 _ => None,
             };
             if self.restore_placement(surface) && !self.hold_for_parent(window) {
-                self.place_alert(window, document.as_ref());
+                self.place_independent_dialog(window, document.as_ref());
                 self.place_first_content_now(surface, window);
             }
         }

@@ -63,12 +63,50 @@ pub(crate) fn screen() -> Option<Screen> {
     DISPLAY.get().map(|d| *d.screen.borrow())
 }
 
-/// Subscribe before checking so unlocking between the two cannot be lost.
-pub(crate) async fn wait_for_desktop() {
-    if let Some(display) = DISPLAY.get() {
-        let mut state = display.screen.subscribe();
-        let _ = state.wait_for(|s| s.visible).await;
+/// A slow host can send its first question after the screen has locked
+/// and unlocked, or after the user has removed the host. Tie both the
+/// pending windows and any late questions to the original attempt.
+pub(crate) struct Attempt {
+    pub(crate) screen: Screen,
+    windows: Mutex<Option<Vec<u64>>>,
+}
+
+pub(crate) struct SigningIn(pub(crate) std::sync::Arc<Attempt>);
+
+impl SigningIn {
+    pub(crate) fn new(screen: Screen) -> Self {
+        Self(std::sync::Arc::new(Attempt { screen, windows: Mutex::new(Some(Vec::new())) }))
     }
+}
+
+impl Drop for SigningIn {
+    fn drop(&mut self) {
+        let ids = self.0.windows.lock().unwrap_or_else(|e| e.into_inner()).take();
+        for id in ids.into_iter().flatten() {
+            dismiss(id);
+        }
+    }
+}
+
+fn present(attempt: Option<&Attempt>, open: impl FnOnce() -> Option<u64>) -> Option<u64> {
+    let Some(attempt) = attempt else { return open() };
+    let mut windows = attempt.windows.lock().unwrap_or_else(|e| e.into_inner());
+    let ids = windows.as_mut()?;
+    // A banner or a completed challenge may already have gone away.
+    if !ids.is_empty() {
+        let shown = DISPLAY.get()?.prompts.lock().unwrap_or_else(|e| e.into_inner());
+        ids.retain(|id| shown.contains_key(id));
+    }
+    let id = open()?;
+    ids.push(id);
+    Some(id)
+}
+
+/// Subscribe before checking so unlocking between the two cannot be lost.
+pub(crate) async fn wait_for_desktop() -> Option<Screen> {
+    let mut state = DISPLAY.get()?.screen.subscribe();
+    let visible = state.wait_for(|s| s.visible).await.ok()?;
+    Some(*visible)
 }
 
 fn words(text: &str) -> Words {
@@ -126,14 +164,17 @@ fn show(stamp: Screen, title: String, message: Words, echo: Option<bool>, reply:
         return None;
     }
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
-    let window = olo_kit::open_window(WindowOptions::alert("Sign In", 480., 160.), move |cx| {
+    // A host can ask while another host's terminal has the keyboard.
+    // Let the user return to that terminal without answering this question.
+    let options = WindowOptions { fixed: true, ..WindowOptions::new("Sign In", 480., 160.).dialog().no_parent() };
+    let window = olo_kit::open_window(options, move |cx| {
         olo_kit::agent::protect(cx, true);
         let open = (message.links.len() == 1).then(|| message.links[0].target.to_string());
         let text = widgets::link_text(cx, "sign-in-instructions");
         text.update(cx, |field, cx| field.set(message, Default::default(), cx));
         cx.subscribe(&text, |view: &mut Login, event: &widgets::LinkTextEvent, cx| {
             let widgets::LinkTextEvent::Go { target, .. } = event;
-            if cx.is_window_active() && screen() == Some(view.stamp) {
+            if view.active(cx) {
                 links::open_with_policy(target, links::Policy::WebOnly);
             }
         });
@@ -153,7 +194,7 @@ fn show(stamp: Screen, title: String, message: Words, echo: Option<bool>, reply:
     Some(id)
 }
 
-pub(crate) fn ask(stamp: Screen, request: AskpassRequest) -> AskpassReply {
+pub(crate) fn ask(stamp: Screen, request: AskpassRequest, attempt: Option<&Attempt>) -> AskpassReply {
     let (title, body, echo) = match request {
         AskpassRequest::Secret { title, prompt, echo } => {
             if prompt.len() > 16 * 1024 || title.len() > 1024 {
@@ -172,18 +213,20 @@ pub(crate) fn ask(stamp: Screen, request: AskpassRequest) -> AskpassReply {
     };
     let (send, receive) = mpsc::channel();
     let cancelled = || if echo.is_some() { AskpassReply::Secret(None) } else { AskpassReply::Confirm(false) };
-    let Some(id) = show(stamp, title, body, echo, Some(send)) else { return cancelled() };
+    let Some(id) = present(attempt, || show(stamp, title, body, echo, Some(send))) else { return cancelled() };
     let response = receive.recv().ok();
     dismiss(id);
-    response.filter(|_| screen() == Some(stamp)).unwrap_or_else(cancelled)
+    let live = attempt.is_none_or(|a| a.windows.lock().unwrap_or_else(|e| e.into_inner()).is_some());
+    response.filter(|_| live && screen() == Some(stamp)).unwrap_or_else(cancelled)
 }
 
-pub(crate) fn login_notice(host: &str, message: &str) -> Option<Box<dyn Send>> {
+pub(crate) fn login_notice(host: &str, message: &str, attempt: Option<&Attempt>) -> Option<Box<dyn Send>> {
     let body = words(message);
     if body.links.is_empty() {
         return None;
     }
-    let id = show(screen()?, host.to_owned(), body, None, None)?;
+    let stamp = attempt.map(|a| a.screen).or_else(screen)?;
+    let id = present(attempt, || show(stamp, host.to_owned(), body, None, None))?;
     Some(Box::new(Notice(id)))
 }
 
@@ -194,8 +237,14 @@ pub(super) fn network_login(title: String, body: &str) {
 }
 
 impl Login {
+    // Closing a window posts to its looper. Ignore input that was already
+    // queued when the connection or the desktop retired the window.
+    fn active(&self, cx: &Cx<Self>) -> bool {
+        cx.is_window_active() && screen() == Some(self.stamp) && DISPLAY.get().is_some_and(|d| d.prompts.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&self.id))
+    }
+
     fn answer(&mut self, cx: &mut Cx<Self>) {
-        if !cx.is_window_active() || screen() != Some(self.stamp) {
+        if !self.active(cx) {
             return;
         }
         if let Some(reply) = self.reply.take() {
@@ -230,7 +279,7 @@ impl View for Login {
         let mut buttons = div().w_full().flex().items_center().gap(px(m::SPACING));
         if let Some(url) = self.open.clone() {
             buttons = buttons.child(Button::new("Open").on_click(cx.listener(move |view: &mut Self, _, cx| {
-                if cx.is_window_active() && screen() == Some(view.stamp) {
+                if view.active(cx) {
                     links::open_with_policy(&url, links::Policy::WebOnly);
                 }
             })));
@@ -271,6 +320,9 @@ mod tests {
         let display = DISPLAY.get_or_init(Display::new);
         display.visible(true);
         let first = screen().unwrap();
+        let prompts = crate::panels::OloAskpass::new(|| {}, || {});
+        let connecting = SigningIn::new(first);
+        let delayed = prompts.during(&connecting);
         let (send, receive) = mpsc::channel();
         let id = show(first, "Host".into(), words("Visit https://example.com/login"), Some(false), Some(send)).unwrap();
         let window = display.prompts.lock().unwrap().get(&id).unwrap().clone();
@@ -288,10 +340,27 @@ mod tests {
                 _ = tokio::task::yield_now() => {}
             }
             display.visible(true);
-            tokio::time::timeout(std::time::Duration::from_secs(5), waiting).await.unwrap();
+            let visible = tokio::time::timeout(std::time::Duration::from_secs(5), waiting).await.unwrap();
+            assert!(visible == screen() && visible != Some(first));
         });
         assert!(available());
         assert!(show(first, "Host".into(), Words::default(), None, None).is_none());
+        // An earlier connection may send its first question after unlock.
+        // A removed address can still have a request in the worker queue.
+        let removed = {
+            let closing = SigningIn::new(screen().unwrap());
+            prompts.during(&closing)
+        };
+        let (done, replies) = mpsc::channel();
+        std::thread::spawn(move || {
+            for login in [delayed, removed] {
+                let _ = done.send(login.confirm_host_key("test.invalid", 22, "fixture", "ssh-ed25519", false));
+            }
+        });
+        for _ in 0..2 {
+            assert_eq!(replies.recv_timeout(std::time::Duration::from_secs(5)), Ok(false));
+        }
+        assert!(display.prompts.lock().unwrap().is_empty());
     }
 
     #[test]

@@ -3320,7 +3320,13 @@ the Book: a worker with progress, a child view, a drawing, a menu.)
   `set_modal`); app_server opens it over its parent before its first
   frame (kept on screen), never groups it into the parent's tabs and
   keeps any child above its parent when the parent is clicked, focused
-  or raised (`wm.rs` `keep_children_above`). `child()`: a window over
+  or raised (`wm.rs` `keep_children_above`). Use `.dialog().no_parent()`
+  for an independent question such as Rex’s **Sign In**. Its
+  `independent-dialog` tag asks app_server to position it once over
+  the active document, or on the current display clear of Deskbar.
+  It stays on this workspace even if the app has a pin elsewhere.
+  Returning to the document gives it the keyboard and can cover the
+  question. Only a modal alert blocks its owner. `child()`: a window over
   the app's window with the keyboard (a chat's Info), never a tab beside
   it. A service's dialog for another program (the screen-sharing picker)
   takes `.foreign_parent(handle)`, the `wayland:HANDLE` that program
@@ -49010,8 +49016,8 @@ what it does today:
   the transport's own word for the socket), so a Rex set to another
   server's socket follows and stops agents there, never the account's
   default.
-- *Put there by the app, by itself* (`olo_rex_client::helper`,
-  `hub::look_after_helper`). The file is
+- *Automatic installation* (`olo_rex_client::helper`,
+  `hub::prepare_helper`). The file is
   `~/.local/share/olo/rex-link/olo-rex-link-ID-MACHINE` in the
   account's own home (MACHINE is the host's `uname -m`: a home shared
   by hosts of two kinds holds one for each; two computers with
@@ -49031,13 +49037,15 @@ what it does today:
   checked whole, asked its version there, moved into place in one
   step, the folder made the account's alone; builds nobody installed
   for a month are removed with it. 589 kB took 1.8 s to the test
-  server. A host of which nothing is known is asked, and given the
-  helper, **before** its connection is made
-  (`hub::helper_before_connecting`), so its first connection already
-  goes through it; the sending is waited for eight seconds
-  (`HELPER_FIRST`) and no longer: on a link too slow for that the
-  connection is made without, and the helper is there for the next
-  (one that stands isn't remade for it). What is known of each host is
+  server. Rex signs in to SSH once. Cancel ends the attempt before
+  Rex checks for the helper or opens any terminal streams. For a new
+  host, `hub::prepare_helper` uses the signed-in connection to check for
+  the helper and copy it if needed. Both steps require the same account
+  and host key. A background check cannot start another SSH login.
+  Removing a host retires its pending questions. Rex waits up to eight
+  seconds (`HELPER_FIRST`) so the first stream can use it. On a slower
+  link, the transfer continues and the next connection can use the
+  helper. What is known of each host is
   kept (`Settings::helper_hosts`: "yes" where a connection went
   through one, "no:BUILD" where this build had none to give), so a
   host that has a helper, or can't have this app's, is connected to at

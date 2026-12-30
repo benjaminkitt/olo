@@ -6,6 +6,30 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### Use Studio while Cove waits
+
+*14:03*
+
+Studio has the keyboard again. Return to Sign In to answer the question or close it to cancel that connection.
+
+![Use Studio while Cove waits](2026-12-30/140303-use-studio-while-cove-waits.png)
+
+### Keep the menu and the host list clear during sign-in
+
+*14:03*
+
+An independent question opens over the workspace. The user switched to Harbor and back without accepting the key from Cove. Reject is the default.
+
+![Keep the menu and the host list clear during sign-in](2026-12-30/140302-keep-the-menu-and-the-host-list-clear-during-sig.png)
+
+### Rex used to block the terminal during sign-in
+
+*14:03*
+
+The workspace stays behind the question when the user tries to return to Studio. Another host is waiting for confirmation on this private desktop.
+
+![Rex used to block the terminal during sign-in](2026-12-30/140302-rex-used-to-block-the-terminal-during-sign-in.png)
+
 ### Quick Look keeps the selection in front
 
 *14:01*

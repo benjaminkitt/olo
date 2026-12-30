@@ -285,8 +285,9 @@ impl WindowOptions {
 
     /// A dialog or alert that names no parent: opened from no window, it
     /// isn't given the window with the keyboard as its parent either.
-    /// An alert of an act whose window has gone opens so, in the middle of
-    /// the screen (app_server's `place_in_display_middle`).
+    /// An independent dialog opens over the app's active document or in
+    /// the middle of the display. It can go behind the document when the
+    /// user returns to it.
     pub fn no_parent(mut self) -> Self {
         self.no_parent = true;
         self
@@ -327,6 +328,9 @@ impl WindowOptions {
         let (w, h) = (w.max(1.0), h.max(1.0));
         let restore = self.restore_key.as_ref().map(|k| format!("restore:{}", k.split_whitespace().collect::<String>()));
         let mut tags: Vec<&str> = [(self.floating, "floating"), (self.under_pointer, "under-pointer")].into_iter().filter_map(|(on, tag)| on.then_some(tag)).collect();
+        if self.dialog == Some(olo_interface::Dialog::Plain) && self.no_parent && self.foreign_parent.is_none() {
+            tags.push("independent-dialog");
+        }
         tags.extend(restore.as_deref());
         let position = self.position_tag();
         tags.extend(position.as_deref());

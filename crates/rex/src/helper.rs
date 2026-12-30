@@ -16,7 +16,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::provision::{Failed, shell_word};
-use crate::ssh::{SshAskpass, SshSessionPool, SshTarget};
+use crate::ssh::{SshAskpass, SshSessionPool, SshTarget, Verified};
 
 /// The helper's folder, under the account's home on the host.
 pub const DIR: &str = ".local/share/olo/rex-link";
@@ -135,10 +135,27 @@ pub async fn ask<'a>(pool: &SshSessionPool, target: &SshTarget, askpass: Option<
     asked(&pool.exec(target, askpass, &asks(id), &mut |_| {}).await.map_err(failed)?, builds)
 }
 
+/// Check the signed-in host without starting another SSH login.
+pub async fn ask_connected<'a>(pool: &SshSessionPool, target: &SshTarget, expected: &Verified, id: &str, builds: &'a [Build]) -> Result<Result<Asked<'a>, String>, Failed> {
+    asked(&pool.put_connected(target, expected, &asks(id), &[]).await.map_err(failed)?, builds)
+}
+
+/// Copy the helper only over a connection to the account and host key
+/// used for [`ask_connected`].
+pub async fn put_connected(pool: &SshSessionPool, target: &SshTarget, expected: &Verified, id: &str, build: &Build) -> Result<Stands, Failed> {
+    let began = Instant::now();
+    let put = pool.put_connected(target, expected, &takes(id, build.bytes.len()), build.bytes).await.map_err(failed)?;
+    installed(put, build, began)
+}
+
 /// Puts `build` on the host as the helper of build `id`.
 pub async fn put(pool: &SshSessionPool, target: &SshTarget, askpass: Option<Arc<dyn SshAskpass>>, id: &str, build: &Build) -> Result<Stands, Failed> {
     let began = Instant::now();
     let put = pool.put(target, askpass, &takes(id, build.bytes.len()), build.bytes).await.map_err(failed)?;
+    installed(put, build, began)
+}
+
+fn installed(put: crate::provision::Ran, build: &Build, began: Instant) -> Result<Stands, Failed> {
     if !put.ok() || put.output.lines().last().map(str::trim) != Some("installed") {
         return Err(format!("the helper couldn't be put on the host ({})", put.output.lines().last().unwrap_or("no answer").trim()).into());
     }

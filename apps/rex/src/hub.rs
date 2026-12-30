@@ -3147,6 +3147,16 @@ pub struct HostHas {
     pub backup: Option<Has>,
 }
 
+/// A saved address owns its background transfer, including time spent
+/// waiting for an SSH channel. Dropping the address cancels that work.
+struct HelperCheck(tokio::task::AbortHandle);
+
+impl Drop for HelperCheck {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
 /// Full live state of one connected (or connecting) Rex host.
 pub struct HostRuntime {
     pub key: String,
@@ -3168,6 +3178,7 @@ pub struct HostRuntime {
     pub client_id: Option<String>,
     pub reconnect_token: Option<String>,
     retry: Option<Arc<tokio::sync::Notify>>,
+    helper_check: Option<HelperCheck>,
     pub server_status: Option<ServerStatus>,
     pub server_version: Option<ServerVersion>,
     pub server_newer: Option<String>,
@@ -3575,6 +3586,12 @@ struct HeldPaneNotice {
 }
 
 impl HostRuntime {
+    fn stop_helper_check(&mut self) {
+        if self.helper_check.take().is_some_and(|check| !check.0.is_finished()) && self.helper == HostHelper::Installing {
+            self.helper = HostHelper::None;
+        }
+    }
+
     fn begin_carry_read(&mut self) -> u64 {
         self.carry_revision = self.carry_revision.wrapping_add(1);
         self.carry_revision
@@ -3648,6 +3665,7 @@ impl HostRuntime {
             client_id: None,
             reconnect_token: None,
             retry: None,
+            helper_check: None,
             server_status: None,
             server_version: None,
             server_newer: None,
@@ -3717,6 +3735,7 @@ impl HostRuntime {
             client_id: None,
             reconnect_token: None,
             retry: None,
+            helper_check: None,
             server_status: None,
             server_version: None,
             server_newer: None,
@@ -4397,7 +4416,10 @@ impl HubRuntime {
                     .hosts
                     .values_mut()
                     .filter_map(|host| {
-                        host.retry = None;
+                        if let Some(retry) = host.retry.take() {
+                            retry.notify_one();
+                        }
+                        host.stop_helper_check();
                         host.control.take()
                     })
                     .collect::<Vec<_>>()
@@ -4448,10 +4470,36 @@ pub struct RexHub {
     inner: Arc<RexHubInner>,
 }
 
+/// A saved host can keep its key while its address changes. Reconnecting
+/// to the same address also starts a new attempt after Disconnect.
+#[derive(Clone)]
+struct ConnectionAttempt {
+    instance: u64,
+    retry: Arc<tokio::sync::Notify>,
+    screen: Option<crate::ui::sign_in::Screen>,
+}
+
+impl ConnectionAttempt {
+    fn current(&self, state: &HubState, key: &str) -> bool {
+        state.hosts.get(key).is_some_and(|h| h.host_instance_id == self.instance && h.retry.as_ref().is_some_and(|r| Arc::ptr_eq(r, &self.retry)))
+    }
+
+    fn allows_helper(&self, state: &HubState, key: &str) -> bool {
+        if !crate::link::carried() || !state.settings.host_helper || !self.current(state, key) {
+            return false;
+        }
+        match state.settings.helper_hosts.get(key).map(String::as_str) {
+            Some("off") => false,
+            Some(word) => word.strip_prefix("no:") != Some(crate::link::ID),
+            None => true,
+        }
+    }
+}
+
 struct RexHubInner {
     state: Arc<Mutex<HubState>>,
     ssh_pool: Arc<SshSessionPool>,
-    askpass: Option<Arc<dyn SshAskpass>>,
+    askpass: Option<Arc<crate::panels::OloAskpass>>,
     notify: Arc<dyn Fn(HubNotice) + Send + Sync>,
     /// Terminals' streams opened beforehand for a host that is being
     /// connected to, by the host's key, with the connection they are
@@ -5624,7 +5672,7 @@ impl RexHub {
     pub fn start(
         settings: Settings,
         active_theme: TerminalTheme,
-        askpass: Option<Arc<dyn SshAskpass>>,
+        askpass: Option<Arc<crate::panels::OloAskpass>>,
         run_approvals: Option<Arc<crate::bridge_run::RunApprovals>>,
         notify: impl Fn(HubNotice) + Send + Sync + 'static,
     ) -> Arc<Self> {
@@ -5674,6 +5722,7 @@ impl RexHub {
                 client_id: None,
                 reconnect_token: None,
                 retry: None,
+                helper_check: None,
                 server_status: None,
                 server_version: None,
                 server_newer: None,
@@ -5746,6 +5795,7 @@ impl RexHub {
                         client_id: None,
                         reconnect_token: None,
                         retry: None,
+                        helper_check: None,
                         server_status: None,
                         server_version: None,
                         server_newer: None,
@@ -6605,6 +6655,7 @@ impl RexHub {
             client_id: None,
             reconnect_token: None,
             retry: None,
+            helper_check: None,
             server_status: None,
             server_version: None,
             server_newer: None,
@@ -7030,6 +7081,7 @@ impl RexHub {
                     client_id: None,
                     reconnect_token: None,
                     retry: None,
+                    helper_check: None,
                     server_status: None,
                     server_version: None,
                     server_newer: None,
@@ -7231,6 +7283,7 @@ impl RexHub {
             if let Some(retry) = host.retry.take() {
                 retry.notify_one();
             }
+            host.stop_helper_check();
             if let Some(ctrl) = host.control.take() {
                 ctrl.close();
             }
@@ -7443,6 +7496,11 @@ impl RexHub {
     pub fn set_host_helper(&self, on: bool) {
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         st.settings.host_helper = on;
+        if !on {
+            for host in st.hosts.values_mut() {
+                host.stop_helper_check();
+            }
+        }
         crate::vault::hosts_changed();
         st.settings.save();
         self.inner.ssh_pool.set_helper((on && crate::link::carried()).then_some(crate::link::ID));
@@ -7514,7 +7572,7 @@ impl RexHub {
     /// `root_by` says (a `root@` login with keys, `root_key` the one the
     /// person chose; or sudo over the account's connection).
     pub fn over_ssh(&self, target: olo_rex_client::SshTarget, root_key: Option<String>, root_by: olo_rex_client::provision::RootBy) -> olo_rex_client::provision::OverSsh {
-        olo_rex_client::provision::OverSsh { pool: self.inner.ssh_pool.clone(), target, root_key, root_by, askpass: self.inner.askpass.clone() }
+        olo_rex_client::provision::OverSsh { pool: self.inner.ssh_pool.clone(), target, root_key, root_by, askpass: self.inner.askpass() }
     }
 
     /// Lets the SSH connection to `target` go (root's, when its work is
@@ -9295,12 +9353,17 @@ impl RexHub {
                 }
             };
             let script = |script: &str| format!("sh -c {}", shell_quote(script));
+            let changed = || Err(olo_kit::words::tr("This host is no longer saved.").to_string());
             let result = match (thing, op) {
-                (HostThing::Helper, HostOp::Install | HostOp::Update) => {
+                (HostThing::Helper, HostOp::Install | HostOp::Update) => 'install: {
                     let helper_lock = crate::files_sock::helper_host_lock(&host_key);
                     let _helper_guard = helper_lock.lock().await;
-                    inner.helper_kept_off(&host_key, false);
-                    if let Some(host) = inner.state.lock().unwrap_or_else(|e| e.into_inner()).hosts.get_mut(&host_key) {
+                    if inner.helper_kept_off(&host_key, inst_id, false).is_none() {
+                        break 'install changed();
+                    }
+                    {
+                        let mut st = inner.state.lock().unwrap_or_else(|e| e.into_inner());
+                        let Some(host) = st.hosts.get_mut(&host_key).filter(|h| h.host_instance_id == inst_id) else { break 'install changed() };
                         host.helper_sync_err = None;
                         if host.helper != HostHelper::Used {
                             host.helper = HostHelper::Installing;
@@ -9313,18 +9376,17 @@ impl RexHub {
                         Err(failed) => Err(failed.to_string()),
                         Ok(_) => Ok(()),
                     };
-                    inner.helper_stands(&host_key, inst_id, stands, false);
+                    inner.helper_stands(&host_key, inst_id, stands, None, false);
                     said
                 }
-                (HostThing::Helper, HostOp::Remove) => {
+                (HostThing::Helper, HostOp::Remove) => 'remove: {
                     let helper_lock = crate::files_sock::helper_host_lock(&host_key);
                     let _helper_guard = helper_lock.lock().await;
-                    let was_off = inner.state.lock().unwrap_or_else(|e| e.into_inner()).settings.helper_hosts.get(&host_key).map(String::as_str) == Some("off");
-                    // Publish opt-out and clear readiness BEFORE running REMOVE
-                    // so concurrent files_sock preparations see DisabledForHost
-                    // immediately and cannot reinstall after REMOVE runs.
-                    inner.helper_kept_off(&host_key, true);
-                    if let Some(host) = inner.state.lock().unwrap_or_else(|e| e.into_inner()).hosts.get_mut(&host_key) {
+                    // Prevent a queued file request from reinstalling the helper.
+                    let Some(was_off) = inner.helper_kept_off(&host_key, inst_id, true) else { break 'remove changed() };
+                    {
+                        let mut st = inner.state.lock().unwrap_or_else(|e| e.into_inner());
+                        let Some(host) = st.hosts.get_mut(&host_key).filter(|h| h.host_instance_id == inst_id) else { break 'remove changed() };
                         host.helper_current = None;
                         host.helper_sync_err = None;
                     }
@@ -9333,13 +9395,14 @@ impl RexHub {
                         // (A connection that goes through it goes on
                         // through it: said so while it does.)
                         if let Some(host) = inner.state.lock().unwrap_or_else(|e| e.into_inner()).hosts.get_mut(&host_key)
+                            && host.host_instance_id == inst_id
                             && host.helper != HostHelper::Used
                         {
                             host.helper = HostHelper::None;
                         }
                         inner.screens_service.wake_host_follower(&inner.rt_handle, &host_key, inst_id);
                     } else if !was_off {
-                        inner.helper_kept_off(&host_key, false);
+                        let _ = inner.helper_kept_off(&host_key, inst_id, false);
                     }
                     ran
                 }
@@ -9365,27 +9428,37 @@ impl RexHub {
                 // (The host's helper puts Olo there, from Olo's release,
                 // and says how far it is, a line a step: each heard, and
                 // kept for the window.)
-                (HostThing::Screens, HostOp::Install | HostOp::Update) => {
+                (HostThing::Screens, HostOp::Install | HostOp::Update) => 'screens: {
                     use crate::host_screens::{Heard, Installing, helper_script};
                     let mut heard = Installing::default();
                     let (mut error, mut held) = (None, None);
                     let doing = |words: Option<(String, f32)>| {
-                        if let Some(host) = inner.state.lock().unwrap_or_else(|e| e.into_inner()).hosts.get_mut(&host_key) {
+                        if let Some(host) = inner.state.lock().unwrap_or_else(|e| e.into_inner()).hosts.get_mut(&host_key).filter(|h| h.host_instance_id == inst_id) {
                             host.screens_doing = words;
                         }
                         (inner.notify)(HubNotice::StateChanged);
                     };
-                    // (A host whose helper is from before it had screens,
-                    // or has none: this Olo's put there first, as the
-                    // Rex tab's own Install puts it. One click, not a
-                    // line that sends the person to another tab: a
-                    // reviewer's.)
-                    let helper_there = inner.state.lock().unwrap_or_else(|e| e.into_inner()).hosts.get(&host_key).and_then(|h| h.screens.as_ref().map(|s| s.helper));
-                    if helper_there == Some(false) && crate::link::carried() {
-                        doing(Some((olo_kit::words::tr("Installing the typing helper").to_string(), 0.0)));
-                        inner.helper_kept_off(&host_key, false);
-                        let stands = olo_rex_client::helper::ensure(&pool, &target, askpass.clone(), crate::link::ID, &crate::link::BUILDS).await;
-                        inner.helper_stands(&host_key, inst_id, stands, false);
+                    // Install a missing helper before Agent Screens. Another
+                    // operation may have installed it while this one waited.
+                    if crate::link::carried() {
+                        let helper_lock = crate::files_sock::helper_host_lock(&host_key);
+                        let _guard = helper_lock.lock().await;
+                        let needs_helper = {
+                            let st = inner.state.lock().unwrap_or_else(|e| e.into_inner());
+                            let Some(host) = st.hosts.get(&host_key).filter(|h| h.host_instance_id == inst_id) else { break 'screens changed() };
+                            host.helper_current != Some(true) && host.screens.as_ref().is_some_and(|screens| !screens.helper)
+                        };
+                        if needs_helper {
+                            if inner.helper_kept_off(&host_key, inst_id, false).is_none() {
+                                break 'screens changed();
+                            }
+                            doing(Some((olo_kit::words::tr("Installing the typing helper").to_string(), 0.0)));
+                            let stands = olo_rex_client::helper::ensure(&pool, &target, askpass.clone(), crate::link::ID, &crate::link::BUILDS).await;
+                            inner.helper_stands(&host_key, inst_id, stands, None, false);
+                        }
+                    }
+                    if !inner.has_host_instance(&host_key, inst_id) {
+                        break 'screens changed();
                     }
                     doing(Some((olo_kit::words::tr("Checking for Olo releases").to_string(), 0.0)));
                     let ran = pool
@@ -9411,7 +9484,7 @@ impl RexHub {
                 }
                 (HostThing::Screens, HostOp::Remove) => run(script(&crate::host_screens::helper_script("remove"))).await.map_err(|said| crate::host_screens::why_not_removed(&said)),
             };
-            if thing != HostThing::Helper && thing != HostThing::Pool {
+            if thing != HostThing::Helper && thing != HostThing::Pool && inner.has_host_instance(&host_key, inst_id) {
                 inner.ask_what_the_host_has(&host_key, inst_id, &pool, &target, askpass, false).await;
             }
             inner.screens_putting.lock().unwrap_or_else(|e| e.into_inner()).remove(&host_key);
@@ -10118,11 +10191,9 @@ impl RexHubInner {
     /// helper_hosts`): `Some(true)` it has one, `Some(false)` this
     /// build of the app has none to give it, `None` nothing is known
     /// (it is asked before its next connection).
-    fn helper_known(&self, host_key: &str, known: Option<bool>) {
-        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        // Never overwrite an explicit per-host opt-out ("off") with a stale "yes"
-        // from an in-flight automatic helper check.
-        if known == Some(true) && st.settings.helper_hosts.get(host_key).is_some_and(|w| w == "off") {
+    fn helper_known(st: &mut HubState, host_key: &str, known: Option<bool>) {
+        // Only an explicit Install can undo Remove.
+        if st.settings.helper_hosts.get(host_key).is_some_and(|w| w == "off") {
             return;
         }
         let word = known.map(|has| if has { "yes".to_owned() } else { format!("no:{}", crate::link::ID) });
@@ -10138,8 +10209,11 @@ impl RexHubInner {
     /// The helper was taken off a host here (the Host window), and
     /// isn't to be put back by itself (`off`); or it is asked for
     /// there again.
-    fn helper_kept_off(&self, host_key: &str, off: bool) {
+    fn helper_kept_off(&self, host_key: &str, instance: u64, off: bool) -> Option<bool> {
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if !st.has_host_instance(host_key, instance) {
+            return None;
+        }
         let is = st.settings.helper_hosts.get(host_key).is_some_and(|word| word == "off");
         if off != is {
             crate::vault::hosts_changed();
@@ -10150,128 +10224,130 @@ impl RexHubInner {
             }
             st.settings.save();
         }
+        Some(is)
     }
 
-    /// How the helper came to stand on a host, taken note of: the
-    /// host's tip, what is kept of it, and where it was put there now,
-    /// the status bar's word (something of Olo's now lies on the
-    /// person's host: said, once, as it happens). `in_use`: the
-    /// connection about to be made goes through it.
-    fn helper_stands(&self, host_key: &str, expected_inst_id: u64, stands: Result<olo_rex_client::helper::Stands, olo_rex_client::provision::Failed>, in_use: bool) {
+    /// Keep the answer, its host label and the saved helper setting on
+    /// the same host. A removed record can return under the same key.
+    fn helper_stands(
+        &self,
+        host_key: &str,
+        expected_inst_id: u64,
+        stands: Result<olo_rex_client::helper::Stands, olo_rex_client::provision::Failed>,
+        automatic: Option<&ConnectionAttempt>,
+        in_use: bool,
+    ) {
         use olo_rex_client::helper::Stands;
-        let newly_installed = matches!(stands, Ok(Stands::Installed { .. }));
-        let already_there = matches!(stands, Ok(Stands::Already));
-        let (helper, current, sync_err) = match stands {
-            Ok(Stands::Already) => {
-                tracing::info!("rex: Olo's helper is on host {host_key} already");
-                self.helper_known(host_key, Some(true));
-                (HostHelper::Ready, Some(true), None)
-            }
+        let installed = matches!(stands, Ok(Stands::Installed { .. }));
+        let already = matches!(stands, Ok(Stands::Already));
+        let (helper, current, sync_err, known) = match stands {
+            Ok(Stands::Already) => (HostHelper::Ready, Some(true), None, Some(true)),
             Ok(Stands::Installed { bytes, took }) => {
                 tracing::info!("rex: Olo's helper put on host {host_key}: {bytes} bytes in {} ms", took.as_millis());
-                self.helper_known(host_key, Some(true));
-                let label = self.state.lock().unwrap_or_else(|e| e.into_inner()).hosts.get(host_key).map(|h| h.label.clone()).unwrap_or_default();
-                let said = if in_use {
-                    olo_kit::tr!("Olo’s typing helper was added to your account on “{}”.", label)
-                } else {
-                    olo_kit::tr!("Olo’s typing helper was added to your account on “{}” and will be used the next time you connect.", label)
-                };
-                (self.notify)(HubNotice::Said(said.to_string()));
-                (HostHelper::Ready, Some(true), None)
+                (HostHelper::Ready, Some(true), None, Some(true))
             }
             Ok(Stands::NoBuild(kind)) => {
                 tracing::info!("rex: no helper is carried for host {host_key} ({kind})");
-                self.helper_known(host_key, Some(false));
-                (HostHelper::Without(olo_kit::tr!("there isn’t one for {}", kind).to_string()), None, None)
+                (HostHelper::Without(olo_kit::tr!("there isn’t one for {}", kind).to_string()), None, None, Some(false))
             }
             Err(e) => {
                 tracing::warn!("rex: Olo's helper couldn't be put on host {host_key}: {e}");
                 let why = e.to_string();
-                (HostHelper::Without(why.clone()), Some(false), Some(why))
+                (HostHelper::Without(why.clone()), Some(false), Some(why), None)
             }
         };
-        let matched = {
+        let label = {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(host) = st.hosts.get_mut(host_key).filter(|h| expected_inst_id == 0 || h.host_instance_id == expected_inst_id) {
-                if host.helper == HostHelper::Used {
-                    host.helper_current = current;
-                    host.helper_sync_err = sync_err;
-                } else {
-                    host.helper = helper;
-                    host.helper_current = if current == Some(true) { Some(true) } else { None };
-                    host.helper_sync_err = None;
-                }
-                Some(host.host_instance_id)
+            if !st.has_host_instance(host_key, expected_inst_id) || automatic.is_some_and(|a| !a.allows_helper(&st, host_key)) {
+                return;
+            }
+            if known.is_some() {
+                Self::helper_known(&mut st, host_key, known);
+            }
+            let Some(host) = st.hosts.get_mut(host_key) else { return };
+            if host.helper == HostHelper::Used {
+                host.helper_current = current;
+                host.helper_sync_err = sync_err;
             } else {
-                None
+                host.helper = helper;
+                host.helper_current = current.filter(|ok| *ok);
+                host.helper_sync_err = None;
             }
+            installed.then(|| host.label.clone())
         };
-        if let Some(inst_id) = matched {
-            crate::vault::hosts_changed();
-            if newly_installed {
-                self.screens_service.wake_host_follower(&self.rt_handle, host_key, inst_id);
-            } else if already_there {
-                self.screens_service.wake_host_if_parked(&self.rt_handle, host_key, inst_id);
-            }
+        crate::vault::hosts_changed();
+        if let Some(label) = label {
+            let said = if in_use {
+                olo_kit::tr!("Olo’s typing helper was added to your account on “{}”.", label)
+            } else {
+                olo_kit::tr!("Olo’s typing helper was added to your account on “{}” and will be used the next time you connect.", label)
+            };
+            (self.notify)(HubNotice::Said(said.to_string()));
+            self.screens_service.wake_host_follower(&self.rt_handle, host_key, expected_inst_id);
+        } else if already {
+            self.screens_service.wake_host_if_parked(&self.rt_handle, host_key, expected_inst_id);
         }
         (self.notify)(HubNotice::StateChanged);
     }
 
-    /// A host of which nothing is known gets the helper **before** its
-    /// connection is made, so its first connection already goes
-    /// through it: asked (which makes the SSH connection, with
-    /// whatever that asks of the person), and where it has none, given
-    /// it. The sending is waited for [`HELPER_FIRST`] and no longer: on
-    /// a link too slow for that the connection is made without, and
-    /// the helper is there for the next. Whether the app's build is on
-    /// the host now (nothing more is to be asked after connecting).
-    ///
-    /// Only where nothing is known: a host that has a helper (any
-    /// build: `ssh::dial_command` runs what is there) or can't have
-    /// this app's is connected to at once, as before.
-    async fn helper_before_connecting(self: &Arc<Self>, host_key: &str, endpoint: &RexEndpoint) -> bool {
-        use olo_rex_client::helper::{Asked, Stands, ask, put};
-        let RexEndpoint::Ssh { target, pool, askpass } = endpoint else { return false };
-        let inst_id = {
-            let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            // (Or it was taken off this host here: not put back by itself.)
-            let known = st.settings.helper_hosts.get(host_key).is_some_and(|word| word == "yes" || word == "off" || word.strip_prefix("no:") == Some(crate::link::ID));
-            if !crate::link::carried() || !st.settings.host_helper || known {
+    /// A new host gets up to [`HELPER_FIRST`] to prepare its first stream.
+    /// A known host can use its current helper while we check for updates.
+    /// Both paths share the same host lock as Install, Remove and Files.
+    async fn prepare_helper(self: &Arc<Self>, key: &str, endpoint: &RexEndpoint, connection: &ConnectionAttempt, first: bool) -> bool {
+        use olo_rex_client::helper::{Asked, Stands, ask_connected, put_connected};
+        let RexEndpoint::Ssh { target, pool, .. } = endpoint else { return false };
+        let Some(identity) = pool.verified(target) else { return false };
+        let deadline = tokio::time::Instant::now() + HELPER_FIRST;
+        let task = {
+            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if !connection.allows_helper(&st, key) || (first && st.settings.helper_hosts.get(key).is_some_and(|word| word == "yes")) {
                 return false;
             }
-            st.hosts.get(host_key).map_or(0, |h| h.host_instance_id)
+            let Some(host) = st.hosts.get_mut(key) else { return false };
+            host.stop_helper_check();
+            let (hub, name, request, pool, target) = (self.clone(), key.to_owned(), connection.clone(), pool.clone(), target.clone());
+            let task = tokio::spawn(async move {
+                let lock = crate::files_sock::helper_host_lock(&name);
+                let _guard = lock.lock().await;
+                if !request.allows_helper(&hub.state.lock().unwrap_or_else(|e| e.into_inner()), &name) {
+                    return false;
+                }
+                let result = match ask_connected(&pool, &target, &identity, crate::link::ID, &crate::link::BUILDS).await {
+                    Ok(Ok(Asked::Here)) => Ok(Stands::Already),
+                    Ok(Err(kind)) => Ok(Stands::NoBuild(kind)),
+                    Err(error) => Err(error),
+                    Ok(Ok(Asked::Needs(build) | Asked::Outdated(build))) => {
+                        // Recheck permission after the probe. A connection that
+                        // started with an older helper may now be using it.
+                        {
+                            let mut st = hub.state.lock().unwrap_or_else(|e| e.into_inner());
+                            if !request.allows_helper(&st, &name) {
+                                return false;
+                            }
+                            if let Some(host) = st.hosts.get_mut(&name).filter(|h| h.helper != HostHelper::Used) {
+                                host.helper = HostHelper::Installing;
+                            }
+                        }
+                        (hub.notify)(HubNotice::StateChanged);
+                        put_connected(&pool, &target, &identity, crate::link::ID, build).await
+                    }
+                };
+                let ready = result.is_ok();
+                let in_use = first && tokio::time::Instant::now() < deadline;
+                hub.helper_stands(&name, request.instance, result, Some(&request), in_use);
+                ready
+            });
+            host.helper_check = Some(HelperCheck(task.abort_handle()));
+            task
         };
-        let build = match ask(pool, target, askpass.clone(), crate::link::ID, &crate::link::BUILDS).await {
-            Ok(Ok(Asked::Here)) => {
-                self.helper_stands(host_key, inst_id, Ok(Stands::Already), true);
-                return true;
-            }
-            Ok(Ok(Asked::Needs(build) | Asked::Outdated(build))) => build,
-            Ok(Err(kind)) => {
-                self.helper_stands(host_key, inst_id, Ok(Stands::NoBuild(kind)), true);
-                return true;
-            }
-            // (Why it can't be reached is the connection's to say.)
-            Err(_) => return false,
-        };
-        let (pool, target, askpass) = (pool.clone(), target.clone(), askpass.clone());
-        let mut sending = tokio::spawn(async move { put(&pool, &target, askpass, crate::link::ID, build).await });
-        match tokio::time::timeout(HELPER_FIRST, &mut sending).await {
-            Ok(done) => {
-                let done = done.unwrap_or_else(|e| Err(e.to_string().into()));
-                let there = done.is_ok();
-                self.helper_stands(host_key, inst_id, done, true);
-                there
-            }
-            Err(_) => {
-                let (hub, host_key) = (self.clone(), host_key.to_owned());
-                tokio::spawn(async move {
-                    let done = sending.await.unwrap_or_else(|e| Err(e.to_string().into()));
-                    hub.helper_stands(&host_key, inst_id, done, false);
-                });
-                // (It is on its way: not to be asked for again meanwhile.)
-                true
-            }
+        // Dropping the join handle on timeout leaves the transfer running.
+        // Disconnect, a new attempt or disabling the helper cancels it.
+        if !first {
+            return true;
+        }
+        match tokio::time::timeout_at(deadline, task).await {
+            Ok(done) => done.unwrap_or(false),
+            Err(_) => true,
         }
     }
 
@@ -10938,54 +11014,6 @@ impl RexHubInner {
         if changed {
             (self.notify)(HubNotice::StateChanged);
         }
-    }
-
-    /// A host reached over SSH is seen to have the helper the app
-    /// carries (where the setting has it and one is carried for such a
-    /// host): asked, and where it hasn't, given it, off the
-    /// connection's own path. A connection that went straight to the
-    /// server uses it from the host's next connection; one that went
-    /// through an older build of the helper goes on through that.
-    /// Nothing is asked of the person: it is one file in the account's
-    /// own home that does nothing until the app runs it
-    /// (`olo_rex_client::helper`).
-    fn look_after_helper(self: &Arc<Self>, host_key: &str, endpoint: &RexEndpoint) {
-        let RexEndpoint::Ssh { target, pool, askpass } = endpoint else { return };
-        let inst_id = {
-            let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            let cant = st.settings.helper_hosts.get(host_key).is_some_and(|word| word == "off" || word.strip_prefix("no:") == Some(crate::link::ID));
-            if !crate::link::carried() || !st.settings.host_helper || cant {
-                return;
-            }
-            st.hosts.get(host_key).map_or(0, |h| h.host_instance_id)
-        };
-        let (target, pool, askpass) = (target.clone(), pool.clone(), askpass.clone());
-        let (hub, host_key) = (self.clone(), host_key.to_owned());
-        if let Some(host) = self.state.lock().unwrap_or_else(|e| e.into_inner()).hosts.get_mut(&host_key).filter(|h| h.host_instance_id == inst_id && h.helper != HostHelper::Used) {
-            host.helper = HostHelper::Installing;
-        }
-        tokio::spawn(async move {
-            let host_lock = crate::files_sock::helper_host_lock(&host_key);
-            let _guard = host_lock.lock().await;
-            let allowed = {
-                let st = hub.state.lock().unwrap_or_else(|e| e.into_inner());
-                let cant = st.settings.helper_hosts.get(&host_key).is_some_and(|word| word == "off" || word.strip_prefix("no:") == Some(crate::link::ID));
-                crate::link::carried() && st.settings.host_helper && !cant
-            };
-            if !allowed {
-                return;
-            }
-            let stands = olo_rex_client::helper::ensure(&pool, &target, askpass, crate::link::ID, &crate::link::BUILDS).await;
-            let still_allowed = {
-                let st = hub.state.lock().unwrap_or_else(|e| e.into_inner());
-                let cant = st.settings.helper_hosts.get(&host_key).is_some_and(|word| word == "off");
-                st.settings.host_helper && !cant
-            };
-            if !still_allowed {
-                return;
-            }
-            hub.helper_stands(&host_key, inst_id, stands, false);
-        });
     }
 
     /// What was typed up to `seq` in a terminal leaves for the host
@@ -12848,6 +12876,10 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
         }
     }
 
+    fn askpass(&self) -> Option<Arc<dyn SshAskpass>> {
+        self.askpass.as_ref().map(|ui| ui.clone() as Arc<dyn SshAskpass>)
+    }
+
     async fn run_host_connection(self: Arc<Self>, host_key: String, retry: Arc<tokio::sync::Notify>, preferred: Option<(String, String)>) {
         let expected_host = preferred.as_ref().map(|(_, id)| id.as_str());
         let mut attempt = 0u32;
@@ -12899,9 +12931,8 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
                 tokio::select! {
                     biased;
                     _ = retry.notified() => continue,
-                    _ = crate::ui::sign_in::wait_for_desktop() => {}
+                    visible = crate::ui::sign_in::wait_for_desktop() => visible,
                 }
-                crate::ui::sign_in::screen()
             } else {
                 None
             };
@@ -12972,20 +13003,13 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
             };
             network_moved(&mut pool_net);
 
-            // (A host nothing is known of: its helper first, so this
-            // connection goes through it.)
-            let helper_seen = expected_host.is_none() && self.helper_before_connecting(&host_key, &endpoint).await;
-            // (And looked at again after it: a network that changed while
-            // the helper was being put there, over the old one's SSH, would
-            // have this attempt reach the host on the old one's too, and
-            // wait through its time-outs: Astra R2 #8.)
-            network_moved(&mut pool_net);
-
             // (Connecting in as few round trips of the link as it takes,
             // HACKING, Rex, "Connecting in fewer round trips": nine
             // passed before a terminal's first screen came, one after
             // another, and over SSH more.)
-            let terminals_known = terminals_of(&self.state.lock().unwrap_or_else(|e| e.into_inner()).blocks, &host_key).max(panes_at_loss);
+            let connection = ConnectionAttempt { instance: host_inst_id, retry: retry.clone(), screen };
+            let login = screen.map(crate::ui::sign_in::SigningIn::new);
+            let mut helper_seen = false;
             let mut agent_issue = None;
             let connected = async {
                 // Resolve once before opening any speculative data streams.
@@ -12994,21 +13018,24 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
                     RexEndpoint::Local { autostart } => RexEndpoint::Unix(olo_rex_client::discover_or_start_local_socket(*autostart).await?),
                     ep => ep.clone(),
                 };
-                // The host is reached first (over SSH: signed in to):
-                // from here its streams are opened side by side. (Not
-                // before: a host that can't be reached, or whose key
-                // the person doesn't trust, would be tried, and asked
-                // about, once for each.)
-                if let RexEndpoint::Ssh { target, pool, askpass } = &endpoint
-                    && target.agent_socket.is_some()
-                    && crate::alternate::profile().is_some()
+                // Keep the scoped prompt until the control handshake has
+                // completed. Long-lived, user-requested actions use the
+                // original endpoint after startup.
+                let mut opening = endpoint.clone();
+                if let RexEndpoint::Ssh { askpass: ui @ Some(_), .. } = &mut opening
+                    && let (Some(login), Some(provider)) = (&login, &self.askpass)
                 {
-                    if let Err((error, issue)) = pool.reach_with_agent_issue(target, askpass.clone()).await {
-                        agent_issue = issue;
-                        return Err(error);
-                    }
-                } else {
-                    endpoint.reach().await?;
+                    *ui = Some(provider.during(login));
+                }
+                // A refusal ends this attempt. Checking the optional helper
+                // first used to swallow Cancel and ask the same question twice.
+                routes::reach(&opening, &mut agent_issue).await?;
+                if expected_host.is_none() && matches!(endpoint, RexEndpoint::Ssh { .. }) {
+                    helper_seen = self.prepare_helper(&host_key, &endpoint, &connection, true).await;
+                    // The network or SSH session may have changed during the
+                    // transfer. Sign in again before opening parallel streams.
+                    network_moved(&mut pool_net);
+                    routes::reach(&opening, &mut agent_issue).await?;
                 }
                 let verified_ssh = match &endpoint {
                     RexEndpoint::Ssh { target, pool, .. } => pool.verified(target),
@@ -13018,9 +13045,15 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
                 // while the control connection is made and the
                 // sessions asked for.
                 let delayed = expected_host.is_some() || endpoint.account().is_some() || matches!(&endpoint, RexEndpoint::Via(_));
+                let terminals_known = terminals_of(&self.state.lock().unwrap_or_else(|e| e.into_inner()).blocks, &host_key).max(panes_at_loss);
                 let spares: Vec<Spare> = (0..if delayed { 0 } else { terminals_known.clamp(1, MOST_SPARES) })
                     .map(|_| {
-                        let ep = endpoint.clone();
+                        let mut ep = endpoint.clone();
+                        if screen.is_some()
+                            && let RexEndpoint::Ssh { askpass, .. } = &mut ep
+                        {
+                            *askpass = None;
+                        }
                         tokio::spawn(async move { open_terminal_stream(&ep).await })
                     })
                     .collect();
@@ -13037,7 +13070,7 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
                 let mut sock: Option<PathBuf> = None;
                 if endpoint.takes_a_flight() && expected_host.is_none() {
                     let asked = vec![("session.bootstrap", Some(ControlClient::bootstrap_request("all", None, None, &[])?)), ("server.status", None), ("server.version", None), ("hosts.list", None)];
-                    let (stream, host_hdr, on) = endpoint.connect_control_stream_on().await?;
+                    let (stream, host_hdr, on) = opening.connect_control_stream_on().await?;
                     match ControlClient::connect_asking(stream, &host_hdr, olo_rex_client::ClientIdentity::olo_rex(label.clone()), reconnect_token.as_deref(), asked).await {
                         Ok(connected) => {
                             // (Which socket it is: a helper Rex runs here is told.)
@@ -13050,7 +13083,7 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
                 let (ctrl, events, early) = match flown {
                     Some((ctrl, events, answers)) => (ctrl, events, Some(answers)),
                     None => {
-                        let (stream, host_hdr, on) = endpoint.connect_control_stream_on().await?;
+                        let (stream, host_hdr, on) = opening.connect_control_stream_on().await?;
                         sock = on;
                         let (ctrl, events) = ControlClient::connect_as(stream, &host_hdr, olo_rex_client::ClientIdentity::olo_rex(label), reconnect_token.as_deref(), endpoint.account()).await?;
                         (ctrl, events, None)
@@ -13106,8 +13139,9 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
                 let token = ctrl.reconnect_token().map(str::to_owned);
                 let (status, version, hosts_resp, km_resp, boot) = (status.ok(), version.ok().map(|r| r.payload), hosts_resp.ok().map(|r| r.payload), km_resp.ok(), boot?);
                 Ok::<_, olo_rex_client::RexError>((ctrl, events, client_id, token, status, version, hosts_resp, km_resp, boot, spares, verified_ssh, sock, endpoint))
-            }
-            .await;
+            };
+            let connected = connection.until_retired(&self, &host_key, connected).await;
+            drop(login);
             match connected {
                 Ok((ctrl, mut events, client_id, token, status, version, hosts_resp, km_resp, boot, spares, verified_ssh, sock, transport)) => {
                     let configured = endpoint;
@@ -13392,15 +13426,18 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
                     // (What is kept of the helper there follows what this
                     // connection found: gone from a host that had one, it
                     // is asked for before the next.)
-                    if matches!(endpoint, RexEndpoint::Ssh { .. }) && self.state.lock().unwrap_or_else(|e| e.into_inner()).settings.host_helper {
-                        if ctrl.keeps_typing_in_order() {
-                            self.helper_known(&host_key, Some(true));
-                        } else if self.state.lock().unwrap_or_else(|e| e.into_inner()).settings.helper_hosts.get(&host_key).is_some_and(|word| word == "yes") {
-                            self.helper_known(&host_key, None);
+                    if matches!(endpoint, RexEndpoint::Ssh { .. }) {
+                        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                        if connection.current(&st, &host_key) && st.settings.host_helper {
+                            if ctrl.keeps_typing_in_order() {
+                                Self::helper_known(&mut st, &host_key, Some(true));
+                            } else if st.settings.helper_hosts.get(&host_key).is_some_and(|word| word == "yes") {
+                                Self::helper_known(&mut st, &host_key, None);
+                            }
                         }
                     }
                     if !helper_seen {
-                        self.look_after_helper(&host_key, &endpoint);
+                        self.prepare_helper(&host_key, &endpoint, &connection, false).await;
                     }
                     self.look_at_what_the_host_has(&host_key, host_inst_id, &endpoint);
                     // (And what its panes had on, kept there.)
@@ -13511,6 +13548,7 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
                             }
                             h.clear_protocol();
                             h.sessions.clear();
+                            h.stop_helper_check();
                             h.pending_focus.clear();
                             h.pending_placements.clear();
                             h.pending_creates.clear();
@@ -13575,6 +13613,7 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
                         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
                         if let Some(h) = st.hosts.get_mut(&host_key).filter(|h| h.host_instance_id == host_inst_id && h.retry.as_ref().is_some_and(|r| Arc::ptr_eq(r, &retry))) {
                             h.clear_protocol();
+                            h.stop_helper_check();
                             h.control = None;
                             h.verified_ssh = None;
                             h.input_tx = None;

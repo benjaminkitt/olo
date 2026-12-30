@@ -549,6 +549,13 @@ host before choosing **Hosts ▸ Set Up This Host’s Account…**.
 **View ▸ Host Tools** opens the tools in this OTalk profile. The
 separate Rex client can stay closed.
 
+While one host waits for **Sign In**, you can switch to another
+host and keep working. Return to the sign-in window to answer.
+Closing it cancels that request. Removing the host or changing its
+address closes the question. Locking the screen discards any answer
+still in the window. If Rex still needs to sign in, it asks again
+after you unlock.
+
 Choose **Secrets Vault** beside or below **Add Host…**. Rex opens
 one vault window for the profile. Press Ctrl+Tab to switch between
 Entries, Access, Host Sync and History. In a small window a menu

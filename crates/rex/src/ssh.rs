@@ -2603,9 +2603,22 @@ impl SshSessionPool {
     /// each 20 kB: a command that stops reading, or a link that stops,
     /// isn't waited for longer.
     pub async fn put(&self, target: &SshTarget, askpass: Option<Arc<dyn SshAskpass>>, command: &str, input: &[u8]) -> Result<crate::provision::Ran, RexError> {
+        self.put_inner(target, askpass, None, command, input).await
+    }
+
+    /// A background transfer may use the signed-in account but cannot
+    /// start a login, even if the server runs out of session channels.
+    pub(crate) async fn put_connected(&self, target: &SshTarget, expected: &Verified, command: &str, input: &[u8]) -> Result<crate::provision::Ran, RexError> {
+        self.put_inner(target, None, Some(expected), command, input).await
+    }
+
+    async fn put_inner(&self, target: &SshTarget, askpass: Option<Arc<dyn SshAskpass>>, expected: Option<&Verified>, command: &str, input: &[u8]) -> Result<crate::provision::Ran, RexError> {
         let within = Duration::from_secs(120 + input.len() as u64 / 20_000);
         let sent = async {
-            let channel = self.session(target, askpass).await?;
+            let channel = match expected {
+                Some(identity) => self.connected_session(target, identity).await?,
+                None => self.session(target, askpass).await?,
+            };
             let (rx, tx) = channel.into_parts();
             let (chunk_tx, chunk_rx) = tokio::sync::mpsc::channel::<Vec<u8>>(4);
             let feed = async {
@@ -2619,7 +2632,8 @@ impl SshSessionPool {
             let target_display = target.display();
             // Whole-reply callers (such as carried-settings comparisons) can
             // legitimately return more than `PUT_STREAM_MAX_OUTPUT` (1 MiB).
-            let run = put_stream_driver(&target_display, rx, tx, command, chunk_rx, PUT_STREAM_SEND_TIMEOUT, PUT_STREAM_DRAIN_IDLE_TIMEOUT, PUT_STREAM_EXIT_DRAIN_TIMEOUT, None, None);
+            let limit = expected.map(|_| PUT_STREAM_MAX_OUTPUT);
+            let run = put_stream_driver(&target_display, rx, tx, command, chunk_rx, PUT_STREAM_SEND_TIMEOUT, PUT_STREAM_DRAIN_IDLE_TIMEOUT, PUT_STREAM_EXIT_DRAIN_TIMEOUT, limit, None);
             let ((), res) = tokio::join!(feed, run);
             res
         };
@@ -2662,12 +2676,17 @@ impl SshSessionPool {
     /// Open a command stream only on an existing, authenticated connection
     /// to the same SSH account and key as the active Rex control connection.
     pub async fn exec_io_connected(&self, target: &SshTarget, expected: &Verified, command: &str) -> Result<Pin<Box<dyn AsyncReadWrite + Send>>, RexError> {
-        let (mut channel, handle) = self.session_with_handle_timeout(target, None, SSH_OPEN_TIMEOUT, false).await?;
+        let mut channel = self.connected_session(target, expected).await?;
+        channel.exec_and_confirm(command, SSH_OPEN_TIMEOUT, "remote SSH server refused exec").await?;
+        Ok(channel.into_exec_stream(ExecKind::Command))
+    }
+
+    async fn connected_session(&self, target: &SshTarget, expected: &Verified) -> Result<GuardedChannel, RexError> {
+        let (channel, handle) = self.session_with_handle_timeout(target, None, SSH_OPEN_TIMEOUT, false).await?;
         if handle.verified.as_ref() != Some(expected) {
             return Err(RexError::SshRefused("The active SSH connection changed.".into()));
         }
-        channel.exec_and_confirm(command, SSH_OPEN_TIMEOUT, "remote SSH server refused exec").await?;
-        Ok(channel.into_exec_stream(ExecKind::Command))
+        Ok(channel)
     }
 
     async fn exec_io_kind(

@@ -1,7 +1,7 @@
 //! OTalk's login account applies to control, data and reconnects. Only a
 //! locally selected address can change how we reach a saved host.
 
-use super::{HostConnState, HubNotice, HubState, RexEndpoint, RexHub, RexHubInner};
+use super::{ConnectionAttempt, HostConnState, HubNotice, HubState, RexEndpoint, RexHub, RexHubInner};
 use olo_rex_client::{RexError, ServerStatus, ssh::AgentIssue, transport::RelayRoute};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -247,7 +247,7 @@ impl RexHubInner {
 
     pub(super) fn route_with_agent(&self, raw: &str, socket: Option<PathBuf>) -> Result<RexEndpoint, RexError> {
         if crate::alternate::profile().is_none() {
-            return RexEndpoint::parse(raw, self.ssh_pool.clone(), self.askpass.clone());
+            return RexEndpoint::parse(raw, self.ssh_pool.clone(), self.askpass());
         }
         if let Some((route, account)) = relay(raw)? {
             let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -259,7 +259,7 @@ impl RexHubInner {
             authorized(&route, status, local.tailscale.as_ref().and_then(|t| t.outbound) == Some(true))?;
             return RexEndpoint::via(socket, control.api_revision(), route, account);
         }
-        let mut endpoint = RexEndpoint::parse_login(raw, self.ssh_pool.clone(), self.askpass.clone())?;
+        let mut endpoint = RexEndpoint::parse_login(raw, self.ssh_pool.clone(), self.askpass())?;
         if let RexEndpoint::Ssh { target, .. } = &mut endpoint {
             target.agent_socket = socket;
         }
@@ -280,6 +280,41 @@ impl RexHubInner {
             }
         }
     }
+}
+
+impl ConnectionAttempt {
+    pub(super) async fn until_retired<T>(&self, hub: &RexHubInner, key: &str, work: impl Future<Output = Result<T, RexError>>) -> Result<T, RexError> {
+        if self.screen.is_none() {
+            return work.await;
+        }
+        tokio::pin!(work);
+        loop {
+            // Disconnect and replacing a saved address both wake this
+            // attempt. Drop its private windows without disturbing another
+            // connection that may already be using the same host name.
+            if !self.current(&hub.state.lock().unwrap_or_else(|e| e.into_inner()), key) {
+                return Err(RexError::Closed("The host connection changed.".into()));
+            }
+            tokio::select! {
+                biased;
+                _ = self.retry.notified() => continue,
+                result = &mut work => return result,
+            }
+        }
+    }
+}
+
+pub(super) async fn reach(endpoint: &RexEndpoint, agent_issue: &mut Option<AgentIssue>) -> Result<(), RexError> {
+    if let RexEndpoint::Ssh { target, pool, askpass } = endpoint
+        && target.agent_socket.is_some()
+        && crate::alternate::profile().is_some()
+    {
+        return pool.reach_with_agent_issue(target, askpass.clone()).await.map_err(|(error, issue)| {
+            *agent_issue = issue;
+            error
+        });
+    }
+    endpoint.reach().await
 }
 
 // Check the path used by this attempt only after SSH has tried its

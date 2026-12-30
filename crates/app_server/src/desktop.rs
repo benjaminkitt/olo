@@ -2911,7 +2911,7 @@ impl<B: Backend + 'static> AnvilState<B> {
     pub fn place_on_app_workspace(&mut self, surface: &smithay::reexports::wayland_server::protocol::wl_surface::WlSurface) {
         let Some(w) = self.space.elements().find(|w| w.wl_surface().as_deref() == Some(surface)).cloned() else { return };
         let Some(ws) = self.settings.tiling.app_workspace(&w.app_id()) else { return };
-        if w.0.toplevel().is_some_and(|t| t.parent().is_some()) || crate::shell::groups::is_parentless_alert(&w) {
+        if crate::shell::groups::placed_as_dialog(&w) {
             return;
         }
         let Some(o) = self.window_output(&w) else { return };
@@ -2933,7 +2933,7 @@ impl<B: Backend + 'static> AnvilState<B> {
     pub fn place_by_app_pin(&mut self, surface: &smithay::reexports::wayland_server::protocol::wl_surface::WlSurface) {
         let Some(w) = self.space.elements().find(|w| w.wl_surface().as_deref() == Some(surface)).cloned() else { return };
         let Some(pin) = self.settings.tiling.app_pin(&w.app_id()) else { return };
-        if w.0.toplevel().is_some_and(|t| t.parent().is_some()) || crate::shell::groups::is_parentless_alert(&w) {
+        if crate::shell::groups::placed_as_dialog(&w) {
             return;
         }
         let auto = self.display_of(&w).or_else(|| self.window_output(&w)).is_some_and(|o| self.auto_on(&o, self.workspace_of(&w)));

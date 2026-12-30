@@ -525,7 +525,7 @@ Undo history and runs on its own.
 | `drop-conflicts` | Refuse a file and folder collision, move the destination and retry from a server without `olo-rex-link`. |
 | `browser-keys` | Move the browser selection with **j**, bind **j** to Find and remove the binding. Check which action runs on each press. |
 | `relay` | Drag from the second server into the open folder in another Rex window. Check both files and the child folder. |
-| `ssh` | Refuse a sign-in, select a private SSH agent, reconnect, disconnect and restore the saved choices. |
+| `ssh` | Remove or replace a host during automatic sign-in. Switch hosts and return to the same protected question. Refuse once, select a private SSH agent, reconnect, disconnect and restore the saved choices. |
 | `sessions` | Duplicate labels, stale selections, boundaries, denied actions and the restored sidebar |
 | `windows` | Check full screen and a second workspace. Hide both workspaces with Preferences, Shortcuts and Diagnostics open. Keep focus on a pending Close Tab question. |
 | `program-panels` | Run the bridge in two private terminals. Exercise the four examples, a rejected update, decisions, a sibling pane and program exit. This case needs Preferences and runs at one scale. |

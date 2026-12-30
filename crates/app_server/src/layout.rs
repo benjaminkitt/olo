@@ -474,7 +474,7 @@ impl<B: Backend + 'static> AnvilState<B> {
             closed_here: false,
             at: now(),
             pid: meta.owner.borrow().as_ref().map_or(0, |(pid, _)| *pid),
-            transient: Self::transient(w),
+            transient: crate::shell::groups::placed_as_dialog(w),
             parent: self.parent_id(w),
             parent_slot: 0,
             client: meta.owner.borrow().as_ref().map(|(_, c)| c.clone()),
@@ -528,12 +528,6 @@ impl<B: Backend + 'static> AnvilState<B> {
         let o = self.display_of(w)?;
         let g = self.space.output_geometry(&o)?;
         Some((o.name(), [g.loc.x, g.loc.y, g.size.w, g.size.h]))
-    }
-
-    /// An alert or a dialog: it names a parent, or is an alert that names
-    /// none.
-    fn transient(w: &WindowElement) -> bool {
-        w.0.toplevel().is_some_and(|t| t.parent().is_some()) || crate::shell::groups::is_parentless_alert(w)
     }
 
     /// The id of the window `w` names as its parent (0: none): the one it
@@ -801,7 +795,7 @@ impl<B: Backend + 'static> AnvilState<B> {
         // An alert or a dialog of an app started again is a new one: in
         // the middle of the screen or over its parent, not where the last
         // one was (which may have been on a screen of another size).
-        let transient = Self::transient(window);
+        let transient = crate::shell::groups::placed_as_dialog(window);
         // The app started again: its old process is gone.
         let restarted = |e: &Placement| {
             !transient && age(e) < RESTART_KEEP.as_secs() && e.pid > 0 && owner.as_ref().is_some_and(|(pid, _)| e.pid != *pid) && !std::path::Path::new(&format!("/proc/{}", e.pid)).exists()
@@ -1241,14 +1235,14 @@ impl<B: Backend + 'static> AnvilState<B> {
         self.space.map_element(window, want, true);
     }
 
-    /// Place a parentless alert over the document that had the keyboard
+    /// Place an independent dialog or alert over the document that had the keyboard
     /// when it opened, if both belong to the same app on the same
     /// connection. This chooses a position only. An alert of the app
     /// still outlives the document. A service or a desktop alert opens
     /// in the middle of the display under the pointer.
-    pub(crate) fn place_alert(&mut self, window: &WindowElement, document: Option<&WindowElement>) {
+    pub(crate) fn place_independent_dialog(&mut self, window: &WindowElement, document: Option<&WindowElement>) {
         use smithay::reexports::wayland_server::Resource as _;
-        if !crate::shell::groups::is_parentless_alert(window) {
+        if window.0.toplevel().is_some_and(|t| t.parent().is_some()) || !crate::shell::groups::placed_as_dialog(window) {
             return;
         }
         if let Some(doc) = document
