@@ -12,10 +12,10 @@ use crate::{
 /// DiskBackup measures decimal kilobytes, megabytes and gigabytes.
 pub fn size(bytes: u64) -> String {
     match bytes {
-        0..1_000_000 => format!("{} KB", integer(bytes.div_ceil(1000))),
-        1_000_000..1_000_000_000 => format!("{} MB", fixed(bytes as f64 / 1e6, 1)),
-        1_000_000_000..1_000_000_000_000 => format!("{} GB", fixed(bytes as f64 / 1e9, 2)),
-        _ => format!("{} TB", fixed(bytes as f64 / 1e12, 2)),
+        0..1_000_000 => tr!("{} KB", integer(bytes.div_ceil(1000))),
+        1_000_000..1_000_000_000 => tr!("{} MB", fixed(bytes as f64 / 1e6, 1)),
+        1_000_000_000..1_000_000_000_000 => tr!("{} GB", fixed(bytes as f64 / 1e9, 2)),
+        _ => tr!("{} TB", fixed(bytes as f64 / 1e12, 2)),
     }
 }
 
