@@ -33419,14 +33419,20 @@ there, and must never do them.
 `olo_xdg::session::real()` says whether this program is in the real
 session, and `olo_system::env::at_the_computer()` that and not on an
 agent's screen (`OLO_SCREEN`). **By the display the program is on**:
-olo-session on a seat (`--tty-udev`) keeps a mark in the runtime folder
-while it runs (`olo-real-session`: its display's name and its pid;
-written as it starts, before anything else is, and as it resumes after
-an upgrade; emptied as it ends; one whose maker isn't an olo-session
-any more says nothing), and a program is in the real session if that
-is the display its `OLO_SOCKET` or `WAYLAND_DISPLAY` names. Where no
-session has said, or the program has no display, it goes by
-`OLO_REAL_SESSION`, the variable olo-session hands down.
+On a seat (`--tty-udev`), olo-session writes its display name and PID
+to `olo-real-session` in the runtime folder at startup and after an
+upgrade. A program recognizes that session by the display named in
+its `OLO_SOCKET` or `WAYLAND_DISPLAY`. With no display or no verified
+session marker, it uses `OLO_REAL_SESSION` from its environment.
+
+Two logins can overlap. The marker keeps the same two lines for older
+programs. New sessions also record the display name, PID and start
+time in `olo-real-session.logins`. Writers take a separate lock while
+updating these files. If the newer login ends first, it restores the
+most recent earlier login whose process and start time still match.
+For a login from an older release, the PID file for that display
+must also agree. The last logout clears the marker. A session that
+cannot verify the previous login leaves its services in place.
 
 It went by that variable alone until 2026-11-12, and the variable
 reaches only what descends from olo-session by an unbroken line of
@@ -33553,30 +33559,18 @@ also says which session is the person's). Each starts with a comment
 that says which session wrote it, `# Written by olo-session PID START`
 (START is when that process started, in the kernel's ticks since boot).
 
-A session that ends (`graphical::step_down`) empties its own mark in
-`olo-real-session` and cuts its own files down to that first line. Both
-buses skip a file without a `[D-BUS Service]` group and go on to the
-next folder's file for the name, so another desktop's session has its own
-programs again. dbus-broker logs an error line for each such file when it
-reads its configuration. The files stay until the next Olo session
-replaces them, or go with the runtime folder. They are not removed
-because Linux can't remove a name only while it is still a certain
-file's: a session that starts at that moment would lose its file, or miss
-it while the old session looked whose it was. Cutting an open file
-changes that file alone, and a session always writes a new one
-(`olo_xdg::hold`), so the two need no lock.
+At logout, `graphical::step_down` gives up the display and calls
+`Service::leave`. The session changes the last digit of START in its
+own service files, so the comment no longer identifies a live writer.
+The service definitions stay usable while another login needs them.
 
-While another Olo session is the person's (`session::another_is_real`),
-the ending one cuts nothing, whoever wrote the files, because that
-session relies on them. That session cuts them as it ends. For this, a
-session cuts every file whose line names a session that isn't running,
-and none whose line names one that is, or may be. The first to end can
-still be running by then, so as it ends it changes the last digit of
-START in its own files (`Service::leave`): the line names no running
-process from then on. It does so before it looks at the other's mark,
-and the other empties its mark before it looks at the files. So of two
-sessions that end at the same moment, one always sees that the other has
-ended, and cuts what is left.
+The last session shortens each file to its comment if its writer
+has ended. Both buses skip a file without a `[D-BUS Service]` group
+and look in the next folder for the name. dbus-broker logs an error
+for each such file when it reads its configuration. The files stay
+until the next login replaces them or the runtime folder goes away.
+The session changes only the open file it checked (`olo_xdg::hold`).
+If a new login has already replaced it, the new file stays intact.
 
 A file for either prompter name that isn't exactly what Olo writes, or is
 a link, is someone else's: it is left as it is, with a line in the log.
