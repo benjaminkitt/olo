@@ -18023,27 +18023,13 @@ spaces when another filter changes. Four tests, each failing on main
      own words. It reaches this host's `olo agent` only with the host's
      pieces (held: `host-upgrade.hold`); until then their way round it
      stands (look for "shift+← to answer", `--key Shift+Left --force`).
-  1a0568d. [ ] **TEST-FEATURES: the agents service's tests are run by
-     nothing.** `crates/rex-link`'s service (`src/agentd`, 77 unit
-     tests) and its suites (`tests/agents.rs`, `agents_live.rs`) are
-     behind the `agents` feature, and neither `tools/dev/test-changed`
-     nor the release's `tools/dev/test-budget` turns a feature on (nor
-     `quic`, `sync`, `screens`; `kit`'s `lint`; `airplay`'s `show`): a
-     change to the service passes "its package's tests" with none of
-     its tests built (found 2026-12-02, with CODEX-QUEUED-Q: the focused
-     run said 3 packages passed and had run 7 of the binary's 77). What
-     turning it on shows today: `agents_live`'s
-     `live_mock_api_a_new_agents_conversation_is_its_own_or_none` fails
-     (its Antigravity child, CLI 1.5.21, never asks leave: `watch
-     --on approval` times out at 30 s); clippy has warnings in
-     `src/agent.rs` (581, 739, 1206, 1665) and `agentd/service.rs`
-     (9193). To do: both tools name each changed (or every) package's
-     features that a target of its own requires (`required-features`
-     in its manifest: `--features PKG/FEATURE`), clippy in the hooks
-     the same; the failing test root-caused (the CLI's screens here are
-     of 1.5.15); the warnings fixed. Until then: `jato test -p
-     olo-rex-link --features agents --lib --bins` by hand after any
-     change to the service (HACKING says so; nothing made anyone).
+  1a0568d. [ ] **TEST-FEATURES.** Recheck
+     `live_mock_api_a_new_agents_conversation_is_its_own_or_none`
+     with Antigravity 1.5.21 and the private mock API. The first
+     agent did not ask for approval before the 30-second watch
+     ended. Identify why. Run Clippy on the enabled Rex Link
+     targets and address any remaining warnings in `src/agent.rs`
+     and `src/agentd/service.rs`.
   1a0568e. [ ] **CODEX-STEER: a message told to a Codex agent, into its
      turn in every state** (Ben, 2026-12-02: "when messages get sent to
      a codex agent it currently queues them and doesn't send until the
@@ -18685,27 +18671,6 @@ spaces when another filter changes. Four tests, each failing on main
   after and not in three alone: not looked into (the service presses a
   survey's key again where the survey still stands 300 ms on, and a
   slow stand-in would still be showing it).
-- **A test that fails once in a few hundred runs, not yet explained**
-  (`agents_live.rs`,
-  `live_mock_api_an_agents_own_background_shell_is_listed`; first met
-  2026-11-26 23:51 UTC, twice in one loop of the whole suite; then four
-  times in some 800 runs, each while the machine was busy: a release
-  build beside it, or twenty-four of the test at once). Claude Code's
-  turn has ended with its closing text, and `background_shells` is
-  empty. What the two catches with the test's own account showed: the
-  made-up API was asked what it should be, in order (the first guess,
-  a scripted reply taken by another request, is not it); and at that
-  moment the agent's process has *one* shell under it, a `bash -c
-  "source …/shell-snapshots/snapshot-bash-…"`, whose command line has
-  neither `STARTED_WAITING` nor `sleep 45` in it, while every other
-  run's has both and a `sleep 45` under it. So either Claude Code,
-  hurried, has not yet started the background command when it says it
-  has and is running some other script of its own in that instant, or
-  it runs the command in another form than `eval 'COMMAND'` there,
-  which `own_shell_command` then doesn't read. The test now prints that
-  shell's whole command line when it fails: read it at the next one.
-  To meet it: the test's own binary, twenty-four at once, a dozen
-  rounds (AGENT-NOTES, "A test that passed is run again").
 - ~~**A "Tweaks" tab in Rex's Host window**~~ (Ben, 2026-11-26
   evening; done 2026-11-27: HACKING, "A host made ready for heavy
   work: the Host window's Tweaks"). Left of it:
@@ -19174,11 +19139,6 @@ spaces when another filter changes. Four tests, each failing on main
     under a fresh key and the list skips it … Automatically
     distinguishing these showings requires a trustworthy per-question
     identifier from the child".
-- **A helper's test that failed once under load** (2026-11-27, the
-  whole suite beside thirty test desktops and two container trials):
-  `leave_is_given_by_a_list_and_what_it_names_is_asked`, "the service
-  didn't answer it" within 4 s: 4.70 s. Alone, six of six pass in
-  7.6 s. With the stand-in suite's other meetings under load, above.
 - ~~**The agents service's log has no times on its lines**~~ (fixed
   2026-11-27: every line begins with when, and the service says when
   it begins to serve and as which build; found at
@@ -31982,6 +31942,32 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Feature-gated test targets.**~~ The changed-package checks,
+  populated-home checks and release suite now enable the features
+  required by the selected packages' test targets. Both release
+  phases use the same list. Tests that launch installed agents run
+  in the live pass for their module. Missing programs are reported
+  as not tried.
+- ~~**Rex background shells at the end of a turn.**~~ Rex reads the
+  transcript before listing processes. A shell the agent started
+  before replying appears in the same status report (`d796809c2`).
+- ~~**The approval list test under load.**~~ The test checks for one
+  Return and verifies that the parent saw no request. It no longer
+  fails when the scheduler takes more than four seconds (`bfcf03034`).
+- ~~**Building an example with desktop programs.**~~
+  `tools/dev/dev-build` now exports the named examples and the
+  requested programs from one Jato build. It keeps examples under
+  `examples/`. Adding the Kit list example no longer switches a
+  desktop build to Cargo’s public artifact paths.
+- ~~**Background jobs and `oa` (#336).**~~ An Armada job can
+  outlive the agent that started it. A command run without the agent’s
+  socket now explains why and says where to run it. The same checks
+  apply after a daemon update.
+- ~~**Codex exits before an Armada agent starts (#337).**~~
+  Armada no longer adds a second copy of a single-use flag already
+  in the project. Repeated configuration entries keep their order.
+  Conflicting models produce an error before the agent starts.
 
 - ~~**Network could check the wrong service and leave stale details
   after a dock changed.**~~ Service Order follows NetworkManager's
