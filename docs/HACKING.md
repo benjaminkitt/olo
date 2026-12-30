@@ -54537,8 +54537,15 @@ first, and from its screen where it says nothing:
   daemon keeps its start: read from its process (`/proc/PID/stat`, on
   the boot's clock, which counts a sleep). Where nothing can be known
   (no start, a file system that gives no time of making) the notice says
-  which. Pi's sessions aren't read (no host it was tried on has Pi):
-  nothing of a Pi agent's is recorded, said at its first turn's end.
+  which.
+- **Pi sessions.** Armada passes `--session-id` to Pi on a resume.
+  For a fresh start it supplies a new ID unless the agent's flags
+  choose a session or disable recording. The daemon looks for Pi's
+  JSONL file in the configured session folder or a working folder's
+  subdirectory. It checks the session ID and working folder in the
+  open file's header. It can count and deliver a reply even if the
+  turn finishes between two looks at the screen. The tests use a
+  stand-in Pi.
 - **Nothing read of a harness is changed by the reading.** Antigravity's
   databases are read from copies, with their `-wal`, in the daemon's
   own `reads` folder (read where they were, a database got a `-wal` and
@@ -54564,9 +54571,10 @@ first, and from its screen where it says nothing:
   project, whatever its lines say: each line's `cwd` follows the shell,
   and a file begun while the shell stood elsewhere (after `/clear`, or
   the new file a conversation carried on is given) names that folder
-  first. Found under another project alone, it is that one's. One whose
-  record can't be checked (none here, unreadable, Pi's) is resumed as
-  recorded, and that is said.
+  first. Found under another project alone, it is that one's.
+  When Armada can resume by ID without a local record, it tells the
+  project that it couldn't verify the folder. A managed account
+  requires a verified record.
 
 ### Messages by the harness's own roads (ARMADA-HOST-1 D, 2026-12-08)
 
