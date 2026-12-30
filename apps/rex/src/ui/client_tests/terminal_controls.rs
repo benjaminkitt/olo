@@ -575,6 +575,9 @@ fn copy_on_select_handles_double_clicks_a_wrapped_drag_and_release_outside_the_p
     olo_kit::lint::until_drawn(&desk.window, "fractional scale", |_, cx| cx.scale_factor() == 1.25);
     let automatic = "client.setting.terminal.selection.copy_on_select";
     edit(&desk, automatic, json!({"value":false}));
+    // A scale change can queue a new grid behind the first resize.
+    // Lay out the soft wrap only after that grid reaches the pane.
+    wait_for_grid(&desk, &block);
     let cols = {
         let mut b = block.lock().unwrap();
         let cols = b.terminal.size().0;
