@@ -6657,10 +6657,9 @@ done"#
             let preview = render_step_script(&step, true, true);
             assert_eq!(preview, render_step_script(&step, true, false));
             let host = FakeHost::new("confirm-days", 0);
-            host.file("status", r#"{"temp_clean_days":0}"#);
             let (runner, line) = host.given(&preview);
             assert_eq!(runner.exec(&line, None, HANG_GUARD, |_| {}).unwrap().exit_code, 0);
-            assert_eq!(host.asked("unlimited oa "), ["unlimited oa status --json", "unlimited oa temp"]);
+            assert_eq!(host.asked("unlimited oa "), ["unlimited oa temp clean --if-unset --days 30"]);
         }
     }
 
@@ -12453,6 +12452,9 @@ step() { label=$1; shift; out=$("$@" 2>&1); code=$?; echo "$label: exit $code"; 
                 "rex-linger",
                 &[("id", "echo 1001"), ("runuser", "shift 3; exec \"$@\""), ("env", "shift 2; exec \"$@\""), ("timeout", "shift 3; exec \"$@\""), ("systemctl", rex), ("loginctl", "exit 0")],
             );
+            let linger = fakes.0.join("root/linger");
+            std::fs::create_dir_all(&linger).unwrap();
+            std::fs::write(linger.join("olo-agent-armada"), "").unwrap();
             let out = fakes.run(&script);
             assert_eq!(out.status.success(), !kept, "{}", String::from_utf8_lossy(&out.stderr));
             let calls = fakes.calls();
