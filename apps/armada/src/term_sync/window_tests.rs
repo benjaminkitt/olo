@@ -845,6 +845,38 @@ fn one_attach_waits_at_a_time_whatever_is_pushed_meanwhile() {
     window.close();
 }
 
+#[test]
+fn an_ansi_replay_places_text_on_the_hosts_last_line() {
+    let _lint = olo_kit::lint::Lint::new();
+    let mut copies = Vec::new();
+    for packed in [false, true] {
+        let (window, mut host, _dir) = window("term-replay", &["a"]);
+        if packed {
+            ask(&window, |app, _| {
+                let mut status = crate::projects::test_host::status(true);
+                status.helm_preview = olo_armada_proto::helm_preview::VERSION;
+                app.status = Some(status);
+            });
+        }
+        show(&window, "a");
+        assert_eq!(host.attaches(1), 1);
+        // The first cursor move stops at the host's last row. The
+        // second overwrites the same line. A taller copy shows both.
+        let bytes = b"\x1b[999;1Hold\x1b[19;1Hnew";
+        let answer = if packed {
+            ResponseData::PtyPacked { pty_id: "run".into(), snapshot: olo_armada_proto::helm_preview::pack(bytes), cols: 73, rows: 19, seq: 1, ended: false }
+        } else {
+            ResponseData::PtyAttached { pty_id: "run".into(), snapshot: bytes.to_vec(), cols: 73, rows: 19, seq: Some(1), ended: false }
+        };
+        host.answer(false, 0, Ok(ResponseData::Ok));
+        host.answer(true, 0, Ok(answer));
+        answered_all(&window);
+        copies.push(copy(&window));
+        window.close();
+    }
+    assert_eq!(copies, vec![("new".to_owned(), (73, 19)); 2]);
+}
+
 /// The host resizes before taking the snapshot. Even a resize corrected
 /// as soon as the snapshot arrives makes the program reflow twice.
 #[test]

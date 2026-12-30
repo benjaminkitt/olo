@@ -49,8 +49,8 @@ impl Decode {
             decoded.terminal.vt_write(&bytes[decoded.consumed..]);
             decoded.terminal
         } else {
-            // The protocol also allows an ANSI replay. Give it the
-            // copy's grid as loading it in the pane would.
+            // ANSI cursor positions and line breaks depend on the grid
+            // the host used when it recorded this replay.
             let Ok(mut terminal) = GhosttyTerminal::new(grid.0.max(8), grid.1.max(1)) else {
                 return AttachAnswer::Refused;
             };
