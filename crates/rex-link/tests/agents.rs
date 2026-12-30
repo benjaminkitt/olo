@@ -497,14 +497,22 @@ impl Rig {
     /// token written back on the same connection, which is then closed
     /// (`wire::CAP_RECEIPT`).
     fn raw_acking(&self, request: Value, ack: impl Fn(u64) -> String) -> Value {
+        self.raw_acking_after(request, || {}, ack)
+    }
+
+    /// Run `admitted` when the service has accepted the request, before reading its answer.
+    fn raw_acking_after(&self, request: Value, admitted: impl FnOnce(), ack: impl Fn(u64) -> String) -> Value {
         use std::io::BufRead as _;
         let socket = std::fs::read_dir(self.dir.join("agents")).unwrap().flatten().map(|d| d.path().join("sock")).find(|s| s.exists()).expect("the service's socket");
         let mut stream = std::os::unix::net::UnixStream::connect(socket).expect("the service");
+        stream.set_write_timeout(Some(Duration::from_secs(5))).unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(15))).unwrap();
         stream.write_all(format!("{request}\n").as_bytes()).unwrap();
         let mut lines = std::io::BufReader::new(stream);
         let (mut taken, mut line) = (String::new(), String::new());
         lines.read_line(&mut taken).unwrap();
         assert_eq!(taken, "\n", "the service says it took a request before it does it");
+        admitted();
         lines.read_line(&mut line).unwrap();
         let answer: Value = serde_json::from_str(&line).unwrap_or(Value::Null);
         if let Some(token) = answer["data"]["receipt"].as_u64() {
@@ -5692,29 +5700,19 @@ fn round2_24_25_26_standing_questions_per_agent_cursors_and_detach_handoff() {
     rig.wait("other idle event recorded in log", || rig.json(&["list", "--fast", "--json"])["cursor"].as_u64().unwrap() > lead_cursor);
     let advanced = rig.json(&["list", "--fast", "--json"])["cursor"].as_u64().unwrap();
     assert!(advanced > lead_cursor, "lead cursor should be past beta's suppressed approval");
-    let lead_watch = {
-        let dir = rig.dir.clone();
-        let sock = rig.sock.clone();
-        let session = rig.session.clone();
-        let block = rig.lead_block.clone();
-        std::thread::spawn(move || {
-            let mut cmd = Command::new(HELPER);
-            Rig::scratch_env(&dir, &sock, &mut cmd);
-            let out = cmd
-                .env("REX_SESSION", &session)
-                .env("REX_BLOCK", &block)
-                .current_dir(dir.join("work"))
-                .args(["agent", "watch", "--all", "--since", &advanced.to_string(), "--on", "approval", "--timeout", "10", "--json"])
-                .output()
-                .unwrap();
-            (out.status.code().unwrap_or(-1), String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
-        })
-    };
-    std::thread::sleep(Duration::from_millis(250));
-    rig.json(&["mind", "beta", "--off", "--json"]);
-    let (wcode, wout, werr) = lead_watch.join().unwrap();
-    assert_eq!(wcode, 0, "lead ongoing watch stayed silent after --off on waiting beta: {wcode} {wout} {werr}");
-    let wv: Value = serde_json::from_str(wout.trim()).unwrap();
+    let watch = json!({
+        "proto": 1, "op": "watch", "args": ["--all", "--since", advanced.to_string(), "--on", "approval", "--timeout", "10", "--json"],
+        "cwd": rig.work(), "session": rig.session, "block": rig.lead_block, "caps": ["standing", "receipt"],
+    });
+    let reply = rig.raw_acking_after(
+        watch,
+        || {
+            rig.json(&["mind", "beta", "--off", "--json"]);
+        },
+        |token| format!("ack {token}\n"),
+    );
+    assert_eq!(reply["ok"], true, "the lead's watch stayed silent after detaching beta: {reply}");
+    let wv = &reply["data"];
     assert_eq!((&wv["name"], &wv["event"]), (&json!("beta"), &json!("waiting_approval")), "{wv}");
 
     // #24b: standing approval survives >2,000 newer events evicting the event log ring.
@@ -6194,7 +6192,8 @@ fn round2_12_13_14_15_16_17_launch_move_timer_and_rules_races() {
     let seed = rig12.start_child("claude", "seed", &["--minder", "claude:stand-in-big:max", "--rules-text", "r", "--minder-env", "STAND_IN_NAME=die-m"]);
     let die_m_id = seed["minder"]["id"].as_str().unwrap().to_owned();
     let _dm = Minding::of(&rig12, "die-m", &die_m_id);
-    // Start `w-race` under `die-m` (which holds 1100 ms before `begin_attached`), and kill `die-m` mid-launch.
+    // Have the minder exit on its own. The service refuses to stop a
+    // parent while a child is starting under it.
     let race_fifo = rig12.dir.join("stage/w-race.fifo");
     assert!(Command::new("mkfifo").arg(&race_fifo).status().unwrap().success());
     let start_handle = {
@@ -6238,8 +6237,11 @@ fn round2_12_13_14_15_16_17_launch_move_timer_and_rules_races() {
             serde_json::from_slice::<Value>(&out.stdout).unwrap()
         })
     };
-    std::thread::sleep(Duration::from_millis(400));
-    rig12.json(&["stop", &die_m_id, "--force", "--json"]);
+    rig12.wait("the new worker to start before registration", || rig12.staged("w-race", "ready").exists());
+    assert!(!start_handle.is_finished(), "the worker registered before its minder could exit");
+    rig12.tell("die-m", "exit 2");
+    rig12.wait("the minder's exit to release its first worker", || rig12.status("seed")["minder"].is_null());
+    rig12.wait("the interrupted start to finish", || start_handle.is_finished());
     let raced = start_handle.join().unwrap();
     assert!(raced["minder_error"].is_string() && raced["minder"].is_null(), "w-race must report minder_error when minder died mid-launch: {raced}");
     let raced_st = rig12.status("w-race");
@@ -6279,9 +6281,11 @@ fn round2_12_13_14_15_16_17_launch_move_timer_and_rules_races() {
                 .unwrap()
         })
     };
-    std::thread::sleep(Duration::from_millis(500));
+    rig12.wait("the new minder to start during attachment", || rig12.staged("fresh-m12", "ready").exists());
+    assert!(!mind_handle.is_finished(), "the assignment finished before its worker exited");
     rig12.tell("dying-w", "exit 0");
     rig12.wait_state(&dying_id, "exited");
+    rig12.wait("the interrupted assignment to finish", || mind_handle.is_finished());
     let mind_out = mind_handle.join().unwrap();
     assert!(!mind_out.status.success(), "mind --with on exiting worker must fail: {}", String::from_utf8_lossy(&mind_out.stdout));
     // Fresh minder started for `dying-w` must be cleaned up (not left running empty).

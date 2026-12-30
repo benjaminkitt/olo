@@ -2511,13 +2511,13 @@ impl Service {
         }
         let created = match self
             .rex
-            .call(
-                "session.new_window",
-                json!({ "session_id": sid, "window_label": title, "focus": spec.focus, "layout": { "block": { "flavor": "com.superlogical.terminal.shell", "options": opts } } }),
-            )
+            .new_window(json!({ "session_id": sid, "window_label": title, "focus": spec.focus, "layout": { "block": { "flavor": "com.superlogical.terminal.shell", "options": opts } } }))
             .await
         {
             Ok(created) => created,
+            Err(e @ (super::rex::RexErr::Timeout | super::rex::RexErr::Closed(_))) => {
+                return err(format!("Rex didn't confirm whether the tab opened ({e}). Check this session before starting another."), 1);
+            }
             Err(e) => return err(format!("failed to create Rex tab: {e}"), 1),
         };
         let (Some(window_id), Some(block_id)) = (created["window_id"].as_str(), created["block_ids"][0].as_str()) else {

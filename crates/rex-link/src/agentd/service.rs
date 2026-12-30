@@ -9388,6 +9388,7 @@ mod box_tests {
     /// acknowledgement, as a broken server might send it).
     const NO_PAYLOAD_ACK: &str = "\u{0}no-payload";
     const CLOSE_WITHOUT_REPLY: &str = "\u{0}disconnect";
+    const DROP_REPLY: &str = "\u{0}drop";
 
     struct MockRex {
         service: Arc<Service>,
@@ -9469,6 +9470,10 @@ mod box_tests {
     }
 
     async fn spawn_mock_service(tag: &str, handler: MockHandler) -> MockRex {
+        spawn_mock_revision(tag, None, handler).await
+    }
+
+    async fn spawn_mock_revision(tag: &str, revision: Option<u64>, handler: MockHandler) -> MockRex {
         let (scratch, dir) = crate::scratch::new(tag);
         std::fs::create_dir_all(dir.join("agents")).unwrap();
         let sock = dir.join("rex.sock");
@@ -9495,8 +9500,14 @@ mod box_tests {
                     };
                     let (mut tx, mut rx) = ws.split();
                     // Handshake: expect `hello`, reply `welcome`.
-                    let Some(Ok(Message::Text(_))) = rx.next().await else { return };
-                    let welcome = json!({ "type": "welcome", "protocol": "rex.control.v1", "limits": { "max_message_bytes": 1 << 20 } });
+                    let Some(Ok(Message::Text(hello))) = rx.next().await else { return };
+                    let mut welcome = json!({ "type": "welcome", "protocol": "rex.control.v1", "limits": { "max_message_bytes": 1 << 20 } });
+                    if let Some(max) = revision {
+                        let hello: Value = serde_json::from_str(&hello).unwrap();
+                        welcome["api_revision"] = json!(max.min(hello["api_revision"].as_u64().unwrap()));
+                        welcome["api_min_revision"] = json!(1);
+                        welcome["api_server_revision"] = json!(max);
+                    }
                     if tx.send(Message::Text(welcome.to_string().into())).await.is_err() {
                         return;
                     }
@@ -9525,6 +9536,7 @@ mod box_tests {
                                 Ok(val) => json!({ "type": "response", "id": id, "ok": true, "payload": val }),
                                 // (A server that says nothing of what it answered: no payload at all.)
                                 Err((NO_PAYLOAD_ACK, _)) => json!({ "type": "response", "id": id, "ok": false }),
+                                Err((DROP_REPLY, _)) => return,
                                 Err((CLOSE_WITHOUT_REPLY, _)) => {
                                     let _ = out_tx.send(Message::Close(None));
                                     return;
@@ -9539,7 +9551,10 @@ mod box_tests {
             }
         });
 
-        let (rex, _events) = Rex::connect(&sock).await.expect("mock Rex connect");
+        let (mut rex, _events) = Rex::connect(&sock).await.expect("mock Rex connect");
+        if revision.is_some() {
+            Arc::get_mut(&mut rex).unwrap().answer_within = Duration::from_millis(500);
+        }
         let adir = dir.join("agents");
         let paths = Paths { socket: adir.join("sock"), lock: adir.join("lock"), registry: adir.join("registry.json"), events: adir.join("events.jsonl"), log: adir.join("service.log"), dir: adir };
         let (frames, _) = broadcast::channel(64);
@@ -12338,6 +12353,111 @@ mod box_tests {
         assert!(!answer.ok && answer.stderr.contains("closed again"), "{answer:?}");
         assert_eq!(*closed.lock().unwrap(), vec!["win-new".to_owned()]);
         assert!(mock.service.lock().reg.entries.is_empty(), "nothing was started");
+    }
+
+    #[tokio::test]
+    async fn a_lost_creation_reply_can_only_recover_the_same_tab_on_the_same_connection() {
+        for (revision, fault) in [(26, DROP_REPLY), (26, "slow"), (26, "late refusal"), (26, "late refusal then silence"), (26, "both"), (25, DROP_REPLY), (26, CLOSE_WITHOUT_REPLY), (26, "refused")] {
+            let creates = Arc::new(Mutex::new(Vec::<Value>::new()));
+            let seen = creates.clone();
+            let continued = Arc::new(Notify::new());
+            let refused = Arc::new(Notify::new());
+            let late_refusal = matches!(fault, "late refusal" | "late refusal then silence");
+            let closes = Arc::new(AtomicUsize::new(0));
+            let closed = closes.clone();
+            let mock = spawn_mock_revision(
+                "lost-window",
+                Some(revision),
+                Arc::new(move |_, method, payload| {
+                    let mut wait = None;
+                    let mut signal = None;
+                    let result = match method {
+                        "session.new_window" => {
+                            let mut requests = seen.lock().unwrap();
+                            let key = payload["idempotency_key"].as_str().filter(|k| !k.is_empty());
+                            let earlier = key.and_then(|k| requests.iter().position(|p| p["idempotency_key"] == k));
+                            requests.push(payload.clone());
+                            // Rex opened the tab but its response did not arrive.
+                            // A request without its original key opens another.
+                            if late_refusal && requests.len() == 1 {
+                                wait = Some(continued.clone());
+                                signal = Some(refused.clone());
+                                Err(("busy", "private window refusal".into()))
+                            } else if late_refusal && requests.len() == 2 {
+                                continued.notify_one();
+                                wait = Some(refused.clone());
+                                if fault == "late refusal" {
+                                    Ok(json!({"window_id":"win-0","block_ids":["block:worker-0"],"revision":8}))
+                                } else {
+                                    Err((DROP_REPLY, String::new()))
+                                }
+                            } else if fault == "slow" && requests.len() == 1 {
+                                wait = Some(continued.clone());
+                                Ok(json!({"window_id":"win-0","block_ids":["block:worker-0"],"revision":8}))
+                            } else if fault == "slow" && requests.len() == 2 {
+                                continued.notify_one();
+                                Err(("busy", "the first request is still completing".into()))
+                            } else if fault == "both" {
+                                Err((DROP_REPLY, String::new()))
+                            } else if requests.len() == 1 {
+                                Err((fault, "private window refusal".into()))
+                            } else {
+                                let n = earlier.unwrap_or(requests.len() - 1);
+                                Ok(json!({"window_id":format!("win-{n}"),"block_ids":[format!("block:worker-{n}")],"revision":8}))
+                            }
+                        }
+                        "session.close_window" => {
+                            closed.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                            Ok(json!({}))
+                        }
+                        "session.view" => Ok(json!({"session_id":"sess-1","windows":[
+                            {"window_id":"win-lead","layers":[{"blocks":[{"block_id":"block:lead"}]}]},
+                            {"window_id":"unrelated","label":"worker","layers":[{"blocks":[{"block_id":"block:other"}]}]}
+                        ]})),
+                        _ => Ok(json!({})),
+                    };
+                    Box::pin(async move {
+                        if let Some(continued) = wait {
+                            tokio::time::timeout(Duration::from_secs(2), continued.notified()).await.expect("the other keyed request");
+                        }
+                        if let Some(signal) = signal {
+                            signal.notify_one();
+                        }
+                        result
+                    })
+                }),
+            )
+            .await;
+            let service = &mock.service;
+            let lead = crate::agentd::ops::Caller { session: Some("sess-1".into()), window: Some("win-lead".into()), window_from_block: true, block: Some("block:lead".into()), child: None };
+            let start = |name: &str| Request { op: "start".into(), args: ["--command", "--name", name, "--", "private-worker"].map(str::to_owned).to_vec(), ..Default::default() };
+            let result = tokio::time::timeout(Duration::from_secs(4), service.agent_op(&start("worker"), &lead)).await.expect("bounded tab creation");
+            if revision == 26 && matches!(fault, DROP_REPLY | "slow" | "late refusal") {
+                assert!(result.ok && result.data["window_id"] == "win-0" && result.data["block_id"] == "block:worker-0", "{result:?}");
+                let saved = SubagentRegistry::read_from(&service.paths.registry).unwrap();
+                assert_eq!(saved.entries.len(), 1);
+                assert_eq!(saved.entries[0].id, result.data["id"]);
+                let another = service.agent_op(&start("second"), &lead).await;
+                assert!(another.ok && another.data["window_id"] == "win-2", "{another:?}");
+                let sent = creates.lock().unwrap();
+                assert_eq!(sent.len(), 3);
+                assert_eq!(sent[0], sent[1]);
+                assert_ne!(sent[2]["idempotency_key"], sent[0]["idempotency_key"]);
+            } else {
+                assert!(!result.ok && service.lock().reg.entries.is_empty(), "{result:?}");
+                let sent = creates.lock().unwrap();
+                assert_eq!(sent.len(), if fault == "both" || late_refusal { 2 } else { 1 }, "an uncertain or refused launch was replayed");
+                if fault == "both" || late_refusal {
+                    assert_eq!(sent[0], sent[1]);
+                    assert_ne!(result.code, 75, "an ambiguous start must not invite an automatic retry");
+                    assert!(!result.stderr.contains("private window refusal"), "an unanswered start was reported as a refusal: {result:?}");
+                }
+                if revision < 26 {
+                    assert!(sent[0].get("idempotency_key").is_none());
+                }
+            }
+            assert_eq!(closes.load(std::sync::atomic::Ordering::SeqCst), 0, "a creation failure closed another tab");
+        }
     }
 
     #[tokio::test]
