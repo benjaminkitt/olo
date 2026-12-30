@@ -21721,6 +21721,78 @@ The most powerful (the processor)
 The most powerful ({})
 가장 강력한 장치 ({})
 
+Olo’s helper has no build for a host
+호스트 중 하나에 맞는 Olo 도우미 버전이 없습니다
+
+Olo’s helper couldn’t be put on a host
+호스트 중 하나에 Olo 도우미를 설치할 수 없습니다
+
+The new host couldn’t be looked at
+새 호스트를 확인할 수 없습니다
+
+The old host couldn’t be looked at
+기존 호스트를 확인할 수 없습니다
+
+The old host couldn’t be measured
+기존 호스트에서 필요한 공간을 계산할 수 없습니다
+
+The old host isn’t connected
+기존 호스트가 연결되어 있지 않습니다
+
+Its sessions couldn’t be read
+기존 호스트의 세션을 읽을 수 없습니다
+
+rsync isn’t ready on the old host
+기존 호스트에서 rsync가 준비되지 않았습니다
+
+rsync isn’t ready on the new host
+새 호스트에서 rsync가 준비되지 않았습니다
+
+The move’s key couldn’t be made
+이동에 사용할 키를 만들 수 없습니다
+
+The move’s key couldn’t be let in
+이동에 사용할 키를 승인할 수 없습니다
+
+The new host’s key isn’t known
+새 호스트의 키를 알 수 없습니다
+
+The old host can’t reach the new one
+기존 호스트에서 새 호스트에 연결할 수 없습니다
+
+The new host’s own files couldn’t be kept aside
+새 호스트의 파일을 따로 보관할 수 없습니다
+
+The copy didn’t start
+복사를 시작하지 못했습니다
+
+The copy didn’t finish
+복사를 완료하지 못했습니다
+
+Something on the old host wouldn’t stop
+기존 호스트에서 일부 항목을 중지할 수 없습니다
+
+The old host couldn’t be stopped
+기존 호스트를 중지할 수 없습니다
+
+The last copy didn’t start
+마지막 복사를 시작하지 못했습니다
+
+The last copy didn’t finish
+마지막 복사를 완료하지 못했습니다
+
+The new host isn’t connected
+새 호스트가 연결되어 있지 않습니다
+
+A session couldn’t be made again
+세션을 다시 만들 수 없습니다
+
+Rex closed in the middle of the move
+이동 중에 Rex가 종료되었습니다
+
+Rex closed before the move was done
+이동이 끝나기 전에 Rex가 종료되었습니다
+
 The move didn’t finish, and {} is stopped
 이동이 끝나지 않았고 {}은(는) 중지됨
 
@@ -30735,6 +30807,30 @@ A made-up place
 
 Prepare the Upgrade to Fedora {}…
 Fedora {} 업그레이드 준비…
+
+No screens
+화면 없음
+
+{} (no screens)
+{}(화면 없음)
+
+Unarchive Screen
+화면 보관 해제
+
+Start {n} Screens
+other: 화면 {n}개 시작
+
+Archive {n} Screens
+other: 화면 {n}개 보관
+
+Unarchive {n} Screens
+other: 화면 {n}개 보관 해제
+
+Stop {n} Screens…
+other: 화면 {n}개 중지…
+
+New Screen On
+새 화면을 만들 위치
 
 New Screen on This Computer…
 이 컴퓨터에 새 화면 만들기…

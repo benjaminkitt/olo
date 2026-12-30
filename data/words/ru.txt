@@ -22147,6 +22147,78 @@ The most powerful (the processor)
 The most powerful ({})
 Самое мощное устройство ({})
 
+Olo’s helper has no build for a host
+Для одного из узлов нет подходящей версии помощника Olo
+
+Olo’s helper couldn’t be put on a host
+Не удалось установить помощник Olo на одном из узлов
+
+The new host couldn’t be looked at
+Не удалось проверить новый узел
+
+The old host couldn’t be looked at
+Не удалось проверить старый узел
+
+The old host couldn’t be measured
+Не удалось определить, сколько места нужно на старом узле
+
+The old host isn’t connected
+Старый узел не подключён
+
+Its sessions couldn’t be read
+Не удалось прочитать сеансы старого узла
+
+rsync isn’t ready on the old host
+На старом узле не готов rsync
+
+rsync isn’t ready on the new host
+На новом узле не готов rsync
+
+The move’s key couldn’t be made
+Не удалось создать ключ для переноса
+
+The move’s key couldn’t be let in
+Не удалось разрешить доступ по ключу переноса
+
+The new host’s key isn’t known
+Ключ нового узла неизвестен
+
+The old host can’t reach the new one
+Старый узел не может связаться с новым
+
+The new host’s own files couldn’t be kept aside
+Не удалось отложить файлы нового узла
+
+The copy didn’t start
+Копирование не началось
+
+The copy didn’t finish
+Копирование не завершено
+
+Something on the old host wouldn’t stop
+Не удалось остановить всё на старом узле
+
+The old host couldn’t be stopped
+Не удалось остановить старый узел
+
+The last copy didn’t start
+Последнее копирование не началось
+
+The last copy didn’t finish
+Последнее копирование не завершено
+
+The new host isn’t connected
+Новый узел не подключён
+
+A session couldn’t be made again
+Не удалось заново создать сеанс
+
+Rex closed in the middle of the move
+Rex закрылся во время переноса
+
+Rex closed before the move was done
+Rex закрылся до завершения переноса
+
 The move didn’t finish, and {} is stopped
 Перенос не завершён, и {} остановлен
 
@@ -31755,6 +31827,42 @@ A made-up place
 
 Prepare the Upgrade to Fedora {}…
 Подготовить обновление до Fedora {}…
+
+No screens
+Нет экранов
+
+{} (no screens)
+{} (нет экранов)
+
+Unarchive Screen
+Вернуть экран из архива
+
+Start {n} Screens
+one: Запустить {n} экран
+few: Запустить {n} экрана
+many: Запустить {n} экранов
+other: Запустить {n} экрана
+
+Archive {n} Screens
+one: Архивировать {n} экран
+few: Архивировать {n} экрана
+many: Архивировать {n} экранов
+other: Архивировать {n} экрана
+
+Unarchive {n} Screens
+one: Вернуть {n} экран из архива
+few: Вернуть {n} экрана из архива
+many: Вернуть {n} экранов из архива
+other: Вернуть {n} экрана из архива
+
+Stop {n} Screens…
+one: Остановить {n} экран…
+few: Остановить {n} экрана…
+many: Остановить {n} экранов…
+other: Остановить {n} экрана…
+
+New Screen On
+Новый экран на
 
 New Screen on This Computer…
 Новый экран на этом компьютере…

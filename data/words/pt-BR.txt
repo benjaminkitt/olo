@@ -21863,6 +21863,78 @@ O mais potente (processador)
 The most powerful ({})
 O mais potente ({})
 
+Olo’s helper has no build for a host
+Não há uma versão do auxiliar do Olo para um dos hosts
+
+Olo’s helper couldn’t be put on a host
+Não foi possível instalar o auxiliar do Olo em um dos hosts
+
+The new host couldn’t be looked at
+Não foi possível verificar o novo host
+
+The old host couldn’t be looked at
+Não foi possível verificar o host antigo
+
+The old host couldn’t be measured
+Não foi possível calcular o espaço necessário no host antigo
+
+The old host isn’t connected
+O host antigo não está conectado
+
+Its sessions couldn’t be read
+Não foi possível ler as sessões do host antigo
+
+rsync isn’t ready on the old host
+O rsync não está pronto no host antigo
+
+rsync isn’t ready on the new host
+O rsync não está pronto no novo host
+
+The move’s key couldn’t be made
+Não foi possível criar a chave para a mudança
+
+The move’s key couldn’t be let in
+Não foi possível autorizar a chave para a mudança
+
+The new host’s key isn’t known
+A chave do novo host é desconhecida
+
+The old host can’t reach the new one
+O host antigo não consegue acessar o novo
+
+The new host’s own files couldn’t be kept aside
+Não foi possível guardar separadamente os arquivos do novo host
+
+The copy didn’t start
+A cópia não foi iniciada
+
+The copy didn’t finish
+A cópia não foi concluída
+
+Something on the old host wouldn’t stop
+Não foi possível parar tudo no host antigo
+
+The old host couldn’t be stopped
+Não foi possível parar o host antigo
+
+The last copy didn’t start
+A última cópia não foi iniciada
+
+The last copy didn’t finish
+A última cópia não foi concluída
+
+The new host isn’t connected
+O novo host não está conectado
+
+A session couldn’t be made again
+Não foi possível recriar uma sessão
+
+Rex closed in the middle of the move
+O Rex fechou durante a mudança
+
+Rex closed before the move was done
+O Rex fechou antes do fim da mudança
+
 The move didn’t finish, and {} is stopped
 A mudança não terminou, e {} está parado
 
@@ -31075,6 +31147,34 @@ Um local fictício
 
 Prepare the Upgrade to Fedora {}…
 Preparar a atualização para o Fedora {}…
+
+No screens
+Sem telas
+
+{} (no screens)
+{} (sem telas)
+
+Unarchive Screen
+Desarquivar tela
+
+Start {n} Screens
+one: Iniciar {n} tela
+other: Iniciar {n} telas
+
+Archive {n} Screens
+one: Arquivar {n} tela
+other: Arquivar {n} telas
+
+Unarchive {n} Screens
+one: Desarquivar {n} tela
+other: Desarquivar {n} telas
+
+Stop {n} Screens…
+one: Parar {n} tela…
+other: Parar {n} telas…
+
+New Screen On
+Nova tela em
 
 New Screen on This Computer…
 Nova tela neste computador…

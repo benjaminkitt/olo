@@ -21721,6 +21721,78 @@ The most powerful (the processor)
 The most powerful ({})
 最も高性能（{}）
 
+Olo’s helper has no build for a host
+一方のホストに対応する Olo ヘルパーがありません
+
+Olo’s helper couldn’t be put on a host
+一方のホストに Olo ヘルパーをインストールできませんでした
+
+The new host couldn’t be looked at
+新しいホストを確認できませんでした
+
+The old host couldn’t be looked at
+元のホストを確認できませんでした
+
+The old host couldn’t be measured
+元のホストで必要な容量を計算できませんでした
+
+The old host isn’t connected
+元のホストに接続していません
+
+Its sessions couldn’t be read
+元のホストのセッションを読み取れませんでした
+
+rsync isn’t ready on the old host
+元のホストで rsync の準備ができていません
+
+rsync isn’t ready on the new host
+新しいホストで rsync の準備ができていません
+
+The move’s key couldn’t be made
+移動用の鍵を作成できませんでした
+
+The move’s key couldn’t be let in
+移動用の鍵を許可できませんでした
+
+The new host’s key isn’t known
+新しいホストの鍵が不明です
+
+The old host can’t reach the new one
+元のホストから新しいホストに接続できません
+
+The new host’s own files couldn’t be kept aside
+新しいホストのファイルを退避できませんでした
+
+The copy didn’t start
+コピーを開始できませんでした
+
+The copy didn’t finish
+コピーが完了しませんでした
+
+Something on the old host wouldn’t stop
+元のホストで停止できないものがありました
+
+The old host couldn’t be stopped
+元のホストを停止できませんでした
+
+The last copy didn’t start
+最後のコピーを開始できませんでした
+
+The last copy didn’t finish
+最後のコピーが完了しませんでした
+
+The new host isn’t connected
+新しいホストに接続していません
+
+A session couldn’t be made again
+セッションを再作成できませんでした
+
+Rex closed in the middle of the move
+移動中に Rex が終了しました
+
+Rex closed before the move was done
+移動が完了する前に Rex が終了しました
+
 The move didn’t finish, and {} is stopped
 移動は完了せず、{}は停止しています
 
@@ -30735,6 +30807,30 @@ A made-up place
 
 Prepare the Upgrade to Fedora {}…
 Fedora {} へのアップグレードを準備…
+
+No screens
+画面なし
+
+{} (no screens)
+{}（画面なし）
+
+Unarchive Screen
+画面のアーカイブを解除
+
+Start {n} Screens
+other: 画面 {n}個を開始
+
+Archive {n} Screens
+other: 画面 {n}個をアーカイブ
+
+Unarchive {n} Screens
+other: 画面 {n}個のアーカイブを解除
+
+Stop {n} Screens…
+other: 画面 {n}個を停止…
+
+New Screen On
+新規画面の作成先
 
 New Screen on This Computer…
 このコンピュータに新規画面を作成…

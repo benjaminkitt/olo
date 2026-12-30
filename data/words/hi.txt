@@ -21863,6 +21863,78 @@ The most powerful (the processor)
 The most powerful ({})
 सबसे शक्तिशाली ({})
 
+Olo’s helper has no build for a host
+एक होस्ट के लिए Olo सहायक का कोई संस्करण नहीं है
+
+Olo’s helper couldn’t be put on a host
+एक होस्ट पर Olo सहायक इंस्टॉल नहीं किया जा सका
+
+The new host couldn’t be looked at
+नए होस्ट की जाँच नहीं हो सकी
+
+The old host couldn’t be looked at
+पुराने होस्ट की जाँच नहीं हो सकी
+
+The old host couldn’t be measured
+पुराने होस्ट पर ज़रूरी जगह का पता नहीं चल सका
+
+The old host isn’t connected
+पुराना होस्ट कनेक्ट नहीं है
+
+Its sessions couldn’t be read
+पुराने होस्ट के सत्र पढ़े नहीं जा सके
+
+rsync isn’t ready on the old host
+पुराने होस्ट पर rsync तैयार नहीं है
+
+rsync isn’t ready on the new host
+नए होस्ट पर rsync तैयार नहीं है
+
+The move’s key couldn’t be made
+खाता ले जाने की कुंजी नहीं बन सकी
+
+The move’s key couldn’t be let in
+खाता ले जाने की कुंजी को अनुमति नहीं मिल सकी
+
+The new host’s key isn’t known
+नए होस्ट की कुंजी अज्ञात है
+
+The old host can’t reach the new one
+पुराना होस्ट नए होस्ट से संपर्क नहीं कर सकता
+
+The new host’s own files couldn’t be kept aside
+नए होस्ट की फ़ाइलें अलग नहीं रखी जा सकीं
+
+The copy didn’t start
+कॉपी शुरू नहीं हुई
+
+The copy didn’t finish
+कॉपी पूरी नहीं हुई
+
+Something on the old host wouldn’t stop
+पुराने होस्ट पर सब कुछ रोका नहीं जा सका
+
+The old host couldn’t be stopped
+पुराना होस्ट रोका नहीं जा सका
+
+The last copy didn’t start
+आखिरी कॉपी शुरू नहीं हुई
+
+The last copy didn’t finish
+आखिरी कॉपी पूरी नहीं हुई
+
+The new host isn’t connected
+नया होस्ट कनेक्ट नहीं है
+
+A session couldn’t be made again
+एक सत्र फिर से नहीं बनाया जा सका
+
+Rex closed in the middle of the move
+खाता ले जाते समय Rex बंद हो गया
+
+Rex closed before the move was done
+खाता ले जाने का काम पूरा होने से पहले Rex बंद हो गया
+
 The move didn’t finish, and {} is stopped
 ले जाना पूरा नहीं हुआ, और {} रुका हुआ है
 
@@ -31075,6 +31147,34 @@ A made-up place
 
 Prepare the Upgrade to Fedora {}…
 Fedora {} का अपग्रेड तैयार करें…
+
+No screens
+कोई स्क्रीन नहीं
+
+{} (no screens)
+{} (कोई स्क्रीन नहीं)
+
+Unarchive Screen
+स्क्रीन को संग्रह से निकालें
+
+Start {n} Screens
+one: {n} स्क्रीन शुरू करें
+other: {n} स्क्रीन शुरू करें
+
+Archive {n} Screens
+one: {n} स्क्रीन संग्रहित करें
+other: {n} स्क्रीन संग्रहित करें
+
+Unarchive {n} Screens
+one: {n} स्क्रीन को संग्रह से निकालें
+other: {n} स्क्रीन को संग्रह से निकालें
+
+Stop {n} Screens…
+one: {n} स्क्रीन रोकें…
+other: {n} स्क्रीन रोकें…
+
+New Screen On
+नई स्क्रीन की जगह
 
 New Screen on This Computer…
 इस कंप्यूटर पर नई स्क्रीन…

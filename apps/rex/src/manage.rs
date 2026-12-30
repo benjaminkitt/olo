@@ -751,6 +751,7 @@ mod tests {
         let dir = crate::test_dir::new("rex-move-");
         if olo_kit::lint::own_program_with(std::thread::current().name().unwrap(), |cmd| {
             cmd.env_clear().env("HOME", dir.path()).env("XDG_STATE_HOME", dir.path()).env("XDG_RUNTIME_DIR", dir.path()).env("OLO_POOL_PORT", "0").env("OLO_POOL_PROXY_PORT", "0");
+            cmd.env("OLO_DATA", std::env::var_os("OLO_DATA").unwrap_or_else(|| concat!(env!("CARGO_MANIFEST_DIR"), "/../../data").into()));
         })
         .is_some()
         {
@@ -984,6 +985,32 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("prior.json"), serde_json::to_vec(&old).unwrap()).unwrap();
         assert!(crate::moving::resume_unfinished());
+    }
+
+    #[test]
+    fn preferences_receives_the_translated_move_failure_and_original_host_message() {
+        use crate::moving::{self, Stage};
+        let Some(hub) = move_fixture() else { return };
+        olo_kit::words::set("de");
+        assert_eq!(olo_kit::words::tr("Move Account"), "Konto verschieben");
+        let failure = || {
+            let page: moving::Move = serde_json::from_value(crate::asks::move_page()).unwrap();
+            let Stage::Failed { what, why, stopped, .. } = page.stage else { panic!("expected a move failure") };
+            (what, why, stopped)
+        };
+        recover_move(&hub, &["rsync"]);
+        let (title, why, stopped) = failure();
+        assert_eq!(title, "Rex wurde vor Abschluss des Umzugs geschlossen");
+        assert!(why.contains("build") && !stopped);
+        recover_move(&hub, &["rsync", "allowed", "kept", "pass1", "stopped"]);
+        let (title, why, stopped) = failure();
+        assert_eq!(title, "Rex wurde während des Umzugs geschlossen");
+        assert!(why.contains("build") && stopped);
+        assert!(moving::show_demo("failed"));
+        let (title, why, stopped) = failure();
+        assert_eq!(title, "Der Kopiervorgang wurde nicht abgeschlossen");
+        assert_eq!(why, "the copy ended early (unexpected end of file)");
+        assert!(!stopped);
     }
 
     #[test]

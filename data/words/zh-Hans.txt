@@ -21721,6 +21721,78 @@ The most powerful (the processor)
 The most powerful ({})
 最强（{}）
 
+Olo’s helper has no build for a host
+没有适用于其中一台主机的 Olo 助手版本
+
+Olo’s helper couldn’t be put on a host
+无法在其中一台主机上安装 Olo 助手
+
+The new host couldn’t be looked at
+无法检查新主机
+
+The old host couldn’t be looked at
+无法检查原主机
+
+The old host couldn’t be measured
+无法计算原主机所需的空间
+
+The old host isn’t connected
+原主机未连接
+
+Its sessions couldn’t be read
+无法读取原主机的会话
+
+rsync isn’t ready on the old host
+原主机上的 rsync 尚未就绪
+
+rsync isn’t ready on the new host
+新主机上的 rsync 尚未就绪
+
+The move’s key couldn’t be made
+无法创建迁移密钥
+
+The move’s key couldn’t be let in
+无法授权迁移密钥
+
+The new host’s key isn’t known
+新主机的密钥未知
+
+The old host can’t reach the new one
+原主机无法连接到新主机
+
+The new host’s own files couldn’t be kept aside
+无法单独保存新主机原有的文件
+
+The copy didn’t start
+未能开始复制
+
+The copy didn’t finish
+复制未完成
+
+Something on the old host wouldn’t stop
+原主机上仍有项目无法停止
+
+The old host couldn’t be stopped
+无法停止原主机
+
+The last copy didn’t start
+未能开始最后一次复制
+
+The last copy didn’t finish
+最后一次复制未完成
+
+The new host isn’t connected
+新主机未连接
+
+A session couldn’t be made again
+无法重新创建会话
+
+Rex closed in the middle of the move
+迁移过程中 Rex 已关闭
+
+Rex closed before the move was done
+迁移完成前 Rex 已关闭
+
 The move didn’t finish, and {} is stopped
 迁移未完成，{} 已停止
 
@@ -30735,6 +30807,30 @@ A made-up place
 
 Prepare the Upgrade to Fedora {}…
 准备升级到 Fedora {}…
+
+No screens
+没有屏幕
+
+{} (no screens)
+{}（没有屏幕）
+
+Unarchive Screen
+取消归档屏幕
+
+Start {n} Screens
+other: 启动 {n} 个屏幕
+
+Archive {n} Screens
+other: 归档 {n} 个屏幕
+
+Unarchive {n} Screens
+other: 取消归档 {n} 个屏幕
+
+Stop {n} Screens…
+other: 停止 {n} 个屏幕…
+
+New Screen On
+新建屏幕的位置
 
 New Screen on This Computer…
 在这台电脑上新建屏幕…

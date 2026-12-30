@@ -433,7 +433,7 @@ pub fn render_move_panel(mv: &crate::moving::Move, phase: f32, on_do: impl Fn(&M
                 (true, false) => olo_kit::tr!("{}, and {} is stopped", what, from).to_string(),
                 (false, _) => what,
             };
-            let mut frame = AlertFrame::new("warning").child(alert_title(heading));
+            let mut frame = AlertFrame::new("warning").child(olo_kit::widgets::alert::question(heading));
             if !why.is_empty() {
                 frame = frame.child(gap(4.0)).child(small(sentence(why))).child(gap(m::SPACING));
             } else {

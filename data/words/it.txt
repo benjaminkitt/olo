@@ -21863,6 +21863,78 @@ Il più potente (processore)
 The most powerful ({})
 Il più potente ({})
 
+Olo’s helper has no build for a host
+Per uno degli host non esiste una versione dell’assistente di Olo
+
+Olo’s helper couldn’t be put on a host
+Impossibile installare l’assistente di Olo su uno degli host
+
+The new host couldn’t be looked at
+Impossibile verificare il nuovo host
+
+The old host couldn’t be looked at
+Impossibile verificare il vecchio host
+
+The old host couldn’t be measured
+Impossibile calcolare lo spazio necessario sul vecchio host
+
+The old host isn’t connected
+Il vecchio host non è connesso
+
+Its sessions couldn’t be read
+Impossibile leggere le sessioni del vecchio host
+
+rsync isn’t ready on the old host
+rsync non è pronto sul vecchio host
+
+rsync isn’t ready on the new host
+rsync non è pronto sul nuovo host
+
+The move’s key couldn’t be made
+Impossibile creare la chiave per lo spostamento
+
+The move’s key couldn’t be let in
+Impossibile autorizzare la chiave per lo spostamento
+
+The new host’s key isn’t known
+La chiave del nuovo host è sconosciuta
+
+The old host can’t reach the new one
+Il vecchio host non riesce a raggiungere quello nuovo
+
+The new host’s own files couldn’t be kept aside
+Impossibile mettere da parte i file del nuovo host
+
+The copy didn’t start
+La copia non è iniziata
+
+The copy didn’t finish
+La copia non è stata completata
+
+Something on the old host wouldn’t stop
+Non è stato possibile arrestare tutto sul vecchio host
+
+The old host couldn’t be stopped
+Impossibile arrestare il vecchio host
+
+The last copy didn’t start
+L’ultima copia non è iniziata
+
+The last copy didn’t finish
+L’ultima copia non è stata completata
+
+The new host isn’t connected
+Il nuovo host non è connesso
+
+A session couldn’t be made again
+Impossibile ricreare una sessione
+
+Rex closed in the middle of the move
+Rex si è chiuso durante lo spostamento
+
+Rex closed before the move was done
+Rex si è chiuso prima della fine dello spostamento
+
 The move didn’t finish, and {} is stopped
 Lo spostamento non è terminato e {} è fermo
 
@@ -31075,6 +31147,34 @@ Un luogo immaginario
 
 Prepare the Upgrade to Fedora {}…
 Prepara l’aggiornamento a Fedora {}…
+
+No screens
+Vuoto
+
+{} (no screens)
+{} (nessuno schermo)
+
+Unarchive Screen
+Togli schermo dall’archivio
+
+Start {n} Screens
+one: Avvia {n} schermo
+other: Avvia {n} schermi
+
+Archive {n} Screens
+one: Archivia {n} schermo
+other: Archivia {n} schermi
+
+Unarchive {n} Screens
+one: Togli {n} schermo dall’archivio
+other: Togli {n} schermi dall’archivio
+
+Stop {n} Screens…
+one: Arresta {n} schermo…
+other: Arresta {n} schermi…
+
+New Screen On
+Nuovo schermo su
 
 New Screen on This Computer…
 Nuovo schermo su questo computer…

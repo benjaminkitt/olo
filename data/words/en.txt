@@ -7238,6 +7238,30 @@ The model wasn’t good enough to keep
 The module
 The most powerful (the processor)
 The most powerful ({})
+Olo’s helper has no build for a host
+Olo’s helper couldn’t be put on a host
+The new host couldn’t be looked at
+The old host couldn’t be looked at
+The old host couldn’t be measured
+The old host isn’t connected
+Its sessions couldn’t be read
+rsync isn’t ready on the old host
+rsync isn’t ready on the new host
+The move’s key couldn’t be made
+The move’s key couldn’t be let in
+The new host’s key isn’t known
+The old host can’t reach the new one
+The new host’s own files couldn’t be kept aside
+The copy didn’t start
+The copy didn’t finish
+Something on the old host wouldn’t stop
+The old host couldn’t be stopped
+The last copy didn’t start
+The last copy didn’t finish
+The new host isn’t connected
+A session couldn’t be made again
+Rex closed in the middle of the move
+Rex closed before the move was done
 The move didn’t finish, and {} is stopped
 The move was given up
 The network couldn’t be asked for receivers.
@@ -10243,6 +10267,14 @@ system randomness failed: {}
 Demo (made up)
 A made-up place
 Prepare the Upgrade to Fedora {}…
+No screens
+{} (no screens)
+Unarchive Screen
+Start {n} Screens
+Archive {n} Screens
+Unarchive {n} Screens
+Stop {n} Screens…
+New Screen On
 New Screen on This Computer…
 New Screen on {}…
 New Screen…
