@@ -34246,6 +34246,9 @@ About Browser
 About Olo Desktop…
 关于 Olo Desktop…
 
+Part of Olo Desktop, version {}.
+属于 Olo Desktop，版本 {}。
+
 Add Bookmark
 添加书签
 

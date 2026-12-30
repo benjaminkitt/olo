@@ -34246,6 +34246,9 @@ Browser について
 About Olo Desktop…
 Olo Desktopについて…
 
+Part of Olo Desktop, version {}.
+Olo Desktop の一部です。バージョン {}。
+
 Add Bookmark
 ブックマークを追加
 

@@ -11413,6 +11413,7 @@ Fingers to the right bring in the next workspace and go forward.
 A selected file changed. Choose the files again.
 About Browser
 About Olo Desktop…
+Part of Olo Desktop, version {}.
 Add Bookmark
 Add Bookmark…
 Add pages I visit to History

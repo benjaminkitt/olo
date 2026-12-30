@@ -34604,6 +34604,9 @@ Browser के बारे में
 About Olo Desktop…
 Olo Desktop का परिचय…
 
+Part of Olo Desktop, version {}.
+Olo Desktop का हिस्सा, संस्करण {}।
+
 Add Bookmark
 बुकमार्क जोड़ें
 

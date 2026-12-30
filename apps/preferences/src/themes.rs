@@ -263,7 +263,7 @@ fn browse(ui: &mut Ui, st: &mut State, s: &Settings, chosen: &'static Theme) {
                 .flex()
                 .flex_col()
                 .gap(px(m::TIGHT))
-                .child(div().flex().flex_row().items_center().justify_between().child(olo_kit::widgets::heading(chosen.name)).child(mark))
+                .child(div().flex().flex_row().items_center().justify_between().child(olo_kit::widgets::heading(SharedString::new(chosen.name))).child(mark))
                 .child(StringView::new(about).wrap(true)),
         )
         // What it comes with, and Customize… at its right.
@@ -817,7 +817,7 @@ mod tests {
             WindowOptions,
             lint::{Lint, drawn, nodes, settle},
         };
-        crate::test_language::in_language("en", || {
+        crate::test_language::in_language("nl", || {
             let _lint = Lint::new();
             let mut settings = Settings::default();
             let colors = settings.appearance.custom.entry("classic".into()).or_default();
@@ -828,6 +828,13 @@ mod tests {
             let (w, h) = panel.design();
             let window = olo_kit::open_window(WindowOptions::new(panel.window_title(), w, h).fits_content(), move |cx| PanelView::new(panel, settings, cx));
             settle(&window);
+            let theme = looks::resolve("classic");
+            let shown = nodes(&window);
+            let row = olo_kit::tr!("{} (customized)", theme.name);
+            assert!(shown.iter().any(|n| n.role == "Row" && n.selected == Some(true) && n.name.as_deref() == Some(row.as_str())));
+            for label in [theme.name, olo_kit::words::tr(theme.about)] {
+                assert!(shown.iter().any(|n| n.role == "Label" && !n.offscreen && n.name.as_deref() == Some(label)), "{label}");
+            }
             crate::lint::click(&window, "Button", "Customize…");
             for lang in ["fr", "ja", "en"] {
                 olo_kit::words::set(lang);

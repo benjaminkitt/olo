@@ -34604,6 +34604,9 @@ Over Browser
 About Olo Desktop…
 Over Olo Desktop…
 
+Part of Olo Desktop, version {}.
+Onderdeel van Olo Desktop, versie {}.
+
 Add Bookmark
 Bladwijzer toevoegen
 

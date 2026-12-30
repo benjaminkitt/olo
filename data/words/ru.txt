@@ -35320,6 +35320,9 @@ About Browser
 About Olo Desktop…
 Об Olo Desktop…
 
+Part of Olo Desktop, version {}.
+Часть Olo Desktop, версия {}.
+
 Add Bookmark
 Добавить закладку
 

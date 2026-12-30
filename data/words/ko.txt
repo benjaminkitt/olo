@@ -34246,6 +34246,9 @@ Browser 정보
 About Olo Desktop…
 Olo Desktop 정보…
 
+Part of Olo Desktop, version {}.
+Olo Desktop의 일부입니다. 버전 {}.
+
 Add Bookmark
 북마크 추가
 

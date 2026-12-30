@@ -34604,6 +34604,9 @@ About Browser
 About Olo Desktop…
 À propos d’Olo Desktop…
 
+Part of Olo Desktop, version {}.
+Fait partie d’Olo Desktop, version {}.
+
 Add Bookmark
 Ajouter un signet
 
