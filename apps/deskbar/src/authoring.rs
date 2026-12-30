@@ -179,7 +179,7 @@ impl Answers {
             }
             w.name = None;
             w.emoji = None;
-            w.title = if self.private.iter().any(|window| window.matches(w)) { "Private window" } else { "Window" }.into();
+            w.title = if self.private.iter().any(|window| window.matches(w)) { olo_kit::tr!("Private Window") } else { olo_kit::tr!("Window") }.into();
         }
         self.target.filter(|t| t.window.present(current))
     }
@@ -456,11 +456,11 @@ mod tests {
         let target = answers.team(&mut shown, &windows, &enabled().access()).unwrap();
         assert_eq!((target.actions.pid(), target.actions.surface()), (32, 102));
         assert!(target.new_window && target.actions.can_create());
-        assert_eq!(shown.windows[2].title, "Private window");
+        assert_eq!(shown.windows[2].title, olo_kit::tr!("Private Window"));
         assert!(shown.windows[2].emoji.is_none() && shown.windows[2].name.is_none());
         let menu = target.append(Menu::new("Hours").item("Move All", "move")).separator().item("Close All", "close-all");
         let Some(MenuItem::Submenu(changes)) = menu.items.get(2) else { panic!("Expected Change App") };
-        assert_eq!(changes.title, "Change App");
+        assert_eq!(changes.title, olo_kit::tr!("Change App"));
         assert!(changes.items.iter().any(|item| matches!(item, MenuItem::Submenu(s) if s.detail.as_ref().is_some_and(|title| title == "Week"))));
         assert!(!menu.items.iter().any(|item| matches!(item, MenuItem::Action(a) if a.command.contains(CREATE))));
         assert!(matches!(menu.items.last(), Some(MenuItem::Action(a)) if a.command == "close-all"));
@@ -487,18 +487,21 @@ mod tests {
         answers.record(selected, &original, &[entry("otalk-source")], false);
         let mut shown = team(&[original]);
         assert!(answers.team(&mut shown, &[], &enabled().access()).is_none());
-        assert_eq!(shown.windows[0].title, "Window");
+        assert_eq!(shown.windows[0].title, olo_kit::tr!("Window"));
     }
 
     #[test]
     fn private_and_unanswered_windows_offer_no_authoring() {
-        let windows = [window(1, "Private notes"), window(2, "No reply"), window(3, "Hours · Source")];
-        let mut answers = Answers::default();
-        answers.record(Window::of(&windows[0]).unwrap(), &windows[0], &[], false);
-        answers.record(Window::of(&windows[2]).unwrap(), &windows[2], &[entry("undo")], false);
-        let mut shown = team(&windows);
-        assert!(answers.team(&mut shown, &windows, &enabled().access()).is_none());
-        assert_eq!(shown.windows.iter().map(|w| w.title.as_str()).collect::<Vec<_>>(), ["Private window", "Window", "Hours · Source"]);
+        crate::test_language::in_language("de", || {
+            let windows = [window(1, "Private notes"), window(2, "No reply"), window(3, "Save")];
+            let mut answers = Answers::default();
+            answers.record(Window::of(&windows[0]).unwrap(), &windows[0], &[], false);
+            answers.record(Window::of(&windows[2]).unwrap(), &windows[2], &[entry("undo")], false);
+            let mut shown = team(&windows);
+            assert!(answers.team(&mut shown, &windows, &enabled().access()).is_none());
+            // Only the placeholders belong to Deskbar. The public title is app data.
+            assert_eq!(shown.windows.iter().map(|w| w.title.as_str()).collect::<Vec<_>>(), ["Privates Fenster", "Fenster", "Save"]);
+        });
     }
 
     #[test]
@@ -518,12 +521,12 @@ mod tests {
         let mut shown = team(&windows);
         assert!(answer().team(&mut shown, &windows, &previous).is_none());
         assert_eq!(shown.windows[0].id, 1);
-        assert_eq!(shown.windows[0].title, "Window");
+        assert_eq!(shown.windows[0].title, olo_kit::tr!("Window"));
         assert!(shown.windows[0].name.is_none());
         let mut shown = team(&windows);
         let current = answer().team(&mut shown, &windows, &apps.access()).unwrap();
         assert!(current.new_window);
-        assert!(current.append(Menu::new("Hours")).items.iter().any(|i| matches!(i, MenuItem::Submenu(m) if m.title == "Change App")));
+        assert!(current.append(Menu::new("Hours")).items.iter().any(|i| matches!(i, MenuItem::Submenu(m) if m.title == olo_kit::tr!("Change App"))));
     }
 
     #[test]

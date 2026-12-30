@@ -1154,7 +1154,7 @@ mod tests {
         assert!(matches!(
             menu.items.as_slice(),
             [.., Action(rename), Separator, Submenu(changes), Separator, Action(close), Action(quit)]
-            if rename.command == "rename-window" && changes.title == "Change App"
+            if rename.command == "rename-window" && changes.title == olo_kit::tr!("Change App")
                 && matches!(changes.items.as_slice(), [Action(change)] if change.command == "authoring:otalk-ask")
                 && close.command == "close" && quit.command == "quit-all"
         ));
