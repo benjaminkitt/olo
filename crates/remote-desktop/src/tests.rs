@@ -1597,11 +1597,18 @@ fn an_upgrade_waits_for_the_device_connected() {
         press_a(&mut stream).await;
         rig.seen("the device's key after the upgrade", pressed_a).await;
 
+        // A replacement service may have created its own marker by the
+        // time the old device disconnects.
+        let previous = rig.dir.path().join("previous");
+        std::fs::rename(&markers, &previous).unwrap();
+        std::fs::create_dir(&markers).unwrap();
+        std::fs::write(&marker, "").unwrap();
         rig.wake.send(Wake::Disconnect).unwrap();
         until_closed(stream).await;
         let exit = tokio::time::timeout(HANG_GUARD, rig.ended.take().unwrap()).await.expect("hit the hang guard waiting for the copy to start again as the new program");
         assert_eq!(exit.unwrap(), Exit::Upgrade);
-        assert!(!marker.exists(), "the marker outlived the old version");
+        assert!(!previous.join("Session").exists(), "the marker outlived the old version");
+        assert!(marker.exists(), "the new version lost its marker");
         // The new version, in the same process: a marker found under its
         // pid isn't its own. Through a link where the folder goes, nothing
         // is removed.

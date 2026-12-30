@@ -10699,7 +10699,7 @@ other: {n} dispositions. La recherche trouve aussi les plus rares.
 one: {} a envoyé {n} réponse
 other: {} a envoyé {n} réponses
 
-{} to {}
+Message from {} to {}
 {} à {}
 
 {} wrote to {}: {}

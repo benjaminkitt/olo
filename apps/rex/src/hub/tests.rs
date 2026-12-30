@@ -910,6 +910,20 @@ impl RexHub {
         }
     }
 
+    pub(crate) fn test_size_claims(&self, host: &str) -> impl FnMut() -> Vec<(String, Vec<String>)> {
+        let (send, mut commands) = tokio::sync::mpsc::unbounded_channel();
+        self.state.lock().unwrap().hosts.get_mut(host).unwrap().input_tx = Some(send);
+        move || {
+            let mut claims = Vec::new();
+            while let Ok(op) = commands.try_recv() {
+                if let HostInputOp::Own { session_id, block_ids } = op {
+                    claims.push((session_id, block_ids));
+                }
+            }
+            claims
+        }
+    }
+
     pub(crate) fn test_terminal_writes(&self, host: &str) -> impl FnMut() -> Vec<Value> {
         let (send, mut commands) = tokio::sync::mpsc::unbounded_channel();
         self.state.lock().unwrap().hosts.get_mut(host).unwrap().input_tx = Some(send);
@@ -3338,6 +3352,23 @@ fn a_turn_that_is_over_is_not_work_whatever_the_server_says() {
     b.program_statuses = working();
     b.terminal.vt_write("OpenAI Codex\r\n› Ask Codex to do anything\r\n\r\n  GPT-6.2-Astra max · /work · Context 52% left".as_bytes());
     assert_eq!(b.recompute_activity(), AgentActivity::Working);
+}
+
+#[test]
+fn a_codex_clock_above_a_long_queue_keeps_the_pane_working() {
+    let mut pane = BlockRuntime::new(90, 60, &TerminalTheme::default());
+    pane.process = Some(demo_process("codex"));
+    let queue = "    with another line\r\n".repeat(33);
+    let rule = "─".repeat(68);
+    for (clock, expected) in
+        [("• Working (12s • esc to interrupt)", AgentActivity::Working), ("• Working (12s • esc to inter\r\n  rupt)", AgentActivity::Working), ("• The result", AgentActivity::Idle)]
+    {
+        let screen = format!(
+            "\x1b[2J\x1b[19;1H{clock}\r\n• Messages to be submitted after next tool call\r\n  ↳ Check this\r\n{queue}{rule}\r\n› Ask Codex to do anything\r\n{rule}\r\n  model high · Amber\r\n  ← for agents · ? for shortcuts"
+        );
+        pane.terminal.vt_write(screen.as_bytes());
+        assert_eq!(pane.recompute_activity(), expected);
+    }
 }
 
 fn approval_pane(hub: &RexHub, host: &str, ctrl: ControlClient) -> BlockKey {

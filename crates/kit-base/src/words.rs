@@ -1299,6 +1299,11 @@ mod tests {
     #[test]
     fn the_catalogs() {
         assert!(!english().is_empty(), "Olo's word list wasn't found (data/words/en.txt)");
+        // A second entry for a range replaced the sender and recipient of a message.
+        let mut keys = std::collections::HashSet::new();
+        for key in english() {
+            assert!(keys.insert(key), "Two entries use “{key}”. Give each meaning its own translation key.");
+        }
         for language in LANGUAGES.iter().filter(|l| l.code != "en") {
             let words = read(text_of(language.code));
             assert!(!words.is_empty(), "{}: its catalog wasn't found (data/words/{}.txt)", language.code, language.code);

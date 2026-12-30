@@ -149,9 +149,20 @@ pub fn tree_from(cx: &mut WindowCx, extend: impl Fn(&mut WindowCx, TreeReply) + 
     cx.window_state::<Shown>().extend = Some(std::rc::Rc::new(extend));
 }
 
+// app_server lists popups newest first. A menu keeps its owner active,
+// so put the menu ahead of the owner. Window IDs keep ties stable even
+// when an embedded document answers on a later turn.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum TreeOrder {
+    Menu(std::cmp::Reverse<olo_interface::WindowId>),
+    Active(olo_interface::WindowId),
+    Other(olo_interface::WindowId),
+}
+
 pub struct TreeReply {
     tree: WindowTree,
-    send: std::sync::mpsc::Sender<WindowTree>,
+    order: TreeOrder,
+    send: mpsc::Sender<(TreeOrder, WindowTree)>,
     privacy: Privacy,
     epoch: u64,
 }
@@ -171,7 +182,7 @@ impl TreeReply {
                     node.options.clear();
                 }
             }
-            let _ = self.send.send(self.tree);
+            let _ = self.send.send((self.order, self.tree));
         }
     }
 }
@@ -290,21 +301,31 @@ fn trees() -> Vec<WindowTree> {
 }
 
 fn trees_within(wait: Duration) -> Vec<WindowTree> {
-    olo_interface::ask_windows_with(wait, |cx, reply| {
+    let mut replies = olo_interface::ask_windows_with(wait, |cx, reply| {
         cx.flush_then(move |cx| {
             if !protected(cx) {
                 let tree = tree(cx);
+                let id = cx.window_id();
+                let order = if cx.window_state::<crate::review::NotReviewed>().0 {
+                    TreeOrder::Menu(std::cmp::Reverse(id))
+                } else if tree.active {
+                    TreeOrder::Active(id)
+                } else {
+                    TreeOrder::Other(id)
+                };
                 if !cx.commit_is_held()
                     && let Some(extend) = cx.window_state::<Shown>().extend.clone()
                 {
                     let privacy = cx.window_state::<Privacy>().clone();
-                    extend(cx, TreeReply { tree, send: reply, epoch: privacy.epoch.get(), privacy });
+                    extend(cx, TreeReply { tree, order, send: reply, epoch: privacy.epoch.get(), privacy });
                 } else {
-                    let _ = reply.send(tree);
+                    let _ = reply.send((order, tree));
                 }
             }
         });
-    })
+    });
+    replies.sort_unstable_by_key(|(order, _)| *order);
+    replies.into_iter().map(|(_, tree)| tree).collect()
 }
 
 fn field_labels(surface: u32) -> Option<Vec<FieldLabel>> {
@@ -1014,6 +1035,68 @@ mod tests {
             crate::on_upgrade_check(move |_| Err(std::io::Error::other(error)), || {});
             assert_eq!(ask(pid, &MoveTo::default()), Moved::failed(format!("Token Manager konnte auf dem anderen Bildschirm nicht neu gestartet werden.{suffix}")));
         }
+    }
+
+    #[cfg(feature = "lint")]
+    #[test]
+    fn delayed_tree_replies_keep_the_menu_and_active_window_in_front() {
+        use crate::{Cx, Element, Menu, Styled as _, View, WindowOptions, div, lint};
+
+        let home = crate::test_dir::new("agent-order-");
+        if lint::own_program_with(std::thread::current().name().unwrap(), |child| {
+            child.env_clear().env("HOME", home.path()).env("XDG_RUNTIME_DIR", home.path()).env("TMPDIR", home.path());
+        })
+        .is_some()
+        {
+            return;
+        }
+        struct Page;
+        impl View for Page {
+            type Message = ();
+            fn body(&mut self, _: &mut Cx<Self>) -> Element {
+                div().size_full()
+            }
+        }
+
+        let _program = lint::Lint::new();
+        let (ready, requests) = mpsc::channel();
+        let pages = ["Work", "Home", "Inbox"].map(|title| {
+            let page = crate::open_window(WindowOptions::new(title, 320., 200.), |_| Page);
+            let ready = ready.clone();
+            lint::drawn(&page, move |cx| {
+                cx.headless_active(title == "Inbox");
+                tree_from(cx, move |cx, reply| {
+                    *cx.window_state::<Option<TreeReply>>() = Some(reply);
+                    ready.send(()).unwrap();
+                });
+            });
+            page
+        });
+        // Finish real requests for embedded document nodes in opposite
+        // orders, then ask again with the front window's menu open.
+        let read = |order: [usize; 3]| {
+            let reply = std::thread::spawn(trees);
+            for _ in &pages {
+                requests.recv_timeout(lint::DRAWN_GUARD).unwrap();
+            }
+            for i in order {
+                lint::drawn(&pages[i], |cx| {
+                    let answer = cx.window_state::<Option<TreeReply>>().take().unwrap();
+                    answer.finish(cx);
+                });
+            }
+            reply.join().unwrap().into_iter().map(|t| t.title).collect::<Vec<_>>()
+        };
+        let first = read([0, 1, 2]);
+        let second = read([2, 1, 0]);
+        lint::drawn(&pages[2], |cx| {
+            let menu = Menu::new("Actions").item("Reply", "reply");
+            crate::menu::context_menu(cx, menu, point(px(12.), px(12.)), |_, _| {}).unwrap();
+        });
+        let with_menu = read([1, 0, 2]);
+        assert_eq!(first, ["Inbox", "Work", "Home"]);
+        assert_eq!(second, first);
+        assert_eq!(with_menu, ["Actions", "Inbox", "Work", "Home"]);
     }
 
     #[cfg(feature = "lint")]

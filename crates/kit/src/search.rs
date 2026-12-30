@@ -396,7 +396,7 @@ fn row_at(frame: Bounds<Pixels>, y: Pixels) -> Option<usize> {
 /// The colours of a query's text: filters' keys in blue, what is left
 /// out in red.
 fn coloured(text: &str, keys: &[&str], p: &Palette) -> Vec<(Range<usize>, Hsla)> {
-    let (key, not) = (c(p.hues.blue), c(p.failure));
+    let (key, not) = (c(p.hue_text(olo_theme::Hue::Blue)), c(p.failure));
     let mut out = Vec::new();
     for t in tokens(text, keys) {
         let mut j = t.range.start;

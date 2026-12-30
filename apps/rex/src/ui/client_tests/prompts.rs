@@ -107,6 +107,51 @@ fn a_busy_or_missing_destination_does_not_cancel_another_clients_prompt() {
 }
 
 #[test]
+fn a_terminal_claims_its_size_only_after_the_prompt_closes() {
+    let Some(desk) = Desk::open("prompts::a_terminal_claims_its_size_only_after_the_prompt_closes") else { return };
+    desk.grant(true);
+    let view = serde_json::from_value(json!({
+        "session_id":"s","revision":1,"active_window_id":"w",
+        "windows":[{"window_id":"w","focused_block_id":"b","layers":[
+            {"kind":"tiled","layer_id":"tile","blocks":[{"block_id":"b"}]}
+        ]}]
+    }))
+    .unwrap();
+    let block = Arc::new(Mutex::new(crate::hub::BlockRuntime::new(40, 12, &TerminalTheme::default())));
+    {
+        let mut state = desk.hub.state.lock().unwrap();
+        let host = state.hosts.get_mut("local").unwrap();
+        host.session_summaries.push(olo_rex_client::SessionSummary { session_id: "s".into(), label: "Session".into() });
+        host.sessions.insert("s".into(), view);
+        state.blocks.insert(BlockKey { host_key: "local".into(), session_id: "s".into(), block_id: "b".into() }, block.clone());
+    }
+    drawn(&desk.window, |cx| {
+        cx.update_main_view(|w: &mut RexWindow, cx| w.message(WinMsg::SelectSession("local".into(), "s".into()), cx)).unwrap();
+        cx.headless_active(false);
+    });
+    desk.prompt("size", many());
+    assert!(!visible(&desk).is_empty());
+    let mut claims = desk.hub.test_size_claims("local");
+    block.lock().unwrap().other_size_owner = true;
+    for scale in [1., 1.5, 2.] {
+        drawn(&desk.window, move |cx| {
+            cx.headless_active(true);
+            cx.set_headless_scale(scale);
+            cx.resize_window(olo_kit::size(px(740. + scale * 20.), px(420.)));
+        });
+        olo_kit::lint::until_drawn(&desk.window, "the prompt at its new scale", move |w: &mut RexWindow, cx| {
+            w.window_active && w.overlay.is_some() && !cx.resize_pending() && cx.scale_factor() == scale
+        });
+        assert!(claims().is_empty(), "a hidden terminal claimed its size at {scale}x");
+    }
+    desk.key("escape");
+    drawn(&desk.window, |cx| {
+        assert!(cx.agent_nodes().iter().any(|n| n.role == "Terminal"));
+    });
+    assert_eq!(claims(), [("s".to_owned(), vec!["b".to_owned()])], "the visible terminal kept another client's size");
+}
+
+#[test]
 fn concurrent_script_prompts_follow_the_session_and_block_across_two_windows() {
     let Some(mut desk) = Desk::open("prompts::concurrent_script_prompts_follow_the_session_and_block_across_two_windows") else { return };
     let opened = desk.run("client.window.new");

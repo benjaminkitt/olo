@@ -10621,7 +10621,7 @@ other: {n} 种布局。搜索还能找到罕见布局。
 {} sent {n} replies
 other: {} 发来 {n} 条回复
 
-{} to {}
+Message from {} to {}
 {} 发给 {}
 
 {} wrote to {}: {}

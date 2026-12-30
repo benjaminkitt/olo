@@ -10699,7 +10699,7 @@ other: {n} disposizioni. La ricerca trova anche quelle rare.
 one: {} ha inviato {n} risposta
 other: {} ha inviato {n} risposte
 
-{} to {}
+Message from {} to {}
 {} a {}
 
 {} wrote to {}: {}

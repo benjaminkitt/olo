@@ -287,7 +287,7 @@ mod tests {
         });
         drawn_sized(&window, 1060.0, 680.0, |_| true);
         let mut offsets = Vec::new();
-        for (page, label) in [(MainTab::Pins, "Agent Pins"), (MainTab::Activity, "Search: words, kind:, by:"), (MainTab::Vault, "Vault")] {
+        for (page, label) in [(MainTab::Pins, "Agent Pins"), (MainTab::Activity, "Search: words, kind:, by:"), (MainTab::Vault, "Vault"), (MainTab::TokenPool, "Agent Programs")] {
             ask(&window, move |app, cx| {
                 app.tab = page;
                 cx.invalidate();

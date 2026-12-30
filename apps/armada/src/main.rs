@@ -6693,9 +6693,13 @@ impl View for ArmadaApp {
             m::WINDOW_INSET
         };
         let edge = if tight_v { 4.0 } else { m::SPACING };
-        // Center the first row of controls on the project picker beside it.
-        let top = if matches!(panes, Panes::Both(_)) && matches!(self.tab, MainTab::Board | MainTab::Pins | MainTab::Activity | MainTab::Vault) && !self.is_disconnected() {
-            (self.sidebar_header(cx) - m::CONTROL_HEIGHT) / 2.0
+        // Center the first row on the project picker. Agent Programs starts with a label.
+        let top = if matches!(panes, Panes::Both(_)) && !self.is_disconnected() {
+            match self.tab {
+                MainTab::Board | MainTab::Pins | MainTab::Activity | MainTab::Vault => (self.sidebar_header(cx) - m::CONTROL_HEIGHT) / 2.0,
+                MainTab::TokenPool => (self.sidebar_header(cx) - m::LABEL_ROW) / 2.0,
+                _ => edge,
+            }
         } else {
             edge
         };

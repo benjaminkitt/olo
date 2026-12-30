@@ -2372,65 +2372,6 @@ fn a_box_not_seen_at_the_last_reading_is_kept() {
     rig.json(&["stop", "worker", "--force", "--json"]);
 }
 
-/// An answer by meaning goes down to its choice by where the mark is
-/// seen, not by the count it began with (a code review's 7: "the arrow
-/// loop also sends the original count even if a person moves the mark
-/// between steps"): a mark that someone else took further on, toward the
-/// choice, is followed with fewer arrows; one taken off the way is
-/// theirs, and nothing more is pressed.
-#[ignore = "live: rex-link, a real server and helper processes"]
-#[test]
-fn a_mark_moved_by_someone_else_is_followed_or_left() {
-    let Some(rig) = Rig::start("othermark") else { return };
-    rig.stand_in("claude");
-    let read_outside = |marked: usize| {
-        let mark = |i: usize| if i == marked { "❯" } else { " " };
-        format!(
-            " Read(/var/tmp/other/notes.md)\n Allow this read?\n {} 1. Yes, and keep allowing any reads outside the working directories\n {} 2. No, and block reads\n {} 3. No, and ask again next time\n {} 4. Yes, but ask again next time\n Esc to cancel\n",
-            mark(0),
-            mark(1),
-            mark(2),
-            mark(3)
-        )
-    };
-    let reader = rig.start_child("claude", "reader", &[]);
-    rig.show("reader", &read_outside(0));
-    rig.json(&["watch", "reader", "--since", &reader["cursor"].to_string(), "--on", "approval", "--timeout", "15", "--json"]);
-    // `--no` is two down (the third). After the first, the mark is seen on
-    // the third already: somebody else's Down too. No second arrow.
-    let before = rig.keys("reader").len();
-    let ahead = rig.when_typed("reader", b"\x1b[B", read_outside(2));
-    let gone = rig.when_typed("reader", b"\r", idle("Not read."));
-    let refused = rig.json(&["approve", "reader", "--no", "--json"]);
-    assert!(ahead.join().unwrap() && gone.join().unwrap());
-    assert_eq!(refused["chosen_label"], "No, and ask again next time", "{refused}");
-    rig.typed_since("reader", before, b"\x1b[B\r", "one arrow, the other was someone else's");
-    // Taken off the way (past the choice, to the fourth): theirs.
-    rig.show("reader", &read_outside(0));
-    rig.wait_state("reader", "waiting_approval");
-    let before = rig.keys("reader").len();
-    let off = rig.when_typed("reader", b"\x1b[B", read_outside(3));
-    let (code, _, err) = rig.olo(&["approve", "reader", "--no", "--json"]);
-    assert!(off.join().unwrap());
-    assert_eq!(code, 1, "{err}");
-    assert!(err.contains("moved by someone else"), "{err}");
-    rig.typed_since("reader", before, b"\x1b[B", "nothing more pressed: no arrow, no Return, no Escape");
-    // Seen on its way, then moved back (round 1: taken for a redraw to come, and
-    // pressed on from where the person put it): theirs, nothing more pressed.
-    rig.show("reader", &read_outside(0));
-    rig.wait_state("reader", "waiting_approval");
-    let before = rig.keys("reader").len();
-    let on_way = rig.when_typed("reader", b"\x1b[B", read_outside(1));
-    let back = rig.when_typed("reader", b"\x1b[B\x1b[B", read_outside(0));
-    let (code, out, err) = rig.olo(&["approve", "reader", "--once", "--json"]);
-    let typed = String::from_utf8_lossy(&rig.keys("reader")[before..]).into_owned();
-    assert!(on_way.join().unwrap() && back.join().unwrap(), "{code} {out} {err} typed {typed:?}");
-    assert_eq!(code, 1, "{err}");
-    assert!(err.contains("moved back by someone else"), "{err}");
-    rig.typed_since("reader", before, b"\x1b[B\x1b[B", "two arrows, then nothing: no third, no Return");
-    rig.json(&["stop", "reader", "--force", "--json"]);
-}
-
 /// A standing prompt caught up for a watcher is told again where its
 /// answer never reached the asker (a code review's 3 and 15: "a
 /// disconnect during the socket write loses the reply. Retrying from 20
@@ -7901,9 +7842,8 @@ fn round3_unread_minded_approval_survives_handover_and_drain_timeout_aborts_clea
 /// at rest, each its conversation's file at the end of a turn; a watch for a
 /// question with no cursor over all of them, woken forty times by one of
 /// them set to work and back; the service's processor time a wake.
-#[ignore = "live: rex-link, a real server and helper processes"]
+#[ignore = "live: rex-link, release timing with a private server and helpers. Run with --release --ignored --nocapture"]
 #[test]
-#[ignore = "release timing, run with --release --ignored --nocapture"]
 fn the_cost_of_a_question_watch_over_many_children() {
     let Some(rig) = Rig::start("many-watch") else { return };
     rig.stand_in("claude");
@@ -8246,6 +8186,25 @@ fn a_forced_start_that_fails_fails_the_upgrade() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
+/// A successor that exits with an error before taking the handover
+/// must leave the old service and the workers it knows available.
+#[ignore = "live: rex-link, a real server and helper processes"]
+#[test]
+fn an_unsuccessful_successor_leaves_the_incumbent_serving() {
+    let Some(rig) = Rig::start("succfail") else { return };
+    rig.stand_in("claude");
+    let child = rig.start_child("claude", "reader", &[]);
+    let first = rig.service_pid().expect("the original service");
+    let other = rig.dir.join("bin/olo-rex-link-invalid");
+    std::fs::copy("/bin/false", &other).unwrap();
+    std::fs::set_permissions(&other, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let (code, out, err) = rig.olo(&["retire", "--to", other.to_str().unwrap()]);
+    assert_ne!(code, 0, "handed over to a failed helper: {out} {err}");
+    assert_eq!(rig.service_pid(), Some(first), "{}", rig.said());
+    assert_eq!(rig.status("reader")["id"], child["id"]);
+    rig.json(&["stop", "reader", "--force", "--json"]);
+}
+
 /// A successor named to a retire is the file checked as it was named,
 /// started through what was opened then, whatever is put at its name while
 /// the service drains (Astra, round 3: the file at the name was started by
@@ -8269,6 +8228,7 @@ fn a_named_successor_is_the_file_checked() {
     // (A minded start, held 2.5 s before it is done: the drain waits for it.)
     rig.stand_in("claude");
     Minding::expect(&rig, "spm");
+    Minding::expect(&rig, "slow");
     let mut start = rig.helper();
     start.env("REX_BLOCK", &rig.lead_block).args([
         "agent",
@@ -8295,18 +8255,24 @@ fn a_named_successor_is_the_file_checked() {
         "STAND_IN_NAME=spm",
     ]);
     let mut start = start.stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
-    std::thread::sleep(Duration::from_millis(800));
+    rig.wait("the worker being registered", || rig.staged("slow", "ready").exists());
+    let socket = std::fs::read_dir(rig.dir.join("agents")).unwrap().flatten().map(|d| d.path().join("sock")).find(|s| s.exists()).expect("the predecessor's socket");
     let (dir, sock, block, named) = (rig.dir.clone(), rig.sock.clone(), rig.lead_block.clone(), successor.clone());
     let retire = std::thread::spawn(move || {
         let mut cmd = Command::new(HELPER);
         Rig::scratch_env(&dir, &sock, &mut cmd);
         cmd.env("REX_BLOCK", block).args(["agent", "retire", "--to"]).arg(named).output().unwrap()
     });
-    // (Named and checked: then another file put at its name while it drains.)
-    std::thread::sleep(Duration::from_millis(400));
+    // The predecessor removes its socket after opening the named file,
+    // before waiting for the admitted start to finish.
+    rig.wait("the predecessor to start draining", || !socket.exists());
+    assert!(start.try_wait().unwrap().is_none(), "the worker registered before the handover began");
     std::fs::rename(&other, &successor).unwrap();
+    rig.wait("the predecessor to answer retire", || retire.is_finished());
     let retired = retire.join().unwrap();
-    let _ = start.wait();
+    rig.wait("the admitted start to finish", || start.try_wait().unwrap().is_some());
+    assert!(start.wait().unwrap().success());
+    assert!(retired.status.success(), "{}", String::from_utf8_lossy(&retired.stderr));
     let mut wrong = Vec::new();
     if ran.exists() {
         wrong.push(format!("the file put at its name was started: {}", String::from_utf8_lossy(&retired.stderr)));

@@ -1315,7 +1315,13 @@ fn history_revisits_a_demo_screen_and_close_returns_to_the_original_terminal() {
         })
     };
     let id = screen.clone();
-    drawn(&desk.window, move |cx| cx.update_main_view(|v: &mut RexWindow, cx| v.open_screen(id, Some(olo_screen_pane::Tab::History), false, ScreenOpenExpectation::default(), cx)).unwrap());
+    drawn(&desk.window, move |cx| {
+        cx.update_main_view(|v: &mut RexWindow, cx| {
+            v.local_action("activity.filter.type:codex", cx);
+            v.open_screen(id, Some(olo_screen_pane::Tab::History), false, ScreenOpenExpectation::default(), cx);
+        })
+        .unwrap()
+    });
     redraw(&desk);
     assert_eq!(active(), Some(screen.clone()));
     desk.run("client.close");
@@ -1330,6 +1336,7 @@ fn history_revisits_a_demo_screen_and_close_returns_to_the_original_terminal() {
     assert_eq!(next["block_id"], key.block_id);
     redraw(&desk);
     assert_eq!(active(), None);
+    assert_eq!(drawn(&desk.window, |cx| cx.update_main_view(|v: &mut RexWindow, _| v.activity_type_filter.clone()).unwrap()), ActivityTypeFilter::Codex);
     assert!(Arc::ptr_eq(&desk.hub.state.lock().unwrap().blocks[&key], &block));
 }
 

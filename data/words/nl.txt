@@ -10699,7 +10699,7 @@ other: {n} indelingen. Zoeken vindt ook zeldzame.
 one: {} heeft {n} antwoord gestuurd
 other: {} heeft {n} antwoorden gestuurd
 
-{} to {}
+Message from {} to {}
 {} aan {}
 
 {} wrote to {}: {}

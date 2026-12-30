@@ -8956,6 +8956,10 @@ impl ArmadaEngine {
 
             Request::PinRemove { tree_id, name } => {
                 let asking = self.resolve_caller_agent(caller)?;
+                // An empty name identifies personal band folds in the database.
+                if name.is_empty() {
+                    return Err(("invalid_request".into(), "Name the pin to remove.".into()));
+                }
                 let there = self.db.get_pin(&tree_id, &name).map_err(dbe)?;
                 if let (Some(agent), Some(pin)) = (&asking, &there)
                     && agent.manifest.handle != pin.owner

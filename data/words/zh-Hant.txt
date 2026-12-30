@@ -10621,7 +10621,7 @@ other: {n} 種配置。搜尋也能找到罕見配置。
 {} sent {n} replies
 other: {} 傳來 {n} 則回覆
 
-{} to {}
+Message from {} to {}
 {} 傳給 {}
 
 {} wrote to {}: {}

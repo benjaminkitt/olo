@@ -1338,6 +1338,13 @@ impl Looked {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Inspection {
+    State,
+    WatchFile,
+    Status,
+}
+
 pub struct Service {
     pub rex: Arc<Rex>,
     pub paths: Paths,
@@ -3329,10 +3336,14 @@ impl Service {
     /// in, its last message whole, the tool call it waits on, what it
     /// runs. What was found of a conversation is kept.
     pub async fn inspect(self: &Arc<Self>, entries: &[NativeSubagent]) -> HashMap<String, Value> {
-        self.inspect_watching(entries, false).await.0
+        self.inspect_for(entries, Inspection::State).await.0
     }
 
-    async fn inspect_watching(self: &Arc<Self>, entries: &[NativeSubagent], watch: bool) -> (HashMap<String, Value>, Option<RolloutFile>) {
+    pub(super) async fn inspect_status(self: &Arc<Self>, entry: &NativeSubagent) -> HashMap<String, Value> {
+        self.inspect_for(std::slice::from_ref(entry), Inspection::Status).await.0
+    }
+
+    async fn inspect_for(self: &Arc<Self>, entries: &[NativeSubagent], purpose: Inspection) -> (HashMap<String, Value>, Option<RolloutFile>) {
         let entries: Vec<&NativeSubagent> = entries.iter().filter(|e| e.cli.is_agent()).collect();
         if entries.is_empty() {
             return (HashMap::new(), None);
@@ -3363,7 +3374,9 @@ impl Service {
             let mut file = None;
             let mut readers = readers.into_iter();
             let arm = |path: Option<&std::path::Path>| {
-                if watch && let Some(path) = path {
+                if purpose == Inspection::WatchFile
+                    && let Some(path) = path
+                {
                     file = RolloutWatch::arm(path);
                 }
                 readers.next().flatten()
@@ -3371,7 +3384,7 @@ impl Service {
             #[cfg(test)]
             let found = crate::agent::inspect_fixture(items, &fixture, arm);
             #[cfg(not(test))]
-            let found = crate::agent::inspect_watching(&items, arm);
+            let found = crate::agent::inspect_watching(&items, purpose == Inspection::Status, arm);
             (found, file)
         })
         .await
@@ -4551,7 +4564,8 @@ impl Service {
             // record can arrive after this idle prompt, with no other
             // output and no pending send to check again for an answer.
             let watch_answer = again.cls.state == SubagentLiveState::Idle && (entry.cli != olo_rex_link::agents::AgentCli::Codex || !again.reports);
-            let (inspected, rollout) = service.inspect_watching(std::slice::from_ref(&entry), watch_questions || watch_answer).await;
+            let purpose = if watch_questions || watch_answer { Inspection::WatchFile } else { Inspection::State };
+            let (inspected, rollout) = service.inspect_for(std::slice::from_ref(&entry), purpose).await;
             // (What took a while to read may have been overtaken.)
             if !current(&service) {
                 return;
@@ -7995,7 +8009,7 @@ const READY_FD: &str = "OLO_REX_AGENTS_READY_FD";
 pub struct ServeExit {
     pub code: i32,
     _lock: Option<std::fs::File>,
-    _successor_pipe: Option<std::process::ChildStdin>,
+    _successor_pipe: Option<tokio::process::ChildStdin>,
 }
 
 impl ServeExit {
@@ -8156,9 +8170,33 @@ fn successor_pinned(exe: &std::path::Path, at: &std::path::Path) -> Result<std::
 /// reads the final registry and serves; if final save fails or SIGTERM
 /// interrupts handover, `child` is killed before releasing the lock.
 struct SpawnedSuccessor {
-    stdin: std::process::ChildStdin,
+    stdin: tokio::process::ChildStdin,
     ready: std::os::fd::OwnedFd,
-    child: std::process::Child,
+    child: tokio::process::Child,
+}
+
+/// A predecessor can hand the service to an older helper which never
+/// signals readiness. An unsuccessful launcher might also have passed
+/// its input to a daemon. Refuse only a failed exit with no reader
+/// left to receive the handover.
+async fn successor_ready(ready: std::os::fd::OwnedFd, input: &tokio::process::ChildStdin, child: &mut tokio::process::Child, within: Duration) -> std::io::Result<bool> {
+    use std::os::fd::AsRawFd as _;
+    let deadline = tokio::time::Instant::now() + within;
+    if wait_handover_ready(ready, within).await {
+        return Ok(true);
+    }
+    // Closing a descriptor can precede delivery of the exit status.
+    // Use only the time left in the original readiness wait.
+    if let Ok(Ok(status)) = tokio::time::timeout_at(deadline, child.wait()).await
+        && !status.success()
+    {
+        let mut pipe = libc::pollfd { fd: input.as_raw_fd(), events: 0, revents: 0 };
+        // SAFETY: one live pipe descriptor, no blocking or writes.
+        if unsafe { libc::poll(&raw mut pipe, 1, 0) } > 0 && pipe.revents & libc::POLLERR != 0 {
+            return Err(std::io::Error::other(format!("the successor exited before taking over ({status})")));
+        }
+    }
+    Ok(false)
 }
 
 /// Starts the service that takes over from this one, as this one ends:
@@ -8210,7 +8248,7 @@ fn start_successor(exe: &std::path::Path, server: &std::path::Path, paths: &Path
             Ok(())
         });
     }
-    let mut child = command.spawn()?;
+    let mut child = tokio::process::Command::from(command).spawn()?;
     drop(ready_write);
     let stdin = child.stdin.take().ok_or_else(|| std::io::Error::other("its input couldn't be held"))?;
     Ok(SpawnedSuccessor { stdin, ready: ready_read, child })
@@ -8622,6 +8660,8 @@ pub async fn serve(server: PathBuf, paths: Paths, signals: Option<std::os::fd::O
     // admitted `start` spanning two 30 s Rex RPCs (`new_window` + `attach`)
     // drains to a safe point rather than being abandoned!
     let term_drain_limit = Duration::from_secs(65);
+    let mut spawned_child = None;
+    let mut fatal_before_spawn = None;
     let why = 'serve: loop {
         let why = loop {
             tokio::select! {
@@ -8745,6 +8785,33 @@ pub async fn serve(server: PathBuf, paths: Paths, signals: Option<std::os::fd::O
                 service.notify_retire_waiters(Err(format!("handover aborted: {fatal}")));
                 break 'serve fatal;
             }
+            // Keep the incumbent recoverable until the named successor
+            // has had a chance to attach. The input pipe keeps it from
+            // reading the registry before the final save.
+            let preflight = async {
+                preflight.map_err(|e| format!("handover preflight save failed: {e}"))?;
+                let heir = service.successor.lock().unwrap_or_else(|e| e.into_inner()).take();
+                if let Some((exe, pinned)) = heir {
+                    use std::os::fd::AsRawFd as _;
+                    let through = PathBuf::from(format!("/proc/self/fd/{}", pinned.as_raw_fd()));
+                    let SpawnedSuccessor { stdin, ready, mut child } = start_successor(&through, &server, &paths, &lock).map_err(|e| format!("couldn't start the successor: {e}"))?;
+                    let attached = tokio::select! {
+                        result = successor_ready(ready, &stdin, &mut child, Duration::from_millis(1500)) => result.map_err(|e| e.to_string())?,
+                        queued = ended.recv() => {
+                            if let Some(q @ ("told to end" | "the Rex server went away")) = queued {
+                                fatal_before_spawn = Some(q);
+                            }
+                            false
+                        }
+                    };
+                    if attached {
+                        logged!("olo agents: successor attached to Rex before freeze ({})", exe.display());
+                    }
+                    spawned_child = Some((exe, stdin, child));
+                }
+                Ok::<_, String>(())
+            }
+            .await;
             if let Err(e) = preflight {
                 let _ = std::fs::remove_file(&paths.socket);
                 if let Ok(rebound) = UnixListener::bind(&paths.socket) {
@@ -8759,59 +8826,20 @@ pub async fn serve(server: PathBuf, paths: Paths, signals: Option<std::os::fd::O
                     }
                     let _ = service.retiring_tx.send(false);
                     service.rearm_empty_minders();
-                    let abort_msg = format!("handover preflight save failed ({e}); keeping incumbent service running with in-memory state intact");
+                    let abort_msg = format!("{e}. The current agents service is still running.");
                     logged!("olo agents: {abort_msg}");
                     service.notify_retire_waiters(Err(abort_msg));
                     listener = rebound;
                     continue 'serve;
                 }
-                logged!("olo agents: handover preflight save failed ({e}) and socket rebind failed; shutting down without spawning successor");
+                logged!("olo agents: {e}. The service could not reopen its socket.");
                 *service.successor.lock().unwrap_or_else(|e| e.into_inner()) = None;
-                service.notify_retire_waiters(Err(format!("handover preflight save failed: {e}")));
-                break 'serve "final save failed";
+                service.notify_retire_waiters(Err(e));
+                break 'serve "handover failed";
             }
         }
         break 'serve why;
     };
-    // Handover overlap (`NEST-GAP`): once handover is committed (preflight
-    // save succeeded), spawn the successor BEFORE freezing `events_task` and
-    // wait briefly for it to attach to Rex and begin buffering session events
-    // (holding its handover stdin pipe open so it does not touch disk or the
-    // socket until our post-freeze `final_save` finishes and we exit).
-    let heir = service.successor.lock().unwrap_or_else(|e| e.into_inner()).take().filter(|_| why == "handed over");
-    let mut spawned: Option<Result<(), String>> = None;
-    let mut spawned_child: Option<(PathBuf, std::process::ChildStdin, std::process::Child)> = None;
-    let mut fatal_before_spawn: Option<&'static str> = None;
-    if let Some((exe, pinned)) = heir {
-        use std::os::fd::AsRawFd as _;
-        let through = PathBuf::from(format!("/proc/self/fd/{}", pinned.as_raw_fd()));
-        match start_successor(&through, &server, &paths, &lock) {
-            Ok(SpawnedSuccessor { stdin, ready, child }) => {
-                // Wait up to 1.5 s for successor to attach to Rex while our
-                // own `events_task` stays live; interrupt immediately on fatal
-                // signal or Rex server disconnect.
-                let attached = tokio::select! {
-                    ok = wait_handover_ready(ready, Duration::from_millis(1500)) => ok,
-                    queued = ended.recv() => {
-                        if let Some(q @ ("told to end" | "the Rex server went away")) = queued {
-                            fatal_before_spawn = Some(q);
-                        }
-                        false
-                    }
-                };
-                if attached {
-                    logged!("olo agents: successor attached to Rex before freeze ({})", exe.display());
-                }
-                spawned = Some(Ok(()));
-                spawned_child = Some((exe, stdin, child));
-            }
-            Err(e) => {
-                logged!("olo agents: its successor ({}) couldn't be started ({e}): whoever asks next starts a service", exe.display());
-                spawned = Some(Err(e.to_string()));
-            }
-        }
-    }
-
     // On shutdown or after a successful handover preflight, stop the
     // workers and drain the writer. Only final_save can change the
     // registry after this point. Keep the successor waiting on its
@@ -8850,6 +8878,7 @@ pub async fn serve(server: PathBuf, paths: Paths, signals: Option<std::os::fd::O
     let effective_why = fatal_before_spawn.unwrap_or(why);
     let can_spawn = effective_why == "handed over" && final_save.is_ok();
     let clear_asked = service.clear_serving_build.swap(false, std::sync::atomic::Ordering::SeqCst);
+    let mut spawned = spawned_child.as_ref().map(|_| Ok(()));
     let successor_pipe = match spawned_child {
         Some((exe, stdin, _child)) if can_spawn => {
             logged!("olo agents: its successor is started ({}): it has this service's lock, and serves once this one has ended", exe.display());
@@ -8857,8 +8886,7 @@ pub async fn serve(server: PathBuf, paths: Paths, signals: Option<std::os::fd::O
         }
         Some((exe, stdin, mut child)) => {
             logged!("olo agents: aborting pre-spawned successor ({}) because handover ended as `{effective_why}`", exe.display());
-            let _ = child.kill();
-            let _ = child.wait();
+            let _ = child.kill().await;
             drop(stdin);
             spawned = None;
             None
@@ -9715,6 +9743,10 @@ mod box_tests {
 
     impl MessageTarget {
         async fn new(cli: olo_rex_link::agents::AgentCli, after_write: Option<&'static str>) -> Self {
+            Self::redrawing(cli, after_write, Vec::new()).await
+        }
+
+        async fn redrawing(cli: olo_rex_link::agents::AgentCli, after_write: Option<&'static str>, frames: Vec<String>) -> Self {
             let screen = Arc::new(Mutex::new(json!({ "content": "● Done.\n────────────────────────\n❯ \n────────────────────────\n" })));
             let writes = Arc::new(Mutex::new(Vec::new()));
             let (seen, typed) = (screen.clone(), writes.clone());
@@ -9731,8 +9763,9 @@ mod box_tests {
                         "com.superlogical.terminal.process" if after_write.is_some() => json!({ "foreground": { "pid": 2_000_000_001, "name": cli.binary() } }),
                         "com.superlogical.terminal.blob_read" => json!({ "id": 1, "total": 100, "data": "x", "eof": false }),
                         "com.superlogical.terminal.write" => {
-                            typed.lock().unwrap().push(payload["args"]["data"].as_str().unwrap().to_owned());
-                            if let Some(text) = after_write {
+                            let mut keys = typed.lock().unwrap();
+                            keys.push(payload["args"]["data"].as_str().unwrap().to_owned());
+                            if let Some(text) = frames.get(keys.len() - 1).map(String::as_str).or(after_write) {
                                 *seen.lock().unwrap() = json!({ "content": text });
                             }
                             json!({})
@@ -10511,6 +10544,38 @@ mod box_tests {
             .await;
         let updated = target.ask("status", &["worker", "--json"]).await;
         assert_eq!(updated.data["error_status"], 503, "{updated:?}");
+    }
+
+    /// The terminal publishes the next visible mark before acknowledging
+    /// each key. A person's second Down can take the mark to the requested
+    /// answer, past it, or back to a choice the service already left.
+    #[tokio::test]
+    async fn a_mark_moved_by_someone_else_is_followed_or_left() {
+        let read_outside = |marked: usize| {
+            let mark = |i: usize| if i == marked { "❯" } else { " " };
+            format!(
+                " Read(/var/tmp/other/notes.md)\n Allow this read?\n {} 1. Yes, and keep allowing any reads outside the working directories\n {} 2. No, and block reads\n {} 3. No, and ask again next time\n {} 4. Yes, but ask again next time\n Esc to cancel\n",
+                mark(0),
+                mark(1),
+                mark(2),
+                mark(3)
+            )
+        };
+        for (answer, frames, expected, error) in [
+            ("--no", vec![read_outside(2), "● Not read.\n────────────────────────\n❯ \n────────────────────────\n".into()], "\x1b[B\r", None),
+            ("--no", vec![read_outside(3)], "\x1b[B", Some("moved by someone else")),
+            ("--once", vec![read_outside(1), read_outside(0)], "\x1b[B\x1b[B", Some("moved back by someone else")),
+        ] {
+            let target = MessageTarget::redrawing(olo_rex_link::agents::AgentCli::Claude, None, frames).await;
+            *target.screen.lock().unwrap() = json!({ "content": read_outside(0) });
+            let reply = tokio::time::timeout(Duration::from_secs(8), target.ask("approve", &["worker", answer, "--json"])).await.expect("the approval navigation to end");
+            assert_eq!(target.writes.lock().unwrap().concat(), expected, "{reply:?}");
+            if let Some(why) = error {
+                assert!(reply.code == 1 && reply.stderr.contains(why), "{reply:?}");
+            } else {
+                assert!(reply.ok && reply.data["chosen_label"] == "No, and ask again next time", "{reply:?}");
+            }
+        }
     }
 
     #[tokio::test]
@@ -14757,13 +14822,13 @@ mod box_tests {
         let idle = format!("● Done.\n{rule}\n❯ \n{rule}\n  ? for shortcuts\n");
         let screens: Arc<Mutex<HashMap<String, String>>> =
             Arc::new(Mutex::new(HashMap::from([("blk-a".into(), asking_screen("cargo test --box-a")), ("blk-b".into(), asking_screen("cargo test --box-b")), ("blk-q".into(), idle.clone())])));
-        let delay_blocks: Arc<Mutex<HashMap<String, u64>>> = Arc::new(Mutex::new(HashMap::new()));
+        let blocked = Arc::new(Mutex::new(HashMap::<String, Option<Arc<Notify>>>::new()));
         let fail_blocks: Arc<Mutex<HashSet<String>>> = Arc::new(Mutex::new(HashSet::new()));
         let rpc_counts: Arc<Mutex<HashMap<String, usize>>> = Arc::new(Mutex::new(HashMap::new()));
         type ReadHook = Arc<Mutex<Option<(String, Arc<Notify>)>>>;
         let notify_on_read: ReadHook = Arc::new(Mutex::new(None));
         let sc = screens.clone();
-        let db = delay_blocks.clone();
+        let db = blocked.clone();
         let fb = fail_blocks.clone();
         let rc = rpc_counts.clone();
         let nr = notify_on_read.clone();
@@ -14786,9 +14851,10 @@ mod box_tests {
                         {
                             n.notify_one();
                         }
-                        let delay = db.lock().unwrap().get(&blk).copied().unwrap_or(0);
-                        if delay > 0 {
-                            tokio::time::sleep(Duration::from_millis(delay)).await;
+                        let gate = db.lock().unwrap().get(&blk).cloned();
+                        if let Some(release) = gate {
+                            let Some(release) = release else { return Err((DROP_REPLY, String::new())) };
+                            tokio::time::timeout(Duration::from_secs(8), release.notified()).await.expect("release the screen read");
                         }
                         if fb.lock().unwrap().contains(&blk) {
                             return Err(("RPC_ERROR", "simulated rpc failure".into()));
@@ -14934,12 +15000,29 @@ mod box_tests {
         assert!(r_focus.ok, "focus caller still gets queued approval: {r_focus:?}");
         assert!(!mock.service.lock().watcher_seen.keys().any(|(w, _)| w == "parent:win-tm"), "focus-derived scope_parent without --parent must not write watcher_seen");
 
+        // Poll the watch itself until it yields with the save pending.
+        // A second task can miss the whole interval under load.
+        async fn at_save(service: &Service, watcher: &str, mut watch: std::pin::Pin<&mut impl std::future::Future<Output = Response>>) {
+            let key = (format!("watcher:{watcher}"), "sa-a".to_owned());
+            tokio::time::timeout(
+                Duration::from_secs(8),
+                std::future::poll_fn(|cx| {
+                    if let std::task::Poll::Ready(reply) = watch.as_mut().poll(cx) {
+                        panic!("the watch ended before its save: {reply:?}");
+                    }
+                    if service.lock().watcher_seen.contains_key(&key) { std::task::Poll::Ready(()) } else { std::task::Poll::Pending }
+                }),
+            )
+            .await
+            .expect("the watch to reach its save");
+        }
+
         // 4. Astra #1 / Neon #4: cancelling watch while `write_now().await` holds `write_lock` rolls back `watcher_seen`.
         let bump_1 = mock.service.record(mock.service.event_of(&tm, SubagentLiveState::Working, Some("b1".into()), "r3-b1".into()));
         let held_wl = mock.service.write_lock.clone().lock_owned().await;
         let svc_c = mock.service.clone();
         let det_c = det_caller.clone();
-        let handle = tokio::spawn(async move {
+        let mut handle = Box::pin(async move {
             svc_c
                 .agent_op(
                     &Request {
@@ -14963,16 +15046,8 @@ mod box_tests {
                 )
                 .await
         });
-        // Wait briefly until watch has acquired & inserted watcher_seen and is blocked on write_lock:
-        for _ in 0..50 {
-            if mock.service.lock().watcher_seen.contains_key(&("watcher:rollback-1".into(), "sa-a".into())) {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-        assert!(mock.service.lock().watcher_seen.contains_key(&("watcher:rollback-1".into(), "sa-a".into())));
-        handle.abort();
-        let _ = handle.await;
+        at_save(&mock.service, "rollback-1", handle.as_mut()).await;
+        drop(handle);
         drop(held_wl);
         assert!(!mock.service.lock().watcher_seen.contains_key(&("watcher:rollback-1".into(), "sa-a".into())), "aborting watch during write_now() must roll back watcher_seen");
         // Next watch from same watcher MUST still receive the standing prompt!
@@ -15047,10 +15122,9 @@ mod box_tests {
         assert_eq!(r_queued_ref.data["approval"]["command"], "cargo test --box-b", "stale-gen refresh must not trust unverified pre-handover command (Astra R3 #1)");
         assert_eq!(r_queued_ref.data["approval"]["command_from"], "screen");
 
-        // 6. Astra #6: hung first child (3.5s delay > 2s probe cap) does NOT starve healthy second child B!
+        // 6. The first child never answers. The second must still reach the watcher.
         let bump_2 = mock.service.record(mock.service.event_of(&tm, SubagentLiveState::Working, Some("b2".into()), "r3-b2".into()));
-        delay_blocks.lock().unwrap().insert("blk-a".into(), 3500);
-        let t_start = Instant::now();
+        blocked.lock().unwrap().insert("blk-a".into(), None);
         let r_no_starve = mock
             .service
             .agent_op(
@@ -15063,15 +15137,15 @@ mod box_tests {
                 &tm_caller,
             )
             .await;
-        delay_blocks.lock().unwrap().remove("blk-a");
+        blocked.lock().unwrap().remove("blk-a");
         assert!(r_no_starve.ok && r_no_starve.data["id"] == "sa-b", "healthy child B must be delivered even when older child A hangs: {r_no_starve:?}");
-        assert!(t_start.elapsed() < Duration::from_secs(4), "bounded probe must finish well under watch timeout");
 
         // 7. Neon #1: `self.changed` wakeup firing DURING slow `look_ordered().await` wakes watch immediately!
         screens.lock().unwrap().insert("blk-a".into(), working.clone());
         let read_started = Arc::new(Notify::new());
         *notify_on_read.lock().unwrap() = Some(("blk-a".into(), read_started.clone()));
-        delay_blocks.lock().unwrap().insert("blk-a".into(), 350);
+        let release = Arc::new(Notify::new());
+        blocked.lock().unwrap().insert("blk-a".into(), Some(release.clone()));
         // Clear backoff on sa-a so it gets probed:
         {
             let mut st = mock.service.lock();
@@ -15106,14 +15180,15 @@ mod box_tests {
                 )
                 .await
         });
-        read_started.notified().await;
+        tokio::time::timeout(Duration::from_secs(6), read_started.notified()).await.expect("the watch to read the first child");
         // Record sibling B's Done event WHILE watch is awaiting `look_ordered(&ca)`!
         let mut ev_b_done = mock.service.event_of(&cb, SubagentLiveState::Done, Some("b done mid-probe".into()), "r3-done-mid".into());
         ev_b_done.event = "done".into();
         let seq_b_mid = mock.service.record(ev_b_done);
-        let r_n1 = w_n1.await.unwrap();
         *notify_on_read.lock().unwrap() = None;
-        delay_blocks.lock().unwrap().remove("blk-a");
+        blocked.lock().unwrap().remove("blk-a");
+        release.notify_one();
+        let r_n1 = tokio::time::timeout(Duration::from_secs(6), w_n1).await.expect("the sibling's event").unwrap();
         assert!(r_n1.ok && r_n1.data["id"] == "sa-b" && r_n1.data["cursor"] == seq_b_mid, "sibling wakeup during look_ordered().await must not be lost (Neon #1): {r_n1:?}");
 
         // 8. Astra #7 & #8: transient missing transcript does NOT clear `tx:q:` question, and question B does NOT validate A!
@@ -15411,7 +15486,7 @@ mod box_tests {
             let held_w2 = mock.service.write_lock.clone().lock_owned().await;
             let svc_w = mock.service.clone();
             let det_w = det_caller.clone();
-            let h_wto = tokio::spawn(async move {
+            let mut h_wto = Box::pin(async move {
                 svc_w
                     .agent_op(
                         &Request {
@@ -15435,17 +15510,11 @@ mod box_tests {
                     )
                     .await
             });
-            for _ in 0..50 {
-                if mock.service.lock().watcher_seen.contains_key(&("watcher:wto-1".into(), "sa-a".into())) {
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-            assert!(mock.service.lock().watcher_seen.contains_key(&("watcher:wto-1".into(), "sa-a".into())), "watch must be blocked in write_now()");
+            at_save(&mock.service, "wto-1", h_wto.as_mut()).await;
             // Record a newer event WHILE watch is blocked inside `write_now()`:
             let seq_newer = mock.service.record(mock.service.event_of(&cb, SubagentLiveState::Working, Some("newer".into()), "r3-newer".into()));
             assert!(seq_newer > floor_w);
-            let r_wto = h_wto.await.unwrap();
+            let r_wto = h_wto.await;
             drop(held_w2);
             assert!(!r_wto.ok && r_wto.code == 124, "blocked write_now must time out cleanly: {r_wto:?}");
             assert_eq!(r_wto.data["cursor"], floor_w, "write_now timeout must return since_floor so newer events are not skipped (Astra R3 #3)");
@@ -15544,6 +15613,28 @@ mod box_tests {
         let (r2, w2) = unsafe { (OwnedFd::from_raw_fd(fds2[0]), OwnedFd::from_raw_fd(fds2[1])) };
         drop(w2);
         assert!(!wait_handover_ready(r2, Duration::from_secs(2)).await, "EOF without ready byte must return false");
+    }
+
+    #[tokio::test]
+    async fn a_predecessor_keeps_the_pipe_for_an_older_or_forwarded_service() {
+        use std::process::Stdio;
+        use tokio::io::AsyncReadExt as _;
+        for command in ["read -r -t 5 || printf received", "exec 3<&0; (read -r -t 5 <&3 || printf received) & exit 1"] {
+            // Neither helper knows the optional readiness byte. In the
+            // second case its launcher exits while the reader survives.
+            let (ready, old) = std::os::unix::net::UnixStream::pair().unwrap();
+            ready.set_nonblocking(true).unwrap();
+            drop(old);
+            let mut child = tokio::process::Command::new("/bin/bash").args(["--norc", "-c", command]).env_clear().stdin(Stdio::piped()).stdout(Stdio::piped()).kill_on_drop(true).spawn().unwrap();
+            let input = child.stdin.take().unwrap();
+            assert!(!successor_ready(ready.into(), &input, &mut child, Duration::from_millis(300)).await.unwrap());
+            drop(input);
+            let mut bytes = [0; 8];
+            let mut out = child.stdout.take().unwrap();
+            tokio::time::timeout(Duration::from_secs(3), out.read_exact(&mut bytes)).await.expect("the recipient to see EOF").unwrap();
+            assert_eq!(&bytes, b"received");
+            tokio::time::timeout(Duration::from_secs(3), child.wait()).await.expect("the private helper to exit").unwrap();
+        }
     }
 
     /// `REX-POLL` (1a0567ag): steady-state `Working` children use the slower

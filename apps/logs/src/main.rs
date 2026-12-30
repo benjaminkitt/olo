@@ -359,6 +359,20 @@ fn screen_log_labels(logs: &[ScreenLog]) -> Vec<(String, &PathBuf)> {
             if counts[&label] > 1 {
                 let relative = display_relative_log_path(&log.relative);
                 label.push_str(&format!(" ({relative})"));
+                // A file's own name can already include this suffix.
+                // Keep those names and number only the conflicting labels.
+                if counts.contains_key(&label) {
+                    let base = label;
+                    let mut number = 2;
+                    loop {
+                        label = format!("{base} · {number}");
+                        if !counts.contains_key(&label) {
+                            break;
+                        }
+                        number += 1;
+                    }
+                }
+                counts.insert(label.clone(), 1);
             }
             (label, &log.path)
         })
@@ -2193,7 +2207,11 @@ mod tests {
             let runtime = directory.path().join("olo-screens");
             let files = [
                 ("qa (logs/qa.log)", "logs/qa.log"),
-                ("qa (qa.log)", "qa.log"),
+                // Other log names can spell both the path suffix and
+                // the first number added to tell it apart.
+                ("qa (qa.log) · 3", "qa.log"),
+                ("qa (qa.log)", "logs/qa (qa.log).log"),
+                ("qa (qa.log) · 2", "logs/qa (qa.log) · 2.log"),
                 ("qa · chrome", "logs/programs/qa/chrome.log"),
                 ("qa · Recorder (logs/recorders/qa.log)", "logs/recorders/qa.log"),
                 ("qa · Recorder (logs/programs/qa/Recorder.log)", "logs/programs/qa/Recorder.log"),

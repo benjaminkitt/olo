@@ -2906,7 +2906,7 @@ impl Service {
         // (The screen before the processes and the conversation file: the
         // missed shell's fix, d796809c2.)
         let looked = self.look(&entry, false).await;
-        let inspected = self.inspect(std::slice::from_ref(&entry)).await;
+        let inspected = self.inspect_status(&entry).await;
         let info = inspected.get(&entry.id);
         let entry = self.entry(&entry.id).unwrap_or(entry);
         let (cls, screen) = (looked.cls, looked.screen);

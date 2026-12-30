@@ -1621,13 +1621,13 @@ fn run_inspect() -> i32 {
 /// whole, the tool call it waits on, the programs it runs. One pass over
 /// `/proc` for all of them.
 pub(crate) fn inspect_items(items: &[InspectItemRequest]) -> Vec<InspectItemResult> {
-    inspect_watching(items, |_| None)
+    inspect_watching(items, false, |_| None)
 }
 
 /// The service can first learn the file's name during this inspection.
 /// Give it the actual path before the read so a later write wakes it.
-pub(crate) fn inspect_watching(items: &[InspectItemRequest], mut before_read: impl FnMut(Option<&Path>) -> Option<TranscriptReader>) -> Vec<InspectItemResult> {
-    inspect_items_with(items, Places::here(), |cli, path| read_for_worker(cli, path, &mut before_read))
+pub(crate) fn inspect_watching(items: &[InspectItemRequest], verify_own_run: bool, mut before_read: impl FnMut(Option<&Path>) -> Option<TranscriptReader>) -> Vec<InspectItemResult> {
+    inspect_processes(items, Places::here(), |cli, path| read_for_worker(cli, path, &mut before_read), subtree_procs, all_procs_stat, verify_own_run)
 }
 
 /// A mock service has a private rollout directory and no host daemon.
@@ -1673,7 +1673,19 @@ fn read_transcript(cli: &str, path: Option<&Path>) -> TranscriptInspection {
     }
 }
 
-fn inspect_items_with(items: &[InspectItemRequest], places: Places, mut read: impl FnMut(&str, Option<&Path>) -> TranscriptInspection) -> Vec<InspectItemResult> {
+#[cfg(test)]
+fn inspect_items_with(items: &[InspectItemRequest], places: Places, read: impl FnMut(&str, Option<&Path>) -> TranscriptInspection) -> Vec<InspectItemResult> {
+    inspect_processes(items, places, read, subtree_procs, all_procs_stat, false)
+}
+
+fn inspect_processes(
+    items: &[InspectItemRequest],
+    places: Places,
+    mut read: impl FnMut(&str, Option<&Path>) -> TranscriptInspection,
+    subtree_procs: impl Fn(i32) -> Option<Vec<Proc>>,
+    all_procs_stat: impl Fn() -> Vec<Proc>,
+    verify_own_run: bool,
+) -> Vec<InspectItemResult> {
     use std::cell::LazyCell;
 
     fn build_index(procs: &[Proc]) -> (HashMap<i32, &Proc>, HashMap<i32, Vec<&Proc>>) {
@@ -1687,7 +1699,7 @@ fn inspect_items_with(items: &[InspectItemRequest], places: Places, mut read: im
 
     // On a kernel without task/*/children, share one index per phase
     // across the batch. Most calls only need the pane's own subtree.
-    let global_procs = LazyCell::new(all_procs_stat);
+    let global_procs = LazyCell::new(&all_procs_stat);
     let global_index = LazyCell::new(|| build_index(&global_procs));
     let mut rollouts = None;
 
@@ -1739,19 +1751,33 @@ fn inspect_items_with(items: &[InspectItemRequest], places: Places, mut read: im
     // Phase 2: read each agent's live child processes STRICTLY AFTER reading
     // its transcript so any background shell started before the turn ended is
     // never missed due to a stale pre-transcript `/proc` snapshot.
-    let fresh_global = LazyCell::new(all_procs_stat);
+    let fresh_global = LazyCell::new(&all_procs_stat);
     let fresh_index = LazyCell::new(|| build_index(&fresh_global));
     let mut results = Vec::with_capacity(pending.len());
     for p_item in pending {
         let mut pid = None;
         let mut background_shells = Vec::new();
+        let resting = matches!(p_item.inspected.state, "done" | "waiting" | "aborted" | "idle");
         if let Some((p, started)) = p_item.process {
             let local = subtree_procs(p);
             let index = local.as_deref().map(build_index);
             let (by_pid, by_ppid) = index.as_ref().unwrap_or_else(|| &fresh_index);
-            if by_pid.get(&p).is_some_and(|now| now.start_ticks == started && !matches!(now.state, 'Z' | 'X')) {
+            let same = |now: &Proc| now.start_ticks == started && !matches!(now.state, 'Z' | 'X');
+            if by_pid.get(&p).copied().is_some_and(same) {
                 pid = Some(p);
                 background_shells = find_background_shells(&p_item.item.cli, p, &p_item.codex_home, by_ppid);
+                // A different sibling can exit during each read of Linux's
+                // children files. Only an explicit status about to say
+                // "someone" needs to check the parent IDs independently.
+                if verify_own_run && resting && index.is_some() && !background_shells.iter().any(|s| s.kind == "task") {
+                    let (parents, children) = &*fresh_index;
+                    if parents.get(&p).copied().is_some_and(same) && crate::procs::proc_stat_of(p).as_ref().is_some_and(same) {
+                        background_shells = find_background_shells(&p_item.item.cli, p, &p_item.codex_home, children);
+                    } else {
+                        pid = None;
+                        background_shells.clear();
+                    }
+                }
             }
         }
         let has_active_task = background_shells.iter().any(|s| s.kind == "task");
@@ -1759,7 +1785,7 @@ fn inspect_items_with(items: &[InspectItemRequest], places: Places, mut read: im
             None
         } else if has_active_task {
             Some("own_run")
-        } else if matches!(p_item.inspected.state, "done" | "waiting" | "aborted" | "idle") {
+        } else if resting {
             Some("someone")
         } else {
             None

@@ -33,7 +33,13 @@ pub(super) struct Ink<'a> {
 
 impl Ink<'_> {
     pub(super) fn resolve(&mut self, cell: &RenderCell, glyph: char, fg: Rgb, bg: Rgb, selected: bool) -> Rgb {
-        if self.minimum <= 1. || fg == bg || themes::is_graphic_char(glyph) {
+        if self.minimum <= 1. || themes::is_graphic_char(glyph) {
+            return fg;
+        }
+        // Claude Code sets its answer marker to white and leaves the
+        // paper to the theme. Apply normal contrast when they coincide.
+        // Keep concealed text and explicit color pairs hidden.
+        if fg == bg && (glyph != '●' || selected || cell.fg.is_none() || cell.bg.is_some() || cell.style.inverse || cell.style.invisible) {
             return fg;
         }
         let map = self.colors.filter(|_| {

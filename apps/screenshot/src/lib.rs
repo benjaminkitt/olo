@@ -1047,7 +1047,7 @@ impl View for Screenshot {
         .top(px(0.0))
         .size_full();
         let p = theme::palette();
-        let ink = if missing.is_some() { style::warning_text(&p) } else { style::disabled_text(&p) };
+        let ink = if missing.is_some() { style::warning_text(&p) } else { style::secondary_text(&p) };
         let caption =
             at(f32::from(area.left()), caption_y - m::LABEL_ROW / 2.0, f32::from(area.size.width)).child(StringView::new(caption).cut_words(true).centred(true).height(m::LABEL_ROW).color(ink));
 

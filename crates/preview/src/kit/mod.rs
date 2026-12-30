@@ -124,6 +124,8 @@ pub enum Msg {
     /// Nothing has been read for a while: the recogniser's models go
     /// (the reading counted so, if none came since).
     TextIdle(u64),
+    /// A row was wider than the character count suggested.
+    TextWidth(Arc<TextRows>, f32, f32),
     /// A page of a document whose every page shows, made to draw.
     /// (Its number, and the device pixels it was made for.)
     PageMade(u64, usize, (u32, u32), Option<Arc<RenderImage>>),
@@ -263,6 +265,8 @@ pub struct PreviewView {
     text_drag: bool,
     /// How far into its rows a text starts (past the line numbers).
     text_left: f32,
+    /// Widest line measured so far, in points at this text size.
+    text_width: f32,
     /// Find (a text's, a formatted document's): its field, what's looked
     /// for (lower case), and in a text where it is (line, bytes) and
     /// which is shown (a document's are its own).
@@ -360,6 +364,7 @@ impl PreviewView {
             shown_path: None,
             text_current: None,
             text_left: 0.0,
+            text_width: 0.0,
         }
     }
 
@@ -442,6 +447,7 @@ impl PreviewView {
         let top = self.text_scroll.offset();
         let row = f32::from(top.y) / self.row_height();
         self.text_size = size;
+        self.text_width = 0.0;
         self.text_scroll.set_offset(cx, point(top.x, px(row * self.row_height())));
         cx.invalidate();
     }
@@ -513,6 +519,7 @@ impl PreviewView {
 
     fn clear_plain_text(&mut self) {
         self.text = None;
+        self.text_width = 0.0;
         self.text_sel = None;
         self.text_drag = false;
         self.text_matches = Arc::default();
@@ -1357,11 +1364,19 @@ fn card(g: &mut Painter, r: Bounds<Pixels>, item: &Item, error: Option<&str>, sp
     if let Some(e) = error {
         y += px(m::LABEL_ROW + NAME_GAP);
         let e = style::one_line(e).into_owned();
-        let at = style::label_fit(g, r.center().x, style::snap_coord(g, y), Align::Center, e.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL), style::c(p.failure), room);
+        let ink = style::failure_ink(&p, p.panel_background);
+        let at = style::label_fit(g, r.center().x, style::snap_coord(g, y), Align::Center, e.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL), ink, room);
         agent::record(g, agent::Node::label(e, at));
     }
     y += px(m::LABEL_ROW);
-    let facts = if item.is_dir { files::format_time(item.modified) } else { format!("{} — {}", files::format_size(item.size), files::format_time(item.modified)) };
+    let date = files::format_time(item.modified);
+    let facts = if item.is_dir {
+        date
+    } else if date.is_empty() {
+        files::format_size(item.size)
+    } else {
+        format!("{} · {date}", files::format_size(item.size))
+    };
     let dim = style::secondary_text(&p);
     let at = style::label_fit(g, r.center().x, y, Align::Center, facts.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL), dim, room);
     agent::record(g, agent::Node::label(facts, at));
@@ -1434,6 +1449,12 @@ impl View for PreviewView {
                     self.image.update(cx, |v, cx| v.set_text(lines, of, cx));
                 }
                 return;
+            }
+            Msg::TextWidth(text, size, width) => {
+                if size == self.text_size && width > self.text_width && self.text.as_ref().is_some_and(|current| Arc::ptr_eq(current, &text)) {
+                    self.text_width = width;
+                    cx.invalidate();
+                }
             }
             Msg::PageMade(generation, i, px, made) => {
                 if generation == self.generation
@@ -1906,9 +1927,25 @@ impl PreviewView {
     fn show_text_match(&mut self, cx: &mut Cx<Self>) {
         let Some(&(line, a, b)) = self.text_current.and_then(|c| self.text_matches.get(c)) else { return };
         self.text_sel = Some(((line, a), (line, b)));
-        let view = f32::from(self.text_scroll.bounds().size.height);
+        let view = self.text_scroll.bounds().size;
         let x = self.text_scroll.offset().x;
-        self.text_scroll.set_offset(cx, point(x, px(-((line as f32 + 0.5) * self.row_height() - view / 2.0).max(0.0))));
+        if let Some(text) = self.text.as_ref().and_then(|rows| rows.0.get(line)) {
+            let shaped = Self::shape_text_line(text, self.text_size);
+            self.text_width = self.text_width.max(f32::from(shaped.width));
+            // A match can cross several runs in a mixed-direction line.
+            let spans = shaped.x_ranges(a..b);
+            if let (Some(first), Some(last)) = (spans.first(), spans.last()) {
+                let left = px(self.text_left) + first.start;
+                let right = px(self.text_left) + last.end;
+                self.text_scroll.reveal_across(cx, left, right);
+            }
+        }
+        // Centre on a row. An even number of rows would otherwise put
+        // half of the first one behind the Find bar.
+        let row = self.row_height();
+        let visible = (f32::from(view.height) / row).max(1.0);
+        let first = (line as f32 - (visible - 1.0) / 2.0).round().max(0.0);
+        self.text_scroll.set_offset_once_laid_out(cx, point(x, px(-first * row)));
     }
 
     fn find_bar(&self, cx: &mut Cx<Self>) -> Option<Element> {
@@ -1997,7 +2034,20 @@ impl PreviewView {
         let (font_size, row_height) = (self.text_size, self.row_height());
         let longest = lines.2;
         let (gutter, char_w) = text_columns(lines.0.len(), font_size);
-        let content_w = gutter + longest as f32 * char_w + 2.0 * GUTTER_PAD;
+        // The first layout sets the limit for the first arrow keys.
+        // Measure one screen of possible fallback glyphs. Painting uses
+        // the same window's cache and measures later rows as they appear.
+        if self.text_width == 0.0 {
+            self.text_width = longest as f32 * char_w;
+            let first = (-f32::from(self.text_scroll.offset().y) / row_height).floor() as usize;
+            let count = (f32::from(cx.viewport_size().height) / row_height).ceil() as usize;
+            for line in lines.0.iter().skip(first).take(count.saturating_add(1)).filter(|line| !line.is_ascii()) {
+                self.text_width = self.text_width.max(f32::from(Self::shape_text_line(line, font_size).width));
+            }
+        }
+        let line_width = (longest as f32 * char_w).max(self.text_width);
+        let content_w = gutter + line_width + 2.0 * GUTTER_PAD;
+        let tell = cx.messenger();
         let rows = lines.0.len();
         self.text_left = gutter + GUTTER_PAD;
         let (active, sel) = (self.active, self.text_sel.map(|s| if s.0 <= s.1 { s } else { (s.1, s.0) }));
@@ -2045,10 +2095,11 @@ impl PreviewView {
                     }
                 }
             }
-            let (lines, spans, _) = &*lines;
             // The rows' glyphs in one place in the scene's order, not a
             // place found for each (half the time of drawing them).
-            g.paint_layer(view, |g| {
+            let widest = g.paint_layer(view, |g| {
+                let (lines, spans, _) = &*lines;
+                let mut widest = line_width;
                 for i in first..last {
                     let cy = b.top() + px(i as f32 * row_height + row_height / 2.0);
                     style::label(g, b.left() + px(gutter - GUTTER_PAD), cy, Align::Right, (i + 1).to_string(), font_size, font.clone(), dim);
@@ -2058,9 +2109,16 @@ impl PreviewView {
                     }
                     let runs = code_runs(line, spans.get(i).map_or(&[][..], Vec::as_slice), &p, &font);
                     let at = style::label_runs(g, b.left() + px(gutter + GUTTER_PAD), cy, Align::Left, line.clone(), font_size, &runs);
+                    widest = widest.max(f32::from(at.size.width));
                     agent::record(g, agent::Node::label(line.clone(), at));
                 }
+                widest
             });
+            // A fallback font can have a wider advance. Use rows already
+            // shaped for display so a large file needs no extra layout pass.
+            if widest > line_width + 0.5 {
+                tell.send(Msg::TextWidth(lines.clone(), font_size, widest));
+            }
         })
         .w(px(content_w))
         .h(px(rows as f32 * row_height));
@@ -2847,6 +2905,20 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_preview_without_a_date_shows_the_size_alone() {
+        let _lint = olo_kit::lint::Lint::new();
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Preview", 480., 320.), |cx| {
+            let mut preview = PreviewView::new_pending(made_up("Sketch.png"), 1, false, cx);
+            preview.show_failed(1, "The picture is incomplete.".into(), cx);
+            preview
+        });
+        let nodes = olo_kit::lint::drawn(&window, |cx| olo_kit::agent::tree(cx).nodes);
+        window.close();
+        let size = files::format_size(1);
+        assert!(nodes.iter().any(|n| n.name.as_deref() == Some(size.as_str())), "{nodes:?}");
+    }
+
     fn text(lines: impl Iterator<Item = String>) -> Body {
         Body::Text(crate::text::Text { lines: lines.collect(), spans: Vec::new(), note: String::new() })
     }
@@ -3160,6 +3232,107 @@ mod tests {
         window.close();
         assert_eq!(overflow, (false, true), "40 rows in a window 320 tall");
         assert_eq!(moved, wanted, "a listing: Page Down, Down, End then Down, Up, Home");
+    }
+
+    /// Click the word where the row places it on screen. A hidden match
+    /// can still be copied, so checking the selection alone misses it.
+    fn click_text_edge(window: &olo_kit::WindowHandle<PreviewView>, end: bool) {
+        use olo_kit::lint::{DRAWN_GUARD, drawn};
+        let row = drawn(window, |cx| cx.agent_nodes().into_iter().find(|n| n.role == "Label" && n.name.as_ref().is_some_and(|s| s.starts_with("start ")))).expect("the first line");
+        let clip = row.clip.expect("the text viewport");
+        let x = if end {
+            assert!(row.bounds.right() <= clip.right() + px(0.5), "end of line at {:?}, viewport {clip:?}", row.bounds);
+            row.bounds.right() - px(12.0)
+        } else {
+            assert!(row.bounds.left() >= clip.left() - px(0.5), "start of line at {:?}, viewport {clip:?}", row.bounds);
+            row.bounds.left() + px(12.0)
+        };
+        let at = point(x, row.bounds.center().y);
+        for clicks in [1, 2] {
+            for down in [true, false] {
+                drawn(window, move |cx| cx.headless_clicks(at, MouseButton::Left, down, Default::default(), clicks)).recv_timeout(DRAWN_GUARD).unwrap();
+            }
+        }
+        assert_eq!(ask(window, |v, cx| v.selected_text(cx)), if end { "endword" } else { "start" });
+    }
+
+    #[test]
+    fn find_keeps_the_first_visible_line_whole_above_its_match() {
+        let _lint = olo_kit::lint::Lint::new();
+        // An even number of rows leaves the middle of the view between two lines.
+        let height = m::TOOLBAR_HEIGHT + 16.0 * TEXT_ROW + olo_kit::widgets::SCROLL_BAR;
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Preview", 573.0, height), |cx| {
+            let mut v = PreviewView::new_pending(made_up("long.txt"), 1, false, cx);
+            v.quick_look(cx);
+            v.show_body(1, text((1..100).map(|n| format!("Äpfel {n}"))), cx);
+            v
+        });
+        ask(&window, |v, cx| v.open_find(cx));
+        let check_line = || {
+            let nodes = olo_kit::lint::nodes(&window);
+            let first = nodes.iter().filter(|n| !n.offscreen && n.role == "Label" && n.name.as_ref().is_some_and(|s| s.starts_with("Äpfel "))).min_by(|a, b| a.y.total_cmp(&b.y)).unwrap();
+            let ts = olo_kit::thread_text_system();
+            let ink = ts.typographic_bounds(ts.resolve_font(&style::mono_font(FontWeight::NORMAL)), px(style::MONO_SIZE), 'Ä').unwrap();
+            assert!(first.height >= f32::from(ink.size.height), "{:?} shows {} points for {:?} of ink", first.name, first.height, ink.size.height);
+        };
+        olo_kit::lint::settle(&window);
+        check_line();
+        ask(&window, |v, cx| v.find.as_ref().unwrap().update(cx, |f, cx| f.replace_all("45", cx)));
+        olo_kit::lint::until_drawn(&window, "Find to select line 45", |v, cx| v.selected_text(cx) == "45");
+        check_line();
+        window.close();
+    }
+
+    #[test]
+    fn find_shows_matches_at_either_end_of_a_wide_first_line() {
+        let _lint = olo_kit::lint::Lint::new();
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Preview", 573.0, 320.0), |cx| {
+            let mut v = PreviewView::new_pending(made_up("wide.txt"), 1, false, cx);
+            v.quick_look(cx);
+            v.show_body(1, text(std::iter::once(format!("start {} endword", "x".repeat(180))).chain((2..100).map(|i| format!("line {i}")))), cx);
+            v
+        });
+        for scale in [1.0, 1.25, 1.5, 1.75, 2.0] {
+            ask(&window, move |_, cx| cx.set_headless_scale(scale));
+            for word in ["endword", "start"] {
+                ask(&window, move |v, cx| {
+                    v.open_find(cx);
+                    v.find.as_ref().unwrap().update(cx, |f, cx| f.replace_all(word, cx));
+                });
+                olo_kit::lint::until_drawn(&window, "Find to select its match", move |v, cx| v.selected_text(cx) == word);
+                click_text_edge(&window, word == "endword");
+            }
+        }
+        window.close();
+    }
+
+    #[test]
+    fn scrolling_reaches_the_last_word_after_wide_characters() {
+        let _lint = olo_kit::lint::Lint::new();
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Preview", 573.0, 320.0), |cx| {
+            let mut v = PreviewView::new_pending(made_up("wide.txt"), 1, false, cx);
+            v.show_body(1, text(std::iter::once(format!("start {} endword", "界".repeat(110)))), cx);
+            v
+        });
+        ask(&window, |v, cx| {
+            for _ in 0..100 {
+                v.scroll_step(true, true, cx);
+            }
+        });
+        click_text_edge(&window, true);
+
+        // A line first seen after scrolling down, past the initial layout.
+        ask(&window, |v, cx| {
+            v.begin_pending(made_up("later.txt"), 2, cx);
+            let last = format!("start {} endword", "界".repeat(110));
+            v.show_body(2, text((1..100).map(|i| format!("line {i}")).chain(std::iter::once(last))), cx);
+        });
+        ask(&window, |v, cx| v.scroll_end(true, cx));
+        for _ in 0..40 {
+            ask(&window, |v, cx| v.scroll_step(true, true, cx));
+        }
+        click_text_edge(&window, true);
+        window.close();
     }
 
     /// A picture taller than its view, at Actual Size: End shows its foot,

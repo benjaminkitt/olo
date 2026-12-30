@@ -10621,7 +10621,7 @@ other: {n}件の配列。検索ではまれな配列も見つかります。
 {} sent {n} replies
 other: {}が返信を {n} 件送りました
 
-{} to {}
+Message from {} to {}
 {}から{}へ
 
 {} wrote to {}: {}
