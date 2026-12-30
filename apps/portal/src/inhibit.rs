@@ -602,6 +602,19 @@ pub fn watch_owners(conn: &zbus::blocking::Connection, holds: Holds, registry: R
     let bus = conn.inner().clone();
     let dbus = zbus::blocking::fdo::DBusProxy::new(conn)?;
     let changes = dbus.receive_name_owner_changed()?;
+    // An app can use our unique name before this subscription. Check
+    // requests already in progress once more. Restored grants without
+    // a live connection are checked separately when they resume.
+    let early: std::collections::HashSet<_> = holds.0.lock().unwrap().holds.values().filter(|h| h.request.is_some() && (h.first.is_some() || h.awake.is_some())).map(|h| h.owner.clone()).collect();
+    for owner in early {
+        let (bus, holds) = (bus.clone(), holds.clone());
+        let check = async move {
+            if matches!(Registry::connected(&bus, &owner).await, Ok(false)) {
+                holds.left(&bus, owner.as_str()).await;
+            }
+        };
+        conn.inner().executor().spawn(check, "portal-early-owner").detach();
+    }
     std::thread::Builder::new()
         .name("portal-owners".into())
         .spawn(move || {
@@ -645,6 +658,41 @@ pub(crate) mod tests {
     const INHIBIT: &str = "org.freedesktop.impl.portal.Inhibit";
     const REQUEST: &str = "org.freedesktop.impl.portal.Request";
     const SAVER: &str = "org.freedesktop.ScreenSaver";
+
+    #[test]
+    #[ignore = "live: early callers of the portal on a private olo-bus"]
+    fn a_wake_lock_ends_if_the_caller_leaves_before_the_owner_watch_starts() {
+        on_a_private_bus(|| {
+            let display = Display::new();
+            let holds = Holds::default();
+            let registry = Registry::default();
+            let backend = connect();
+            let portal_name = backend.unique_name().unwrap().as_str();
+            let inhibit = Inhibit { registry: registry.clone(), holds: holds.clone() };
+            assert!(backend.object_server().at(portal::PATH, inhibit).unwrap());
+
+            // A request to the unique name can reach the portal before
+            // it has subscribed to changes of owner. KeepAwake proves
+            // the first NameHasOwner already answered yes.
+            let gone = connect();
+            let here = connect();
+            inhibit_by(&gone, portal_name, &handle(1), "Gone");
+            inhibit_by(&here, portal_name, &handle(2), "Here");
+            let [mut first, mut second] = display.each(["Gone", "Here"]);
+            first.grant();
+            second.grant();
+            off_the_bus(gone);
+            watch_owners(&backend, holds.clone(), registry).unwrap();
+
+            // The second departure has a signal. Both must let go.
+            off_the_bus(here);
+            for request in [second, first] {
+                request.0.get_ref().set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+                request.released();
+            }
+            assert!(holds.cookies().is_empty());
+        });
+    }
 
     #[test]
     #[ignore = "live: two callers on a private olo-bus across a portal restart"]
