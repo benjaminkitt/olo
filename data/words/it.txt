@@ -13769,6 +13769,9 @@ Scadenza del lease:
 Internet access:
 Accesso a Internet:
 
+Last check passed
+Ultima verifica superata
+
 Default route:
 Route predefinita:
 

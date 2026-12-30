@@ -13769,6 +13769,9 @@ Lease expires:
 Internet access:
 इंटरनेट की सुविधा:
 
+Last check passed
+पिछली जाँच सफल रही
+
 Default route:
 डिफ़ॉल्ट रूट:
 

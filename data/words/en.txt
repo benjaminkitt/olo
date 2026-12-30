@@ -4549,6 +4549,7 @@ Permanent MAC address:
 Address assignment:
 Lease expires:
 Internet access:
+Last check passed
 Default route:
 Route priority:
 IPv4

@@ -13654,6 +13654,9 @@ Lease expires:
 Internet access:
 網際網路存取：
 
+Last check passed
+上次檢查通過
+
 Default route:
 預設路由：
 

@@ -13769,6 +13769,9 @@ Fin du bail :
 Internet access:
 Accès à Internet :
 
+Last check passed
+Dernier test réussi
+
 Default route:
 Route par défaut :
 

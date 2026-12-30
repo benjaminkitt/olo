@@ -13769,6 +13769,9 @@ Fin de la concesión:
 Internet access:
 Acceso a internet:
 
+Last check passed
+Última comprobación correcta
+
 Default route:
 Ruta predeterminada:
 

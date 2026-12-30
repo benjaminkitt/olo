@@ -13999,6 +13999,9 @@ Lease expires:
 Internet access:
 Доступ в интернет:
 
+Last check passed
+Последняя проверка прошла успешно
+
 Default route:
 Маршрут по умолчанию:
 

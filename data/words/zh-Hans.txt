@@ -13654,6 +13654,9 @@ Lease expires:
 Internet access:
 互联网访问：
 
+Last check passed
+上次检查通过
+
 Default route:
 默认路由：
 

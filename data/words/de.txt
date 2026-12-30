@@ -13769,6 +13769,9 @@ Lease endet:
 Internet access:
 Internetzugang:
 
+Last check passed
+Letzte Prüfung bestanden
+
 Default route:
 Standardroute:
 

@@ -679,10 +679,8 @@ impl State {
     }
 }
 
-fn field(cx: &mut Cx<PanelView>, hint: &str) -> Child<TextField> {
-    // (The panel's own words, found by what they say: copied into a
-    // String they were never looked up.)
-    let hint = olo_kit::words::of_text(hint);
+fn field(cx: &mut Cx<PanelView>, hint: &'static str) -> Child<TextField> {
+    // Keep the hint's catalog key as long as the field stays open.
     let f = crate::form::text_field(cx, |f| f.hint(hint));
     cx.subscribe(&f, |_, e: &TextFieldEvent, cx| {
         if matches!(e, TextFieldEvent::Changed) {
@@ -1461,6 +1459,9 @@ fn family_info(f: &nm::observed::Family, ipv4: bool, h24: bool, repair: Option<&
         Some(1) => tr("None"),
         Some(2) => tr("Sign-in required"),
         Some(3) => tr("Limited"),
+        // NetworkManager can keep a successful result after losing this
+        // family's route. The other family may still have full access.
+        Some(4) if f.default == Some(false) => tr("Last check passed"),
         Some(4) => tr("Full"),
         _ => tr("Unknown"),
     };

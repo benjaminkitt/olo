@@ -242,9 +242,20 @@ fn details_show_the_live_wifi_address_and_each_familys_route() {
         assert!(has("Route priority:", "600") && !has("Route priority:", "123"));
         assert!(has("Internet access:", "Full") && has("Internet access:", "Limited"));
         assert!(has("IP address:", "2001:db8::42/64"));
+        // The last successful IPv4 check outlives its route. IPv6 still
+        // works, even on the same adapter and with the same check result.
+        wifi.v4.default = Some(false);
+        wifi.v4.gateway = None;
+        wifi.device.gateway = None;
+        wifi.v6.default = Some(true);
+        wifi.v6.gateway = Some("fe80::1".into());
+        wifi.v6.connectivity = Some(4);
         wifi.current_mac = wifi.permanent_mac.clone();
-        update(&window, snapshot(vec![wifi], None));
-        assert!(!names(&window, "Label").iter().any(|s| s == "Permanent MAC address:"));
+        update(&window, snapshot(vec![wifi], Some("wlan0")));
+        let labels = names(&window, "Label");
+        assert!(!labels.iter().any(|s| s == "Permanent MAC address:"));
+        let access: Vec<_> = labels.windows(2).filter(|v| v[0] == "Internet access:").map(|v| v[1].as_str()).collect();
+        assert_eq!(access, ["Last check passed", "Full"]);
         window.close();
     });
 }
@@ -306,6 +317,15 @@ fn empty_dhcp_fields_never_present_manual_examples_as_addresses() {
         assert_eq!(examples(), [true, true], "Manual entry lost the examples");
         update(&window, here(&wired, false));
         assert_eq!(examples(), [false, false]);
+        window.with(|cx| {
+            olo_kit::words::set("de");
+            cx.refresh();
+        });
+        let lines = olo_kit::lint::drawn(&window, olo_kit::review::drawn_lines);
+        for hint in ["Aus dem Netzwerk", "Automatisch"] {
+            assert!(lines.iter().any(|(text, ..)| text == hint), "{hint}: {lines:?}");
+        }
+        assert!(!lines.iter().any(|(text, ..)| matches!(text.as_str(), "From the network" | "Automatic")));
         window.close();
     });
 }

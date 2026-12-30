@@ -13654,6 +13654,9 @@ Lease expires:
 Internet access:
 インターネット接続:
 
+Last check passed
+前回の確認では接続可能
+
 Default route:
 デフォルトルート:
 

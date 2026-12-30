@@ -13769,6 +13769,9 @@ Lease verloopt:
 Internet access:
 Internettoegang:
 
+Last check passed
+Laatste controle geslaagd
+
 Default route:
 Standaardroute:
 

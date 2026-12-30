@@ -13654,6 +13654,9 @@ Lease expires:
 Internet access:
 인터넷 접속:
 
+Last check passed
+지난 검사에서 연결 확인
+
 Default route:
 기본 경로:
 
