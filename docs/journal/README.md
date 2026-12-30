@@ -6,6 +6,38 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### A private OTalk window in the German Deskbar
+
+*09:36*
+
+Deskbar keeps the public window’s name, “Tagesplan”, and shows “Privates Fenster” for its private neighbor. “App ändern” opens the public window’s change menu.
+
+![A private OTalk window in the German Deskbar](2026-12-30/093609-a-private-otalk-window-in-the-german-deskbar.png)
+
+### The same screenshot after widening the window
+
+*09:36*
+
+The preview shows Departures and DeskCalc on a private desktop. Copy to Clipboard, Record, New Screenshot and Save now fit on one row.
+
+![The same screenshot after widening the window](2026-12-30/093609-the-same-screenshot-after-widening-the-window.png)
+
+### Copying a screenshot in a short tile
+
+*09:36*
+
+At 330 × 207 points, the preview and its caption sit side by side. The four buttons fit in two rows.
+
+![Copying a screenshot in a short tile](2026-12-30/093608-copying-a-screenshot-in-a-short-tile.png)
+
+### A three-second preset in a personal copy of Screenshot
+
+*09:36*
+
+The preset sets a delay while the capture controls wait for approval. Olo asks separately before taking a picture.
+
+![A three-second preset in a personal copy of Screenshot](2026-12-30/093608-a-three-second-preset-in-a-personal-copy-of-scre.png)
+
 ### Align the video controls with Mute
 
 *09:18*
