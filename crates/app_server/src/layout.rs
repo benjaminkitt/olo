@@ -1031,10 +1031,9 @@ impl<B: Backend + 'static> AnvilState<B> {
         // The window whose keyboard this gives, and where it went (to it,
         // or to an alert over it): checked again once stacked, below.
         let mut gave: Option<(WindowElement, WindowElement)> = None;
-        // Its own window over it with the keyboard, and whether that has
-        // drawn: one not drawn yet keeps nothing, and a new one (not
-        // coming back) takes the keyboard back as it draws, below.
-        let child = self.modal_child_focused(&window);
+        // A dialog with the keyboard. A new one that hasn't drawn yet
+        // takes the keyboard back as it draws, below.
+        let child = self.focused_dialog(&window, p.id == 0 && !p.closed);
         let newcomer = child.as_ref().filter(|(c, drawn)| !drawn && !self.held(c) && !c.meta().placed.get() && c.meta().returning.borrow().is_none()).map(|(c, _)| c.clone());
         if p.minimized {
             // Minimized, on its own workspace (showing or not).
@@ -1131,7 +1130,7 @@ impl<B: Backend + 'static> AnvilState<B> {
         {
             self.focus_window(&front);
         }
-        // A new window of its own over it, not drawn yet, gave up the
+        // A new dialog over it, not drawn yet, gave up the
         // keyboard to a window that isn't an alert: it takes it back as it
         // draws, if that window still has it (`give_when_drawn`). (Given
         // to an alert instead, the keyboard stays with the alert.)
@@ -1350,20 +1349,12 @@ impl<B: Backend + 'static> AnvilState<B> {
         self.space.elements().rev().find(|w| *w != base && crate::shell::groups::is_alert(w) && shown(w) && self.is_or_over((*w).clone(), base)).cloned()
     }
 
-    /// The window with the keyboard, where it is `window`'s own over it: a
-    /// dialog or an alert naming it as parent, or an alert of its app
-    /// naming none. An app that asks something as it starts (Rex showing
-    /// a move it closed in the middle of; every demo window the lint
-    /// opens) opens the alert before its window has shown; the window,
-    /// put back where it was as it then shows, took the keyboard back
-    /// (`restore_placement`), and the alert sat grey, Return and Escape
-    /// going to the window under it (Opus 5.5's look at the Move window,
-    /// 2026-11-25: "a dialog with a grey tab looks dead"). It keeps it.
-    /// Not a dialog that isn't an alert coming back itself (a Find
-    /// panel): it took the keyboard only as it opened, and gives it to
-    /// the window or to an alert over it. With whether it has drawn: one
-    /// not drawn yet keeps nothing (`restore_placement`).
-    fn modal_child_focused(&self, window: &WindowElement) -> Option<(WindowElement, bool)> {
+    /// A dialog that should keep the keyboard as `window` returns, and
+    /// whether it has drawn. Rex can ask about an interrupted move before
+    /// it draws its main window. Return and Escape must reach the alert.
+    /// A returning Find panel, on the other hand, gives the keyboard back
+    /// to its window or to an alert over it.
+    fn focused_dialog(&self, window: &WindowElement, reloading: bool) -> Option<(WindowElement, bool)> {
         use smithay::reexports::wayland_server::Resource;
         // (Drawn: one only begun, before its first commit or after it,
         // shows nothing. One drawn before its window was placed waits for
@@ -1374,8 +1365,17 @@ impl<B: Backend + 'static> AnvilState<B> {
         let names_it = new_or_alert && focused.0.toplevel().and_then(|t| t.parent()).is_some_and(|p| window.wl_surface().as_deref() == Some(&p));
         let client = |w: &WindowElement| w.wl_surface().and_then(|s| s.client()).map(|c| c.id());
         let its_apps_alert = crate::shell::groups::is_parentless_alert(&focused) && client(&focused).is_some() && client(&focused) == client(window);
+        // The portal can open a file chooser without a parent between
+        // a returning window's first configure and its first buffer.
+        // IDs follow creation order on this server, unlike draw order.
+        let new_panel = reloading
+            && focused.id() > window.id()
+            && !focused.meta().put_back.get()
+            && focused.meta().returning.borrow().is_none()
+            && !self.quiet(&focused)
+            && focused.0.toplevel().is_some_and(|t| t.parent().is_none() && crate::shell::groups::is_dialog(t));
         let drawn = drawn(&focused);
-        (names_it || its_apps_alert).then_some((focused, drawn))
+        (names_it || its_apps_alert || new_panel).then_some((focused, drawn))
     }
 
     /// `parent` has just been placed (put back where it was, or where a
