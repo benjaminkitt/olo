@@ -11108,7 +11108,7 @@ GPU); the renderer takes only an adapter that is the processor's in
 such a session (`inspect_adapter`: a loader settings file can
 override the driver chosen); and in one, NVIDIA's library, its video
 encoder and decoder and VA-API aren't started at all
-(`OLO_HEADLESS_RENDERER=software` says so to `gpu_tuning::nvml`,
+(`OLO_HEADLESS_RENDERER=software` says so to `gpu_tuning::check_nvml`,
 `olo_video`'s `nvidia_card::usable`, `olo_vaapi`). app_server's own
 test that converts colors on the GPU opens a real render node: it
 is run on purpose now (docs/IGNORED-TESTS.md).
@@ -21862,9 +21862,18 @@ never one that failed or whose driver is being unloaded. NVIDIA's
 video encoder and decoder ask the kernel's files the same before
 anything of NVIDIA's is loaded or started (`olo_video`'s
 `nvidia_card::usable`), so the menus don't offer what can't work.
-What still isn't done: NVIDIA's library, once started in a program,
-is held for the program's life with the card's device open
-(`gpu_tuning::nvml`): TODO.
+
+Activity Monitor and Deskbar keep one NVML handle per monitored card.
+The worker releases it when the device disappears, the driver unloads,
+the card stops answering, all readings fail or the last sampler stops.
+An unsupported process counter leaves other readings available. A late
+reply cannot overwrite a newer result, and a replacement at the same
+PCI address starts with no old readings. The sampler never holds its
+cache lock while opening, querying or closing the driver. A call still
+inside the driver retains its reference until it returns.
+
+The GPU tuning follower keeps its own handle so its clock setting
+survives. Power reads the status files without starting NVML.
 
 **Thermal headroom.** The fan service uses its existing sensor samples
 and the hardware's individual trip points. Within 8 °C it signals

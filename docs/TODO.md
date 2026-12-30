@@ -18309,9 +18309,13 @@ spaces when another filter changes. Four tests, each failing on main
      replaced the link to the forwarded socket, closing the older
      connection leaves that link alone. Checked with a loopback
      SSH server and two socket owners (`9e3bd29ca`).
-  8. [ ] **BUG-8: the command key's Shift in a terminal.** Menus and
-     Find now distinguish Shift. See the remaining binding choices
-     under "The command key's Shift in a terminal".
+  8. [x] **BUG-8. Shift in Terminal and Rex.** Undo and Redo,
+     Find Again and Find Previous now follow the keys pressed.
+     The fix preserves Copy across mixed versions. Held keys and
+     partial shortcuts stay with the window that received them
+     (`510490c2d`, `76efe8096`, `2b192d722`, `f908f52d7`).
+     See “The command key's Shift in a terminal” for the remaining
+     binding choices.
   8g. [x] **BUG-17: the agents service ends a running child on one error at startup** (Codex Astra, BUG-1's takeover review, its 2 and 4's second half: `/var/tmp/olo-reviews/astra-22c4b85048/astra-review.md`). **Done 2026-12-01 (bundle 3).** An error's code ends no child now; only its tab seen to be gone does. Startup reconciliation: a `session_not_found` from a view, or from the attach after a good view, removes the session only where the list, read again, no longer holds it (`session_certainly_gone`); else its children stay and are retried. The watcher's two shortcuts (the attach's `session_not_found`, a stream error's `gone()`, which took a generic `not_found` from the data ticket) are gone: `anchor_presence` decides, which already had the rule. A negative presence reading is read once more before it is Gone (one asked before a move and answered after it ended a live child). Test: `a_running_child_outlives_an_error_that_proves_nothing` (a restart over a running child: its view refused, its attach refused, its watcher afterwards; and a session the list no longer holds, whose child ends).
   8h. [x] **BUG-18. Stale replies about a Rex session.** A
      delayed read can no longer undo a move, restore a destroyed
@@ -19640,7 +19644,13 @@ spaces when another filter changes. Four tests, each failing on main
   an idle host. Consider a balloon device with free page reporting
   for the release guest and a separate scratch folder for the
   Armada Core and graphical suites.
-- **P3 · Review follow-ups across Deskbar, Bluetooth, Supervisor, Activity, Pins, Host Files, Backup, `#222`, PR `#237`, PR `#238`, `#241`, `#221`, and Browser (`apps/deskbar`, `apps/preferences`, `apps/supervisor`, `apps/activity`, `apps/greeter`, `apps/tracker`, `apps/armada`, `apps/browser`, `crates/system`, `crates/protocol`, `crates/app_server`, `crates/armada-core`, `crates/remote-desktop`, `crates/watch`, `crates/kit`, `tools/browser`, `data/words`):** (a) Deskbar and Bluetooth. Consider warning before disconnecting the last keyboard or pointing device. (d) Browser `#241`. On an Intel and NVIDIA laptop, check that startup, scrolling and video on the Intel desktop leave `/dev/nvidia0` closed. Verify GPU buffer sharing on each desktop GPU and compare scrolling CPU use on release builds.
+- **Bluetooth and Browser follow-ups (P3).**
+  - Decide whether Deskbar should warn before disconnecting the
+    last keyboard or pointing device.
+  - On a laptop with Intel and NVIDIA graphics, check that Browser
+    leaves `/dev/nvidia0` closed during startup, scrolling and video
+    on the Intel desktop (#241). Check buffer sharing on each GPU
+    and compare the CPU use of release builds while scrolling.
 - **Window server, Kit and sign-in follow-ups (P3).**
   - Support `xdg_toplevel.show_window_menu` for apps that draw their
     own frames.
@@ -23091,9 +23101,7 @@ spaces when another filter changes. Four tests, each failing on main
      where the card has a connector (this laptop's HDMI port is the
      card's): start with Mesa's alone and restart in place, with
      NVIDIA's, when a display is plugged into the card, tried with a
-     display on that port; a Deskbar already running on an agent's
-     screen keeps NVML until it starts again (the panels' letting go
-     of it, below); programs the person starts (GTK's, a game) load
+     display on that port. Programs the person starts (GTK, a game) load
      NVIDIA's EGL library as glvnd has it, which only a setting for
      the whole session would change, and that would take NVIDIA's
      card from a program put on it by its variables: Ben's to decide,
@@ -23104,12 +23112,15 @@ spaces when another filter changes. Four tests, each failing on main
      have no widgets. Activity Monitor and Power now distinguish a
      sleeping card from an unavailable one. The shared sampler also
      rejects a complete failure after the driver opens a device.
-     **Remaining work.** When a card stops answering, release NVML
-     in the panels on a worker. Keep the follower's separate handle
-     open so the driver's clock setting survives. Simulate driver
-     loads, starts and device opens to verify the whole library
-     lifecycle. The private sampler test covers the decision to read
-     and the data returned after opening a card.
+     Activity Monitor and Deskbar now release the monitoring
+     handle on the worker when a card fails or the last sampler
+     stops. The tuning follower retains its own handle for the
+     clock setting. A private driver recorded loads, opens and
+     shutdowns. A late reply could not overwrite a newer sample.
+     A replacement at the same PCI address started fresh.
+     **Remaining work.** Check actual device opens, wakeups and
+     sleep on the affected laptop. A worker inside a driver call
+     can only release its handle once the call returns.
      Review the other driver calls from the same report
      (`/var/tmp/claude-blueferry/review1/answer.md`). Before each
      Bluetooth or Wi-Fi unbind, reset or bind, verify the device and
@@ -31972,6 +31983,17 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**The startup chime could stall while contacting the sound
+  server.**~~ The connection and setup replies share a deadline
+  (`401d4c66d`). A full accept queue and a reply that arrived
+  a byte at a time both expired. A prompt reply still worked.
+  The output query has its own deadline.
+- ~~**A stale NVIDIA reading survived a failed or replaced card.**~~
+  Activity Monitor and Deskbar discard late results and let go
+  of the monitoring handle when the last sampler stops
+  (`48d7117be`). In a private check with two meters, the driver
+  stayed open until the second meter closed.
 
 - ~~**Armada left seven terminal rows empty on an ANSI
   replay.**~~ Armada uses the size in the host’s reply
