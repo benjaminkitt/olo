@@ -3212,6 +3212,16 @@ fn a_jobs_terminal_is_unlocked_and_typed_into_only_while_its_copy_is_whole() {
     assert_eq!(host.attaches(6), 6, "a change missing asked nothing");
     assert!(answer_unlock(&window, 0), "the button asked nothing");
     wrong.unless(locked(), true, "asked before a change went missing, answered after");
+
+    host.snapshot(5, "p2", "$ kept", 10);
+    assert_eq!(job_copy_comes_to(&window, "$ kept"), "$ kept");
+    wrong.unless(lock_offers(&window), ["Unlock"; 4], "the last complete copy");
+    ask(&window, |app, cx| {
+        app.connected_host_id = Some("build".into());
+        app.connection_gone(1, None, cx);
+    });
+    assert_eq!(job_copy(&window).0, "$ kept", "keep the last screen while reconnecting");
+    wrong.unless(lock_offers(&window), greyed, "a disconnected job");
     window.close();
     assert!(wrong.0.is_empty(), "{:#?}", wrong.0);
 }

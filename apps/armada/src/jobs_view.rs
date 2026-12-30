@@ -524,6 +524,16 @@ impl JobsPane {
         (self.resizing, self.resize_wanted) = (None, None);
     }
 
+    /// Keep the last screen visible while reconnecting. A completed
+    /// snapshot on the old connection no longer takes input.
+    pub(crate) fn disconnected(&mut self, cx: &mut Cx<ArmadaApp>) {
+        if matches!(self.shown, Output::Live { .. }) {
+            self.reads.cancel();
+            self.sync.connected_again();
+            self.apply(Vec::new(), cx);
+        }
+    }
+
     /// A job without a terminal follows a separate log stream. Ask for it again
     /// even when the same row stays selected across the outage.
     pub(crate) fn reconnected(&mut self) {
