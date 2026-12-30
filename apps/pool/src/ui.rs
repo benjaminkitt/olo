@@ -2419,16 +2419,23 @@ const WIDTH: f32 = 640.0;
 /// beside Deskbar (349 points of content), and a little more.
 const MIN_WIDTH: f32 = 346.0;
 
-/// The shortest it goes: as tall as a horizontal third of the smallest
-/// screen lets it be, 261 points with its tab and frame (the tiling area's
-/// 784, a third), so Machines' two columns have a host's whole row beside
-/// This Computer with "Use Token Manager" over its clients (at 220 the list had
-/// its first host's name line alone; Opus's third look, 2026-11-29, #2).
-const LEAST_TALL: f32 = 230.0;
+/// With the default gaps on a 1280 × 800 screen, horizontal thirds have
+/// frames 257, 254 and 257 points tall. The tab and frame take 31 points.
+const LEAST_TALL: f32 = 223.0;
 
 /// The room round the tab view, less in a narrow or short window.
 fn outer_pad(vp: olo_kit::Size<Pixels>) -> f32 {
     if f32::from(vp.height) < 340.0 || f32::from(vp.width) < 460.0 { 6.0 } else { 10.0 }
+}
+
+/// Keep the first account's name and address above a two-row footer.
+/// At the shortest height, use the space above and below the tabs first.
+/// Every tab keeps the same frame when the user switches pages.
+fn vertical_pad(vp: olo_kit::Size<Pixels>) -> f32 {
+    let first = 4.0 + BAND + ROW_PAD + m::CONTROL_HEIGHT + DETAIL_ROW;
+    let footer = 8.0 + 2.0 * m::CONTROL_HEIGHT + m::TIGHT;
+    let room = f32::from(vp.height) - olo_kit::menu::BAR_HEIGHT - widgets::TAB_HEIGHT - 2.0 * m::WINDOW_INSET;
+    ((room - first - footer) * 0.5).floor().clamp(2.0, outer_pad(vp))
 }
 
 /// How wide a tab's page is in a window `vp` big: inside the room round
@@ -2440,7 +2447,7 @@ fn page_width(vp: olo_kit::Size<Pixels>) -> f32 {
 /// How tall a tab's page is in a window `vp` big: under the menu bar,
 /// inside the room round the tab view, its tabs and its inset.
 fn page_height(vp: olo_kit::Size<Pixels>) -> f32 {
-    f32::from(vp.height) - olo_kit::menu::BAR_HEIGHT - 2.0 * outer_pad(vp) - widgets::TAB_HEIGHT - 2.0 * m::WINDOW_INSET
+    f32::from(vp.height) - olo_kit::menu::BAR_HEIGHT - 2.0 * vertical_pad(vp) - widgets::TAB_HEIGHT - 2.0 * m::WINDOW_INSET
 }
 
 /// Activity's Recent Requests at least, short: its heading and the
@@ -5875,7 +5882,7 @@ impl View for PoolWindow {
 
         let vp = cx.viewport_size();
         let bar = MenuBar::of(self, cx, |v, _| v.menus());
-        let mut content = div().flex_1().min_h_0().p(px(outer_pad(vp))).flex().flex_col().gap(px(10.0));
+        let mut content = div().flex_1().min_h_0().px(px(outer_pad(vp))).py(px(vertical_pad(vp))).flex().flex_col().gap(px(10.0));
         let mut alerts = Vec::new();
         if let Some(err) = pool.error.as_deref() {
             let port = if self.told.service.port != 0 { self.told.service.port } else { olo_token_pool::intercept::PORT };
@@ -7047,7 +7054,7 @@ mod tests {
 
     /// Activity, short and in one column: the chart over Recent Requests
     /// where both have their least (a quarter, 530 × 357, the plot tall
-    /// enough for its axes); shorter, down to the window's least of 220,
+    /// enough for its axes); shorter, down to the window's minimum,
     /// the table alone, its least inside the page. The gateway's
     /// "stopped" box and a chosen request's details are budgeted too.
     #[test]

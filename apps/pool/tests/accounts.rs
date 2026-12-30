@@ -35,7 +35,12 @@ fn signing_in_keeps_the_account_name_below_the_heading_in_a_horizontal_third() {
     words::set("fr");
     let mut accounts = demo_data().pool.saved.accounts;
     accounts.retain(|a| a.signed_out.is_none());
-    let window = window_of(530., 230., false, accounts);
+    // The middle of three stacked windows gets 254 points after the
+    // default gaps on a 1280 × 800 screen. The decorator uses 31.
+    let height = 254. - 31.;
+    let options = olo_pool_ui::ui::window_options("Token Manager", "main");
+    assert!(options.min_size.is_none_or(|(_, h)| h <= height), "the middle third cannot fit {:?}", options.min_size);
+    let window = window_of(530., height, false, accounts);
     for (id, provider, account) in [("acc-c2", "Claude Code", "Home Pro"), ("acc-x1", "Codex", "Team Plus")] {
         let mut told = Told::default();
         told.signed_in(id, account, false);
@@ -46,6 +51,27 @@ fn signing_in_keeps_the_account_name_below_the_heading_in_a_horizontal_third() {
         let name = lines.iter().find(|t| t.label == account).unwrap_or_else(|| panic!("the name scrolled away: {lines:?}"));
         assert!(name.rect.min.y > heading.rect.max.y, "the pinned heading covered the name");
     }
+    window.close();
+}
+
+#[test]
+fn the_first_account_keeps_its_email_above_the_two_row_footer() {
+    let _lint = lint::Lint::new();
+    words::set("en");
+    let account = demo_data().pool.saved.accounts.into_iter().find(|a| a.id == "acc-c1").unwrap();
+    let window = window_of(346., 357., false, vec![account]);
+    let visible = || {
+        lint::drawn(&window, |cx| olo_kit::agent::tree(cx).nodes)
+            .into_iter()
+            .find(|n| !n.offscreen && n.name.as_deref().is_some_and(|s| s.starts_with("alex@work.example")))
+            .expect("the account's address")
+            .height
+    };
+    let full = visible();
+    window.with(|cx| cx.resize_window(olo_kit::size(olo_kit::px(346.), olo_kit::px(223.))));
+    lint::until_drawn(&window, "the shortest account list", |_, cx| cx.viewport_size().height == olo_kit::px(223.));
+    let height = visible();
+    assert!(height >= full - 0.5, "the list shows {height} of the address's {full} points");
     window.close();
 }
 
