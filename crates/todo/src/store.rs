@@ -197,9 +197,9 @@ impl Book {
                     }
                     self.items.retain(|i| i.file != *path);
                     if let Some(item) = read_item(id, path) {
-                        // (One to-do, one file: a UID seen in another
-                        // file of the list is the same to-do, moved.)
-                        self.items.retain(|i| !(i.list == item.list && i.todo.uid == item.todo.uid));
+                        // A rename can arrive before its old name goes.
+                        // An import can also leave both names on disk.
+                        self.items.retain(|i| i.list != item.list || i.todo.uid != item.todo.uid || i.file.try_exists().unwrap_or(true));
                         self.items.push(item);
                     }
                 }
@@ -679,8 +679,11 @@ impl TaskChange {
             (Some(current), before.is_none().then_some(access))
         } else {
             let old = before.as_deref().ok_or_else(|| io::Error::other(Conflict::Changed))?;
-            let (task, _) = item::read_file(old).ok_or_else(|| io::Error::other(Conflict::Changed))?;
-            vacant(dir, list, &path, &task.uid)?;
+            // Undo Delete puts back this exact name with a no-replace
+            // save. An imported copy under another name can stay.
+            if path.try_exists()? {
+                return Err(io::Error::new(io::ErrorKind::AlreadyExists, Conflict::Occupied));
+            }
             let access = removed_access.ok_or_else(|| io::Error::other(Conflict::Changed))?;
             apply(&path, None, Some(old), &access)?;
             (None, None)
@@ -689,11 +692,16 @@ impl TaskChange {
     }
 }
 
-/// A vdir from another program may name a task independently of its UID.
-fn vacant(dir: &Path, list: &str, to: &Path, uid: &str) -> io::Result<()> {
+/// Check both lists before moving a shared folder of attachments.
+/// A vdir can keep the same UID under two distinct file names.
+fn check_move(dir: &Path, list: &str, name: &Path, uid: &str, source: bool) -> io::Result<()> {
+    let key = file_name(uid);
     for entry in std::fs::read_dir(dir)? {
         let path = entry?.path();
-        if path == to || read_item(list, &path).is_some_and(|i| i.todo.uid == uid) {
+        if source && path == name {
+            continue;
+        }
+        if path == name || read_item(list, &path).is_some_and(|i| file_name(&i.todo.uid).trim_end_matches(".ics") == key.trim_end_matches(".ics")) {
             return Err(io::Error::new(io::ErrorKind::AlreadyExists, Conflict::Occupied));
         }
     }
@@ -717,7 +725,7 @@ fn move_task(root: &Path, item: &Item, list: &str, position: Option<(Option<Stri
         std::fs::create_dir_all(&dir)?;
     }
     let to = dir.join(item.file.file_name().unwrap_or_default());
-    vacant(&dir, list, &to, &item.todo.uid)?;
+    check_move(&dir, list, &to, &item.todo.uid, false)?;
 
     let (text, now, mut calendars, source) = current(item)?;
     let mut changed = now.clone();
@@ -732,6 +740,7 @@ fn move_task(root: &Path, item: &Item, list: &str, position: Option<(Option<Stri
         calendars.iter_mut().flat_map(|c| &mut c.children).find(|c| c.name == "VTODO" && c.text("UID").as_deref() == Some(now.uid.as_str())).ok_or_else(|| io::Error::other("the to-do changed"))?;
     let mut rewrite = changed != now;
     if attached {
+        check_move(&root.join(&item.list), &item.list, &item.file, &now.uid, true)?;
         // Keep the order and parameters of ATTACH lines. Only addresses
         // inside this task's own folder follow the move.
         let old = format!("{}/", item::file_uri(&files));
@@ -1043,6 +1052,31 @@ mod tests {
         assert!(path.exists());
         assert_eq!(std::fs::read(file.path().unwrap()).unwrap(), b"A4");
         assert_eq!(std::fs::read(other.path().unwrap()).unwrap(), b"A3");
+    }
+
+    #[test]
+    fn a_move_cannot_take_a_second_tasks_attachments_in_the_same_list() {
+        let folder = crate::test_dir::new("olo-todo-shared-files-");
+        let root = folder.path();
+        let mut first = ToDo::new("order", "Order prints");
+        first.attachments.push(attach_bytes(root, "Home", "order", "prints.txt", b"prints", None).unwrap());
+        let path = create(root, "Home", &first).unwrap();
+        let task = Book::load(root).items.remove(0);
+        let mut other = ToDo::new("order", "Order cards");
+        other.attachments.push(attach_bytes(root, "Home", "order", "cards.txt", b"cards", None).unwrap());
+        let sibling = root.join("Home/imported.ics");
+        std::fs::write(&sibling, item::new_file(&other, Timestamp::now())).unwrap();
+        assert!(move_to(root, &task, "Work").is_err());
+        assert!(path.is_file() && sibling.is_file() && !root.join("Work/order.ics").exists());
+        let files = files_dir(root, "Home", "order");
+        assert_eq!(std::fs::read(files.join("prints.txt")).unwrap(), b"prints");
+        assert_eq!(std::fs::read(files.join("cards.txt")).unwrap(), b"cards");
+        remove(&task).unwrap();
+        let remaining = Book::load(root);
+        sweep(root, &remaining);
+        assert_eq!(remaining.items.len(), 1);
+        assert_eq!(remaining.items[0].file, sibling);
+        assert_eq!(std::fs::read(files.join("cards.txt")).unwrap(), b"cards");
     }
 
     #[test]

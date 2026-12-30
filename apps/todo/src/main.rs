@@ -413,7 +413,7 @@ pub enum Msg {
     KeepTyped,
     /// A to-do dropped: where it goes (its list, its section, its place
     /// among that section's).
-    Drop(String, String, Option<String>, usize),
+    Drop(TaskId, Option<String>, usize),
     /// A to-do dropped on a board's Done lane: it's done.
     DropDone(TaskId),
     /// A list dragged to another place among them (from, to).
@@ -462,7 +462,7 @@ pub enum Lane {
 /// A to-do being dragged (a card on the board, a row down the list).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Drag {
-    pub uid: String,
+    pub task: TaskId,
     /// Where the press was.
     pub from: olo_kit::Point<olo_kit::Pixels>,
     /// Where the pointer is, once it's a drag (past a few points).
@@ -471,25 +471,28 @@ pub struct Drag {
     pub to: Option<(Lane, usize)>,
 }
 
-/// A UID identifies a to-do within a list. Another list may use the
-/// same UID, even while a file panel or a reminder is open.
+/// A launch has at most a list and a UID. Once a row is known, keep
+/// its path too. An imported copy can have both the same UID and list.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TaskId {
     list: String,
     uid: String,
+    file: Option<PathBuf>,
 }
 
 impl TaskId {
     fn of(item: &Item) -> Self {
-        Self { list: item.list.clone(), uid: item.todo.uid.clone() }
+        Self { list: item.list.clone(), uid: item.todo.uid.clone(), file: Some(item.file.clone()) }
     }
 
     fn matches(&self, item: &Item) -> bool {
-        self.list == item.list && self.uid == item.todo.uid
+        self.list == item.list && self.uid == item.todo.uid && self.file.as_ref().is_none_or(|file| *file == item.file)
     }
 
     fn find<'a>(&self, book: &'a Book) -> Option<&'a Item> {
-        book.items.iter().find(|item| self.matches(item))
+        let mut matches = book.items.iter().filter(|item| self.matches(item));
+        let first = matches.next()?;
+        (self.file.is_some() || matches.next().is_none()).then_some(first)
     }
 }
 
@@ -499,6 +502,9 @@ impl TaskId {
 struct Saved {
     selected: Option<String>,
     selected_list: Option<String>,
+    /// Only when an import left more than one file with this UID.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    selected_file: Option<String>,
     entry: String,
 }
 
@@ -641,6 +647,11 @@ impl ToDoApp {
             });
         }
         let root = store::root();
+        let selected = saved.selected.map(|uid| {
+            let list = saved.selected_list.unwrap_or_default();
+            let file = saved.selected_file.map(|name| root.join(&list).join(name));
+            TaskId { uid, list, file }
+        });
         let at = root.clone();
         let demo_now = now(&zone);
         cx.work(
@@ -681,7 +692,7 @@ impl ToDoApp {
             lane_layouts: Default::default(),
             counts: Counts::default(),
             column_scrolls: Default::default(),
-            selected: saved.selected.map(|uid| TaskId { uid, list: saved.selected_list.unwrap_or_default() }),
+            selected,
             zone,
             now,
             h24: olo_kit::when::twenty_four_hour(),
@@ -776,7 +787,10 @@ impl ToDoApp {
     fn visible_uid(&self, uid: &str) -> Option<TaskId> {
         let mut rows = self.visible().filter(|i| i.todo.uid == uid);
         let first = rows.next()?;
-        rows.next().is_none().then(|| TaskId::of(first))
+        if rows.next().is_some() || self.book.items.iter().any(|i| i.todo.uid == uid && i.list == first.list && i.file != first.file) {
+            return None;
+        }
+        Some(TaskId::of(first))
     }
 
     /// The list a new to-do goes in: the place's, else the one the last
@@ -821,9 +835,9 @@ impl ToDoApp {
         // remove a row while the task still exists in another place.
         if !self.loading
             && let Some(saved) = &self.selected
-            && saved.list.is_empty()
+            && saved.file.is_none()
         {
-            self.selected = self.visible_uid(&saved.uid);
+            self.selected = if saved.list.is_empty() { self.visible_uid(&saved.uid) } else { saved.find(&self.book).map(TaskId::of) };
         }
         if !self.loading && self.selected.is_some() && self.selected_item().is_none() {
             self.selected = None;
@@ -1212,28 +1226,20 @@ impl ToDoApp {
             self.keep_typed(cx);
         }
         let Some(item) = self.visible_item(task).cloned() else { return };
-        let uid = task.uid.as_str();
-        // (Among those still to do: what a board's lanes hold.)
         let others: Vec<usize> = places::columns(&self.book, list)
             .into_iter()
             .find(|(s, _)| *s == section)
-            .map(|(_, items)| items.into_iter().filter(|&i| self.book.items[i].todo.uid != uid).collect())
+            .map(|(_, items)| items.into_iter().filter(|&i| self.book.items[i].file != item.file).collect())
             .unwrap_or_default();
-        let orders = places::place(&self.book, &others, index, uid);
+        let (order, changes) = places::place(&self.book, &others, index);
         let mut todo = item.todo.clone();
         todo.section = section;
-        for (u, order) in &orders {
-            if u == uid {
-                todo.order = *order;
-            }
-        }
-        // (Its neighbours numbered again where there was no room.)
-        for (u, order) in orders.iter().filter(|(u, _)| u != uid) {
-            if let Some(other) = self.book.items.iter().find(|i| i.list == list && &i.todo.uid == u).cloned() {
-                let mut t = other.todo.clone();
-                t.order = *order;
-                self.change(&other, t, "Move", cx);
-            }
+        todo.order = order;
+        for (i, order) in changes {
+            let other = self.book.items[i].clone();
+            let mut changed = other.todo.clone();
+            changed.order = order;
+            self.change(&other, changed, "Move", cx);
         }
         if item.list != list {
             let book = Arc::make_mut(&mut self.book);
@@ -1457,8 +1463,7 @@ impl View for ToDoApp {
                 cx.invalidate();
             }
             Msg::KeepTyped => self.keep_typed(cx),
-            Msg::Drop(uid, list, section, index) => {
-                let task = TaskId { uid, list };
+            Msg::Drop(task, section, index) => {
                 if self.visible_item(&task).is_some_and(|i| !i.todo.open()) {
                     self.check(&task, cx);
                 }
@@ -1807,7 +1812,7 @@ impl View for ToDoApp {
                     if let Some(task) = self.visible_uid(uid) {
                         self.select(Some(task), cx);
                     } else {
-                        self.message(Msg::Reveal(TaskId { uid: uid.to_owned(), list: String::new() }), cx);
+                        self.message(Msg::Reveal(TaskId { uid: uid.to_owned(), list: String::new(), file: None }), cx);
                         if self.selected.is_none() && !self.loading {
                             return false;
                         }
@@ -1848,6 +1853,10 @@ impl View for ToDoApp {
         serde_json::to_string(&Saved {
             selected: self.selected.as_ref().map(|s| s.uid.clone()),
             selected_list: self.selected.as_ref().map(|s| s.list.clone()),
+            selected_file: self.selected.as_ref().and_then(|task| {
+                let file = task.file.as_ref()?;
+                if self.book.items.iter().any(|i| i.list == task.list && i.todo.uid == task.uid && i.file != *file) { file.file_name()?.to_str().map(str::to_owned) } else { None }
+            }),
             entry: self.entry.read(cx).text().to_owned(),
         })
         .ok()
@@ -1993,7 +2002,7 @@ fn to_reveal(args: &[String]) -> Option<TaskId> {
             _ => {}
         }
     }
-    Some(TaskId { uid: uid?, list })
+    Some(TaskId { uid: uid?, list, file: None })
 }
 
 fn main() -> std::process::ExitCode {
@@ -2016,9 +2025,13 @@ fn main() -> std::process::ExitCode {
     if instance::forward(APP_ID, &args) {
         return std::process::ExitCode::SUCCESS;
     }
+    // An in-place upgrade carries the original launch arguments, even
+    // after the user has selected another task. Earlier builds may
+    // supply only the saved state. Check both before the kit claims them.
+    let restoring = std::env::var_os(olo_kit::restore::ENV).is_some() || std::env::var_os(olo_kit::restore::RESTARTED_ENV).is_some();
     olo_kit::run(APP_ID, |app| {
         let window = olo_kit::open_window(WindowOptions::new("To-Do", 1100.0, 700.0).min_size(view::MIN_WIDTH, view::MIN_HEIGHT).keep_size("main"), ToDoApp::new);
-        if let Some(target) = to_reveal(&std::env::args().skip(1).collect::<Vec<_>>()) {
+        if !restoring && let Some(target) = to_reveal(&args) {
             window.messenger().send(Msg::Reveal(target));
         }
         instance::listen(APP_ID, olo_kit::proxy());
@@ -2049,11 +2062,16 @@ mod tests {
     use olo_kit::{lint, point, px};
 
     fn private_tasks(test: impl FnOnce(&std::path::Path)) {
+        private_tasks_with_state(None, test);
+    }
+
+    fn private_tasks_with_state(saved: Option<&str>, test: impl FnOnce(&std::path::Path)) {
         let folder = test_dir::with_limit("todo-selection-", 78);
         let home = folder.path().to_str().unwrap();
         let lists = format!("{home}/lists");
         let socket = format!("{home}/unused");
-        let env = [
+        let restore = format!("{home}/saved.json");
+        let mut env = vec![
             ("HOME", home),
             ("XDG_CONFIG_HOME", home),
             ("XDG_DATA_HOME", home),
@@ -2064,6 +2082,10 @@ mod tests {
             ("OLO_TODO_NOW", "2026-11-18T10:00"),
             ("DBUS_SESSION_BUS_ADDRESS", "disabled:"),
         ];
+        if let Some(state) = saved {
+            std::fs::write(&restore, state).unwrap();
+            env.push(("OLO_RESTORE", &restore));
+        }
         test_language::in_locale("en", "UTC", &env, || {
             let root = store::root();
             for list in ["Home", "Work"] {
@@ -2144,6 +2166,72 @@ mod tests {
                 assert_eq!(saved.notes, expected);
                 assert_eq!(saved.due.is_some(), due != "due:none");
             }
+            window.close();
+        });
+    }
+
+    #[test]
+    fn an_upgrade_restores_the_selected_copy_of_an_imported_task() {
+        let saved = r#"{"selected":"prints","selected_list":"Home","selected_file":"imported.ics","entry":"Draft"}"#;
+        private_tasks_with_state(Some(saved), |root| {
+            let other = olo_todo::item::new_file(&ToDo::new("prints", "Order cards"), jiff::Timestamp::now());
+            std::fs::write(root.join("Home/imported.ics"), other).unwrap();
+            let settings = settings_path();
+            std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
+            std::fs::write(settings, r#"{"place":{"is":"list","id":"Home"}}"#).unwrap();
+            let _lint = lint::Lint::new();
+            let window = olo_kit::open_window(WindowOptions::new("To-Do", 1100., 700.), ToDoApp::new);
+            lint::until_drawn(&window, "both tasks", |app, _| !app.loading);
+            let tree = lint::nodes(&window);
+            for (title, selected) in [("Order cards", true), ("Order prints", false)] {
+                assert!(tree.iter().any(|n| n.role == "ListItem" && n.name.as_deref() == Some(title) && n.selected == Some(selected)), "{title}");
+            }
+            assert!(tree.iter().any(|n| n.role == "TextInput" && n.value.as_deref() == Some("Draft")));
+            window.close();
+        });
+    }
+
+    #[test]
+    fn a_second_file_with_the_same_uid_cannot_take_over_the_selected_row() {
+        private_tasks(|root| {
+            let _lint = lint::Lint::new();
+            let window = olo_kit::open_window(WindowOptions::new("To-Do", 1100., 700.), ToDoApp::new);
+            lint::until_drawn(&window, "lists", |app, _| !app.loading);
+            window.update(|app, cx| assert!(app.command("place:Home", cx)));
+            let click = |name: &str| {
+                lint::settle(&window);
+                let row = lint::nodes(&window).into_iter().find(|n| n.role == "ListItem" && n.name.as_deref() == Some(name)).unwrap();
+                let at = point(px(row.x + row.width / 2.), px(row.y + row.height / 2.));
+                lint::drawn(&window, move |cx| cx.headless_click(at)).recv_timeout(lint::HANG_GUARD).unwrap();
+            };
+            click("Order prints");
+            let task = Book::load(root).item("prints").unwrap().clone();
+            let panel = TaskId::of(&task);
+            let other = root.join("Home/imported.ics");
+            let incoming = olo_todo::item::new_file(&ToDo::new("prints", "Order cards"), jiff::Timestamp::now());
+            std::fs::write(&other, &incoming).unwrap();
+            lint::until_drawn(&window, "imported task", |app, _| app.book.items.iter().any(|i| i.todo.title == "Order cards"));
+            let selected = |name: &str| lint::nodes(&window).iter().any(|n| n.role == "ListItem" && n.name.as_deref() == Some(name) && n.selected == Some(true));
+            assert!(selected("Order prints") && !selected("Order cards"));
+            // Finish a panel opened on the first task after the import.
+            window.update(move |app, cx| app.message(Msg::AddLink(panel, "https://example.invalid/prints".into()), cx));
+            lint::until_drawn(&window, "link saved", |app, _| !app.working);
+            assert!(std::fs::read_to_string(&task.file).unwrap().contains("example.invalid/prints"));
+            assert_eq!(std::fs::read_to_string(&other).unwrap(), incoming);
+
+            let args = ["--show", "prints", "--list", "Home"].map(str::to_owned);
+            window.update(move |app, cx| app.message(Msg::Reveal(to_reveal(&args).unwrap()), cx));
+            lint::settle(&window);
+            assert!(!selected("Order prints") && !selected("Order cards"));
+            click("Order cards");
+            assert!(selected("Order cards") && !selected("Order prints"));
+            lint::drawn(&window, |cx| cx.headless_key("delete")).recv_timeout(lint::HANG_GUARD).unwrap();
+            lint::until_drawn(&window, "delete", |app, _| !app.working);
+            assert!(task.file.exists() && !other.exists());
+            window.update(|app, cx| assert!(app.command("undo", cx)));
+            lint::until_drawn(&window, "undo", |app, _| !app.working);
+            assert_eq!(std::fs::read_to_string(&other).unwrap(), incoming);
+            assert!(std::fs::read_to_string(&task.file).unwrap().contains("example.invalid/prints"));
             window.close();
         });
     }

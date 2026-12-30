@@ -72,9 +72,19 @@ impl Source {
         });
         Self { list: item.list.clone(), uid: item.todo.uid.clone(), due, alarm }
     }
+}
 
+/// A click belongs to the file shown. A copy imported with the same
+/// UID must not receive it if that file disappears.
+#[derive(Clone)]
+struct Shown {
+    source: Source,
+    file: PathBuf,
+}
+
+impl Shown {
     fn find<'a>(&self, book: &'a Book) -> Option<&'a Item> {
-        book.items.iter().find(|i| i.list == self.list && i.todo.uid == self.uid && i.todo.open() && Self::of(i) == *self)
+        book.items.iter().find(|i| i.file == self.file && i.todo.open() && Source::of(i) == self.source)
     }
 }
 
@@ -227,21 +237,21 @@ pub fn run() -> std::process::ExitCode {
     let changed: Arc<Mutex<Vec<PathBuf>>> = Arc::default();
     // Which to-do each notification is of, and what's asked of it there
     // (done on this loop, which owns the files' reading).
-    let showing: Arc<Mutex<HashMap<NoteId, (String, Source)>>> = Arc::default();
-    let asked: Arc<Mutex<Vec<(String, String, Source)>>> = Arc::default();
+    let showing: Arc<Mutex<HashMap<NoteId, Shown>>> = Arc::default();
+    let asked: Arc<Mutex<Vec<(String, Shown)>>> = Arc::default();
     let notes = {
         let (showing, asked, waker) = (showing.clone(), asked.clone(), alarm.waker());
         Notifier::with_events("To-Do", "olo-todo", move |e| match e {
             NoteEvent::Action { id, key, token } => {
-                let Some((task, source)) = showing.lock().unwrap().get(&id).cloned() else { return };
+                let Some(shown) = showing.lock().unwrap().get(&id).cloned() else { return };
                 if key == "done" || key == "later" {
-                    asked.lock().unwrap().push((key, task, source));
+                    asked.lock().unwrap().push((key, shown));
                     waker.wake();
                     return;
                 }
                 let Ok(exe) = olo_kit::restore::program() else { return };
                 let mut cmd = std::process::Command::new(exe);
-                cmd.args(crate::show_args(&source.uid, &source.list)).stdin(std::process::Stdio::null());
+                cmd.args(crate::show_args(&shown.source.uid, &shown.source.list)).stdin(std::process::Stdio::null());
                 if let Some(token) = token {
                     cmd.env("XDG_ACTIVATION_TOKEN", token);
                 }
@@ -281,8 +291,11 @@ pub fn run() -> std::process::ExitCode {
         let unix = now.timestamp().as_second();
         let before = kept.clone();
         // What was asked of a notification: its to-do done, or put off.
-        for (key, task, source) in std::mem::take(&mut *asked.lock().unwrap()) {
-            let Some(item) = source.find(&book) else { continue };
+        for (key, shown) in std::mem::take(&mut *asked.lock().unwrap()) {
+            let Some(item) = shown.find(&book) else { continue };
+            if book.items.iter().any(|i| i.list == item.list && i.todo.uid == item.todo.uid && i.file != item.file) {
+                continue;
+            }
             match key.as_str() {
                 "done" => {
                     let mut todo = item.todo.clone();
@@ -293,12 +306,13 @@ pub fn run() -> std::process::ExitCode {
                             let path = item.file.clone();
                             book.refresh(&root, &[path]);
                         }
-                        Err(e) => tracing::warn!("to-do: {}: {e}", source.uid),
+                        Err(e) => tracing::warn!("to-do: {}: {e}", shown.source.uid),
                     }
                 }
                 _ => {
+                    let task = format!("{}\0{}", item.list, item.todo.uid);
                     kept.snoozed.insert(task.clone(), unix + SNOOZE);
-                    kept.snoozed_for.insert(task, source);
+                    kept.snoozed_for.insert(task, shown.source);
                 }
             }
         }
@@ -339,11 +353,10 @@ pub fn run() -> std::process::ExitCode {
                 .shows(crate::show_args(&item.todo.uid, &item.list))
                 .sticky(true);
             let id = notes.show(None, note);
-            let task = format!("{}\0{}", item.list, item.todo.uid);
-            showing.lock().unwrap().insert(id, (task, Source::of(item)));
+            showing.lock().unwrap().insert(id, Shown { source: Source::of(item), file: item.file.clone() });
         }
         // A to-do done or gone meanwhile: its notification goes.
-        let stale: Vec<NoteId> = showing.lock().unwrap().iter().filter(|(_, (_, source))| source.find(&book).is_none()).map(|(id, _)| *id).collect();
+        let stale: Vec<NoteId> = showing.lock().unwrap().iter().filter(|(_, shown)| shown.find(&book).is_none()).map(|(id, _)| *id).collect();
         for id in stale {
             notes.close(id);
             showing.lock().unwrap().remove(&id);

@@ -251,11 +251,9 @@ pub fn columns_where(book: &Book, list: &str, is_open: &dyn Fn(&Item) -> bool) -
     out
 }
 
-/// Where the to-do `uid` goes, put at `index` among the to-dos of a
-/// section (`others`, in order, without it): the orders to write, its
-/// own and, where there's no room between its neighbours, theirs again,
-/// spaced out. (Orders are whole numbers 1024 apart, as they're made.)
-pub fn place(book: &Book, others: &[usize], index: usize, uid: &str) -> Vec<(String, i64)> {
+/// The order for an insertion and any neighbors to renumber. Return
+/// their indices in this book, since two files can have the same UID.
+pub fn place(book: &Book, others: &[usize], index: usize) -> (i64, Vec<(usize, i64)>) {
     const STEP: i64 = 1024;
     let order = |i: usize| book.items[i].todo.order;
     let index = index.min(others.len());
@@ -269,12 +267,17 @@ pub fn place(book: &Book, others: &[usize], index: usize, uid: &str) -> Vec<(Str
         _ => None,
     };
     if let Some(o) = room {
-        return vec![(uid.to_owned(), o)];
+        return (o, Vec::new());
     }
-    // No room: the section numbered again, this one in its place.
-    let mut uids: Vec<String> = others.iter().map(|&i| book.items[i].todo.uid.clone()).collect();
-    uids.insert(index, uid.to_owned());
-    uids.into_iter().enumerate().map(|(n, u)| (u, (n as i64 + 1) * STEP)).filter(|(u, o)| u == uid || book.item(u).is_none_or(|i| i.todo.order != *o)).collect()
+    // No room. Leave a gap for the new row and spread out its neighbors.
+    let mut changes = Vec::new();
+    for (n, &i) in others.iter().enumerate() {
+        let next = (n as i64 + 1 + i64::from(n >= index)) * STEP;
+        if order(i) != next {
+            changes.push((i, next));
+        }
+    }
+    ((index as i64 + 1) * STEP, changes)
 }
 
 /// The order for a new to-do at the top of a section (`others`, in
@@ -388,14 +391,16 @@ mod tests {
         let b = book();
         // home's loose ones: bins (1024), gate (2048).
         let loose: Vec<usize> = columns(&b, "home")[0].1.clone();
-        assert_eq!(place(&b, &loose, 0, "new"), [("new".to_owned(), 0)]);
-        assert_eq!(place(&b, &loose, 1, "new"), [("new".to_owned(), 1536)]);
-        assert_eq!(place(&b, &loose, 2, "new"), [("new".to_owned(), 3072)]);
+        assert_eq!(place(&b, &loose, 0), (0, vec![]));
+        assert_eq!(place(&b, &loose, 1), (1536, vec![]));
+        assert_eq!(place(&b, &loose, 2), (3072, vec![]));
         assert_eq!(top(&b, &loose), 0);
         // No room between them: numbered again.
         let mut tight = b.clone();
         tight.items[0].todo.order = 1025;
         let loose: Vec<usize> = columns(&tight, "home")[0].1.clone();
-        assert_eq!(place(&tight, &loose, 1, "new"), [("new".to_owned(), 2048), ("gate".to_owned(), 3072)]);
+        let (order, changes) = place(&tight, &loose, 1);
+        assert_eq!(order, 2048);
+        assert_eq!(changes, [(loose[1], 3072)]);
     }
 }

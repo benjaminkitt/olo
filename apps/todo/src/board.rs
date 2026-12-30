@@ -272,7 +272,7 @@ fn card_tops(v: &ToDoApp, k: usize, lane: f32) -> Vec<(f32, f32)> {
 
 /// The lane a point is over, and the place among its cards it would
 /// drop at (not counting `dragged`, where it's that lane's).
-fn target(v: &ToDoApp, at: olo_kit::Point<Pixels>, dragged: &str) -> Option<(usize, usize)> {
+fn target(v: &ToDoApp, at: olo_kit::Point<Pixels>, dragged: &crate::TaskId) -> Option<(usize, usize)> {
     let g = geo(v);
     if v.columns.is_empty() {
         return None;
@@ -285,7 +285,7 @@ fn target(v: &ToDoApp, at: olo_kit::Point<Pixels>, dragged: &str) -> Option<(usi
     let tops = card_tops(v, k, g.lane);
     let mut slot = 0;
     for (n, &i) in items.iter().enumerate() {
-        if v.book.items.get(i).is_some_and(|it| it.todo.uid == dragged) {
+        if v.book.items.get(i).is_some_and(|it| dragged.matches(it)) {
             continue;
         }
         let (top, h) = tops.get(n).copied().unwrap_or((0.0, 0.0));
@@ -346,7 +346,7 @@ fn press(v: &mut ToDoApp, e: &MouseDownEvent, cx: &mut Cx<ToDoApp>) {
         v.details_pane.show_pane();
         v.title.focus(cx);
     } else {
-        v.drag = Some(Drag { uid: task.uid, from: e.position, at: None, to: None });
+        v.drag = Some(Drag { task, from: e.position, at: None, to: None });
     }
     cx.invalidate();
 }
@@ -360,18 +360,20 @@ fn moved(v: &mut ToDoApp, e: &MouseMoveEvent, cx: &mut Cx<ToDoApp>) {
     if drag.at.is_none() && (f32::from(d.x).powi(2) + f32::from(d.y).powi(2)).sqrt() < DRAG {
         return;
     }
-    let to = target(v, e.position, &drag.uid).map(|(k, slot)| (v.columns[k].0.clone(), slot));
+    let to = target(v, e.position, &drag.task).map(|(k, slot)| (v.columns[k].0.clone(), slot));
     v.drag = Some(Drag { at: Some(e.position), to, ..drag });
     cx.invalidate();
 }
 
 fn release(v: &mut ToDoApp, _: &MouseUpEvent, cx: &mut Cx<ToDoApp>) {
     let Some(drag) = v.drag.take() else { return };
-    if let (Some(_), Some((lane, slot)), Place::List(id)) = (drag.at, drag.to, v.place.clone()) {
+    if let (Some(_), Some((lane, slot)), Place::List(id)) = (drag.at, drag.to, &v.place)
+        && *id == drag.task.list
+    {
         cx.send(match lane {
-            Lane::Section(section) => Msg::Drop(drag.uid, id, section, slot),
+            Lane::Section(section) => Msg::Drop(drag.task, section, slot),
             // (On the lane of what's done: it's done.)
-            Lane::Done => Msg::DropDone(crate::TaskId { uid: drag.uid, list: id }),
+            Lane::Done => Msg::DropDone(drag.task),
         });
     }
     cx.invalidate();
@@ -398,8 +400,7 @@ fn paint_card(v: &ToDoApp, g: &mut Painter, b: Bounds<Pixels>, n: usize, ghost: 
     let Some(item) = v.book.items.get(n) else { return };
     let p = theme::palette();
     let t = &item.todo;
-    let uid = t.uid.as_str();
-    let dragged = v.drag.as_ref().is_some_and(|d| d.uid == uid && d.at.is_some()) && !ghost;
+    let dragged = v.drag.as_ref().is_some_and(|d| d.task.matches(item) && d.at.is_some()) && !ghost;
     // (What's being dragged stays where it was, faint, its place held:
     // its copy under the pointer is the card now.)
     let selected = v.chosen(item) && !ghost && !dragged;
@@ -497,7 +498,6 @@ fn paint_card(v: &ToDoApp, g: &mut Painter, b: Bounds<Pixels>, n: usize, ghost: 
 fn card_key(v: &ToDoApp, n: usize) -> u64 {
     let Some(item) = v.book.items.get(n) else { return 0 };
     let t = &item.todo;
-    let uid = t.uid.as_str();
     style::key((
         &t.title,
         t.open(),
@@ -509,7 +509,7 @@ fn card_key(v: &ToDoApp, n: usize) -> u64 {
         t.notes.is_empty(),
         v.hue_of(&item.list),
         v.chosen(item),
-        v.drag.as_ref().is_some_and(|d| d.uid == uid && d.at.is_some()),
+        v.drag.as_ref().is_some_and(|d| d.task.matches(item) && d.at.is_some()),
         v.lane.get().to_bits(),
     ))
 }
@@ -707,11 +707,11 @@ fn lane(v: &mut ToDoApp, k: usize, lane_w: f32, height: f32, cx: &mut Cx<ToDoApp
             .top(px(origin)),
         );
     }
-    if let Some(Drag { uid, at: Some(_), to: Some((to, slot)), .. }) = &v.drag
+    if let Some(Drag { task, at: Some(_), to: Some((to, slot)), .. }) = &v.drag
         && *to == which
     {
         // (Before the `slot`th of the others: above that card, or under the last.)
-        let dragged = items.iter().position(|&n| v.book.items.get(n).is_some_and(|it| it.todo.uid == *uid));
+        let dragged = items.iter().position(|&n| v.book.items.get(n).is_some_and(|it| task.matches(it)));
         let others: Vec<(f32, f32)> = laid.cards.iter().enumerate().filter(|(i, _)| Some(*i) != dragged).map(|(_, (top, h))| (top + origin, *h)).collect();
         let y = match others.get(*slot) {
             // (What's done has its own order: at its top.)
@@ -819,12 +819,12 @@ pub fn view(v: &mut ToDoApp, width: f32, height: f32, cx: &mut Cx<ToDoApp>) -> E
         );
     }
     // The card being dragged, under the pointer.
-    let ghost = v.drag.as_ref().and_then(|d| d.at.map(|at| (d.uid.clone(), at, d.from))).and_then(|(uid, at, from)| {
+    let ghost = v.drag.as_ref().and_then(|d| d.at.map(|at| (&d.task, at, d.from))).and_then(|(task, at, from)| {
         let g = geo(v);
         let (k, i, _) = card_at(v, from)?;
         let which = v.columns.get(k)?.0.clone();
         let n = *v.columns.get(k)?.1.get(i)?;
-        if v.book.items.get(n)?.todo.uid != uid {
+        if !task.matches(v.book.items.get(n)?) {
             return None;
         }
         let (top, h) = card_tops(v, k, lane_w).get(i).copied()?;

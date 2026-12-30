@@ -293,6 +293,22 @@ fn a_repeated_snooze_follows_a_move_after_the_first_alarm_expires() {
 }
 
 #[test]
+fn reminder_done_refuses_two_files_with_the_same_uid_and_alarm_in_one_list() {
+    let mut service = Service::new(env!("CARGO_BIN_EXE_olo-todo"));
+    let first = due("Call", 20);
+    let second = first.replace("SUMMARY:Call", "SUMMARY:Call Alex");
+    let a = service.write("lists/home/call.ics", &first);
+    let b = service.write("lists/home/imported.ics", &second);
+    service.presses("done");
+    start(&mut service);
+    assert!(matches!(service.shows().as_str(), "Call" | "Call Alex"));
+    service.upgrade();
+    service.becomes_new();
+    assert_eq!(std::fs::read_to_string(a).unwrap(), first);
+    assert_eq!(std::fs::read_to_string(b).unwrap(), second);
+}
+
+#[test]
 fn an_older_services_snooze_still_rings_once() {
     let mut service = Service::new(env!("CARGO_BIN_EXE_olo-todo"));
     let at = |text| olo_todo::item::moment(text).unwrap().as_second();
