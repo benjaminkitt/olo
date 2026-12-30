@@ -32,6 +32,5 @@ flate2 = "1"
 # the blocks' additions).
 matroska-demuxer = "0.8"
 libc = "0.2"
-
-[dev-dependencies]
+# wallpaper-hdr writes complete images beside their final names.
 tempfile = "3"
