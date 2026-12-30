@@ -550,10 +550,20 @@ fn start_unit() -> Result<(), String> {
 
 fn write_unit() -> Result<bool, String> {
     let exe = crate::program_file().map_err(|e| e.to_string())?;
-    // (A unit's file is text, so it can't name a program whose path isn't
-    // UTF-8. The path with its bytes replaced would name no program.)
-    let exe = exe.to_str().ok_or_else(|| format!("{}: a unit can't name a program whose path isn't UTF-8", exe.display()))?.replace('%', "%%").replace('"', "\\\"");
     let dir = olo_xdg::config_dir().parent().map(|c| c.join("systemd/user")).ok_or("no settings folder")?;
+    write_unit_in(&dir, &exe)
+}
+
+pub(super) fn write_unit_in(dir: &Path, exe: &Path) -> Result<bool, String> {
+    // systemd validates the executable after decoding unit file escapes.
+    // Refuse unsupported paths before replacing a working unit.
+    let exe = exe.to_str().ok_or("systemd needs a UTF-8 path to the Remote Desktop program")?;
+    if exe.bytes().any(|b| b.is_ascii_control() || matches!(b, b'\\' | b'\'' | b'"')) {
+        return Err("systemd cannot run Remote Desktop from a path containing a quote, backslash or ASCII control character".into());
+    }
+    // In the executable name, dollar signs are literal and percent
+    // signs introduce systemd specifiers.
+    let exe = exe.replace('%', "%%");
     let text = format!(
         "[Unit]\nDescription=Olo Remote Desktop, before sign-in\n\n[Service]\nExecStart=\"{exe}\" --before-sign-in\nExecStopPost=\"{exe}\" --restore-sound\nRestart=on-failure\n\n[Install]\nWantedBy=default.target\n"
     );
