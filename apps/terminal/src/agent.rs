@@ -89,6 +89,27 @@ pub fn visible_text(term: &Term<Listener>) -> String {
     rows_text(term, 0..term.screen_lines(), false)
 }
 
+pub fn activity(agent: Agent, term: &Term<Listener>) -> (String, State) {
+    let text = screen_text(agent, term);
+    let state = classify(agent, &text);
+    if agent == Agent::Codex && state == State::Idle {
+        let mut working = olo_agent_screen::codex_clock_at_field(&text);
+        if working.is_none() {
+            let rows = term.screen_lines();
+            let top = rows.saturating_sub(text.lines().count());
+            if top > 0 {
+                let mut more = rows_text(term, 0..top, false);
+                more.push_str(&text);
+                working = olo_agent_screen::codex_clock_at_field(&more);
+            }
+        }
+        if working == Some(true) {
+            return (text, State::Working);
+        }
+    }
+    (text, state)
+}
+
 /// Return the screen that authorized the message so the delayed Return
 /// can check it again. Claude draws its suggestions in dim text.
 pub fn continuation_prompt(agent: Agent, term: &Term<Listener>) -> Option<String> {
@@ -166,9 +187,8 @@ impl Watcher {
                     let (Some(term), Some(shared)) = (w.term.upgrade(), w.shared.upgrade()) else { continue };
                     let (mut print, mut ask) = (None, None);
                     let now = shared.foreground().filter(|&p| Some(p) != shared.shell()).and_then(which).map(|agent| {
-                        let text = screen_text(agent, &term.lock());
+                        let (text, state) = activity(agent, &term.lock());
                         print = Some(fingerprint(&text));
-                        let state = classify(agent, &text);
                         // (Only on a question: nothing more read otherwise.)
                         if state == State::Blocked {
                             ask = approvable_for(agent, &text);

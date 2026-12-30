@@ -3354,6 +3354,23 @@ fn a_turn_that_is_over_is_not_work_whatever_the_server_says() {
     assert_eq!(b.recompute_activity(), AgentActivity::Working);
 }
 
+#[test]
+fn a_codex_clock_above_a_long_queue_keeps_the_pane_working() {
+    let mut pane = BlockRuntime::new(90, 60, &TerminalTheme::default());
+    pane.process = Some(demo_process("codex"));
+    let queue = "    with another line\r\n".repeat(33);
+    let rule = "─".repeat(68);
+    for (clock, expected) in
+        [("• Working (12s • esc to interrupt)", AgentActivity::Working), ("• Working (12s • esc to inter\r\n  rupt)", AgentActivity::Working), ("• The result", AgentActivity::Idle)]
+    {
+        let screen = format!(
+            "\x1b[2J\x1b[19;1H{clock}\r\n• Messages to be submitted after next tool call\r\n  ↳ Check this\r\n{queue}{rule}\r\n› Ask Codex to do anything\r\n{rule}\r\n  model high · Amber\r\n  ← for agents · ? for shortcuts"
+        );
+        pane.terminal.vt_write(screen.as_bytes());
+        assert_eq!(pane.recompute_activity(), expected);
+    }
+}
+
 fn approval_pane(hub: &RexHub, host: &str, ctrl: ControlClient) -> BlockKey {
     let key = BlockKey { host_key: host.into(), session_id: "s".into(), block_id: "b".into() };
     let mut live = HostRuntime::test_connected(host, HashMap::new());

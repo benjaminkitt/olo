@@ -2727,6 +2727,25 @@ mod tests {
     }
 
     #[test]
+    fn a_codex_clock_above_a_long_queue_keeps_the_tab_working() {
+        use crate::agent::{self, Agent, State};
+
+        let (link, _sent) = Link::test_recording();
+        let size = Size { cols: 90, rows: 60 };
+        let session = Session::start(olo_kit_base::Proxy::new(|_| {}), &link, size, (8, 16), Scheme::light(), Start::Spawn { command: None, cwd: None });
+        let mut feed = crate::io::Feeder::default();
+        let queue = "    with another line\r\n".repeat(33);
+        let rule = "─".repeat(68);
+        for (clock, expected) in [("• Working (12s • esc to interrupt)", State::Working), ("• The result", State::Idle)] {
+            let screen = format!(
+                "\x1b[2J\x1b[20;1H{clock}\r\n• Messages to be submitted after next tool call\r\n  ↳ Check this\r\n{queue}{rule}\r\n› Ask Codex to do anything\r\n{rule}\r\n  model high · Amber\r\n  ← for agents · ? for shortcuts"
+            );
+            feed.feed(&mut session.term.lock(), &session.shared, screen.as_bytes(), &mut Vec::new());
+            assert_eq!(agent::activity(Agent::Codex, &session.term.lock()).1, expected);
+        }
+    }
+
+    #[test]
     fn a_tall_question_at_the_foot_of_a_sixty_row_tab_can_be_approved() {
         use crate::agent::{self, Agent, State};
 

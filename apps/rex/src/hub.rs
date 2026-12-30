@@ -1424,6 +1424,7 @@ impl BlockRuntime {
             Some(agent) => match olo_agent_screen::classify(agent, &screen) {
                 olo_agent_screen::State::Working => AgentActivity::Working,
                 olo_agent_screen::State::Blocked => AgentActivity::Blocked,
+                olo_agent_screen::State::Idle if agent == crate::agent::Agent::Codex && self.codex_working_above(&screen) => AgentActivity::Working,
                 olo_agent_screen::State::Idle => AgentActivity::Idle,
             },
             None => {
@@ -1432,6 +1433,21 @@ impl BlockRuntime {
             }
         };
         self.agent_activity
+    }
+
+    // A queued preview can push the clock above the normal 16 rows.
+    // Keep program detection and approval parsing on their own readings.
+    fn codex_working_above(&self, tail: &str) -> bool {
+        let mut working = olo_agent_screen::codex_clock_at_field(tail);
+        if working.is_none() {
+            let text = self.terminal.active_bottom_text(ACTIVITY_LOOK * 2, |more| {
+                working = olo_agent_screen::codex_clock_at_field(more);
+                working.is_some()
+            });
+            // At the top the terminal returns without asking for more.
+            working = working.or_else(|| olo_agent_screen::codex_clock_at_field(&text));
+        }
+        working.unwrap_or(false)
     }
 
     /// Whether its agent's own screen says no turn is on: one of the
