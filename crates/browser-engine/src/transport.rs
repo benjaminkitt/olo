@@ -322,9 +322,13 @@ fn run(mut launch: Launch, check: Option<Verification>, mut attach: impl FnMut(u
     // fail during startup, before the engine can offer bitmap frames.
     // Only an unopened queue can be retried without repeating a request.
     let mut started = false;
-    // The software retry still runs Ladybird's system probe. Keep the
-    // desktop's identity for the loader without requesting GPU painting.
-    let desktop = launch.gpu.filter(|_| !launch.modifiers.is_empty());
+    // Even a software launch runs Ladybird's system probe. Use the
+    // desktop for the loader filter, but send no device to the adapter
+    // without compatible layouts.
+    let desktop = launch.gpu;
+    if launch.modifiers.is_empty() {
+        launch.gpu = None;
+    }
     let result = worker(&mut launch, desktop, &mut attach, outbox, deliver, &mut started);
     if !started
         && !launch.modifiers.is_empty()

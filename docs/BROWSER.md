@@ -1277,8 +1277,9 @@ during playback. Engine counters alone cannot show whether another
 driver opened a card to enumerate devices.
 
 On an Intel desktop, Browser sets `VK_LOADER_DRIVERS_DISABLE=nvidia_icd.*`
-on Ladybird’s worker before its first Vulkan lookup. The worker keeps
-the filter if it retries in software. The filter covers NVIDIA’s
+on Ladybird’s worker before its first Vulkan lookup. The filter also
+applies when the desktop names its GPU but offers no XR24 layouts,
+or when the worker retries in software. The filter covers NVIDIA’s
 standard manifest names. Older loaders without driver filtering,
 renamed manifests and other drivers that probe DRM render nodes can
 still open a device. A device or driver choice in the launch environment
