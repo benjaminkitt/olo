@@ -336,7 +336,7 @@ printf 'finished\n'
         let open = Open { program: CliKind::Codex, version: 2, user: user.clone(), ticket: ticket.clone() };
         let (mut control, client) = UnixStream::pair().unwrap();
         control.set_read_timeout(Some(pool_wait())).unwrap();
-        let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+        let mut child = olo_armada_proto::fds::command(std::env::current_exe().unwrap());
         let mut child = CLIENT.prepare(child.current_dir(&root).env_clear().stdin(std::os::fd::OwnedFd::from(client))).spawn().unwrap();
         control.read_exact(&mut [0]).unwrap();
         let (daemon, _) = listener.accept().unwrap();
