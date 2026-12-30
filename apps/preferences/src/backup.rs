@@ -1251,27 +1251,69 @@ fn left_out(name: &str) -> bool {
 
 /// Every regular file under the roots: (name in the backup, path).
 fn collect(roots: &[(&'static str, PathBuf)], protected: &Protected<'_>) -> Result<Vec<(String, PathBuf)>, String> {
-    collect_noting(roots, protected, |_, _| {})
+    collect_noting(roots, protected, &AtomicBool::new(false), |_, _| {})
 }
 
-fn collect_noting(roots: &[(&'static str, PathBuf)], protected: &Protected<'_>, mut skipped: impl FnMut(&Path, io::Error)) -> Result<Vec<(String, PathBuf)>, String> {
+fn collect_noting(roots: &[(&'static str, PathBuf)], protected: &Protected<'_>, cancel: &AtomicBool, mut skipped: impl FnMut(&Path, io::Error)) -> Result<Vec<(String, PathBuf)>, String> {
+    let stamp = |d: &Path| {
+        d.metadata().map(|m| {
+            let (id, changed) = version(&m);
+            (id, changed, m.mtime(), m.mtime_nsec())
+        })
+    };
+    let changed = || io::Error::other(olo_kit::words::tr("the item changed while it was read").to_string());
+    // Passwords can create a missing config folder to take its lock
+    // after the alias check. Hold both roots through the whole walk,
+    // keeping the original identity of each one that existed then.
+    let mut held = Vec::with_capacity(roots.len());
+    for (_, dir) in roots {
+        let original = protected.paths.iter().find_map(|(id, path)| (path == dir).then_some(*id));
+        let folder = match File::options().read(true).custom_flags(libc::O_PATH | libc::O_DIRECTORY).open(dir) {
+            Ok(folder) => folder,
+            Err(e) if original.is_none() && e.kind() == io::ErrorKind::NotFound => {
+                held.push(None);
+                continue;
+            }
+            Err(e) => return Err(unreadable(dir, e).to_string()),
+        };
+        let id = folder_id(&folder).map_err(|e| unreadable(dir, e).to_string())?;
+        if original.is_some_and(|before| before != id) {
+            return Err(unreadable(dir, changed()).to_string());
+        }
+        protected.check(dir, id)?;
+        held.push(Some((id, folder)));
+    }
     let mut out = Vec::new();
-    for (name, dir) in roots {
-        let mut stack = vec![dir.clone()];
-        while let Some(d) = stack.pop() {
-            let entries = match protected.disk.entries(&d) {
+    for ((name, dir), root) in roots.iter().zip(&held) {
+        let mut stack = vec![(dir.clone(), root.as_ref().map(|(id, _)| *id), false)];
+        while let Some((d, expected, retry)) = stack.pop() {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(cancelled_message());
+            }
+            let before = stamp(&d);
+            let mut entries = match protected.disk.entries(&d) {
                 Ok(entries) => entries,
-                Err(e) if e.kind() == io::ErrorKind::NotFound && &d == dir => continue,
+                Err(e) if e.kind() == io::ErrorKind::NotFound && expected.is_none() => continue,
                 Err(e) => {
                     skipped(&d, e);
                     continue;
                 }
             };
-            for entry in entries {
+            let before = before.map_err(|e| unreadable(&d, e).to_string())?;
+            // A second look must stay in the folder we checked for aliases.
+            if expected != Some(before.0) {
+                return Err(unreadable(&d, changed()).to_string());
+            }
+            let (files, folders) = (out.len(), stack.len());
+            let mut missed = Vec::new();
+            for entry in entries.by_ref() {
+                if cancel.load(Ordering::Relaxed) {
+                    return Err(cancelled_message());
+                }
                 let e = match entry {
                     Ok(e) => e,
                     Err(e) => {
-                        skipped(&d, e);
+                        missed.push((d.clone(), e));
                         continue;
                     }
                 };
@@ -1288,7 +1330,7 @@ fn collect_noting(roots: &[(&'static str, PathBuf)], protected: &Protected<'_>, 
                 let t = match e.file_type() {
                     Ok(t) => t,
                     Err(e) => {
-                        skipped(&path, e);
+                        missed.push((path, e));
                         continue;
                     }
                 };
@@ -1300,20 +1342,48 @@ fn collect_noting(roots: &[(&'static str, PathBuf)], protected: &Protected<'_>, 
                 let id = match protected.disk.identity(&path) {
                     Ok(id) => id,
                     Err(e) => {
-                        skipped(&path, e);
+                        missed.push((path, e));
                         continue;
                     }
                 };
                 protected.check(&path, id)?;
                 if t.is_dir() {
-                    stack.push(path);
+                    stack.push((path, Some(id), false));
                 } else {
                     out.push((named, path));
                 }
             }
+            // An atomic save can move a name past the end of a Btrfs
+            // listing. Discard this folder's results and try it once
+            // more. A busy folder mustn't delay the others indefinitely.
+            let after = stamp(&d).map_err(|e| unreadable(&d, e).to_string())?;
+            if after.0 != before.0 {
+                return Err(unreadable(&d, changed()).to_string());
+            }
+            if before != after {
+                if !retry {
+                    out.truncate(files);
+                    stack.truncate(folders);
+                    stack.push((d, Some(before.0), true));
+                    continue;
+                }
+                skipped(&d, changed());
+            }
+            for (path, error) in missed {
+                skipped(&path, error);
+            }
+        }
+    }
+    // A root already listed can be replaced while we walk the other.
+    for ((_, dir), root) in roots.iter().zip(&held) {
+        if let Some((id, _)) = root
+            && protected.disk.identity(dir).map_err(|e| unreadable(dir, e).to_string())? != *id
+        {
+            return Err(unreadable(dir, changed()).to_string());
         }
     }
     out.sort();
+    out.dedup();
     Ok(out)
 }
 
@@ -1456,7 +1526,7 @@ fn write_backup(
         && let Some(lock) = target(roots, Path::new("config/pool.lock"))
         && !lock.try_exists().map_err(|e| unreadable(&lock, e).to_string())?
     {
-        collect(roots, &Protected::new(roots, &Disk)?)?;
+        collect_noting(roots, &Protected::new(roots, &Disk)?, cancel, |_, _| {})?;
     }
     let pool_held = with_pool.then(|| pool_lock(roots, here.files));
     let open = |files: &dyn Files, name: &str, path: &Path| {
@@ -1508,7 +1578,7 @@ fn write_backup(
         there_once |= before[0].is_some();
         let before = before.map(regular);
         let mut skipped = Vec::new();
-        let found = collect_noting(roots, &Protected::new(roots, &looks)?, |p, e| skipped.push(unreadable(p, e).to_string()))?;
+        let found = collect_noting(roots, &Protected::new(roots, &looks)?, cancel, |p, e| skipped.push(unreadable(p, e).to_string()))?;
         let closed = looks.closed.get();
         let at = |name: &str| found.iter().find(|(n, _)| n == name).map(|(_, path)| path);
         // (They belong in it also where they went before the folder was
@@ -2888,7 +2958,7 @@ pub fn import_selected(
     // Lock the state folder for the whole import, including pruning.
     let state = &roots[1].1;
     if !state.try_exists().map_err(|e| unreadable(state, e).to_string())? {
-        collect(roots, &Protected::new(roots, &Disk)?)?;
+        collect_noting(roots, &Protected::new(roots, &Disk)?, cancel, |_, _| {})?;
     }
     let guard = open_root(state, true).map_err(|e| unreadable(state, e).to_string())?;
     let config = &roots[0].1;
@@ -3095,7 +3165,7 @@ pub fn import_selected(
         None
     };
     let undo = match backups_dir(roots) {
-        Some(dir) if !collect(roots, &protected)?.is_empty() || !changes.is_empty() || targets.contains(&Path::new(GPUS)) => {
+        Some(dir) if !collect_noting(roots, &protected, cancel, |_, _| {})?.is_empty() || !changes.is_empty() || targets.contains(&Path::new(GPUS)) => {
             let folder = open_directory_at(&guard.0, OsStr::new("backups"), true).map_err(|e| unreadable(&dir, e).to_string())?;
             Some(save_before(roots, &dir, folder, here, cancel, &targets, &changes)?)
         }
@@ -8490,6 +8560,80 @@ mod tests {
             assert!(!dest.exists());
             assert!(!outgoing.exists());
             std::fs::remove_file(link).unwrap();
+        }
+    }
+
+    #[test]
+    fn an_atomic_save_during_export_cannot_silently_drop_an_ordinary_file() {
+        #[derive(Clone, Copy)]
+        enum During {
+            SaveOnce,
+            KeepSaving,
+            ReplaceRoot,
+            ReplaceEarlierRoot,
+            Cancel,
+        }
+        struct Saving<'a> {
+            folder: &'a Path,
+            calls: AtomicUsize,
+            during: During,
+            cancel: AtomicBool,
+        }
+        impl Files for Saving<'_> {
+            fn list(&self, folder: &Path) -> io::Result<std::fs::ReadDir> {
+                if folder != self.folder {
+                    return std::fs::read_dir(folder);
+                }
+                let pass = self.calls.fetch_add(1, Ordering::Relaxed);
+                assert!(pass < 2, "a busy folder held up the whole backup");
+                if pass == 1 && !matches!(self.during, During::KeepSaving) {
+                    return std::fs::read_dir(folder);
+                }
+                if matches!(self.during, During::ReplaceRoot | During::ReplaceEarlierRoot) {
+                    // Backup lists config before state. The replacement
+                    // has an ordinary file with the same name.
+                    let (root, name) = match self.during {
+                        During::ReplaceEarlierRoot => (folder.with_file_name("config"), "other.json"),
+                        _ => (folder.to_owned(), "terminal.json"),
+                    };
+                    std::fs::rename(&root, root.with_extension("old"))?;
+                    write_atomic(&root.join(name), b"another profile", 0o600)?;
+                    return std::fs::read_dir(folder);
+                }
+                // On Btrfs a replacement can move a name past the end
+                // of an open listing. Model that result on any disk.
+                let mut listed = std::fs::read_dir(folder)?;
+                assert_eq!(listed.next().unwrap()?.file_name(), "terminal.json");
+                write_atomic(&folder.join("terminal.json"), b"new settings", 0o600)?;
+                File::open(folder)?.set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(1 + pass as u64))?;
+                self.cancel.store(matches!(self.during, During::Cancel), Ordering::Relaxed);
+                Ok(listed)
+            }
+        }
+        for during in [During::SaveOnce, During::KeepSaving, During::ReplaceRoot, During::Cancel, During::ReplaceEarlierRoot] {
+            let (base, roots) = dirs("while-listing");
+            let folder = &roots[1].1;
+            write_atomic(&folder.join("terminal.json"), b"original", 0o600).unwrap();
+            write_atomic(&roots[0].1.join("other.json"), b"unaffected", 0o600).unwrap();
+            let files = Saving { during, folder, calls: AtomicUsize::new(0), cancel: AtomicBool::new(false) };
+            let keys = Memory::default();
+            let me = Here { files: &files, ..on(&keys, &here("/home/local", "local")) };
+            let dest = base.path().join("copy.olo-backup");
+            let result = export(&roots, &dest, &Seal::Open, &me, &|_, _| {}, &files.cancel);
+            match during {
+                During::SaveOnce => {
+                    assert!(result.unwrap().skipped.is_empty());
+                    let (_other, other) = dirs("after-listing");
+                    import(&other, &dest, None, &me, &|_, _| {}, &files.cancel).unwrap();
+                    assert_eq!(std::fs::read(other[1].1.join("terminal.json")).unwrap(), b"new settings");
+                }
+                During::KeepSaving => {
+                    let made = result.unwrap();
+                    assert!(made.skipped.iter().any(|s| s.contains(folder.to_str().unwrap())));
+                    assert!(made.files.iter().any(|f| f.path == "config/other.json"));
+                }
+                During::ReplaceRoot | During::ReplaceEarlierRoot | During::Cancel => assert!(result.is_err() && !dest.exists(), "an interrupted walk published {result:?}"),
+            }
         }
     }
 
