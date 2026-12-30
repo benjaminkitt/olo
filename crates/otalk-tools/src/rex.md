@@ -8,10 +8,10 @@ read terminal contents, choose a session by name or inspect another
 profile's keys. Only a native choice in the active session can publish
 its color.
 
-* For presets, use `outline` with `query: "swatches"` and keep any
-  existing presets the user wants. Replace `session-swatches` in a
-  layer. Rex displays the first three entries in a roomy window.
-  See `otalk guide change` for a complete checked layer.
+* For presets, use `outline` with `query: "swatches"`. Extend
+  `session-swatches` in a layer to keep the existing presets. Rex
+  displays the first three entries in a roomy window. Check the
+  order in the preview. See `otalk guide change` for a complete layer.
 * To change which parts of the window use the chosen color, replace
   `session-window-style`. The original `WindowStyle(accent: chosen)`
   supplies the menu, active border and focus ring. For only the menu

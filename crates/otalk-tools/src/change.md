@@ -65,6 +65,11 @@ field without a target, leave private state and callbacks in the
 owning module. In one `batch`, use focused `replace` edits to add a
 pure helper there and `write` a layer that replaces only the helper.
 
+If the module has no markers, pick a top-level function whose
+signature occurs once. Replace the signature with the new marked
+function followed by the unchanged signature. In Departures, for
+example, the search hint can go immediately before `fn station`.
+
 For example, in Convert 2 add this function before `// @id units`
 in `app.otalk`. Its defaults preserve the original hint.
 

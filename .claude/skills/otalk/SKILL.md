@@ -186,8 +186,9 @@ in the field’s module, call it from the field and replace only that
 function in the layer. Explain that disabling the layer restores
 the original hints and leaves the helper in the source.
 
-In Rex, `session-swatches` sets the presets and `session-window-style`
-chooses the color roles. For menu and border only, set
+In Rex, extend `session-swatches` to add presets. A wide color editor
+shows the first three. Replace `session-window-style` to choose the
+color roles. For the menu and border only, set
 `WindowStyle(menu_highlight: chosen, active_border: chosen)`.
 `accent` also changes focus rings. Use `guide rex` to simulate sessions
 and test Reset without connecting. For DeskCalc’s result menu, see
@@ -465,7 +466,10 @@ whether to turn the feature on.
 Expect `result.applied` to be false. The answered question leaves
 the pending `requests` list. The embedded terminal watches for the
 reply. If needed the person can choose **Check for Reply**. **Compare**
-opens both apps at the start. **Show Details** reveals files and check results.
+opens the two versions after the shared example steps. Without an
+example it shows their starting views. For wide tools, a short, wide
+example lets OTalk fit one window above the other. **Show Details**
+reveals files and check results.
 They can **Accept** or **Defer** and reopen **Ask for a Change…** later.
 Stop there. For a direct task without a pending question, return the
 draft unless the person asked for activation. Only then send `apply`
