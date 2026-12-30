@@ -114,6 +114,7 @@ import json
 import os
 import pwd
 import re
+import runpy
 import shlex
 import select
 import shutil
@@ -856,7 +857,7 @@ def goes_with(name: str, owner: int) -> None:
         opened.callback(os.close, directory)
         made = os.fstat(directory)
         try:
-            owner_fd = os.pidfd_open(owner)
+            owner_fd = runpy.run_path(HERE / "tsession-paths")["pidfd_open"](owner)
         except ProcessLookupError:
             owner_fd = None
         else:

@@ -445,11 +445,12 @@ if [ "${1:-}" = seed ] && [ -n "${ARMADA_LINT_FOLLOW:-}" ]; then
   # `end` within two minutes of the daemon's own time, as long again as it was held, two
   # minutes of that at most (measure).)
   setsid /usr/bin/python3 -I -c "$measure"'
-import select, subprocess
+import runpy, select, subprocess
 follow, daemon, lint = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3]
+pidfd_open = runpy.run_path(os.path.join(os.path.dirname(lint), "tsession-paths"))["pidfd_open"]
 def fd(pid):
     try:
-        return os.pidfd_open(pid)
+        return pidfd_open(pid)
     except ProcessLookupError:
         return None
 d = fd(daemon)
