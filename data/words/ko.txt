@@ -4642,6 +4642,18 @@ GitHub에서 {}에 연결할 수 없습니다.
 Couldn’t reload: {}
 다시 시작할 수 없습니다: {}
 
+Another program changed this to-do.
+다른 프로그램에서 이 할 일을 변경했습니다.
+
+This list already has that to-do.
+이 목록에 이미 있는 할 일입니다.
+
+The due date or reminder changed.
+마감일이나 알림이 변경되었습니다.
+
+A repeating to-do can’t be due before it starts.
+반복할 할 일의 마감일은 시작일보다 빠를 수 없습니다.
+
 Couldn’t save the change: {}
 변경 사항을 저장하지 못했습니다: {}
 

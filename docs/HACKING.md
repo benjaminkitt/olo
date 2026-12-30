@@ -41620,16 +41620,21 @@ test -p olo-todo`):
   is when it reminds.
 - **`store`**: `Book` (every list and to-do; `load`, and `refresh(root,
   changed)` reading only the folders and files that changed),
-  `create_list`, `change_list`, `trash_list` and `untrash_list` (a list
-  deleted is moved aside whole, to be put back by Undo), `create`,
-  `change(item, todo)` (the file read again and only what the person
-  changed written over it, so two programs changing different things
-  of one to-do both keep theirs; it returns the text there was, which
-  `put_back` writes again: Undo), `remove`, `move_to` (another list:
-  its file and its attachments), `attach` and `attach_bytes` (a file
-  copied, or what was pasted written, into the to-do's own folder, a
-  name already there numbered), `sweep` (folders of attachments whose
-  to-do is gone).
+  `create_list`, `change_list`, `trash_list` and `untrash_list`. A
+  deleted list moves aside as a whole so Undo can bring it back.
+  The reader opens regular files for tasks and list details. A
+  pipe with a task’s name cannot stall a list or the reminder service.
+  `change(item, todo)` reads the file again and applies the fields the
+  person changed. Another program’s edits to other fields survive.
+  The window uses `create_with_undo`, `change_with_undo`,
+  `remove_with_undo` and `move_into`. Each returns a `TaskChange`
+  that checks the saved revision and list before restoring the task.
+  Moving it back keeps later edits and brings its attachments along.
+  A rewrite keeps the file’s owner, group, permissions and access
+  list. Undo uses the current permissions for an edit and the saved
+  permissions for a deletion. `attach` and `attach_bytes` put copies
+  in the task’s folder, numbering names already taken. `sweep`
+  removes the attachment folders of deleted tasks.
 - **`quick`**: a line typed, read: `read(text, now, month_first)` gives
   its title and, where its last words say one, its due (`Typed`:
   "Call Ann tomorrow at 3pm", "Book flights Friday", "Pay the rent by

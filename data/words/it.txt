@@ -4676,6 +4676,18 @@ Impossibile raggiungere {} su GitHub.
 Couldn’t reload: {}
 Impossibile riavviare: {}
 
+Another program changed this to-do.
+Un altro programma ha modificato questa attività.
+
+This list already has that to-do.
+Questa attività è già nell’elenco.
+
+The due date or reminder changed.
+La scadenza o il promemoria è cambiato.
+
+A repeating to-do can’t be due before it starts.
+Un’attività ricorrente non può scadere prima di iniziare.
+
 Couldn’t save the change: {}
 Impossibile salvare la modifica: {}
 

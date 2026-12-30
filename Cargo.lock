@@ -10749,6 +10749,7 @@ dependencies = [
  "olo-calendar",
  "olo-theme",
  "olo-xdg",
+ "rustix 1.1.5",
  "serde",
  "serde_json",
  "tempfile",

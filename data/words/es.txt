@@ -4676,6 +4676,18 @@ No se pudo conectar con {} en GitHub.
 Couldn’t reload: {}
 No se pudo reiniciar: {}
 
+Another program changed this to-do.
+Otro programa ha modificado esta tarea.
+
+This list already has that to-do.
+Esta lista ya contiene esa tarea.
+
+The due date or reminder changed.
+La fecha de vencimiento o el recordatorio ha cambiado.
+
+A repeating to-do can’t be due before it starts.
+Una tarea periódica no puede vencer antes de empezar.
+
 Couldn’t save the change: {}
 No se ha podido guardar el cambio: {}
 

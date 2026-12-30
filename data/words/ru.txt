@@ -4744,6 +4744,18 @@ Couldn't reach {} on GitHub.
 Couldn’t reload: {}
 Не удалось перезапустить: {}
 
+Another program changed this to-do.
+Другая программа изменила эту задачу.
+
+This list already has that to-do.
+Эта задача уже есть в списке.
+
+The due date or reminder changed.
+Изменился срок или напоминание.
+
+A repeating to-do can’t be due before it starts.
+Срок повторяющейся задачи не может наступить раньше её начала.
+
 Couldn’t save the change: {}
 Не удалось сохранить изменение: {}
 

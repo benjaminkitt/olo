@@ -4642,6 +4642,18 @@ Couldn't reach {} on GitHub.
 Couldn’t reload: {}
 無法重新啟動：{}
 
+Another program changed this to-do.
+其他程式已更改此待辦事項。
+
+This list already has that to-do.
+此列表中已有這個待辦事項。
+
+The due date or reminder changed.
+到期時間或提醒已更改。
+
+A repeating to-do can’t be due before it starts.
+重複待辦事項的到期時間不能早於開始時間。
+
 Couldn’t save the change: {}
 無法儲存變更：{}
 

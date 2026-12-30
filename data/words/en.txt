@@ -1545,6 +1545,10 @@ Couldn't look for a newer release: {}
 Couldn’t paste: {}
 Couldn't reach {} on GitHub.
 Couldn’t reload: {}
+Another program changed this to-do.
+This list already has that to-do.
+The due date or reminder changed.
+A repeating to-do can’t be due before it starts.
 Couldn’t save the change: {}
 Couldn’t save the setting: {}
 Couldn't save update settings: {}

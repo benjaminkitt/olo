@@ -4642,6 +4642,18 @@ GitHubで{}に接続できませんでした。
 Couldn’t reload: {}
 再起動できません：{}
 
+Another program changed this to-do.
+別のプログラムがこのタスクを変更しました。
+
+This list already has that to-do.
+このタスクはすでにリストにあります。
+
+The due date or reminder changed.
+期限または通知が変更されました。
+
+A repeating to-do can’t be due before it starts.
+繰り返しタスクの期限は開始日時より前に設定できません。
+
 Couldn’t save the change: {}
 変更を保存できませんでした：{}
 

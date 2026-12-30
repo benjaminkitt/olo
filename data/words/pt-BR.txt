@@ -4676,6 +4676,18 @@ Não foi possível acessar {} no GitHub.
 Couldn’t reload: {}
 Não foi possível reiniciar: {}
 
+Another program changed this to-do.
+Outro programa alterou esta tarefa.
+
+This list already has that to-do.
+Esta tarefa já está na lista.
+
+The due date or reminder changed.
+O prazo ou o lembrete mudou.
+
+A repeating to-do can’t be due before it starts.
+Uma tarefa recorrente não pode vencer antes de começar.
+
 Couldn’t save the change: {}
 Não foi possível salvar a alteração: {}
 

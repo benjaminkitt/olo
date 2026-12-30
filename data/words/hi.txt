@@ -4676,6 +4676,18 @@ GitHub पर {} तक नहीं पहुँच सके।
 Couldn’t reload: {}
 फिर शुरू नहीं कर सके: {}
 
+Another program changed this to-do.
+किसी दूसरे प्रोग्राम ने यह कार्य बदल दिया है।
+
+This list already has that to-do.
+यह कार्य पहले से इस सूची में है।
+
+The due date or reminder changed.
+समय सीमा या रिमाइंडर बदल गया है।
+
+A repeating to-do can’t be due before it starts.
+दोहराए जाने वाले कार्य की समय सीमा उसके शुरू होने से पहले नहीं हो सकती।
+
 Couldn’t save the change: {}
 बदलाव सहेजा नहीं जा सका: {}
 

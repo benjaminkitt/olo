@@ -4676,6 +4676,18 @@ Couldn't reach {} on GitHub.
 Couldn’t reload: {}
 Neustart nicht möglich: {}
 
+Another program changed this to-do.
+Ein anderes Programm hat diese Aufgabe geändert.
+
+This list already has that to-do.
+Diese Aufgabe steht bereits auf der Liste.
+
+The due date or reminder changed.
+Das Fälligkeitsdatum oder die Erinnerung hat sich geändert.
+
+A repeating to-do can’t be due before it starts.
+Eine wiederkehrende Aufgabe kann nicht vor ihrem Beginn fällig sein.
+
 Couldn’t save the change: {}
 Änderung konnte nicht gesichert werden: {}
 

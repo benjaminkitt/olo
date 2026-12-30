@@ -4676,6 +4676,18 @@ Impossible de joindre {} sur GitHub.
 Couldn’t reload: {}
 Redémarrage impossible : {}
 
+Another program changed this to-do.
+Un autre programme a modifié cette tâche.
+
+This list already has that to-do.
+Cette tâche figure déjà dans la liste.
+
+The due date or reminder changed.
+La date d’échéance ou le rappel a changé.
+
+A repeating to-do can’t be due before it starts.
+L’échéance d’une tâche récurrente ne peut pas précéder son début.
+
 Couldn’t save the change: {}
 Impossible d’enregistrer la modification : {}
 

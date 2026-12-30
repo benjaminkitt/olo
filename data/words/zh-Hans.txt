@@ -4642,6 +4642,18 @@ Couldn't reach {} on GitHub.
 Couldn’t reload: {}
 无法重启：{}
 
+Another program changed this to-do.
+其他程序更改了此任务。
+
+This list already has that to-do.
+此列表中已有该任务。
+
+The due date or reminder changed.
+截止时间或提醒已更改。
+
+A repeating to-do can’t be due before it starts.
+重复任务的截止时间不能早于开始时间。
+
 Couldn’t save the change: {}
 无法保存更改：{}
 

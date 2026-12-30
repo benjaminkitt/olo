@@ -4676,6 +4676,18 @@ Kan {} niet bereiken op GitHub.
 Couldn’t reload: {}
 Herstarten mislukt: {}
 
+Another program changed this to-do.
+Een ander programma heeft deze taak gewijzigd.
+
+This list already has that to-do.
+Deze taak staat al op de lijst.
+
+The due date or reminder changed.
+De einddatum of de herinnering is gewijzigd.
+
+A repeating to-do can’t be due before it starts.
+Een terugkerende taak kan niet vóór de begindatum aflopen.
+
 Couldn’t save the change: {}
 De wijziging kon niet worden bewaard: {}
 

@@ -101,13 +101,23 @@ pub fn reminders<'a>(book: &'a Book, kept: &Kept, zone: &TimeZone) -> Vec<Remind
     for item in book.items.iter().filter(|i| i.todo.open()) {
         let uid = &item.todo.uid;
         let Some(at) = remind_at(&item.todo, zone).map(|t| t.as_second()) else { continue };
-        // Existing records use a UID alone. Disambiguate matching UIDs
-        // from different lists without changing ordinary keys.
-        let id = if counts[uid.as_str()] == 1 { uid.clone() } else { format!("{}\0{uid}", item.list) };
-        out.push(Reminder { key: format!("{id}@{at}"), item, id: id.clone(), at, later: false });
-        if let Some(&until) = kept.snoozed.get(&id)
-            && kept.snoozed_for.get(&id).map_or(at <= until, |source| source == &Source::of(item))
-        {
+        // A new list can acquire the same UID while a reminder is
+        // snoozed. The original alarm must stay fired in either case.
+        let qualified = format!("{}\0{uid}", item.list);
+        let unique = counts[uid.as_str()] == 1;
+        let id = if unique { uid.clone() } else { qualified.clone() };
+        out.push(Reminder { key: format!("{qualified}@{at}"), item, id: id.clone(), at, later: false });
+        // A saved snooze may use either spelling. Check its list and
+        // schedule before carrying it across a change to the other list.
+        let snooze = [&qualified, uid].into_iter().find_map(|key| {
+            let &until = kept.snoozed.get(key)?;
+            let matches = match kept.snoozed_for.get(key) {
+                Some(source) => source == &Source::of(item),
+                None => (unique || key == &qualified) && at <= until,
+            };
+            matches.then_some(until)
+        });
+        if let Some(until) = snooze {
             out.push(Reminder { key: format!("{id}@later@{until}"), item, id, at: until, later: true });
         }
     }
@@ -230,10 +240,12 @@ pub fn run() -> std::process::ExitCode {
             kept.snoozed_for.insert(r.id.clone(), Source::of(r.item));
         }
         for r in list.iter().filter(|r| r.at <= unix) {
-            if kept.fired.contains_key(&r.key) {
+            // A UID-only fired record from an older service can be
+            // assigned to a list only when there is one possible owner.
+            let legacy = !r.later && r.id == r.item.todo.uid && kept.fired.remove(&format!("{}@{}", r.id, r.at)).is_some();
+            if kept.fired.insert(r.key.clone(), r.at).is_some() || legacy {
                 continue;
             }
-            kept.fired.insert(r.key.clone(), r.at);
             let item = r.item;
             if unix - r.at > STALE {
                 continue;
@@ -250,7 +262,8 @@ pub fn run() -> std::process::ExitCode {
                 .shows(["--show".to_owned(), item.todo.uid.clone()])
                 .sticky(true);
             let id = notes.show(None, note);
-            showing.lock().unwrap().insert(id, (r.id.clone(), Source::of(item)));
+            let task = format!("{}\0{}", item.list, item.todo.uid);
+            showing.lock().unwrap().insert(id, (task, Source::of(item)));
         }
         // A to-do done or gone meanwhile: its notification goes.
         let stale: Vec<NoteId> = showing.lock().unwrap().iter().filter(|(_, (_, source))| source.find(&book).is_none()).map(|(id, _)| *id).collect();

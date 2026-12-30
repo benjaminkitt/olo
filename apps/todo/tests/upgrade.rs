@@ -93,6 +93,42 @@ fn a_saved_snooze_does_not_follow_a_new_due_or_reminder_time() {
 }
 
 #[test]
+fn a_snooze_survives_a_matching_uid_arriving_or_leaving() {
+    let mut orders = Vec::new();
+    for second_at_start in [false, true] {
+        let mut service = Service::new(env!("CARGO_BIN_EXE_olo-todo"));
+        let other = due("Call", 20).replace("20261118", "20261119").replace("SUMMARY:Call", "SUMMARY:Call Alex");
+        service.write("lists/home/call.ics", &due("Call", 20));
+        if second_at_start {
+            service.write("lists/work/call.ics", &other);
+        }
+        service.presses("later");
+        start(&mut service);
+        assert_eq!(service.shows(), "Call");
+        service.upgrade();
+        service.becomes_new();
+
+        // The 9:40 reminder was already shown. Only its 9:55 snooze
+        // belongs between the 9:50 and 9:59 reminders on restart.
+        let mut state: serde_json::Value = serde_json::from_str(&kept(&service)).unwrap();
+        let snoozes = state["snoozed"].as_object_mut().unwrap();
+        assert_eq!(snoozes.len(), 1);
+        *snoozes.values_mut().next().unwrap() = olo_todo::item::moment("20261118T095500Z").unwrap().as_second().into();
+        service.write("state/olo/todo-reminders.json", &state.to_string());
+        if second_at_start {
+            std::fs::remove_file(service.at("lists/work/call.ics")).unwrap();
+        } else {
+            service.write("lists/work/call.ics", &other);
+        }
+        service.write("lists/home/bread.ics", &due("Bread", 10));
+        service.write("lists/home/rent.ics", &due("Rent", 1));
+        service.goes_on();
+        orders.push((service.shows(), service.shows()));
+    }
+    assert_eq!(orders, [("Bread".to_owned(), "Call".to_owned()), ("Bread".to_owned(), "Call".to_owned())]);
+}
+
+#[test]
 fn an_older_services_snooze_still_rings_once() {
     let mut service = Service::new(env!("CARGO_BIN_EXE_olo-todo"));
     let at = |text| olo_todo::item::moment(text).unwrap().as_second();
@@ -130,6 +166,37 @@ fn an_idle_service_becomes_each_new_version() {
     }
 }
 
+/// Hold a regular task open for a writer until this service requests a
+/// read. Linux tells the holder that the reader is waiting by asking to
+/// downgrade the lease. Closing the writer releases the reader.
+fn start_reading(service: &mut Service, path: &std::path::Path) -> std::fs::File {
+    use std::{
+        os::fd::AsRawFd,
+        time::{Duration, Instant},
+    };
+    let file = std::fs::File::options().write(true).open(path).unwrap();
+    let fd = file.as_raw_fd();
+    // As in olo-files, ask for SIGCONT instead of the terminating SIGIO.
+    const F_SETSIG: libc::c_int = 10;
+    // SAFETY: our fixture owns the file and the descriptor remains open.
+    unsafe {
+        assert_eq!(libc::fcntl(fd, F_SETSIG, libc::SIGCONT), 0);
+        assert_eq!(libc::fcntl(fd, libc::F_SETLEASE, libc::F_WRLCK), 0, "{}", std::io::Error::last_os_error());
+    }
+    start(service);
+    let deadline = Instant::now() + olo_kit::lint::HANG_GUARD;
+    loop {
+        // SAFETY: file still owns this descriptor.
+        let lease = unsafe { libc::fcntl(fd, libc::F_GETLEASE) };
+        if lease == libc::F_RDLCK {
+            return file;
+        }
+        assert_eq!(lease, libc::F_WRLCK, "lost the task lease");
+        assert!(Instant::now() < deadline, "the service never opened the task");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 /// The service is reading a list when the upgrade comes, and then the
 /// notification centre is slow to answer. Before the new version starts,
 /// both reminders due are shown and kept as shown, and the Done pressed on
@@ -137,15 +204,19 @@ fn an_idle_service_becomes_each_new_version() {
 #[test]
 fn a_list_being_read_is_finished_first() {
     let mut service = Service::new(env!("CARGO_BIN_EXE_olo-todo"));
-    let rent = service.write("lists/home/bread.ics", &due("Bread", 10)).with_file_name("rent.ics");
-    fifo(&rent);
+    service.write("lists/home/bread.ics", &due("Bread", 10));
+    let rent = service.write("lists/home/rent.ics", &due("Rent", 20));
+    // Neither a stray pipe nor a pipe under a metadata name should
+    // keep the service from reading the actual tasks in this list.
+    for name in ["stray.ics", "color", "displayname", "olo-sections"] {
+        fifo(&rent.with_file_name(name));
+    }
     service.the_centre_is_busy();
-    start(&mut service);
-    let reading = service.reads(rent.clone());
+    let reading = start_reading(&mut service, &rent);
     service.upgrade();
     service.waits();
     service.presses("done");
-    reading.gives(&due("Rent", 20));
+    drop(reading);
     assert_eq!(service.shows(), "Rent");
     service.waits_for_the_centre();
     service.the_centre_answers();
@@ -161,10 +232,8 @@ fn a_list_being_read_is_finished_first() {
 #[test]
 fn sigterm_still_ends_a_service_that_an_upgrade_waits_for() {
     let mut service = Service::new(env!("CARGO_BIN_EXE_olo-todo"));
-    let rent = service.write("lists/home/displayname", "Home").with_file_name("rent.ics");
-    fifo(&rent);
-    start(&mut service);
-    let _reading = service.reads(rent);
+    let rent = service.write("lists/home/rent.ics", &due("Rent", 20));
+    let _reading = start_reading(&mut service, &rent);
     service.upgrade();
     service.waits();
     assert_eq!(service.end(), Some(libc::SIGTERM));
