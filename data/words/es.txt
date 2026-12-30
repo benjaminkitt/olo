@@ -13478,6 +13478,360 @@ No se está usando ningún tipo de servidor Rex en {}. Inicia uno de ellos:
 Network
 Red
 
+{} answered the address check
+{} respondió a la comprobación de la dirección
+
+Address conflict
+Conflicto de direcciones
+
+Affected address: {}
+Dirección afectada: {}
+
+Another device is using the address assigned to {}. Reconnecting may get a different address.
+Otro dispositivo usa la dirección asignada a {}. Al reconectar, el adaptador podría obtener otra.
+
+Another device is using the address configured for {}. Check the static address with your network administrator.
+Otro dispositivo usa la dirección configurada para {}. Consulta la dirección fija con quien administra la red.
+
+Apply each network change separately.
+Aplica cada cambio de red por separado.
+
+Change the ARP settings only for {} and {}? Doctor leaves both adapters enabled and saves these settings for future connections.
+¿Cambiar los ajustes de ARP solo en {} y {}? Doctor mantendrá activos ambos adaptadores y guardará los ajustes para próximas conexiones.
+
+Confirmed
+Confirmado
+
+Current MAC address: {}
+Dirección MAC actual: {}
+
+DNS problem
+Problema de DNS
+
+Diagnosis: {}
+Diagnóstico: {}
+
+Doctor can reconnect this adapter to request a DHCP lease. This can interrupt transfers and remote sessions.
+Doctor puede reconectar este adaptador para solicitar una concesión DHCP. Esto puede interrumpir las transferencias y las sesiones remotas.
+
+Doctor can start NetworkManager for this session.
+Doctor puede iniciar NetworkManager para esta sesión.
+
+Doctor couldn’t check this network problem. Click Check Again to retry.
+Doctor no pudo comprobar este problema de red. Haz clic en «Comprobar de nuevo».
+
+Doctor couldn’t contact NetworkManager. Check which service manages this computer’s connections.
+Doctor no pudo comunicarse con NetworkManager. Comprueba qué servicio administra las conexiones de este equipo.
+
+Doctor couldn’t verify the connection after requesting a new lease.
+Doctor no pudo comprobar la conexión tras solicitar otra concesión.
+
+Doctor made the change but couldn’t update the Undo history.
+Doctor aplicó el cambio pero no pudo actualizar el historial de deshacer.
+
+Doctor removed its ARP rule and kept later changes.
+Doctor eliminó su regla de ARP y conservó los cambios posteriores.
+
+Doctor started NetworkManager but couldn’t verify its status.
+Doctor inició NetworkManager pero no pudo comprobar su estado.
+
+Doctor stopped NetworkManager.
+Doctor detuvo NetworkManager.
+
+Doctor will set arp_ignore to 1 and arp_announce to 2 on these two adapters. It keeps stricter settings and leaves address conflict detection on.
+Doctor establecerá arp_ignore en 1 y arp_announce en 2 en ambos adaptadores. Conservará los ajustes más estrictos y mantendrá activa la detección de conflictos de direcciones.
+
+Ethernet is interfering with Wi-Fi
+Ethernet interfiere con la red Wi-Fi
+
+Fix…
+Arreglar…
+
+IP addresses: {}
+Direcciones IP: {}
+
+Likely
+Probable
+
+Limited connectivity
+Conectividad limitada
+
+Name lookups failed on {}. Check the DNS settings for this connection.
+Falló la resolución de nombres en {}. Comprueba los ajustes de DNS de esta conexión.
+
+NetworkManager event: {}
+Evento de NetworkManager: {}
+
+NetworkManager is running.
+NetworkManager está en ejecución.
+
+NetworkManager is unavailable
+NetworkManager no está disponible
+
+NetworkManager reported an address conflict on {}. Doctor couldn’t identify the other device.
+NetworkManager detectó un conflicto de direcciones en {}. Doctor no pudo identificar el otro dispositivo.
+
+NetworkManager reports limited internet access on {}.
+NetworkManager indica que el acceso a internet es limitado en {}.
+
+No IP address
+Sin dirección IP
+
+No default route
+Sin ruta predeterminada
+
+Olo couldn’t restore every network setting. Check the adapters before trying again.
+Olo no pudo restaurar todos los ajustes de red. Comprueba los adaptadores antes de volver a intentarlo.
+
+Olo couldn’t verify the network repair files. Check them before trying again.
+Olo no pudo verificar los archivos de reparación de la red. Revísalos antes de volver a intentarlo.
+
+Permanent MAC address: {}
+Dirección MAC permanente: {}
+
+Reconnect {} to request a new DHCP lease? This can interrupt transfers and disconnect remote sessions.
+¿Reconectar {} para solicitar una nueva concesión DHCP? Esto puede interrumpir las transferencias y desconectar las sesiones remotas.
+
+Reconnect…
+Reconectar…
+
+Renewing the connection
+Renovando la conexión
+
+Repeated connection loss
+Cortes de conexión frecuentes
+
+Restore the previous ARP settings? Doctor will leave later changes alone.
+¿Restaurar los ajustes de ARP anteriores? Doctor respetará los cambios posteriores.
+
+Restoring the adapters’ previous ARP settings
+Restaurando los ajustes de ARP anteriores de los adaptadores
+
+Route priority: {}
+Prioridad de la ruta: {}
+
+Router: {}
+Router: {}
+
+Start NetworkManager? It may activate network connections automatically.
+¿Iniciar NetworkManager? Puede activar conexiones de red automáticamente.
+
+Start NetworkManager…
+Iniciar NetworkManager…
+
+Starting NetworkManager
+Iniciando NetworkManager
+
+Stop NetworkManager? This can interrupt transfers and disconnect remote sessions.
+¿Detener NetworkManager? Esto puede interrumpir las transferencias y desconectar las sesiones remotas.
+
+Stopping NetworkManager
+Deteniendo NetworkManager
+
+The ARP settings are in effect. Doctor couldn’t verify the connection.
+Los ajustes de ARP están activos. Doctor no pudo comprobar la conexión.
+
+The ARP settings are in effect. The connection has recovered.
+Los ajustes de ARP están activos. Se ha restablecido la conexión.
+
+The ARP settings are in effect. The connection hasn’t recovered yet.
+Los ajustes de ARP están activos. La conexión aún no se ha restablecido.
+
+The adapters or their settings changed. Check the network again.
+Han cambiado los adaptadores o sus ajustes. Comprueba la red de nuevo.
+
+The connection has recovered.
+Se ha restablecido la conexión.
+
+The connection isn’t ready yet. Click Check Again to see if it has recovered.
+La conexión aún no está lista. Haz clic en «Comprobar de nuevo» para ver si se ha restablecido.
+
+The network administrator has already set these options. Review them before making changes.
+Quien administra la red ya configuró estas opciones. Revísalas antes de cambiarlas.
+
+The network changed. Click Check Again before trying this repair.
+La red ha cambiado. Haz clic en «Comprobar de nuevo» antes de intentar la reparación.
+
+The network repair was canceled.
+Se canceló la reparación de la red.
+
+This computer uses NetworkManager, but the service isn’t running.
+Este equipo usa NetworkManager pero el servicio no está en ejecución.
+
+This network problem is no longer listed.
+Este problema de red ya no aparece en la lista.
+
+Two adapters are answering for one address
+Dos adaptadores responden a la misma dirección
+
+Uncertain
+Incierto
+
+Undo restores only ARP settings that still match Doctor’s changes.
+«Deshacer» solo restaura los ajustes de ARP que no hayan cambiado desde que Doctor los modificó.
+
+Undo stops NetworkManager only if this is still the service Doctor started.
+«Deshacer» solo detiene NetworkManager si sigue siendo la instancia que inició Doctor.
+
+Updating the two adapters’ ARP settings
+Actualizando los ajustes de ARP de ambos adaptadores
+
+Wi-Fi is interfering with Ethernet
+La red Wi-Fi interfiere con Ethernet
+
+{} answered an address check for {}. This can prevent {} from reaching its router.
+{} respondió a una comprobación de dirección para {}. Esto puede impedir que {} se comunique con su router.
+
+{} didn’t receive an address from the DHCP server.
+{} no recibió una dirección del servidor DHCP.
+
+{} has lost its default route several times.
+{} ha perdido la ruta predeterminada varias veces.
+
+{} has no default route. Check the router address and routes for this connection.
+{} no tiene ruta predeterminada. Comprueba la dirección del router y las rutas de esta conexión.
+
+{} has no usable IP address. Check its connection settings.
+{} no tiene una dirección IP utilizable. Comprueba los ajustes de la conexión.
+
+{} interface: {}
+Interfaz de {}: {}
+
+{} lost its default route several times. The route is back now.
+{} perdió la ruta predeterminada varias veces. La ruta vuelve a estar disponible.
+
+{} received a DHCP lease but has no default route to the router.
+{} recibió una concesión DHCP pero no tiene ruta predeterminada al router.
+
+Olo prefers services in the order shown. The checkmark shows which service is in use.
+Olo da prioridad a los servicios en el orden indicado. La marca señala el que está en uso.
+
+Open Doctor…
+Abrir Doctor…
+
+Olo Doctor couldn’t open.
+No se pudo abrir Olo Doctor.
+
+Available as a fallback
+Disponible como alternativa
+
+{} answered requests for the IP address of {}.
+{} respondió a solicitudes para la dirección IP de {}.
+
+Another device is using the IP address of {}.
+Otro dispositivo usa la dirección IP de {}.
+
+NetworkManager reported an address conflict on {}.
+NetworkManager detectó un conflicto de direcciones en {}.
+
+{} didn’t get an IP address.
+{} no obtuvo una dirección IP.
+
+{} got an address from DHCP but has no default route.
+{} obtuvo una dirección por DHCP pero no tiene ruta predeterminada.
+
+{} has no default route.
+{} no tiene ruta predeterminada.
+
+Check the DNS settings for {}.
+Comprueba los ajustes de DNS de {}.
+
+{} has repeatedly lost its default route.
+{} ha perdido la ruta predeterminada repetidamente.
+
+{} has limited internet access.
+{} tiene acceso limitado a internet.
+
+Current MAC address:
+Dirección MAC actual:
+
+Permanent MAC address:
+Dirección MAC permanente:
+
+Address assignment:
+Asignación de dirección:
+
+Lease expires:
+Fin de la concesión:
+
+Internet access:
+Acceso a internet:
+
+Default route:
+Ruta predeterminada:
+
+Route priority:
+Prioridad de la ruta:
+
+IPv4
+IPv4
+
+IPv6
+IPv6
+
+Another adapter on this computer answered for this IP address.
+Otro adaptador de este equipo respondió por esta dirección IP.
+
+Another device is using this IP address.
+Otro dispositivo usa esta dirección IP.
+
+The adapter received an IP address but no default route.
+El adaptador recibió una dirección IP pero ninguna ruta predeterminada.
+
+Doctor can reconnect this adapter to request a new address.
+Doctor puede reconectar este adaptador para solicitar otra dirección.
+
+Doctor can help you start NetworkManager.
+Doctor puede ayudarte a iniciar NetworkManager.
+
+Invalid network finding.
+El resultado del diagnóstico de red no es válido.
+
+The connection or its diagnosis changed. Check Network again.
+La conexión o su diagnóstico ha cambiado. Vuelve a comprobar «Red».
+
+The network changed. Check it again before continuing.
+La red ha cambiado. Compruébala de nuevo antes de continuar.
+
+NetworkManager did not confirm the change.
+NetworkManager no confirmó el cambio.
+
+NetworkManager did not renew this connection.
+NetworkManager no renovó esta conexión.
+
+NetworkManager did not confirm the connection in time. Check Network again.
+NetworkManager no confirmó la conexión a tiempo. Vuelve a comprobar «Red».
+
+Doctor stopped waiting. NetworkManager may still finish connecting.
+Doctor dejó de esperar. NetworkManager todavía puede establecer la conexión.
+
+NetworkManager started but did not respond. Doctor stopped it again.
+NetworkManager se inició pero no respondió. Doctor volvió a detenerlo.
+
+NetworkManager did not respond. Check the service before continuing.
+NetworkManager no respondió. Comprueba el servicio antes de continuar.
+
+Started NetworkManager
+Se inició NetworkManager
+
+Updated the adapters’ ARP settings
+Se actualizaron los ajustes de ARP de los adaptadores
+
+The Ethernet adapter or its connection changed.
+Ha cambiado el adaptador Ethernet o su conexión.
+
+Adapters at the time of repair: {} and {}
+Adaptadores en el momento de la reparación: {} y {}
+
+Updated ARP settings for {} and {}
+Se actualizaron los ajustes de ARP de {} y {}
+
+The DHCP lease lists a router. The route may be disappearing while the connection stays active.
+La concesión DHCP indica un router. Es posible que se pierda la ruta aunque la conexión siga activa.
+
+Olo is using {}. {} has no default route.
+Olo está usando {}. {} no tiene ruta predeterminada.
+
 Network name
 Nombre de la red
 

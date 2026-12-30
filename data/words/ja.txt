@@ -13363,6 +13363,360 @@ Neither kind of Rex server is in use on {}. Start one of them:
 Network
 ネットワーク
 
+{} answered the address check
+{} がアドレスの確認に応答しました
+
+Address conflict
+アドレスの競合
+
+Affected address: {}
+競合したアドレス: {}
+
+Another device is using the address assigned to {}. Reconnecting may get a different address.
+{} に割り当てられたアドレスを別の機器が使用しています。再接続すると別のアドレスが割り当てられる場合があります。
+
+Another device is using the address configured for {}. Check the static address with your network administrator.
+{} に設定したアドレスを別の機器が使用しています。固定アドレスをネットワーク管理者に確認してください。
+
+Apply each network change separately.
+ネットワークの変更は1件ずつ適用してください。
+
+Change the ARP settings only for {} and {}? Doctor leaves both adapters enabled and saves these settings for future connections.
+{} と {} の ARP 設定だけを変更しますか？Doctor は両方のアダプターを有効にしたまま、次回以降の接続用に設定を保存します。
+
+Confirmed
+確認済み
+
+Current MAC address: {}
+現在の MAC アドレス: {}
+
+DNS problem
+DNS の問題
+
+Diagnosis: {}
+診断結果: {}
+
+Doctor can reconnect this adapter to request a DHCP lease. This can interrupt transfers and remote sessions.
+Doctor はこのアダプターを再接続して DHCP リースを要求できます。転送やリモートセッションが中断する場合があります。
+
+Doctor can start NetworkManager for this session.
+Doctor はこのセッションで NetworkManager を起動できます。
+
+Doctor couldn’t check this network problem. Click Check Again to retry.
+Doctor はこのネットワークの問題を確認できませんでした。「再確認」をクリックしてください。
+
+Doctor couldn’t contact NetworkManager. Check which service manages this computer’s connections.
+Doctor は NetworkManager と通信できませんでした。このコンピューターの接続を管理しているサービスを確認してください。
+
+Doctor couldn’t verify the connection after requesting a new lease.
+Doctor は新しいリースを要求した後、接続を確認できませんでした。
+
+Doctor made the change but couldn’t update the Undo history.
+Doctor は設定を変更しましたが、元に戻すための履歴を更新できませんでした。
+
+Doctor removed its ARP rule and kept later changes.
+Doctor は追加した ARP ルールを削除し、その後の変更は残しました。
+
+Doctor started NetworkManager but couldn’t verify its status.
+Doctor は NetworkManager を起動しましたが、状態を確認できませんでした。
+
+Doctor stopped NetworkManager.
+Doctor は NetworkManager を停止しました。
+
+Doctor will set arp_ignore to 1 and arp_announce to 2 on these two adapters. It keeps stricter settings and leaves address conflict detection on.
+Doctor は両方のアダプターで arp_ignore を 1、arp_announce を 2 に設定します。より厳しい設定は維持し、アドレスの競合検出は有効にしたままにします。
+
+Ethernet is interfering with Wi-Fi
+Ethernet が Wi-Fi に干渉しています
+
+Fix…
+修正…
+
+IP addresses: {}
+IP アドレス: {}
+
+Likely
+可能性が高い
+
+Limited connectivity
+接続が制限されています
+
+Name lookups failed on {}. Check the DNS settings for this connection.
+{} で名前解決に失敗しました。この接続の DNS 設定を確認してください。
+
+NetworkManager event: {}
+NetworkManager のイベント: {}
+
+NetworkManager is running.
+NetworkManager は実行中です。
+
+NetworkManager is unavailable
+NetworkManager を利用できません
+
+NetworkManager reported an address conflict on {}. Doctor couldn’t identify the other device.
+NetworkManager が {} でアドレスの競合を報告しました。Doctor は相手の機器を特定できませんでした。
+
+NetworkManager reports limited internet access on {}.
+NetworkManager によると、{} のインターネット接続は制限されています。
+
+No IP address
+IP アドレスなし
+
+No default route
+デフォルトルートなし
+
+Olo couldn’t restore every network setting. Check the adapters before trying again.
+Olo は一部のネットワーク設定を復元できませんでした。アダプターを確認してから再試行してください。
+
+Olo couldn’t verify the network repair files. Check them before trying again.
+Olo はネットワーク修復用のファイルを検証できませんでした。ファイルを確認してから再試行してください。
+
+Permanent MAC address: {}
+固有の MAC アドレス: {}
+
+Reconnect {} to request a new DHCP lease? This can interrupt transfers and disconnect remote sessions.
+{} を再接続して新しい DHCP リースを要求しますか？転送が中断し、リモートセッションが切断される場合があります。
+
+Reconnect…
+再接続…
+
+Renewing the connection
+接続を更新中
+
+Repeated connection loss
+接続が繰り返し切れています
+
+Restore the previous ARP settings? Doctor will leave later changes alone.
+以前の ARP 設定に戻しますか？Doctor はその後に変更された設定を維持します。
+
+Restoring the adapters’ previous ARP settings
+アダプターの ARP 設定を復元中
+
+Route priority: {}
+ルートの優先度: {}
+
+Router: {}
+ルーター: {}
+
+Start NetworkManager? It may activate network connections automatically.
+NetworkManager を起動しますか？ネットワークに自動接続する場合があります。
+
+Start NetworkManager…
+NetworkManager を起動…
+
+Starting NetworkManager
+NetworkManager を起動中
+
+Stop NetworkManager? This can interrupt transfers and disconnect remote sessions.
+NetworkManager を停止しますか？転送が中断し、リモートセッションが切断される場合があります。
+
+Stopping NetworkManager
+NetworkManager を停止中
+
+The ARP settings are in effect. Doctor couldn’t verify the connection.
+ARP 設定は有効です。Doctor は接続を確認できませんでした。
+
+The ARP settings are in effect. The connection has recovered.
+ARP 設定は有効です。接続が復旧しました。
+
+The ARP settings are in effect. The connection hasn’t recovered yet.
+ARP 設定は有効です。接続はまだ復旧していません。
+
+The adapters or their settings changed. Check the network again.
+アダプターまたは設定が変わりました。ネットワークをもう一度確認してください。
+
+The connection has recovered.
+接続が復旧しました。
+
+The connection isn’t ready yet. Click Check Again to see if it has recovered.
+接続の準備ができていません。「再確認」をクリックして復旧したかどうかを確認してください。
+
+The network administrator has already set these options. Review them before making changes.
+ネットワーク管理者が設定済みです。内容を確認してから変更してください。
+
+The network changed. Click Check Again before trying this repair.
+ネットワークが変わりました。修復の前に「再確認」をクリックしてください。
+
+The network repair was canceled.
+ネットワークの修復をキャンセルしました。
+
+This computer uses NetworkManager, but the service isn’t running.
+このコンピューターは NetworkManager を使用しますが、サービスが停止しています。
+
+This network problem is no longer listed.
+このネットワークの問題は一覧から消えました。
+
+Two adapters are answering for one address
+2つのアダプターが同じアドレスに応答しています
+
+Uncertain
+不確か
+
+Undo restores only ARP settings that still match Doctor’s changes.
+「元に戻す」は、Doctor が変更してから変わっていない ARP 設定だけを復元します。
+
+Undo stops NetworkManager only if this is still the service Doctor started.
+「元に戻す」は、Doctor が起動した NetworkManager が引き続き動作している場合に限り、そのサービスを停止します。
+
+Updating the two adapters’ ARP settings
+両方のアダプターの ARP 設定を更新中
+
+Wi-Fi is interfering with Ethernet
+Wi-Fi が Ethernet に干渉しています
+
+{} answered an address check for {}. This can prevent {} from reaching its router.
+{} が {} 宛てのアドレス確認に応答しました。そのため、{} がルーターに接続できない場合があります。
+
+{} didn’t receive an address from the DHCP server.
+{} は DHCP サーバーからアドレスを取得できませんでした。
+
+{} has lost its default route several times.
+{} はデフォルトルートを何度も失っています。
+
+{} has no default route. Check the router address and routes for this connection.
+{} にデフォルトルートがありません。この接続のルーターのアドレスとルートを確認してください。
+
+{} has no usable IP address. Check its connection settings.
+{} に使用できる IP アドレスがありません。接続設定を確認してください。
+
+{} interface: {}
+{} インターフェース: {}
+
+{} lost its default route several times. The route is back now.
+{} はデフォルトルートを何度も失いました。現在は復旧しています。
+
+{} received a DHCP lease but has no default route to the router.
+{} は DHCP リースを取得しましたが、ルーターへのデフォルトルートがありません。
+
+Olo prefers services in the order shown. The checkmark shows which service is in use.
+Olo は表示順にサービスを優先します。使用中のサービスにはチェックマークが付きます。
+
+Open Doctor…
+Doctor を開く…
+
+Olo Doctor couldn’t open.
+Olo Doctor を開けませんでした。
+
+Available as a fallback
+予備の接続として利用可能
+
+{} answered requests for the IP address of {}.
+{} が {} の IP アドレスへの要求に応答しました。
+
+Another device is using the IP address of {}.
+別の機器が {} の IP アドレスを使用しています。
+
+NetworkManager reported an address conflict on {}.
+NetworkManager が {} でアドレスの競合を報告しました。
+
+{} didn’t get an IP address.
+{} は IP アドレスを取得できませんでした。
+
+{} got an address from DHCP but has no default route.
+{} は DHCP でアドレスを取得しましたが、デフォルトルートがありません。
+
+{} has no default route.
+{} にデフォルトルートがありません。
+
+Check the DNS settings for {}.
+{} の DNS 設定を確認してください。
+
+{} has repeatedly lost its default route.
+{} はデフォルトルートを繰り返し失っています。
+
+{} has limited internet access.
+{} のインターネット接続は制限されています。
+
+Current MAC address:
+現在の MAC アドレス:
+
+Permanent MAC address:
+固有の MAC アドレス:
+
+Address assignment:
+アドレスの割り当て:
+
+Lease expires:
+リース期限:
+
+Internet access:
+インターネット接続:
+
+Default route:
+デフォルトルート:
+
+Route priority:
+ルートの優先度:
+
+IPv4
+IPv4
+
+IPv6
+IPv6
+
+Another adapter on this computer answered for this IP address.
+このコンピューターの別のアダプターがこの IP アドレスに応答しました。
+
+Another device is using this IP address.
+別の機器がこの IP アドレスを使用しています。
+
+The adapter received an IP address but no default route.
+アダプターは IP アドレスを取得しましたが、デフォルトルートがありません。
+
+Doctor can reconnect this adapter to request a new address.
+Doctor はこのアダプターを再接続して新しいアドレスを要求できます。
+
+Doctor can help you start NetworkManager.
+Doctor で NetworkManager を起動できます。
+
+Invalid network finding.
+ネットワークの検出結果が無効です。
+
+The connection or its diagnosis changed. Check Network again.
+接続または診断結果が変わりました。「ネットワーク」をもう一度確認してください。
+
+The network changed. Check it again before continuing.
+ネットワークが変わりました。もう一度確認してから続けてください。
+
+NetworkManager did not confirm the change.
+NetworkManager から変更の確認がありませんでした。
+
+NetworkManager did not renew this connection.
+NetworkManager はこの接続を更新しませんでした。
+
+NetworkManager did not confirm the connection in time. Check Network again.
+NetworkManager から時間内に接続の確認がありませんでした。「ネットワーク」をもう一度確認してください。
+
+Doctor stopped waiting. NetworkManager may still finish connecting.
+Doctor は待機を終了しました。この後、NetworkManager が接続を完了する場合があります。
+
+NetworkManager started but did not respond. Doctor stopped it again.
+NetworkManager が起動後に応答しなかったため、Doctor がサービスを再び停止しました。
+
+NetworkManager did not respond. Check the service before continuing.
+NetworkManager が応答しませんでした。サービスを確認してから続けてください。
+
+Started NetworkManager
+NetworkManager を起動しました
+
+Updated the adapters’ ARP settings
+アダプターの ARP 設定を更新しました
+
+The Ethernet adapter or its connection changed.
+Ethernet アダプターまたはその接続が変わりました。
+
+Adapters at the time of repair: {} and {}
+修復時のアダプター: {} と {}
+
+Updated ARP settings for {} and {}
+{} と {} の ARP 設定を更新しました
+
+The DHCP lease lists a router. The route may be disappearing while the connection stays active.
+DHCP リースにはルーターが指定されています。接続が有効なままルートが失われている可能性があります。
+
+Olo is using {}. {} has no default route.
+Olo は {} を使用しています。{} にデフォルトルートがありません。
+
 Network name
 ネットワーク名
 

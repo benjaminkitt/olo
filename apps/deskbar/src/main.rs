@@ -57,6 +57,7 @@ mod drag_test;
 mod ending;
 mod glances;
 mod home;
+mod network;
 mod otalk_apps;
 mod pager;
 #[cfg(test)]
@@ -2223,6 +2224,7 @@ impl Deskbar {
                 }
             }
             Some(("pref", target)) => olo_kit::app_menu::open_settings(target),
+            Some(("network-doctor", id)) => network::open(id),
             Some(("portal", _)) => {
                 if let Some(p) = &self.status.portal {
                     olo_system::network::open_portal(p);
@@ -3573,7 +3575,8 @@ fn link_hit(h: Element, r: Bounds<Pixels>, kind: olo_system::network::Kind, mode
         MouseButton::Left | MouseButton::Right => {
             let mm = m.clone();
             let key = if kind == olo_system::network::Kind::Wifi { "tray:wifi" } else { "tray:ethernet" };
-            open_menu(cx, &v, key, r, link_menu(kind, &status::links(), olo_system::network::traffic), move |cmd, cx| run(&mm, cmd, cx));
+            let (links, warnings) = status::links();
+            open_menu(cx, &v, key, r, link_menu(kind, &links, &warnings, olo_system::network::traffic), move |cmd, cx| run(&mm, cmd, cx));
         }
         _ => {}
     })
@@ -3584,7 +3587,7 @@ fn link_hit(h: Element, r: Bounds<Pixels>, kind: olo_system::network::Kind, mode
 /// rate and what has gone through it (the interface's counters, read as
 /// it opens), as a Mac's Option-click on Wi-Fi shows; and Network's
 /// preferences.
-fn link_menu(kind: olo_system::network::Kind, l: &olo_system::network::Links, traffic: impl FnOnce(&str) -> Option<(u64, u64)>) -> Menu {
+fn link_menu(kind: olo_system::network::Kind, l: &olo_system::network::Links, warnings: &[network::Warning], traffic: impl FnOnce(&str) -> Option<(u64, u64)>) -> Menu {
     use olo_kit::words::tr;
     use olo_system::network::{self as net, Kind};
     let row = |m: Menu, text: String| m.item(text, "").enabled(false);
@@ -3604,16 +3607,23 @@ fn link_menu(kind: olo_system::network::Kind, l: &olo_system::network::Links, tr
             None => olo_kit::tr!("{}: Not Connected", tr(name)),
         },
     );
-    if let Some(d) = dev.filter(|d| d.connected()) {
+    let problem = warnings.iter().any(|w| w.slot == Some(kind));
+    let connected = dev.filter(|d| d.connected());
+    if let Some(d) = connected {
         match l.primary {
             Some(p) if p == kind => m = row(m, olo_kit::words::tr("In Use for Internet Traffic").into()),
-            Some(_) => m = row(m, olo_kit::tr!("Standing By: {} Is in Use", tr(other))),
-            None => {}
+            Some(_) if !problem => m = row(m, olo_kit::tr!("Standing By: {} Is in Use", tr(other))),
+            _ => {}
         }
         // Behind a captive portal: its sign-in page, first.
         if l.portal.as_ref().is_some_and(|p| p.device == d.path) {
             m = row(m, olo_kit::words::tr("Sign-In Needed").into()).item("Open Sign-In Page", "portal:open");
         }
+    }
+    if problem {
+        m = network::menu(m, warnings, Some(kind));
+    }
+    if let Some(d) = connected {
         m = m.separator();
         if kind == Kind::Wifi
             && let Some(w) = &l.wifi
@@ -4966,6 +4976,7 @@ impl Deskbar {
                 st.bluetooth.is_some(),
                 // (A network wanting its sign-in page: a captive portal.)
                 st.portal.is_some(),
+                st.network.iter().any(|w| w.slot.is_none()),
                 st.wired.is_some(),
                 st.wifi.is_some(),
                 st.volume.is_some(),
@@ -5525,6 +5536,17 @@ impl Deskbar {
                 }
             }));
         }
+        if let Some(warning) = st.network.iter().find(|w| w.slot.is_none()) {
+            let (r, h) = tray_item(&mut d, "network", warning.title(), Box::new(move |g, r, _| _ = icons::paint(g, r, "warning")));
+            let (m, v) = (model.clone(), view.clone());
+            d.hits.push(h.on_any_button(move |e, cx| {
+                if matches!(button(e), MouseButton::Left | MouseButton::Right) {
+                    let actions = network::menu(Menu::new("Network"), &status::warnings(), None).separator().settings_item("network", "pref:network");
+                    let mm = m.clone();
+                    open_menu(cx, &v, "tray:network", r, actions, move |cmd, cx| run(&mm, cmd, cx));
+                }
+            }));
+        }
         use olo_system::network::Kind;
         let standing_by = |kind: Kind| st.wired.is_some() && st.wifi.as_ref().is_some_and(|w| w.ssid.is_some()) && st.primary.is_some_and(|p| p != kind);
         let faint = |standby: bool, selected: bool| (standby && !selected).then_some(0.65);
@@ -5532,25 +5554,55 @@ impl Deskbar {
             let by = standing_by(Kind::Ethernet);
             let speed = w.speed.map(|s| format!(", {}", olo_system::network::speed_text(s))).unwrap_or_default();
             let mut tip_text = format!("{}{speed}", olo_kit::words::tr("Ethernet"));
-            if by {
+            let warning = st.network.iter().find(|w| w.slot == Some(Kind::Ethernet));
+            if let Some(warning) = warning {
+                tip_text.push_str(" · ");
+                tip_text.push_str(warning.label());
+            } else if by {
                 tip_text.push_str(" · ");
                 tip_text.push_str(&olo_kit::tr!("Standing By: {} Is in Use", olo_kit::words::tr("Wi-Fi")));
             }
-            let (r, h) = tray_item(&mut d, "ethernet", tip_text, Box::new(move |g, r, selected| g.with_element_opacity(faint(by, selected), |g| status::draw_ethernet(g, r, &theme::palette()))));
+            let flagged = warning.is_some();
+            let (r, h) = tray_item(
+                &mut d,
+                "ethernet",
+                tip_text,
+                Box::new(move |g, r, selected| {
+                    let p = theme::palette();
+                    g.with_element_opacity(faint(by, selected), |g| status::draw_ethernet(g, r, &p));
+                    if flagged {
+                        status::draw_link_warning(g, r, &p);
+                    }
+                }),
+            );
             d.hits.push(link_hit(h, r, Kind::Ethernet, &model, view));
         }
         if let Some(w) = st.wifi.clone() {
             let by = standing_by(Kind::Wifi);
             // (How strong, to the point, is in its menu, read as it
             // opens: here it would draw the bar again at every waver.)
-            let tip_text = match &w.ssid {
-                Some(s) if by => format!("{} · {}", style::one_line(s), olo_kit::tr!("Standing By: {} Is in Use", olo_kit::words::tr("Ethernet"))),
-                Some(s) => style::one_line(s).into_owned(),
-                None => olo_kit::words::tr("Not connected").into(),
+            let warning = st.network.iter().find(|w| w.slot == Some(Kind::Wifi));
+            let tip_text = match (&w.ssid, warning) {
+                (Some(s), Some(warning)) => format!("{} · {}", style::one_line(s), warning.label()),
+                (Some(s), None) if by => format!("{} · {}", style::one_line(s), olo_kit::tr!("Standing By: {} Is in Use", olo_kit::words::tr("Ethernet"))),
+                (Some(s), None) => style::one_line(s).into_owned(),
+                (None, Some(warning)) => warning.title(),
+                (None, None) => olo_kit::words::tr("Not connected").into(),
             };
             let bars = w.ssid.as_ref().map(|_| w.bars);
-            let (r, h) =
-                tray_item(&mut d, "wifi", tip_text, Box::new(move |g, r, selected| g.with_element_opacity(faint(by, selected), |g| status::draw_wifi(g, r, &theme::palette(), bars, selected))));
+            let flagged = warning.is_some();
+            let (r, h) = tray_item(
+                &mut d,
+                "wifi",
+                tip_text,
+                Box::new(move |g, r, selected| {
+                    let p = theme::palette();
+                    g.with_element_opacity(faint(by, selected), |g| status::draw_wifi(g, r, &p, bars, selected));
+                    if flagged {
+                        status::draw_link_warning(g, r, &p);
+                    }
+                }),
+            );
             d.hits.push(link_hit(h, r, Kind::Wifi, &model, view));
         }
         if let Some(vol) = st.volume {
@@ -8274,7 +8326,7 @@ mod tests {
                 speed: Some(600),
             };
             let links = Links { wifi: Some(Wifi { ssid: Some("Studio".into()), strength: 80 }), wifi_device: Some(adapter), ..Default::default() };
-            let menu = commands(&link_menu(Kind::Wifi, &links, |_| Some((1024, 2048))));
+            let menu = commands(&link_menu(Kind::Wifi, &links, &[], |_| Some((1024, 2048))));
             for label in ["WLAN: Studio", "Schnittstelle: wlan7", "Datenrate: 600 Mb/s", "Empfangen", "Gesendet"] {
                 assert!(menu.iter().any(|(s, _)| s.contains(label)), "Missing {label} in {menu:?}");
             }

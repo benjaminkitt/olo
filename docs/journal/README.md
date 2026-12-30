@@ -6,6 +6,78 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### Undo identifies the selected pair
+
+*13:31*
+
+The warning shows the names at the time of the repair. Doctor preserves later manual settings.
+
+![Undo identifies the selected pair](2026-12-30/133122-undo-identifies-the-selected-pair.png)
+
+### Fixed distinguishes two network repairs
+
+*13:31*
+
+These sample repairs share a timestamp. The adapter names identify each pair.
+
+![Fixed distinguishes two network repairs](2026-12-30/133122-fixed-distinguishes-two-network-repairs.png)
+
+### Renewing a lease is a separate choice
+
+*13:31*
+
+Reconnecting can interrupt transfers and remote sessions. Cancel leaves the connection alone.
+
+![Renewing a lease is a separate choice](2026-12-30/133122-renewing-a-lease-is-a-separate-choice.png)
+
+### The repair leaves both adapters enabled
+
+*13:31*
+
+Doctor names the two affected adapters before applying the ARP settings.
+
+![The repair leaves both adapters enabled](2026-12-30/133122-the-repair-leaves-both-adapters-enabled.png)
+
+### Doctor identifies the adapter that answered
+
+*13:31*
+
+On an isolated desktop, Doctor matched the address in the conflict report to Wi-Fi’s current address. Details shows both adapters, the event time and the proposed settings.
+
+![Doctor identifies the adapter that answered](2026-12-30/133121-doctor-identifies-the-adapter-that-answered.png)
+
+### Deskbar reports an address conflict once
+
+*13:31*
+
+The notice names the affected adapter. Changing the primary link to Wi-Fi and restarting Deskbar did not send it again.
+
+![Deskbar reports an address conflict once](2026-12-30/133121-deskbar-reports-an-address-conflict-once.png)
+
+### The Ethernet menu explains its warning
+
+*13:31*
+
+The sample dock has an IP address but no router. Open Doctor… selects this adapter’s finding.
+
+![The Ethernet menu explains its warning](2026-12-30/133121-the-ethernet-menu-explains-its-warning.png)
+
+### Network shows both Wi-Fi hardware addresses
+
+*13:31*
+
+Details separates the current address from the permanent one. IPv4 and IPv6 each show whether a default route is present.
+
+![Network shows both Wi-Fi hardware addresses](2026-12-30/133121-network-shows-both-wi-fi-hardware-addresses.png)
+
+### Wi-Fi carries traffic after Ethernet loses its route
+
+*13:31*
+
+Service Order keeps Ethernet first in the list. The checkmark follows the connection NetworkManager is using, and Open Doctor… leads to the address conflict.
+
+![Wi-Fi carries traffic after Ethernet loses its route](2026-12-30/133121-wi-fi-carries-traffic-after-ethernet-loses-its-r.png)
+
 ### Viewer describes a drawing in German
 
 *12:43*

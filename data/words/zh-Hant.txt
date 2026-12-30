@@ -13363,6 +13363,360 @@ Neither kind of Rex server is in use on {}. Start one of them:
 Network
 網路
 
+{} answered the address check
+{} 回應了位址檢查
+
+Address conflict
+位址衝突
+
+Affected address: {}
+衝突的位址：{}
+
+Another device is using the address assigned to {}. Reconnecting may get a different address.
+其他裝置正在使用指派給 {} 的位址。重新連線後可能會取得其他位址。
+
+Another device is using the address configured for {}. Check the static address with your network administrator.
+其他裝置正在使用為 {} 設定的位址。請向網路管理員確認固定位址。
+
+Apply each network change separately.
+請逐一套用網路變更。
+
+Change the ARP settings only for {} and {}? Doctor leaves both adapters enabled and saves these settings for future connections.
+只變更 {} 和 {} 的 ARP 設定嗎？Doctor 會讓兩張網路卡維持啟用，並儲存設定供日後連線時使用。
+
+Confirmed
+已確認
+
+Current MAC address: {}
+目前的 MAC 位址：{}
+
+DNS problem
+DNS 問題
+
+Diagnosis: {}
+診斷結果：{}
+
+Doctor can reconnect this adapter to request a DHCP lease. This can interrupt transfers and remote sessions.
+Doctor 可以重新連接這張網路卡以要求 DHCP 租約。傳輸和遠端工作階段可能會中斷。
+
+Doctor can start NetworkManager for this session.
+Doctor 可以為這個工作階段啟動 NetworkManager。
+
+Doctor couldn’t check this network problem. Click Check Again to retry.
+Doctor 無法檢查這個網路問題。請按一下「重新檢查」。
+
+Doctor couldn’t contact NetworkManager. Check which service manages this computer’s connections.
+Doctor 無法聯絡 NetworkManager。請確認哪個服務在管理這台電腦的網路連線。
+
+Doctor couldn’t verify the connection after requesting a new lease.
+要求新租約後，Doctor 無法驗證連線。
+
+Doctor made the change but couldn’t update the Undo history.
+Doctor 已套用變更，但無法更新復原記錄。
+
+Doctor removed its ARP rule and kept later changes.
+Doctor 已移除自己新增的 ARP 規則，並保留後續變更。
+
+Doctor started NetworkManager but couldn’t verify its status.
+Doctor 已啟動 NetworkManager，但無法確認服務狀態。
+
+Doctor stopped NetworkManager.
+Doctor 已停止 NetworkManager。
+
+Doctor will set arp_ignore to 1 and arp_announce to 2 on these two adapters. It keeps stricter settings and leaves address conflict detection on.
+Doctor 會在兩張網路卡上將 arp_ignore 設為 1，將 arp_announce 設為 2。較嚴格的設定會保留，位址衝突偵測也會維持啟用。
+
+Ethernet is interfering with Wi-Fi
+Ethernet 干擾了 Wi-Fi
+
+Fix…
+修復…
+
+IP addresses: {}
+IP 位址：{}
+
+Likely
+很可能
+
+Limited connectivity
+連線受限
+
+Name lookups failed on {}. Check the DNS settings for this connection.
+{} 上的名稱解析失敗。請檢查此連線的 DNS 設定。
+
+NetworkManager event: {}
+NetworkManager 事件：{}
+
+NetworkManager is running.
+NetworkManager 正在執行。
+
+NetworkManager is unavailable
+無法使用 NetworkManager
+
+NetworkManager reported an address conflict on {}. Doctor couldn’t identify the other device.
+NetworkManager 回報 {} 發生位址衝突。Doctor 無法辨識另一台裝置。
+
+NetworkManager reports limited internet access on {}.
+NetworkManager 回報 {} 的網際網路存取受限。
+
+No IP address
+無 IP 位址
+
+No default route
+無預設路由
+
+Olo couldn’t restore every network setting. Check the adapters before trying again.
+Olo 未能還原所有網路設定。請檢查網路卡後再試一次。
+
+Olo couldn’t verify the network repair files. Check them before trying again.
+Olo 無法驗證網路修復檔案。請檢查這些檔案後再試一次。
+
+Permanent MAC address: {}
+永久 MAC 位址：{}
+
+Reconnect {} to request a new DHCP lease? This can interrupt transfers and disconnect remote sessions.
+重新連接 {} 以要求新的 DHCP 租約嗎？這可能會中斷傳輸，並切斷遠端工作階段的連線。
+
+Reconnect…
+重新連線…
+
+Renewing the connection
+正在更新連線
+
+Repeated connection loss
+連線反覆中斷
+
+Restore the previous ARP settings? Doctor will leave later changes alone.
+還原先前的 ARP 設定嗎？Doctor 會保留之後的變更。
+
+Restoring the adapters’ previous ARP settings
+正在還原網路卡先前的 ARP 設定
+
+Route priority: {}
+路由優先順序：{}
+
+Router: {}
+路由器：{}
+
+Start NetworkManager? It may activate network connections automatically.
+啟動 NetworkManager 嗎？此服務可能會自動啟用網路連線。
+
+Start NetworkManager…
+啟動 NetworkManager…
+
+Starting NetworkManager
+正在啟動 NetworkManager
+
+Stop NetworkManager? This can interrupt transfers and disconnect remote sessions.
+停止 NetworkManager 嗎？這可能會中斷傳輸，並切斷遠端工作階段的連線。
+
+Stopping NetworkManager
+正在停止 NetworkManager
+
+The ARP settings are in effect. Doctor couldn’t verify the connection.
+ARP 設定已生效。Doctor 無法驗證連線。
+
+The ARP settings are in effect. The connection has recovered.
+ARP 設定已生效。連線已恢復。
+
+The ARP settings are in effect. The connection hasn’t recovered yet.
+ARP 設定已生效。連線尚未恢復。
+
+The adapters or their settings changed. Check the network again.
+網路卡或其設定已變更。請重新檢查網路。
+
+The connection has recovered.
+連線已恢復。
+
+The connection isn’t ready yet. Click Check Again to see if it has recovered.
+連線尚未就緒。請按一下「重新檢查」，看看連線是否已恢復。
+
+The network administrator has already set these options. Review them before making changes.
+網路管理員已設定這些選項。請先檢查再變更。
+
+The network changed. Click Check Again before trying this repair.
+網路已變更。請先按一下「重新檢查」，再嘗試修復。
+
+The network repair was canceled.
+已取消網路修復。
+
+This computer uses NetworkManager, but the service isn’t running.
+這台電腦使用 NetworkManager，但該服務未執行。
+
+This network problem is no longer listed.
+這個網路問題已不在清單中。
+
+Two adapters are answering for one address
+兩張網路卡都在回應同一個位址的要求
+
+Uncertain
+不確定
+
+Undo restores only ARP settings that still match Doctor’s changes.
+「復原」只會還原 Doctor 變更後未再修改的 ARP 設定。
+
+Undo stops NetworkManager only if this is still the service Doctor started.
+只有當 NetworkManager 仍是 Doctor 啟動的執行個體時，「復原」才會停止該服務。
+
+Updating the two adapters’ ARP settings
+正在更新兩張網路卡的 ARP 設定
+
+Wi-Fi is interfering with Ethernet
+Wi-Fi 干擾了 Ethernet
+
+{} answered an address check for {}. This can prevent {} from reaching its router.
+{} 回應了對 {} 的位址檢查。這可能導致 {} 無法連上路由器。
+
+{} didn’t receive an address from the DHCP server.
+{} 未從 DHCP 伺服器收到位址。
+
+{} has lost its default route several times.
+{} 多次失去預設路由。
+
+{} has no default route. Check the router address and routes for this connection.
+{} 沒有預設路由。請檢查此連線的路由器位址和路由。
+
+{} has no usable IP address. Check its connection settings.
+{} 沒有可用的 IP 位址。請檢查連線設定。
+
+{} interface: {}
+{} 介面：{}
+
+{} lost its default route several times. The route is back now.
+{} 曾多次失去預設路由。路由已恢復。
+
+{} received a DHCP lease but has no default route to the router.
+{} 取得了 DHCP 租約，但沒有通往路由器的預設路由。
+
+Olo prefers services in the order shown. The checkmark shows which service is in use.
+Olo 會按清單順序優先使用網路服務。勾號表示使用中的服務。
+
+Open Doctor…
+開啟 Doctor…
+
+Olo Doctor couldn’t open.
+無法開啟 Olo Doctor。
+
+Available as a fallback
+可作為備用連線
+
+{} answered requests for the IP address of {}.
+{} 回應了針對 {} 的 IP 位址發出的要求。
+
+Another device is using the IP address of {}.
+其他裝置正在使用 {} 的 IP 位址。
+
+NetworkManager reported an address conflict on {}.
+NetworkManager 回報 {} 發生位址衝突。
+
+{} didn’t get an IP address.
+{} 未取得 IP 位址。
+
+{} got an address from DHCP but has no default route.
+{} 透過 DHCP 取得了位址，但沒有預設路由。
+
+{} has no default route.
+{} 沒有預設路由。
+
+Check the DNS settings for {}.
+請檢查 {} 的 DNS 設定。
+
+{} has repeatedly lost its default route.
+{} 反覆失去預設路由。
+
+{} has limited internet access.
+{} 的網際網路存取受限。
+
+Current MAC address:
+目前的 MAC 位址：
+
+Permanent MAC address:
+永久 MAC 位址：
+
+Address assignment:
+位址指派：
+
+Lease expires:
+租約到期時間：
+
+Internet access:
+網際網路存取：
+
+Default route:
+預設路由：
+
+Route priority:
+路由優先順序：
+
+IPv4
+IPv4
+
+IPv6
+IPv6
+
+Another adapter on this computer answered for this IP address.
+這台電腦的另一張網路卡回應了針對此 IP 位址的要求。
+
+Another device is using this IP address.
+其他裝置正在使用此 IP 位址。
+
+The adapter received an IP address but no default route.
+網路卡取得了 IP 位址，但沒有預設路由。
+
+Doctor can reconnect this adapter to request a new address.
+Doctor 可以重新連接這張網路卡以要求新位址。
+
+Doctor can help you start NetworkManager.
+Doctor 可以協助你啟動 NetworkManager。
+
+Invalid network finding.
+網路檢查結果無效。
+
+The connection or its diagnosis changed. Check Network again.
+連線或診斷結果已變更。請重新檢查「網路」。
+
+The network changed. Check it again before continuing.
+網路已變更。請重新檢查後再繼續。
+
+NetworkManager did not confirm the change.
+NetworkManager 未確認變更。
+
+NetworkManager did not renew this connection.
+NetworkManager 未更新這個連線。
+
+NetworkManager did not confirm the connection in time. Check Network again.
+NetworkManager 未及時確認連線。請重新檢查「網路」。
+
+Doctor stopped waiting. NetworkManager may still finish connecting.
+Doctor 已停止等待。NetworkManager 仍有可能完成連線。
+
+NetworkManager started but did not respond. Doctor stopped it again.
+NetworkManager 啟動後沒有回應。Doctor 已將其停止。
+
+NetworkManager did not respond. Check the service before continuing.
+NetworkManager 沒有回應。請檢查服務後再繼續。
+
+Started NetworkManager
+已啟動 NetworkManager
+
+Updated the adapters’ ARP settings
+已更新網路卡的 ARP 設定
+
+The Ethernet adapter or its connection changed.
+Ethernet 網路卡或其連線已變更。
+
+Adapters at the time of repair: {} and {}
+修復時的網路卡：{} 和 {}
+
+Updated ARP settings for {} and {}
+已更新 {} 和 {} 的 ARP 設定
+
+The DHCP lease lists a router. The route may be disappearing while the connection stays active.
+DHCP 租約中列出了路由器。連線仍在運作時，路由可能會消失。
+
+Olo is using {}. {} has no default route.
+Olo 正在使用 {}。{} 沒有預設路由。
+
 Network name
 網路名稱
 

@@ -13363,6 +13363,360 @@ Neither kind of Rex server is in use on {}. Start one of them:
 Network
 网络
 
+{} answered the address check
+{} 响应了地址检查
+
+Address conflict
+地址冲突
+
+Affected address: {}
+冲突地址：{}
+
+Another device is using the address assigned to {}. Reconnecting may get a different address.
+其他设备正在使用分配给 {} 的地址。重新连接后可能会获得其他地址。
+
+Another device is using the address configured for {}. Check the static address with your network administrator.
+其他设备正在使用为 {} 配置的地址。请向网络管理员核实静态地址。
+
+Apply each network change separately.
+请逐项应用网络更改。
+
+Change the ARP settings only for {} and {}? Doctor leaves both adapters enabled and saves these settings for future connections.
+只更改 {} 和 {} 的 ARP 设置吗？Doctor 会让两个适配器保持启用，并保存设置供以后连接时使用。
+
+Confirmed
+已确认
+
+Current MAC address: {}
+当前 MAC 地址：{}
+
+DNS problem
+DNS 问题
+
+Diagnosis: {}
+诊断结果：{}
+
+Doctor can reconnect this adapter to request a DHCP lease. This can interrupt transfers and remote sessions.
+Doctor 可以重新连接此适配器以请求 DHCP 租约。这可能会中断传输和远程会话。
+
+Doctor can start NetworkManager for this session.
+Doctor 可以为本次会话启动 NetworkManager。
+
+Doctor couldn’t check this network problem. Click Check Again to retry.
+Doctor 无法检查此网络问题。请点击“重新检查”。
+
+Doctor couldn’t contact NetworkManager. Check which service manages this computer’s connections.
+Doctor 无法联系 NetworkManager。请检查哪个服务在管理这台电脑的网络连接。
+
+Doctor couldn’t verify the connection after requesting a new lease.
+请求新租约后，Doctor 无法验证连接。
+
+Doctor made the change but couldn’t update the Undo history.
+Doctor 已应用更改，但无法更新撤销记录。
+
+Doctor removed its ARP rule and kept later changes.
+Doctor 已移除自己添加的 ARP 规则，并保留了后续更改。
+
+Doctor started NetworkManager but couldn’t verify its status.
+Doctor 已启动 NetworkManager，但无法确认服务状态。
+
+Doctor stopped NetworkManager.
+Doctor 已停止 NetworkManager。
+
+Doctor will set arp_ignore to 1 and arp_announce to 2 on these two adapters. It keeps stricter settings and leaves address conflict detection on.
+Doctor 会在两个适配器上将 arp_ignore 设为 1，将 arp_announce 设为 2。会保留更严格的设置，并继续检测地址冲突。
+
+Ethernet is interfering with Wi-Fi
+Ethernet 干扰了 Wi-Fi
+
+Fix…
+修复…
+
+IP addresses: {}
+IP 地址：{}
+
+Likely
+很可能
+
+Limited connectivity
+连接受限
+
+Name lookups failed on {}. Check the DNS settings for this connection.
+{} 上的名称解析失败。请检查此连接的 DNS 设置。
+
+NetworkManager event: {}
+NetworkManager 事件：{}
+
+NetworkManager is running.
+NetworkManager 正在运行。
+
+NetworkManager is unavailable
+NetworkManager 不可用
+
+NetworkManager reported an address conflict on {}. Doctor couldn’t identify the other device.
+NetworkManager 报告 {} 上存在地址冲突。Doctor 无法识别另一台设备。
+
+NetworkManager reports limited internet access on {}.
+NetworkManager 报告 {} 的互联网访问受限。
+
+No IP address
+无 IP 地址
+
+No default route
+无默认路由
+
+Olo couldn’t restore every network setting. Check the adapters before trying again.
+Olo 未能恢复所有网络设置。请检查适配器后重试。
+
+Olo couldn’t verify the network repair files. Check them before trying again.
+Olo 无法验证网络修复文件。请检查这些文件后重试。
+
+Permanent MAC address: {}
+永久 MAC 地址：{}
+
+Reconnect {} to request a new DHCP lease? This can interrupt transfers and disconnect remote sessions.
+重新连接 {} 以请求新的 DHCP 租约吗？这可能会中断传输并断开远程会话。
+
+Reconnect…
+重新连接…
+
+Renewing the connection
+正在续订连接
+
+Repeated connection loss
+连接反复中断
+
+Restore the previous ARP settings? Doctor will leave later changes alone.
+恢复之前的 ARP 设置吗？Doctor 会保留后续更改。
+
+Restoring the adapters’ previous ARP settings
+正在恢复适配器之前的 ARP 设置
+
+Route priority: {}
+路由优先级：{}
+
+Router: {}
+路由器：{}
+
+Start NetworkManager? It may activate network connections automatically.
+启动 NetworkManager 吗？它可能会自动启用网络连接。
+
+Start NetworkManager…
+启动 NetworkManager…
+
+Starting NetworkManager
+正在启动 NetworkManager
+
+Stop NetworkManager? This can interrupt transfers and disconnect remote sessions.
+停止 NetworkManager 吗？这可能会中断传输并断开远程会话。
+
+Stopping NetworkManager
+正在停止 NetworkManager
+
+The ARP settings are in effect. Doctor couldn’t verify the connection.
+ARP 设置已生效。Doctor 无法验证连接。
+
+The ARP settings are in effect. The connection has recovered.
+ARP 设置已生效。连接已恢复。
+
+The ARP settings are in effect. The connection hasn’t recovered yet.
+ARP 设置已生效。连接尚未恢复。
+
+The adapters or their settings changed. Check the network again.
+适配器或其设置已更改。请重新检查网络。
+
+The connection has recovered.
+连接已恢复。
+
+The connection isn’t ready yet. Click Check Again to see if it has recovered.
+连接尚未就绪。请点击“重新检查”，查看连接是否已恢复。
+
+The network administrator has already set these options. Review them before making changes.
+网络管理员已设置这些选项。请先检查再更改。
+
+The network changed. Click Check Again before trying this repair.
+网络已更改。请先点击“重新检查”，再尝试修复。
+
+The network repair was canceled.
+已取消网络修复。
+
+This computer uses NetworkManager, but the service isn’t running.
+这台电脑使用 NetworkManager，但该服务未运行。
+
+This network problem is no longer listed.
+列表中已没有此网络问题。
+
+Two adapters are answering for one address
+两个适配器在响应同一地址的请求
+
+Uncertain
+不确定
+
+Undo restores only ARP settings that still match Doctor’s changes.
+“撤销”只会恢复 Doctor 更改后未再修改的 ARP 设置。
+
+Undo stops NetworkManager only if this is still the service Doctor started.
+只有当前运行的 NetworkManager 仍是 Doctor 启动的实例时，“撤销”才会停止该服务。
+
+Updating the two adapters’ ARP settings
+正在更新两个适配器的 ARP 设置
+
+Wi-Fi is interfering with Ethernet
+Wi-Fi 干扰了 Ethernet
+
+{} answered an address check for {}. This can prevent {} from reaching its router.
+{} 响应了对 {} 的地址检查。这可能导致 {} 无法连接到路由器。
+
+{} didn’t receive an address from the DHCP server.
+{} 未从 DHCP 服务器收到地址。
+
+{} has lost its default route several times.
+{} 多次丢失默认路由。
+
+{} has no default route. Check the router address and routes for this connection.
+{} 没有默认路由。请检查此连接的路由器地址和路由。
+
+{} has no usable IP address. Check its connection settings.
+{} 没有可用的 IP 地址。请检查其连接设置。
+
+{} interface: {}
+{} 接口：{}
+
+{} lost its default route several times. The route is back now.
+{} 曾多次丢失默认路由。路由现已恢复。
+
+{} received a DHCP lease but has no default route to the router.
+{} 获得了 DHCP 租约，但没有通往路由器的默认路由。
+
+Olo prefers services in the order shown. The checkmark shows which service is in use.
+Olo 按照列表顺序优先使用网络服务。勾号表示正在使用的服务。
+
+Open Doctor…
+打开 Doctor…
+
+Olo Doctor couldn’t open.
+无法打开 Olo Doctor。
+
+Available as a fallback
+可用作备用连接
+
+{} answered requests for the IP address of {}.
+{} 响应了对 {} 的 IP 地址的请求。
+
+Another device is using the IP address of {}.
+其他设备正在使用 {} 的 IP 地址。
+
+NetworkManager reported an address conflict on {}.
+NetworkManager 报告 {} 上存在地址冲突。
+
+{} didn’t get an IP address.
+{} 未获得 IP 地址。
+
+{} got an address from DHCP but has no default route.
+{} 通过 DHCP 获得了地址，但没有默认路由。
+
+{} has no default route.
+{} 没有默认路由。
+
+Check the DNS settings for {}.
+请检查 {} 的 DNS 设置。
+
+{} has repeatedly lost its default route.
+{} 反复丢失默认路由。
+
+{} has limited internet access.
+{} 的互联网访问受限。
+
+Current MAC address:
+当前 MAC 地址：
+
+Permanent MAC address:
+永久 MAC 地址：
+
+Address assignment:
+地址分配：
+
+Lease expires:
+租约到期时间：
+
+Internet access:
+互联网访问：
+
+Default route:
+默认路由：
+
+Route priority:
+路由优先级：
+
+IPv4
+IPv4
+
+IPv6
+IPv6
+
+Another adapter on this computer answered for this IP address.
+这台电脑上的另一个适配器响应了对此 IP 地址的请求。
+
+Another device is using this IP address.
+其他设备正在使用此 IP 地址。
+
+The adapter received an IP address but no default route.
+适配器获得了 IP 地址，但没有默认路由。
+
+Doctor can reconnect this adapter to request a new address.
+Doctor 可以重新连接此适配器以请求新地址。
+
+Doctor can help you start NetworkManager.
+Doctor 可以帮助你启动 NetworkManager。
+
+Invalid network finding.
+网络检查结果无效。
+
+The connection or its diagnosis changed. Check Network again.
+连接或诊断结果已更改。请重新检查“网络”。
+
+The network changed. Check it again before continuing.
+网络已更改。请重新检查后再继续。
+
+NetworkManager did not confirm the change.
+NetworkManager 未确认更改。
+
+NetworkManager did not renew this connection.
+NetworkManager 未续订此连接。
+
+NetworkManager did not confirm the connection in time. Check Network again.
+NetworkManager 未及时确认连接。请重新检查“网络”。
+
+Doctor stopped waiting. NetworkManager may still finish connecting.
+Doctor 已停止等待。NetworkManager 仍有可能完成连接。
+
+NetworkManager started but did not respond. Doctor stopped it again.
+NetworkManager 启动后没有响应。Doctor 已将其停止。
+
+NetworkManager did not respond. Check the service before continuing.
+NetworkManager 没有响应。请检查服务后再继续。
+
+Started NetworkManager
+已启动 NetworkManager
+
+Updated the adapters’ ARP settings
+已更新适配器的 ARP 设置
+
+The Ethernet adapter or its connection changed.
+Ethernet 适配器或其连接已更改。
+
+Adapters at the time of repair: {} and {}
+修复时的适配器：{} 和 {}
+
+Updated ARP settings for {} and {}
+已更新 {} 和 {} 的 ARP 设置
+
+The DHCP lease lists a router. The route may be disappearing while the connection stays active.
+DHCP 租约中列出了路由器。连接仍处于活动状态时，路由可能会消失。
+
+Olo is using {}. {} has no default route.
+Olo 正在使用 {}。{} 没有默认路由。
+
 Network name
 网络名称
 

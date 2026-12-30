@@ -1048,6 +1048,23 @@ old time between showing the submitted text and reading the stored copy.
   the sidebar, which the tiled lint found as ten errors that weren't
   the item's. Build the app and the daemon in the tree before a lint.
 
+### Test a dock handoff on an isolated bus (2026-12-30)
+
+Use `jato dev test -p olo-system --test nm_diagnostics`. Each case
+runs its own NetworkManager fixture and bus. The fixture needs both
+`OLO_NET_ROOT` and `OLO_NM_BUS` to supply sysfs and journal data. It can
+change the primary connection while both adapters stay active. Check the
+D-Bus owner, active connection and device. A gateway can stay visible
+after the default route disappears.
+
+Renewal acceptance is separate from recovery. In the test, an IPv6
+route remained usable while the IPv4 lease failed. Check that the
+requested family has a route again. Use a disposable offline guest for
+the installed rule and Undo. On Fedora, running the helper directly
+succeeded while NetworkManager's dispatcher was denied a directory
+metadata read. Keep this repair on the udev device event and check a
+real reconnect on that same device in the guest.
+
 ### "Still on the screen" is not "not done": press once, then wait
 
 Three places in the agents service and one in the retired helper launcher pressed

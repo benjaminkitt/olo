@@ -13225,7 +13225,10 @@ lint at a time).
     secrets kept) and `Reapply`s the link, so it changes without
     disconnecting. NetworkManager lets wheel users on
     the console change system connections themselves; for anyone else it
-    goes through the root helper.
+    goes through the root helper. A wired edit follows the saved profile
+    UUID and the adapter's permanent address. After an administrator
+    prompt, the helper checks both again. A replacement dock can inherit
+    the name and D-Bus path without inheriting the pending edit.
   - **VPN** (`vpn.rs`): the VPNs saved (WireGuard, and NetworkManager's
     plugins': OpenVPN, IPsec…; `nm::vpns`), each Connected or not,
     Connect / Disconnect, Remove (asked first: its keys go with it), and
@@ -13234,9 +13237,12 @@ lint at a time).
     addresses by family, DNS servers and search domains, the DNS asked
     first and alone while it's up, `dns-priority` -50, so a full tunnel's
     names don't leak; unit-tested) and saved (`AddConnection`).
-  - **Service Order** (`order.rs`), as a Mac's Set Service Order: Ethernet
-    and Wi-Fi in the order traffic prefers them, the one in use checked,
-    Move Up / Move Down, Restore Order, Apply.
+  - **Service Order** (`order.rs`) lists Ethernet and Wi-Fi in preference
+    order. Move Up, Move Down and Restore Order edit the list until Apply.
+    The checkmark follows NetworkManager's primary device, even during
+    an edit. It stays blank if the device is unknown or absent from the
+    list. When the preferred service loses its route, check the status
+    below the list. Open Doctor… opens that finding.
   - **DNS** (`dns.rs`): servers and search domains for every link, a menu
     of public resolvers (Cloudflare, Google, Quad9, with their IPv6
     addresses) to start from, and what each link asks now.
@@ -13249,8 +13255,11 @@ lint at a time).
     delay, jitter and loss, a menu of networks to start from (Edge, 3G,
     LTE, DSL, Busy Wi-Fi, Very Bad Network, Offline), Turn On / Apply and
     Turn Off, and how it's shaped now (read back from the kernel).
-  - **Details**: each interface's addresses, router, DNS, hardware
-    address and speed.
+  - **Details** identifies the interface and shows its speed and current
+    hardware address. A different permanent address gets a separate row.
+    Check IPv4 and IPv6 separately for the assignment method, addresses,
+    router, DNS servers, internet access, default route and route priority.
+    An absolute DHCP lease expiration appears in local time.
 
   What needs root goes through **`olo-net-admin`** (crates/system,
   `admin.rs` in the panel): started through pkexec (Olo's polkit agent
@@ -14254,10 +14263,9 @@ four).
 
 The links: Ethernet (a port, `status::draw_ethernet`, its notch and
 contacts centered in device pixels at every scale) while a wired link is
-connected, Wi-Fi while there's an adapter. With both connected, the one
-not carrying the traffic (NetworkManager's primary connection, where
-the default route goes) is drawn faint (`with_element_opacity`), its
-tooltip saying it stands by. Either mouse button opens the link's
+connected, Wi-Fi while there's an adapter. With both connected, the
+primary link keeps its full color. The other appears dimmer
+(`with_element_opacity`). Either mouse button opens the link's
 menu (`link_menu`). It names the network and says whether it carries
 Internet traffic. The menu shows the signal and rate for Wi-Fi,
 the speed for Ethernet, the IP address, router, DNS servers,
@@ -14266,6 +14274,13 @@ byte counts through `network::traffic` as it opens. Network
 Preferences… comes last. The addresses and rates aren't in `Status` (the
 tray doesn't draw them, and a rate changes every few seconds): the
 watch keeps them aside (`status::links`) for the menu to read.
+
+A confirmed problem can add a mark and Open Doctor… to the affected
+link. Deskbar announces an available repair once per incident. It keeps
+the last 64 incident IDs in the session's runtime directory. Switching
+the primary service or restarting Deskbar does not repeat the notice.
+Ignoring the finding removes the warning. A captive portal keeps its
+sign-in action. See [Finding a lost connection](#finding-a-lost-connection).
 
 Bluetooth's rune (`status::draw_bluetooth`) shows while there's an
 adapter: dim while it's off or its hardware doesn't answer, with a dot
@@ -28018,6 +28033,74 @@ suggestion or something critical and any of them can be put on the
 ignored list"), and fixes or applies each with a button: each finding's
 own, or one for all that's checked (one password for everything that
 needs root).
+
+### Finding a lost connection
+
+Open Network in Preferences to compare the checkmark with the saved
+Service Order. For example, Ethernet may still have an address while
+Wi-Fi carries the traffic. Open Doctor… selects the corresponding
+finding. Its details show the time, adapters, addresses and evidence.
+If the connection recovered before Doctor opened, check the new report
+before doing anything. A repeated loss that has stopped is advice.
+
+Doctor, Preferences and Deskbar share `olo_system::network::health`.
+The worker reads NetworkManager's primary active connection, the device
+that owns it and each family's routes and connectivity. It follows D-Bus
+signals and reads recent NetworkManager events on demand. No step tests
+a DNS server or sends traffic to diagnose a connection. A failed name
+lookup on one connection does not establish which DNS server failed.
+Split DNS, VPNs, custom routing, a captive portal or missing observations
+can rule out a diagnosis or an automatic fix.
+
+NetworkManager may omit route changes from its journal. When a preferred
+DHCP connection loses and regains its default route on the same activation,
+Olo also records the times in `olo-state/network-route-losses` under
+`$XDG_RUNTIME_DIR`. It keeps up to 48 intervals for the last day of this
+boot, keyed by a digest of the boot, saved connection and adapter. Doctor
+shows up to six times. These records cannot authorize a repair.
+
+### Repairing the connection
+
+Two adapters on the same network are normal. Doctor needs an address
+conflict on this connection and evidence that a second local adapter
+answered with its current address. The factory address alone cannot
+identify a Wi-Fi adapter using a randomized address. A missing route,
+a duplicate address on another computer or an uncertain answer does
+not qualify. The helper repeats the diagnosis at confirmation.
+
+For a confirmed pair, Doctor sets `arp_ignore` to 1 and `arp_announce`
+to 2 on the affected IPv4 interfaces where needed. It checks the effective
+values, including `conf/all`. It leaves global defaults, address conflict
+detection and custom settings alone. Doctor installs a copy of its helper
+under `/usr/local/libexec` and a udev rule for device creation and
+renaming. The controls belong to the interface and stay in place when
+NetworkManager reconnects it. A device event must match the rule and
+the hardware. A different dock can reuse the interface name without
+inheriting the rule.
+
+Fixed lists the affected interfaces and the time. Undo checks the saved
+repair, the installed files, the current devices and any later settings.
+It removes Doctor's rule even when the dock is unplugged. If an attached
+adapter cannot be identified, keep the entry and try again when its
+identity is available. Doctor rolls back partial changes on error.
+
+Doctor checks the routes separately. A reconnect to obtain a DHCP lease
+can interrupt a transfer or end a remote session. Doctor asks first. If
+NetworkManager itself is unavailable, Doctor offers to start it only when
+the service is enabled and the system has no competing manager. Undo
+checks that the same service instance is running before it offers to stop it.
+
+For scripts, `olo-doctor --report` returns the findings and their IDs.
+When Doctor checked the network, the JSON `network` array contains the
+evidence for each network finding. Match on `id`. The `current` field
+distinguishes an outage from history. `times_ms` gives event times in
+milliseconds since the Unix epoch. The affected adapter is `local`.
+For a confirmed local conflict, `peer` identifies the responder.
+
+`olo-doctor --network ID` opens one finding. `olo-doctor --fix ID` acts on
+it after a fresh check. A renewal needs `--confirm-reconnect`. Stopping the
+service during Undo needs `--confirm-disconnect`. Network changes are
+excluded from batch fixes. `olo-doctor --network --help` lists these commands.
 
 ### OpenSSH preferences and repairs
 

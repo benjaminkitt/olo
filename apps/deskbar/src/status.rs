@@ -169,6 +169,7 @@ pub struct Status {
     pub primary: Option<olo_system::network::Kind>,
     /// A network that wants its sign-in page first (a captive portal).
     pub portal: Option<olo_system::network::Portal>,
+    pub network: crate::network::Warnings,
     pub volume: Option<Volume>,
     /// Every output and input, for the speaker's menu.
     pub sound: Option<audio::Devices>,
@@ -602,13 +603,19 @@ type Shared<F> = Mutex<(Status, Option<Status>, F)>;
 /// The links as NetworkManager last said, with their addresses and rates,
 /// for their menus: kept out of [`Status`], since a Wi-Fi rate changes
 /// every few seconds and the tray doesn't draw it.
-fn links_cell() -> &'static Mutex<olo_system::network::Links> {
-    static LINKS: OnceLock<Mutex<olo_system::network::Links>> = OnceLock::new();
+type TrayLinks = (olo_system::network::Links, crate::network::Warnings);
+
+fn links_cell() -> &'static Mutex<TrayLinks> {
+    static LINKS: OnceLock<Mutex<TrayLinks>> = OnceLock::new();
     LINKS.get_or_init(Default::default)
 }
 
-pub fn links() -> olo_system::network::Links {
+pub fn links() -> TrayLinks {
     links_cell().lock().unwrap().clone()
+}
+
+pub fn warnings() -> crate::network::Warnings {
+    links_cell().lock().unwrap().1.clone()
 }
 
 /// Read the status file before taking the tray lock. A read error leaves
@@ -657,6 +664,7 @@ impl Status {
             bluetooth,
             primary,
             portal,
+            network,
             volume,
             sound,
             upgrade,
@@ -715,11 +723,26 @@ fn watch_status(send: impl Fn(Status) + Send + 'static) {
     let on_bluetooth = shared.clone();
     watch_bluetooth(move |b| publish(&on_bluetooth, |s| s.bluetooth = b));
     let on_links = shared.clone();
-    if let Err(e) = olo_system::network::watch_links(move |l| {
+    // A Doctor preference and a link change can arrive together.
+    // Serialize the worker reads without holding either tray lock.
+    let network = Mutex::new(crate::network::Watch::default());
+    let update_links = Arc::new(move |next: Option<olo_system::network::Links>| {
+        let mut network = network.lock().unwrap();
+        let recheck = next.is_none();
+        let l = next.unwrap_or_else(|| links_cell().lock().unwrap().0.clone());
+        let warnings = network.read(&l, recheck, olo_system::network::health::ignored);
         let wifi = l.wifi.as_ref().map(|w| (w.ssid.clone(), w.strength));
         let wired = l.wired.as_ref().map(|d| Wired { speed: d.speed });
         let (primary, portal) = (l.primary, l.portal.clone());
-        *links_cell().lock().unwrap() = l;
+        let changed = {
+            let mut links = links_cell().lock().unwrap();
+            let changed = links.1 != warnings;
+            *links = (l, warnings.clone());
+            changed
+        };
+        if changed {
+            network.announce();
+        }
         publish(&on_links, |s| {
             s.wifi = wifi.map(|(ssid, strength)| {
                 // (Of the same network: another's starts afresh.)
@@ -729,9 +752,20 @@ fn watch_status(send: impl Fn(Status) + Send + 'static) {
             s.wired = wired;
             s.primary = primary;
             s.portal = portal;
+            s.network = warnings;
         });
-    }) {
-        tracing::debug!("NetworkManager: {e}");
+    });
+    // NetworkManager can claim its bus name before its devices answer.
+    // Waiting for it must not delay the other tray services.
+    let network_changed = update_links.clone();
+    let follow = move || {
+        let failed = |e: &zbus::Error| tracing::debug!("NetworkManager: {e}");
+        if let Err(e) = olo_system::network::follow_links(move |l| network_changed(Some(l)), std::thread::sleep, failed) {
+            tracing::debug!("NetworkManager: {e}");
+        }
+    };
+    if let Err(e) = std::thread::Builder::new().name("deskbar-links".into()).spawn(follow) {
+        tracing::warn!("couldn't follow network changes: {e}");
     }
     let (notes, screens, upgrades, sharing) = (NotificationState::path(), olo_kit::moving::screens_dir(), upgrade_path(), olo_protocol::SharingState::path());
     // On a fresh login, watch the inventory itself from the first screen.
@@ -848,7 +882,8 @@ fn watch_status(send: impl Fn(Status) + Send + 'static) {
     let on_change = read.clone();
     // Agent Screens follow the services that run in the real session
     // across logins. DiskBackup follows its own visibility setting.
-    let mut followed = vec![notes, screens, upgrades, sharing, perf, voice, recording, backup_settings.clone(), airplay, paired];
+    let ignore = olo_system::network::health::ignore_path();
+    let mut followed = vec![ignore.clone(), notes, screens, upgrades, sharing, perf, voice, recording, backup_settings.clone(), airplay, paired];
     let service_change = read.clone();
     let services = watch_services(vec![(supervising, installed), (pods, true), (phone, true), (doctor, true), (remote, here)], live, move |paths| service_change(paths));
     let backup_following = Arc::new(Mutex::new(backup_shown_by(&olo_protocol::diskbackup::Settings::load())));
@@ -856,7 +891,11 @@ fn watch_status(send: impl Fn(Status) + Send + 'static) {
     followed.extend(backup_followed.then_some(backup_state));
     let kept: Arc<OnceLock<olo_kit::watch::Watch>> = Arc::new(OnceLock::new());
     let (again, following) = (kept.clone(), backup_following.clone());
+    let ignored = update_links.clone();
     let watch = olo_kit::watch::watch(followed, move |changed| {
+        if changed.contains(&ignore) {
+            ignored(None);
+        }
         if changed.contains(&backup_settings)
             && let Some(w) = again.get()
         {
@@ -874,6 +913,7 @@ fn watch_status(send: impl Fn(Status) + Send + 'static) {
     }
     std::mem::forget((kept, services));
     // Read after subscribing so the first change cannot slip past us.
+    update_links(None);
     read(&[]);
     // A screen whose session ended without a word (killed) leaves its
     // file behind: looked at now and then while there are any.
@@ -1189,6 +1229,12 @@ pub fn draw_bluetooth(g: &mut Painter, r: Bounds<Pixels>, p: &Palette, on: bool,
             disc(g, (x, cy), 1.25, if connected { ink(p) } else { dim(p, selected) });
         }
     }
+}
+
+/// Keep the warning legible even on the secondary link.
+pub fn draw_link_warning(g: &mut Painter, r: Bounds<Pixels>, p: &Palette) {
+    let amber = olo_kit::widgets::WARNING_AMBER;
+    style::corner_count(g, r.right() + px(3.0), r.top() - px(1.5), "!", c(amber), style::ink_on(amber), c(p.panel_background));
 }
 
 /// An Ethernet port, as on the machine's side: its opening in a hairline

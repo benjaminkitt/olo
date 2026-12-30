@@ -4452,6 +4452,124 @@ Needs {} with room to spare; {} free. Without /var/tmp it fits.
 Neither curl nor wget was found on the target host, and no matching-architecture local olo-armadad binary is available to upload.
 Neither kind of Rex server is in use on {}. Start one of them:
 Network
+{} answered the address check
+Address conflict
+Affected address: {}
+Another device is using the address assigned to {}. Reconnecting may get a different address.
+Another device is using the address configured for {}. Check the static address with your network administrator.
+Apply each network change separately.
+Change the ARP settings only for {} and {}? Doctor leaves both adapters enabled and saves these settings for future connections.
+Confirmed
+Current MAC address: {}
+DNS problem
+Diagnosis: {}
+Doctor can reconnect this adapter to request a DHCP lease. This can interrupt transfers and remote sessions.
+Doctor can start NetworkManager for this session.
+Doctor couldn’t check this network problem. Click Check Again to retry.
+Doctor couldn’t contact NetworkManager. Check which service manages this computer’s connections.
+Doctor couldn’t verify the connection after requesting a new lease.
+Doctor made the change but couldn’t update the Undo history.
+Doctor removed its ARP rule and kept later changes.
+Doctor started NetworkManager but couldn’t verify its status.
+Doctor stopped NetworkManager.
+Doctor will set arp_ignore to 1 and arp_announce to 2 on these two adapters. It keeps stricter settings and leaves address conflict detection on.
+Ethernet is interfering with Wi-Fi
+Fix…
+IP addresses: {}
+Likely
+Limited connectivity
+Name lookups failed on {}. Check the DNS settings for this connection.
+NetworkManager event: {}
+NetworkManager is running.
+NetworkManager is unavailable
+NetworkManager reported an address conflict on {}. Doctor couldn’t identify the other device.
+NetworkManager reports limited internet access on {}.
+No IP address
+No default route
+Olo couldn’t restore every network setting. Check the adapters before trying again.
+Olo couldn’t verify the network repair files. Check them before trying again.
+Permanent MAC address: {}
+Reconnect {} to request a new DHCP lease? This can interrupt transfers and disconnect remote sessions.
+Reconnect…
+Renewing the connection
+Repeated connection loss
+Restore the previous ARP settings? Doctor will leave later changes alone.
+Restoring the adapters’ previous ARP settings
+Route priority: {}
+Router: {}
+Start NetworkManager? It may activate network connections automatically.
+Start NetworkManager…
+Starting NetworkManager
+Stop NetworkManager? This can interrupt transfers and disconnect remote sessions.
+Stopping NetworkManager
+The ARP settings are in effect. Doctor couldn’t verify the connection.
+The ARP settings are in effect. The connection has recovered.
+The ARP settings are in effect. The connection hasn’t recovered yet.
+The adapters or their settings changed. Check the network again.
+The connection has recovered.
+The connection isn’t ready yet. Click Check Again to see if it has recovered.
+The network administrator has already set these options. Review them before making changes.
+The network changed. Click Check Again before trying this repair.
+The network repair was canceled.
+This computer uses NetworkManager, but the service isn’t running.
+This network problem is no longer listed.
+Two adapters are answering for one address
+Uncertain
+Undo restores only ARP settings that still match Doctor’s changes.
+Undo stops NetworkManager only if this is still the service Doctor started.
+Updating the two adapters’ ARP settings
+Wi-Fi is interfering with Ethernet
+{} answered an address check for {}. This can prevent {} from reaching its router.
+{} didn’t receive an address from the DHCP server.
+{} has lost its default route several times.
+{} has no default route. Check the router address and routes for this connection.
+{} has no usable IP address. Check its connection settings.
+{} interface: {}
+{} lost its default route several times. The route is back now.
+{} received a DHCP lease but has no default route to the router.
+Olo prefers services in the order shown. The checkmark shows which service is in use.
+Open Doctor…
+Olo Doctor couldn’t open.
+Available as a fallback
+{} answered requests for the IP address of {}.
+Another device is using the IP address of {}.
+NetworkManager reported an address conflict on {}.
+{} didn’t get an IP address.
+{} got an address from DHCP but has no default route.
+{} has no default route.
+Check the DNS settings for {}.
+{} has repeatedly lost its default route.
+{} has limited internet access.
+Current MAC address:
+Permanent MAC address:
+Address assignment:
+Lease expires:
+Internet access:
+Default route:
+Route priority:
+IPv4
+IPv6
+Another adapter on this computer answered for this IP address.
+Another device is using this IP address.
+The adapter received an IP address but no default route.
+Doctor can reconnect this adapter to request a new address.
+Doctor can help you start NetworkManager.
+Invalid network finding.
+The connection or its diagnosis changed. Check Network again.
+The network changed. Check it again before continuing.
+NetworkManager did not confirm the change.
+NetworkManager did not renew this connection.
+NetworkManager did not confirm the connection in time. Check Network again.
+Doctor stopped waiting. NetworkManager may still finish connecting.
+NetworkManager started but did not respond. Doctor stopped it again.
+NetworkManager did not respond. Check the service before continuing.
+Started NetworkManager
+Updated the adapters’ ARP settings
+The Ethernet adapter or its connection changed.
+Adapters at the time of repair: {} and {}
+Updated ARP settings for {} and {}
+The DHCP lease lists a router. The route may be disappearing while the connection stays active.
+Olo is using {}. {} has no default route.
 Network name
 NetworkManager isn’t running.
 Never

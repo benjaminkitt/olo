@@ -29,36 +29,44 @@ impl Edit {
     }
 }
 
-/// Each service's state: whether a link of its kind is connected (with a
-/// router: one traffic can go through), and whether there is one.
-fn service_state(s: Service, status: &Status) -> (bool, &'static str) {
-    let of_kind: Vec<_> = status.devices.iter().filter(|d| d.kind == s.kind()).collect();
-    let up = of_kind.iter().any(|d| d.connected() && d.gateway.is_some());
-    let text = if of_kind.is_empty() {
-        "No adapter"
-    } else if up {
-        "Connected"
-    } else if of_kind.iter().any(|d| d.connected()) {
-        "Connected, no router"
-    } else {
-        "Not connected"
-    };
-    (up, text)
+/// A connected service can be local only. Neither a gateway nor its
+/// position in this list tells us which service is in use.
+fn service_state(s: Service, status: &Status) -> &'static str {
+    use olo_kit::words::tr;
+    if let Some(p) = service_problem(s, status) {
+        return super::issue_name(p.issue);
+    }
+    let mut present = false;
+    for d in status.devices.iter().filter(|d| d.kind == s.kind()) {
+        present = true;
+        if d.connected() {
+            return tr("Connected");
+        }
+    }
+    if present { tr("Not connected") } else { tr("No adapter") }
+}
+
+fn service_problem(s: Service, status: &Status) -> Option<&super::Problem> {
+    let p = status.health.service_problem(s.kind())?;
+    let path = &p.local.as_ref()?.path;
+    (!status.portal.as_ref().is_some_and(|portal| &portal.device == path)).then_some(p)
 }
 
 pub fn ui(ui: &mut Ui, st: &mut State, status: &Status, extra: &Extra, busy: bool) {
     let applied = extra.conf.order.clone();
     let order = st.order.pending.clone().unwrap_or_else(|| applied.clone());
-    // In use: the first, as applied, that traffic can go through.
-    let in_use = applied.iter().find(|s| service_state(**s, status).0).copied();
-    ui.note("Olo uses the first connected service. New services go last.");
+    let in_use = status.health.primary_kind();
+    ui.note("Olo prefers services in the order shown. The checkmark shows which service is in use.");
     let rows = order.clone();
-    let states: Vec<&'static str> = order.iter().map(|s| olo_kit::words::tr(service_state(*s, status).1)).collect();
+    let states: Vec<_> = order.iter().map(|s| service_state(*s, status)).collect();
     let columns = vec![Column::new("", 22.0), Column::new("Service", 200.0), Column::new("Status", 160.0)];
     let list = ColumnListView::new(ui.cx, "service-order", &st.order.list, columns, rows.len(), move |_: &PanelView, cell, g| {
         let s = rows[cell.row];
         match cell.column {
-            0 if Some(s) == in_use => check(g, cell.bounds, cell.text_color),
+            0 if Some(s.kind()) == in_use => {
+                check(g, cell.bounds, cell.text_color);
+                cell.say(olo_kit::words::tr("In use"));
+            }
             1 => cell.text(g, olo_kit::words::tr(s.name())),
             2 => cell.text(g, states[cell.row]),
             _ => {}
@@ -121,6 +129,20 @@ pub fn ui(ui: &mut Ui, st: &mut State, status: &Status, extra: &Extra, busy: boo
             .into_element(),
     );
     ui.note("Applying asks for an administrator’s password once while this window is open.");
+    if let Some(problem) = applied.iter().find_map(|&s| service_problem(s, status)) {
+        use olo_kit::words::tr;
+        let note = if status.portal.is_none()
+            && applied == status.health.order
+            && let Some(active) = status.health.using_instead(problem)
+            && let (Some(preferred), Some(local)) = (applied.first(), &problem.local)
+        {
+            let link = olo_kit::tr!("{} ({})", tr(preferred.name()), local.interface);
+            olo_kit::tr!("Olo is using {}. {} has no default route.", tr(active.name()), link)
+        } else {
+            super::explanation(problem)
+        };
+        super::problem_note(ui, st.link, problem, note);
+    }
     ui.add(div().flex_1());
     ui.add(
         div()

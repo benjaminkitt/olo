@@ -13478,6 +13478,360 @@ Op {} is nog geen Rex-server actief. Start er een:
 Network
 Netwerk
 
+{} answered the address check
+{} heeft de adrescontrole beantwoord
+
+Address conflict
+Adresconflict
+
+Affected address: {}
+Betrokken adres: {}
+
+Another device is using the address assigned to {}. Reconnecting may get a different address.
+Een ander apparaat gebruikt het adres van {}. Opnieuw verbinden kan een ander adres opleveren.
+
+Another device is using the address configured for {}. Check the static address with your network administrator.
+Een ander apparaat gebruikt het adres dat voor {} is ingesteld. Controleer het vaste adres met de netwerkbeheerder.
+
+Apply each network change separately.
+Pas elke netwerkwijziging afzonderlijk toe.
+
+Change the ARP settings only for {} and {}? Doctor leaves both adapters enabled and saves these settings for future connections.
+Alleen de ARP-instellingen voor {} en {} wijzigen? Doctor laat beide adapters ingeschakeld en bewaart de instellingen voor volgende verbindingen.
+
+Confirmed
+Bevestigd
+
+Current MAC address: {}
+Huidig MAC-adres: {}
+
+DNS problem
+DNS-probleem
+
+Diagnosis: {}
+Diagnose: {}
+
+Doctor can reconnect this adapter to request a DHCP lease. This can interrupt transfers and remote sessions.
+Doctor kan deze adapter opnieuw verbinden om een DHCP-lease aan te vragen. Dit kan overdrachten en externe sessies onderbreken.
+
+Doctor can start NetworkManager for this session.
+Doctor kan NetworkManager voor deze sessie starten.
+
+Doctor couldn’t check this network problem. Click Check Again to retry.
+Doctor kon dit netwerkprobleem niet controleren. Klik op ‘Opnieuw controleren’.
+
+Doctor couldn’t contact NetworkManager. Check which service manages this computer’s connections.
+Doctor kon NetworkManager niet bereiken. Controleer welke dienst de verbindingen van deze computer beheert.
+
+Doctor couldn’t verify the connection after requesting a new lease.
+Doctor kon de verbinding na de aanvraag van een nieuwe lease niet controleren.
+
+Doctor made the change but couldn’t update the Undo history.
+Doctor heeft de wijziging toegepast, maar kon de geschiedenis voor ‘Ongedaan maken’ niet bijwerken.
+
+Doctor removed its ARP rule and kept later changes.
+Doctor heeft de eigen ARP-regel verwijderd en latere wijzigingen behouden.
+
+Doctor started NetworkManager but couldn’t verify its status.
+Doctor heeft NetworkManager gestart, maar kon de status niet controleren.
+
+Doctor stopped NetworkManager.
+Doctor heeft NetworkManager gestopt.
+
+Doctor will set arp_ignore to 1 and arp_announce to 2 on these two adapters. It keeps stricter settings and leaves address conflict detection on.
+Doctor stelt op beide adapters arp_ignore in op 1 en arp_announce op 2. Strengere instellingen blijven behouden en de detectie van adresconflicten blijft aan.
+
+Ethernet is interfering with Wi-Fi
+Ethernet verstoort Wifi
+
+Fix…
+Verhelpen…
+
+IP addresses: {}
+IP-adressen: {}
+
+Likely
+Waarschijnlijk
+
+Limited connectivity
+Beperkte verbinding
+
+Name lookups failed on {}. Check the DNS settings for this connection.
+Het omzetten van namen naar adressen is mislukt op {}. Controleer de DNS-instellingen van deze verbinding.
+
+NetworkManager event: {}
+NetworkManager-gebeurtenis: {}
+
+NetworkManager is running.
+NetworkManager draait.
+
+NetworkManager is unavailable
+NetworkManager niet beschikbaar
+
+NetworkManager reported an address conflict on {}. Doctor couldn’t identify the other device.
+NetworkManager meldde een adresconflict op {}. Doctor kon het andere apparaat niet identificeren.
+
+NetworkManager reports limited internet access on {}.
+NetworkManager meldt beperkte internettoegang via {}.
+
+No IP address
+Geen IP-adres
+
+No default route
+Geen standaardroute
+
+Olo couldn’t restore every network setting. Check the adapters before trying again.
+Olo kon niet alle netwerkinstellingen herstellen. Controleer de adapters voordat u het opnieuw probeert.
+
+Olo couldn’t verify the network repair files. Check them before trying again.
+Olo kon de bestanden voor netwerkherstel niet verifiëren. Controleer ze voordat u het opnieuw probeert.
+
+Permanent MAC address: {}
+Permanent MAC-adres: {}
+
+Reconnect {} to request a new DHCP lease? This can interrupt transfers and disconnect remote sessions.
+{} opnieuw verbinden om een nieuwe DHCP-lease aan te vragen? Dit kan overdrachten onderbreken en externe sessies verbreken.
+
+Reconnect…
+Opnieuw verbinden…
+
+Renewing the connection
+Verbinding vernieuwen
+
+Repeated connection loss
+Verbinding valt herhaaldelijk weg
+
+Restore the previous ARP settings? Doctor will leave later changes alone.
+Vorige ARP-instellingen herstellen? Doctor laat latere wijzigingen ongemoeid.
+
+Restoring the adapters’ previous ARP settings
+Vorige ARP-instellingen van de adapters herstellen
+
+Route priority: {}
+Routeprioriteit: {}
+
+Router: {}
+Router: {}
+
+Start NetworkManager? It may activate network connections automatically.
+NetworkManager starten? De dienst kan automatisch netwerkverbindingen activeren.
+
+Start NetworkManager…
+NetworkManager starten…
+
+Starting NetworkManager
+NetworkManager starten
+
+Stop NetworkManager? This can interrupt transfers and disconnect remote sessions.
+NetworkManager stoppen? Dit kan overdrachten onderbreken en externe sessies verbreken.
+
+Stopping NetworkManager
+NetworkManager stoppen
+
+The ARP settings are in effect. Doctor couldn’t verify the connection.
+De ARP-instellingen zijn actief. Doctor kon de verbinding niet controleren.
+
+The ARP settings are in effect. The connection has recovered.
+De ARP-instellingen zijn actief. De verbinding is hersteld.
+
+The ARP settings are in effect. The connection hasn’t recovered yet.
+De ARP-instellingen zijn actief. De verbinding is nog niet hersteld.
+
+The adapters or their settings changed. Check the network again.
+De adapters of hun instellingen zijn gewijzigd. Controleer het netwerk opnieuw.
+
+The connection has recovered.
+De verbinding is hersteld.
+
+The connection isn’t ready yet. Click Check Again to see if it has recovered.
+De verbinding is nog niet gereed. Klik op ‘Opnieuw controleren’ om te zien of de verbinding is hersteld.
+
+The network administrator has already set these options. Review them before making changes.
+De netwerkbeheerder heeft deze opties al ingesteld. Controleer ze voordat u iets wijzigt.
+
+The network changed. Click Check Again before trying this repair.
+Het netwerk is gewijzigd. Klik op ‘Opnieuw controleren’ voordat u dit herstel probeert.
+
+The network repair was canceled.
+Het netwerkherstel is geannuleerd.
+
+This computer uses NetworkManager, but the service isn’t running.
+Deze computer gebruikt NetworkManager, maar de dienst draait niet.
+
+This network problem is no longer listed.
+Dit netwerkprobleem staat niet meer in de lijst.
+
+Two adapters are answering for one address
+Twee adapters antwoorden voor hetzelfde adres
+
+Uncertain
+Onzeker
+
+Undo restores only ARP settings that still match Doctor’s changes.
+‘Ongedaan maken’ herstelt alleen de ARP-instellingen die sinds de wijziging door Doctor ongewijzigd zijn gebleven.
+
+Undo stops NetworkManager only if this is still the service Doctor started.
+‘Ongedaan maken’ stopt NetworkManager alleen als de door Doctor gestarte instantie nog draait.
+
+Updating the two adapters’ ARP settings
+ARP-instellingen van beide adapters bijwerken
+
+Wi-Fi is interfering with Ethernet
+Wifi verstoort Ethernet
+
+{} answered an address check for {}. This can prevent {} from reaching its router.
+{} heeft een adrescontrole voor {} beantwoord. Hierdoor kan {} de router mogelijk niet bereiken.
+
+{} didn’t receive an address from the DHCP server.
+{} heeft geen adres van de DHCP-server ontvangen.
+
+{} has lost its default route several times.
+{} heeft de standaardroute meerdere keren verloren.
+
+{} has no default route. Check the router address and routes for this connection.
+{} heeft geen standaardroute. Controleer het routeradres en de routes voor deze verbinding.
+
+{} has no usable IP address. Check its connection settings.
+{} heeft geen bruikbaar IP-adres. Controleer de verbindingsinstellingen.
+
+{} interface: {}
+{}-interface: {}
+
+{} lost its default route several times. The route is back now.
+{} heeft de standaardroute meerdere keren verloren. De route is nu weer beschikbaar.
+
+{} received a DHCP lease but has no default route to the router.
+{} heeft een DHCP-lease ontvangen, maar geen standaardroute naar de router.
+
+Olo prefers services in the order shown. The checkmark shows which service is in use.
+Olo geeft de diensten voorrang in de getoonde volgorde. Het vinkje geeft aan welke dienst in gebruik is.
+
+Open Doctor…
+Doctor openen…
+
+Olo Doctor couldn’t open.
+Olo Doctor kon niet worden geopend.
+
+Available as a fallback
+Als reserve beschikbaar
+
+{} answered requests for the IP address of {}.
+{} heeft verzoeken voor het IP-adres van {} beantwoord.
+
+Another device is using the IP address of {}.
+Een ander apparaat gebruikt het IP-adres van {}.
+
+NetworkManager reported an address conflict on {}.
+NetworkManager meldde een adresconflict op {}.
+
+{} didn’t get an IP address.
+{} heeft geen IP-adres gekregen.
+
+{} got an address from DHCP but has no default route.
+{} heeft via DHCP een adres gekregen, maar geen standaardroute.
+
+{} has no default route.
+{} heeft geen standaardroute.
+
+Check the DNS settings for {}.
+Controleer de DNS-instellingen van {}.
+
+{} has repeatedly lost its default route.
+{} is herhaaldelijk de standaardroute kwijtgeraakt.
+
+{} has limited internet access.
+{} heeft beperkte internettoegang.
+
+Current MAC address:
+Huidig MAC-adres:
+
+Permanent MAC address:
+Permanent MAC-adres:
+
+Address assignment:
+Adrestoewijzing:
+
+Lease expires:
+Lease verloopt:
+
+Internet access:
+Internettoegang:
+
+Default route:
+Standaardroute:
+
+Route priority:
+Routeprioriteit:
+
+IPv4
+IPv4
+
+IPv6
+IPv6
+
+Another adapter on this computer answered for this IP address.
+Een andere adapter op deze computer heeft voor dit IP-adres geantwoord.
+
+Another device is using this IP address.
+Een ander apparaat gebruikt dit IP-adres.
+
+The adapter received an IP address but no default route.
+De adapter heeft een IP-adres ontvangen, maar geen standaardroute.
+
+Doctor can reconnect this adapter to request a new address.
+Doctor kan deze adapter opnieuw verbinden om een nieuw adres aan te vragen.
+
+Doctor can help you start NetworkManager.
+Doctor kan u helpen NetworkManager te starten.
+
+Invalid network finding.
+Ongeldige netwerkdiagnose.
+
+The connection or its diagnosis changed. Check Network again.
+De verbinding of de diagnose is gewijzigd. Controleer ‘Netwerk’ opnieuw.
+
+The network changed. Check it again before continuing.
+Het netwerk is gewijzigd. Controleer het opnieuw voordat u doorgaat.
+
+NetworkManager did not confirm the change.
+NetworkManager heeft de wijziging niet bevestigd.
+
+NetworkManager did not renew this connection.
+NetworkManager heeft deze verbinding niet vernieuwd.
+
+NetworkManager did not confirm the connection in time. Check Network again.
+NetworkManager heeft de verbinding niet op tijd bevestigd. Controleer ‘Netwerk’ opnieuw.
+
+Doctor stopped waiting. NetworkManager may still finish connecting.
+Doctor wacht niet langer. NetworkManager kan de verbinding alsnog tot stand brengen.
+
+NetworkManager started but did not respond. Doctor stopped it again.
+NetworkManager is gestart, maar reageerde niet. Doctor heeft de dienst weer gestopt.
+
+NetworkManager did not respond. Check the service before continuing.
+NetworkManager reageerde niet. Controleer de dienst voordat u doorgaat.
+
+Started NetworkManager
+NetworkManager gestart
+
+Updated the adapters’ ARP settings
+ARP-instellingen van de adapters bijgewerkt
+
+The Ethernet adapter or its connection changed.
+De Ethernet-adapter of de verbinding ervan is gewijzigd.
+
+Adapters at the time of repair: {} and {}
+Adapters ten tijde van het herstel: {} en {}
+
+Updated ARP settings for {} and {}
+ARP-instellingen voor {} en {} bijgewerkt
+
+The DHCP lease lists a router. The route may be disappearing while the connection stays active.
+De DHCP-lease vermeldt een router. De route kan wegvallen terwijl de verbinding actief blijft.
+
+Olo is using {}. {} has no default route.
+Olo gebruikt {}. {} heeft geen standaardroute.
+
 Network name
 Netwerknaam
 

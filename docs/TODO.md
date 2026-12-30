@@ -31983,6 +31983,23 @@ people.
 
 ## Done (most recently finished first)
 
+- ~~**Network could check the wrong service and leave stale details
+  after a dock changed.**~~ Service Order follows NetworkManager's
+  primary connection. Network no longer puts a sample router in
+  an empty DHCP field. It checks the dock and saved connection
+  again after an administrator prompt. Network and Deskbar recover
+  after a missed reply and refresh the link when the dock returns.
+- ~~**Ethernet could keep its address but lose its route.**~~
+  Open Doctor from Network or Deskbar to check an address conflict,
+  DHCP, DNS, a missing route or NetworkManager itself. When another
+  local adapter answered the address check, Doctor can keep the
+  two adapters from interfering. Fixed can undo that change. Doctor
+  asks before reconnecting a link.
+  A private NetworkManager reproduced the Wi-Fi conflict and the
+  switch to Wi-Fi. In an offline Fedora guest, the rule survived
+  unplugging, reboot and six Ethernet activations. A replacement
+  adapter kept its own settings. Undo preserved later edits.
+
 - ~~**Screenshot and Tracker could both claim the same Trash name.**~~
   They now reserve separate destinations (`d79ef5ff5`). Play and Edit
   also check the saved recording in Viewer (`59876a22a`). Ben confirmed
