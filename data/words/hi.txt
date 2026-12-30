@@ -35581,6 +35581,103 @@ DSA (1024 बिट)
 SSH Key Rotation
 SSH कुंजियाँ बदलें
 
+Optional passphrase
+वैकल्पिक पासफ़्रेज़
+
+Filename
+फ़ाइल का नाम
+
+Generating…
+बन रही है…
+
+Generate Ed25519 Key
+Ed25519 कुंजी बनाएँ
+
+Copied Public Key
+सार्वजनिक कुंजी कॉपी हुई
+
+Copy Public Key
+सार्वजनिक कुंजी कॉपी करें
+
+WireGuard Quantum-Resistant Pre-Shared Keys
+WireGuard की क्वांटम-रोधी पूर्व-साझा कुंजियाँ
+
+No WireGuard tunnels missing PresharedKey were detected.
+PresharedKey के बिना कोई WireGuard टनल नहीं मिली।
+
+Generate 256-Bit Pre-Shared Key
+256-बिट की पूर्व-साझा कुंजी बनाएँ
+
+Copied (Clears in 45 s)
+कॉपी हुई (45 सेकंड में मिटेगी)
+
+Copy Secret PSK
+गुप्त PSK कॉपी करें
+
+Disk Encryption (LUKS → AES-256-XTS)
+डिस्क एन्क्रिप्शन (LUKS → AES-256-XTS)
+
+Open DiskBackup
+DiskBackup खोलें
+
+New SSH key filename
+नई SSH कुंजी की फ़ाइल का नाम
+
+SSH key comment
+SSH कुंजी की टिप्पणी
+
+Passphrase (optional)
+पासफ़्रेज़ (वैकल्पिक)
+
+No manual key or tunnel migrations are required.
+आपको कोई कुंजी या टनल हाथ से माइग्रेट नहीं करनी है।
+
+No weak DSA or RSA < 3072-bit keys were found in ~/.ssh.
+~/.ssh में कोई कमज़ोर DSA कुंजी या 3072 बिट से छोटी RSA कुंजी नहीं मिली।
+
+Add this public key to GitHub and your remote servers, verify login, then retire the old weak key.
+यह सार्वजनिक कुंजी GitHub और अपने रिमोट सर्वर पर जोड़ें। जाँचें कि आप लॉगिन कर सकते हैं, फिर पुरानी कमज़ोर कुंजी का इस्तेमाल बंद करें।
+
+Paste this exact line into the [Peer] section on both this computer and the remote WireGuard peer.
+इस कंप्यूटर और रिमोट WireGuard पीयर, दोनों के [Peer] सेक्शन में यह पंक्ति बिना बदलाव के चिपकाएँ।
+
+No weak RSA/DSA SSH keys in ~/.ssh, WireGuard tunnels without pre-shared keys, or 128-bit LUKS volumes were found. You can still generate a fresh Ed25519 SSH key or 256-bit WireGuard pre-shared key below if you want one.
+~/.ssh में कोई कमज़ोर RSA/DSA SSH कुंजी, बिना पूर्व-साझा कुंजी वाली WireGuard टनल या 128-बिट LUKS वॉल्यूम नहीं मिला। आप चाहें तो नीचे नई Ed25519 SSH कुंजी या WireGuard के लिए 256-बिट की पूर्व-साझा कुंजी बना सकते हैं।
+
+{n} weak local SSH keys
+one: {n} कमज़ोर स्थानीय SSH कुंजी
+other: {n} कमज़ोर स्थानीय SSH कुंजियाँ
+
+{n} WireGuard tunnels without a pre-shared key
+one: बिना पूर्व-साझा कुंजी वाली {n} WireGuard टनल
+other: बिना पूर्व-साझा कुंजी वाली {n} WireGuard टनल
+
+{n} 128-bit LUKS volumes
+one: {n} 128-बिट LUKS वॉल्यूम
+other: {n} 128-बिट LUKS वॉल्यूम
+
+~/.ssh/config classical-only KexAlgorithms override
+~/.ssh/config में KexAlgorithms सिर्फ़ पारंपरिक एल्गोरिदम की अनुमति देता है
+
+• ~/.ssh/config sets `{}`. Remove this line or prepend `{}`.
+• ~/.ssh/config में `{}` सेट है। यह पंक्ति हटाएँ या शुरुआत में `{}` जोड़ें।
+
+Saved to {} ({})
+{} में सहेजा गया ({})
+
+Upgrading an encrypted disk from 128-bit to 256-bit AES-XTS (512-bit XTS key + Argon2id) must be done carefully after a verified backup:
+एन्क्रिप्ट की गई डिस्क को 128-बिट से 256-बिट AES-XTS (512-बिट XTS कुंजी + Argon2id) में बदलने से पहले बैकअप की जाँच करें और सावधानी से आगे बढ़ें।
+
+Back up with Olo DiskBackup first.
+पहले Olo DiskBackup से बैकअप लें।
+
+Boot from a Fedora live USB and run:
+Fedora लाइव USB से बूट करके यह कमांड चलाएँ:
+
+{n} peers have no 256-bit PresharedKey. Add the same PresharedKey line under [Peer] on both ends.
+one: {n} पीयर के पास 256-बिट PresharedKey नहीं है। दोनों सिरों पर [Peer] के तहत एक ही PresharedKey पंक्ति जोड़ें।
+other: {n} पीयर के पास 256-बिट PresharedKey नहीं है। दोनों सिरों पर [Peer] के तहत एक ही PresharedKey पंक्ति जोड़ें।
+
 Recommended OS-Level Upgrades
 सिस्टम के सुझाए गए अपडेट
 

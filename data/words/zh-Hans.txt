@@ -35197,6 +35197,99 @@ DSA（1024 位）
 SSH Key Rotation
 轮换 SSH 密钥
 
+Optional passphrase
+密码短语（可选）
+
+Filename
+文件名
+
+Generating…
+正在生成…
+
+Generate Ed25519 Key
+生成 Ed25519 密钥
+
+Copied Public Key
+已复制公钥
+
+Copy Public Key
+复制公钥
+
+WireGuard Quantum-Resistant Pre-Shared Keys
+WireGuard 抗量子预共享密钥
+
+No WireGuard tunnels missing PresharedKey were detected.
+未检测到缺少 PresharedKey 的 WireGuard 隧道。
+
+Generate 256-Bit Pre-Shared Key
+生成 256 位预共享密钥
+
+Copied (Clears in 45 s)
+已复制（45 秒后清除）
+
+Copy Secret PSK
+复制秘密 PSK
+
+Disk Encryption (LUKS → AES-256-XTS)
+磁盘加密（LUKS → AES-256-XTS）
+
+Open DiskBackup
+打开 DiskBackup
+
+New SSH key filename
+新 SSH 密钥的文件名
+
+SSH key comment
+SSH 密钥备注
+
+Passphrase (optional)
+密码短语（可选）
+
+No manual key or tunnel migrations are required.
+无需手动迁移密钥或隧道。
+
+No weak DSA or RSA < 3072-bit keys were found in ~/.ssh.
+在 ~/.ssh 中未找到弱 DSA 密钥或不足 3072 位的 RSA 密钥。
+
+Add this public key to GitHub and your remote servers, verify login, then retire the old weak key.
+将此公钥添加到 GitHub 和远程服务器。确认可以登录后，再停用原来的弱密钥。
+
+Paste this exact line into the [Peer] section on both this computer and the remote WireGuard peer.
+请在本机和远程 WireGuard 对等节点的 [Peer] 部分原样粘贴这一行。
+
+No weak RSA/DSA SSH keys in ~/.ssh, WireGuard tunnels without pre-shared keys, or 128-bit LUKS volumes were found. You can still generate a fresh Ed25519 SSH key or 256-bit WireGuard pre-shared key below if you want one.
+未在 ~/.ssh 中找到弱 RSA/DSA SSH 密钥，也未找到没有预共享密钥的 WireGuard 隧道或 128 位 LUKS 卷。如有需要，仍可在下方生成新的 Ed25519 SSH 密钥或 256 位 WireGuard 预共享密钥。
+
+{n} weak local SSH keys
+other: {n} 个本地弱 SSH 密钥
+
+{n} WireGuard tunnels without a pre-shared key
+other: {n} 条没有预共享密钥的 WireGuard 隧道
+
+{n} 128-bit LUKS volumes
+other: {n} 个 128 位 LUKS 卷
+
+~/.ssh/config classical-only KexAlgorithms override
+~/.ssh/config 中的 KexAlgorithms 仅允许传统算法
+
+• ~/.ssh/config sets `{}`. Remove this line or prepend `{}`.
+• ~/.ssh/config 中设置了 `{}`。请移除此行或在开头添加 `{}`。
+
+Saved to {} ({})
+已保存到 {}（{}）
+
+Upgrading an encrypted disk from 128-bit to 256-bit AES-XTS (512-bit XTS key + Argon2id) must be done carefully after a verified backup:
+将加密磁盘从 128 位升级为 256 位 AES-XTS（512 位 XTS 密钥 + Argon2id）前，请验证备份并谨慎操作。
+
+Back up with Olo DiskBackup first.
+先用 Olo DiskBackup 备份。
+
+Boot from a Fedora live USB and run:
+从 Fedora Live USB 启动并运行以下命令。
+
+{n} peers have no 256-bit PresharedKey. Add the same PresharedKey line under [Peer] on both ends.
+other: {n} 个对等节点没有 256 位 PresharedKey。请在两端的 [Peer] 部分添加相同的 PresharedKey 行。
+
 Recommended OS-Level Upgrades
 建议的系统升级
 

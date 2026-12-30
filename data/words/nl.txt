@@ -35581,6 +35581,103 @@ DSA (1024 bits)
 SSH Key Rotation
 SSH-sleutels vervangen
 
+Optional passphrase
+Optionele wachtzin
+
+Filename
+Bestandsnaam
+
+Generating…
+Genereren…
+
+Generate Ed25519 Key
+Ed25519-sleutel genereren
+
+Copied Public Key
+Openbare sleutel gekopieerd
+
+Copy Public Key
+Openbare sleutel kopiëren
+
+WireGuard Quantum-Resistant Pre-Shared Keys
+Kwantumbestendige vooraf gedeelde WireGuard-sleutels
+
+No WireGuard tunnels missing PresharedKey were detected.
+Geen WireGuard-tunnels zonder PresharedKey gevonden.
+
+Generate 256-Bit Pre-Shared Key
+Vooraf gedeelde 256-bitsleutel genereren
+
+Copied (Clears in 45 s)
+Gekopieerd (na 45 s gewist)
+
+Copy Secret PSK
+Geheime PSK kopiëren
+
+Disk Encryption (LUKS → AES-256-XTS)
+Schijfversleuteling (LUKS → AES-256-XTS)
+
+Open DiskBackup
+DiskBackup openen
+
+New SSH key filename
+Bestandsnaam van de nieuwe SSH-sleutel
+
+SSH key comment
+Opmerking bij de SSH-sleutel
+
+Passphrase (optional)
+Wachtzin (optioneel)
+
+No manual key or tunnel migrations are required.
+Er zijn geen sleutels of tunnels die je handmatig moet migreren.
+
+No weak DSA or RSA < 3072-bit keys were found in ~/.ssh.
+In ~/.ssh zijn geen zwakke DSA-sleutels of RSA-sleutels van minder dan 3072 bits gevonden.
+
+Add this public key to GitHub and your remote servers, verify login, then retire the old weak key.
+Voeg deze openbare sleutel toe aan GitHub en je externe servers. Controleer of je kunt inloggen en neem daarna de oude zwakke sleutel uit gebruik.
+
+Paste this exact line into the [Peer] section on both this computer and the remote WireGuard peer.
+Plak deze regel ongewijzigd in de sectie [Peer] op deze computer en op de externe WireGuard-peer.
+
+No weak RSA/DSA SSH keys in ~/.ssh, WireGuard tunnels without pre-shared keys, or 128-bit LUKS volumes were found. You can still generate a fresh Ed25519 SSH key or 256-bit WireGuard pre-shared key below if you want one.
+Er zijn geen zwakke RSA/DSA-sleutels voor SSH in ~/.ssh, WireGuard-tunnels zonder vooraf gedeelde sleutel of LUKS-volumes van 128 bits gevonden. Je kunt hieronder wel een nieuwe Ed25519-sleutel voor SSH of een vooraf gedeelde 256-bitsleutel voor WireGuard genereren.
+
+{n} weak local SSH keys
+one: {n} zwakke lokale SSH-sleutel
+other: {n} zwakke lokale SSH-sleutels
+
+{n} WireGuard tunnels without a pre-shared key
+one: {n} WireGuard-tunnel zonder vooraf gedeelde sleutel
+other: {n} WireGuard-tunnels zonder vooraf gedeelde sleutel
+
+{n} 128-bit LUKS volumes
+one: {n} LUKS-volume van 128 bits
+other: {n} LUKS-volumes van 128 bits
+
+~/.ssh/config classical-only KexAlgorithms override
+KexAlgorithms in ~/.ssh/config staat alleen klassieke algoritmen toe
+
+• ~/.ssh/config sets `{}`. Remove this line or prepend `{}`.
+• In ~/.ssh/config staat `{}`. Verwijder deze regel of zet `{}` ervoor.
+
+Saved to {} ({})
+Opgeslagen in {} ({})
+
+Upgrading an encrypted disk from 128-bit to 256-bit AES-XTS (512-bit XTS key + Argon2id) must be done carefully after a verified backup:
+De overstap van 128 naar 256 bits AES-XTS op een versleutelde schijf (512-bits XTS-sleutel + Argon2id) vereist een gecontroleerde back-up. Ga voorzichtig te werk.
+
+Back up with Olo DiskBackup first.
+Maak eerst een back-up met Olo DiskBackup.
+
+Boot from a Fedora live USB and run:
+Start op vanaf een Fedora Live-USB-stick en voer deze opdracht uit:
+
+{n} peers have no 256-bit PresharedKey. Add the same PresharedKey line under [Peer] on both ends.
+one: {n} peer heeft geen PresharedKey van 256 bits. Voeg aan beide kanten dezelfde PresharedKey-regel toe onder [Peer].
+other: {n} peers hebben geen PresharedKey van 256 bits. Voeg aan beide kanten dezelfde PresharedKey-regel toe onder [Peer].
+
 Recommended OS-Level Upgrades
 Aanbevolen systeemupdates
 

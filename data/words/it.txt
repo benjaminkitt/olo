@@ -35581,6 +35581,103 @@ DSA (1024 bit)
 SSH Key Rotation
 Rotazione delle chiavi SSH
 
+Optional passphrase
+Frase segreta facoltativa
+
+Filename
+Nome file
+
+Generating…
+Generazione…
+
+Generate Ed25519 Key
+Genera chiave Ed25519
+
+Copied Public Key
+Chiave pubblica copiata
+
+Copy Public Key
+Copia chiave pubblica
+
+WireGuard Quantum-Resistant Pre-Shared Keys
+Chiavi precondivise post-quantistiche di WireGuard
+
+No WireGuard tunnels missing PresharedKey were detected.
+Nessun tunnel WireGuard senza PresharedKey rilevato.
+
+Generate 256-Bit Pre-Shared Key
+Genera chiave precondivisa a 256 bit
+
+Copied (Clears in 45 s)
+Copiata (si cancella tra 45 s)
+
+Copy Secret PSK
+Copia PSK segreta
+
+Disk Encryption (LUKS → AES-256-XTS)
+Cifratura del disco (LUKS → AES-256-XTS)
+
+Open DiskBackup
+Apri DiskBackup
+
+New SSH key filename
+Nome del file della nuova chiave SSH
+
+SSH key comment
+Commento della chiave SSH
+
+Passphrase (optional)
+Frase segreta (facoltativa)
+
+No manual key or tunnel migrations are required.
+Non devi migrare manualmente chiavi o tunnel.
+
+No weak DSA or RSA < 3072-bit keys were found in ~/.ssh.
+In ~/.ssh non sono state trovate chiavi DSA deboli né chiavi RSA inferiori a 3072 bit.
+
+Add this public key to GitHub and your remote servers, verify login, then retire the old weak key.
+Aggiungi questa chiave pubblica a GitHub e ai tuoi server remoti. Verifica di poter accedere, poi ritira la vecchia chiave debole.
+
+Paste this exact line into the [Peer] section on both this computer and the remote WireGuard peer.
+Incolla questa riga senza modificarla nella sezione [Peer] sia su questo computer sia sul peer WireGuard remoto.
+
+No weak RSA/DSA SSH keys in ~/.ssh, WireGuard tunnels without pre-shared keys, or 128-bit LUKS volumes were found. You can still generate a fresh Ed25519 SSH key or 256-bit WireGuard pre-shared key below if you want one.
+Non sono state trovate chiavi SSH RSA/DSA deboli in ~/.ssh, tunnel WireGuard senza chiavi precondivise o volumi LUKS a 128 bit. Se vuoi, qui sotto puoi comunque generare una nuova chiave SSH Ed25519 o una chiave precondivisa a 256 bit per WireGuard.
+
+{n} weak local SSH keys
+one: {n} chiave SSH locale debole
+other: {n} chiavi SSH locali deboli
+
+{n} WireGuard tunnels without a pre-shared key
+one: {n} tunnel WireGuard senza chiave precondivisa
+other: {n} tunnel WireGuard senza chiave precondivisa
+
+{n} 128-bit LUKS volumes
+one: {n} volume LUKS a 128 bit
+other: {n} volumi LUKS a 128 bit
+
+~/.ssh/config classical-only KexAlgorithms override
+KexAlgorithms in ~/.ssh/config consente solo algoritmi classici
+
+• ~/.ssh/config sets `{}`. Remove this line or prepend `{}`.
+• In ~/.ssh/config è impostato `{}`. Rimuovi questa riga o anteponi `{}`.
+
+Saved to {} ({})
+Salvato in {} ({})
+
+Upgrading an encrypted disk from 128-bit to 256-bit AES-XTS (512-bit XTS key + Argon2id) must be done carefully after a verified backup:
+Per passare da AES-XTS a 128 bit a 256 bit su un disco cifrato (chiave XTS a 512 bit + Argon2id), procedi con cautela dopo aver verificato il backup.
+
+Back up with Olo DiskBackup first.
+Esegui prima un backup con Olo DiskBackup.
+
+Boot from a Fedora live USB and run:
+Avvia da una chiavetta USB live di Fedora ed esegui:
+
+{n} peers have no 256-bit PresharedKey. Add the same PresharedKey line under [Peer] on both ends.
+one: {n} peer non ha una PresharedKey a 256 bit. Aggiungi la stessa riga PresharedKey sotto [Peer] a entrambe le estremità.
+other: {n} peer non hanno una PresharedKey a 256 bit. Aggiungi la stessa riga PresharedKey sotto [Peer] a entrambe le estremità.
+
 Recommended OS-Level Upgrades
 Aggiornamenti di sistema consigliati
 

@@ -35197,6 +35197,99 @@ DSA（1024 ビット）
 SSH Key Rotation
 SSH 鍵の更新
 
+Optional passphrase
+パスフレーズ（任意）
+
+Filename
+ファイル名
+
+Generating…
+生成中…
+
+Generate Ed25519 Key
+Ed25519 鍵を生成
+
+Copied Public Key
+公開鍵をコピーしました
+
+Copy Public Key
+公開鍵をコピー
+
+WireGuard Quantum-Resistant Pre-Shared Keys
+WireGuard の耐量子事前共有鍵
+
+No WireGuard tunnels missing PresharedKey were detected.
+PresharedKey がない WireGuard トンネルは見つかりませんでした。
+
+Generate 256-Bit Pre-Shared Key
+256 ビットの事前共有鍵を生成
+
+Copied (Clears in 45 s)
+コピー済み（45 秒後に消去）
+
+Copy Secret PSK
+秘密の PSK をコピー
+
+Disk Encryption (LUKS → AES-256-XTS)
+ディスクの暗号化（LUKS → AES-256-XTS）
+
+Open DiskBackup
+DiskBackup を開く
+
+New SSH key filename
+新しい SSH 鍵のファイル名
+
+SSH key comment
+SSH 鍵のコメント
+
+Passphrase (optional)
+パスフレーズ（任意）
+
+No manual key or tunnel migrations are required.
+鍵やトンネルを手動で移行する必要はありません。
+
+No weak DSA or RSA < 3072-bit keys were found in ~/.ssh.
+~/.ssh に弱い DSA 鍵や 3072 ビット未満の RSA 鍵は見つかりませんでした。
+
+Add this public key to GitHub and your remote servers, verify login, then retire the old weak key.
+この公開鍵を GitHub とリモートサーバーに追加してください。ログインできることを確認してから、古い弱い鍵を廃止してください。
+
+Paste this exact line into the [Peer] section on both this computer and the remote WireGuard peer.
+このコンピューターと接続先の WireGuard ピアの両方で、[Peer] セクションにこの行をそのまま貼り付けてください。
+
+No weak RSA/DSA SSH keys in ~/.ssh, WireGuard tunnels without pre-shared keys, or 128-bit LUKS volumes were found. You can still generate a fresh Ed25519 SSH key or 256-bit WireGuard pre-shared key below if you want one.
+~/.ssh にある弱い RSA/DSA SSH 鍵、事前共有鍵のない WireGuard トンネル、128 ビットの LUKS ボリュームは見つかりませんでした。必要なら、以下で新しい Ed25519 SSH 鍵または WireGuard 用の 256 ビットの事前共有鍵を生成できます。
+
+{n} weak local SSH keys
+other: 弱いローカル SSH 鍵{n}件
+
+{n} WireGuard tunnels without a pre-shared key
+other: 事前共有鍵のない WireGuard トンネル{n}件
+
+{n} 128-bit LUKS volumes
+other: 128 ビットの LUKS ボリューム{n}件
+
+~/.ssh/config classical-only KexAlgorithms override
+~/.ssh/config の KexAlgorithms が従来の方式のみを許可
+
+• ~/.ssh/config sets `{}`. Remove this line or prepend `{}`.
+• ~/.ssh/config に `{}` が設定されています。この行を削除するか、先頭に `{}` を追加してください。
+
+Saved to {} ({})
+{} に保存しました（{}）
+
+Upgrading an encrypted disk from 128-bit to 256-bit AES-XTS (512-bit XTS key + Argon2id) must be done carefully after a verified backup:
+暗号化ディスクを 128 ビットから 256 ビットの AES-XTS（512 ビットの XTS 鍵 + Argon2id）に移行する前に、バックアップを検証し、慎重に作業してください。
+
+Back up with Olo DiskBackup first.
+まず Olo DiskBackup でバックアップを作成してください。
+
+Boot from a Fedora live USB and run:
+Fedora のライブ USB から起動し、次のコマンドを実行してください。
+
+{n} peers have no 256-bit PresharedKey. Add the same PresharedKey line under [Peer] on both ends.
+other: {n} 件のピアに 256 ビットの PresharedKey がありません。両端の [Peer] セクションに同じ PresharedKey の行を追加してください。
+
 Recommended OS-Level Upgrades
 推奨する OS の更新
 

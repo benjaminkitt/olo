@@ -35197,6 +35197,99 @@ DSA(1024비트)
 SSH Key Rotation
 SSH 키 교체
 
+Optional passphrase
+암호 문구(선택 사항)
+
+Filename
+파일 이름
+
+Generating…
+생성 중…
+
+Generate Ed25519 Key
+Ed25519 키 생성
+
+Copied Public Key
+공개 키 복사됨
+
+Copy Public Key
+공개 키 복사
+
+WireGuard Quantum-Resistant Pre-Shared Keys
+WireGuard 양자 내성 사전 공유 키
+
+No WireGuard tunnels missing PresharedKey were detected.
+PresharedKey가 없는 WireGuard 터널을 찾지 못했습니다.
+
+Generate 256-Bit Pre-Shared Key
+256비트 사전 공유 키 생성
+
+Copied (Clears in 45 s)
+복사됨(45초 후 삭제)
+
+Copy Secret PSK
+비밀 PSK 복사
+
+Disk Encryption (LUKS → AES-256-XTS)
+디스크 암호화(LUKS → AES-256-XTS)
+
+Open DiskBackup
+DiskBackup 열기
+
+New SSH key filename
+새 SSH 키의 파일 이름
+
+SSH key comment
+SSH 키 설명
+
+Passphrase (optional)
+암호 문구(선택 사항)
+
+No manual key or tunnel migrations are required.
+키나 터널을 수동으로 이전할 필요가 없습니다.
+
+No weak DSA or RSA < 3072-bit keys were found in ~/.ssh.
+~/.ssh에서 취약한 DSA 키 또는 3072비트 미만의 RSA 키를 찾지 못했습니다.
+
+Add this public key to GitHub and your remote servers, verify login, then retire the old weak key.
+이 공개 키를 GitHub와 원격 서버에 추가하세요. 로그인할 수 있는지 확인한 다음 취약한 이전 키를 폐기하세요.
+
+Paste this exact line into the [Peer] section on both this computer and the remote WireGuard peer.
+이 컴퓨터와 원격 WireGuard 피어의 [Peer] 섹션에 이 줄을 그대로 붙여 넣으세요.
+
+No weak RSA/DSA SSH keys in ~/.ssh, WireGuard tunnels without pre-shared keys, or 128-bit LUKS volumes were found. You can still generate a fresh Ed25519 SSH key or 256-bit WireGuard pre-shared key below if you want one.
+~/.ssh의 취약한 RSA/DSA SSH 키, 사전 공유 키가 없는 WireGuard 터널 또는 128비트 LUKS 볼륨을 찾지 못했습니다. 필요한 경우 아래에서 새 Ed25519 SSH 키나 WireGuard용 256비트 사전 공유 키를 생성할 수 있습니다.
+
+{n} weak local SSH keys
+other: 취약한 로컬 SSH 키 {n}개
+
+{n} WireGuard tunnels without a pre-shared key
+other: 사전 공유 키가 없는 WireGuard 터널 {n}개
+
+{n} 128-bit LUKS volumes
+other: 128비트 LUKS 볼륨 {n}개
+
+~/.ssh/config classical-only KexAlgorithms override
+~/.ssh/config의 KexAlgorithms 설정이 기존 알고리즘만 허용함
+
+• ~/.ssh/config sets `{}`. Remove this line or prepend `{}`.
+• ~/.ssh/config에 `{}` 설정이 있습니다. 이 줄을 삭제하거나 맨 앞에 `{}` 항목을 추가하세요.
+
+Saved to {} ({})
+{}에 저장했습니다({})
+
+Upgrading an encrypted disk from 128-bit to 256-bit AES-XTS (512-bit XTS key + Argon2id) must be done carefully after a verified backup:
+암호화된 디스크를 128비트에서 256비트 AES-XTS(512비트 XTS 키 + Argon2id)로 바꾸기 전에 백업을 검증하고 신중하게 진행하세요.
+
+Back up with Olo DiskBackup first.
+먼저 Olo DiskBackup으로 백업하세요.
+
+Boot from a Fedora live USB and run:
+Fedora 라이브 USB로 부팅한 다음 이 명령을 실행하세요.
+
+{n} peers have no 256-bit PresharedKey. Add the same PresharedKey line under [Peer] on both ends.
+other: 피어 {n}개에 256비트 PresharedKey가 없습니다. 양쪽의 [Peer] 아래에 같은 PresharedKey 줄을 추가하세요.
+
 Recommended OS-Level Upgrades
 권장 운영체제 업데이트
 

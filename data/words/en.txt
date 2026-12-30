@@ -11730,6 +11730,37 @@ DSA (1024-bit)
 • LUKS {} ({}). Back up the volume before encrypting it again offline.
 • {} ({}). {}
 SSH Key Rotation
+Optional passphrase
+Filename
+Generating…
+Generate Ed25519 Key
+Copied Public Key
+Copy Public Key
+WireGuard Quantum-Resistant Pre-Shared Keys
+No WireGuard tunnels missing PresharedKey were detected.
+Generate 256-Bit Pre-Shared Key
+Copied (Clears in 45 s)
+Copy Secret PSK
+Disk Encryption (LUKS → AES-256-XTS)
+Open DiskBackup
+New SSH key filename
+SSH key comment
+Passphrase (optional)
+No manual key or tunnel migrations are required.
+No weak DSA or RSA < 3072-bit keys were found in ~/.ssh.
+Add this public key to GitHub and your remote servers, verify login, then retire the old weak key.
+Paste this exact line into the [Peer] section on both this computer and the remote WireGuard peer.
+No weak RSA/DSA SSH keys in ~/.ssh, WireGuard tunnels without pre-shared keys, or 128-bit LUKS volumes were found. You can still generate a fresh Ed25519 SSH key or 256-bit WireGuard pre-shared key below if you want one.
+{n} weak local SSH keys
+{n} WireGuard tunnels without a pre-shared key
+{n} 128-bit LUKS volumes
+~/.ssh/config classical-only KexAlgorithms override
+• ~/.ssh/config sets `{}`. Remove this line or prepend `{}`.
+Saved to {} ({})
+Upgrading an encrypted disk from 128-bit to 256-bit AES-XTS (512-bit XTS key + Argon2id) must be done carefully after a verified backup:
+Back up with Olo DiskBackup first.
+Boot from a Fedora live USB and run:
+{n} peers have no 256-bit PresharedKey. Add the same PresharedKey line under [Peer] on both ends.
 Recommended OS-Level Upgrades
 Apply Selected Upgrades
 Auditing system cryptography…

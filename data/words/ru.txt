@@ -36349,6 +36349,111 @@ DSA (1024 бита)
 SSH Key Rotation
 Замена ключей SSH
 
+Optional passphrase
+Необязательная парольная фраза
+
+Filename
+Имя файла
+
+Generating…
+Создание…
+
+Generate Ed25519 Key
+Создать ключ Ed25519
+
+Copied Public Key
+Открытый ключ скопирован
+
+Copy Public Key
+Копировать открытый ключ
+
+WireGuard Quantum-Resistant Pre-Shared Keys
+Квантово-стойкие общие ключи WireGuard
+
+No WireGuard tunnels missing PresharedKey were detected.
+Туннели WireGuard без PresharedKey не обнаружены.
+
+Generate 256-Bit Pre-Shared Key
+Создать общий 256-битный ключ
+
+Copied (Clears in 45 s)
+Скопировано (удалится через 45 с)
+
+Copy Secret PSK
+Копировать секретный PSK
+
+Disk Encryption (LUKS → AES-256-XTS)
+Шифрование диска (LUKS → AES-256-XTS)
+
+Open DiskBackup
+Открыть DiskBackup
+
+New SSH key filename
+Имя файла нового ключа SSH
+
+SSH key comment
+Комментарий к ключу SSH
+
+Passphrase (optional)
+Парольная фраза (необязательно)
+
+No manual key or tunnel migrations are required.
+Переносить ключи или туннели вручную не требуется.
+
+No weak DSA or RSA < 3072-bit keys were found in ~/.ssh.
+В ~/.ssh нет слабых ключей DSA или ключей RSA короче 3072 бит.
+
+Add this public key to GitHub and your remote servers, verify login, then retire the old weak key.
+Добавьте этот открытый ключ в GitHub и на удалённые серверы. Убедитесь, что можете войти, затем выведите из обращения старый слабый ключ.
+
+Paste this exact line into the [Peer] section on both this computer and the remote WireGuard peer.
+Вставьте эту строку без изменений в раздел [Peer] на этом компьютере и на удалённом узле WireGuard.
+
+No weak RSA/DSA SSH keys in ~/.ssh, WireGuard tunnels without pre-shared keys, or 128-bit LUKS volumes were found. You can still generate a fresh Ed25519 SSH key or 256-bit WireGuard pre-shared key below if you want one.
+Не найдено ни слабых ключей SSH RSA/DSA в ~/.ssh, ни туннелей WireGuard без общего ключа, ни 128-битных томов LUKS. При желании ниже можно создать новый ключ SSH Ed25519 или общий 256-битный ключ WireGuard.
+
+{n} weak local SSH keys
+one: {n} слабый локальный ключ SSH
+few: {n} слабых локальных ключа SSH
+many: {n} слабых локальных ключей SSH
+other: {n} слабого локального ключа SSH
+
+{n} WireGuard tunnels without a pre-shared key
+one: {n} туннель WireGuard без общего ключа
+few: {n} туннеля WireGuard без общего ключа
+many: {n} туннелей WireGuard без общего ключа
+other: {n} туннеля WireGuard без общего ключа
+
+{n} 128-bit LUKS volumes
+one: {n} 128-битный том LUKS
+few: {n} 128-битных тома LUKS
+many: {n} 128-битных томов LUKS
+other: {n} 128-битного тома LUKS
+
+~/.ssh/config classical-only KexAlgorithms override
+параметр KexAlgorithms в ~/.ssh/config разрешает только классические алгоритмы
+
+• ~/.ssh/config sets `{}`. Remove this line or prepend `{}`.
+• В ~/.ssh/config задано `{}`. Удалите эту строку или добавьте `{}` в начало.
+
+Saved to {} ({})
+Сохранено в {} ({})
+
+Upgrading an encrypted disk from 128-bit to 256-bit AES-XTS (512-bit XTS key + Argon2id) must be done carefully after a verified backup:
+Переход с 128-битного на 256-битное шифрование AES-XTS (512-битный ключ XTS + Argon2id) требует осторожности. Сначала проверьте резервную копию зашифрованного диска.
+
+Back up with Olo DiskBackup first.
+Создайте резервную копию с помощью Olo DiskBackup.
+
+Boot from a Fedora live USB and run:
+Загрузитесь с носителя Fedora Live USB и выполните команду:
+
+{n} peers have no 256-bit PresharedKey. Add the same PresharedKey line under [Peer] on both ends.
+one: У {n} узла нет 256-битного ключа PresharedKey. На обеих сторонах добавьте одинаковую строку PresharedKey в раздел [Peer].
+few: У {n} узлов нет 256-битного ключа PresharedKey. На обеих сторонах добавьте одинаковую строку PresharedKey в раздел [Peer].
+many: У {n} узлов нет 256-битного ключа PresharedKey. На обеих сторонах добавьте одинаковую строку PresharedKey в раздел [Peer].
+other: У {n} узла нет 256-битного ключа PresharedKey. На обеих сторонах добавьте одинаковую строку PresharedKey в раздел [Peer].
+
 Recommended OS-Level Upgrades
 Рекомендуемые обновления ОС
 
