@@ -6,6 +6,22 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### Viewer keeps the crop while the movie is paused
+
+*10:07*
+
+Dragging the right edge widened the crop to 192 × 72 pixels. Play and the speed menu still work without clearing the selection.
+
+![Viewer keeps the crop while the movie is paused](2026-12-30/100704-viewer-keeps-the-crop-while-the-movie-is-paused.png)
+
+### Rex keeps the warning after a partial change
+
+*10:07*
+
+This host saved the temporary folder for logins. SSH rejected its own setting, so Rex explains which commands may still use /tmp.
+
+![Rex keeps the warning after a partial change](2026-12-30/100704-rex-keeps-the-warning-after-a-partial-change.png)
+
 ### Mail reports a partial Undo
 
 *10:01*
