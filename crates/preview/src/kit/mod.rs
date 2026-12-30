@@ -1357,7 +1357,8 @@ fn card(g: &mut Painter, r: Bounds<Pixels>, item: &Item, error: Option<&str>, sp
     if let Some(e) = error {
         y += px(m::LABEL_ROW + NAME_GAP);
         let e = style::one_line(e).into_owned();
-        let at = style::label_fit(g, r.center().x, style::snap_coord(g, y), Align::Center, e.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL), style::c(p.failure), room);
+        let ink = style::failure_ink(&p, p.panel_background);
+        let at = style::label_fit(g, r.center().x, style::snap_coord(g, y), Align::Center, e.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL), ink, room);
         agent::record(g, agent::Node::label(e, at));
     }
     y += px(m::LABEL_ROW);
