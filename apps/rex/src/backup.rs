@@ -31,7 +31,7 @@ use olo_diskbackup_ui::{BackupAct, DriveChoices, apply_settings_act, restore::be
 use olo_google::accounts::{self, Service};
 use olo_protocol::diskbackup::{Doing, Target};
 use olo_rex_client::provision::shell_word;
-use olo_rex_panels::records::{BackupRestoreDo, BackupStands, HostBackupPage, HostBackupRestorePage, RestoreConfirm};
+use olo_rex_panels::records::{BackupRestoreDo, BackupStands, HostBackupPage, HostBackupRestorePage, RestoreConfirm, RestoreTarget};
 use olo_system::secrets;
 use serde_json::Value;
 
@@ -1003,109 +1003,97 @@ async fn load_restore_dir(reach: &Reach, key: &str, snapshot: String, path: Stri
 }
 
 /// Handle one [`BackupRestoreDo`] action from Preferences' Host Restore window.
-pub fn restore_do(hub: &Arc<RexHub>, what: BackupRestoreDo) {
-    let (key, snapshot, snapshot_time, dir, home) = {
+pub fn restore_do(hub: &Arc<RexHub>, target: RestoreTarget, what: BackupRestoreDo) -> bool {
+    let key = target.host.clone();
+    if key.is_empty() {
+        return false;
+    }
+    // The connection comes from the requested key. Validate the page
+    // again when taking its question or changing its selection.
+    let (home, snapshot_time) = {
         let m = mgr();
-        let Some(r) = m.restore.as_ref() else { return };
-        let snap_time = r.selected_snapshot.as_deref().and_then(|id| r.snapshots.iter().find(|s| s.id == id)).map_or(0, |s| s.time);
-        (r.host_key.clone(), r.selected_snapshot.clone(), snap_time, r.dir.clone(), r.home.clone())
+        let Some(r) = m.restore.as_ref().filter(|r| r.target() == target) else { return false };
+        let time = target.snapshot.as_deref().and_then(|id| r.snapshots.iter().find(|s| s.id == id)).map_or(0, |s| s.time);
+        (r.home.clone(), time)
     };
-    let Some((reach, _)) = crate::pool::reach(hub, &key) else { return };
+    let Some((reach, _)) = crate::pool::reach(hub, &key) else { return false };
 
     match what {
         BackupRestoreDo::SelectSnapshot { id } => {
-            {
-                let mut m = mgr();
-                if let Some(r) = m.restore.as_mut().filter(|r| r.host_key == key) {
-                    r.selected_snapshot = Some(id.clone());
-                    r.loading = true;
-                    m.retire_choice();
-                }
-            }
-            notify();
-            let path = if dir.is_empty() { home } else { dir };
-            hub.rt.spawn(async move { load_restore_dir(&reach, &key, id, path).await });
+            let path = if target.dir.is_empty() { home } else { target.dir.clone() };
+            return list_restore_dir(hub, reach, target, id, path);
         }
         BackupRestoreDo::ListDir { path } => {
-            let Some(snap) = snapshot else { return };
-            {
-                let mut m = mgr();
-                if let Some(r) = m.restore.as_mut().filter(|r| r.host_key == key) {
-                    r.loading = true;
-                    m.retire_choice();
-                }
-            }
-            notify();
-            hub.rt.spawn(async move { load_restore_dir(&reach, &key, snap, path).await });
+            let Some(snap) = target.snapshot.clone() else { return false };
+            return list_restore_dir(hub, reach, target, snap, path);
         }
         BackupRestoreDo::Up => {
-            let Some(snap) = snapshot else { return };
-            let parent = PathBuf::from(&dir).parent().map(|p| p.display().to_string()).unwrap_or_else(|| "/".into());
-            {
-                let mut m = mgr();
-                if let Some(r) = m.restore.as_mut().filter(|r| r.host_key == key) {
-                    r.loading = true;
-                    m.retire_choice();
-                }
-            }
-            notify();
-            hub.rt.spawn(async move { load_restore_dir(&reach, &key, snap, parent).await });
+            let Some(snap) = target.snapshot.clone() else { return false };
+            let parent = PathBuf::from(&target.dir).parent().map(|p| p.display().to_string()).unwrap_or_else(|| "/".into());
+            return list_restore_dir(hub, reach, target, snap, parent);
         }
         BackupRestoreDo::RestoreHere { names } => {
-            let Some(snap) = snapshot else { return };
-            begin_restore_check(hub, reach, key, snap, snapshot_time, dir.clone(), dir, names);
+            return begin_restore_check(hub, reach, &target, snapshot_time, &target.dir, names);
         }
         BackupRestoreDo::RestoreTo { names, dest_dir } => {
-            let Some(snap) = snapshot else { return };
-            let dest = dest_dir.trim().to_owned();
+            let dest = dest_dir.trim();
             if dest.is_empty() {
-                return;
+                return false;
             }
-            begin_restore_check(hub, reach, key, snap, snapshot_time, dir, dest, names);
+            return begin_restore_check(hub, reach, &target, snapshot_time, dest, names);
         }
         BackupRestoreDo::ConfirmRestore { keep_both } => {
-            let Some(choice) = mgr().confirmed_restore(key) else { return };
-            start_remote_restore(hub, reach, choice, keep_both);
+            let Some(choice) = mgr().confirmed_restore(&target) else { return false };
+            return start_remote_restore(hub, reach, choice, keep_both);
         }
         BackupRestoreDo::CancelConfirm => {
-            {
-                let mut m = mgr();
-                if m.restore.as_ref().is_some_and(|r| r.host_key == key && r.confirm_replace.is_some()) {
-                    m.retire_choice();
-                }
+            let mut m = mgr();
+            if m.confirmed_restore(&target).is_none() {
+                return false;
             }
-            notify();
+            m.retire_choice();
         }
         BackupRestoreDo::Stop => {
-            {
-                let mut m = mgr();
-                if let Some(r) = m.restore.as_mut().filter(|r| r.host_key == key) {
-                    r.status = (olo_kit::words::tr("Stopping…").into(), false);
-                    m.retire_choice();
-                }
-            }
-            notify();
+            let mut m = mgr();
+            let Some(r) = m.restore.as_mut().filter(|r| r.target() == target) else { return false };
+            r.status = (olo_kit::words::tr("Stopping…").into(), false);
+            m.retire_choice();
             hub.rt.spawn(async move {
                 let _ = ask(&reach, &Ask::StopRestore).await;
             });
         }
     }
+    notify();
+    true
 }
 
-#[allow(clippy::too_many_arguments)]
-fn begin_restore_check(hub: &Arc<RexHub>, reach: Reach, key: String, snap: String, snapshot_time: i64, src_dir: String, dest_dir: String, names: Vec<String>) {
+fn list_restore_dir(hub: &Arc<RexHub>, reach: Reach, target: RestoreTarget, snapshot: String, path: String) -> bool {
+    {
+        let mut m = mgr();
+        let Some(r) = m.restore.as_mut().filter(|r| r.target() == target) else { return false };
+        r.selected_snapshot = Some(snapshot.clone());
+        r.loading = true;
+        m.retire_choice();
+    }
+    notify();
+    hub.rt.spawn(async move { load_restore_dir(&reach, &target.host, snapshot, path).await });
+    true
+}
+
+fn begin_restore_check(hub: &Arc<RexHub>, reach: Reach, target: &RestoreTarget, snapshot_time: i64, dest_dir: &str, names: Vec<String>) -> bool {
+    let Some(snap) = target.snapshot.clone() else { return false };
     if names.is_empty() {
-        return;
+        return false;
     }
     let join = |base: &str, name: &str| {
         let b = base.trim_end_matches('/');
         if b.is_empty() { format!("/{name}") } else { format!("{b}/{name}") }
     };
-    let replace_pairs: Vec<(String, String)> = names.iter().map(|n| (join(&src_dir, n), join(&dest_dir, n))).collect();
-    let keep_both_pairs: Vec<(String, String)> = names.iter().map(|n| (join(&src_dir, n), join(&dest_dir, &beside_name(n, snapshot_time)))).collect();
+    let replace_pairs: Vec<(String, String)> = names.iter().map(|n| (join(&target.dir, n), join(dest_dir, n))).collect();
+    let keep_both_pairs: Vec<(String, String)> = names.iter().map(|n| (join(&target.dir, n), join(dest_dir, &beside_name(n, snapshot_time)))).collect();
     let dest_paths: Vec<String> = replace_pairs.iter().map(|(_, to)| to.clone()).collect();
-    let plan = RestoreConfirm { snapshot_id: snap, snapshot_time, existing: Vec::new(), replace_pairs, keep_both_pairs };
-    let Some(choice) = mgr().prepare_restore(key, plan) else { return };
+    let plan = RestoreConfirm { question: String::new(), snapshot_id: snap, snapshot_time, existing: Vec::new(), replace_pairs, keep_both_pairs };
+    let Some(choice) = mgr().prepare_restore(target, plan) else { return false };
     let hub_c = hub.clone();
     hub.rt.spawn(async move {
         let reply = ask(&reach, &Ask::CheckExists { paths: dest_paths }).await;
@@ -1115,6 +1103,7 @@ fn begin_restore_check(hub: &Arc<RexHub>, reach: Reach, key: String, snap: Strin
             notify();
         }
     });
+    true
 }
 
 struct RestoreChoice {
@@ -1136,15 +1125,19 @@ impl Manager {
         }
     }
 
-    fn prepare_restore(&mut self, key: String, plan: RestoreConfirm) -> Option<RestoreChoice> {
-        self.restore.as_ref().filter(|r| r.host_key == key && r.selected_snapshot.as_deref() == Some(plan.snapshot_id.as_str()) && !r.loading && !r.restoring)?;
+    fn prepare_restore(&mut self, target: &RestoreTarget, plan: RestoreConfirm) -> Option<RestoreChoice> {
+        self.restore.as_ref().filter(|r| &r.target() == target && !r.loading && !r.restoring)?;
         self.retire_choice();
-        Some(RestoreChoice { key, request: self.restore_request, plan })
+        Some(RestoreChoice { key: target.host.clone(), request: self.restore_request, plan })
     }
 
-    fn confirmed_restore(&mut self, key: String) -> Option<RestoreChoice> {
-        let plan = self.restore.as_mut().filter(|r| r.host_key == key)?.confirm_replace.take()?;
-        Some(RestoreChoice { key, request: self.restore_request, plan })
+    fn confirmed_restore(&mut self, target: &RestoreTarget) -> Option<RestoreChoice> {
+        if target.question.as_deref().is_none_or(str::is_empty) {
+            return None;
+        }
+        let page = self.restore.as_mut().filter(|r| &r.target() == target && !r.loading && !r.restoring)?;
+        let plan = page.confirm_replace.take()?;
+        Some(RestoreChoice { key: target.host.clone(), request: self.restore_request, plan })
     }
 
     fn current_choice(&mut self, choice: &RestoreChoice) -> Option<&mut HostBackupRestorePage> {
@@ -1156,14 +1149,27 @@ impl Manager {
 
     // Check and queue under one lock. The callback only enqueues a
     // worker. The worker does all the communication with the host.
-    fn queue_restore(&mut self, choice: RestoreChoice, keep_both: bool, submit: impl FnOnce(String, Ask)) {
-        let Some(page) = self.current_choice(&choice) else { return };
+    fn queue_restore(&mut self, choice: RestoreChoice, keep_both: bool, submit: impl FnOnce(String, Ask)) -> bool {
+        let Some(page) = self.current_choice(&choice) else { return false };
         page.restoring = true;
         page.confirm_replace = None;
         page.status = (olo_kit::words::tr("Starting restore on host…").into(), false);
         let RestoreChoice { key, plan, .. } = choice;
-        let pairs = if keep_both { plan.keep_both_pairs } else { plan.replace_pairs };
-        submit(key, Ask::Restore { snapshot: plan.snapshot_id, pairs });
+        let request = if keep_both { Ask::RestoreBeside { snapshot: plan.snapshot_id, pairs: plan.keep_both_pairs } } else { Ask::Restore { snapshot: plan.snapshot_id, pairs: plan.replace_pairs } };
+        submit(key, request);
+        true
+    }
+
+    fn restore_refused(&mut self, key: &str, request: &Ask, error: String) {
+        let Some(page) = self.restore.as_mut().filter(|r| r.host_key == key) else { return };
+        page.restoring = false;
+        let why = if matches!(request, Ask::RestoreBeside { .. }) && error.starts_with("bad request: unknown variant `restore_beside`") {
+            // Never retry this as Restore. It can replace an edited copy.
+            olo_kit::tr!("{}’s backup service is from an older Olo. Update it to manage backups here: existing settings and backups stay untouched.", page.host_name).to_string()
+        } else {
+            error
+        };
+        page.status = (why, true);
     }
 }
 
@@ -1193,6 +1199,7 @@ fn checked_destinations(manager: &Mutex<Manager>, mut choice: RestoreChoice, rep
         Ok(paths) if paths.is_empty() => return Some(choice),
         Ok(paths) => {
             page.status = (String::new(), false);
+            choice.plan.question = uuid::Uuid::new_v4().to_string();
             choice.plan.existing = paths;
             page.confirm_replace = Some(choice.plan);
         }
@@ -1200,21 +1207,17 @@ fn checked_destinations(manager: &Mutex<Manager>, mut choice: RestoreChoice, rep
     None
 }
 
-fn start_remote_restore(hub: &Arc<RexHub>, reach: Reach, choice: RestoreChoice, keep_both: bool) {
-    mgr().queue_restore(choice, keep_both, |key, request| {
+fn start_remote_restore(hub: &Arc<RexHub>, reach: Reach, choice: RestoreChoice, keep_both: bool) -> bool {
+    let queued = mgr().queue_restore(choice, keep_both, |key, request| {
         hub.rt.spawn(async move {
             if let Err(e) = ask(&reach, &request).await {
-                let mut m = mgr();
-                if let Some(r) = m.restore.as_mut().filter(|r| r.host_key == key) {
-                    r.restoring = false;
-                    r.status = (e, true);
-                }
-                drop(m);
+                mgr().restore_refused(&key, &request, e);
                 notify();
             }
         });
     });
     notify();
+    queued
 }
 
 /// Human-readable status tooltip for Olo Rex Client's bottom-right `Mark::Backup` indicator.
@@ -1257,9 +1260,15 @@ mod tests {
         Mutex::new(Manager { restore: Some(page), ..Default::default() })
     }
 
+    fn prepare(state: &Mutex<Manager>, plan: RestoreConfirm) -> RestoreChoice {
+        let mut m = state.lock().unwrap();
+        let target = m.restore.as_ref().unwrap().target();
+        m.prepare_restore(&target, plan).unwrap()
+    }
+
     fn choose(state: &Mutex<Manager>, file: &str) -> RestoreChoice {
         let plan = RestoreConfirm { snapshot_id: "morning".into(), replace_pairs: vec![(format!("/src/{file}"), format!("/dst/{file}"))], ..Default::default() };
-        state.lock().unwrap().prepare_restore("studio".into(), plan).unwrap()
+        prepare(state, plan)
     }
 
     #[test]
@@ -1273,6 +1282,33 @@ mod tests {
         let m = state.into_inner().unwrap();
         let question = m.restore.unwrap().confirm_replace;
         assert!(late.is_none() && question.is_some_and(|plan| plan.existing == ["/dst/two"]), "a late result started the old restore or erased the new question");
+    }
+
+    #[test]
+    fn a_restore_answer_cannot_consume_another_question_about_the_same_file() {
+        let state = restore_window();
+        let ask = || {
+            let choice = choose(&state, "one");
+            assert!(checked_destinations(&state, choice, Ok(serde_json::json!({"existing":["/dst/one"]}))).is_none());
+            state.lock().unwrap().restore.as_ref().unwrap().target()
+        };
+        let first = ask();
+        let next = ask();
+        let mut m = state.into_inner().unwrap();
+        let mut wrong = next.clone();
+        wrong.host = "other".into();
+        for stale in [first, wrong] {
+            assert!(m.confirmed_restore(&stale).is_none());
+            assert_eq!(m.restore.as_ref().unwrap().target(), next);
+        }
+        let choice = m.confirmed_restore(&next).expect("the new question can still be answered");
+        let mut queued = false;
+        assert!(m.queue_restore(choice, false, |key, request| {
+            assert_eq!(key, "studio");
+            assert!(matches!(request, Ask::Restore { pairs, .. } if pairs == [("/src/one".to_owned(), "/dst/one".to_owned())]));
+            queued = true;
+        }));
+        assert!(queued);
     }
 
     #[test]
@@ -1304,6 +1340,45 @@ mod tests {
     }
 
     #[test]
+    fn keep_both_cannot_mean_replace_to_an_older_backup_service() {
+        // The former wire format. Extra fields on a Restore request
+        // are ignored, so a flag on that request would be unsafe.
+        #[derive(serde::Deserialize)]
+        #[serde(tag = "do", rename_all = "snake_case")]
+        enum Old {
+            Restore { snapshot: String, pairs: Vec<(String, String)> },
+        }
+        for keep in [false, true] {
+            let state = restore_window();
+            let mut choice = choose(&state, "one");
+            choice.plan.keep_both_pairs = vec![("/src/one".into(), "/dst/one copy".into())];
+            let mut sent = None;
+            state.lock().unwrap().queue_restore(choice, keep, |_, request| {
+                sent = Some(serde_json::to_value(request).unwrap());
+            });
+            let wire = sent.expect("Rex queued the chosen restore");
+            let old = serde_json::from_value::<Old>(wire.clone());
+            if keep {
+                assert!(old.is_err(), "an older service would replace a file for Keep Both");
+                assert_eq!(wire["do"], "restore_beside");
+                assert_eq!(wire["pairs"][0][1], "/dst/one copy");
+                let mut m = state.into_inner().unwrap();
+                m.restore.as_mut().unwrap().host_name = "Studio".into();
+                let request: Ask = serde_json::from_value(wire).unwrap();
+                m.restore_refused("studio", &request, format!("bad request: {}", old.err().unwrap()));
+                let page = m.restore.unwrap();
+                let expected = olo_kit::tr!("{}’s backup service is from an older Olo. Update it to manage backups here: existing settings and backups stay untouched.", "Studio");
+                assert_eq!(page.status, (expected.to_string(), true));
+                assert!(!page.restoring);
+            } else {
+                let Old::Restore { snapshot, pairs } = old.expect("the ordinary request is unchanged");
+                assert_eq!(snapshot, "morning");
+                assert_eq!(pairs, [("/src/one".to_owned(), "/dst/one".to_owned())]);
+            }
+        }
+    }
+
+    #[test]
     fn a_restore_needs_a_complete_destination_check() {
         use serde_json::json;
         // The real reply and page boundary, with no connection, worker
@@ -1317,7 +1392,7 @@ mod tests {
         let check = |reply| {
             let page = HostBackupRestorePage { host_key: "studio".into(), selected_snapshot: Some("morning".into()), ..Default::default() };
             let state = Mutex::new(Manager { restore: Some(page), ..Default::default() });
-            let choice = state.lock().unwrap().prepare_restore("studio".into(), plan.clone()).unwrap();
+            let choice = prepare(&state, plan.clone());
             let next = checked_destinations(&state, choice, reply).map(|ready| ready.plan);
             (next, state.into_inner().unwrap().restore.unwrap())
         };
@@ -1326,7 +1401,9 @@ mod tests {
         assert!(!clear.status.1 && clear.confirm_replace.is_none());
         let (next, conflict) = check(Ok(json!({"existing":["/dst/two"]})));
         assert!(next.is_none());
-        assert_eq!(conflict.confirm_replace, Some(RestoreConfirm { existing: vec!["/dst/two".into()], ..plan.clone() }));
+        let question = conflict.confirm_replace.as_ref().unwrap().question.clone();
+        assert!(!question.is_empty());
+        assert_eq!(conflict.confirm_replace, Some(RestoreConfirm { question, existing: vec!["/dst/two".into()], ..plan.clone() }));
         for reply in [
             Err("unreachable".into()),
             Ok(json!({"existing":["/dst/one","/dst/one"]})),
@@ -1349,7 +1426,7 @@ mod tests {
             let old = HostBackupRestorePage { host_key: key.into(), selected_snapshot: Some(snapshot.into()), ..Default::default() };
             let original = HostBackupRestorePage { host_key: "studio".into(), selected_snapshot: Some("morning".into()), ..Default::default() };
             let state = Mutex::new(Manager { restore: Some(original), ..Default::default() });
-            let choice = state.lock().unwrap().prepare_restore("studio".into(), plan.clone()).unwrap();
+            let choice = prepare(&state, plan.clone());
             state.lock().unwrap().restore = Some(old.clone());
             assert!(checked_destinations(&state, choice, Ok(json!({"existing":[]}))).is_none());
             assert_eq!(state.into_inner().unwrap().restore, Some(old));

@@ -17620,6 +17620,12 @@ Restore systemd lingering to off for {}
 Restored as {}.
 Восстановлено как {}.
 
+Restored {} ({}) from {} as {}.
+Из резервной копии «{2}» восстановлено {0} ({1}) под именем {3}.
+
+Restored {} ({}) from {} into {}.
+Из резервной копии «{2}» восстановлено {0} ({1}) в папку {3}.
+
 Restored to off
 Снова выключен
 

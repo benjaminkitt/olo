@@ -73,8 +73,16 @@
 //!   Check and Stop, send `on_host` with that key and the action.
 //! - `carry`: this computer's agent settings against that host's, item
 //!   by item (`carry::Shown`: the items and their previews, never the
-//!   files). [`Do::ShowCarry`]; [`Do::Carry`] is a `CarryAsk`
-//!   (`{"set_choice":{"ids":["…"],"choice":"merge"}}`, `"apply"`).
+//!   files). [`Do::ShowCarry`] chooses the host. [`Do::Carry`] sends the
+//!   host key and a `CarryAsk`, as in
+//!   `{"target":"3f2a…","action":{"tab":1}}`.
+//! - `backup_restore` (since protocol 4) shows a host's snapshots and
+//!   the files in one folder. [`Do::ShowBackupRestore`] chooses the
+//!   host. [`Do::BackupRestore`] sends `target` beside `action`. Copy
+//!   `host_key` to `target.host`, `selected_snapshot` to `target.snapshot`
+//!   and `dir` to `target.dir`. Set `target.question` to
+//!   `confirm_replace.question` if an alert is pending, otherwise null.
+//!   A later question about the same files has a different identifier.
 //! - `repos`: the person's repositories (`{"repos":[…]}`); how each
 //!   stands on a host is in that host's `account` page. [`Do::Repos`]
 //!   accepts a `ReposAsk`. The `set` action updates the shared list.
@@ -100,6 +108,11 @@
 //! before acting. Older clients omit the key in `run`, `clone` and
 //! other account actions such as `"stop"`. Rex accepts them only when
 //! the connection has identified one account and it is still selected.
+//! Older Agent Settings and Restore requests also use the single host
+//! their connection identified. Rex refuses an answer that could refer
+//! to two outstanding Restore alerts. A current client always includes
+//! the target. A Rex version that predates these targets rejects the
+//! request until that app has also been upgraded.
 //!
 //! Since protocol 5, [`Do::Otalk`] opens a local agent chooser. The
 //! person reviews the text and chooses whether to start an agent.
@@ -523,7 +536,7 @@ pub enum Do {
     ShowCarry {
         host: Option<String>,
     },
-    /// What the `carry` page asks: a `CarryAsk` of `olo-rex-panels`.
+    /// Agent Settings sends a `PageAction<String, CarryAsk>` from `olo-rex-panels`.
     Carry(serde_json::Value),
     /// What the `repos` page asks: a `ReposAsk` of `olo-rex-panels`.
     Repos(serde_json::Value),
@@ -541,7 +554,7 @@ pub enum Do {
     ShowBackupRestore {
         host: Option<String>,
     },
-    /// What the `backup_restore` window asks: a `BackupRestoreDo` of `olo-rex-panels`.
+    /// Restore sends a `PageAction<RestoreTarget, BackupRestoreDo>` from `olo-rex-panels`.
     BackupRestore(serde_json::Value),
     /// Open the local chooser with a draft for the person to review.
     Otalk(Box<Otalk>),

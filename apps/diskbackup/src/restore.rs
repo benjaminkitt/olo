@@ -10,7 +10,10 @@ use std::{
     },
 };
 
-use olo_diskbackup::{Id, Kind, Node, Progress, Repo, Snapshot, restore::find};
+use olo_diskbackup::{
+    Id, Kind, Node, Progress, Repo, Snapshot,
+    restore::{RestoreMode, find},
+};
 use olo_diskbackup_ui::{
     RestoreEntry,
     restore::{RestoreSnapshot, RestoreUiAct, render_restore},
@@ -35,7 +38,7 @@ pub enum Done {
     Listed(u64, Result<Vec<Node>, String>),
     Progress(u64, u64, String),
     Restored(Result<String, String>),
-    Run(Vec<(PathBuf, PathBuf)>),
+    Run(RestoreMode, Vec<(PathBuf, PathBuf)>),
     Ui(RestoreUiAct),
 }
 
@@ -71,6 +74,10 @@ impl RestoreWindow {
             },
             Done::Opened,
         );
+        Self::opening()
+    }
+
+    fn opening() -> Self {
         RestoreWindow {
             repo: None,
             snapshots: Vec::new(),
@@ -101,7 +108,7 @@ impl RestoreWindow {
         self.listing += 1;
         let n = self.listing;
         self.dir = dir.clone();
-        self.status = ("Reading…".into(), false);
+        self.status = (olo_kit::words::tr("Reading…").into(), false);
         cx.invalidate();
         let proxy = cx.messenger();
         std::thread::spawn(move || {
@@ -160,7 +167,7 @@ impl RestoreWindow {
                 .collect()
         };
         if there.is_empty() {
-            return self.run(pairs(false), cx);
+            return self.run(RestoreMode::Replace, pairs(false), cx);
         }
         let (replace, both) = (pairs(false), pairs(true));
         let what = match there.as_slice() {
@@ -171,8 +178,8 @@ impl RestoreWindow {
         let to = cx.messenger();
         open_alert(cx, "Restore", "warning", &message, &["Cancel", "Keep Both", "Replace"], move |choice, _| {
             match choice {
-                Some(1) => to.send(Done::Run(both.clone())),
-                Some(2) => to.send(Done::Run(replace.clone())),
+                Some(1) => to.send(Done::Run(RestoreMode::KeepBoth, both.clone())),
+                Some(2) => to.send(Done::Run(RestoreMode::Replace, replace.clone())),
                 _ => false,
             };
         });
@@ -187,16 +194,16 @@ impl RestoreWindow {
         let tell = cx.messenger();
         file_panel::show("Restore To", FilePanel::folder(target::home()), move |a| {
             if let PanelResult::Chosen(to) = a.result {
-                tell.send(Done::Run(chosen.iter().map(|n| (dir.join(name_of(n)), to.join(name_of(n)))).collect()));
+                tell.send(Done::Run(RestoreMode::Replace, chosen.iter().map(|n| (dir.join(name_of(n)), to.join(name_of(n)))).collect()));
             }
         });
     }
 
-    fn run(&mut self, pairs: Vec<(PathBuf, PathBuf)>, cx: &mut Cx<Self>) {
+    fn run(&mut self, mode: RestoreMode, mut pairs: Vec<(PathBuf, PathBuf)>, cx: &mut Cx<Self>) {
         let (Some(repo), Some((_, snap))) = (self.repo.clone(), self.snap.and_then(|i| self.snapshots.get(i)).cloned()) else { return };
         let cancel = Arc::new(AtomicBool::new(false));
         self.restoring = Some(cancel.clone());
-        self.status = ("Restoring…".into(), false);
+        self.status = (olo_kit::words::tr("Restoring…").into(), false);
         cx.invalidate();
         let proxy = cx.messenger();
         std::thread::spawn(move || {
@@ -215,13 +222,13 @@ impl RestoreWindow {
                         let repo = repo.read().map_err(|_| olo_diskbackup::Error::Cancelled)?;
                         target::lock_to_read(&repo, &cancel, |why| {
                             if let Ok(mut c) = progress.current.lock() {
-                                *c = format!("Waiting: {why}.");
+                                *c = olo_kit::tr!("Waiting: {}", why);
                             }
                         })?
                     };
                     repo.write().map_err(|_| olo_diskbackup::Error::Cancelled)?.refresh()?;
                     let repo = repo.read().map_err(|_| olo_diskbackup::Error::Cancelled)?;
-                    let r = pairs.iter().try_for_each(|(from, to)| olo_diskbackup::restore(&repo, &snap.tree, from, to, &cancel, &progress));
+                    let r = pairs.iter_mut().try_for_each(|(from, to)| mode.restore(&repo, &snap.tree, from, to, &cancel, &progress));
                     drop(lock);
                     r
                 })();
@@ -229,20 +236,27 @@ impl RestoreWindow {
                 r
             });
             let out = match r {
-                Ok(()) => {
-                    let place = match pairs.as_slice() {
-                        [(_, to)] => format!("as {}", to.display()),
-                        _ => format!("into {}", pairs.first().and_then(|(_, t)| t.parent()).map(|p| p.display().to_string()).unwrap_or_default()),
-                    };
-                    let n = progress.files.load(Relaxed);
-                    let files = if n == 1 { "1 file".to_owned() } else { format!("{n} files") };
-                    Ok(format!("Restored {files} ({}) from {}, {place}.", size(progress.bytes.load(Relaxed)), when(snap.time)).replace(&target::home().display().to_string(), "~"))
-                }
+                Ok(()) => Ok(restored(&pairs, progress.files.load(Relaxed), progress.bytes.load(Relaxed), snap.time)),
                 Err(olo_diskbackup::Error::Cancelled) => Err(olo_kit::words::tr("Stopped: what was restored so far is there.").into()),
                 Err(e) => Err(olo_kit::tr!("Couldn’t restore: {}.", olo_diskbackup_ui::words::service_error(&e.to_string()))),
             };
             proxy.send(Done::Restored(out));
         });
+    }
+}
+
+fn restored(pairs: &[(PathBuf, PathBuf)], n: u64, bytes: u64, time: i64) -> String {
+    let destination = |p: &Path| match p.strip_prefix(target::home()) {
+        Ok(rest) => Path::new("~").join(rest).display().to_string(),
+        Err(_) => p.display().to_string(),
+    };
+    let files = olo_kit::diskbackup::files(n);
+    match pairs {
+        [(_, to)] => olo_kit::tr!("Restored {} ({}) from {} as {}.", files, size(bytes), when(time), destination(to)),
+        _ => {
+            let dir = pairs.first().and_then(|(_, t)| t.parent()).map(destination).unwrap_or_default();
+            olo_kit::tr!("Restored {} ({}) from {} into {}.", files, size(bytes), when(time), dir)
+        }
     }
 }
 
@@ -277,7 +291,7 @@ impl View for RestoreWindow {
                     self.status = (olo_kit::tr!("Restoring: {}, {} so far. {}", olo_kit::words::count(files, "1 file", "{n} files"), size(bytes), shown), false);
                 }
             }
-            Done::Run(pairs) => return self.run(pairs, cx),
+            Done::Run(mode, pairs) => return self.run(mode, pairs, cx),
             Done::Restored(r) => {
                 self.restoring = None;
                 self.status = match r {
@@ -328,4 +342,24 @@ impl View for RestoreWindow {
 
 pub fn options() -> olo_kit::WindowOptions {
     olo_diskbackup_ui::restore::options("Restore")
+}
+
+#[test]
+fn the_restore_window_distinguishes_a_file_from_a_folder_and_keeps_the_path() {
+    crate::test_language::in_language("de", || {
+        let mut lint = olo_kit::lint::Lint::new();
+        for (names, count, expected, place) in
+            [(vec!["Open"], 1, "1 Datei (10 Byte)", "als /example/Save/Open wiederhergestellt."), (vec!["Open", "New"], 2, "2 Dateien (10 Byte)", "in /example/Save wiederhergestellt.")]
+        {
+            let nodes = lint.tree_after(
+                &options(),
+                |_| RestoreWindow::opening(),
+                move |w, cx| {
+                    let pairs = names.into_iter().map(|name| (PathBuf::from(name), Path::new("/example/Save").join(name))).collect::<Vec<_>>();
+                    w.message(Done::Restored(Ok(restored(&pairs, count, 10, 0))), cx);
+                },
+            );
+            assert!(nodes.iter().any(|n| n.name.as_deref().is_some_and(|s| s.contains(expected) && s.contains(place))), "missing {expected} and {place}");
+        }
+    });
 }

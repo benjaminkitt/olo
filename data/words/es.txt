@@ -17412,6 +17412,12 @@ Volver a desactivar el lingering de systemd para {}
 Restored as {}.
 Restaurado como {}.
 
+Restored {} ({}) from {} as {}.
+Se completó la restauración de {} ({}) de la copia «{}» con el nombre {}.
+
+Restored {} ({}) from {} into {}.
+Se completó la restauración de {} ({}) de la copia «{}» en {}.
+
 Restored to off
 Desactivado de nuevo
 

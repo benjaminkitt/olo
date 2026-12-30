@@ -133,7 +133,7 @@ pub fn account_do(hub: &Arc<RexHub>, what: AccountDo) -> Went {
     Ok(())
 }
 
-fn account_changed() -> (String, Option<String>) {
+pub(crate) fn account_changed() -> (String, Option<String>) {
     (olo_kit::words::tr("The host or its connection changed. Choose the host again.").into(), None)
 }
 
@@ -177,16 +177,20 @@ pub fn open_carry(hub: &Arc<RexHub>, key: &str) {
 }
 
 /// What the page asks, done.
-pub fn carry_ask(hub: &Arc<RexHub>, what: CarryAsk) {
-    match what {
-        CarryAsk::Tab(tab) => crate::carry::set_tab(tab),
-        CarryAsk::Check => crate::carry::check(hub),
-        CarryAsk::SetChoice { ids, choice } => crate::carry::set_choices_for(&ids, choice),
-        CarryAsk::SetRemember { ids, remember } => crate::carry::set_remember_for(&ids, remember),
-        CarryAsk::SetPreviewResult(result) => crate::carry::set_preview_result(result),
-        CarryAsk::Apply => crate::carry::apply(hub),
-        CarryAsk::Forget { items } => crate::carry::forget(hub, None, items.as_deref()),
+pub fn carry_ask(hub: &Arc<RexHub>, host: &str, what: CarryAsk) -> Went {
+    if host.is_empty() {
+        return Err(account_changed());
     }
+    let accepted = match what {
+        CarryAsk::Tab(tab) => crate::carry::edit(host, |shown| shown.tab = tab.min(1)),
+        CarryAsk::Check => crate::carry::check(hub, host),
+        CarryAsk::SetChoice { ids, choice } => crate::carry::edit(host, |shown| shown.set_choices_for(&ids, choice)),
+        CarryAsk::SetRemember { ids, remember } => crate::carry::edit(host, |shown| shown.set_remember_for(&ids, remember)),
+        CarryAsk::SetPreviewResult(result) => crate::carry::edit(host, |shown| shown.preview_result = result),
+        CarryAsk::Apply => crate::carry::apply(hub, host),
+        CarryAsk::Forget { items } => crate::carry::forget_from_page(hub, host, items.as_deref()),
+    };
+    accepted.then_some(()).ok_or_else(account_changed)
 }
 
 // ---- The person's repositories

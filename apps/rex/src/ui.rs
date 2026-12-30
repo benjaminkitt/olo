@@ -4092,7 +4092,7 @@ impl RexWindow {
                     && crate::carry::current().is_some_and(|s| s.key == key)
                     && let Ok(batch) = serde_json::from_str::<crate::carry::AgentChoiceBatch>(json)
                 {
-                    crate::carry::apply_agent_batch(&batch);
+                    crate::carry::apply_agent_batch(key, &batch);
                 }
             }
             c if c.starts_with("host.carry.apply:") => {
@@ -4105,17 +4105,17 @@ impl RexWindow {
                     if let Some(j) = json
                         && let Ok(batch) = serde_json::from_str::<crate::carry::AgentChoiceBatch>(j)
                     {
-                        crate::carry::apply_agent_batch(&batch);
+                        crate::carry::apply_agent_batch(key, &batch);
                     }
-                    crate::carry::apply(&hub);
+                    crate::carry::apply(&hub, key);
                 }
             }
             c if c.starts_with("host.carry.forget:") => {
                 let rest = c.trim_start_matches("host.carry.forget:");
                 match rest.split_once(':') {
-                    Some((key, item_id)) if !item_id.is_empty() => crate::carry::forget(&hub, Some(key), Some(&[item_id.to_owned()])),
-                    Some((key, _)) => crate::carry::forget(&hub, Some(key), None),
-                    None => crate::carry::forget(&hub, Some(rest), None),
+                    Some((key, item_id)) if !item_id.is_empty() => crate::carry::forget(&hub, key, Some(&[item_id.to_owned()])),
+                    Some((key, _)) => crate::carry::forget(&hub, key, None),
+                    None => crate::carry::forget(&hub, rest, None),
                 }
             }
             "host.ready.stop" => crate::account::stop(&hub),

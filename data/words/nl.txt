@@ -17412,6 +17412,12 @@ Lingering van systemd weer uitzetten voor {}
 Restored as {}.
 Hersteld als {}.
 
+Restored {} ({}) from {} as {}.
+{} ({}) uit de reservekopie van {} hersteld als {}.
+
+Restored {} ({}) from {} into {}.
+{} ({}) uit de reservekopie van {} hersteld in {}.
+
 Restored to off
 Weer uitgezet
 

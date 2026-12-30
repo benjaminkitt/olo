@@ -31,6 +31,7 @@ use olo_diskbackup::{
     exclude::Excludes,
     host::{self, Ask, ProbeStatus, RestoreEntry, RestoreProgress, VERSION, View, Where},
     keep, oauth, prune,
+    restore::RestoreMode,
 };
 use olo_protocol::diskbackup::{Check, Doing, Keep, Last, Priority, Settings, SnapshotInfo, Stage, State, Target, Tidied, Unfinished};
 use serde::{Deserialize, Serialize};
@@ -1381,7 +1382,7 @@ fn list_dir(shared: &Shared, limits: &Limits, snapshot_hex: &str, path: &str) ->
     read_entries(&|id| repo.tree(id).map(|t| t.nodes), &|p| olo_diskbackup::restore::find(&repo, &snap.tree, p))
 }
 
-fn start_restore(shared: Arc<Shared>, limits: Arc<Limits>, snapshot_hex: String, pairs: Vec<(String, String)>) -> Result<Value, String> {
+fn start_restore(shared: Arc<Shared>, limits: Arc<Limits>, mode: RestoreMode, snapshot_hex: String, pairs: Vec<(String, String)>) -> Result<Value, String> {
     if pairs.is_empty() {
         return Err("nothing selected to restore".into());
     }
@@ -1401,7 +1402,7 @@ fn start_restore(shared: Arc<Shared>, limits: Arc<Limits>, snapshot_hex: String,
     shared.notify_watchers();
 
     let home = host::home_dir();
-    let resolved: Vec<(PathBuf, PathBuf)> = pairs.into_iter().map(|(from, to)| (host::expand(&from, &home), host::expand(&to, &home))).collect();
+    let mut resolved: Vec<(PathBuf, PathBuf)> = pairs.into_iter().map(|(from, to)| (host::expand(&from, &home), host::expand(&to, &home))).collect();
 
     let _ = std::thread::Builder::new().name("restore".into()).spawn(move || {
         let progress = Progress::default();
@@ -1437,8 +1438,8 @@ fn start_restore(shared: Arc<Shared>, limits: Arc<Limits>, snapshot_hex: String,
                 repo.write().map_err(|_| "stopped".to_string())?.refresh().map_err(|e| e.to_string())?;
                 let r = repo.read().map_err(|_| "stopped".to_string())?;
                 let (_, snap) = r.snapshots().map_err(|e| e.to_string())?.into_iter().find(|(id, _)| *id == snap_id).ok_or_else(|| "snapshot not found".to_string())?;
-                for (from, to) in &resolved {
-                    olo_diskbackup::restore(&r, &snap.tree, from, to, &cancel, &progress).map_err(|e| match e {
+                for (from, to) in &mut resolved {
+                    mode.restore(&r, &snap.tree, from, to, &cancel, &progress).map_err(|e| match e {
                         olo_diskbackup::Error::Cancelled => "Stopped: what was restored so far is there.".to_string(),
                         other => format!("Couldn’t restore: {other}."),
                     })?;
@@ -1698,7 +1699,8 @@ fn handle_ask(ask: Ask, shared: &Arc<Shared>, tx: &mpsc::Sender<Event>, limits: 
             }
             Ok(json!({ "existing": existing }))
         }
-        Ask::Restore { snapshot, pairs } => start_restore(shared.clone(), limits.clone(), snapshot, pairs),
+        Ask::Restore { snapshot, pairs } => start_restore(shared.clone(), limits.clone(), RestoreMode::Replace, snapshot, pairs),
+        Ask::RestoreBeside { snapshot, pairs } => start_restore(shared.clone(), limits.clone(), RestoreMode::KeepBoth, snapshot, pairs),
         Ask::StopRestore => {
             if let Ok(slot) = shared.restore_cancel.lock()
                 && let Some(c) = slot.as_ref()

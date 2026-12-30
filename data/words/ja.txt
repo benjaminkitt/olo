@@ -17308,6 +17308,12 @@ Restore systemd lingering to off for {}
 Restored as {}.
 {}として復元しました。
 
+Restored {} ({}) from {} as {}.
+{2} のバックアップから{0}（{1}）を「{3}」として復元しました。
+
+Restored {} ({}) from {} into {}.
+{2} のバックアップから{0}（{1}）を「{3}」に復元しました。
+
 Restored to off
 オフに戻しました
 

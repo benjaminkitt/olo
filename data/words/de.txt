@@ -17412,6 +17412,12 @@ systemd-Lingering für {} wieder ausschalten
 Restored as {}.
 Als {} wiederhergestellt.
 
+Restored {} ({}) from {} as {}.
+{} ({}) aus der Sicherung „{}“ als {} wiederhergestellt.
+
+Restored {} ({}) from {} into {}.
+{} ({}) aus der Sicherung „{}“ in {} wiederhergestellt.
+
 Restored to off
 Wieder ausgeschaltet
 

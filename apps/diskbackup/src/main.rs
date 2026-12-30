@@ -55,6 +55,10 @@
 mod app;
 mod drive_setup;
 #[cfg(test)]
+#[path = "../../../tools/dev/test_language.rs"]
+mod test_language;
+
+#[cfg(test)]
 mod lint;
 mod restore;
 mod service;

@@ -3,7 +3,7 @@
 
 use std::{
     os::unix::fs::PermissionsExt,
-    path::{Component, Path},
+    path::{Component, Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering::Relaxed},
 };
 
@@ -66,34 +66,120 @@ pub fn versions(repo: &impl Trees, snapshots: &[(Id, Snapshot)], path: &Path) ->
 /// Put `path` of the snapshot whose tree is `root` back as `target` (which
 /// is replaced if it's a file; a folder's contents are put in it).
 pub fn restore(repo: &Repo, root: &Id, path: &Path, target: &Path, cancel: &AtomicBool, progress: &Progress) -> Result<()> {
-    let node = find(repo, root, path)?.ok_or_else(|| Error::Io(std::io::Error::new(std::io::ErrorKind::NotFound, format!("{} isn't in this snapshot", path.display()))))?;
-    put(repo, &node, target, cancel, progress)
+    let node = restored_node(repo, root, path)?;
+    put(repo, &node, target, None, cancel, progress)
 }
 
-fn put(repo: &Repo, node: &Node, target: &Path, cancel: &AtomicBool, progress: &Progress) -> Result<()> {
+fn restored_node(repo: &Repo, root: &Id, path: &Path) -> Result<Node> {
+    find(repo, root, path)?.ok_or_else(|| Error::Io(std::io::Error::new(std::io::ErrorKind::NotFound, format!("{} isn't in this snapshot", path.display()))))
+}
+
+#[derive(Clone, Copy)]
+pub enum RestoreMode {
+    Replace,
+    KeepBoth,
+}
+
+impl RestoreMode {
+    /// Keep the path the worker will report in step with the name
+    /// actually used, including a number added for a second copy.
+    pub fn restore(self, repo: &Repo, root: &Id, path: &Path, target: &mut PathBuf, cancel: &AtomicBool, progress: &Progress) -> Result<()> {
+        match self {
+            Self::Replace => restore(repo, root, path, target, cancel, progress),
+            Self::KeepBoth => {
+                *target = restore_beside(repo, root, path, target, cancel, progress)?;
+                Ok(())
+            }
+        }
+    }
+}
+
+/// Restore a Keep Both copy without replacing an existing entry. Publish
+/// the complete file, link or folder under the first name still available.
+pub fn restore_beside(repo: &Repo, root: &Id, path: &Path, target: &Path, cancel: &AtomicBool, progress: &Progress) -> Result<PathBuf> {
+    use olo_files::file::{numbered, rename_new_from};
+
+    let node = restored_node(repo, root, path)?;
+    let parent = target.parent().filter(|_| target.file_name().is_some()).ok_or_else(|| std::io::Error::from(std::io::ErrorKind::InvalidInput))?;
+    let parent = if parent.as_os_str().is_empty() { Path::new(".") } else { parent };
+    let scratch = tempfile::Builder::new().prefix(".olo-restore-").permissions(std::fs::Permissions::from_mode(0o700)).tempdir_in(parent)?;
+    let dir = std::fs::File::open(scratch.path())?;
+    let name = std::ffi::OsStr::new("item");
+    let result = (|| {
+        put(repo, &node, target, Some(&scratch.path().join(name)), cancel, progress)?;
+        let mut candidates = numbered(target);
+        let mut to = target.to_owned();
+        loop {
+            if cancel.load(Relaxed) {
+                return Err(Error::Cancelled);
+            }
+            match rename_new_from(&dir, name, &to) {
+                Ok(()) => return Ok(to),
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                    to = candidates.next().ok_or(error)?;
+                }
+                Err(error) => return Err(error.into()),
+            }
+        }
+    })();
+    // A completed subfolder might already have its read-only mode.
+    // In the private staging tree only, allow removing its contents.
+    if result.is_err() {
+        allow_cleanup(scratch.path())?;
+    }
+    scratch.close()?;
+    result
+}
+
+fn allow_cleanup(dir: &Path) -> std::io::Result<()> {
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        if entry.file_type()?.is_dir() {
+            let path = entry.path();
+            olo_files::file::OwnFolder::open(&path)?.widen(0o700)?;
+            allow_cleanup(&path)?;
+        }
+    }
+    Ok(())
+}
+
+fn put(repo: &Repo, node: &Node, target: &Path, stage: Option<&Path>, cancel: &AtomicBool, progress: &Progress) -> Result<()> {
     if cancel.load(Relaxed) {
         return Err(Error::Cancelled);
     }
+    let output = stage.unwrap_or(target);
     match node.kind {
         Kind::Dir => {
-            std::fs::create_dir_all(target)?;
+            if stage.is_some() {
+                std::fs::create_dir(output)?;
+            } else {
+                std::fs::create_dir_all(output)?;
+            }
             if let Some(id) = node.subtree {
                 for child in repo.tree(&id)?.nodes {
-                    put(repo, &child, &target.join(std::ffi::OsStr::from_encoded_bytes_checked(&child.name)), cancel, progress)?;
+                    let name = std::ffi::OsStr::from_encoded_bytes_checked(&child.name);
+                    if stage.is_some() && Path::new(name).file_name() != Some(name) {
+                        return Err(Error::Damaged("invalid name in snapshot".into()));
+                    }
+                    let staged = stage.map(|dir| dir.join(name));
+                    put(repo, &child, &target.join(name), staged.as_deref(), cancel, progress)?;
                 }
             }
             // (Times after what's in it, which changes them.)
-            std::fs::set_permissions(target, std::fs::Permissions::from_mode(node.mode))?;
-            set_mtime(target, node.mtime);
+            std::fs::set_permissions(output, std::fs::Permissions::from_mode(node.mode))?;
+            set_mtime(output, node.mtime);
         }
         Kind::File => {
             use std::io::Write;
             if let Ok(mut c) = progress.current.lock() {
                 *c = target.display().to_string();
             }
-            let tmp = target.with_file_name(format!(".{}.restoring", target.file_name().unwrap_or_default().to_string_lossy()));
+            // A staged tree may itself contain a file named .NAME.restoring.
+            // Its files can be written directly until the tree is published.
+            let tmp = stage.map(Path::to_owned).unwrap_or_else(|| target.with_file_name(format!(".{}.restoring", target.file_name().unwrap_or_default().to_string_lossy())));
             {
-                let mut f = std::io::BufWriter::new(std::fs::File::create(&tmp)?);
+                let file = if stage.is_some() { std::fs::File::create_new(&tmp)? } else { std::fs::File::create(&tmp)? };
+                let mut f = std::io::BufWriter::new(file);
                 for id in &node.content {
                     if cancel.load(Relaxed) {
                         drop(f);
@@ -108,13 +194,17 @@ fn put(repo: &Repo, node: &Node, target: &Path, cancel: &AtomicBool, progress: &
             }
             std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(node.mode))?;
             set_mtime(&tmp, node.mtime);
-            std::fs::rename(&tmp, target)?;
+            if stage.is_none() {
+                std::fs::rename(&tmp, target)?;
+            }
             progress.files.fetch_add(1, Relaxed);
         }
         Kind::Symlink => {
             let to = std::ffi::OsString::from_encoded_bytes_checked(node.target.clone().unwrap_or_default());
-            let _ = std::fs::remove_file(target);
-            std::os::unix::fs::symlink(to, target)?;
+            if stage.is_none() {
+                let _ = std::fs::remove_file(target);
+            }
+            std::os::unix::fs::symlink(to, output)?;
         }
     }
     Ok(())

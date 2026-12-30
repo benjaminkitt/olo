@@ -5767,6 +5767,8 @@ Restore copy-on-write
 Restore systemd lingering to off for olo-agent-armada
 Restore systemd lingering to off for {}
 Restored as {}.
+Restored {} ({}) from {} as {}.
+Restored {} ({}) from {} into {}.
 Restored to off
 Restore…
 Restoring

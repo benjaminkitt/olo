@@ -17308,6 +17308,12 @@ Restore systemd lingering to off for {}
 Restored as {}.
 已恢复为 {}。
 
+Restored {} ({}) from {} as {}.
+已从 {2} 的备份中恢复 {0}（{1}），并存储为“{3}”。
+
+Restored {} ({}) from {} into {}.
+已从 {2} 的备份中将 {0}（{1}）恢复到“{3}”。
+
 Restored to off
 已恢复为关闭
 

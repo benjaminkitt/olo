@@ -301,9 +301,29 @@ pub struct HostBackupPage {
     pub note: Option<(String, bool)>,
 }
 
+/// A button acts on the page where it was drawn. Earlier clients
+/// sent only the action.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct PageAction<T, A> {
+    pub target: T,
+    pub action: A,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct RestoreTarget {
+    pub host: String,
+    pub snapshot: Option<String>,
+    pub dir: String,
+    pub question: Option<String>,
+}
+
 /// Pending confirmation when chosen files to restore already exist on the Rex host.
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct RestoreConfirm {
+    /// Rex gives each question its own identifier. Two questions may
+    /// list the same files, even on the same host and snapshot.
+    #[serde(default)]
+    pub question: String,
     pub snapshot_id: String,
     pub snapshot_time: i64,
     pub existing: Vec<String>,
@@ -326,6 +346,12 @@ pub struct HostBackupRestorePage {
     pub status: (String, bool),
     pub restoring: bool,
     pub confirm_replace: Option<RestoreConfirm>,
+}
+
+impl HostBackupRestorePage {
+    pub fn target(&self) -> RestoreTarget {
+        RestoreTarget { host: self.host_key.clone(), snapshot: self.selected_snapshot.clone(), dir: self.dir.clone(), question: self.confirm_replace.as_ref().map(|plan| plan.question.clone()) }
+    }
 }
 
 /// Actions sent from Preferences' Host Restore window to Olo Rex Client.

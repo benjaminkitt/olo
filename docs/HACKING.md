@@ -40582,6 +40582,14 @@ Idle connections and `watch` streams never hold up shutdown. Both
 `ctl` and `status` fail if the service disconnects before the newline
 that ends its reply.
 
+Rex checks the destinations on the host before restoring files. A
+failed check stops the restore. A later choice of files supersedes
+an earlier check, even within the same snapshot. A reply to Replace
+or Keep Both applies only to the question Rex sent for that host.
+Keep Both sends `restore_beside`. An older service rejects that
+command. Rex explains that the service needs an update. It never
+retries the request as `restore`, which can replace a file.
+
 **The service** (apps/diskbackup, `olo-diskbackup --service`; olo-session
 runs it in the logged-in session): every thread at the priority chosen
 (`Settings::priority`, This Computer ▸ Back up): Idle (SCHED_IDLE and
@@ -40939,6 +40947,16 @@ the index again first; browsing reads it again if a folder can't be read
 Checked headless: a file changed between two snapshots, the older one's
 version restored with Keep Both beside the current one, both as they
 should be.
+
+Restore, Older Versions and the Rex host service use the same Keep
+Both rule. DiskBackup writes the whole file, link or folder in a
+private folder beside its destination. It moves the finished copy
+into place with `rename_new_from`. If another copy already has the
+dated name, even if it appeared during the restore, DiskBackup
+numbers its copy as Tracker does. For example, it adds " 2" before
+the extension, then " 3" if the second name is taken too.
+It reports the name it used for a single item. It never merges a
+restored folder into an existing one when you choose Keep Both.
 
 Measured (release, one thread, this machine, 2026-11-07;
 `tests/round_trip.rs`'s `throughput`, `OLO_DB_SRC` the folder): data/

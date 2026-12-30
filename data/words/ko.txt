@@ -17308,6 +17308,12 @@ Restore systemd lingering to off for {}
 Restored as {}.
 {} 이름으로 복원했습니다.
 
+Restored {} ({}) from {} as {}.
+{2} 백업에서 {0}({1})을(를) ‘{3}’(으)로 복원했습니다.
+
+Restored {} ({}) from {} into {}.
+{2} 백업에서 {0}({1})을(를) ‘{3}’에 복원했습니다.
+
 Restored to off
 꺼짐으로 되돌림
 

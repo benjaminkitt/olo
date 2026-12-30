@@ -17412,6 +17412,12 @@ Restore systemd lingering to off for {}
 Restored as {}.
 {} के नाम से बहाल किया गया।
 
+Restored {} ({}) from {} as {}.
+{} ({}) को {} के बैकअप से {} के नाम से बहाल किया गया।
+
+Restored {} ({}) from {} into {}.
+{} ({}) को {} के बैकअप से {} में बहाल किया गया।
+
 Restored to off
 फिर बंद की गई
 
