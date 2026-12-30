@@ -881,34 +881,61 @@ pub fn open_in_agent_screens(id: &ScreenId, window: crate::ui::WinId) {
     if crate::server::demo_mode() {
         return;
     }
-    let program = || std::env::current_exe().ok().map(|p| p.with_file_name("olo-screen")).filter(|p| p.is_file()).unwrap_or_else(|| std::path::PathBuf::from("olo-screen"));
+    let host = id.location.host_id().map(|key| {
+        let hub = crate::ui::the_hub();
+        let state = hub.state.lock().unwrap_or_else(|e| e.into_inner());
+        (key.to_owned(), state.hosts.get(key).map(|h| h.host_instance_id))
+    });
+    let program = move || {
+        let path = std::env::current_exe().ok().map(|p| p.with_file_name("olo-screen")).filter(|p| p.is_file()).unwrap_or_else(|| std::path::PathBuf::from("olo-screen"));
+        if let Some((key, instance)) = host {
+            let hub = crate::ui::the_hub();
+            let state = hub.state.lock().unwrap_or_else(|e| e.into_inner());
+            if !state.hosts.get(&key).is_some_and(|h| !h.is_local && Some(h.host_instance_id) == instance) {
+                return Err(io::Error::from(io::ErrorKind::NotConnected));
+            }
+        }
+        Ok(path)
+    };
     let failed = move |error: io::Error| crate::ui::Feedback::start(window).problem("Couldn’t open Agent Screens.", format!("Couldn’t launch Agent Screens: {error}"));
-    if let Err(error) = launch_viewer(id, program, failed) {
+    if let Err(error) = launch_viewer(id, crate::alternate::profile(), program, failed) {
         failed(error);
     }
 }
 
-fn launch_viewer(id: &ScreenId, program: impl FnOnce() -> std::path::PathBuf + Send + 'static, failed: impl FnOnce(io::Error) + Send + 'static) -> io::Result<()> {
+fn launch_viewer(
+    id: &ScreenId,
+    profile: Option<&'static Path>,
+    program: impl FnOnce() -> io::Result<std::path::PathBuf> + Send + 'static,
+    failed: impl FnOnce(io::Error) + Send + 'static,
+) -> io::Result<()> {
+    let key = id.location.host_id().map(str::to_owned);
     let target = match &id.location {
         ScreenLocation::Local => id.name.clone(),
         ScreenLocation::Host { host_id, .. } => format!("{host_id}:{}", id.name),
     };
-    let launch = move || {
-        let mut command = Command::new(program());
+    let launch = move || match program().and_then(|path| {
+        let mut command = Command::new(path);
         command.args(["watch", &target]);
-        // Use the same base as screens_sock::default_paths. Even a local
-        // selection opens a viewer with this client's remote hosts alongside.
-        // Older viewers reject the extra argument before forwarding the launch.
+        // Pass the exact host key without changing the desktop viewer's arguments.
+        if let Some(key) = key {
+            command.env("OLO_REX_WATCH_KEY", key);
+        } else {
+            command.env_remove("OLO_REX_WATCH_KEY");
+        }
+        // Match screens_sock::default_paths even for a local screen. Its
+        // sidebar also lists this profile's remote hosts. Older viewers
+        // reject the profile argument before forwarding the launch.
         let base = olo_screen_pane::paths::rex_screens_socket();
-        if let olo_rex_manage::Profile::Otalk(id) = olo_rex_manage::Profile::for_endpoint(crate::alternate::profile(), &base) {
+        if let olo_rex_manage::Profile::Otalk(id) = olo_rex_manage::Profile::for_endpoint(profile, &base) {
             command.arg(format!("--otalk-rex={id:016x}"));
         }
-        match command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
-            Ok(mut child) => {
-                let _ = child.wait();
-            }
-            Err(error) => failed(error),
+        command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()
+    }) {
+        Ok(mut child) => {
+            let _ = child.wait();
         }
+        Err(error) => failed(error),
     };
     std::thread::Builder::new().name("rex-open-screen".into()).spawn(launch).map(drop)
 }
@@ -1592,9 +1619,9 @@ mod tests {
             let program = move || {
                 search.send(()).unwrap();
                 gate.recv_timeout(Duration::from_secs(10)).expect("waiting for the install folder");
-                absent
+                Ok(absent)
             };
-            launch_viewer(&ScreenId::host("work", "Work", "qa"), program, move |e| failed.send(e.kind()).unwrap()).unwrap();
+            launch_viewer(&ScreenId::host("work", "Work", "qa"), None, program, move |e| failed.send(e.kind()).unwrap()).unwrap();
             done.send(()).unwrap();
         });
         began.recv_timeout(Duration::from_secs(5)).expect("waiting for the viewer search");
@@ -1603,6 +1630,28 @@ mod tests {
         assert_eq!(failure.recv_timeout(Duration::from_secs(5)).unwrap(), io::ErrorKind::NotFound);
         caller.join().unwrap();
         available.expect("Rex was waiting for the install folder");
+
+        // A desktop launch still works with viewers that accept just one
+        // target. Both local and remote OTalk launches stay in their profile.
+        use std::os::unix::fs::PermissionsExt;
+        let viewer = folder.path().join("viewer");
+        std::fs::write(&viewer, "#!/bin/sh\nprintf '%s\\n' \"$@\" \"$OLO_REX_WATCH_KEY\" > \"$0.args\"\n").unwrap();
+        std::fs::set_permissions(&viewer, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let profile = Some(Path::new("/fixture/otalk"));
+        let base = olo_screen_pane::paths::rex_screens_socket();
+        let olo_rex_manage::Profile::Otalk(id) = olo_rex_manage::Profile::for_endpoint(profile, &base) else { unreachable!() };
+        for (screen, profile, expected) in [
+            (ScreenId::host("work", "Work", "qa"), None, "watch\nwork:qa\nwork\n".to_owned()),
+            (ScreenId::host("lab:west", "Work", "qa"), profile, format!("watch\nlab:west:qa\n--otalk-rex={id:016x}\nlab:west\n")),
+            (ScreenId::local("qa"), profile, format!("watch\nqa\n--otalk-rex={id:016x}\n\n")),
+        ] {
+            let (error, result) = mpsc::channel();
+            let path = viewer.clone();
+            launch_viewer(&screen, profile, move || Ok(path), move |e| error.send(e.kind()).unwrap()).unwrap();
+            // The launcher drops the error callback after waiting for the child.
+            assert_eq!(result.recv_timeout(Duration::from_secs(5)), Err(mpsc::RecvTimeoutError::Disconnected));
+            assert_eq!(std::fs::read_to_string(folder.path().join("viewer.args")).unwrap(), expected);
+        }
     }
 
     #[test]

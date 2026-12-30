@@ -3693,10 +3693,18 @@ fn main() {
             Err(e) => fail(e),
         });
     }
-    // The kit preserves the original arguments on re-exec, including the
-    // profile. The saved selection belongs to that viewer alone.
-    let (profile, target) = viewer_request(&args).unwrap_or_else(|e| std::process::exit(fail(e)));
-    let show = target.map(str::to_owned);
+    // Rex sends the host key separately so older viewers can still parse
+    // the command. Put the internal marker after any OTalk profile.
+    let mut args = args;
+    if let [command, target, ..] = args.as_slice()
+        && command == "watch"
+        && let Some((key, _)) = target.rsplit_once(':')
+        && std::env::var("OLO_REX_WATCH_KEY").is_ok_and(|exact| exact == key)
+    {
+        args.push("--rex-key".into());
+    }
+    // The kit keeps the original arguments on re-exec, including the profile.
+    let (profile, show) = viewer::Watch::from_launch(&args).unwrap_or_else(|e| std::process::exit(fail(e)));
     let instance_id = viewer_id(profile);
     if instance::forward(&instance_id, &args) {
         return;
@@ -4379,6 +4387,7 @@ mod tests {
         assert!(cli(&args(&["watch", "a", "b"])).expect("extra operand fails").is_err());
         assert!(cli(&args(&["watch", ":qa"])).expect("missing host fails").is_err());
         assert!(cli(&args(&["watch", "dev-box:../bad"])).expect("invalid screen fails").is_err());
+        assert!(cli(&args(&["watch", "work:qa", "--rex-key"])).expect("internal marker on the command line").is_err());
         for bad in ["", "1", "+0123456789abcde", "0123456789ABCDE0", "../../other.sock"] {
             assert!(cli(&args(&["watch", "work:qa", &format!("--otalk-rex={bad}")])).expect("invalid profile must not open a viewer").is_err());
         }

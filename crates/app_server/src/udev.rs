@@ -3091,18 +3091,25 @@ impl AnvilState<UdevData> {
             let egl_device = EGLDevice::device_for_display(&display).map_err(DeviceAddError::AddNode)?;
             software = egl_device.is_software();
 
-            // A virtual machine can have a connected KMS display but no
-            // render node. In that case choose_primary_gpu selected the
-            // card itself. Let Mesa draw there, as it does on a vkms seat.
-            // A display-only adapter beside a GPU still uses that GPU.
-            if software && test_seat().is_none() {
-                if node != self.backend_data.primary_gpu || node.ty() != NodeType::Primary || node.dev_path_with_type(NodeType::Render).is_some() {
+            let render_node = if software && test_seat().is_none() {
+                let primary = self.backend_data.primary_gpu;
+                // KMS can have a display without a render node. Virtio
+                // can also expose a render node without 3D support.
+                // Register Mesa under the node the compositor selected.
+                // A display-only adapter beside a GPU still uses that GPU.
+                let no_render = node == primary && node.dev_path_with_type(NodeType::Render).is_none();
+                let virtual_display = primary.ty() == NodeType::Render
+                    && node.node_with_type(NodeType::Render).and_then(|n| n.ok()) == Some(primary)
+                    && drm.get_driver().is_ok_and(|driver| driver.name() == "virtio_gpu")
+                    && all_gpus(&self.seat_name).is_ok_and(|cards| cards.len() == 1 && cards[0] == path);
+                if node.ty() != NodeType::Primary || !(no_render || virtual_display) {
                     return Err(DeviceAddError::NoRenderNode);
                 }
-                info!(%node, "No render node for the primary display. Using software EGL");
-            }
-
-            let render_node = egl_device.try_get_render_node().ok().flatten().unwrap_or(node);
+                info!(%node, %primary, "Using software EGL for the primary display");
+                primary
+            } else {
+                egl_device.try_get_render_node().ok().flatten().unwrap_or(node)
+            };
             self.backend_data.gpus.as_mut().add_node(render_node, gbm.clone()).map_err(DeviceAddError::AddNode)?;
 
             std::result::Result::<DrmNode, DeviceAddError>::Ok(render_node)

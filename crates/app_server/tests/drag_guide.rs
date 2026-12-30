@@ -299,8 +299,9 @@ fn password_manager_settings_survive_older_clients() {
         assert_eq!(saved["unlock_with_screen"], false);
     }
     let config = server.guard.dir.join("h/.config/olo/app_server.json");
+    // GetSettings reflects the change before the writer replaces the file.
     let expected = get();
-    wait_until(&server, &mut [], "password manager settings on disk", |_| {
+    wait_until(&server, &mut [], "the current Passwords settings on disk", |_| {
         let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&config).unwrap()).unwrap();
         (saved["security"]["passwords"] == expected).then_some(())
     });

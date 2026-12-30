@@ -41,6 +41,8 @@ pub fn tree_guide(p: &olo_theme::Palette) -> Hsla {
 /// line under it, as the page's head row beside it, and its edge.
 pub fn backdrop(height: f32) -> Element {
     canvas(move |g, b| {
+        // The sidebar and the page beside it lay out their rows independently.
+        olo_kit::review::holding_box(g, b);
         let y = b.top() + px(height);
         style::fill_rect(g, Bounds::from_corners(b.origin, point(b.right(), y)), style::c(theme::palette().panel_background));
         style::hline(g, b.left(), b.right(), y, edge());

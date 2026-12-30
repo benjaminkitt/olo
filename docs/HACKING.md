@@ -10150,15 +10150,20 @@ because `keyd reload` forgets binds, and sends `reset` when it ends.
 their KMS resources and the render node their EGL uses, without
 disturbing a running desktop. When a seat has displays but no render
 node, app_server can use Mesa's software EGL on the primary card.
-On a machine with a render node, the GPU still composes for any
+Mesa can also draw in software when a seat’s only card is Virtio
+and it exposes a render node without 3D acceleration. In this case
+app_server registers the software renderer under the selected render
+node. On a machine with a rendering GPU, that GPU still composes for
 display-only adapters. Software outputs don't count as proof that a
 person can see a camera preview.
 
 `tools/dev/drm-software-check` starts a disposable Fedora guest with
-a display and no render node. It uses the QEMU, KVM and passt setup
-from `tools/dev/armada-vm`. It starts the desktop compositor on a login
-seat without `OLO_TEST_SEAT` and checks the pixels of two successive
-frames. Build with `tools/dev/dev-build -p app_server` first.
+a display and no render node. Add `--virtio-display` to test a Virtio
+card with a render node and no 3D acceleration. Both checks use direct
+QEMU, KVM and passt through `tools/dev/armada-vm`. They start the
+desktop compositor on a login seat without `OLO_TEST_SEAT` and check
+the pixels of two successive frames. Pass the path to the exported
+`olo-app-server` or build it with `tools/dev/dev-build -p app_server`.
 
 On Apple silicon the boot GPU (asahi) has
 no displays. The display controller (apple-drm) renders through it via
@@ -21710,9 +21715,12 @@ certificate would change the fingerprint every device saved.
   the copy go, so the copy ends instead of carrying on as the new
   version. That includes a SIGTERM or SIGINT that comes while the old
   version puts the sound back, after the runtime that heard signals has
-  gone. The same signals set a flag (`signal-hook`), which `run` reads
-  once SIGTERM and SIGINT are back to their default action, just before
-  it starts the new version. The copy starts the new version with
+  gone. The service blocks SIGTERM and SIGINT before starting workers.
+  Its main thread reads both from one `signalfd`. After restoring sound,
+  the service checks the same descriptor for a pending stop, then
+  unblocks both signals with their default action. A stop during exec
+  or while the new copy waits for its lock ends the process.
+  The copy starts the new version with
   `olo_xdg::exec_self`, which keeps SIGPIPE ignored. It reads the
   program's path as bytes, which keeps an install folder's name intact
   when it isn't UTF-8, and takes the kernel's ` (deleted)` off once,
@@ -21830,8 +21838,9 @@ its own. tests/upgrade.rs runs both copies from an install folder whose
 name isn't UTF-8, the program named as the kernel names a replaced
 file. It replaces the file and sends SIGURG as olo-session does: before
 and after the upgrade, to a copy that waits for its lock, and while the
-folder is out of reach. The unit there stays up because its settings
-can't be read.
+folder is out of reach. A child with SIGTERM or SIGINT pending must
+exit cleanly, even when starting the replacement would fail. The unit
+there stays up because its settings can't be read.
 `sound_comes_back_after_a_crash` and the `sound::tests` are live tests,
 run in a private sound server (`tools/dev/pw-sandbox`) one at a time:
 each asserts `audio::sandbox()` first and takes the same lock.
@@ -29966,20 +29975,19 @@ system (the Ubuntu dev server, 2026-11-24) could need versions Fedora
 hasn't: built on Fedora 44, all 76 programs found every library on 44
 (glibc 2.43) and 45 (2.44). The first so made: Olo 2026.11.24.
 
-`tools/dev/installer-check` tries it all in a virtual machine (KVM, a
-virtio GPU, no window, driven through QEMU's monitor; `boot --gl
-RENDER` gives it a GPU with 3D, virgl through one of this computer's
-render nodes, as Olo needs one to draw: Fedora's GNOME draws in
-software on the plain one, Olo can't and its login screen steps aside;
-its screen is then read through a VNC socket of its own, as QEMU's
-screendump has no picture of a 3D scanout, and here only through the
-NVIDIA node's EGL): `install` puts a
-fresh Fedora Workstation on a disk from Fedora's own network installer
-(a kickstart choosing Workstation's package set; for the test alone,
-GDM logs the tester in and GNOME's first-run tour is skipped), `boot
---serve DIR` starts it with the release served to it at
-`http://10.0.2.2:8642/`, and `shot`, `type`, `key` and `click` look and
-act. Everything is kept in /var/tmp/olo-installer-check.
+`tools/dev/installer-check` drives a private KVM guest through QEMU's
+monitor. The `install` command uses Fedora's network installer and a
+Kickstart file that selects the Workstation packages. For this test,
+GDM signs in the tester automatically and skips GNOME's first-run tour.
+The `boot --serve DIR` command starts the guest and serves the release
+at `http://10.0.2.2:8642/`. Use `shot`, `type`, `key` and `click` to
+inspect and operate it. The files stay in `/var/tmp/olo-installer-check`.
+
+The default Virtio display can use software rendering. For a 3D test,
+`boot --gl RENDER` uses virgl through the host render node you specify.
+The test reads that display through its private VNC socket because
+QEMU's screendump cannot read a 3D scanout. On this host only the
+NVIDIA node's EGL worked for that check.
 
 ## The Wi-Fi and Bluetooth healer (apps/wifi-heal)
 
@@ -37555,6 +37563,12 @@ shows the first reason in `stayed`. The terminal also prints the app id.
 If the command couldn't start or didn't return a report, the notice
 shows the error instead. When the viewer gives windows back, its alert
 lists each distinct reason once, in report order.
+
+A window can arrive on the desktop without reaching the requested
+workspace. In that case `went[].not_placed` lists the destination
+`window` ID and `why` placement failed. The program remains in
+`went`. The field is absent when all its windows were placed.
+Check the destination before trying to move the window again.
 
 Each entry in `stayed` keeps `window`, `app_id` and `why`. The viewer
 translates known window server and workspace errors. It preserves
@@ -50975,6 +50989,15 @@ deliver the message. For a screen, use `olo screen --on` and check
 the title and contents before acting. See the
 [bridge guide](../apps/rex/src/bridge_skill.md).
 
+**Show Screen** passes `watch KEY:NAME` to Agent Screens. Older viewers
+can open this request from desktop Rex. OTalk Rex adds `--otalk-rex=ID`.
+A viewer that cannot select that profile rejects the request.
+Rex sets `OLO_REX_WATCH_KEY` for a remote screen and clears it for a local one.
+The viewer keeps the key when forwarding the request or restoring a
+pending launch. If the host disappears, a matching label cannot take
+its place. This check needs both apps updated. A user typing
+`olo-screen watch HOST:NAME` can still give a key or a label.
+
 **Archive Screen** works on the stopped screen in the listing. Agent
 Screens lists stopped screens and shows archived ones under View ▸
 Show Archived. Rex Activity leaves out stopped screens. A worker
@@ -51850,6 +51873,13 @@ agents through the night, could not move to it.
     `id%3AKEY`. The desktop can also resolve a unique host label.
     If several Olo desktops are attached, set `REX_CLIENT` to the
     client ID from `rex client ls --json`.
+    A bare block ID must identify one pane across this server's
+    sessions. The target list omits ambiguous addresses and keeps the
+    sessions. Before each write, the receiving service checks the
+    window, pane, process ID and coding program. Updated desktops also
+    send the expected program in `tell-routed`, since a different
+    program can take over the same process ID. Earlier versions omit
+    or ignore that field.
   - The sending host needs **Control Rex windows and panes** to list
     targets or send to another host. A child also needs
     `--desktop inherit`. The same rules apply to replies. Minders

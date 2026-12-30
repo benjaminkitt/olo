@@ -200,6 +200,14 @@ describe the incidents in which they were used.
   Browser set open a page. Record the driver version and run
   [installed-check](../tools/browser/installed-check) before measuring
   launches. The software path needs the Wayland server library too.
+- **Check the driver if the installer closes before the license screen.**
+  On a fresh Fedora 44 Workstation guest with virtio-vga, the published
+  Olo 2026.12.29 installer picked llvmpipe and aborted with
+  `LLVM ERROR: Cannot select` on `X86ISD::MGATHER`. The guest had Mesa
+  26.0.3 and LLVM 22.1.1. In the guest, run
+  `sudo dnf upgrade mesa-vulkan-drivers mesa-dri-drivers llvm-libs`.
+  With Mesa 26.3.3 and LLVM 22.1.8 the same installer opened the
+  license screen. Run `./olo-installer-x86_64` as the regular user.
 - **Wait for the control that the Browser test will use.** The outer
   title can change before Browser has drawn its tab strip. With 20
   tabs open, a quick switch back to the second tab sometimes left

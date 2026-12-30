@@ -605,10 +605,13 @@ fn pager_survives_old_edits_and_restore() {
     current.deskbar.running_group = true;
     current.deskbar.widgets = vec![Widget::new(1, Measure::Power), Widget::new(2, Measure::WorkspacePager), Widget::new(3, Measure::Cpu { cores: false })];
     server.ask(Request::SetSettings { settings: current.clone() });
-    // The reply confirms the pager file. The settings writer saves the ordinary widgets separately.
-    let mut old = wait_until(&server, &mut [], "ordinary Deskbar widgets on disk", |_| {
-        let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&config).unwrap()).unwrap();
-        (!saved["deskbar"]["widgets"].as_array()?.is_empty()).then_some(saved)
+    // The pager file is ready when SetSettings replies. The other
+    // widgets go into the main settings file on a separate worker.
+    let mut old = wait_until(&server, &mut [], "the non-pager widgets on disk", |_| {
+        let bytes = std::fs::read(&config).ok()?;
+        let saved: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        saved["deskbar"]["widgets"].as_array()?.first()?;
+        Some(saved)
     });
     let bar = old["deskbar"].as_object_mut().unwrap();
     assert!(bar.get("pagers").is_none());

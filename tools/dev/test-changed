@@ -641,6 +641,22 @@ echo "test tests::check_sound ... ok" """),
         (root / "apps/one/résumé.rs").write_text('#[ignore = "live: fixture"]\nfn check_résumé() {}\n')
         (root / "apps/one/naïve.rs").write_text('#[ignore = "live: fixture"]\nfn check_naive() {}\n')
         check([f"{fast} -p olo-crash -p one", f"{fast} -p olo-crash -p one -- --ignored --show-output check_naive check_résumé"])
+        # A live test can live next to the module. Select its helpers too,
+        # even when only the implementation changed.
+        changed[:] = ["apps/deskbar/src/bluetooth.rs", "apps/one/src/session.rs", "apps/one/src/profiles.rs"]
+        untracked[:] = []
+        for source, sibling in zip(changed, ("bluetooth_test.rs", "session_tests.rs", "profiles/tests.rs")):
+            path = root / source
+            test = path.parent / sibling
+            test.parent.mkdir(parents=True, exist_ok=True)
+            path.touch()
+            test.write_text(f'#[ignore = "live: fixture"]\nfn check_{path.stem}() {{}}\n')
+        tests = f"{fast} -p deskbar -p olo-crash -p one"
+        build = f"{build_prefix} -p olo-bus --bin olo-bus"
+        check([tests, build, tests + live + "check_bluetooth check_profiles check_session"])
+        changed.append("apps/deskbar/src/bluetooth_test.rs")
+        check([tests, build, tests + live + "check_bluetooth check_profiles check_session"])
+        check(["stay-home --populated deskbar olo-crash one"], extra=True)
         print("test-changed self-test: PASS")
 
 if options.self_test:
@@ -759,6 +775,17 @@ def otalk_test_source(rel: str) -> bool:
 
 live_marker = re.compile(r'#\[ignore\s*=\s*"live: ([^"]*)"\]\s*(?:\n\s*#\[[^\]]*\]\s*)*\n\s*(?:pub )?(?:async )?fn (\w+)')
 
+def live_sources(path: Path, folder: Path):
+    yield path
+    if populated or not path.is_relative_to(folder / "src") or path.stem == "tests" or path.stem.endswith(("_test", "_tests")):
+        return
+    # Match only this module’s test files. Unrelated live tests in
+    # the package may need different hardware or a running service.
+    for sibling in (path.with_name(path.stem + "_test.rs"), path.with_name(path.stem + "_tests.rs"), path.with_suffix("") / "tests.rs"):
+        if str(sibling.relative_to(repo)) not in modules and sibling.is_file() and not sibling.is_symlink():
+            yield sibling
+
+
 workspaces: dict[Path, dict[str, list[str]]] = {}
 check_only: dict[Path, set[str]] = {}
 live_tests: dict[Path, list[tuple[str, str, str, str]]] = {}   # package, test, why, path
@@ -821,8 +848,9 @@ for rel in sorted(modules):
         check_only.setdefault(root, set()).add(package)
         continue
     if path.suffix == ".rs":
-        for why, name in live_marker.findall(path.read_text(errors="replace")):
-            live_tests.setdefault(root, []).append((package, name, why, rel))
+        for source in live_sources(path, folder):
+            for why, name in live_marker.findall(source.read_text(errors="replace")):
+                live_tests.setdefault(root, []).append((package, name, why, str(source.relative_to(repo))))
 
 if any(p.startswith(("apps/", "crates/")) for p in changed):
     workspaces.setdefault(repo, {}).setdefault("olo-crash", ["every_program scans apps/ and crates/"])

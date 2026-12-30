@@ -39,7 +39,6 @@ fn only_an_explicit_relay_uses_the_local_service() {
 #[tokio::test]
 async fn relay_preserves_upgrade_bytes_and_enforces_the_protocol_boundary() {
     use tokio::net::UnixListener;
-    let scratch = crate::script_dir();
     for (locator, rev, query, protocol) in [
         ("tailnet+http://alice@dev:7297", 32, "tailnet/dial?host=dev&port=7297", "rex.tailnet.tcp.v1"),
         ("tailnet+https://alice@dev", 34, "tailnet/dial?host=dev&port=443&tls=1", "rex.bytes.v1"),
@@ -47,7 +46,8 @@ async fn relay_preserves_upgrade_bytes_and_enforces_the_protocol_boundary() {
         ("net+sample://alice@box:999/a", 54, "net/dial?address=sample%3A%2F%2Fbox%3A999%2Fa", "rex.bytes.v1"),
     ] {
         let (route, account) = RexEndpoint::parse_relay(locator).unwrap().unwrap();
-        let path = scratch.path().join(format!("{}.sock", uuid::Uuid::new_v4()));
+        let scratch = crate::test_dir::with_limit("rx-", 107 - "/relay.sock".len());
+        let path = scratch.path().join("relay.sock");
         let listener = UnixListener::bind(&path).unwrap();
         let floor = match &route {
             RelayRoute::Tailnet { .. } => 32,

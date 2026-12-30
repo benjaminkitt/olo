@@ -19635,7 +19635,7 @@ spaces when another filter changes. Four tests, each failing on main
   can reduce writes to `.trashinfo` files while keeping each record
   durable before moving its file. Decide whether Tracker should
   support dragging an archive member directly to Rex.
-- **P3 · Docs, dev tooling, and Clippy/rustfmt cleanup (`docs/HACKING.md`, `docs/TODO.md:37578-37609`, `apps/armadad/src/quic_server.rs`, `tools/dev/`, workspace warnings):** Document `went[].not_placed` in `docs/HACKING.md`, fix stale `quic_server.rs:13-14` module doc, and update stale lock-screen share-blackout note in `docs/TODO.md`; fix `tools/dev/gpu-holds` `bpftrace` UTF-8 handling, `tools/dev/armada-live` strict `read_text()` on `user-dirs.dirs`, `tools/dev/armada-lint` `Agent Cut Off` seed timeout, `tools/dev/test-changed` missing sibling live tests, and `tools/dev/ui-lint` missing Helm entry / real host journal read; clean up pre-existing Clippy warnings in `crates/rex-link/src/quic.rs:399`, `apps/passwords/src/{cli_write,main,store,vault}.rs`, `crates/armada-core/src/{account_mode,engine}.rs`, `apps/chrome/src/{codes.rs:74,main.rs:385}`, `crates/interface/build.rs:6`, `apps/notifications/src/main.rs:3015`, duplicate `#[ignore]` in `crates/rex-link/tests/screens.rs:839-841`, and `rustfmt` drift in `apps/armadad/src/quic_server.rs` and `apps/armadad/tests/quic_bridge.rs`.
+- **Compiler warnings and formatting (P3).** Clean up pre-existing Clippy warnings in `crates/rex-link/src/quic.rs:399`, `apps/passwords/src/{cli_write,main,store,vault}.rs`, `crates/armada-core/src/{account_mode,engine}.rs`, `apps/chrome/src/{codes.rs:74,main.rs:385}`, `crates/interface/build.rs:6`, `apps/notifications/src/main.rs:3015`. Fix `rustfmt` drift in `apps/armadad/src/quic_server.rs` and `apps/armadad/tests/quic_bridge.rs`.
 - **Claude Code prompt check.** If a three-choice resume prompt
   appears again, note the version and third label without recording
   session content. No third label has been verified.
@@ -19652,7 +19652,7 @@ spaces when another filter changes. Four tests, each failing on main
   an idle host. Consider a balloon device with free page reporting
   for the release guest and a separate scratch folder for the
   Armada Core and graphical suites.
-- **P3 · Review follow-ups across Deskbar, Bluetooth, Supervisor, Activity, Pins, Host Files, Backup, `#222`, PR `#237`, PR `#238`, `#241`, `#221`, and Browser (`apps/deskbar`, `apps/preferences`, `apps/supervisor`, `apps/activity`, `apps/greeter`, `apps/tracker`, `apps/armada`, `apps/browser`, `crates/system`, `crates/protocol`, `crates/app_server`, `crates/armada-core`, `crates/remote-desktop`, `crates/watch`, `crates/kit`, `tools/browser`, `data/words`):** (a) Deskbar and Bluetooth. Consider warning before disconnecting the last keyboard or pointing device. (d) Browser `#221`/`#241`: avoid opening `/dev/nvidia0` during Vulkan GPU enumeration on Intel desktops. (e) PR `#237`/`#238`: unify `signalfd` stop-handoff across `remote-desktop` upgrades; (f) Armada/Pins/Activity/Host Files/Tracker/Watch: review linear `seqs` scans and share `HashSet` in automatic Look/flush.
+- **P3 · Review follow-ups across Deskbar, Bluetooth, Supervisor, Activity, Pins, Host Files, Backup, `#222`, PR `#237`, PR `#238`, `#241`, `#221`, and Browser (`apps/deskbar`, `apps/preferences`, `apps/supervisor`, `apps/activity`, `apps/greeter`, `apps/tracker`, `apps/armada`, `apps/browser`, `crates/system`, `crates/protocol`, `crates/app_server`, `crates/armada-core`, `crates/remote-desktop`, `crates/watch`, `crates/kit`, `tools/browser`, `data/words`):** (a) Deskbar and Bluetooth. Consider warning before disconnecting the last keyboard or pointing device. (d) Browser `#221`/`#241`: avoid opening `/dev/nvidia0` during Vulkan GPU enumeration on Intel desktops. (f) Armada/Pins/Activity/Host Files/Tracker/Watch: review linear `seqs` scans and share `HashSet` in automatic Look/flush.
 - **Jato release checks (P3).** Check stale `.rmeta` timestamps
   when switching `JATO_DISABLE=1` on and off. The test runner
   strips this variable for release checks. If a large diagnostic
@@ -19667,12 +19667,9 @@ spaces when another filter changes. Four tests, each failing on main
   - Decide how Lock should start when PAM asks for a code first,
     and how Greeter should count security-key touches with several
     users.
-- **P3 · Preferences, Passwords, `olo-op`, Tracker, Deskbar, Notifications, Telegram, AirPlay/Cast, Screenshot, Viewer, Doctor, Supervisor, Portal, and Agent Screens follow-ups:** (a) Preferences: decide whether Screen Saver and Power should offer five-second steps for turning off the display. Both save whole minutes. The lock delay already accepts seconds. (c) Tracker and Deskbar. Decide how to place a group of desktop icons when the whole group cannot move by the same offset. Review the contrast of hovered Deskbar buttons in light mode. (d) AirPods, AirPlay and Cast. Check the wear sensor with two players and Bluetooth AVRCP Pause enabled. Decide whether the desktop should also warn when an older AirPlay receiver gets video without AAC sound. (e) Video design. Decide whether Trim and Export should write a leading empty edit to preserve a delay before the first picture or sound. (f) Doctor, Supervisor, Crash, Portal, Agent Screens: Doctor `pqc.rs` native LUKS header inspection (`cryptsetup`); Supervisor alerts for processes that have exited (for design); check a disconnect during a live Portal share; Agent Screens cleanup. Use `style::warning_text(&p)` for the two compact warning labels in `crates/screen-pane/src/pane.rs`. Both already compute the same color.
-- **Armada Status and Agent Pins (P3).** Decide whether Activity
-  should keep sorting When by event order if the host clock moves
-  back. Check account handles and full names, Pin heading baselines,
-  button height in a horizontal third and the four-point Resolved
-  disclosure gap.
+- **P3 · Preferences, Passwords, `olo-op`, Tracker, Deskbar, Notifications, Telegram, AirPlay/Cast, Screenshot, Viewer, Doctor, Supervisor, and Agent Screens follow-ups:** (a) Preferences: decide whether Screen Saver and Power should offer five-second steps for turning off the display. Both save whole minutes. The lock delay already accepts seconds. (c) Tracker. Decide how to place a group of desktop icons when the whole group cannot move by the same offset. (d) AirPods, AirPlay and Cast. Check the wear sensor with two players and Bluetooth AVRCP Pause enabled. Decide whether the desktop should also warn when an older AirPlay receiver gets video without AAC sound. (e) Video design. Decide whether Trim and Export should write a leading empty edit to preserve a delay before the first picture or sound. (f) Doctor, Supervisor, Crash, Agent Screens: Doctor `pqc.rs` native LUKS header inspection (`cryptsetup`); Supervisor alerts for processes that have exited (for design); Agent Screens cleanup. Use `style::warning_text(&p)` for the two compact warning labels in `crates/screen-pane/src/pane.rs`. Both already compute the same color.
+- **Armada Activity (P3).** Decide whether When should keep
+  sorting by event order if the host clock moves back.
 - **Older Armada history (P3).** Decide which agents may read
   file, job and pin details when neither the event nor a saved
   record identifies the original agent. People and the project
@@ -21772,16 +21769,13 @@ spaces when another filter changes. Four tests, each failing on main
     choices, `oa approve` answered each, `approval_resolved` and
     `agent_idle` told). What that run showed of Armada reading
     Codex, for C2, each to be a live case against the mock:
-    - [ ] Check that a long streamed reply keeps Codex working
-      until it finishes, with only “esc to interrupt” in the footer.
-      The screen reader recognizes that footer.
-    - [ ] Check that the lead receives the quota event with the
-      program's words and reset time. The screen reader now
-      recognizes the limit. The agent must stop and wait for
-      instructions.
-    - [ ] Check the short turn with this mock as well. Isolated
-      transcript and hook tests already catch a turn that starts
-      and finishes between two screen reads.
+    - [x] Codex 0.180.0 with the mock. Once detected, a long
+      reply stayed in Working through its last words with only
+      “esc to interrupt” in the footer.
+    - [x] The lead received one quota event with Codex’s words,
+      both links and the reset time. Codex waited for instructions.
+    - [x] A short turn between screen reads produced one event
+      with the whole answer from Codex’s record.
     - [x] Codex’s command approval names no tool. Armada
       leaves the tool blank.
 - **ARMADA-HOST-5 follow-ups to `oa wait` and `oa inbox`, 2026-12-07.**
@@ -22246,10 +22240,9 @@ spaces when another filter changes. Four tests, each failing on main
   there: a Deskbar reload within a receipt's eight seconds (its 13);
   an older notifications service beside a new Deskbar during an
   upgrade (its 17: Clear is withheld where cards carry no `instance`).
-- **Inbox appearance notes.** Check the hover plate against white
-  and where a tip from the card's foot sits over the widget below.
-  The bell counts unread notifications. The Inbox also counts items
-  that still need an answer in an app.
+- **Inbox hover color.** Decide whether to darken the pale
+  background behind a button on a white card. The button's icon
+  already darkens when the pointer reaches it.
 
 - **A blank agent screen can stay at “starting” after the startup
   deadline.** Decide how to report a tab that never draws anything
@@ -31215,12 +31208,12 @@ need Ben".)
       process; Zoom in Chrome just works;
     - sharing a Chrome tab never reaches us, and Chrome can only share a
       tab's audio, not the whole system's: audio is out of scope.
-  - **Done since** (2026-11-05, HACKING "Kept out, and shown as
-    shared"): Passwords, the polkit prompt, Terminal's sudo prompt,
-    Deskbar's approve prompt (`WindowOptions::private`) and the lock
-    screen blacked out of shares and recordings; a shared window ringed
-    on screen while it is. Agent screens run their own portal (HACKING
-    "A screen's own bus"), and the person's picker offers each agent
+  - **Sharing and recording.** A full-screen share or recording
+    shows the lock screen when the desktop locks. A share of one
+    window pauses on its last frame. Passwords and other prompts
+    appear in captures. The shared window has a ring around it
+    (HACKING, "Shown as shared"). Agent Screens run their own
+    portal (HACKING, "A screen's own bus"). The picker offers each
     screen as a source (HACKING "Agent screens as sources").
     RemoteDesktop done (2026-11-05, HACKING "Remote control"): the
     portal's Notify calls and ConnectToEIS, asked every time, app_server
@@ -32078,6 +32071,73 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Armada Status and Agent Pins.**~~ Status cards show a
+  connected person’s display name. The tip also identifies the
+  account handle used by pin comments and the status bar. A
+  folded pin now lines up its title and the details beside it.
+  Comments leave room between the author, time, menu and text.
+  The buttons kept their full height in a horizontal third. The
+  Resolved heading has the same six-point gap as the other
+  groups (`ad4161f34`). At 1.25×, the heading now shows the
+  full “1 pin” count.
+- ~~**Minimized apps in Deskbar.**~~ You can click a minimized
+  app to restore it. Its name stays readable. The icon remains
+  dim, and the name takes the usual text color on hover.
+- ~~**Tips over Workspace 1.**~~ An Inbox button's tip now opens
+  beside Deskbar when a row follows the card. The windowing mode
+  button does the same. Both still show their tips below the last
+  row. The Standard mode icon stays visible when pointed at.
+  The bell counts unread notifications. Inbox also counts
+  items waiting for an answer in an app.
+- ~~**Deskbar at 320 points.**~~ A row with five tray icons
+  and the clock now keeps both open app buttons beside Background.
+  Divider lines separate the compact buttons. At 1.5× Deskbar
+  shares the spare pixels among the buttons instead of leaving a
+  wider gap before Background.
+- ~~**Armada reading Codex while it answers and when it runs out of quota.**~~
+  Codex 0.180.0 ran in a private Armada project against a local
+  mock OpenAI server. The lead got the quota notice once, including
+  the reset time and both intact links. Codex waited for instructions.
+  Armada counted the short answer once and kept the long answer
+  marked as working until the last words arrived.
+- ~~**Stopping Remote Desktop during an upgrade.**~~ When a stop is
+  pending, Remote Desktop finishes disconnecting the device and
+  restoring sound, then exits without starting the replacement.
+  Both the session service and the before-sign-in unit check for
+  SIGTERM and SIGINT through the end of shutdown.
+- ~~**A caller disconnects during a screen share.**~~ A private share
+  kept sending pictures after app_server restarted. When a caller left
+  during a retry, Portal restored only the other two wake locks. When
+  the sharing app disconnected, Portal cleared the sharing record
+  for Deskbar.
+- ~~**Trace output, Armada fixtures and focused live tests.**~~
+  `gpu-holds` keeps reading after a program name contains invalid
+  UTF-8. The Armada test finds Downloads the way the app does.
+  The Agent Cut Off fixture moves both sockets together and checks
+  the daemon’s answer. The layout checks open Helm and give Logs a
+  file in the test home. `test-changed` includes a changed module’s
+  sibling live tests and the helpers they need.
+- ~~**QUIC bridge and Agent Screens tests.**~~ The bridge documentation
+  describes how it reaches the running daemon. The private relay test
+  has a single live-test marker.
+- ~~**Phone keeps the intended recipient.**~~ A click opens the right
+  contact even when someone else has the same name. Tab and the
+  wheel reach each address in a short window. In a narrow sidebar,
+  New moves beside Search to make room for the translated tab labels.
+  Phone uses the full address behind each saved conversation key.
+  Short codes and email addresses no longer match
+  the end of another number. If two countries share the same local
+  number, Phone asks for the country code and keeps the draft.
+  Opening a notification waits for its conversation. Queued messages
+  wait for the same phone to reconnect. Switching phones clears the
+  selected recipient and stops queued sends and notification replies.
+- ~~**Window moves from Agent Screens.**~~ A window can reach
+  the desktop without reaching the requested workspace. HACKING
+  describes the window ID and reason in `went[].not_placed`.
+- ~~**Reading settings during a save.**~~ The two upgrade checks
+  wait for the main file to contain the new Deskbar widgets and
+  Passwords settings when checking edits from older clients.
 
 - ~~**Restore To and older snapshots.**~~ DiskBackup checks the
   chosen folder in the background and asks before replacing files.

@@ -13274,10 +13274,71 @@ mod box_tests {
     }
 
     #[tokio::test]
+    async fn a_bare_reference_requires_one_live_pane_in_one_window() {
+        use crate::agentd::ops::Caller;
+        use std::sync::atomic::Ordering::SeqCst;
+        let mut wrong = Vec::new();
+        for (case, registered, expected) in [
+            ("unique", false, 2),
+            ("two sessions", false, 0),
+            ("two sessions", true, 0),
+            ("two spellings", false, 0),
+            ("incomplete", false, 0),
+            ("new window", true, 0),
+            ("moved after paste", false, 1),
+        ] {
+            let writes = Arc::new(AtomicUsize::new(0));
+            let seen = writes.clone();
+            let mock = spawn_mock_service(
+                "tell-local",
+                Arc::new(move |_, method, payload| {
+                    let typed = seen.load(SeqCst);
+                    let sid = payload["session_id"].as_str().unwrap_or_default();
+                    let answer = match method {
+                        "session.list" => json!({"sessions":[{"session_id":"sess-1"},{"session_id":"sess-2"}]}),
+                        "session.view" if sid == "sess-2" && case == "incomplete" => json!({"session_id":sid}),
+                        "session.view" => {
+                            let block = match (sid, case) {
+                                ("sess-2", "two spellings") => "block:blk-sa-w",
+                                ("sess-2", other) if other != "two sessions" => "unused",
+                                _ => "blk-sa-w",
+                            };
+                            let moved = case == "new window" || (case == "moved after paste" && typed > 0);
+                            let window = if moved { "new" } else { "win-sa-w" };
+                            json!({"session_id":sid,"windows":[{"window_id":window,"layers":[{"blocks":[{"block_id":block}]}]}]})
+                        }
+                        "com.superlogical.terminal.process" => json!({"foreground":{"pid":300,"name":"claude"}}),
+                        "com.superlogical.terminal.modes" => json!({"modes":[{"name":"bracketed_paste","set":true}]}),
+                        "com.superlogical.terminal.format" => json!({"content":"● Done.\n────────────────────────\n❯ \n────────────────────────\n"}),
+                        "com.superlogical.terminal.write" => {
+                            seen.fetch_add(1, SeqCst);
+                            json!({})
+                        }
+                        _ => json!({}),
+                    };
+                    Box::pin(async move { Ok(answer) })
+                }),
+            )
+            .await;
+            if registered {
+                mock.service.lock().reg.register(test_entry("sa-w", "worker"));
+            }
+            let from = Caller { session: Some("sess-1".into()), window: Some("parent".into()), window_from_block: true, block: Some("block:other".into()), child: None };
+            let req = Request { op: "tell".into(), args: vec!["block:blk-sa-w".into(), "Review the note.".into(), "--wait".into(), "0".into()], ..Default::default() };
+            let result = mock.service.agent_op(&req, &from).await;
+            if writes.load(SeqCst) != expected || result.ok != (expected == 2) {
+                wrong.push((case, registered, writes.load(SeqCst), result.code));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:?}");
+    }
+
+    #[tokio::test]
     async fn a_routed_message_stays_in_its_window_and_never_replays_an_uncertain_write() {
         use crate::agentd::ops::Caller;
         let mut wrong = Vec::new();
         for (case, code, count) in [
+            ("same pid, different program", 69, 0),
             ("move during wait", 69, 0),
             ("move before Return", 1, 1),
             ("move before retry", 1, 2),
@@ -13335,7 +13396,7 @@ mod box_tests {
             )
             .await;
             let helper = Caller { session: None, window: None, window_from_block: false, block: None, child: None };
-            let req = Request {
+            let mut req = Request {
                 op: "tell-routed".into(),
                 obj: Some(json!({
                     "message":{"target":"rex-agent://dev-box/block:target","text":"Check this change","wait":2,"json":true},
@@ -13343,6 +13404,9 @@ mod box_tests {
                 })),
                 ..Default::default()
             };
+            if case == "same pid, different program" {
+                req.obj.as_mut().unwrap()["program"] = json!("codex");
+            }
             if case == "sender gone" {
                 let (mut sender, receiver) = UnixStream::pair().unwrap();
                 let serving = tokio::spawn(mock.service.clone().serve_one(receiver));

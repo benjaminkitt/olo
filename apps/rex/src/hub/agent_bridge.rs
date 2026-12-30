@@ -44,12 +44,16 @@ fn host_for(st: &HubState, authority: &str) -> Result<String, &'static str> {
     Ok(host.key.clone())
 }
 
+fn bare_block(id: &str) -> &str {
+    id.strip_prefix("block:").unwrap_or(id)
+}
+
 struct Pane {
     server: client::Source,
     pin: (u64, u64),
     key: BlockKey,
     window: String,
-    pid: Option<u32>,
+    program: Option<(u32, Option<olo_agent_screen::Agent>)>,
     runtime: Option<std::sync::Weak<Mutex<BlockRuntime>>>,
 }
 
@@ -64,14 +68,11 @@ impl Pane {
         if !h.is_local && (!matches!(h.helper, HostHelper::Used | HostHelper::Ready) || h.helper_current != Some(true)) {
             return Err("this Rex host needs a current Olo helper");
         }
-        fn bare(b: &str) -> &str {
-            b.strip_prefix("block:").unwrap_or(b)
-        }
-        let id = bare(block);
+        let id = bare_block(block);
         let mut found = None;
         for (sid, session) in &h.sessions {
             for window in &session.windows {
-                for info in window.all_blocks().filter(|b| bare(&b.block_id) == id) {
+                for info in window.all_blocks().filter(|b| bare_block(&b.block_id) == id) {
                     if found.is_some() || sid != &session.session_id || !files::terminal(info) || !files::ready(info) {
                         return Err(GONE);
                     }
@@ -82,16 +83,16 @@ impl Pane {
         }
         let (key, window) = found.ok_or("this host has no connected pane with that ID")?;
         let runtime = st.blocks.get(&key);
-        let pid = if let Some(pane) = runtime {
+        let program = if let Some(pane) = runtime {
             let pane = pane.lock().unwrap_or_else(|e| e.into_inner());
             if pane.has_ended() {
                 return Err(GONE);
             }
-            pane.process.as_ref().and_then(terminal_program).map(|p| p.pid)
+            pane.process.as_ref().and_then(terminal_program).map(|p| (p.pid, coding_agent(p)))
         } else {
             None
         };
-        Ok(Self { server, pin, key, window, pid, runtime: runtime.map(Arc::downgrade) })
+        Ok(Self { server, pin, key, window, program, runtime: runtime.map(Arc::downgrade) })
     }
 
     fn current(&self, st: &HubState) -> bool {
@@ -99,7 +100,10 @@ impl Pane {
             return false;
         }
         let Ok(now) = Self::find(st, &self.key.host_key, &self.key.block_id) else { return false };
-        now.key == self.key && now.window == self.window && self.pid.is_none_or(|pid| now.pid == Some(pid)) && self.runtime.as_ref().is_none_or(|r| now.runtime.as_ref().is_some_and(|n| r.ptr_eq(n)))
+        now.key == self.key
+            && now.window == self.window
+            && self.program.is_none_or(|program| now.program == Some(program))
+            && self.runtime.as_ref().is_none_or(|r| now.runtime.as_ref().is_some_and(|n| r.ptr_eq(n)))
     }
 }
 
@@ -131,6 +135,12 @@ fn targets(st: &HubState, as_json: bool) -> BridgeResponse {
     let mut out = String::new();
     for host in hosts {
         let authority = address(host);
+        // Pane::find needs a unique ID on this host. A second pane
+        // with that ID counts even if it never ran an agent.
+        let mut unique = HashMap::new();
+        for block in host.sessions.values().flat_map(|s| &s.windows).flat_map(|w| w.all_blocks()) {
+            unique.entry(bare_block(&block.block_id)).and_modify(|only| *only = false).or_insert(true);
+        }
         let mut sessions: BTreeMap<_, _> = host.session_summaries.iter().map(|s| (s.session_id.as_str(), s.label.as_str())).collect();
         sessions.extend(host.sessions.values().map(|s| (s.session_id.as_str(), s.label.as_str())));
         let mut listed = Vec::new();
@@ -144,6 +154,9 @@ fn targets(st: &HubState, as_json: bool) -> BridgeResponse {
             let mut agents = Vec::new();
             for window in host.sessions.get(id).into_iter().flat_map(|s| &s.windows) {
                 for info in window.all_blocks().filter(|b| files::terminal(b) && files::ready(b)) {
+                    if unique.get(bare_block(&info.block_id)) != Some(&true) {
+                        continue;
+                    }
                     let key = BlockKey { host_key: host.key.clone(), session_id: id.into(), block_id: info.block_id.clone() };
                     let child = st.subagent_for_block(&key).filter(|c| c.exited_at.is_none());
                     let process = st.blocks.get(&key).map(|r| r.lock().unwrap_or_else(|e| e.into_inner()));
@@ -298,12 +311,17 @@ impl Delivery {
         let to = &target.key;
         let Ok(process) = target.server.control.terminal_process(&to.session_id, &to.block_id).await else { return refusal(GONE) };
         let Some(fg) = terminal_program(&process.payload) else { return refusal(GONE) };
-        if target.pid.is_some_and(|pid| pid != fg.pid) {
+        // An exec can change the program without changing its PID.
+        let agent = coding_agent(fg);
+        if target.program.is_some_and(|observed| observed != (fg.pid, agent)) {
             return refusal(GONE);
         }
-        if coding_agent(fg).is_none() {
-            return refusal("no coding agent is running in the receiving pane");
-        }
+        let program = match agent {
+            Some(olo_agent_screen::Agent::Claude) => "claude",
+            Some(olo_agent_screen::Agent::Codex) => "codex",
+            Some(olo_agent_screen::Agent::Antigravity) => "agy",
+            None => return refusal("no coding agent is running in the receiving pane"),
+        };
         let from = {
             let st = state.lock().unwrap_or_else(|e| e.into_inner());
             if !self.current(&st) {
@@ -319,7 +337,7 @@ impl Delivery {
             sender: None,
             args: json!({
                 "message":message, "session":to.session_id, "window":target.window, "block":to.block_id,
-                "pid":fg.pid, "from":from, "shared":from.is_none()
+                "pid":fg.pid, "program":program, "from":from, "shared":from.is_none()
             }),
         })
         .await;
