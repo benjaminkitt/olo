@@ -980,8 +980,23 @@ pub(crate) fn codex_last_error(lines: &[&str]) -> Option<String> {
     if after.iter().any(|l| l.trim_start().starts_with(['›', '»', '•', '└', '─', '▸', '■'])) {
         return None;
     }
-    let words: Vec<&str> = std::iter::once(lines[at].trim_start_matches('■')).chain(after.iter().copied().take_while(|l| !l.trim().is_empty())).map(str::trim).collect();
-    Some(words.join(" "))
+    let mut words = lines[at].trim_start_matches('■').trim().to_owned();
+    for row in after.iter().map(|l| l.trim()).take_while(|l| !l.is_empty()) {
+        // Codex wraps its quota links after a slash, even after https://.
+        // A complete link ending in a slash still needs a space before the next word.
+        let wrapped = words.ends_with('/')
+            && words.split_whitespace().next_back().is_some_and(|part| {
+                let head = part.trim_start_matches('(');
+                ["https://chatgpt.com/explore/pro", "https://chatgpt.com/settings/usage"]
+                    .iter()
+                    .any(|url| url.strip_prefix(head).is_some_and(|tail| row.starts_with(tail) || row.ends_with('/') && tail.starts_with(row)))
+            });
+        if !wrapped {
+            words.push(' ');
+        }
+        words.push_str(row);
+    }
+    Some(words)
 }
 
 /// The moment "try again at 2:23 PM" names (`words`, lower case), the next such time from
@@ -4804,7 +4819,17 @@ mod tests {
         let fixture = |name: &str| fs::read_to_string(format!("{}/../agent-screen/tests/fixtures/codex-0.174.0-{name}.txt", env!("CARGO_MANIFEST_DIR"))).unwrap();
         let (limit, _) = classify_screen(CliKind::Codex, &fixture("usage-limit"), &AgentState::Working);
         let AgentState::QuotaExhausted { reset_at: Some(at), detail, .. } = &limit else { panic!("{limit:?}") };
-        assert!(detail.starts_with("You’ve hit your usage limit.") && detail.ends_with("try again at 2:23 PM."), "{detail}");
+        assert_eq!(detail, "You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/settings/usage to purchase more credits or try again at 2:23 PM.");
+        // Codex 0.180 wraps both links on a 36-column terminal.
+        let narrow = fixture("usage-limit")
+            .replace("chatgpt.com/explore/pro", "chatgpt.com/\nexplore/pro")
+            .replace("https://chatgpt.com/settings/\nusage", "https://\nchatgpt.com/settings/usage")
+            .replace("try again at", "try again\nat");
+        let (wrapped, _) = classify_screen(CliKind::Codex, &narrow, &AgentState::Working);
+        assert!(matches!(&wrapped, AgentState::QuotaExhausted { detail: d, .. } if d == detail), "{wrapped:?}");
+        let plain = fixture("usage-limit").replace("https://chatgpt.com/settings/\nusage to purchase more credits", "https://chatgpt.com/");
+        let (separate, _) = classify_screen(CliKind::Codex, &plain.replace("/ or try", "/\nor try"), &AgentState::Working);
+        assert!(matches!(&separate, AgentState::QuotaExhausted { detail, .. } if detail.contains("https://chatgpt.com/ or try again")), "{separate:?}");
         let mut tm: libc::tm = unsafe { std::mem::zeroed() };
         // SAFETY: localtime_r fills the zeroed `tm` we own.
         assert!(!unsafe { libc::localtime_r(&((at / 1000) as libc::time_t), &mut tm) }.is_null());
