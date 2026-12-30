@@ -44,6 +44,11 @@ use crate::state::{AnvilState, Backend};
 #[derive(Default)]
 struct Tiled(Cell<Option<Tile>>);
 
+/// Undo can change a minimized window's frame. Ask the app for its size
+/// when the window returns, without bringing it forward now.
+#[derive(Default)]
+struct SizeOnRestore(Cell<Option<Size<i32, Logical>>>);
+
 /// A floating frame made smaller to fit a display at a larger scale.
 /// Keep the original relative to that display, even across several steps.
 struct BeforeScale {
@@ -1157,11 +1162,11 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         Self::set_zoomed_to_part(window, None);
     }
 
-    fn zoomed_along(window: &WindowElement) -> Option<ZoomedAlong> {
+    pub(super) fn zoomed_along(window: &WindowElement) -> Option<ZoomedAlong> {
         window.user_data().get::<Along>().and_then(|a| a.0.get())
     }
 
-    fn set_zoomed_along(window: &WindowElement, z: Option<ZoomedAlong>) {
+    pub(super) fn set_zoomed_along(window: &WindowElement, z: Option<ZoomedAlong>) {
         window.user_data().insert_if_missing(Along::default);
         window.user_data().get::<Along>().unwrap().0.set(z);
     }
@@ -2489,14 +2494,21 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         all.into_iter().filter(|w| self.window_output(w).as_ref() == Some(output) && !self.behind_in_group(w)).collect()
     }
 
-    /// How each of `windows` that shows is now.
+    /// The current frames, including the ones minimized windows will return to.
     pub(super) fn placed(&self, windows: &[WindowElement]) -> Vec<Placed> {
         windows
             .iter()
             .filter_map(|w| {
+                let frame = self.space.element_geometry(w).or_else(|| {
+                    if !w.meta().minimized.get() || !self.parked.0.borrow().contains(w) {
+                        return None;
+                    }
+                    let size = w.user_data().get::<SizeOnRestore>().and_then(|s| s.0.get()).unwrap_or_else(|| w.geometry().size);
+                    Some(Rectangle::new(w.meta().saved_location.get(), size))
+                })?;
                 Some(Placed {
                     window: w.clone(),
-                    frame: self.space.element_geometry(w)?,
+                    frame,
                     tile: Self::tiled(w),
                     part: Self::arranged_part(w),
                     pre: w.user_data().get::<PreZoom>().and_then(|p| *p.0.borrow()),
@@ -2619,20 +2631,29 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     pub fn undo_arrangement(&mut self) {
         let before = std::mem::take(&mut self.arranged);
         let among = std::mem::take(&mut self.arranged_among);
-        let windows: Vec<WindowElement> = before.iter().map(|p| p.window.clone()).filter(|w| self.space.element_location(w).is_some()).collect();
+        let windows: Vec<WindowElement> = before.iter().map(|p| p.window.clone()).collect();
         let now = self.placed(&windows);
         // The displays as they were: each back exactly where it was (out
         // past an edge too, as it was left); else where it can be reached.
         let same_displays = among == self.display_frames();
         for p in &before {
-            if !windows.contains(&p.window) {
+            if !now.iter().any(|placed| placed.window == p.window) {
                 continue;
             }
             // Where its display is now, if that moved since.
             let delta = self.display_moved(p.frame, &among);
             let shift = |r: Rectangle<i32, Logical>| Rectangle::new(r.loc + delta, r.size);
             let p = &Placed { frame: shift(p.frame), pre: p.pre.map(shift), zoomed_from: p.zoomed_from.map(shift), along: p.along.map(|z| ZoomedAlong { from: shift(z.from), ..z }), ..p.clone() };
-            if p.zoomed {
+            if p.window.meta().minimized.get() {
+                let frame = if same_displays { p.frame } else { self.put_back_at(p.frame) };
+                p.window.meta().saved_location.set(frame.loc);
+                *p.window.meta().left_among.borrow_mut() = self.display_frames();
+                p.window.user_data().insert_if_missing(SizeOnRestore::default);
+                p.window.user_data().get::<SizeOnRestore>().unwrap().0.set((!p.zoomed).then_some(frame.size));
+                if p.zoomed {
+                    self.zoom_restored(&p.window, p.pre);
+                }
+            } else if p.zoomed {
                 self.zoom_window(&p.window);
             } else {
                 let frame = if same_displays { p.frame } else { self.put_back_at(p.frame) };
@@ -2647,7 +2668,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             p.window.user_data().get::<ZoomedFrom>().unwrap().0.replace(p.zoomed_from);
             p.window.decoration().tab_offset = p.tab_offset;
         }
-        info!(windows = windows.len(), "undid an arrangement");
+        info!(windows = now.len(), "undid an arrangement");
         self.arranged = now;
         self.arranged_among = self.display_frames();
     }
@@ -3035,6 +3056,11 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     /// the Deskbar may have moved). A window someone made bigger than its
     /// display, across two, stays so.
     pub fn welcome_back(&mut self, w: &WindowElement, displays_changed: bool) {
+        if let Some(size) = w.user_data().get::<SizeOnRestore>().and_then(|s| s.0.take())
+            && let Some(location) = self.space.element_location(w)
+        {
+            self.set_frame(w, Rectangle::new(location, size), false);
+        }
         if displays_changed {
             self.rehome_window(w);
         } else if self.follows_tiling_area(w) {
