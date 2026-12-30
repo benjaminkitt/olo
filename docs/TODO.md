@@ -20145,8 +20145,10 @@ spaces when another filter changes. Four tests, each failing on main
   worth doing with ARM64 published: an older release and any other
   processor still have no archive.
 - **Menu placement and terminology from the reviews of 2026-12-17 (P3).**
-  - Whether Japanese wants a space between a figure and its counter
-    word still needs a native reader (from the number formats review).
+  - A native Japanese reader should check the remaining wording.
+    Doctor, StyledEdit and other windows now keep a number and
+    its counter together. The check covered 344 messages with
+    numeric values. It left file names and formatted ranges alone.
   - Consider a menu named for each Armada page in place of
     View ▸ Actions. Decide where to put Add Item…, Import from
     Passwords… and Dismiss Item. The first two are available in the
@@ -20929,10 +20931,13 @@ spaces when another filter changes. Four tests, each failing on main
     Fedora 44 guest with no network adapter. The test confirmed
     that the probe used and cleaned up its own scratch folder
     and left the other folder alone.
-  - [ ] **Check a real network change during an Armada call**
-    (request 50, 2026-12-08). The status line now clears an old
-    connection error after a successful call. Check how soon QUIC
-    reconnects on its own and what else stays stale.
+  - [x] **Armada clears a connection warning when the current host
+    answers a probe** (request 50). In a private loopback test, the
+    peer's IP address changed after a 220 ms outage. The original
+    QUIC call finished 1 ms later without a redial or a repeat.
+    In a separate trial, a call timed out during a 404 ms outage.
+    The warning cleared after the probe, before the next user
+    action. SSH stayed connected in both trials.
   - [x] List and Board show the whole selected entry in the
     resizable reader below them. Ordinary Status messages follow
     the selection. Replies stay with their original recipient.
@@ -21486,10 +21491,10 @@ spaces when another filter changes. Four tests, each failing on main
     7 s. Owed at READY with the rest: memory measured (at rest, and
     the peak while twelve are first made), and how a line of Hebrew
     or Arabic is drawn in a command.
-  - [ ] **Nothing found that removes a tree's kept files when the
-    tree goes** (no delete of a tree's `deliveries` rows; met reading
-    W). Asked of builder-2 for its READY; if so, it is the deletion
-    item's, with a pin's pictures.
+  - **Project deletion.** Armada has no command to delete a project.
+    Upgrade cleanup keeps the old Terminals project if it has
+    deliveries or pins. If project deletion is added, decide what
+    happens to delivered files and pin pictures.
   - [ ] **main's Vault lines aren't rustfmt-clean** (`cli.rs` about
     1268, `events.rs` 815 and 918, lines of `engine.rs` and
     `files.rs`; builder-2, rebasing). Formatted with whatever next
@@ -21514,50 +21519,17 @@ spaces when another filter changes. Four tests, each failing on main
     daemon to find a table cut to "Harness u…" and a button out of
     its box. Wanted: `oa pin lint` (what will be cut, at one, two and
     three columns), in ARMADA-HOST-3.
-  - [ ] **`main` is at `49ed44b84` in the lead's checkout and not on
-    GitHub (origin `68650b9e4`): the push's rest check couldn't
-    start** (2026-12-08 09:46 UTC). ARMADA-HOST-4 (the message bar,
-    `7ed6339e9`; B, the Advanced window, `49ed44b84`) passed the
-    lead's read, the changed packages' tests and a live check, and the
-    push's release build (202 s) and layout lint (0 errors, 426 s).
-    Then `tools/dev/rest-check` ended in a Python traceback and the
-    hook said "the desktop didn't stay at rest", which nothing had
-    measured: every account's test desktops share
-    `/var/tmp/olo-dev/NAME`, and `restcheck` there is another
-    account's since 2026-12-07 18:13, so `tsession start` said only
-    "app_server failed to start". Not skipped with
-    `OLO_SKIP_UI_LINT=1` (that would skip a check that never ran).
-    **TOOLS-REST-CHECK-NAME** (builder-2, `0d93c8401` on `host-4`,
-    read by the lead 09:58): the desktop is `restcheck-UID`; `tsession
-    start` and `stop` refuse in words where a name's folder is another
-    account's, and leave it alone; rest-check says what tsession said
-    and exits 2 where nothing was measured, and the hook tells that
-    from a finding. Two points back (an uncaught exception still exits
-    1; a line to wrap). Both mended (`aa71e5870`), and a third cause
-    found by its run at 10:19 and mended (`f0140c685`: Deskbar's
-    widgets were looked for in the shell's `XDG_RUNTIME_DIR`, which in
-    an Armada agent's shell is the agent's own folder, not the test
-    desktop's). Its run through the build slot from the lead's push
-    tree: exit 0. Read by the lead and on `main` since 10:31 UTC
-    (`4c622b098`, `4a9c108c4`, `16f28ffb6`), not pushed: the push runs
-    the check whole from the lead's session, after builder-3's release
-    trial lets go of the slot. The other checks that name a desktop with no account in it
-    (`brightness-check`, `bench`, `rescue-check`, `hdr-check`,
-    `key-repeat-check`, `cursor-replay-check`, `readme-shots`) now
-    stop with that refusal where the name is taken: name each by the
-    account when it is next touched.
-  - **Tests that fail in any agent's session here, whatever the
-    change** (the lead's control run on `main`, 2026-12-08; none is a
-    reason to hold a commit, each is a fault of its own): Rex's 34
-    `screens_sock` tests ("unsafe ancestor directory /var/tmp");
-    `olo-armadad-carried`
-    `tests::no_path_of_this_computer_is_in_what_goes_to_a_host`;
-    `olo-doctor` `fix::tests::an_accounts_processes_let_lock_memory`;
-    `olo-fuzz` `the_sandbox_is_sealed`; `olo-system`
-    `cores::tests::a_child_is_kept_off_and_given_back`; and
-    `host_setup`'s 10 live tests that start a container. To look at
-    again once agents run with no sandbox (ARMADA-HOST-15): what still
-    fails then is the test's.
+  - [x] **The December 8 push.** Release `v2026.12.08` includes
+    `49ed44b84` and the three fixes to `tools/dev/rest-check`.
+    Each run reserves its own desktop, reads that desktop’s widgets
+    and reports a startup failure separately from a failed rest
+    check. The seven other tools use private test folders.
+  - [x] **The December 8 test failures.** Rex’s screen socket
+    tests, both carried packages, Doctor’s memory limit check and
+    the processor test passed. Fedora 44 runs covered the sandbox
+    probe and Armada host setup. After Armada dropped the per-agent
+    sandbox, the confined-container test verified that Set Up can
+    start an agent there.
   - [ ] **Three decisions open on Ben's pin** (2026-12-08). **L1**
     (10:09 UTC): a lead can't approve what Claude Code's auto mode
     refuses (ARMADA-HOST-15, above). **C1**: what
@@ -22139,7 +22111,6 @@ spaces when another filter changes. Four tests, each failing on main
     retired launcher.
 - **Kit and chrome polish (Wave 1A), non-critical follow-ups (Round 3 reviews `astra-21f7015ac2` and Opus's `kit-chrome-polish/shots/round3/opus-look.md`, 2026-11-29; the lead set these aside for after landing; reviewers' words):**
   - *Found by the builder's final pass, not changed (its report, 2026-11-29):*
-    - *A menu open at rest costs app_server about 60 k instructions a second more than before* (2.93 M against 2.68 M in 4 s; 0.0 % of a core): "not looked into".
     - Review the proposed text buttons in Backup, Doctor, Calendar
       and Weather.
   - *Vertical rhythm round text-only rows (Opus #9, `crates/kit/examples/polish.rs` and the kit's spacing for text rows):* "Pick one section gap, ≈15pt from ink to ink, and use it above and below Reset, the legend and each progress group. That trims ≈1–8pt from the current gaps. Bring the bottom inset down to 17pt to match the sides."
@@ -23374,9 +23345,12 @@ spaces when another filter changes. Four tests, each failing on main
     keyboard focus on lists.
     Check the divider above the status bar and the shift in the
     connection indicator from 9 to 10 seconds.
-  - **Rex outside Olo.** An upstream `rex do` counted disconnected
-    clients when choosing a desktop. Recheck the upstream client
-    list before reporting this as a failure of Olo's bridge.
+  - **Upstream Rex client selection.** Rex 1.0.1 (API 31) listed
+    one connected app and two lost apps in a private session.
+    `rex do` counted all three and reported an ambiguous target.
+    Recheck when Rex changes its default selection. An explicit
+    `-C` with the connected client's ID worked. Olo's bridge
+    selected that client on its own.
   - **Kit damage at large coordinates.** Check what a partial redraw
     actually paints. Comparing the old and new grouping algorithms
     alone can miss the same error in both. The November 22 review
@@ -32038,6 +32012,24 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Viewer’s File menu at rest.**~~ On a headless desktop rendered
+  in software, app_server still checks for callbacks and timed
+  commits. It leaves an unchanged menu and its shadow alone between
+  safety checks. In four runs with File open, app_server averaged
+  106,000 instructions per second, down from 419,000. GPU rendering
+  is unchanged.
+- ~~**Which window has the keyboard after a drag.**~~ When you
+  drag or resize a document behind its question, the question
+  keeps the gold tab. Escape returns the keyboard to the document.
+  The check covered mouse and touch at five display scales.
+- ~~**Japanese counters.**~~ Doctor’s summary and Fix button use
+  the same spacing as the position and word counts in StyledEdit.
+  See the [JTF style guide, sections 2.3.1 and 2.3.2](https://www.jtf.jp/pdf/jtf_style_guide.pdf#page=29).
+- ~~**Workspace sharing during a swipe.**~~ The private screen
+  check waits while the display slides to another workspace.
+  It then repaints the shared window and verifies the new pixels.
+  It used to wait for an unchanged frame.
 
 - ~~**Jato metadata and test output.**~~ With Jato 0.23.3, all
   thirteen checks alternating `JATO_DISABLE=1` and normal builds
