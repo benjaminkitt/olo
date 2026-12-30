@@ -156,6 +156,8 @@ impl Args {
                     Some(_) => return Err(Fail::Says(format!("--{name} needs true or false"))),
                 };
                 a.switches.insert(name.to_owned(), enabled);
+            } else if matches!(name, "config" | "encoding" | "session") {
+                return Err(Fail::Says(format!("Olo's op does not support --{name}.")));
             } else if matches!(name, "generate-password" | "ssh-generate-key") {
                 // A recipe or key type is optional. The next word can be an assignment.
                 a.flags.push((name.to_owned(), value.map(str::to_owned)));
@@ -620,6 +622,9 @@ fn piped_in() -> bool {
 /// (`piped`); not both, as 1Password's `op` says.
 fn template_given(a: &Args, piped: bool) -> Result<Option<Value>> {
     let file = a.get(&["template"]);
+    if a.has(&["template"]) && file.is_none_or(str::is_empty) {
+        return Err(Fail::Says("--template needs a file name".into()));
+    }
     if file.is_some() && piped {
         return Err(Fail::Says("You can’t use both piping and the --template flag in the same command.".into()));
     }
@@ -1479,6 +1484,8 @@ field[delete] to take a field away. A change asks first in Passwords.
 Global flags:
   --format human|json     How to print (or OP_FORMAT)
   --account ACCOUNT       The account (or OP_ACCOUNT)
+
+Olo's op does not support --config, --encoding, or --session.
 
 The first time a terminal session reaches for a secret, Passwords asks
 whether to allow it. Turn op off in Preferences > Security.
