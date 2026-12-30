@@ -19678,7 +19678,7 @@ spaces when another filter changes. Four tests, each failing on main
   lead can already read the whole project.
 - **Rex key labels (P3).** Decide whether sequence hints and the
   key recorder should use the Hyper mark ✦ for Rex’s keys.
-- **P3 · Localization, Flat Icons, Visual Polish, Tooling, and New Test Hygiene / Flakes (`data/words`, `data/themes/flat`, `tools/dev`, workspace tests):** (a) Translate the remaining GUI messages. Keep commands, service diagnostics, app-supplied labels, filenames and host data as supplied; (c) The Jato 0.23 proposals cover `test-threads` measurements and environment hashes across workers. (d) Proposed coverage includes a single button under a Passwords field, outgoing Deskbar signals, all four edges of a Flat page icon, Telegram video length and Screenshot sibling file modes. The 5 s goal confirmation, 2 s `/branch` interval and 1 s login shell probe are Armada runtime limits. A window that reconnects can reclaim its place for 60 s (`layout.rs:99`). Check the tests that rely on those limits and revisit the remaining load reports (`kit-base` `instance.rs:379` 50 ms and `moving.rs:273` 500 ms, `armada-core` `codex_wait_tests.rs` effort picker FIFO, `home_upload.rs:1836`, `engine.rs:13691,16126,29284`, `apps/armada` `saving.rs:699`, `main.rs:15493,19138,23830`, `home_ops_tests.rs:400`, `apps/preferences/src/backup.rs` fsync/75 s guards and `passwords_names_a_selective_undo...`, `apps/rex/src/bridge.rs:1789`, `crates/airplay` `a_film_played_to_its_end`, `crates/screen-pane` `local.rs:2179,2660,2800,3155`, `screens.rs:3383,3549,4566`, keychain-append history test).
+- **P3 · Localization, Flat Icons, Visual Polish, Tooling, and New Test Hygiene / Flakes (`data/words`, `data/themes/flat`, `tools/dev`, workspace tests):** (a) Translate the remaining GUI messages. Keep commands, service diagnostics, app-supplied labels, filenames and host data as supplied; (c) The Jato 0.23 proposals cover `test-threads` measurements and environment hashes across workers. (d) Proposed coverage includes a single button under a Passwords field, outgoing Deskbar signals, all four edges of a Flat page icon, Telegram video length and Screenshot sibling file modes. A window that reconnects can reclaim its place for 60 s (`layout.rs:99`). Check the tests that rely on that limit and revisit the remaining load reports (`apps/rex/src/bridge.rs:1789`, `crates/airplay` `a_film_played_to_its_end`).
 
 #### Features and enhancements
 
@@ -20532,9 +20532,6 @@ spaces when another filter changes. Four tests, each failing on main
   Keep the HOST-9 isolation design for it. S2 retires `oa machine`,
   E5 retires passwordless sudo in Set Up and K1 keeps SSH key
   forwarding off for a new host. HOST-14 and E1 through E4 were withdrawn.
-  - Run `a_host_in_a_confined_container_is_set_up_and_runs_agents`
-    from an account that can create its own container. The previous
-    run could not start one.
   - Keep L1 with the approval work in HOST-6. A lead can answer a
     prompt. An automatic refusal from Claude Code is reported to the
     lead and the person, and gives neither a prompt to answer.
@@ -22187,7 +22184,8 @@ spaces when another filter changes. Four tests, each failing on main
     - Tracker, small window (Opus #17): "When only one column fits, let it fill the width with its scroll bar flush right"; "Hide the horizontal scroll bar until a second column opens"; "a minimum window height that shows at least 6 rows".
     - Deskbar (Opus #18, #19): menu shortcuts "with no spaces: "⌥⌘Space", "⌘F3", "⌃⌘Q"" and U+2303 for Control, a separator before "Lock Screen"; the tray's four icons "as 16 pt Olo isometric icons".
     - Small items (Opus #20): "Keyboard Shortcuts" needs its "…"; Display's four pop-ups "all four 112 pt"; Date & Time's 28-pt tab inset to 12; a web-document icon for .html; tone hands "16 pt glyphs in 22 pt squares, on a sunken white strip".
-    - Tests (Astra #26): "Reverting FindView to read shared search state at deferred delivery would leave `replace_says_whether_it_replaced` green … Exercise two queued dialog submissions"; the emoji warm-size test "calls only `emoji_size`": both want a window-level harness StyledEdit and the picker don't have.
+    - Verify the Emoji Picker’s warm-up sizes in the running window,
+      including later pages and skin tones (Astra #26).
     - Consider showing a card for an unreadable PDF in Viewer, as
       for a damaged picture. It could include the icon, filename,
       reason and Show in Tracker.
@@ -32051,6 +32049,31 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Armada checks under load.**~~ The Codex effort and native
+  goal tests can pause for redraws on a private clock. The QUIC
+  save test waits for the partial file and checks that the client
+  stops the stalled stream. The Stop test gives both simulated
+  approvals time to reach the window. A child held between fork
+  and exec now resumes even when a file test ends early. The
+  archived job, provider change and interrupted Cut checks already
+  wait for their own events.
+- ~~**Armada Set Up in a confined container (HOST-15).**~~
+  On Fedora 44, a rootless Podman container kept its default
+  `/proc` restrictions. Set Up connected over SSH, installed
+  the daemon and verified that it answered. The test created
+  a project and started a shell agent.
+- ~~**StyledEdit’s two search windows (Astra #26).**~~ With two
+  requests waiting for the same document, Replace changes the word
+  in its own window. Find selects the next occurrence of its word.
+  Reading the last query for both requests failed the regression.
+- ~~**Startup and file tests under load.**~~ Kit checks the time
+  left for an older proxy after a silent one. Preferences waits
+  for the import to reach a busy folder before canceling it.
+  The Agent Screen checks cover late input release, program output
+  and two screens writing history while one log stays locked.
+  Token Manager’s German summary passed in a new process after Kit
+  kept the language picked before the first test window opened.
 
 - ~~**Rex status while a command redraws a spinner.**~~ In a private
   Rex session, a command waited on an empty pipe. Its spinner kept
