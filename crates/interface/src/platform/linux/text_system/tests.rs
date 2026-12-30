@@ -68,6 +68,46 @@ fn an_open_window_can_draw_while_another_face_is_loading() {
     });
 }
 
+/// Like the Emoji Picker without a color font, lay out each symbol in
+/// its own cell. A font that lacks them should be read once for the grid.
+#[test]
+fn missing_symbols_share_a_single_search_of_the_system_fonts() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct CountedFont(Vec<u8>, AtomicUsize);
+    impl AsRef<[u8]> for CountedFont {
+        fn as_ref(&self) -> &[u8] {
+            self.1.fetch_add(1, Ordering::Relaxed);
+            &self.0
+        }
+    }
+
+    // The system's copy of Sora lacks Greek too. Only the next face
+    // supplies beta. Neither can draw the pictures.
+    let sora = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/fonts/Sora[wght].ttf")).unwrap();
+    let platform = font_catalog(vec![sora.clone()]);
+    let counted = Arc::new(CountedFont(sora, AtomicUsize::new(0)));
+    let mut db = fontdb::Database::new();
+    db.load_font_source(fontdb::Source::Binary(counted.clone()));
+    db.load_font_data(std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/fonts/NotoSans[wght].ttf")).unwrap());
+    platform.0.write().system = Some(Arc::new(db));
+    let system = crate::TextSystem::new(Arc::new(platform));
+    let font = crate::font("Sora");
+    let primary = system.resolve_font(&font);
+    let cells = ['A', 'β', '🦆', '🦩', '🌿', '🎉', '😊'];
+    counted.1.store(0, Ordering::Relaxed);
+    system.preload_fallbacks(&font, &cells);
+    for ch in cells {
+        let text = ch.to_string();
+        let run = crate::TextRun { len: text.len(), font: font.clone(), color: Default::default(), background_color: None, underline: None, strikethrough: None, size: None };
+        let line = system.layout_line_now(&text, px(24.0), &[run]);
+        let face = line.runs[0].font_id;
+        assert_eq!(face, if ch == 'β' { system.resolve_font(&crate::font("Noto Sans")) } else { primary });
+        assert_eq!(system.glyph_for_char(face, ch).is_some(), matches!(ch, 'A' | 'β'));
+    }
+    assert_eq!(counted.1.load(Ordering::Relaxed), 1);
+}
+
 #[test]
 fn monospaced_catalog_excludes_proportional_faces() {
     let mono = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/fonts/NotoSansMono[wght].ttf")).unwrap();

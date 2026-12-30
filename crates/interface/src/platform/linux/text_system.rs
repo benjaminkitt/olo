@@ -352,6 +352,63 @@ impl PlatformTextSystem for OloTextSystem {
         FontAccess(self.0.write()).ensure_system();
     }
 
+    fn preload_fallbacks(&self, primary: FontId, chars: &[char]) {
+        let mut state = FontAccess(self.0.write());
+        let mut missing: Vec<_> = chars.iter().copied().filter(|ch| !state.last_resort.contains_key(ch)).collect();
+        if missing.is_empty() {
+            return;
+        }
+        // A hit anywhere in the usual chain needs no system search.
+        // Leave the choice of face, including color, to face_for.
+        let chain = state.fallbacks(primary);
+        let faces: Vec<_> = std::iter::once(primary).chain(chain.iter().copied()).map(|id| state.sources[state.instances[id.0].source].clone()).collect();
+        RwLockWriteGuard::unlocked(&mut state.0, || {
+            for face in faces {
+                if let Some(font) = face.font() {
+                    let map = font.charmap();
+                    missing.retain(|&ch| map.map(ch).is_none_or(|g| g.to_u32() == 0));
+                }
+            }
+        });
+        if missing.is_empty() {
+            return;
+        }
+        state.ensure_system();
+        let Some(db) = state.system.clone() else { return };
+        // Use the same order as face_for, opening each face once for
+        // the batch. Other windows can draw throughout the search.
+        let mut found = Vec::new();
+        RwLockWriteGuard::unlocked(&mut state.0, || {
+            for face in db.faces() {
+                if missing.is_empty() {
+                    break;
+                }
+                db.with_face_data(face.id, |data, index| {
+                    let Ok(font) = FontRef::from_index(data, index) else { return };
+                    let map = font.charmap();
+                    missing.retain(|&ch| {
+                        if map.map(ch).is_some_and(|g| g.to_u32() != 0) {
+                            found.push((ch, face.id));
+                            return false;
+                        }
+                        true
+                    });
+                });
+            }
+        });
+        // A newly installed font may cover a character we missed.
+        if state.system.as_ref().is_some_and(|now| Arc::ptr_eq(now, &db)) {
+            for ch in missing {
+                state.last_resort.entry(ch).or_insert(None);
+            }
+        }
+        for (ch, id) in found {
+            if let Some(source) = state.source(true, id) {
+                state.last_resort.entry(ch).or_insert(Some(source));
+            }
+        }
+    }
+
     fn all_font_names(&self) -> Vec<String> {
         self.preload_system_fonts();
         let state = self.0.read();
