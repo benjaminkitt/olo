@@ -207,8 +207,9 @@ fn follow_microphone(d: &Devices, default_in: Option<&str>, microphone: &mut Opt
     let next = if stopping {
         current
     } else {
-        let chosen = default_in.and_then(|name| d.inputs.iter().find(|i| i.name != NODE && i.name == name));
-        chosen.or(current).or_else(|| inputs().next())
+        // The server may leave an empty jack as the default after
+        // wireless headphones disconnect.
+        default_in.and_then(named).or(current).or_else(|| inputs().next())
     };
     if microphone.as_deref() != next.map(|i| i.name.as_str()) {
         *microphone = next.map(|i| i.name.clone());
@@ -1465,6 +1466,31 @@ mod tests {
         devices.inputs[1].input_unavailable = false;
         follow_microphone(&devices, None, &mut current, &mut state, false);
         assert_eq!(state.microphone.as_deref(), Some("headset"));
+    }
+
+    #[test]
+    fn microphone_ports_skip_the_unplugged_default_when_a_wireless_mic_disconnects() {
+        let mut devices = list(false, true);
+        devices.inputs.swap(1, 3);
+        devices.inputs[1].input_unavailable = true;
+        devices.inputs[1].is_default = true;
+        devices.inputs[3].description = "Built-in".into();
+        let mut current = Some("airpods".to_owned());
+        let mut state = State::default();
+        let mut update = |d: &Devices| {
+            let default = d.default_device(Kind::Input).map(|i| i.name.as_str());
+            follow_microphone(d, default, &mut current, &mut state, false);
+            (state.microphone.clone(), state.microphone_label.clone())
+        };
+        assert_eq!(update(&devices).0.as_deref(), Some("airpods"));
+        let disconnected = without("airpods", devices.clone());
+        let built_in = (Some("mic".into()), Some("Built-in".into()));
+        assert_eq!(update(&disconnected), built_in);
+        // Reconnecting can leave the empty jack selected in the sound server.
+        assert_eq!(update(&devices), built_in);
+        assert_eq!(update(&without("mic", disconnected)), (None, None));
+        devices.inputs[1].input_unavailable = false;
+        assert_eq!(update(&devices).0.as_deref(), Some("headset"));
     }
 
     #[test]

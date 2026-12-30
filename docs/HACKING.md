@@ -29830,10 +29830,15 @@ the person chose and makes it the default input, so anything that
 records gets the processed voice, and the processed device and the raw
 one are always told apart:
 
-- **Which microphone**: whatever becomes the default input that isn't
-  its own (Preferences, Deskbar, AirPods' choice, any program) is the
-  one it listens to, and it is the default again. It writes that again
-  after 2 seconds, then after pauses that double up to 32, while its
+- **Which microphone Voice uses.** Voice follows the default input
+  unless it is Voice itself or the sound server reports that the
+  active port is unavailable. If an empty jack becomes the default,
+  Voice keeps its working microphone or picks the first available
+  one. A microphone with no port information still qualifies. If
+  none qualify, Voice stops recording until a microphone returns.
+  On shutdown it never opens a replacement. While running, Voice
+  makes its processed source the default again. It retries after
+  2 seconds, then after pauses that double up to 32, while its
   device list still names another (`take_default`). It asks the sound
   server first then: a microphone chosen since that list stays, and the
   next list has the service listen to it. Once asked to quit, the
@@ -30290,8 +30295,8 @@ being recorded from, and the voice service's processed microphone,
 named for what it listens to, read "Core Ultra … Microphones (Voice
 Processing)" beside two unprocessed AirPods ones (Ben, 2026-11-18, of
 Teams in Chrome: "it still doesn't show the airpods device as 'Airpods
-(Voice Processing)'"). The voice service follows whichever real
-microphone is made the default input and puts its own source back in
+(Voice Processing)'"). The voice service follows a working
+microphone chosen as the default input and puts its own source back in
 front of it (`olo-voice`, "The person (or something) chose a
 microphone"), so the processed one is then the AirPods', named so.
 
