@@ -520,11 +520,17 @@ fn restore_cli(snap: &str, path: &str, to: Option<&String>) -> Result<(), String
     let found = if snap == "latest" { all.last() } else { all.iter().find(|(id, _)| id.hex().starts_with(snap)) };
     let (_, s) = found.ok_or_else(|| format!("no snapshot {snap}"))?;
     let path = target::expand(path).canonicalize().unwrap_or_else(|_| target::expand(path));
-    let to = to.map(|t| target::expand(t)).unwrap_or_else(|| path.clone());
+    let picked = to.is_some();
+    let mut to = to.map(|t| target::expand(t)).unwrap_or_else(|| path.clone());
+    if picked && to.file_name().is_none() {
+        to = to.canonicalize().map_err(|e| e.to_string())?;
+    }
     let (cancel, progress) = (AtomicBool::new(false), Progress::default());
     let said = std::sync::Once::new();
     let _lock = target::lock_to_read(&repo, &cancel, |why| said.call_once(|| eprintln!("Waiting: {why}…"))).map_err(|e| e.to_string())?;
-    olo_diskbackup::restore(&repo, &s.tree, &path, &to, &cancel, &progress).map_err(|e| e.to_string())?;
+    let replace = olo_diskbackup::restore::RestoreMode::Replace;
+    let result = if picked { replace.restore_to(&repo, &s.tree, &path, &mut to, &cancel, &progress) } else { replace.restore(&repo, &s.tree, &path, &mut to, &cancel, &progress) };
+    result.map_err(|e| e.to_string())?;
     println!("Put back {} as {} ({} files).", path.display(), to.display(), progress.files.load(std::sync::atomic::Ordering::Relaxed));
     Ok(())
 }

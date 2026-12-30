@@ -40969,6 +40969,18 @@ the extension, then " 3" if the second name is taken too.
 It reports the name it used for a single item. It never merges a
 restored folder into an existing one when you choose Keep Both.
 
+Restore Here can rebuild missing parent folders. DiskBackup prepares
+the missing part of the path beside its first missing folder and
+publishes that folder only if its name is still free. Recreated
+parents stay private and keep any tighter owner permissions from
+the backup. Restore To requires an existing folder, even if you
+picked the original location. DiskBackup checks the folder's device
+and inode before replacing an entry and keeps the folder open while
+it writes. Rex asks the host for the same identity in `CheckExists`.
+A service from before that field cannot detect a changed folder
+between the check and the answer. With Replace, an existing folder
+still receives the restored entries alongside its other contents.
+
 Measured (release, one thread, this machine, 2026-11-07;
 `tests/round_trip.rs`'s `throughput`, `OLO_DB_SRC` the folder): data/
 (988 MB, 12,160 files, pictures mostly) first backed up in 4.8 s

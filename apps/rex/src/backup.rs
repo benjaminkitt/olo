@@ -1034,14 +1034,14 @@ pub fn restore_do(hub: &Arc<RexHub>, target: RestoreTarget, what: BackupRestoreD
             return list_restore_dir(hub, reach, target, snap, parent);
         }
         BackupRestoreDo::RestoreHere { names } => {
-            return begin_restore_check(hub, reach, &target, snapshot_time, &target.dir, names);
+            return begin_restore_check(hub, reach, &target, snapshot_time, None, names);
         }
         BackupRestoreDo::RestoreTo { names, dest_dir } => {
             let dest = dest_dir.trim();
             if dest.is_empty() {
                 return false;
             }
-            return begin_restore_check(hub, reach, &target, snapshot_time, dest, names);
+            return begin_restore_check(hub, reach, &target, snapshot_time, Some(dest), names);
         }
         BackupRestoreDo::ConfirmRestore { keep_both } => {
             let Some(choice) = mgr().confirmed_restore(&target) else { return false };
@@ -1081,7 +1081,8 @@ fn list_restore_dir(hub: &Arc<RexHub>, reach: Reach, target: RestoreTarget, snap
     true
 }
 
-fn begin_restore_check(hub: &Arc<RexHub>, reach: Reach, target: &RestoreTarget, snapshot_time: i64, dest_dir: &str, names: Vec<String>) -> bool {
+fn begin_restore_check(hub: &Arc<RexHub>, reach: Reach, target: &RestoreTarget, snapshot_time: i64, destination: Option<&str>, names: Vec<String>) -> bool {
+    let dest_dir = destination.unwrap_or(&target.dir);
     let Some(snap) = target.snapshot.clone() else { return false };
     if names.is_empty() {
         return false;
@@ -1093,11 +1094,11 @@ fn begin_restore_check(hub: &Arc<RexHub>, reach: Reach, target: &RestoreTarget, 
     let replace_pairs: Vec<(String, String)> = names.iter().map(|n| (join(&target.dir, n), join(dest_dir, n))).collect();
     let keep_both_pairs: Vec<(String, String)> = names.iter().map(|n| (join(&target.dir, n), join(dest_dir, &beside_name(n, snapshot_time)))).collect();
     let dest_paths: Vec<String> = replace_pairs.iter().map(|(_, to)| to.clone()).collect();
-    let plan = RestoreConfirm { question: String::new(), snapshot_id: snap, snapshot_time, existing: Vec::new(), replace_pairs, keep_both_pairs };
+    let plan = RestoreConfirm { question: String::new(), restore_here: destination.is_none(), parent: None, snapshot_id: snap, snapshot_time, existing: Vec::new(), replace_pairs, keep_both_pairs };
     let Some(choice) = mgr().prepare_restore(target, plan) else { return false };
     let hub_c = hub.clone();
     hub.rt.spawn(async move {
-        let reply = ask(&reach, &Ask::CheckExists { paths: dest_paths }).await;
+        let reply = ask(&reach, &Ask::CheckExists { paths: dest_paths, check_parent: !choice.plan.restore_here }).await;
         if let Some(ready) = checked_destinations(manager(), choice, reply) {
             start_remote_restore(&hub_c, reach, ready, false);
         } else {
@@ -1156,7 +1157,13 @@ impl Manager {
         page.confirm_replace = None;
         page.status = (olo_kit::words::tr("Starting restore on host…").into(), false);
         let RestoreChoice { key, plan, .. } = choice;
-        let request = if keep_both { Ask::RestoreBeside { snapshot: plan.snapshot_id, pairs: plan.keep_both_pairs } } else { Ask::Restore { snapshot: plan.snapshot_id, pairs: plan.replace_pairs } };
+        let request = if keep_both {
+            Ask::RestoreBeside { parent: plan.parent, snapshot: plan.snapshot_id, pairs: plan.keep_both_pairs }
+        } else if !plan.existing.is_empty() && plan.existing.len() == plan.replace_pairs.len() {
+            Ask::Restore { parent: plan.parent, snapshot: plan.snapshot_id, pairs: plan.replace_pairs }
+        } else {
+            Ask::RestoreChecked { parent: plan.parent, snapshot: plan.snapshot_id, pairs: plan.replace_pairs, replace: plan.existing, restore_here: plan.restore_here }
+        };
         submit(key, request);
         true
     }
@@ -1164,7 +1171,12 @@ impl Manager {
     fn restore_refused(&mut self, key: &str, request: &Ask, error: String) {
         let Some(page) = self.restore.as_mut().filter(|r| r.host_key == key) else { return };
         page.restoring = false;
-        let why = if matches!(request, Ask::RestoreBeside { .. }) && error.starts_with("bad request: unknown variant `restore_beside`") {
+        let older = match request {
+            Ask::RestoreBeside { .. } => error.starts_with("bad request: unknown variant `restore_beside`"),
+            Ask::RestoreChecked { .. } => error.starts_with("bad request: unknown variant `restore_checked`"),
+            _ => false,
+        };
+        let why = if older {
             // Never retry this as Restore. It can replace an edited copy.
             olo_kit::tr!("{}’s backup service is from an older Olo. Update it to manage backups here: existing settings and backups stay untouched.", page.host_name).to_string()
         } else {
@@ -1183,12 +1195,11 @@ fn checked_destinations(manager: &Mutex<Manager>, mut choice: RestoreChoice, rep
         if value.get("error").is_some() {
             return Err(unexpected());
         }
+        let parent = value.get("parent").map(|id| serde_json::from_value(id.clone()).map_err(|_| unexpected())).transpose()?;
         let paths = value["existing"].as_array().ok_or_else(unexpected)?;
-        if paths.is_empty() {
-            return Ok(Vec::new());
-        }
         let mut requested: std::collections::HashSet<_> = plan.replace_pairs.iter().map(|(_, to)| to.as_str()).collect();
-        paths.iter().map(|path| path.as_str().filter(|p| requested.remove(*p)).map(str::to_owned).ok_or_else(unexpected)).collect()
+        let existing = paths.iter().map(|path| path.as_str().filter(|p| requested.remove(*p)).map(str::to_owned).ok_or_else(unexpected)).collect::<Result<Vec<_>, _>>()?;
+        Ok((existing, parent))
     });
     let mut m = manager.lock().unwrap_or_else(|e| e.into_inner());
     let page = m.current_choice(&choice)?;
@@ -1197,8 +1208,11 @@ fn checked_destinations(manager: &Mutex<Manager>, mut choice: RestoreChoice, rep
         Err(why) => {
             page.status = (if why.trim().is_empty() { olo_kit::words::tr("The host didn’t answer").into() } else { why }, true);
         }
-        Ok(paths) if paths.is_empty() => return Some(choice),
-        Ok(paths) => {
+        Ok((paths, parent)) => {
+            choice.plan.parent = parent;
+            if paths.is_empty() {
+                return Some(choice);
+            }
             page.status = (String::new(), false);
             choice.plan.question = uuid::Uuid::new_v4().to_string();
             choice.plan.existing = paths;
@@ -1335,13 +1349,32 @@ mod tests {
                 let _ = choose(&state, "two");
             }
             state.lock().unwrap().queue_restore(clear, false, |key, request| {
-                let Ask::Restore { snapshot, pairs } = request else { panic!("expected a Restore request") };
+                let Ask::RestoreChecked { snapshot, pairs, replace, restore_here, .. } = request else { panic!("an unoccupied path needs a checked restore") };
+                assert!(replace.is_empty() && !restore_here);
                 assert_eq!((key.as_str(), snapshot.as_str()), ("studio", "morning"));
                 assert_eq!(pairs, [("/src/one".to_owned(), "/dst/one".to_owned())]);
                 sent.push(change);
             });
         }
         assert_eq!(sent, ["unchanged"], "a restore reached the worker after the window closed or the selection changed");
+    }
+
+    #[test]
+    fn a_checked_restore_reports_whether_the_person_picked_the_folder() {
+        use serde_json::json;
+        for restore_here in [false, true] {
+            let state = restore_window();
+            let mut choice = choose(&state, "one");
+            choice.plan.restore_here = restore_here;
+            choice.plan.replace_pairs[0].1 = "/src/one".into();
+            let clear = checked_destinations(&state, choice, Ok(json!({"existing":[]}))).unwrap();
+            let mut sent = None;
+            assert!(state.lock().unwrap().queue_restore(clear, false, |_, request| sent = Some(serde_json::to_value(request).unwrap())));
+            let mut wire = sent.unwrap();
+            assert_eq!(wire["restore_here"], restore_here);
+            wire.as_object_mut().unwrap().remove("restore_here");
+            assert!(matches!(serde_json::from_value::<Ask>(wire).unwrap(), Ask::RestoreChecked { restore_here: false, .. }));
+        }
     }
 
     #[test]
@@ -1356,6 +1389,7 @@ mod tests {
         for keep in [false, true] {
             let state = restore_window();
             let mut choice = choose(&state, "one");
+            choice.plan.existing = vec!["/dst/one".into()];
             choice.plan.keep_both_pairs = vec![("/src/one".into(), "/dst/one copy".into())];
             let mut sent = None;
             state.lock().unwrap().queue_restore(choice, keep, |_, request| {
@@ -1381,6 +1415,60 @@ mod tests {
                 assert_eq!(pairs, [("/src/one".to_owned(), "/dst/one".to_owned())]);
             }
         }
+    }
+
+    #[test]
+    fn a_restore_replaces_only_the_files_named_in_the_question() {
+        use serde_json::json;
+        for existing in [vec![], vec!["/dst/two"]] {
+            let state = restore_window();
+            let mut choice = choose(&state, "one");
+            choice.plan.replace_pairs.push(("/src/two".into(), "/dst/two".into()));
+            let clear = checked_destinations(&state, choice, Ok(json!({"existing":existing})));
+            let mut m = state.into_inner().unwrap();
+            let choice = clear.unwrap_or_else(|| {
+                let question = m.restore.as_ref().unwrap().target();
+                m.confirmed_restore(&question).unwrap()
+            });
+            let mut sent = None;
+            assert!(m.queue_restore(choice, false, |_, request| sent = Some(request)));
+            let request = sent.unwrap();
+            let wire = serde_json::to_value(&request).unwrap();
+            assert_eq!(wire["do"], "restore_checked", "a newly arrived file could be replaced: {wire}");
+            assert_eq!(wire["replace"], json!(existing));
+            assert_eq!(wire["pairs"], json!([["/src/one", "/dst/one"], ["/src/two", "/dst/two"]]));
+            m.restore.as_mut().unwrap().host_name = "Studio".into();
+            m.restore_refused("studio", &request, "bad request: unknown variant `restore_checked`".into());
+            let page = m.restore.unwrap();
+            let update = olo_kit::tr!("{}’s backup service is from an older Olo. Update it to manage backups here: existing settings and backups stay untouched.", "Studio");
+            assert_eq!(page.status, (update.to_string(), true));
+            assert!(!page.restoring);
+        }
+    }
+
+    #[test]
+    fn a_selected_restore_folder_stays_with_the_answer_and_host_request() {
+        use serde_json::json;
+        let id = json!({"device": 73, "inode": 152});
+        for (existing, keep) in [(false, false), (true, false), (true, true)] {
+            let state = restore_window();
+            let mut choice = choose(&state, "one");
+            choice.plan.keep_both_pairs = vec![("/src/one".into(), "/dst/one copy".into())];
+            let paths = if existing { vec!["/dst/one"] } else { vec![] };
+            let clear = checked_destinations(&state, choice, Ok(json!({"existing":paths,"parent":id})));
+            let mut manager = state.into_inner().unwrap();
+            let request = clear.unwrap_or_else(|| {
+                let question = manager.restore.as_ref().unwrap().target();
+                manager.confirmed_restore(&question).unwrap()
+            });
+            let mut sent = None;
+            assert!(manager.queue_restore(request, keep, |_, ask| sent = Some(serde_json::to_value(ask).unwrap())));
+            assert_eq!(sent.unwrap()["parent"], id, "lost the checked folder");
+        }
+        let state = restore_window();
+        let malformed = json!({"existing":[],"parent":{"device":73}});
+        assert!(checked_destinations(&state, choose(&state, "one"), Ok(malformed)).is_none());
+        assert!(state.into_inner().unwrap().restore.unwrap().status.1);
     }
 
     #[test]
