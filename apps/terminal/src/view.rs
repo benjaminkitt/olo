@@ -2878,6 +2878,22 @@ mod tests {
                 assert!(self.sent.drain().is_empty(), "a reading sent input");
             }
 
+            fn watch(&mut self) -> mpsc::Receiver<agent::Asking> {
+                let (tx, rx) = mpsc::channel();
+                let proxy = olo_kit_base::Proxy::new(move |message| {
+                    if let Ok(read) = message.downcast::<agent::Asking>() {
+                        let _ = tx.send(*read);
+                    }
+                });
+                // The foreground identity is synthetic. The real watcher
+                // reads the emulator, settles the screen and posts changes.
+                self.terminal.agents = agent::Watcher::watching(proxy, |_| Some(Agent::Claude));
+                let grid = self.tab().session.term.clone();
+                let shared = self.tab().session.shared.clone();
+                self.terminal.agents.watch(SHELL, &grid, &shared);
+                rx
+            }
+
             fn stop(&mut self) {
                 self.read(QUESTION);
                 assert!(self.counting());
@@ -2986,19 +3002,10 @@ mod tests {
             }
             let mut pane = Prompt::new(None);
             pane.stop();
-            let (tx, rx) = mpsc::channel();
-            let proxy = olo_kit_base::Proxy::new(move |message| {
-                if let Ok(read) = message.downcast::<agent::Asking>() {
-                    let _ = tx.send(*read);
-                }
-            });
-            // The foreground identity is synthetic. The real watcher
-            // reads the emulator, settles the screen and posts changes.
-            pane.terminal.agents = agent::Watcher::watching(proxy, |_| Some(Agent::Claude));
             let grid = pane.tab().session.term.clone();
             let shared = pane.tab().session.shared.clone();
             pane.feed.feed(&mut grid.lock(), &shared, format!("\x1b[2J\x1b[H{REST}").as_bytes(), &mut Vec::new());
-            pane.terminal.agents.watch(SHELL, &grid, &shared);
+            let rx = pane.watch();
             let field = rx.recv_timeout(Duration::from_secs(5)).expect("the first field report");
             assert!(matches!(field.1, agent::Approval::Field(Agent::Claude)));
             // A redraw owns the grid as the looper hears about the field.
@@ -3011,6 +3018,34 @@ mod tests {
             pane.terminal.auto_approve_asking(&mut Cx, retry);
             pane.read(QUESTION);
             assert!(pane.counting(), "the old Stop reached the next question");
+        }
+
+        #[test]
+        fn a_choice_only_the_timer_saw_drawing_starts_a_fresh_countdown() {
+            if !private_layout() {
+                return;
+            }
+            let mut pane = Prompt::new(None);
+            pane.read(QUESTION);
+            let rx = pane.watch();
+            let first = rx.recv_timeout(Duration::from_secs(5)).expect("the original question");
+            pane.terminal.auto_approve_asking(&mut Cx, first);
+            // The timer catches the new number between two watcher readings.
+            let grid = pane.tab().session.term.clone();
+            let shared = pane.tab().session.shared.clone();
+            let partial = QUESTION.replace(" Esc to cancel", "   3.");
+            pane.feed.feed(&mut grid.lock(), &shared, format!("\x1b[2J\x1b[H{partial}").as_bytes(), &mut Vec::new());
+            let Some(Win::Term(win)) = pane.terminal.windows.get_mut(&ID) else { unreachable!() };
+            let pending = win.tabs[0].auto_approve.as_mut().unwrap().pending.as_mut().unwrap();
+            pending.due = std::time::Instant::now();
+            let key = pending.key;
+            assert_eq!(pane.terminal.auto_approve_tick(&mut Cx, SHELL, key, |_| Some(Agent::Claude)), None);
+            assert!(!pane.counting() && pane.sent.drain().is_empty());
+
+            pane.terminal.link.test_output(SHELL, &format!("\x1b[2J\x1b[H{QUESTION}"));
+            let again = rx.recv_timeout(Duration::from_secs(5)).expect("the complete question after the redraw");
+            pane.terminal.auto_approve_asking(&mut Cx, again);
+            assert!(pane.counting() && pane.sent.drain().is_empty());
         }
 
         #[test]
@@ -3052,12 +3087,16 @@ mod tests {
 
         #[test]
         fn typing_while_the_choices_are_being_drawn_claims_the_question() {
-            let mut pane = Prompt::new(None);
-            pane.read(PARTIAL);
-            pane.terminal.typed_text(&mut Cx, ID, "x");
-            assert_eq!(pane.sent.drain(), b"x");
-            pane.read(QUESTION);
-            assert!(!pane.counting(), "the person typed before the choices appeared");
+            let unfinished = QUESTION.replace(" Esc to cancel", "   3.");
+            for partial in [PARTIAL, &unfinished] {
+                let mut pane = Prompt::new(None);
+                pane.read(partial);
+                assert!(!pane.counting());
+                pane.terminal.typed_text(&mut Cx, ID, "x");
+                assert_eq!(pane.sent.drain(), b"x");
+                pane.read(QUESTION);
+                assert!(!pane.counting(), "the person typed before the choices finished drawing");
+            }
         }
 
         #[test]
@@ -3076,6 +3115,28 @@ mod tests {
             pane.terminal.dropped(&mut Cx, ID, &[], Some("x"));
             assert_eq!(pane.sent.drain(), b"x");
             assert!(!pane.counting(), "the person dropped text into the chooser");
+        }
+
+        #[test]
+        fn a_new_choice_cancels_the_old_deadline_but_a_redraw_does_not() {
+            let partial = QUESTION.replace(" Esc to cancel", "   3.");
+            let mut pane = Prompt::new(None);
+            pane.read(QUESTION);
+            let due = pane.tab().auto_approve.as_ref().unwrap().pending.as_ref().unwrap().due;
+            pane.read(QUESTION);
+            assert_eq!(pane.tab().auto_approve.as_ref().unwrap().pending.as_ref().unwrap().due, due);
+            pane.read(&partial);
+            assert!(!pane.counting());
+            pane.read(QUESTION);
+            assert!(pane.counting());
+            for screen in [&partial[..], QUESTION] {
+                let mut moved = Prompt::new(None);
+                moved.read(QUESTION);
+                moved.read(&partial);
+                moved.read(&screen.replace("❯ 1.", "  1.").replace("  2.", "❯ 2."));
+                moved.read(QUESTION);
+                assert!(!moved.counting(), "the person selected No on {screen}");
+            }
         }
 
         #[test]
@@ -3120,7 +3181,7 @@ mod tests {
         assert_eq!(ask.question, "Do you want to proceed?");
         let shell = session.id;
         let mut tab = Tab::new(session);
-        tab.auto_approve = Some(crate::AutoApprove { pending: None, approved: 0, theirs: None });
+        tab.auto_approve = Some(crate::AutoApprove { pending: None, drawing: None, approved: 0, theirs: None });
         let mut terminal = terminal_for_undo(link);
         terminal.windows.insert(WindowId(100), Win::Term(Box::new(TermWin::new(vec![tab], 0, None, Vec::new()))));
         terminal.auto_approve_asking(&mut Cx, agent::Asking(shell, agent::Approval::Question(ask)));

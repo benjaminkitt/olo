@@ -33239,9 +33239,14 @@ Terminal shows the countdown at the top right of the screen
 in N s"). Agents can read the status. It updates once a second
 while an answer is pending. Stop, a change in the selected answer
 or input sent to the tab leaves the question for the person.
-This includes typing before all the choices appear. Terminal saves
-Stop with the window, even for a hidden tab. A redraw or a restart
-keeps it in effect until the agent returns to its input field.
+Rex and Terminal wait if the next answer number appears before its
+label. The complete question gets the full delay. Redrawing the same
+complete question keeps its original deadline. Typing or moving the
+selection while a label is missing leaves the answer to you. Connecting
+another client or reading the screen leaves Auto Approve on.
+Terminal saves Stop with the window, even for a hidden tab. A redraw
+or a restart keeps it in effect until the agent returns to its input
+field.
 The tab's icon carries a green disc with a check at its other bottom
 corner; its name says so ("auto approving: Yes to … in N s"); a
 "needs your answer" notification says when it'll answer; each answer is

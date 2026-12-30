@@ -3588,6 +3588,21 @@ mod stop_lifecycle {
     }
 
     #[test]
+    fn a_selection_made_before_the_last_label_survives_a_reconnect() {
+        let pane = Pane::new("stop-during-choice");
+        let partial = QUESTION.replace(" Esc to cancel", "   3.");
+        assert!(!pane.redraw(&partial));
+        pane.attach(90);
+        assert!(pane.redraw(QUESTION), "connecting did not move the mark");
+        assert!(!pane.redraw(&partial));
+        assert!(!pane.redraw(&partial.replace("❯ 1.", "  1.").replace("  2.", "❯ 2.")));
+        pane.attach(90);
+        assert!(!pane.redraw(QUESTION), "reconnecting lost the selection");
+        assert!(!pane.redraw(REST));
+        assert!(pane.redraw(QUESTION), "the agent returned to its field");
+    }
+
+    #[test]
     fn a_different_box_after_a_redraw_is_not_proof_that_the_question_ended() {
         let pane = Pane::new("stop-replaced");
         pane.stop();

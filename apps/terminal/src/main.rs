@@ -360,6 +360,8 @@ pub(crate) struct Tab {
 pub(crate) struct AutoApprove {
     /// The question it will answer.
     pub(crate) pending: Option<Pending>,
+    /// The mark while the chooser has no deadline.
+    drawing: Option<usize>,
     /// How many it has answered.
     pub(crate) approved: u32,
     /// Stop belongs to the tab until the agent returns to its field.
@@ -383,6 +385,7 @@ impl AutoApprove {
 pub(crate) struct Pending {
     /// Which question (`agent::Ask::key`).
     key: u64,
+    selected: usize,
     /// The distance to Yes when the countdown started.
     down: usize,
     question: String,
@@ -401,8 +404,9 @@ impl Pending {
     fn selection_changed(&self, read: &agent::Approval) -> bool {
         match read {
             agent::Approval::Question(ask) => ask.key == self.key && ask.down != self.down && !(self.moved && ask.down == 0),
-            agent::Approval::OtherAnswer(key) => *key == self.key,
-            agent::Approval::OtherTrustAnswer(question) => question == &self.question,
+            agent::Approval::DrawingChoice(at) => *at != self.selected && !(self.moved && *at <= self.down),
+            agent::Approval::OtherAnswer(key, _) => *key == self.key,
+            agent::Approval::OtherTrustAnswer(question, _) => question == &self.question,
             _ => false,
         }
     }
@@ -2491,7 +2495,7 @@ impl Terminal {
         if on == tab.auto_approve.is_some() {
             return;
         }
-        tab.auto_approve = on.then_some(AutoApprove { pending: None, approved: 0, theirs: stopped });
+        tab.auto_approve = on.then_some(AutoApprove { pending: None, drawing: None, approved: 0, theirs: stopped });
         tracing::info!(shell, on, "auto approve");
         // (Read now, whether or not the agent's been seen yet: after a
         // restart it hasn't.)
@@ -2509,8 +2513,19 @@ impl Terminal {
         let Some(Win::Term(t)) = self.windows.get_mut(&win) else { return };
         let tab = &mut t.tabs[i];
         let Some(a) = tab.auto_approve.as_mut() else { return };
-        if a.pending.as_ref().is_some_and(|p| p.selection_changed(&ask)) {
-            a.stop();
+        let moved = match &ask {
+            agent::Approval::DrawingChoice(at) => a.drawing.replace(*at).is_some_and(|seen| seen != *at),
+            agent::Approval::Question(ask) => a.drawing.take().is_some_and(|seen| seen != ask.selected),
+            agent::Approval::OtherAnswer(_, at) | agent::Approval::OtherTrustAnswer(_, at) => a.drawing.take().is_some_and(|seen| seen != *at),
+            _ => {
+                a.drawing = None;
+                false
+            }
+        };
+        if moved || a.pending.as_ref().is_some_and(|p| p.selection_changed(&ask)) {
+            if !a.stop() {
+                a.theirs.get_or_insert(1);
+            }
             self.remember_soon(cx);
             cx.redraw(win);
             return;
@@ -2520,9 +2535,9 @@ impl Terminal {
             agent::Approval::Question(ask) => {
                 let key = ask.key;
                 // (Looked at once now, then as often as it says.)
-                let timer = cx.repeating(std::time::Duration::ZERO, move |t, cx| t.auto_approve_tick(cx, shell, key));
+                let timer = cx.repeating(std::time::Duration::ZERO, move |t, cx| t.auto_approve_tick(cx, shell, key, Tab::agent));
                 tracing::info!(shell, question = ask.question, "auto approve: waiting {} s to answer Yes", auto_approve_after().as_secs());
-                a.pending = Some(Pending { key, down: ask.down, question: ask.question, due: Instant::now() + auto_approve_after(), misses: 0, moved: false, _timer: timer });
+                a.pending = Some(Pending { key, down: ask.down, selected: ask.selected, question: ask.question, due: Instant::now() + auto_approve_after(), misses: 0, moved: false, _timer: timer });
                 cx.redraw(win);
             }
             other => {
@@ -2535,7 +2550,7 @@ impl Terminal {
                     && tab.session.exited.is_none()
                 {
                     let Some(term) = tab.session.term.try_lock_unfair() else {
-                        self.agents.recheck_field(shell);
+                        self.agents.recheck_approval(shell);
                         return;
                     };
                     let (text, state) = agent::activity(agent, &term);
@@ -2553,7 +2568,7 @@ impl Terminal {
     /// counts down each second, and once it's due the question (still
     /// there, still with Yes chosen) is answered. How long till it looks
     /// again (None: done, stopped, or another question).
-    fn auto_approve_tick(&mut self, cx: &mut Cx, shell: u64, key: u64) -> Option<std::time::Duration> {
+    fn auto_approve_tick(&mut self, cx: &mut Cx, shell: u64, key: u64, identify: fn(&Tab) -> Option<agent::Agent>) -> Option<std::time::Duration> {
         let (win, i) = self.find_shell(shell)?;
         let Some(Win::Term(t)) = self.windows.get_mut(&win) else { return None };
         let title = t.tabs[i].title.clone();
@@ -2572,7 +2587,7 @@ impl Terminal {
         // yes is further down (Claude Code's read outside the working
         // directories: the fourth), the mark is moved there first, once,
         // and Return is only for a mark seen to stand on it.
-        let now = tab.agent().map_or(agent::Approval::Unknown, |agent| {
+        let now = identify(tab).map_or(agent::Approval::Unknown, |agent| {
             let (text, state) = agent::activity(agent, &tab.session.term.lock());
             agent::Approval::read(agent, &text, state)
         });
@@ -2581,6 +2596,12 @@ impl Terminal {
         if changed {
             a.stop();
             self.remember_soon(cx);
+            return None;
+        }
+        if let agent::Approval::DrawingChoice(at) = now {
+            a.drawing = Some(at);
+            a.pending = None;
+            self.agents.recheck_approval(shell);
             return None;
         }
         let now = if let agent::Approval::Question(ask) = now { Some(ask) } else { None };

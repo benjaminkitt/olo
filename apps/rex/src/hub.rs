@@ -8413,7 +8413,7 @@ impl RexHub {
         if let Some(br) = self.state.lock().unwrap_or_else(|e| e.into_inner()).blocks.get(key).cloned() {
             let mut g = br.lock().unwrap_or_else(|e| e.into_inner());
             if !help.auto_approve {
-                g.watch.pending = None;
+                g.watch.clear_approval();
             }
             // (Turned on: its times in a row and to the session from nothing.)
             if turned_on {
@@ -10870,7 +10870,7 @@ impl RexHubInner {
             // Read the saved Stop under the same lock as typing. Pin
             // the connection only when this look could change a Stop.
             let mut help = help_of(bk);
-            let current = (help.theirs.is_some() || g.watch.pending.is_some()).then_some(state);
+            let current = (help.theirs.is_some() || g.watch.watching_question()).then_some(state);
             let (agent, screen) = g.agent_screen();
             if agent != g.watch.agent {
                 let (name, exe, args) = g.agent_program();
@@ -10890,8 +10890,8 @@ impl RexHubInner {
                     h.theirs = None;
                     help.theirs = None;
                 }
-            } else if changed && let Some(p) = g.watch.pending.as_ref().filter(|p| p.stopped) {
-                leave_question(bk, p.key);
+            } else if changed && let Some(key) = g.watch.stopped_key() {
+                leave_question(bk, key);
             }
             drop(current);
             // Keep It Going's counts as the pane's host kept them (a
