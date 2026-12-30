@@ -3318,6 +3318,24 @@ fn a_moved_tab_is_put_before_the_one_that_follows_it_there() {
     assert_eq!(moved_before(&ids, 0, 4), None);
 }
 
+#[test]
+fn a_codex_clock_quoted_in_a_draft_cannot_start_a_turn() {
+    use olo_agent_screen::{Agent, approvable_for, field_empty_drawn};
+
+    let mut pane = BlockRuntime::new(80, 12, &TerminalTheme::default());
+    pane.process = Some(demo_process("codex"));
+    let rule = "─".repeat(76);
+    let clock = "• Working (12s • esc to interrupt)";
+    for (above, expected) in [(clock, AgentActivity::Working), ("• Worked for 12s", AgentActivity::Idle)] {
+        let screen = format!("\x1b[2J\x1b[6;1H{above}\r\n{rule}\r\n› Explain this line from the terminal\r\n  {clock}\r\n{rule}\r\n  GPT-5.5 default · /work\r\n  ← for agents · ? for shortcuts");
+        pane.terminal.vt_write(screen.as_bytes());
+        let text = pane.screen_bottom(12);
+        assert!(!field_empty_drawn(Agent::Codex, &text, &text));
+        assert!(approvable_for(Agent::Codex, &text).is_none());
+        assert_eq!(pane.recompute_activity(), expected);
+    }
+}
+
 /// The server's word that a pane works is believed until the agent's
 /// own screen says its turn is over: Claude Code goes on reporting
 /// work while a shell it started still runs (its screen as it drew

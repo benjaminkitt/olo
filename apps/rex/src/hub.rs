@@ -1421,7 +1421,7 @@ impl BlockRuntime {
         let screen = self.screen_bottom(ACTIVITY_LOOK);
         let (name, exe, args) = self.agent_program();
         self.agent_activity = match which_agent(name.as_deref(), &exe, &args, &screen) {
-            Some(agent) => match olo_agent_screen::classify(agent, &screen) {
+            Some(agent) => match olo_agent_screen::display_state(agent, &screen) {
                 olo_agent_screen::State::Working => AgentActivity::Working,
                 olo_agent_screen::State::Blocked => AgentActivity::Blocked,
                 olo_agent_screen::State::Idle if agent == crate::agent::Agent::Codex && self.codex_working_above(&screen) => AgentActivity::Working,

@@ -1290,6 +1290,30 @@ pub fn classify(agent: Agent, screen: &str) -> State {
     }
 }
 
+/// The status shown for a terminal tab. A pasted spinner can be a
+/// continuation of a Codex draft. Only discount it inside a complete
+/// field with its footer in view. Input and approval checks still use
+/// the original screen and `classify`.
+pub fn display_state(agent: Agent, screen: &str) -> State {
+    let state = classify(agent, screen);
+    if agent != Agent::Codex || state != State::Working {
+        return state;
+    }
+    let mut clocks = screen.lines().rev().enumerate().filter(|(_, l)| !l.trim().is_empty()).take(6).filter(|(_, l)| codex_status(l)).peekable();
+    if !clocks.peek().is_some_and(|(_, row)| row.starts_with("  ")) {
+        return state;
+    }
+    let rows: Vec<_> = screen.lines().collect();
+    if let Some((top, bottom)) = codex_ruled_field(&rows)
+        && codex_ready_under(&rows, bottom)
+        && clocks.all(|(from_end, row)| row.starts_with("  ") && (top + 2..bottom).contains(&(rows.len() - 1 - from_end)))
+        && !codex_at_work(&rows)
+    {
+        return State::Idle;
+    }
+    state
+}
+
 /// Codex replaces the prompt with a dialog. A later prompt or work
 /// line puts the dialog in the transcript, even if its footer is still
 /// visible. A mark beside a numbered answer belongs to the dialog.

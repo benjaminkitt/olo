@@ -91,7 +91,7 @@ pub fn visible_text(term: &Term<Listener>) -> String {
 
 pub fn activity(agent: Agent, term: &Term<Listener>) -> (String, State) {
     let text = screen_text(agent, term);
-    let state = classify(agent, &text);
+    let state = olo_agent_screen::display_state(agent, &text);
     if agent == Agent::Codex && state == State::Idle {
         let mut working = olo_agent_screen::codex_clock_at_field(&text);
         if working.is_none() {
