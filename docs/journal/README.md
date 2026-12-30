@@ -6,6 +6,54 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-29
 
+### Paint through OTalk Remote Desktop
+
+*22:56*
+
+Paint is open on a second private desktop. “Actual pixels” shows the original 1280 × 800 picture. In “View only” mode, the client sends no keystrokes or clicks.
+
+![Paint through OTalk Remote Desktop](2026-12-29/225607-paint-through-otalk-remote-desktop.png)
+
+### Rex session colors in a small window
+
+*22:56*
+
+At 440 points wide, the wheel still has room for Fir, Copper and Iris beside it. The active border follows the session color.
+
+![Rex session colors in a small window](2026-12-29/225607-rex-session-colors-in-a-small-window.png)
+
+### Review a request for three Rex presets
+
+*22:56*
+
+The change request names the control and shows all three proposed choices. Choose “Show Details” to see the checked examples.
+
+![Review a request for three Rex presets](2026-12-29/225607-review-a-request-for-three-rex-presets.png)
+
+### An OTalk comparison in use by Agent Screens
+
+*22:56*
+
+If Agent Screens still controls the comparison, “Close Preview” leaves the draft open. Choose “Stop Controlling” in Agent Screens and try again.
+
+![An OTalk comparison in use by Agent Screens](2026-12-29/225607-an-otalk-comparison-in-use-by-agent-screens.png)
+
+### Chromium paints a new frame at a fractional scale
+
+*22:56*
+
+The test page changes color at each scale. The installed Browser check verifies the visible pixels and the GPU buffer at each step.
+
+![Chromium paints a new frame at a fractional scale](2026-12-29/225607-chromium-paints-a-new-frame-at-a-fractional-scal.png)
+
+### A live Programs filter in OTalk Activity
+
+*22:56*
+
+Activity shows the programs running on this private desktop. The Programs filter keeps OloPulseTest in the list as its memory use changes.
+
+![A live Programs filter in OTalk Activity](2026-12-29/225606-a-live-programs-filter-in-otalk-activity.png)
+
 ### Rex Transcript in a narrow window
 
 *20:29*
