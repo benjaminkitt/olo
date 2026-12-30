@@ -707,6 +707,61 @@ fn a_screen_share_follows_the_latest_commit() {
     buffer.destroy();
 }
 
+/// A regular desktop changes a transparent pixel after a second at rest
+/// to keep the graphics driver's memory warm. The viewer should wait
+/// even when a client draws a real pixel at the same position.
+#[test]
+#[ignore = "live: a waiting share of an ordinary private display"]
+fn a_screen_share_waits_for_a_visible_change_on_a_still_desktop() {
+    use zwlr_layer_surface_v1::Anchor;
+    let server = Server::start();
+    server.ask(Request::ConfigureOutput { name: "HEADLESS-1".into(), config: OutputConfig { scale: Some(1.), ..Default::default() } });
+    let mut app = App::connect(&server, 6);
+    let qh = app.queue.handle();
+    let surface = app.client.compositor.as_ref().unwrap().create_surface(&qh, ());
+    let layer = app.client.layers.as_ref().unwrap().get_layer_surface(&surface, None, Layer::Overlay, "olo.test.pixel".into(), &qh, ());
+    layer.set_size(1, 1);
+    layer.set_anchor(Anchor::Left | Anchor::Top);
+    surface.commit();
+    app.pump_until("the top left pixel's configure", |c| c.layer_configured);
+    let paint = |app: &App, value| {
+        let (pixel, file) = app.buffer(&server, 1, 1);
+        file.write_all_at(&[value, value, value, 255], 0).unwrap();
+        surface.attach(Some(&pixel), 0, 0);
+        surface.damage_buffer(0, 0, 1, 1);
+        surface.commit();
+        pixel.destroy();
+    };
+    paint(&app, 0);
+    app.sync();
+    let share = app.share_display();
+    let (w, h) = app.client.size.unwrap();
+    let (buffer, file) = app.buffer(&server, w, h);
+    let corner = || {
+        let mut pixel = [0; 3];
+        file.read_exact_at(&mut pixel, 0).unwrap();
+        pixel
+    };
+    let original = server.display_picture("HEADLESS-1");
+    app.capture_into(&share, &buffer, None);
+    assert_eq!(corner(), [0; 3]);
+
+    let waiting = share.create_frame(&app.queue.handle(), ());
+    app.capture(&waiting, &buffer);
+    app.sync();
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    assert!(server.display_picture("HEADLESS-1") == original, "the desktop changed");
+    app.sync();
+    assert!(!app.client.ready, "the still share reported damage at {:?}", app.client.damage);
+
+    paint(&app, 255);
+    assert_eq!(app.captured().unwrap(), [(0, 0, 1, 1)]);
+    assert_eq!(corner(), [255; 3]);
+    waiting.destroy();
+    share.destroy();
+    buffer.destroy();
+}
+
 /// A recording's controls show on the screen and never in a share of it.
 /// Here they come and go over a window while one share keeps filling the
 /// same buffer. Without them the share reads what the display has drawn

@@ -40,6 +40,7 @@ smithay::backend::renderer::element::render_elements! {
     /// ring round a window being shared (`private.rs`), and the colour of
     /// a workspace sliding in (`swipe.rs`).
     Warm=smithay::backend::renderer::element::solid::SolidColorRenderElement,
+    CapturedWarm=CapturedWarmPixel,
     #[cfg(feature = "debug")]
     // Note: We would like to borrow this element instead, but that would introduce
     // a feature-dependent lifetime, which introduces a lot more feature bounds
@@ -55,6 +56,7 @@ impl<R: Renderer> std::fmt::Debug for CustomRenderElements<R> {
             Self::Surface(arg0) => f.debug_tuple("Surface").field(arg0).finish(),
             Self::Overlay(arg0) => f.debug_tuple("Overlay").field(arg0).finish(),
             Self::Warm(arg0) => f.debug_tuple("Warm").field(arg0).finish(),
+            Self::CapturedWarm(arg0) => f.debug_tuple("CapturedWarm").field(arg0).finish(),
             #[cfg(feature = "debug")]
             Self::Fps(arg0) => f.debug_tuple("Fps").field(arg0).finish(),
             Self::_GenericCatcher(arg0) => f.debug_tuple("_GenericCatcher").field(arg0).finish(),
@@ -535,13 +537,18 @@ where
     R::TextureId: Clone + Send + 'static,
 {
     let fullscreen = crate::shell::shown_fullscreen(space, output).is_some();
-    let warm = keep_warm(display, fullscreen).map(|e| OutputRenderElements::Custom(CustomRenderElements::Warm(e)));
-    if warm_uploads() {
-        crate::shell::deco::warm_tab_upload(renderer);
-    }
+    let warm = if CAPTURING.with(|c| c.get().is_some()) {
+        captured_warm_pixel(display, fullscreen).map(CustomRenderElements::CapturedWarm)
+    } else {
+        let pixel = keep_warm(display, fullscreen);
+        if warm_uploads() {
+            crate::shell::deco::warm_tab_upload(renderer);
+        }
+        pixel.map(CustomRenderElements::Warm)
+    };
     let (mut elements, clear) = gather_elements(output, space, custom_elements, renderer, overview, desktop_color, locked);
     if let Some(warm) = warm {
-        elements.insert(0, warm);
+        elements.insert(0, OutputRenderElements::Custom(warm));
     }
     (elements, clear)
 }
@@ -629,6 +636,64 @@ fn keep_warm(output: &Output, fullscreen: bool) -> Option<smithay::backend::rend
         let id = w.ids.entry(name).or_insert_with(Id::new).clone();
         Some(smithay::backend::renderer::element::solid::SolidColorRenderElement::new(id, Rectangle::from_size((1, 1).into()), w.commit, [0.0, 0.0, 0.0, 0.0], Kind::Unspecified))
     })
+}
+
+/// A share needs the display's invisible pixel in the same place for
+/// `shows_picture` to reuse the display buffer. Its periodic changes
+/// should never wake a viewer or hide real damage at the same position.
+#[derive(Debug)]
+pub struct CapturedWarmPixel {
+    id: Id,
+    commit: CommitCounter,
+}
+
+fn captured_warm_pixel(output: &Output, fullscreen: bool) -> Option<CapturedWarmPixel> {
+    let name = output.name();
+    // A full-screen window only gets the pixel briefly on the display.
+    // Keep it out of the share even during those frames.
+    if fullscreen || name == olo_protocol::remote_desktop::OUTPUT {
+        return None;
+    }
+    WARM.with_borrow_mut(|w| {
+        let commit = w.shown.get(&name).copied().flatten().unwrap_or(w.commit);
+        let id = w.ids.entry(name).or_insert_with(Id::new).clone();
+        Some(CapturedWarmPixel { id, commit })
+    })
+}
+
+impl Element for CapturedWarmPixel {
+    fn id(&self) -> &Id {
+        &self.id
+    }
+    fn current_commit(&self) -> CommitCounter {
+        self.commit
+    }
+    fn src(&self) -> Rectangle<f64, Buffer> {
+        Rectangle::from_size((1., 1.).into())
+    }
+    fn geometry(&self, _: Scale<f64>) -> Rectangle<i32, Physical> {
+        Rectangle::from_size((1, 1).into())
+    }
+    fn alpha(&self) -> f32 {
+        0.
+    }
+    fn damage_since(&self, _: Scale<f64>, _: Option<CommitCounter>) -> DamageSet<i32, Physical> {
+        DamageSet::default()
+    }
+}
+
+impl<R: Renderer> RenderElement<R> for CapturedWarmPixel {
+    fn draw(
+        &self,
+        _: &mut R::Frame<'_, '_>,
+        _: Rectangle<f64, Buffer>,
+        _: Rectangle<i32, Physical>,
+        _: &[Rectangle<i32, Physical>],
+        _: &[Rectangle<i32, Physical>],
+        _: Option<&UserDataMap>,
+    ) -> Result<(), R::Error> {
+        Ok(())
+    }
 }
 
 /// Whether this frame does the uploads that keep the driver's memory for
@@ -957,6 +1022,13 @@ pub fn content_changed() -> bool {
 
 fn note_content<E: Element>(output: &Output, elements: &[E]) {
     if !WATCHED.with(|w| w.get()) {
+        // The next watcher can start with this picture. Returning to
+        // the last watched picture is then a change it needs to see.
+        CONTENT.with_borrow_mut(|content| {
+            if !content.is_empty() {
+                content.remove(&output.name());
+            }
+        });
         CHANGED.with(|c| c.set(true));
         return;
     }

@@ -805,6 +805,31 @@ fn a_pointer_move_alone_tells_other_clients_to_take_a_picture() {
 }
 
 #[test]
+#[ignore = "live: a private display between two Painted subscriptions"]
+fn a_new_watcher_sees_the_change_back_to_an_earlier_picture() {
+    let server = Server::with_screens("1280x800,1280x800", &[]);
+    let output = "HEADLESS-1";
+    // At 2× the second display starts at 640. Keep cursor events off
+    // the first display so they can't account for its notification.
+    server.ask(Request::Synthetic { events: vec![SyntheticEvent::Move { x: 810., y: 120. }] });
+    let mut first = server.ipc();
+    first.subscribe_to(&[EventKind::Painted]).unwrap();
+    let desktop = server.display_picture(output);
+    first.subscribe_to(&[]).unwrap();
+
+    let window = open_window(&server, (200, 140));
+    server.ask(Request::MoveToWorkspace { id: window.id, output: Some(output.into()), index: 0 });
+    assert!(server.display_picture(output) != desktop, "no window on the unwatched display");
+
+    let mut painted = watch_painted(&server);
+    server.ask(Request::Minimize { id: window.id });
+    assert!(server.display_picture(output) == desktop, "the desktop did not reappear");
+    assert_eq!(painted().iter().filter(|name| *name == output).count(), 1);
+    server.display_picture(output);
+    assert!(!painted().iter().any(|name| name == output), "repeated a still picture");
+}
+
+#[test]
 #[ignore = "live: a headless display with a Painted subscriber"]
 fn window_opacity_reports_each_hint_change_once() {
     let server = Server::start();
