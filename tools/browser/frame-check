@@ -1,0 +1,146 @@
+#!/usr/bin/python3
+"""Verify a frame stays intact across a compositor restart.
+
+Act as the desktop holding a visible buffer and a late release. Use a
+private software output so we can read the submitted pixels directly.
+"""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import runpy
+import socket
+import tempfile
+import time
+from types import SimpleNamespace
+
+HERE = Path(__file__).resolve().parent
+gpu = runpy.run_path(HERE / "gpu-check")
+interrupt = runpy.run_path(HERE / "fault-check")["interrupt"]
+sample = runpy.run_path(HERE / "measure")["sample"]
+
+
+def exercise(process, channel, home, deadline):
+    gpu["ready"](channel, deadline)
+    ident = dict(profile=1, window=1, tab=1, generation=1)
+    view = request = 0
+    colours = ["194e37", "993821", "4b2596", "315c99", "218157", "883815", "355133"]
+    page = home / "colours.html"
+    page.write_text("""<!doctype html><title>Hold a frame</title><script>
+        const colours = %s;
+        let index = 0;
+        function paint() { document.documentElement.style.background = '#' + colours[index]; }
+        addEventListener('keydown', e => { if (e.key === 'n') { index++; paint(); } });
+        paint();
+        </script>""" % json.dumps(colours))
+
+    def send(kind, **fields):
+        nonlocal request
+        request += 1
+        channel.settimeout(gpu["left"](deadline))
+        channel.sendall(json.dumps(dict(type=kind, id=ident, request=request, view=view, **fields)).encode())
+
+    def release(frame):
+        send("release", lease=frame["lease"])
+
+    def pixel(frame, fd):
+        plane = frame["planes"][0]
+        offset = plane["offset"] + frame["height"] // 2 * plane["stride"] + frame["width"] // 2 * 4
+        return os.pread(fd, 3, offset)[::-1].hex()
+
+    def wait(index, after=0):
+        nonlocal view
+        while True:
+            channel.settimeout(gpu["left"](deadline))
+            data, files, flags, _ = socket.recv_fds(channel, 96 * 1024, 4)
+            try:
+                if not data or flags & (socket.MSG_TRUNC | socket.MSG_CTRUNC):
+                    raise RuntimeError("The engine stopped or sent a partial frame")
+                event = json.loads(data)
+                if event["type"] in ("error", "lost", "fallback"):
+                    raise RuntimeError(event)
+                if event["type"] != "frame":
+                    continue
+                view = view or event["view"]
+                if event["view"] != view or len(files) != 1 or not event["bgra"]:
+                    raise RuntimeError("Unexpected frame source")
+                if event["installation"] > after and pixel(event, files[0]) == colours[index]:
+                    return event, files.pop()
+                release(event)
+            finally:
+                for fd in files:
+                    os.close(fd)
+
+    def change(index):
+        for down in (True, False):
+            send("key", down=down, key="n", physical=49, code=110, modifiers=0, repeat=False, insert=True)
+        return wait(index)
+
+    def hold_first(index, frame, fd):
+        # The compositor takes the first available backing store for the next paint.
+        if frame["bitmap"] != 0:
+            release(frame)
+            os.close(fd)
+            index += 1
+            frame, fd = change(index)
+        if frame["bitmap"] != 0:
+            os.close(fd)
+            raise RuntimeError("Did not exercise a frame on the first backing store")
+        return index, frame, fd
+
+    send("open", visible=True, url=page.as_uri(), width=580, height=300, scale=1,
+         entries=[], at=0, passwords=False, reading=0, hz=60.0)
+    first, fd = wait(0)
+    send("focus", focused=True)
+    index, old, fd = hold_first(0, first, fd)
+    os.close(fd)
+    # Until another frame replaces this one, 'release' does not reach Hub.
+    index += 1
+    other, fd = change(index)
+    release(other)
+    os.close(fd)
+    interrupt(SimpleNamespace(sample=lambda root: dict(tree=sample(root))), process.pid, "ladybird-gpu")
+    index, new, fd = hold_first(index, *wait(index, after=other["installation"]))
+    try:
+        release(old)
+        # A stale release must not let the next paint overwrite the held surface.
+        try:
+            next_frame, next_fd = change(index + 1)
+        except TimeoutError as error:
+            if pixel(new, fd) != colours[index]:
+                raise RuntimeError("A delayed release reused a visible frame and blocked the next paint") from error
+            raise
+        os.close(next_fd)
+        if pixel(new, fd) != colours[index]:
+            raise RuntimeError("A delayed release overwrote a frame still on screen")
+        release(new)
+        release(next_frame)
+    finally:
+        os.close(fd)
+    last, fd = change(index + 2)
+    release(last)
+    os.close(fd)
+    send("close")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("engine", type=Path, nargs="?", default=os.environ.get("OLO_BROWSER_ENGINE"))
+    args = parser.parse_args()
+    if not args.engine or not os.environ.get("TMPDIR"):
+        parser.error("Name a staged engine and set TMPDIR to a build folder")
+    engine = args.engine.resolve(strict=True)
+    with tempfile.TemporaryDirectory(dir=os.environ["TMPDIR"], prefix="br.release.") as directory:
+        home = Path(directory)
+        deadline = time.monotonic() + 30
+        with (home / "log").open("wb") as log:
+            with gpu["worker"](engine, home, None, "no driver", None, log, deadline, layouts=[]) as (process, channel):
+                exercise(process, channel, home, deadline)
+            if process.returncode:
+                raise RuntimeError(f"Worker exited with {process.returncode}")
+    print("A late release left the displayed frame intact and the page kept painting.")
+
+
+if __name__ == "__main__":
+    main()

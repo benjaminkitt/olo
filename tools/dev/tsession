@@ -1138,6 +1138,8 @@ def run(name, cmd):
     p = subprocess.Popen(as_owner(argv, child_env=env), env=env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
     open(os.path.join(sdir(name), f"{base}.{p.pid}.pid"), "w").write(str(p.pid))
     print(f"started {base} pid {p.pid}")
+    # A check calling run directly can wait for the client's exit status.
+    return p
 
 def review(name, layers=False):
     """Ask each kit app with a window in the session for its windows'

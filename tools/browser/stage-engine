@@ -123,6 +123,21 @@ def native_flags(build):
     return cache, flags
 
 
+def check_adapter(binary, sources):
+    # Match adapter.cmake. A cache can describe a successful configure
+    # even if the build stopped before linking the new library.
+    manifest = "".join(f"{digest}  {name}\n" for name, digest in sorted(sources.items())
+                       if name.startswith(("adapter/", "patches/")))
+    digest = hashlib.sha256(manifest.encode()).hexdigest()
+    marker = b"olo-browser-dmabuf:" + digest.encode("ascii") + b"\0"
+    if binary.stat().st_size:
+        with binary.open("rb") as file, mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_READ) as data:
+            if data.find(marker) >= 0:
+                return digest
+    raise SystemExit("Rebuild libolo-ladybird.so with tools/browser/build-engine. "
+                     "The adapter does not match the DMA-BUF sources and backports in this checkout.")
+
+
 def package(args):
     source = os.environ.get("OLO_LADYBIRD_SRC")
     src = Path(source) if source else Path(os.environ["TMPDIR"]) / "ladybird"
@@ -152,10 +167,15 @@ def package(args):
     libraries = list(build.glob("lib*/libolo-ladybird.so"))
     if len(libraries) != 1:
         raise SystemExit("Expected one Ladybird adapter")
+    shield = HERE / "Shield.txt"
+    inputs = [shield, HERE / "build-engine", HERE / "engine-cargo", HERE / "stage-engine", HERE / "release-engine"]
+    inputs += patches + sorted((HERE / "adapter").glob("*"))
+    sources = {str(f.relative_to(HERE)): hashlib.sha256(f.read_bytes()).hexdigest() for f in inputs if f.is_file()}
     dest.mkdir(mode=0o755, exist_ok=False)
     adapter = dest / "lib/libolo-ladybird.so"
     # The native input may be a read-only VM share without mmap support.
     copy(libraries[0], adapter, True)
+    adapter_inputs = check_adapter(adapter, sources)
     # Catch stale incremental builds before signing a set.
     # The worker also checks both fields on the loaded adapter at launch.
     for binary in (adapter, target / "olo-browser", target / "olo-browser-engine", tool):
@@ -230,7 +250,6 @@ def package(args):
     worker = dest / "bin/olo-browser-engine"
     subprocess.run(["patchelf", "--set-rpath", "$ORIGIN/../lib", "--add-needed",
                     "libolo-ladybird.so", worker], check=True)
-    shield = HERE / "Shield.txt"
     rules = shield.read_text()
     version = re.search(r"^! Version: (\d+)$", rules, re.M)
     if not version or not any(line.startswith("||") for line in rules.splitlines()):
@@ -238,7 +257,6 @@ def package(args):
     if args.develop:
         # The private HTTP fixture uses an independent loopback site.
         rules += "||127.0.0.245^$third-party\n"
-    inputs = [shield, HERE / "build-engine", HERE / "engine-cargo", HERE / "stage-engine", HERE / "release-engine"] + patches + sorted((HERE / "adapter").glob("*"))
     # The packaging image can have a different compiler and CMake.
     cmake = ".".join(re.search(rf"^CMAKE_CACHE_{part}_VERSION:INTERNAL=(\d+)$", cache, re.M)[1]
                      for part in ("MAJOR", "MINOR", "PATCH"))
@@ -255,8 +273,8 @@ def package(args):
         "cmake": cmake,
         "compiler": cxx,
         "flags": flags,
-        "sources": {str(f.relative_to(HERE)): hashlib.sha256(f.read_bytes()).hexdigest()
-                    for f in inputs if f.is_file()},
+        "sources": sources,
+        "adapter_inputs": adapter_inputs,
         "bundled": sorted(bundled),
         "system": sorted(system),
     }

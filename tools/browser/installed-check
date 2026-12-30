@@ -32,7 +32,7 @@ def exercise(desk, root, pictures, https, gpu):
         raise RuntimeError("The check needs a private desktop home")
     page = home / "Ridge notes.html"
     page.write_text(PAGE)
-    desk.command("run", root / "bin/olo-browser", page)
+    process = desk.spawn_browser(page, binary=root / "bin/olo-browser")
     window = desktop["until"](lambda: desk.mapped(desk.window()), 45)
     desk.wait_title("West ridge", 45)
     pid = window["pid"]
@@ -40,7 +40,7 @@ def exercise(desk, root, pictures, https, gpu):
         raise RuntimeError("A different Browser answered the request")
 
     with ExitStack() as stack:
-        family = Family(desk, pid, stack)
+        family = Family(desk, pid, stack, process)
         for scale in (1, 1.25, 1.5, 1.75, 2, 1):
             desk.command("scale", scale)
             desk.wait_appearance("light", scale)

@@ -1,0 +1,90 @@
+diff --git a/Libraries/LibWebView/Application.cpp b/Libraries/LibWebView/Application.cpp
+--- a/Libraries/LibWebView/Application.cpp
++++ b/Libraries/LibWebView/Application.cpp
+@@ -1812,6 +1812,11 @@
+
+ ErrorOr<NonnullRefPtr<WebContentPage>> Application::open_page_for_new_tab(IsPrivate is_private)
+ {
++    if (m_compositor_recovery_state == CompositorRecoveryState::Stopped) {
++        m_compositor_recovery_state = CompositorRecoveryState::Idle;
++        m_compositor_restart_count = 0;
++        relaunch_compositor_process(false);
++    }
+     // Olo restores tabs without opening their pages. Start WebContent
+     // for the page being opened and leave no spare after the others close.
+     auto web_content_client = TRY(create_web_content_client(session_for_new_view(is_private), allocate_page_id()));
+@@ -2102,7 +2107,10 @@
+     m_image_decoder_manager = make<ImageDecoderManager>();
+     TRY(launch_request_server());
+     if (prepare_platform_features() == CompositorLaunch::Now) {
+-        TRY(launch_compositor_process());
++        // The control connection owns recovery even if the Compositor
++        // exited before replying to the first presentation request.
++        if (auto result = launch_compositor_process(); result.is_error() && (!m_compositor_client || m_compositor_client->is_open()))
++            return result.release_error();
+     } else {
+         // Pages opened in the meantime are attached to the Compositor once it is up, as after a crash.
+         when_platform_features_are_current([this] {
+@@ -2429,6 +2437,7 @@
+     case CompositorRecoveryState::Idle:
+         break;
+     case CompositorRecoveryState::Queued:
++    case CompositorRecoveryState::Stopped:
+         return;
+     case CompositorRecoveryState::Recovering:
+         warnln("Compositor process died while recovering, crashing Browser");
+@@ -2474,6 +2483,15 @@
+     if (counts_as_crash) {
+         constexpr size_t max_compositor_restart_count = 3;
+         if (m_compositor_restart_count >= max_compositor_restart_count) {
++            if (!platform_presentation_drm_format_modifiers().is_empty()) {
++                // Browser requires GPU frames on this display. Keep the Hub
++                // and its downloads alive until a fresh view asks to retry.
++                warnln("Compositor stopped after {} restarts", max_compositor_restart_count);
++                m_compositor_recovery_state = CompositorRecoveryState::Stopped;
++                if (exchange(m_compositor_gpu_painting_enabled, false))
++                    on_compositor_gpu_painting_changed();
++                return;
++            }
+             if (!m_platform_feature_decisions->is_enabled(PlatformFeatures::Feature::GpuPainting)) {
+                 warnln("Compositor process crashed repeatedly, crashing Browser");
+                 VERIFY_NOT_REACHED();
+@@ -2501,7 +2519,11 @@
+     if (Core::EventLoop::current().was_exit_requested())
+         return;
+
++    // CompositorClient::die defers recovery to the next event loop
++    // turn. Stop here if any synchronous request lost that connection.
+     if (auto result = launch_compositor_process(); result.is_error()) {
++        if (m_compositor_client && !m_compositor_client->is_open())
++            return;
+         warnln("Unable to launch Compositor process: {}", result.error());
+         VERIFY_NOT_REACHED();
+     }
+@@ -2515,12 +2537,16 @@
+
+     for (auto& client : clients) {
+         if (auto result = client->reconnect_to_compositor_process({}); result.is_error()) {
++            if (m_compositor_client && !m_compositor_client->is_open())
++                return;
+             warnln("Unable to reconnect WebContent process {} to Compositor: {}", client->pid(), result.error());
+             VERIFY_NOT_REACHED();
+         }
+     }
+     for (auto& client : clients) {
+         if (auto result = client->recreate_compositor_contexts({}); result.is_error()) {
++            if (m_compositor_client && !m_compositor_client->is_open())
++                return;
+             warnln("Unable to recreate Compositor contexts for WebContent process {}: {}", client->pid(), result.error());
+             VERIFY_NOT_REACHED();
+         }
+diff --git a/Libraries/LibWebView/Application.h b/Libraries/LibWebView/Application.h
+--- a/Libraries/LibWebView/Application.h
++++ b/Libraries/LibWebView/Application.h
+@@ -718,5 +718,6 @@
+         Idle,
+         Queued,
+         Recovering,
++        Stopped,
+     };
+     CompositorRecoveryState m_compositor_recovery_state { CompositorRecoveryState::Idle };

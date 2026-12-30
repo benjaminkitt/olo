@@ -250,7 +250,10 @@ including development sets and builds used for software rendering.
 `tools/browser/build-engine` checks the CMake result before compiling.
 `stage-engine --develop` selects a test signing key. Check a configured build
 with `tools/browser/stage-engine --check-native "$OLO_LADYBIRD_SRC/Build/olo"`.
-The staged `share/Browser/build.json` records both flags and `USE_VAAPI`.
+The staged `share/Browser/build.json` records both flags, `USE_VAAPI`
+and the digest of the adapter and backports. Staging checks that digest
+in the linked library. If you changed the sources or only reconfigured
+CMake, run `tools/browser/build-engine` again before staging.
 
 Build release engines against the oldest supported Fedora libraries.
 The publisher brings the prebuilt engine into its Fedora 44 container.
@@ -1035,6 +1038,22 @@ installation. Without `--gpu` or `TSESSION_GPU=1`, the check runs on a
 software desktop. In a development build, the frame trace also records
 `dmabuf` or `bitmap` with each received ticket. Match that ticket to its
 presentation feedback to see which frames reached the display.
+
+Use the same staged set for the compositor restart checks.
+
+```sh
+TSESSION_GPU=1 tools/browser/fault-check "$TMPDIR/restart" gpu-start gpu gpu-limit
+tools/browser/frame-check
+```
+
+The first check interrupts Browser’s own compositor during launch and
+after a visible paint. The original page must draw at a new scale and
+receive both ends of a keystroke without reloading. After three restarts,
+the next failure must give the person a GPU warning. Reload must display
+a fresh GPU frame. The second check uses a private software display so
+it can read the frame back. It withholds a release until a replacement
+compositor has reused the old bitmap number. The released buffer must
+stay separate from the visible one and the next paint must arrive.
 
 To check startup on a packaged engine, run
 `tools/browser/gpu-check --startup "$OLO_BROWSER_ENGINE"`. The check

@@ -44,6 +44,10 @@
 #    error "Olo Browser requires Vulkan DMA-BUF support. Run tools/browser/build-engine --check-deps on the native builder."
 #endif
 
+// stage-engine checks the linked library before signing, including
+// when a newer CMake cache sits next to an older binary.
+[[gnu::used, gnu::retain]] static constexpr char s_adapter_inputs[] = "olo-browser-dmabuf:" OLO_ADAPTER_SHA256;
+
 struct OloEngine {
     explicit OloEngine(OloLaunch const& launch)
         : options(launch)
