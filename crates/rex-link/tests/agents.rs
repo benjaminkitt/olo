@@ -5154,6 +5154,90 @@ fn an_old_kind_minder_in_the_registry_keeps_minding_after_takeover() {
     rig.wait("old-kind minder to stop on --off", || rig.status(&old_m_id)["running"] == false);
 }
 
+/// Compare counters only for the same thread and start tick. A worker
+/// that exits cannot cancel switches made by the service's main loop.
+struct ServiceSample {
+    main: (i32, u64),
+    threads: std::collections::HashMap<(i32, u64), [u64; 3]>,
+}
+
+impl ServiceSample {
+    fn read(proc_root: &Path, pid: i32) -> std::io::Result<Self> {
+        use std::io::Error;
+        let mut main = None;
+        let mut threads = std::collections::HashMap::new();
+        for dir in std::fs::read_dir(proc_root.join(pid.to_string()).join("task"))? {
+            let dir = dir?;
+            let tid: i32 = dir.file_name().to_string_lossy().parse().map_err(Error::other)?;
+            let task = dir.path();
+            let read = std::fs::read(task.join("stat")).and_then(|stat| std::fs::read(task.join("status")).map(|status| (stat, status)));
+            let (stat, status) = match read {
+                Ok(files) => files,
+                Err(_) if tid != pid && !task.try_exists()? => continue,
+                Err(e) => return Err(e),
+            };
+            let invalid = || Error::other(format!("incomplete process counters for thread {tid}"));
+            let stat = String::from_utf8_lossy(&stat);
+            let fields: Vec<_> = stat.rsplit_once(") ").ok_or_else(invalid)?.1.split_ascii_whitespace().take(20).collect();
+            // After the name, positions 11, 12 and 19 are Linux stat
+            // fields 14, 15 and 22 (user time, system time, start tick).
+            let field = |i: usize| fields.get(i).and_then(|n| n.parse::<u64>().ok()).ok_or_else(invalid);
+            let ticks = field(11)?.checked_add(field(12)?).ok_or_else(invalid)?;
+            let key = (tid, field(19)?);
+            let status = String::from_utf8_lossy(&status);
+            let counter = |name: &str| status.lines().find_map(|line| line.strip_prefix(name)).and_then(|n| n.trim().parse::<u64>().ok()).ok_or_else(invalid);
+            threads.insert(key, [ticks, counter("voluntary_ctxt_switches:")?, counter("nonvoluntary_ctxt_switches:")?]);
+            if tid == pid {
+                main = Some(key);
+            }
+        }
+        Ok(Self { main: main.ok_or_else(|| Error::other("the agents service exited during the sample"))?, threads })
+    }
+
+    fn elapsed(&self, before: &Self) -> std::io::Result<[u64; 3]> {
+        if self.main != before.main {
+            return Err(std::io::Error::other("the agents service changed during the sample"));
+        }
+        let mut total = [0u64; 3];
+        for (key, now) in &self.threads {
+            let old = before.threads.get(key).copied().unwrap_or_default();
+            for i in 0..3 {
+                total[i] += now[i].checked_sub(old[i]).ok_or_else(|| std::io::Error::other("a service counter went backwards"))?;
+            }
+        }
+        Ok(total)
+    }
+}
+
+#[test]
+fn a_departed_writer_cannot_hide_service_wakeups() {
+    let (_scratch, root) = scratch::new("idle-sample");
+    let tasks = root.join("42/task");
+    let write = |tid: i32, start: u64, ticks: u64, voluntary: u64, switches: u64| {
+        let dir = tasks.join(tid.to_string());
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut fields = vec!["0".to_owned(); 20];
+        fields[0] = "S".into();
+        fields[11] = ticks.to_string();
+        fields[19] = start.to_string();
+        std::fs::write(dir.join("stat"), format!("{tid} (private worker) {}\n", fields.join(" "))).unwrap();
+        std::fs::write(dir.join("status"), format!("voluntary_ctxt_switches:\t{voluntary}\nnonvoluntary_ctxt_switches:\t{switches}\n")).unwrap();
+    };
+    write(42, 9, 5, 40, 4);
+    write(43, 10, 10, 25, 10);
+    let before = ServiceSample::read(&root, 42).unwrap();
+    write(42, 9, 7, 46, 5);
+    std::fs::remove_dir_all(tasks.join("43")).unwrap();
+    assert_eq!(ServiceSample::read(&root, 42).unwrap().elapsed(&before).unwrap(), [2, 6, 1]);
+    // The kernel can also reuse the former writer's thread number.
+    write(43, 14, 1, 2, 1);
+    assert_eq!(ServiceSample::read(&root, 42).unwrap().elapsed(&before).unwrap(), [3, 8, 2]);
+    std::fs::write(tasks.join("42/status"), "nonvoluntary_ctxt_switches:\t5\n").unwrap();
+    assert!(ServiceSample::read(&root, 42).is_err(), "a missing counter cannot stand for zero wakeups");
+    write(42, 21, 7, 46, 5);
+    assert!(ServiceSample::read(&root, 42).unwrap().elapsed(&before).is_err(), "the service was replaced while being measured");
+}
+
 /// Measures the service at rest for 10 seconds with 1 shared minder
 /// (actively holding `mind watch`) and 3 live agents, verifying both
 /// tab count (`N + 1 = 4` child tabs; 5 Rex windows including lead)
@@ -5212,34 +5296,14 @@ fn a_shared_minder_and_three_agents_cost_four_tabs_and_rest_quietly() {
     std::thread::sleep(Duration::from_millis(800));
     assert!(watch_child.try_wait().unwrap().is_none(), "mind watch exited before idle window began");
 
-    let sample = |pid: i32| -> (u64, u64, u64) {
-        let (mut ticks, mut vol, mut inv) = (0u64, 0u64, 0u64);
-        for tid in std::fs::read_dir(format!("/proc/{pid}/task")).unwrap().flatten() {
-            if let Ok(st) = std::fs::read_to_string(tid.path().join("stat"))
-                && let Some((_, rest)) = st.rsplit_once(") ")
-            {
-                let f: Vec<&str> = rest.split_whitespace().collect();
-                if f.len() > 12 {
-                    ticks += f[11].parse::<u64>().unwrap_or(0) + f[12].parse::<u64>().unwrap_or(0);
-                }
-            }
-            if let Ok(status) = std::fs::read_to_string(tid.path().join("status")) {
-                for line in status.lines() {
-                    if let Some(v) = line.strip_prefix("voluntary_ctxt_switches:") {
-                        vol += v.trim().parse::<u64>().unwrap_or(0);
-                    } else if let Some(v) = line.strip_prefix("nonvoluntary_ctxt_switches:") {
-                        inv += v.trim().parse::<u64>().unwrap_or(0);
-                    }
-                }
-            }
-        }
-        (ticks, vol, inv)
-    };
-    let (t0, v0, i0) = sample(pid);
+    assert_ne!(pid, std::process::id() as i32, "the check sampled itself");
+    assert_ne!(pid, watch_pid as i32, "the check sampled the waiting client");
+    let before = ServiceSample::read(Path::new("/proc"), pid).expect("read the private service counters");
     let wall = Instant::now();
     std::thread::sleep(Duration::from_secs(10));
     let secs = wall.elapsed().as_secs_f64();
-    let (t1, v1, i1) = sample(pid);
+    let after = ServiceSample::read(Path::new("/proc"), pid).expect("reread the private service counters");
+    let [ticks, vol_delta, inv_delta] = after.elapsed(&before).expect("the same service must span the idle window");
     // Confirm the watch stayed genuinely blocked for the entire 10 s window,
     // then trigger an approval on `a` to prove the watch was live on the service.
     assert!(watch_child.try_wait().unwrap().is_none(), "mind watch exited during idle window");
@@ -5250,9 +5314,7 @@ fn a_shared_minder_and_three_agents_cost_four_tabs_and_rest_quietly() {
     assert_eq!((&woke_ev["name"], &woke_ev["state"]), (&json!("a"), &json!("waiting_approval")), "watch woke on wrong event: {woke_ev}");
 
     let hz = unsafe { libc::sysconf(libc::_SC_CLK_TCK) }.max(1) as f64;
-    let cpu_pct = (t1.saturating_sub(t0) as f64) / hz / secs * 100.0;
-    let vol_delta = v1.saturating_sub(v0);
-    let inv_delta = i1.saturating_sub(i0);
+    let cpu_pct = (ticks as f64) / hz / secs * 100.0;
     let wakeups_per_s = (vol_delta as f64) / secs;
     eprintln!("IDLE_MEASUREMENT: pid={pid} over {secs:.2}s: cpu={cpu_pct:.2}% wakeups={vol_delta} ({wakeups_per_s:.2}/s) preempted={inv_delta} child_tabs=4 session_windows=5");
     assert!(cpu_pct < 1.0, "service used {cpu_pct:.2}% CPU at rest over {secs:.2}s");
