@@ -7644,7 +7644,7 @@ Game saves
 Parties sauvegardées
 
 Gaps
-Écarts
+Pauses
 
 Gateway stopped
 Passerelle arrêtée
@@ -13120,7 +13120,7 @@ None in that time
 Aucune sur cette période
 
 None in the last minute
-Aucun dans la dernière minute
+Aucune dans la dernière minute
 
 None in the last second
 Aucun dans la dernière seconde
@@ -28125,7 +28125,7 @@ other: {n} pris pour des paumes
 {} d’ordinaire, {} au 95e centile, de {} à {}
 
 {} typically, {} at the 99th percentile, the longest {} ({})
-{} d’ordinaire, {} au 99e centile, le plus long {} ({})
+{} d’ordinaire, {} au 99e centile, la plus longue {} ({})
 
 {n} reports in the last minute
 one: {n} rapport dans la dernière minute

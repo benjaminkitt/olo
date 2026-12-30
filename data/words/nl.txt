@@ -7644,7 +7644,7 @@ Game saves
 Opgeslagen spellen
 
 Gaps
-Tussenruimte
+Pauzes
 
 Gateway stopped
 Gateway gestopt

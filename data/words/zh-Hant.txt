@@ -7595,7 +7595,7 @@ Game saves
 游戲存檔
 
 Gaps
-間距
+中斷
 
 Gateway stopped
 閘道已停止

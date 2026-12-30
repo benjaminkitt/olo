@@ -7644,7 +7644,7 @@ Game saves
 Partidas guardadas
 
 Gaps
-Huecos
+Pausas
 
 Gateway stopped
 Puerta de enlace detenida
@@ -13120,7 +13120,7 @@ None in that time
 Ninguno en ese tiempo
 
 None in the last minute
-Ninguno en el último minuto
+Ninguna en el último minuto
 
 None in the last second
 Ninguno en el último segundo
@@ -28125,7 +28125,7 @@ other: {n} tomados por palmas
 {} lo habitual, {} en el percentil 95, de {} a {}
 
 {} typically, {} at the 99th percentile, the longest {} ({})
-{} lo habitual, {} en el percentil 99, el más largo {} ({})
+{} lo habitual, {} en el percentil 99, la más larga {} ({})
 
 {n} reports in the last minute
 one: {n} informe en el último minuto

@@ -27904,7 +27904,7 @@ vor {} Minuten
 {} aus
 
 {} over 5 ms in the last minute, the longest {}
-{} über 5 ms in der letzten Minute, der längste {}
+{} über 5 ms in der letzten Minute, die längste {}
 
 {} packets
 {} Pakete
@@ -28125,7 +28125,7 @@ other: {n} als Handballen gewertet
 {} üblich, {} beim 95. Perzentil, {} bis {}
 
 {} typically, {} at the 99th percentile, the longest {} ({})
-{} üblich, {} beim 99. Perzentil, der längste {} ({})
+{} üblich, {} beim 99. Perzentil, die längste {} ({})
 
 {n} reports in the last minute
 one: {n} Meldung in der letzten Minute

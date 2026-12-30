@@ -7644,7 +7644,7 @@ Game saves
 Jogos salvos
 
 Gaps
-Espaçamento
+Pausas
 
 Gateway stopped
 Gateway parado
@@ -13120,7 +13120,7 @@ None in that time
 Nada nesse período
 
 None in the last minute
-Nenhum no último minuto
+Nenhuma no último minuto
 
 None in the last second
 Nenhum no último segundo

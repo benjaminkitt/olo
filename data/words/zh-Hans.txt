@@ -7595,7 +7595,7 @@ Game saves
 游戏存档
 
 Gaps
-间距
+中断
 
 Gateway stopped
 网关已停止
