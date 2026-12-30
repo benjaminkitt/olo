@@ -18188,10 +18188,9 @@ spaces when another filter changes. Four tests, each failing on main
   1a05915. [x] **BUG-44** (done 2026-12-01, bundle 2): a stopped screen isn't listed in Activity, under its agent or alone; it is in Agent Screens.
   1a059155. [x] **BUG-46: sharing a window from Chrome doesn't work** (Ben, 2026-12-01: "screen sharing from chrome is all broken. i tried to share a window and it wouldn't work. i could share a chrome tab but that's it. i need screen sharing to be rock solid"; "it gave me the option to share the window but it didn't share"). **Done 2026-12-01.** His desktop's log had the answer: `portal: can't share: PipeWire gave the stream no node`, ten seconds after each `sources selected … cursor=4`, five times. Chrome asks for the pointer apart from the picture (cursor mode 4, metadata); app_server follows the pointer on screens only and ends a window's cursor session as it is made; `olo_capture::Capture::follow_cursor` never read that end and waited for good for the cursor's size, so the stream's thread never reached PipeWire and Start failed after its ten seconds, every time, since the cursor as metadata went in (2026-11-06). Reproduced headless (`olo-portal stream-test window:1 5 --cursor metadata`). Fixed: the capture reads the end (an error, never a wait; a cursor session that ends later isn't asked again), and the portal has the pointer drawn into the picture where it can't go apart, so the window is shared with its pointer. Found on the way and fixed: a second reader of a share of something still had no picture (a session's frames after its first wait for a change: `Capture::anew` begins the capture again whenever the stream starts streaming anew); the portal's "the one chosen moments ago" answered a request for a screen with the window just shared (it is of the kind asked for now, and still there, or the picker asks). `olo-portal share-test` asks as Chrome does now (it asked for the pointer drawn in, which is why it never saw this), and **`tools/dev/share-check`** shares a window and a screen with each pointer mode, to two readers, and through xdg-desktop-portal with the picker: 26 cases, each with a deadline. **Not tried here:** Chrome itself and the dmabuf path (no Chrome and no GPU on this host): to confirm on the desktop once it has the release. **Left:** a window's pointer as metadata (app_server serving cursor sessions for windows), which nothing needs while it is drawn in.
   1a05919. [x] **BUG-49: an `olo agent run` that spans the service's replacement ends "unanswered"** (ShiftUp's lead, 2026-12-01: a reading started at 10:34 UTC, the service replaced at 10:41, the agent's answer written at 10:49; `run` returned exit 1, `ended_as: unanswered`, and their launcher reported a failed reading). **Done 2026-12-01 (bundle 5).** The run's own watch survived the replacement; but which turn a child is in (`Live::answers`: the cursor its turn answers) was kept only in the service's memory, so the new service told that turn's end as answering nothing, and `run` (and `send --wait`) read a rest that didn't answer its start as the prompt never taken up. The service that takes over restores it from the child's last event, which carries it. Test: `a_turn_that_spans_a_handover_still_answers_what_it_was_given`. **And again, the same day (ShiftUp's lead: a run across the 11:42 replacement still ended `unanswered`):** a child at work logs no event until it rests, so a run's child had no event to restore from. Each live child's turn is written with the registry now (`SubagentRegistry::turns`) and read back first; for the children of a service that wrote none, the cursor as it stood when the child was started (`SubagentEventLog::cursor_at`), which is what its `start` was answered with. **Left:** a prompt given moments before a replacement and not yet seen at work (`Live::expects`) is still forgotten: its turn's end answers nothing.
-  1a05918. [~] **BUG-48: Model changes in agent tabs.** Capture
-     Codex's “Selected model is at capacity” picker and verify that
-     a message cannot choose an answer. Find a reliable source for
-     Claude Code's current model when its footer omits it.
+  1a05918. [~] **BUG-48: Model changes in agent tabs.** Find a
+     reliable source for Claude Code's current model when its footer
+     omits it.
   1a05917. [x] **BUG-47: a message's Return chooses from Codex's menu over a slow response** (ShiftUp's lead, 2026-12-01: builder 6 showed "Giving this request a little extra thought. If you'd rather not wait, retry with a faster model." with `› 1. Retry with a faster model`, `2. Dismiss and keep waiting`, `3. Learn more`; Olo said `working`, and `olo agent send ID --text … --paste --enter` would have chosen answer 1 and changed the agent's model). **Done 2026-12-01 (bundle 4).** The menu has none of a chooser's footers and asks no question, so it wasn't one to Olo. `olo_agent_screen::codex_wait_menu` knows it (numbered answers, the mark on one, one that keeps waiting): the child is `waiting_question`, its summary the menu's own words and what Return would choose, so `send` with text refuses as into any chooser (a bare `--key` with `--force` answers it), and it is in `status` and events. Tests: `codexs_wait_menu_is_a_chooser_not_work` (the screen reader; a reply's numbered list over the prompt is not one), `a_message_is_not_typed_into_codexs_wait_menu` (through the service: nothing reaches the terminal). Left open: whether Olo should dismiss it itself (answer 2) before a message; for now it says so and refuses.
   1a05916. [x] **BUG-45: a Codex approval box Olo doesn't recognise, and what an unrecognised box says** (ShiftUp's lead, 2026-12-01, at Ben's word: four reviewers stood on one for up to seven minutes before anyone was told). The box is Codex's for a command that must leave its sandbox ("Would you like to run the following command?", "Environment: local", "Reason: … May it open the requested live dashboard pane?", "$ python3 -I …", three answers). **(1) done 2026-12-01:** root cause in `olo-agent-screen`: the reason is prose ending in a question, and in a pane narrower than it the row it ends on doesn't begin "Reason:", so it was read as a second question in the box and the box as no approval (`parse_approval` and `approvable` both; reproduced at 120, 100 and 80 columns, right at 200). `reason_rows` marks a reason's wrapped rows; `status` then has the approval with its command and choices, `approve --once` works and `--approve-all-but` applies. **(2) to (4) done 2026-12-01, for any box Olo still can't read (`waiting_question`, `approval: null`):** its summary says what it asks ("a box Olo can't read: Would you like to run the following command?"; it was "dialog redrawing" for as long as it stood); `status`'s and an event's `tail` hold the whole box where a chooser stands at the bottom (from 14 rows over its first answer, 40 at most: the last 8 and 10 cut the command off); its event carries no `last_message` (the agent's words from before the box read as progress). `quiet_secs` is unchanged and said plainly in the skill: it is the time since the terminal last wrote, and a screen draws on under a box, so `state_age_secs` is how long a box has stood. Test: `a_box_is_told_whole_and_an_unread_one_says_what_it_asks` (through the service's `status`).
   1a0592. [x] **NAME-1** (done 2026-12-01, bundle 2; Ben: "rename the user visible name of \"Rex\" app everywhere to be \"Olo Rex Client\""): the app's name wherever a person reads it — window, menu, Deskbar, alerts, notifications, Preferences, Passwords, the palette, 34 catalog entries in 13 languages, README, website, manual — with the rule in HACKING ("Olo Rex Client (apps/rex…)"). Rex's own things keep their name; so do `olo-rex`, `olo.rex`, Downloads ▸ Rex and the marker in a host's shell files.
@@ -18322,9 +18321,9 @@ spaces when another filter changes. Four tests, each failing on main
      replaced the link to the forwarded socket, closing the older
      connection leaves that link alone. Checked with a loopback
      SSH server and two socket owners (`9e3bd29ca`).
-  8. [ ] **BUG-8: the command key's Shift in a terminal** (the entry
-     under Not started: a design across app_server and the apps, every
-     constraint it lists held; Codex reads it).
+  8. [ ] **BUG-8: the command key's Shift in a terminal.** Menus and
+     Find now distinguish Shift. See the remaining binding choices
+     under "The command key's Shift in a terminal".
   8g. [x] **BUG-17: the agents service ends a running child on one error at startup** (Codex Astra, BUG-1's takeover review, its 2 and 4's second half: `/var/tmp/olo-reviews/astra-22c4b85048/astra-review.md`). **Done 2026-12-01 (bundle 3).** An error's code ends no child now; only its tab seen to be gone does. Startup reconciliation: a `session_not_found` from a view, or from the attach after a good view, removes the session only where the list, read again, no longer holds it (`session_certainly_gone`); else its children stay and are retried. The watcher's two shortcuts (the attach's `session_not_found`, a stream error's `gone()`, which took a generic `not_found` from the data ticket) are gone: `anchor_presence` decides, which already had the rule. A negative presence reading is read once more before it is Gone (one asked before a move and answered after it ended a live child). Test: `a_running_child_outlives_an_error_that_proves_nothing` (a restart over a running child: its view refused, its attach refused, its watcher afterwards; and a session the list no longer holds, whose child ends).
   8h. [x] **BUG-18. Stale replies about a Rex session.** A
      delayed read can no longer undo a move, restore a destroyed
@@ -19680,7 +19679,7 @@ spaces when another filter changes. Four tests, each failing on main
   lead can already read the whole project.
 - **Rex key labels (P3).** Decide whether sequence hints and the
   key recorder should use the Hyper mark ✦ for Rex’s keys.
-- **P3 · Localization, Flat Icons, Visual Polish, Tooling, and New Test Hygiene / Flakes (`data/words`, `data/themes/flat`, `tools/dev`, workspace tests):** (a) Translate the remaining GUI messages. Keep commands, service diagnostics, app-supplied labels, filenames and host data as supplied; (c) The Jato 0.23 proposals cover `test-threads` measurements and environment hashes across workers. (d) Check the dynamic loop bounds in `host_setup.rs::waits_in`. Proposed coverage includes a single button under a Passwords field, outgoing Deskbar signals, all four edges of a Flat page icon, Telegram video length and Screenshot sibling file modes. The 5 s goal confirmation, 2 s `/branch` interval and 1 s login shell probe are Armada runtime limits. A window that reconnects can reclaim its place for 60 s (`layout.rs:99`). Check the tests that rely on those limits and revisit the remaining load reports (`kit-base` `instance.rs:379` 50 ms and `moving.rs:273` 500 ms, `armada-core` `codex_wait_tests.rs` effort picker FIFO, `home_upload.rs:1836`, `engine.rs:13691,16126,29284`, `apps/armada` `saving.rs:699`, `main.rs:15493,19138,23830`, `home_ops_tests.rs:400`, `apps/preferences/src/backup.rs` fsync/75 s guards and `passwords_names_a_selective_undo...`, `apps/calendar` and `apps/mail` `upgrade.rs` 75 s, `apps/styled-edit` `save_all_acts.rs:866`, `apps/tracker/src/ops.rs:4800`, `apps/rex/src/bridge.rs:1789`, `crates/airplay` `a_film_played_to_its_end`, `crates/app_server` `keyboard_layout_tests.rs:1396`, `closed_tiles_keep_their_places`, `pointer_frames.rs:201`, `crates/screen-pane` `local.rs:2179,2660,2800,3155`, `screens.rs:3383,3549,4566`, keychain-append history test).
+- **P3 · Localization, Flat Icons, Visual Polish, Tooling, and New Test Hygiene / Flakes (`data/words`, `data/themes/flat`, `tools/dev`, workspace tests):** (a) Translate the remaining GUI messages. Keep commands, service diagnostics, app-supplied labels, filenames and host data as supplied; (c) The Jato 0.23 proposals cover `test-threads` measurements and environment hashes across workers. (d) Proposed coverage includes a single button under a Passwords field, outgoing Deskbar signals, all four edges of a Flat page icon, Telegram video length and Screenshot sibling file modes. The 5 s goal confirmation, 2 s `/branch` interval and 1 s login shell probe are Armada runtime limits. A window that reconnects can reclaim its place for 60 s (`layout.rs:99`). Check the tests that rely on those limits and revisit the remaining load reports (`kit-base` `instance.rs:379` 50 ms and `moving.rs:273` 500 ms, `armada-core` `codex_wait_tests.rs` effort picker FIFO, `home_upload.rs:1836`, `engine.rs:13691,16126,29284`, `apps/armada` `saving.rs:699`, `main.rs:15493,19138,23830`, `home_ops_tests.rs:400`, `apps/preferences/src/backup.rs` fsync/75 s guards and `passwords_names_a_selective_undo...`, `apps/calendar` and `apps/mail` `upgrade.rs` 75 s, `apps/styled-edit` `save_all_acts.rs:866`, `apps/tracker/src/ops.rs:4800`, `apps/rex/src/bridge.rs:1789`, `crates/airplay` `a_film_played_to_its_end`, `crates/app_server` `keyboard_layout_tests.rs:1396`, `closed_tiles_keep_their_places`, `pointer_frames.rs:201`, `crates/screen-pane` `local.rs:2179,2660,2800,3155`, `screens.rs:3383,3549,4566`, keychain-append history test).
 
 #### Features and enhancements
 
@@ -20552,10 +20551,6 @@ spaces when another filter changes. Four tests, each failing on main
   - Run `a_host_in_a_confined_container_is_set_up_and_runs_agents`
     from an account that can create its own container. The previous
     run could not start one.
-  - Check when Codex releases a conversation held by its shared server
-    and whether a person's client uses the same server. Try a resume
-    after a change in `-c` options. The private test covers the wait
-    at the lock screen.
   - Keep L1 with the approval work in HOST-6. A lead can answer a
     prompt. An automatic refusal from Claude Code is reported to the
     lead and the person, and gives neither a prompt to answer.
@@ -23368,36 +23363,12 @@ spaces when another filter changes. Four tests, each failing on main
     (BlueZ keeps it per program on the bus and doesn't say whose: to
     be read from bluetoothd itself, or found by the programs on the
     bus one by one).
-- **The command key's Shift in a terminal** (found 2026-11-21, making
-  Rex's keys). A terminal-style window (Terminal, Rex) gets ⌘X and ⇧⌘X
-  as one chord: app_server adds a Shift to the command key's chords for
-  every terminal, and the kit's `MenuBar::raw` looks for them so. In
-  Terminal, of Undo and Redo, Find Again and Find Previous, whichever
-  is on answers to both keys (⇧⌘Z undoes while only Undo is on; ⇧⌘G
-  finds again). Rex avoids such pairs for now (⌥⌘D, ⌥⌘C, ⌥⌘G where
-  ⇧⌘D, ⇧⌘C, ⇧⌘G belong). A first fix (Olo's own terminals sent the
-  chords as pressed, told by the right Ctrl alone) worked in headless
-  tests and was withdrawn on Astra's review; whatever replaces it has
-  to hold all of these:
-  - physical Ctrl held with ⌘ (Ctrl, then ⌘, then V) must not become
-    the command (it pasted): both Control sides travel with each input,
-    and a command-only shortcut is refused when the left one is down;
-  - with no keyboard profile read (outside Olo, a first read failed)
-    plain Ctrl+V must not match a command: a terminal keeps Ctrl+Shift
-    keys then;
-  - an old Terminal with a new app_server, or the reverse (the
-    installer goes on after one binary fails), must not send ⌘C to the
-    shell as an interrupt while Copy is on: the two sides have to agree
-    (the app announces it, the server answers), not assume;
-  - ⌘ with Page Up/Down, Ctrl+Shift+Home with Windows' keys and what
-    an unbound ⇧⌘R sends a program that asked for kitty's key reports
-    all change once Shift is real: decide each.
-  Check Redo in text fields. Kit's `keys::own_shift` treats
-  ⇧⌘Z as Undo in a terminal app's fields.
-  Rex still reads the local server's configured keys. Decide which
-  bindings should apply when a different host is in front. Check
-  unbound chords such as ⌥⌘R and the kitty key reports in each
-  keyboard profile when separating Command from Shift.
+- **The command key's Shift in a terminal.** Keep the current
+  bindings until Ben decides how Terminal and Rex should handle
+  Command with Page Up and Page Down, Ctrl+Shift+Home on Windows
+  and an unbound ⇧⌘R or ⌥⌘R. Rex currently reads the local
+  server's configured keys. Decide which bindings should apply
+  when another host is in front.
 - **GitHub's LFS budget is used up: journal pictures wait** (2026-11-22;
   a push was refused: "This repository exceeded its LFS budget. The
   account responsible for the budget should increase it"). **Blocked on
@@ -23415,9 +23386,11 @@ spaces when another filter changes. Four tests, each failing on main
   in the repository's history; removing them is a history rewrite and
   a word with GitHub, Ben's to choose.
 - **Rex and Kit checks from the November 21 review.**
-  - **Repositories.** During a clone, the Account window has Stop.
-    Check the separate Repositories window, which still has no
-    Stop action.
+  - **Repositories.** Consider adding Stop while a clone runs.
+    Repositories disables Clone during the operation. Stop in
+    Account ends the current task and clears the host's setup
+    queue. Decide whether Stop in Repositories should end only
+    the clone or also clear that queue.
   - **Window state.** Check a live reload with Preferences open
     on a Rex host. The saved state restores the host, search and
     Permissions page in isolation. With Cascade, opening Hosts
@@ -24869,10 +24842,9 @@ spaces when another filter changes. Four tests, each failing on main
   front already. Both are kept across a reload. **To try**: choose
   three subagents in Activity one after another, then ⌘[ twice and ⌘]
   once; the mouse's back button; click another tab and back to the
-  first. **His to say**: Previous and Next Tab moved from ⇧⌘[ and ⇧⌘]
-  to ⌥⌘[ and ⌥⌘] (⌃Tab and ⌃⇧Tab as before), since Olo Rex Client
-  can't tell ⇧⌘[ from ⌘[ ("The command key's Shift in a terminal",
-  below): until that is fixed it is one or the other. Two agents in
+  first. **Still open.** Keep Previous and Next Tab on ⌥⌘[ and
+  ⌥⌘] or return to ⇧⌘[ and ⇧⌘]. The other keys are still ⌃Tab
+  and ⌃⇧Tab. Two agents in
   two panes of one tab are one place (the tab), so Back doesn't step
   between them. On a Windows keyboard profile Back and Forward have no
   key (Alt+← is the shell's word back): the mouse's buttons and the
@@ -32106,6 +32078,68 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Restore To and older snapshots.**~~ DiskBackup checks the
+  chosen folder in the background and asks before replacing files.
+  Changing snapshots while the picker is open leaves the original
+  choice intact. If a folder is missing from an older snapshot,
+  Restore shows and uses the nearest folder that snapshot contains.
+  Restore and Older Versions identify a path they cannot check.
+- ~~**Files that arrive during Restore.**~~ DiskBackup and Rex
+  replace only the entries named in the confirmation. If a new
+  file takes an empty spot before the restore finishes, it stays
+  there. Choosing Replace on an existing folder still merges its
+  contents.
+- ~~**Missing and moved restore folders.**~~ Restore Here can
+  recreate a missing parent for a file, link or folder. Restore
+  To requires the chosen folder to stay in place, including when
+  a link names it. Rex can check the folder across a Replace
+  question when the backup service reports its identity. Older
+  services lack that check. Replace still applies to the named
+  entry if its contents change within the selected folder.
+- ~~**Repeated restores of the same version.**~~ Keep Both adds
+  a number when another copy has the dated name, even for a folder
+  or a link. Replace keeps the old entry until the new file or
+  link is ready. A failed or stopped write also leaves a real
+  sibling named `.note.txt.restoring` alone. Rex asks for a service
+  update if the host cannot honor the choice.
+- ~~**Old Agent Settings and Restore clicks.**~~ Rex keeps the
+  host a button belonged to when the page was drawn. An answer to
+  a replacement question cannot dismiss a newer one, even for the
+  same file on the same host. Older Preferences requests still
+  work when the connection identifies a single target.
+- ~~**Shift in Terminal and Rex menus.**~~ Terminal can tell
+  Undo from Redo and Find Again from Find Previous. Holding Ctrl
+  with Command does not invoke Paste. With no profile Ctrl+V
+  reaches the shell. Copy still works when only one side has
+  upgraded.
+- ~~**Held keys in Rex panes.**~~ When a program requests kitty
+  event reports, Rex queues each release for the pane that got
+  the press. A repeat cannot follow focus into another pane or
+  reach a replacement connection. Releasing a key held since
+  before an approval question leaves that question alone.
+- ~~**Host setup wait checks.**~~ The test counts both ends of a
+  socket retry sequence and rejects waits with an unknown number of
+  passes through a shell list. It checks a container step that would
+  take exactly 600 seconds, leaving no time to report an error.
+- ~~**Resuming a Codex conversation after changing its settings.**~~
+  Two Codex 0.180.0 clients in the same private home saw the same
+  conversation and replies on the shared server. After both quit,
+  the server held the conversation for about a minute. A client
+  already at the lock screen still needed someone to press R.
+  With Armada’s `--no-daemon` option on both runs, the next client
+  resumed immediately after the first quit, even with a different
+  `-c` reasoning effort. The check used the installed CLI and a
+  local mock OpenAI server.
+- ~~**Choosing a backup at the command line.**~~ DiskBackup
+  refuses to restore from a short ID that matches several backups.
+  It looks up the saved path even when a folder is missing or a
+  link now points at a different file. Restoring the link leaves
+  its current target alone.
+- ~~**Messages during a Codex model change.**~~ Rex refuses incoming
+  messages while Codex asks for a model or reasoning effort. In
+  Codex 0.180.0 the capacity notice itself returned to a normal
+  prompt. The check covered both states at four terminal widths.
 
 - ~~**German jobs, keyboard shortcuts and Board counts.**~~ Armada
   uses Jobs for an agent’s work. A printer still receives an Auftrag.
