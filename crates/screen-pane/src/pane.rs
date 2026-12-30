@@ -5032,9 +5032,12 @@ mod tests {
             olo_kit::lint::drawn(&window, move |cx| cx.headless_clicks(at, olo_kit::MouseButton::Left, down, olo_kit::Modifiers::default(), 1)).recv_timeout(olo_kit::lint::HANG_GUARD).unwrap();
         }
         let menu = olo_kit::lint::drawn(&window, olo_kit::menu::shown).expect("Result menu");
-        let counts = ["v:failed", "v:ok"].map(|cmd| menu.find_action(cmd).unwrap().keys.as_ref().unwrap().to_string());
         window.close();
-        assert_eq!(counts, ["1", "0"]);
+        for (cmd, count) in [("v:failed", "1"), ("v:ok", "0")] {
+            let item = menu.find_action(cmd).unwrap_or_else(|| panic!("Missing {cmd} in the Result menu"));
+            assert!(item.keys.is_none(), "A shortcut hides the count for {cmd}");
+            assert_eq!(item.detail.as_ref().map(|detail| detail.prefix.as_str()), Some(count), "{cmd}");
+        }
     }
 
     #[test]

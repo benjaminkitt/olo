@@ -12238,11 +12238,12 @@ mod tree_rows {
             copy_is_last(&menu)
         });
         let copied_builder = clipboard();
-        let said_copy = olo_kit::lint::nodes(&window).iter().any(|n| n.name.as_deref() == Some("Copied a reference to builder-8."));
+        // The clipboard reply posts a second window update. Read the
+        // status and the row together after that update has drawn.
+        let nodes = olo_kit::lint::drawn(&window, |cx| olo_kit::agent::tree(cx).nodes);
+        let said_copy = nodes.iter().any(|n| n.name.as_deref() == Some("Copied a reference to builder-8."));
 
-        let row = olo_kit::lint::nodes(&window).into_iter().find(|n| {
-            n.role == "Row" && n.name.as_deref().is_some_and(|name| name.split_whitespace().next() == Some("shell"))
-        }).expect("terminal row is drawn");
+        let row = nodes.into_iter().find(|n| n.role == "Row" && n.name.as_deref().is_some_and(|name| name.split_whitespace().next() == Some("shell"))).expect("terminal row is drawn");
         let at = point(px(row.x + 20.0), px(row.y + row.height / 2.0));
         ask_with_guard(&window, HANG_GUARD, move |_, cx| cx.headless_move(at, None, Default::default())).recv_timeout(HANG_GUARD).unwrap();
         for pressed in [true, false] {

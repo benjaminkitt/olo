@@ -1741,7 +1741,7 @@ fn nothing_typed_at_a_stopped_agents_last_screen_is_sent() {
 #[test]
 fn an_agent_started_again_after_a_gap_leaves_its_last_screen() {
     let _lint = olo_kit::lint::Lint::new();
-    for (news_first, says) in [(true, "a starts at"), (false, "a isn't running")] {
+    for news_first in [true, false] {
         let (window, mut host, _dir) = window("started-again", &["a"]);
         show(&window, "a");
         assert_eq!(host.attaches(1), 1);
@@ -1754,18 +1754,21 @@ fn an_agent_started_again_after_a_gap_leaves_its_last_screen() {
         push(&window, ServerPush::AgentUpdated(agent("a", AgentState::Stopped)));
         assert_eq!(copy(&window).0, "Ready");
 
-        if news_first {
+        let expected = if news_first {
             let mut waits = agent("a", AgentState::Starting);
-            waits.start_waits = Some(olo_armada_proto::StartWait { at_ms: 0, why: "Codex is busy".into() });
+            let delay = olo_armada_proto::StartWait { at_ms: 0, why: "Codex is busy".into() };
+            let message = olo_kit::tr!("{} starts at {}: {}.", "a", crate::start_wait_time(&delay), delay.why);
+            waits.start_waits = Some(delay);
             push(&window, ServerPush::AgentUpdated(waits));
+            message
         } else {
             push(&window, output("a", "p2", 1, b"Again"));
-        }
+            olo_kit::tr!("{} isn’t running. Start it to see its terminal.", "a")
+        };
         assert_eq!(host.attaches(3), 3, "news_first {news_first}: the next run was never asked for");
         host.answer(true, 2, Err("no_live_pty"));
         answered_all(&window);
-        let said = copy(&window).0;
-        assert!(said.starts_with(says), "news_first {news_first}: {said}");
+        assert_eq!(copy(&window).0, expected, "news_first {news_first}");
 
         let mut next = agent("a", AgentState::Working);
         next.pty_id = Some("p2".into());
