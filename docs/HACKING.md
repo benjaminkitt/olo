@@ -2079,6 +2079,13 @@ agent trees for protected dialogs and the public window draft.
 On logout check all edited models, including those behind another
 pane. Cancel clears the close decisions already made in this attempt.
 
+An installed OTalk app can gain its first editor in a live update.
+The host registers `olo_kit::upgrade_requires_state_while` before
+opening windows and checks for a native workspace or document models
+at each handoff. The profile draft omits the workspace, model contents
+and model grants. The kit needs the private snapshot to restore the
+open documents.
+
 Tracker sends files through `open_files`. A restored window uses its
 private handoff and ignores the original launch arguments. To inspect
 an existing selection from an agent, send a JSON object to
@@ -9744,6 +9751,24 @@ for a 3-second `sleep`.
   transfer. It keeps the lock the app returns through exec. If exec
   fails, the app can resume work in its failure hook. Other apps
   continue to run the program at their installed path.
+* If restarting with a partial snapshot could lose edits, register
+  `olo_kit::upgrade_requires_state_while(required)`. When `required()`
+  returns true before collection, `olo_interface::ask_windows_complete`
+  gives all window loopers a shared two-second deadline. A window that
+  returns `None` has answered. If a looper misses the deadline, the kit
+  discards the partial replies and skips `on_upgrade`.
+* The kit checks the requirement again before writing the snapshot.
+  A true result or a registered `on_upgrade_check` requires a successful
+  write for any nonempty state. An app can still withhold state by
+  returning `None` or an empty string from `on_upgrade`. When a binary
+  upgrade needs state, a missing required reply, a failed write or a
+  failed exec leaves the old process running. The kit marks the process
+  as waiting so olo-session leaves it alone. A retry collects fresh state.
+* For a separate replacement process, use
+  `olo_kit::restore::try_hand_over(&mut cmd, state)` as Token Manager
+  does. Keep the returned `RestoreFile` until `spawn` succeeds, then
+  call `leave_for_child()`. If the launch fails, dropping the guard
+  removes only the snapshot from this attempt.
 * `olo_kit::on_upgrade_failed` reopens work stopped by `on_upgrade_due`
   after a failed binary replacement. It works independently of the
   resident app's candidate check and runs only for binary replacement.
@@ -37861,9 +37886,13 @@ An app, proxy or system error with its own text has no `code`.
   window, or all of them, and it re-executes there with its state
   (`on_upgrade`'s), as for an upgrade, keeping its pid
   (`upgrade::move_to`). The command listener runs the move handler
-  itself. Before replacing the process, the handler writes the JSON
-  reply and its newline to the accepted socket, flushes it and closes
-  it. Otherwise the caller sees an empty reply and tries the proxy
+  itself. When moving the whole app, the handler saves any nonempty
+  snapshot before reporting success. If a required reply times out
+  or the write fails, the app stays on its original display and the
+  caller gets a refusal. Before replacing the process, the handler
+  writes the JSON reply and its newline to the accepted socket,
+  flushes it and closes it. Otherwise the caller sees an empty reply
+  and tries the proxy
   even though the app moved. One window of several, or an app that is also
   part of the desktop (a layer: Tracker's desktop; resident), goes by a
   copy of the app started there with that window's state

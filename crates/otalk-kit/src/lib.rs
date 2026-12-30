@@ -662,10 +662,7 @@ impl Desktop {
                 }
             }
             let options = Arc::new(options);
-            if !preview {
-                let weak = Arc::downgrade(&options);
-                olo_kit::on_upgrade(move |windows| weak.upgrade()?.handoff(windows));
-            }
+            options.register_upgrade();
             if options.foundation.workspace().is_some() || options.document_models {
                 ending::serve(app, proxy.clone());
             }
@@ -813,6 +810,20 @@ impl Options {
 
     fn window_title(&self, name: &str) -> String {
         if let Some(label) = self.preview_label() { format!("{label} · {name}") } else { name.to_owned() }
+    }
+
+    fn register_upgrade(self: &Arc<Self>) {
+        if self.preview || self.embedded {
+            return;
+        }
+        let save = Arc::downgrade(self);
+        olo_kit::on_upgrade(move |windows| save.upgrade()?.handoff(windows));
+        if !self.private && self.installation.is_some() {
+            // An update can add the first editor after launch. Its unsaved
+            // document travels only in the kit handoff, never in the draft.
+            let needs = Arc::downgrade(self);
+            olo_kit::upgrade_requires_state_while(move || needs.upgrade().is_some_and(|options| options.foundation.workspace().is_some() || options.models_ready()));
+        }
     }
 
     fn models_ready(&self) -> bool {

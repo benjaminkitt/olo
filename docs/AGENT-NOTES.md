@@ -10488,6 +10488,20 @@ and answer the old question. The old revision must never authorize the
 edit. Use a fresh profile for the next run. The one-host rule applies
 even when two test desktops point at the same app directory.
 
+Check the OTalk handoff and the kit's binary upgrade together.
+
+```sh
+jato dev test -p otalk-kit -p olo-kit --features olo-kit/lint --lib -- workspace_first_model a_checked_restart
+```
+
+The OTalk test adds a sheet after launch and blocks the kit's restore
+file in a private runtime directory while the profile draft stays
+writable. The move must return a refusal and leave 53 in cell A1.
+The test then restores the sheet from the private handoff and checks
+that a new revision asks for access again. The kit test retries a
+failed upgrade. It must recover edits made after the failed write
+and clear the upgrade waiting marker.
+
 To review an older installation, use the exact package under
 `crates/otalk-examples/history` and export the new one with the same
 host's `samples` command. An agent invoking a menu from a test can leave

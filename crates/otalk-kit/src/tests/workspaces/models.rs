@@ -95,8 +95,26 @@ fn launch(root: &std::path::Path, registry: Registry) -> anyhow::Result<Arc<crat
 
 #[test]
 fn workspace_first_model_requires_fresh_grants_and_keeps_its_edit_when_the_next_launch_adds_tabs() -> anyhow::Result<()> {
-    let _lint = Lint::new();
+    // This test uses the kit's real move listener and process-wide upgrade hooks.
+    let mut home = None;
+    if !lint::own_program_in_own_state(std::thread::current().name().unwrap(), |child| {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = home.insert(tempfile::Builder::new().permissions(fs::Permissions::from_mode(0o700)).tempdir_in("/var/tmp").unwrap()).path();
+        child.env_clear().env("HOME", dir).env("XDG_RUNTIME_DIR", dir).env("TMPDIR", dir).env("OLO_HEADLESS", "1").env("OLO_POOL_PORT", "0");
+    }) {
+        return Ok(());
+    }
+    assert!(std::env::var_os(olo_kit::restore::RESTARTED_ENV).is_none(), "the move restarted without the sheet");
     let root = tempfile::tempdir()?;
+    let (phase, app) = mpsc::channel();
+    std::thread::spawn(move || {
+        olo_kit::run("olo.otalk-budget", |_| {
+            olo_kit::stay_resident();
+            phase.send(()).unwrap();
+        });
+        let _ = phase.send(());
+    });
+    app.recv_timeout(lint::HANG_GUARD)?;
     let options = personal(
         root.path(),
         r#"app Budget {
@@ -104,6 +122,7 @@ fn workspace_first_model_requires_fresh_grants_and_keeps_its_edit_when_the_next_
         view for line countUp { Text("Ledger",id:"ledger") }
     }"#,
     )?;
+    options.register_upgrade();
     let registry = Registry::new(root.path());
     let (tx, rx) = mpsc::channel();
     let mut hub = Hub::new(
@@ -147,6 +166,15 @@ fn workspace_first_model_requires_fresh_grants_and_keeps_its_edit_when_the_next_
     on(&w, |_, cx| cx.headless_text_input(TextInputEvent::Insert("53".into())));
     type_key(&w, "enter");
     assert_eq!(read(&w, "A1"), "53");
+    // The profile can still save its draft, but that draft omits the sheet.
+    let pid = std::process::id();
+    let blocked = olo_xdg::runtime_dir().join(format!("olo-restore-{pid}.json"));
+    fs::create_dir(&blocked)?;
+    let moved = olo_kit::moving::ask(pid, &Default::default());
+    assert!(!moved.ok && moved.error.as_deref().is_some_and(|error| error != olo_kit::moving::NO_ANSWER), "{moved:?}");
+    assert!(options.draft_path(1).unwrap().is_file());
+    assert_eq!(read(&w, "A1"), "53");
+    fs::remove_dir(blocked)?;
     // The first full restart gives the formerly plain app document
     // tabs. Wait for a real, committed copy of its first edit.
     let data = on(&w, |w, cx| w.save_state(cx)).unwrap();
@@ -233,6 +261,8 @@ fn workspace_first_model_requires_fresh_grants_and_keeps_its_edit_when_the_next_
     ready(w, "save");
     assert_eq!(read(w, "A1"), "53");
     w.close();
+    olo_kit::quit();
+    app.recv_timeout(lint::HANG_GUARD)?;
     Ok(())
 }
 

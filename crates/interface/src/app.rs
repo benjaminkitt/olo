@@ -339,7 +339,19 @@ pub fn all_windows(f: impl Fn(&mut WindowCx) + Send + Sync + 'static) {
 /// offscreen is no window of the program's here: nobody sees it.
 /// For a worker or a service's thread, never a looper: it blocks.
 pub fn ask_windows<T: Send + 'static>(wait: std::time::Duration, f: impl Fn(&mut WindowCx) -> Option<T> + Send + Sync + 'static) -> Vec<T> {
-    ask_windows_with(wait, move |cx, reply| {
+    window_answers(wait, f).0
+}
+
+/// Like [`ask_windows`], but returns `None` if any window looper is
+/// still busy at the deadline. A window that closes or returns `None`
+/// leaves no entry in a complete answer.
+pub fn ask_windows_complete<T: Send + 'static>(wait: std::time::Duration, f: impl Fn(&mut WindowCx) -> Option<T> + Send + Sync + 'static) -> Option<Vec<T>> {
+    let (answers, complete) = window_answers(wait, f);
+    complete.then_some(answers)
+}
+
+fn window_answers<T: Send + 'static>(wait: std::time::Duration, f: impl Fn(&mut WindowCx) -> Option<T> + Send + Sync + 'static) -> (Vec<T>, bool) {
+    collect_answers(wait, move |cx, reply| {
         if let Some(answer) = f(cx) {
             let _ = reply.send(answer);
         }
@@ -349,7 +361,13 @@ pub fn ask_windows<T: Send + 'static>(wait: std::time::Duration, f: impl Fn(&mut
 /// Like [`ask_windows`], but a window can send its answer after a
 /// pending draw. A window that closes drops its sender.
 pub fn ask_windows_with<T: Send + 'static>(wait: std::time::Duration, f: impl Fn(&mut WindowCx, std::sync::mpsc::Sender<T>) + Send + Sync + 'static) -> Vec<T> {
-    let Some(shared) = shared() else { return Vec::new() };
+    collect_answers(wait, f).0
+}
+
+fn collect_answers<T: Send + 'static>(wait: std::time::Duration, f: impl Fn(&mut WindowCx, std::sync::mpsc::Sender<T>) + Send + Sync + 'static) -> (Vec<T>, bool) {
+    use std::sync::mpsc::RecvTimeoutError;
+
+    let Some(shared) = shared() else { return (Vec::new(), true) };
     debug_assert!(!Looper::on_looper_thread(), "a looper must not wait on the others");
     let f = std::sync::Arc::new(f);
     let (tx, rx) = std::sync::mpsc::channel();
@@ -361,10 +379,15 @@ pub fn ask_windows_with<T: Send + 'static>(wait: std::time::Duration, f: impl Fn
     drop(tx);
     let deadline = std::time::Instant::now() + wait;
     let mut all = Vec::new();
-    while let Ok(answer) = rx.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now())) {
-        all.push(answer);
+    // Each looper holds a sender until it has visited all its windows.
+    // A deferred reply keeps its own sender until it finishes or closes.
+    loop {
+        match rx.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now())) {
+            Ok(answer) => all.push(answer),
+            Err(RecvTimeoutError::Disconnected) => return (all, true),
+            Err(RecvTimeoutError::Timeout) => return (all, false),
+        }
     }
-    all
 }
 
 /// Order a subsequent window query after pointer events the compositor has sent.

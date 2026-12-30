@@ -6253,12 +6253,14 @@ fn start_copy(shared: &Arc<Shared>, open: &Arc<Open>, proxy: &Proxy, exe: olo_to
         return Handover::InPlace;
     };
     olo_kit::instance::close();
-    olo_kit::restore::hand_over(&mut cmd, Some(&state));
-    let given = cmd.get_envs().any(|(k, v)| k == olo_kit::restore::ENV && v.is_some());
-    // (The state not kept for it, the copy would start without them, and
-    // this one would let go of them: kept here then, and the upgrade the
-    // old way; Astra's review, 2026-11-28, #9.)
-    let started = if given { cmd.spawn() } else { Err(std::io::Error::other("its state couldn’t be kept for it")) };
+    // A failed spawn must leave the in-place retry free to hand over
+    // the same windows. Only the new copy may claim a successful save.
+    let started = olo_kit::restore::try_hand_over(&mut cmd, Some(&state)).and_then(|file| {
+        let file = file.ok_or_else(|| std::io::Error::other("its state couldn’t be kept for it"))?;
+        let child = cmd.spawn()?;
+        file.leave_for_child();
+        Ok(child)
+    });
     drop(finishing);
     let child = match started {
         Ok(c) => c,
