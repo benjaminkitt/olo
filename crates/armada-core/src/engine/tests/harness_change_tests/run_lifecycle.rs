@@ -3665,8 +3665,7 @@ mod queued_restore {
         message
     }
 
-    #[test]
-    fn a_pause_before_the_first_save_keeps_the_reply_owed_when_the_turn_ended() {
+    fn answer_during_pause(flushed: bool) {
         let (eng, dir) = test_engine();
         let _stop = StopFixture(&eng);
         let work = claude_at_rest(&eng, &dir);
@@ -3675,6 +3674,9 @@ mod queued_restore {
         let (steps, events) = turn_counts(&eng);
         let record = crate::harness::claude_transcript(&eng.home_dir, &work.to_string_lossy(), RECORDED);
         append(&record, serde_json::json!({"type":"user","message":{"role":"user","content":"Check the build."}}));
+        if flushed {
+            append(&record, claude_answer("The build passed."));
+        }
         eng.record_hold.hold(key());
         let reading = Release(&eng.record_hold);
         drop(held);
@@ -3687,11 +3689,29 @@ mod queued_restore {
         assert_eq!(state_of(&eng), AgentState::Paused { acked: true });
         assert_eq!(turn_counts(&eng), (steps + 1, events));
         restore_with_a_draft(&eng);
-        append(&record, claude_answer("The build passed."));
+        if flushed {
+            // The next request has no connection to Sam's message.
+            claude_prompt(&eng);
+            append(&record, serde_json::json!({"type":"user","message":{"role":"user","content":"Review this."}}));
+            append(&record, claude_answer("Review complete."));
+        } else {
+            append(&record, claude_answer("The build passed."));
+        }
         let _done = next_look(&eng, next_look(&eng, held));
-        assert_eq!(turn_counts(&eng), (steps + 1, events + 1));
-        assert_eq!(words_told(&eng).last().map(String::as_str), Some("The build passed."));
+        assert_eq!(turn_counts(&eng), (steps + 1 + u64::from(flushed), events + 1));
+        let latest = if flushed { "Review complete." } else { "The build passed." };
+        assert_eq!(words_told(&eng).last().map(String::as_str), Some(latest));
         assert_eq!(thread_bodies(&eng, &message), [("Check the build.".to_owned(), false), ("The build passed.".to_owned(), true)]);
+    }
+
+    #[test]
+    fn a_pause_before_the_first_save_keeps_the_reply_owed_when_the_turn_ended() {
+        answer_during_pause(false);
+    }
+
+    #[test]
+    fn an_answer_flushed_before_pause_keeps_the_next_reply_out_of_its_thread() {
+        answer_during_pause(true);
     }
 
     /// Overlapping Claude corrections after Restore update only the stand-in created by their own

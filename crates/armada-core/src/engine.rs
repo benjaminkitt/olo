@@ -5446,9 +5446,18 @@ impl ArmadaEngine {
                             }
                             read.box_decision = Some(quiet.clone());
                             stored.state = next_state.clone();
+                            let end = matches!(kind, EventKind::AgentIdle | EventKind::AgentDone).then(|| eng.turn_end(&stored));
                             let Some(saved) = save(stored, &mut read) else { continue };
                             stored = saved;
-                            if stored.state != next_state || !same_pty() {
+                            if !same_pty() {
+                                continue;
+                            }
+                            if stored.state != next_state {
+                                // A pause can suppress the idle event after the answer
+                                // was saved. The next turn must not answer this message.
+                                if turn_finished && on_hold(&stored.state) && let Some(end) = &end {
+                                    eng.left_unanswered(&stored, end, None);
+                                }
                                 continue;
                             }
                             if matches!(next_state, AgentState::AuthExpired { .. }) {
@@ -5476,8 +5485,8 @@ impl ArmadaEngine {
                             }
                             // (Its turn ended: a press on its pins, or a person's message, it was
                             // given and left unanswered is told it once.)
-                            if matches!(kind, EventKind::AgentIdle | EventKind::AgentDone) {
-                                eng.left_unanswered(&stored, &eng.turn_end(&stored), emitted_seq);
+                            if let Some(end) = &end {
+                                eng.left_unanswered(&stored, end, emitted_seq);
                                 if let Some(seq) = emitted_seq && !tracked_screen_end {
                                     eng.forget_stood_in_seq(seq);
                                 }
