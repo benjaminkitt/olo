@@ -1258,7 +1258,11 @@ oa screen vault <NAME> --json                              # its agent's project
 oa screen fill <NAME> <ITEM_ID> [username|password] --window <ID> --name "Password"
 oa screen paste-secret <TREE_ID> <HANDLE> <NAME> "op://Vault/Item/password" --window <ID> --match "PasswordInput:Password"   # a person's, on the host
 oa screen stop <SCREEN>...                                 # if one stop fails, oa tries the rest
-# Drive it with olo-screen, which is on your PATH (the olo-screens skill; `olo-screen --help`):
+# See the olo-screens skill and `olo-screen --help`.
+# If Agent Screens was set up after this agent started, its PATH may lack olo-screen.
+# On a standard installation, use the full path in the commands below. For example,
+# "$HOME/.local/share/olo/desktop/bin/olo-screen" tree qa-chrome
+# If the daemon uses OLO_HOST_DESKTOP, use bin/olo-screen under that folder.
 olo-screen run qa-chrome olo-chrome https://staging.example.com
 olo-screen tree qa-chrome                                  # what is on it, as text: read this first
 olo-screen click qa-chrome --role Button --name "Sign in"

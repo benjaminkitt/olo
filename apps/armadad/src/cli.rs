@@ -492,7 +492,9 @@ REMOTE TOKEN MANAGER & AGENT SCREENS:
   oa pool enable ID | oa pool disable ID | oa pool rm ID
   oa screen list [--tree TREE] | oa screen start NAME [--width W] [--height H] [--assign HANDLE] [-- CMD...]
         a real Olo screen on this host (Agent Screens, set up from the app); started by an
-        agent it is that agent's. Drive it with olo-screen (look, tree, click, type, run: olo-screen --help).
+        agent it is that agent's. See olo-screen --help for look, tree, click, type and run.
+        If setup came after this agent started, olo-screen may be missing from PATH.
+        Its usual location is ~/.local/share/olo/desktop/bin/olo-screen.
         The list shows screens you may act on. A person can limit it to one project with --tree.
 {SCREEN_STOP}
   oa screen assign NAME [HANDLE]
