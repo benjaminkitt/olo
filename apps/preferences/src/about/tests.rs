@@ -26,9 +26,14 @@ fn it_wakes_when_its_words_change() {
 
 #[test]
 fn uptime() {
-    assert_eq!(uptime_text(Duration::from_secs(65)), "1 minute, 5 seconds");
-    assert_eq!(uptime_text(Duration::from_secs(3 * 3600 + 120)), "3 hours, 2 minutes");
-    assert_eq!(uptime_text(Duration::from_secs(2 * 86400 + 3600 + 60)), "2 days, 1 hour");
+    crate::test_language::in_language("en", || {
+        assert_eq!(uptime_text(Duration::from_secs(65)), "1 minute, 5 seconds");
+        assert_eq!(uptime_text(Duration::from_secs(3 * 3600 + 120)), "3 hours, 2 minutes");
+        assert_eq!(uptime_text(Duration::from_secs(2 * 86400 + 3600 + 60)), "2 days, 1 hour");
+        olo_kit::words::set("de");
+        assert_eq!(uptime_text(Duration::from_secs(65)), "1 Minute, 5 Sekunden");
+        assert_eq!(uptime_text(Duration::from_secs(2 * 86400 + 3600)), "2 Tage, 1 Stunde");
+    });
     assert_eq!(installed_gb(32_367_952), 32);
     assert_eq!(installed_gb(15_900_000), 16);
     assert_eq!(apple_chip("apple,t6021").as_deref(), Some("Apple M2 Max"));

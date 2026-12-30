@@ -256,6 +256,25 @@ fn press_in_own_question(name: &'static str) {
     pressed(presses, name);
 }
 
+#[test]
+fn clicking_bold_keeps_typing_in_the_document() {
+    if !own_program("clicking_bold_keeps_typing_in_the_document") {
+        return;
+    }
+    let app = App::start();
+    let window = opened(&app.file("Notes.txt", ""));
+    let click = olo_kit::lint::drawn(&window, |cx| {
+        let tree = olo_kit::agent::tree(cx);
+        let bold = tree.nodes.iter().find(|n| n.role == "ToggleButton" && n.name.as_deref() == Some("Bold")).expect("the Bold tool");
+        press_node(cx, bold)
+    });
+    pressed(vec![click], "Bold");
+    olo_kit::lint::drawn(&window, |cx| cx.headless_text_input(olo_kit::TextInputEvent::Insert("Notes".into())));
+    assert_eq!(on(&window, |d, _| (d.doc.text().to_owned(), d.doc.style_at(0).bold)), ("Notes".into(), true));
+    close_what_is_left();
+    app.quit_done();
+}
+
 /// A new document's window, made as File ▸ New makes it, with `text`.
 fn new_document(text: &'static str) -> WindowHandle<DocView> {
     let before = documents().len();
@@ -265,6 +284,74 @@ fn new_document(text: &'static str) -> WindowHandle<DocView> {
         on(&window, move |d, _| typed(d, text));
     }
     window
+}
+
+#[test]
+fn pasting_text_has_its_own_undo_and_redo() {
+    if !own_program("pasting_text_has_its_own_undo_and_redo") {
+        return;
+    }
+    let app = App::start();
+    let window = new_document("");
+    let type_text = |text: &'static str| olo_kit::lint::drawn(&window, move |cx| cx.headless_text_input(olo_kit::TextInputEvent::Insert(text.into())));
+    let label = |command: &'static str| {
+        on(&window, move |d, _| {
+            let menus = crate::doc_menus(&d.shared.common(), d, crate::style::c(crate::theme::palette().document_text));
+            menus.iter().find_map(|m| m.find_action(command)).unwrap().label.to_string()
+        })
+    };
+    type_text("a");
+    on(&window, |d, cx| olo_kit::editor::paste_read(d, 0, ClipboardItem::new_string("b".into()), cx));
+    let undo = label("undo");
+    type_text("c");
+    let step = |command: &'static str| {
+        on(&window, move |d, cx| {
+            d.command(command, cx);
+            d.doc.text().to_owned()
+        })
+    };
+    let back = [step("undo"), step("undo")];
+    let redo = label("redo");
+    let forward = [step("redo"), step("redo")];
+    close_what_is_left();
+    app.quit_done();
+    assert_eq!((undo.as_str(), redo.as_str()), ("Undo Paste", "Redo Paste"));
+    assert_eq!(back, ["ab", "a"]);
+    assert_eq!(forward, ["ab", "abc"]);
+}
+
+#[test]
+fn undo_back_to_a_new_document_keeps_only_real_unsaved_changes() {
+    if !own_program("undo_back_to_a_new_document_keeps_only_real_unsaved_changes") {
+        return;
+    }
+    let app = App::start();
+    let fresh = new_document("");
+    let wrapped = new_document("");
+    on(&wrapped, |d, cx| assert!(d.command("wrap", cx)));
+    to_hub(ToHub::NewRich);
+    let paragraph = documents().last().unwrap().1.clone();
+    on(&paragraph, |d, cx| assert!(d.command("align-center", cx)));
+    let header = new_document("");
+    on(&header, |d, _| {
+        d.doc.page = Some(doc::Page { header: ["Notes".into(), String::new(), String::new()], ..Default::default() });
+        d.doc.generation += 1;
+    });
+    let (go, done) = hold_import();
+    to_hub(ToHub::Import(app.file("Empty.md", "")));
+    imported(go, done);
+    let imported = documents().last().unwrap().1.clone();
+    let closes = [&fresh, &wrapped, &paragraph, &header, &imported].map(|window| {
+        on(window, |d, cx| {
+            typed(d, "x");
+            assert!(d.command("undo", cx));
+            assert!(d.doc.text().is_empty());
+            d.close_requested(cx)
+        })
+    });
+    close_what_is_left();
+    app.quit_done();
+    assert_eq!(closes, [true, false, false, false, false]);
 }
 
 /// The names in `dir`, sorted.
@@ -405,7 +492,7 @@ fn a_file_changed_outside_is_never_written_over() {
     let notes = app.file("Notes.md", "Notes");
     let window = opened(&notes);
     on(&window, |d, _| typed(d, " for today"));
-    new_document("Ideas");
+    let ideas = new_document("Ideas");
     put_theirs(&notes, "Their notes")();
 
     to_hub(ToHub::Quit);
@@ -418,6 +505,23 @@ fn a_file_changed_outside_is_never_written_over() {
     assert!(on(&window, |d, _| d.doc.edited()), "the window over the changed file was marked saved");
     assert_eq!(documents().len(), 2, "a window closed");
     press(&question, "OK");
+    assert_eq!(app.act_ended(), "ended");
+
+    // The next question should warn about the conflict before we press
+    // Save All. Once the other file moves away, the name is free again.
+    on(&ideas, |d, _| typed(d, " for June"));
+    let warning = olo_kit::tr!("“{}” changed outside this window.", "Notes.md");
+    to_hub(ToHub::Quit);
+    let again = app.question();
+    assert!(shows(&again, &warning), "{:?}", shown(&again));
+    press(&again, "Cancel");
+    assert_eq!(app.act_ended(), "ended");
+
+    std::fs::rename(&notes, app.dir.join("Theirs.md")).unwrap();
+    to_hub(ToHub::Quit);
+    let free = app.question();
+    assert!(!shows(&free, &warning), "{:?}", shown(&free));
+    press(&free, "Cancel");
     assert_eq!(app.act_ended(), "ended");
     close_what_is_left();
     app.quit_done();
@@ -688,6 +792,57 @@ fn quit_holds_a_save_as_answer_after_the_read_failed() {
 }
 
 #[test]
+fn quit_releases_unanswered_imports_only_after_closing_the_last_document() {
+    if !own_program("quit_releases_unanswered_imports_only_after_closing_the_last_document") {
+        return;
+    }
+    let app = App::start();
+    let window = opened(&app.file("Notes.md", "Notes"));
+    let release = hold_next(&window);
+    let copy = app.dir.join("Export.md");
+    on(&window, move |d, cx| d.chosen(Purpose::Export(Format::Markdown), Some(copy), cx));
+    let (early, read) = hold_import();
+    to_hub(ToHub::Import(app.file("Draft.md", "Draft")));
+    let (late, more) = hold_import();
+    to_hub(ToHub::Import(app.file("Plans.md", "Plans")));
+    hub(|hub| hub.quit());
+    assert!(on(&window, |d, _| d.pending_count.is_some()));
+    imported(early, read);
+    release.send(()).unwrap();
+    app.asked_about("Untitled", "Save changes to");
+    press_in_own_question("Cancel");
+    assert_eq!(app.act_ended(), "ended");
+    let draft = documents().last().unwrap().1.clone();
+    assert_eq!(on(&draft, |d, _| d.doc.text().to_owned()), "Draft");
+    imported(late, more);
+    let plans = documents().last().unwrap().1.clone();
+    assert_eq!(on(&plans, |d, _| d.doc.text().to_owned()), "Plans");
+
+    // Keep the test app alive to deliver both replies after Quit.
+    let stay = olo_kit::expect_window();
+    let (go, done) = hold_import();
+    to_hub(ToHub::Import(app.file("Late.md", "Late")));
+    let (open, opened) = hold_import();
+    to_hub(ToHub::Open(app.dir.join("Late.rtf")));
+    to_hub(ToHub::Quit);
+    let question = app.question();
+    press(&question, "Don’t Save");
+    ended(&question, "confirmed Quit");
+    assert_eq!(app.act_ended(), "closed");
+    for document in [&window, &draft, &plans] {
+        ended(document, "Quit closed the documents");
+    }
+    let expected = olo_kit::window_count();
+    imported(go, done);
+    imported(open, opened);
+    let new = documents().len();
+    close_what_is_left();
+    drop(stay);
+    app.quit_done();
+    assert_eq!((expected, new), (1, 0), "imports kept the app alive or opened documents after Quit");
+}
+
+#[test]
 fn quit_holds_import_and_forwarded_folder_errors_until_ok() {
     if !own_program("quit_holds_import_and_forwarded_folder_errors_until_ok") {
         return;
@@ -728,7 +883,7 @@ fn quit_holds_save_as_errors_from_clean_documents_until_ok() {
     let app = App::start();
     // Hold each writer's reply until Quit has asked for the count.
     let failures = [
-        ("Copy.md", Outcome::Failed(std::io::ErrorKind::PermissionDenied.into())),
+        ("Copy.md", Outcome::Failed(crate::saving::failure(&app.dir.join("Copy.md"), &std::io::ErrorKind::PermissionDenied.into(), None))),
         ("Pictures.rtf", Outcome::Unreadable(vec!["Photo.png".into()])),
         ("Draft.md", Outcome::Refused(Refused::Failed { error: std::io::ErrorKind::ReadOnlyFilesystem.into(), kept: None, put: None }, None, Default::default())),
         ("Exchange.md", Outcome::Refused(Refused::Unfinished { displaced: ".displaced".into(), back: false, kept: None }, None, Default::default())),
@@ -754,6 +909,7 @@ fn quit_holds_save_as_errors_from_clean_documents_until_ok() {
     assert_eq!(app.act_ended(), "closed");
     let names = ["Copy.md", "Pictures.rtf", "Draft.md", ".displaced"];
     assert_eq!(names.map(says), [true; 4], "{:?}", said());
+    assert!(says("You don’t have permission to change"), "{:?}", said());
     for name in names {
         press_in_alert_saying(name.to_owned(), "OK");
     }
@@ -818,6 +974,11 @@ fn save_as_behind_an_export(panel_message: file_panel::PanelMsg) {
     }
     press_in_own_question("Save");
     let refused = matches!(panel_message, file_panel::PanelMsg::Save);
+    if !refused {
+        on(&window, |d, cx| {
+            assert!(d.command("close", cx));
+        });
+    }
     to_panel(&window, &save, panel_message);
     ended(&save, "Save As answered while Export was held");
     if refused {
@@ -920,6 +1081,31 @@ fn read_closed_export_refusal(app: &App, path: &Path) {
     assert!(says(&name), "Quit took away the closed-document refusal for {name}");
     press_in_alert_saying(name, "OK");
     app.quit_done();
+}
+
+#[test]
+fn a_print_answer_for_a_closed_document_reports_the_refusal() {
+    if !own_program("a_print_answer_for_a_closed_document_reports_the_refusal") {
+        return;
+    }
+    let app = App::start();
+    let window = opened(&app.file("Notes.md", "Notes"));
+    let stay = olo_kit::expect_window();
+    on(&window, |d, cx| {
+        // Use a file panel's answer box so no printer discovery runs.
+        d.ask_panel(Purpose::Open, cx);
+        let answer = &d.panels.last().unwrap().answer;
+        let choice = olo_print::panel::Choice { printer: None, copies: 1, pages: None, paper: olo_print::PAPERS[3] };
+        assert!(answer.put(Asked::Print(d.print_for(), Some(choice))).is_none());
+        cx.close_window();
+    });
+    ended(&window, "the document closed before taking the Print answer");
+    hub(|_| ());
+    let alerts = said_times("“Notes.md” couldn’t be printed.\n\nThe document closed before it could be printed.");
+    close_what_is_left();
+    drop(stay);
+    app.quit_done();
+    assert_eq!(alerts, 1);
 }
 
 #[test]
@@ -1061,6 +1247,9 @@ fn a_window_that_read_no_file_writes_nothing_at_its_name() {
     to_hub(ToHub::Quit);
     let question = app.question();
     assert!(!shows(&question, "→ "), "a row goes to a new file: {:?}", shown(&question));
+    for name in ["Report.rtf", "Letter.rtf"] {
+        assert!(shows(&question, &olo_kit::tr!("StyledEdit can’t tell whether “{}” changed outside this window.", name)), "{:?}", shown(&question));
+    }
     press(&question, "Save All");
     app.reported();
     for name in ["Report.rtf", "Letter.rtf"] {
@@ -2491,10 +2680,9 @@ fn reloaded(window: WindowHandle<DocView>, meanwhile: impl FnOnce()) -> WindowHa
     documents().last().unwrap().1.clone()
 }
 
-/// The start of what a window says when its file `name` couldn't be
-/// opened.
+/// The title reported when an open window can't read its file again.
 fn cant_open_said(name: &str) -> String {
-    olo_kit::tr!("“{}” couldn't be opened. {}", name, "").trim_end().to_owned()
+    olo_kit::tr!("“{}” couldn’t be read again.", name)
 }
 
 /// Plan.md (`path`) moved aside and a folder put at its name, so that a
@@ -3126,7 +3314,7 @@ fn a_pdf_export_started_after_agreeing_to_log_out_withdraws_the_agreement() {
     on(&window, move |d, cx| {
         d.held = Some(held);
         let hold = d.shared.reserve_export();
-        d.export(to, Format::Pdf(None), hold, cx);
+        d.export(to, Format::Pdf(None), None, hold, cx);
     });
     assert_eq!(app.act_ended(), "withdrew", "an export started after agreeing left the agreement standing");
     drop(release);

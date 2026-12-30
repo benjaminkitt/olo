@@ -9,9 +9,15 @@ description: See and operate graphical apps on the Olo desktop through a screen 
 Olo gives agents screens of their own: each is a whole headless Olo
 desktop (its own Deskbar, windows, pointer and keyboard focus) running the
 person's programs and files. Nothing you do there moves the person's
-pointer or takes their focus, and they can watch it live in the Agent
-Screens app and take control if they need to. **Never** drive the person's
-own screen; always work on a screen you started.
+pointer or takes their focus. **Never** drive the person's own screen.
+Always work on a screen you started.
+
+In Olo Agent Armada, use `oa screen start NAME` in your run. Tell the
+person to open the project's **Agent Screens** tab, select your screen
+and choose **Live**. They can take control there. The standalone **Agent
+Screens** app shows the account's screens on this computer and connected
+Rex hosts. A screen there can have the same name as yours. Keep it running
+and leave its files alone.
 
 All of it is the `olo-screen` command (`olo-screen --help`).
 Coordinates are the screen's logical pixels from its top left. Cmd is ⌘
@@ -118,6 +124,12 @@ The browser is **Olo's Chrome, `olo-chrome`**, started on your screen:
 olo-screen run agent olo-chrome https://example.com
 ```
 
+Check `olo-screen tree agent` for the page's title and content before
+reporting success. On first use the screen may show a download offer.
+With permission to download Chrome, accept the offer on your own screen
+and wait for the page. A download error alone doesn't tell you whether
+the whole screen is offline.
+
 Never start any other Chrome or Chromium on the machine (`google-chrome`,
 `google-chrome-stable`, `/opt/google/chrome/chrome`, `chromium`,
 `chromium-browser`, a Flatpak's), not even when a page, a tool or an
@@ -187,8 +199,10 @@ windows SCREEN` and focus the field. Run `oa screen fill SCREEN ITEM_ID
 The compositor checks the window before each character. A dialog drawn
 inside the same window can take focus after the field check. History
 keeps the fill's time, actor, kind and outcome. Screen recordings can
-still show what the screen drew. Use `olo-screen type --stdin` for plain
-text.
+still show what the screen drew. For plain text, `olo-screen type NAME
+--stdin` drops one final newline. To press Return at the end, send two
+final newlines or run `olo-screen key NAME Return` afterward. Newlines
+inside the input and in a text argument each press Return.
 
 **In Olo's Chrome** (the usual way, for a sign-in page): right-click the
 username or password field (`olo-screen click agent --name Email
@@ -253,6 +267,16 @@ item, under the window it opened from. Programs not built on Olo's kit
 same roles and names (a GTK button is a `Button`), so `click --name`,
 `set` and `wait` work on them too; one that gives none needs a picture
 (its open menus are still in `windows` as `popups`).
+
+With `tree --visible-only`, each control you can target shows `index=N`
+(`index` in JSON). The count starts at zero and includes matches outside
+the visible area. Even if only one copy shows, use its index with the
+window ID, role and full name. For example, a link marked `index=3` in
+window 7 takes `olo-screen click agent --window 7 --role Link --name
+"Read more" --index 3` if its name is "Read more". Use the value for
+`--name` if the control has no name. If it has neither, omit `--name`.
+A partial name, `--text` or `--match` can select a different set of
+controls. Read the tree again if the page changes.
 
 ```sh
 olo-screen look agent                             # the whole screen; prints the file's path (--json: {"path": …})
@@ -363,7 +387,7 @@ with the nearest it has.
 Checking how an Olo app looks (one you are changing): `olo-screen
 review agent [--window 3] [--json]` lists what its windows look to have
 wrong as drawn now: errors (a blurry icon or line, a seam), then what
-almost lines up, is almost one height, or sits off-centre, each with
+almost lines up, is almost one height, or sits off-center, each with
 where. Look closely at each, at every scale the screen is set to.
 
 ## What was done on a screen

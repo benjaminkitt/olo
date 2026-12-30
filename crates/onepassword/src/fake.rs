@@ -14,6 +14,7 @@ use std::{
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicU64, Ordering},
+        mpsc,
     },
     thread,
     time::Duration,
@@ -37,7 +38,7 @@ pub struct FakeVault {
     /// File contents by file id.
     #[serde(default)]
     pub files: BTreeMap<String, String>,
-    /// The account may see the vault but not list its items (as with a
+    /// The account may see the vault but not read its items (as with a
     /// vault shared without that permission).
     #[serde(default)]
     pub no_access: bool,
@@ -69,6 +70,16 @@ pub struct FakeAccount {
     pub others: Vec<FakeAccount>,
 }
 
+/// Desktop app requests a test can answer without reading any vault data.
+pub enum ClientEvent {
+    Register(mpsc::Sender<bool>),
+    /// Send () to return the expired session response to the client.
+    Expired(mpsc::Sender<()>),
+    Released,
+}
+
+type Observer = Arc<Mutex<Option<mpsc::Sender<ClientEvent>>>>;
+
 /// Runs until dropped.
 pub struct Fake {
     pub socket: String,
@@ -77,11 +88,21 @@ pub struct Fake {
     pub expire_next: Arc<AtomicBool>,
     /// How many requests have been answered.
     pub requests: Arc<AtomicU64>,
+    /// How many clients have registered with this app.
+    pub registrations: Arc<AtomicU64>,
+    observer: Observer,
     stop: Arc<AtomicBool>,
     save: Option<PathBuf>,
 }
 
 impl Fake {
+    /// While the receiver is open, the test answers each approval prompt.
+    pub fn watch_clients(&self) -> mpsc::Receiver<ClientEvent> {
+        let (tx, rx) = mpsc::channel();
+        *self.observer.lock().unwrap_or_else(|e| e.into_inner()) = Some(tx);
+        rx
+    }
+
     /// Listens on the abstract socket `socket`.
     pub fn start(socket: &str, account: FakeAccount) -> std::io::Result<Fake> {
         Fake::start_saving(socket, account, None)
@@ -92,8 +113,25 @@ impl Fake {
         let addr = SocketAddr::from_abstract_name(socket.as_bytes())?;
         let listener = UnixListener::bind_addr(&addr)?;
         listener.set_nonblocking(true)?;
-        let fake = Fake { socket: socket.into(), account: Arc::new(Mutex::new(account)), expire_next: Arc::default(), requests: Arc::default(), stop: Arc::default(), save };
-        let state = State { account: fake.account.clone(), expire_next: fake.expire_next.clone(), requests: fake.requests.clone(), next_client: Arc::new(AtomicU64::new(1)), save: fake.save.clone() };
+        let fake = Fake {
+            socket: socket.into(),
+            account: Arc::new(Mutex::new(account)),
+            expire_next: Arc::default(),
+            requests: Arc::default(),
+            registrations: Arc::default(),
+            observer: Arc::new(Mutex::new(None)),
+            stop: Arc::default(),
+            save,
+        };
+        let state = State {
+            account: fake.account.clone(),
+            expire_next: fake.expire_next.clone(),
+            requests: fake.requests.clone(),
+            registrations: fake.registrations.clone(),
+            observer: fake.observer.clone(),
+            next_client: Arc::new(AtomicU64::new(1)),
+            save: fake.save.clone(),
+        };
         let stop = fake.stop.clone();
         thread::Builder::new().name("onepassword-fake".into()).spawn(move || {
             while !stop.load(Ordering::Acquire) {
@@ -121,6 +159,8 @@ struct State {
     account: Arc<Mutex<FakeAccount>>,
     expire_next: Arc<AtomicBool>,
     requests: Arc<AtomicU64>,
+    registrations: Arc<AtomicU64>,
+    observer: Observer,
     next_client: Arc<AtomicU64>,
     save: Option<PathBuf>,
 }
@@ -146,6 +186,15 @@ impl State {
             Ok(request) => self.answer(request),
             Err(e) => Err(error("Internal", format!("bad request: {e}"))),
         };
+        if matches!(&reply, Err(e) if e["name"] == "DesktopSessionExpired") {
+            let watching = self.observer.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            if let Some(observer) = watching {
+                let (tx, rx) = mpsc::channel();
+                if observer.send(ClientEvent::Expired(tx)).is_ok() {
+                    let _ = rx.recv_timeout(Duration::from_secs(30));
+                }
+            }
+        }
         self.requests.fetch_add(1, Ordering::Relaxed);
         let (success, payload) = match reply {
             Ok(value) => (true, serde_json::to_vec(&value).unwrap_or_default()),
@@ -156,6 +205,15 @@ impl State {
     }
 
     fn answer(&self, request: Request) -> Result<Value, Value> {
+        if request.kind == "init_client" {
+            let watching = self.observer.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            if let Some(observer) = watching {
+                let (tx, rx) = mpsc::channel();
+                if observer.send(ClientEvent::Register(tx)).is_ok() && rx.recv_timeout(Duration::from_secs(30)) != Ok(true) {
+                    return Err(error("Internal", "permission denied"));
+                }
+            }
+        }
         let mut root = self.account.lock().unwrap_or_else(|e| e.into_inner());
         let named = |a: &FakeAccount| request.account_name == a.account || request.account_name == a.uuid;
         let account = if named(&root) {
@@ -167,8 +225,16 @@ impl State {
             }
         };
         match request.kind.as_str() {
-            "init_client" => Ok(json!(self.next_client.fetch_add(1, Ordering::Relaxed))),
-            "release_client" => Ok(Value::Null),
+            "init_client" => {
+                self.registrations.fetch_add(1, Ordering::Relaxed);
+                Ok(json!(self.next_client.fetch_add(1, Ordering::Relaxed)))
+            }
+            "release_client" => {
+                if let Some(observer) = &*self.observer.lock().unwrap_or_else(|e| e.into_inner()) {
+                    let _ = observer.send(ClientEvent::Released);
+                }
+                Ok(Value::Null)
+            }
             "invoke" => {
                 if self.expire_next.swap(false, Ordering::AcqRel) {
                     return Err(error("DesktopSessionExpired", "the desktop app session expired"));
@@ -241,6 +307,14 @@ fn overview(item: &Item, archived: bool) -> ItemOverview {
 
 fn vault_mut<'a>(account: &'a mut FakeAccount, id: &str) -> Result<&'a mut FakeVault, Value> {
     account.vaults.iter_mut().find(|v| v.vault.id == id).ok_or_else(|| error("Internal", "vault not found"))
+}
+
+fn readable<'a>(account: &'a mut FakeAccount, id: &str) -> Result<&'a FakeVault, Value> {
+    let vault = vault_mut(account, id)?;
+    if vault.no_access {
+        return Err(error("Internal", "you do not have the right permissions to perform this action: performing an item operation"));
+    }
+    Ok(vault)
 }
 
 fn create(vault: &mut FakeVault, params: ItemCreateParams) -> Item {
@@ -362,17 +436,14 @@ fn invoke_method(account: &mut FakeAccount, method: &str, params: &Value) -> Res
             (Value::Null, true)
         }
         "ItemsList" => {
-            let vault = vault_mut(account, arg(params, "vault_id")?)?;
-            if vault.no_access {
-                return Err(error("Internal", "you do not have the right permissions to perform this action: performing an item operation"));
-            }
+            let vault = readable(account, arg(params, "vault_id")?)?;
             let filters: Vec<crate::ItemListFilter> = parse(&params["filters"])?;
             let (active, archived) = filters.iter().map(|crate::ItemListFilter::ByState(s)| (s.active, s.archived)).next().unwrap_or((true, false));
             let list: Vec<ItemOverview> = vault.items.iter().map(|i| (i, vault.archived.contains(&i.id))).filter(|(_, a)| if *a { archived } else { active }).map(|(i, a)| overview(i, a)).collect();
             (value(&list)?, false)
         }
         "ItemsGet" => {
-            let vault = vault_mut(account, arg(params, "vault_id")?)?;
+            let vault = readable(account, arg(params, "vault_id")?)?;
             let id = arg(params, "item_id")?;
             let item = vault.items.iter().find(|i| i.id == id).ok_or_else(|| error("Internal", "item not found"))?;
             // As 1Password: apps can't read archived items.
@@ -382,7 +453,7 @@ fn invoke_method(account: &mut FakeAccount, method: &str, params: &Value) -> Res
             (value(&computed(item.clone()))?, false)
         }
         "ItemsGetAll" => {
-            let vault = vault_mut(account, arg(params, "vault_id")?)?;
+            let vault = readable(account, arg(params, "vault_id")?)?;
             let ids: Vec<String> = parse(&params["item_ids"])?;
             // One archived item fails the lot, as in 1Password.
             if ids.iter().any(|id| vault.archived.contains(id)) {

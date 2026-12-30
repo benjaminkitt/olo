@@ -429,11 +429,31 @@ pub struct PipelineContext<'a> {
     limits: &'a Limits,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct SyncPoint {
-    fence: glow::Fence,
+    fence: std::sync::Arc<Fence>,
 }
-//TODO: destructor
+
+struct Fence {
+    raw: glow::Fence,
+    retire: std::sync::mpsc::Sender<glow::Fence>,
+}
+
+impl Drop for Fence {
+    fn drop(&mut self) {
+        // Only the submitting context can delete this handle. If it
+        // has already gone, its teardown released the remaining fences.
+        let _ = self.retire.send(self.raw);
+    }
+}
+
+impl std::fmt::Debug for SyncPoint {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SyncPoint")
+            .field("fence", &self.fence.raw)
+            .finish()
+    }
+}
 
 struct ExecutionContext {
     framebuf: glow::Framebuffer,
@@ -549,6 +569,7 @@ impl crate::traits::CommandDevice for Context {
                 gl.fence_sync(glow::SYNC_GPU_COMMANDS_COMPLETE, 0).unwrap()
             }
         };
+        let fence = std::sync::Arc::new(self.platform.fence(fence));
         for frame in encoder.present_frames.drain(..) {
             self.platform.present(frame);
         }
@@ -567,8 +588,9 @@ impl crate::traits::CommandDevice for Context {
         //TODO: https://github.com/grovesNL/glow/issues/287
         let timeout_ns_i32 = timeout_ns.min(MAX_TIMEOUT) as i32;
 
-        let status =
-            unsafe { gl.client_wait_sync(sp.fence, glow::SYNC_FLUSH_COMMANDS_BIT, timeout_ns_i32) };
+        let status = unsafe {
+            gl.client_wait_sync(sp.fence.raw, glow::SYNC_FLUSH_COMMANDS_BIT, timeout_ns_i32)
+        };
         match status {
             glow::ALREADY_SIGNALED | glow::CONDITION_SATISFIED => crate::WaitStatus::Done,
             glow::TIMEOUT_EXPIRED => crate::WaitStatus::Pending,
@@ -701,4 +723,34 @@ unsafe fn present_blit(gl: &glow::Context, source: glow::Framebuffer, size: crat
         glow::NEAREST,
     );
     gl.bind_framebuffer(glow::READ_FRAMEBUFFER, None);
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use glow::HasContext as _;
+
+    #[test]
+    #[ignore = "requires software EGL on a private surfaceless display"]
+    fn the_last_sync_point_releases_its_gles_fence() {
+        assert_eq!(std::env::var("EGL_PLATFORM").as_deref(), Ok("surfaceless"));
+        assert_eq!(std::env::var("LIBGL_ALWAYS_SOFTWARE").as_deref(), Ok("1"));
+        let context = unsafe { super::Context::init(crate::ContextDesc::default()) }.unwrap();
+        let mut encoder = context.create_command_encoder(crate::CommandEncoderDesc {
+            name: "",
+            buffer_count: 1,
+        });
+        encoder.start();
+        let submitted = context.submit(&mut encoder);
+        let fence = submitted.fence.raw;
+        let retained = submitted.clone();
+        drop(submitted);
+
+        assert_eq!(context.wait(&retained, 1_000), crate::WaitStatus::Done);
+        context.destroy_command_encoder(&mut encoder);
+        // Query the driver with the submitting context current. No new
+        // fence is created between dropping this one and checking its name.
+        assert!(unsafe { context.lock().is_sync(fence) });
+        drop(retained);
+        assert!(!unsafe { context.lock().is_sync(fence) });
+    }
 }

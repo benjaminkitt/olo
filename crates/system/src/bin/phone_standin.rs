@@ -18,6 +18,9 @@
 //! with it for good, `--tell unstuck` how many times it was let go of),
 //! `--tell sent` (prints
 //! what was sent through it, a line each).
+//! `--tell set hold-page yes` defers the next message connection until
+//! `--tell set hold-page no` or a 15-second timeout. While it waits,
+//! `--tell set nearby yes` announces another device.
 
 use std::{
     collections::HashMap,
@@ -81,6 +84,8 @@ enum Job {
     Tell(String, String),
     /// Say that the device's properties changed.
     Changed,
+    /// Announce an unrelated device during discovery.
+    Nearby,
     /// Pair: the agent is asked whether the code matches; yes pairs.
     /// Told how it went, when someone waits (a `Connect` to the phone
     /// unpaired, which it pairs from its side).
@@ -178,6 +183,10 @@ struct World {
     /// `acquired`).
     asked: u32,
     acquired: u32,
+    /// An unanswered ConnectProfile call. The control bus releases it
+    /// with `--tell set hold-page no`.
+    hold_page: bool,
+    page: Option<async_channel::Sender<()>>,
     /// An advertisement soliciting Apple's notification service is
     /// broadcast: an iPhone shows its switches for the computer only
     /// while one is.
@@ -373,12 +382,29 @@ impl Device {
         vec![map::MAS_UUID.into(), pbap::PSE_UUID.into(), "0000110a-0000-1000-8000-00805f9b34fb".into()]
     }
 
-    fn connect_profile(&self, uuid: String) -> Result<(), Error> {
-        let mut w = self.0.lock().expect("world");
+    async fn connect_profile(&self, uuid: String) -> Result<(), Error> {
         let uuid = uuid.to_ascii_lowercase();
         if uuid == map::MAS_UUID {
-            w.asked += 1;
+            let page = {
+                let mut w = self.0.lock().expect("world");
+                w.asked += 1;
+                std::mem::take(&mut w.hold_page).then(|| {
+                    let (tx, rx) = async_channel::bounded(1);
+                    w.page = Some(tx);
+                    rx
+                })
+            };
+            if let Some(page) = page {
+                let timeout = async {
+                    async_io::Timer::after(std::time::Duration::from_secs(15)).await;
+                    false
+                };
+                if !futures_lite::future::or(async { page.recv().await.is_ok() }, timeout).await {
+                    return Err(Error::NotAvailable("br-connection-page-timeout".into()));
+                }
+            }
         }
+        let mut w = self.0.lock().expect("world");
         // (BlueZ's first look: anything pending with the device, and it's
         // busy.)
         if w.stuck_left > 0 {
@@ -939,6 +965,19 @@ impl Told {
             "stale" => w.stale = on,
             "asleep" => w.asleep = on,
             "quiet" => w.quiet = on,
+            "hold-page" => {
+                w.hold_page = on;
+                if !on && let Some(answer) = w.page.take() {
+                    let _ = answer.try_send(());
+                }
+                return Ok(());
+            }
+            "nearby" => {
+                if on {
+                    let _ = w.jobs.send(Job::Nearby);
+                }
+                return Ok(());
+            }
             "deaf" => w.deaf = on,
             "classic-gatt" => {
                 w.classic_gatt = on;
@@ -1097,6 +1136,8 @@ fn main() {
         deaf: false,
         asked: 0,
         acquired: 0,
+        hold_page: false,
+        page: None,
         in_reach: false,
         stuck_left: 0,
         stuck_failed: false,
@@ -1390,6 +1431,12 @@ fn main() {
                 player.insert("Status", status.into());
                 player.insert("Track", Value::from(track(music.as_ref())));
                 let _ = conn.emit_signal(None::<&str>, PLAYER, "org.freedesktop.DBus.Properties", "PropertiesChanged", &("org.bluez.MediaPlayer1", player, &none));
+            }
+            Job::Nearby => {
+                let path = zvariant::ObjectPath::try_from("/org/bluez/hci0/dev_02_00_00_00_F0_02").expect("a path");
+                let properties: HashMap<&str, Value> = HashMap::from([("Paired", false.into()), ("Address", "02:00:00:00:F0:02".into())]);
+                let added = HashMap::from([("org.bluez.Device1", properties)]);
+                let _ = conn.emit_signal(None::<&str>, "/", "org.freedesktop.DBus.ObjectManager", "InterfacesAdded", &(path, added));
             }
             Job::Changed => {
                 let w = world.lock().expect("world");

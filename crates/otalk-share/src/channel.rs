@@ -64,7 +64,7 @@ impl Cancel {
 
     pub(crate) fn check(&self) -> io::Result<()> {
         if self.stopped.load(Ordering::Acquire) {
-            return Err(io::Error::new(io::ErrorKind::ConnectionAborted, "The transfer was cancelled."));
+            return Err(io::Error::new(io::ErrorKind::ConnectionAborted, "The transfer was canceled."));
         }
         if let Some(card) = &self.pairing {
             let mut changed = [PollFd::new(card.as_ref(), PollFlags::IN)];

@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 from PIL import Image
 import runpy
+import signal
 import threading
 import time
 
@@ -33,6 +34,35 @@ class Article(BaseHTTPRequestHandler):
 
     def do_GET(self):
         name = self.path.removeprefix("/")
+        if name == "opener":
+            return self.send_page(b"""<!doctype html><title>Trail guide</title>
+<button style="position:fixed;inset:0" onclick="openTrail()">Open the trail</button>
+<script>
+function openTrail() {
+    const ready = new XMLHttpRequest();
+    ready.open("GET", "/ready", false);
+    ready.send();
+    window.open("/trail-map");
+}
+</script>""")
+        if name == "ready":
+            self.server.clicked.set()
+            if not self.server.open_child.wait(20):
+                return self.send_error(504)
+            return self.send_page(b"")
+        if name == "trail-map":
+            return self.send_page(b"""<!doctype html><title>Trail map</title>
+<body><h1>North fork</h1><script>
+history.pushState({}, "", "/north-fork");
+const photo = document.createElement("img");
+photo.src = "/photo";
+document.body.appendChild(photo);
+</script>""")
+        if name == "photo":
+            self.server.requested.set()
+            if not self.server.release.wait(60):
+                return self.send_error(504)
+            return self.send_error(404)
         if name in COLOURS:
             self.server.visits[name] = self.server.visits.get(name, 0) + 1
             self.send_page(f"<!doctype html><title>{name}</title><body style='background:rgb{COLOURS[name]};color:white'><h1>{name}</h1>".encode())
@@ -161,6 +191,9 @@ def wake(desk, base, site, folder, method):
 
 
 def exercise(desk, base, second, dest):
+    engine = desk.ipc("get_settings")["settings"]["browser"]["engine"]
+    highlight = (255, 150, 50) if engine == "chromium" else (255, 255, 0)
+
     def find(index):
         until(lambda: any(n.get("name") == f"{index} / 2" for n in desk.nodes()))
 
@@ -172,7 +205,7 @@ def exercise(desk, base, second, dest):
             desk.shot(image)
         with Image.open(image) as frame:
             page = frame.crop((0, frame.height // 2, frame.width, frame.height)).convert("RGB")
-            highlighted = any(count > 100 and color == (255, 255, 0)
+            highlighted = any(count > 100 and color == highlight
                               for count, color in page.getcolors(page.width * page.height))
         return highlighted == expected
 
@@ -323,10 +356,64 @@ def cancel_navigation(desk, base, second, delayed, folder):
     print("Stop and Cancel kept the current address. Reload requested that page and the draft stayed editable after Cancel.")
 
 
+def related_child(desk, base, site, folder):
+    """Check a child tab after its document commits and before its image arrives."""
+    chromium = desk.ipc("get_settings")["settings"]["browser"]["engine"] == "chromium"
+    site.clicked, site.open_child = threading.Event(), threading.Event()
+    window = desk.launch(base + "/opener")
+    desk.wait_title("Trail guide")
+    until(lambda: desk.control("Reload"))
+    pid = window["pid"]
+    handle = os.pidfd_open(pid)
+    try:
+        # Hold only this desktop's Browser window process. The engine
+        # and local site must keep running while the tab waits for it.
+        env = desk.ts["load_env"](desk.name)
+        if not desk.ts["carries"](pid, env[desk.ts["DESKTOP_ID"]]):
+            raise RuntimeError("Browser does not belong to the private desktop")
+        desk.point(170, 190)
+        if not site.clicked.wait(15):
+            raise TimeoutError("The opener didn't receive the click")
+        # Ladybird creates a page in Hub before Browser binds its tab.
+        # Chromium waits for Browser to open the tab before it navigates.
+        if chromium:
+            site.open_child.set()
+            if not site.requested.wait(15):
+                raise TimeoutError("The child did not start loading its image")
+        else:
+            signal.pidfd_send_signal(handle, signal.SIGSTOP)
+            try:
+                until(lambda: Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] == "T")
+                site.open_child.set()
+                if not site.requested.wait(15):
+                    raise TimeoutError("The child didn't ask for its image before adoption")
+            finally:
+                signal.pidfd_send_signal(handle, signal.SIGCONT)
+        desk.wait_title("Trail map")
+        until(lambda: desk.control("Stop"))
+        address = next(n.get("value") for n in desk.nodes() if n.get("name") == "Address")
+        enabled = {e["command"]: e["enabled"] for e in desk.ask(menus=True)["entries"] if e["command"] in ("back", "reload", "stop")}
+        print("Child before its image arrived", address, enabled, flush=True)
+        desk.shot(folder / "adopted.png")
+        assert address == base + "/north-fork" and all(enabled.get(k) for k in ("back", "reload", "stop")), (address, enabled)
+        # Chromium skips history entries created by a script until the
+        # user has interacted with that document. Click its heading.
+        if chromium:
+            desk.point(160, 161)
+        desk.button("Back")
+        until(lambda: any(n.get("name") == "Address" and n.get("value") == base + "/trail-map" for n in desk.nodes()))
+    finally:
+        site.open_child.set()
+        site.release.set()
+        os.close(handle)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("destination", type=Path)
-    parser.add_argument("--wake", choices=["click", "keyboard"], help="measure 100 switches to sleeping tabs")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--wake", choices=["click", "keyboard"], help="measure 100 switches to sleeping tabs")
+    mode.add_argument("--related", action="store_true", help="check Back and Reload while a new tab waits for an image")
     args = parser.parse_args()
     if args.wake and os.environ.get("TSESSION_PROFILE") != "release":
         parser.error("Use TSESSION_PROFILE=release for wake times")
@@ -344,6 +431,8 @@ def main():
             sites.append(site)
         first, second = (f"http://{s.server_address[0]}:{s.server_port}" for s in sites)
         try:
+            if args.related:
+                return related_child(desk, first, sites[0], args.destination)
             if args.wake:
                 return wake(desk, first, sites[0], args.destination, args.wake)
             exercise(desk, first, second, args.destination)

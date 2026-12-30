@@ -24,15 +24,15 @@ use crate::state::{AnvilState, Backend};
 /// Browsers built on Chromium, by their app ids.
 const CHROMIUMS: &[&str] = &["google-chrome", "chromium", "brave-browser", "microsoft-edge", "vivaldi", "opera", "thorium"];
 
-/// A video's picture in picture by its title: Chrome's, Firefox's.
-pub fn pip_title(title: &str) -> bool {
-    matches!(title, "Picture in picture" | "Picture-in-Picture" | "Picture-in-picture")
+/// A browser's video title can also be a folder name in Tracker.
+pub fn pip_title(app_id: &str, title: &str) -> bool {
+    !app_id.starts_with("olo.") && matches!(title, "Picture in picture" | "Picture-in-Picture" | "Picture-in-picture")
 }
 
 /// Whether a toplevel of `app_id` titled `title`, as big as `max` at the
 /// most, with or without a parent, is picture in picture.
 pub fn is_pip(app_id: &str, title: &str, max: Size<i32, Logical>, parent: bool) -> bool {
-    if pip_title(title) {
+    if pip_title(app_id, title) {
         return true;
     }
     // A page in a window of its own (documentPictureInPicture): only those
@@ -129,6 +129,7 @@ mod tests {
         // A video's, by its title.
         assert!(is_pip("google-chrome", "Picture in picture", none, false));
         assert!(is_pip("firefox", "Picture-in-Picture", none, false));
+        assert!(!is_pip("olo.tracker", "Picture-in-Picture", none, false));
         // Chrome's own windows have no largest size; its dialogs a parent.
         assert!(!is_pip("google-chrome", "Call page - Google Chrome", none, false));
         assert!(!is_pip("google-chrome", "DevTools - example.com", none, false));

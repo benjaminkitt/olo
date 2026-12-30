@@ -1487,6 +1487,8 @@ mod tests {
     #[test]
     fn what_a_crash_left_of_a_download_is_removed_and_nothing_else() {
         const CRASH_IN: &str = "OLO_TEST_DOWNLOAD_ENDS_IN";
+        const TEST: &str = "home_download::tests::what_a_crash_left_of_a_download_is_removed_and_nothing_else";
+        let invocation = crate::test_invocation::Invocation { marker: "OLO_TEST_DOWNLOAD_PARENT", test: TEST, args: &["--exact", TEST] };
         let begin = |item: &str, kind: Kind, dest: &Path, watch: &dyn Fn(&AtomicBool)| {
             let file = Kind::File { size: 4, executable: 0 };
             let (manifest, at) = if kind == Kind::Folder { (vec![entry(0, item, kind), entry(0, &format!("{item}/a"), file)], 1) } else { (vec![entry(0, item, kind)], 0) };
@@ -1494,17 +1496,14 @@ mod tests {
         };
         let file = || Kind::File { size: 4, executable: 0 };
         // (The process that ends partway: nothing of it is dropped.)
-        if let Some(asked) = std::env::var_os(CRASH_IN) {
-            let (item, dest) = asked.to_str().unwrap().split_once(' ').unwrap();
-            let _ = begin(item, if item == "trip" { Kind::Folder } else { file() }, Path::new(dest), &|_| std::process::exit(7));
+        if invocation.is_child() {
+            let item = std::env::var("OLO_TEST_DOWNLOAD_ITEM").unwrap();
+            let dest = std::env::var_os(CRASH_IN).unwrap();
+            let _ = begin(&item, if item == "trip" { Kind::Folder } else { file() }, Path::new(&dest), &|_| std::process::exit(7));
             panic!("the download ended by itself");
         }
         let crash = |item: &str, dest: &Path| {
-            let ended = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", "home_download::tests::what_a_crash_left_of_a_download_is_removed_and_nothing_else"])
-                .env(CRASH_IN, format!("{item} {}", dest.display()))
-                .output()
-                .unwrap();
+            let ended = invocation.prepare(&mut std::process::Command::new(std::env::current_exe().unwrap())).env("OLO_TEST_DOWNLOAD_ITEM", item).env(CRASH_IN, dest).output().unwrap();
             assert_eq!(ended.status.code(), Some(7), "{ended:?}");
         };
         let scratch = crate::test_dir::TestDir::new("download-crash");
@@ -1569,11 +1568,14 @@ mod tests {
     #[test]
     fn a_folder_that_has_a_downloads_name_now_is_left() {
         const CRASH_IN: &str = "OLO_TEST_STAGE_ENDS_IN";
+        const TEST: &str = "home_download::tests::a_folder_that_has_a_downloads_name_now_is_left";
+        let invocation = crate::test_invocation::Invocation { marker: "OLO_TEST_STAGE_PARENT", test: TEST, args: &["--exact", TEST] };
         let trip = |dest: &Path, watch: &dyn Fn(&AtomicBool)| {
             let manifest = vec![entry(0, "trip", Kind::Folder), entry(0, "trip/a", Kind::File { size: 4, executable: 0 })];
             watched(&["trip"], dest, Choice::Stop, manifest, sends(&[1], b"film"), b"film", watch).0
         };
-        if let Some(dest) = std::env::var_os(CRASH_IN) {
+        if invocation.is_child() {
+            let dest = std::env::var_os(CRASH_IN).unwrap();
             let _ = trip(Path::new(&dest), &|_| std::process::exit(7));
             panic!("the download ended by itself");
         }
@@ -1600,11 +1602,7 @@ mod tests {
 
         let crashed = scratch.join("crashed");
         std::fs::create_dir_all(&crashed).unwrap();
-        let ended = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "home_download::tests::a_folder_that_has_a_downloads_name_now_is_left"])
-            .env(CRASH_IN, &crashed)
-            .output()
-            .unwrap();
+        let ended = invocation.prepare(&mut std::process::Command::new(std::env::current_exe().unwrap())).env(CRASH_IN, &crashed).output().unwrap();
         assert_eq!(ended.status.code(), Some(7), "{ended:?}");
         swap(&crashed).expect("the download’s own folder");
         recover(&records_of(&crashed));

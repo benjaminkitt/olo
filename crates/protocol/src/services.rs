@@ -97,7 +97,9 @@ pub fn socket_path(runtime: &Path, display: &str) -> PathBuf {
     runtime.join(format!("olo-session-{display}.sock"))
 }
 
-fn connect_now(path: &Path) -> std::io::Result<std::os::unix::net::UnixStream> {
+/// Open a nonblocking stream. A full Unix accept queue returns
+/// `WouldBlock` so the caller can wait for Stop before trying again.
+pub fn connect_now(path: &Path) -> std::io::Result<std::os::unix::net::UnixStream> {
     use rustix::net::{self, AddressFamily, SocketFlags, SocketType};
     let fd = net::socket_with(AddressFamily::UNIX, SocketType::STREAM, SocketFlags::CLOEXEC | SocketFlags::NONBLOCK, None)?;
     net::connect(&fd, &net::SocketAddrUnix::new(path)?)?;

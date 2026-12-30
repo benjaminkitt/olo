@@ -109,7 +109,17 @@ pub fn screens_section<V: crate::Holds>(
         let host_label = shown.name.clone();
         move |row: &usize, cx: &mut WindowCx| {
             if can_live_stream && let Some(line) = lines.get(*row).filter(|l| l.row.running && l.doing.is_none()) {
-                on_do(&HostDo::ScreenLook { host_key: host_key.clone(), host_instance_id, host_label: host_label.clone(), name: line.row.name.clone(), expected_started: line.row.started }, cx);
+                on_do(
+                    &HostDo::ScreenLook {
+                        host_key: host_key.clone(),
+                        host_instance_id,
+                        host_label: host_label.clone(),
+                        name: line.row.name.clone(),
+                        expected_started: line.row.started,
+                        expected_pid: line.row.pid,
+                    },
+                    cx,
+                );
             }
         }
     };
@@ -129,7 +139,7 @@ pub fn screens_section<V: crate::Holds>(
         }
     })
     .row_key(move |v: &V, row| {
-        v.host_screen_lines().get(row).map_or(0, |l| style::key((&l.row.name, &l.row.title, l.row.size, l.row.running, l.row.archived, l.row.started, clock, l.doing.map(|d| d as u8))))
+        v.host_screen_lines().get(row).map_or(0, |l| style::key((&l.row.name, &l.row.title, l.row.size, l.row.running, l.row.archived, l.row.started, l.row.pid, clock, l.doing.map(|d| d as u8))))
     })
     .empty_text(none)
     .on_open(opened)
@@ -140,13 +150,15 @@ pub fn screens_section<V: crate::Holds>(
     // (The one chosen, where it runs and nothing is being done to it.)
     let chosen = list.state().single().and_then(|i| lines.get(i));
     let free = chosen.filter(|l| l.row.running && l.doing.is_none() && reached);
-    let stop_action = free.map(|l| HostDo::ScreenStop { host_key: shown.key.clone(), host_instance_id: shown.host_instance_id, name: l.row.name.clone(), expected_started: l.row.started });
+    let stop_action =
+        free.map(|l| HostDo::ScreenStop { host_key: shown.key.clone(), host_instance_id: shown.host_instance_id, name: l.row.name.clone(), expected_started: l.row.started, expected_pid: l.row.pid });
     let look_action = free.filter(|_| can_live_stream).map(|l| HostDo::ScreenLook {
         host_key: shown.key.clone(),
         host_instance_id: shown.host_instance_id,
         host_label: shown.name.clone(),
         name: l.row.name.clone(),
         expected_started: l.row.started,
+        expected_pid: l.row.pid,
     });
     let look_tip = if !can_live_stream && reached { "Update Olo’s helper on this host to view screens live in Olo Rex Client." } else { "Opens the screen live in Olo Rex Client." };
     let wide = ["Look at Screen", "Stop Screen"].iter().map(|l| button_width(l, false)).fold(m::BUTTON_MIN_WIDTH, f32::max);
@@ -244,7 +256,8 @@ fn head_of(name: String, mark: Element, state: String, address: &str) -> Element
         .flex()
         .flex_row()
         .items_center()
-        .gap(px(m::SPACING))
+        // The connection label lines up with the text in a Tweaks alert.
+        .gap(px(m::WINDOW_INSET))
         .child(
             canvas(|g, b| {
                 icons::paint(g, b, "network");
@@ -291,6 +304,23 @@ pub fn render_plain_host(name: String, light: Light, state: String, address: &st
         .child(lead.page)
 }
 
+impl crate::records::HostPage {
+    /// The answer to the question on this page, as Preferences sends it.
+    pub fn tweak_answer(&self) -> HostDo {
+        match self.tweak_confirmation {
+            Some(id) => HostDo::ConfirmTweak(id),
+            None => HostDo::Tweak(crate::server_panel::ServerDo::Go),
+        }
+    }
+
+    /// An older Rex can keep sending the last inspection after the
+    /// control connection drops. An ongoing change still has a result
+    /// to show, but a cached list or question is no longer actionable.
+    pub fn visible_tweaks(&self) -> Option<&crate::records::Managed> {
+        self.tweaks.as_ref().filter(|record| self.stands.conn == HostConnState::Connected || record.shows_tweak_result())
+    }
+}
+
 /// What a button of the window asks for.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -325,6 +355,8 @@ pub enum HostDo {
     /// window's own record of the host (`server::for_tweaks`): a tweak
     /// put to the person, agreed to, left; the host looked at again.
     Tweak(crate::server_panel::ServerDo),
+    /// Apply the change shown by this confirmation only.
+    ConfirmTweak(u64),
     /// On Tweaks: a key chosen for root in the menu.
     TweakKey(usize),
     /// On Tweaks, in brush's question: the accounts there are too.
@@ -334,14 +366,26 @@ pub enum HostDo {
     ScreensDefault(bool),
     /// Olo being put on the host for its screens, stopped where it is.
     ScreensCancel,
-    /// One of the host's screens stopped, carrying the displayed host identity
-    /// and observed `started` generation so a queued click can never retarget
-    /// another host or stop a replacement run.
-    ScreenStop { host_key: String, host_instance_id: u64, name: String, expected_started: Option<u64> },
-    /// Look at one of the host's screens live in Rex, carrying the rendered
-    /// `(host_key, host_instance_id, expected_started)` so queued clicks never
-    /// retarget another host or a replacement session (Astra #4).
-    ScreenLook { host_key: String, host_instance_id: u64, host_label: String, name: String, expected_started: Option<u64> },
+    /// Keep the host and the screen process shown when Stop was pressed.
+    /// An older helper may supply only the start time.
+    ScreenStop {
+        host_key: String,
+        host_instance_id: u64,
+        name: String,
+        expected_started: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected_pid: Option<i32>,
+    },
+    /// Look at the same screen in Rex, even if the click was queued.
+    ScreenLook {
+        host_key: String,
+        host_instance_id: u64,
+        host_label: String,
+        name: String,
+        expected_started: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected_pid: Option<i32>,
+    },
     /// A kept folder (by its path there) let go of: `true` asks to confirm
     /// first (`Forget…`), `false` forgets immediately (gone folders).
     StopKept(String, bool),
@@ -755,20 +799,13 @@ pub(crate) fn tweaks_suggested(tuning: &olo_rex_client::tune::Tuning) -> Vec<olo
 /// Plain-word amount for one Rex server limit value ("512 tabs", "1 tab",
 /// "no limit on tabs").
 fn rex_limit_amount(flag: &str, value: u64) -> String {
-    use olo_rex_client::tune::said;
     let (singular, plural, none) = match flag {
-        "--max-windows" => ("1 tab", "{} tabs", "no limit on tabs"),
-        "--max-panes" => ("1 pane", "{} panes", "no limit on panes"),
-        "--max-sessions" => ("1 session", "{} sessions", "no limit on sessions"),
-        _ => ("1 block", "{} blocks", "no limit on blocks"),
+        "--max-windows" => ("1 tab", "{n} tabs", "no limit on tabs"),
+        "--max-panes" => ("1 pane", "{n} panes", "no limit on panes"),
+        "--max-sessions" => ("1 session", "{n} sessions", "no limit on sessions"),
+        _ => ("1 block", "{n} blocks", "no limit on blocks"),
     };
-    if value == u64::MAX {
-        olo_kit::words::tr(none).into()
-    } else if value == 1 {
-        olo_kit::words::tr(singular).into()
-    } else {
-        olo_kit::words::tr(plural).replace("{}", &said(flag, value))
-    }
+    if value == u64::MAX { olo_kit::words::tr(none).into() } else { olo_kit::words::grouped_count(value, singular, plural) }
 }
 
 /// Plain-word waiting-for-restart status for [`Tune::RexLimits`]: names the
@@ -792,14 +829,17 @@ fn pending_restart_status(kept: bool, running: olo_rex_client::tune::RexLimitVal
 /// status words (after the dot beside the tweak's name).
 pub(crate) fn tweak_state(tuning: &olo_rex_client::tune::Tuning, tune: olo_rex_client::tune::Tune) -> (Light, String) {
     use olo_rex_client::tune::Tune;
-    let said = |name: &str, value| olo_kit::words::of_said(&olo_rex_client::tune::said(name, value));
+    let said = |name: &str, value| match tune {
+        Tune::Sessions | Tune::RexLimits if value != u64::MAX => style::integer(value),
+        _ => olo_kit::words::of_said(&olo_rex_client::tune::said(name, value)),
+    };
     let stands = tuning.of(tune);
     let short: Vec<_> = stands.values.iter().filter(|v| !v.met()).collect();
     if tune == Tune::RexLimits && tuning.rex_limits.blocked.is_some() {
         return (Light::Off, olo_kit::words::tr("can’t apply here").into());
     }
     if tune == Tune::RexLimits && tuning.rex_limits.stale {
-        return (Light::Waiting, olo_kit::words::tr("no longer applied").into());
+        return (Light::Waiting, olo_kit::words::tr("out of date").into());
     }
     if tune == Tune::RexLimits
         && let Some((running, configured)) = tuning.rex_limits_pending_restart()
@@ -943,7 +983,7 @@ fn tweaks_page<V: crate::Holds>(
         move |label: &'static str, what: ServerDo| {
             let on_do = on_do.clone();
             let what = HostDo::Tweak(what);
-            Button::new(olo_kit::words::tr(label).to_owned()).min_width(m::BUTTON_MIN_WIDTH).on_click(move |_, cx| on_do(&what, cx))
+            Button::new(crate::server_panel::button_label(label)).min_width(m::BUTTON_MIN_WIDTH).on_click(move |_, cx| on_do(&what, cx))
         }
     };
     // In brush's question: whether the accounts there are get it too
@@ -1045,6 +1085,15 @@ fn tweaks_page<V: crate::Holds>(
     .on_select(move |_, _| wake.invalidate());
     let suggested = tweaks_suggested(tuning);
     let all = button("Apply Suggested…", "host-tweaks-all", ask(ServerDo::Ask(Action::Tune(suggested.clone()))), !suggested.is_empty());
+    let mut actions = div().w_full().flex().flex_row().child(all);
+    // An update to the packaged command leaves Olo's limits loaded.
+    // Keep Put Back available while the selected row offers to refresh them.
+    if selected == Tune::RexLimits && tuning.rex_limits.stale && tuning.rex_limits.blocked.is_none() && tuning.of(selected).kept {
+        let undo = button("Put Back…", "host-tweak-rex-undo", ask(ServerDo::Ask(Action::Untune(selected))), true);
+        let needed = wide.max(button_width("Apply Suggested…", false)) + m::SPACING + wide;
+        actions = if available >= needed { actions.justify_between() } else { actions.flex_col().items_start() };
+        actions = actions.gap(px(m::SPACING)).child(undo);
+    }
     (
         div()
             .w_full()
@@ -1053,7 +1102,7 @@ fn tweaks_page<V: crate::Holds>(
             .gap(px(m::SPACING))
             .child(div().w_full().h(px(olo_kit::widgets::list_height(choices.len(), m::LIST_ROW, true))).child(list))
             .child(row(selected))
-            .child(div().flex().flex_row().child(all))
+            .child(actions)
             .into_element(),
         false,
     )
@@ -1609,8 +1658,7 @@ pub fn render_host_panel<V: crate::Holds>(
     let head = if lead.section == 0 && !connected { head_row } else { head_row.child(again) };
 
     let why: Option<String> = match &host.conn {
-        HostConnState::Error(_) => Some(olo_kit::tr!("What’s installed on {} isn’t known until it connects.", host.name).into()),
-        HostConnState::Disconnected => Some(olo_kit::tr!("What’s installed on {} isn’t known until it’s connected.", host.name).into()),
+        HostConnState::Error(_) | HostConnState::Disconnected => Some(olo_kit::tr!("What’s installed on {} isn’t known until it’s connected.", host.name).into()),
         HostConnState::Connected if !host.ssh => Some(olo_kit::tr!("Nothing can be installed on {} from here: it isn’t reached over SSH.", host.name).into()),
         _ => None,
     };
@@ -1870,7 +1918,7 @@ pub fn render_host_panel<V: crate::Holds>(
             Some(s) if s.installed.is_none() && host.screens_doing.is_some() => "You can choose this once Agent Screens are installed.",
             Some(s) if s.installed.is_none() => "Install Agent Screens above to choose this.",
             Some(s) if s.lacking().is_some() => "Agent Screens can’t run on this host.",
-            _ => "Keeps working with this computer off. You can’t watch it from here.",
+            _ => "Keeps working with this computer off.",
         };
         // (On this computer is the bridge's to allow: said where it isn't.)
         let desktop_note = if connected && !host.granted.iter().any(|granted| granted == "Agent Screens") {
@@ -1978,6 +2026,25 @@ pub fn render_host_panel<V: crate::Holds>(
 mod tests {
     use super::*;
 
+    #[test]
+    fn host_screen_actions_keep_the_process_shown_by_preferences() {
+        use serde_json::json;
+        for command in ["screen_stop", "screen_look"] {
+            let mut request = json!({command: {"host_key":"box","host_instance_id":12,"name":"qa","expected_started":10}});
+            if command == "screen_look" {
+                request[command]["host_label"] = json!("Box");
+            }
+            // A page received from an earlier Rex has no process number.
+            for pid in [None, Some(47)] {
+                if let Some(pid) = pid {
+                    request[command]["expected_pid"] = json!(pid);
+                }
+                let action: HostDo = serde_json::from_value(request.clone()).unwrap();
+                assert_eq!(serde_json::to_value(action).unwrap(), request);
+            }
+        }
+    }
+
     fn host() -> HostStands {
         HostStands {
             kept: Vec::new(),
@@ -2019,6 +2086,17 @@ mod tests {
 
     fn said(s: &Stands) -> (Light, &str, Option<&str>) {
         (s.light, s.said.as_str(), s.more.as_deref())
+    }
+
+    #[test]
+    fn the_screens_tab_explains_installation_in_german() {
+        crate::test_language::in_language("de", || {
+            let mut h = host();
+            h.screens = Some(crate::records::ScreensThere::default());
+            let installation = thing_stands(&h, &Shown::default(), HostThing::Screens);
+            assert_eq!(installation.more.as_deref(), Some("benötigt zuerst die Tipphilfe"));
+            assert_eq!(installation.which.as_deref(), Some("Die Installation richtet zuerst die Tipphilfe aus dem Tab „Rex“ ein."));
+        });
     }
 
     /// Agent Screens of a host's own, on their line: asked, a helper
@@ -2276,6 +2354,20 @@ mod tests {
     }
 
     #[test]
+    fn german_host_limits_show_local_counts_and_units() {
+        use olo_rex_client::tune::{Tune, Tuning};
+
+        crate::test_language::in_language("de", || {
+            let t = Tuning::read(
+                "MaxSessions 10\nrex.v1.mode=shared\nrex.v1.kept.system=0\nrex.v1.status.system=ok\nrex.v1.unit.system=/usr/bin/rex server run\n\
+                 rex.v1.loaded.system=/usr/bin/rex server run --max-windows 512 --max-panes 128 --max-sessions 128\n",
+            );
+            assert_eq!(tweak_state(&t, Tune::Sessions).1, "10 jetzt, 1.024 empfohlen");
+            assert_eq!(tweak_state(&t, Tune::RexLimits).1, "1.024 Blöcke jetzt, 4.096 empfohlen");
+        });
+    }
+
+    #[test]
     fn rex_server_limits_row_says_short_pending_restart_met_and_stale() {
         use olo_rex_client::tune::{RexLimitValues, Tune, Tuning};
         let base = "ram 65536000\nrex.v1.mode=shared\nrex.v1.kept.system=0\nrex.v1.kept.user=0\nrex.v1.status.system=ok\nrex.v1.unit.system=/usr/bin/rex server run --log-format text\nrex.v1.stale.system=0\n";
@@ -2336,7 +2428,7 @@ mod tests {
              rex.v1.unit.system=/usr/bin/rex server run --log-format text\nrex.v1.loaded.system={wanted_cmd}\n\
              rex.v1.pkg.system=/usr/bin/rex server run --old\nrex.v1.stale.system=1\n"
         ));
-        assert_eq!(tweak_state(&stale, Tune::RexLimits), (Light::Waiting, "no longer applied".into()));
+        assert_eq!(tweak_state(&stale, Tune::RexLimits), (Light::Waiting, "out of date".into()));
         // Apply Suggested excludes the sign-in shell.
         let all_met = "ram 65536000\nMaxSessions 1024\nopen files 1048576\nopen files at start 1048576\nDefaultLimitNOFILE 1048576\nDefaultLimitNOFILESoft 1048576\nDefaultTasksMax infinity\nfs.file-max 9223372036854775807\nfs.inotify.max_user_watches 2147483647\n\
             fs.inotify.max_user_instances 2147483647\nfs.inotify.max_queued_events 1048576\nfs.aio-max-nr 1048576\nkernel.pid_max 4194304\nvm.max_map_count 1048576\nvm.dirty_background_bytes 8589934592\n\

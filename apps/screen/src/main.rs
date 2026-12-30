@@ -104,11 +104,11 @@ usage: olo-screen                         open Agent Screens (watch, take contro
                                              the menus of a window's app (default: the focused one)
        olo-screen invoke NAME COMMAND [--window ID]
                                              choose a menu command (as `menus` lists it,
-                                             or by its label)
+                                             or by a label that names one item)
        olo-screen review NAME [--window ID] [--json]
                                              the layout review of Olo apps' windows as drawn
                                              now: errors (blurry, seams), then what almost
-                                             lines up or sits off-centre, to look at closely
+                                             lines up or sits off-center, to look at closely
        olo-screen focus|close|minimize|zoom NAME [--window ID]
        olo-screen resize NAME WxH [--window ID]    its content's size
        olo-screen place NAME X Y [WxH] [--window ID]
@@ -134,9 +134,11 @@ usage: olo-screen                         open Agent Screens (watch, take contro
                                              the fingers lift after, unless --no-end
        olo-screen wheel NAME NOTCHES [H-NOTCHES]
                                              mouse-wheel notches (positive: down/right), one at a time
-       olo-screen key NAME CHORD…         e.g. Cmd+S, Ctrl+Shift+T, Enter, Esc, Tab, Down
-       olo-screen type NAME TEXT          type text (what a US keyboard types)
-       olo-screen type NAME --stdin       type plain text from standard input
+       olo-screen key NAME CHORD…         US key names, e.g. Cmd+S, Ctrl+Shift+T, Enter, Esc, Tab, Down
+       olo-screen type NAME TEXT          type text, including characters outside the US layout
+       olo-screen type NAME --stdin       type plain text, dropping one final newline
+                                           To press Return, add a second newline or run
+                                           olo-screen key NAME Return afterward.
                                            For a Vault secret use oa screen fill --window ID with a FIND.
 
 While the person controls a screen (Agent Screens' Take Control), every
@@ -146,6 +148,10 @@ it (windows, tree, look) still answers.
 FIND is --name NAME (exact, else part of it; a value counts too), --role ROLE,
 --match ROLE:TEXT, --text TEXT (in the name or value), --index N (from 0, when
 several match) and --window ID.
+`tree --visible-only` shows index=N for --window ID --role ROLE --name NAME.
+Use the full name, or the value if there is no name. With neither, omit
+--name. Indexes include matches outside the visible area.
+A partial name, --text or --match can match a different set of controls.
 
 Actions print JSON: what they matched and, under after, how the screen is
 once it has settled (nothing changed for a quarter of a second and no page
@@ -241,7 +247,7 @@ fn button(args: &[String]) -> u32 {
 }
 
 thread_local! {
-    /// What the command printed last (its answer), for its history.
+    /// Save the reply until the action is recorded and control is released.
     static ANSWER: std::cell::RefCell<Option<serde_json::Value>> = const { std::cell::RefCell::new(None) };
 }
 
@@ -354,20 +360,21 @@ fn cli(args: &[String]) -> Option<Result<(), String>> {
         let result = run_command(args, at)?;
         result
     };
-    let raw_answer = ANSWER.with(|a| a.borrow_mut().take());
-    let deferred_answer = if transfer { raw_answer.clone() } else { None };
-    let answer = raw_answer.map(for_history);
+    let answer = ANSWER.with(|a| a.borrow_mut().take());
     // Stop records its successful action and removes its runtime owner under
     // the actual Stop lock. Delete also cleans up there.
-    if command == "stop" && result.is_ok() || (!is_mutating && !is_history) {
-        return Some(result);
+    // A failed take --new saves the transfer before stopping the new
+    // screen. Once stopped, that name can belong to another launch.
+    let failed_take = command == "take" && is_start && result.is_err();
+    if command == "stop" && result.is_ok() || failed_take || (!is_mutating && !is_history) {
+        return Some(finish_reply(answer, result));
     }
     // The screen: as named, or the one `start` / `take --new` chose.
     let name = if matches!(command.as_str(), "start" | "take") { answer.as_ref().and_then(|v| v["name"].as_str().map(str::to_owned)).or(named.clone()) } else { named.clone() };
     let Some(name) = name.filter(|name| screens::valid_name(name)) else {
         drop(held_lifecycle);
         drop(action_lease);
-        return Some(finish_transfer_reply(deferred_answer, result));
+        return Some(finish_reply(answer, result));
     };
     let returned = is_start.then(|| answer_screen_gen(&command, answer.as_ref())).flatten();
     let expected = if let Some(launch) = returned {
@@ -383,7 +390,15 @@ fn cli(args: &[String]) -> Option<Result<(), String>> {
             // Keep URLs and any credentials in their query strings out of history.
             args.retain(|s| matches!(s.as_str(), "--engine" | "chrome" | "browser"));
         }
-        Some(history::Action { at, ms: history::now_ms().saturating_sub(at), kind: command, args, result: answer, error: result.as_ref().err().cloned(), ..Default::default() })
+        Some(history::Action {
+            at,
+            ms: history::now_ms().saturating_sub(at),
+            kind: command,
+            args,
+            result: answer.clone().map(for_history),
+            error: result.as_ref().err().cloned(),
+            ..Default::default()
+        })
     } else {
         None
     };
@@ -428,10 +443,10 @@ fn cli(args: &[String]) -> Option<Result<(), String>> {
         use std::io::Write as _;
         let _ = writeln!(std::io::stderr().lock(), "{warning}");
     }
-    Some(finish_transfer_reply(deferred_answer, result))
+    Some(finish_reply(answer, result))
 }
 
-fn finish_transfer_reply(answer: Option<serde_json::Value>, result: Result<(), String>) -> Result<(), String> {
+fn finish_reply(answer: Option<serde_json::Value>, result: Result<(), String>) -> Result<(), String> {
     let output = answer.as_ref().map(write_json_reply).transpose().map_err(|error| format!("couldn't write screen reply: {error}"));
     result.and(output.map(|_| ()))
 }
@@ -526,64 +541,7 @@ fn direct_c_name(name: impl AsRef<std::ffi::OsStr>) -> std::io::Result<std::ffi:
     std::ffi::CString::new(bytes).map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "NUL in filename"))
 }
 
-/// Whether a folder owned by `owner` is the host's root's as a user namespace that maps no
-/// root shows it: the kernel's overflow user (65534 unless set otherwise). An Armada
-/// agent's sandbox maps only the account's own user, so every folder of root's there has
-/// that owner, and no process in the namespace can be it. Anywhere root is mapped it is a
-/// user like any other. Only the system's own folders are taken so: every other host
-/// user's folder has that owner there too. (Kept in step with olo-rex-link's
-/// `root_unmapped_owner`.)
-fn direct_root_unmapped_owner(path: &std::path::Path, owner: u32) -> bool {
-    const SYSTEM_FOLDERS: [&str; 7] = ["/run", "/run/user", "/var", "/var/tmp", "/tmp", "/home", "/var/home"];
-    if !SYSTEM_FOLDERS.iter().any(|f| path == std::path::Path::new(f)) {
-        return false;
-    }
-    static UNMAPPED: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
-    let unmapped = UNMAPPED.get_or_init(|| {
-        // (`INSIDE OUTSIDE COUNT` a line: root is mapped when a range inside starts at 0.)
-        let map = std::fs::read_to_string("/proc/self/uid_map").ok()?;
-        if map.lines().any(|l| l.split_whitespace().next() == Some("0")) {
-            return None;
-        }
-        Some(std::fs::read_to_string("/proc/sys/kernel/overflowuid").ok().and_then(|n| n.trim().parse().ok()).unwrap_or(65534))
-    });
-    *unmapped == Some(owner)
-}
-
-/// Verify that every existing resolved ancestor of `dir` is either root-owned
-/// without world/group write (unless sticky) or owned by our UID without world
-/// write — allowing standard Linux symlink ancestors like `/home -> /var/home`
-/// and `/var/run -> /run` while rejecting other-UID or world-writable ancestors
-/// (Astra #20 / Neon #5, matching `apps/rex/src/screens_sock.rs::verify_safe_ancestors`).
-/// Root's folders are root's as an agent's sandbox shows them too
-/// ([`direct_root_unmapped_owner`]).
-fn direct_verify_safe_ancestors(dir: &std::path::Path, uid: libc::uid_t) -> std::io::Result<()> {
-    use std::os::unix::fs::MetadataExt as _;
-    let mut anc = dir.parent();
-    while let Some(p) = anc {
-        if p.as_os_str().is_empty() || p == std::path::Path::new("/") {
-            break;
-        }
-        match std::fs::metadata(p) {
-            Ok(meta) => {
-                if !meta.file_type().is_dir() {
-                    return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, format!("non-directory ancestor {}", p.display())));
-                }
-                let mode = meta.mode();
-                let auid = meta.uid();
-                let safe_root = (auid == 0 || direct_root_unmapped_owner(p, auid)) && ((mode & 0o022) == 0 || (mode & libc::S_ISVTX) != 0);
-                let safe_self = auid == uid && (mode & 0o002) == 0;
-                if !safe_root && !safe_self {
-                    return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, format!("unsafe ancestor directory {}", p.display())));
-                }
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(e),
-        }
-        anc = p.parent();
-    }
-    Ok(())
-}
+use screens::screen_process::{root_unmapped_owner as direct_root_unmapped_owner, uid_owned_dir_mode_safe, verify_ancestors_safe as direct_verify_safe_ancestors};
 
 fn direct_open_verified_owned_dir(dir: &std::path::Path, create_if_missing: bool) -> std::io::Result<std::os::fd::OwnedFd> {
     use std::os::fd::{AsRawFd as _, FromRawFd as _, OwnedFd};
@@ -624,6 +582,7 @@ fn direct_open_verified_owned_dir(dir: &std::path::Path, create_if_missing: bool
         unsafe { OwnedFd::from_raw_fd(raw) }
     };
     let mut at = std::path::PathBuf::from("/");
+    let mut inside_private = false;
     for comp in canon_parent.components() {
         let std::path::Component::Normal(seg) = comp else { continue };
         at.push(seg);
@@ -638,10 +597,11 @@ fn direct_open_verified_owned_dir(dir: &std::path::Path, create_if_missing: bool
             return Err(std::io::Error::last_os_error());
         }
         let safe_root = (st.st_uid == 0 || direct_root_unmapped_owner(&at, st.st_uid)) && ((st.st_mode & 0o022) == 0 || (st.st_mode & libc::S_ISVTX) != 0);
-        let safe_self = st.st_uid == uid && (st.st_mode & 0o002) == 0;
+        let safe_self = uid_owned_dir_mode_safe(uid, st.st_uid, st.st_gid, st.st_mode, inside_private);
         if (st.st_mode & libc::S_IFMT) != libc::S_IFDIR || (!safe_root && !safe_self) {
             return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, format!("unsafe ancestor component {seg:?}")));
         }
+        inside_private |= st.st_uid == uid && (st.st_mode & 0o077) == 0;
         cur_fd = next_fd;
     }
     let cleaf = direct_c_name(leaf)?;
@@ -656,7 +616,7 @@ fn direct_open_verified_owned_dir(dir: &std::path::Path, create_if_missing: bool
     if unsafe { libc::fstat(fd.as_raw_fd(), &mut st) } != 0 {
         return Err(std::io::Error::last_os_error());
     }
-    if (st.st_mode & libc::S_IFMT) != libc::S_IFDIR || st.st_uid != uid || (st.st_mode & 0o002) != 0 {
+    if (st.st_mode & libc::S_IFMT) != libc::S_IFDIR || !uid_owned_dir_mode_safe(uid, st.st_uid, st.st_gid, st.st_mode, inside_private) {
         return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, format!("unsafe directory {}", dir.display())));
     }
     Ok(fd)
@@ -1340,8 +1300,9 @@ fn afterwards(s: &screens::Screen, quick: bool, shows_from: Option<&str>) -> Aft
     let taken = std::time::Instant::now();
     let picture = screens::with_history_picture(&s.name, Some(s), || {
         let path = picture_path(&s.name, "after")?;
+        let text = json_path(&path)?;
         s.picture(&path, None, true, ImageFormat::Png)?;
-        Ok(path.display().to_string())
+        Ok(text.to_owned())
     });
     let picture_ms = taken.elapsed().as_millis() as u64;
     let mut a = match &last {
@@ -1374,11 +1335,11 @@ fn afterwards(s: &screens::Screen, quick: bool, shows_from: Option<&str>) -> Aft
     a
 }
 
-/// Print, for an action that said nothing before, how the screen is
-/// after it (`quick`: still nothing).
+/// An action without another reply reports how the screen looks
+/// afterward unless the caller chose `--quick`.
 fn tell_after(s: &screens::Screen, quick: bool) -> Result<(), String> {
     if !quick {
-        print_json(&json!({ "after": afterwards(s, false, None) }));
+        answered(json!({ "after": afterwards(s, false, None) }));
     }
     Ok(())
 }
@@ -1461,18 +1422,11 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
             }
             opts.sound = opts.sound || has(rest, "--sound");
             let screen = screens::start(&given.unwrap_or_else(screens::free_name), &opts)?;
-            print_json(&json!(screen));
+            answered(json!(screen));
             Ok(())
         })(),
         "list" => list_screens_cli(rest),
-        "rename" => name().and_then(|n| {
-            // (A title is a screen's: for a name that names none it made a folder to keep the title in,
-            // and said it had renamed something: Opus's review, 2026-11-29.)
-            if !history::has(&n) {
-                screens::get(&n)?;
-            }
-            history::set_title(&n, rest.get(1).map(String::as_str))
-        }),
+        "rename" => name().and_then(|n| history::set_title(&n, rest.get(1).map(String::as_str))),
         "stop" => (|| {
             let n = name()?;
             let (_, expected_started, expected_last_used) = screens::parse_expected_flags_strict(&rest[1..], false)?;
@@ -1518,15 +1472,40 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
                 answered(take_result_json(&s, &outcome));
                 if outcome.went.is_empty() { Err(stayed_why(&outcome)) } else { Ok(()) }
             });
-            drop(lifecycle);
-            if new && let Err(problem) = &moved && let Err(why) = screens::stop_if_launch_expected(&s.name, s.launch_identity(), None) {
-                return Err(format!("{problem}. Couldn't stop screen {}: {why}", s.name));
+            if new && let Err(problem) = &moved {
+                // Keep the verified launch locked until its failed transfer
+                // is saved. Only the requested window IDs belong in history.
+                let mut args = vec!["--new".to_owned()];
+                for id in ids {
+                    args.extend(["--window".to_owned(), id.to_string()]);
+                }
+                history::record(&s.name, &history::Action {
+                    at,
+                    ms: history::now_ms().saturating_sub(at),
+                    kind: "take".into(),
+                    args,
+                    error: Some("nothing moved".into()),
+                    ..Default::default()
+                });
+                drop(lifecycle);
+                if let Err(why) = screens::stop_if_launch_expected(&s.name, s.launch_identity(), None) {
+                    return Err(format!("{problem}. Couldn't stop screen {}: {why}", s.name));
+                }
             }
             moved
         })(),
         "give" => screen().and_then(|s| {
-            let workspace = option(rest, "--workspace").map(|n| n.parse::<u32>().ok().filter(|n| *n >= 1).ok_or("--workspace is a number from 1")).transpose()?;
-            let outcome = moving::give(&s, Some(window_ids(rest)?), workspace.map(|n| n - 1), option(rest, "--display").cloned())?;
+            let workspace = if has(rest, "--workspace") {
+                Some(option(rest, "--workspace").and_then(|n| n.parse::<u32>().ok()?.checked_sub(1)).ok_or("--workspace is a number from 1")?)
+            } else {
+                None
+            };
+            let display = if has(rest, "--display") {
+                Some(option(rest, "--display").filter(|d| !d.is_empty() && !d.starts_with("--")).ok_or("--display needs an output name")?.clone())
+            } else {
+                None
+            };
+            let outcome = moving::give(&s, Some(window_ids(rest)?), workspace, display)?;
             let v = json!({ "went": outcome.went, "stayed": outcome.stayed });
             answered(v);
             if outcome.went.is_empty() { Err(stayed_why(&outcome)) } else { Ok(()) }
@@ -1564,7 +1543,7 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
             if let Some(before) = before {
                 v["after"] = json!(afterwards(&s, false, Some(&before)));
             }
-            print_json(&v);
+            answered(v);
             Ok(())
         }),
         "run" => screen().and_then(|s| {
@@ -1577,7 +1556,7 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
             if let Some(before) = before {
                 v["after"] = json!(afterwards(&s, false, Some(&before)));
             }
-            print_json(&v);
+            answered(v);
             Ok(())
         }),
         // (Started with each screen: its frames for its history.)
@@ -1589,7 +1568,7 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
                 Some(p) => std::path::PathBuf::from(p),
                 None => video_path(&s.name),
             };
-            let mut argv: Vec<String> = vec!["olo-screenshot".into(), "--record".into(), "--to".into(), to.display().to_string()];
+            let mut argv: Vec<String> = vec!["olo-screenshot".into(), "--record".into(), "--to".into(), json_path(&to)?.to_owned()];
             // (A window named without its id is an error, not the screen
             // recorded: Astra's review, 2026-11-28.)
             if let Some(id) = window_arg(rest)? {
@@ -1627,7 +1606,6 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
                 std::thread::sleep(std::time::Duration::from_millis(50));
             }
             let v = json!({ "pid": pid, "path": to, "recording": true });
-            println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default());
             answered(v);
             Ok(())
         }),
@@ -1667,7 +1645,6 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
                 return Err(String::from_utf8_lossy(&out.stderr).trim().trim_start_matches("olo-screenshot: ").to_owned());
             }
             let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap_or_default();
-            println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default());
             answered(v);
             Ok(())
         }),
@@ -1685,6 +1662,7 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
                     video.with_file_name(format!("{stem} at {at} s.png"))
                 }
             };
+            json_path(&out)?;
             let image = olo_preview::video::picture_at(&olo_preview::input::Input::file(&video), at)?;
             let [w, h] = image.size;
             let file = std::fs::File::create(&out).map_err(|e| format!("{}: {e}", out.display()))?;
@@ -1692,7 +1670,7 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
             encoder.set_color(png::ColorType::Rgba);
             encoder.set_depth(png::BitDepth::Eight);
             encoder.write_header().and_then(|mut wr| wr.write_image_data(&image.rgba)).map_err(|e| e.to_string())?;
-            print_json(&json!({ "path": out, "at": at, "width": w, "height": h }));
+            answered(json!({ "path": out, "at": at, "width": w, "height": h }));
             Ok(())
         })(),
         "history" => (|| {
@@ -1715,11 +1693,12 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
             if let Some(idx_s) = option(flags, "--look") {
                 let idx: usize = idx_s.parse().map_err(|_| "--look is an action's number, from 1")?;
                 let save = |out: PathBuf| -> Result<(), String> {
+                    json_path(&out)?;
                     let all = history::read(&n);
                     let a = all.get(idx.wrapping_sub(1)).ok_or_else(|| format!("there are {} actions", all.len()))?;
                     let (when, frame) = record::frame_at(&record::index(&n), a.at.saturating_add(a.ms)).ok_or("no frames were kept from then")?;
                     export::save_shot(&frame, 1, &out)?;
-                    print_json(&json!({ "path": out, "action": a, "frame_at": when }));
+                    answered(json!({ "path": out, "action": a, "frame_at": when }));
                     Ok(())
                 };
                 return match flags.iter().skip_while(|a| *a != "--look").nth(2).filter(|a| !a.starts_with("--")) {
@@ -1730,6 +1709,7 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
             // As a video: an MP4, quiet stretches cut.
             if let Some(out) = option(flags, "--export") {
                 let out = std::path::absolute(PathBuf::from(out)).map_err(|e| e.to_string())?;
+                json_path(&out)?;
                 let mut shown = -1i32;
                 // Actions by 0-based `--part SPEC` (e.g. `2-4,8`), or 1-based
                 // `--from`/`--to`, or all.
@@ -1753,8 +1733,8 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
                     }
                     true
                 })?;
-                print_json(
-                    &json!({ "path": out, "seconds": made.frames as f64 / 10.0, "frames": made.frames, "pictures_encoded": made.encoded, "encoder": made.encoder, "size": [made.size.0, made.size.1] }),
+                answered(
+                    json!({ "path": out, "seconds": made.frames as f64 / 10.0, "frames": made.frames, "pictures_encoded": made.encoded, "encoder": made.encoder, "size": [made.size.0, made.size.1] }),
                 );
                 return Ok(());
             }
@@ -1766,7 +1746,7 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
                 actions.drain(..actions.len().saturating_sub(last));
             }
             if has(flags, "--json") {
-                print_json(&json!(actions));
+                answered(json!(actions));
             } else if actions.is_empty() {
                 println!("Nothing done on {n} yet.");
             } else {
@@ -1804,7 +1784,7 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
                 })
                 .collect();
             if has(rest, "--json") {
-                print_json(&json!(all));
+                answered(json!(all));
             } else {
                 for v in &all {
                     println!("{}", stats_text(v));
@@ -1812,53 +1792,17 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
             }
             Ok(())
         }
-        "look" => screen().and_then(|s| {
-            let window = window_arg(rest)?;
-            let pointer = !has(rest, "--no-pointer");
-            let take = |out: PathBuf| -> Result<PathBuf, String> {
-                match option(rest, "--crop") {
-                    None => s.picture(&out, window, pointer, ImageFormat::Png)?,
-                    Some(crop) => {
-                        let n: Vec<f64> = crop.split(',').map(|v| v.trim().parse::<f64>()).collect::<Result<_, _>>().map_err(|_| "--crop is X,Y,W,H")?;
-                        let [x, y, w, h] = n[..] else { return Err("--crop is X,Y,W,H".into()) };
-                        crop_picture(&s, &out, window, pointer, (x, y, w, h))?;
-                    }
-                }
-                Ok(out)
-            };
-            let out = match positionals(rest).get(1) {
-                Some(out) => take(std::path::absolute(PathBuf::from(out)).map_err(|e| e.to_string())?)?,
-                None => screens::with_history_picture(&s.name, Some(&s), || take(picture_path(&s.name, "look")?))?,
-            };
-            // (The path alone, or with --json as JSON, `{"path": …}`, as
-            // the commands that answer JSON have it: an agent took one for
-            // the other, 2026-11-24.)
-            if has(rest, "--json") {
-                println!("{}", json!({ "path": out.display().to_string() }));
-            } else {
-                println!("{}", out.display());
-            }
-            Ok(())
-        }),
         "windows" => screen().and_then(|s| {
             println!("{}", serde_json::to_string_pretty(&json!(s.windows()?)).unwrap_or_default());
             Ok(())
         }),
         "tree" => screen().and_then(|s| {
             let only = window_arg(rest)?;
-            let mut trees = trees(&s, only)?;
+            let trees = trees(&s, only)?;
             let filter = Filter::from_args(rest)?;
             if has(rest, "--json") {
-                for t in &mut trees {
-                    let c = t.content;
-                    let mut depth: std::collections::HashMap<u64, usize> = std::collections::HashMap::new();
-                    t.nodes.retain(|n| {
-                        let d = n.parent.and_then(|p| depth.get(&p)).map_or(0, |d| d + 1);
-                        depth.insert(n.id, d);
-                        filter.keeps(n, d, c, &t.popups)
-                    });
-                }
-                println!("{}", serde_json::to_string_pretty(&trees).unwrap_or_default());
+                let shown: Vec<_> = trees.into_iter().map(|t| t.listed(&filter)).collect();
+                println!("{}", serde_json::to_string_pretty(&shown).unwrap_or_default());
             } else {
                 print!("{}", outline(&trees, &filter));
             }
@@ -1883,7 +1827,7 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
             let w = app_window(&s, target)?;
             if invoke_in(&w, target.is_some(), &command)? {
                 if !quick {
-                    print_json(&json!({ "invoked": commands::page_key(&command).unwrap_or(&command), "after": afterwards(&s, false, None) }));
+                    answered(json!({ "invoked": commands::page_key(&command).unwrap_or(&command), "after": afterwards(&s, false, None) }));
                 }
                 return Ok(());
             }
@@ -1894,8 +1838,18 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
             let entries = menus_of(&w, target.is_some())?.map(|m| m.entries).unwrap_or_default();
             // Its label (or its command but for case), the one item so
             // named: that item, chosen. (Agents write what the menu says.)
-            let named: Vec<&commands::Entry> = entries.iter().filter(|e| e.command != command && (find::plain(&e.label) == find::plain(&command) || find::plain(&e.command) == find::plain(&command))).collect();
-            if let [e] = named[..]
+            let plain = find::plain(&command);
+            let named: Vec<&commands::Entry> = entries.iter().filter(|e| e.command != command && (find::plain(&e.label) == plain || find::plain(&e.command) == plain)).collect();
+            let exact = entries.iter().find(|e| e.command == command);
+            if exact.is_none() && named.len() > 1 {
+                let choices = named.iter().take(8).map(|e| {
+                    let path = e.path.iter().chain([&e.label]).map(String::as_str).collect::<Vec<_>>().join(" ▸ ");
+                    let state = if e.enabled { "" } else { " (disabled)" };
+                    format!("{path} ({:?}){state}", e.command)
+                }).collect::<Vec<_>>().join("\n");
+                return Err(format!("{} menu items match {command:?}. Use the command from `menus` to choose one.\n{choices}", named.len()));
+            }
+            if exact.is_none() && let [e] = named[..]
                 && e.enabled
                 && invoke_in(&w, target.is_some(), &e.command)?
             {
@@ -1903,10 +1857,10 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
                 if !quick {
                     v["after"] = json!(afterwards(&s, false, None));
                 }
-                print_json(&v);
+                answered(v);
                 return Ok(());
             }
-            if let Some(e) = entries.iter().find(|e| e.command == command).or(named.first().copied()) {
+            if let Some(e) = exact.or(named.first().copied()) {
                 return Err(format!("{} ▸ {} ({:?}) is off now: it can't be chosen as things are", e.path.join(" ▸ "), e.label, e.command));
             }
             let mut like: Vec<&commands::Entry> = entries.iter().filter(|e| e.enabled).collect();
@@ -1967,7 +1921,7 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
                 Some(q) => {
                     let f = find::find(&s, &q)?;
                     if web_action(&s, &q, rest, &f, "click", "")? {
-                        print_json(&json!({ "matched": f, "after": afterwards(&s, quick, None) }));
+                        answered(json!({ "matched": f, "after": afterwards(&s, quick, None) }));
                         return Ok(());
                     }
                     // (With no place to click, what a click on it does,
@@ -1983,25 +1937,31 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
                         if !invoke_in(&w, q.window.is_some(), &command)? {
                             return Err(format!("the {} {:?} has no place to click, and {} didn't do {command:?}", f.role, f.name.as_deref().unwrap_or(""), w.app_id));
                         }
-                        print_json(&json!({ "invoked": command, "matched": f, "after": afterwards(&s, quick, None) }));
+                        answered(json!({ "invoked": command, "matched": f, "after": afterwards(&s, quick, None) }));
                         return Ok(());
                     }
                     let f = into_view(&s, &q, f)?;
                     (f.center.0 as f64, f.center.1 as f64, Some(f))
                 }
                 None => {
-                    let (x, y) = point(rest, "click")?;
+                    let (x, y) = screen_point(&s, rest, "click")?;
                     (x, y, None)
                 }
             };
-            s.input(screens::click(x, y, button(rest), if has(rest, "--double") { 2 } else { 1 }))?;
-            print_json(&json!({ "clicked": [x, y], "matched": matched, "after": afterwards(&s, quick, None) }));
+            let count = if has(rest, "--double") { 2 } else { 1 };
+            let events = match &matched {
+                Some(target) => click_target(target, button(rest), count),
+                None => screens::click(x, y, button(rest), count),
+            };
+            s.input(events)?;
+            answered(json!({ "clicked": [x, y], "matched": matched, "after": afterwards(&s, quick, None) }));
             Ok(())
         })(),
         "move" => (|| {
-            let (x, y) = point(rest, "move")?;
-            input(vec![SyntheticEvent::Move { x, y }])?;
-            tell_after(&screen()?, quick)
+            let s = screen()?;
+            let (x, y) = screen_point(&s, rest, "move")?;
+            s.input(vec![SyntheticEvent::Move { x, y }])?;
+            tell_after(&s, quick)
         })(),
         "down" => (|| {
             let (x, y) = point(rest, "down")?;
@@ -2053,11 +2013,18 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
             let chords = rest.get(1..).filter(|c| !c.is_empty()).ok_or("key needs a chord, such as Cmd+S")?;
             let mut events = Vec::new();
             for c in chords {
-                events.extend(screens::chord(&screens::parse_chord(c)?));
+                let chord = screens::parse_chord(c).map_err(|why| {
+                    if !c.is_ascii() && why.starts_with("unknown key ") {
+                        format!("The screen uses US key names and has no key for {c:?}. For a menu shortcut, use `menus NAME` to find its command and `invoke NAME COMMAND` to choose it.")
+                    } else {
+                        why
+                    }
+                })?;
+                events.extend(screens::chord(&chord));
             }
             let s = screen()?;
             s.input(events)?;
-            print_json(&json!({ "after": afterwards(&s, quick, None) }));
+            answered(json!({ "after": afterwards(&s, quick, None) }));
             Ok(())
         })(),
         "type" => (|| {
@@ -2073,13 +2040,13 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
                     return Err("type --stdin was given nothing to type".into());
                 }
                 s.type_text(text).map_err(|_| "The screen stopped taking standard input text.".to_owned())?;
-                print_json(&json!({ "typed": text.chars().count(), "from": "stdin" }));
+                answered(json!({ "typed": text.chars().count(), "from": "stdin" }));
                 return Ok(());
             }
             s.type_text(&rest.get(1..).filter(|t| !t.is_empty()).ok_or("type needs text")?.join(" "))?;
             let after = afterwards(&s, quick, None);
             warn_if_not_text(&after.focus);
-            print_json(&json!({ "after": after }));
+            answered(json!({ "after": after }));
             Ok(())
         })(),
         "set" => (|| {
@@ -2088,7 +2055,7 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
             let text = positionals(rest).get(1).cloned().ok_or("set needs the text to put in the field")?;
             let f = find::find(&s, &q)?;
             if web_action(&s, &q, rest, &f, "set", &text)? {
-                print_json(&json!({ "field": f, "after": afterwards(&s, quick, None) }));
+                answered(json!({ "field": f, "after": afterwards(&s, quick, None) }));
                 return Ok(());
             }
             let f = into_view(&s, &q, f)?;
@@ -2097,7 +2064,7 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
             let into = |s: &screens::Screen| find::after(s).focused.is_some_and(|now| find::focus_in(&now, &f));
             let mut focused = false;
             for _ in 0..2 {
-                s.input(screens::click(f.center.0 as f64, f.center.1 as f64, screens::LEFT, 1))?;
+                s.input(click_target(&f, screens::LEFT, 1))?;
                 focused = into(&s);
                 if focused {
                     break;
@@ -2117,16 +2084,16 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
             // an agent's report, 2026-11-24. Once more as `type` does, a
             // click and the keys alone, which worked there; then said.)
             if let Some(why) = set_not_kept(&f, &text, after.focus.focused.as_ref()) {
-                s.input(screens::click(f.center.0 as f64, f.center.1 as f64, screens::LEFT, 1))?;
+                s.input(click_target(&f, screens::LEFT, 1))?;
                 s.type_text(&text)?;
                 let again = afterwards(&s, quick, None);
                 if set_not_kept(&f, &text, again.focus.focused.as_ref()).is_some() {
                     return Err(why);
                 }
-                print_json(&json!({ "field": f, "after": again, "typed_again": true }));
+                answered(json!({ "field": f, "after": again, "typed_again": true }));
                 return Ok(());
             }
-            print_json(&json!({ "field": f, "after": after }));
+            answered(json!({ "field": f, "after": after }));
             Ok(())
         })(),
         "select" => (|| {
@@ -2137,7 +2104,7 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
             if web_target(&field) {
                 let value = find::option_meant(&field.options, &item).map_err(|e| e.to_string())?;
                 web_action(&s, &q, rest, &field, "select", value)?;
-                print_json(&json!({ "field": field, "after": afterwards(&s, quick, None) }));
+                answered(json!({ "field": field, "after": afterwards(&s, quick, None) }));
                 return Ok(());
             }
             let field = into_view(&s, &q, field)?;
@@ -2159,7 +2126,7 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
                     // more, then said, nothing typed.)
                     let mut reach = false;
                     for _ in 0..2 {
-                        s.input(screens::click(field.center.0 as f64, field.center.1 as f64, screens::LEFT, 1))?;
+                        s.input(click_target(&field, screens::LEFT, 1))?;
                         std::thread::sleep(Duration::from_millis(250));
                         if keys_reach(&field, find::after(&s).focused.as_ref()) {
                             reach = true;
@@ -2182,7 +2149,7 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
                     s.input(screens::chord(&screens::parse_chord("Esc")?))?;
                     return Err(format!("chose {want:?}, but the {} says {says:?}", field.role));
                 }
-                print_json(&json!({ "field": field, "chose": want, "after": after }));
+                answered(json!({ "field": field, "chose": want, "after": after }));
                 return Ok(());
             }
             // (What shows of a menu's kind before it opens: a menu bar's
@@ -2192,7 +2159,7 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
                 ITEMS.iter().flat_map(|role| find::matches(trees, &find::Query { role: Some((*role).into()), ..Default::default() })).filter_map(|f| f.name).collect()
             };
             let before = items_in(&trees(&s, None)?).len();
-            s.input(screens::click(field.center.0 as f64, field.center.1 as f64, screens::LEFT, 1))?;
+            s.input(click_target(&field, screens::LEFT, 1))?;
             // Its menu opens in a frame or two; then choose the item: a
             // menu's item, or (a page's own dropdown) an option of a list.
             // A menu that has opened without the item says so at once; one
@@ -2219,8 +2186,8 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
             if !in_view(&s, &chosen) {
                 return Err(format!("the menu item {item:?} has no visible point to click"));
             }
-            s.input(screens::click(chosen.center.0 as f64, chosen.center.1 as f64, screens::LEFT, 1))?;
-            print_json(&json!({ "field": field, "chose": chosen, "after": afterwards(&s, quick, None) }));
+            s.input(click_target(&chosen, screens::LEFT, 1))?;
+            answered(json!({ "field": field, "chose": chosen, "after": afterwards(&s, quick, None) }));
             Ok(())
         })(),
         "wait" => (|| {
@@ -2236,7 +2203,7 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
                     }
                     std::thread::sleep(Duration::from_millis(250));
                 }
-                print_json(&json!({ "free": true }));
+                answered(json!({ "free": true }));
                 return Ok(());
             }
             let ms = option(rest, "--timeout").map(|t| t.parse::<u64>().map_err(|_| "--timeout is milliseconds")).transpose()?.unwrap_or(10_000);
@@ -2246,7 +2213,7 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
             }
             if let Some(q) = find::Query::from_args(rest)? {
                 let found = find::wait_for(&s, &q, has(rest, "--gone"), timeout)?;
-                print_json(&json!({ "found": found }));
+                answered(json!({ "found": found }));
             } else if !has(rest, "--idle") {
                 return Err("wait for what? --idle, --free, --name, --role, --match or --text (with --gone, until it goes)".into());
             }
@@ -2273,7 +2240,7 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
             if let Some(f) = find::pick(find::matches(&trees(&s, q.window)?, &q), q.index)
                 && web_action(&s, &q, rest, &f, "scroll", "")?
             {
-                print_json(&json!({ "found": f, "after": afterwards(&s, quick, None) }));
+                answered(json!({ "found": f, "after": afterwards(&s, quick, None) }));
                 return Ok(());
             }
             let f = scroll_to(&s, &q, at, None)?;
@@ -2281,7 +2248,7 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
             if !quick {
                 v["after"] = json!(afterwards(&s, false, None));
             }
-            print_json(&v);
+            answered(v);
             Ok(())
         })(),
         "focus" | "close" | "minimize" | "zoom" | "maximize" => (|| {
@@ -2295,7 +2262,7 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
                 _ => Request::ToggleZoom { id },
             };
             ok(s.request(&request)?)?;
-            print_json(&json!({ "window": id, "after": afterwards(&s, quick, None) }));
+            answered(json!({ "window": id, "after": afterwards(&s, quick, None) }));
             Ok(())
         })(),
         "resize" | "place" => (|| {
@@ -2332,15 +2299,63 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
             if let Some(after) = after {
                 v["after"] = json!(after);
             }
-            print_json(&v);
+            answered(v);
             Ok(())
         })(),
         other => Err(format!("unknown command {other:?}\n{USAGE}")),
     })
 }
 
-/// The arguments that aren't flags (nor flags' values).
+/// `look` accepts a Unix path even when its bytes aren't UTF-8. Take the
+/// path out before interpreting the screen name and flags as text.
+fn look(mut args: Vec<std::ffi::OsString>) -> Result<(), String> {
+    use std::io::Write as _;
+    use std::os::unix::ffi::OsStrExt as _;
+
+    let output_index = positional_indices(&args).nth(1);
+    let output = output_index.map(|index| PathBuf::from(args.remove(index)));
+    let args = text_arguments(args)?;
+    let s = screens::get(args.first().ok_or("look needs a screen's name")?)?;
+    let window = window_arg(&args)?;
+    let pointer = !has(&args, "--no-pointer");
+    let json = has(&args, "--json");
+    let take = |out: PathBuf| -> Result<PathBuf, String> {
+        if json {
+            json_path(&out)?;
+        }
+        match option(&args, "--crop") {
+            None => s.picture(&out, window, pointer, ImageFormat::Png)?,
+            Some(crop) => {
+                let n: Vec<f64> = crop.split(',').map(|v| v.trim().parse::<f64>()).collect::<Result<_, _>>().map_err(|_| "--crop is X,Y,W,H")?;
+                let [x, y, w, h] = n[..] else { return Err("--crop is X,Y,W,H".into()) };
+                crop_picture(&s, &out, window, pointer, (x, y, w, h))?;
+            }
+        }
+        Ok(out)
+    };
+    let out = match output {
+        Some(out) => take(std::path::absolute(out).map_err(|e| e.to_string())?)?,
+        None => screens::with_history_picture(&s.name, Some(&s), || take(picture_path(&s.name, "look")?))?,
+    };
+    let mut stdout = std::io::stdout().lock();
+    if json { writeln!(stdout, "{}", json!({ "path": out })) } else { stdout.write_all(out.as_os_str().as_bytes()).and_then(|()| writeln!(stdout)) }
+        .map_err(|e| format!("couldn't write picture path: {e}"))
+}
+
+fn json_path(path: &std::path::Path) -> Result<&str, String> {
+    path.to_str().ok_or_else(|| "a JSON reply needs a UTF-8 output path".into())
+}
+
+fn text_arguments(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Vec<String>, String> {
+    args.into_iter().map(|arg| arg.into_string().map_err(|_| "this argument must be UTF-8".to_owned())).collect()
+}
+
+/// The arguments that aren't flags or their values.
 fn positionals(args: &[String]) -> Vec<String> {
+    positional_indices(args).map(|index| args[index].clone()).collect()
+}
+
+fn positional_indices<T: AsRef<std::ffi::OsStr>>(args: &[T]) -> impl Iterator<Item = usize> {
     const VALUED: [&str; 17] = [
         "--at",
         "--name",
@@ -2360,23 +2375,18 @@ fn positionals(args: &[String]) -> Vec<String> {
         "--dx",
         "--dy",
     ];
-    let mut out = Vec::new();
     let mut skip = false;
-    for a in args {
+    args.iter().enumerate().filter_map(move |(index, arg)| {
+        let arg = arg.as_ref();
         if skip {
             skip = false;
-        } else if VALUED.contains(&a.as_str()) {
+        } else if arg.to_str().is_some_and(|text| VALUED.contains(&text)) {
             skip = true;
-        } else if !a.starts_with("--") || a.parse::<f64>().is_ok() {
-            out.push(a.clone());
+        } else if !arg.as_encoded_bytes().starts_with(b"--") {
+            return Some(index);
         }
-    }
-    out
-}
-
-fn print_json(v: &serde_json::Value) {
-    write_json_reply(v).expect("couldn't write screen reply");
-    answered(v.clone());
+        None
+    })
 }
 
 fn write_json_reply(v: &serde_json::Value) -> std::io::Result<()> {
@@ -2539,6 +2549,18 @@ fn click_command(f: &find::Found) -> Option<String> {
     f.command.as_ref().filter(|_| !f.offscreen && f.covered.is_none() && (f.width == 0.0 || f.height == 0.0)).cloned()
 }
 
+/// A panel or another window may cover the point after the tree was
+/// read. Have app_server check the recipient when it sends each press.
+fn click_target(target: &find::Found, button: u32, count: u32) -> Vec<SyntheticEvent> {
+    let mut events = screens::click(target.center.0.into(), target.center.1.into(), button, count);
+    for event in &mut events {
+        if let SyntheticEvent::Button { button, pressed } = *event {
+            *event = SyntheticEvent::ButtonOn { window: target.window, button, pressed };
+        }
+    }
+    events
+}
+
 /// Scroll under `at` or over the target window. A named press already
 /// has its target. An explicit scroll-to can also search a list whose
 /// rows only appear as it moves.
@@ -2697,6 +2719,14 @@ fn pair(a: &str) -> Option<(f64, f64)> {
     Some((x.trim().parse().ok()?, y.trim().parse().ok()?))
 }
 
+fn screen_point(screen: &screens::Screen, rest: &[String], what: &str) -> Result<(f64, f64), String> {
+    let (x, y) = point(rest, what)?;
+    if !(0.0..f64::from(screen.width)).contains(&x) || !(0.0..f64::from(screen.height)).contains(&y) {
+        return Err(format!("{what} at {x},{y} is outside screen {} ({}×{} logical points)", screen.name, screen.width, screen.height));
+    }
+    Ok((x, y))
+}
+
 /// Where, as agents write it: `X Y`, `X,Y` or `--at X,Y` (the screen's
 /// logical points).
 fn point(rest: &[String], what: &str) -> Result<(f64, f64), String> {
@@ -2850,7 +2880,7 @@ fn app_window(s: &screens::Screen, id: Option<u64>) -> Result<WindowInfo, String
 
 /// One window's tree, its nodes placed on the screen.
 #[derive(Serialize)]
-struct ScreenTree {
+struct ScreenTree<Node = commands::UiNode> {
     window: u64,
     app_id: String,
     title: String,
@@ -2858,7 +2888,7 @@ struct ScreenTree {
     /// Where its content is on the screen.
     content: Frame,
     /// In tree order, a node's children after it; x and y are the screen's.
-    nodes: Vec<commands::UiNode>,
+    nodes: Vec<Node>,
     /// Where its open menus and dropdowns are (their items are in
     /// `nodes`, under a `Menu` each).
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -2875,6 +2905,107 @@ struct Popup {
     frame: Frame,
 }
 
+/// GTK 4 can include the shadow in the menu size and give its panel
+/// and rows the same origin. A popover below its button has the arrow
+/// above the panel. Its border and the padding around the rows can
+/// both be measured from their widths.
+fn place_button_popover(nodes: &mut [commands::UiNode], popup: Frame) {
+    let mut menus = nodes.iter().enumerate().filter(|(_, n)| matches!(n.role.as_str(), "Menu" | "PopupMenu"));
+    let Some((at, root)) = menus.next() else { return };
+    if menus.next().is_some() || root.role != "Menu" || root.offscreen {
+        return;
+    }
+    let (x, y, w, h) = (popup.x as f32, popup.y as f32, popup.width as f32, popup.height as f32);
+    let Some(button) = nodes[..at].iter().find(|n| Some(n.id) == root.parent) else { return };
+    let center = button.x + button.width / 2.;
+    if button.role != "Button" || button.offscreen || button.y + button.height > y || !(x..x + w).contains(&center) {
+        return;
+    }
+    let shadow = root.width - w;
+    if shadow <= 0. || root.height - h != shadow || root.x > x || root.y > y || root.x + root.width < x + w || root.y + root.height < y + h {
+        return;
+    }
+    let [menu, group, panel, rest @ ..] = &mut nodes[at..] else { return };
+    if group.parent != Some(menu.id)
+        || group.role != "Group"
+        || panel.parent != Some(group.id)
+        || panel.role != "TabPanel"
+        || (group.x, group.y, group.width, group.height) != (panel.x, panel.y, panel.width, panel.height)
+        || panel.x - menu.x != shadow / 2.
+    {
+        return;
+    }
+    let count = rest.iter().take_while(|n| n.parent == Some(panel.id)).count();
+    let (rows, after) = rest.split_at_mut(count);
+    // A nested row would leave part of the menu at the old position.
+    if after.first().is_some_and(|n| rows.iter().any(|r| n.parent == Some(r.id)) || n.parent == Some(menu.id) || n.parent == Some(group.id)) {
+        return;
+    }
+    let [first, .., last] = &*rows else { return };
+    let border = (w - panel.width) / 2.;
+    let padding = (panel.width - first.width) / 2.;
+    if border < 0.
+        || h - panel.height <= 2. * border
+        || padding <= 0.
+        || first.y != panel.y
+        || panel.height - (last.y + last.height - first.y) != 2. * padding
+        || !first.role.starts_with("MenuItem")
+        || !last.role.starts_with("MenuItem")
+        || rows.iter().any(|r| r.x != panel.x || r.width > first.width || r.offscreen)
+    {
+        return;
+    }
+    (menu.x, menu.y, menu.width, menu.height) = (x, y, w, h);
+    (group.x, group.y) = (x + border, y + h - border - group.height);
+    let dx = group.x + padding - panel.x;
+    let dy = group.y + padding - panel.y;
+    (panel.x, panel.y) = (group.x, group.y);
+    for row in rows {
+        row.x += dx;
+        row.y += dy;
+    }
+}
+
+/// An app can put an open menu in the window's AT-SPI tree, between ordinary
+/// controls. Keep the menu's descendants together in their own viewport.
+fn embedded_menus(nodes: &mut Vec<commands::UiNode>, popups: &[Frame], menus: &[Option<commands::WindowTree>]) -> Vec<Vec<commands::UiNode>> {
+    if let ([popup], [None]) = (popups, menus) {
+        place_button_popover(nodes, *popup);
+    }
+    let mut owners = std::collections::HashMap::new();
+    let fits = |p: &Frame, n: &commands::UiNode| {
+        !n.offscreen
+            && n.parent.is_some()
+            && matches!(n.role.as_str(), "Menu" | "PopupMenu")
+            && (p.x as f32 - n.x).abs() <= 1.
+            && (p.y as f32 - n.y).abs() <= 1.
+            && (p.width as f32 - n.width).abs() <= 1.
+            && (p.height as f32 - n.height).abs() <= 1.
+    };
+    for (i, p) in popups.iter().enumerate().filter(|(i, _)| menus[*i].is_none()) {
+        let mut possible = nodes.iter().filter(|n| fits(p, n));
+        let Some(root) = possible.next() else { continue };
+        // Neither the menu nor the popup may have a second match.
+        if possible.next().is_none() && !popups.iter().enumerate().any(|(j, other)| i != j && menus[j].is_none() && fits(other, root)) {
+            owners.insert(root.id, i);
+        }
+    }
+    if owners.is_empty() {
+        return Vec::new();
+    }
+    let mut groups = vec![Vec::new(); popups.len()];
+    for node in std::mem::take(nodes) {
+        // A submenu has its own position, even inside another popup.
+        let Some(&i) = owners.get(&node.id).or_else(|| node.parent.and_then(|id| owners.get(&id))) else {
+            nodes.push(node);
+            continue;
+        };
+        owners.insert(node.id, i);
+        groups[i].push(node);
+    }
+    groups
+}
+
 /// A window's open menus and dropdowns, put under it. A program gives a
 /// popup's tree as a window's of its own (a menu's with no title, a
 /// submenu's titled by its item), and app_server lists a popup with its
@@ -2887,6 +3018,9 @@ struct Popup {
 /// couldn't be clicked by name, as the skill says they can.) The popups
 /// taken, in order.
 fn with_popups(nodes: &mut Vec<commands::UiNode>, popups: &[Frame], rest: &mut Vec<commands::WindowTree>, windows: &[String]) -> Vec<Popup> {
+    if popups.is_empty() {
+        return Vec::new();
+    }
     let root = nodes.first().map(|n| n.id);
     // Reserve all exact matches first. Rounding a menu by one point
     // must not give it the tree of the next menu.
@@ -2913,13 +3047,22 @@ fn with_popups(nodes: &mut Vec<commands::UiNode>, popups: &[Frame], rest: &mut V
             menus[i] = Some(rest.remove(index));
         }
     }
+    let mut next_id = nodes.iter().map(|n| n.id).max().map_or(0, |m| m + 1);
+    let mut embedded = embedded_menus(nodes, popups, &menus);
     let mut shown = Vec::new();
-    for (p, menu) in popups.iter().zip(menus) {
-        let Some(menu) = menu else { continue };
-        let after = nodes.iter().map(|n| n.id).max().map_or(0, |m| m + 1);
+    for (i, (p, menu)) in popups.iter().zip(menus).enumerate() {
+        let Some(menu) = menu else {
+            if let Some(group) = embedded.get_mut(i).filter(|g| !g.is_empty()) {
+                shown.push(Popup { first: nodes.len(), frame: *p });
+                nodes.append(group);
+            }
+            continue;
+        };
+        let after = next_id;
         shown.push(Popup { first: nodes.len(), frame: *p });
         for mut n in menu.nodes {
             n.id += after;
+            next_id = next_id.max(n.id + 1);
             n.x += p.x as f32;
             n.y += p.y as f32;
             match n.parent {
@@ -2935,8 +3078,22 @@ fn with_popups(nodes: &mut Vec<commands::UiNode>, popups: &[Frame], rest: &mut V
     shown
 }
 
-/// What the windows on `s` (or just window `only`) show. Windows of apps
-/// not built on the kit, or minimized, have none.
+fn app_trees(pid: u32, focus_only: bool) -> Vec<commands::WindowTree> {
+    let reply = if focus_only { commands::focus_tree(pid).or_else(|| atspi::focused_trees(pid)) } else { commands::tree(pid).filter(|t| !t.is_empty()).or_else(|| atspi::trees(pid)) };
+    // A layer such as Deskbar has no window in the compositor's list.
+    reply.unwrap_or_default().into_iter().filter(|t| t.layer.is_none()).collect()
+}
+
+/// Read one program against the same window list that supplied the
+/// keyboard focus. An open menu needs its ancestors and popup geometry.
+fn focused_trees(all: &[WindowInfo], window: &WindowInfo) -> Option<Vec<ScreenTree>> {
+    window.content?;
+    let pid = u32::try_from(window.pid?).ok()?;
+    let mut answer = [(pid, app_trees(pid, window.popups.is_empty()))];
+    place_trees(all, &mut answer, Some(window.id)).ok()
+}
+
+/// What the windows on `s` (or just window `only`) show.
 fn trees(s: &screens::Screen, only: Option<u64>) -> Result<Vec<ScreenTree>, String> {
     let all: Vec<WindowInfo> = s.windows()?;
     if let Some(id) = only.filter(|id| !all.iter().any(|w| w.id == *id)) {
@@ -2947,12 +3104,14 @@ fn trees(s: &screens::Screen, only: Option<u64>) -> Result<Vec<ScreenTree>, Stri
     let mut pids: Vec<u32> = all.iter().filter(|w| w.content.is_some() && only.is_none_or(|id| w.id == id)).filter_map(|w| w.pid.map(|p| p as u32)).collect();
     pids.sort_unstable();
     pids.dedup();
-    // A program not on Olo's kit: its tree over AT-SPI (GTK, Qt).
-    let asked: Vec<_> = pids.iter().map(|&pid| (pid, std::thread::spawn(move || commands::tree(pid).filter(|t| !t.is_empty()).or_else(|| atspi::trees(pid))))).collect();
-    // Windows only: Deskbar and other layer surfaces have no window here.
-    let mut answers: Vec<(u32, Vec<commands::WindowTree>)> =
-        asked.into_iter().map(|(pid, t)| (pid, t.join().ok().flatten().unwrap_or_default().into_iter().filter(|t| t.layer.is_none()).collect())).collect();
-    let taken = take_trees(&all, &mut answers, only)?;
+    let asked: Vec<_> = pids.iter().map(|&pid| (pid, std::thread::spawn(move || app_trees(pid, false)))).collect();
+    let mut answers: Vec<_> = asked.into_iter().map(|(pid, t)| (pid, t.join().unwrap_or_default())).collect();
+    place_trees(&all, &mut answers, only)
+}
+
+/// Combine the window server's listing with each application's reply.
+fn place_trees(all: &[WindowInfo], answers: &mut [(u32, Vec<commands::WindowTree>)], only: Option<u64>) -> Result<Vec<ScreenTree>, String> {
+    let taken = take_trees(all, answers, only)?;
     // (A popup's tree is never one titled as a window of its app's that
     // took no tree: only those, not every window's on the screen; a
     // submenu "Tools" was dropped for another program's window "Tools":
@@ -2965,12 +3124,13 @@ fn trees(s: &screens::Screen, only: Option<u64>) -> Result<Vec<ScreenTree>, Stri
     for (w, content, tree) in taken.into_iter().filter(|(w, ..)| only.is_none_or(|id| w.id == id)) {
         let titles = unresolved(w.pid);
         let Some((_, mine)) = answers.iter_mut().find(|(p, _)| Some(*p as i32) == w.pid) else { continue };
+        let origin = tree_frame(w, &tree).unwrap_or(content);
         let mut nodes: Vec<commands::UiNode> = tree
             .nodes
             .into_iter()
             .map(|mut n| {
-                n.x += content.x as f32;
-                n.y += content.y as f32;
+                n.x += origin.x as f32;
+                n.y += origin.y as f32;
                 n
             })
             .collect();
@@ -3036,6 +3196,18 @@ enum TreeMatch {
     None,
 }
 
+/// GTK 3 can include its shadow in window-relative coordinates. Use the
+/// surface origin only when the accessible frame has that exact size.
+fn tree_frame(w: &WindowInfo, tree: &commands::WindowTree) -> Option<Frame> {
+    let surface = w.surface_frame?;
+    (tree.surface.is_none()
+        && (tree.title.is_empty() || tree.title == w.title || w.title.is_empty())
+        && tree.nodes.first().is_some_and(|n| matches!(n.role.as_str(), "Window" | "Dialog"))
+        && tree.width as i32 == surface.width
+        && tree.height as i32 == surface.height)
+        .then_some(surface)
+}
+
 /// How many ways a tree is found ([`tree_by`]), strongest first.
 const WAYS: usize = 5;
 
@@ -3054,9 +3226,9 @@ fn tree_by(w: &WindowInfo, content: Frame, mine: &[commands::WindowTree], siblin
     if way == 0 {
         return mine.iter().position(|t| t.surface.is_some() && t.surface == w.surface).map_or(TreeMatch::None, TreeMatch::Exact);
     }
-    let sized = |t: &commands::WindowTree| t.width as i32 == content.width && t.height as i32 == content.height;
+    let fits = |t: &commands::WindowTree, o: &WindowInfo, c: Frame| (t.width as i32 == c.width && t.height as i32 == c.height) || tree_frame(o, t).is_some();
+    let sized = |t: &commands::WindowTree| fits(t, w, content);
     let may_be = |t: &commands::WindowTree| t.surface.is_none() || w.surface.is_none() || t.surface == w.surface;
-    let same_size = |o: &WindowInfo| o.content.is_some_and(|c| c.width == content.width && c.height == content.height);
     let others = |like: &dyn Fn(&WindowInfo) -> bool| siblings.iter().any(|o| o.id != w.id && like(o));
     let matches = |t: &commands::WindowTree| match way {
         1 => t.title == w.title && sized(t),
@@ -3067,6 +3239,7 @@ fn tree_by(w: &WindowInfo, content: Frame, mine: &[commands::WindowTree], siblin
     let found: Vec<usize> = mine.iter().enumerate().filter(|(_, t)| may_be(t) && matches(t)).map(|(i, _)| i).collect();
     let Some(&at) = found.first() else { return TreeMatch::None };
     let t = &mine[at];
+    let same_size = |o: &WindowInfo| o.content.is_some_and(|c| fits(t, o, c));
     let like_another = match way {
         1 => others(&|o| o.title == w.title && same_size(o)),
         2 => others(&|o| o.title == w.title),
@@ -3132,7 +3305,7 @@ impl Filter {
         }
         if let Some(t) = &self.contains {
             let t = t.to_lowercase();
-            if ![&n.name, &n.value].iter().any(|s| s.as_ref().is_some_and(|s| s.to_lowercase().contains(&t))) {
+            if ![&n.name, &n.value, &n.detail].iter().any(|s| s.as_ref().is_some_and(|s| s.to_lowercase().contains(&t))) {
                 return false;
             }
         }
@@ -3144,6 +3317,32 @@ impl Filter {
             Some(max) if s.chars().count() > max => format!("{}…", s.chars().take(max).collect::<String>()),
             _ => s.to_owned(),
         }
+    }
+}
+
+#[derive(Serialize)]
+struct ListedNode {
+    #[serde(flatten)]
+    node: commands::UiNode,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    index: Option<usize>,
+}
+
+impl ScreenTree {
+    fn listed(self, filter: &Filter) -> ScreenTree<ListedNode> {
+        let Self { window, app_id, title, focused, content, nodes, popups } = self;
+        let indices = filter.visible_only.then(|| find::indices(&nodes));
+        let mut depth = std::collections::HashMap::new();
+        let nodes = nodes
+            .into_iter()
+            .enumerate()
+            .filter_map(|(i, node)| {
+                let d = node.parent.and_then(|p| depth.get(&p)).map_or(0, |d| d + 1);
+                depth.insert(node.id, d);
+                filter.keeps(&node, d, content, &popups).then(|| ListedNode { node, index: indices.as_ref().and_then(|all| all[i]) })
+            })
+            .collect();
+        ScreenTree { window, app_id, title, focused, content, nodes, popups }
     }
 }
 
@@ -3159,10 +3358,11 @@ fn outline(trees: &[ScreenTree], filter: &Filter) -> String {
         // A table's rows are reported each once, by name and place; their
         // cells (and the unnamed area behind them) only with --cells.
         let mut in_row: Option<(f32, f32)> = None;
-        for n in &t.nodes {
+        let indices = filter.visible_only.then(|| find::indices(&t.nodes));
+        for (i, n) in t.nodes.iter().enumerate() {
             let d = n.parent.and_then(|p| depth.get(&p)).map_or(0, |d| d + 1);
             depth.insert(n.id, d);
-            let repeat = last.is_some_and(|l| l.role == n.role && l.name == n.name && l.value == n.value && l.x == n.x && l.y == n.y && l.width == n.width);
+            let repeat = last.is_some_and(|l| l.role == n.role && l.name == n.name && l.value == n.value && l.detail == n.detail && l.x == n.x && l.y == n.y && l.width == n.width);
             last = Some(n);
             if n.role == "Row" {
                 in_row = Some((n.y, n.y + n.height));
@@ -3191,6 +3391,11 @@ fn outline(trees: &[ScreenTree], filter: &Filter) -> String {
             }
             if let Some(value) = &n.value {
                 let _ = write!(o, " value={:?}", filter.cut(value));
+            }
+            if let Some(detail) = &n.detail
+                && Some(detail) != n.value.as_ref()
+            {
+                let _ = write!(o, " detail={:?}", filter.cut(detail));
             }
             // (What a dropdown offers, where its items aren't things of
             // their own: what `select` can choose.)
@@ -3222,6 +3427,9 @@ fn outline(trees: &[ScreenTree], filter: &Filter) -> String {
             }
             if let Some(over) = &n.covered {
                 let _ = write!(o, " under={:?}", filter.cut(over));
+            }
+            if let Some(index) = indices.as_ref().and_then(|all| all[i]) {
+                let _ = write!(o, " index={index}");
             }
             o.push('\n');
         }
@@ -3442,7 +3650,11 @@ fn main() {
     olo_crash::install();
     // A session or install from before the rename (Tabula) carries on.
     olo_xdg::legacy::adopt();
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut raw = std::env::args_os().skip(1).peekable();
+    if raw.peek().is_some_and(|arg| arg == "look") {
+        std::process::exit(look(raw.skip(1).collect()).map_or_else(fail, |()| 0));
+    }
+    let args = text_arguments(raw).unwrap_or_else(|error| std::process::exit(fail(error)));
     if let Some(code) = screen_fill::command(&args) {
         std::process::exit(code);
     }
@@ -3466,8 +3678,8 @@ fn main() {
         // (Re-executed by an upgrade, the same pid: what it said it
         // controlled before isn't so now.)
         screens::clear_controlled_by_me();
-        // Leave room for the window tab and tile margins in a horizontal third.
-        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Agent Screens", 1000.0, 640.0).min_size(380.0, 224.0).keep_size("main"), move |cx| viewer::Viewer::new(show, cx));
+        // Leave room for the frame and tab in both kinds of third.
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Agent Screens", 1000.0, 640.0).min_size(350.0, 224.0).keep_size("main"), move |cx| viewer::Viewer::new(show, cx));
         // What the workers and other starts say goes to the window.
         olo_kit::message_handler(app, move |message, _| {
             window.messenger().send(message);
@@ -3877,6 +4089,99 @@ mod tests {
         assert!(o.contains("Menu at 400,300 100x20") && o.contains("MenuItem \"Copy\" at 404,304"), "{o}");
     }
 
+    #[test]
+    fn a_shadowed_window_places_named_controls_inside_the_visible_frame() {
+        let content = Frame { x: 70, y: 90, width: 800, height: 647 };
+        let surface = Frame { x: 44, y: 67, width: 852, height: 699 };
+        let window: WindowInfo = serde_json::from_value(json!({
+            "id": 9, "title": "Workshop", "app_id": "test.workshop", "pid": 72, "workspace": 0,
+            "minimized": false, "focused": true, "content": content, "surface_frame": surface
+        }))
+        .unwrap();
+        let query = find::Query { role: Some("Cell".into()), name: Some("Notebook".into()), ..Default::default() };
+        for title in ["Workshop", ""] {
+            let tree = commands::WindowTree {
+                title: title.into(),
+                width: 852,
+                height: 699,
+                nodes: vec![
+                    commands::UiNode { id: 1, role: "Window".into(), width: 852., height: 699., ..Default::default() },
+                    commands::UiNode { id: 2, parent: Some(1), role: "Cell".into(), name: Some("Notebook".into()), x: 36., y: 63., width: 120., height: 22., ..Default::default() },
+                ],
+                ..Default::default()
+            };
+            let placed = place_trees(std::slice::from_ref(&window), &mut [(72, vec![tree])], Some(9)).unwrap();
+            let found = find::matches(&placed, &query);
+            assert_eq!(found.len(), 1, "title {title:?}");
+            assert_eq!(found[0].center, (140., 141.), "title {title:?}");
+            assert_eq!(found[0].view, content);
+        }
+    }
+
+    #[test]
+    fn a_menu_inside_the_accessibility_tree_can_extend_below_its_window() {
+        let content = Frame { x: 208, y: 126, width: 900, height: 480 };
+        let popup = Frame { x: 214, y: 148, width: 277, height: 487 };
+        let window: WindowInfo = serde_json::from_value(json!({
+            "id": 3, "title": "Notes", "app_id": "test.notes", "pid": 72, "workspace": 0,
+            "minimized": false, "focused": false, "content": content, "popups": [popup]
+        }))
+        .unwrap();
+        let node = |id, parent, role: &str, name: &str, x, y, width, height| commands::UiNode {
+            id,
+            parent,
+            role: role.into(),
+            name: Some(name.into()),
+            x,
+            y,
+            width,
+            height,
+            enabled: true,
+            ..Default::default()
+        };
+        // KWrite reports the menu and each item relative to the window.
+        // A control after the menu in tree order still belongs to the window.
+        let tree = commands::WindowTree {
+            title: "Notes".into(),
+            width: 900,
+            height: 480,
+            nodes: vec![
+                node(1, None, "Window", "Notes", 0., 0., 900., 480.),
+                node(2, Some(1), "MenuBar", "", 0., 0., 900., 22.),
+                node(3, Some(2), "MenuItem", "File", 6., 0., 28., 22.),
+                node(4, Some(3), "PopupMenu", "Notes", 6., 22., 277., 487.),
+                node(5, Some(4), "MenuItem", "Archive", 6., 484., 277., 25.),
+                node(6, Some(1), "Button", "Save", 52., 78., 80., 24.),
+                node(7, Some(2), "Menu", "Other", 340., 22., 277., 487.),
+            ],
+            ..Default::default()
+        };
+        let placed = place_trees(&[window], &mut [(72, vec![tree])], Some(3)).unwrap();
+        let visible = outline(&placed, &Filter { visible_only: true, ..Default::default() });
+        assert!(visible.contains("Archive"), "{visible}");
+        let found = |name: &str| find::matches(&placed, &find::Query { name: Some(name.into()), ..Default::default() }).remove(0);
+        let item = found("Archive");
+        assert_eq!((item.view, item.center, item.under_popup), (popup, (353., 623.), false));
+        let button = found("Save");
+        assert_eq!((button.view, button.center, button.under_popup), (content, (300., 216.), true));
+    }
+
+    #[test]
+    fn tree_can_find_a_projects_status_alongside_its_colour() {
+        let nodes = serde_json::from_value(json!([
+            {"id": 1, "role": "MenuItem", "name": "Cedar", "value": "Teal", "detail": "5 running", "x": 0, "y": 0, "width": 200, "height": 20, "enabled": true},
+            {"id": 2, "role": "MenuItem", "name": "Oak", "value": "Busy", "detail": "Busy", "x": 0, "y": 20, "width": 200, "height": 20, "enabled": true},
+            {"id": 3, "role": "MenuItem", "name": "Ash", "value": "Indigo", "x": 0, "y": 40, "width": 200, "height": 20, "enabled": true}
+        ]))
+        .unwrap();
+        let t = ScreenTree { window: 7, app_id: "olo.armada".into(), title: "Projects".into(), focused: true, content: Frame { x: 0, y: 0, width: 200, height: 60 }, nodes, popups: vec![] };
+        let o = outline(std::slice::from_ref(&t), &Filter { contains: Some("Running".into()), ..Default::default() });
+        assert!(o.contains(r#"MenuItem "Cedar" value="Teal" detail="5 running""#) && !o.contains("Oak"), "{o}");
+        let all = outline(&[t], &Filter::default());
+        assert_eq!(all.matches("Busy").count(), 1, "{all}");
+        assert!(all.contains(r#"MenuItem "Ash" value="Indigo""#), "{all}");
+    }
+
     /// A page's control under its sticky header: marked in `tree`'s line
     /// with what covers it, carried by what is found (so `click` scrolls it
     /// out first, a notch up under a header at the top, down under a
@@ -3987,7 +4292,14 @@ mod tests {
     #[test]
     fn a_command_for_no_screen_leaves_no_history() {
         let histories = own_folders().join("state/screens");
-        for refused in [&["stop", "never-was", "--expected-started=0"][..], &["stop", "never-was", "--expected-last-used"], &["click", "never-was", "5", "5"], &["stop", "never-was"]] {
+        for refused in [
+            &["stop", "never-was", "--expected-started=0"][..],
+            &["stop", "never-was", "--expected-last-used"],
+            &["click", "never-was", "5", "5"],
+            &["stop", "never-was"],
+            &["archive", "never-was"],
+            &["unarchive", "never-was"],
+        ] {
             assert!(cli(&args(refused)).is_some_and(|r| r.is_err()), "{refused:?}");
         }
         assert!(cli(&args(&["rename", "never-was", "Draft"])).is_some_and(|r| r.is_err()), "a name that names no screen, renamed");
@@ -4082,6 +4394,8 @@ mod tests {
             pid: None,
             started: None,
             launch_token: None,
+            local_history: None,
+            archive_directory: None,
             last_used: None,
             actions: None,
             controlled: false,
@@ -4133,6 +4447,8 @@ mod tests {
             pid: None,
             started: None,
             launch_token: None,
+            local_history: None,
+            archive_directory: None,
             last_used: None,
             actions: None,
             controlled: false,
@@ -4434,9 +4750,11 @@ mod tests {
 
     #[test]
     fn ownership_followup_direct_late_start_preserves_controller() {
+        use std::os::unix::ffi::OsStrExt as _;
         let scratch = crate::test_dir::new("direct-owner-start-");
         let rt_dir = scratch.path().join("olo-screens");
-        let state_root = scratch.path().join("state");
+        // XDG_STATE_HOME need not be UTF-8.
+        let state_root = scratch.path().join(std::ffi::OsStr::from_bytes(b"state-\xff")).join("olo/screens");
         std::fs::create_dir(&rt_dir).unwrap();
         std::fs::create_dir_all(state_root.join("qa")).unwrap();
         let child = OwnerFixtureChild::new(&rt_dir, "qa");
@@ -4708,6 +5026,208 @@ mod tests {
                 result.unwrap();
             }
         }
+    }
+
+    #[test]
+    fn a_quick_answer_can_read_the_focused_control_without_requesting_the_page() {
+        if private_cli_test("tests::a_quick_answer_can_read_the_focused_control_without_requesting_the_page") {
+            return;
+        }
+        let name = "focus";
+        let _child = live_cli_fixture(name);
+        let pid = std::process::id();
+        let _screen = CliFixtureServer::new(screens::dir().join(format!("{name}.sock")), move |line| {
+            assert!(matches!(serde_json::from_str::<Request>(line).unwrap(), Request::ListWindows));
+            json!({"type":"windows", "windows":[{"id":7,"app_id":"fixture","title":"Address book","pid":pid,
+                "surface":41,"workspace":0,"minimized":false,"focused":true,"kept":true,"content":{"x":100,"y":40,"width":320,"height":180}}]})
+        });
+        let (send, reads) = std::sync::mpsc::channel();
+        let path = PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR").unwrap()).join(format!("olo-menus-{pid}.sock"));
+        let _app = CliFixtureServer::new(path, move |line| {
+            let full = serde_json::from_str::<serde_json::Value>(line).unwrap()["tree"].as_bool().unwrap();
+            send.send(full).unwrap();
+            let mut nodes = vec![json!({"id":1,"role":"TextInput","name":"Email","x":10,"y":20,"width":80,"height":20,"enabled":true,"focused":true})];
+            if full {
+                nodes.push(json!({"id":2,"role":"Button","name":"Send","x":10,"y":60,"width":80,"height":20,"enabled":true}));
+            }
+            json!([{"title":"Address book","surface":41,"width":320,"height":180,"active":true,"nodes":nodes}])
+        });
+        let screen = screens::get(name).unwrap();
+        let field = afterwards(&screen, true, None).focus.focused.unwrap();
+        assert_eq!((field.window, field.name.as_deref(), field.center), (7, Some("Email"), (150., 70.)));
+        assert!(!reads.try_iter().any(|full| full), "quick focus requested every control");
+        assert_eq!(trees(&screen, Some(7)).unwrap()[0].nodes.len(), 2);
+    }
+
+    #[test]
+    fn clicks_and_moves_stay_inside_the_screens_logical_bounds() {
+        if private_cli_test("tests::clicks_and_moves_stay_inside_the_screens_logical_bounds") {
+            return;
+        }
+        let name = "edges";
+        let child = live_cli_fixture(name);
+        let mut descriptor = write_cli_fixture_screen(name, &child, [1; 16]);
+        descriptor["scale"] = json!(1.5);
+        std::fs::write(screens::dir().join(format!("{name}.json")), descriptor.to_string()).unwrap();
+        let _recorder = screens::take_recorder_lock(name).unwrap();
+        let (inputs, sent) = std::sync::mpsc::channel();
+        let _screen = CliFixtureServer::new(screens::dir().join(format!("{name}.sock")), move |line| match serde_json::from_str::<Request>(line).unwrap() {
+            Request::ListWindows => json!({"type":"windows", "windows":[]}),
+            Request::Synthetic { events } => {
+                inputs.send(events).unwrap();
+                json!({"type":"ok"})
+            }
+            other => panic!("unexpected request {other:?}"),
+        });
+        cli(&args(&["click", name, "799.75,599.5", "--quick"])).unwrap().unwrap();
+        assert_eq!(sent.try_recv().unwrap(), screens::click(799.75, 599.5, screens::LEFT, 1));
+        cli(&args(&["move", name, "0", "0", "--quick"])).unwrap().unwrap();
+        assert_eq!(sent.try_recv().unwrap(), [SyntheticEvent::Move { x: 0., y: 0. }]);
+        for command in ["click", "move"] {
+            for point in ["800,0", "0,600", "-0.1,1", "1,-1", "NaN,2", "2,inf"] {
+                let result = cli(&args(&[command, name, "--at", point, "--quick"])).unwrap();
+                assert!(result.is_err(), "{command} {point} was accepted on an 800 by 600 screen");
+                assert!(sent.try_recv().is_err(), "{command} {point} reached the compositor");
+            }
+        }
+    }
+
+    #[test]
+    fn named_controls_reject_a_press_that_would_reach_another_window_or_layer() {
+        if private_cli_test("tests::named_controls_reject_a_press_that_would_reach_another_window_or_layer") {
+            return;
+        }
+        let name = "covered";
+        let _child = live_cli_fixture(name);
+        let _recorder = screens::take_recorder_lock(name).unwrap();
+        let pid = std::process::id();
+        let (inputs, sent) = std::sync::mpsc::channel();
+        let _screen = CliFixtureServer::new(screens::dir().join(format!("{name}.sock")), move |line| {
+            match serde_json::from_str::<Request>(line).unwrap() {
+                Request::ListWindows => json!({"type":"windows", "windows":[{"id":7, "app_id":"fixture", "title":"Address book", "pid":pid,
+                    "surface":41, "workspace":0, "minimized":false, "focused":true, "kept":true, "content":{"x":100,"y":40,"width":320,"height":180}}]}),
+                Request::Synthetic { events } => {
+                    // Deskbar appeared between reading the tree and sending the press.
+                    let guarded = events.iter().any(|e| matches!(e, SyntheticEvent::ButtonOn { window: 7, pressed: true, .. }));
+                    inputs.send(events).unwrap();
+                    if guarded { json!({"type":"error","message":"Deskbar covers window 7"}) } else { json!({"type":"ok"}) }
+                }
+                other => panic!("unexpected request {other:?}"),
+            }
+        });
+        let path = PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR").unwrap()).join(format!("olo-menus-{pid}.sock"));
+        let _kit = CliFixtureServer::new(path, |line| {
+            // Older applications return their entire tree for both requests.
+            assert!(serde_json::from_str::<serde_json::Value>(line).unwrap()["tree"].is_boolean());
+            json!([{"title":"Address book","surface":41,"width":320,"height":180,"active":true,"nodes":[
+                {"id":1,"role":"TextInput","name":"Email","x":10,"y":20,"width":80,"height":20,"enabled":true},
+                {"id":2,"role":"ComboBox","name":"List","x":10,"y":60,"width":80,"height":20,"enabled":true},
+                {"id":3,"role":"Button","name":"Remove","x":10,"y":20,"width":80,"height":20,"enabled":true,"offscreen":true}
+            ]}])
+        });
+        let clipped = cli(&args(&["click", name, "--name", "Remove", "--quick"])).unwrap();
+        assert!(clipped.unwrap_err().contains("clipped"));
+        assert!(sent.try_recv().is_err(), "a scrolled-out button sent a press");
+        for request in
+            [&["click", name, "--name", "Email", "--double", "--quick"][..], &["set", name, "--name", "Email", "you@example.org", "--quick"], &["select", name, "--name", "List", "Friends", "--quick"]]
+        {
+            let result = cli(&args(request)).unwrap();
+            assert!(result.is_err_and(|e| e.contains("Deskbar")), "{request:?} ignored the covering layer");
+            let events = sent.try_recv().expect("the press reached the compositor");
+            assert_eq!(events.len(), if request[0] == "click" { 5 } else { 3 });
+            assert!(events[1..].iter().all(|e| matches!(e, SyntheticEvent::ButtonOn { window: 7, .. })));
+            assert!(sent.try_recv().is_err(), "the refused press was followed by input");
+        }
+        cli(&args(&["click", name, "150", "70", "--quick"])).unwrap().unwrap();
+        assert_eq!(sent.try_recv().unwrap(), screens::click(150., 70., screens::LEFT, 1));
+    }
+
+    #[test]
+    fn invoke_keeps_a_refused_command_distinct_from_a_matching_label() {
+        if private_cli_test("tests::invoke_keeps_a_refused_command_distinct_from_a_matching_label") {
+            return;
+        }
+        let name = "menus";
+        let _child = live_cli_fixture(name);
+        let _recorder = screens::take_recorder_lock(name).unwrap();
+        let pid = std::process::id();
+        let _screen = CliFixtureServer::new(screens::dir().join(format!("{name}.sock")), move |line| {
+            assert_eq!(serde_json::from_str::<Request>(line).unwrap(), Request::ListWindows);
+            json!({"type":"windows", "windows":[{"id":1, "app_id":"fixture", "title":"Fixture", "pid":pid,
+                "surface":41, "workspace":0, "minimized":false, "focused":true, "kept":true}]})
+        });
+        let (invocations, received) = std::sync::mpsc::channel();
+        let path = PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR").unwrap()).join(format!("olo-menus-{pid}.sock"));
+        let _kit = CliFixtureServer::new(path, move |line| {
+            let request = serde_json::from_str::<serde_json::Value>(line).unwrap();
+            if let Some(command) = request["invoke"].as_str() {
+                invocations.send(command.to_owned()).unwrap();
+                json!({"ok":command == "close-tab"})
+            } else {
+                assert_eq!(request, json!({"menus":true}));
+                json!({"app_id":"fixture", "entries":[
+                    {"path":["File"], "command":"close", "label":"Close Window", "enabled":false},
+                    {"path":["Tab"], "command":"close-tab", "label":"Close", "enabled":true},
+                    {"path":["Datei"], "command":"open-document", "label":"Öffnen…", "enabled":true},
+                    {"path":["Projekt"], "command":"open-project", "label":"Öffnen…", "enabled":false}
+                ]})
+            }
+        });
+        let answer = cli(&args(&["invoke", name, "close", "--quick"])).unwrap();
+        assert_eq!(received.try_iter().collect::<Vec<_>>(), ["close"]);
+        assert!(answer.is_err());
+        cli(&args(&["invoke", name, "Close-Tab", "--quick"])).unwrap().unwrap();
+        assert_eq!(received.try_iter().collect::<Vec<_>>(), ["Close-Tab", "close-tab"]);
+        let error = cli(&args(&["invoke", name, "öffnen...", "--quick"])).unwrap().unwrap_err();
+        assert_eq!(received.try_iter().collect::<Vec<_>>(), ["öffnen..."], "a duplicate label selected a command");
+        for choice in ["Datei", "open-document", "Projekt", "open-project"] {
+            assert!(error.contains(choice), "{error}");
+        }
+
+        // The app has already acted when the reader closes its pipe. Its
+        // action must be in history and the next controller free to start.
+        let before = history::read(name).len();
+        CLI_JSON_OUTPUT.with(|slot| {
+            slot.replace(Some(Box::new(move |answer| {
+                assert_eq!(answer["invoked"], "close-tab");
+                assert_eq!(history::read(name).len(), before + 1);
+                let _control = screens::try_acquire_control(name).expect("output held control");
+                Err(std::io::ErrorKind::BrokenPipe.into())
+            })));
+        });
+        let result = cli(&args(&["invoke", name, "Close-Tab", "--quick"])).unwrap();
+        assert!(result.is_err(), "the closed output pipe went unnoticed");
+        assert_eq!(received.try_iter().collect::<Vec<_>>(), ["Close-Tab", "close-tab"]);
+        assert!(history::read(name).last().is_some_and(|a| a.error.is_none() && a.result.as_ref().is_some_and(|r| r["invoked"] == "close-tab")));
+    }
+
+    #[test]
+    fn a_menu_key_outside_the_screens_layout_leaves_the_whole_sequence_unsent() {
+        if private_cli_test("tests::a_menu_key_outside_the_screens_layout_leaves_the_whole_sequence_unsent") {
+            return;
+        }
+        let name = "keys";
+        let _child = live_cli_fixture(name);
+        let _recorder = screens::take_recorder_lock(name).unwrap();
+        let (inputs, sent) = std::sync::mpsc::channel();
+        let _screen = CliFixtureServer::new(screens::dir().join(format!("{name}.sock")), move |line| match serde_json::from_str::<Request>(line).unwrap() {
+            Request::ListWindows => json!({"type":"windows","windows":[]}),
+            Request::Synthetic { events } => {
+                inputs.send(events).unwrap();
+                json!({"type":"ok"})
+            }
+            other => panic!("unexpected request {other:?}"),
+        });
+        for chord in ["Cmd+Ö", "Cmd+Ä", "Cmd+Ñ", "Ctrl+Ж"] {
+            let error = cli(&args(&["key", name, "Cmd+A", chord, "--quick"])).unwrap().unwrap_err();
+            assert!(sent.try_recv().is_err(), "part of the sequence reached the screen");
+            assert!(error.contains(chord) && error.contains("US") && error.contains("menus") && error.contains("invoke"), "{error}");
+        }
+        let bad_modifier = cli(&args(&["key", name, "Wrong+Ö", "--quick"])).unwrap().unwrap_err();
+        assert!(bad_modifier.contains("modifier") && bad_modifier.contains("Wrong"), "{bad_modifier}");
+        cli(&args(&["key", name, "Cmd+A", "Page_Down", "--quick"])).unwrap().unwrap();
+        let events = sent.try_recv().unwrap();
+        assert!(matches!(events.as_slice(), [SyntheticEvent::Key { key: 125, pressed: true }, .., SyntheticEvent::Key { key: 109, pressed: false }]));
     }
 
     fn fill_fixture(name: &str, ready: Reply, verify_end: bool) -> CliFixtureServer {
@@ -5055,6 +5575,34 @@ mod tests {
     }
 
     #[test]
+    fn give_checks_the_display_and_workspace_before_attempting_a_transfer() {
+        if private_cli_test_with("tests::give_checks_the_display_and_workspace_before_attempting_a_transfer", |cmd, path| {
+            cmd.env("WAYLAND_DISPLAY", "fixture-person").env("OLO_SOCKET", path.join("person.sock")).env_remove("OLO_HOME");
+        }) {
+            return;
+        }
+        let name = "give-destination";
+        let _child = live_cli_fixture(name);
+        let _recorder = screens::take_recorder_lock(name).unwrap();
+        let _person = CliFixtureServer::new(olo_protocol::socket_path().unwrap(), |line| {
+            assert_eq!(serde_json::from_str::<Request>(line).unwrap(), Request::Workspaces);
+            json!({"type":"workspaces","current":0,"count":2,"displays":[{"output":"DP-1","current":1}]})
+        });
+        let (sent, received) = std::sync::mpsc::channel();
+        let _source = CliFixtureServer::new(screens::dir().join(format!("{name}.sock")), move |line| {
+            sent.send(serde_json::from_str::<Request>(line).unwrap()).unwrap();
+            json!({"type":"windows","windows":[]})
+        });
+        for flags in [&["--workspace", "3"][..], &["--display", "gone"], &["--display"], &["--workspace"]] {
+            let command = [&["give", name][..], flags].concat();
+            assert!(cli(&args(&command)).unwrap().is_err());
+            assert!(received.try_recv().is_err(), "queried windows for an invalid destination: {flags:?}");
+        }
+        assert!(cli(&args(&["give", name, "--workspace", "2", "--display", "DP-1"])).unwrap().is_err());
+        assert_eq!(received.try_recv().unwrap(), Request::ListWindows);
+    }
+
+    #[test]
     fn a_failed_take_stops_only_the_screen_it_started() {
         if private_cli_test_with("tests::a_failed_take_stops_only_the_screen_it_started", |cmd, path| {
             cmd.env("WAYLAND_DISPLAY", "fixture-person").env("OLO_SOCKET", path.join("person.sock")).env_remove("OLO_HOME");
@@ -5074,6 +5622,37 @@ mod tests {
             }
             assert!(cli(&args(&["take", "--new", "--window", window])).unwrap().is_err());
             assert_eq!(screens::dir().join(format!("{name}.json")).exists(), replaced, "{name}");
+            if replaced {
+                assert!(history::read(name).is_empty(), "a new launch inherited the refused transfer");
+            }
+        }
+    }
+
+    #[test]
+    fn a_failed_take_records_only_window_ids_before_stopping_the_new_screen() {
+        if private_cli_test_with("tests::a_failed_take_records_only_window_ids_before_stopping_the_new_screen", |cmd, path| {
+            cmd.env("WAYLAND_DISPLAY", "fixture-person").env("OLO_SOCKET", path.join("person.sock")).env_remove("OLO_HOME");
+        }) {
+            return;
+        }
+        let _person = CliFixtureServer::new(std::env::current_dir().unwrap().join("person.sock"), |line| {
+            assert_eq!(serde_json::from_str::<Request>(line).unwrap(), Request::ListWindows);
+            json!({"type":"windows","windows":[{"id":1,"app_id":"private-app","title":"Private title","surface":1,"workspace":0,"minimized":false,"focused":false,"kept":false}]})
+        });
+        // A missing window fails before the move has a JSON answer. A
+        // refused move has an answer that can include data from the app.
+        for (name, window) in [("missing", "2"), ("refused", "1")] {
+            let _child = live_cli_fixture(name);
+            let _recorder = screens::take_recorder_lock(name).unwrap();
+            TAKE_LAUNCH.with(|slot| slot.replace(Some(screens::get(name).unwrap())));
+            assert!(cli(&args(&["take", "--new", "--window", window, "--unused", "private-argument"])).unwrap().is_err());
+            let actions = history::read(name);
+            let failed: Vec<_> = actions.iter().filter(|a| a.kind == "take").collect();
+            assert_eq!(failed.len(), 1, "{name}: {actions:?}");
+            assert_eq!(failed[0].args, ["--new", "--window", window]);
+            assert!(failed[0].result.is_none() && failed[0].error.is_some());
+            assert!(!serde_json::to_string(&failed[0]).unwrap().contains("private"));
+            assert_eq!(actions.first().unwrap().kind, "take");
         }
     }
 
@@ -5492,6 +6071,8 @@ mod tests {
         let settings = crate::test_dir::new("cli-stop-isolated-");
         if olo_kit::lint::own_program_with("tests::ownership_fix1_cli_stop_and_delete_complete_under_the_lifecycle", |cmd| {
             cmd.env_remove("OLO_SCREEN")
+                .env_remove("OLO_SCREENS_STATE")
+                .env_remove("OLO_SCREENS_STATE_FOR")
                 .env_remove("OLO_SOCKET")
                 .env_remove("WAYLAND_DISPLAY")
                 .env_remove("DBUS_SESSION_BUS_ADDRESS")
@@ -5509,6 +6090,8 @@ mod tests {
         {
             return;
         }
+        // Check the CLI's normal history path before installing the in-process test folders.
+        assert_eq!(history::root(), PathBuf::from(std::env::var_os("XDG_STATE_HOME").unwrap()).join("olo/screens"));
         let root = own_folders();
         let rt_dir = screens::dir();
         let state_root = history::root();

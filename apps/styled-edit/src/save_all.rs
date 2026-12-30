@@ -112,6 +112,8 @@ pub(crate) struct Count {
     /// Its file's entry, its links followed, where known (a copy's, the
     /// file it was read from): never another row's name.
     entry: Option<PathBuf>,
+    /// The file the window read or last saved at that entry.
+    known: Option<(Identity, PathBuf)>,
     /// Its own question or a Save panel is up.
     busy: bool,
     /// It has the alert about a header and footer that weren't kept to
@@ -804,6 +806,11 @@ impl Hub {
             return self.agree(BTreeMap::new());
         }
         let Some(a) = self.take_act() else { return };
+        // Only a completed Quit gives up pending imports. A reply before
+        // the last close joins this act, and Cancel keeps the rest alive.
+        if a.others.is_none() {
+            self.imports.clear();
+        }
         match a.others {
             // (The notice's hold, if one is out, keeps the app until it
             // has gone.)
@@ -1271,7 +1278,23 @@ impl Settle {
                 Ok((to, number)) => {
                     promised.push((real(&to), Some(r.id)));
                     let goes = match &r.count.dest {
-                        Dest::InPlace { .. } => Goes::InPlace(to.clone()),
+                        // Warn before asking. The save still checks the file
+                        // at its turn, when the name may be free again.
+                        Dest::InPlace { .. } => {
+                            if let Ok(Some(entry)) = entry::Entry::open(&to)
+                                && matches!(doc::replacing(&entry, r.count.known.as_ref()), Err(entry::Refused::Changed { .. }))
+                            {
+                                let name = file_name(&to);
+                                let reason = if r.count.known.is_some() {
+                                    olo_kit::tr!("“{}” changed outside this window.", name)
+                                } else {
+                                    olo_kit::tr!("StyledEdit can’t tell whether “{}” changed outside this window.", name)
+                                };
+                                Goes::InPlaceWarning { path: to.clone(), reason: reason.into() }
+                            } else {
+                                Goes::InPlace(to.clone())
+                            }
+                        }
                         Dest::Beside { .. } => {
                             beside += 1;
                             Goes::Beside(to.clone())
@@ -1396,6 +1419,7 @@ impl DocView {
             name: self.title(),
             dest: self.dest(),
             entry: self.own_entry.clone().or_else(|| self.copied_entry.clone()),
+            known: self.known.clone(),
             busy: self.asking || self.saving.is_some(),
             page_alert: self.page_alert.is_some(),
         }
@@ -1573,7 +1597,9 @@ impl DocView {
         let document = self.document();
         let generation = document.generation;
         let own = self.own_file();
-        self.start_writing(path.clone(), generation, crate::After::Row(act, round), cx);
+        if !self.start_writing(path.clone(), generation, crate::After::Row(act, round), cx) {
+            return report.left();
+        }
         let to = cx.messenger();
         #[cfg(test)]
         let held = self.held.take();

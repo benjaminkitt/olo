@@ -328,7 +328,7 @@ fn launch(dir: &Path) -> String {
     // is, as the pool says it gave up before looking who began: one of the
     // two always sees the other; #29.)
     if !still_to_begin(dir) {
-        return "The sign-in was cancelled.".to_owned();
+        return "The sign-in was canceled.".to_owned();
     }
     let e = cmd.exec();
     format!("Couldn’t start {program}: {e}")
@@ -452,9 +452,9 @@ impl Watched {
             let e = std::io::Error::last_os_error();
             match e.raw_os_error() {
                 Some(libc::ENOENT | libc::ENOTDIR) if i > 0 => break,
-                Some(libc::ENOENT | libc::ENOTDIR) => return Err("The sign-in’s folder is gone: sign in again.".to_owned()),
+                Some(libc::ENOENT | libc::ENOTDIR) => return Err(/* words */ "The sign-in’s folder is gone: sign in again.".to_owned()),
                 Some(libc::ENOSPC) => return Err("Token Manager couldn’t follow the sign-in: the system’s limit of watched folders is reached (fs.inotify.max_user_watches).".to_owned()),
-                _ => return Err(format!("Token Manager couldn’t follow the sign-in: {e}")),
+                _ => return Err(format!(/* words */ "Token Manager couldn’t follow the sign-in: {e}")),
             }
         }
         Ok(())
@@ -537,6 +537,31 @@ enum Launched {
     Unsure,
 }
 
+fn open_launcher(pid: i32) -> std::io::Result<OwnedFd> {
+    #[cfg(test)]
+    if let Some(open) = tests::PIDFD_FAILURE.take() {
+        return Err(std::io::Error::from_raw_os_error(open()));
+    }
+    // SAFETY: pidfd_open returns a new descriptor or -1.
+    let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) } as RawFd;
+    if fd < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: the successful call gave us sole ownership.
+    Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+}
+
+// A missing stat file can mean procfs hid a live task. Check the thread
+// number as well, since an ordinary pidfd cannot pin a nonleader.
+fn launcher_change(pid: i32, start: u64) -> Option<Launched> {
+    match olo_protocol::program::started(pid) {
+        Ok(Some(now)) => (now != start).then_some(Launched::Ended(None)),
+        // SAFETY: signal zero checks for a task without sending it a signal.
+        Ok(None) if unsafe { libc::syscall(libc::SYS_tkill, pid, 0) } < 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) => Some(Launched::Ended(None)),
+        _ => Some(Launched::Unsure),
+    }
+}
+
 /// The program that launched a sign-in in `dir`, as it said: running (a
 /// pidfd for it, if it's still the one that said so), ended or never
 /// begun, or not begun yet.
@@ -550,26 +575,22 @@ fn launcher(dir: &Path) -> Launched {
         Some((pid.parse::<i32>().ok()?, start.parse::<u64>().ok()?))
     });
     let Some((pid, start)) = said.filter(|(pid, _)| *pid > 0) else { return Launched::Ended(None) };
-    if crate::drain::started(pid) != Some(start) {
-        return Launched::Ended(None);
+    if let Some(change) = launcher_change(pid, start) {
+        return change;
     }
-    // SAFETY: pidfd_open on a pid; the descriptor owned once.
-    let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) } as RawFd;
-    if fd < 0 {
-        return match std::io::Error::last_os_error().raw_os_error() {
-            Some(libc::ESRCH) => Launched::Ended(None),
-            _ => Launched::Unsure,
-        };
+    // Older kernels can return EINVAL both for a reaped group leader
+    // and for a live thread. Check the recorded start again in either
+    // case, just as we do before following a successful pin.
+    let opened = open_launcher(pid);
+    if let Err(e) = &opened
+        && !matches!(e.raw_os_error(), Some(libc::EINVAL | libc::ENOENT | libc::ESRCH))
+    {
+        return Launched::Unsure;
     }
-    // SAFETY: as above.
-    let fd = unsafe { OwnedFd::from_raw_fd(fd) };
-    // (Still it, once its pidfd is open: not another given its pid since;
-    // and one launched for this sign-in, never another program that
-    // happens to be as said, Astra's review, #15: one that isn't, as far
-    // as can be told, is left alone, its directory kept.)
-    if crate::drain::started(pid) != Some(start) {
-        return Launched::Ended(None);
+    if let Some(change) = launcher_change(pid, start) {
+        return change;
     }
+    let Ok(fd) = opened else { return Launched::Unsure };
     let until = Instant::now() + BETWEEN;
     loop {
         let told = launched_for(pid, dir);
@@ -580,8 +601,11 @@ fn launcher(dir: &Path) -> Launched {
         // was looked at: its command and environment read empty then.
         // Ended, never "can't tell"; Neon's third review, 2026-11-29, #8:
         // a client that wrote its sign-in and quit at once was given up.)
-        if ready(&fd, Duration::ZERO) || crate::drain::started(pid) != Some(start) {
+        if ready(&fd, Duration::ZERO) {
             return Launched::Ended(None);
+        }
+        if let Some(change) = launcher_change(pid, start) {
+            return change;
         }
         // (Nothing to read of it: the launcher in the middle of becoming
         // the client, which is every sign-in's first moment, or a program
@@ -719,7 +743,7 @@ impl Watch {
         }
         // (Never looked for every two seconds instead: nothing runs while
         // nothing changes. Astra's review, #18.)
-        let mut watched = Watched::new().ok_or_else(|| format!("Token Manager couldn’t follow the sign-in: {}", std::io::Error::last_os_error()))?;
+        let mut watched = Watched::new().ok_or_else(|| format!(/* words */ "Token Manager couldn’t follow the sign-in: {}", std::io::Error::last_os_error()))?;
         watched.arm(&folders)?;
         let launched = launcher(dir);
         Ok(Watch {
@@ -755,7 +779,7 @@ impl Watch {
             });
             match import::read_separate(p, &dir) {
                 Ok(found) => Ok(found),
-                Err(e) if e.absent() => Err(why.unwrap_or_else(|| format!("{} ended in Terminal before it was signed in.", program(p)))),
+                Err(e) if e.absent() => Err(why.unwrap_or_else(|| format!(/* words */ "{} ended in Terminal before it was signed in.", program(p)))),
                 Err(e) => Err(e.text()),
             }
         };
@@ -776,7 +800,7 @@ impl Watch {
         // often instead; Astra's second review, #44.)
         if cancel.wake.is_none() {
             given_up(&mut self.launched);
-            return Some(Err(format!("Token Manager couldn’t follow the {} sign-in.", program(p))));
+            return Some(Err(format!(/* words */ "Token Manager couldn’t follow the {} sign-in.", program(p))));
         }
         // What's there already: a sign-in (taken); one that will never be
         // read (not a plain file, a link on its way: said at once, its
@@ -816,7 +840,7 @@ impl Watch {
                 return Some(match import::read_separate(p, &dir) {
                     Ok(found) => Ok(found),
                     Err(e) if !e.absent() => Err(e.text()),
-                    Err(_) => Err(format!("The {} sign-in timed out.", program(p))),
+                    Err(_) => Err(format!(/* words */ "The {} sign-in timed out.", program(p))),
                 });
             }
             let mut fds = vec![libc::pollfd { fd: self.watched.fd.as_raw_fd(), events: libc::POLLIN, revents: 0 }];
@@ -968,6 +992,47 @@ mod tests {
         std::fs::remove_file(dir.join(CANCELLED)).unwrap();
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert!(!still_to_begin(&dir), "begun in a directory others may enter");
+    }
+
+    // Only this test thread gets the older kernel's reply, at the next open.
+    thread_local! {
+        pub(super) static PIDFD_FAILURE: std::cell::Cell<Option<Box<dyn FnOnce() -> i32>>> = const { std::cell::Cell::new(None) };
+    }
+
+    #[test]
+    fn a_sign_in_that_exits_during_pidfd_open_releases_its_folder() {
+        let (_s, dir) = private_dir("reaped");
+        let mut child = std::process::Command::new("/bin/true").env_clear().spawn().unwrap();
+        let pid = child.id() as i32;
+        let start = crate::drain::started(pid).unwrap();
+        std::fs::write(dir.join(LAUNCHED), format!("{pid} {start}")).unwrap();
+        PIDFD_FAILURE.set(Some(Box::new(move || {
+            assert!(child.wait().unwrap().success());
+            libc::EINVAL
+        })));
+        let cancel = Cancel::default();
+        assert!(wait(Provider::Claude, &dir, &cancel, Instant::now() + HANG_GUARD).unwrap().is_err());
+        assert!(!cancel.left_running(), "a reaped client kept the sign-in folder");
+    }
+
+    #[test]
+    fn a_live_thread_refused_a_pidfd_keeps_the_sign_in_folder() {
+        std::thread::spawn(|| {
+            let (_s, dir) = private_dir("thread");
+            // SAFETY: gettid returns the calling thread's number.
+            let tid = unsafe { libc::gettid() };
+            assert_ne!(tid, std::process::id() as i32);
+            let start = crate::drain::started(tid).unwrap();
+            std::fs::write(dir.join(LAUNCHED), format!("{tid} {start}")).unwrap();
+            for code in [libc::EINVAL, libc::ENOENT, libc::ENOSYS, libc::EPERM] {
+                PIDFD_FAILURE.set(Some(Box::new(move || code)));
+                let cancel = Cancel::default();
+                assert!(wait(Provider::Claude, &dir, &cancel, Instant::now() + HANG_GUARD).unwrap().is_err());
+                assert!(cancel.left_running(), "the live thread was treated as gone on error {code}");
+            }
+        })
+        .join()
+        .unwrap();
     }
 
     /// A client that quit at once, a zombie its Terminal hasn't reaped yet
@@ -1267,7 +1332,7 @@ mod tests {
         let spec = Spec { provider: Provider::Claude, program: "/nonexistent/olo-pool-test-client".into(), args: vec![], pools: vec![], person: vec![] };
         crate::store::write_private(&dir.join(SPEC), &serde_json::to_vec(&spec).unwrap()).unwrap();
         mark(&dir, CANCELLED, b"").unwrap();
-        assert_eq!(launch(&dir), "The sign-in was cancelled.", "begun though it was given up");
+        assert_eq!(launch(&dir), "The sign-in was canceled.", "begun though it was given up");
         let gone = dir.with_file_name(format!("{}gone", import::SEPARATE_PREFIX));
         assert!(mark(&gone, LAUNCHED, b"1 1\n").is_err());
         assert!(!gone.exists(), "its directory made again");

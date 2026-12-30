@@ -74,52 +74,25 @@ pub struct FsEntry {
     /// `.txt` as Text with a byte count, and Open tried a transfer).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub broken: Option<bool>,
-    /// For a link, what it names, as it is written (`readlink`), lossy
-    /// where it isn't UTF-8: what a broken link's alert says it points to.
+    /// The link target as written, when it can be sent as UTF-8.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub link_target: Option<String>,
 }
 
-fn home_dir() -> io::Result<PathBuf> {
-    match std::env::var_os("HOME") {
-        Some(h) if !h.is_empty() => Ok(PathBuf::from(h)),
-        _ => Err(io::Error::new(io::ErrorKind::NotFound, "HOME is not set")),
-    }
-}
-
-/// Resolve `~`, `~/…`, or relative paths against `$HOME`, normalizing `.` / `..`.
-/// Fails explicitly if a home-relative path is given while `$HOME` is unset.
+/// Ask the host to follow links through the last `..`, as sync does.
+/// Leave the final item alone so it can be a link or a new name.
 pub fn try_resolve_path(raw: &str) -> io::Result<PathBuf> {
-    let expanded = if raw == "~" {
-        home_dir()?
-    } else if let Some(rest) = raw.strip_prefix("~/") {
-        home_dir()?.join(rest)
-    } else {
-        let p = PathBuf::from(raw);
-        if p.is_relative() { home_dir()?.join(p) } else { p }
-    };
-    Ok(normalize_path(&expanded))
-}
-
-#[cfg(test)]
-pub fn resolve_path(raw: &str) -> PathBuf {
-    try_resolve_path(raw).unwrap_or_else(|_| PathBuf::from(raw))
-}
-
-fn normalize_path(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for c in path.components() {
-        match c {
-            std::path::Component::RootDir => out.push("/"),
-            std::path::Component::CurDir => {}
-            std::path::Component::ParentDir => {
-                out.pop();
-            }
-            std::path::Component::Normal(seg) => out.push(seg),
-            std::path::Component::Prefix(p) => out.push(p.as_os_str()),
-        }
+    // A trailing slash would make lstat follow the final link.
+    let mut resolved: PathBuf = crate::sync::resolve_root(raw)?.components().collect();
+    if let Some(prefix) = resolved.ancestors().find(|p| p.components().next_back() == Some(std::path::Component::ParentDir)) {
+        let mut base = fs::canonicalize(prefix)?;
+        base.extend(resolved.strip_prefix(prefix).map_err(io::Error::other)?.components());
+        resolved = base;
     }
-    if out.as_os_str().is_empty() { PathBuf::from("/") } else { out }
+    if resolved.to_str().is_none() {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "the resolved path isn't valid UTF-8"));
+    }
+    Ok(resolved)
 }
 
 fn stat_entry(path: &Path) -> io::Result<FsEntry> {
@@ -134,13 +107,16 @@ fn stat_entry(path: &Path) -> io::Result<FsEntry> {
     let lstat_ctime_nanos = lmeta.ctime_nsec().clamp(0, 999_999_999) as u32;
     let followed = is_link.then(|| fs::metadata(path));
     let broken = followed.as_ref().map(Result::is_err);
-    let link_target = is_link.then(|| fs::read_link(path).ok()).flatten().map(|t| t.to_string_lossy().into_owned());
+    let link_target = is_link.then(|| fs::read_link(path).ok()).flatten().and_then(|t| t.into_os_string().into_string().ok());
     let meta = match followed {
         Some(Ok(target)) => target,
         _ => lmeta,
     };
     let is_dir = meta.is_dir();
-    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "/".into());
+    let name = match path.file_name() {
+        Some(name) => name.to_str().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "the file name isn't valid UTF-8"))?.to_owned(),
+        None => "/".into(),
+    };
     Ok(FsEntry {
         name,
         is_dir,
@@ -198,69 +174,32 @@ fn unique_path(base: &Path) -> PathBuf {
     base.to_path_buf()
 }
 
-/// Atomically rename `src` to `dst` without replacing any existing file,
-/// directory, or dangling symlink at `dst` (`renameat2(RENAME_NOREPLACE)`).
-/// When the filesystem lacks `RENAME_NOREPLACE`, uses atomic `hard_link` +
-/// source unlink for regular files and atomic `symlink` + unlink for symlinks,
-/// and fails closed with `Unsupported` when neither native no-replace rename
-/// nor hard links are supported (never copying bytes directly into the final
-/// pathname). If linking `dst` succeeds and unlinking `src` fails, `dst` is
-/// left intact so a concurrent replacement is never unlinked.
-fn rename_noreplace(src: &Path, dst: &Path) -> io::Result<()> {
-    rename_noreplace_inner(src, dst, false, false)
+fn rename_with_flag(src: &Path, dst: &Path) -> io::Result<()> {
+    #[cfg(test)]
+    if let Some(change) = tests::UNSUPPORTED_RENAME.take() {
+        change(src);
+        return Err(io::Error::from_raw_os_error(libc::EINVAL));
+    }
+    let c_src = CString::new(src.as_os_str().as_bytes())?;
+    let c_dst = CString::new(dst.as_os_str().as_bytes())?;
+    // SAFETY: both paths are NUL-terminated and live throughout the call.
+    let r = unsafe { libc::renameat2(libc::AT_FDCWD, c_src.as_ptr(), libc::AT_FDCWD, c_dst.as_ptr(), libc::RENAME_NOREPLACE) };
+    if r == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
 }
 
-fn rename_noreplace_inner(src: &Path, dst: &Path, force_no_flag: bool, force_no_hardlink: bool) -> io::Result<()> {
-    let err = if force_no_flag {
-        io::Error::from_raw_os_error(libc::EINVAL)
-    } else {
-        let c_src = CString::new(src.as_os_str().as_bytes()).map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "path contains NUL byte"))?;
-        let c_dst = CString::new(dst.as_os_str().as_bytes()).map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "path contains NUL byte"))?;
-        // SAFETY: both pointers are valid NUL-terminated paths; AT_FDCWD is standard.
-        let r = unsafe { libc::renameat2(libc::AT_FDCWD, c_src.as_ptr(), libc::AT_FDCWD, c_dst.as_ptr(), libc::RENAME_NOREPLACE) };
-        if r == 0 {
-            return Ok(());
-        }
-        io::Error::last_os_error()
-    };
+/// Move a user file in one step. Linking and then removing the source
+/// could delete another file that took its name between those operations.
+fn rename_noreplace(src: &Path, dst: &Path) -> io::Result<()> {
+    let Err(err) = rename_with_flag(src, dst) else { return Ok(()) };
     if err.raw_os_error() == Some(libc::EINVAL)
-        && !force_no_flag
+        && fs::symlink_metadata(src).is_ok_and(|m| m.is_dir())
         && let (Ok(cs), Some(dp)) = (fs::canonicalize(src), dst.parent().and_then(|p| fs::canonicalize(p).ok()))
         && dp.starts_with(&cs)
     {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "cannot move a folder inside itself"));
     }
     if matches!(err.raw_os_error(), Some(libc::ENOSYS | libc::EINVAL | libc::EOPNOTSUPP)) {
-        let lmeta = fs::symlink_metadata(src)?;
-        if lmeta.file_type().is_file() {
-            let link_res = if force_no_hardlink { Err(io::Error::from_raw_os_error(libc::EOPNOTSUPP)) } else { fs::hard_link(src, dst) };
-            match link_res {
-                Ok(()) => {
-                    if let Err(e) = fs::remove_file(src) {
-                        // Keep `dst` intact: it is already published and another
-                        // caller may now own or have replaced it.
-                        return Err(io::Error::new(e.kind(), format!("destination published at {}, but removing source failed: {e}", dst.display())));
-                    }
-                    return Ok(());
-                }
-                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Err(e),
-                Err(e) if matches!(e.raw_os_error(), Some(libc::EPERM | libc::EOPNOTSUPP | libc::ENOSYS)) => {
-                    return Err(io::Error::new(io::ErrorKind::Unsupported, "atomic no-replace rename is not supported on this filesystem"));
-                }
-                Err(e) => return Err(e),
-            }
-        }
-        if lmeta.file_type().is_symlink() {
-            let target = fs::read_link(src)?;
-            symlink(&target, dst)?;
-            if let Err(e) = fs::remove_file(src) {
-                return Err(io::Error::new(e.kind(), format!("destination symlink published at {}, but removing source failed: {e}", dst.display())));
-            }
-            return Ok(());
-        }
-        // Directories have no race-free non-replacing rename fallback without
-        // RENAME_NOREPLACE: fail closed rather than risking clobbering a peer.
-        return Err(io::Error::new(io::ErrorKind::Unsupported, "atomic no-replace rename is not supported for directories on this filesystem"));
+        return Err(io::Error::new(io::ErrorKind::Unsupported, "the file system can’t move the file without risking an overwrite"));
     }
     Err(err)
 }
@@ -431,11 +370,15 @@ fn empty_stage_dir_fd(fd: OwnedFd) -> io::Result<()> {
     Ok(())
 }
 
-fn copy_recursive(src: &Path, dst: &Path) -> io::Result<()> {
+/// Keep the top-level copy open even if a later read or write fails.
+fn copy_recursive(src: &Path, dst: &Path, root: &mut Option<fs::File>) -> io::Result<()> {
     let lmeta = fs::symlink_metadata(src)?;
     if lmeta.file_type().is_symlink() {
         let target = fs::read_link(src)?;
         symlink(&target, dst)?;
+        if root.is_none() {
+            *root = Some(fs::OpenOptions::new().read(true).custom_flags(libc::O_PATH | libc::O_NOFOLLOW).open(dst)?);
+        }
         return Ok(());
     }
     if lmeta.is_dir() {
@@ -446,9 +389,12 @@ fn copy_recursive(src: &Path, dst: &Path) -> io::Result<()> {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "cannot copy a folder inside itself"));
         }
         mkdir_one(dst, true)?;
+        if root.is_none() {
+            *root = Some(fs::OpenOptions::new().read(true).custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW).open(dst)?);
+        }
         for entry in fs::read_dir(src)? {
             let entry = entry?;
-            copy_recursive(&entry.path(), &dst.join(entry.file_name()))?;
+            copy_recursive(&entry.path(), &dst.join(entry.file_name()), root)?;
         }
         fs::set_permissions(dst, fs::Permissions::from_mode(lmeta.permissions().mode() & 0o3777))?;
         return Ok(());
@@ -461,10 +407,12 @@ fn copy_recursive(src: &Path, dst: &Path) -> io::Result<()> {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "cannot copy special file (FIFO, socket, or device)"));
     }
     let mut writer = fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(dst)?;
+    if root.is_none() {
+        *root = Some(writer.try_clone()?);
+    }
     io::copy(&mut reader, &mut writer)?;
     writer.flush()?;
-    drop(writer);
-    fs::set_permissions(dst, fs::Permissions::from_mode(lmeta.permissions().mode() & 0o777))?;
+    writer.set_permissions(fs::Permissions::from_mode(lmeta.permissions().mode() & 0o777))?;
     Ok(())
 }
 
@@ -472,7 +420,6 @@ fn copy_recursive(src: &Path, dst: &Path) -> io::Result<()> {
 /// atomically publish the finished copy at `base_to` (or a free `"{stem} N{ext}"`
 /// sibling). Leaves no partial destination behind on failure or disk-full.
 fn copy_staged(src: &Path, base_to: &Path) -> io::Result<PathBuf> {
-    static COPY_SEQ: AtomicU64 = AtomicU64::new(0);
     let parent = base_to.parent().unwrap_or(Path::new("/"));
     fs::create_dir_all(parent)?;
     // Refuse copying a directory inside itself before allocating a stage.
@@ -483,29 +430,102 @@ fn copy_staged(src: &Path, base_to: &Path) -> io::Result<PathBuf> {
     {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "cannot copy a folder inside itself"));
     }
-    let stage_dir = {
-        let mut created = None;
-        for _ in 0..128 {
-            let seq = COPY_SEQ.fetch_add(1, Ordering::Relaxed);
-            let cand = parent.join(format!(".olo-fs-copy-{:08x}-{:08x}", std::process::id(), seq));
-            match mkdir_one(&cand, true) {
-                Ok(()) => {
-                    created = Some(cand);
-                    break;
+    in_stage(parent, |item, root| {
+        copy_recursive(src, item, root)?;
+        check_item(item, root)?;
+        publish_stage(item, base_to)
+    })
+}
+
+fn still_at(meta: &fs::Metadata, path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|now| (now.dev(), now.ino()) == (meta.dev(), meta.ino()))
+}
+
+fn check_item(path: &Path, root: &Option<fs::File>) -> io::Result<fs::Metadata> {
+    let meta = root.as_ref().ok_or(io::ErrorKind::NotFound)?.metadata()?;
+    if !still_at(&meta, path) {
+        return Err(io::Error::new(io::ErrorKind::Interrupted, "the staged item changed"));
+    }
+    Ok(meta)
+}
+
+/// Only the item this operation created belongs to us. Other files may
+/// have appeared beside it, or another folder may have taken the name.
+fn in_stage<T>(parent: &Path, place: impl FnOnce(&Path, &mut Option<fs::File>) -> io::Result<T>) -> io::Result<T> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    for _ in 0..128 {
+        let seq = NEXT.fetch_add(1, Ordering::Relaxed);
+        let dir = parent.join(format!(".olo-fs-copy-{:08x}-{:08x}", std::process::id(), seq));
+        match mkdir_one(&dir, true) {
+            Ok(()) => {}
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+        let made = fs::symlink_metadata(&dir)?;
+        #[cfg(test)]
+        if let Some(change) = tests::STAGE_CREATED.take() {
+            change(&dir);
+        }
+        let held = fs::OpenOptions::new().read(true).custom_flags(libc::O_PATH | libc::O_NOFOLLOW | libc::O_DIRECTORY).open(&dir)?;
+        let meta = held.metadata()?;
+        let stage = PathBuf::from(format!("/proc/self/fd/{}", held.as_raw_fd()));
+        // SAFETY: geteuid takes no arguments.
+        if (meta.dev(), meta.ino()) != (made.dev(), made.ino()) || meta.uid() != unsafe { libc::geteuid() } || meta.mode() & 0o077 != 0 || fs::read_dir(&stage)?.next().is_some() {
+            return Err(io::Error::new(io::ErrorKind::Interrupted, "the staging folder changed"));
+        }
+        let item = stage.join("item");
+        let mut root = None;
+        let result = place(&item, &mut root);
+        if let Ok(created) = check_item(&item, &root) {
+            if created.is_dir() {
+                if let Some(folder) = root {
+                    let _ = empty_stage_dir_fd(folder.into());
                 }
-                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
-                Err(e) => return Err(e),
+                if still_at(&created, &item) {
+                    let _ = fs::remove_dir(&item);
+                }
+            } else {
+                let _ = fs::remove_file(&item);
             }
         }
-        created.ok_or_else(|| io::Error::new(io::ErrorKind::AlreadyExists, "could not create copy staging directory"))?
+        if still_at(&meta, &dir) {
+            let _ = fs::remove_dir(&dir);
+        }
+        return result;
+    }
+    Err(io::Error::new(io::ErrorKind::AlreadyExists, "could not create a staging directory"))
+}
+
+/// A copy or upload can publish a link to the finished file. Its caller
+/// removes the private staging folder after publication.
+fn publish_stage(item: &Path, base: &Path) -> io::Result<PathBuf> {
+    let before = fs::symlink_metadata(item)?;
+    let err = match rename_unique(item, base) {
+        Err(e) if e.kind() == io::ErrorKind::Unsupported => e,
+        other => return other,
     };
-    let stage_item = stage_dir.join("item");
-    let res = (|| -> io::Result<PathBuf> {
-        copy_recursive(src, &stage_item)?;
-        rename_unique(&stage_item, base_to)
-    })();
-    let _ = remove_stage_dir_fd(&stage_dir);
-    res
+    let now = fs::symlink_metadata(item)?;
+    if (now.dev(), now.ino()) != (before.dev(), before.ino()) {
+        return Err(io::Error::new(io::ErrorKind::Interrupted, "the staged file changed before publication"));
+    }
+    let kind = now.file_type();
+    if !kind.is_file() && !kind.is_symlink() {
+        return Err(err);
+    }
+    let link = if kind.is_symlink() { Some(fs::read_link(item)?) } else { None };
+    for path in unique_candidates(base) {
+        let published = match &link {
+            Some(target) => symlink(target, &path),
+            None => fs::hard_link(item, &path),
+        };
+        match published {
+            Ok(()) => return Ok(path),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) if matches!(e.raw_os_error(), Some(libc::EPERM | libc::EOPNOTSUPP | libc::ENOSYS)) => return Err(err),
+            Err(e) => return Err(e),
+        }
+    }
+    Err(io::Error::new(io::ErrorKind::AlreadyExists, "could not find a free filename"))
 }
 
 /// Copies `input` into `f`, bounding reads immediately when `whole = Some(expected)`:
@@ -539,51 +559,26 @@ fn copy_bounded(mut input: impl Read, f: &mut fs::File, whole: Option<u64>) -> i
 /// rejected immediately without writing further bytes to disk) leaves any
 /// existing destination untouched and removes the temp file.
 fn write_atomic(base: &Path, make_unique: bool, input: impl Read, whole: Option<u64>) -> io::Result<(PathBuf, u64)> {
-    static SEQ: AtomicU64 = AtomicU64::new(0);
     let parent = base.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("/"));
     fs::create_dir_all(parent)?;
     let existing_mode = if make_unique { None } else { fs::symlink_metadata(base).ok().filter(|m| m.is_file()).map(|m| m.permissions().mode() & 0o777) };
     let final_mode = existing_mode.unwrap_or_else(default_file_mode);
 
-    // Exclusively create a private 0600 temp file, retrying on name collision.
-    // Cleanup is armed ONLY AFTER open() succeeds so we can never delete a file
-    // we did not create.
-    let (tmp, mut f) = {
-        let mut opened = None;
-        for _ in 0..1_000 {
-            let seq = SEQ.fetch_add(1, Ordering::Relaxed);
-            let cand = parent.join(format!(".olo-fs-part-{:08x}{:08x}", std::process::id(), seq));
-            match fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&cand) {
-                Ok(file) => {
-                    opened = Some((cand, file));
-                    break;
-                }
-                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
-                Err(e) => return Err(e),
-            }
-        }
-        opened.ok_or_else(|| io::Error::new(io::ErrorKind::AlreadyExists, "could not create staging file"))?
-    };
-
-    let res = (|| -> io::Result<(PathBuf, u64)> {
-        let n = copy_bounded(input, &mut f, whole)?;
+    in_stage(parent, |item, root| {
+        let file = root.insert(fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(item)?);
+        let n = copy_bounded(input, file, whole)?;
         if final_mode != 0o600 {
-            f.set_permissions(fs::Permissions::from_mode(final_mode))?;
+            file.set_permissions(fs::Permissions::from_mode(final_mode))?;
         }
-        f.sync_all()?;
-        drop(f);
+        file.sync_all()?;
+        check_item(item, root)?;
         if make_unique {
-            let published = rename_unique(&tmp, base)?;
-            Ok((published, n))
+            Ok((publish_stage(item, base)?, n))
         } else {
-            fs::rename(&tmp, base)?;
+            fs::rename(item, base)?;
             Ok((base.to_path_buf(), n))
         }
-    })();
-    if res.is_err() {
-        let _ = fs::remove_file(&tmp);
-    }
-    res
+    })
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -646,7 +641,27 @@ fn parse_read_opts(mut it: impl Iterator<Item = String>) -> Result<(Option<u64>,
     Ok((max_bytes, exp))
 }
 
+/// Tracker uploads into a private sibling named `.olo-tx-UUID` and
+/// removes that folder with `fs remove --stage` after `fs rename --unique`.
+fn upload_stage(from: &Path, destination: &Path) -> Option<(fs::File, PathBuf)> {
+    let parent = from.parent()?;
+    let id = parent.file_name()?.to_str()?.strip_prefix(".olo-tx-")?;
+    if id.len() != 32 || !id.bytes().all(|b| b.is_ascii_hexdigit()) || parent.parent() != destination.parent() {
+        return None;
+    }
+    let held = fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_DIRECTORY).open(parent).ok()?;
+    let meta = held.metadata().ok()?;
+    // SAFETY: geteuid takes no arguments.
+    if meta.uid() != unsafe { libc::geteuid() } || meta.mode() & 0o077 != 0 {
+        return None;
+    }
+    let item = PathBuf::from(format!("/proc/self/fd/{}", held.as_raw_fd())).join(from.file_name()?);
+    Some((held, item))
+}
+
 fn do_rename(from: &Path, base_to: &Path, make_unique: bool, apply_default_mode: bool, explicit_mode: Option<u32>) -> io::Result<PathBuf> {
+    let stage = if make_unique { upload_stage(from, base_to) } else { None };
+    let from = stage.as_ref().map_or(from, |(_, item)| item.as_path());
     let from_meta = fs::symlink_metadata(from)?;
     if let Some(m) = explicit_mode {
         if !from_meta.file_type().is_symlink() {
@@ -658,6 +673,8 @@ fn do_rename(from: &Path, base_to: &Path, make_unique: bool, apply_default_mode:
     if from == base_to {
         // `from_meta` already verified existence (including dangling symlinks).
         Ok(base_to.to_path_buf())
+    } else if stage.is_some() {
+        publish_stage(from, base_to)
     } else if make_unique {
         rename_unique(from, base_to)
     } else {
@@ -670,11 +687,14 @@ fn do_rename(from: &Path, base_to: &Path, make_unique: bool, apply_default_mode:
 }
 
 fn do_remove(target: &Path, exp: &IdentityExpect, stage: bool) -> Result<(), String> {
-    let home_norm = home_dir().ok().map(|h| normalize_path(&h));
-    if target == Path::new("/") || home_norm.as_deref() == Some(target) {
+    let home = crate::sync::home_dir().ok();
+    if target == Path::new("/") || home.as_deref() == Some(target) {
         return Err("refusing to delete the root or home directory".into());
     }
     let meta = fs::symlink_metadata(target).map_err(|e| e.to_string())?;
+    if meta.is_dir() && home.and_then(|p| fs::metadata(p).ok()).is_some_and(|m| (m.dev(), m.ino()) == (meta.dev(), meta.ino())) {
+        return Err("refusing to delete the root or home directory".into());
+    }
     if let Some(d) = exp.dev
         && meta.dev() != d
     {
@@ -796,13 +816,19 @@ pub fn run(args: Vec<String>) -> ! {
                 Err(e) => fail_json(1, e),
             };
             let mut entries = Vec::new();
+            let mut omitted_names = 0;
             for item in rd.flatten() {
-                let name = item.file_name().to_string_lossy().into_owned();
-                if !hidden && name.starts_with('.') {
+                let name = item.file_name();
+                if !hidden && name.as_encoded_bytes().starts_with(b".") {
                     continue;
                 }
-                if entries.len() >= MAX_LIST_ENTRIES {
+                if entries.len() + omitted_names >= MAX_LIST_ENTRIES {
                     fail_json(1, format!("folder has more than {MAX_LIST_ENTRIES} entries"));
+                }
+                if name.to_str().is_none() {
+                    // A lossy name could send a later Delete to a sibling.
+                    omitted_names += 1;
+                    continue;
                 }
                 if let Ok(en) = stat_entry(&item.path()) {
                     entries.push(en);
@@ -814,6 +840,7 @@ pub fn run(args: Vec<String>) -> ! {
                 "resolved": dir.to_string_lossy(),
                 "free_bytes": free_bytes,
                 "total_bytes": total_bytes,
+                "omitted_names": omitted_names,
                 "entries": entries,
             }));
         }
@@ -1004,11 +1031,92 @@ pub fn run(args: Vec<String>) -> ! {
 mod tests {
     use super::*;
 
+    thread_local! {
+        pub(super) static UNSUPPORTED_RENAME: std::cell::Cell<Option<fn(&Path)>> = const { std::cell::Cell::new(None) };
+        pub(super) static STAGE_CREATED: std::cell::Cell<Option<fn(&Path)>> = const { std::cell::Cell::new(None) };
+    }
+
+    #[test]
+    fn a_failed_transfer_leaves_replacements_and_unrelated_files_alone() {
+        for before_open in [true, false] {
+            let dir = tempfile::tempdir_in("/var/tmp").unwrap();
+            let to = dir.path().join("report");
+            if before_open {
+                STAGE_CREATED.set(Some(|path| {
+                    fs::rename(path, path.with_file_name("original")).unwrap();
+                    mkdir_one(path, true).unwrap();
+                    fs::write(path.join("item"), b"replacement").unwrap();
+                    fs::write(path.join("notes"), b"unrelated").unwrap();
+                }));
+            } else {
+                UNSUPPORTED_RENAME.set(Some(|path| {
+                    fs::rename(path, path.with_file_name("original")).unwrap();
+                    fs::write(path, b"replacement").unwrap();
+                    fs::write(path.with_file_name("notes"), b"unrelated").unwrap();
+                }));
+            }
+            assert!(write_atomic(&to, true, &b"upload"[..], None).is_err());
+            assert!(!to.exists());
+            let stage = fs::read_dir(dir.path()).unwrap().flatten().find(|e| is_owned_stage_name(&e.path())).expect("the replacement folder was removed").path();
+            assert_eq!(fs::read(stage.join("item")).unwrap(), b"replacement");
+            assert_eq!(fs::read(stage.join("notes")).unwrap(), b"unrelated");
+        }
+    }
+
+    #[test]
+    fn an_unsupported_move_leaves_the_replacement_at_its_own_name() {
+        let dir = tempfile::tempdir_in("/var/tmp").unwrap();
+        let from = dir.path().join("report");
+        let to = dir.path().join("moved");
+        for link in [false, true] {
+            fs::write(&from, b"first").unwrap();
+            UNSUPPORTED_RENAME.set(Some(if link {
+                |path| {
+                    fs::rename(path, path.with_extension("old")).unwrap();
+                    symlink("new-target", path).unwrap();
+                }
+            } else {
+                |path| {
+                    fs::rename(path, path.with_extension("old")).unwrap();
+                    fs::write(path, b"second").unwrap();
+                }
+            }));
+            let moved = do_rename(&from, &to, link, false, None);
+            assert!(matches!(&moved, Err(e) if e.kind() == io::ErrorKind::Unsupported), "{moved:?}");
+            assert!(fs::symlink_metadata(&to).is_err());
+            assert_eq!(fs::read(from.with_extension("old")).unwrap(), b"first");
+            if link {
+                assert_eq!(fs::read_link(&from).unwrap(), Path::new("new-target"));
+            } else {
+                assert_eq!(fs::read(&from).unwrap(), b"second");
+            }
+            fs::remove_file(&from).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_tracker_upload_outlives_private_stage_cleanup_on_an_older_filesystem() {
+        let dir = tempfile::tempdir_in("/var/tmp").unwrap();
+        let stage = dir.path().join(".olo-tx-0123456789abcdef0123456789abcdef");
+        let from = stage.join("upload");
+        let to = dir.path().join("report");
+        mkdir_one(&stage, true).unwrap();
+        fs::write(&from, b"finished").unwrap();
+        fs::set_permissions(&stage, fs::Permissions::from_mode(0o755)).unwrap();
+        UNSUPPORTED_RENAME.set(Some(|_| {}));
+        assert_eq!(do_rename(&from, &to, true, false, None).unwrap_err().kind(), io::ErrorKind::Unsupported);
+        assert!(!to.exists());
+        fs::set_permissions(&stage, fs::Permissions::from_mode(0o700)).unwrap();
+        UNSUPPORTED_RENAME.set(Some(|_| {}));
+        let published = do_rename(&from, &to, true, true, None).unwrap();
+        do_remove(&stage, &IdentityExpect::default(), true).unwrap();
+        assert_eq!(fs::read(published).unwrap(), b"finished");
+    }
+
     #[test]
     fn resolve_and_copy_and_write_atomic_work() {
-        let dir = PathBuf::from(format!("/var/tmp/olo-rex-link-fs-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
+        let scratch = tempfile::tempdir_in("/var/tmp").unwrap();
+        let dir = scratch.path().to_owned();
 
         let f = dir.join("hello.txt");
         let (path, n) = write_atomic(&f, false, &b"world"[..], None).unwrap();
@@ -1061,24 +1169,18 @@ mod tests {
 
         let copy_dst = unique_path(&f);
         assert_eq!(copy_dst.file_name().unwrap(), "hello 5.txt");
-        copy_recursive(&f, &copy_dst).unwrap();
+        assert_eq!(copy_staged(&f, &copy_dst).unwrap(), copy_dst);
         assert_eq!(fs::read(&copy_dst).unwrap(), b"world");
 
         let entry = stat_entry(&f).unwrap();
         assert_eq!(entry.name, "hello.txt");
         assert!(!entry.is_dir && entry.size == 5);
-
-        assert_eq!(normalize_path(Path::new("/a/b/../c/./d")), PathBuf::from("/a/c/d"));
-        assert_eq!(resolve_path("/var/tmp/olo-qa-rex-tr"), PathBuf::from("/var/tmp/olo-qa-rex-tr"));
-        assert_eq!(resolve_path("/etc/hosts"), PathBuf::from("/etc/hosts"));
-        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn concurrent_unique_renames_never_overwrite_each_other() {
-        let dir = PathBuf::from(format!("/var/tmp/olo-rex-link-race-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
+        let scratch = tempfile::tempdir_in("/var/tmp").unwrap();
+        let dir = scratch.path().to_owned();
         let base = dir.join("Pasted Picture.png");
         let barrier = std::sync::Arc::new(std::sync::Barrier::new(4));
         let mut handles = Vec::new();
@@ -1100,48 +1202,21 @@ mod tests {
             assert_eq!(fs::read_to_string(p).unwrap(), format!("payload-{i}"));
         }
 
-        // Unsupported RENAME_NOREPLACE branch: regular files use atomic hard_link
-        // (refusing collision), fail closed when hard links are also unsupported,
-        // keep dst intact if src unlink fails, and directories fail closed.
-        let s_file = dir.join("fb-src.txt");
-        let d_file = dir.join("fb-dst.txt");
-        fs::write(&s_file, b"new").unwrap();
-        fs::write(&d_file, b"existing").unwrap();
-        let err = rename_noreplace_inner(&s_file, &d_file, true, false).unwrap_err();
-        assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
-        assert_eq!(fs::read(&d_file).unwrap(), b"existing");
-        assert!(s_file.exists());
-
-        // When neither RENAME_NOREPLACE nor hard links work, fail closed with Unsupported
-        // and never copy directly into the final destination path.
-        let d_unsup = dir.join("fb-unsup.txt");
-        let err = rename_noreplace_inner(&s_file, &d_unsup, true, true).unwrap_err();
-        assert_eq!(err.kind(), io::ErrorKind::Unsupported, "{err}");
-        assert!(!d_unsup.exists(), "must never copy into final dst on unsupported fallback");
-
-        let d_free = dir.join("fb-free.txt");
-        rename_noreplace_inner(&s_file, &d_free, true, false).unwrap();
-        assert_eq!(fs::read(&d_free).unwrap(), b"new");
-        assert!(!s_file.exists());
-
-        // If hard_link succeeds and removing src fails (read-only src parent dir),
-        // dst must remain intact instead of being unlinked.
-        let ro_parent = dir.join("ro-parent");
-        fs::create_dir(&ro_parent).unwrap();
-        let ro_src = ro_parent.join("keep-dst.txt");
-        fs::write(&ro_src, b"linked-payload").unwrap();
-        fs::set_permissions(&ro_parent, fs::Permissions::from_mode(0o500)).unwrap();
-        let kept_dst = dir.join("kept-dst.txt");
-        let link_err = rename_noreplace_inner(&ro_src, &kept_dst, true, false).unwrap_err();
-        assert_eq!(link_err.kind(), io::ErrorKind::PermissionDenied, "{link_err}");
-        assert_eq!(fs::read(&kept_dst).unwrap(), b"linked-payload", "published dst must stay intact when src unlink fails");
-        fs::set_permissions(&ro_parent, fs::Permissions::from_mode(0o700)).unwrap();
-
-        let s_dir = dir.join("fb-src-dir");
-        let d_dir = dir.join("fb-dst-dir");
-        fs::create_dir(&s_dir).unwrap();
-        let err = rename_noreplace_inner(&s_dir, &d_dir, true, false).unwrap_err();
-        assert_eq!(err.kind(), io::ErrorKind::Unsupported, "dir without RENAME_NOREPLACE must fail closed");
+        // A transfer can still publish its own completed file or link on
+        // an older filesystem, leaving earlier downloads alone.
+        let existing = dir.join("shared.txt");
+        fs::write(&existing, b"existing").unwrap();
+        UNSUPPORTED_RENAME.set(Some(|_| {}));
+        let (uploaded, _) = write_atomic(&existing, true, &b"upload"[..], None).unwrap();
+        assert_eq!(fs::read(&existing).unwrap(), b"existing");
+        assert_eq!(fs::read(&uploaded).unwrap(), b"upload");
+        let link = dir.join("source-link");
+        symlink("missing-target", &link).unwrap();
+        UNSUPPORTED_RENAME.set(Some(|_| {}));
+        let copied = copy_staged(&link, &existing).unwrap();
+        assert_eq!(fs::read_link(&copied).unwrap(), Path::new("missing-target"));
+        assert_eq!(fs::read_link(&link).unwrap(), Path::new("missing-target"));
+        assert!(!fs::read_dir(&dir).unwrap().flatten().any(|item| is_owned_stage_name(&item.path())));
 
         // Staged copy publishes atomically and cleans up on error without leaving a partial dst.
         let copy_src = dir.join("copy-src");
@@ -1163,14 +1238,12 @@ mod tests {
         assert_eq!(err.kind(), io::ErrorKind::InvalidData, "{err}");
         assert!(!dir.join("bounded.bin").exists());
 
-        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn verified_remove_symlinks_dirs_flags_self_rename_fifos_and_stage_cleanup() {
-        let dir = PathBuf::from(format!("/var/tmp/olo-rex-link-r2-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
+        let scratch = tempfile::tempdir_in("/var/tmp").unwrap();
+        let dir = scratch.path().to_owned();
 
         // 1. Malformed --expect-* flags are rejected (never silently turned into None).
         assert!(parse_remove_opts(["--expect-ino".into(), "not-a-number".into()].into_iter()).is_err());
@@ -1271,7 +1344,6 @@ mod tests {
         assert!(do_remove(&user_dir, &IdentityExpect::default(), true).is_err());
         assert!(user_dir.exists());
 
-        fs::remove_dir_all(dir).unwrap();
     }
 
     /// A link says whether what it names is there (Astra #13, 2026-11-28:
@@ -1282,9 +1354,8 @@ mod tests {
     #[test]
     fn a_link_says_whether_what_it_names_is_there() {
         use std::os::unix::fs::symlink;
-        let dir = PathBuf::from(format!("/var/tmp/olo-rex-link-fs-links-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
+        let scratch = tempfile::tempdir_in("/var/tmp").unwrap();
+        let dir = scratch.path().to_owned();
         fs::write(dir.join("there.txt"), b"hello").unwrap();
         symlink("there.txt", dir.join("good.txt")).unwrap();
         symlink(dir.join("gone.txt"), dir.join("dangling.txt")).unwrap();
@@ -1305,6 +1376,5 @@ mod tests {
         assert!(wire.get("broken").is_none() && wire.get("link_target").is_none(), "{wire}");
         let wire = serde_json::to_value(&dangling).unwrap();
         assert_eq!(wire["broken"], true, "{wire}");
-        fs::remove_dir_all(dir).unwrap();
     }
 }

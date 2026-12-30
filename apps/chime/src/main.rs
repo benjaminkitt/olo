@@ -46,6 +46,10 @@
 mod alsa;
 mod state;
 
+#[cfg(test)]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
 use std::{
     path::Path,
     process::ExitCode,
@@ -365,12 +369,11 @@ fn wait_for_card() -> Option<Card> {
 fn choice(root: &Path) -> Option<StartupChime> {
     let mut latest: Option<(std::time::SystemTime, StartupChime)> = None;
     for home in state::homes(root) {
-        let path = home.join(".config/olo/app_server.json");
-        let Some(settings) = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str::<olo_protocol::Settings>(&t).ok()) else { continue };
+        let Some((text, when)) = state::user_file(&home, c".config/olo/app_server.json") else { continue };
+        let Ok(settings) = serde_json::from_str::<olo_protocol::Settings>(&text) else { continue };
         if !settings.startup_sound {
             return None;
         }
-        let when = std::fs::metadata(&path).and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH);
         if latest.is_none_or(|(t, _)| when > t) {
             latest = Some((when, settings.startup_chime));
         }
@@ -380,8 +383,6 @@ fn choice(root: &Path) -> Option<StartupChime> {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
-
     use super::*;
 
     fn write(root: &Path, path: &str, text: &str) {
@@ -390,26 +391,53 @@ mod tests {
         std::fs::write(p, text).unwrap();
     }
 
-    fn scratch(name: &str) -> PathBuf {
-        let root = PathBuf::from(format!("/var/tmp/olo-chime-test-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        root
-    }
-
     /// Anyone's "off" is off; else the chime of the settings changed last;
     /// Olo's own with none.
     #[test]
     fn whose_choice() {
-        let root = scratch("choice");
+        let dir = crate::test_dir::new("chime-choice-");
+        let root = dir.path().to_owned();
         write(&root, "etc/passwd", "root:x:0:0:root:/root:/bin/bash\nben:x:1000:1000::/home/ben:/bin/brush\nsam:x:1001:1001::/home/sam:/bin/bash\n");
         assert_eq!(choice(&root), Some(StartupChime::Olo), "no settings");
         write(&root, "home/sam/.config/olo/app_server.json", r#"{"startup_chime":"swell"}"#);
         assert_eq!(choice(&root), Some(StartupChime::Swell));
+        std::fs::File::open(root.join("home/sam/.config/olo/app_server.json")).unwrap().set_modified(std::time::UNIX_EPOCH).unwrap();
         write(&root, "home/ben/.config/olo/app_server.json", r#"{"startup_chime":"olo"}"#);
         assert_eq!(choice(&root), Some(StartupChime::Olo), "ben's changed last");
         write(&root, "home/sam/.config/olo/app_server.json", r#"{"startup_sound":false}"#);
         assert_eq!(choice(&root), None);
-        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn startup_ignores_a_link_or_oversized_settings_file() {
+        let dir = crate::test_dir::new("chime-files-");
+        let root = dir.path();
+        write(root, "etc/passwd", "sam:x:1001:1001::/home/sam:/bin/bash\n");
+        let off = r#"{"startup_sound":false}"#;
+        write(root, "elsewhere/settings", off);
+        let config = root.join("home/sam/.config/olo");
+        std::fs::create_dir_all(&config).unwrap();
+        let path = config.join("app_server.json");
+        std::os::unix::fs::symlink(root.join("elsewhere/settings"), &path).unwrap();
+        assert_eq!(choice(root), Some(StartupChime::Olo));
+        std::fs::remove_file(&path).unwrap();
+        std::fs::write(&path, format!("{off}{}", " ".repeat(4 << 20))).unwrap();
+        assert_eq!(choice(root), Some(StartupChime::Olo));
+
+        std::fs::remove_file(&path).unwrap();
+        let name = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).unwrap();
+        // SAFETY: name is a terminated path in the private test directory.
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+        let writer = std::fs::OpenOptions::new().read(true).write(true).open(&path).unwrap();
+        let (answer, received) = std::sync::mpsc::channel();
+        std::thread::scope(|threads| {
+            threads.spawn(move || {
+                let _ = answer.send(choice(root));
+            });
+            let result = received.recv_timeout(Duration::from_secs(5));
+            drop(writer);
+            assert_eq!(result.expect("startup waited for a pipe writer"), Some(StartupChime::Olo));
+        });
     }
 
     #[test]

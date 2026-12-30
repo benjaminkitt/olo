@@ -1215,7 +1215,8 @@ pub async fn keep_destination<R: crate::provision::Runner>(dest: &mut R, helper_
     let v: serde_json::Value = last_json(&out.output).ok_or_else(|| format!("the new host's files weren't kept aside: {}", out.output.lines().last().unwrap_or("nothing said").trim()))?;
     match v["failed"].as_array() {
         Some(f) if !f.is_empty() => Err(format!("{} of the new host's files couldn't be kept aside: {}", f.len(), f.iter().take(3).filter_map(|x| x.as_str()).collect::<Vec<_>>().join("; "))),
-        _ => Ok(v["kept"].as_u64().unwrap_or(0)),
+        _ if out.ok() && v["kept"].is_u64() => Ok(v["kept"].as_u64().unwrap()),
+        _ => Err("the new host didn't confirm that its files were kept aside".into()),
     }
 }
 
@@ -1344,28 +1345,38 @@ pub async fn dirs_there<R: crate::provision::Runner>(dest: &mut R, dirs: &[Strin
 /// lingering, its units and Quadlets, Rex's server, its crontab as it was
 /// saved).
 pub async fn restart_source<R: crate::provision::Runner>(source: &mut R, from: &Facts, id: &str) -> Result<(), String> {
-    let mut s = format!("d={}\nexport XDG_RUNTIME_DIR=\"${{XDG_RUNTIME_DIR:-/run/user/$(id -u)}}\"\n", crate::provision::shell_word(&move_dir(&from.home, id)));
+    let mut s = format!("set -e\nd={}\nexport XDG_RUNTIME_DIR=\"${{XDG_RUNTIME_DIR:-/run/user/$(id -u)}}\"\n", crate::provision::shell_word(&move_dir(&from.home, id)));
     if from.linger {
-        s.push_str("loginctl enable-linger 2> /dev/null\n");
+        let mine = source.run(false, "loginctl enable-linger", &mut |_| {}).await.map_err(|f| f.why)?;
+        if !mine.ok() {
+            let command = format!("loginctl enable-linger {}", crate::provision::shell_word(&from.user));
+            if !from.admin || !source.run(true, &command, &mut |_| {}).await.map_err(|f| f.why)?.ok() {
+                return Err("couldn't restore lingering for the source account".into());
+            }
+        }
     }
-    if !from.quadlets.is_empty() {
+    if from.has("systemctl") && !from.quadlets.is_empty() {
         let w = from.quadlets.iter().map(|u| crate::provision::shell_word(u)).collect::<Vec<_>>().join(" ");
-        s.push_str(&format!("systemctl --user unmask {w} 2> /dev/null\n"));
+        s.push_str(&format!("systemctl --user unmask {w}\n"));
     }
-    s.push_str("systemctl --user daemon-reload 2> /dev/null\nsystemctl --user enable --now rex.socket 2> /dev/null\n");
+    if from.has("systemctl") {
+        s.push_str("systemctl --user daemon-reload\nsystemctl --user enable --now rex.socket\n");
+    }
     let wanted: Vec<String> =
         from.enabled.iter().filter(|u| !u.starts_with("rex.")).map(|u| crate::provision::shell_word(u)).chain(from.quadlets.iter().map(|u| crate::provision::shell_word(u))).collect();
-    if !wanted.is_empty() {
-        s.push_str(&format!("systemctl --user enable --now {} 2> /dev/null\n", wanted.join(" ")));
+    if from.has("systemctl") && !wanted.is_empty() {
+        s.push_str(&format!("systemctl --user enable --now {}\n", wanted.join(" ")));
     }
     if from.has("crontab") {
-        s.push_str("[ -s \"$d/crontab\" ] && crontab \"$d/crontab\"\n");
-    }
-    s.push_str("true\n");
-    if from.linger {
-        let _ = source.run(true, &format!("loginctl enable-linger {}", crate::provision::shell_word(&from.user)), &mut |_| {}).await;
+        s.push_str("if [ -s \"$d/crontab\" ]; then crontab \"$d/crontab\"; fi\n");
     }
     ran(source, &format!("sh -c {}", crate::provision::shell_word(&s))).await.map(|_| ())
+}
+
+/// Cancel the first copy without changing the destination's services,
+/// crontab or sign-in keys. Those change only after the source stops.
+pub async fn restore_destination_files<R: crate::provision::Runner>(dest: &mut R, helper_id: &str, id: &str) -> Result<(), String> {
+    ran(dest, &format!("{} move put-back {}", crate::helper::file(helper_id), crate::provision::shell_word(id))).await.map(|_| ())
 }
 
 /// Go Back, on the destination: its own files put back where the move
@@ -1375,20 +1386,22 @@ pub async fn restore_destination<R: crate::provision::Runner>(dest: &mut R, help
     let helper = crate::helper::file(helper_id);
     let idw = crate::provision::shell_word(id);
     let mut failed = Vec::new();
-    for c in [format!("{helper} move put-back {idw}"), format!("{helper} move take-keys {idw}")] {
-        if let Err(e) = ran(dest, &c).await {
-            failed.push(e);
-        }
+    if let Err(e) = restore_destination_files(dest, helper_id, id).await {
+        failed.push(e);
     }
-    let mut s = format!("d={}\nexport XDG_RUNTIME_DIR=\"${{XDG_RUNTIME_DIR:-/run/user/$(id -u)}}\"\n", crate::provision::shell_word(&move_dir(&to.home, id)));
+    if let Err(e) = ran(dest, &format!("{helper} move take-keys {idw}")).await {
+        failed.push(e);
+    }
+    let mut s = format!("set -e\nd={}\nexport XDG_RUNTIME_DIR=\"${{XDG_RUNTIME_DIR:-/run/user/$(id -u)}}\"\n", crate::provision::shell_word(&move_dir(&to.home, id)));
     let wanted: Vec<String> = from.enabled.iter().filter(|u| !(u.starts_with("rex.") || u.starts_with("olo-pool."))).map(|u| crate::provision::shell_word(u)).collect();
-    if !wanted.is_empty() {
-        s.push_str(&format!("systemctl --user disable --now {} 2> /dev/null\n", wanted.join(" ")));
+    if to.has("systemctl") && !wanted.is_empty() {
+        s.push_str(&format!("for unit in {}; do\n", wanted.join(" ")));
+        s.push_str("  systemctl --user disable --now \"$unit\" || [ \"$(systemctl --user show --property=LoadState --value \"$unit\")\" = not-found ] || exit 1\ndone\n");
     }
     if to.has("crontab") {
-        s.push_str("if [ -e \"$d/crontab.dest\" ]; then if [ -s \"$d/crontab.dest\" ]; then crontab \"$d/crontab.dest\"; else crontab -r 2> /dev/null; fi; fi\n");
+        s.push_str("if [ -s \"$d/crontab.dest\" ]; then crontab \"$d/crontab.dest\"\nelif [ -e \"$d/crontab.dest\" ]; then\n");
+        s.push_str("  crontab -r || case \"$(LC_ALL=C crontab -l 2>&1)\" in 'no crontab for '*) ;; *) exit 1 ;; esac\nfi\n");
     }
-    s.push_str("true\n");
     if let Err(e) = ran(dest, &format!("sh -c {}", crate::provision::shell_word(&s))).await {
         failed.push(e);
     }
@@ -1960,6 +1973,69 @@ mod tests {
             self.ran.push((root, command.to_owned()));
             let (status, output) = self.answers.iter().find(|(w, _, _)| command.contains(w)).map(|(_, s, o)| (*s, o.clone())).unwrap_or((0, String::new()));
             Ok(crate::provision::Ran { status: Some(status), output: output.clone(), stdout: output, ..Default::default() })
+        }
+    }
+
+    #[test]
+    fn move_keep_requires_a_successful_count_before_copying() {
+        for (status, answer) in [(1, r#"{"kept":1,"failed":[]}"#), (0, "{}")] {
+            let mut dst = Scripted { ran: vec![], answers: vec![("move keep", status, answer.into())] };
+            assert!(block(keep_destination(&mut dst, "abc", "m1", &[])).is_err(), "{status} {answer}");
+        }
+    }
+
+    #[test]
+    fn move_undo_reports_failed_service_and_crontab_changes_on_both_hosts() {
+        // Only our stand-ins and sh are on PATH. The helper steps
+        // are answered here without starting another program.
+        struct Host<'a> {
+            dir: &'a std::path::Path,
+            fail: &'a str,
+        }
+        impl crate::provision::Runner for Host<'_> {
+            async fn run(&mut self, _: bool, command: &str, _: &mut (dyn FnMut(&str) + Send)) -> Result<crate::provision::Ran, crate::provision::Failed> {
+                let status = if command.starts_with("sh -c ") || command.starts_with("loginctl ") {
+                    std::process::Command::new("/bin/sh")
+                        .args(["-c", command])
+                        .env_clear()
+                        .env("HOME", self.dir)
+                        .env("PATH", self.dir)
+                        .env("XDG_RUNTIME_DIR", self.dir)
+                        .env("FAIL", self.fail)
+                        .current_dir(self.dir)
+                        .status()
+                        .unwrap()
+                        .code()
+                        .unwrap() as u32
+                } else {
+                    0
+                };
+                Ok(crate::provision::Ran { status: Some(status), ..Default::default() })
+            }
+        }
+        let scratch = crate::script_dir();
+        let dir = scratch.path();
+        std::os::unix::fs::symlink("/bin/sh", dir.join("sh")).unwrap();
+        for name in ["systemctl", "loginctl", "crontab"] {
+            std::fs::write(dir.join(name), format!("#!/bin/sh\n[ \"$FAIL\" != {name} ]\n")).unwrap();
+            std::fs::set_permissions(dir.join(name), std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+        }
+        let mut facts = Facts::read(UBUNTU).unwrap();
+        facts.home = dir.to_str().unwrap().to_owned();
+        let saved = dir.join(".local/state/olo-rex/move/m1");
+        std::fs::create_dir_all(&saved).unwrap();
+        let mut host = Host { dir, fail: "crontab" };
+        block(restart_source(&mut host, &facts, "m1")).unwrap();
+        block(restore_destination(&mut host, "abc", &facts, &facts, "m1")).unwrap();
+        for name in ["crontab", "crontab.dest"] {
+            std::fs::write(saved.join(name), "0 * * * * job\n").unwrap();
+        }
+        for fail in ["systemctl", "crontab", "loginctl"] {
+            host.fail = fail;
+            assert!(block(restart_source(&mut host, &facts, "m1")).is_err(), "{fail} failed on the source");
+            if fail != "loginctl" {
+                assert!(block(restore_destination(&mut host, "abc", &facts, &facts, "m1")).is_err(), "{fail} failed on the destination");
+            }
         }
     }
 

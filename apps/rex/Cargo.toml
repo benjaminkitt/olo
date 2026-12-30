@@ -66,4 +66,5 @@ url = "2"
 
 [dev-dependencies]
 olo-kit = { workspace = true, features = ["lint"] }
+russh = { version = "0.65", default-features = false, features = ["aws-lc-rs", "flate2"] }
 tempfile = "3"

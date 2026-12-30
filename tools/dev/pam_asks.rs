@@ -1,7 +1,6 @@
-//! A PAM module for tests: it asks for something besides the password, both
-//! to let someone in (`auth`) and to open their session (`session`). None of
-//! the modules that come with PAM does on every computer. Each package that
-//! tests with it builds it as an example, with a name of its own.
+//! A PAM module for login tests. It asks a question during authentication,
+//! an expired password change or session startup. Each package that
+//! tests with it builds the module as an example under its own name.
 //!
 //! It asks "Which role? ", shown as it is typed. Its arguments:
 //! * `hidden`: "Verification code: " in its place, not shown.
@@ -15,6 +14,10 @@ use std::ffi::{CStr, CString, c_char, c_int, c_void};
 const PAM_SUCCESS: c_int = 0;
 const PAM_AUTH_ERR: c_int = 7;
 const PAM_SESSION_ERR: c_int = 14;
+const PAM_AUTHTOK_ERR: c_int = 20;
+const PAM_CHANGE_EXPIRED_AUTHTOK: c_int = 0x0020;
+const PAM_UPDATE_AUTHTOK: c_int = 0x2000;
+const PAM_PRELIM_CHECK: c_int = 0x4000;
 const PAM_CONV: c_int = 5;
 const PAM_PROMPT_ECHO_OFF: c_int = 1;
 const PAM_PROMPT_ECHO_ON: c_int = 2;
@@ -93,6 +96,21 @@ pub unsafe extern "C" fn pam_sm_authenticate(pamh: *mut c_void, _flags: c_int, a
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pam_sm_setcred(_pamh: *mut c_void, _flags: c_int, _argc: c_int, _argv: *const *const c_char) -> c_int {
     PAM_SUCCESS
+}
+
+/// # Safety
+/// Called by PAM with its handle. The fixture accepts only an expired
+/// password change and checks the answer when PAM asks for the update.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pam_sm_chauthtok(pamh: *mut c_void, flags: c_int, argc: c_int, argv: *const *const c_char) -> c_int {
+    if flags & PAM_CHANGE_EXPIRED_AUTHTOK == 0 {
+        return PAM_AUTHTOK_ERR;
+    }
+    if flags & PAM_PRELIM_CHECK != 0 {
+        return PAM_SUCCESS;
+    }
+    // SAFETY: PAM's call.
+    if flags & PAM_UPDATE_AUTHTOK != 0 && unsafe { answered(pamh, argc, argv) } { PAM_SUCCESS } else { PAM_AUTHTOK_ERR }
 }
 
 /// # Safety

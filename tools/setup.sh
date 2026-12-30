@@ -256,11 +256,13 @@ if [ -n "$TOOLBOX" ]; then
     # Doctor's: apps/doctor/src/needs.rs) and tools/needs.txt's `run`.
     mapfile -t runtime < <(sed -n '/^pub const PACKAGES/,/^];/s/^[[:space:]]*"\([^"]*\)",.*/\1/p' apps/doctor/src/needs.rs)
     [ ${#runtime[@]} -gt 0 ] || fail "apps/doctor/src/needs.rs's PACKAGES couldn't be read"
-    missing=()
-    for package in "${runtime[@]}"; do
-        rpm -q --whatprovides "$package" > /dev/null 2>&1 || missing+=("$package")
-    done
-    mapfile -t -O ${#missing[@]} missing < <(missing_here run session)
+    # The Installer and the library checks can name the same package.
+    mapfile -t missing < <({
+        for package in "${runtime[@]}"; do
+            rpm -q --whatprovides "$package" > /dev/null 2>&1 || echo "$package"
+        done
+        missing_here run session
+    } | awk '!seen[$0]++')
     # Git LFS here too: the clone's .git/config names its filter (Git
     # LFS's step, below), so without it git fails in the clone on this
     # computer, where it is used outside the toolbox.
@@ -471,7 +473,7 @@ say "Sign-in and unlocking"
 if command -v fprintd-list > /dev/null 2>&1 && fprintd-list "$(id -un)" 2>/dev/null | grep -q 'finger'; then
     ok "fingerprints enrolled: the lock screen takes them"
 else
-    todo "no fingerprints enrolled: Preferences ▸ Touch ID enrols them once you're in"
+    todo "no fingerprints enrolled: Preferences ▸ Touch ID enrolls them once you're in"
 fi
 echo
 if [ $CHECK = 1 ]; then

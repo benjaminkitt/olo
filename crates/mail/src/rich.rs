@@ -40,6 +40,9 @@ pub enum Kind {
 pub struct Block {
     pub kind: Kind,
     pub quote: u8,
+    /// Layout split one paragraph here. Copying its text must not add
+    /// a line break at this point.
+    pub continuation: bool,
     /// A list item's mark ("•", "3.").
     pub mark: String,
     pub runs: Vec<Run>,
@@ -214,14 +217,16 @@ impl Builder {
 
     /// A line break within the block.
     fn line(&mut self, h: &Here) {
-        if h.hidden || self.runs.is_empty() {
+        if h.hidden || self.full() {
             return;
         }
         if let Some(last) = self.runs.last_mut() {
             while last.text.ends_with(' ') {
                 last.text.pop();
+                self.chars -= 1;
             }
             last.text.push('\n');
+            self.chars += 1;
         }
         self.spaced = true;
     }
@@ -242,15 +247,49 @@ impl Builder {
         self.spaced = false;
         // (One with no words keeps its kind and mark for the words to
         // come: a list item's paragraph, `<li><p>…`.)
-        if runs.iter().any(|r| r.text.chars().any(|c| !c.is_whitespace())) {
-            self.blocks.push(Block { kind: self.kind, quote, mark: std::mem::take(&mut self.mark), runs });
+        if !runs.iter().any(|r| r.text.chars().any(|c| !c.is_whitespace())) || self.blocks.len() >= MOST_BLOCKS {
+            return;
         }
+        if runs.iter().map(|r| r.text.len()).sum::<usize>() <= MOST_PARAGRAPH {
+            self.blocks.push(Block { kind: self.kind, quote, mark: std::mem::take(&mut self.mark), runs, continuation: false });
+            return;
+        }
+        // A long HTML paragraph has the same layout limit as plain
+        // text. Keep the link and style across each break, but put a
+        // list marker on the first piece only.
+        let mut piece = Block { kind: self.kind, quote, mark: std::mem::take(&mut self.mark), ..Block::default() };
+        let mut room = MOST_PARAGRAPH;
+        for run in runs {
+            let mut rest = run.text.as_str();
+            while !rest.is_empty() {
+                let mut end = rest.floor_char_boundary(room);
+                if end < rest.len()
+                    && let Some(space) = rest[..end].rfind(char::is_whitespace).filter(|&at| at > room / 2)
+                {
+                    end = space;
+                }
+                if end > 0 {
+                    piece.runs.push(Run { text: rest[..end].into(), bold: run.bold, italic: run.italic, link: run.link.clone() });
+                    room -= end;
+                    rest = &rest[end..];
+                }
+                if !rest.is_empty() {
+                    self.blocks.push(piece);
+                    if self.blocks.len() >= MOST_BLOCKS {
+                        return;
+                    }
+                    piece = Block { kind: self.kind, quote, continuation: true, ..Block::default() };
+                    room = MOST_PARAGRAPH;
+                }
+            }
+        }
+        self.blocks.push(piece);
     }
 
     fn rule(&mut self, quote: u8) {
         // (Two in a row, or one first, say nothing.)
-        if self.blocks.last().is_some_and(|b| b.kind != Kind::Rule) {
-            self.blocks.push(Block { kind: Kind::Rule, quote, mark: String::new(), runs: Vec::new() });
+        if self.blocks.len() < MOST_BLOCKS && self.blocks.last().is_some_and(|b| b.kind != Kind::Rule) {
+            self.blocks.push(Block { kind: Kind::Rule, quote, ..Block::default() });
         }
     }
 }
@@ -411,20 +450,19 @@ pub fn from_html(html: &str) -> Vec<Block> {
 /// breaks kept), and what it quotes by depth ("> > " twice).
 pub fn from_text(text: &str) -> Vec<Block> {
     let mut blocks = Vec::new();
-    let mut lines: Vec<String> = Vec::new();
+    let mut lines = String::new();
     let mut depth = 0u8;
     let mut room = MOST_CHARS;
-    let flush = |lines: &mut Vec<String>, depth: u8, blocks: &mut Vec<Block>, room: &mut usize| {
+    let flush = |lines: &mut String, depth: u8, blocks: &mut Vec<Block>, room: &mut usize| {
         if lines.is_empty() {
             return;
         }
-        let mut text = lines.join("\n");
-        lines.clear();
-        at_most(&mut text, *room);
+        let text = std::mem::take(lines);
         *room -= text.len();
         // (A long paragraph in pieces, each laid out on its own; the
         // message as a whole no more than [`MOST_CHARS`].)
         let mut rest = text.trim_end();
+        let mut continuation = false;
         while !rest.trim().is_empty() && blocks.len() < MOST_BLOCKS {
             let mut end = rest.len().min(MOST_PARAGRAPH);
             while !rest.is_char_boundary(end) {
@@ -436,8 +474,9 @@ pub fn from_text(text: &str) -> Vec<Block> {
             {
                 end = space;
             }
-            blocks.push(Block { kind: Kind::Para, quote: depth, mark: String::new(), runs: vec![Run { text: rest[..end].trim_end().to_owned(), ..Run::default() }] });
-            rest = rest[end..].trim_start();
+            blocks.push(Block { quote: depth, continuation, runs: vec![Run { text: rest[..end].to_owned(), ..Run::default() }], ..Block::default() });
+            rest = &rest[end..];
+            continuation = true;
         }
     };
     for line in text.lines() {
@@ -451,10 +490,18 @@ pub fn from_text(text: &str) -> Vec<Block> {
             flush(&mut lines, depth, &mut blocks, &mut room);
             depth = d;
         }
-        if room == 0 {
+        if lines.len() >= room || blocks.len() >= MOST_BLOCKS {
             break;
         }
-        lines.push(visible(content.trim_end()));
+        if !lines.is_empty() {
+            lines.push('\n');
+        }
+        let text = visible(content.trim_end());
+        let take = text.floor_char_boundary(room - lines.len());
+        lines.push_str(&text[..take]);
+        if take < text.len() || lines.len() >= room {
+            break;
+        }
     }
     flush(&mut lines, depth, &mut blocks, &mut room);
     blocks
@@ -584,6 +631,20 @@ mod tests {
         assert_eq!(quoted_tail(&t), Some(1));
         assert_eq!(quoted_tail(&from_text("No quote.")), None);
         assert_eq!(quoted_tail(&from_text("> All quote.")), None);
+    }
+
+    #[test]
+    fn long_html_keeps_each_styled_run_and_breaks_up_the_layout() {
+        let words = "東京".repeat(3000);
+        let html = format!(r#"<ol><li>Read <a href="https://example.org"><b>{words}</b></a> today.</li></ol>"#);
+        let blocks = from_html(&html);
+        assert_eq!(blocks.iter().map(Block::text).collect::<String>(), format!("Read {words} today."));
+        assert_eq!(blocks.iter().filter(|b| !b.mark.is_empty()).count(), 1);
+        assert!(blocks.iter().all(|b| b.text().len() <= MOST_PARAGRAPH));
+        let linked = blocks.iter().flat_map(|b| &b.runs).filter(|r| r.bold && r.link.as_deref() == Some("https://example.org")).map(|r| r.text.as_str()).collect::<String>();
+        assert_eq!(linked, words);
+        let breaks = format!("<p>Start{}End</p>", "<br>".repeat(MOST_CHARS));
+        assert!(from_html(&breaks).iter().map(|b| b.text().len()).sum::<usize>() <= MOST_CHARS);
     }
 
     #[test]

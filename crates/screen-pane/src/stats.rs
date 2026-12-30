@@ -107,18 +107,13 @@ pub(crate) fn view(replay: &Child<Replay>, running: bool, width: f32, compact: b
 
     // Actions by kind.
     let kinds: Vec<(&str, usize)> = KINDS.iter().map(|(_, label, ks)| (olo_kit::words::tr(label), ks.iter().map(|k| st.actions.get(*k).copied().unwrap_or(0)).sum())).filter(|(_, n)| *n > 0).collect();
-    let failed = if st.failed == 0 {
-        tr!("None failed").to_owned()
-    } else {
-        olo_kit::words::count(st.failed as u64, "1 failed", "{n} failed")
-    };
+    let failed = if st.failed == 0 { tr!("None failed").to_owned() } else { olo_kit::words::count(st.failed as u64, "1 failed", "{n} failed") };
     let actions_card = Card::new(format!("stats-actions-{key}"), "Actions").figure(style::thousands(total)).caption(failed).child(kind_bars(kinds));
 
     // How busy, minute by minute.
-    let fmt = |v: f64| format!("{v:.0}");
-    let lines = vec![Series::new("Actions", c(p.keyboard_navigation), Rc::new(series)).fill(true)];
-    let graph = Graph::new(format!("screen-activity-{key}"), lines, end as f64 / 1000.0).span(3600.0).grid(600.0).unit(fmt).smooth(false).plain();
-    let activity_card = Card::new(format!("stats-activity-{key}"), tr!("Actions a Minute")).figure(tr!("{} at most", busiest)).caption(tr!("The last hour of use")).child(div().h(px(GRAPH_H)).child(graph));
+    let graph = actions_graph(&key, series, end, running);
+    let activity_card =
+        Card::new(format!("stats-activity-{key}"), tr!("Actions a Minute")).figure(tr!("{} at most", busiest)).caption(tr!("The last hour of use")).child(div().h(px(GRAPH_H)).child(graph));
 
     // Programs.
     let programs: Vec<(SharedString, SharedString)> =
@@ -143,6 +138,13 @@ pub(crate) fn view(replay: &Child<Replay>, running: bool, width: f32, compact: b
         grid = grid.child(row);
     }
     ScrollView::new(scroll).border(false).auto_hide(true).background(dashboard::gutter(&p)).child(grid).into_any_element()
+}
+
+fn actions_graph(key: &str, series: VecDeque<(f64, f64)>, end: u64, running: bool) -> Graph {
+    let fmt = |v: f64| format!("{v:.0}");
+    let lines = vec![Series::new(tr!("Actions"), c(theme::palette().keyboard_navigation), Rc::new(series)).fill(true)];
+    let graph = Graph::new(format!("screen-activity-{key}"), lines, end as f64 / 1000.0).span(3600.0).grid(600.0).unit(fmt).smooth(false).plain();
+    if running { graph } else { graph.readout_time(|seconds| when((seconds * 1000.0) as u64, history::now_ms())) }
 }
 
 /// Each kind of action: its name, a bar as long as its share of the
@@ -191,6 +193,47 @@ fn per_minute(actions: &[Action], end: u64) -> (VecDeque<(f64, f64)>, usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hovering_a_stopped_screens_last_hour_shows_when_the_action_happened() {
+        use olo_kit::{Cx, Modifiers, View, WindowOptions, lint, review};
+
+        if crate::private_test_process(concat!(module_path!(), "::hovering_a_stopped_screens_last_hour_shows_when_the_action_happened"), "stats-") {
+            return;
+        }
+        struct Chart {
+            end: u64,
+            running: bool,
+        }
+        impl View for Chart {
+            type Message = ();
+            fn body(&mut self, _: &mut Cx<Self>) -> Element {
+                let click = Action { at: self.end - 1_800_000, kind: "click".into(), ..Default::default() };
+                let (series, _) = per_minute(&[click], self.end);
+                actions_graph("test", series, self.end, self.running).into_any_element()
+            }
+        }
+
+        let _lint = lint::Lint::new();
+        let now = history::now_ms();
+        for (running, language, value) in [(true, "en", "Actions: 1"), (false, "en", "Actions: 1"), (false, "de", "Aktionen: 1")] {
+            olo_kit::words::set(language);
+            let end = if running { now } else { now - 2 * 86_400_000 };
+            // Place the action in the middle of its minute as well as the graph.
+            let end = end / 60_000 * 60_000 + 30_000;
+            let window = olo_kit::open_window(WindowOptions::new("Stats", 360., GRAPH_H), move |_| Chart { end, running });
+            let sent = lint::drawn(&window, |cx| {
+                let at = cx.agent_nodes().into_iter().find(|n| n.role == "Figure").unwrap().bounds.center();
+                cx.headless_move(at, None, Modifiers::default())
+            });
+            sent.recv_timeout(lint::DRAWN_GUARD).expect("pointer on the activity graph");
+            let lines = lint::drawn(&window, review::drawn_lines);
+            window.close();
+            let label = if running { tr!("{} min ago", 30) } else { when(end - 1_800_000, now) };
+            assert!(lines.iter().any(|(text, _, _)| text == value), "{lines:?}");
+            assert!(lines.iter().any(|(text, _, _)| text == &label), "expected {label:?} in {lines:?}");
+        }
+    }
 
     #[test]
     fn counts_a_minute() {

@@ -40,6 +40,7 @@ smithay::backend::renderer::element::render_elements! {
     /// ring round a window being shared (`private.rs`), and the colour of
     /// a workspace sliding in (`swipe.rs`).
     Warm=smithay::backend::renderer::element::solid::SolidColorRenderElement,
+    CapturedWarm=CapturedWarmPixel,
     #[cfg(feature = "debug")]
     // Note: We would like to borrow this element instead, but that would introduce
     // a feature-dependent lifetime, which introduces a lot more feature bounds
@@ -55,6 +56,7 @@ impl<R: Renderer> std::fmt::Debug for CustomRenderElements<R> {
             Self::Surface(arg0) => f.debug_tuple("Surface").field(arg0).finish(),
             Self::Overlay(arg0) => f.debug_tuple("Overlay").field(arg0).finish(),
             Self::Warm(arg0) => f.debug_tuple("Warm").field(arg0).finish(),
+            Self::CapturedWarm(arg0) => f.debug_tuple("CapturedWarm").field(arg0).finish(),
             #[cfg(feature = "debug")]
             Self::Fps(arg0) => f.debug_tuple("Fps").field(arg0).finish(),
             Self::_GenericCatcher(arg0) => f.debug_tuple("_GenericCatcher").field(arg0).finish(),
@@ -317,6 +319,11 @@ fn on_layers<'a>(layers: &'a [PlacedLayer], order: &'a [Layer]) -> impl Iterator
     order.iter().flat_map(move |plane| layers.iter().filter_map(move |(kind, layer, at)| (kind == plane).then_some((layer, at))))
 }
 
+fn with_menu_shadow(bbox: Rectangle<i32, Logical>) -> Rectangle<i32, Logical> {
+    let reach = crate::shell::shadow::REACH;
+    Rectangle::new(bbox.loc - Point::from((reach, reach)), bbox.size + Size::from((2 * reach, 2 * reach)))
+}
+
 /// The layer surfaces and windows, front first, as smithay's
 /// `space_render_elements` draws them but for the layer surfaces' menus
 /// (`shell::layer_menus`): over the windows and the whole Top layer
@@ -400,15 +407,10 @@ where
         };
         for w in space.elements().rev() {
             let (Some(bbox), Some(at)) = (space.element_bbox(w), space.element_location(w)) else { continue };
-            // (Its menus' shadows reach past it: a menu at a display's edge
-            // throws one onto the display beside it: Astra's review,
-            // 2026-11-29.)
-            let reach = crate::shell::shadow::REACH;
-            let bbox = Rectangle::new(bbox.loc - Point::from((reach, reach)), bbox.size + Size::from((2 * reach, 2 * reach)));
             // Behind the window Focus shows (`shell::modes`), or filling
             // a display (drawn by that one).
             // (Kept to another display: not drawn on this one.)
-            if !region.overlaps(bbox) || w.meta().covered.get() || w.meta().fullscreen.get() && slide.is_none() || w.kept_to().is_some_and(|c| !c.overlaps(region)) {
+            if !region.overlaps(with_menu_shadow(bbox)) || w.meta().covered.get() || w.meta().fullscreen.get() && slide.is_none() || w.kept_to().is_some_and(|c| !c.overlaps(region)) {
                 // The window in hand not drawn here (a Scrolling column
                 // kept to the display it came from, one on its way
                 // elsewhere): its outline still where it is in the stack,
@@ -535,13 +537,18 @@ where
     R::TextureId: Clone + Send + 'static,
 {
     let fullscreen = crate::shell::shown_fullscreen(space, output).is_some();
-    let warm = keep_warm(display, fullscreen).map(|e| OutputRenderElements::Custom(CustomRenderElements::Warm(e)));
-    if warm_uploads() {
-        crate::shell::deco::warm_tab_upload(renderer);
-    }
+    let warm = if CAPTURING.with(|c| c.get().is_some()) {
+        captured_warm_pixel(display, fullscreen).map(CustomRenderElements::CapturedWarm)
+    } else {
+        let pixel = keep_warm(display, fullscreen);
+        if warm_uploads() {
+            crate::shell::deco::warm_tab_upload(renderer);
+        }
+        pixel.map(CustomRenderElements::Warm)
+    };
     let (mut elements, clear) = gather_elements(output, space, custom_elements, renderer, overview, desktop_color, locked);
     if let Some(warm) = warm {
-        elements.insert(0, warm);
+        elements.insert(0, OutputRenderElements::Custom(warm));
     }
     (elements, clear)
 }
@@ -629,6 +636,64 @@ fn keep_warm(output: &Output, fullscreen: bool) -> Option<smithay::backend::rend
         let id = w.ids.entry(name).or_insert_with(Id::new).clone();
         Some(smithay::backend::renderer::element::solid::SolidColorRenderElement::new(id, Rectangle::from_size((1, 1).into()), w.commit, [0.0, 0.0, 0.0, 0.0], Kind::Unspecified))
     })
+}
+
+/// A share needs the display's invisible pixel in the same place for
+/// `shows_picture` to reuse the display buffer. Its periodic changes
+/// should never wake a viewer or hide real damage at the same position.
+#[derive(Debug)]
+pub struct CapturedWarmPixel {
+    id: Id,
+    commit: CommitCounter,
+}
+
+fn captured_warm_pixel(output: &Output, fullscreen: bool) -> Option<CapturedWarmPixel> {
+    let name = output.name();
+    // A full-screen window only gets the pixel briefly on the display.
+    // Keep it out of the share even during those frames.
+    if fullscreen || name == olo_protocol::remote_desktop::OUTPUT {
+        return None;
+    }
+    WARM.with_borrow_mut(|w| {
+        let commit = w.shown.get(&name).copied().flatten().unwrap_or(w.commit);
+        let id = w.ids.entry(name).or_insert_with(Id::new).clone();
+        Some(CapturedWarmPixel { id, commit })
+    })
+}
+
+impl Element for CapturedWarmPixel {
+    fn id(&self) -> &Id {
+        &self.id
+    }
+    fn current_commit(&self) -> CommitCounter {
+        self.commit
+    }
+    fn src(&self) -> Rectangle<f64, Buffer> {
+        Rectangle::from_size((1., 1.).into())
+    }
+    fn geometry(&self, _: Scale<f64>) -> Rectangle<i32, Physical> {
+        Rectangle::from_size((1, 1).into())
+    }
+    fn alpha(&self) -> f32 {
+        0.
+    }
+    fn damage_since(&self, _: Scale<f64>, _: Option<CommitCounter>) -> DamageSet<i32, Physical> {
+        DamageSet::default()
+    }
+}
+
+impl<R: Renderer> RenderElement<R> for CapturedWarmPixel {
+    fn draw(
+        &self,
+        _: &mut R::Frame<'_, '_>,
+        _: Rectangle<f64, Buffer>,
+        _: Rectangle<i32, Physical>,
+        _: &[Rectangle<i32, Physical>],
+        _: &[Rectangle<i32, Physical>],
+        _: Option<&UserDataMap>,
+    ) -> Result<(), R::Error> {
+        Ok(())
+    }
 }
 
 /// Whether this frame does the uploads that keep the driver's memory for
@@ -794,9 +859,13 @@ where
         let mut front = Vec::new();
         let mut menus = Vec::new();
         if let Some(region) = space.output_geometry(output) {
-            for w in crate::shell::in_front_of_fullscreen(space, output, &window) {
-                let Some(at) = space.element_location(&w) else { continue };
-                let location = (at - SpaceElement::geometry(&w).loc - region.loc).to_physical_precise_round(scale);
+            for w in crate::shell::above_fullscreen(space, &window) {
+                let Some(bbox) = space.element_bbox(w) else { continue };
+                if !region.overlaps(with_menu_shadow(bbox)) {
+                    continue;
+                }
+                let Some(at) = space.element_location(w) else { continue };
+                let location = (at - SpaceElement::geometry(w).loc - region.loc).to_physical_precise_round(scale);
                 let menu: Vec<WindowRenderElement<R>> = w.menu_elements(renderer, location, scale, 1.0);
                 menus.extend(menu.into_iter().map(|e| OutputRenderElements::Window(Wrap::from(e))));
                 let parts: Vec<WindowRenderElement<R>> = w.render_parts(renderer, location, scale, w.opacity(), false);
@@ -953,6 +1022,13 @@ pub fn content_changed() -> bool {
 
 fn note_content<E: Element>(output: &Output, elements: &[E]) {
     if !WATCHED.with(|w| w.get()) {
+        // The next watcher can start with this picture. Returning to
+        // the last watched picture is then a change it needs to see.
+        CONTENT.with_borrow_mut(|content| {
+            if !content.is_empty() {
+                content.remove(&output.name());
+            }
+        });
         CHANGED.with(|c| c.set(true));
         return;
     }

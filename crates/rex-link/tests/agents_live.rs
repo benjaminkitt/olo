@@ -15,12 +15,14 @@
 //!
 //! Skipped where Rex or the agent isn't installed.
 
+#[path = "support/scratch.rs"]
+mod scratch;
+
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -754,6 +756,7 @@ struct LiveRexHarness {
     mock: MockApiServer,
     rex_proc: Child,
     claude_key: String,
+    scratch: Option<tempfile::TempDir>,
 }
 
 impl Drop for LiveRexHarness {
@@ -764,18 +767,15 @@ impl Drop for LiveRexHarness {
         let _ = self.rex_proc.kill();
         let _ = self.rex_proc.wait();
         std::thread::sleep(Duration::from_millis(100));
-        if std::env::var_os("OLO_AGENTS_TEST_KEEP").is_none() {
-            let _ = std::fs::remove_dir_all(&self.dir);
+        if std::env::var_os("OLO_AGENTS_TEST_KEEP").is_some() && let Some(dir) = self.scratch.take() {
+            let _ = dir.keep();
         }
     }
 }
 
 impl LiveRexHarness {
     async fn start(tag: &str) -> Self {
-        static SEQ: AtomicUsize = AtomicUsize::new(1);
-        let n = SEQ.fetch_add(1, Ordering::Relaxed);
-        let dir = PathBuf::from(format!("/var/tmp/olo-agents-live-{}-{}-{n}", tag, std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let (scratch, dir) = scratch::new(tag);
         let home = dir.join("home");
         let work = dir.join("work");
         let bin = dir.join("bin");
@@ -841,7 +841,7 @@ impl LiveRexHarness {
         let at = format!("unix://{}", sock.display());
         let mut server = Command::new("/usr/bin/rex");
         server.args(["-S", &at, "server", "run", "--listen", &at, "--restore=false", "--state-dir"]).arg(dir.join("rex-state")).current_dir(&work).stdout(Stdio::null()).stderr(Stdio::null());
-        let mut rig = Self { dir, home, work, olo_bin, sock, sid: String::new(), parent_bid: String::new(), mock, rex_proc: Command::new("true").spawn().unwrap(), claude_key };
+        let mut rig = Self { scratch: Some(scratch), dir, home, work, olo_bin, sock, sid: String::new(), parent_bid: String::new(), mock, rex_proc: Command::new("true").spawn().unwrap(), claude_key };
         rig.scratch(&mut server);
         let _ = rig.rex_proc.wait();
         rig.rex_proc = server.spawn().expect("the scratch Rex server");
@@ -2430,10 +2430,10 @@ fn live_codex_queued_message_stays_working_and_bg_or_resumed_rests() {
         }
         assert!(saw_bg_line, "Codex never showed running command status line");
         let draft = "LINE_1: follow-up check\nLINE_2: second line\nLINE_3: third line\nLINE_4: fourth line\nLINE_5: fifth line\nLINE_6: sixth line\nLINE_7: seventh line\nLINE_8: eighth line";
-        let _ = rig.run_olo(&["agent", "send", "queued-tool", draft, "--paste", "--json"]).await;
+        rig.run_olo_json(&["agent", "send", "queued-tool", draft, "--paste", "--json"]).await;
         tokio::time::sleep(Duration::from_millis(300)).await;
         let st_draft = rig.run_olo_json(&["agent", "status", "queued-tool", "--json"]).await;
-        let _ = rig.run_olo(&["agent", "send", "queued-tool", "--key", "Tab", "--json"]).await;
+        rig.run_olo_json(&["agent", "send", "queued-tool", "--key", "Tab", "--json"]).await;
         tokio::time::sleep(Duration::from_millis(300)).await;
         let st_queued = rig.run_olo_json(&["agent", "status", "queued-tool", "--json"]).await;
         let _ = rig.run_olo(&["agent", "stop", "queued-tool", "--force", "--json"]).await;
@@ -2476,20 +2476,28 @@ fn live_codex_queued_message_stays_working_and_bg_or_resumed_rests() {
             let st_mid = rig.run_olo_json(&["agent", "status", "kill-midturn", "--json"]).await;
             if let Some(s) = st_mid["cli_session_id"].as_str()
                 && st_mid["transcript_path"].is_string()
+                && st_mid["state"] == "working"
+                && rig.mock.requests().iter().any(|r| r.body.contains("Start turn and get killed."))
             {
                 sid = s.to_owned();
                 break;
             }
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
-        assert!(!sid.is_empty(), "kill-midturn never created rollout session");
-        let _ = rig.run_olo(&["agent", "stop", "kill-midturn", "--force", "--json"]).await;
+        assert!(!sid.is_empty(), "the requested turn never reached the private Codex endpoint");
+        rig.run_olo_json(&["agent", "stop", "kill-midturn", "--force", "--json"]).await;
 
         let a = codex_start("resumed-rest", &["--resume", &sid]);
         let _ = rig.run_olo_json(&a.iter().map(String::as_str).collect::<Vec<_>>()).await;
-        tokio::time::sleep(Duration::from_millis(2500)).await;
-        let st_res = rig.run_olo_json(&["agent", "status", "resumed-rest", "--json"]).await;
-        let _ = rig.run_olo(&["agent", "stop", "resumed-rest", "--force", "--json"]).await;
-        assert_ne!(st_res["state"], "working", "resumed-after-kill Codex at rest must NEVER be stuck working: {st_res}");
+        let deadline = Instant::now() + Duration::from_secs(15);
+        loop {
+            let status = rig.run_olo_json(&["agent", "status", "resumed-rest", "--json"]).await;
+            if status["cli_session_id"] == sid && matches!(status["state"].as_str(), Some("idle" | "done")) {
+                break;
+            }
+            assert!(!matches!(status["state"].as_str(), Some("error" | "exited")) && Instant::now() < deadline, "the resumed Codex did not reach its prompt: {status}");
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        rig.run_olo_json(&["agent", "stop", "resumed-rest", "--force", "--json"]).await;
     });
 }

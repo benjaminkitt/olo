@@ -413,7 +413,7 @@ fn short(cx: &WindowCx) -> bool {
 
 impl MainView {
     pub fn new(cx: &mut Cx<MainView>) -> MainView {
-        let account = text_field(cx, |f| f.name("Account").hint("as in 1Password's sidebar, or its UUID"));
+        let account = text_field(cx, |f| f.name("Account").hint("as in 1Password’s sidebar, or its UUID"));
         let lock = text_field(cx, |f| f.name("Password").password(true).secret(true));
         let search = search_field(cx, "Search");
         cx.subscribe(&lock, |v: &mut MainView, e: &TextFieldEvent, cx| match e {
@@ -696,7 +696,7 @@ impl MainView {
         }
         let mut extra = div().w_full().flex().flex_col().gap(px(m::SPACING)).child(TextControl::new(cx, &self.lock).label("Password:").divider(78.0));
         if let Some(e) = &a.lock.error {
-            extra = extra.child(StringView::new(e.clone()).wrap(true).color(c(p.failure)));
+            extra = extra.child(StringView::new(e.clone()).wrap(true).color(style::failure_ink(&p, p.panel_background)));
         }
         let label = if a.lock.checking { "Checking…" } else { "Unlock" };
         let ready = !a.lock.checking && !a.lock.password.is_empty();
@@ -740,7 +740,7 @@ impl MainView {
         // right (a click shows a problem in full, or the changes waiting).
         let left: SharedString = match a.status.text() {
             Some(s) => s.clone(),
-            None if a.loading => "Opening…".into(),
+            None if a.loading => words::tr("Opening…").into(),
             None => {
                 let n = a.visible().len() as u64;
                 let mut said = if a.search.trim().is_empty() { words::count(n, "1 item", "{n} items") } else { words::count(n, "1 item found", "{n} items found") };
@@ -763,14 +763,16 @@ impl MainView {
             }
             (_, Some(SyncState::Done { at, problems, pending, .. })) => {
                 let failed = problems.iter().filter(|p| !p.note).count();
-                let mut text = format!("Synced {}", sync_ago(*at));
+                let mut text = olo_kit::tr!("Synced {}", sync_ago(*at));
                 if *pending > 0 {
                     text += &format!(" · {}", olo_kit::tr!("{} to send", pending));
                 }
                 if failed > 0 {
-                    text += &if failed == 1 { " · 1 problem".to_string() } else { format!(" · {failed} problems") };
+                    text += " · ";
+                    text += &words::count(failed as u64, "1 problem", "{n} problems");
                 } else if !problems.is_empty() {
-                    text += " · some items left out";
+                    text += " · ";
+                    text += words::tr("some items left out");
                 }
                 let more = (!problems.is_empty()).then(|| More::Problems(problems.clone()));
                 Some((text, failed > 0, more))
@@ -821,7 +823,7 @@ impl MainView {
             let label = text.clone();
             let el = canvas(move |g, b| {
                 let p = theme::palette();
-                let color = if bad { c(p.failure) } else { dim(&p) };
+                let color = if bad { style::failure_ink(&p, p.panel_background) } else { dim(&p) };
                 let r = style::label(g, b.right(), b.center().y, style::Align::Right, label.clone(), style::SMALL_SIZE, style::ui_font(FontWeight::NORMAL), color);
                 agent::record(g, agent::Node { clickable, ..agent::Node::label(label.clone(), r) });
             })
@@ -1052,10 +1054,14 @@ impl MainView {
         // follows: `FilterBar::drives`.)
         let filters = FilterBar::new("passwords", a.search.clone(), self.facets.clone()).no_clear().max_width(width - indent).drives(&self.search);
 
-        // The list, its selection the app's (single or multi-select).
-        let selected = visible.iter().position(|i| Some(&i.id) == a.selected.as_ref());
-        let selected_set: std::collections::BTreeSet<usize> =
-            if a.selected_ids.is_empty() { selected.into_iter().collect() } else { visible.iter().enumerate().filter(|(_, i)| a.selected_ids.contains(&i.id)).map(|(idx, _)| idx).collect() };
+        // New Item has no row yet. Keep the previous selection for Cancel.
+        let new_item = a.editor.as_ref().is_some_and(|editor| editor.item_id().is_none());
+        let selected = if new_item { None } else { visible.iter().position(|i| Some(&i.id) == a.selected.as_ref()) };
+        let selected_set: std::collections::BTreeSet<usize> = if new_item || a.selected_ids.is_empty() {
+            selected.into_iter().collect()
+        } else {
+            visible.iter().enumerate().filter(|(_, i)| a.selected_ids.contains(&i.id)).map(|(idx, _)| idx).collect()
+        };
         let reveal = std::mem::take(&mut a.reveal_selection);
         {
             let mut s = self.list.state_mut();
@@ -1679,6 +1685,7 @@ impl Detail {
         ed.change(|e| slot.put(e, text));
         // (Typed to be the same as the one saved: nothing to ask of it.)
         let answered = ed.settle();
+        a.check_logout_agreement();
         if answered {
             a.asked_no_more();
         }
@@ -1803,6 +1810,20 @@ impl Detail {
         olo_kit::dnd::start(cx, drag, |_| DetailMsg::Dragged);
     }
 
+    /// Tab reaches the row even without the pointer over it. Holding the
+    /// key must not open a second Save panel or copy a later code.
+    fn row_keys(face: Element, act: impl Fn(bool) + 'static) -> Element {
+        face.tab_stop().on_key_down(move |e: &KeyDownEvent, cx| {
+            let key = e.keystroke.key.as_str();
+            if !e.keystroke.modifiers.modified() && matches!(key, "enter" | "space") {
+                cx.stop_propagation();
+                if !e.is_held {
+                    act(key == "enter");
+                }
+            }
+        })
+    }
+
     /// A file attached to the item: its name and size, and, while the
     /// pointer is over it, Save… (a click on it saves it too): written
     /// where the person chooses, from what's kept here. Its name's room
@@ -1817,13 +1838,18 @@ impl Detail {
         let size: SharedString = if kept { size.into() } else { olo_kit::tr!("{} · comes with the next sync", size).into() };
         let face_key = style::key((&name, &size, hovered, kept));
         let (face_name, face_size) = (name.clone(), size.clone());
-        let face = canvas(move |g, b| {
+        let face = olo_kit::control_canvas(move |g, b, state| {
             let p = theme::palette();
-            if hovered {
+            if hovered || state.focused {
                 let side = m::WINDOW_INSET - BAND_PAD;
                 let lit = style::snap(g, Bounds::from_corners(b.origin + point(px(side), px(1.0)), b.bottom_right() - point(px(side), px(1.0))));
-                let ground = if p.mode == olo_theme::ThemeMode::Dark { c(olo_theme::mix(p.document_background, p.document_text, 0.07)) } else { style::shade(&p, p.document_background, 1.04) };
-                g.paint_quad(fill(lit, ground));
+                if hovered {
+                    let ground = if p.mode == olo_theme::ThemeMode::Dark { c(olo_theme::mix(p.document_background, p.document_text, 0.07)) } else { style::shade(&p, p.document_background, 1.04) };
+                    g.paint_quad(fill(lit, ground));
+                }
+                if state.focused {
+                    style::frame_rect(g, lit, c(p.keyboard_navigation));
+                }
             }
             // (A document's mini icon, as Tracker lists a file: it reads as
             // a file, one to act on, not a line of text. Opus's look.)
@@ -1838,12 +1864,30 @@ impl Detail {
             let n = style::label_on_baseline_fit(g, x, base, style::Align::Left, face_name.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL), ink, room);
             let left = (room - (n.right() - x) - px(m::TIGHT)).max(px(0.0));
             let s = style::label_on_baseline_fit(g, n.right() + px(m::TIGHT), base, style::Align::Left, face_size.clone(), style::SMALL_SIZE, style::ui_font(FontWeight::NORMAL), dim(&p), left);
-            agent::record(g, agent::Node { role: "Label", name: Some(face_name.clone()), value: Some(face_size.clone()), bounds: n.union(&s), enabled: true, clickable: true, ..Default::default() });
+            agent::record(
+                g,
+                agent::Node {
+                    role: "Label",
+                    name: Some(face_name.clone()),
+                    value: Some(face_size.clone()),
+                    bounds: n.union(&s),
+                    enabled: kept,
+                    clickable: kept,
+                    focused: state.focused,
+                    ..Default::default()
+                },
+            );
         })
         .paint_key(face_key)
         .absolute()
         .inset_0();
         let (hover_key, id, file_name) = (key.clone(), file.attributes.id.clone(), file.attributes.name.clone());
+        let face = if kept {
+            let (id, name) = (id.clone(), file_name.clone());
+            Self::row_keys(face, move |_| app().save_file(id.clone(), name.clone()))
+        } else {
+            face
+        };
         let (click_id, click_name) = (id.clone(), file_name.clone());
         let mut row = div()
             .id(SharedString::from(format!("row-{key}")))
@@ -1923,19 +1967,28 @@ impl Detail {
         // (A code's pie turns each second: its row is drawn each time.)
         let face_key = totp.is_none().then(|| style::key((&label, &value, &lines, hovered, link, secret, mono, buttons_w.to_bits(), mark.is_some().then_some(searched), &unoffered)));
         let (face_label, face_lines) = (label.clone(), lines.clone());
-        let mut face = canvas(move |g, b| {
+        let mut face = olo_kit::control_canvas(move |g, b, state| {
             let p = theme::palette();
             let label = &face_label;
-            if hovered {
+            let ground = if !hovered {
+                p.document_background
+            } else if p.mode == olo_theme::ThemeMode::Dark {
+                olo_theme::mix(p.document_background, p.document_text, 0.07)
+            } else {
+                p.shade(p.document_background, 1.04)
+            };
+            if hovered || state.focused {
                 // (Square, as a list's selection is; `BAND_PAD` past the
                 // text and the buttons all round.)
                 let side = m::WINDOW_INSET - BAND_PAD;
                 let top = FIELD_LABEL_Y - olo_kit::widgets::SMALL_BUTTON_HEIGHT / 2.0 - BAND_PAD;
                 let lit = style::snap(g, Bounds::from_corners(b.origin + point(px(side), px(top)), b.bottom_right() - point(px(side), px(1.0))));
-                // (Towards the text in dark: a shade of a dark ground was
-                // all but unseen there.)
-                let ground = if p.mode == olo_theme::ThemeMode::Dark { c(olo_theme::mix(p.document_background, p.document_text, 0.07)) } else { style::shade(&p, p.document_background, 1.04) };
-                g.paint_quad(fill(lit, ground));
+                if hovered {
+                    g.paint_quad(fill(lit, c(ground)));
+                }
+                if state.focused {
+                    style::frame_rect(g, lit, c(p.keyboard_navigation));
+                }
             }
             let x = b.left() + px(m::WINDOW_INSET);
             // What the search looks for, marked (not in a secret, which
@@ -1952,7 +2005,7 @@ impl Detail {
                 let y = FIELD_VALUE_Y + (face_lines.len() - 1) as f32 * FIELD_LINE + FIELD_NOTE;
                 style::label_fit(g, x, b.top() + px(y), style::Align::Left, why.clone(), style::SMALL_SIZE, style::ui_font(FontWeight::NORMAL), ink, room);
             }
-            let color = if link { c(p.keyboard_navigation) } else { c(p.document_text) };
+            let color = if link { style::link_ink(&p, ground) } else { c(p.document_text) };
             // (The whole width: its buttons are on the label's line.)
             let room = (b.right() - x - px(m::WINDOW_INSET)).max(px(0.0));
             let mut v: Option<Bounds<Pixels>> = None;
@@ -1973,7 +2026,7 @@ impl Detail {
                 bounds.origin.x = x;
                 bounds.size.width = room;
             }
-            agent::record(g, agent::Node { role: "Label", name: Some(label.clone()), value: Some(said.clone()), bounds, enabled: true, clickable: true, ..Default::default() });
+            agent::record(g, agent::Node { role: "Label", name: Some(label.clone()), value: Some(said.clone()), bounds, enabled: true, clickable: true, focused: state.focused, ..Default::default() });
             // A little pie of the code's time left, a ring round it.
             if let Some(t) = &totp {
                 let left = t.now().1 as f32 / t.period.max(1) as f32;
@@ -1986,7 +2039,11 @@ impl Detail {
         if let Some(key) = face_key {
             face = face.paint_key(key);
         }
-        let face = face.absolute().inset_0();
+        let (field, owner, link_target) = (key.clone(), item.to_owned(), url.clone());
+        let face = Self::row_keys(face.absolute().inset_0(), move |enter| match &link_target {
+            Some(url) if enter => crate::open_url(url),
+            _ => app().copy_field(&owner, &field),
+        });
         // Pressed: a click copies (or opens a link's value); moved, a drag
         // out. (Where it was pressed is the pane's: the row is drawn again
         // as the pointer comes onto it.)
@@ -2138,7 +2195,9 @@ impl View for Detail {
                 .collect();
             let content = edit::view(editor, form, self.form_rev, &vaults, beside_bar(pane, &self.editor_scroll) - 2.0 * m::WINDOW_INSET, &same_key, cx);
             drop(a);
-            let view = ScrollView::new(&self.editor_scroll).border(false).auto_hide(true).child(div().p(px(m::WINDOW_INSET)).child(content));
+            // The form scrolls independently of the list's fixed filters.
+            let grid = canvas(olo_kit::review::own_grid).paint_key(0).absolute().inset_0();
+            let view = ScrollView::new(&self.editor_scroll).border(false).auto_hide(true).child(div().relative().p(px(m::WINDOW_INSET)).child(content).child(grid));
             return well(e, p.document_background, view);
         }
         if a.selected_ids.len() >= 2 {
@@ -2261,7 +2320,8 @@ impl View for Detail {
             self.wake.at(None, cx, |_, _| {});
             let empty = canvas(move |g, b| {
                 let p = theme::palette();
-                let r = style::label(g, b.center().x, b.center().y, style::Align::Center, text, style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL), dim(&p));
+                let ink = style::secondary_on(&p, p.document_background);
+                let r = style::label(g, b.center().x, b.center().y, style::Align::Center, text, style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL), ink);
                 agent::record(g, agent::Node::label(text, r));
             })
             .paint_key(style::key(text))

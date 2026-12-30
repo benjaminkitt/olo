@@ -80,21 +80,25 @@ fn seconds_text(seconds: impl Into<u64>) -> String {
     }
 }
 
-/// How long the computer must go unused before it locks with the saver's
-/// password lock on. The displays end the saver as they turn off, so a
-/// lock due at that moment or later never comes.
+/// Turning off the displays stops the saver before it can lock. Sleep
+/// still locks the screen even when turning off the displays doesn't.
 fn lock_text(s: &Settings, on_battery: bool) -> String {
     let saver = &s.screen_saver;
     // (In 64 bits, as app_server adds them: a settings file can hold any times.)
     let lock = u64::from(saver.run_minutes) * 60 + u64::from(saver.lock_delay());
-    let off = u64::from(s.power.idle_minutes(on_battery).0) * 60;
-    if off == 0 || off > lock {
-        olo_kit::tr!("Locks after {} without use.", seconds_text(lock))
+    let (off, sleep) = s.power.idle_minutes(on_battery);
+    let (off, sleep) = (u64::from(off) * 60, u64::from(sleep) * 60);
+    let when = if off == 0 || off > lock {
+        lock
     } else if s.power.lock_on_display_off {
-        olo_kit::tr!("Locks after {} without use.", seconds_text(off))
+        off
+    } else if sleep != 0 {
+        sleep
     } else {
-        olo_kit::tr!("The displays turn off after {}, before the screen saver can lock the screen.", seconds_text(off))
-    }
+        return olo_kit::tr!("The displays turn off after {}, before the screen saver can lock the screen.", seconds_text(off));
+    };
+    let when = if sleep == 0 { when } else { when.min(sleep) };
+    olo_kit::tr!("Locks after {} without use.", seconds_text(when))
 }
 
 /// The saver's password lock, the same controls here and in Security ▸
@@ -175,7 +179,7 @@ fn fade(ui: &mut Ui, battery: bool) {
             Some(k) => s.set_corner_use(k, Some(CornerUse::StartScreenSaver)),
             None => s.screen_saver.fade_now = None,
         });
-        let never = corner_monitor(ui, ss.never_fade, "Don't fade when\nmouse is here", desktop, |s, k| match k {
+        let never = corner_monitor(ui, ss.never_fade, "Don’t fade when\nmouse is here", desktop, |s, k| match k {
             Some(k) => s.set_corner_use(k, Some(CornerUse::NoScreenSaver)),
             None => s.screen_saver.never_fade = None,
         });
@@ -472,12 +476,13 @@ mod tests {
     /// turning off would keep from coming.
     #[test]
     fn the_lock_line_adds_the_two_times_and_minds_the_displays() {
-        let text = |run: u32, delay: u32, off: u32, on_battery: bool, lock_on_display_off: bool| {
+        let text = |run: u32, delay: u32, off: u32, sleep: u32, on_battery: bool, lock_on_display_off: bool| {
             let mut s = Settings::default();
             s.screen_saver.lock = true;
             s.screen_saver.set_run_minutes(run);
             s.screen_saver.set_lock_delay(delay);
             s.power.set_idle_minutes(on_battery, false, off);
+            s.power.set_idle_minutes(on_battery, true, sleep);
             s.power.set_idle_minutes(!on_battery, false, 0);
             s.power.lock_on_display_off = lock_on_display_off;
             lock_text(&s, on_battery)
@@ -485,19 +490,23 @@ mod tests {
         for (run, delay, time) in
             [(4, 5, "4 minutes and 5 seconds"), (4, 0, "4 minutes"), (4, 60, "5 minutes"), (1, 1, "1 minute and 1 second"), (60, 30, "1 hour and 30 seconds"), (30, 1800, "1 hour")]
         {
-            assert_eq!(text(run, delay, 0, false, false), format!("Locks after {time} without use."));
+            assert_eq!(text(run, delay, 0, 0, false, false), format!("Locks after {time} without use."));
         }
         for on_battery in [false, true] {
-            assert_eq!(text(4, 5, 5, on_battery, false), "Locks after 4 minutes and 5 seconds without use.");
+            assert_eq!(text(4, 5, 5, 8, on_battery, false), "Locks after 4 minutes and 5 seconds without use.");
+            assert_eq!(text(4, 5, 5, 3, on_battery, true), "Locks after 3 minutes without use.");
+            // A dark display ends the saver. Sleep locks independently.
+            assert_eq!(text(4, 5, 2, 7, on_battery, false), "Locks after 7 minutes without use.");
+            assert_eq!(text(4, 5, 2, 7, on_battery, true), "Locks after 2 minutes without use.");
             // Off at the same moment, the displays come first.
             for delay in [60, 600] {
-                assert_eq!(text(4, delay, 5, on_battery, false), "The displays turn off after 5 minutes, before the screen saver can lock the screen.");
-                assert_eq!(text(4, delay, 5, on_battery, true), "Locks after 5 minutes without use.");
+                assert_eq!(text(4, delay, 5, 0, on_battery, false), "The displays turn off after 5 minutes, before the screen saver can lock the screen.");
+                assert_eq!(text(4, delay, 5, 0, on_battery, true), "Locks after 5 minutes without use.");
             }
         }
         // More seconds than 32 bits hold: the lock still comes 45 seconds
         // before the displays turn off.
-        assert_eq!(text(1, 4_294_967_235, 71_582_789, false, false), "Locks after 71582788 minutes and 15 seconds without use.");
+        assert_eq!(text(1, 4_294_967_235, 71_582_789, 0, false, false), "Locks after 71582788 minutes and 15 seconds without use.");
     }
 
     /// An app_server from before the delay in seconds locks at the next

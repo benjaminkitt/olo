@@ -108,12 +108,10 @@ mod tests {
 
     #[test]
     fn the_made_up_lists() {
-        let root = std::env::current_exe().unwrap().parent().unwrap().join(format!("olo-todo-demo-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).unwrap();
+        let root = crate::test_dir::new("olo-todo-demo-");
         let now = jiff::civil::date(2026, 11, 19).at(10, 30, 0, 0).to_zoned(jiff::tz::TimeZone::UTC).unwrap();
-        fill(&root, &now).unwrap();
-        let book = store::Book::load(&root);
+        fill(root.path(), &now).unwrap();
+        let book = store::Book::load(root.path());
         assert_eq!(book.lists.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["Home", "Work", "Shopping", "Reading"]);
         assert_eq!(book.items.len(), 17);
         assert_eq!(book.items.iter().filter(|i| !i.todo.open()).count(), 2);
@@ -121,8 +119,7 @@ mod tests {
         assert_eq!(crate::item::remind_at(&call.todo, &jiff::tz::TimeZone::UTC), crate::item::moment("20261119T144500Z"));
         // Filled once: a second time changes nothing (never over a person's own).
         let before = book.clone();
-        fill(&root, &now).unwrap();
-        assert_eq!(store::Book::load(&root), before);
-        let _ = std::fs::remove_dir_all(&root);
+        fill(root.path(), &now).unwrap();
+        assert_eq!(store::Book::load(root.path()), before);
     }
 }

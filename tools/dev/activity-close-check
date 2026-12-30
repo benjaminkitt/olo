@@ -4,30 +4,26 @@
   activity-close-check [--measure] [--expect-rejected] [--release-layout]
                        [PATH-TO-olo-rex]
 
-Starts a private Rex server and a headless `tsession` desktop, gives Rex a
-session whose lead tab has a child tab (with a sibling pane) and an agents
-snapshot that says so, then right-clicks the child's row in Activity and
-takes Force Close as a person would: synthetic input, the real popup, the
-real synthetic Enter. What a unit test can't reach is here: that the row
-the sidebar draws offers the item, that the right-click handler dispatches
-the choice through the production path, and that the window that closes is
-the child's and not a sibling's (Astra, BUG-1 6/7).
+Starts a private Rex server and headless desktop with a home of their own.
+The real Activity popup sends Stop and Stop Tree for a child with a
+grandchild. The fixture records every service request and refuses both.
+Removing a row must dismiss its popup. A new snapshot with only a title
+change must keep the popup but invalidate its original Force Close.
+Finally, a fresh Force Close closes the child’s whole tab and leaves the
+lead and grandchild running.
 
-The host's agents service is never asked: the helper this session runs is
-a mock, named by `OLO_REX_LINK_LOCAL` (never taken for being a file beside
-Rex), which answers every service request with "no matching service
-record", and its follow wire holds one snapshot. It is written as the old
-sibling name too (`olo-rex-link`), which is all a pre-BUG-1 binary knows
-(`--expect-rejected`). The session, its HOME and its Rex server are this
-script's own (`OLO_POOL_PORT=0`).
+The default helper is a local fixture named by `OLO_REX_LINK_LOCAL`.
+The check also writes it beside Rex for the pre-BUG-1 binary tested by
+`--expect-rejected`. The desktop, service, server and their sockets all
+live under a private check folder.
 
 `--release-layout` checks what a release ships (BUG-29): the Rex binary
 with the plain `olo-rex-link` a workspace builds beside it, and no
-override — that is the old release layout, which an installed Olo had.
+override.
 The plain sibling must answer 126 first (a feature-enabled build could sit
 at that path: then there is nothing to check, and it says so). Rex must
 run the helper it carries (the agents-capable build, written out under the
-cache) — and the check proves it end to end: it starts a child on the
+cache). The check starts a child on the
 private service with that helper, and waits for the child's row in the
 real Activity sidebar, which only a follow that reached the service, and a
 service that reached this Rex server, can draw. It needs
@@ -47,8 +43,6 @@ the check exits 0 when it sees that (and fails on a fixed build).
 PATH-TO-olo-rex defaults to the dev build of olo-rex.
 """
 import runpy
-import importlib.machinery
-import importlib.util
 import json
 import os
 from pathlib import Path
@@ -56,7 +50,6 @@ import socket
 import statistics
 import subprocess
 import sys
-import tempfile
 import time
 
 repo = Path(__file__).resolve().parent.parent.parent
@@ -83,23 +76,28 @@ mode = "measure" if measure else ("layout" if layout else "close")
 name = f"bug1-cut-{mode}-{os.getpid()}"
 tsession = repo / "tools/dev/tsession"
 label = "Isolated preview"
+nested = "Preview worker"
 shell = "com.superlogical.terminal.shell"
 
-loader = importlib.machinery.SourceFileLoader("scratch_tsession", str(tsession))
-ts_api = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
-loader.exec_module(ts_api)
-
-MOCK_HELPER = """#!/usr/bin/python3
-import json, pathlib, sys, time
-root = pathlib.Path(__file__).parent
+MOCK_HELPER = r"""#!/usr/bin/python3
+import json, os, pathlib, select, sys, time
+root = pathlib.Path(__file__).resolve().parent
+for key in ("HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME",
+            "XDG_RUNTIME_DIR", "OLO_REX_AGENTS_DIR"):
+    if not pathlib.Path(os.environ[key]).resolve().is_relative_to(root.parent):
+        sys.exit(f"unexpected {key} in the Activity fixture")
+if os.environ["REX_SERVER_SOCKET"].removeprefix("unix://") != str(root / "rex.sock"):
+    sys.exit("unexpected Rex server in the Activity fixture")
 if sys.argv[1:3] == ["agent", "follow"]:
     # (One snapshot, then as many more as the check asks for, each with a
     # cursor of its own: a replacement the check can time.)
     frame = json.loads((root / "snapshot.json").read_text())
     print(json.dumps(frame), flush=True)
     seen = 0
-    while True:
-        time.sleep(0.02)
+    deadline = time.monotonic() + 180
+    while not select.select([sys.stdin], [], [], 0.02)[0]:
+        if time.monotonic() > deadline:
+            sys.exit("Activity check did not close its follow stream")
         try:
             want = int((root / "snapshot-now").read_text().strip())
         except (OSError, ValueError):
@@ -113,10 +111,14 @@ if sys.argv[1:3] == ["agent", "follow"]:
             print(json.dumps(frame), flush=True)
             (root / "snapshot-sent").write_text(str(seen))
 elif sys.argv[1:3] == ["agent", "request"]:
-    request = json.loads(sys.stdin.readline())
-    if request["op"] == "stop":
-        (root / "service-stop").write_text(json.dumps(request))
-    print(json.dumps(dict(ok=False, code=1, stderr="there is no matching service record")))
+    request = json.loads(sys.stdin.readline(1 << 20))
+    with (root / "requests.jsonl").open("a") as log:
+        log.write(json.dumps(request) + "\n")
+    if request["op"] == "stop" and not request.get("obj", {}).get("tree"):
+        print(json.dumps(dict(ok=False, code=1, data={"reason":"missing_record"},
+                              stderr="olo agent stop: the window is no longer available in this session\n")))
+    else:
+        print(json.dumps(dict(ok=False, code=69, stderr="fixture refusal")))
 """
 
 def until(what, read, period=0.025, seconds=10):
@@ -129,21 +131,26 @@ def until(what, read, period=0.025, seconds=10):
     raise AssertionError(f"timed out waiting for {what}")
 
 def run(root):
+    load_env = runpy.run_path(tsession)["load_env"]
     runtime = root / "run"
-    runtime.mkdir(mode=0o700)
+    home = root / "home"
+    for folder in (runtime, home, home / ".cache", home / ".local/state", home / ".local/share",
+                   home / ".config", root / "agents"):
+        folder.mkdir(mode=0o700, parents=True)
     sock = root / "rex.sock"
     endpoint = f"unix://{sock}"
     rex_args = ["/usr/bin/rex", f"--server={endpoint}", "--autostart=false"]
     env = {
-        "PATH": "/usr/bin:/bin", "SHELL": "/bin/sh", "HOME": str(root),
-        "XDG_RUNTIME_DIR": str(runtime), "XDG_CACHE_HOME": str(root / "cache"),
-        "XDG_STATE_HOME": str(root / "state"), "XDG_CONFIG_HOME": str(root / "config"),
+        "PATH": "/usr/bin:/bin", "SHELL": "/bin/sh", "LANG": "C.UTF-8", "OLO_LANGUAGE": "en", "HOME": str(home),
+        "XDG_RUNTIME_DIR": str(runtime), "XDG_CACHE_HOME": str(home / ".cache"),
+        "XDG_STATE_HOME": str(home / ".local/state"), "XDG_DATA_HOME": str(home / ".local/share"),
+        "XDG_CONFIG_HOME": str(home / ".config"),
         "REX_SERVER_SOCKET": str(sock), "OLO_REX_AGENTS_DIR": str(root / "agents"),
         "OLO_POOL_PORT": "0", "OLO_POOL_PROXY_PORT": "0",
     }
     # Use the normal follow wire and refuse every service-side stop. The
     # Activity popup must send the ordinary Rex RPC for the visible child.
-    subprocess.run(["cp", "--reflink=always", program, root / "olo-rex"], timeout=20, check=True)
+    subprocess.run(["cp", "--reflink=auto", program, root / "olo-rex"], timeout=20, check=True)
     # (What a release ships, or a mock of this check's own: named by the
     # override, never taken by being a file beside Rex.)
     if layout:
@@ -172,8 +179,14 @@ def run(root):
         command = subprocess.run([*rex_args, "api", "call", method, json.dumps(data)], env=env, capture_output=True, text=True, timeout=8, check=True)
         return json.loads(command.stdout)
 
+    desktop = {k: v for k, v in os.environ.items() if not k.startswith(("REX_", "OLO_REX_"))}
+    for key in ("WAYLAND_DISPLAY", "OLO_SOCKET", "OLO_SESSION", "OLO_SESSION_PID", "OLO_REAL_SESSION"):
+        desktop.pop(key, None)
+    desktop.update(TSESSION_TREE_ONLY="1", DBUS_SYSTEM_BUS_ADDRESS=f"unix:path={root}/no-system-bus",
+                   PULSE_SERVER=f"unix:{root}/no-sound", OLO_LANGUAGE="en")
+
     def ts(method, *args):
-        command = subprocess.run(["/usr/bin/python3", "-BI", tsession, method, name, *map(str, args)], capture_output=True, text=True, timeout=38)
+        command = subprocess.run(["/usr/bin/python3", "-BI", tsession, method, name, *map(str, args)], env=desktop, capture_output=True, text=True, timeout=38)
         if command.returncode:
             raise RuntimeError(f"tsession {method}: {command.stdout}{command.stderr}")
         return command.stdout
@@ -215,7 +228,7 @@ def run(root):
 
     def fast_ipc(data):
         try:
-            line = ipc_line(ts_api.load_env(name)["OLO_SOCKET"], data)
+            line = ipc_line(load_env(name)["OLO_SOCKET"], data)
             return json.loads(line) if line else None
         except (OSError, ValueError, TimeoutError):
             return None
@@ -245,6 +258,9 @@ def run(root):
         rex("session.new_split", session_id=session, anchor_id=anchor, direction="horizontal", side="after",
             layout={"block": {"flavor": shell, "label": "Sibling", "options": {"command": ["/bin/sleep", "300"]}}})
         children = [(child, label)]
+        if expect and not layout and not measure:
+            grandchild = add_window(session, nested)
+            children.append((grandchild, nested))
         for index in range(24 if measure else 0):
             title = f"Fixture preview {index:02}"
             children.append((add_window(session, f"Tab {index:02}"), title))
@@ -253,23 +269,31 @@ def run(root):
                        parent_window_id=lead["window_id"], parent_block_id=lead["block_ids"][0],
                        cli="command", model="", effort="", title=title, state="working", command=["sleep", "300"])
                   for i, (w, title) in enumerate(children)]
+        if expect and not layout and not measure:
+            agents[1].update(parent_window_id=child["window_id"], parent_block_id=anchor)
         (root / "snapshot.json").write_text(json.dumps({"t": "snapshot", "proto": 1, "cursor": 0, "agents": agents}))
         # (Cleanup is due before the start is tried: a start that makes its
         # private bus and then fails still has one to stop.)
         started = True
-        print(ts("start", "1600x1200", "--scale", "1", "--light").strip(), flush=True)
-        metadata = json.loads((Path("/var/tmp/olo-dev") / name / "env.json").read_text())
+        print(ts("start", "1600x1200", "--scale", "1", "--light", "--home", home, "--owner", os.getpid()).strip(), flush=True)
+        metadata = load_env(name)
+        assert Path(metadata["HOME"]).resolve() == home.resolve()
+        for key in ("XDG_STATE_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME"):
+            assert Path(metadata[key]).resolve().is_relative_to(home.resolve()), key
+        for key in ("XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "OLO_REX_AGENTS_DIR", "OLO_REX_MANAGE_SOCK"):
+            assert Path(metadata[key]).resolve().is_relative_to(root.parent.resolve()), key
         config = Path(metadata["XDG_CONFIG_HOME"]) / "olo"
         (config / "rex.json").write_text(json.dumps({"sidebar_mode": "Activity", "activity_include_idle": True}))
-        display = metadata["WAYLAND_DISPLAY"]
-        (runtime / display).symlink_to(Path(metadata["XDG_RUNTIME_DIR"]) / display)
-        ts_api.RUNTIME = str(runtime)
-        launch = {key: value for key, value in env.items() if key not in ("PATH", "XDG_CONFIG_HOME")}
+        # The window and its helpers share this desktop's private sockets.
+        # Keeping the runtime from tsession lets stop find every child.
+        runtime = Path(metadata["XDG_RUNTIME_DIR"])
+        env.update(XDG_RUNTIME_DIR=str(runtime), XDG_CONFIG_HOME=metadata["XDG_CONFIG_HOME"])
+        launch = {key: value for key, value in env.items() if key != "PATH"}
         # (`tsession run` starts with this shell's environment and adds to
-        # it: what is empty here is what this run must not inherit — a
+        # it: what is empty here is what this run must not inherit, a
         # helper named by whoever ran the check, and the pane and session
         # variables of whatever shell it ran in.)
-        launch.update({"OLO_REX_LINK_LOCAL": "", "REX_BLOCK": "", "REX_SESSION": "", "REX_PANE": ""})
+        launch.update({"OLO_REX_LINK_LOCAL": "", "REX_BLOCK": "", "REX_SESSION": "", "REX_PANE": "", "REX_CLIENT": ""})
         if not layout:
             # (The mock, asked for by name: a file beside Rex is never taken.)
             launch["OLO_REX_LINK_LOCAL"] = str(mock)
@@ -280,7 +304,7 @@ def run(root):
             # (Rex must run the helper it carries — never the plain one beside
             # it — and that build answers for agents.)
             def carried():
-                dir = root / "cache/olo/rex-link"
+                dir = home / ".cache/olo/rex-link"
                 found = sorted(dir.glob("olo-rex-link-*")) if dir.is_dir() else []
                 return found[0] if found else None
             helper = until("the helper Rex carries, written out", carried, seconds=20)
@@ -368,16 +392,32 @@ def run(root):
             synth({"type": "button", "button": 0x111, "pressed": False})
             return close
 
-        def take_close():
-            for _ in range(12):
-                node = item(pid, "Force Close Tab", "MenuItem")
-                assert node is not None, "the child menu disappeared"
+        def choose(action):
+            for _ in range(16):
+                node = item(pid, action, "MenuItem")
+                assert node and node["enabled"], (action, node)
                 if node.get("selected"):
                     break
-                ts("key", 103)  # Up wraps from no selection to the last item
-            assert item(pid, "Force Close Tab", "MenuItem")["selected"]
-            ts("key", 28)  # Enter takes the selected item
+                ts("key", 103)  # Up wraps to the last item.
+            assert item(pid, action, "MenuItem")["selected"], action
+            ts("key", 28)  # Enter activates the verified menu selection.
             until("the chosen popup to close", dismissed)
+
+        def stops():
+            path = root / "requests.jsonl"
+            lines = path.read_text().splitlines(keepends=True) if path.exists() else []
+            requests = (json.loads(line) for line in lines if line.endswith("\n"))
+            return [r for r in requests if r["op"] == "stop"]
+
+        def said(words):
+            return until(words, lambda: next((n["name"] for tree in query(pid, {"tree": True}) for n in tree.get("nodes", [])
+                                              if words in str(n.get("name", ""))), None))
+
+        def snapshot(frame, cursor):
+            (root / "snapshot-next.json").write_text(json.dumps(frame))
+            (root / "snapshot-now").write_text(str(cursor))
+            sent = root / "snapshot-sent"
+            until("the replacement snapshot", lambda: sent.exists() and sent.read_text().strip() == str(cursor))
 
         def live():
             return {w["window_id"] for w in rex("session.view", session_id=session)["windows"]}
@@ -385,8 +425,8 @@ def run(root):
         if not expect:
             close = open_menu()
             assert close["enabled"], close
-            take_close()
-            stopped = json.loads(until("the obsolete service call", lambda: (root / "service-stop").read_text() if (root / "service-stop").exists() else None))
+            choose("Force Close Tab")
+            stopped, = until("the obsolete service call", stops)
             assert stopped["op"] == "stop", stopped
             assert stopped["session"] == session, stopped
             assert stopped["args"][0] == child["window_id"], stopped
@@ -396,8 +436,36 @@ def run(root):
             print("PASS (baseline): the UI asked the service to stop", stopped, "and left both windows open")
             return
 
-        # (The row's snapshot is replaced while its menu is open: the
-        # window stays, and the window itself says why.)
+        # Only the fixture receives these requests. They must use exactly
+        # the selected window, even with a real descendant and a split.
+        until("the grandchild row", lambda: item(pid, nested, "ListItem"))
+        open_menu()
+        choose("Stop Subagent")
+        said("The host has no record of this tab.")
+        open_menu()
+        choose("Stop Subagent & Children")
+        said("The host refused the stop request.")
+        requested = stops()
+        assert len(requested) == 2, requested
+        for request, tree in zip(requested, (False, True)):
+            assert request["session"] == session and not request.get("args"), request
+            obj = request["obj"]
+            assert obj["exact_window"] == child["window_id"] and obj["tree"] is tree and not obj.get("force"), request
+        ids = {w["window_id"] for w in (lead, child, grandchild)}
+        assert ids <= live()
+
+        # The grandchild remains a real tab while it is absent from the
+        # agent list. Its popup must go away without a choice.
+        original = json.loads((root / "snapshot.json").read_text())
+        open_menu(nested)
+        snapshot({**original, "agents": original["agents"][:1]}, 1)
+        until("the removed row's popup to close", dismissed)
+        assert ids <= live() and stops() == requested
+        snapshot(original, 2)
+        until("the grandchild to return", lambda: item(pid, nested, "ListItem"))
+
+        # A title change keeps the row. Its old click cannot use the new
+        # snapshot, so the host receives no close and the window says why.
         close = open_menu()
         assert close["enabled"], close
         moved = f"{label} · moved"
@@ -406,27 +474,21 @@ def run(root):
             if agent["name"] == label:
                 agent["name"] = moved
                 agent["title"] = moved
-        (root / "snapshot-next.json").write_text(json.dumps(replacement))
-        (root / "snapshot-now").write_text("1")
-        until("the replacement snapshot to be served", lambda: (root / "snapshot-sent").exists() and (root / "snapshot-sent").read_text().strip() == "1")
-        # (The workspace has consumed it once it draws the new title: the
-        # open menu's pin is stale from that moment on.)
-        until("the replaced row in the sidebar", lambda: item(pid, moved, "ListItem"))
-        take_close()
-        assert child["window_id"] in live(), "a stale row closed the child"
-        text = until("the window's own word why", lambda: next((n.get("name") for tree in query(pid, {"tree": True}) for n in tree.get("nodes", [])
-                                                               if "wasn’t closed" in str(n.get("name", ""))), None))
-        assert "list changed" in text, text
+        snapshot(replacement, 3)
+        until("the renamed row in the sidebar", lambda: item(pid, moved, "ListItem"))
+        choose("Force Close Tab")
+        assert ids <= live(), "a stale row closed a tab"
+        assert "list changed" in said("wasn’t closed")
 
         # (A menu opened now stands: its close goes through, and the
-        # sibling pane's window goes with it, the lead's alone surviving.)
+        # sibling pane goes too. The lead and grandchild stay open.)
         close = open_menu(moved)
         assert close["enabled"], close
-        take_close()
+        choose("Force Close Tab")
         until("the whole child window to close", lambda: child["window_id"] not in live())
-        assert lead["window_id"] in live(), "the lead window closed"
-        assert not (root / "service-stop").exists(), "Force Close tried the agents service"
-        print("PASS: the real Activity popup refused a stale row in its own window, then closed the child, leaving the lead window")
+        assert ids - {child["window_id"]} <= live(), "the lead or grandchild window closed"
+        assert stops() == requested, "Force Close asked the agents service"
+        print("PASS: Stop and Stop Tree spoke once each. Removing the row dismissed its menu. Only a fresh Force Close closed the child.")
     finally:
         try:
             if started:
@@ -440,9 +502,9 @@ def run(root):
                 server.wait(timeout=5)
 
 def main():
-    with tempfile.TemporaryDirectory(prefix="olo-activity-close-", dir="/var/tmp") as scratch:
-        with tempfile.TemporaryDirectory(prefix="gui-", dir=scratch) as folder:
-            run(Path(folder))
+    with runpy.run_path(repo / "tools/dev/tsession-paths")["check_folders"](name) as folders:
+        run(Path(folders.work))
+
 
 if __name__ == "__main__":
     main()

@@ -511,5 +511,17 @@ fn touches_are_told_apart_by_the_times_of_their_keys() {
             hands.strokes(&mut rig, true, &CODE[1..]);
             assert_eq!(window.take_strokes(&mut rig), [], "a key let go of {earlier} µs before it was pressed");
         }
+        // A reset splits a row. The next two touches still work even
+        // when the key sends no Enter to separate them.
+        for enter in [true, false] {
+            hands.now += 200 * SECOND;
+            hands.touch(&mut rig, enter);
+            assert_eq!(window.take_strokes(&mut rig), []);
+            hands.now = 0;
+            hands.touch(&mut rig, enter);
+            assert_eq!(window.take_strokes(&mut rig), [], "a touch before the reset counted");
+            hands.touch(&mut rig, enter);
+            assert_eq!(code(window.take_strokes(&mut rig)), TYPED, "no second touch after the reset");
+        }
     });
 }

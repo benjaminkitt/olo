@@ -612,20 +612,29 @@ pub fn canonical_remote_abs_for_rex(path: &str) -> Option<String> {
     if !path.starts_with('/') || path == "/~" || path.starts_with("/~/") {
         return None;
     }
+    // Keep the reserved-root check for older Trackers, but send each
+    // parent step to the host. A preceding directory could be a link.
     let mut parts: Vec<&str> = Vec::new();
+    let mut normalized = String::with_capacity(path.len());
     for seg in path.split('/') {
         match seg {
-            "" | "." => {}
+            "" | "." => continue,
+            ".." if normalized.is_empty() => continue,
             ".." => {
                 parts.pop();
             }
             s => parts.push(s),
         }
+        normalized.push('/');
+        normalized.push_str(seg);
     }
-    if parts.first().copied() == Some("~") {
+    if parts.first().copied() == Some("~") || normalized == "/~" || normalized.starts_with("/~/") {
         return None;
     }
-    if parts.is_empty() { Some("/".to_owned()) } else { Some(format!("/{}", parts.join("/"))) }
+    if normalized.is_empty() {
+        normalized.push('/');
+    }
+    Some(normalized)
 }
 
 fn local_hostname() -> Option<String> {
@@ -655,7 +664,8 @@ pub fn pane_link_tip(is_local: bool, host_authority: Option<&str>, known_names: 
     url.to_owned()
 }
 
-fn percent_decode_bytes_strict(s: &str) -> Option<Vec<u8>> {
+/// Decode URI bytes, rejecting incomplete or non-hexadecimal escapes.
+pub fn percent_decode_bytes_strict(s: &str) -> Option<Vec<u8>> {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;

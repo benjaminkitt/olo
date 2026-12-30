@@ -24,7 +24,7 @@ regularly frames came (a frame later than 1.5× the usual is a hitch,
 unless the content moved no more than a device pixel a frame meanwhile:
 the end of a glide, where there was nothing to draw in between),
 how evenly the content moved (each frame's step against the speed the
-input had; for the glide, against its neighbours, as it slows evenly),
+input had; for the glide, against its neighbors, as it slows evenly),
 frames that drew without moving, and how long the first move took to
 show after the first event. Prints a line each; --json prints them all;
 --trace every frame too.
@@ -32,9 +32,9 @@ Drag and flick go down, the wheel back up: give it a list a few
 screens long, scrolled to the top.
 """
 import json
-import math, os, socket, statistics, sys, time
+import math, os, runpy, socket, statistics, sys, time
 
-BASE = "/var/tmp/olo-dev"
+env_of = runpy.run_path(os.path.join(os.path.dirname(os.path.abspath(__file__)), "tsession"))["load_env"]
 TRACE = "--trace" in sys.argv
 
 
@@ -82,7 +82,7 @@ def sleep_until(t):
 
 class Check:
     def __init__(self, name, pid, app, at):
-        env = json.load(open(os.path.join(BASE, name, "env.json")))
+        env = env_of(name)
         self.sock, self.runtime = env["OLO_SOCKET"], env["XDG_RUNTIME_DIR"]
         wins = req(self.sock, {"type": "list_windows"})["windows"]
         # (With --pid and no --at too: the middle of that program's

@@ -316,6 +316,13 @@ fn asker_of(caller: &CallerContext) -> Option<Arc<OwnedFd>> {
         return Some(Arc::clone(&asker.0));
     }
     let pid = caller.peer_pid.filter(|_| caller.verified_from_socket)?;
+    exit_fd(pid)
+}
+
+/// Watch for exit while a local client waits for a reply. If the
+/// kernel has already reused the PID, the original client has left
+/// and the new process can only delay the wakeup.
+pub(super) fn exit_fd(pid: u32) -> Option<Arc<OwnedFd>> {
     // SAFETY: pidfd_open takes a pid and flags, and gives a new descriptor of ours (close on
     // exec) or -1.
     let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid as libc::pid_t, 0) } as libc::c_int;
@@ -1131,34 +1138,49 @@ mod tests {
     /// another's wait ending since moved them about in the waits held.
     #[test]
     fn a_peek_ends_no_wait_and_a_fifth_ends_the_first() {
+        const GUARD: Duration = Duration::from_secs(75);
         let (eng, dir) = test_engine();
         fleet(&eng, &dir);
-        let lead = agent_caller(&eng, "site", "lead");
+        // Each caller leaves on cue, even if starting the waits takes a while.
+        let connected = |caller: CallerContext| {
+            let (reader, peer) = std::os::unix::net::UnixStream::pair().unwrap();
+            (CallerContext { asker: Some(olo_armada_proto::Asker(Arc::new(reader.into()))), ..caller }, peer)
+        };
+        let (ana, ana_left) = connected(person("ana"));
+        let (lead, lead_left) = connected(agent_caller(&eng, "site", "lead"));
         let (tx, rx) = mpsc::channel();
-        let hold = |n: usize, caller: CallerContext, secs: u64| {
+        let hold = |n: usize, caller: CallerContext| {
             let (e, tx) = (eng.clone(), tx.clone());
-            // (Left to end by themselves, past the test: a wait isn't ended from outside.)
             std::thread::spawn(move || {
-                let _ = tx.send((n, waited(&e, &caller, &["b-1"], secs)));
+                let reply = ask(&e, &caller, wait_for(&["b-1"], WAIT_MAX_SECS, false));
+                e.request_answered(true);
+                let _ = tx.send((n, reply));
             });
         };
-        hold(0, person("ana"), 3);
+        hold(0, ana);
         until("ana's wait held", 10, &|| eng.waits.held() == 1);
         for n in 1..=PER_CALLER {
-            hold(n, lead.clone(), 120);
+            hold(n, lead.clone());
             until("the lead's wait held", 10, &|| eng.waits.held() == 1 + n);
         }
-        let (n, ana) = rx.recv_timeout(Duration::from_secs(30)).expect("ana's wait never ended");
-        assert!(n == 0 && ana.timed_out, "{n}: {ana:?}");
+        drop(ana_left);
+        let (n, ana) = rx.recv_timeout(GUARD).expect("ana's wait never ended");
+        assert!(n == 0 && ana.error_code.as_deref() == Some("asker_gone"), "{n}: {ana:?}");
         let peeked = ask(&eng, &lead, wait_for(&["b-1"], 0, true));
         assert!(peeked.ok, "{:?}", peeked.error);
-        std::thread::sleep(Duration::from_millis(300));
+        assert!(rx.recv_timeout(Duration::from_millis(300)).is_err(), "a peek ended a wait");
         assert_eq!(eng.waits.held(), PER_CALLER, "a peek ended a wait");
-        assert!(rx.try_recv().is_err(), "a peek ended a wait");
-        hold(PER_CALLER + 1, lead.clone(), 120);
-        let (n, first) = rx.recv_timeout(Duration::from_secs(10)).expect("a fifth wait ended none");
+        hold(PER_CALLER + 1, lead);
+        let (n, first) = rx.recv_timeout(GUARD).expect("a fifth wait ended none");
         assert_eq!(n, 1, "the fifth ended another than the first begun: {first:?}");
-        assert!(first.ended.is_some(), "{first:?}");
+        assert!(matches!(&first.data, Some(ResponseData::Waited(wait)) if wait.ended.is_some()), "{first:?}");
+        drop(lead_left);
+        let end = Instant::now() + GUARD;
+        for _ in 0..PER_CALLER {
+            let (_, reply) = rx.recv_timeout(end.saturating_duration_since(Instant::now())).expect("the lead's wait never ended");
+            assert_eq!(reply.error_code.as_deref(), Some("asker_gone"), "{reply:?}");
+        }
+        assert_eq!(eng.waits.held(), 0);
     }
 
     /// Words a harness's record had none of, read off its screen, are said to be its screen's:

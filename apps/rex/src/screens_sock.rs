@@ -15,7 +15,7 @@
 //! [`olo_screen_pane::rex_sock`] and [`olo_screen_pane::paths`].
 
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     ffi::CString,
     future::Future,
     io::{self, Read as _, Write as _},
@@ -113,11 +113,11 @@ const OLD_HELPER_REASON: &str = "This host’s Olo helper needs an update before
 const OLD_OLO_CONTROL_REASON: &str = "Update Olo on this host to take control.";
 const TOO_MANY_SCREENS_REASON: &str = "Host reported more screens than Rex can publish.";
 
-/// Commands on a desktop screen that update `NAME.owner.json` when driven by a
-/// Rex pane (matches `crates/rex-link/src/screens.rs::OWNER_ACTIONS` and
-/// `crates/screen-pane/src/history.rs::ACTIONS`).
+/// Commands that update `NAME.owner.json` when a Rex pane drives a desktop screen.
+/// Keep these in step with `olo-screen`'s direct owner updates.
 const DESKTOP_OWNER_ACTIONS: &[&str] = &[
     "run",
+    "browser",
     "take",
     "give",
     "click",
@@ -389,47 +389,9 @@ fn c_name(name: &str) -> io::Result<CString> {
     CString::new(name).map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "NUL byte in filename"))
 }
 
-/// In a user namespace that leaves root unmapped, only these system
-/// folders can stand in for root-owned ancestors. Match Rex Link's list.
-fn root_unmapped_owner(path: &Path, owner: u32) -> bool {
-    const SYSTEM_FOLDERS: [&str; 7] = ["/run", "/run/user", "/var", "/var/tmp", "/tmp", "/home", "/var/home"];
-    if !SYSTEM_FOLDERS.iter().any(|f| path == Path::new(f)) {
-        return false;
-    }
-    static UNMAPPED: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
-    let unmapped = UNMAPPED.get_or_init(|| {
-        // Each row starts with the first UID mapped inside the namespace.
-        let map = std::fs::read_to_string("/proc/self/uid_map").ok()?;
-        if map.lines().any(|l| l.split_whitespace().next() == Some("0")) {
-            return None;
-        }
-        Some(std::fs::read_to_string("/proc/sys/kernel/overflowuid").ok().and_then(|n| n.trim().parse().ok()).unwrap_or(65534))
-    });
-    *unmapped == Some(owner)
-}
-
-/// Verify that every existing ancestor directory of `dir` is either root-owned
-/// without world/group write (unless sticky) or owned by our UID without world
-/// write. Prevents trusting a symlinked or other-user-writable directory tree.
-fn verify_safe_ancestors(dir: &Path, uid: u32) -> io::Result<()> {
-    let mut anc = dir.parent();
-    while let Some(p) = anc {
-        if p.as_os_str().is_empty() || p == Path::new("/") {
-            break;
-        }
-        if let Ok(m) = std::fs::metadata(p) {
-            let mode = m.mode();
-            let auid = m.uid();
-            let safe_root = (auid == 0 || root_unmapped_owner(p, auid)) && ((mode & 0o022) == 0 || (mode & libc::S_ISVTX) != 0);
-            let safe_self = auid == uid && (mode & 0o002) == 0;
-            if !safe_root && !safe_self {
-                return Err(io::Error::new(io::ErrorKind::PermissionDenied, format!("unsafe ancestor directory {}", p.display())));
-            }
-        }
-        anc = p.parent();
-    }
-    Ok(())
-}
+#[cfg(test)]
+use olo_rex_link::screen_process::root_unmapped_owner;
+use olo_rex_link::screen_process::{uid_owned_dir_mode_safe, verify_ancestors_safe as verify_safe_ancestors};
 
 /// Open or create a private `0700` directory pinned by an `O_DIRECTORY |
 /// O_NOFOLLOW | O_CLOEXEC` file descriptor.
@@ -494,7 +456,7 @@ fn open_verified_private_dir(dir: &Path) -> io::Result<OwnedFd> {
 /// while rejecting symlinks, non-directories, world-writable, and other-UID dirs).
 fn open_verified_owned_dir(dir: &Path, create_if_missing: bool) -> io::Result<OwnedFd> {
     let uid = my_euid();
-    verify_safe_ancestors(dir, uid)?;
+    let inside_private = verify_safe_ancestors(dir, uid)?;
     if create_if_missing && std::fs::symlink_metadata(dir).is_err() {
         let mut b = std::fs::DirBuilder::new();
         b.recursive(true).mode(0o700);
@@ -512,7 +474,7 @@ fn open_verified_owned_dir(dir: &Path, create_if_missing: bool) -> io::Result<Ow
     if unsafe { libc::fstat(fd.as_raw_fd(), &mut st) } != 0 {
         return Err(io::Error::last_os_error());
     }
-    if (st.st_mode & libc::S_IFMT) != libc::S_IFDIR || st.st_uid != uid || (st.st_mode & 0o002) != 0 {
+    if (st.st_mode & libc::S_IFMT) != libc::S_IFDIR || !uid_owned_dir_mode_safe(uid, st.st_uid, st.st_gid, st.st_mode, inside_private) {
         return Err(io::Error::new(io::ErrorKind::PermissionDenied, format!("unsafe directory {}", dir.display())));
     }
     Ok(fd)
@@ -821,8 +783,20 @@ fn read_owner_file_checked_at(dir_fd: &OwnedFd, file_name: &str) -> io::Result<O
     Ok(Some(owner))
 }
 
-fn read_desktop_runtime_screen_at(rt_fd: &OwnedFd, name: &str) -> Option<DesktopRuntimeScreen> {
-    read_desktop_runtime_screen_checked_at(rt_fd, name).ok().flatten()
+fn inspect_desktop_session(rt_dir: &Path, rt_fd: &OwnedFd, name: &str) -> io::Result<Option<DesktopRuntimeScreen>> {
+    let screen = match read_desktop_runtime_screen_checked_at(rt_fd, name) {
+        Ok(Some(screen)) => screen,
+        Ok(None) => return Ok(None),
+        Err(_) if name.ends_with("-settings") && read_bounded_regular_at(rt_fd, &format!("{name}.json"), 256 * 1024).is_some_and(|bytes| olo_screen_pane::screens::legacy_settings(&bytes)) => {
+            return Ok(None);
+        }
+        Err(error) => return Err(error),
+    };
+    match screen_session_presence_in(rt_dir, screen.pid, name, screen.start_ticks) {
+        SessionPresence::Running => Ok(Some(screen)),
+        SessionPresence::Gone => Ok(None),
+        SessionPresence::Unverified => Err(io::Error::other("couldn't verify the screen's session")),
+    }
 }
 
 fn read_desktop_runtime_screen_checked_at(rt_fd: &OwnedFd, name: &str) -> io::Result<Option<DesktopRuntimeScreen>> {
@@ -864,18 +838,7 @@ fn owner_matches_desktop_gen(owner: &ScreenOwner, generation: &DesktopScreenGen)
 }
 
 fn owner_matches_running(owner: &ScreenOwner, s: &DesktopRuntimeScreen) -> bool {
-    if owner.screen_pid.is_some_and(|p| p != s.pid) {
-        return false;
-    }
-    if owner.screen_started.is_some_and(|st| st != s.started) {
-        return false;
-    }
-    if let Some(expected_ticks) = owner.screen_start_ticks
-        && desktop_proc_start_ticks(s.pid).is_some_and(|actual| actual != expected_ticks)
-    {
-        return false;
-    }
-    true
+    owner.screen_pid == Some(s.pid) && owner.screen_started == Some(s.started) && owner.screen_start_ticks.is_none_or(|ticks| desktop_proc_start_ticks(s.pid) == Some(ticks))
 }
 
 /// Observe the target before executing a bridged `olo-screen` command.
@@ -1217,11 +1180,17 @@ fn read_single_desktop_owner(rt_fd: Option<&OwnedFd>, state_root_fd: Option<&Own
     }
 }
 
+#[derive(Default)]
+struct DesktopSessions {
+    running: HashMap<String, DesktopRuntimeScreen>,
+    unverified: HashSet<String>,
+}
+
 /// Scan running desktop screen descriptors in `rt_dir` (verified with `listed_in`
 /// + `start_ticks`, bounded to `MAX_SCREENS_PER_HOST`).
-fn scan_running_desktop_screens(rt_dir: &Path, rt_fd: Option<&OwnedFd>, own: Option<&str>) -> HashMap<String, DesktopRuntimeScreen> {
-    let mut running: HashMap<String, DesktopRuntimeScreen> = HashMap::new();
-    let (Some(rfd), Ok(rd)) = (rt_fd, std::fs::read_dir(rt_dir)) else { return running };
+fn scan_running_desktop_screens(rt_dir: &Path, rt_fd: Option<&OwnedFd>, own: Option<&str>) -> DesktopSessions {
+    let mut sessions = DesktopSessions::default();
+    let (Some(rfd), Ok(rd)) = (rt_fd, std::fs::read_dir(rt_dir)) else { return sessions };
     let mut truncated = false;
     for (scanned, entry) in rd.flatten().enumerate() {
         if scanned >= MAX_DESKTOP_DIR_SCAN {
@@ -1233,25 +1202,31 @@ fn scan_running_desktop_screens(rt_dir: &Path, rt_fd: Option<&OwnedFd>, own: Opt
         if own == Some(name) || rex_sock::validate_screen_name(name).is_err() {
             continue;
         }
-        if let Some(s) = read_desktop_runtime_screen_at(rfd, name)
-            && olo_screen_pane::screens::is_screen_session_alive_in(rt_dir, s.pid, name, s.start_ticks)
-        {
-            if running.len() >= MAX_SCREENS_PER_HOST {
-                truncated = true;
-                break;
+        match inspect_desktop_session(rt_dir, rfd, name) {
+            Ok(Some(s)) => {
+                if sessions.running.len() >= MAX_SCREENS_PER_HOST {
+                    truncated = true;
+                    break;
+                }
+                sessions.running.insert(name.to_owned(), s);
             }
-            running.insert(name.to_owned(), s);
+            Ok(None) => {}
+            Err(error) => {
+                tracing::warn!(name, %error, "Rex couldn't verify this desktop screen");
+                sessions.unverified.insert(name.to_owned());
+            }
         }
     }
     if truncated {
         tracing::warn!("Rex desktop runtime screens scan truncated at cap ({MAX_SCREENS_PER_HOST})");
     }
-    running
+    sessions
 }
 
 /// Scan desktop screen owner records using a pre-captured `running` snapshot
 /// (Neon #4.3: ensures `cur_screens` and `cur_start_ticks` come from one `rt_dir` scan).
-fn load_desktop_owners_with_running(rt_fd: Option<&OwnedFd>, state_root: &Path, state_root_fd: Option<&OwnedFd>, running: &HashMap<String, DesktopRuntimeScreen>) -> HashMap<String, ScreenOwner> {
+fn load_desktop_owners_with_running(rt_fd: Option<&OwnedFd>, state_root: &Path, state_root_fd: Option<&OwnedFd>, sessions: &DesktopSessions) -> HashMap<String, ScreenOwner> {
+    let running = &sessions.running;
     let mut out = HashMap::new();
     // 1. Always inspect all running screens first.
     for (name, rt) in running {
@@ -1272,7 +1247,7 @@ fn load_desktop_owners_with_running(rt_fd: Option<&OwnedFd>, state_root: &Path, 
                 continue;
             }
             let Ok(name) = entry.file_name().into_string() else { continue };
-            if running.contains_key(&name) || rex_sock::validate_screen_name(&name).is_err() {
+            if running.contains_key(&name) || sessions.unverified.contains(&name) || rex_sock::validate_screen_name(&name).is_err() {
                 continue;
             }
             if out.len() >= MAX_SCREENS_PER_HOST {
@@ -1347,12 +1322,13 @@ fn load_single_desktop_screen(
     owner_rec: Option<&ScreenOwner>,
     name: &str,
 ) -> Option<RexScreen> {
-    let (has_state_marker, archived, title, kept_meta) = match state_root_fd.and_then(|sroot| open_verified_subdir_at(sroot, name, false).ok()) {
+    let (has_state_marker, archived, title, kept_meta, observed) = match state_root_fd.and_then(|sroot| open_verified_subdir_at(sroot, name, false).ok()) {
         Some(sub_fd) => {
             let has_marker = regular_exists_at(&sub_fd, "screen.json") || regular_exists_at(&sub_fd, "actions.jsonl");
-            (has_marker, regular_exists_at(&sub_fd, "archived"), read_small_text_at(&sub_fd, "title").map(|t| truncate_utf8(&t, MAX_TITLE_LEN)), read_kept_screen_size_at(&sub_fd))
+            let history = olo_screen_pane::history::ListedHistory::at(&sub_fd, name).map(Some);
+            (has_marker, regular_exists_at(&sub_fd, "archived"), read_small_text_at(&sub_fd, "title").map(|t| truncate_utf8(&t, MAX_TITLE_LEN)), read_kept_screen_size_at(&sub_fd), history)
         }
-        None => (false, false, None, None),
+        None => (false, false, None, None, olo_screen_pane::history::ListedHistory::read(state_root, name)),
     };
     if running.is_none() && !has_state_marker {
         return None;
@@ -1360,10 +1336,12 @@ fn load_single_desktop_screen(
     // Use the shared checked history reader (handles lines > 64 KiB cleanly
     // and distinguishes verified-empty `Ok(None)` -> `actions = Some(0)` from
     // corrupt/unreadable `Err(_)` -> `actions = None` — Astra #6 / #22).
-    let (last_used, actions) = match olo_screen_pane::history::last_used_fast_checked_in(state_root, name) {
-        Ok(Some(ts)) => (Some(ts), None),
-        Ok(None) => (None, Some(0)),
-        Err(_) => (None, None),
+    let (local_history, last_used, actions) = match observed {
+        Ok(history) => {
+            let last_used = history.and_then(|h| h.last_used);
+            (history, last_used, last_used.is_none().then_some(0))
+        }
+        Err(_) => (None, None, None),
     };
     let owner_pane = owner_rec.map(|o| OwnerPane { host_key: o.host_key.clone(), session_id: o.session_id.clone(), block_id: o.block_id.clone() });
     let started_by = owner_rec.and_then(|o| o.started_by.clone());
@@ -1395,6 +1373,8 @@ fn load_single_desktop_screen(
         pid,
         started,
         launch_token,
+        local_history,
+        archive_directory: None,
         last_used,
         actions,
         controlled,
@@ -1416,16 +1396,17 @@ fn load_desktop_screens_with_running(
     rt_dir: &Path,
     state_root: &Path,
     state_root_fd: Option<&OwnedFd>,
-    running: &HashMap<String, DesktopRuntimeScreen>,
+    sessions: &DesktopSessions,
     owners: &HashMap<String, ScreenOwner>,
     own: Option<&str>,
 ) -> Vec<RexScreen> {
+    let running = &sessions.running;
     // Priority order (Astra #18, #23):
     // 1. Running screens (always included first so stopped histories can never displace them).
     // 2. Owned stopped screens.
     // 3. Verified non-archived standalone stopped screens (for open-pane/restore continuity).
     let mut selected: Vec<String> = Vec::with_capacity(running.len().min(MAX_SCREENS_PER_HOST));
-    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut seen = sessions.unverified.clone();
     let mut running_names: Vec<String> = running.keys().cloned().collect();
     running_names.sort();
     for name in running_names {
@@ -1547,6 +1528,7 @@ fn record_bridge_screen_outcome_in(
             None => st.desktop_screen_owners.remove(&name).is_some(),
         };
         if changed {
+            st.desktop_owner_revision = st.desktop_owner_revision.wrapping_add(1);
             st.screens_rev = st.screens_rev.wrapping_add(1);
         }
     };
@@ -1773,7 +1755,58 @@ fn verify_remote_list_generation(stdout: &str, name: &str, expected_started: Opt
     Ok(matched)
 }
 
+/// Only an empty answer or a different verified process means the
+/// screen is gone. A malformed reply is an error the viewer can retry.
+fn verify_current_screen(stdout: &str, name: &str, started: Option<u64>, pid: Option<i32>) -> Result<bool, ()> {
+    #[derive(Deserialize)]
+    struct Current {
+        name: String,
+        state: HostScreenState,
+        pid: i32,
+        started: Option<u64>,
+    }
+
+    // A name is at most 40 ASCII bytes. Leave room for the JSON fields.
+    if stdout.len() > 1024 {
+        return Err(());
+    }
+    let rows: Vec<Current> = serde_json::from_str(stdout).map_err(|_| ())?;
+    match rows.as_slice() {
+        [] => Ok(false),
+        [row] if row.name == name && row.state == HostScreenState::Running && row.pid > 0 && (started.is_none() || row.started.is_some()) => {
+            Ok(started.is_none_or(|t| row.started == Some(t)) && pid.is_none_or(|p| p == row.pid))
+        }
+        _ => Err(()),
+    }
+}
+
 impl ScreensService {
+    /// Ask the host after Live has attached. Its follower can still
+    /// show the previous screen during a rapid restart. With an older
+    /// helper the embedded pane uses the full list and the standalone
+    /// viewer keeps its checks on each side of Ready.
+    async fn verify_live_process(&self, ctx: &ConnectedHostCtx, name: &str, started: Option<u64>, pid: Option<i32>, full_list_if_legacy: bool, deadline: Instant) -> Result<(), String> {
+        let protocol = self.ensure_protocol(&ctx.target, deadline).await?;
+        let single = protocol.proto >= 1 && protocol.capabilities.iter().any(|cap| cap == "list-current");
+        let args = if single {
+            vec!["list".to_owned(), "--current".to_owned(), name.to_owned()]
+        } else if full_list_if_legacy {
+            vec!["list".to_owned()]
+        } else {
+            return Ok(());
+        };
+        let out = self.run_one_shot(&ctx.target, &ctx.label, args, deadline, ctx.host_cancel.clone()).await?;
+        if !out.ok() || out.truncated {
+            return Err(format!("Couldn’t verify “{name}” on “{}”; retrying.", ctx.label));
+        }
+        let matched = if single { verify_current_screen(&out.stdout, name, started, pid) } else { verify_remote_list_generation(&out.stdout, name, started, pid) };
+        match matched {
+            Ok(true) => Ok(()),
+            Ok(false) => Err("__olo_screen_gone__:The screen stopped or restarted.".to_owned()),
+            Err(()) => Err(format!("Couldn’t verify “{name}” on “{}” (unexpected list reply).", ctx.label)),
+        }
+    }
+
     /// Open a direct bidirectional relay to `olo-rex-link screen <stream|history|export>`
     /// through this service's [`ScreenOpener`] (QUIC priority `-1` with SSH fallback)
     /// without going through Rex's local Unix socket server.
@@ -1879,48 +1912,14 @@ impl ScreensService {
             drop(permit);
             return Err(err);
         }
-        // Post-Ready recheck #2 (Astra #3, #8, #11): query the host's live `list`
-        // directly AFTER `stream NAME` has already attached & emitted `initial_remote`.
-        // Checks every available identity field (`expected_started` and/or `expected_pid`),
-        // distinguishes verified generation mismatch (`__olo_screen_gone__`) from a
-        // probe/truncation/parse failure (retryable error, never falsely marking a
-        // healthy screen as Stopped).
         if let DirectRelayKind::Live = &kind
             && (expected_started.is_some() || expected_pid.is_some())
         {
-            let probe = tokio::select! {
-                res = self.run_one_shot(&ctx.target, &ctx.label, vec!["list".to_owned()], deadline, ctx.host_cancel.clone()) => res,
-                _ = wait_direct_cancelled(&cancelled, &cancel_notify) => {
-                    drop(remote);
-                    drop(permit);
-                    return Err("cancelled".to_owned());
-                }
-            };
-            match probe {
-                Ok(out) if out.ok() && !out.truncated => match verify_remote_list_generation(&out.stdout, name, expected_started, expected_pid) {
-                    Ok(true) => {}
-                    Ok(false) => {
-                        drop(remote);
-                        drop(permit);
-                        return Err("__olo_screen_gone__:The screen stopped or restarted.".to_owned());
-                    }
-                    Err(()) => {
-                        drop(remote);
-                        drop(permit);
-                        return Err(format!("Couldn’t verify “{name}” on “{}” (unexpected list reply).", ctx.label));
-                    }
-                },
-                Ok(_) => {
-                    drop(remote);
-                    drop(permit);
-                    return Err(format!("Couldn’t verify “{name}” on “{}”; retrying.", ctx.label));
-                }
-                Err(e) => {
-                    drop(remote);
-                    drop(permit);
-                    return Err(e);
-                }
+            tokio::select! {
+                res = self.verify_live_process(&ctx, name, expected_started, expected_pid, true, deadline) => res?,
+                _ = wait_direct_cancelled(&cancelled, &cancel_notify) => return Err("cancelled".to_owned()),
             }
+            check_live_generation(self, &ctx.target)?;
         }
         let shutdown_rx = self.shutdown_tx.subscribe();
         let host_cancel = ctx.host_cancel;
@@ -1983,7 +1982,8 @@ impl ScreensService {
         expected_started: Option<u64>,
         expected_last_used: Option<u64>,
     ) -> Result<(), String> {
-        self.stop_screen_for_host_instance_expected_pinned(host_key, host_instance_id, None, name, expected_started, expected_last_used).await
+        let expected = screen_wire::ExpectedScreen { expected_started, expected_last_used, expected_pid: None };
+        self.stop_screen_for_host_instance_expected_pinned(host_key, host_instance_id, None, name, expected).await
     }
 
     /// Guarded Stop entrypoint additionally pinning `expected_conn_id` so a host
@@ -1995,16 +1995,15 @@ impl ScreensService {
         host_instance_id: u64,
         expected_conn_id: Option<u64>,
         name: &str,
-        expected_started: Option<u64>,
-        expected_last_used: Option<u64>,
+        expected: screen_wire::ExpectedScreen,
     ) -> Result<(), String> {
         rex_sock::validate_screen_name(name)?;
         let deadline = Instant::now() + self.current_rpc_timeout();
         let ctx = self.resolve_connected_host_pinned(host_key, host_instance_id, expected_conn_id)?;
-        if expected_started.is_none() {
+        if expected.expected_started.is_none() {
             return Err(format!("Update Olo on “{}” to stop a screen from here.", ctx.label));
         }
-        self.run_guarded_stop(ctx, name, expected_started, expected_last_used, deadline).await
+        self.run_guarded_stop(ctx, name, expected, deadline).await
     }
 
     /// Guarded Clear History entrypoint for Rex's embedded `ScreenPane`: pins
@@ -2041,25 +2040,44 @@ impl ScreensService {
         }
     }
 
-    /// Archive a stopped screen of the host a row was resolved on (or take
-    /// it out of the archive): `archive NAME` to that very connection of the
-    /// host (`host_instance_id`, `conn_id`), which refuses a screen that runs, as
-    /// Agent Screens' own Archive is refused. For Rex's Activity (Ben,
-    /// 2026-11-29: "i should be able to right click and archive agent
-    /// screens from within rex itself").
-    pub async fn archive_screen_for_host_instance(&self, host_key: &str, host_instance_id: u64, conn_id: Option<u64>, name: &str, archived: bool) -> Result<(), String> {
+    /// A menu opened before a reconnect belongs to the previous connection.
+    pub async fn archive_screen_for_host_instance(
+        &self,
+        host_key: &str,
+        host_instance_id: u64,
+        conn_id: Option<u64>,
+        name: &str,
+        archived: bool,
+        expected: Option<screen_wire::ArchiveTarget>,
+    ) -> Result<(), String> {
         rex_sock::validate_screen_name(name)?;
+        let ctx = self.resolve_connected_host_pinned(host_key, host_instance_id, conn_id)?;
+        let expected = expected.ok_or_else(|| format!("Update Olo on “{}” to archive or unarchive a screen from here.", ctx.label))?;
+        self.archive_listed(ctx, name, archived, expected).await
+    }
+
+    async fn archive_listed(&self, mut ctx: ConnectedHostCtx, name: &str, archived: bool, expected: screen_wire::ArchiveTarget) -> Result<(), String> {
         let deadline = Instant::now() + self.current_rpc_timeout();
-        // (The row's own connection, as Stop: a host that reconnected between the menu and the choice is
-        // another reading of its screens, and is not sent this. Astra's review, 2026-11-29.)
-        let mut ctx = self.resolve_connected_host_pinned(host_key, host_instance_id, conn_id)?;
         self.wait_fresh_snapshot(&mut ctx, deadline).await?;
-        let argv = vec![if archived { "archive" } else { "unarchive" }.to_owned(), name.to_owned()];
-        match self.run_one_shot(&ctx.target, &ctx.label, argv, deadline, ctx.host_cancel).await {
-            Ok(out) if out.ok() => Ok(()),
-            Ok(out) => Err(out.error_words(if archived { "archive failed" } else { "unarchive failed" })),
-            Err(message) => Err(truncate_utf8(&message, MAX_ERROR_LEN)),
+        let proto = self.ensure_protocol(&ctx.target, deadline).await?;
+        if proto.proto < 1 || !proto.capabilities.iter().any(|c| c == "archive-expected") {
+            return Err(format!("Update Olo on “{}” to archive or unarchive a screen from here.", ctx.label));
         }
+        // The host checks again under the lifecycle lock. A stale menu
+        // cannot switch to a newer row while the protocol probe is in flight.
+        {
+            let state = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let listed = state.hosts.get(&ctx.target.host_key)
+                .filter(|h| h.host_instance_id == ctx.target.host_instance_id && h.conn_id == ctx.target.conn_id && h.is_fresh_for_rpc())
+                .and_then(|h| h.screens.get(name));
+            let wanted = if archived { HostScreenState::Stopped } else { HostScreenState::Archived };
+            if !listed.is_some_and(|s| s.state == wanted && screen_wire::ArchiveTarget::observed(s.archive_directory, s.last_used, s.actions) == Some(expected)) {
+                return Err("The screen or its connection changed. Try again.".into());
+            }
+        }
+        let argv = expected.command(name, archived);
+        let out = self.run_one_shot(&ctx.target, &ctx.label, argv, deadline, ctx.host_cancel).await?;
+        if out.ok() { Ok(()) } else { Err(out.error_words(if archived { "archive failed" } else { "unarchive failed" })) }
     }
 
     /// Start a stopped remote screen by exact positional name (`start NAME --keep`),
@@ -2369,6 +2387,7 @@ pub(crate) fn watch_desktop_screen_owners_in(
         let mut cur_owners: HashMap<String, ScreenOwner> = HashMap::new();
         let mut cur_screens: HashMap<String, RexScreen> = HashMap::new();
         let mut cur_start_ticks: HashMap<String, Option<u64>> = HashMap::new();
+        let mut unverified = HashSet::new();
         let mut watched_pids: HashMap<(i32, String), tokio::task::AbortHandle> = HashMap::new();
         let own = std::env::var("OLO_SCREEN").ok();
         loop {
@@ -2392,15 +2411,16 @@ pub(crate) fn watch_desktop_screen_owners_in(
                 if !do_full && batch_names.is_empty() {
                     break;
                 }
+                let owner_revision = state.lock().unwrap_or_else(|e| e.into_inner()).desktop_owner_revision;
                 let r = rt_scan.clone();
                 let s = state_scan.clone();
                 let watch_io = watch_bg.clone();
                 let own_c = own.clone();
-                let batch_for_publish = batch_names.clone();
+                let mut batch_for_publish = Vec::new();
 
                 enum ScanResult {
-                    Full { owners: HashMap<String, ScreenOwner>, screens: HashMap<String, RexScreen>, ticks: HashMap<String, Option<u64>>, paths: Vec<PathBuf> },
-                    Delta(Vec<DesktopDeltaEntry>),
+                    Full { owners: HashMap<String, ScreenOwner>, screens: HashMap<String, RexScreen>, ticks: HashMap<String, Option<u64>>, paths: Vec<PathBuf>, unknown: HashSet<String> },
+                    Delta(Vec<DesktopDeltaEntry>, HashSet<String>),
                 }
 
                 let Ok(scan_res) = tokio::task::spawn_blocking(move || {
@@ -2410,37 +2430,42 @@ pub(crate) fn watch_desktop_screen_owners_in(
                         // Neon #4.3 & Astra #15: ONE `rt_dir` snapshot feeds watch paths,
                         // owners, screens, and `cur_start_ticks` atomically.
                         let running_rt = scan_running_desktop_screens(&r, rt_fd.as_ref(), own_c.as_deref());
-                        let paths = desktop_owner_watch_paths_with_running(&r, &s, state_root_fd.as_ref(), &running_rt);
+                        let paths = desktop_owner_watch_paths_with_running(&r, &s, state_root_fd.as_ref(), &running_rt.running);
                         let owners = load_desktop_owners_with_running(rt_fd.as_ref(), &s, state_root_fd.as_ref(), &running_rt);
                         let screens_vec = load_desktop_screens_with_running(&r, &s, state_root_fd.as_ref(), &running_rt, &owners, own_c.as_deref());
                         let mut smap = HashMap::with_capacity(screens_vec.len());
-                        let mut tmap = HashMap::with_capacity(running_rt.len());
-                        for (n, rt_s) in &running_rt {
+                        let mut tmap = HashMap::with_capacity(running_rt.running.len());
+                        for (n, rt_s) in &running_rt.running {
                             tmap.insert(n.clone(), rt_s.start_ticks);
                         }
                         for sc in screens_vec {
                             smap.insert(sc.name.clone(), sc);
                         }
-                        ScanResult::Full { owners, screens: smap, ticks: tmap, paths }
+                        ScanResult::Full { owners, screens: smap, ticks: tmap, paths, unknown: running_rt.unverified }
                     } else {
                         // Astra #15: incremental blocking I/O inspects ONLY `batch_names`
                         // without cloning the 1024-entry inventory maps!
                         let mut deltas = Vec::with_capacity(batch_names.len());
+                        let mut unknown = HashSet::new();
                         for name in batch_names {
                             if own_c.as_deref() == Some(name.as_str()) {
                                 continue;
                             }
                             let sub_exists = state_root_fd.as_ref().is_some_and(|sr| open_verified_subdir_at(sr, &name, false).is_ok());
-                            let rt_screen = rt_fd
-                                .as_ref()
-                                .and_then(|rfd| read_desktop_runtime_screen_at(rfd, &name))
-                                .filter(|rt_s| olo_screen_pane::screens::is_screen_session_alive_in(&r, rt_s.pid, &name, rt_s.start_ticks));
+                            let rt_screen = match rt_fd.as_ref().map_or(Ok(None), |fd| inspect_desktop_session(&r, fd, &name)) {
+                                Ok(screen) => screen,
+                                Err(error) => {
+                                    tracing::warn!(name, %error, "Rex couldn't verify this desktop screen");
+                                    unknown.insert(name);
+                                    continue;
+                                }
+                            };
                             let start_ticks = rt_screen.as_ref().map(|rt_s| rt_s.start_ticks);
                             let owner = read_single_desktop_owner(rt_fd.as_ref(), state_root_fd.as_ref(), rt_screen.as_ref(), &name);
                             let screen = load_single_desktop_screen(&r, &s, state_root_fd.as_ref(), rt_screen.as_ref(), owner.as_ref(), &name);
                             deltas.push(DesktopDeltaEntry { name, owner, screen, start_ticks, sub_exists });
                         }
-                        ScanResult::Delta(deltas)
+                        ScanResult::Delta(deltas, unknown)
                     }
                 })
                 .await
@@ -2451,7 +2476,23 @@ pub(crate) fn watch_desktop_screen_owners_in(
                     break;
                 }
                 match scan_res {
-                    ScanResult::Full { owners, screens, ticks, paths } => {
+                    ScanResult::Full { mut owners, mut screens, mut ticks, paths, unknown } => {
+                        // A session replacing its executable can briefly hide its identity.
+                        // Keep the last verified row until the next observation.
+                        unverified = unknown;
+                        for name in &unverified {
+                            if screens.len() < MAX_SCREENS_PER_HOST
+                                && let Some(screen) = cur_screens.remove(name)
+                            {
+                                screens.insert(name.clone(), screen);
+                                if let Some(owner) = cur_owners.remove(name) {
+                                    owners.insert(name.clone(), owner);
+                                }
+                                if let Some(start) = cur_start_ticks.remove(name) {
+                                    ticks.insert(name.clone(), start);
+                                }
+                            }
+                        }
                         if paths != tracked_paths {
                             tracked_paths = paths;
                             if let Some(w) = watch_io.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
@@ -2462,7 +2503,12 @@ pub(crate) fn watch_desktop_screen_owners_in(
                         cur_screens = screens;
                         cur_start_ticks = ticks;
                     }
-                    ScanResult::Delta(deltas) => {
+                    ScanResult::Delta(deltas, unknown) => {
+                        unverified.extend(unknown);
+                        for delta in &deltas {
+                            unverified.remove(&delta.name);
+                            batch_for_publish.push(delta.name.clone());
+                        }
                         let paths_changed = apply_desktop_incremental_delta(&state_scan, deltas, &mut cur_owners, &mut cur_screens, &mut cur_start_ticks, &mut tracked_paths, MAX_SCREENS_PER_HOST);
                         if paths_changed && let Some(w) = watch_io.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
                             w.set(tracked_paths.clone());
@@ -2496,7 +2542,7 @@ pub(crate) fn watch_desktop_screen_owners_in(
                     }
                     match open_screen_pidfd(pid) {
                         PidfdOpen::Opened(afd) => {
-                            if !olo_screen_pane::screens::is_screen_session_alive_in(&rt_scan, pid, &name, start_ticks) {
+                            if screen_session_presence_in(&rt_scan, pid, &name, start_ticks) == SessionPresence::Gone {
                                 drop(afd);
                                 exited_names.push(name);
                                 continue;
@@ -2546,6 +2592,14 @@ pub(crate) fn watch_desktop_screen_owners_in(
                 next_screens.sort_by(|a, b| a.name.cmp(&b.name));
                 let changed = {
                     let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
+                    if st.desktop_owner_revision != owner_revision {
+                        // A bridge command published a newer owner while this
+                        // scan was in flight. Read screens and owners together
+                        // again before notifying any Activity windows.
+                        cur_owners.clone_from(&st.desktop_screen_owners);
+                        pending_full.store(true, Ordering::Release);
+                        continue;
+                    }
                     let mut diff = false;
                     if do_full {
                         if st.desktop_screen_owners != cur_owners {
@@ -2564,8 +2618,8 @@ pub(crate) fn watch_desktop_screen_owners_in(
                         st.desktop_screens = next_screens;
                         diff = true;
                     }
-                    if !st.desktop_screens_loaded {
-                        st.desktop_screens_loaded = true;
+                    if st.desktop_screens_loaded != unverified.is_empty() {
+                        st.desktop_screens_loaded = unverified.is_empty();
                         diff = true;
                     }
                     if diff {
@@ -3302,6 +3356,7 @@ impl ScreensService {
                         sound: rs.sound,
                         pid: rs.pid,
                         started: rs.started,
+                        archive_directory: rs.archive_directory,
                         last_used: rs.last_used,
                         actions: rs.actions,
                         controlled: false,
@@ -4587,7 +4642,7 @@ impl ScreensService {
                 let deadline = Instant::now() + self.current_handshake_timeout();
                 let resp = match self.resolve_connected_host(&host) {
                     Ok(ctx) => match self.ensure_protocol(&ctx.target, deadline).await {
-                        Ok(p) => RexSockResponse::Protocol { proto: p.proto, commands: p.commands, capabilities: p.capabilities },
+                        Ok(p) => RexSockResponse::Protocol { proto: p.proto, commands: p.commands, capabilities: p.capabilities, stop_pid: true },
                         Err(message) => RexSockResponse::Error { message: truncate_utf8(&message, MAX_ERROR_LEN) },
                     },
                     Err(message) => RexSockResponse::Error { message },
@@ -4613,8 +4668,8 @@ impl ScreensService {
                 let resp = self.handle_start(&host, name, keep, size, scale, sound).await;
                 let _ = write_response_async(&mut write_half, &resp, write_timeout).await;
             }
-            RexSockRequest::Stop { host, name, expected_started, expected_last_used } => {
-                let resp = self.handle_stop(&host, &name, expected_started, expected_last_used).await;
+            RexSockRequest::Stop { host, name, expected_started, expected_last_used, expected_pid } => {
+                let resp = self.handle_stop(&host, &name, expected_started, expected_last_used, expected_pid).await;
                 let _ = write_response_async(&mut write_half, &resp, write_timeout).await;
             }
             RexSockRequest::ClearHistory { host, name, expected_started, expected_last_used } => {
@@ -4625,8 +4680,19 @@ impl ScreensService {
                 let resp = self.handle_rename(&host, &name, title).await;
                 let _ = write_response_async(&mut write_half, &resp, write_timeout).await;
             }
-            RexSockRequest::Archive { host, name, archived } => {
-                let resp = self.handle_archive(&host, &name, archived).await;
+            RexSockRequest::Archive { .. } => {
+                let resp = RexSockResponse::Error { message: "Update Olo on this computer to archive or unarchive a screen from here.".into() };
+                let _ = write_response_async(&mut write_half, &resp, write_timeout).await;
+            }
+            RexSockRequest::ArchiveExpected { host, name, archived, expected } => {
+                let result = match self.resolve_connected_host(&host) {
+                    Ok(ctx) => self.archive_listed(ctx, &name, archived, expected).await,
+                    Err(message) => Err(message),
+                };
+                let resp = match result {
+                    Ok(()) => RexSockResponse::Ok,
+                    Err(message) => RexSockResponse::Error { message: truncate_utf8(&message, MAX_ERROR_LEN) },
+                };
                 let _ = write_response_async(&mut write_half, &resp, write_timeout).await;
             }
             RexSockRequest::Delete { host, name, expected_started, expected_last_used } => {
@@ -4838,12 +4904,13 @@ impl ScreensService {
             let _ = write_response_async(&mut write_half, &RexSockResponse::Error { message }, write_timeout).await;
             return;
         }
-        let (width, height, scale) = {
+        let (width, height, scale, started, pid) = {
             let st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             st.hosts
                 .get(&ctx.target.host_key)
                 .and_then(|h| h.screens.get(name))
-                .map_or((None, None, None), |s| (Some(s.width).filter(|&w| w > 0), Some(s.height).filter(|&h| h > 0), Some(s.scale).filter(|&sc| sc.is_finite() && sc > 0.0)))
+                .map(|s| (Some(s.width).filter(|&w| w > 0), Some(s.height).filter(|&h| h > 0), Some(s.scale).filter(|&sc| sc.is_finite() && sc > 0.0), s.started, s.pid))
+                .unwrap_or_default()
         };
         let (remote, initial_remote, watchers, _permit) = match self.open_and_confirm_relay(&mut ctx, &read_half, vec!["stream".to_owned(), name.to_owned()], deadline).await {
             Ok(v) => v,
@@ -4852,6 +4919,16 @@ impl ScreensService {
                 return;
             }
         };
+        if started.is_some() || pid.is_some() {
+            let checked = tokio::select! {
+                result = self.verify_live_process(&ctx, name, started, pid, false, deadline) => result,
+                _ = watchers.hup.wait() => return,
+            };
+            if let Err(message) = checked {
+                let _ = write_response_async(&mut write_half, &RexSockResponse::Error { message: truncate_utf8(&message, MAX_ERROR_LEN) }, write_timeout).await;
+                return;
+            }
+        }
         if write_response_async(&mut write_half, &RexSockResponse::Ready { width, height, scale }, write_timeout).await.is_err() {
             return;
         }
@@ -5003,7 +5080,8 @@ impl ScreensService {
         RexSockResponse::Started { screen: Box::new(rex_screen) }
     }
 
-    async fn run_guarded_stop(&self, mut ctx: ConnectedHostCtx, name: &str, expected_started: Option<u64>, expected_last_used: Option<u64>, deadline: Instant) -> Result<(), String> {
+    async fn run_guarded_stop(&self, mut ctx: ConnectedHostCtx, name: &str, expected: screen_wire::ExpectedScreen, deadline: Instant) -> Result<(), String> {
+        let screen_wire::ExpectedScreen { expected_started, expected_last_used, expected_pid } = expected;
         let Some(exp_started) = expected_started else {
             return Err("Update Olo on this computer to stop a screen from here.".into());
         };
@@ -5021,6 +5099,24 @@ impl ScreensService {
             argv.push("--expected-last-used".to_owned());
             argv.push(lu.to_string());
         }
+        if let Some(pid) = expected_pid {
+            // Check the latest report even for an older helper. A newer
+            // one checks again under the lifecycle lock on the host.
+            let st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let current = st.hosts.get(&ctx.target.host_key).is_some_and(|host| {
+                host.host_instance_id == ctx.target.host_instance_id
+                    && host.conn_id == ctx.target.conn_id
+                    && host.conn_state == RexHostConn::Connected
+                    && host.screens.get(name).is_some_and(|s| s.state == HostScreenState::Running && s.pid == Some(pid) && s.started == expected_started)
+            });
+            if pid <= 0 || !current {
+                return Err("The screen or its connection changed. Try again.".into());
+            }
+            if proto.capabilities.iter().any(|c| c == "stop-expected-pid") {
+                argv.push("--expected-pid".to_owned());
+                argv.push(pid.to_string());
+            }
+        }
         match self.run_one_shot(&ctx.target, &ctx.label, argv, deadline, ctx.host_cancel).await {
             Ok(out) if out.ok() => Ok(()),
             Ok(out) => Err(out.error_words("stop failed")),
@@ -5031,7 +5127,7 @@ impl ScreensService {
     /// Guarded Stop entrypoint for Rex's Host window: pins both `host_key` and
     /// `host_instance_id` and routes through the exact same `stop-expected` +
     /// `--expected-started` check used on the Unix socket.
-    pub async fn stop_screen_for_host_instance(&self, host_key: &str, host_instance_id: u64, name: &str, expected_started: Option<u64>) -> Result<(), String> {
+    pub async fn stop_screen_for_host_instance(&self, host_key: &str, host_instance_id: u64, name: &str, expected_started: Option<u64>, expected_pid: Option<i32>) -> Result<(), String> {
         rex_sock::validate_screen_name(name)?;
         let deadline = Instant::now() + self.current_rpc_timeout();
         let ctx = self.resolve_connected_host_instance(host_key, host_instance_id)?;
@@ -5041,10 +5137,10 @@ impl ScreensService {
         if expected_started.is_none() {
             return Err(format!("Update Olo on “{}” to stop a screen from here.", ctx.label));
         }
-        self.run_guarded_stop(ctx, name, expected_started, None, deadline).await
+        self.run_guarded_stop(ctx, name, screen_wire::ExpectedScreen { expected_started, expected_pid, expected_last_used: None }, deadline).await
     }
 
-    async fn handle_stop(&self, host: &str, name: &str, expected_started: Option<u64>, expected_last_used: Option<u64>) -> RexSockResponse {
+    async fn handle_stop(&self, host: &str, name: &str, expected_started: Option<u64>, expected_last_used: Option<u64>, expected_pid: Option<i32>) -> RexSockResponse {
         if expected_started.is_none() {
             return RexSockResponse::Error { message: "Update Olo on this computer to stop a screen from here.".into() };
         }
@@ -5053,7 +5149,8 @@ impl ScreensService {
             Ok(v) => v,
             Err(message) => return RexSockResponse::Error { message },
         };
-        match self.run_guarded_stop(ctx, name, expected_started, expected_last_used, deadline).await {
+        let expected = screen_wire::ExpectedScreen { expected_started, expected_last_used, expected_pid };
+        match self.run_guarded_stop(ctx, name, expected, deadline).await {
             Ok(()) => RexSockResponse::Ok,
             Err(message) => RexSockResponse::Error { message },
         }
@@ -5107,24 +5204,6 @@ impl ScreensService {
         match self.run_one_shot(&ctx.target, &ctx.label, argv, deadline, ctx.host_cancel).await {
             Ok(out) if out.ok() => RexSockResponse::Ok,
             Ok(out) => RexSockResponse::Error { message: out.error_words("rename failed") },
-            Err(message) => RexSockResponse::Error { message: truncate_utf8(&message, MAX_ERROR_LEN) },
-        }
-    }
-
-    async fn handle_archive(&self, host: &str, name: &str, archived: bool) -> RexSockResponse {
-        let deadline = Instant::now() + self.current_rpc_timeout();
-        let mut ctx = match self.resolve_connected_host(host) {
-            Ok(v) => v,
-            Err(message) => return RexSockResponse::Error { message },
-        };
-        if let Err(message) = self.wait_fresh_snapshot(&mut ctx, deadline).await {
-            return RexSockResponse::Error { message };
-        }
-        let verb = if archived { "archive" } else { "unarchive" };
-        let argv = vec![verb.to_owned(), name.to_owned()];
-        match self.run_one_shot(&ctx.target, &ctx.label, argv, deadline, ctx.host_cancel).await {
-            Ok(out) if out.ok() => RexSockResponse::Ok,
-            Ok(out) => RexSockResponse::Error { message: out.error_words(if archived { "archive failed" } else { "unarchive failed" }) },
             Err(message) => RexSockResponse::Error { message: truncate_utf8(&message, MAX_ERROR_LEN) },
         }
     }
@@ -5399,6 +5478,7 @@ pub fn rex_screens_to_rows(screens: &[RexScreen]) -> Vec<crate::host_screens::Sc
             archived: s.state == HostScreenState::Archived,
             size: (s.width, s.height),
             started: s.started,
+            pid: s.pid,
         })
         .collect();
     crate::host_screens::in_order(&mut rows);
@@ -5492,6 +5572,7 @@ fn parse_started_screen_json(stdout: &str) -> Result<HostScreen, String> {
         sound: v.get("sound").and_then(|b| b.as_bool()).unwrap_or(false),
         pid: v.get("pid").and_then(|n| n.as_i64()).and_then(|p| i32::try_from(p).ok()),
         started: v.get("started").and_then(|n| n.as_u64()),
+        archive_directory: None,
         last_used: v.get("last_used").and_then(|n| n.as_u64()),
         actions: v.get("actions").and_then(|n| n.as_u64()).map(|n| n as usize),
         controlled: v.get("controlled").and_then(|b| b.as_bool()).unwrap_or(false),
@@ -5683,6 +5764,41 @@ mod tests {
         assert!(flags >= 0 && flags & libc::O_NONBLOCK != 0);
         drop(session);
         let _ready = tokio::time::timeout(Duration::from_secs(75), fd.readable()).await.unwrap().unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_desktop_inventory_cannot_undo_a_newer_bridge_claim() {
+        let scratch = scratch_dir();
+        let rt = scratch.path().join("olo-screens");
+        let root = scratch.path().join("state");
+        std::fs::create_dir(&rt).unwrap();
+        std::fs::create_dir_all(root.join("qa")).unwrap();
+        let child = FixtureChild::new(&rt, "olo-session", "qa");
+        let descriptor = serde_json::json!({"name":"qa","pid":child.pid(),"started":1000,"launch_token":vec![3u8;16]}).to_string();
+        std::fs::write(rt.join("qa.json"), &descriptor).unwrap();
+        let state = Arc::new(Mutex::new(HubState::test_empty()));
+        let (runtime, history, bridge) = (rt.clone(), root.clone(), state.clone());
+        // The watcher has read the old owner and is about to pin the session.
+        BEFORE_PIDFD.with(|slot| {
+            slot.replace(Some(Box::new(move || {
+                record_bridge_screen_outcome_in(&runtime, &history, &bridge, "local", Some("session"), Some("pane"), &["start".into()], &descriptor, DesktopScreenBefore::NoDescriptor);
+            })))
+        });
+        let observed = state.clone();
+        let (publish, mut published) = tokio::sync::mpsc::unbounded_channel();
+        let _watcher = watch_desktop_screen_owners_in(
+            tokio::runtime::Handle::current(),
+            rt,
+            root,
+            state,
+            Arc::new(move |_| {
+                let state = observed.lock().unwrap();
+                let owner = state.desktop_screen_owners.get("qa").map(|o| o.block_id.clone());
+                let _ = publish.send(owner);
+            }),
+        );
+        let first = tokio::time::timeout(Duration::from_secs(15), published.recv()).await.unwrap().unwrap();
+        assert_eq!(first.as_deref(), Some("pane"), "the watcher published the pre-Start owner");
     }
 
     #[tokio::test]
@@ -6038,6 +6154,24 @@ mod tests {
     }
 
     #[test]
+    fn a_bridged_browser_launch_records_the_pane_that_drove_the_screen() {
+        let scratch = scratch_dir();
+        let rt_dir = scratch.path().join("olo-screens");
+        let state_root = scratch.path().join("state");
+        std::fs::create_dir(&rt_dir).unwrap();
+        let child = FixtureChild::new(&rt_dir, "olo-session", "qa");
+        std::fs::write(rt_dir.join("qa.json"), serde_json::json!({"name":"qa", "pid":child.pid(), "started":2000}).to_string()).unwrap();
+        let args = ["browser", "qa", "--engine", "chrome", "about:blank"].map(String::from);
+        let name = target_name_for_bridge_args(&args).unwrap();
+        let before = snapshot_desktop_screen_gen_in(&rt_dir, &state_root, &name);
+        let state = Arc::new(Mutex::new(HubState::test_empty()));
+        record_bridge_screen_outcome_in(&rt_dir, &state_root, &state, "local", Some("session"), Some("pane"), &args, "", before);
+        let owners = load_desktop_owners_in(&rt_dir, &state_root);
+        assert_eq!(owners["qa"].block_id, "pane");
+        assert_eq!(owners["qa"].screen_pid, Some(child.pid()));
+    }
+
+    #[test]
     fn ownership_followup_late_mutations_cannot_claim_a_replacement() {
         let scratch = scratch_dir();
         let rt_dir = scratch.path().join("olo-screens");
@@ -6380,6 +6514,7 @@ mod tests {
         let mutate =
             || record_bridge_screen_outcome_in(&rt_dir, &state_root, &state, "local", Some("session"), Some("pane"), &["click".into(), "qa".into()], "", DesktopScreenBefore::Running(generation));
         std::fs::write(&state_owner, serde_json::to_vec(&legacy).unwrap()).unwrap();
+        assert!(!load_desktop_owners_in(&rt_dir, &state_root).contains_key("qa"));
         mutate();
         let legacy_refused = state.lock().unwrap().desktop_screen_owners.get("qa").unwrap().started_by.is_none();
         let exact = ScreenOwner {
@@ -6392,6 +6527,7 @@ mod tests {
         };
         std::fs::write(&runtime_owner, serde_json::to_vec(&legacy).unwrap()).unwrap();
         std::fs::write(&state_owner, serde_json::to_vec(&exact).unwrap()).unwrap();
+        assert_eq!(load_desktop_owners_in(&rt_dir, &state_root)["qa"].block_id, "current");
         mutate();
         let exact_inherited = state.lock().unwrap().desktop_screen_owners.get("qa").unwrap().started_by.as_ref().is_some_and(|starter| starter.block_id == "starter");
         assert_eq!((legacy_refused, exact_inherited), (true, true));
@@ -6411,7 +6547,7 @@ mod tests {
             std::fs::write(runtime.join("qa-settings.json"), payload.to_string()).unwrap();
             let rt_fd = open_verified_owned_dir(&runtime, false).unwrap();
             let running = scan_running_desktop_screens(&runtime, Some(&rt_fd), None);
-            assert_eq!(running.get("qa-settings").and_then(|screen| screen.launch_token), Some(token));
+            assert_eq!(running.running.get("qa-settings").and_then(|screen| screen.launch_token), Some(token));
         });
         let _ = child.kill();
         let _ = child.wait();
@@ -6539,6 +6675,7 @@ mod tests {
             sound: false,
             pid: (state == HostScreenState::Running).then_some(12345),
             started,
+            archive_directory: None,
             last_used,
             actions: Some(3),
             controlled: false,
@@ -6860,7 +6997,7 @@ mod tests {
                         } else {
                             Ok(CommandExecOutput {
                                 status: Some(0),
-                                stdout: r#"{"proto":1,"commands":["follow","stream","history-stream","export"],"capabilities":["control-ack","control-lock","stop-expected","stop-expected-started","delete-expected","clear-expected","history-purge"]}"#.into(),
+                                stdout: r#"{"proto":1,"commands":["follow","stream","history-stream","export"],"capabilities":["control-ack","control-lock","stop-expected","stop-expected-started","delete-expected","archive-expected","clear-expected","history-purge"]}"#.into(),
                                 stderr: String::new(),
                                 truncated: false,
                             })
@@ -6886,23 +7023,45 @@ mod tests {
         let (_co, _oh) =
             connect_and_seed(&svc, &opener, &sock, "old-box", id_old, sample_status(Some("2026.11.20"), true, None), vec![sample_host_screen("qa", HostScreenState::Running, Some(500), Some(1000))])
                 .await;
-        let (_cn, _nh) =
-            connect_and_seed(&svc, &opener, &sock, "new-box", id_new, sample_status(Some("2026.11.27"), true, None), vec![sample_host_screen("qa", HostScreenState::Stopped, None, Some(2000))]).await;
+        let directory = screen_wire::ArchiveDirectory { device: 7, inode: 808, changed: 102, changed_ns: 60 };
+        let expected = screen_wire::ArchiveTarget { directory, last_used: Some(2000) };
+        let mut qa = sample_host_screen("qa", HostScreenState::Stopped, None, expected.last_used);
+        qa.archive_directory = Some(directory);
+        let (conn, _nh) = connect_and_seed(&svc, &opener, &sock, "new-box", id_new, sample_status(Some("2026.11.27"), true, None), vec![qa]).await;
         let _ = rpc_once(&sock, &RexSockRequest::Protocol { host: "old-box".into() }).await;
         let _ = rpc_once(&sock, &RexSockRequest::Protocol { host: "new-box".into() }).await;
 
         // 1. Uncapable helper: MUST refuse Stop, ClearHistory, and Delete with plain words and ZERO host dispatches!
         let before = opener.recorded_commands().len();
-        let r_stop = rpc_once(&sock, &RexSockRequest::Stop { host: "old-box".into(), name: "qa".into(), expected_started: Some(500), expected_last_used: Some(1000) }).await;
+        let archive = rpc_once(&sock, &RexSockRequest::Archive { host: "new-box".into(), name: "qa".into(), archived: true }).await;
+        assert!(matches!(archive, RexSockResponse::Error { ref message } if message.contains("Update Olo")), "an older client requested Archive by name alone: {archive:?}");
+        let r_stop = rpc_once(&sock, &RexSockRequest::Stop { expected_pid: None, host: "old-box".into(), name: "qa".into(), expected_started: Some(500), expected_last_used: Some(1000) }).await;
         assert!(matches!(r_stop, RexSockResponse::Error { ref message } if message.contains("Update Olo")), "got: {r_stop:?}");
         let r_clear = rpc_once(&sock, &RexSockRequest::ClearHistory { host: "old-box".into(), name: "qa".into(), expected_started: Some(0), expected_last_used: Some(0) }).await;
         assert!(matches!(r_clear, RexSockResponse::Error { ref message } if message.contains("Update Olo")), "got: {r_clear:?}");
         let r_del = rpc_once(&sock, &RexSockRequest::Delete { host: "old-box".into(), name: "qa".into(), expected_started: Some(0), expected_last_used: Some(1000) }).await;
         assert!(matches!(r_del, RexSockResponse::Error { ref message } if message.contains("Update Olo")), "got: {r_del:?}");
+        let request = |host: &str, expected| RexSockRequest::ArchiveExpected { host: host.into(), name: "qa".into(), archived: true, expected };
+        let legacy = rpc_once(&sock, &request("old-box", expected)).await;
+        assert!(matches!(legacy, RexSockResponse::Error { ref message } if message.contains("Update Olo")), "{legacy:?}");
+        let replaced = screen_wire::ArchiveTarget { directory: screen_wire::ArchiveDirectory { inode: 807, ..directory }, ..expected };
+        assert!(matches!(rpc_once(&sock, &request("new-box", replaced)).await, RexSockResponse::Error { .. }));
+        assert!(svc.archive_screen_for_host_instance("new-box", id_new, Some(conn + 1), "qa", true, Some(expected)).await.is_err());
         assert_eq!(opener.recorded_commands().len(), before, "refused commands must never invoke host helper");
+        assert_eq!(rpc_once(&sock, &request("new-box", expected)).await, RexSockResponse::Ok);
+        svc.archive_screen_for_host_instance("new-box", id_new, Some(conn), "qa", true, Some(expected)).await.unwrap();
+        let sent = opener.recorded_commands();
+        assert_eq!(sent.len(), before + 2);
+        for (host, connection, argv) in &sent[before..] {
+            assert_eq!((host.as_str(), *connection), ("new-box", conn));
+            assert_eq!(argv, &["archive", "--expected-archive", &serde_json::to_string(&expected).unwrap(), "qa"]);
+        }
 
         // 2. Capable helper: passes BOTH `--expected-started` and `--expected-last-used` straight through (including `0`)!
-        assert_eq!(rpc_once(&sock, &RexSockRequest::Stop { host: "new-box".into(), name: "qa".into(), expected_started: Some(500), expected_last_used: Some(2000) }).await, RexSockResponse::Ok);
+        assert_eq!(
+            rpc_once(&sock, &RexSockRequest::Stop { expected_pid: None, host: "new-box".into(), name: "qa".into(), expected_started: Some(500), expected_last_used: Some(2000) }).await,
+            RexSockResponse::Ok
+        );
         assert!(opener.recorded_commands().last().is_some_and(|(_, _, a)| a == &["stop", "qa", "--expected-started", "500", "--expected-last-used", "2000"]));
 
         assert_eq!(rpc_once(&sock, &RexSockRequest::ClearHistory { host: "new-box".into(), name: "qa".into(), expected_started: Some(0), expected_last_used: Some(0) }).await, RexSockResponse::Ok);
@@ -6912,7 +7071,7 @@ mod tests {
         assert_eq!(stale_del, RexSockResponse::Error { message: "qa has newer activity since you asked".into() });
         assert!(opener.recorded_commands().last().is_some_and(|(_, _, a)| a == &["delete", "qa", "--expected-started", "0", "--expected-last-used", "111"]));
 
-        let stale_stop = rpc_once(&sock, &RexSockRequest::Stop { host: "new-box".into(), name: "qa".into(), expected_started: Some(999), expected_last_used: None }).await;
+        let stale_stop = rpc_once(&sock, &RexSockRequest::Stop { expected_pid: None, host: "new-box".into(), name: "qa".into(), expected_started: Some(999), expected_last_used: None }).await;
         assert_eq!(stale_stop, RexSockResponse::Error { message: "qa was started again since you asked".into() });
 
         svc.shutdown();
@@ -6979,7 +7138,10 @@ mod tests {
         stop_waiting_fut.as_mut().enable();
         // Start a Stop on Old Machine that awaits the in-flight `--protocol` probe.
         let sock_c = sock.clone();
-        let stop_task = tokio::spawn(async move { rpc_once(&sock_c, &RexSockRequest::Stop { host: "box".into(), name: "qa".into(), expected_started: Some(100), expected_last_used: None }).await });
+        let stop_task =
+            tokio::spawn(
+                async move { rpc_once(&sock_c, &RexSockRequest::Stop { expected_pid: None, host: "box".into(), name: "qa".into(), expected_started: Some(100), expected_last_used: None }).await },
+            );
         tokio::time::timeout(Duration::from_secs(3), stop_waiting_fut).await.expect("stop_task never reached probe_lock");
 
         // Remove Old Machine and replace key `"box"` with New Machine (`id2`)!
@@ -8285,7 +8447,7 @@ mod tests {
         let _ = opener.take_commands();
 
         // 1. Missing expected values on Stop, ClearHistory, Delete -> refused ("Update Olo on this computer...") with ZERO commands!
-        let r_stop_none = rpc_once(&sock, &RexSockRequest::Stop { host: "old-box".into(), name: "qa".into(), expected_started: None, expected_last_used: None }).await;
+        let r_stop_none = rpc_once(&sock, &RexSockRequest::Stop { expected_pid: None, host: "old-box".into(), name: "qa".into(), expected_started: None, expected_last_used: None }).await;
         assert!(matches!(r_stop_none, RexSockResponse::Error { ref message } if message.contains("this computer")), "got: {r_stop_none:?}");
         let r_clear_none = rpc_once(&sock, &RexSockRequest::ClearHistory { host: "old-box".into(), name: "qa".into(), expected_started: None, expected_last_used: None }).await;
         assert!(matches!(r_clear_none, RexSockResponse::Error { ref message } if message.contains("this computer")), "got: {r_clear_none:?}");
@@ -8293,7 +8455,7 @@ mod tests {
         assert!(matches!(r_del_none, RexSockResponse::Error { ref message } if message.contains("this computer")), "got: {r_del_none:?}");
 
         // 2. Old helper advertising ONLY `stop-expected-started` (not `stop-expected`) MUST refuse Stop!
-        let r_stop_old = rpc_once(&sock, &RexSockRequest::Stop { host: "old-box".into(), name: "qa".into(), expected_started: Some(1000), expected_last_used: Some(5000) }).await;
+        let r_stop_old = rpc_once(&sock, &RexSockRequest::Stop { expected_pid: None, host: "old-box".into(), name: "qa".into(), expected_started: Some(1000), expected_last_used: Some(5000) }).await;
         assert!(matches!(r_stop_old, RexSockResponse::Error { ref message } if message.contains("Update Olo on “old-box” to stop a screen from here.")), "got: {r_stop_old:?}");
 
         let cmds = opener.take_commands();
@@ -8511,24 +8673,25 @@ mod tests {
         let _ = opener.take_commands();
 
         // 1. Stale host_instance_id (e.g. replaced host under same key) is rejected with zero dispatch!
-        let err_inst = svc.stop_screen_for_host_instance("new-host", id_old, "qa", Some(888)).await.unwrap_err();
+        let err_inst = svc.stop_screen_for_host_instance("new-host", id_old, "qa", Some(888), None).await.unwrap_err();
         assert!(err_inst.contains("changed"), "got: {err_inst}");
 
         // 2. Missing expected_started on Host window Stop (legacy remote screen
         //    descriptor lacking `started`) blames the remote host, NOT "this computer" (Agy Finding 9)!
-        let err_none = svc.stop_screen_for_host_instance("new-host", id_new, "qa", None).await.unwrap_err();
+        let err_none = svc.stop_screen_for_host_instance("new-host", id_new, "qa", None, None).await.unwrap_err();
         assert!(err_none.contains("Update Olo on “new-host” to stop a screen from here."), "got: {err_none}");
         assert!(!err_none.contains("this computer"), "must not blame this computer: {err_none}");
 
         // 3. Old host advertising only `stop-expected-started` (not `stop-expected`) is refused!
-        let err_old = svc.stop_screen_for_host_instance("old-host", id_old, "qa", Some(777)).await.unwrap_err();
+        let err_old = svc.stop_screen_for_host_instance("old-host", id_old, "qa", Some(777), None).await.unwrap_err();
         assert!(err_old.contains("Update Olo on “old-host” to stop a screen from here."), "got: {err_old}");
 
+        assert!(svc.stop_screen_for_host_instance("new-host", id_new, "qa", Some(888), Some(12346)).await.is_err());
         let cmds_before = opener.take_commands();
         assert!(!cmds_before.iter().any(|(_, a)| a.first().map(String::as_str) == Some("stop")), "unexpected stop dispatched: {cmds_before:?}");
 
         // 4. Capable host with matching instance & started forwards `--expected-started 888`!
-        svc.stop_screen_for_host_instance("new-host", id_new, "qa", Some(888)).await.unwrap();
+        svc.stop_screen_for_host_instance("new-host", id_new, "qa", Some(888), None).await.unwrap();
         let cmds_after = opener.take_commands();
         assert!(cmds_after.iter().any(|(h, a)| h == "new-host" && a == &["stop", "qa", "--expected-started", "888"]), "got: {cmds_after:?}");
 
@@ -9063,6 +9226,60 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn live_checks_the_named_process_even_when_the_full_list_would_be_truncated() {
+        let dir = scratch_dir();
+        let socket = dir.path().join("rex.sock");
+        let opener = DoubleOpener::new();
+        let answer = |record: &'static str| {
+            opener.set_command_handler(move |_, args, _| {
+                let mut stdout = if args == ["--protocol"] {
+                    r#"{"proto":1,"commands":["follow","stream"],"capabilities":["list-current"]}"#.to_owned()
+                } else if args == ["list", "--current", "qa"] {
+                    record.to_owned()
+                } else if args == ["list"] {
+                    let mut rows: Vec<_> = (0..256).map(|i| serde_json::json!({"name":format!("kept-{i}"),"state":"stopped","title":"a".repeat(1024)})).collect();
+                    rows.push(serde_json::json!({"name":"qa","state":"running","started":10,"pid":12345}));
+                    serde_json::to_string_pretty(&rows).unwrap()
+                } else {
+                    panic!("unexpected screen command {args:?}");
+                };
+                let truncated = stdout.len() > MAX_RPC_OUTPUT_BYTES;
+                stdout.truncate(MAX_RPC_OUTPUT_BYTES);
+                Box::pin(async move { Ok(CommandExecOutput { status: Some(0), stdout, stderr: String::new(), truncated }) })
+            });
+        };
+        answer(r#"[{"name":"qa","state":"running","started":10,"pid":12345}]"#);
+        let svc = ScreensService::new(socket.clone(), dir.path().join("state.json"), std::process::id(), opener.clone(), Arc::new(|_, _| None), None, None);
+        let id = next_host_instance_id();
+        svc.set_initial_hosts(vec![("box".into(), id, "Box".into(), RexHostConn::Disconnected)]);
+        svc.start_server(&tokio::runtime::Handle::current()).unwrap();
+        let row = sample_host_screen("qa", HostScreenState::Running, Some(10), None);
+        let (conn, _follow) = connect_and_seed(&svc, &opener, &socket, "box", id, sample_status(Some("2026.11.27"), true, None), vec![row]).await;
+        let (remote, mut host) = tokio::io::duplex(128);
+        host.write_all(b"first frame").await.unwrap();
+        opener.push_stream("box", "stream", Box::pin(remote));
+        let direct = svc.open_direct_relay("box", id, Some(conn), "qa", DirectRelayKind::Live, Some(10), Some(12345), Arc::new(AtomicBool::new(false)), Arc::new(Notify::new())).await;
+        // Follow still says 12345 while the viewer opens a replacement.
+        let mut ready = Vec::new();
+        for reply in [
+            r#"[{"name":"qa","state":"running","started":10,"pid":12345}]"#,
+            r#"[{"name":"qa","state":"running","started":10,"pid":12346}]"#,
+            r#"[{"name":"other","state":"running","started":10,"pid":12345}]"#,
+            r#"[{"name":"qa","state":"running","started":10,"pid":12345},{}]"#,
+            r#"[{"name":"qa","state":"running","started":10}]"#,
+        ] {
+            answer(reply);
+            let (remote, mut peer) = tokio::io::duplex(128);
+            peer.write_all(b"frame").await.unwrap();
+            opener.push_stream("box", "stream", Box::pin(remote));
+            let response = rpc_once(&socket, &RexSockRequest::Stream { host: "box".into(), name: "qa".into() }).await;
+            ready.push(matches!(response, RexSockResponse::Ready { .. }));
+        }
+        svc.shutdown();
+        assert_eq!((direct.is_ok(), ready), (true, vec![true, false, false, false, false]));
+    }
+
+    #[tokio::test]
     async fn astra_f3_f7_f27_direct_relay_pins_instance_and_verifies_host_generation_post_ready_deterministically() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let scratch = scratch_dir();
@@ -9164,7 +9381,6 @@ mod tests {
         let sock = dir.join("rex.sock");
         let state_path = dir.join("state.json");
         let opener = DoubleOpener::new();
-        opener.set_command_handler(|_t, _a, _to| Box::pin(std::future::pending()));
         let svc = ScreensService::new(sock.clone(), state_path.clone(), std::process::id(), opener.clone(), Arc::new(|_, _| None), None, None);
         let id = next_host_instance_id();
         svc.set_initial_hosts(vec![("dev".into(), id, "Dev".into(), RexHostConn::Disconnected)]);
@@ -9174,7 +9390,9 @@ mod tests {
         let (cid, _fh) =
             connect_and_seed(&svc, &opener, &sock, "dev", id, sample_status(Some("2026.11.27"), true, None), vec![sample_host_screen("qa", HostScreenState::Running, Some(1000), None)]).await;
 
-        // 1. Deterministic barrier on `run_direct_command` cancellation (ZERO sleeps, Astra #27).
+        // Finish the follower’s initial probe before waiting for the pane.
+        assert!(matches!(rpc_once(&sock, &RexSockRequest::Protocol { host: "dev".into() }).await, RexSockResponse::Protocol { .. }));
+        opener.set_command_handler(|_, _, _| Box::pin(std::future::pending()));
         let cancelled = Arc::new(AtomicBool::new(false));
         let notify = Arc::new(Notify::new());
         let c2 = cancelled.clone();
@@ -9188,9 +9406,19 @@ mod tests {
         let err = tokio::time::timeout(Duration::from_secs(2), jh).await.expect("stalled command must cancel promptly").unwrap().unwrap_err();
         assert_eq!(err, "cancelled");
 
-        // 2. Exercise real `HubStreamOpener` through `StreamScreenSource::follow_history`
-        //    and confirm `set_active(false)` wakes an in-flight stalled probe/handshake
-        //    immediately (Astra #16 / #27 / Neon #10)!
+        // Keep the pane’s protocol request open until deactivation cancels it.
+        let (entered, started) = tokio::sync::oneshot::channel();
+        let (mut probe, stalled) = tokio::sync::oneshot::channel::<()>();
+        let gate = Mutex::new(Some((entered, stalled)));
+        opener.set_command_handler(move |_, args, _| {
+            assert_eq!(args, ["--protocol"]);
+            let (entered, stalled) = gate.lock().unwrap_or_else(|e| e.into_inner()).take().unwrap();
+            Box::pin(async move {
+                let _ = entered.send(());
+                let _ = stalled.await;
+                Err("probe should have been canceled".into())
+            })
+        });
         let pane_opener = Arc::new(crate::activity_screens::HubStreamOpener::new(svc.clone(), rt.clone(), "dev", id, Some(cid), Some(1000), Some(12345)));
         let info = olo_screen_pane::ScreenInfo {
             id: olo_screen_pane::ScreenId::host("dev", "Dev", "qa"),
@@ -9208,14 +9436,12 @@ mod tests {
             capabilities: olo_screen_pane::PaneCapabilities::remote_default(),
         };
         let src = Arc::new(olo_screen_pane::StreamScreenSource::with_host_cache(info, pane_opener, Arc::new(olo_screen_pane::HostProtocolCache::new())));
-        let mut hist_handle = src.follow_history(Box::new(|_| {}));
-        let entered_probe = opener.command_entered_notify.notified();
+        let mut hist_handle = src.follow_history_with_active(false, Box::new(|_| {}));
         hist_handle.set_active(true);
-        tokio::time::timeout(Duration::from_secs(2), entered_probe).await.expect("history open entered protocol probe");
+        tokio::time::timeout(Duration::from_secs(2), started).await.expect("waiting for the History probe").unwrap();
         hist_handle.set_active(false);
-        // Dropping the handle joins its worker thread; if `set_active(false)` / shutdown
-        // did not cancel the stalled probe, this join would hang until RPC timeout!
-        tokio::time::timeout(Duration::from_secs(2), tokio::task::spawn_blocking(move || drop(hist_handle))).await.expect("history handle must join promptly after cancel").unwrap();
+        tokio::time::timeout(Duration::from_secs(2), probe.closed()).await.expect("History kept the probe open after deactivation");
+        drop(hist_handle);
         svc.shutdown();
     }
 
@@ -9359,6 +9585,61 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_remote_stop_keeps_the_pid_from_the_pane_without_retrying() {
+        use olo_screen_pane::StreamOpener as _;
+        for capable in [true, false] {
+            let scratch = scratch_dir();
+            let sock = scratch.path().join("rex.sock");
+            let opener = DoubleOpener::new();
+            opener.set_command_handler(move |_, args, _| {
+                let probe = args.first().is_some_and(|arg| arg == "--protocol");
+                let guarded = args.iter().any(|arg| arg == "--expected-pid");
+                Box::pin(async move {
+                    let mut caps = vec!["stop-expected"];
+                    if capable {
+                        caps.push("stop-expected-pid");
+                    }
+                    let reply = serde_json::json!({"proto":1, "commands":["follow","stream"], "capabilities":caps});
+                    Ok(CommandExecOutput {
+                        status: Some(if guarded { 75 } else { 0 }),
+                        stdout: if probe { reply.to_string() } else { String::new() },
+                        stderr: if guarded { "the screen restarted".into() } else { String::new() },
+                        truncated: false,
+                    })
+                })
+            });
+            let svc = ScreensService::new(sock.clone(), scratch.path().join("state.json"), std::process::id(), opener.clone(), Arc::new(|_, _| None), None, None);
+            let id = next_host_instance_id();
+            let rt = tokio::runtime::Handle::current();
+            svc.set_initial_hosts(vec![("work".into(), id, "Work".into(), RexHostConn::Disconnected)]);
+            svc.start_server(&rt).unwrap();
+            let screen = sample_host_screen("qa", HostScreenState::Running, Some(42), Some(300));
+            let (conn, _follow) = connect_and_seed(&svc, &opener, &sock, "work", id, sample_status(Some("2026.11.27"), true, None), vec![screen]).await;
+            assert!(matches!(rpc_once(&sock, &RexSockRequest::Protocol { host: "work".into() }).await, RexSockResponse::Protocol { stop_pid: true, .. }));
+            let stale_request = RexSockRequest::Stop { host: "work".into(), name: "qa".into(), expected_started: Some(42), expected_last_used: Some(300), expected_pid: Some(12344) };
+            assert!(matches!(rpc_once(&sock, &stale_request).await, RexSockResponse::Error { .. }));
+            let stop = |pid| {
+                let pane = crate::activity_screens::HubStreamOpener::new(svc.clone(), rt.clone(), "work", id, Some(conn), Some(42), pid);
+                tokio::task::spawn_blocking(move || pane.stop_screen_guarded("qa", Some(42), Some(300)).unwrap())
+            };
+            let stale = stop(Some(12344)).await.unwrap();
+            let current = stop(Some(12345)).await.unwrap();
+            let legacy = stop(None).await.unwrap();
+            svc.shutdown();
+            assert!(stale.is_err());
+            assert_eq!(current.is_err(), capable);
+            legacy.unwrap();
+            let calls: Vec<_> = opener.take_commands().into_iter().map(|(_, args)| args).filter(|args| args[0] == "stop").collect();
+            let old = vec!["stop", "qa", "--expected-started", "42", "--expected-last-used", "300"];
+            let mut expected = old.clone();
+            if capable {
+                expected.extend(["--expected-pid", "12345"]);
+            }
+            assert_eq!(calls, [expected, old]);
+        }
+    }
+
+    #[tokio::test]
     async fn astra_f2_f8_guarded_stop_requires_stop_expected_and_start_uses_positional_keep() {
         let scratch = scratch_dir();
         let dir = scratch.path();
@@ -9407,6 +9688,27 @@ mod tests {
         let err = svc.stop_screen_for_host_instance_expected("dev", id, "qa", Some(1000), Some(2000)).await.unwrap_err();
         assert!(err.contains("Update Olo"), "legacy host without stop-expected must be refused, got: {err}");
         svc.shutdown();
+    }
+
+    #[test]
+    fn a_damaged_desktop_descriptor_cannot_publish_a_stopped_history() {
+        let scratch = scratch_dir();
+        let runtime = scratch.path().join("olo-screens");
+        let state = scratch.path().join("state");
+        std::fs::create_dir(&runtime).unwrap();
+        std::fs::create_dir_all(state.join("qa")).unwrap();
+        std::fs::write(state.join("qa/screen.json"), b"{}").unwrap();
+        std::fs::write(state.join("qa/owner.json"), br#"{"session_id":"s1","block_id":"b1"}"#).unwrap();
+        for pid in [0, -1] {
+            std::fs::write(runtime.join("qa.json"), serde_json::json!({"name":"qa","pid":pid,"started":100}).to_string()).unwrap();
+            let owners = load_desktop_owners_in(&runtime, &state);
+            assert!(load_desktop_screens_in(&runtime, &state, &owners).is_empty());
+            assert!(owners.is_empty());
+        }
+        std::fs::remove_file(runtime.join("qa.json")).unwrap();
+        let owners = load_desktop_owners_in(&runtime, &state);
+        assert_eq!(load_desktop_screens_in(&runtime, &state, &owners)[0].state, HostScreenState::Stopped);
+        assert_eq!(owners["qa"].block_id, "b1");
     }
 
     #[test]
@@ -9569,6 +9871,8 @@ mod tests {
             pid: (state == HostScreenState::Running).then_some(100),
             started: (state == HostScreenState::Running).then_some(500),
             launch_token: None,
+            local_history: None,
+            archive_directory: None,
             last_used: None,
             actions: Some(0),
             controlled: false,

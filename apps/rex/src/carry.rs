@@ -191,7 +191,7 @@ pub fn open(hub: &Arc<RexHub>, key: &str, name: &str) {
         *g = Some(Shown { key: key.to_owned(), name: name.to_owned(), checking: true, remembered, ..Shown::default() });
     }
     crate::ui::carry_changed();
-    check(hub);
+    check(hub, key);
 }
 
 pub fn close() {
@@ -201,59 +201,49 @@ pub fn close() {
     }
 }
 
-pub fn set_tab(tab: usize) {
-    if let Some(s) = live().as_mut() {
-        s.tab = tab.min(1);
-    }
-    crate::ui::carry_changed();
-}
-
-pub fn set_preview_result(result: bool) {
-    if let Some(s) = live().as_mut() {
-        s.preview_result = result;
-    }
-    crate::ui::carry_changed();
-}
-
-/// Apply `choice` to every item id in `ids` (skipping `Merge` for items that cannot merge)
-/// and mark each touched conflict as decided.
-pub fn set_choices_for(ids: &[String], choice: Choice) {
+/// Change only the host whose controls the person used.
+pub fn edit(key: &str, change: impl FnOnce(&mut Shown)) -> bool {
     let mut g = live();
-    let Some(shown) = g.as_mut() else { return };
-    let Some(plan) = &shown.plan else { return };
-    for id in ids {
-        if let Some(item) = plan.items.iter().find(|it| it.id == *id) {
-            if choice == Choice::Merge && !item.can_merge {
-                continue;
+    let Some(shown) = g.as_mut().filter(|s| s.key == key) else { return false };
+    change(shown);
+    drop(g);
+    crate::ui::carry_changed();
+    true
+}
+
+impl Shown {
+    /// Apply `choice` to every item id in `ids` (skipping `Merge` for items that cannot merge)
+    /// and mark each touched conflict as decided.
+    pub fn set_choices_for(&mut self, ids: &[String], choice: Choice) {
+        let Some(plan) = &self.plan else { return };
+        for id in ids {
+            if let Some(item) = plan.items.iter().find(|it| it.id == *id) {
+                if choice == Choice::Merge && !item.can_merge {
+                    continue;
+                }
+                self.choices.insert(id.clone(), choice);
+                self.decided.insert(id.clone());
             }
-            shown.choices.insert(id.clone(), choice);
-            shown.decided.insert(id.clone());
         }
+        self.applied_note = None;
     }
-    shown.applied_note = None;
-    drop(g);
-    crate::ui::carry_changed();
-}
 
-/// Set the `Remember` toggle for every item id in `ids`.
-pub fn set_remember_for(ids: &[String], remember: bool) {
-    let mut g = live();
-    let Some(shown) = g.as_mut() else { return };
-    for id in ids {
-        shown.remember.insert(id.clone(), remember);
-        if remember {
-            shown.decided.insert(id.clone());
+    /// Set the `Remember` toggle for every item id in `ids`.
+    pub fn set_remember_for(&mut self, ids: &[String], remember: bool) {
+        for id in ids {
+            self.remember.insert(id.clone(), remember);
+            if remember {
+                self.decided.insert(id.clone());
+            }
         }
+        self.applied_note = None;
     }
-    shown.applied_note = None;
-    drop(g);
-    crate::ui::carry_changed();
 }
 
 /// Apply a structured agent choice batch to the current open Carry state.
-pub fn apply_agent_batch(batch: &AgentChoiceBatch) {
+pub fn apply_agent_batch(key: &str, batch: &AgentChoiceBatch) {
     let mut g = live();
-    let Some(shown) = g.as_mut() else { return };
+    let Some(shown) = g.as_mut().filter(|s| s.key == key) else { return };
     let Some(plan) = &shown.plan else { return };
     for spec in &batch.items {
         if let Some(item) = plan.items.iter().find(|it| it.id == spec.id) {
@@ -271,15 +261,12 @@ pub fn apply_agent_batch(batch: &AgentChoiceBatch) {
 }
 
 /// Re-inspect the current host's agent settings differences over SSH.
-pub fn check(hub: &Arc<RexHub>) {
-    if crate::server::demo_mode() {
-        return;
-    }
+pub fn check(hub: &Arc<RexHub>, expected: &str) -> bool {
     let key = {
         let mut g = live();
-        let Some(shown) = g.as_mut() else { return };
-        if shown.applying {
-            return;
+        let Some(shown) = g.as_mut().filter(|s| s.key == expected) else { return false };
+        if shown.applying || crate::server::demo_mode() {
+            return true;
         }
         shown.checking = true;
         shown.error = None;
@@ -302,30 +289,25 @@ pub fn check(hub: &Arc<RexHub>) {
         drop(g);
         crate::ui::carry_changed();
     });
+    true
 }
 
-/// Apply the current choices (and persist Remember toggles) to the host.
-pub fn apply(hub: &Arc<RexHub>) {
+/// Apply the current choices and save the Remember settings on this host.
+pub fn apply(hub: &Arc<RexHub>, expected: &str) -> bool {
     if crate::server::demo_mode() {
-        let mut g = live();
-        if let Some(shown) = g.as_mut() {
-            shown.applied_note = Some("Updated 4 files  ·  Remembered 1 new choice".into());
-        }
-        drop(g);
-        crate::ui::carry_changed();
-        return;
+        return edit(expected, |shown| shown.applied_note = Some("Updated 4 files  ·  Remembered 1 new choice".into()));
     }
     let (key, plan, choices, edits) = {
         let mut g = live();
-        let Some(shown) = g.as_mut() else { return };
+        let Some(shown) = g.as_mut().filter(|s| s.key == expected) else { return false };
         if shown.checking || shown.applying {
-            return;
+            return true;
         }
-        let Some(plan) = shown.plan.clone() else { return };
+        let Some(plan) = shown.plan.clone() else { return true };
         let edits = shown.remember_edits();
         let files = plan.apply(&shown.choices);
         if files.is_empty() && edits.is_empty() {
-            return;
+            return true;
         }
         shown.applying = true;
         shown.error = None;
@@ -360,7 +342,7 @@ pub fn apply(hub: &Arc<RexHub>) {
                 }
                 crate::ui::carry_changed();
                 // Re-inspect so both Carry and Account windows reflect the new state.
-                check(&hub_cb);
+                check(&hub_cb, &of);
             }
             Err(why) => {
                 if let Some(shown) = live().as_mut().filter(|s| s.key == of) {
@@ -371,18 +353,20 @@ pub fn apply(hub: &Arc<RexHub>) {
             }
         }
     });
+    true
 }
 
-/// Forget selected remembered items (or all if `items` is `None`) for the
-/// window's host (or explicit `host_key`), then refresh.
-pub fn forget(hub: &Arc<RexHub>, host_key: Option<&str>, items: Option<&[String]>) {
-    let key = match host_key {
-        Some(k) => k.to_owned(),
-        None => match live().as_ref() {
-            Some(s) => s.key.clone(),
-            None => return,
-        },
-    };
+pub fn forget_from_page(hub: &Arc<RexHub>, key: &str, items: Option<&[String]>) -> bool {
+    if live().as_ref().is_none_or(|shown| shown.key != key) {
+        return false;
+    }
+    forget(hub, key, items);
+    true
+}
+
+/// Forget the selected items on this host, or all of them if none were specified.
+pub fn forget(hub: &Arc<RexHub>, host_key: &str, items: Option<&[String]>) {
+    let key = host_key.to_owned();
     if crate::server::demo_mode() {
         let mut g = live();
         if let Some(shown) = g.as_mut().filter(|s| s.key == key) {
@@ -409,7 +393,7 @@ pub fn forget(hub: &Arc<RexHub>, host_key: Option<&str>, items: Option<&[String]
     };
     hub.ask_account(&key, crate::ui::account_changed);
     if is_open {
-        check(hub);
+        check(hub, &key);
     } else {
         crate::ui::carry_changed();
     }

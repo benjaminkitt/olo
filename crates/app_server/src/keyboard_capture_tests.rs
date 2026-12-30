@@ -491,6 +491,39 @@ fn the_last_program_s_end_is_told() {
     });
 }
 
+#[test]
+fn each_keyboard_capture_subscriber_gets_the_current_list_once() {
+    isolated("input_handler::keyboard_capture_tests::each_keyboard_capture_subscriber_gets_the_current_list_once", || {
+        let mut rig = Rig::start();
+        let mut guest = Window::framed(&mut rig, 0);
+        focus(&mut rig, 0);
+        let _inhibitor = guest.inhibit_shortcuts(&mut rig);
+        allow(&mut rig);
+        let subscribe = |rig: &mut Rig| rig.request_ok(Request::SubscribeTo { events: vec![EventKind::KeyboardCapture] });
+        let title = |events: &mut BufReader<std::os::unix::net::UnixStream>| {
+            let mut line = String::new();
+            events.read_line(&mut line).unwrap();
+            let Reply::Event { event: Event::KeyboardCapture { apps } } = serde_json::from_str(&line).unwrap() else { panic!("expected keyboard capture") };
+            apps[0].window_title.clone()
+        };
+        let mut first = subscribe(&mut rig);
+        assert_eq!(title(&mut first), "Amber");
+        rig.state.keyboard_capture_tell();
+        assert_eq!(first.fill_buf().unwrap_err().kind(), std::io::ErrorKind::WouldBlock, "the first list came twice");
+
+        // Another listener arrives between title changes, before the
+        // next tick. Both must hear the title that follows.
+        guest.title(&mut rig, "Violet");
+        let mut second = subscribe(&mut rig);
+        assert_eq!(title(&mut second), "Violet");
+        assert_eq!(title(&mut first), "Violet");
+        guest.title(&mut rig, "Amber");
+        rig.state.keyboard_capture_tell();
+        assert_eq!(title(&mut second), "Amber");
+        assert_eq!(title(&mut first), "Amber");
+    });
+}
+
 /// Rescue called a program by its app id for as long as it was up, and sent
 /// the person to the menu of a tab that the window had given up. Neither
 /// comes with an answer, a key or another window in front.

@@ -8,7 +8,10 @@
 
 mod expr;
 
-use std::time::{Duration, Instant};
+use std::{
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 
 use expr::Angle;
 use olo_kit::{
@@ -124,8 +127,32 @@ impl Default for Settings {
     }
 }
 
-fn settings_path() -> std::path::PathBuf {
-    olo_kit::config_dir().join("deskcalc.json")
+/// The person's original file holds both preferences and calculations.
+/// On a new screen, read only the two preferences from that file.
+fn starting_settings() -> (Settings, Option<PathBuf>) {
+    #[derive(Deserialize)]
+    struct Preferences {
+        keypad: Option<Keypad>,
+        angle: Option<Angle>,
+    }
+    let personal = olo_kit::config_dir().join("deskcalc.json");
+    let path = match olo_xdg::screen_work_path("deskcalc.json") {
+        Ok(None) => Some(personal.clone()),
+        Ok(Some(path)) if olo_kit::moving::home().is_none() => Some(path),
+        _ => None,
+    };
+    let saved = olo_kit::restored_state().and_then(|s| serde_json::from_str(&s).ok()).or_else(|| path.as_deref().and_then(olo_kit::store::load));
+    let settings = saved.unwrap_or_else(|| {
+        let mut defaults = Settings::default();
+        if path.as_ref() != Some(&personal)
+            && let Some(prefs) = olo_kit::store::load::<Preferences>(&personal)
+        {
+            defaults.keypad = prefs.keypad.unwrap_or(defaults.keypad);
+            defaults.angle = prefs.angle.unwrap_or(defaults.angle);
+        }
+        defaults
+    });
+    (settings, path)
 }
 
 /// How many earlier expressions ↑ remembers.
@@ -133,6 +160,7 @@ const HISTORY: usize = 50;
 
 struct DeskCalc {
     settings: Settings,
+    path: Option<PathBuf>,
     field: Child<TextField>,
     /// Why the last = failed, until the next edit.
     error: Option<String>,
@@ -159,8 +187,7 @@ enum Msg {
 }
 
 impl DeskCalc {
-    fn new(cx: &mut Cx<Self>) -> DeskCalc {
-        let settings: Settings = olo_kit::store::load(&settings_path()).unwrap_or_default();
+    fn new(cx: &mut Cx<Self>, (settings, path): (Settings, Option<PathBuf>)) -> DeskCalc {
         let field = text_field(cx, |f| f.font_size(LINE_SIZE).align(olo_kit::widgets::text_field::Align::Right).name("Expression").with_text(settings.expression.clone()));
         // (The field changes as the expression does.)
         cx.subscribe(&field, Self::field_event);
@@ -169,13 +196,15 @@ impl DeskCalc {
         // What was left showing last time counts as a result.
         let shows_result = !settings.expression.is_empty();
         let worked = settings.worked.clone().filter(|_| shows_result);
-        DeskCalc { settings, field, error: None, worked, shows_result, recall: None, flash: None }
+        DeskCalc { settings, path, field, error: None, worked, shows_result, recall: None, flash: None }
     }
 
     fn store(&mut self) {
         // (What it was worked out from only while the result shows.)
         self.settings.worked = self.worked.clone().filter(|_| self.shows_result);
-        olo_kit::store::save(settings_path(), &self.settings);
+        if let Some(path) = &self.path {
+            olo_kit::store::save(path, &self.settings);
+        }
     }
 
     /// The line edited (by hand, a key, ↑): no longer a result, nor
@@ -416,12 +445,11 @@ impl View for DeskCalc {
         true
     }
 
-    /// Everything worth keeping is in the settings: stored before
-    /// becoming the new version.
+    /// Carry the displayed work when this window moves to another screen,
+    /// even if that screen cannot save a file of its own.
     fn save_state(&mut self, _: &mut Cx<Self>) -> Option<String> {
-        let text = serde_json::to_string_pretty(&self.settings).unwrap_or_default();
-        let _ = std::fs::write(settings_path(), text);
-        None
+        self.store();
+        serde_json::to_string(&self.settings).ok()
     }
 
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {
@@ -575,10 +603,10 @@ fn main() {
         return;
     }
     olo_kit::run(APP_ID, |app| {
-        let settings: Settings = olo_kit::store::load(&settings_path()).unwrap_or_default();
-        let (w, h) = settings.keypad.size();
+        let start = starting_settings();
+        let (w, h) = start.0.keypad.size();
         let (min_w, min_h) = Keypad::Compact.size();
-        let window = olo_kit::open_window(WindowOptions::new("DeskCalc", w, h).min_size(min_w - 50.0, min_h).floating(), DeskCalc::new);
+        let window = olo_kit::open_window(WindowOptions::new("DeskCalc", w, h).min_size(min_w - 50.0, min_h).floating(), move |cx| DeskCalc::new(cx, start));
         instance::listen(APP_ID, olo_kit::proxy());
         // (Launched again: the one there comes forward.)
         olo_kit::message_handler(app, move |message, _| {
@@ -595,8 +623,84 @@ fn olo_kit_base_adopt() {
 }
 
 #[cfg(test)]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
+#[cfg(test)]
+#[path = "../../../tools/dev/test_language.rs"]
+mod test_language;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_display_keeps_the_expression_and_explains_the_error_in_german() {
+        test_language::in_language("de", || {
+            let mut lint = olo_kit::lint::Lint::new();
+            let (w, h) = Keypad::Basic.size();
+            let window = WindowOptions::new("DeskCalc", w - 50.0, h);
+            for (sum, reason) in [("1/0", "Division durch null"), ("3%0", "Division durch null"), ("(1 2)", "„)“ fehlt"), ("1+^", "„^“ nicht erwartet")] {
+                let nodes = lint.tree_after(
+                    &window,
+                    |cx| DeskCalc::new(cx, (Settings::default(), None)),
+                    move |calc, cx| {
+                        calc.put(sum.into(), cx);
+                        calc.evaluate(cx);
+                    },
+                );
+                assert!(nodes.iter().any(|n| n.name.as_deref() == Some(sum)), "missing {sum}");
+                let label = nodes.iter().find(|n| n.name.as_deref() == Some(reason)).unwrap_or_else(|| panic!("missing {reason:?} for {sum}"));
+                let full = f32::from(style::text_width(reason.to_owned(), ERROR_SIZE, style::ui_font(FontWeight::NORMAL)));
+                assert!(label.width + 0.5 >= full, "{reason:?} is cut short for {sum}");
+            }
+        });
+    }
+
+    #[test]
+    fn an_agent_screen_inherits_the_keypad_and_angle_but_keeps_its_own_sums() {
+        let mut folder = None;
+        if olo_kit::lint::own_program_with(std::thread::current().name().unwrap(), |cmd| {
+            let home = folder.insert(test_dir::new("deskcalc-")).path();
+            cmd.env_clear()
+                .env("HOME", home)
+                .env("TMPDIR", home)
+                .env("XDG_STATE_HOME", home.join("state"))
+                .env("OLO_SCREENS_STATE", home.join("screens"))
+                .env("OLO_SCREENS_STATE_FOR", home.join("state"))
+                .env("OLO_SCREEN", "study");
+        })
+        .is_some()
+        {
+            return;
+        }
+        let personal = olo_kit::config_dir().join("deskcalc.json");
+        let before = br#"{"keypad":"Scientific","angle":"Degrees","expression":"81","worked":"9*9","history":["9*9"]}"#;
+        olo_kit::store::write(&personal, before).unwrap();
+        let screen = olo_xdg::home_dir().unwrap().join("screens/study");
+        std::fs::create_dir_all(&screen).unwrap();
+        let mut lint = olo_kit::lint::Lint::new();
+        let (w, h) = Keypad::Scientific.size();
+        let window = WindowOptions::new("DeskCalc", w, h);
+        let open = |cx: &mut Cx<DeskCalc>| DeskCalc::new(cx, starting_settings());
+        lint.tree_after(&window, open, |calc, cx| {
+            assert_eq!(calc.settings.keypad, Keypad::Scientific);
+            assert_eq!(calc.settings.angle, Angle::Degrees);
+            assert!(calc.settings.expression.is_empty() && calc.settings.history.is_empty() && calc.worked.is_none());
+            calc.put("4+3".into(), cx);
+            calc.evaluate(cx);
+            let carried: Settings = serde_json::from_str(&calc.save_state(cx).unwrap()).unwrap();
+            assert_eq!(carried.expression, "7");
+        });
+        olo_kit::store::flush();
+        assert_eq!(std::fs::read(&personal).unwrap(), before.as_slice());
+        lint.tree_after(&window, open, |calc, _| {
+            assert_eq!(calc.settings.expression, "7");
+            assert_eq!(calc.worked.as_deref(), Some("4+3"));
+            assert_eq!(calc.settings.history, ["4+3"]);
+        });
+        assert!(screen.join("deskcalc.json").is_file());
+    }
 
     /// What was worked out fits its line: whole, or its end after "…",
     /// cut between characters, never wider than the room, at every width

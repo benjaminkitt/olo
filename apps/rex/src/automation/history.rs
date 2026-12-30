@@ -43,6 +43,7 @@ impl Visit {
                     && item.conn_id == *connection
                     && Some(active.bound_host_instance_id) == expected.host_instance_id
                     && active.bound_started == expected.started
+                    && active.bound_pid == expected.pid
                     && active.bound_local_launch == expected.local_launch)
                     .then(|| json!({"screen":id}))
             }
@@ -85,7 +86,7 @@ impl RexWindow {
                 }
                 Some(Place::Screen(id)) => {
                     let Some(item) = Self::lookup_verified_screen(&state, &screens, &id) else { return ProviderRun::refused("The screen closed.") };
-                    let expected = ScreenOpenExpectation { host_instance_id: Some(item.host_instance_id), started: item.started, local_launch: item.local_launch };
+                    let expected = ScreenOpenExpectation::for_item(&item);
                     Visit::Screen { id, expected, connection: item.conn_id }
                 }
                 None => return ProviderRun::refused("There’s no available tab or screen in that direction."),

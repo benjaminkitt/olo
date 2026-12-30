@@ -160,7 +160,7 @@ pub fn look() -> Computer {
 pub fn unsuitable(c: &Computer) -> Option<String> {
     // SAFETY: geteuid has no preconditions.
     if unsafe { libc::geteuid() } == 0 {
-        return Some(olo_kit::tr!("The Installer runs as you, not as root: it asks for the administrator's password when it needs it.").into());
+        return Some(olo_kit::tr!("The Installer runs as you, not as root: it asks for the administrator’s password when it needs it.").into());
     }
     match c.fedora {
         None if c.arch => {}
@@ -169,7 +169,7 @@ pub fn unsuitable(c: &Computer) -> Option<String> {
         _ => {}
     }
     if c.atomic {
-        return Some(olo_kit::tr!("This is an atomic Fedora (Silverblue, Kinoite): the Installer installs on Fedora Workstation. tools/setup.sh in Olo's repository sets up an atomic one.").into());
+        return Some(olo_kit::tr!("This is an atomic Fedora (Silverblue, Kinoite): the Installer installs on Fedora Workstation. tools/setup.sh in Olo’s repository sets up an atomic one.").into());
     }
     if !matches!(bundle::arch(), "x86_64" | "aarch64") {
         return Some(olo_kit::tr!("Olo is made for x86_64 and aarch64 computers; this is {}.", bundle::arch()));
@@ -320,10 +320,10 @@ pub fn stages(choices: Choices) -> Vec<&'static str> {
         stages.insert(2, olo_kit::tr!("Adding RPM Fusion"));
     }
     if choices.login_screen {
-        stages.push(olo_kit::tr!("Installing Olo's login screen"));
+        stages.push(olo_kit::tr!("Installing Olo’s login screen"));
     }
     if choices.boot_splash {
-        stages.push(olo_kit::tr!("Installing Olo's boot splash"));
+        stages.push(olo_kit::tr!("Installing Olo’s boot splash"));
     }
     stages
 }
@@ -390,7 +390,7 @@ pub fn install(choices: Choices, given: Option<String>, stop: Arc<AtomicBool>, t
         packages.extend(olo_doctor::distro::package(Path::new("/"), olo_system::splash::PLUGIN_PACKAGE));
     }
     if let Err(e) = root.run(vec![Step::InstallPackages { names: packages }], &say) {
-        return say(fail(what, e, olo_kit::tr!("Check the network connection, then try again. If the system's software was updating, let it finish first.")));
+        return say(fail(what, e, olo_kit::tr!("Check the network connection, then try again. If the system’s software was updating, let it finish first.")));
     }
     if stopped() {
         return say(Event::Stopped);
@@ -404,7 +404,7 @@ pub fn install(choices: Choices, given: Option<String>, stop: Arc<AtomicBool>, t
             Step::InstallRepository { name: format!("RPM Fusion ({kind})"), urls: vec![format!("https://download1.rpmfusion.org/{file}"), format!("https://mirrors.rpmfusion.org/{file}")] }
         };
         if let Err(e) = root.run(vec![repo("free"), repo("nonfree")], &say) {
-            return say(fail(what, e, olo_kit::tr!("RPM Fusion's servers may be busy: try again in a while, or go on without it (Olo works without).")));
+            return say(fail(what, e, olo_kit::tr!("RPM Fusion’s servers may be busy: try again in a while, or go on without it (Olo works without).")));
         }
     }
 
@@ -419,7 +419,8 @@ pub fn install(choices: Choices, given: Option<String>, stop: Arc<AtomicBool>, t
     };
     say(Event::Note(olo_kit::tr!("{}: {}", "Olo", source.name)));
     let skip = if WITHOUT_WALLPAPERS.load(Ordering::Relaxed) {
-        match bundle::left_out(&source, &["olo-wallpapers-"]) {
+        let prefixes = ["olo-wallpapers-"];
+        match release.as_ref().map_or_else(|| bundle::left_out(&source, &prefixes), |r| Ok(bundle::omitted_parts(&source, &r.sums, &prefixes))) {
             Ok(hashes) => hashes,
             Err(e) => return say(fail(olo_kit::tr!("Finding Olo"), e, olo_kit::tr!("Check the network connection, then try again."))),
         }
@@ -449,7 +450,10 @@ pub fn install(choices: Choices, given: Option<String>, stop: Arc<AtomicBool>, t
     };
 
     let what = stage();
-    let staging = bundle::cache_dir().join("unpacked");
+    let staging = match bundle::staging_dir(&bundle::cache_dir()) {
+        Ok(dir) => dir,
+        Err(e) => return say(fail(what, e, olo_kit::tr!("Make some room in your home folder, then try again."))),
+    };
     let tell_unpack = {
         let mut last = -1i64;
         let tell = tell.clone();
@@ -461,10 +465,10 @@ pub fn install(choices: Choices, given: Option<String>, stop: Arc<AtomicBool>, t
             }
         }
     };
-    let olo = match bundle::unpack(&archives, &staging, &stop, Box::new(tell_unpack)) {
+    let olo = match bundle::unpack(&archives, &staging.path().join("unpacked"), &stop, Box::new(tell_unpack)) {
         Ok(o) => o,
         Err(_) if stopped() => return say(Event::Stopped),
-        Err(e) => return say(fail(what, e, olo_kit::tr!("Try again: if the archive was damaged, it's downloaded again."))),
+        Err(e) => return say(fail(what, e, olo_kit::tr!("Try again: if the archive was damaged, it’s downloaded again."))),
     };
     let version = bundle::version_of(&olo);
     if stopped() {
@@ -506,7 +510,7 @@ pub fn install(choices: Choices, given: Option<String>, stop: Arc<AtomicBool>, t
     // install's failure where it can't be: Olo Doctor offers it again.)
     // SAFETY: getuid has no preconditions.
     if let Err(e) = root.run(olo_doctor::checks::file_limits_steps(Path::new("/"), unsafe { libc::getuid() }), &say) {
-        say(Event::Note(olo_kit::tr!("The limits on open files couldn't be raised ({}): Olo Doctor offers to raise them.", e)));
+        say(Event::Note(olo_kit::tr!("The limits on open files couldn’t be raised ({}): Olo Doctor offers to raise them.", e)));
     }
 
     let mut restart = false;
@@ -523,18 +527,17 @@ pub fn install(choices: Choices, given: Option<String>, stop: Arc<AtomicBool>, t
             match root.run(steps, &say) {
                 Ok(()) => restart = true,
                 Err(e) if none => return say(fail(what, e, olo_kit::tr!("Try again: this computer has no other login screen, so Olo needs its own."))),
-                Err(e) => return say(fail(what, e, olo_kit::tr!("Try again, or leave it out: Olo is on the login screen's session menu either way."))),
+                Err(e) => return say(fail(what, e, olo_kit::tr!("Try again, or leave it out: Olo is on the login screen’s session menu either way."))),
             }
         }
     }
     if choices.boot_splash {
         let what = stage();
-        let theme = bundle::cache_dir().join("plymouth-theme");
-        let _ = std::fs::remove_dir_all(&theme);
+        let theme = staging.path().join("plymouth-theme");
         let made = std::process::Command::new(c.home.join(".local/bin/olo-app-server")).arg("--plymouth-theme").arg(&theme).status();
         match made {
             Ok(s) if s.success() => {}
-            _ => return say(fail(what, olo_kit::tr!("Olo's boot splash couldn't be drawn").into(), olo_kit::tr!("Try again, or leave it out."))),
+            _ => return say(fail(what, olo_kit::tr!("Olo’s boot splash couldn’t be drawn").into(), olo_kit::tr!("Try again, or leave it out."))),
         }
         match boot_splash_steps(&theme).and_then(|s| root.run(s, &say)) {
             Ok(()) => restart = true,
@@ -545,10 +548,9 @@ pub fn install(choices: Choices, given: Option<String>, stop: Arc<AtomicBool>, t
     // chose; its gear still offers GNOME).
     match default_session("olo") {
         Ok(()) => say(Event::Note(olo_kit::tr!("Olo is your session from your next login.").into())),
-        Err(e) => say(Event::Note(olo_kit::tr!("Olo couldn't be made your session ({}): choose it from the login screen's gear.", e))),
+        Err(e) => say(Event::Note(olo_kit::tr!("Olo couldn’t be made your session ({}): choose it from the login screen’s gear.", e))),
     }
-    let _ = std::fs::remove_dir_all(&staging);
-    if let Err(e) = placement.record_install(release.as_ref()) {
+    if let Err(e) = placement.record_install_skipping(release.as_ref(), &skip) {
         return say(fail(what, e, olo_kit::tr!("Make some room in your home folder, then try again.")));
     }
     say(Event::Done { version, restart });
@@ -599,8 +601,8 @@ mod tests {
     /// Run again, Setup chooses what it installed before (and updates it).
     #[test]
     fn what_was_installed_is_chosen_again() {
-        let root = std::env::temp_dir().join(format!("olo-setup-had-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        let scratch = crate::test_dir::new("olo-setup-had-");
+        let root = scratch.path().join("files");
         assert_eq!(Choices::installed_under(&root), Choices::default());
         std::fs::create_dir_all(root.join("etc/systemd/system")).unwrap();
         std::fs::create_dir_all(root.join("etc/plymouth")).unwrap();
@@ -617,7 +619,6 @@ mod tests {
         assert_eq!(had, Choices { login_screen: true, boot_splash: true, rpm_fusion: true });
         assert_eq!(Choices::default().and(had), had);
         assert_eq!(Choices { login_screen: true, ..Choices::default() }.and(Choices::default()).login_screen, true);
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// Olo can install on CachyOS and on the other systems made from

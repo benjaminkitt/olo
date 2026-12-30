@@ -160,7 +160,7 @@ pub(crate) fn reply_checked(registry: &Registry, app: &str, base: &str, request:
     lock.lock()?;
     let mut item = get()?;
     registry.with_saved(saved, || {
-        ensure!(!cancel.load(std::sync::atomic::Ordering::Acquire), "The reply was cancelled.");
+        ensure!(!cancel.load(std::sync::atomic::Ordering::Acquire), "The reply was canceled.");
         if let Some(previous) = item.reply {
             ensure!(previous.draft == draft && previous.source == source, "A different answer is already waiting for review.");
         } else {

@@ -27,12 +27,15 @@ use crate::{Msg, PanelView, form::Ui, panel};
 const SEARCH: Duration = Duration::from_secs(30);
 
 pub(crate) enum Request {
+    Changed,
     Power(String, bool),
     Search(String),
 }
 
 #[derive(Default)]
 pub(crate) struct Shared {
+    /// This screen cannot use the computer's adapter.
+    pub(crate) unavailable: bool,
     /// None until first read; Err when BlueZ isn't running.
     pub(crate) status: Option<Result<Status, String>>,
     /// What's being done to which device ("Pairing…").
@@ -46,6 +49,27 @@ pub(crate) struct Link {
     pub(crate) shared: Arc<Mutex<Shared>>,
     pub(crate) tx: Sender<Request>,
     proxy: olo_kit::Proxy,
+}
+
+impl Link {
+    /// Start one search when the panel first has a powered adapter.
+    /// Turning it off ends discovery, even if it returns at the same path.
+    pub(crate) fn find_once(&self, searched: &mut Option<String>, status: Option<&Status>) {
+        let adapter = status.and_then(|s| s.adapter.as_ref()).filter(|a| a.powered);
+        let path = adapter.map(|a| &a.path);
+        if searched.as_ref() != path {
+            *searched = path.cloned();
+            if let Some(path) = path {
+                let _ = self.tx.send(Request::Search(path.clone()));
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn test_link(tx: Sender<Request>) -> Link {
+    let shared = Shared { status: Some(Ok(test_status())), ..Default::default() };
+    Link { shared: Arc::new(Mutex::new(shared)), tx, proxy: olo_kit::Proxy::new(|_| {}) }
 }
 
 /// Test data: this computer's adapter, two paired devices and one nearby.
@@ -107,6 +131,10 @@ pub(crate) fn link(proxy: olo_kit::Proxy) -> &'static Link {
     static LINK: OnceLock<Link> = OnceLock::new();
     LINK.get_or_init(|| {
         let shared: Arc<Mutex<Shared>> = Default::default();
+        if std::env::var_os("OLO_SCREEN").is_some() {
+            shared.lock().unwrap().unavailable = true;
+            return Link { shared, tx: channel().0, proxy };
+        }
         // Tests (the layout lint) and a look headless: an adapter and
         // devices named as long as real ones, and never the real adapter
         // (a search on it).
@@ -115,11 +143,18 @@ pub(crate) fn link(proxy: olo_kit::Proxy) -> &'static Link {
             return Link { shared, tx: channel().0, proxy };
         }
         let (tx, rx) = channel::<Request>();
+        let refresh = tx.clone();
         let (sh, out) = (shared.clone(), proxy.clone());
         std::thread::Builder::new()
             .name("bluetooth".into())
             .spawn(move || {
                 let proxy = out;
+                // Checking which display owns the session can read the disk.
+                if !olo_system::env::at_the_computer() {
+                    sh.lock().unwrap().unavailable = true;
+                    proxy.send(Msg::Redraw);
+                    return;
+                }
                 let agent = {
                     let (sh, proxy) = (sh.clone(), proxy.clone());
                     Agent::register(move |e| {
@@ -133,40 +168,60 @@ pub(crate) fn link(proxy: olo_kit::Proxy) -> &'static Link {
                 if let Err(e) = &agent {
                     tracing::warn!("bluetooth agent: {e}");
                 }
+                use std::sync::atomic::{AtomicBool, Ordering};
+                let looking = Arc::new(AtomicBool::new(false));
+                let scan = looking.clone();
+                let changed = move || {
+                    let _ = refresh.send(Request::Changed);
+                };
+                if let Err(e) = bt::watch_nearby(move || scan.load(Ordering::Relaxed), changed.clone()) {
+                    tracing::warn!("bluetooth: can't follow the adapter: {e}");
+                    changed();
+                }
                 let mut searching: Option<(String, Instant)> = None;
                 loop {
-                    if let Some((adapter, at)) = &searching
-                        && at.elapsed() > SEARCH
+                    // The first read and each change come from BlueZ. Only
+                    // the end of a search needs a timer.
+                    let next = match &searching {
+                        Some((_, started)) => rx.recv_timeout(SEARCH.saturating_sub(started.elapsed())),
+                        None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
+                    };
+                    if let Some((adapter, started)) = &searching
+                        && started.elapsed() >= SEARCH
                     {
                         let _ = bt::stop_discovery(adapter);
                         searching = None;
                     }
-                    let status = Some(bt::status().map_err(|e| e.to_string()));
-                    let changed = {
-                        let mut s = sh.lock().unwrap();
-                        std::mem::replace(&mut s.status, status.clone()) != status
-                    };
-                    if changed {
-                        proxy.send(Msg::Redraw);
-                    }
-                    let req = match rx.recv_timeout(Duration::from_secs(1)) {
-                        Ok(r) => r,
-                        Err(RecvTimeoutError::Timeout) => continue,
+                    let action = match next {
                         Err(RecvTimeoutError::Disconnected) => break,
-                    };
-                    let r = match req {
-                        Request::Power(adapter, on) => bt::set_powered(&adapter, on).map_err(|e| (e, "Bluetooth couldn't be turned on or off.")),
-                        Request::Search(adapter) => {
+                        Err(RecvTimeoutError::Timeout) | Ok(Request::Changed) => None,
+                        Ok(Request::Power(adapter, on)) => Some(bt::set_powered(&adapter, on).map_err(|e| (e, "Bluetooth couldn’t be turned on or off."))),
+                        Ok(Request::Search(adapter)) => {
                             let r = bt::start_discovery(&adapter);
-                            searching = Some((adapter, Instant::now()));
+                            if r.is_ok() {
+                                searching = Some((adapter, Instant::now()));
+                            }
                             // Already searching is fine.
-                            r.or_else(|e| if e.to_string().contains("InProgress") { Ok(()) } else { Err(e) }).map_err(|e| (e, "Couldn't search for devices."))
+                            Some(r.or_else(|e| if e.to_string().contains("InProgress") { Ok(()) } else { Err(e) }).map_err(|e| (e, "Couldn’t search for devices.")))
                         }
                     };
-                    sh.lock().unwrap().error = r.err().map(|(e, what)| {
-                        tracing::warn!("bluez: {e}");
-                        olo_kit::words::tr(what).to_owned()
-                    });
+                    let status = bt::status_if_running().map_err(|e| e.to_string()).and_then(|s| s.ok_or_else(|| "BlueZ isn't running".to_owned()));
+                    let adapter = status.as_ref().ok().and_then(|s| s.adapter.as_ref()).filter(|a| a.powered);
+                    if searching.as_ref().is_some_and(|(name, _)| adapter.is_none_or(|a| a.path != *name)) {
+                        searching = None;
+                    }
+                    looking.store(searching.is_some() || adapter.is_some_and(|a| a.discovering), Ordering::Relaxed);
+                    let mut s = sh.lock().unwrap();
+                    if let Some(result) = action {
+                        s.error = result.err().map(|(e, what)| {
+                            tracing::warn!("bluez: {e}");
+                            olo_kit::words::tr(what).to_owned()
+                        });
+                    } else if s.status.as_ref() == Some(&status) {
+                        continue;
+                    }
+                    s.status = Some(status);
+                    drop(s);
                     proxy.send(Msg::Redraw);
                 }
                 drop(agent);
@@ -178,6 +233,9 @@ pub(crate) fn link(proxy: olo_kit::Proxy) -> &'static Link {
 
 /// Do something slow to a device on its own thread.
 pub(crate) fn act(link: &'static Link, device: String, doing: &'static str, failed: &'static str, f: impl FnOnce(&str) -> olo_system::Result<()> + Send + 'static) {
+    if demo() || link.shared.lock().unwrap().unavailable {
+        return;
+    }
     link.shared.lock().unwrap().doing.insert(device.clone(), doing);
     link.proxy.send(Msg::Redraw);
     std::thread::spawn(move || {
@@ -198,7 +256,9 @@ pub(crate) fn act(link: &'static Link, device: String, doing: &'static str, fail
 
 pub(crate) fn cancel_pairing(device: String) {
     std::thread::spawn(move || {
-        let _ = bt::cancel_pairing(&device);
+        if !demo() && olo_system::env::at_the_computer() {
+            let _ = bt::cancel_pairing(&device);
+        }
     });
 }
 
@@ -214,8 +274,7 @@ pub struct State {
     list: ListModel,
     /// The selected device's path (the list reorders).
     selected: Option<String>,
-    /// A search was started when the panel first showed.
-    searched: bool,
+    searched: Option<String>,
     /// What's typed for a PIN or passkey.
     typed: Child<TextField>,
     link: &'static Link,
@@ -240,7 +299,7 @@ impl State {
         // are. The panel went out with its last button cut off because
         // the lint only ever saw it with nothing chosen.)
         let selected = demo().then(|| format!("/org/bluez/hci0/{TEST_PHONE}"));
-        State { list: ListModel::new(false), selected, searched: false, typed, link }
+        State { list: ListModel::new(false), selected, searched: None, typed, link }
     }
 }
 
@@ -255,21 +314,22 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
     let link = st.link;
     let (status, doing, error) = {
         let sh = link.shared.lock().unwrap();
+        if sh.unavailable {
+            drop(sh);
+            return ui.add(EmptyState::new("Bluetooth isn’t available on this screen.").icon("bluetooth"));
+        }
         (sh.status.clone(), sh.doing.clone(), sh.error.clone())
     };
+    link.find_once(&mut st.searched, status.as_ref().and_then(|s| s.as_ref().ok()));
     let status = match status {
         None => return ui.add(EmptyState::new("Looking for Bluetooth…").icon("bluetooth")),
-        Some(Err(_)) => return ui.add(EmptyState::new("The Bluetooth service (bluetoothd) isn't running.").icon("bluetooth")),
+        Some(Err(_)) => return ui.add(EmptyState::new("The Bluetooth service (bluetoothd) isn’t running.").icon("bluetooth")),
         Some(Ok(s)) => s,
     };
     let Some(adapter) = status.adapter.clone() else {
-        ui.add(EmptyState::new("There's no Bluetooth adapter.").icon("bluetooth"));
+        ui.add(EmptyState::new("There’s no Bluetooth adapter.").icon("bluetooth"));
         return;
     };
-    if adapter.powered && !st.searched {
-        st.searched = true;
-        let _ = link.tx.send(Request::Search(adapter.path.clone()));
-    }
 
     let text = if adapter.powered { olo_kit::tr!("This computer is “{}”.", adapter.name) } else { olo_kit::words::tr("Off").to_owned() };
     let path = adapter.path.clone();
@@ -291,7 +351,7 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
         ui.add(
             olo_kit::widgets::Banner::new(
                 olo_kit::widgets::Tone::Failure,
-                "Bluetooth's hardware isn't answering",
+                olo_kit::words::tr_keyed("Bluetooth's hardware isn't answering", "Bluetooth’s hardware isn’t answering"),
                 "Nothing connects until it starts again. Olo Doctor restarts it (it asks for your password).",
             )
             .trailing(olo_kit::widgets::Button::new("Open Olo Doctor").on_click(|_, _| {
@@ -339,9 +399,9 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
                 && !d.connected
             {
                 if d.paired {
-                    act(link, d.path.clone(), "Connecting…", "The device didn't connect.", bt::connect);
+                    act(link, d.path.clone(), "Connecting…", "The device didn’t connect.", bt::connect);
                 } else {
-                    act(link, d.path.clone(), "Pairing…", "Pairing didn't work.", bt::pair);
+                    act(link, d.path.clone(), "Pairing…", "Pairing didn’t work.", bt::pair);
                 }
             }
         }
@@ -395,17 +455,17 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
             let busy = doing.contains_key(&d.path);
             let p = d.path.clone();
             row = if !d.paired {
-                row.child(Button::new("Pair").default(true).enabled(!busy).on_click(move |_, _| act(link, p.clone(), "Pairing…", "Pairing didn't work.", bt::pair)))
+                row.child(Button::new("Pair").default(true).enabled(!busy).on_click(move |_, _| act(link, p.clone(), "Pairing…", "Pairing didn’t work.", bt::pair)))
             } else if d.connected {
-                row.child(Button::new("Disconnect").enabled(!busy).on_click(move |_, _| act(link, p.clone(), "Disconnecting…", "The device couldn't be disconnected.", bt::disconnect)))
+                row.child(Button::new("Disconnect").enabled(!busy).on_click(move |_, _| act(link, p.clone(), "Disconnecting…", "The device couldn’t be disconnected.", bt::disconnect)))
             } else {
-                row.child(Button::new("Connect").default(true).enabled(!busy).on_click(move |_, _| act(link, p.clone(), "Connecting…", "The device didn't connect.", bt::connect)))
+                row.child(Button::new("Connect").default(true).enabled(!busy).on_click(move |_, _| act(link, p.clone(), "Connecting…", "The device didn’t connect.", bt::connect)))
             };
             if d.paired {
                 let (adapter, p) = (adapter.path.clone(), d.path.clone());
                 row = row.child(Button::new("Remove").enabled(!busy).on_click(move |_, _| {
                     let adapter = adapter.clone();
-                    act(link, p.clone(), "Removing…", "The device couldn't be removed.", move |dev| bt::remove(&adapter, dev));
+                    act(link, p.clone(), "Removing…", "The device couldn’t be removed.", move |dev| bt::remove(&adapter, dev));
                 }));
             }
             if d.paired && is_airpods(&d) {
@@ -428,7 +488,7 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
     }
     ui.add(row);
     if let Some(e) = error {
-        ui.label(e);
+        ui.problem_note(e);
     }
     // app_server tells headphones whether music plays and sends their play
     // and pause to the player (`olo_system::media::Remote::headphones`).
@@ -467,7 +527,7 @@ fn question(ui: &mut Ui, st: &mut State) {
     let code = st.typed.read(ui.cx).text().to_owned();
     let typed_field = &st.typed;
     ui.bbox("Pairing", |ui| {
-        ui.label(q_text);
+        ui.add(StringView::new(q_text).wrap(true));
         if typed {
             ui.add(TextControl::new(ui.cx, typed_field).label("Code:").divider(72.0));
         }

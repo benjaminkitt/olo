@@ -16,6 +16,11 @@
 //! And GitHub's account, which gives each tab its pull request
 //! (Integrations' tab, shown here too). Terminal follows them live.
 
+use std::{
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, mpsc},
+};
+
 use olo_kit::{ClickEvent, ParentElement as _, Styled as _, WindowCx, div, metrics as m, px, widgets::Button};
 use olo_protocol::{Settings, TermFontWeight};
 
@@ -180,7 +185,7 @@ fn font_style(ui: &mut Ui, divider: f32, family: &str, fonts_loaded: bool) {
         if let Some((note, problem)) = note {
             let mut text = olo_kit::widgets::StringView::new(note).size(olo_kit::style::DETAIL_SIZE).dim(true).wrap(true);
             if problem {
-                text = text.color(olo_kit::style::c(olo_kit::theme::palette().failure));
+                text = text.color(crate::form::problem_ink());
             }
             ui.add(div().flex_1().min_w_0().child(text));
         }
@@ -189,8 +194,102 @@ fn font_style(ui: &mut Ui, divider: f32, family: &str, fonts_loaded: bool) {
 
 /// Under where the tabs go: the chosen tab in its group's colour.
 fn tint_chosen_tab(ui: &mut Ui) {
-    ui.check("Fill the chosen tab with its group’s colour", ui.s.terminal.tint_chosen_tab(), |s, v| s.terminal.tint_chosen_tab = Some(v));
-    ui.note("In a dimmed shade, so the chosen tab stands out in dark colours. A tab in no group keeps the terminal’s colours.");
+    ui.check("Fill the chosen tab with its group’s color", ui.s.terminal.tint_chosen_tab(), |s, v| s.terminal.tint_chosen_tab = Some(v));
+    ui.note("In a dimmed shade, so the chosen tab stands out in dark colors. A tab in no group keeps the terminal’s colors.");
+}
+
+/// Terminal makes missing folders. A file or a dangling link in their
+/// place blocks it. Choose can still open at the nearest real folder.
+#[derive(Clone, PartialEq, Eq)]
+struct Folder {
+    at: PathBuf,
+    problem: Option<&'static str>,
+}
+
+fn check_folder(path: &Path) -> Folder {
+    use std::{ffi::CString, io::ErrorKind, os::unix::ffi::OsStrExt};
+
+    let mut blocked = false;
+    if path.is_absolute() {
+        for at in path.ancestors() {
+            match at.metadata() {
+                Ok(m) if m.is_dir() => {
+                    let writable = CString::new(at.as_os_str().as_bytes()).is_ok_and(|p| {
+                        // SAFETY: p holds the path through the call.
+                        unsafe { libc::access(p.as_ptr(), libc::W_OK | libc::X_OK) == 0 }
+                    });
+                    return Folder { at: at.into(), problem: (blocked || !writable).then_some("The folder can’t be written to.") };
+                }
+                Err(e) if e.kind() == ErrorKind::NotFound && at.symlink_metadata().is_err_and(|e| e.kind() == ErrorKind::NotFound) => {}
+                _ => blocked = true,
+            }
+        }
+    }
+    Folder { at: std::env::var_os("HOME").unwrap_or_default().into(), problem: Some("Choose an absolute folder path.") }
+}
+
+struct FolderCheck {
+    current: Mutex<(PathBuf, Option<Folder>)>,
+    check: mpsc::SyncSender<()>,
+}
+
+#[cfg(test)]
+static PRIVATE_FOLDERS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// A slow disk needn't hold up typing. Only the latest path matters,
+/// with one lookup in progress and at most one more waiting.
+fn folder_checked(ui: &mut Ui, path: PathBuf) -> Option<Folder> {
+    // The layout lint runs without a home folder of its own.
+    #[cfg(test)]
+    if !PRIVATE_FOLDERS.load(std::sync::atomic::Ordering::Relaxed) {
+        return Some(Folder { at: path, problem: None });
+    }
+    let panel = ui.cx.messenger();
+    let slot = ui.cx.window_state::<Option<Arc<FolderCheck>>>().get_or_insert_with(|| {
+        let (check, changes) = mpsc::sync_channel(1);
+        let slot = Arc::new(FolderCheck { current: Mutex::new((path.clone(), None)), check });
+        let _ = slot.check.try_send(());
+        let active = Arc::downgrade(&slot);
+        std::thread::spawn(move || {
+            let refresh = active.clone();
+            let watch = olo_kit::watch::watch_dir_entries([], &[], move |paths| {
+                let Some(slot) = refresh.upgrade() else { return };
+                let current = slot.current.lock().unwrap();
+                // An intermediate file can disappear while the destination
+                // stays missing. Terminal can now create the whole path.
+                let relevant = |p: &PathBuf| current.0.starts_with(p) && current.1.as_ref().is_none_or(|folder| p.starts_with(&folder.at));
+                if paths.iter().any(relevant) {
+                    let _ = slot.check.try_send(());
+                }
+            });
+            while changes.recv().is_ok() {
+                let Some(slot) = active.upgrade() else { return };
+                let path = slot.current.lock().unwrap().0.clone();
+                drop(slot);
+                if let Some(watch) = &watch {
+                    watch.set(path.ancestors().take_while(|p| p.is_absolute() && p.parent().is_some()).map(Path::to_owned));
+                }
+                let found = check_folder(&path);
+                let Some(slot) = active.upgrade() else { return };
+                let mut current = slot.current.lock().unwrap();
+                if current.0 != path || current.1.as_ref() == Some(&found) {
+                    continue;
+                }
+                current.1 = Some(found);
+                drop(current);
+                if !panel.send(crate::PanelMsg::Redraw) {
+                    return;
+                }
+            }
+        });
+        slot
+    });
+    let mut current = slot.current.lock().unwrap();
+    if current.0 != path {
+        *current = (path, None);
+        let _ = slot.check.try_send(());
+    }
+    current.1.clone()
 }
 
 fn worktrees(ui: &mut Ui) {
@@ -200,20 +299,21 @@ fn worktrees(ui: &mut Ui) {
         // folder is chosen and read here, not typed as a command. Opus's
         // look, 2026-11-28: "Use the UI font in both text fields.")
         ui.field("worktrees", &t.worktrees, |f| f.hint("~/worktrees").name("New ones go in"), |s, v| s.terminal.worktrees = v);
-        let base = t.worktrees.trim().trim_end_matches('/');
-        let base = if base.is_empty() { "~/worktrees" } else { base };
+        let base = if t.worktrees.is_empty() { "~/worktrees" } else { &t.worktrees };
+        let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+        let path = match base.strip_prefix('~') {
+            Some(rest) => home.join(rest.trim_start_matches('/')),
+            None => PathBuf::from(base),
+        };
+        let checked = folder_checked(ui, path);
         // The folder chosen in a panel too (Ben, 2026-11-17: "the
         // worktrees location should also have a button to pick the
         // folder"): opened at the one set, or the nearest folder above
         // it that there is.
-        let set = base.to_owned();
+        let at = checked.as_ref().map(|f| f.at.clone());
         let choose = move |_: &ClickEvent, _: &mut WindowCx| {
-            let home = std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
-            let mut at = match set.strip_prefix("~") {
-                Some(rest) => home.join(rest.trim_start_matches('/')),
-                None => std::path::PathBuf::from(&set),
-            };
-            while !at.is_dir() && at.pop() {}
+            let Some(at) = at.clone() else { return };
+            let home = home.clone();
             // (The field shows it: without the keyboard, it follows
             // the setting.)
             olo_kit::file_panel::show("Choose Where Worktrees Go", olo_kit::file_panel::FilePanel::folder(at), move |a| {
@@ -231,9 +331,13 @@ fn worktrees(ui: &mut Ui) {
                 .items_center()
                 .gap(px(m::SPACING))
                 .child(div().flex_1().min_w_0().child(ui.control_of("worktrees").label("New ones go in:").divider(100.0)))
-                .child(Button::new("Choose…").id("worktrees-choose").enabled(enabled).on_click(choose)),
+                .child(Button::new("Choose…").id("worktrees-choose").enabled(enabled && checked.is_some()).on_click(choose)),
         );
-        ui.note(olo_kit::tr!("Each repository gets a folder in there: olo’s worktree fix-tabs goes in {}/olo/fix-tabs.", base));
+        match checked {
+            None => ui.note("Checking…"),
+            Some(Folder { problem: Some(why), .. }) => ui.problem_note(why),
+            Some(_) => ui.note(olo_kit::tr!("Each repository gets a folder in there: olo’s worktree fix-tabs goes in {}/olo/fix-tabs.", base.trim_end_matches('/'))),
+        }
     });
 }
 
@@ -285,8 +389,55 @@ pub(crate) fn tilde(path: &std::path::Path, home: &std::path::Path) -> String {
 }
 
 #[cfg(test)]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
+#[cfg(test)]
 mod tests {
     use std::path::Path;
+
+    #[test]
+    fn worktrees_warn_if_a_file_blocks_a_new_folder() {
+        use olo_kit::{WindowOptions, lint};
+        use std::{fs, sync::mpsc};
+
+        let mut scratch = None;
+        let ran = lint::own_program_with(std::thread::current().name().unwrap(), |child| {
+            let home = scratch.insert(super::test_dir::new("worktrees-")).path();
+            child.env_clear().env("HOME", home).env("TMPDIR", home).env("XDG_RUNTIME_DIR", home).current_dir(home);
+        });
+        if ran.is_some() {
+            return;
+        }
+        let _lint = lint::Lint::new();
+        super::PRIVATE_FOLDERS.store(true, std::sync::atomic::Ordering::Relaxed);
+        fs::write("Work trees", "a file").unwrap();
+        let mut settings = olo_protocol::Settings::default();
+        settings.terminal.worktrees = "~/Work trees/Projects".into();
+        crate::set_for_tests(crate::Prefs { settings: Some(settings.clone()), ..crate::lint::fresh_prefs() });
+        let panel = crate::Panel::Terminal;
+        let (w, h) = panel.design();
+        let window = olo_kit::open_window(WindowOptions::new(panel.window_title(), w, h).fits_content(), move |cx| crate::PanelView::new(panel, settings, cx));
+        crate::prefs().windows.push(crate::Shown::Panel(panel, window.clone()));
+        window.messenger().send(crate::PanelMsg::Redraw);
+        let (tx, rx) = mpsc::channel();
+        lint::until_drawn(&window, "the worktree folder check", move |_, cx| {
+            let tree = olo_kit::agent::tree(cx);
+            let names = tree.nodes.iter().filter_map(|n| n.name.as_deref());
+            let blocked = names.clone().any(|n| n == "The folder can’t be written to.");
+            if !blocked && !names.clone().any(|n| n.contains("/olo/fix-tabs")) {
+                return false;
+            }
+            tx.send(blocked).is_ok()
+        });
+        assert!(rx.try_recv().unwrap(), "Terminal can’t create a folder below a file");
+        fs::remove_file("Work trees").unwrap();
+        lint::until_drawn(&window, "the example for a folder Terminal can create", move |_, cx| {
+            olo_kit::agent::tree(cx).nodes.iter().any(|n| n.name.as_deref().is_some_and(|s| s.contains("~/Work trees/Projects/olo/fix-tabs")))
+        });
+        assert!(!Path::new("Work trees").exists(), "checking the path shouldn’t create it");
+        window.close();
+    }
 
     #[test]
     fn appearance_reset_restores_font_without_changing_other_pages() {

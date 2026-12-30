@@ -18,14 +18,21 @@
 //! own machinery, so the desktop carries none of that.
 
 pub mod events;
+pub mod inventory;
 pub mod minder;
 pub mod model;
+mod reference;
 pub mod spec;
 pub mod state;
 pub mod wire;
 
+#[cfg(test)]
+#[path = "../../tests/support/scratch.rs"]
+mod scratch;
+
 pub use events::{SubagentEvent, SubagentEventLog};
 pub use model::{AgentCli, BoxSeq, DesktopPolicy, NativeSubagent, OpenBox, SubagentRegistry, TreeRow, new_subagent_id, new_tab_id, now_unix_ms, screen_target_name, to_unix_ms};
+pub use reference::{AgentReference, AgentTell};
 pub use spec::{Answer, ApproveSpec, Pressed, SendPayload, StartSpec, WatchSpec, ctrl_byte, is_minder_chooser_key, parse_send_payload, pressed_key, sanitize_paste_text, special_key, start_usage};
 pub use state::{Activity, ScreenClassification, SubagentLiveState, approval_to_json, classify_screen_rich, effective_state, question_of_tools, summary_json};
 
@@ -47,11 +54,17 @@ mod tests {
     fn a_turn_cut_short_by_the_person_is_no_failure() {
         let screen = "› Do the thing.\n\n■ Conversation interrupted - use /feedback if something went wrong\n\n› Ask Codex to do anything\n\n  gpt-5.4-codex high · /var/tmp/work\n  ← for agents · ? for shortcuts\n";
         let cls = classify_screen_rich(AgentCli::Codex, Activity::Idle, screen, true);
-        // (By its screen alone the notice reads as an error; with its file's word that the turn was aborted, not.)
         assert_eq!(effective_state(&cls, Some("aborted"), None, true), (SubagentLiveState::Idle, None, true), "{:?}", cls.state);
-        if cls.api_error.is_some() {
-            assert_eq!(effective_state(&cls, Some("unknown"), None, true).0, SubagentLiveState::Error);
-        }
+        assert_eq!(effective_state(&cls, None, None, true).0, SubagentLiveState::Idle);
+        let failed = screen.replace("Conversation interrupted - use /feedback if something went wrong", "unexpected status 503");
+        let cls = classify_screen_rich(AgentCli::Codex, Activity::Idle, &failed, true);
+        assert_eq!(effective_state(&cls, Some("aborted"), None, true), (SubagentLiveState::Error, Some("unexpected status 503".into()), false));
+    }
+
+    #[test]
+    fn a_turn_can_fail_without_error_text() {
+        let cls = classify_screen_rich(AgentCli::Codex, Activity::Idle, "› Ask Codex to do anything\n", true);
+        assert_eq!(effective_state(&cls, Some("error"), None, true).0, SubagentLiveState::Error);
     }
 
     /// Why a turn failed, by its error's words (the ShiftUp lead's item 49).
@@ -102,25 +115,18 @@ mod tests {
         let now = 1_000_000;
         // (A turn of the life before can have begun a moment before this child was asked for.)
         let (made, this_life, life_before) = (900_000, Some(900_000), Some(899_999));
-        // Codex's file says a task is started and not complete, begun in this child's life, and it wrote to
-        // its screen a second ago: in a turn, whatever the screen reads.
-        assert!(turn_on(AgentCli::Codex, Some("working"), this_life, made, 0, now - 1_000, now, TURN_ON_MS));
-        // Or wrote its file a second ago.
-        assert!(turn_on(AgentCli::Codex, Some("working"), this_life, made, now - 1_000, now - 60_000, now, TURN_ON_MS));
-        // Its file says the turn is over, was aborted, or says nothing: by its screen.
+        // A redraw cannot make a stale task current. Once this turn
+        // has produced commentary, it can pause without ending.
+        assert!(!turn_on(AgentCli::Codex, Some("working"), this_life, made, now - TURN_ON_MS, false, now, TURN_ON_MS));
+        assert!(turn_on(AgentCli::Codex, Some("working"), this_life, made, now - TURN_ON_MS, true, now, TURN_ON_MS));
+        assert!(turn_on(AgentCli::Codex, Some("working"), this_life, made, now - 1_000, false, now, TURN_ON_MS));
         for said in [Some("done"), Some("aborted"), Some("waiting"), Some("error"), Some("unknown"), None] {
-            assert!(!turn_on(AgentCli::Codex, said, this_life, made, now, now, now, TURN_ON_MS), "{said:?}");
+            assert!(!turn_on(AgentCli::Codex, said, this_life, made, now, true, now, TURN_ON_MS), "{said:?}");
         }
-        // A turn of the conversation's life before this child (killed then, the file left saying so), or a
-        // file that doesn't say when its turn began: not this child's turn, however lively it is as it starts.
-        assert!(!turn_on(AgentCli::Codex, Some("working"), life_before, made, now, now, now, TURN_ON_MS));
-        assert!(!turn_on(AgentCli::Codex, Some("working"), None, made, now, now, now, TURN_ON_MS));
-        // A turn of its own that never ended, the agent still for longer than the file is believed: at rest.
-        assert!(!turn_on(AgentCli::Codex, Some("working"), this_life, made, now - TURN_ON_MS, now - TURN_ON_MS - 1, now, TURN_ON_MS));
-        assert!(!turn_on(AgentCli::Codex, Some("working"), this_life, made, 0, 0, now, TURN_ON_MS));
-        // The others say on their screens that a turn is on, all through it.
-        assert!(!turn_on(AgentCli::Claude, Some("working"), this_life, made, now, now, now, TURN_ON_MS));
-        assert!(!turn_on(AgentCli::Agy, Some("working"), this_life, made, now, now, now, TURN_ON_MS));
+        assert!(!turn_on(AgentCli::Codex, Some("working"), life_before, made, now, true, now, TURN_ON_MS));
+        assert!(!turn_on(AgentCli::Codex, Some("working"), None, made, now, true, now, TURN_ON_MS));
+        assert!(!turn_on(AgentCli::Claude, Some("working"), this_life, made, now, true, now, TURN_ON_MS));
+        assert!(!turn_on(AgentCli::Agy, Some("working"), this_life, made, now, true, now, TURN_ON_MS));
     }
 
     #[test]
@@ -153,6 +159,11 @@ mod tests {
         // With its transcript's word that the turn ended, it is done; with a question read there, it asks.
         assert_eq!(effective_state(&cls, Some("done"), None, true).0, SubagentLiveState::Done);
         assert_eq!(effective_state(&cls, Some("waiting"), None, true).0, SubagentLiveState::WaitingQuestion);
+        let draft = ended.replace(&named, &format!("  1 to review · 2 to send · 0 to dismiss\n{named}"));
+        assert!(!olo_agent_screen::at_prompt(olo_agent_screen::Agent::Claude, &draft));
+        let cls = classify_screen_rich(AgentCli::Claude, Activity::Working, &draft, true);
+        assert_eq!(effective_state(&cls, Some("done"), None, true).0, SubagentLiveState::Done);
+        assert_eq!(effective_state(&cls, Some("error"), Some("API Error"), true).0, SubagentLiveState::Error);
         // In a turn (its footer says so), with the same shell: working, by its own screen.
         let turning = format!("✢ Fermenting… (37s · ↓ 3.0k tokens)\n\n{named}\n❯ \n{rule}\n  ⏵⏵ auto mode on · 1 shell · esc to interrupt · ← 1 agent · ↓ to manage\n");
         let cls = classify_screen_rich(AgentCli::Claude, Activity::Working, &turning, true);
@@ -470,6 +481,11 @@ mod tests {
         let told = approval_to_json(&hanging, &[]);
         assert_eq!((&told["command"], &told["screen_command"]), (&serde_json::Value::Null, &json!("cargo test &&")), "{told}");
         assert!(told["command_note"].as_str().is_some_and(|n| n.contains("only the head")), "{told}");
+        for different in ["cat notes ", "cat N O T E S", "cat no tes"] {
+            let told = approval_to_json(&box_of("cat Notes", None), &[call(different)]);
+            assert_eq!(told["command"], "cat Notes");
+            assert!(told["transcript_candidates"].is_array(), "{told}");
+        }
 
         // Claude folder-trust dialog is WaitingQuestion (never WaitingApproval)
         let trust = "────────────────────\n Accessing workspace:\n /var/tmp/wt\n Quick safety check: Is this a project you created or one you trust?\n ❯ No, exit\n   Yes, I trust this folder\n Enter to confirm · Esc to cancel\n";
@@ -767,29 +783,37 @@ mod tests {
             ("given-at-start", AgentCli::Claude, "given-at-start", "known"),
             ("claude-record", AgentCli::Claude, "own-1", "record"),
             ("codex-open", AgentCli::Codex, "own-2", "open"),
+            ("codex-neighbor", AgentCli::Codex, "own-2", "daemon"),
             ("agy-argv", AgentCli::Agy, "own-3", "argv"),
             ("agy-lock", AgentCli::Agy, "own-4", "lock"),
         ] {
             kept.entries.push(entry(id, cli, sid, how));
         }
-        let dir = std::env::temp_dir().join(format!("olo-registry-guesses-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let mut resumed = entry("codex-resumed", AgentCli::Codex, "someone-else", "daemon");
+        resumed.resume_id = Some("chosen".to_owned());
+        kept.entries.push(resumed);
+        // An older caller can also supply a registry before migration.
+        assert!(kept.resolve_target_scoped("local", Some("s1"), None, false, "someone-el").is_err());
+        assert_eq!(kept.resolve_target_scoped("local", Some("s1"), None, false, "own-2").unwrap().id, "codex-open");
+        let (_fixture, dir) = super::scratch::new("registry");
         let file = dir.join("registry.json");
         kept.save_to(&file).unwrap();
         let mut reg = SubagentRegistry::read_from(&file).unwrap_or_else(|e| panic!("{e}"));
         let of = |reg: &SubagentRegistry, id: &str| reg.entries.iter().find(|e| e.id == id).map(|e| (e.cli_session_id.clone(), e.session_confidence.clone(), e.transcript_path.is_some())).unwrap();
-        for forgotten in ["agy-open", "agy-guess", "claude-written", "resumed", "kept-as-known"] {
+        for forgotten in ["agy-open", "agy-guess", "claude-written", "resumed", "kept-as-known", "codex-neighbor", "codex-resumed"] {
             assert_eq!(of(&reg, forgotten), (None, None, false), "{forgotten}");
         }
         // (What it was started with is its own, guess or no guess.)
         assert_eq!(reg.entries.iter().find(|e| e.id == "resumed").unwrap().effective_session_id(), Some("given-at-start"));
+        assert_eq!(reg.resolve_target_scoped("local", Some("s1"), None, false, "own-2").unwrap().id, "codex-open");
+        assert_eq!(reg.live_using_session_id("local", "chosen").unwrap().id, "codex-resumed");
+        assert!(reg.live_using_session_id("local", "someone-else").is_none());
         for (sure, sid, how) in [("claude-record", "own-1", "record"), ("codex-open", "own-2", "open"), ("agy-argv", "own-3", "argv"), ("agy-lock", "own-4", "lock")] {
             assert_eq!(of(&reg, sure), (Some(sid.to_owned()), Some(how.to_owned()), true), "{sure}");
         }
         // ("Known" is true of what a child was started with, and kept; of anything else it is a guess told back.)
         assert_eq!(of(&reg, "given-at-start"), (Some("given-at-start".to_owned()), Some("known".to_owned()), true));
         assert_eq!(SubagentRegistry::load_from(&file).entries.iter().filter(|e| e.cli_session_id.is_some()).count(), 5, "the other reading forgets the same");
-        let _ = std::fs::remove_dir_all(&dir);
 
         // Read again as it runs: the lock it holds now is its conversation (a new one begun), and its command line's word doesn't take that back.
         assert!(reg.update_discovered("agy-lock", Some("own-5"), Some("lock"), None, Some(7)));
@@ -1002,6 +1026,11 @@ mod tests {
         assert_eq!(log.find_since(c1, |_| true).unwrap().id, "sa-2");
         assert_eq!(log.find_since(c2, |_| true).unwrap().seq, 3);
         assert!(log.find_since(c3, |_| true).is_none());
+        let mut reply = mk_ev("sa-1", SubagentLiveState::Done, "msg:1");
+        reply.answers = Some(c1);
+        let next = log.push(reply.clone());
+        assert_eq!(log.find_since(c3, |_| true).and_then(|ev| ev.answers), Some(c1));
+        assert_eq!(log.push(reply), next);
 
         let ws = WatchSpec::parse(Some(&json!({"args": ["--all", "--since", "42", "--on", "done,approval", "--json"]}))).unwrap();
         assert!(ws.all);
@@ -1093,6 +1122,23 @@ mod tests {
         val["entries"][0]["some_future_field"] = json!("ignored");
         let parsed: SubagentRegistry = serde_json::from_value(val).unwrap();
         assert_eq!(parsed.entries.len(), 5);
+
+        // A worker's own child has no minder. If the worker exits, its
+        // child belongs under the lead even while the minder stays open.
+        let mut orphan = reg.clone();
+        let mut nested = orphan.entries[0].clone();
+        nested.id = "sa-n".into();
+        nested.window_id = "w-n".into();
+        nested.block_id = "b-n".into();
+        nested.parent_window_id = "w-c1".into();
+        orphan.register(nested);
+        let mut synced = orphan.clone();
+        orphan.mark_exited("local", "s1", "w-c1");
+        let windows = ["w-lead", "w-sm", "w-c2", "w-n"].map(str::to_owned).into_iter().collect();
+        synced.sync_live_windows("local", "s1", &windows, 1);
+        for registry in [orphan, synced] {
+            assert_eq!(registry.by_window("local", "s1", "w-n").unwrap().parent_window_id, "w-lead");
+        }
 
         // When the shared minder exits, its agents move back under `w-lead` and `minded_by` is cleared.
         assert!(reg.mark_exited_with_code("local", "s1", "w-sm", Some(1)));

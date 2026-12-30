@@ -13,7 +13,7 @@ use std::{
 
 use olo_kit::{
     Cx, ParentElement as _, SharedString, Styled as _, div, metrics as m, px,
-    widgets::{Button, Column, ColumnListView, ListModel, MenuField, StatusBar},
+    widgets::{Button, Column, ColumnListView, ListModel, MenuField, StatusBar, StringView},
 };
 use olo_system::fingerprint::{self as fp, EnrollEvent, FINGERS, Stop};
 
@@ -34,8 +34,9 @@ struct Enrolling {
 
 #[derive(Default)]
 struct Shared {
-    /// None until first read; Err when fprintd can't be reached.
-    fingers: Option<Result<Vec<String>, String>>,
+    /// Keep the sensor error's catalog key so a language switch can
+    /// redraw it without waiting for the next read.
+    fingers: Option<Result<Vec<String>, &'static str>>,
     enrolling: Option<Enrolling>,
     busy: bool,
     error: Option<String>,
@@ -73,14 +74,14 @@ fn link(proxy: olo_kit::Proxy) -> &'static Link {
                     let fingers = Some(if fp::available() {
                         fp::fingers(&me).map_err(|e| {
                             if e.to_string().contains("Not Authorized") {
-                                olo_kit::words::tr("Fingerprints can only be changed from a session logged in at this computer.").to_owned()
+                                "Fingerprints can only be changed from a session logged in at this computer."
                             } else {
                                 tracing::warn!("fprintd: {e}");
-                                olo_kit::words::tr("The fingerprint sensor isn’t answering.").to_owned()
+                                "The fingerprint sensor isn’t answering."
                             }
                         })
                     } else {
-                        Err(olo_kit::words::tr("There’s no fingerprint sensor, or fprintd isn’t running.").into())
+                        Err("There’s no fingerprint sensor, or fprintd isn’t running.")
                     });
                     let changed = {
                         let mut s = sh.lock().unwrap();
@@ -253,7 +254,7 @@ fn fingers(ui: &mut Ui, st: &mut State) {
             return;
         }
         Some(Err(why)) => {
-            let why = why.clone();
+            let why = *why;
             drop(sh);
             ui.note(why);
             return;
@@ -325,7 +326,7 @@ fn fingers(ui: &mut Ui, st: &mut State) {
     if let Some((finger, stages, passed, message, stop)) = enrolling {
         let fraction = if stages == 0 { 0.0 } else { passed as f32 / stages as f32 };
         ui.add(StatusBar::new(fraction).label(olo_kit::tr!("Enrolling your {}", finger_name(&finger))).trailing(format!("{passed} of {stages}")));
-        ui.label(message);
+        ui.add(StringView::new(message).wrap(true));
         ui.add(Button::new("Cancel").id("finger-enroll-cancel").on_click(move |_, _| {
             let stop = stop.clone();
             if fake_fingers().is_some() {
@@ -335,7 +336,7 @@ fn fingers(ui: &mut Ui, st: &mut State) {
             }
         }));
     } else if let Some(finger) = st.confirm.clone() {
-        ui.label(olo_kit::tr!("Remove the {}? It will no longer unlock anything.", finger_name(&finger)));
+        ui.add(StringView::new(olo_kit::tr!("Remove the {}? It will no longer unlock anything.", finger_name(&finger))).wrap(true));
         let cancel = ui.on_click_view(|v, cx| {
             if let Some(st) = state_of(v) {
                 st.confirm = None;
@@ -362,7 +363,7 @@ fn fingers(ui: &mut Ui, st: &mut State) {
     } else if busy {
         ui.note("Working…");
     } else if let Some(e) = error {
-        ui.label(e);
+        ui.problem_note(e);
     } else if let Some(n) = note {
         ui.note(n);
     }

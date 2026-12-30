@@ -157,9 +157,8 @@ enum HeaderStatus {
     Failed,
 }
 
-/// Shared BeOS `STRIP_HEIGHT (34 pt)` viewer header strip:
-/// - Leading group (identity + state): `Back` + icon + title + 12 pt gap + live status (Working's arc, `● Waiting`, `Done`, `● Failed`).
-/// - Trailing group (actions): `Find` (transcript only), plus `16 pt` gap + `Transcript | Terminal` ONLY when the view actually has a terminal.
+/// Keep the title and status together. When space runs out, the viewer
+/// controls move below them at their normal size.
 #[allow(clippy::too_many_arguments)]
 fn viewer_header(
     icon_name: &'static str,
@@ -235,9 +234,14 @@ fn viewer_header(
         HeaderStatus::Working => (None, olo_kit::words::tr("Working"), None, false),
         HeaderStatus::Waiting => (Some(p.hue(olo_theme::Hue::Orange)), olo_kit::words::tr("Waiting"), Some(waiting_chrome_color(&p)), true),
         HeaderStatus::Done => (None, olo_kit::words::tr("Done"), None, false),
-        HeaderStatus::Failed => (Some(p.failure), olo_kit::words::tr("Failed"), Some(style::c(p.failure)), true),
+        HeaderStatus::Failed => (Some(p.failure), olo_kit::words::tr("Failed"), Some(style::failure_ink(&p, p.panel_background)), true),
     };
     let badge_text = if read_only_suffix { format!("{word} · {}", olo_kit::words::tr("Read-only")) } else { word.to_owned() };
+    let weight = if bold_word { FontWeight::BOLD } else { FontWeight::NORMAL };
+    let badge_width =
+        f32::from(style::text_width(badge_text.clone(), style::SMALL_SIZE, style::ui_font(weight))).ceil() + if status == HeaderStatus::Working || dot_color.is_some() { 12. } else { 0. };
+    let title_floor = title_nat_w.min(2. * m::CONTROL_HEIGHT);
+    let identity_width = back_btn.natural_width() + 8. + 16. + m::TIGHT + title_floor + m::SPACING + badge_width;
 
     let status_inner = {
         let mut row = div().flex().flex_row().items_center().gap(px(4.0)).flex_shrink_0();
@@ -275,7 +279,7 @@ fn viewer_header(
         None => status_inner,
     };
 
-    let mut controls = div().flex().flex_row().items_center().gap(px(12.0)).flex_shrink_0();
+    let mut controls = div().flex().flex_row().flex_wrap().justify_end().items_center().gap(px(m::SPACING)).flex_shrink_0().max_w(relative(1.));
     if let Some(is_find) = find_open {
         let cb_find = on_do.clone();
         controls = controls.child(Button::new(olo_kit::words::tr("Find").to_string()).id("rex-tr-find").min_width(0.0).pushed(is_find).on_click(move |_, cx| cb_find(&TranscriptDo::ToggleFind, cx)));
@@ -295,39 +299,41 @@ fn viewer_header(
         controls = controls.child(mode_switch);
     }
 
+    let identity = div().flex_1().min_w(px(identity_width)).flex().flex_row().items_center().gap(px(8.0)).child(back_btn).child(
+        div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(m::SPACING))
+            .child(
+                div()
+                    .min_w_0()
+                    .max_w(px(title_nat_w + 16.0 + m::TIGHT))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(m::TIGHT))
+                    .child(icon_el)
+                    .child(div().flex_1().min_w_0().w(px(title_nat_w)).child(title_el)),
+            )
+            .child(status_el),
+    );
     div()
         .relative()
         .w_full()
-        .h(px(olo_kit::widgets::STRIP_HEIGHT))
         .flex_shrink_0()
         .flex()
         .flex_row()
+        .flex_wrap()
+        .justify_end()
         .items_center()
-        .gap(px(8.0))
+        .gap(px(8.))
         .px(px(m::SPACING))
+        .py(px((olo_kit::widgets::STRIP_HEIGHT - m::CONTROL_HEIGHT) / 2.))
         .child(head_bg)
-        .child(back_btn)
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(12.0))
-                .child(
-                    div()
-                        .min_w_0()
-                        .max_w(px(title_nat_w + 16.0 + m::TIGHT))
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(m::TIGHT))
-                        .child(icon_el)
-                        .child(div().flex_1().min_w_0().w(px(title_nat_w)).child(title_el)),
-                )
-                .child(status_el),
-        )
+        .child(identity)
         .child(controls)
 }
 

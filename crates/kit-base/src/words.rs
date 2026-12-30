@@ -912,29 +912,35 @@ pub fn mid_sentence(text: &str) -> String {
 /// `{n}` in whichever is used is the number. A language's forms are in
 /// its catalog under `other`.
 pub fn count(n: u64, one: &'static str, other: &'static str) -> String {
-    count_with_digits(n, one, other, &n.to_string())
+    count_with_digits(n, one, other, &n.to_string(), None)
+}
+
+/// Choose the forms for a particular use of an English count. An older
+/// catalog without that key still has the ordinary forms under `other`.
+pub fn count_keyed(key: &'static str, n: u64, one: &'static str, other: &'static str) -> String {
+    count_with_digits(n, one, other, &n.to_string(), Some(key))
 }
 
 /// Choose the plural form by value and show the count with local digit grouping.
 pub fn grouped_count(n: u64, one: &'static str, other: &'static str) -> String {
-    count_with_digits(n, one, other, &crate::numbers::integer(n))
+    count_with_digits(n, one, other, &crate::numbers::integer(n), None)
 }
 
-fn count_with_digits(n: u64, one: &'static str, other: &'static str, digits: &str) -> String {
-    let out = count_in(n, one, other, digits);
+fn count_with_digits(n: u64, one: &'static str, other: &'static str, digits: &str, key: Option<&'static str>) -> String {
+    let out = count_in(n, one, other, digits, key);
     said(&out);
     out
 }
 
-fn count_in(n: u64, one: &'static str, other: &'static str, digits: &str) -> String {
-    seen(other);
+fn count_in(n: u64, one: &'static str, other: &'static str, digits: &str, key: Option<&'static str>) -> String {
+    seen(key.unwrap_or(other));
     let said = |pattern: &str| pattern.replace("{n}", digits);
     if !TRANSLATING.load(Ordering::Acquire) {
         return said(if n == 1 { one } else { other });
     }
     let now = NOW.read().unwrap_or_else(|e| e.into_inner());
     let Some(catalog) = now.catalog.as_ref() else { return said(if n == 1 { one } else { other }) };
-    let Some(entry) = catalog.words.get(other) else { return said(if n == 1 { one } else { other }) };
+    let Some(entry) = key.and_then(|k| catalog.words.get(k)).or_else(|| catalog.words.get(other)) else { return said(if n == 1 { one } else { other }) };
     let form = catalog.language.counting.form(n);
     let pattern = entry
         .forms
@@ -1284,6 +1290,11 @@ mod tests {
     #[test]
     fn the_catalogs() {
         assert!(!english().is_empty(), "Olo's word list wasn't found (data/words/en.txt)");
+        // A second entry for a range replaced the sender and recipient of a message.
+        let mut keys = std::collections::HashSet::new();
+        for key in english() {
+            assert!(keys.insert(key), "Two entries use “{key}”. Give each meaning its own translation key.");
+        }
         for language in LANGUAGES.iter().filter(|l| l.code != "en") {
             let words = read(text_of(language.code));
             assert!(!words.is_empty(), "{}: its catalog wasn't found (data/words/{}.txt)", language.code, language.code);
@@ -1348,6 +1359,7 @@ mod tests {
     #[test]
     fn words_in_a_language_and_back() {
         assert_eq!(tr_keyed("Mail Archive", "Archive"), "Archive");
+        assert_eq!(count_keyed("{n} board items", 2, "1 item", "{n} items"), "2 items");
         assert_eq!((tr("Cancel"), count(1, "{n} item", "{n} items"), count(3, "{n} item", "{n} items")), ("Cancel", "1 item".to_owned(), "3 items".to_owned()));
         assert!(set("de") && !set("de_DE"));
         assert_eq!(current().code, "de");
@@ -1355,6 +1367,8 @@ mod tests {
         assert_eq!(tr_keyed("Mail Archive", "Archive"), "Archiv");
         assert_eq!(tr("Archive"), "Archivieren");
         assert_eq!(tr_keyed("Missing mailbox key", "Archive"), "Archive");
+        assert_eq!(count_keyed("{n} board items", 2, "1 item", "{n} items"), "2 Einträge");
+        assert_eq!(count_keyed("{n} missing items", 2, "1 item", "{n} items"), "2 Objekte");
         // Keep a finding or button without a translation whole.
         let findings = [
             "2 spare desktops are still running",

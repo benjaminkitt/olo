@@ -1,0 +1,56 @@
+#!/usr/bin/python3
+"""Check tsession key against a private socket, without starting a desktop."""
+import json
+import os
+from pathlib import Path
+import socketserver
+import subprocess
+import tempfile
+import threading
+
+TSESSION = Path(__file__).resolve().with_name("tsession")
+
+
+class Session(socketserver.StreamRequestHandler):
+    timeout = 5
+
+    def handle(self):
+        requests.append(json.loads(self.rfile.readline(4096)))
+        self.wfile.write(b"{}\n")
+
+
+base = os.environ.get("TMPDIR") or "/var/tmp"
+if len(os.fsencode(os.path.join(base, "keys-12345678/s"))) > 107:
+    base = "/var/tmp"
+with tempfile.TemporaryDirectory(prefix="keys-", dir=base) as root:
+    env = dict(HOME=root, PATH="/usr/bin:/bin", TMPDIR=root, TSESSION_DIR=root, TSESSION_TARGET=root)
+    desk = Path(root) / "desks" / "check"
+    desk.parent.mkdir(mode=0o700)
+    desk.mkdir(mode=0o700)
+    path = os.path.join(root, "s")
+    (desk / "env.json").write_text(json.dumps({"OLO_SOCKET": path}))
+    requests = []
+
+    def key(*codes):
+        return subprocess.run(["/usr/bin/python3", TSESSION, "key", "check", *codes],
+                              env=env, capture_output=True, text=True, timeout=10)
+
+    with socketserver.UnixStreamServer(path, Session) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            for chord in [("29", "Ctrl"), ("29", "-1"), ("29", "4294967296"), ()]:
+                result = key(*chord)
+                assert not requests, f"sent part of {chord!r}"
+                assert result.returncode and "evdev" in result.stderr and "Traceback" not in result.stderr, result.stderr
+            result = key("29", "42", "30")
+            assert result.returncode == 0, result.stderr
+            # The receiver may take seconds to answer the first request.
+            # It must already have every release, in reverse order.
+            held = [{"type": "key", "key": code, "pressed": True} for code in (29, 42, 30)]
+            released = [{"type": "key", "key": code, "pressed": False} for code in (30, 42, 29)]
+            assert requests == [{"type": "synthetic", "events": held + released}], requests
+        finally:
+            server.shutdown()
+            thread.join(timeout=5)
+            assert not thread.is_alive(), "private input socket did not stop"

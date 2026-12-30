@@ -297,7 +297,7 @@ impl BladeAtlasState {
             usage,
             external: None,
         });
-        let raw_view = self.gpu.create_texture_view(raw, gpu::TextureViewDesc { name: "", format, dimension: gpu::ViewDimension::D2, subresources: &Default::default() });
+        let (raw, raw_view) = super::blade_renderer::with_texture_view(&self.gpu, raw, "", format).keep();
 
         let texture_list = &mut self.storage[kind];
         let index = texture_list.free_list.pop();
@@ -454,7 +454,7 @@ impl From<etagere::Rectangle> for Bounds<DevicePixels> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[cfg(target_os = "linux")]
+    #[cfg(all(target_os = "linux", not(gles)))]
     use crate::platform::blade::alone::{alone, count, destroyed, made, only_one};
     use crate::{ImageId, RenderImageParams};
 
@@ -589,7 +589,7 @@ mod tests {
     }
 
     /// Puts a square of `side` pixels in the atlas, as `key`.
-    #[cfg(target_os = "linux")]
+    #[cfg(all(target_os = "linux", not(gles)))]
     fn put(atlas: &BladeAtlas, key: AtlasKey, side: i32) {
         let pixel = match key.texture_kind() {
             AtlasTextureKind::Monochrome => 1,
@@ -600,9 +600,56 @@ mod tests {
         atlas.get_or_insert_with(&key, &mut || Ok(Some((size, Cow::Owned(vec![255; (side * side * pixel) as usize]))))).unwrap();
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(all(target_os = "linux", not(gles)))]
     fn picture(n: usize) -> AtlasKey {
         AtlasKey::Image(RenderImageParams { image_id: ImageId(n), frame_index: 0, deep: false })
+    }
+
+    #[cfg(all(target_os = "linux", not(gles), debug_assertions))]
+    #[test]
+    #[ignore = "live: rendering, a Vulkan device (lavapipe will do)"]
+    fn a_refused_atlas_picture_releases_its_texture_and_upload_buffer() {
+        use gpu::ResourceRefusal::{BufferBind, ImageBind, ImageView};
+        alone("platform::blade::blade_atlas::tests::a_refused_atlas_picture_releases_its_texture_and_upload_buffer", |gpu| {
+            count();
+            let mut kept = Vec::new();
+            for refusal in [ImageBind, ImageView, BufferBind] {
+                let atlas = BladeAtlas::new(gpu);
+                let before = made() - destroyed();
+                refusal.once();
+                let denied = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| put(&atlas, picture(1), 16)));
+                assert!(denied.is_err(), "the driver was to refuse {refusal:?}");
+                put(&atlas, picture(1), 16);
+                drop(atlas);
+                only_one(gpu);
+                if made() - destroyed() != before {
+                    kept.push(refusal);
+                }
+            }
+            assert!(kept.is_empty(), "the atlas left memory on the GPU after {kept:?}");
+        });
+    }
+
+    #[cfg(all(target_os = "linux", not(gles), debug_assertions))]
+    #[test]
+    #[ignore = "live: rendering, a Vulkan device with host memory support"]
+    fn a_refused_external_buffer_leaves_the_atlas_able_to_draw() {
+        alone("platform::blade::blade_atlas::tests::a_refused_external_buffer_leaves_the_atlas_able_to_draw", |gpu| {
+            let Some(page) = gpu.host_alignment().map(|align| align.max(4096) as usize) else {
+                eprintln!("this GPU cannot import host memory");
+                return;
+            };
+            let bytes = vec![0u8; page * 2];
+            let address = bytes.as_ptr().wrapping_add(bytes.as_ptr().align_offset(page));
+            gpu::ResourceRefusal::ExternalTypes.once();
+            let denied = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let memory = gpu::Memory::External(gpu::ExternalMemorySource::HostAllocation(address as usize));
+                let buffer = gpu.create_buffer(gpu::BufferDesc { name: "external picture", size: page as u64, memory });
+                gpu.destroy_buffer(buffer);
+            }));
+            assert!(denied.is_err());
+            put(&BladeAtlas::new(gpu), picture(1), 16);
+        });
     }
 
     /// A program that ends gives back all of the GPU's memory its atlas
@@ -610,7 +657,7 @@ mod tests {
     /// copied from, one of them not copied yet. What isn't is told on
     /// stderr by the GPU's allocator, which is where a person sees it.
     /// Needs a GPU (says so without one).
-    #[cfg(target_os = "linux")]
+    #[cfg(all(target_os = "linux", not(gles)))]
     #[test]
     fn a_program_that_ends_leaves_no_gpu_memory_taken() {
         use crate::{FontId, GlyphId, RenderGlyphParams, SubpixelLayout, TextRendering, px};
@@ -649,7 +696,7 @@ mod tests {
     /// (its last window gone, not waited for), while that frame is late.
     /// All of it is, once, when the frame is done. Needs a GPU (says so
     /// without one).
-    #[cfg(target_os = "linux")]
+    #[cfg(all(target_os = "linux", not(gles)))]
     #[test]
     fn what_a_late_frame_draws_is_kept_until_it_is_done() {
         alone("platform::blade::blade_atlas::tests::what_a_late_frame_draws_is_kept_until_it_is_done", |gpu| {
@@ -687,7 +734,7 @@ mod tests {
     /// enough) doesn't take a late frame for a finished one. It destroys
     /// nothing that frame draws, and doesn't write over what it copies from.
     /// Needs a GPU (says so without one).
-    #[cfg(target_os = "linux")]
+    #[cfg(all(target_os = "linux", not(gles)))]
     #[test]
     fn a_program_to_start_anew_keeps_what_a_late_frame_draws() {
         alone("platform::blade::blade_atlas::tests::a_program_to_start_anew_keeps_what_a_late_frame_draws", |gpu| {

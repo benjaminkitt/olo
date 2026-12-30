@@ -383,7 +383,7 @@ fn sync_folder(s: &mut Session, account: &Account, store: &Store, f: &Folder, fi
     // (6 MB) at every archive from a big inbox: Neon's review.
     let known = (flags.as_ref().map_or(0, Vec::len) + fetched.len()) as u32;
     let want = keep.min(opened.exists);
-    if !kept.is_empty() && known < want.saturating_mul(3) / 4 {
+    if !kept.is_empty() && known.saturating_mul(4) < want.saturating_mul(3) {
         let last = opened.exists.saturating_sub(known);
         let first = opened.exists.saturating_sub(want).saturating_add(1);
         if first <= last {
@@ -709,15 +709,28 @@ pub fn kept_body(account: &Account, store: &Store, reach: Option<&str>, key: &st
 }
 
 #[allow(clippy::too_many_arguments)]
-fn heal_summary_from_raw(account: &Account, store: &Store, reach: Option<&str>, folder: &str, validity: u32, uid: u32, key: &str, raw: &[u8]) {
+fn heal_summary_from_raw(account: &Account, store: &Store, reach: Option<&str>, folder: &str, validity: u32, uid: u32, key: &str, raw: &[u8], downloaded: bool) {
     let id = account.id();
     let new = from_mail(&Fetched { uid, ..Fetched::default() }, mime::read(raw), false, raw.len() as u32);
     let Ok(_held) = store.lock_at(&id, reach) else { return };
-    if validity == 0 || !store.folders(&id).iter().any(|f| f.name == folder && f.validity == validity) {
+    let Some(current) = store.folders(&id).into_iter().find(|f| f.name == folder && f.validity == validity && validity != 0) else {
+        return;
+    };
+    let mut kept = store.summaries(&id, folder);
+    let Some(index) = kept.iter().position(|s| s.uid == uid) else { return };
+    let existing = &kept[index];
+    // A replacement in Drafts keeps the Message-ID. The older copy
+    // can still be on the server when a slow fetch finishes.
+    if (current.role == Role::Drafts || existing.flags.draft)
+        && !existing.id.is_empty()
+        && kept.iter().any(|other| other.uid > uid && other.id == existing.id && (existing.gm_id.is_none() || existing.gm_id == other.gm_id))
+    {
         return;
     }
-    let mut kept = store.summaries(&id, folder);
-    let Some(existing) = kept.iter_mut().find(|s| s.uid == uid) else { return };
+    if downloaded {
+        let _ = store.save_body(&id, key, raw);
+    }
+    let existing = &mut kept[index];
     let was = existing.clone();
     let mut repairs = Repairs::default();
     repairs.merge(existing, new);
@@ -741,16 +754,12 @@ fn heal_summary_from_raw(account: &Account, store: &Store, reach: Option<&str>, 
 #[allow(clippy::too_many_arguments)]
 pub fn whole_in(s: &mut Session, account: &Account, store: &Store, folder: &str, validity: u32, uid: u32, key: &str, fresh: bool) -> Result<Vec<u8>, String> {
     if !fresh && let Some(raw) = kept_body(account, store, s.reach(), key) {
-        heal_summary_from_raw(account, store, s.reach(), folder, validity, uid, key, &raw);
+        heal_summary_from_raw(account, store, s.reach(), folder, validity, uid, key, &raw, false);
         return Ok(raw);
     }
     open_as_read(s, store, &account.id(), folder, validity, true)?;
     let raw = s.whole(uid)?;
-    // (Kept only while the account's mail is kept as this server's.)
-    if let Ok(_held) = store.lock_at(&account.id(), s.reach()) {
-        let _ = store.save_body(&account.id(), key, &raw);
-    }
-    heal_summary_from_raw(account, store, s.reach(), folder, validity, uid, key, &raw);
+    heal_summary_from_raw(account, store, s.reach(), folder, validity, uid, key, &raw, true);
     Ok(raw)
 }
 
@@ -765,7 +774,7 @@ pub fn search_in(s: &mut Session, account: &Account, store: &Store, criteria: &s
     let folders = store.folders(&id);
     let mut out = Vec::new();
     for f in folders.iter().filter(|f| if within.is_empty() { matches!(f.role, Role::Inbox | Role::All | Role::Archive | Role::Sent) } else { within.contains(&f.name) }) {
-        let Ok(opened) = s.open_box(&f.name, true) else { continue };
+        let opened = s.open_box(&f.name, true)?;
         if opened.validity == 0 {
             continue;
         }
@@ -837,12 +846,7 @@ pub fn append_in(s: &mut Session, account: &Account, store: &Store, role: Role, 
         match server_filed(s, account, &folder, &mid) {
             Filed::No => {}
             Filed::Yes => return Ok(None),
-            // (Sent couldn't be looked in: a copy put there might be its
-            // second, so none is. Said in the log.)
-            Filed::Unknown(e) => {
-                tracing::warn!("mail: couldn’t look in {} for what was sent ({e}); no copy put there", account.address);
-                return Ok(None);
-            }
+            Filed::Unknown(e) => return Err(e),
         }
     }
     let mut put = s.append(&folder, flags, raw)?;
@@ -916,35 +920,28 @@ pub fn append_in(s: &mut Session, account: &Account, store: &Store, role: Role, 
 /// connection shut from another thread ([`Session::stopper`]), and then
 /// the copy is put there. Blocking.
 fn server_filed(s: &mut Session, account: &Account, sent: &str, mid: &str) -> Filed {
-    match sent_copy(account) {
-        crate::SentCopy::Append => Filed::No,
-        crate::SentCopy::ServerKeeps => Filed::Yes,
-        crate::SentCopy::Detect => {
-            if mid.is_empty() {
-                return Filed::No;
-            }
-            let wanted = format!("HEADER Message-ID {}", crate::quoted(&format!("<{mid}>")));
-            let look = |s: &mut Session| -> Result<bool, String> {
-                s.open_box(sent, true)?;
-                Ok(!s.search(&wanted)?.is_empty())
-            };
-            let until = Instant::now() + FILED_WITHIN;
-            loop {
-                match look(s) {
-                    Ok(true) => return Filed::Yes,
-                    Ok(false) => {}
-                    Err(e) => return Filed::Unknown(e),
-                }
-                // (Time up, or the connection gone: one last look, for a
-                // copy filed while the wait began.)
-                if !matches!(s.wait(until), Ok(true)) {
-                    return match look(s) {
-                        Ok(true) => Filed::Yes,
-                        Ok(false) => Filed::No,
-                        Err(e) => Filed::Unknown(e),
-                    };
-                }
-            }
+    let how = sent_copy(account);
+    if how == crate::SentCopy::ServerKeeps {
+        return Filed::Yes;
+    }
+    if mid.is_empty() {
+        return Filed::No;
+    }
+    let wanted = format!("HEADER Message-ID {}", crate::quoted(&format!("<{mid}>")));
+    let look = |s: &mut Session| -> Result<bool, String> {
+        s.open_box(sent, true)?;
+        Ok(!s.search(&wanted)?.is_empty())
+    };
+    let until = Instant::now() + FILED_WITHIN;
+    // Fastmail needs Olo to file the message. A retry after a lost
+    // APPEND response still has to check for the copy already there.
+    let mut last = how == crate::SentCopy::Append;
+    loop {
+        match look(s) {
+            Ok(true) => return Filed::Yes,
+            Ok(false) if last => return Filed::No,
+            Ok(false) => last = !matches!(s.wait(until), Ok(true)),
+            Err(e) => return Filed::Unknown(e),
         }
     }
 }
@@ -1230,7 +1227,7 @@ pub enum Job {
 /// An account's connection for what's asked of it now, on a thread of
 /// its own ("mail-work"), one job at a time.
 pub struct Worker {
-    tx: mpsc::Sender<Job>,
+    tx: Mutex<Option<mpsc::Sender<Job>>>,
     stop: Arc<Stop>,
 }
 
@@ -1244,17 +1241,29 @@ impl Worker {
         let stop = Stop::new();
         let st = stop.clone();
         let _ = std::thread::Builder::new().name("mail-work".into()).spawn(move || work(&account, &store, reach, &st, rx));
-        Worker { tx, stop }
+        Worker { tx: Mutex::new(Some(tx)), stop }
     }
 
     pub fn ask(&self, job: Job) {
-        if let Err(mpsc::SendError(job)) = self.tx.send(job) {
-            cancel(job);
-        }
+        let tx = self.tx.lock().unwrap_or_else(|e| e.into_inner());
+        let unsent = match tx.as_ref() {
+            Some(tx) => match tx.send(job) {
+                Ok(()) => return,
+                Err(mpsc::SendError(job)) => job,
+            },
+            None => job,
+        };
+        drop(tx);
+        cancel(unsent);
     }
 
     pub fn stop(&self) {
+        // Close the queue before the worker drains it. A request sent
+        // between its last receive and exit used to lose its callback.
+        let mut tx = self.tx.lock().unwrap_or_else(|e| e.into_inner());
         self.stop.stopped.store(true, Ordering::SeqCst);
+        tx.take();
+        drop(tx);
         self.stop.shut();
     }
 }
@@ -1297,7 +1306,8 @@ fn still<T>(account: &Account, bound: &Option<String>, r: Result<T, String>) -> 
 fn work(account: &Account, store: &Store, bound: Option<String>, stop: &Stop, rx: mpsc::Receiver<Job>) {
     let mut session: Option<Session> = None;
     let never = AtomicBool::new(false);
-    while let Ok(job) = rx.recv() {
+    let mut next = None;
+    while let Some(job) = next.take().or_else(|| rx.recv().ok()) {
         if stop.stopped() {
             cancel(job);
             for left in rx.try_iter() {
@@ -1367,7 +1377,7 @@ fn work(account: &Account, store: &Store, bound: Option<String>, stop: &Stop, rx
                 // fresh, read past it, not let go of first: offline, it
                 // was lost: Neon's review; the new read writes over it.)
                 if !fresh && let Some(raw) = kept_body(account, store, bound.as_deref(), &key) {
-                    heal_summary_from_raw(account, store, bound.as_deref(), &folder, validity, uid, &key, &raw);
+                    heal_summary_from_raw(account, store, bound.as_deref(), &folder, validity, uid, &key, &raw, false);
                     reply(still(account, &bound, Ok(raw)));
                     continue;
                 }
@@ -1375,10 +1385,37 @@ fn work(account: &Account, store: &Store, bound: Option<String>, stop: &Stop, rx
                 let r = run(&mut session, false, &mut |s| whole_in(s, account, store, &folder, validity, uid, &key, fresh).map(|raw| got = Some(raw)));
                 reply(still(account, &bound, r.and_then(|()| got.ok_or_else(|| "nothing came".to_owned()))));
             }
-            Job::Act { act, reply } => {
+            Job::Act { mut act, mut reply } => {
+                // A busy account can have several clicks on the same
+                // star waiting. Stop at the first different request,
+                // including a read that must see the intervening state.
+                let mut earlier = Vec::new();
+                if account.provider == crate::Provider::Fastmail
+                    && let Act::Flag { folder, validity, uids, flag, on } = &mut act
+                    && matches!(flag.as_str(), "\\Seen" | "\\Flagged")
+                {
+                    while let Ok(queued) = rx.try_recv() {
+                        match queued {
+                            Job::Act { act: Act::Flag { folder: f, validity: v, uids: ids, flag: name, on: last }, reply: answer }
+                                if *folder == f && *validity == v && *uids == ids && *flag == name =>
+                            {
+                                *on = last;
+                                earlier.push(std::mem::replace(&mut reply, answer));
+                            }
+                            other => {
+                                next = Some(other);
+                                break;
+                            }
+                        }
+                    }
+                }
                 let mut got = None;
                 let r = run(&mut session, true, &mut |s| act_in(s, account, store, &act).map(|d| got = Some(d)));
-                reply(still(account, &bound, r.map(|()| got.unwrap_or_default())));
+                let result = still(account, &bound, r.map(|()| got.unwrap_or_default()));
+                for answer in earlier {
+                    answer(result.clone());
+                }
+                reply(result);
             }
             Job::Search { criteria, most, within, reply } => {
                 let mut got = None;
@@ -1429,7 +1466,7 @@ mod tests {
 
         let raw = b"From: <a@example.com>\r\nSubject: Should not heal\r\nMessage-ID: <z@example.com>\r\n\r\nBody.\r\n";
         let key = key_of(&fid, "", "INBOX", 0, 1);
-        heal_summary_from_raw(&account, &store, None, "INBOX", 0, 1, &key, raw);
+        heal_summary_from_raw(&account, &store, None, "INBOX", 0, 1, &key, raw, false);
 
         assert_eq!(store.summaries(&fid, "INBOX"), [before]);
     }
@@ -1450,7 +1487,7 @@ mod tests {
         let raw = b"From: <a@example.com>\r\nSubject: First copy\r\nMessage-ID: <dup@example.com>\r\n\r\nHello.\r\n";
         store.save_body(&fid, &old_key, raw).unwrap();
 
-        heal_summary_from_raw(&account, &store, None, "INBOX", 1, 1, &old_key, raw);
+        heal_summary_from_raw(&account, &store, None, "INBOX", 1, 1, &old_key, raw, false);
 
         let summaries = store.summaries(&fid, "INBOX");
         let healed = summaries.iter().find(|s| s.uid == 1).unwrap();

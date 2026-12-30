@@ -22,7 +22,7 @@ const RECORD: &str = "Couldn’t start the recorder.";
 const MAX_PIXELS: u64 = 40 * 1024 * 1024;
 
 fn running(closed: &AtomicBool) -> Result<()> {
-    if closed.load(Ordering::Acquire) { Err("Cancelled") } else { Ok(()) }
+    if closed.load(Ordering::Acquire) { Err("Canceled") } else { Ok(()) }
 }
 
 fn connect() -> Result<Client> {
@@ -110,7 +110,6 @@ impl Picture {
 
 pub(super) fn take(surface: u32, settings: Settings, closed: &AtomicBool) -> Result<Arc<Picture>> {
     running(closed)?;
-    saved::put_away();
     let dir = tempfile::Builder::new().prefix("otalk-shot-").permissions(Permissions::from_mode(0o700)).tempdir_in(olo_protocol::runtime_dir()).map_err(|_| CAPTURE)?;
     let path = dir.path().join("picture.png");
     aside(surface, closed, |client, list| {
@@ -269,7 +268,7 @@ impl Recorder {
         let pid = i32::try_from(shown.pid).map_err(|_| ())?;
         let exe = std::fs::read_link(format!("/proc/{pid}/exe")).map_err(|_| ())?;
         if !matches!(exe.file_name().and_then(|s| s.to_str()), Some("olo-screenshot" | "olo-screenshot (deleted)"))
-            || !recording::has_lock_open(pid)
+            || !recording::has_lock_open(pid).map_err(|_| ())?
             || !same_recording(&shown, olo_protocol::recording::going().as_ref())
             || !process.has_its_number().unwrap_or(false)
         {

@@ -484,8 +484,47 @@ impl View for MainWindow {
             );
         }
         if let Some((text, error)) = self.note.clone() {
-            body = body.child(StringView::new(text).wrap(true).color(if error { style::c(p.failure) } else { style::disabled_text(&p) }));
+            body = body.child(StringView::new(text).wrap(true).color(if error { style::failure_ink(&p, p.panel_background) } else { style::disabled_text(&p) }));
         }
         div().size_full().flex().flex_col().child(bar).child(body)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use olo_kit::lint;
+
+    #[test]
+    fn the_backup_actions_follow_the_selection_in_german() {
+        let dir = tempfile::tempdir().unwrap();
+        if lint::own_program_with(std::thread::current().name().unwrap(), |child| {
+            child.env_clear().env("HOME", dir.path()).env("OLO_DISKBACKUP_DIR", dir.path()).env("XDG_RUNTIME_DIR", dir.path()).env("OLO_LANGUAGE", "de");
+            let package = std::env::var_os("CARGO_MANIFEST_DIR").unwrap_or_else(|| env!("CARGO_MANIFEST_DIR").into());
+            child.env("OLO_DATA", std::path::Path::new(&package).join("../../data"));
+        })
+        .is_some()
+        {
+            return;
+        }
+        olo_kit::words::set("de");
+        let mut lint = lint::Lint::new();
+        for (selected, validate, delete) in [(1, "Prüfen", "Löschen …"), (2, "2 prüfen", "2 Sicherungen löschen …")] {
+            let nodes = lint.tree_after(
+                &crate::app::main_options(),
+                |cx| {
+                    let settings = Settings { target: Target::Folder { path: "~/Backups".into() }, key_in_passwords: true, ..Default::default() };
+                    MainWindow::for_lint(settings, State::default(), cx)
+                },
+                move |w, cx| {
+                    w.tab = 2;
+                    w.snapshots = Some(Ok(["a", "b"].into_iter().map(|id| SnapshotInfo { id: id.into(), ..Default::default() }).collect()));
+                    w.list.state_mut().selected.extend(0..selected);
+                    cx.invalidate();
+                },
+            );
+            let buttons: Vec<_> = nodes.iter().filter(|node| node.role == "Button").filter_map(|node| node.name.as_deref()).collect();
+            assert!(buttons.contains(&validate) && buttons.contains(&delete), "{buttons:?}");
+        }
     }
 }

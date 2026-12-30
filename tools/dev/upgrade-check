@@ -45,6 +45,7 @@ DESKTOP_ID = "OLO_TEST_DESKTOP_ID"
 HANG_GUARD = 75
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+PATHS = runpy.run_path(os.path.join(REPO, "tools/dev/tsession-paths"))
 # (As tsession finds the build it runs.)
 BUILD = runpy.run_path(os.path.join(REPO, "tools/dev/dev-build"))["bin_dir"]()
 TS = ["env", "-u", "WAYLAND_DISPLAY", sys.executable, os.path.join(REPO, "tools/dev/tsession")]
@@ -141,7 +142,7 @@ def nudge(identity, programs, pids):
         try:
             # Pin the process before checking its desktop. If the PID is
             # reused, the handle still refers to the process that exited.
-            with os.fdopen(os.pidfd_open(int(pid)), "rb") as handle:
+            with os.fdopen(PATHS["pidfd_open"](int(pid)), "rb") as handle:
                 exe = os.readlink(f"/proc/{pid}/exe").removesuffix(" (deleted)")
                 if exe not in programs:
                     continue
@@ -179,7 +180,7 @@ if sys.stdin.readline():
         record = Path(folder) / "desks" / "test" / "env.json"
         record.parent.mkdir(parents=True)
         env = {"WAYLAND_DISPLAY": "wayland-1", "XDG_CONFIG_HOME": folder, DESKTOP_ID: "Sam's test = 1"}
-        env.update(HOME=folder, XDG_STATE_HOME=folder, XDG_DATA_HOME=folder, XDG_CACHE_HOME=folder,
+        env.update(HOME=folder, XDG_RUNTIME_DIR=folder, XDG_STATE_HOME=folder, XDG_DATA_HOME=folder, XDG_CACHE_HOME=folder,
                    OLO_ARMADA_STATE_DIR=folder, OLO_ARMADA_SOCK=folder + "/d.sock", OLO_ARMADA_POOL_SOCK="",
                    OLO_POOL_PORT="0", OLO_POOL_PROXY_PORT="0")
         record.write_text(json.dumps(env))
@@ -195,7 +196,7 @@ if sys.stdin.readline():
         nudge(desktop_id("test"), {os.path.realpath(sys.executable)}, [str(p.pid) for p in clients])
         replies = [p.communicate("\n", timeout=HANG_GUARD)[0].strip() for p in clients]
         if replies != ["nudged", "quiet"]:
-            sys.exit(f"upgrade-check: wrong clients signalled {replies}")
+            sys.exit(f"upgrade-check: wrong clients signaled {replies}")
         print("upgrade-check: only the client of the selected desktop received SIGURG")
 
 
@@ -249,4 +250,5 @@ def main():
     sys.exit(1 if bad else 0)
 
 
-main()
+if __name__ == "__main__":
+    main()

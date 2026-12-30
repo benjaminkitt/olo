@@ -10,6 +10,7 @@
 //! the display thread, which shows it. A burst of messages is one
 //! flush.
 
+use smallvec::SmallVec;
 use std::{
     collections::HashMap,
     sync::Arc,
@@ -163,6 +164,8 @@ pub(crate) struct WindowCore {
     pub(crate) motion: Arc<Vec<MotionRegion>>,
     pub(crate) all_motion: bool,
     pub(crate) scrollers: FxHashMap<u64, NodeId>,
+    /// What's raised, in painting order, as last listed.
+    pub(crate) raised: Vec<NodeId>,
     pub(crate) watchers: Vec<(u64, u8, NodeId)>,
     /// Scrollers that moved (and which ways), whose listeners and watchers haven't heard.
     pub(crate) scroll_changed: Vec<(u64, u8)>,
@@ -281,6 +284,8 @@ pub(crate) struct WindowCore {
     /// What had the keyboard as it was taken out of the tree (by its
     /// focus handle): made again in the same pass, it has it still.
     pub(crate) lost_focus: Option<u64>,
+    /// The reused node that had focus, and the handle to follow.
+    pub(crate) moved_focus: Option<(NodeId, u64)>,
     /// An element to be given it once it's shown, if nothing has it
     /// then.
     pub(crate) fallback_focus: Option<u64>,
@@ -374,9 +379,9 @@ struct Listing {
     motion: Vec<MotionRegion>,
     scrollers: FxHashMap<u64, NodeId>,
     watchers: Vec<(u64, u8, NodeId)>,
-    /// What's raised (`InteractiveElement::raised`), found on the way and
-    /// listed after everything else; None while they're being listed.
-    raised: Option<Vec<(NodeId, u32)>>,
+    /// A raised pane can itself contain a raised list. Visit each
+    /// level in drawing order, including lists discovered along the way.
+    raised: SmallVec<[(NodeId, u32); 4]>,
 }
 
 /// No clip at all, in device pixels.
@@ -791,6 +796,7 @@ impl WindowCore {
             items: Vec::new(),
             items_stale: true,
             layers: Vec::new(),
+            raised: Vec::new(),
             wheel: Vec::new(),
             motion: Arc::default(),
             all_motion: false,
@@ -841,6 +847,7 @@ impl WindowCore {
             pending_focus: None,
             pending_focus_handle: None,
             lost_focus: None,
+            moved_focus: None,
             fallback_focus: None,
             text_input_told: None,
             window_listeners: Vec::new(),
@@ -943,6 +950,10 @@ impl WindowCore {
         // (Dropping the view drops the children it owned: they end at
         // the next flush.)
         drop(slot);
+    }
+
+    fn node_for_focus(&self, handle: u64) -> Option<NodeId> {
+        self.nodes.iter().find(|(id, n)| n.inter.as_ref().is_some_and(|i| i.focus_handle == Some(handle) && !i.disabled) && self.is_attached(*id)).map(|(id, _)| id)
     }
 
     /// The first node under `id` (or it) that can have the keyboard, among
@@ -1093,17 +1104,20 @@ impl WindowCore {
             }
         }
         if self.nodes[id].scroll.is_some() {
-            // (What it holds is under it, wherever it's scrolled to.)
-            reach = bounds;
             self.measure_scroll(id);
         }
-        self.nodes[id].reach = reach;
-        reach
+        // The parent can only show what passes through this node's clip.
+        // An invisible page still takes up its space in layout.
+        let node = &mut self.nodes[id];
+        if node.scroll.is_some() || node.style.overflow.x != crate::Overflow::Visible || node.style.overflow.y != crate::Overflow::Visible {
+            reach = bounds;
+        }
+        node.reach = reach;
+        if node.style.visibility == crate::Visibility::Hidden { Bounds::default() } else { reach }
     }
 
-    /// How far a scroller goes, from what it holds as just laid out
-    /// (GPUI's sum: its children's extent and its padding, less its own
-    /// size); kept within that if it shrank.
+    /// Count visible content that extends past its row or column, while
+    /// keeping the row's own bounds for scrolling to an item.
     fn measure_scroll(&mut self, id: NodeId) {
         let node = &self.nodes[id];
         let Some(handle) = node.scroll.clone() else { return };
@@ -1113,12 +1127,14 @@ impl WindowCore {
         let (mut low, mut high) = (point(Pixels::MAX, Pixels::MAX), Point::default());
         for child in &node.children {
             let Some(child) = self.nodes.get(*child) else { continue };
-            low = low.min(&child.bounds.origin);
-            high = high.max(&child.bounds.bottom_right());
+            if child.style.visibility == crate::Visibility::Visible {
+                low = low.min(&child.bounds.origin);
+                high = high.max(&child.reach.bottom_right());
+            }
             children.push(Bounds { origin: child.bounds.origin - bounds.origin, size: child.bounds.size });
         }
         drop(children);
-        let content: Size<Pixels> = if node.children.is_empty() { bounds.size } else { size(high.x - low.x, high.y - low.y) };
+        let content: Size<Pixels> = if low.x == Pixels::MAX { bounds.size } else { size(high.x - low.x, high.y - low.y) };
         let padding = node.style.padding.to_pixels(bounds.size.into(), self.gfx.rem_size);
         let round = |v: Pixels| px((v.0 * 100.0).round() / 100.0).max(px(0.));
         let mut max = size(round(content.width + padding.left + padding.right - bounds.size.width), round(content.height + padding.top + padding.bottom - bounds.size.height));
@@ -1179,28 +1195,80 @@ impl WindowCore {
             motion: Vec::new(),
             scrollers: std::mem::take(&mut self.scrollers),
             watchers: std::mem::take(&mut self.watchers),
-            raised: Some(Vec::new()),
+            raised: SmallVec::new(),
         };
         listing.items.clear();
         listing.layers.clear();
         listing.wheel.clear();
         listing.scrollers.clear();
         listing.watchers.clear();
-        listing.layers.push(Layer { id: 0, rows: None, parent: 0, viewport: window, max: Size::default(), view: self.size, axes: (false, false), at: Default::default(), set: false });
+        listing.layers.push(Layer {
+            id: 0,
+            rows: None,
+            parent: 0,
+            viewport: window,
+            max: Size::default(),
+            view: self.size,
+            axes: (false, false),
+            at: Default::default(),
+            set: false,
+            raised: false,
+            raised_child: 0,
+        });
         // (What the listing doesn't reach, held by something hidden or
         // cut away whole, is in no place in it: a place kept from the
         // list before was another node's in this one, and its next
         // drawing went there. Full screen, the Viewer's hidden menu bar
         // took its video's place.)
+        self.raised.clear();
         for (_, node) in self.nodes.iter_mut() {
             node.slots = [UNLISTED; 2];
+            node.has_raised = false;
+            if node.inter.as_ref().is_some_and(|i| i.raised)
+                && let Some(parent) = node.parent
+            {
+                self.raised.push(parent);
+            }
+        }
+        // Only branches leading to a raised element need to be
+        // visited through an empty clip. Hidden pages still stay hidden.
+        for id in self.raised.drain(..) {
+            let mut parent = Some(id);
+            while let Some(id) = parent {
+                let Some(node) = self.nodes.get_mut(id) else { break };
+                if node.has_raised {
+                    break;
+                }
+                node.has_raised = true;
+                parent = node.parent;
+            }
         }
         if let Some(root) = self.root {
             let sides = Some((window.left(), window.right()));
             self.collect(root, window, 0, sides, &mut listing);
-            // What's raised, over the rest, cut by the window alone.
-            for (id, layer) in listing.raised.take().unwrap_or_default() {
-                self.collect(id, window, layer, if layer == 0 { sides } else { None }, &mut listing);
+            // What's raised, over the rest, cut by the window alone: in
+            // something that scrolls, in a layer that moves with it.
+            while let Some(&(id, layer)) = listing.raised.get(self.raised.len()) {
+                self.raised.push(id);
+                if layer == 0 {
+                    self.collect(id, window, 0, sides, &mut listing);
+                    continue;
+                }
+                let index = listing.layers.len() as u32;
+                listing.layers.push(Layer {
+                    id: 0,
+                    rows: None,
+                    parent: layer,
+                    viewport: window,
+                    max: Size::default(),
+                    view: self.size,
+                    axes: (false, false),
+                    at: Default::default(),
+                    set: false,
+                    raised: true,
+                    raised_child: 0,
+                });
+                self.collect(id, EVERYWHERE, index, None, &mut listing);
             }
         }
         let Listing { items, layers, wheel, motion, scrollers, watchers, .. } = listing;
@@ -1211,7 +1279,7 @@ impl WindowCore {
             self.motion = Arc::new(motion);
         }
         let nodes = &self.nodes;
-        self.all_motion = self.window_listeners.iter().any(|id| nodes.get(*id).and_then(|n| n.inter.as_ref()).is_some_and(|i| i.all_motion));
+        self.all_motion = self.window_listeners.iter().any(|id| nodes.get(*id).and_then(|n| n.inter.as_ref()).is_some_and(|i| i.all_motion) && self.is_shown(*id));
         self.items_stale = false;
     }
 
@@ -1226,10 +1294,8 @@ impl WindowCore {
             return;
         }
         node.slots = [u32::MAX; 2];
-        if node.inter.as_ref().is_some_and(|i| i.raised)
-            && let Some(raised) = out.raised.as_mut()
-        {
-            raised.push((id, layer));
+        if node.inter.as_ref().is_some_and(|i| i.raised) && self.raised.last() != Some(&id) {
+            out.raised.push((id, layer));
             return;
         }
         if let Some(inter) = &node.inter {
@@ -1289,6 +1355,7 @@ impl WindowCore {
         }
         let count = node.children.len();
         if count > 0 {
+            let has_raised = node.has_raised;
             let (inner, sides) = match node.style.overflow_mask(node.bounds, rem, scale) {
                 Some(mask) => {
                     let mask = mask.scale(scale).bounds;
@@ -1300,12 +1367,24 @@ impl WindowCore {
             // listed where it's laid out, all of it, and the stage shows
             // it from wherever it's scrolled to.
             let (inner, within, sides) = match &node.scroll {
-                Some(handle) if !inner.is_empty() => {
+                Some(handle) if has_raised || !inner.is_empty() => {
                     let index = out.layers.len() as u32;
                     let scrolls = (node.style.overflow.x == crate::Overflow::Scroll, node.style.overflow.y == crate::Overflow::Scroll);
                     let (at, set) = ((handle.offset(), handle.0.epoch.get()), handle.0.set.take());
                     let rows = handle.0.rows.borrow().clone();
-                    out.layers.push(Layer { id: handle.id(), rows, parent: layer, viewport: inner, max: handle.max_offset(), view: node.bounds.size, axes: scrolls, at, set });
+                    out.layers.push(Layer {
+                        id: handle.id(),
+                        rows,
+                        parent: layer,
+                        viewport: inner,
+                        max: handle.max_offset(),
+                        view: node.bounds.size,
+                        axes: scrolls,
+                        at,
+                        set,
+                        raised: false,
+                        raised_child: 0,
+                    });
                     out.wheel.push(WheelRegion { layer, rect: inner, kind: WheelKind::Scroller(index) });
                     out.scrollers.insert(handle.id(), id);
                     // (Scrolled across, what its sides cut changes as it
@@ -1316,7 +1395,7 @@ impl WindowCore {
                 }
                 _ => (inner, layer, sides),
             };
-            if !inner.is_empty() {
+            if has_raised || !inner.is_empty() {
                 for i in 0..count {
                     let child = self.nodes[id].children[i];
                     self.collect(child, inner, within, sides, out);
@@ -1365,6 +1444,7 @@ impl WindowCore {
         if scope.skips(node) {
             return;
         }
+        let clip = self.clip_at(node, clip);
         // (`agent_sources` walks as this does: keep the two in step.)
         let shown = |b: Bounds<Pixels>| Bounds { origin: b.origin + shift, size: b.size };
         // What it is itself, if it says.
@@ -1375,6 +1455,7 @@ impl WindowCore {
                 role: agent.role,
                 name: agent.name.clone(),
                 value: agent.value.clone(),
+                detail: None,
                 bounds: inset_across(shown(node.bounds), agent.inset),
                 enabled: !inter.disabled,
                 clickable: !inter.disabled && agent.clickable.unwrap_or(!inter.click.is_empty() || !inter.mouse_down.is_empty()),
@@ -1406,8 +1487,15 @@ impl WindowCore {
             Some(handle) => shift + handle.drawn_offset(self.gfx.scale_factor),
             None => shift,
         };
+        let first = out.len();
         for child in &node.children {
             self.agent_nodes(scope, *child, inner, shift, out);
+        }
+        if let Some(label) = node.inter.as_ref().and_then(|i| i.field_label.as_ref())
+            && let Some(field) = out[first..].iter_mut().find(|n| matches!(n.role, "TextInput" | "PasswordInput" | "MultilineTextInput"))
+            && field.name.as_ref().is_none_or(|name| name.trim().is_empty())
+        {
+            field.name = Some(label.clone());
         }
     }
 
@@ -1440,6 +1528,12 @@ impl WindowCore {
         self.pointer.since(self.mouse_from).unwrap_or(self.mouse)
     }
 
+    /// What can be seen where a node is, in the window: `clip`, what holds
+    /// it leaves, or the whole window for what's raised.
+    fn clip_at(&self, node: &crate::tree::Node, clip: Bounds<Pixels>) -> Bounds<Pixels> {
+        if node.inter.as_ref().is_some_and(|i| i.raised) { Bounds { origin: Point::default(), size: self.size } } else { clip }
+    }
+
     /// The texts that don't show in full under a node, where what
     /// shows of each is in the window: `clip` is what can be seen there.
     fn cut_texts(&self, scope: TreeScope, id: NodeId, clip: Bounds<Pixels>, shift: Point<Pixels>, out: &mut Vec<(Bounds<Pixels>, SharedString)>) {
@@ -1447,6 +1541,7 @@ impl WindowCore {
         if scope.skips(node) {
             return;
         }
+        let clip = self.clip_at(node, clip);
         if let Some(notes) = &node.notes {
             let moved = point(node.bounds.origin.x - node.painted_at.x, node.bounds.origin.y - node.painted_at.y) + shift;
             for (b, full, if_cut) in &notes.cuts {
@@ -1571,10 +1666,12 @@ impl<'a> WindowCx<'a> {
                 if matches!(input, I::MouseMove(_) | I::PointerArrived(_) | I::MouseDown(_) | I::MouseUp(_) | I::MouseExited(_) | I::ScrollWheel(_) | I::Pinch(_) | I::FileDrop(_)) {
                     self.core.mouse_from = number;
                 }
-                // A popup can have the keyboard before its first draw
-                // installs the listeners. Keep presses and releases in
-                // order, including when the window still awaits a size.
-                let before_draw = self.core.commits == 0 && matches!(input, I::KeyDown(_) | I::KeyUp(_) | I::ModifiersChanged(_));
+                // A popup or a field opened by the previous click can
+                // have the keyboard before its first draw installs the
+                // listeners. Keep presses and releases in order without
+                // drawing again for a field that stays disabled.
+                let waiting = (self.core.pending_focus.is_some() || self.core.pending_focus_handle.is_some()) && (self.core.needs_commit || !self.core.dirty_views.is_empty());
+                let before_draw = (self.core.commits == 0 || waiting) && matches!(input, I::KeyDown(_) | I::KeyUp(_) | I::ModifiersChanged(_) | I::CancelPendingKey);
                 let dispatch = move |cx: &mut WindowCx| {
                     if !cx.core.closed {
                         crate::platform::taking_input(command);
@@ -1953,9 +2050,11 @@ impl<'a> WindowCx<'a> {
                 let Some(slot) = self.core.views.get_mut(view) else { continue };
                 slot.dirty = false;
                 let Some(root) = slot.root else { continue };
-                if !self.core.is_attached(root) {
+                let attached = self.core.is_attached(root);
+                self.core.views[view].missed = !attached;
+                if !attached {
                     // (Not shown now: it says what it shows when it's
-                    // placed again, `place_view`.)
+                    // placed again, or what it's in is, `place_view`.)
                     continue;
                 }
                 let Some(mut boxed) = self.core.views[view].view.take() else { continue };
@@ -2038,11 +2137,24 @@ impl<'a> WindowCx<'a> {
             // and dropped when it wasn't there yet, Rescue's terminal had
             // the keyboard on some starts and not on others.)
             if let Some(handle) = self.core.pending_focus_handle
-                && let Some(node) =
-                    self.core.nodes.iter().find(|(id, n)| n.inter.as_ref().is_some_and(|i| i.focus_handle == Some(handle) && !i.disabled) && self.core.is_attached(*id)).map(|(id, _)| id)
+                && let Some(node) = self.core.node_for_focus(handle)
             {
                 self.core.pending_focus_handle = None;
                 self.focus_node(Some(node));
+            }
+            // The list can move when a banner takes its old place.
+            // Follow the list unless something else asked for focus.
+            // A row that creates a fresh handle on each draw keeps focus.
+            if let Some((place, handle)) = self.core.moved_focus.take()
+                && self.core.focus.is_none_or(|at| at == place)
+            {
+                let made = self.core.node_for_focus(handle);
+                let renewed = self.core.nodes.get(place).is_some_and(|n| n.inter.as_ref().is_some_and(|i| i.focus_handle.is_some()));
+                if made.is_some() || !renewed {
+                    let waiting = (self.core.pending_focus, self.core.pending_focus_handle);
+                    self.focus_node(made);
+                    (self.core.pending_focus, self.core.pending_focus_handle) = waiting;
+                }
             }
             // (What had the keyboard, made again in this pass in another
             // place among what holds it, has it still: by its focus handle,
@@ -2052,8 +2164,7 @@ impl<'a> WindowCx<'a> {
             // check, 2026-12-08. Gone for good, nothing has it, as before.)
             if let Some(handle) = self.core.lost_focus.take()
                 && self.core.focus.is_none()
-                && let Some(node) =
-                    self.core.nodes.iter().find(|(id, n)| n.inter.as_ref().is_some_and(|i| i.focus_handle == Some(handle) && !i.disabled) && self.core.is_attached(*id)).map(|(id, _)| id)
+                && let Some(node) = self.core.node_for_focus(handle)
             {
                 // (Kept only until what was asked for the keyboard and isn't
                 // made yet is: that still takes it then.)
@@ -2069,8 +2180,7 @@ impl<'a> WindowCx<'a> {
             if self.core.focus.is_none()
                 && !waits_for_body
                 && let Some(handle) = self.core.fallback_focus
-                && let Some(node) =
-                    self.core.nodes.iter().find(|(id, n)| n.inter.as_ref().is_some_and(|i| i.focus_handle == Some(handle) && !i.disabled) && self.core.is_attached(*id)).map(|(id, _)| id)
+                && let Some(node) = self.core.node_for_focus(handle)
             {
                 let waiting = (self.core.pending_focus, self.core.pending_focus_handle);
                 self.focus_node(Some(node));
@@ -2186,6 +2296,9 @@ impl<'a> WindowCx<'a> {
         // or the wait is over.
         if let Some(until) = core.commit_held {
             if Instant::now() < until {
+                // Recording cleared the paint queue. When the hold ends,
+                // rebuild the list from those recordings.
+                core.items_stale |= !recorded.is_empty();
                 core.nothing_for_the_stage();
                 return;
             }
@@ -2252,7 +2365,7 @@ impl<'a> WindowCx<'a> {
                 }
                 let shift = core.shift_at(id);
                 let moved = crate::point(node.bounds.origin.x - node.painted_at.x + shift.x, node.bounds.origin.y - node.painted_at.y + shift.y);
-                externals.extend(notes.externals.iter().map(|(key, b)| (*key, Bounds { origin: crate::point(b.origin.x + moved.x, b.origin.y + moved.y), size: b.size })));
+                externals.extend(notes.externals.iter().map(|&picture| crate::ExternalPlacement { bounds: picture.bounds + moved, ..picture }));
                 core.with_externals.push(id);
             }
         }
@@ -2306,7 +2419,8 @@ impl<'a> WindowCx<'a> {
 
     /// Makes a view in this window; whoever keeps the [`Child`] owns it.
     pub fn new_view<T: View>(&mut self, build: impl FnOnce(&mut Cx<T>) -> T) -> Child<T> {
-        let id = self.core.views.insert(ViewSlot { view: None, root: None, dirty: false, reads_size: false, reads_active: false, subscribers: Vec::new(), timers: Vec::new(), wakes: None });
+        let id =
+            self.core.views.insert(ViewSlot { view: None, root: None, dirty: false, missed: false, reads_size: false, reads_active: false, subscribers: Vec::new(), timers: Vec::new(), wakes: None });
         let view = build(&mut Cx::new(self, id));
         if let Some(slot) = self.core.views.get_mut(id) {
             slot.view = Some(Box::new(view));
@@ -2417,7 +2531,7 @@ impl<'a> WindowCx<'a> {
     /// Gives the keyboard to the element a focus handle names (once
     /// it's shown, if it isn't yet).
     pub(crate) fn focus_handle(&mut self, handle: u64) {
-        let found = self.core.nodes.iter().find(|(id, n)| n.inter.as_ref().is_some_and(|i| i.focus_handle == Some(handle) && !i.disabled) && self.core.is_attached(*id)).map(|(id, _)| id);
+        let found = self.core.node_for_focus(handle);
         match found {
             Some(node) => self.focus_node(Some(node)),
             None => {
@@ -2478,7 +2592,7 @@ impl<'a> WindowCx<'a> {
     /// Whether the window has a default button now (Return, when what
     /// has the keyboard lets it go on, clicks it).
     pub fn has_default_button(&self) -> bool {
-        self.core.window_listeners.iter().any(|id| self.core.nodes.get(*id).and_then(|n| n.inter.as_ref()).is_some_and(|i| i.default_key && !i.disabled) && self.core.is_attached(*id))
+        self.core.focus.is_none_or(|id| !self.core.local_return(id)) && self.core.window_default_button().is_some()
     }
 
     /// The evdev key number during a Wayland key event. Use it for a
@@ -2486,6 +2600,12 @@ impl<'a> WindowCx<'a> {
     /// Input method commits and synthetic kit events have no hardware key.
     pub fn physical_keycode(&self) -> Option<u32> {
         self.core.input_key.map(|key| key.code)
+    }
+
+    /// Physical (Control, Shift) for this terminal command press and
+    /// its repeats. Older compositors supply only the translated key.
+    pub fn terminal_command_modifiers(&self) -> Option<(bool, bool)> {
+        self.core.input_key.and_then(|key| key.terminal_command)
     }
 
     /// Let either Alt key participate in text composition on this window.
@@ -2522,6 +2642,12 @@ impl<'a> WindowCx<'a> {
         if let Some(cancel) = self.core.key_cancel.take() {
             cancel(self);
         }
+    }
+
+    /// Tell the input method the focused field ended its composition.
+    /// The field keeps the keyboard for the next character.
+    pub fn stop_ime(&mut self) {
+        self.on_display(|window| window.stop_ime());
     }
 
     /// Tells the input method where the text being typed is (its caret,
@@ -3022,16 +3148,23 @@ impl<'a> WindowCx<'a> {
         });
     }
 
-    /// A click at `at` handed to a window with no display, as if the
-    /// person made it (the lint clicks each tab).
+    /// Clicks at `at` on a headless display. The window's looper replies
+    /// after the release. A subsequent query then follows any messages
+    /// the click handlers sent to the window.
     #[doc(hidden)]
-    pub fn headless_click(&self, at: Point<Pixels>) {
+    pub fn headless_click(&self, at: Point<Pixels>) -> std::sync::mpsc::Receiver<()> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let looper = self.looper.handle();
         self.on_display(move |window| {
             let (button, modifiers) = (crate::MouseButton::Left, crate::Modifiers::default());
             window.headless_input(crate::PlatformInput::MouseMove(crate::MouseMoveEvent { position: at, pressed_button: None, modifiers }));
             window.headless_input(crate::PlatformInput::MouseDown(crate::MouseDownEvent { button, position: at, modifiers, click_count: 1, first_mouse: false }));
             window.headless_input(crate::PlatformInput::MouseUp(crate::MouseUpEvent { button, position: at, modifiers, click_count: 1 }));
+            looper.post(move |_| {
+                let _ = tx.send(());
+            });
         });
+        rx
     }
 
     /// The pointer moved to `at` (with `button` and `modifiers` held) over a window with

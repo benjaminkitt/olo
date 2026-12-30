@@ -41,7 +41,7 @@ use olo_rex_panels::{
     host_panel::HostDo,
     move_panel::MoveDo,
     moving::Move,
-    records::{BackupRestoreDo, HostBackupRestorePage, HostPage, Managed},
+    records::{BackupRestoreDo, HostBackupRestorePage, HostPage, Managed, PageAction, RestoreTarget},
     repos_panel::ReposAsk,
     server_panel::ServerAsk,
     setup::Setup,
@@ -110,6 +110,9 @@ struct Live {
     account: Of<olo_rex_panels::account::Page>,
     carry: Of<olo_rex_panels::carry::Shown>,
     repos: Of<olo_rex_panels::repos_panel::Page>,
+    /// Add and Edit share one form. A Clone or an earlier Save cannot
+    /// dismiss it while it waits for this reply.
+    saving_repo: Option<(u64, olo_kit::Messenger<crate::rex_windows::RepoFormMsg>)>,
     setup: Of<Setup>,
     moving: Of<Move>,
     backup_restore: Of<HostBackupRestorePage>,
@@ -213,6 +216,19 @@ fn heard(epoch: u64, tell: Tell) {
         if live.epoch != epoch {
             return;
         }
+        if let Some((wanted, _)) = &live.saving_repo {
+            let answer = match &tell {
+                Tell::Done { id } if id == wanted => Some(None),
+                Tell::Failed { id, title, why } if id == wanted => Some(Some(why.as_ref().unwrap_or(title).clone())),
+                _ => None,
+            };
+            if let Some(problem) = answer
+                && let Some((id, form)) = live.saving_repo.take()
+            {
+                form.send(crate::rex_windows::RepoFormMsg::Answered(id, problem));
+                return;
+            }
+        }
         match tell {
             Tell::Hello { protocol, .. } => {
                 // (An app that has a host's own pages: asked for them now,
@@ -254,12 +270,32 @@ fn heard(epoch: u64, tell: Tell) {
             }
             Tell::Host(said) => live.host = Of::read(said),
             Tell::Server(said) => live.server = Of::read(said),
-            Tell::Account(said) => live.account = Of::read(said),
-            Tell::Carry(said) => live.carry = Of::read(said),
+            // Several hosts can reply on the same connection. An old
+            // reply must leave the requested page and its actions alone.
+            Tell::Account(said) => {
+                let page = Of::<olo_rex_panels::account::Page>::read(said);
+                if matches!(&page, Of::Said(p) if live.account_asked.as_ref() != Some(&p.shown.key)) {
+                    return;
+                }
+                live.account = page;
+            }
+            Tell::Carry(said) => {
+                let page = Of::<olo_rex_panels::carry::Shown>::read(said);
+                if matches!(&page, Of::Said(p) if live.carry_asked.as_ref() != Some(&p.key)) {
+                    return;
+                }
+                live.carry = page;
+            }
             Tell::Repos(said) => live.repos = Of::read(said),
             Tell::Setup(said) => live.setup = Of::read(said),
             Tell::Move(said) => live.moving = Of::read(said),
-            Tell::BackupRestore(said) => live.backup_restore = Of::read(said),
+            Tell::BackupRestore(said) => {
+                let page = Of::<HostBackupRestorePage>::read(said);
+                if matches!(&page, Of::Said(p) if live.backup_restore_asked.as_ref() != Some(&p.host_key)) {
+                    return;
+                }
+                live.backup_restore = page;
+            }
             Tell::Hosts(hosts) => live.hosts = Some(hosts),
             Tell::Ports(ports) => live.ports = Some(ports),
             Tell::Access(access) => live.access = Some(access),
@@ -301,6 +337,9 @@ fn gone(epoch: u64) {
         // running; a host's account and its agent settings are asked for
         // again of one that comes back. A move is the app's to show again:
         // its window closes with the server's.)
+        if let Some((id, form)) = live.saving_repo.take() {
+            form.send(crate::rex_windows::RepoFormMsg::Answered(id, Some(olo_kit::words::tr("Olo Rex Client isn’t running").into())));
+        }
         *live = Live {
             epoch: live.epoch,
             shows: std::mem::take(&mut live.shows),
@@ -667,14 +706,20 @@ pub fn show_carry(key: &str) {
     }
 }
 
+pub fn carry_selected(host: &str) -> bool {
+    matches!(&live().carry, Of::Said(shown) if shown.key == host)
+}
+
 /// What the agent settings' window asks, asked of the app.
-pub fn carry_ask(what: &CarryAsk) {
+pub fn carry_ask(host: &str, what: &CarryAsk) {
     {
         let mut live = live();
         if live.demo.is_some() {
             // (The made-up page: which tab and which preview show are
             // the things of it a click changes.)
-            if let Of::Said(shown) = &mut live.carry {
+            if let Of::Said(shown) = &mut live.carry
+                && shown.key == host
+            {
                 match what {
                     CarryAsk::Tab(tab) => shown.tab = *tab,
                     CarryAsk::SetPreviewResult(result) => shown.preview_result = *result,
@@ -684,7 +729,7 @@ pub fn carry_ask(what: &CarryAsk) {
             return;
         }
     }
-    if let Ok(what) = serde_json::to_value(what) {
+    if let Ok(what) = serde_json::to_value(PageAction { target: host, action: what }) {
         ask(Page::Carry, Do::Carry(what));
     }
 }
@@ -708,6 +753,27 @@ pub fn repos_ask(what: &ReposAsk) {
     if let Ok(what) = serde_json::to_value(what) {
         ask(Page::Repos, Do::Repos(what));
     }
+}
+
+/// Keep the form open until Rex accepts this exact list. The demo
+/// accepts its list immediately.
+pub fn save_repo(repos: Vec<olo_rex_client::repos::Repo>, form: olo_kit::Messenger<crate::rex_windows::RepoFormMsg>) -> Result<Option<u64>, String> {
+    let mut live = live();
+    if live.demo.is_some() {
+        if let Of::Said(page) = &mut live.repos {
+            page.repos = repos;
+            return Ok(None);
+        }
+        return Err(olo_kit::words::tr("Olo Rex Client isn’t running").into());
+    }
+    let list = serde_json::to_value(ReposAsk::Set(repos)).map_err(|_| olo_kit::words::tr("Couldn’t keep the repositories").to_owned())?;
+    live.next += 1;
+    let id = live.next;
+    if !live.client.as_ref().is_some_and(|client| client.say(&Ask::Do { id, what: Do::Repos(list) })) {
+        return Err(olo_kit::words::tr("Olo Rex Client isn’t running").into());
+    }
+    live.saving_repo = Some((id, form));
+    Ok(Some(id))
 }
 
 /// The host being added and set up, as the app last said it (nothing:
@@ -773,12 +839,18 @@ pub fn show_backup_restore(key: &str) {
     }
 }
 
+pub fn restore_selected(target: &RestoreTarget) -> bool {
+    matches!(&live().backup_restore, Of::Said(page) if &page.target() == target)
+}
+
 /// Send an action from Preferences' Host Restore window to Olo Rex Client.
-pub fn backup_restore_do(what: &BackupRestoreDo) {
+pub fn backup_restore_do(target: &RestoreTarget, what: &BackupRestoreDo) {
     {
         let mut live = live();
         if live.demo.is_some() {
-            if let Of::Said(page) = &mut live.backup_restore {
+            if let Of::Said(page) = &mut live.backup_restore
+                && &page.target() == target
+            {
                 match what {
                     BackupRestoreDo::SelectSnapshot { id } => {
                         page.selected_snapshot = Some(id.clone());
@@ -797,7 +869,7 @@ pub fn backup_restore_do(what: &BackupRestoreDo) {
             return;
         }
     }
-    if let Ok(what) = serde_json::to_value(what) {
+    if let Ok(what) = serde_json::to_value(PageAction { target, action: what }) {
         ask(Page::BackupRestore, Do::BackupRestore(what));
     }
 }
@@ -1379,7 +1451,323 @@ fn enrich_demo_backups(hosts: &mut HashMap<String, HostPage>, restore: &mut Opti
 }
 
 #[cfg(test)]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
+#[cfg(test)]
 mod tests {
+    #[test]
+    fn an_old_rex_host_reply_cannot_replace_the_requested_account() {
+        use super::*;
+        let mut profile = None;
+        if olo_kit::lint::own_program_with(std::thread::current().name().unwrap(), |cmd| {
+            let root = profile.insert(test_dir::new("rex-account-")).path();
+            cmd.env_clear().current_dir(root).env("OLO_HEADLESS", "1").env("OLO_PREFS_DEMO_REX", "ordinary");
+            for var in ["HOME", "TMPDIR", "XDG_STATE_HOME", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME"] {
+                cmd.env(var, root);
+            }
+            if let Some(path) = std::env::var_os("LD_LIBRARY_PATH") {
+                cmd.env("LD_LIBRARY_PATH", path);
+            }
+        })
+        .is_some()
+        {
+            return;
+        }
+        let windows = made_up_windows().unwrap();
+        let restore = live().demo_backup_restore.clone().unwrap();
+        // Simulate replies on one connection. No client or watcher is
+        // installed, and no window, socket or host operation is opened.
+        *live() = Live { epoch: 7, protocol: 4, windows: vec![Page::Account, Page::Carry, Page::BackupRestore], ..Live::default() };
+        let select = |host: &str| {
+            show_account(host);
+            show_carry(host);
+            show_backup_restore(host);
+        };
+        // Two saved connections can use the same display name.
+        let reply = |host: &str, name: &str| {
+            let mut a = windows.account["plain"].clone();
+            a.shown.key = host.into();
+            a.shown.name = name.into();
+            a.stands.name = name.into();
+            a.stands.address = format!("{host}@build.example");
+            let mut c = windows.carry["plain"].clone();
+            c.key = host.into();
+            c.name = name.into();
+            let mut r = restore.clone();
+            r.host_key = host.into();
+            r.host_name = name.into();
+            heard(7, Tell::Account(serde_json::to_value(a).unwrap()));
+            heard(7, Tell::Carry(serde_json::to_value(c).unwrap()));
+            heard(7, Tell::BackupRestore(serde_json::to_value(r).unwrap()));
+        };
+        let pages = || {
+            [
+                match account() {
+                    Of::Said(a) => a.shown.key,
+                    _ => String::new(),
+                },
+                match carry() {
+                    Of::Said(c) => c.key,
+                    _ => String::new(),
+                },
+                match backup_restore() {
+                    Of::Said(r) => r.host_key,
+                    _ => String::new(),
+                },
+            ]
+        };
+        select("alpha");
+        reply("alpha", "Build");
+        assert_eq!(pages(), ["alpha", "alpha", "alpha"]);
+        select("beta");
+        assert_eq!(pages(), ["", "", ""]);
+        reply("alpha", "Build");
+        let waiting = pages();
+        reply("beta", "Build");
+        assert_eq!(pages(), ["beta", "beta", "beta"]);
+        reply("alpha", "Build");
+        assert_eq!([waiting, pages()], [["", "", ""], ["beta", "beta", "beta"]], "Account, Agent Settings and Restore must still refer to the requested host");
+        reply("beta", "Updated");
+        assert!(matches!(account(), Of::Said(a) if a.shown.name == "Updated"));
+        assert!(matches!(carry(), Of::Said(c) if c.name == "Updated"));
+        assert!(matches!(backup_restore(), Of::Said(r) if r.host_name == "Updated"));
+    }
+
+    fn window_in_demo() -> Option<olo_kit::lint::Lint> {
+        let mut profile = None;
+        olo_kit::lint::own_program_with(std::thread::current().name().unwrap(), |cmd| {
+            let root = profile.insert(super::test_dir::new("rex-stale-")).path();
+            cmd.env_clear()
+                .current_dir(root)
+                .env("OLO_SOCKET", root.join("no-display"))
+                .env("OLO_PREFS_DEMO_REX", "ordinary")
+                .env("OLO_LANGUAGE", "en")
+                .env("OLO_DATA", std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data"));
+            for var in ["HOME", "TMPDIR", "XDG_STATE_HOME", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME"] {
+                cmd.env(var, root);
+            }
+        })
+        .is_none()
+        .then(|| {
+            let lint = olo_kit::lint::Lint::new();
+            crate::set_for_tests(crate::lint::fresh_prefs());
+            assert_eq!(super::live().demo, Some(true));
+            assert!(super::live().client.is_none());
+            lint
+        })
+    }
+
+    #[test]
+    fn a_stale_window_click_cannot_change_another_hosts_agent_settings() {
+        use super::*;
+        use crate::rex_windows::{CarryMsg, CarryWindow, carry_options};
+        use olo_kit::{lint, point, px};
+
+        let Some(_lint) = window_in_demo() else { return };
+        let window = olo_kit::open_window(carry_options(), |cx| CarryWindow::of("dev-box", cx));
+        let click = |switch| {
+            lint::drawn(&window, move |cx| {
+                let nodes = olo_kit::agent::tree(cx).nodes;
+                let tab = nodes.iter().find(|n| n.role == "Tab" && n.name.as_deref().is_some_and(|name| name.starts_with("Remembered"))).expect("the Remembered tab");
+                if switch {
+                    // The page changed after the last draw, before this
+                    // click on the previous host's tab reached the view.
+                    live().demo_windows.pages.carry.get_mut("plain").unwrap().key = "build".into();
+                    show_carry("build");
+                }
+                cx.click_at(point(px(tab.x + tab.width / 2.0), px(tab.y + tab.height / 2.0)));
+            });
+            lint::settle(&window);
+            let Of::Said(shown) = carry() else { panic!("missing Agent Settings") };
+            assert_eq!(shown.key, "build");
+            shown.tab
+        };
+        let stale = click(true);
+        window.messenger().send(CarryMsg::Changed);
+        lint::settle(&window);
+        let fresh = click(false);
+        assert_eq!([stale, fresh], [0, 1], "the previous host's click changed the new host's tab");
+    }
+
+    #[test]
+    fn a_stale_window_answer_cannot_dismiss_another_hosts_restore_question() {
+        use super::*;
+        use crate::rex_windows::{BackupRestoreMsg, BackupRestoreWindow, backup_restore_options};
+        use olo_kit::{lint, point, px};
+        use olo_rex_panels::records::RestoreConfirm;
+
+        let Some(_lint) = window_in_demo() else { return };
+        {
+            let mut l = live();
+            let page = l.demo_backup_restore.as_mut().unwrap();
+            page.confirm_replace = Some(RestoreConfirm { question: "first".into(), snapshot_id: page.selected_snapshot.clone().unwrap(), existing: vec!["notes.md".into()], ..Default::default() });
+        }
+        let window = olo_kit::open_window(backup_restore_options(), |cx| BackupRestoreWindow::of("dev-box", cx));
+        lint::settle(&window);
+        let cancel = || {
+            let pressed = olo_kit::ask_windows_with(std::time::Duration::from_secs(5), |cx, tx| {
+                cx.flush_then(move |cx| {
+                    let nodes = olo_kit::agent::tree(cx).nodes;
+                    if nodes.iter().any(|n| n.role == "Button" && n.name.as_deref() == Some("Keep Both"))
+                        && let Some(b) = nodes.iter().find(|n| n.role == "Button" && n.name.as_deref() == Some("Cancel"))
+                    {
+                        cx.click_at(point(px(b.x + b.width / 2.0), px(b.y + b.height / 2.0)));
+                        let _ = tx.send(());
+                    }
+                });
+            });
+            assert_eq!(pressed.len(), 1, "expected one Restore alert");
+            lint::settle(&window);
+            let Of::Said(page) = backup_restore() else { panic!("missing Restore page") };
+            assert_eq!(page.host_key, "build");
+            page.confirm_replace.is_some()
+        };
+        // Both hosts have a file with this name and the same display name.
+        // Only their keys differ. The old alert still belongs to dev-box.
+        live().demo_backup_restore.as_mut().unwrap().host_key = "build".into();
+        show_backup_restore("build");
+        assert!(cancel(), "the old alert answered the new host's question");
+        window.messenger().send(BackupRestoreMsg::Changed);
+        lint::settle(&window);
+        live().demo_backup_restore.as_mut().unwrap().confirm_replace.as_mut().unwrap().question = "second".into();
+        show_backup_restore("build");
+        assert!(cancel(), "the old alert answered a later question on the same host");
+        window.messenger().send(BackupRestoreMsg::Changed);
+        lint::settle(&window);
+        assert!(!cancel(), "Cancel ignored the current host's question");
+    }
+
+    #[test]
+    fn a_refused_repository_stays_in_the_form_until_rex_accepts_the_retry() {
+        use super::*;
+        use crate::rex_windows::{RepoForm, RepoFormMsg, repo_form_options};
+        use olo_kit::{KeyDownEvent, Keystroke, lint};
+        use std::{io::BufRead, os::unix::net::UnixListener, sync::mpsc, time::Duration};
+
+        let mut profile = None;
+        if lint::own_program_with(std::thread::current().name().unwrap(), |cmd| {
+            let root = profile.insert(test_dir::with_limit("rex-form-", 107 - "/save.sock".len())).path();
+            cmd.env_clear()
+                .current_dir(root)
+                .env("HOME", root)
+                .env("TMPDIR", root)
+                .env("XDG_RUNTIME_DIR", root)
+                .env("OLO_SOCKET", root.join("no-display"))
+                .env("OLO_PREFS_DEMO_REX", "ordinary")
+                .env("OLO_LANGUAGE", "en")
+                .env("OLO_DATA", std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data"));
+        })
+        .is_some()
+        {
+            return;
+        }
+        let _lint = lint::Lint::new();
+        crate::set_for_tests(crate::lint::fresh_prefs());
+        let window = olo_kit::open_window(repo_form_options(), |cx| RepoForm::made_up(None, cx));
+        const URL: &str = "git@example.invalid:personal/work.git";
+        const WAIT: Duration = Duration::from_secs(5);
+        let key = Keystroke { key: "g".into(), key_char: Some(URL.into()), ..Default::default() };
+        lint::drawn(&window, move |cx| cx.headless_key_event(KeyDownEvent { keystroke: key, is_held: false })).recv_timeout(WAIT).unwrap();
+        let typed = |cx: &mut olo_kit::WindowCx| olo_kit::agent::tree(cx).nodes.iter().any(|n| n.role == "TextInput" && n.value.as_deref() == Some(URL));
+        assert!(lint::drawn(&window, typed));
+        // Keep the demo's list. The only client is connected to this
+        // private socket, so the form can submit without a Rex service.
+        let path = std::env::current_dir().unwrap().join("save.sock");
+        let listener = UnixListener::bind(&path).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let client = Client::connect_at(&path, |_| {}, || {}).unwrap();
+        let (peer, _) = listener.accept().unwrap();
+        peer.set_read_timeout(Some(WAIT)).unwrap();
+        let mut asks = std::io::BufReader::new(peer).lines();
+        let epoch = {
+            let mut live = live();
+            assert_eq!(live.demo.take(), Some(true));
+            live.client = Some(client);
+            live.epoch
+        };
+        let mut submit = || {
+            window.messenger().send(RepoFormMsg::Done(true));
+            let Ask::Do { id, what: Do::Repos(value) } = serde_json::from_str(&asks.next().unwrap().unwrap()).unwrap() else { panic!("expected Set") };
+            let ReposAsk::Set(repos) = serde_json::from_value(value).unwrap() else { panic!("expected a repository list") };
+            assert_eq!(repos.last().unwrap().url, URL);
+            id
+        };
+        let still_typed = || {
+            let (tx, rx) = mpsc::channel();
+            window.with(move |cx| tx.send(typed(cx)).unwrap());
+            assert_eq!(rx.recv_timeout(WAIT), Ok(true), "the form closed or discarded the repository");
+        };
+        let buttons = || {
+            lint::drawn(&window, |cx| {
+                let nodes = olo_kit::agent::tree(cx).nodes;
+                let positions = ["Cancel", "Add"].map(|name| {
+                    let button = nodes.iter().find(|n| n.role == "Button" && n.name.as_deref() == Some(name)).unwrap();
+                    (button.x, button.y)
+                });
+                let saving = nodes.iter().any(|n| n.name.as_deref() == Some("Saving…"));
+                (positions, saving)
+            })
+        };
+        let before = buttons();
+        let first = submit();
+        let waiting = buttons();
+        heard(epoch, Tell::Failed { id: first, title: "Couldn’t keep the repositories".into(), why: Some("Choose another folder".into()) });
+        still_typed();
+        let refused = buttons();
+        assert_eq!([waiting.0, refused.0], [before.0; 2], "the buttons moved under the pointer");
+        assert_eq!([before.1, waiting.1, refused.1], [false, true, false]);
+        let retry = submit();
+        heard(epoch, Tell::Done { id: first });
+        still_typed();
+        heard(epoch, Tell::Done { id: retry });
+        let end = std::time::Instant::now() + WAIT;
+        while window.is_open() {
+            assert!(std::time::Instant::now() < end, "the accepted form stayed open");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn the_port_field_requires_a_host_with_a_session() {
+        use crate::{PanelView, panel::Panel};
+        use olo_kit::{WindowOptions, lint};
+
+        let mut profile = None;
+        if lint::own_program_with(std::thread::current().name().unwrap(), |cmd| {
+            let root = profile.insert(super::test_dir::new("rex-ports-")).path();
+            cmd.env_clear()
+                .current_dir(root)
+                .env("HOME", root)
+                .env("TMPDIR", root)
+                .env("XDG_RUNTIME_DIR", root)
+                .env("OLO_SOCKET", root.join("no-display"))
+                .env("OLO_PREFS_DEMO_REX", "ordinary")
+                .env("OLO_LANGUAGE", "en")
+                .env("OLO_DATA", std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data"));
+        })
+        .is_some()
+        {
+            return;
+        }
+        let _lint = lint::Lint::new();
+        crate::set_for_tests(crate::lint::fresh_prefs());
+        assert_eq!(super::live().demo, Some(true));
+        let panel = Panel::Rex;
+        let section = panel.section_called("Ports").unwrap();
+        let (w, h) = PanelView::design(panel);
+        let window = olo_kit::open_window(WindowOptions::new(panel.window_title(), w, h).fits_content(), move |cx| PanelView::at(panel, section, Default::default(), cx));
+        let enabled = || lint::drawn(&window, |cx| olo_kit::agent::tree(cx).nodes.into_iter().find(|n| n.role == "TextInput" && n.name.as_deref() == Some("Port")).expect("Port field").enabled);
+        assert!(enabled());
+        let hosts = std::mem::take(&mut super::live().ports.as_mut().unwrap().from);
+        window.update(|_, cx| cx.notify());
+        assert!(!enabled(), "Port still accepts input after the last session closes");
+        super::live().ports.as_mut().unwrap().from = hosts;
+        window.update(|_, cx| cx.notify());
+        assert!(enabled());
+        window.close();
+    }
+
     /// The pane's lint and its pictures draw a far host's page from
     /// copies of what the app's demo says (`fixtures/`). A record that
     /// changes shape without the copies written again would leave them

@@ -169,7 +169,7 @@ fn browse(ui: &mut Ui, st: &mut State, s: &Settings, chosen: &'static Theme) {
     // The list: each theme's colours, light and dark, then its name. (Made
     // as the panel is built, not as a row is drawn.)
     let glances: Rc<Vec<[Palette; 2]>> = Rc::new(THEMES.iter().map(|t| [a.palette_of(t.id, ThemeMode::Light), a.palette_of(t.id, ThemeMode::Dark)]).collect());
-    let names: Rc<Vec<SharedString>> = Rc::new(THEMES.iter().map(|t| if a.custom_of(t.id).is_some() { format!("{}, customized", t.name).into() } else { t.name.into() }).collect());
+    let names: Rc<Vec<SharedString>> = Rc::new(THEMES.iter().map(|t| if a.custom_of(t.id).is_some() { olo_kit::tr!("{} (customized)", t.name).into() } else { t.name.into() }).collect());
     let choose = ui.edit(|s, id: String| choose(s, &id));
     let model = st.themes.clone();
     let list = ColumnListView::new(ui.cx, "themes", &st.themes, vec![Column::new("Theme", list_w - SCROLL_BAR - LIST_FRAME)], THEMES.len(), {
@@ -233,7 +233,18 @@ fn browse(ui: &mut Ui, st: &mut State, s: &Settings, chosen: &'static Theme) {
     let pack = st.pack.get_or_insert_with(wallpapers::pack);
     let wallpaper = a.wallpaper_of(id);
     let wallpaper = pack.iter().find(|w| w.setting() == wallpaper).map(|w| w.label.clone()).unwrap_or_else(|| olo_kit::words::tr("your own picture").into());
-    let facts = format!("{} icons. Wallpaper: {wallpaper}.{}", looks::icon_set(set).name, if a.custom_of(id).is_some() { " Customized." } else { "" });
+    let mut facts = olo_kit::tr!("This theme uses {} icons and {} as its wallpaper.", looks::icon_set(set).name, wallpaper);
+    if a.custom_of(id).is_some() {
+        facts.push(' ');
+        facts.push_str(olo_kit::words::tr("Customized."));
+    }
+    let about = match chosen.id {
+        "platinum" => "Platinum gray, a lavender tab and lilac blue outlines recall Mac OS 9.",
+        "beos" => "The gray panels, yellow tab and 8-bit icons of BeOS R5 also come in a dark version.",
+        "amiga" => "Like Workbench 3, this theme has square corners, flat grays, black, white and blue, and 16-color icons.",
+        "aqua" => "Bright white panels, glossy blue controls and shiny icons recall the original Aqua in Mac OS X.",
+        _ => chosen.about,
+    };
     let customize = ui.on_click_view(|v, cx| {
         if let Some(st) = state_of(v) {
             st.customizing = true;
@@ -252,8 +263,8 @@ fn browse(ui: &mut Ui, st: &mut State, s: &Settings, chosen: &'static Theme) {
                 .flex()
                 .flex_col()
                 .gap(px(m::TIGHT))
-                .child(div().flex().flex_row().items_center().justify_between().child(olo_kit::widgets::heading(chosen.name)).child(mark))
-                .child(StringView::new(chosen.about).wrap(true)),
+                .child(div().flex().flex_row().items_center().justify_between().child(olo_kit::widgets::heading(SharedString::new(chosen.name))).child(mark))
+                .child(StringView::new(about).wrap(true)),
         )
         // What it comes with, and Customize… at its right.
         .child(
@@ -306,7 +317,7 @@ fn customize(ui: &mut Ui, st: &mut State, s: &Settings, t: &'static Theme) {
         1 => icon_sets(ui, &a, t),
         _ => wallpaper(ui, st, s, t),
     });
-    ui.add(olo_kit::widgets::heading(format!("Customize {}", t.name)));
+    ui.add(olo_kit::widgets::heading(olo_kit::tr!("Customize {}", t.name)));
     ui.add(
         div()
             .flex_1()
@@ -332,7 +343,7 @@ fn customize(ui: &mut Ui, st: &mut State, s: &Settings, t: &'static Theme) {
             .flex_row()
             .items_center()
             .justify_between()
-            .child(Button::new(format!("Restore {}’s Own", t.name)).id("revert-theme").enabled(a.custom_of(id).is_some()).on_click(revert))
+            .child(Button::new(olo_kit::tr!("Restore {} Defaults", t.name)).id("revert-theme").enabled(a.custom_of(id).is_some()).on_click(revert))
             .child(Button::new("Done").id("customize-done").default(true).on_click(done)),
     );
     // (Done ends Customize: the panel's own Defaults and Revert, which
@@ -371,9 +382,9 @@ fn colors(ui: &mut Ui, st: &mut State, a: &Appearance, t: &'static Theme) {
         if mode != a.effective_theme {
             ui.add(
                 StringView::new(olo_kit::tr!(
-                    "(The desktop is {} now: these show when it's {}.)",
-                    if a.effective_theme == ThemeMode::Dark { "dark" } else { "light" },
-                    if mode == ThemeMode::Dark { "dark" } else { "light" }
+                    "(The desktop is {} now: these show when it’s {}.)",
+                    olo_kit::words::tr(if a.effective_theme == ThemeMode::Dark { "dark" } else { "light" }),
+                    olo_kit::words::tr(if mode == ThemeMode::Dark { "dark" } else { "light" })
                 ))
                 .dim(true),
             );
@@ -387,7 +398,8 @@ fn colors(ui: &mut Ui, st: &mut State, a: &Appearance, t: &'static Theme) {
     // 48 points short: Astra's review, 2026-11-29).)
     // (The tab's page: inside the window's inset and the tab view's.)
     let inside = f32::from(ui.cx.viewport_size().width) - 4.0 * m::WINDOW_INSET;
-    let editor_least = 2.0 * m::BOX_INSET + color_control_height() + m::SPACING + 160.0 + m::SPACING + 96.0;
+    let fields = ColorControl::fields_width();
+    let editor_least = 2.0 * m::BOX_INSET + color_control_height() + m::SPACING + 160.0 + m::SPACING + fields;
     let stacked = stacked(ui) || inside < ROLES_W + crate::form::COLUMN_GAP + editor_least;
     let roles_w = if stacked { inside } else { ROLES_W };
     let list = ColumnListView::new(ui.cx, "theme-colors", &st.roles, vec![Column::new("Color", roles_w - SCROLL_BAR - LIST_FRAME)], ROLES.len(), {
@@ -401,12 +413,13 @@ fn colors(ui: &mut Ui, st: &mut State, a: &Appearance, t: &'static Theme) {
             let x = well.right() + px(m::TIGHT + 2.0);
             // (One that's changed: in bold.)
             let font = style::ui_font(if changed[cell.row] { FontWeight::BOLD } else { FontWeight::NORMAL });
-            style::label_fit(g, x, b.center().y, style::Align::Left, ROLES[cell.row].name, style::PLAIN_SIZE, font, cell.text_color, b.right() - x - px(m::CELL_INSET));
-            cell.say(if changed[cell.row] { format!("{}, changed", ROLES[cell.row].name) } else { ROLES[cell.row].name.to_owned() });
+            let name = olo_kit::words::tr(ROLES[cell.row].name);
+            style::label_fit(g, x, b.center().y, style::Align::Left, name, style::PLAIN_SIZE, font, cell.text_color, b.right() - x - px(m::CELL_INSET));
+            cell.say(if changed[cell.row] { olo_kit::tr!("{}, changed", name) } else { name.to_owned() });
         }
     })
     .no_header()
-    .type_select(|_: &PanelView, row| ROLES[row].name.into())
+    .type_select(|_: &PanelView, row| olo_kit::words::tr(ROLES[row].name).into())
     .on_select(ui.cx.listener(|_: &mut PanelView, _: &(), cx| cx.notify()));
 
     // The chosen colour: what it's for, its control, and the theme's own back.
@@ -415,13 +428,35 @@ fn colors(ui: &mut Ui, st: &mut State, a: &Appearance, t: &'static Theme) {
     let set = ui.bind([r, g, b], move |s, rgb: [u8; 3]| set_colour(s, id, mode, role.id, Some(rgb)));
     let h = color_control_height();
     let wide = if stacked { inside } else { inside - ROLES_W - crate::form::COLUMN_GAP } - 2.0 * m::BOX_INSET;
-    let ramps = (wide - h - m::SPACING - 96.0 - m::SPACING).clamp(160.0, 260.0);
+    let ramps = (wide - h - m::SPACING - fields - m::SPACING).clamp(160.0, 260.0);
     let control = ColorControl::new(format!("theme-colour-{}-{}-{}", id, if mode == ThemeMode::Dark { "dark" } else { "light" }, role.id), [r, g, b]).ramp_width(ramps).on_change(set).build(ui.cx);
     let back = ui.edit_click(move |s| set_colour(s, id, mode, role.id, None));
     let about = if role.about.is_empty() {
-        olo_kit::tr!("One of the colours things are told apart by: tags, graphs, a tab group's colour, Terminal's {}.", role.name.to_lowercase())
+        olo_kit::tr!("One of the colors things are told apart by: tags, graphs, a tab group’s color, Terminal’s {}.", olo_kit::words::tr(role.name).to_lowercase())
     } else {
-        role.about.to_owned()
+        // Keep the English role metadata in the protocol. These descriptions
+        // appear beside the selected color in Preferences.
+        let description = match role.id {
+            "panel" => "Window, toolbar and menu backgrounds.",
+            "ink" => "Text throughout the desktop.",
+            "document" => "Backgrounds in documents, lists and Terminal.",
+            "control" => "Button and field backgrounds.",
+            "border" => "Borders around buttons, fields and lists.",
+            "highlight" => "Selections, highlighted menu items and default buttons.",
+            "on_highlight" => "Text on a highlighted background.",
+            "navigation" => "Keyboard focus, links and the text cursor.",
+            "tab" => "The active window’s tab.",
+            "on_tab" => "The title on the active window’s tab.",
+            "tooltip" => "Tooltip backgrounds.",
+            "status" => "Progress bars.",
+            "success" => "Successful operations.",
+            "failure" => "Failed operations.",
+            "warning" => "Warning messages.",
+            "notice" => "Deskbar marks apps that have notifications with this dot.",
+            "unread" => "Deskbar marks apps that have unread or pending items with this dot.",
+            _ => role.about,
+        };
+        olo_kit::words::tr(description).to_owned()
     };
     let editor = BBox::new(role.name)
         .child(StringView::new(about).wrap(true))
@@ -775,6 +810,49 @@ fn choose(s: &mut Settings, id: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_custom_color_keeps_its_name_and_selection_when_the_language_changes() {
+        use olo_kit::{
+            WindowOptions,
+            lint::{Lint, drawn, nodes, settle},
+        };
+        crate::test_language::in_language("nl", || {
+            let _lint = Lint::new();
+            let mut settings = Settings::default();
+            let colors = settings.appearance.custom.entry("classic".into()).or_default();
+            colors.light.insert("panel".into(), "#202840".into());
+            colors.dark.insert("panel".into(), "#202840".into());
+            crate::set_for_tests(crate::Prefs { settings: Some(settings.clone()), ..crate::lint::fresh_prefs() });
+            let panel = panel::Panel::Themes;
+            let (w, h) = panel.design();
+            let window = olo_kit::open_window(WindowOptions::new(panel.window_title(), w, h).fits_content(), move |cx| PanelView::new(panel, settings, cx));
+            settle(&window);
+            let theme = looks::resolve("classic");
+            let shown = nodes(&window);
+            let row = olo_kit::tr!("{} (customized)", theme.name);
+            assert!(shown.iter().any(|n| n.role == "Row" && n.selected == Some(true) && n.name.as_deref() == Some(row.as_str())));
+            for label in [theme.name, olo_kit::words::tr(theme.about)] {
+                assert!(shown.iter().any(|n| n.role == "Label" && !n.offscreen && n.name.as_deref() == Some(label)), "{label}");
+            }
+            crate::lint::click(&window, "Button", "Customize…");
+            for lang in ["fr", "ja", "en"] {
+                olo_kit::words::set(lang);
+                window.update(|_, cx| cx.invalidate());
+                settle(&window);
+                let name = olo_kit::tr!("{}, changed", olo_kit::words::tr("Panels"));
+                let shown = nodes(&window);
+                let chosen = shown.iter().find(|n| n.role == "Row" && n.selected == Some(true)).unwrap();
+                assert_eq!(chosen.name.as_deref(), Some(name.as_str()));
+                let lines = drawn(&window, olo_kit::review::drawn_text);
+                let title = olo_kit::tr!("Customize {}", "Classic");
+                assert!(lines.iter().any(|t| t.label == title), "{lang} {title}");
+                let description = olo_kit::words::tr("Window, toolbar and menu backgrounds.");
+                assert!(shown.iter().any(|n| n.role == "Label" && !n.offscreen && n.name.as_deref() == Some(description)), "{lang} {description}");
+            }
+            window.close();
+        });
+    }
 
     #[test]
     fn a_theme_brings_its_wallpaper() {

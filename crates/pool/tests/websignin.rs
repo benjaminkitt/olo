@@ -234,15 +234,25 @@ fn a_sign_in_given_up_lets_its_port_go() {
     assert_eq!(flow.finish(&cancel, far, &up, &Words::default()).err(), Some(Ended::Cancelled));
     assert!(began.elapsed() < Duration::from_secs(5), "Cancel waited {:?}", began.elapsed());
 
-    // Declined in the browser: said, and ended.
+    // The browser shows the translated reason as text. The service
+    // still gets the original refusal and can recognize it.
     let flow = Flow::begin(Provider::Codex, None, &pages).expect("the port is free again");
     let state = flow.url().split("state=").nth(1).unwrap().split('&').next().unwrap().to_owned();
     let back = format!("http://127.0.0.1:{}/auth/callback?error=access_denied&state={state}", pages.codex_port);
-    std::thread::spawn(move || browse(&back));
-    match flow.finish(&Cancel::default(), far, &up, &Words::default()) {
-        Err(Ended::Failed(why)) => assert!(why.contains("declined"), "{why}"),
-        other => panic!("{:?}", other.map(|f| f.email)),
-    }
+    let browser = std::thread::spawn(move || browse(&back));
+    let words = Words {
+        reason: |why| {
+            assert!(why.contains("declined"));
+            "Anmeldung bei <Codex> abgelehnt.".to_owned()
+        },
+        ..Words::default()
+    };
+    let answer = flow.finish(&Cancel::default(), soon(), &up, &words);
+    assert!(matches!(answer, Err(Ended::Failed(why)) if why.contains("declined")));
+    let (status, _, page) = browser.join().unwrap();
+    assert_eq!(status, 200);
+    assert!(page.contains("Anmeldung bei &lt;Codex&gt; abgelehnt."));
+    assert!(!page.contains("declined") && !page.contains(&state));
 
     // Another begun while one waits: the port is the new one's.
     let first = Flow::begin(Provider::Codex, None, &pages).unwrap();

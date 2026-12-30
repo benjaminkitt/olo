@@ -336,7 +336,7 @@ impl NewApp {
         }
         let partial = self.partial.clone();
         self.work(Task::Save, "Saving…", cx, move |p, cancel| {
-            ensure!(!cancel.load(Ordering::Acquire), "Saving cancelled.");
+            ensure!(!cancel.load(Ordering::Acquire), "Saving canceled.");
             let starter = new_app::prepare_request(&form.name, &form.text);
             if !choose && starter.is_err() {
                 save_form(&p, partial.as_ref(), Some(&form))?;
@@ -474,7 +474,7 @@ impl View for NewApp {
             Msg::Open => {
                 let Some(app) = self.installed.clone() else { return };
                 self.work(Task::Open, "Opening app…", cx, move |profile, cancel| {
-                    ensure!(!cancel.load(Ordering::Acquire), "Opening cancelled.");
+                    ensure!(!cancel.load(Ordering::Acquire), "Opening canceled.");
                     rex::open_app(&profile, &app)?;
                     Ok(Done::Close)
                 });
@@ -567,8 +567,12 @@ impl View for NewApp {
             )),
         );
         let request = div().flex().flex_col().gap(px(GAP)).child(StringView::new("What should it do?").height(m::LABEL_ROW)).child(div().h(px(request_height)).child(field));
-        let label =
-            if self.error { StringView::new("Problem").color(style::c(theme::palette().failure)) } else { StringView::new(if !self.external && self.stage.is_some() { "Status" } else { "Preview" }) };
+        let label = if self.error {
+            let p = theme::palette();
+            StringView::new("Problem").color(style::failure_ink(&p, p.panel_background))
+        } else {
+            StringView::new(if !self.external && self.stage.is_some() { "Status" } else { "Preview" })
+        };
         let mut preview = row().child(div().flex_1().child(label.height(button_height).bold(true)));
         if self.stage.is_some() {
             preview = if self.external {

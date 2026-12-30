@@ -74,9 +74,17 @@ impl ArmadaEngine {
     }
 
     /// [`Request::ProjectEdit`].
-    pub(crate) fn project_edit(&self, caller: &CallerContext, tree_id: &str, name: Option<&str>, root_cwd: Option<&str>, make_folder: bool, accent: Option<&str>) -> Result<ResponseData, Refusal> {
-        if let Some(me) = self.resolve_caller_agent(caller)? {
-            self.require_project_owner(&me, tree_id)?;
+    pub(crate) fn project_edit(
+        &self,
+        caller: &CallerContext,
+        tree_id: &str,
+        name: Option<&str>,
+        accent: Option<&str>,
+        resolve_folder: impl FnOnce() -> Result<Option<(String, bool)>, Refusal>,
+    ) -> Result<ResponseData, Refusal> {
+        let agent = self.resolve_caller_agent(caller)?;
+        if let Some(me) = &agent {
+            self.require_project_owner(me, tree_id)?;
         }
         let by = self.acting(caller)?;
         if matches!(self.db.get_tree(tree_id), Err(DbError::NotFound(_))) {
@@ -91,14 +99,14 @@ impl ArmadaEngine {
         {
             return Err(name_taken(&other));
         }
-        let folder = root_cwd.map(|f| self.project_folder(f, make_folder)).transpose()?;
+        let folder = resolve_folder()?;
         let folder_made = folder.as_ref().is_some_and(|(_, made)| *made);
         let (new_name, new_folder) = (name.clone(), folder.as_ref().map(|(f, _)| f.clone()));
         // (What it was, read under the lock it is changed under: what the person changed.)
         let mut was = None;
         let now = self
             .db
-            .update_tree(tree_id, |tree| {
+            .update_tree_as(tree_id, agent.as_ref(), |tree| {
                 was = Some((tree.name.clone(), tree.root_cwd.clone(), tree.accent.clone()));
                 if let Some(name) = new_name {
                     tree.name = name;
@@ -113,6 +121,7 @@ impl ArmadaEngine {
             })
             .map_err(|e| match e {
                 DbError::Exists(other) => name_taken(&other),
+                DbError::ProjectChanged => ("forbidden".into(), format!("The lead of `{tree_id}` changed before the edit could be saved.")),
                 e => dbe(e),
             })?;
         let (old_name, old_folder, old_accent) = was.unwrap_or_default();
@@ -139,8 +148,8 @@ impl ArmadaEngine {
         }
         if accent_changed {
             let line = match &now.accent {
-                Some(colour) => format!("changed the accent colour of the project “{}” to {colour}", now.name),
-                None => format!("removed the accent colour of the project “{}”", now.name),
+                Some(colour) => format!("changed the accent color of the project “{}” to {colour}", now.name),
+                None => format!("removed the accent color of the project “{}”", now.name),
             };
             self.person_acted_on_project(tree_id, &by, &line, serde_json::json!({ "did": "accent", "name": now.name, "from": old_accent, "to": now.accent }));
         }

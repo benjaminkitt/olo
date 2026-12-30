@@ -32,12 +32,9 @@ started here), and reads what the banners say from their tree:
 hold.
 """
 import runpy
-import importlib.machinery
-import importlib.util
 import json
 import os
 from pathlib import Path
-import shutil
 import socket
 import struct
 import subprocess
@@ -47,12 +44,8 @@ import time
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
-spec = importlib.util.spec_from_loader("tsession", importlib.machinery.SourceFileLoader("tsession", str(HERE / "tsession")))
-ts = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(ts)
 
 NAME = f"download-note-check-{os.getpid()}"
-SCRATCH = Path(f"/var/tmp/olo-download-note-check-{os.getpid()}")
 ARGS = sys.argv[1:]
 VALUED = ("--shots", "--scale")
 SHOTS = Path(ARGS[ARGS.index("--shots") + 1]).resolve() if "--shots" in ARGS else None
@@ -84,11 +77,11 @@ def banners(env):
     """Each banner surface of the session's notifications, as (its size,
     its nodes)."""
     out = []
-    for pid in ts.display_pids(env["WAYLAND_DISPLAY"], "olo-notifications"):
+    for pid in ts["display_pids"](env["WAYLAND_DISPLAY"], "olo-notifications"):
         s = socket.socket(socket.AF_UNIX)
         s.settimeout(4)
         try:
-            s.connect(os.path.join(env.get("XDG_RUNTIME_DIR", ts.RUNTIME), f"olo-menus-{pid}.sock"))
+            s.connect(os.path.join(env.get("XDG_RUNTIME_DIR", ts["RUNTIME"]), f"olo-menus-{pid}.sock"))
             s.sendall(b'{"tree":true}\n')
             trees = json.loads(s.makefile().readline() or "[]")
         except (OSError, ValueError):
@@ -107,7 +100,6 @@ def said(env):
 def main():
     if not PROGRAM.is_file():
         sys.exit(f"download-note-check: no host at {PROGRAM} (build it, or name one)")
-    shutil.rmtree(SCRATCH, ignore_errors=True)
     for folder in ("home/Downloads", "profile"):
         (SCRATCH / folder).mkdir(parents=True, mode=0o700)
     if SHOTS:
@@ -130,10 +122,10 @@ def main():
         # (A screen of SCREEN points at any scale: its size is asked in pixels.)
         print(tsession("start", NAME, f"{round(SCREEN[0] * float(SCALE))}x{round(SCREEN[1] * float(SCALE))}", f"--{THEME}", "--scale", SCALE, "--home", SCRATCH / "home").strip(), flush=True)
         started = True
-        env = ts.load_env(NAME)
+        env = ts["load_env"](NAME)
         # (Asked for by its bus: it starts by itself only in a real session.)
         tsession("run", NAME, PROGRAM.parent / "olo-notifications", "--bus", env["DBUS_SESSION_BUS_ADDRESS"])
-        if not until(lambda: ts.display_pids(env["WAYLAND_DISPLAY"], "olo-notifications"), 20):
+        if not until(lambda: ts["display_pids"](env["WAYLAND_DISPLAY"], "olo-notifications"), 20):
             sys.exit("download-note-check: the session's notifications didn't start")
         time.sleep(1.5)
         # The host, as Chrome starts it for the extension in olo-slack's
@@ -192,7 +184,7 @@ def main():
         step(bool(asked), "its Cancel, clicked, asks the extension to stop that download", f"Cancel at {cancel and (cancel['x'], cancel['y'])} in a banner of {width}x{height}; the host said {heard}")
         tell({"downloaded": {**download(7, "Quarterly report.pdf", 4 * MB + MB // 2), "error": "USER_CANCELED"}})
         tell({"downloads": []})
-        step(bool(until(lambda: not said(env), 8)), "cancelled, its banner is gone", f"the banners say {said(env)}")
+        step(bool(until(lambda: not said(env), 8)), "canceled, its banner is gone", f"the banners say {said(env)}")
         # 4. One that finishes: "Downloaded from …" in its banner's place.
         tell({"downloads": [download(8, "Team photo.zip", 2 * MB, 4 * MB)]})
         step(bool(one("Team photo.zip", "Downloading: 2.0 of 4.0 MB")), "a second download has a banner of its own", f"the banners say {said(env)}")
@@ -217,10 +209,12 @@ def main():
             host.wait(timeout=5)
         if started:
             tsession("stop", NAME)
-        shutil.rmtree(SCRATCH, ignore_errors=True)
     print("PASS" if not failed else f"FAIL: {', '.join(failed)}")
     sys.exit(1 if failed else 0)
 
 
 if __name__ == "__main__":
-    main()
+    with runpy.run_path(HERE / "tsession-paths")["check_folders"](NAME) as folders:
+        SCRATCH = Path(folders.work)
+        ts = runpy.run_path(HERE / "tsession")
+        main()

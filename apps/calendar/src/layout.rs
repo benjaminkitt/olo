@@ -189,6 +189,7 @@ mod tests {
 
     fn timed(title: &str, start: DateTime, end: DateTime) -> Shown {
         Shown {
+            calendar: Default::default(),
             cal: 0,
             href: Arc::from(title),
             title: Arc::from(title),

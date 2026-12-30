@@ -360,7 +360,7 @@ impl Inspector {
             Column::new("ID", 70.0).right(),
             Column::new("Name", 190.0),
             Column::new("State", 80.0),
-            Column::new("% CPU", 60.0).right(),
+            Column::new("% CPU", 60.0).right().fits_title(),
             Column::new("Nice", 50.0).right(),
             Column::new("Core", 50.0).right(),
         ];
@@ -451,7 +451,7 @@ impl Inspector {
             };
         }
         let Some(regions) = &d.regions else { return out.child(div().flex_1().min_h_0().child(needs_access(me, self.shared.access, "What it maps can be seen with full access."))).into_any_element() };
-        let columns = vec![Column::new("Mapped", 340.0), Column::new("Mappings", 70.0).right(), Column::new("Size", 80.0).right(), Column::new("Access", 60.0)];
+        let columns = vec![Column::new("Mapped", 340.0), Column::new("Mappings", 70.0).right().fits_title(), Column::new("Size", 80.0).right(), Column::new("Access", 60.0)];
         let cells: Rc<Vec<[String; 4]>> = Rc::new(regions.iter().map(|r| [r.path.clone(), style::thousands(r.count), format_size(r.size), r.perms.clone()]).collect());
         out.child(list(ColumnListView::new(cx, format!("inspect-maps-{}", self.process.pid), &self.lists[2], columns, cells.len(), text_cells(cells)))).into_any_element()
     }
@@ -574,8 +574,7 @@ impl Inspector {
         }
         // Its limits.
         let columns = vec![Column::new("Limit", 180.0), Column::new("Soft", 110.0).right(), Column::new("Hard", 110.0).right(), Column::new("Units", 80.0)];
-        let cells: Rc<Vec<[String; 4]>> =
-            Rc::new(d.limits.iter().map(|l| [limit_name(&l.name), limit_value(&l.soft, &l.units), limit_value(&l.hard, &l.units), limit_unit(&l.units).into()]).collect());
+        let cells: Rc<Vec<[String; 4]>> = Rc::new(d.limits.iter().map(|l| [limit_name(&l.name), limit_value(&l.soft, &l.units), limit_value(&l.hard, &l.units), limit_unit(l).into()]).collect());
         let limits = Rc::new(d.limits.clone());
         let menu_me = *me;
         let limits_list = ColumnListView::new(cx, format!("inspect-limits-{}", process.pid), &self.lists[4], columns, cells.len(), text_cells(cells)).on_context(move |&(row, at), cx| {
@@ -656,9 +655,12 @@ fn limit_name(name: &str) -> String {
     }
 }
 
-fn limit_unit(unit: &str) -> &str {
+fn limit_unit(limit: &crate::details::Limit) -> &str {
+    let unit = limit.units.as_str();
     match unit {
         "seconds" => tr("seconds"),
+        // Numeric byte limits already show the appropriate unit in each value.
+        "bytes" if limit.soft.parse::<u64>().is_ok() || limit.hard.parse::<u64>().is_ok() => "",
         "bytes" => tr("bytes"),
         "processes" => tr("processes"),
         "files" => tr("files"),
@@ -750,7 +752,7 @@ fn supervised(me: &Me, st: &olo_protocol::performance::SupervisorState, process:
         out = out.child(heading(tr("Core limit").into())).child(para(olo_kit::tr!("As background work, it runs only on {}.", sections::cpus_text(&limit.to)), text)).child(gap());
     }
     if favoured {
-        out = out.child(heading(tr("Favoured").into())).child(para(olo_kit::words::tr("It has the active window: never lowered while it does.").into(), text)).child(gap());
+        out = out.child(heading(tr("Favored").into())).child(para(olo_kit::words::tr("It has the active window: never lowered while it does.").into(), text)).child(gap());
     }
     let mut buttons = div().flex().flex_row().flex_wrap().gap(px(m::SPACING));
     if let Some(f) = findings.first() {
@@ -944,6 +946,28 @@ mod tests {
         let row = crate::background_tests::process(42, 1, "example", "/bin/example", &[]);
         let id = row.id();
         Inspector::new(id, row.name.clone(), 0, shared, Some(Seen::of(&[row], &System::default(), id)), cx)
+    }
+
+    #[test]
+    fn inspector_shows_the_cpu_and_mapping_headers_in_german() {
+        crate::test_language::in_language("de", || {
+            let _lint = lint::Lint::new();
+            let mut missing = Vec::new();
+            for (tab, header) in [(1, "% CPU"), (3, "Zuordnungen")] {
+                let window = olo_kit::open_window(WindowOptions::new("Example", 950., 620.), move |cx| {
+                    let mut v = inspector(cx);
+                    v.tab = tab;
+                    v.take(Ok(Details { threads: vec![crate::details::Thread::default()], regions: Some(vec![crate::details::Region::default()]), ..Default::default() }));
+                    v
+                });
+                let words = lint::drawn(&window, olo_kit::review::drawn_text);
+                window.close();
+                if !words.iter().any(|t| t.label == header) {
+                    missing.push(header);
+                }
+            }
+            assert!(missing.is_empty(), "{missing:?}");
+        });
     }
 
     #[test]

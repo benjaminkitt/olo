@@ -93,7 +93,7 @@ impl ArmadaApp {
         } else if agent.start_waits.is_some() || matches!(agent.state, AgentState::Starting) {
             Some(olo_kit::tr!("Starting the agent…").to_owned())
         } else if !agent.state.is_live() {
-            Some(olo_kit::tr!("{} isn't running. Start it to see its terminal.", agent.handle))
+            Some(olo_kit::tr!("{} isn’t running. Start it to see its terminal.", agent.handle))
         } else if self.conn.is_none() || !agent.has_pty || agent.pty_id.as_deref().is_none_or(|id| !self.term_sync.attached_to(id)) {
             Some(olo_kit::tr!("Not connected").to_owned())
         } else {
@@ -147,7 +147,10 @@ impl ArmadaApp {
         let program = program_badge(agent);
         let state = activity(agent);
         let p = theme::palette();
-        let mut word = StringView::new(state.clone()).cut_words(true).height(HEAD_ROW);
+        // The Agent button sets the row height. Center the labels in 16 points
+        // so their centers and the 24-point project field round to the same
+        // device pixel at 1.25× and 1.75×.
+        let mut word = StringView::new(state.clone()).cut_words(true).height(m::LABEL_ROW);
         use crate::sidebar_filter::AttentionSeverity;
         // (In the ink its row's line has in the tree.)
         word = match crate::sidebar_filter::row_attention(agent) {
@@ -204,9 +207,9 @@ impl ArmadaApp {
         let name_w = name_w.min((left - state_w - m::TIGHT).max(48.0));
         row = row
             .child(status_mark_el(agent_state_mark(agent), theme::palette().panel_background))
-            .child(div().w(px(name_w)).flex_shrink_0().child(StringView::new(agent.handle.clone()).bold(true).cut(true).height(HEAD_ROW)));
+            .child(div().w(px(name_w)).flex_shrink_0().child(StringView::new(agent.handle.clone()).bold(true).cut(true).height(m::LABEL_ROW)));
         if show_program {
-            row = row.child(StringView::new(program).small(true).beside(style::PLAIN_SIZE).dim(true).height(HEAD_ROW));
+            row = row.child(StringView::new(program).small(true).beside(style::PLAIN_SIZE).dim(true).height(m::LABEL_ROW));
         }
         let available = (left - name_w - m::TIGHT).max(0.0);
         // Keep the whole deadline when the sidebar gives way to the selected agent.
@@ -221,7 +224,7 @@ impl ArmadaApp {
         if let Some(said) = typing {
             let w = label_width(&said, style::SMALL_SIZE, FontWeight::NORMAL) + m::TIGHT;
             if w <= spare {
-                row = row.child(StringView::new(said).small(true).beside(style::PLAIN_SIZE).dim(true).height(HEAD_ROW));
+                row = row.child(StringView::new(said).small(true).beside(style::PLAIN_SIZE).dim(true).height(m::LABEL_ROW));
                 spare -= w;
             }
         }
@@ -235,14 +238,14 @@ impl ArmadaApp {
             if agent.start_waits.is_none() && agent.has_pty && agent.state.is_live() && agent.resources.cpu_pct > 0. {
                 let cpu = olo_kit::tr!("{}% CPU", format!("{:.0}", agent.resources.cpu_pct));
                 if label_width(&cpu, style::SMALL_SIZE, FontWeight::NORMAL) + m::SECTION <= spare {
-                    menus = menus.child(div().pr(px(m::SECTION - m::TIGHT)).child(StringView::new(cpu).small(true).dim(true).beside(style::PLAIN_SIZE).height(HEAD_ROW)));
+                    menus = menus.child(div().pr(px(m::SECTION - m::TIGHT)).child(StringView::new(cpu).small(true).dim(true).beside(style::PLAIN_SIZE).height(m::LABEL_ROW)));
                 }
             }
             for text in labels {
-                menus = menus.child(StringView::new(text).small(true).dim(true).beside(style::PLAIN_SIZE).height(HEAD_ROW));
+                menus = menus.child(StringView::new(text).small(true).dim(true).beside(style::PLAIN_SIZE).height(m::LABEL_ROW));
             }
         }
-        menus = menus.children(reopen).children(lock).child(menu_button("Agent", "agent-actions", self.agent_menu(), cx));
+        menus = menus.children(reopen).children(lock).child(self.agent_menu_button(cx));
         // Show Agents is taller than the small buttons. Let it set the row height when present.
         let title = div().flex().flex_row().items_center().gap(px(m::SPACING)).w_full().child(row).child(menus);
         div().flex().flex_col().gap(px(m::TIGHT)).w_full().child(title).children(below.into_iter().map(caution_state)).into_element()
@@ -632,15 +635,44 @@ impl ArmadaApp {
     }
 }
 
-fn menu_button(label: &'static str, id: &'static str, menu: Menu, cx: &mut Cx<ArmadaApp>) -> Element {
-    let view = cx.view_ref();
-    Button::new(label).id(id).menu().small().beside(style::PLAIN_SIZE).on_click(move |_: &olo_kit::ClickEvent, wcx| {
-        let bounds = wcx.listener_bounds();
-        olo_kit::menu::popup(wcx, menu.clone(), bounds, olo_kit::Corner::BottomLeft, move |command, wcx| view.send(wcx, Msg::RunCommand(command.to_owned())));
-    }).into_element()
-}
-
 impl ArmadaApp {
+    // A host can replace an agent or start another run while its menu
+    // stays open. Check again on the window looper when the choice lands.
+    pub(super) fn agent_menu_command(&self, cx: &Cx<Self>) -> impl Fn(&str, &mut olo_kit::WindowCx) + Clone + use<> {
+        let view = cx.view_ref();
+        let agent = self.current_agent_ref();
+        let run = agent.and_then(|a| Run::new(self, a));
+        let offline = agent.filter(|_| run.is_none()).map(|a| a.agent_id.clone());
+        move |command: &str, cx: &mut olo_kit::WindowCx| {
+            let (run, offline, command) = (run.clone(), offline.clone(), command.to_owned());
+            view.update(cx, move |app, cx| {
+                let Some(current) = app.current_agent_ref() else { return };
+                let same = match run {
+                    Some(run) => run.matches(app, current),
+                    None => app.conn.is_none() && offline.as_ref() == Some(&current.agent_id),
+                };
+                if same {
+                    app.command(&command, cx);
+                }
+            });
+        }
+    }
+
+    fn agent_menu_button(&self, cx: &Cx<Self>) -> Element {
+        let menu = self.agent_menu();
+        let choose = self.agent_menu_command(cx);
+        Button::new("Agent")
+            .id("agent-actions")
+            .menu()
+            .small()
+            .beside(style::PLAIN_SIZE)
+            .on_click(move |_: &olo_kit::ClickEvent, wcx| {
+                let bounds = wcx.listener_bounds();
+                olo_kit::menu::popup(wcx, menu.clone(), bounds, olo_kit::Corner::BottomLeft, choose.clone());
+            })
+            .into_element()
+    }
+
     pub(super) fn fork_banner(&self, a: &AgentView, room: f32, cx: &mut Cx<Self>) -> Element {
         let room = room - 2.0 * m::CARD_INSET - 2.0;
         let lead = self.project_lead().map(|owner| owner.handle.as_str());
@@ -772,7 +804,7 @@ impl ArmadaApp {
         } else if agent.lineage.read_only_fork {
             space = space.child(self.fork_banner(agent, room, cx));
         }
-        let row = row.child(space).children(reopen).children(lock).child(menu_button("Agent", "agent-actions", self.agent_menu(), cx));
+        let row = row.child(space).children(reopen).children(lock).child(self.agent_menu_button(cx));
         if below.is_empty() {
             return row.into_element();
         }

@@ -41,13 +41,213 @@ fn selected(window: &WindowHandle<Mail>) -> Vec<usize> {
     rows(window).iter().enumerate().filter_map(|(i, n)| (n.selected == Some(true)).then_some(i)).collect()
 }
 
+fn in_languages(languages: &[&str]) -> bool {
+    const CASE: &str = "OLO_MAIL_WINDOW_LANGUAGE";
+    if child_case(CASE).is_some() {
+        return true;
+    }
+    for language in languages {
+        let dir = crate::test_dir::new("mail-window-language-");
+        let mut cmd = child_program();
+        cmd.env("HOME", dir.path())
+            .env("TMPDIR", dir.path())
+            .env("XDG_RUNTIME_DIR", dir.path())
+            .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/dev/null")
+            .env("OLO_DATA", concat!(env!("CARGO_MANIFEST_DIR"), "/../../data"))
+            .env("OLO_LANGUAGE", language)
+            .env(CASE, language);
+        let out = crate::tests::resident::run_bounded(&mut cmd);
+        assert!(out.status.success() && String::from_utf8_lossy(&out.stdout).contains("1 passed"), "{language}: {}", String::from_utf8_lossy(&out.stderr));
+    }
+    false
+}
+
+#[test]
+fn the_composer_names_the_sender_and_recipient_in_japanese() {
+    if !in_languages(&["ja"]) {
+        return;
+    }
+    let _lint = olo_kit::lint::Lint::new();
+    let dir = crate::test_dir::new("mail-composer-store-");
+    let store = Store::at(dir.path());
+    let window = olo_kit::open_window(WindowOptions::new("Mail", 1180.0, 740.0), move |cx| Mail::with_store(cx, store, Settings::default(), true));
+    let editor = ask(&window, |v, cx| {
+        let mut draft = composer::Opening::new(&olo_mail::demo::accounts(), 0, "crew@example.org");
+        draft.subject = "Archive".into();
+        composer::Composer::open(draft, 1, v.store.clone(), cx.messenger())
+    });
+    olo_kit::lint::settle(&editor);
+    let nodes = olo_kit::lint::nodes(&editor);
+    let names: Vec<_> = nodes.iter().filter_map(|n| n.name.as_deref()).collect();
+    for label in ["差出人:", "宛先:", "件名:"] {
+        assert!(names.contains(&label), "{names:?}");
+    }
+    for (name, value) in [("宛先", "crew@example.org"), ("件名", "Archive")] {
+        assert!(nodes.iter().any(|n| n.role == "TextInput" && n.name.as_deref() == Some(name) && n.value.as_deref() == Some(value)), "{name}: {names:?}");
+    }
+    editor.close();
+    window.close();
+}
+
+#[test]
+fn the_composer_offers_mails_commands_and_profile_shortcuts() {
+    use olo_kit::{Keystroke, app_menu, menu};
+
+    if !in_languages(&["en"]) {
+        return;
+    }
+    // The headless program hosts Mail's windows. Resolve their keys as Mail does.
+    olo_kit::keys::use_command_profile(APP_ID);
+    let _lint = olo_kit::lint::Lint::new();
+    let dir = crate::test_dir::new("mail-composer-keys-");
+    let store = Store::at(dir.path());
+    let window = olo_kit::open_window(WindowOptions::new("Mail", 1180.0, 740.0), move |cx| Mail::with_store(cx, store, Settings::default(), true));
+    let editor = ask(&window, |v, cx| {
+        let draft = composer::Opening::new(&olo_mail::demo::accounts(), 0, "crew@example.org");
+        composer::Composer::open(draft, 1, v.store.clone(), cx.messenger())
+    });
+    olo_kit::lint::settle(&editor);
+    // Resolve the keys without sending a message, saving a draft or opening a file panel.
+    let (commands, bindings) = olo_kit::lint::drawn(&editor, |cx| {
+        let keys = ["ctrl-shift-d", "ctrl-s", "ctrl-shift-a"].map(|key| menu::shortcut_command(cx, &Keystroke::parse(key).unwrap()));
+        assert!(menu::open_bar_menu_titled(cx, "Message"));
+        let mut menus = menu::open_menus(cx);
+        menu::put_away(cx);
+        let message = menus.remove(0);
+        let bindings = keys.map(|command| {
+            let listed =
+                message.items.iter().any(|item| matches!(item, menu::MenuItem::Action(a) if Some(a.command.as_ref()) == command.as_deref() && app_menu::in_profile(a.keyed_as.unwrap_or(&a.command))));
+            (command, listed)
+        });
+        (message.entries(APP_ID).entries, bindings)
+    });
+    let commands = commands.iter().map(|item| item.command.as_str()).collect::<Vec<_>>();
+    assert!(commands.starts_with(&["about-app", "app-settings:mail", "keyboard-shortcuts"]), "{commands:?} {bindings:?}");
+    assert_eq!(bindings, ["send", "save-draft", "attach"].map(|command| (Some(command.to_owned()), true)));
+    editor.close();
+    window.close();
+}
+
+#[test]
+fn the_assistant_cards_name_the_sender_and_keep_the_subject() {
+    if !in_languages(&["de"]) {
+        return;
+    }
+    let _lint = olo_kit::lint::Lint::new();
+    let dir = crate::test_dir::new("mail-cards-store-");
+    let store = Store::at(dir.path());
+    let window = olo_kit::open_window(WindowOptions::new("Mail", 1360.0, 740.0), move |cx| {
+        let mut mail = Mail::with_store(cx, store, Settings::default(), true);
+        mail.settings.assistant = true;
+        mail.book = Arc::new(demo_book());
+        mail.accounts = olo_mail::demo::accounts();
+        mail.turns = assistant::demo_turns(&mail.book);
+        mail.loading = false;
+        mail.refresh(cx);
+        mail
+    });
+    olo_kit::lint::settle(&window);
+    let labels: Vec<_> = olo_kit::lint::nodes(&window).into_iter().filter(|n| n.role == "Label" || n.role == "Button").filter_map(|n| n.name).collect();
+    for line in ["Von: ada@example.com", "An: Charles Babbage", "„Your order has shipped“ archivieren", "Weiterleiten"] {
+        assert!(labels.iter().any(|name| name == line), "{line}: {labels:?}");
+    }
+    ask(&window, |mail, cx| {
+        mail.turns.clear();
+        cx.invalidate();
+    });
+    olo_kit::lint::settle(&window);
+    let empty = olo_kit::lint::nodes(&window);
+    for suggestion in ["Was braucht heute meine Aufmerksamkeit?", "Diese Unterhaltung zusammenfassen", "Meine Flugbuchung finden"] {
+        assert!(empty.iter().any(|n| n.name.as_deref() == Some(suggestion)), "missing {suggestion:?}");
+    }
+    window.close();
+}
+
+#[test]
+fn the_narrow_reader_keeps_reply_all_and_forward_in_the_desktop_language() {
+    if !in_languages(&["de", "ja"]) {
+        return;
+    }
+    let _lint = olo_kit::lint::Lint::new();
+    let dir = crate::test_dir::new("mail-reader-menu-");
+    let store = Store::at(dir.path());
+    let window = olo_kit::open_window(WindowOptions::new("Mail", 407.0, 753.0), move |cx| {
+        let mut mail = Mail::with_store(cx, store, Settings::default(), true);
+        mail.book = Arc::new(demo_book());
+        mail.accounts = olo_mail::demo::accounts();
+        mail.loading = false;
+        mail.refresh(cx);
+        mail.quiet_open = true;
+        mail.step(0, cx);
+        mail.list_pane.show_rest();
+        mail
+    });
+    olo_kit::lint::settle(&window);
+    let more = olo_kit::lint::nodes(&window).into_iter().find(|n| n.role == "Button" && n.name.as_deref() == Some("»")).expect("More");
+    click(&window, more.x + more.width / 2.0, more.y + more.height / 2.0, Modifiers::default());
+    let items = ask(&window, |_, cx| olo_kit::menu::open_menus(cx).iter().flat_map(|menu| menu.entries(APP_ID).entries).collect::<Vec<_>>());
+    for (command, label) in [("reply-all", olo_kit::words::tr("Reply All")), ("forward-message", olo_kit::words::tr_keyed("Mail Forward", "Forward"))] {
+        assert!(items.iter().any(|item| item.command == command && item.label == label && item.enabled), "{items:?}");
+    }
+    window.close();
+}
+
+#[test]
+fn add_account_keeps_its_inset_in_a_horizontal_third() {
+    if !in_languages(&["de"]) {
+        return;
+    }
+    let _lint = olo_kit::lint::Lint::new();
+    let dir = crate::test_dir::new("mail-empty-store-");
+    let store = Store::at(dir.path());
+    let window = olo_kit::open_window(WindowOptions::new("Mail", 1254.0, 226.0), move |cx| {
+        let mut mail = Mail::with_store(cx, store, Settings::default(), true);
+        mail.loading = false;
+        mail
+    });
+    olo_kit::lint::settle(&window);
+    let buttons = olo_kit::lint::nodes(&window);
+    let add = buttons.iter().find(|n| n.role == "Button" && n.name.as_deref() == Some("Konto hinzufügen …")).expect("Add Account");
+    assert!(add.enabled && !add.offscreen && 226.0 - add.y - add.height >= olo_kit::metrics::WINDOW_INSET, "{add:?}");
+    window.close();
+}
+
+#[test]
+fn the_unread_count_and_its_heading_share_a_baseline() {
+    if !in_languages(&["en", "de"]) {
+        return;
+    }
+    let _lint = olo_kit::lint::Lint::new();
+    let dir = crate::test_dir::new("mail-unread-store-");
+    let store = Store::at(dir.path());
+    let window = olo_kit::open_window(WindowOptions::new("Mail", 1180.0, 740.0), move |cx| {
+        let mut mail = Mail::with_store(cx, store, Settings::default(), true);
+        mail.book = Arc::new(demo_book());
+        mail.accounts = olo_mail::demo::accounts();
+        mail.loading = false;
+        mail.refresh(cx);
+        mail
+    });
+    let unread = olo_kit::words::count(5, "1 unread", "{n} unread");
+    for scale in [1.0, 1.25, 1.5, 1.75, 2.0] {
+        olo_kit::lint::drawn(&window, move |cx| cx.set_headless_scale(scale));
+        olo_kit::lint::until_drawn(&window, "Mail to take the display scale", move |_, cx| cx.scale_factor() == scale);
+        let lines = olo_kit::lint::drawn(&window, olo_kit::review::drawn_lines);
+        let baseline = |label: &str| lines.iter().filter(|(s, ..)| s == label).map(|(_, y, _)| (y * scale).round() as i32).min().unwrap_or_else(|| panic!("missing {label}: {lines:?}"));
+        assert_eq!(baseline("5"), baseline(&unread), "at {scale}×");
+    }
+    window.close();
+}
+
 #[test]
 fn conversation_selection() {
     const CASE: &str = "OLO_MAIL_SELECTION_TEST";
     let Some(case) = child_case(CASE) else {
         let dir = crate::test_dir::new("mail-rows-");
         let mut failed = Vec::new();
-        for name in ["clicks", "move", "escape", "focus", "save", "restore", "joined", "close", "close-failed", "quit-failed", "quit-close", "quit-race"] {
+        for name in
+            ["clicks", "menu", "menu-many", "partial", "gmail-labels", "move", "escape", "focus", "save", "restore", "joined", "close", "close-failed", "quit-failed", "quit-close", "quit-race"]
+        {
             let mut cmd = child_program();
             cmd.env("HOME", dir.path()).env("TMPDIR", dir.path()).env("XDG_RUNTIME_DIR", dir.path()).env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/dev/null").env(CASE, name);
             if matches!(name, "quit-failed" | "quit-close" | "quit-race") {
@@ -392,6 +592,59 @@ fn conversation_selection() {
     let items = rows(w);
     let on = |i: usize, mods| click(w, items[i].x + 48.0, items[i].y + 20.0, mods);
     match case.as_str() {
+        "gmail-labels" => {
+            let review = || {
+                ["INBOX", "[Gmail]/Sent Mail", "[Gmail]/All Mail"].map(|folder| {
+                    let mail = DEMO.get().unwrap().imap.messages_of(olo_mail::demo::GMAIL, folder);
+                    let mut ids: Vec<_> = mail.iter().map(|m| olo_mail::mime::read(m.raw.as_bytes()).id).filter(|id| id.starts_with("review-")).collect();
+                    ids.sort();
+                    ids
+                })
+            };
+            let before = review();
+            assert_eq!(before.each_ref().map(Vec::len), [2, 1, 3]);
+            ask(w, |v, cx| {
+                let thread = v.book.threads.iter().find(|t| t.subject == "Design review on Thursday").unwrap();
+                v.act(&[thread.key.clone()], Action::Trash, cx).unwrap();
+            });
+            olo_kit::lint::until_drawn(w, "the review to reach Trash", |v, _| v.pending.is_empty());
+            assert!(review().iter().all(Vec::is_empty));
+            ask(w, |v, cx| v.undo(false, cx));
+            olo_kit::lint::until_drawn(w, "Mail to put the review back", |v, _| v.pending.is_empty());
+            assert_eq!(review(), before, "each message should regain its own labels");
+        }
+        "partial" => {
+            let (status, failed) = ask(w, |v, cx| {
+                let id = v.accounts[0].id();
+                let reach = v.reaches[&id].clone();
+                v.notice = None;
+                v.standing.clear();
+                let synced = olo_mail::sync::Synced { partial: vec![("Travel".into(), "access denied".into())], ..Default::default() };
+                v.message(Msg::Told(id, reach, Told::Synced(synced)), cx);
+                v.status()
+            });
+            assert!(failed && status.contains("Travel") && status.contains("access denied"), "Mail hid a mailbox error behind {status}");
+        }
+        "menu" | "menu-many" => {
+            let many = case == "menu-many";
+            on(0, Modifiers::default());
+            if many {
+                on(1, Modifiers { shift: true, ..Default::default() });
+            }
+            let before = ask(w, |v, _| v.chosen().unwrap());
+            let at = olo_kit::point(olo_kit::px(items[0].x + 48.0), olo_kit::px(items[0].y + 20.0));
+            for down in [true, false] {
+                ask(w, move |_, cx| cx.headless_button(at, MouseButton::Right, down)).recv_timeout(HANG_GUARD).unwrap();
+            }
+            let next = ask(w, |v, cx| {
+                let key = v.book.threads[v.rows[3]].key.clone();
+                v.look(Some(key.clone()), cx);
+                key
+            });
+            assert!(olo_kit::lint::drawn(w, |cx| olo_kit::menu::choose_shown(cx, "archive")), "no Archive in the conversation menu");
+            let visible = ask(w, |v, _| v.rows.iter().map(|&i| v.book.threads[i].key.clone()).collect::<Vec<_>>());
+            assert!(visible.contains(&next) && before.iter().all(|key| !visible.contains(key)), "Archive followed the changed selection");
+        }
         "clicks" => {
             on(0, Modifiers::default());
             on(2, Modifiers { shift: true, ..Default::default() });

@@ -264,7 +264,7 @@ fn sidebar_column(v: &mut ToDoApp, alone: bool, cx: &mut Cx<ToDoApp>) -> Element
         .on_menu(cx.listener(move |v: &mut ToDoApp, (i, at): &(usize, olo_kit::Point<Pixels>), cx| {
             let Some(Some(Place::List(id))) = menu_places.get(*i) else { return };
             let Some(list) = v.book.list(id).cloned() else { return };
-            let mut colours = olo_kit::Menu::new("Colour");
+            let mut colours = olo_kit::Menu::new("Color");
             for hue in Hue::ALL {
                 colours = colours.item(hue_name(hue), format!("colour:{}", hue_name(hue))).checked(list.hue == hue);
             }
@@ -546,7 +546,7 @@ fn main_column(v: &mut ToDoApp, width: f32, board_h: f32, cx: &mut Cx<ToDoApp>) 
     let mut col = div().size_full().flex().flex_col().child(header(v, width, cx));
     col = col.child(div().flex_1().min_h_0().child(content));
     if let Some(problem) = &v.problem {
-        col = col.child(div().px(px(list::CHECK_X)).py(px(4.0)).child(StringView::new(olo_kit::tr!("Couldn't save the change: {}", problem)).small(true).color(style::c(p.failure)).cut(true)));
+        col = col.child(div().px(px(list::CHECK_X)).py(px(4.0)).child(StringView::new(problem.clone()).small(true).color(style::failure_ink(&p, p.panel_background)).cut(true)));
     }
     // Keys, where nothing that's typed in has the keyboard: ↑ and ↓ step
     // through the to-dos (on a board down a lane, ← and → across the
@@ -565,8 +565,9 @@ fn main_column(v: &mut ToDoApp, width: f32, board_h: f32, cx: &mut Cx<ToDoApp>) 
             "up" => v.step(-1, cx),
             "down" => v.step(1, cx),
             "space" if v.selected.is_some() => {
-                let uid = v.selected.clone().unwrap_or_default();
-                v.check(&uid, cx);
+                if let Some(task) = v.selected.clone() {
+                    v.check(&task, cx);
+                }
             }
             "enter" if v.selected.is_some() => {
                 v.details_pane.show_pane();
@@ -595,8 +596,8 @@ pub enum Asking {
     RenameList(String),
     NewSection(String),
     RenameSection(String, String),
-    /// A link for the to-do with this UID.
-    Link(String),
+    /// The to-do the link was requested for.
+    Link(crate::TaskId),
 }
 
 /// A small window asking for a name (a list's, with its colour; a
@@ -651,12 +652,12 @@ impl Naming {
                 Asking::RenameList(id) => Msg::Rename(id, typed),
                 Asking::NewSection(id) => Msg::AddSection(id, typed),
                 Asking::RenameSection(id, old) => Msg::RenameSection(id, old, typed),
-                Asking::Link(uid) => {
+                Asking::Link(task) => {
                     // (Not an address: the field keeps it, to be mended.)
                     if details::link(&typed).is_none() {
                         return;
                     }
-                    Msg::AddLink(uid, typed)
+                    Msg::AddLink(task, typed)
                 }
             });
         }
@@ -694,7 +695,7 @@ impl olo_kit::View for Naming {
             .child(TextControl::new(cx, &self.name).label(label).divider(DIVIDER));
         if self.asking == Asking::NewList {
             let names: Vec<SharedString> = Hue::ALL.iter().map(|h| SharedString::from(hue_name(*h))).collect();
-            col = col.child(MenuField::new("list-colour", names, self.hue).label("Colour:").divider(DIVIDER).width(DIVIDER + 140.0).on_change(cx.msg_with(|i: &usize| *i)));
+            col = col.child(MenuField::new("list-colour", names, self.hue).label("Color:").divider(DIVIDER).width(DIVIDER + 140.0).on_change(cx.msg_with(|i: &usize| *i)));
         }
         col.child(
             div()

@@ -41,6 +41,8 @@ struct Install {
     /// What the host said last that is no step of its own (Chrome's fetch says its own).
     detail: String,
     errors: Vec<String>,
+    /// Chrome or the font may fail after the screen tools are ready.
+    installed: bool,
     /// Running screens that held the install (`"held": [...]`), if any.
     held: Vec<String>,
     stop: Arc<FollowStop>,
@@ -92,6 +94,7 @@ impl Install {
         } else if let Some(version) = said.get("installed").and_then(|v| v.as_str())
             && self.held.is_empty()
         {
+            self.installed = true;
             self.doing = olo_kit::tr!("Olo {} is on the host", version);
             self.fraction = Some(1.0);
             self.detail.clear();
@@ -735,6 +738,8 @@ pub struct ScreensPane {
     open_live: Option<(ScreenTarget, bool)>,
     /// Show the chosen screen in place of the list when the tab fits only one.
     compact_screen_open: bool,
+    /// Back from a screen opened on this page first returns to its list.
+    from_list: bool,
     pub(crate) compact_back_in_section: bool,
     after_helper: Option<(ScreenAction, ScreenTargets)>,
     /// Shared search field over screen names and assigned agents (request 136).
@@ -809,6 +814,7 @@ impl ScreensPane {
             revealed: None,
             open_live: None,
             compact_screen_open: false,
+            from_list: false,
             compact_back_in_section: false,
             after_helper: None,
 
@@ -847,12 +853,7 @@ impl ScreensPane {
         self.shown = None;
         self.shown_source = None;
         self.caps = Arc::new(HostProtocolCache::new());
-        if let Some(install) = self.install.take() {
-            install.stop.cancel();
-            if let Some(tick) = install.tick {
-                cx.cancel(tick);
-            }
-        }
+        self.cancel_install(cx);
         self.failed = None;
         self.held_by.clear();
         self.requesting_update = false;
@@ -899,7 +900,17 @@ impl ScreensPane {
         feed
     }
 
+    fn cancel_install(&mut self, cx: &mut Cx<ArmadaApp>) {
+        if let Some(install) = self.install.take() {
+            install.stop.cancel();
+            if let Some(tick) = install.tick {
+                cx.cancel(tick);
+            }
+        }
+    }
+
     pub(super) fn stop_all(&mut self, cx: &mut Cx<ArmadaApp>) {
+        self.cancel_install(cx);
         if let Some(pane) = self.pane.take() {
             pane.update(cx, |p, cx| p.stop_all(cx));
         }
@@ -991,6 +1002,7 @@ impl ScreensPane {
         self.revealed = None;
         self.open_live = None;
         self.compact_screen_open = false;
+        self.from_list = false;
         self.after_helper = None;
     }
 
@@ -1686,7 +1698,12 @@ impl ArmadaApp {
         }
     }
 
+    pub(super) fn back_to_screen_list(&self, by: isize) -> bool {
+        by == -1 && !self.helm.active && self.tab == MainTab::Screens && self.screen_opened && self.screens_pane.from_list
+    }
+
     fn open_screen_live(&mut self, target: ScreenTarget, control: bool, cx: &mut Cx<Self>) {
+        let from_list = self.tab == MainTab::Screens && (!self.screen_opened || self.screens_pane.from_list);
         if self.tab != MainTab::Screens {
             self.handle(Msg::SelectTab(MainTab::Screens.index()), cx);
         }
@@ -1694,6 +1711,7 @@ impl ArmadaApp {
         self.screen_opened = true;
         self.side_pane.show_rest();
         self.screens_begin(cx);
+        self.screens_pane.from_list = from_list;
         self.screens_pane.revealed = Some(target.id.clone());
         self.screens_pane.want = Some(target.id.clone());
         self.screens_pane.open_live = Some((target, control));
@@ -1976,8 +1994,7 @@ impl ArmadaApp {
                         self.handle(Msg::SelectTab(MainTab::Screens.index()), cx);
                     }
                     self.sheet = InlineSheet::None;
-                    self.pending_confirm = Some(ConfirmAction::DeleteScreens { targets: ScreenTargets { screens, ..targets } });
-                    cx.invalidate();
+                    self.ask_confirmation(ConfirmAction::DeleteScreens { targets: ScreenTargets { screens, ..targets } }, cx);
                 }
             }
         }
@@ -2038,6 +2055,7 @@ impl ArmadaApp {
                 sound: told.is_some_and(|t| t.sound),
                 pid: None,
                 started: (s.created_at > 0).then_some((s.created_at / 1000) as u64),
+                archive_directory: told.and_then(|t| t.archive_directory),
                 last_used: told.and_then(|t| t.last_used),
                 actions: told.and_then(|t| t.actions),
                 controlled: told.is_some_and(|t| t.controlled),
@@ -2359,6 +2377,11 @@ impl ArmadaApp {
                 }
             }
             ScreensMsg::ShowList => {
+                if self.back_to_screen_list(-1) {
+                    self.screen_opened = false;
+                    self.screens_pane.clear_tree_open();
+                    self.screens_listed(cx);
+                }
                 self.screens_pane.compact_screen_open = false;
                 self.screens_pane.compact_list_hiding_pane = true;
                 self.screens_left(cx);
@@ -2497,7 +2520,8 @@ impl ArmadaApp {
                 // (The bar of a step with no end known is moved four times a second, for as
                 // long as the setting up goes on and no longer.)
                 let tick = cx.every(std::time::Duration::from_millis(250), move || Msg::Screens(ScreensMsg::SetUpTick(id)));
-                self.screens_pane.install = Some(Install { id, doing, fraction: None, detail: String::new(), errors: Vec::new(), held: Vec::new(), stop: stop.clone(), tick: Some(tick), phase: 0.0 });
+                self.screens_pane.install =
+                    Some(Install { id, doing, fraction: None, detail: String::new(), errors: Vec::new(), installed: false, held: Vec::new(), stop: stop.clone(), tick: Some(tick), phase: 0.0 });
                 self.screens_pane.failed = None;
                 self.screens_pane.held_by.clear();
                 let shell = conn.shell();
@@ -2580,16 +2604,17 @@ impl ArmadaApp {
                     // what it lacked may be there, and what its helper can do follows what
                     // was put (stopping a screen, taking control need Olo's release there).)
                     self.screens_ask_again(cx);
-                    if self.screens_pane.failed.is_none()
-                        && self.screens_pane.held_by.is_empty()
-                        && let Some(conn) = self.conn.clone()
-                    {
-                        cx.work(
-                            move || {
-                                let _ = conn.call(Request::HostSyncRetry);
-                            },
-                            |()| Msg::HostSyncRetried,
-                        );
+                    if (install.installed || self.screens_pane.failed.is_none()) && self.screens_pane.held_by.is_empty() && !install.stop.is_stopped() {
+                        if let Some(conn) = self.conn.clone().filter(|_| self.connected_host_id.as_deref() == Some(host.as_str())) {
+                            cx.work(
+                                move || {
+                                    let _ = conn.call(Request::HostSyncRetry);
+                                },
+                                |()| Msg::HostSyncRetried,
+                            );
+                        } else {
+                            self.connections.refresh_after_local_setup(&host);
+                        }
                     }
                     cx.invalidate();
                 }
@@ -2707,10 +2732,14 @@ impl ArmadaApp {
                 head = head.child(ArrowButton::back("Show Screens").on_click(cx.msg(Msg::Screens(ScreensMsg::ShowList))));
             } else if back_to_agents {
                 head = head.child(ArrowButton::back("Show Agents").on_click(cx.msg(Msg::ShowSidebar)));
+            } else {
+                // Centre a full control in the shorter heading row. Its top and
+                // bottom then snap like the project field at fractional scales.
+                head = head.h(px(m::SMALL_BUTTON_HEIGHT));
             }
-            head = head.child(StringView::new(location_heading.clone()).bold(true).cut(true).height(m::LABEL_ROW)).child(div().flex_1().min_w_0());
+            head = head.child(StringView::new(location_heading.clone()).bold(true).cut(true).height(m::CONTROL_HEIGHT)).child(div().flex_1().min_w_0());
             if let Some(count) = &count {
-                head = head.child(div().flex_shrink_0().child(StringView::new(count.clone()).small(true).beside(style::PLAIN_SIZE).dim(true).height(m::LABEL_ROW)));
+                head = head.child(div().flex_shrink_0().child(StringView::new(count.clone()).small(true).beside(style::PLAIN_SIZE).dim(true).height(m::CONTROL_HEIGHT)));
             }
             head.into_element()
         };
@@ -2767,7 +2796,23 @@ impl ArmadaApp {
         // (Set up again from the list, below, the setting up is said in its place too.)
         if !ready || self.screens_pane.install.is_some() {
             let status = self.screens_pane.feed.status.clone().unwrap_or_default();
-            let failed = self.screens_pane.failed.as_deref().map(failure_said);
+            // On first setup there is no update banner to explain a hold.
+            // Use the same summary so another project's names stay private.
+            let failed = if self.screens_pane.held_by.is_empty() {
+                self.screens_pane.failed.as_deref().map(failure_said)
+            } else {
+                let names = if compact {
+                    let count = self.screens_pane.held_by.iter().collect::<BTreeSet<_>>().len();
+                    olo_kit::words::count(count as u64, "1 screen", "{n} screens")
+                } else {
+                    held_screens_summary(&self.screens_pane.held_by, &self.screens_for_hold(), self.active_tree.as_deref(), |_| None)
+                };
+                Some(if on_this_computer {
+                    olo_kit::tr!("Setup paused to protect running screens ({}). Check the Agent Screens app, too. Try again when the screens have stopped.", names)
+                } else {
+                    olo_kit::tr!("Setup paused to protect running screens on this host ({}). Try again when the screens have stopped.", names)
+                })
+            };
             let failed_line = |why: &String| {
                 StringView::new(why.clone()).small(true).wrap(true).color(style::c(olo_theme::readable(theme::palette().failure, theme::palette().panel_background, 4.5))).into_element()
             };
@@ -2806,12 +2851,22 @@ impl ArmadaApp {
                     more.push(failed_line(why));
                 }
                 more.push(Button::new("Set Up Agent Screens").default(self.page_default()).on_click(cx.msg(Msg::Screens(ScreensMsg::SetUp))).into_element());
-                let heading = if on_this_computer { olo_kit::tr!("Agent Screens Aren’t Set Up on This Computer").into() } else { olo_kit::tr!("Agent Screens Aren’t Set Up on {}", host) };
+                // In a short tile the reason and retry button need the room
+                // normally used for the introduction.
+                let brief = compact && failed.is_some();
+                let heading = if brief {
+                    olo_kit::tr!("Agent Screens").into()
+                } else if on_this_computer {
+                    olo_kit::tr!("Agent Screens Aren’t Set Up on This Computer").into()
+                } else {
+                    olo_kit::tr!("Agent Screens Aren’t Set Up on {}", host)
+                };
                 let well = armada_empty_well_with(
                     "agent-screens",
                     heading,
-                    // (In fewer words where the page is a third of the screen high.)
-                    if squat {
+                    if brief {
+                        ""
+                    } else if squat {
                         "A screen is an Olo desktop of an agent’s own on the host, with Chrome. Setting it up fetches Olo there (about 600 MB)."
                     } else {
                         "A screen is a whole Olo desktop of an agent’s own on the host, with Chrome ready: what it uses a browser or a graphical app on, and what you watch it do. Setting it up fetches Olo (about 600 MB) under the account the daemon runs as, and touches nothing else."
@@ -2863,10 +2918,9 @@ impl ArmadaApp {
         let update_prompt = self.screens_update_prompt();
         let update_card_h = update_prompt.as_ref().map_or(0.0, |p| self.screens_update_card_height(p, page_w) + m::SPACING);
 
-        // (The foot gives way in a squat tile, and while the sheet is open, unless it has
-        // something to say: what the sheet does is the sheet's, and a screen is started once
-        // it's put away. Kept, the sheet ran into it beside the screen in a short window.)
-        let footless = (headless || filling) && self.screens_pane.busy.is_none() && self.screens_pane.failed.is_none();
+        // The empty page asks for a name below. Keep the field there even
+        // in a short tile. A screen or an open sheet needs that space.
+        let footless = (headless && self.screens_pane.total_screens > 0 || filling) && self.screens_pane.busy.is_none() && self.screens_pane.failed.is_none();
         let foot = if footless { 0.0 } else { m::CONTROL_HEIGHT + m::STACK };
         // (Under the heading and over the foot; in a squat tile it has the page, both gone.
         // Over Fill Password…'s sheet where that is under it, so the pane plans its chrome
@@ -2876,12 +2930,12 @@ impl ArmadaApp {
         // weighed by room the sheet took, and won where beside it was larger.)
         let pane_h_over = |under: f32, floor: f32| {
             let under = under + update_card_h;
-            if headless { (avail_h - 8.0 - foot - under).max(floor.min(100.0)) } else { (avail_h - m::LABEL_ROW - m::STACK - 16.0 - foot - under).max(floor) }
+            if headless { (avail_h - 8.0 - foot - under).max(floor.min(100.0)) } else { (avail_h - m::SMALL_BUTTON_HEIGHT - m::STACK - 16.0 - foot - under).max(floor) }
         };
         let stacked_list_h = olo_kit::widgets::list_height(2, 2.0 * m::LIST_ROW - 4.0, false);
         // The filter, two list rows and the gaps between the three children
         // all come out of the preview's share of the page.
-        let heading_h = if headless { 0.0 } else { m::LABEL_ROW + m::STACK };
+        let heading_h = if headless { 0.0 } else { m::SMALL_BUTTON_HEIGHT + m::STACK };
         let stacked_pane_room = avail_h - heading_h - update_card_h - foot - m::CONTROL_HEIGHT - stacked_list_h - 2.0 * m::TIGHT;
         // Side by side at the standard 604 pt width, or when an update prompt card above
         // leaves no room to stack list + screen pane in a short tile (such as a quarter of
@@ -3031,7 +3085,7 @@ impl ArmadaApp {
             0.0
         };
         let pane_h = if compact_preview {
-            let heading = if headless && !section_back { m::LABEL_ROW + m::STACK } else { 0.0 };
+            let heading = if headless && !section_back { m::SMALL_BUTTON_HEIGHT + m::STACK } else { 0.0 };
             let footer = if hide_preview_footer { foot } else { 0.0 };
             pane_h_over(heading, 60.0) + footer
         } else if stacked {
@@ -3069,6 +3123,8 @@ impl ArmadaApp {
                 },
             )
         });
+        let picked = self.screens_pane.picked.len();
+        let mut deletable = usize::from(selected.as_ref().is_some_and(|s| s.state != HostScreenState::Running));
         let shown: Element = match (&self.screens_pane.pane, &selected) {
             (Some(pane), Some(_)) => {
                 pane.update(cx, |p, cx| {
@@ -3078,7 +3134,11 @@ impl ArmadaApp {
                 });
                 pane.element()
             }
-            _ if self.screens_pane.picked.len() > 1 => self.build_screens_picked(cx, compact),
+            _ if picked > 1 => {
+                let (stop, held, delete) = self.screens_pane.fits();
+                deletable = delete.len();
+                self.build_screens_picked(cx, compact, stop.len(), held.len(), deletable)
+            }
             _ if self.screens_pane.screens.is_empty() && query_active => {
                 let mut acts = vec![Button::new("Clear Filter").on_click(cx.msg(Msg::Screens(ScreensMsg::Filtered(String::new())))).into_element()];
                 if self.screens_pane.hidden_stopped > 0 {
@@ -3144,7 +3204,8 @@ impl ArmadaApp {
             // No screens at all: one thing said, in the middle, not an empty list beside
             // an empty pane. Of the project shown, with how many are other projects'
             // (never which: they are theirs).
-            let title = match self.project_name() {
+            let project = self.project_name();
+            let title = match project.as_deref() {
                 Some(project) => olo_kit::tr!("No Agent of {} Has a Screen", project),
                 None => olo_kit::words::tr("No Screens Yet").to_owned(),
             };
@@ -3157,11 +3218,23 @@ impl ArmadaApp {
             let empty_avail_h = avail_h - update_card_h - foot;
             let empty_compact = compact || empty_avail_h < 280.0;
             let empty_detail = if empty_avail_h < 180.0 {
-                "An agent starts a screen with olo-screen start, or name one below."
+                "Watch this project’s agents here. Name a screen below to start your own."
             } else {
-                "An agent starts a screen when it needs a graphical app or a browser (olo-screen start), and you watch it here, live, and can take it over. Name one below to start one of your own, in no project."
+                "Ask an agent to open a page or app. Its screen appears here so you can watch or take control. A screen you start below belongs to your account and is separate from the project."
             };
-            filled(armada_empty_well_with("agent-screens", title, empty_detail, empty_compact, 300.0, more))
+            // In a short well a second heading line crowds the instructions.
+            // Keep the full project name in the tip and the agent tree.
+            let measure = 300.0;
+            let room = (page_w - 2.0 * m::SECTION).min(measure);
+            if empty_avail_h < 180.0
+                && let Some(project) = project
+                && f32::from(style::text_width(title.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::BOLD))) > room
+            {
+                let heading = StringView::new(olo_kit::tr!("No screens in {}", project)).bold(true).name(true).centred(true).height(m::SMALL_BUTTON_HEIGHT);
+                filled(empty_state_with_heading("agent-screens", heading.into_element(), empty_detail, true, measure, more, Some(theme::palette().document_background)))
+            } else {
+                filled(armada_empty_well_with("agent-screens", title, empty_detail, empty_compact, measure, more))
+            }
         } else if beside {
             let left: Element = match fill_sheet.take() {
                 Some(sheet) => div().w(px(sheet_w)).flex_shrink_0().h_full().child(sheet).into_element(),
@@ -3187,9 +3260,7 @@ impl ArmadaApp {
                 .into_element()
         };
 
-        // The footer: a screen started by name; a shared password typed into the selected
-        // one; a stopped one deleted. (Starting, stopping, renaming and taking control of
-        // the selected screen are the pane's own, in its header.)
+        // The footer and the selection pane offer to delete the same stopped screens.
         let typed = !self.screen_name_field.read(cx).text().trim().is_empty();
         let idle = self.screens_pane.busy.is_none() && self.conn.is_some();
         let is_running = selected.as_ref().is_some_and(|s| s.state == HostScreenState::Running);
@@ -3200,14 +3271,25 @@ impl ArmadaApp {
             && is_running
             && kept.as_ref().is_some_and(|s| if s.tree_id.is_some() && self.screen_in_active_tree(s) { !self.vault_items_for_screen(s).is_empty() } else { s.assigned_agent.is_some() });
         let confirming = matches!(self.pending_confirm, Some(ConfirmAction::DeleteScreens { .. }));
-        // Keep the short name field and drop trailing buttons whose
-        // translated labels would push them past the edge of the list.
+        // Reserve the notice before adding optional buttons. The name field takes
+        // the rest, so it can't squeeze even a short error down to an ellipsis.
         const SHORT_NAME: f32 = 104.0;
         let new = Button::new("New Screen").enabled(typed && idle).on_click(cx.msg(Msg::Screens(ScreensMsg::New)));
         let mut room = page_w - SHORT_NAME - new.natural_width() - m::TIGHT;
-        if self.screens_pane.busy.is_some() || self.screens_pane.failed.is_some() {
-            room -= m::TIGHT;
+        let notice = match (&self.screens_pane.busy, &self.screens_pane.failed) {
+            (Some(doing), _) => Some((doing_said(doing).to_owned(), false)),
+            (None, Some(why)) => Some((failure_said(why), true)),
+            _ => None,
         }
+        .map(|(said, failed)| {
+            let width = f32::from(style::text_width(said.clone(), style::SMALL_SIZE, style::ui_font(FontWeight::NORMAL))).ceil() + 1.0;
+            let width = width.min((room - m::TIGHT).max(0.0));
+            room -= width + m::TIGHT;
+            let p = theme::palette();
+            let line = StringView::new(said).small(true).beside(style::PLAIN_SIZE).cut(true).height(m::LABEL_ROW);
+            let line = if failed { line.color(style::c(olo_theme::readable(p.failure, p.panel_background, 4.5))) } else { line.dim(true) };
+            div().w(px(width)).flex_shrink_0().child(line)
+        });
         let mut fits = |button: &Button| {
             room -= button.natural_width() + m::TIGHT;
             room >= 0.0
@@ -3232,20 +3314,11 @@ impl ArmadaApp {
             }
             footer = footer.child(fill);
         }
-        if let Some(delete) = (page_w >= 584.0).then(|| Button::new("Delete Screen…")).filter(fits) {
-            footer = footer.child(delete.enabled(selected.is_some() && !is_running && idle && !confirming).on_click(cx.msg(Msg::Screens(ScreensMsg::Delete))));
+        if let Some(delete) = (page_w >= 584.0).then(|| Button::new(delete_label(deletable, picked))).filter(fits) {
+            let enabled = deletable > 0 && idle && self.screens_pane.feed.opener.is_some() && !confirming;
+            footer = footer.child(delete.enabled(enabled).on_click(cx.msg(Msg::Screens(ScreensMsg::Delete))));
         }
-        let said = match (&self.screens_pane.busy, &self.screens_pane.failed) {
-            (Some(doing), _) => Some((doing_said(doing).to_owned(), false)),
-            (None, Some(why)) => Some((failure_said(why), true)),
-            _ => None,
-        };
-        if let Some((said, failed)) = said {
-            let p = theme::palette();
-            let mut line = StringView::new(said).small(true).beside(style::PLAIN_SIZE).cut(true).height(m::LABEL_ROW);
-            line = if failed { line.color(style::c(olo_theme::readable(p.failure, p.panel_background, 4.5))) } else { line.dim(true) };
-            footer = footer.child(div().flex_shrink().min_w_0().child(line));
-        }
+        let footer = footer.children(notice);
         let body: Element = if let Some(prompt) = update_prompt {
             let card = self.build_screens_update_card(&prompt, page_w, idle, cx);
             div().flex().flex_col().gap(px(m::SPACING)).size_full().overflow_hidden().child(card).child(div().flex_1().min_h_0().w_full().overflow_hidden().child(body)).into_element()
@@ -3259,7 +3332,6 @@ impl ArmadaApp {
         if let Some(alert) = self.build_confirm_alert_for_tab(MainTab::Screens, cx) {
             page = page.child(alert);
         }
-        // (A screen is started from a taller window, or by its agent.)
         if footless || hide_preview_footer {
             return page.into_element();
         }
@@ -3555,14 +3627,12 @@ impl ArmadaApp {
 
     /// Several screens selected, said in a screen's place: how many, and their commands,
     /// each naming how many it acts on (as the Jobs view says several jobs).
-    fn build_screens_picked(&self, cx: &mut Cx<Self>, compact: bool) -> Element {
+    fn build_screens_picked(&self, cx: &mut Cx<Self>, compact: bool, stop: usize, held: usize, delete: usize) -> Element {
         let pane = &self.screens_pane;
         let n = pane.picked.len();
         let title = olo_kit::words::count(n as u64, "1 Screen Selected", "{n} Screens Selected");
-        let (stop, held, delete) = pane.fits();
         // (Who controls them unnamed: with several selected the pane shows none, so none is
         // this window's.)
-        let (stop, held, delete) = (stop.len(), held.len(), delete.len());
         let mut detail = olo_kit::words::tr("Each command acts on every screen selected that it can. Choose one alone to watch it.").to_owned();
         if held > 0 {
             detail.push(' ');
@@ -3998,8 +4068,18 @@ mod tests {
     /// writes, and would have shown its JSON.)
     #[test]
     fn the_setting_up_is_said_from_what_the_helper_writes() {
-        let mut install =
-            Install { id: 0, doing: String::new(), fraction: None, detail: String::new(), errors: Vec::new(), held: Vec::new(), stop: Arc::new(FollowStop::default()), tick: None, phase: 0.0 };
+        let mut install = Install {
+            id: 0,
+            doing: String::new(),
+            fraction: None,
+            detail: String::new(),
+            errors: Vec::new(),
+            installed: false,
+            held: Vec::new(),
+            stop: Arc::new(FollowStop::default()),
+            tick: None,
+            phase: 0.0,
+        };
         install.said(r#"{"doing":"downloading","fraction":0.412}"#);
         assert_eq!((install.doing.as_str(), install.fraction), ("Fetching Olo’s release", Some(0.412)));
         install.said(r#"{"installed":"0.9.141","changed":212}"#);
@@ -4011,7 +4091,25 @@ mod tests {
         install.said(r#"{"error":"a font with emoji wasn't put here (timed out)"}"#);
         install.said(r#"{"installed":"0.9.141","prefix":"/home/a/.local/share/olo/desktop","missing":[],"older":{},"software_drawing":true,"running":[]}"#);
         assert_eq!(install.errors, ["a font with emoji wasn't put here (timed out)"]);
+        assert!(install.installed);
         assert_eq!(install.doing, "Olo 0.9.141 is on the host");
+    }
+
+    #[test]
+    fn first_setup_explains_a_hold_even_before_the_host_is_ready() {
+        let _lint = olo_kit::lint::Lint::new();
+        let (window, _, _dir) = screens_window(None, |_| (true, String::new()));
+        screen_tree_ask(&window, |app, cx| {
+            app.screens_pane.feed.status = Some(HostScreenStatus { installed: None, ..Default::default() });
+            app.screens_pane.held_by = vec!["private@another-run".into()];
+            cx.invalidate();
+        });
+        assert!(says(&window, "Setup paused"), "{:?}", olo_kit::lint::nodes(&window).iter().filter_map(|node| node.name.clone()).collect::<Vec<_>>());
+        assert!(!says(&window, "private@another-run"));
+        let (nodes, _) = crate::projects::test_host::drawn_sized(&window, crate::MIN_WIDTH, 230.0, |_| true);
+        let button = nodes.iter().find(|n| n.role == "Button" && n.name.as_deref() == Some("Set Up Agent Screens")).expect("a way to retry setup");
+        assert!(button.y + button.height <= 230.0 - m::WINDOW_INSET && !button.offscreen, "the whole button must fit in the tile: {button:?}");
+        assert!(nodes.iter().any(|n| !n.offscreen && n.name.as_deref().is_some_and(|s| s.contains("Setup paused"))));
     }
 
     /// A screen of the host's, stopped: what the pane needs to draw its head.
@@ -4159,7 +4257,7 @@ mod tests {
                 let from = Arc::downgrade(app.conn.as_ref().unwrap());
                 if screen == "web" {
                     let view: AgentView = serde_json::from_value(serde_json::json!({ "agent_id": "term-9", "handle": "term-9", "tree_id": "website", "cli": CliKind::Command, "cwd": "/home/dana", "state": AgentState::Working, "updated_at": 2, "role": olo_armada_proto::TERMINAL_ROLE })).unwrap();
-                    app.message(Msg::TerminalOpened(from, Ok(Box::new(view))), cx);
+                    app.message(Msg::TerminalOpened(from, None, Ok(Box::new(view))), cx);
                 } else {
                     let mut trees = app.trees.clone();
                     trees.push(crate::projects::test_host::project("jade", "Jade", 0));
@@ -4354,6 +4452,49 @@ mod tests {
         (window, asked, dir)
     }
 
+    #[test]
+    fn the_empty_screens_page_keeps_the_name_field_below_its_hint() {
+        use crate::projects::test_host::{alone_in_each, drawn_sized};
+        let test = "screens_tab::tests::the_empty_screens_page_keeps_the_name_field_below_its_hint";
+        let Some(language) = alone_in_each(&["en", "de"], test) else { return };
+        let _lint = olo_kit::lint::Lint::new();
+        let (window, _, _dir) = screens_window(None, |_| (true, String::new()));
+        let location = screen_tree_ask(&window, |app, cx| {
+            app.trees[0].name = "Cedar Market".into();
+            app.screens_listed(cx);
+            olo_kit::tr!("Screens on {}", app.active_host_label())
+        });
+        let title = olo_kit::tr!("No Agent of {} Has a Screen", "Cedar Market");
+        let short = olo_kit::tr!("No screens in {}", "Cedar Market");
+        for (width, height) in [(1060., 680.), (624., 360.), (1060., 267.), (346., 230.)] {
+            let (nodes, _) = drawn_sized(&window, width, height, |_| true);
+            if width == 1060. {
+                let lines = olo_kit::lint::drawn(&window, olo_kit::review::drawn_text);
+                let baseline = |name: &str| lines.iter().find(|line| line.label == name).unwrap_or_else(|| panic!("missing {name} at {height} in {lines:?}")).baseline;
+                assert_eq!(baseline("Cedar Market"), baseline(&location), "{language} at {height} points high");
+            }
+            let visible = |role: &str, name: &str| {
+                nodes.iter().find(|n| n.role == role && n.name.as_deref() == Some(name) && !n.offscreen).unwrap_or_else(|| panic!("{language} at {width} × {height} hid {name}"))
+            };
+            let heading = visible("Label", if height == 230. && language == "de" { &short } else { &title });
+            let field = visible("TextInput", olo_kit::words::tr("New Screen’s Name"));
+            let button = visible("Button", olo_kit::words::tr("New Screen"));
+            let hint = nodes.iter().find(|n| n.role == "Label" && !n.offscreen && n.x >= field.x && n.y > heading.y && n.y < field.y).expect("the instructions for starting a screen");
+            assert!(hint.y + hint.height <= field.y - m::TIGHT && field.height >= m::CONTROL_HEIGHT, "{language} at {width} × {height}: {hint:?} {field:?}");
+            assert!(field.x + field.width <= button.x && button.x + button.width <= width && button.y + button.height <= height, "{field:?} {button:?}");
+        }
+        let long = "Cedar Market and North Shore Garden Supply Customer Accounts";
+        screen_tree_ask(&window, move |app, cx| {
+            app.trees[0].name = long.into();
+            cx.invalidate();
+        });
+        let (nodes, _) = drawn_sized(&window, 346., 230., |_| true);
+        let full = olo_kit::tr!("No screens in {}", long);
+        let heading = nodes.iter().find(|n| n.role == "Label" && n.name.as_ref() == Some(&full)).expect("the full project name in the tree");
+        assert!(!heading.offscreen && heading.height <= m::SMALL_BUTTON_HEIGHT && heading.x + heading.width <= 346., "{heading:?}");
+        window.close();
+    }
+
     fn push_tree_screens(window: &WindowHandle<ArmadaApp>) {
         screen_tree_ask(window, |app, cx| {
             let agent = |handle: &str, terminal| -> AgentView {
@@ -4390,6 +4531,10 @@ mod tests {
 
     fn tree_says(window: &WindowHandle<ArmadaApp>, name: &str) -> bool {
         olo_kit::lint::nodes(window).iter().any(|node| node.name.as_deref().is_some_and(|said| said.contains(name)))
+    }
+
+    fn stopped_row(name: &str) -> String {
+        format!("{name} ({})", olo_kit::words::tr("stopped"))
     }
 
     fn screen_tree_click(window: &WindowHandle<ArmadaApp>, needle: &str, button: olo_kit::MouseButton, inset: f32) {
@@ -4442,13 +4587,13 @@ mod tests {
         let _lint = olo_kit::lint::Lint::new();
         let (window, _, _dir) = screens_on_a_host(|_| (true, String::new()));
         screen_tree_ask(&window, |app, cx| app.screens_message(ScreensMsg::ShowStopped(true), cx));
-        screen_tree_click(&window, "scratch (stopped)", olo_kit::MouseButton::Left, 24.0);
+        screen_tree_click(&window, &stopped_row("scratch"), olo_kit::MouseButton::Left, 24.0);
         let shown = || screen_tree_ask(&window, |app, cx| app.screens_pane.pane.as_ref().unwrap().read(cx).shown_tab());
         assert_eq!(shown(), Tab::History);
         for want in [Tab::Stats, Tab::Passwords] {
             let label = olo_kit::words::tr(want.label());
             let nodes = olo_kit::lint::nodes(&window);
-            assert!(!nodes.iter().any(|n| n.role == "Tab" && n.name.as_deref() == Some("Live")));
+            assert!(!nodes.iter().any(|n| n.role == "Tab" && n.name.as_deref() == Some(olo_kit::words::tr("Live"))));
             let tab = nodes.iter().find(|n| n.role == "Tab" && n.name.as_deref() == Some(label)).expect("the stopped screen offers this tab");
             screen_tree_click(&window, label, olo_kit::MouseButton::Left, tab.width / 2.0);
             assert_eq!(shown(), want, "pressing {label} kept the pane on another tab");
@@ -4537,6 +4682,49 @@ mod tests {
     }
 
     #[test]
+    fn fill_password_uses_the_selected_items_labels() {
+        use crate::projects::test_host::{drawn_sized, serve};
+        use olo_armada_proto::{AuthLevel, UserIdentity, VaultItemOutline, VaultItemSummary};
+        const KEY: &str = "4swiyu7hilnyuazpvqf5rwozhu";
+        let _lint = olo_kit::lint::Lint::new();
+        let (window, _, dir) = screens_on_a_host(|_| (true, String::new()));
+        let item: VaultItemSummary = serde_json::from_value(serde_json::json!({
+            "tree_id":"website", "item_id":"shop", "title":"Storefront", "category":"login",
+            "created_by":"dana", "created_at":0, "updated_at":0, "source_op_ref":"op://example/shop", "field_keys":[KEY, "totp", "totp"]
+        }))
+        .unwrap();
+        let snapshot = VaultSnapshot { tree_id: "website".into(), shared_with_project: true, items: vec![item.clone()], ..Default::default() };
+        let sock = dir.join("d.sock");
+        let asked = serve(&sock, move |request| match request {
+            Request::VaultOutline { tree_id, item_id } if tree_id == "website" && item_id == "shop" => {
+                let fields = vec![serde_json::from_value(serde_json::json!({"key":KEY, "label":"Recovery code", "secret":true, "empty":false})).unwrap()];
+                Ok(ResponseData::VaultOutline(VaultItemOutline { item: item.clone(), fields, files: Vec::new() }))
+            }
+            _ => Ok(ResponseData::Ok),
+        });
+        screen_tree_ask(&window, move |app, cx| {
+            let user = UserIdentity { handle: "dana".into(), email: String::new(), display_name: String::new(), auth_level: AuthLevel::LocalPeer { uid: 0 } };
+            app.conn = Some(Arc::new(ArmadaConn::LocalUnix { sock_path: sock, user, next_id: Default::default(), wait: crate::transport::ANSWER_WAIT }));
+            app.screens_select("web@r3", cx);
+            let id = app.current_screen().unwrap().screen_id;
+            app.sheet = InlineSheet::FillScreenVault;
+            app.screen_fill = Some((id.clone(), None));
+            app.handle(Msg::ScreenFillItems(app.fill_asked, Ok((id, snapshot))), cx);
+        });
+        let fields = |n: &olo_kit::commands::UiNode| n.role == "ComboBox" && n.name.as_deref() == Some(olo_kit::words::label_name(olo_kit::tr!("Field:")));
+        let (nodes, _) = drawn_sized(&window, 1060., 680., |nodes| nodes.iter().any(|node| fields(node)));
+        assert!(!nodes.iter().any(|node| node.value.as_deref() == Some(KEY)));
+        drawn_sized(&window, 1060., 680., |nodes| nodes.iter().any(|node| fields(node) && node.value.as_deref() == Some("Recovery code")));
+        let menu = crate::projects::test_host::open_field(&window, olo_kit::words::label_name(olo_kit::tr!("Field:"))).expect("the fill field menu");
+        let entries = crate::projects::test_host::read_menu(&menu);
+        assert_eq!(entries, ["✓ Recovery code".to_owned(), olo_kit::tr!("One-Time Code").to_owned()]);
+        assert!(crate::projects::test_host::choose(&window, "1"));
+        drawn_sized(&window, 1060., 680., |nodes| nodes.iter().any(|n| fields(n) && n.value.as_deref() == Some(olo_kit::tr!("One-Time Code"))));
+        window.close();
+        assert!(asked.try_iter().any(|request| matches!(request, Request::VaultOutline { .. })));
+    }
+
+    #[test]
     fn a_refused_vault_fill_keeps_the_actions_in_short_tiles() {
         use crate::projects::test_host::drawn_sized;
         use olo_screen_fill_wire::{Refusal, Report};
@@ -4609,24 +4797,10 @@ mod tests {
 
     #[test]
     fn the_vault_explanation_fits_the_passwords_tab_in_a_horizontal_third() {
-        const CASE: &str = "OLO_ARMADA_PASSWORDS_TILE_TEST";
-        let language = std::env::var(CASE).ok();
-        if language.is_none() {
-            let test = "screens_tab::tests::the_vault_explanation_fits_the_passwords_tab_in_a_horizontal_third";
-            for language in ["de", "ru"] {
-                let run = std::process::Command::new(std::env::current_exe().unwrap())
-                    .args(["--exact", test, "--nocapture", "--test-threads", "1"])
-                    .env(CASE, language)
-                    .env("OLO_LANGUAGE", language)
-                    .output()
-                    .unwrap();
-                let out = String::from_utf8_lossy(&run.stdout);
-                assert!(run.status.success() && out.contains("1 passed"), "{language}: {out}{}", String::from_utf8_lossy(&run.stderr));
-            }
-            return;
-        }
+        let test = "screens_tab::tests::the_vault_explanation_fits_the_passwords_tab_in_a_horizontal_third";
+        let Some(language) = crate::projects::test_host::alone_in_each(&["de", "ru"], test) else { return };
         let mut lint = olo_kit::lint::Lint::new();
-        assert_eq!(olo_kit::words::current().code, language.as_deref().unwrap());
+        assert_eq!(olo_kit::words::current().code, language);
         let title = olo_kit::tr!("Passwords Come from the Vault");
         let detail = crate::vault_tab::VaultReach::Project.screens();
         let options = olo_kit::WindowOptions::new("Screen Passwords", 690.0, 132.0);
@@ -4791,6 +4965,32 @@ mod tests {
     }
 
     #[test]
+    fn hidden_screen_commands_leave_the_selection_alone() {
+        let _lint = olo_kit::lint::Lint::new();
+        let (window, _asked, _dir) = screens_on_a_host(|_| (true, String::new()));
+        push_tree_screens(&window);
+        screen_tree_ask(&window, |app, cx| {
+            app.tab = MainTab::Screens;
+            app.screens_message(ScreensMsg::ShowStopped(true), cx);
+            app.screens_select("kept-2@a", cx);
+            assert!(app.screens_menu(Menu::new("Screen")).find_action("screens.delete").unwrap().enabled);
+            for (page, helm) in [(MainTab::Agent, false), (MainTab::Screens, true)] {
+                app.tab = page;
+                app.helm.active = helm;
+                for command in ["screens.delete", "screens.stop", "screens.take-control", "screens.release"] {
+                    assert!(!app.command(command, cx), "{command} accepted with the Screen menu hidden");
+                    assert_eq!(app.tab, page);
+                    assert!(app.pending_confirm.is_none());
+                }
+            }
+            app.helm.active = false;
+            assert!(app.command("screens.delete", cx));
+            assert!(matches!(app.pending_confirm, Some(ConfirmAction::DeleteScreens { .. })));
+        });
+        window.close();
+    }
+
+    #[test]
     fn choosing_a_tree_screen_reveals_its_exact_run_on_live_and_menu_actions_keep_their_target() {
         use olo_kit::MouseButton::{Left, Right};
         let _lint = olo_kit::lint::Lint::new();
@@ -4859,6 +5059,7 @@ mod tests {
     #[test]
     fn a_stopped_screen_in_a_quarter_shows_its_page_and_keeps_its_selection() {
         use crate::projects::test_host::drawn_sized;
+        use olo_kit::words::tr;
         let _lint = olo_kit::lint::Lint::new();
         let open = |saved| {
             let (window, _, dir) = screens_window(saved, |_| (true, String::new()));
@@ -4876,21 +5077,23 @@ mod tests {
         let (window, _dir) = open(None);
         let nodes = olo_kit::lint::nodes(&window);
         let right = |label: &str| nodes.iter().rev().find(|n| n.name.as_deref() == Some(label)).map(|n| n.x + n.width).unwrap();
-        assert!((right("Filter") - right("Fill Password…")).abs() < 1.0);
-        screen_tree_click(&window, "web (stopped)", olo_kit::MouseButton::Left, 24.0);
-        screen_tree_click(&window, "Vault Passwords", olo_kit::MouseButton::Left, 24.0);
+        assert!((right(tr("Filter")) - right(tr("Fill Password…"))).abs() < 1.0);
+        let row = stopped_row("web");
+        let heading = tr("Passwords Come from the Vault");
+        screen_tree_click(&window, &row, olo_kit::MouseButton::Left, 24.0);
+        screen_tree_click(&window, tr("Vault Passwords"), olo_kit::MouseButton::Left, 24.0);
         let (nodes, _) = drawn_sized(&window, 734.0, 374.0, |_| true);
-        let title = nodes.iter().find(|n| n.name.as_deref() == Some("Passwords Come from the Vault")).unwrap();
+        let title = nodes.iter().find(|n| n.name.as_deref() == Some(heading)).unwrap();
         assert!(!title.offscreen && title.height > 0.0, "the tab hid its text: {title:?}");
-        assert!(tree_says(&window, "Show Screens"));
+        assert!(tree_says(&window, tr("Show Screens")));
         drawn_sized(&window, 734.0, 800.0, |_| true);
-        assert!(tree_says(&window, "web (stopped)") && tree_says(&window, "Passwords Come from the Vault") && !tree_says(&window, "Show Screens"));
+        assert!(tree_says(&window, &row) && tree_says(&window, heading) && !tree_says(&window, tr("Show Screens")));
         drawn_sized(&window, 734.0, 374.0, |_| true);
         let saved = screen_tree_ask(&window, |app, cx| serde_json::from_str(&app.save_state(cx).unwrap()).unwrap());
         window.close();
 
         let (restored, _dir) = open(Some(saved));
-        assert!(tree_says(&restored, "Show Screens"));
+        assert!(tree_says(&restored, tr("Show Screens")));
         assert!(olo_kit::lint::nodes(&restored).iter().any(|n| n.role == "Heading" && n.name.as_deref() == Some("web") && !n.offscreen));
         restored.close();
     }
@@ -5060,13 +5263,16 @@ mod tests {
             })
         };
         tell(false);
-        assert!(tree_says(&window, "1 running · 1 stopped, hidden"));
+        let running = olo_kit::words::count(1, "1 running", "{n} running");
+        let hidden = olo_kit::words::count(1, "1 stopped, hidden", "{n} stopped, hidden");
+        assert!(tree_says(&window, &format!("{running} · {hidden}")));
         screen_tree_ask(&window, |app, cx| app.screens_message(ScreensMsg::ShowStopped(true), cx));
-        assert!(!tree_says(&window, "proofs (stopped)"));
-        assert!(tree_says(&window, "archive (stopped)"));
+        assert!(!tree_says(&window, &stopped_row("proofs")));
+        assert!(tree_says(&window, &stopped_row("archive")));
         tell(true);
-        assert!(tree_says(&window, "proofs (stopped)"), "the daemon lists a distinct same-named account screen");
-        assert!(tree_says(&window, "1 running · 3 screens"));
+        assert!(tree_says(&window, &stopped_row("proofs")), "the daemon lists a distinct same-named account screen");
+        let total = olo_kit::words::count(3, "1 screen", "{n} screens");
+        assert!(tree_says(&window, &format!("{running} · {total}")));
         window.close();
     }
 
@@ -5387,6 +5593,7 @@ mod tests {
         // (Delete: asked once, naming them; then each.)
         ask(&window, |app, cx| app.screens_message(ScreensMsg::Delete, cx));
         assert!(says(&window, "Delete 2 screens?") && says(&window, "The histories and pictures of api and scratch will be deleted."), "the confirmation doesn't say what goes");
+        assert!(olo_kit::lint::nodes(&window).iter().any(|n| n.focused && n.role == "Button" && n.name.as_deref() == Some("Cancel")), "Delete left Cancel without keyboard focus");
         assert!(commands(&asked).is_empty(), "deleted before it was confirmed");
         ask(&window, |app, cx| app.message(Msg::ExecuteConfirm, cx));
         assert_eq!(said_once_done(&window), ("Deleted 2 screens.".to_owned(), false));
@@ -5405,21 +5612,47 @@ mod tests {
         window.close();
     }
 
+    #[test]
+    fn a_stopped_installation_is_readable_in_the_screen_footer() {
+        let _lint = olo_kit::lint::Lint::new();
+        let (window, _, _dir) = screens_on_a_host(|_| (true, String::new()));
+        screen_tree_ask(&window, |app, cx| {
+            app.screens_pane.failed = Some("Stopped.".into());
+            cx.invalidate();
+        });
+        let (lines, nodes) = olo_kit::lint::drawn(&window, |cx| (olo_kit::review::drawn_lines(cx), olo_kit::agent::tree(cx).nodes));
+        let new = nodes.iter().find(|n| n.role == "Button" && n.name.as_deref() == Some(olo_kit::words::tr("New Screen"))).expect("New Screen");
+        let footer: Vec<_> = lines.into_iter().filter(|(_, y, _)| *y >= new.y && *y < new.y + new.height).map(|(label, _, _)| label).collect();
+        assert!(footer.iter().any(|line| line == olo_kit::words::tr("Stopped.")), "at 1060 × 680 the footer drew {footer:?}");
+        window.close();
+    }
+
     /// Delete, confirmed once the screens chosen changed on the host: one started again
     /// meanwhile and one gone from the host are each refused, by name and why, and the host is
     /// asked nothing of either. (Faults: a screen running again deleted, session and all,
     /// though Delete was asked of it stopped; one gone meanwhile said nothing.)
     #[test]
     fn delete_refuses_a_screen_started_again_or_gone_since_it_was_asked() {
-        use crate::projects::test_host::ask;
+        use crate::projects::test_host::{WAIT, ask};
         let _lint = olo_kit::lint::Lint::new();
         let (window, asked, _dir) = screens_on_a_host(|_| (true, String::new()));
         // This test deletes stopped screens (api, scratch); turn Show Stopped on.
-        ask(&window, |app, cx| app.screens_message(ScreensMsg::ShowStopped(true), cx));
+        ask(&window, |app, cx| {
+            let user = UserIdentity { handle: "dana".into(), email: String::new(), display_name: String::new(), auth_level: AuthLevel::LocalPeer { uid: 0 } };
+            app.conn = Some(Arc::new(ArmadaConn::LocalUnix { sock_path: crate::test_dir::nowhere(), user, next_id: Default::default(), wait: crate::transport::ANSWER_WAIT }));
+            app.screens_message(ScreensMsg::ShowStopped(true), cx);
+        });
         let (plain, shift) = (olo_kit::Modifiers::default(), olo_kit::Modifiers { shift: true, ..Default::default() });
         press_row(&window, "api", olo_kit::MouseButton::Left, plain);
         press_row(&window, "scratch", olo_kit::MouseButton::Left, shift);
-        ask(&window, |app, cx| app.screens_message(ScreensMsg::Delete, cx));
+        let nodes = olo_kit::lint::nodes(&window);
+        let new = nodes.iter().find(|n| n.role == "Button" && n.name.as_deref() == Some("New Screen")).expect("New Screen");
+        let delete = nodes.iter().find(|n| n.role == "Button" && n.name.as_deref().is_some_and(|s| s.starts_with("Delete")) && (n.y - new.y).abs() < 1.0).expect("Delete in the footer");
+        assert!(delete.enabled && delete.name.as_deref() == Some("Delete 2 Screens…"), "{delete:?}");
+        let at = point(px(delete.x + delete.width / 2.0), px(delete.y + delete.height / 2.0));
+        for down in [true, false] {
+            ask(&window, move |_, cx| cx.headless_button_with(at, olo_kit::MouseButton::Left, down, plain)).recv_timeout(WAIT).expect("the display takes the click");
+        }
         assert!(says(&window, "Delete 2 screens?"), "Delete asked nothing");
         ask(&window, |app, cx| {
             for s in app.screens.iter_mut().filter(|s| s.name == "api") {
@@ -7173,6 +7406,48 @@ mod tests {
     }
 
     #[test]
+    fn a_local_setup_completed_while_disconnected_refreshes_the_host_on_reconnect() {
+        use crate::heard_while_listed::{Seen, local, observed_host, window_of};
+        use crate::projects::test_host::WAIT;
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("screen-setup-offline");
+        let sock = dir.join("d.sock");
+        let (events, heard) = std::sync::mpsc::channel();
+        let _host = observed_host(&sock, true, Vec::new(), Vec::new(), Vec::new(), Some(events));
+        let window = window_of(vec![local("box", &sock)]);
+        let deadline = Instant::now() + WAIT;
+        while !screen_tree_ask(&window, |app, _| app.conn.is_some() && app.connected_host_id.as_deref() == Some("box")) {
+            assert!(Instant::now() < deadline, "the host did not connect");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        screen_tree_ask(&window, |app, cx| {
+            // Deliver the worker's receipt before the reconnect timer can run.
+            let id = NEXT_INSTALL_ID.fetch_add(1, Ordering::Relaxed);
+            app.screens_pane.install = Some(Install {
+                id,
+                doing: String::new(),
+                fraction: None,
+                detail: String::new(),
+                errors: Vec::new(),
+                installed: false,
+                held: Vec::new(),
+                stop: Arc::new(FollowStop::default()),
+                tick: None,
+                phase: 0.0,
+            });
+            let generation = app.connections.generation("box").unwrap();
+            app.lost("box", generation, "connection lost during local setup", cx);
+            assert!(app.conn.is_none());
+            app.screens_message(ScreensMsg::SetUpEnded("box".into(), id, Ok(())), cx);
+            assert!(app.screens_pane.install.is_none());
+        });
+        let deadline = Instant::now() + WAIT;
+        let refreshed = std::iter::from_fn(|| heard.recv_timeout(deadline.saturating_duration_since(Instant::now())).ok()).any(|seen| seen == Seen::HostSyncRetry);
+        window.close();
+        assert!(refreshed, "the successful setup never refreshed the host");
+    }
+
+    #[test]
     fn issue209_disconnect_retires_setup_and_ignores_old_completion() {
         use crate::heard_while_listed::{Seen, local, observed_host, window_of};
         use crate::projects::test_host::WAIT;
@@ -7184,13 +7459,14 @@ mod tests {
         let (started, starts) = std::sync::mpsc::channel();
         let (release_first, first) = tokio::sync::oneshot::channel();
         let (release_second, second) = tokio::sync::oneshot::channel();
-        let gates = std::sync::Mutex::new(std::collections::VecDeque::from([first, second]));
+        let (release_third, third) = tokio::sync::oneshot::channel();
+        let gates = std::sync::Mutex::new(std::collections::VecDeque::from([first, second, third]));
         crate::transport::test_roads::shell_follow_answers(
             &sock,
             |_| (false, String::new()),
             move |command| {
                 let gate = command.contains(" screen 'install'").then(|| {
-                    let gate = gates.lock().unwrap().pop_front().expect("only two installs should start");
+                    let gate = gates.lock().unwrap().pop_front().expect("unexpected extra install");
                     let _ = started.send(());
                     gate
                 });
@@ -7271,7 +7547,18 @@ mod tests {
             !std::iter::from_fn(|| heard.recv_timeout(deadline.saturating_duration_since(Instant::now())).ok()).any(|seen| seen == Seen::HostSyncRetry),
             "a retired install also requested HostSyncRetry"
         );
+        let stop = screen_tree_ask(&window, |app, cx| {
+            app.screens_message(ScreensMsg::SetUp, cx);
+            app.screens_pane.install.as_ref().unwrap().stop.clone()
+        });
+        starts.recv_timeout(WAIT).expect("the last setup did not start");
+        screen_tree_ask(&window, |app, cx| app.window_closing(cx));
+        let deadline = Instant::now() + WAIT;
+        while stop.is_stopped() && !release_third.is_closed() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
         window.close();
+        assert!(stop.is_stopped() && release_third.is_closed(), "closing Armada left the silent setup running");
     }
 
     #[test]
@@ -7754,6 +8041,7 @@ mod tests {
                 sound: false,
                 pid: Some(42),
                 started: Some(10),
+                archive_directory: None,
                 last_used: Some(100),
                 actions: Some(3),
                 controlled: false,

@@ -366,6 +366,14 @@ pub enum Pending {
     Failed,
 }
 
+/// Telegram keeps this identity when a reaction changes, and assigns
+/// a different one if the sender edits the message to replace the file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum AttachmentId {
+    Photo(i64),
+    Document(i64),
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Message {
     pub id: MsgId,
@@ -380,7 +388,12 @@ pub struct Message {
     /// Forwarded from (a name).
     pub forwarded: Option<String>,
     pub media: Option<Media>,
+    #[serde(default)]
+    pub attachment: Option<AttachmentId>,
     pub reactions: Vec<Reaction>,
+    /// Telegram supplied totals but may have omitted our own selections.
+    #[serde(default)]
+    pub partial_reactions: bool,
     pub views: Option<u32>,
     /// Comments or replies in its thread.
     pub replies: Option<u32>,

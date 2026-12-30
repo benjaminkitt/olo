@@ -20,7 +20,7 @@ use olo_complete::{
     train::Tuned,
 };
 use olo_kit::{
-    ParentElement as _, SharedString, Styled as _, style, theme,
+    ParentElement as _, SharedString, Styled as _, style,
     widgets::{Button, CheckBox, StringView},
 };
 use olo_sync::Mutex;
@@ -85,7 +85,7 @@ fn ask_stats() -> Option<Stats> {
 /// Turned on: saved, olo-complete started (if it isn't), its first
 /// fine-tune from the history asked for and waited for.
 fn turn_on() -> Result<(), String> {
-    Settings { enabled: true }.save().map_err(|e| olo_kit::tr!("Couldn't save the setting: {}", e))?;
+    Settings { enabled: true }.save().map_err(|e| olo_kit::tr!("Couldn’t save the setting: {}", e))?;
     if !protocol::running() {
         protocol::start();
         let since = Instant::now();
@@ -99,7 +99,7 @@ fn turn_on() -> Result<(), String> {
     match protocol::ask(&Request::Learn, Duration::from_secs(120)) {
         Some(Reply::Learned(_)) => Ok(()),
         Some(Reply::Error { message }) => Err(olo_kit::tr!("The first fine-tune failed: {}", message)),
-        _ => Err(olo_kit::words::tr("olo-complete didn't answer while learning.").into()),
+        _ => Err(olo_kit::words::tr("olo-complete didn’t answer while learning.").into()),
     }
 }
 
@@ -144,7 +144,7 @@ fn link(proxy: olo_kit::Proxy) -> &'static Link {
                             // (It reads the file again, finds itself off, goes.)
                             protocol::tell(&Request::Reload);
                             let mut s = sh.lock().unwrap();
-                            (s.on, s.stats, s.error) = (false, None, saved.err().map(|e| olo_kit::tr!("Couldn't save the setting: {}", e)));
+                            (s.on, s.stats, s.error) = (false, None, saved.err().map(|e| olo_kit::tr!("Couldn’t save the setting: {}", e)));
                         }
                     }
                     proxy.send(Msg::Redraw);
@@ -242,8 +242,8 @@ pub fn ui(ui: &mut Ui) {
         }));
         let mut text = match (&shell, on) {
             (Shell::Unknown, _) => String::new(),
-            (Shell::Other(path), _) => olo_kit::tr!("brush’s grey hint after what you type, from a tiny model of your own commands on this computer. Your shell is {}: Olo Doctor makes it brush (a suggestion).", path),
-            (_, false) => olo_kit::words::tr("brush’s grey hint after what you type, from a tiny model of your own commands on this computer: it weighs what’s typed, the folder, the commands before, the hour and the day, and learns as you go.").into(),
+            (Shell::Other(path), _) => olo_kit::tr!("brush’s gray hint after what you type, from a tiny model of your own commands on this computer. Your shell is {}: Olo Doctor makes it brush (a suggestion).", path),
+            (_, false) => olo_kit::words::tr("brush’s gray hint after what you type, from a tiny model of your own commands on this computer: it weighs what’s typed, the folder, the commands before, the hour and the day, and learns as you go.").into(),
             _ if learning => olo_kit::words::tr("Learning from your history…").into(),
             _ => match &stats {
                 Some(st) => match &st.last_tune {
@@ -260,8 +260,7 @@ pub fn ui(ui: &mut Ui) {
             ui.note(text);
         }
         if let Some(e) = error {
-            let p = theme::palette();
-            ui.add(StringView::new(SharedString::from(e)).color(style::c(p.failure)).wrap(true));
+            ui.add(StringView::new(SharedString::from(e)).color(crate::form::problem_ink()).wrap(true));
         }
         if matches!(shell, Shell::Other(_) | Shell::OldBrush) {
             // (Set in where its check box's words begin, as the note over

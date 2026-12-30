@@ -46,7 +46,7 @@ impl ArmadaEngine {
                 self.program_status(cli, reason, &agents, &jobs, clock)
             })
             .collect();
-        Ok(ResponseData::ProviderAccounts(Snapshot { revision, programs }))
+        Ok(ResponseData::ProviderAccounts(Snapshot { revision, programs, login_version: Some(olo_armada_proto::account_login::WITH_REASON) }))
     }
 
     fn program_status(&self, cli: CliKind, hold: Option<AccountReason>, agents: &[StoredAgent], jobs: &[JobRecord], clock: Clock) -> Program {
@@ -364,7 +364,8 @@ fn unavailable() -> (String, String) {
 
 /// Why an operator's command was refused: a state of the pool's, or a
 /// program that can't change hands.
-enum Refused {
+#[derive(Debug)]
+pub(super) enum Refused {
     State(State),
     Program(ModeCause),
 }

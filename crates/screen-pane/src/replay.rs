@@ -52,6 +52,7 @@ const MAX_PENDING_ACTIONS: usize = 50_000;
 struct PendingHistory {
     has_loaded: bool,
     actions: Vec<Action>,
+    first_action: usize,
     texts: Vec<String>,
     reset: bool,
     index_reset: bool,
@@ -60,12 +61,13 @@ struct PendingHistory {
 }
 
 impl PendingHistory {
-    fn push_loaded(&mut self, actions: Vec<Action>, texts: Vec<String>, reset: bool, index_reset: bool, frames: Arc<FrameIndex>) {
+    fn push_loaded(&mut self, actions: Vec<Action>, first_action: usize, texts: Vec<String>, reset: bool, index_reset: bool, frames: Arc<FrameIndex>) {
         self.has_loaded = true;
         self.failed = None;
         self.frames = Some(frames);
         if reset {
             self.actions = actions;
+            self.first_action = first_action;
             self.texts = texts;
             self.reset = true;
             self.index_reset = true;
@@ -78,6 +80,7 @@ impl PendingHistory {
             let drop_n = self.actions.len() - MAX_PENDING_ACTIONS;
             self.actions.drain(..drop_n);
             self.texts.drain(..drop_n);
+            self.first_action = self.first_action.saturating_add(drop_n);
             self.reset = true;
         }
     }
@@ -87,7 +90,9 @@ impl PendingHistory {
     }
 
     fn take(&mut self) -> PendingHistory {
-        std::mem::take(self)
+        let batch = std::mem::take(self);
+        self.first_action = batch.first_action.saturating_add(batch.actions.len());
+        batch
     }
 }
 
@@ -152,6 +157,14 @@ const STEP_W: f32 = 24.0;
 const PLAY_W: f32 = 24.0;
 const SPEED_W: f32 = 58.0;
 const LATEST_W: f32 = 86.0;
+const LIST_MIN: f32 = 200.0;
+
+struct TransportButtons {
+    follow_label: SharedString,
+    follow_w: f32,
+    speed: bool,
+    compact: bool,
+}
 
 /// Pure tracking of the displayed, requested, and terminally missed frame
 /// across scrubs and history resets so late worker replies can never overwrite
@@ -269,12 +282,10 @@ fn effective_action_times(actions: &[Action], frames_lo: Option<u64>) -> Vec<u64
     let mut out = Vec::with_capacity(actions.len());
     let mut last = first_real;
     for a in actions {
-        if a.is_oversized() {
-            out.push(last);
-        } else {
+        if !a.is_oversized() {
             last = last.max(a.at);
-            out.push(a.at);
         }
+        out.push(last);
     }
     out
 }
@@ -298,6 +309,7 @@ pub(crate) struct Replay {
     id_key: String,
     pub(crate) name: String,
     actions: Vec<Action>,
+    first_action: usize,
     /// Monotonic effective timestamps aligned with `actions` so oversized
     /// placeholders (`at == 0`) do not break `partition_point` or scrubbing.
     action_times: Vec<u64>,
@@ -356,8 +368,10 @@ pub(crate) struct Replay {
     stats: Option<(usize, Instant, history::Stats)>,
     /// When the screen was last started.
     started: Option<u64>,
-    /// The width it's shown in (the pane lays it out).
+    /// Room inside the History tab.
     pub(crate) width: f32,
+    pub(crate) height: f32,
+    filters_visible: bool,
     pub(crate) compact_empty: bool,
     empty_scroll: ScrollHandle,
     /// The screen is running (its history grows; Latest is Live).
@@ -397,7 +411,7 @@ impl HistoryMailbox {
             {
                 let mut slot = pending_cb.lock().unwrap_or_else(|e| e.into_inner());
                 match ev {
-                    HistoryEvent::Loaded { actions, texts, reset, index_reset, frames } => slot.push_loaded(actions, texts, reset, index_reset, frames),
+                    HistoryEvent::Loaded { actions, first_action, texts, reset, index_reset, frames } => slot.push_loaded(actions, first_action, texts, reset, index_reset, frames),
                     HistoryEvent::Failed(message) => slot.push_failed(message),
                 }
             }
@@ -609,6 +623,7 @@ impl Replay {
             id_key,
             name,
             actions: Vec::new(),
+            first_action: 0,
             action_times: Vec::new(),
             selected_oversized: None,
             texts: Vec::new(),
@@ -643,6 +658,8 @@ impl Replay {
             stats: None,
             started: None,
             width: 600.0,
+            height: 400.0,
+            filters_visible: true,
             compact_empty: false,
             empty_scroll: ScrollHandle::new(),
             running: info.is_running(),
@@ -757,7 +774,7 @@ impl Replay {
                 if !batch.has_loaded {
                     return;
                 }
-                let PendingHistory { actions, texts, reset, index_reset, frames, .. } = batch;
+                let PendingHistory { actions, first_action, texts, reset, index_reset, frames, .. } = batch;
                 let frames = frames.unwrap_or_else(|| self.frames_index.clone());
                 if let Err(err) = validate_loaded_batch(&actions, &texts) {
                     tracing::warn!("screen {} history: {err}", self.id_key);
@@ -770,8 +787,12 @@ impl Replay {
                 let from = if reset { 0 } else { self.actions.len() };
                 if reset {
                     self.actions = actions;
+                    self.first_action = first_action;
                     self.texts = texts;
                     self.selected_oversized = None;
+                    // A replacement can keep the action count while changing
+                    // how many succeeded and which kinds appear in the menus.
+                    self.facets = None;
                     (self.kind_counts, self.failed) = ([0; KINDS.len()], 0);
                 } else {
                     self.actions.extend(actions);
@@ -856,10 +877,11 @@ impl Replay {
     /// when a search or filter leaves some out; else all (None).
     pub(crate) fn export_part(&self) -> Option<Vec<usize>> {
         let rows = &self.list.state().selected;
+        let log_index = |&i: &usize| self.first_action.saturating_add(i);
         if rows.len() > 1 {
-            return Some(rows.iter().filter_map(|&r| self.shown.get(r).copied()).collect());
+            return Some(rows.iter().filter_map(|&r| self.shown.get(r)).map(log_index).collect());
         }
-        (self.shown.len() < self.actions.len()).then(|| self.shown.clone())
+        (self.shown.len() < self.actions.len()).then(|| self.shown.iter().map(log_index).collect())
     }
 
     /// The size of the screen's last picture (what an export is, unzoomed).
@@ -948,8 +970,7 @@ impl Replay {
                 kind = kind.value(*v, tr(label), Some(n));
             }
             let result = Facet::new("result", tr("Result")).value("failed", tr("Failed"), Some(self.failed)).value("ok", tr("Succeeded"), Some(self.actions.len() - self.failed));
-            // ("Time" is English in every language: the catalogs' is a clock's time.)
-            let mut since = Facet::new("since", "Time").any(tr("All Time"));
+            let mut since = Facet::new("since", tr("When")).any(tr("All Time"));
             for (v, label, _) in TIMES {
                 since = since.value(v, tr(label), None);
             }
@@ -992,7 +1013,7 @@ impl Replay {
             }
             i += 1;
         }
-        let action = self.actions.get(i).map(|a| a.at);
+        let action = self.action_times.get(i).copied();
         frame.into_iter().chain(action).min()
     }
 
@@ -1105,7 +1126,7 @@ impl Replay {
 
     /// The actions shown, the one at the playhead chosen; a row chosen
     /// moves the playhead there.
-    fn list_view(&mut self, cx: &mut Cx<Self>) -> Element {
+    fn list_view(&mut self, height: f32, cx: &mut Cx<Self>) -> Element {
         let current = self.action_at(self.playhead);
         let selected = current.and_then(|i| self.shown.iter().position(|&s| s == i));
         // Only an action newly at the playhead is brought into view (as it
@@ -1133,7 +1154,7 @@ impl Replay {
         let columns = vec![Column::new("Time", 72.0), Column::new("Action", 80.0)];
         let empty = if self.actions.is_empty() { tr!("Nothing in the history yet.") } else { tr!("No actions match.") };
         let list_focused = self.list.is_focused(cx);
-        ColumnListView::new(cx, format!("replay-list-{}", self.id_key), &self.list, columns, self.shown.len(), move |r: &Replay, cell, g| {
+        let list = ColumnListView::new(cx, format!("replay-list-{}", self.id_key), &self.list, columns, self.shown.len(), move |r: &Replay, cell, g| {
             let p = theme::palette();
             // Opus #5 / Neon-look #9: match the sidebar's clear unfocused selection tint
             // in light (and dark) mode so the active History step stands out immediately
@@ -1214,8 +1235,9 @@ impl Replay {
                 cx.emit(ReplayUpdated::ExportControlsChanged);
             }
             cx.invalidate();
-        }))
-        .into_any_element()
+        }));
+        let list = if height < olo_kit::widgets::list_height(1, m::LIST_ROW, true) { list.no_header() } else { list };
+        list.into_any_element()
     }
 
     pub(crate) fn filtered(&self, cx: &WindowCx) -> Option<bool> {
@@ -1236,7 +1258,8 @@ impl Replay {
     pub(crate) fn history_menu(&mut self, command: &str, cx: &mut Cx<Self>) {
         match command {
             "clear-search" => self.clear_search(cx),
-            "filter-history" => self.first_filter.focus(cx),
+            "filter-history" if self.filters_visible => self.first_filter.focus(cx),
+            "filter-history" => self.focus_search(cx),
             _ => {}
         }
     }
@@ -1247,7 +1270,7 @@ impl Replay {
 
     /// Stepping, play, speed, the scrubber and Latest; or the export
     /// under way in the scrubber's place.
-    fn transport(&mut self, width: f32, disabled: bool, cx: &mut Cx<Self>) -> Element {
+    fn transport(&mut self, width: f32, disabled: bool, controls: TransportButtons, cx: &mut Cx<Self>) -> Element {
         let (start, end) = self.range();
         let following = !disabled && self.follow && self.playhead >= end;
         let running = self.running;
@@ -1340,31 +1363,30 @@ impl Replay {
         .on_click(on(|r, cx| r.step(1, cx)));
 
         let mut buttons = div().flex().flex_row().items_center().h(px(m::CONTROL_HEIGHT)).gap(px(m::TIGHT)).child(back_btn).child(play_btn).child(next_btn);
-        // The speed where there's room for it.
-        let used = 2.0 * STEP_W + PLAY_W + 2.0 * m::TIGHT;
-        if used + m::TIGHT + SPEED_W + m::SPACING + LATEST_W <= width {
+        let TransportButtons { follow_label, follow_w, speed, compact } = controls;
+        if speed {
             let speeds: Vec<SharedString> = SPEEDS.iter().map(|s| SharedString::from(*s)).collect();
             buttons = buttons.child(div().child(MenuField::new(format!("replay-speed-{}", self.id_key), speeds, self.speed).width(SPEED_W).enabled(!disabled).on_change(cx.listener(
                 |r: &mut Replay, i: &usize, cx| r.set_speed(*i, cx),
             ))));
         }
-        // Opus #5, #6 & #8: "Follow Live", regular-weight label, disabled on 0 matches.
-        let follow_label: SharedString = SharedString::from(if running { tr!("Follow Live") } else { tr!("Latest") });
         let follow_enabled = !disabled && (!following || running);
-        let follow_w = (f32::from(style::text_width(follow_label.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL))) + 2.0 * m::CONTROL_PAD).max(LATEST_W).ceil();
         let follow_label_paint = follow_label.clone();
         let latest = control("replay-latest", follow_w, m::CONTROL_HEIGHT, move |g, r, s| {
             button_face(g, r, ControlState { pressed: s.pressed || following, ..s });
             let p = theme::palette();
             let ink = if s.enabled { c(p.control_text) } else { style::disabled_text(&p) };
             let off = if s.pressed && !following { style::hairline(g) } else { px(0.0) };
-            style::label(g, r.center().x + off, r.center().y + off, style::Align::Center, follow_label_paint.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL), ink);
+            style::label_fit(g, r.center().x + off, r.center().y + off, style::Align::Center, follow_label_paint.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL), ink, r.size.width);
         })
         .look((&follow_label, following, disabled))
         .enabled(follow_enabled)
         .focusable()
         .agent("Button", follow_label, None)
         .on_click(on(Replay::latest));
+        if compact && self.exporting.is_none() {
+            return buttons.child(div().flex_1()).child(latest).into_any_element();
+        }
         // The scrubber and the time; or the export under way.
         let middle =
             if let Some((done, cancel)) = &self.exporting {
@@ -1403,7 +1425,9 @@ impl Replay {
                     ))
                     .child(label)
             };
-        if two_rows {
+        if compact {
+            middle.into_any_element()
+        } else if two_rows {
             div().flex().flex_col().gap(px(m::TIGHT)).child(middle).child(div().flex().flex_row().items_center().child(buttons).child(div().flex_1()).child(latest)).into_any_element()
         } else {
             div().flex().flex_row().items_center().gap(px(m::SPACING)).child(buttons).child(div().flex_1().min_w_0().child(middle)).child(latest).into_any_element()
@@ -1492,10 +1516,10 @@ impl Replay {
     /// frame or action, the scrubber's next device pixel, the time's next
     /// second; every frame while a ring or caption fades), not every
     /// frame: a long history plays at a few frames a second.
-    fn play_on(&mut self, scrub_w: f32, cx: &mut Cx<Self>) {
+    fn play_on(&mut self, scrub_w: f32, show_picture: bool, cx: &mut Cx<Self>) {
         let (start, end) = self.range();
         let t = self.playhead;
-        let (moving, still) = self.overlay_motion(t);
+        let (moving, still) = if show_picture { self.overlay_motion(t) } else { (false, None) };
         if moving {
             self.stop_play_timer(cx);
             Self::next_frame(cx);
@@ -1667,8 +1691,27 @@ impl View for Replay {
             tr!("{} of {}", style::thousands(self.shown.len()), style::thousands(self.actions.len()))
         };
         // The screen as it was, the action under it, and the transport.
-        let list_w = (width * 0.42).clamp(260.0, 440.0).min(width - 240.0).max(200.0);
-        let right_w = width - list_w - m::SPACING;
+        // Give the speed field room beside the translated button before
+        // giving the action list extra width.
+        let follow_label: SharedString = SharedString::from(if self.running { tr!("Follow Live") } else { tr!("Latest") });
+        let follow_w = (f32::from(style::text_width(follow_label.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL))) + 2.0 * m::CONTROL_PAD).max(LATEST_W).ceil();
+        let steps = 2.0 * STEP_W + PLAY_W + 2.0 * m::TIGHT + m::SPACING;
+        let follow_w = follow_w.min((width - steps).max(0.0));
+        let minimum = steps + follow_w;
+        let stacked = width < LIST_MIN + m::SPACING + minimum;
+        let with_speed = minimum + m::TIGHT + SPEED_W;
+        let speed = if stacked { width >= with_speed } else { width >= LIST_MIN + m::SPACING + with_speed };
+        let single_row = self.height < 200.0 && width >= LIST_MIN + m::SPACING + TRANSPORT_ONE_ROW;
+        let reserve = m::SPACING
+            + if single_row {
+                TRANSPORT_ONE_ROW
+            } else if speed {
+                with_speed
+            } else {
+                minimum
+            };
+        let list_w = if stacked { width } else { (width * 0.42).clamp(260.0, 440.0).min(width - reserve) };
+        let right_w = if stacked { width } else { width - list_w - m::SPACING };
         // Opus #5: align SearchField right edge flush with the table's right edge
         // (including scrollbar) and start `Kind: All Actions` flush with the
         // preview well's left edge whenever the right column fits FilterBar + count.
@@ -1700,7 +1743,37 @@ impl View for Replay {
         let count_font = style::ui_font(FontWeight::NORMAL);
         let count_text_w = style::text_width_app(&count, style::PLAIN_SIZE, &count_font).ceil();
         let bar_natural_w = FilterBar::width(&query_text, &facets);
-        let controls: Element = if right_w >= bar_natural_w + m::SPACING + count_text_w {
+        let inline = !stacked && right_w >= bar_natural_w + m::SPACING + count_text_w;
+        let gap = if self.height < 200.0 { m::TIGHT } else { m::SPACING };
+        let blocked = self.export_discontiguous_blocked();
+        let height = self.height - if blocked { m::LABEL_ROW + gap } else { 0.0 };
+        // Leave room for wrapped filters, an action and playback. In a short
+        // tile the search field still suggests all three filters.
+        let mut header_h = m::CONTROL_HEIGHT;
+        if !inline {
+            header_h += m::SPACING + m::CONTROL_HEIGHT;
+            if width < bar_natural_w + search::list_indent(cx) + m::TIGHT {
+                header_h += (facets.len() - 1) as f32 * (m::TIGHT + m::CONTROL_HEIGHT);
+            }
+        }
+        let list_min = olo_kit::widgets::list_height(2, m::LIST_ROW, true);
+        let two_rows = 2.0 * m::CONTROL_HEIGHT + m::TIGHT;
+        self.filters_visible = height >= header_h + gap + list_min + if stacked { gap + two_rows } else { 0.0 };
+        let beside = !stacked && !self.filters_visible;
+        if !self.filters_visible {
+            header_h = m::CONTROL_HEIGHT;
+        }
+        let body_h = height - if beside { 0.0 } else { header_h + gap };
+        let player_h = body_h - if stacked { gap + olo_kit::widgets::list_height(1, m::LIST_ROW, false) } else { 0.0 };
+        let compact = right_w < TRANSPORT_ONE_ROW && player_h < two_rows;
+        let buttons = TransportButtons { follow_label, follow_w, speed, compact };
+        let transport_h = if right_w < TRANSPORT_ONE_ROW && !compact { two_rows } else { m::CONTROL_HEIGHT };
+        let spare = body_h - transport_h - if stacked { list_min + gap } else { 0.0 };
+        let show_detail = spare >= 2.0 * m::LABEL_ROW + gap;
+        let show_picture = show_detail && spare >= 2.0 * m::LABEL_ROW + 2.0 * gap + m::CONTROL_HEIGHT;
+        let controls: Element = if !self.filters_visible {
+            div().w_full().relative().flex_shrink_0().child(&self.search).children(dark_clear_overlay).into_any_element()
+        } else if inline {
             let count_str = SharedString::from(count);
             let count_look = style::key(&count_str);
             let count_el = canvas(move |g, b| {
@@ -1720,23 +1793,27 @@ impl View for Replay {
                 .items_center()
                 .gap(px(m::SPACING))
                 .child(div().relative().w(px(list_w)).flex_shrink_0().child(self.search.element()).children(dark_clear_overlay))
-                .child(div().flex_1().min_w_0().flex().flex_row().items_center().gap(px(m::SPACING)).child(bar).child(div().flex_1()).child(count_el))
+                .child(div().flex_1().min_w_0().flex().flex_row().items_center().justify_between().gap(px(m::SPACING)).child(bar).child(count_el))
                 .into_any_element()
         } else {
-            search::header(cx, &self.search, format!("replay-{}", self.id_key), facets, width)
-                .focus_first(&self.first_filter)
-                .no_clear()
-                .count(count)
-                .indent(search::list_indent(cx))
-                .into_any_element()
+            let header = search::header(cx, &self.search, format!("replay-{}", self.id_key), facets, width).focus_first(&self.first_filter).no_clear().indent(search::list_indent(cx));
+            // On a narrow screen leave room for the last filter in the
+            // search hint. Show the result count as soon as a search starts.
+            let header = if stacked && !has_query_text { header } else { header.count(count) };
+            header.into_any_element()
         };
-        if self.playing {
-            self.play_on(right_w, cx);
-        }
         let no_matches = self.shown.is_empty() && !self.actions.is_empty();
+        if self.playing {
+            self.play_on(right_w, show_picture && !no_matches, cx);
+        }
+        if (!show_picture || no_matches)
+            && let Some(timer) = self.live_next.take()
+        {
+            cx.cancel(timer);
+        }
         let want = self.frames_index.frame_time(self.playhead);
         let disconnected = self.source.info().capabilities.host_disconnected;
-        if let Some(want_at) = self.frame_track.request_for_if_online(want, !disconnected) {
+        if show_picture && let Some(want_at) = self.frame_track.request_for_if_online(want, !disconnected) {
             // Unblock `make_frames` immediately if it is already waiting on a
             // superseded remote `frame_at`, then enqueue the new playhead.
             self.source.cancel_frame_at();
@@ -1762,9 +1839,18 @@ impl View for Replay {
         // goes on, not at the playhead (which waits at the newest).
         let live = self.running && self.follow && self.playhead >= end;
         let t = if live { history::now_ms().max(self.playhead) } else { self.playhead };
-        let overlay = (!no_matches).then(|| self.overlay(t, live, cx));
-        let list = self.list_view(cx);
-        let clear_search_overlay = no_matches.then(|| {
+        let preview = show_picture.then(|| {
+            let overlay = (!no_matches).then(|| self.overlay(t, live, cx));
+            div().flex_1().min_h_0().relative().child(&self.well).children(overlay)
+        });
+        let list_h = if stacked {
+            let remaining = body_h - transport_h - gap - if show_detail { 2.0 * m::LABEL_ROW + gap } else { 0.0 };
+            if show_picture { (remaining - gap) / 2.0 } else { remaining }
+        } else {
+            height - header_h - gap
+        };
+        let list = self.list_view(list_h, cx);
+        let clear_search_overlay = (no_matches && list_h >= 2.0 * m::CONTROL_HEIGHT + 64.0).then(|| {
             div()
                 .absolute()
                 .inset_0()
@@ -1775,9 +1861,9 @@ impl View for Replay {
                 .pt(px(64.0))
                 .child(Button::new("Clear Search").id("replay-clear-search").min_width(0.0).on_click(cx.listener(|r: &mut Replay, _, cx| r.clear_search(cx))))
         });
-        let detail = self.detail(no_matches);
-        let transport = self.transport(right_w, no_matches, cx);
-        let discontiguous_note = self.export_discontiguous_blocked().then(|| {
+        let detail = show_detail.then(|| self.detail(no_matches));
+        let transport = self.transport(right_w, no_matches, buttons, cx);
+        let discontiguous_note = blocked.then(|| {
             let note = SharedString::from(match self.source.remedy() {
                 crate::source::Remedy::UpdateOlo => tr!("Update Olo on this host to export non-adjacent actions."),
                 crate::source::Remedy::SetUpAgentScreens => tr!("Set Up Agent Screens on this host again to export non-adjacent actions."),
@@ -1791,28 +1877,20 @@ impl View for Replay {
             .h(px(m::LABEL_ROW))
             .flex_shrink_0()
         });
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .gap(px(m::SPACING))
-            .child(controls)
-            .children(discontiguous_note)
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .flex_row()
-                    .gap(px(m::SPACING))
-                    // (A list fills a flex column: in a plain box stretched to
-                    // its width, its own `size_full` comes out none wide.)
-                    .child(div().w(px(list_w)).flex_shrink_0().flex().flex_col().child(div().relative().flex_1().min_h_0().flex().flex_col().child(list).children(clear_search_overlay)))
-                    .child(
-                        div().flex_1().min_w_0().flex().flex_col().gap(px(m::SPACING)).child(div().flex_1().min_h_0().relative().child(&self.well).children(overlay)).child(detail).child(transport),
-                    ),
-            )
-            .into_any_element()
+        let list = div().relative().flex_1().min_h_0().flex().flex_col().child(list).children(clear_search_overlay);
+        let mut page = div().size_full().flex().flex_col().gap(px(gap));
+        let mut column = div().w(px(list_w)).flex_shrink_0().flex().flex_col().gap(px(gap));
+        if beside {
+            column = column.child(controls);
+        } else {
+            page = page.child(controls);
+        }
+        page = page.children(discontiguous_note);
+        if stacked {
+            return page.child(list).children(preview).children(detail).child(transport).into_any_element();
+        }
+        let player = div().flex_1().min_w_0().flex().flex_col().gap(px(gap)).justify_end().children(preview).children(detail).child(transport);
+        page.child(div().flex_1().min_h_0().flex().flex_row().gap(px(m::SPACING)).child(column.child(list)).child(player)).into_any_element()
     }
 }
 
@@ -1976,9 +2054,15 @@ mod tests {
         assert!(search_text(&oversized).contains("Action too large to show"));
         assert!(search_text(&oversized).contains("oversized"));
 
-        let actions = vec![oversized.clone(), act(1_000, 20, "click", &["--name", "Save"], None, None), oversized.clone(), act(3_000, 10, "type", &["hello"], None, None)];
+        let actions = vec![
+            oversized.clone(),
+            act(1_000, 20, "click", &["--name", "Save"], None, None),
+            oversized.clone(),
+            act(3_000, 10, "type", &["hello"], None, None),
+            act(2_000, 2_000, "run", &[], None, None),
+        ];
         let times = effective_action_times(&actions, None);
-        assert_eq!(times, vec![1_000, 1_000, 1_000, 3_000], "times must stay monotonic without dragging bounds to 0");
+        assert_eq!(times, vec![1_000, 1_000, 1_000, 3_000, 3_000], "a late finish must not move the scrubber backwards");
         // Searching for "oversized" matches indices 0 and 2 directly, keeping exact 0-based indices.
         assert_eq!(filter(&actions, "oversized", 5_000), vec![0, 2]);
         assert_eq!(filter(&actions, "hello", 5_000), vec![3]);
@@ -1991,8 +2075,8 @@ mod tests {
         let idx2 = Arc::new(FrameIndex { frames: vec![olo_screen_codec::FrameMark { at: 1_000, key: true }], last_size: Some((640, 480)) });
         let a1 = act(1_000, 10, "click", &[], None, None);
         let a2 = act(2_000, 10, "type", &["hi"], None, None);
-        pending.push_loaded(vec![a1.clone()], vec![search_text(&a1)], false, true, idx1);
-        pending.push_loaded(vec![a2.clone()], vec![search_text(&a2)], false, false, idx2.clone());
+        pending.push_loaded(vec![a1.clone()], 0, vec![search_text(&a1)], false, true, idx1);
+        pending.push_loaded(vec![a2.clone()], 0, vec![search_text(&a2)], false, false, idx2.clone());
         let drained = pending.take();
         assert!(drained.has_loaded);
         assert!(drained.index_reset, "coalesced batch must preserve index_reset from earlier replacement");
@@ -2034,7 +2118,7 @@ mod tests {
         assert!(new_mb.drain_if_current(2).unwrap().failed.is_none(), "active mailbox must stay clean");
         // Active follower on gen 2 delivers normally.
         let a = act(1_000, 10, "click", &[], None, None);
-        new_cb(HistoryEvent::Loaded { actions: vec![a.clone()], texts: vec![search_text(&a)], reset: true, index_reset: false, frames: Arc::new(FrameIndex::default()) });
+        new_cb(HistoryEvent::Loaded { actions: vec![a.clone()], first_action: 0, texts: vec![search_text(&a)], reset: true, index_reset: false, frames: Arc::new(FrameIndex::default()) });
         let msg_gen2 = rx.recv().unwrap();
         assert_eq!(msg_gen2, 2);
         let drained = new_mb.drain_if_current(msg_gen2).expect("active generation drains");

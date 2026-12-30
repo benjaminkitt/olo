@@ -178,13 +178,27 @@ impl Item {
         self.keywords = s.as_ref().to_lowercase();
         self
     }
+
+    /// Shortcut groups already have English search terms. Keep the
+    /// command's English name searchable alongside its translated label.
+    fn shortcut_words(mut self) -> Item {
+        if let Some(title) = olo_kit::words::lookup(&self.title) {
+            self.keywords.push(' ');
+            self.keywords.push_str(&self.title.to_lowercase());
+            self.title = title.to_owned();
+        }
+        if let Some(group) = olo_kit::words::lookup(&self.subtitle) {
+            self.subtitle = group.to_owned();
+        }
+        self
+    }
 }
 
 /// What a worker found, for the UI thread.
 pub enum Found {
-    /// Applications, preference panels and settings, with the language
-    /// and OTalk setting used to list them.
-    Fixed(Vec<Item>, &'static str, u64),
+    /// Applications, preference panels and settings, with the language,
+    /// keyboard profile's platform and OTalk setting used to list them.
+    Fixed(Vec<Item>, &'static str, olo_protocol::Platform, u64),
     /// The windows and the window in front (before opening).
     Context {
         front: Option<Arc<WindowInfo>>,
@@ -226,7 +240,7 @@ pub fn go_to(text: &str, copied: bool) -> Option<Item> {
 /// box's, words). A test keeps each naming one that's there.
 const KNOWN_AS: &[(&str, &str, &str)] = &[
     ("appearance", "Theme", "dark mode light mode appearance"),
-    ("appearance", "Night Mode", "night shift night light blue light warm colour temperature"),
+    ("appearance", "Night Mode", "night shift night light blue light warm color colour temperature"),
     ("appearance", "Glow new windows", "highlight new window"),
     ("appearance", "Pointer", "cursor mouse pointer theme arrow adwaita gnome"),
     ("backgrounds", "Wallpaper", "desktop background picture image"),
@@ -298,18 +312,22 @@ pub fn found_fixed() -> Found {
     let otalk = otalk_enabled();
     let ours: Vec<&str> = OUR_APPS.iter().map(|(bin, _, _)| *bin).filter(|bin| olo_xdg::apps::offered(bin)).collect();
     let mut items = applications(desktop_entry::all_with_otalk(otalk), &ours);
-    preferences(&mut items, otalk);
+    let platform = olo_kit_base::keys::platform();
+    preferences(&mut items, otalk, platform);
     items.push(Item::new(Kind::Setting, "Dark appearance", Action::Theme(true)).icon("appearance").keywords("dark mode theme night"));
     items.push(Item::new(Kind::Setting, "Light appearance", Action::Theme(false)).icon("appearance").keywords("light mode theme day"));
-    Found::Fixed(items, language, version)
+    Found::Fixed(items, language, platform, version)
 }
 
-fn preferences(items: &mut Vec<Item>, otalk: bool) {
+fn preferences(items: &mut Vec<Item>, otalk: bool, platform: olo_protocol::Platform) {
+    use olo_kit::words::{setting_label, tr};
+
+    let preferences = tr("Preferences");
     // The desktop's panels, then the apps' panes (an app's by its name,
     // as the app itself is listed: told apart by what it is, Preferences).
     for (arg, name, icon) in preference_panes() {
         items.push(
-            Item::new(Kind::Preference, *name, Action::Spawn(vec!["olo-preferences".into(), arg.to_string()])).icon(*icon).subtitle("Preferences").keywords(format!("settings preferences {arg}")),
+            Item::new(Kind::Preference, tr(name), Action::Spawn(vec!["olo-preferences".into(), arg.to_string()])).icon(*icon).subtitle(preferences).keywords(format!("settings preferences {arg} {name}")),
         );
     }
     // Every setting in the panels (`olo_preferences_index`, made from them as
@@ -319,19 +337,40 @@ fn preferences(items: &mut Vec<Item>, otalk: bool) {
         // (A choice, or a short name, says what it's of: "Theme: Dark",
         // "Night Mode: Warmth"; by its box's own part, "Syncing with
         // 1Password: Automatically" of "Passwords: Syncing with 1Password".)
-        let of = s.group.rsplit(": ").next().unwrap_or(s.group);
-        let title = if !of.is_empty() && (s.role == "RadioButton" || s.name.chars().count() < 12) { format!("{of}: {}", s.name) } else { s.name.to_owned() };
-        let place = [*panel, s.tab, s.group].iter().filter(|p| !p.is_empty()).copied().collect::<Vec<_>>().join(" ▸ ");
-        let action = Action::Spawn(vec!["olo-preferences".into(), s.panel.into(), "--tab".into(), s.tab.into(), "--group".into(), s.group.into(), "--show".into(), s.name.into()]);
+        let group = if s.group.is_empty() { "" } else { tr(s.group) };
+        let of = group.rsplit([':', '：']).next().unwrap_or(group).trim();
+        let name = setting_label(s.name, platform);
+        let title = if !of.is_empty() && (s.role == "RadioButton" || s.name.chars().count() < 12) { format!("{of}: {name}") } else { name.to_owned() };
+        let tab = if s.tab.is_empty() { "" } else { tr(s.tab) };
+        let place = [tr(panel), tab, group].into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join(" ▸ ");
+        // Older Preferences windows use these arguments. They also identify
+        // the setting in the history stored in palette.json.
+        let previous = |label: &str| match (s.panel, label) {
+            ("backgrounds" | "display", "Color") => Some("Colour"),
+            ("backgrounds", "Desktop Color") => Some("Desktop Colour"),
+            ("default-apps", "Olo’s Choice") => Some("Olo's Choice"),
+            ("display", "Everything else’s brightness") => Some("Everything else's brightness"),
+            ("performance", "The kernel’s own (recommended)") => Some("The kernel's own (recommended)"),
+            ("sound", "Clean up the microphone’s sound") => Some("Clean up the microphone's sound"),
+            ("sound", "Even out the voice’s level") => Some("Even out the voice's level"),
+            ("touchpad", "A resting palm can’t click (its pressure doesn’t count)") => Some("A resting palm can't click (its pressure doesn't count)"),
+            ("notifications", "Bell count color") => Some("Bell count colour"),
+            ("power", "Favor the front app as you type and click") => Some("Favour the front app as you type and click"),
+            ("terminal", "Fill the chosen tab with its group’s color") => Some("Fill the chosen tab with its group’s colour"),
+            _ => None,
+        };
+        let labels = [s.tab, s.group, s.name];
+        let [tab_arg, group_arg, name_arg] = labels.map(|label| previous(label).unwrap_or(label));
+        let action = Action::Spawn(vec!["olo-preferences".into(), s.panel.into(), "--tab".into(), tab_arg.into(), "--group".into(), group_arg.into(), "--show".into(), name_arg.into()]);
         if !action.available(otalk) {
             continue;
         }
-        let known_as = KNOWN_AS.iter().filter(|(p, n, _)| *p == s.panel && (*n == s.name || *n == s.group)).map(|k| k.2).collect::<Vec<_>>().join(" ");
+        let known_as = KNOWN_AS.iter().filter(|(p, n, _)| *p == s.panel && (*n == s.name || *n == s.group)).map(|k| k.2).chain(labels.into_iter().filter_map(previous)).collect::<Vec<_>>().join(" ");
         items.push(
             Item::new(Kind::Preference, title, action)
                 .icon(*icon)
-                .subtitle(format!("Preferences ▸ {place}"))
-                .keywords(format!("settings preferences {} {} {} {} {known_as}", s.panel, panel, s.tab, s.group)),
+                .subtitle(format!("{preferences} ▸ {place}"))
+                .keywords(format!("settings preferences {} {} {} {} {} {known_as}", s.panel, panel, s.tab, s.group, s.name)),
         );
     }
 }
@@ -476,7 +515,7 @@ pub fn context() -> (Option<WindowInfo>, Vec<Item>) {
         // Swap Main needs a known target or it could change another display.
         let needs_window = info.acts_on_window() || (info.action == olo_protocol::Shortcut::SwapMain && output.is_none());
         item.enabled = fold_enabled && (front.is_some() || !needs_window);
-        items.push(item);
+        items.push(item.shortcut_words());
     }
     items.extend(text_items(profile.platform, front.is_some()));
     let entries = desktop_entry::all_cached();
@@ -732,15 +771,15 @@ impl Events {
             return Vec::new();
         }
         // (The calendars the person hides in Calendar aren't looked in.)
-        let hidden: Vec<String> = std::fs::read(olo_kit::config_dir().join("calendar.json"))
-            .ok()
-            .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
-            .and_then(|v| v.pointer("/choices/hidden").and_then(|h| h.as_array().cloned()))
-            .map(|list| list.iter().filter_map(|h| h.as_str().map(str::to_owned)).collect())
-            .unwrap_or_default();
+        #[derive(Default, serde::Deserialize)]
+        struct Settings {
+            #[serde(default)]
+            choices: olo_calendar::store::Choices,
+        }
+        let settings: Settings = olo_kit::store::load(&olo_kit::config_dir().join("calendar.json")).unwrap_or_default();
         let h24 = olo_kit::when::twenty_four_hour();
         let now = jiff::Zoned::now();
-        event_items(&self.cals, &|href| hidden.iter().any(|h| h == href), query, &now, h24)
+        event_items(&self.cals, &settings.choices, query, &now, h24)
     }
 }
 
@@ -762,10 +801,10 @@ fn calendar_time(t: jiff::civil::Time, h24: bool) -> String {
 
 /// `query`'s events among `cals` as results: its title; when, where and
 /// in which calendar under it.
-pub fn event_items(cals: &[olo_calendar::find::Read], hidden: &dyn Fn(&str) -> bool, query: &str, now: &jiff::Zoned, h24: bool) -> Vec<Item> {
+pub fn event_items(cals: &[olo_calendar::find::Read], choices: &olo_calendar::store::Choices, query: &str, now: &jiff::Zoned, h24: bool) -> Vec<Item> {
     let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
     let today = now.date();
-    olo_calendar::find::find(cals, hidden, &words, now, EVENTS)
+    olo_calendar::find::find_visible(cals, choices, &words, now, EVENTS)
         .into_iter()
         .map(|f| {
             let date = calendar_day(f.start.date(), today);
@@ -775,12 +814,11 @@ pub fn event_items(cals: &[olo_calendar::find::Read], hidden: &dyn Fn(&str) -> b
                 let time = format!("{} – {}", calendar_time(f.start.time(), h24), calendar_time(f.end.time(), h24));
                 olo_kit::when::with_time(&date, &time)
             };
-            let said: Vec<&str> = [when.as_str(), f.location.as_str(), f.calendar.as_str()].into_iter().filter(|w| !w.is_empty()).collect();
+            let said: Vec<&str> = [when.as_str(), f.location.as_str(), f.calendar.as_str(), f.account.as_deref().unwrap_or_default()].into_iter().filter(|w| !w.is_empty()).collect();
             // (Found by its notes too: it answers to what was typed.)
-            Item::new(Kind::Event, f.title.clone(), Action::Spawn(vec!["olo-calendar".into(), "--show".into(), f.href.clone(), f.start.to_string()]))
-                .subtitle(said.join(" · "))
-                .icon("calendar")
-                .keywords(format!("{} {} {query}", f.location, f.calendar))
+            let mut open = vec!["olo-calendar".into()];
+            open.extend(olo_protocol::calendar::show_args(&f.href, &f.start.to_string(), f.account.as_deref()));
+            Item::new(Kind::Event, f.title.clone(), Action::Spawn(open)).subtitle(said.join(" · ")).icon("calendar").keywords(format!("{} {} {query}", f.location, f.calendar))
         })
         .collect()
 }
@@ -896,7 +934,7 @@ pub fn todo_items(book: &olo_todo::Book, query: &str, now: &jiff::Zoned, h24: bo
             };
             let said: Vec<&str> = [when.as_str(), list.as_str()].into_iter().filter(|w| !w.is_empty()).collect();
             // (Found by its notes too: it answers to what was typed.)
-            Item::new(Kind::ToDo, i.todo.title.clone(), Action::Spawn(vec!["olo-todo".into(), "--show".into(), i.todo.uid.clone()]))
+            Item::new(Kind::ToDo, i.todo.title.clone(), Action::Spawn(vec!["olo-todo".into(), "--show".into(), i.todo.uid.clone(), "--list".into(), i.list.clone()]))
                 .subtitle(said.join(" · "))
                 .icon("todo")
                 .keywords(format!("{list} {query}"))
@@ -915,7 +953,7 @@ pub fn text_items(platform: olo_protocol::Platform, front: bool) -> Vec<Item> {
         let mut item = Item::new(Kind::Shortcut, title, Action::Keys(chord.physical())).subtitle("Text").icon("text").keywords("text editing cursor caret");
         item.keys = Some(chord.label(platform));
         item.enabled = front;
-        items.push(item);
+        items.push(item.shortcut_words());
     };
     for (_, keys) in crate::sheet::text_keys(platform) {
         for &(title, keys) in keys.iter() {
@@ -1080,12 +1118,16 @@ pub fn perform(action: Action, front: Option<u64>, version: u64, gone: std::sync
                 if let Ok(mut c) = Client::connect()
                     && let Ok(Reply::Settings { mut settings }) = c.request(&Request::GetSettings)
                 {
+                    let before = Box::new(settings.clone());
                     settings.appearance.theme = if dark { olo_protocol::ThemePreference::Dark } else { olo_protocol::ThemePreference::Light };
-                    let _ = c.request(&Request::SetSettings { settings });
+                    let _ = c.request(&Request::EditSettings { before, settings: Box::new(settings) });
                 }
                 Ok(())
             }
-            Action::Search(text) => olo_protocol::launch::open(&olo_xdg::open::Target::Url(search_url(&text))).map_err(|e| e.to_string()),
+            Action::Search(text) => Client::connect_until(std::time::Instant::now() + Duration::from_secs(3))
+                .map_err(|e| e.to_string())
+                .and_then(|mut client| search_url(&mut client, &text))
+                .and_then(|url| olo_protocol::launch::open(&olo_xdg::open::Target::Url(url)).map_err(|e| e.to_string())),
         };
         if let Err(e) = result {
             tracing::warn!("palette: {e}");
@@ -1093,17 +1135,29 @@ pub fn perform(action: Action, front: Option<u64>, version: u64, gone: std::sync
     });
 }
 
-/// A web search for `text` (Google, as Chrome would), percent-encoded.
-fn search_url(text: &str) -> String {
+/// Use Browser's current choice. If it can't be read, don't send a
+/// query to another provider.
+fn search_url(client: &mut Client, text: &str) -> Result<String, String> {
+    use olo_protocol::browser::Search;
+
+    let Reply::Settings { settings } = client.request(&Request::GetSettings).map_err(|e| e.to_string())? else {
+        return Err("app_server didn't return Browser's search settings".into());
+    };
+    let base = match settings.browser.search {
+        Search::DuckDuckGo => "https://duckduckgo.com/",
+        Search::Google => "https://www.google.com/search",
+        Search::Bing => "https://www.bing.com/search",
+        Search::Brave => "https://search.brave.com/search",
+    };
     let mut q = String::new();
     for b in text.trim().bytes() {
         match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => q.push(b as char),
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'*' => q.push(b as char),
             b' ' => q.push('+'),
             _ => q.push_str(&format!("%{b:02X}")),
         }
     }
-    format!("https://www.google.com/search?q={q}")
+    Ok(format!("{base}?q={q}"))
 }
 
 /// A search belongs to one uninterrupted choice of Olo Passwords.
@@ -1247,6 +1301,24 @@ mod test_child;
 mod test_language;
 
 #[test]
+fn tasks_in_different_lists_open_the_matching_palette_result() {
+    let now = jiff::civil::date(2026, 11, 18).at(10, 0, 0, 0).to_zoned(jiff::tz::TimeZone::UTC).unwrap();
+    let mut book = olo_todo::Book::default();
+    let lists = [("home", "Family"), ("work", "Studio")];
+    let hue = olo_todo::store::hue_of("#007AFF").unwrap();
+    for (id, name) in lists {
+        book.lists.push(olo_todo::List { id: id.into(), name: name.into(), hue, sections: vec![] });
+        book.items.push(olo_todo::Item { list: id.into(), file: format!("{id}/call.ics").into(), changed: None, todo: olo_todo::ToDo::new("call", "Call Alex") });
+    }
+    let hits = todo_items(&book, "Alex", &now, true);
+    assert_eq!(hits.len(), 2);
+    for (id, name) in lists {
+        let hit = hits.iter().find(|hit| hit.subtitle == name).unwrap();
+        assert_eq!(hit.action, Action::Spawn(["olo-todo", "--show", "call", "--list", id].map(str::to_owned).to_vec()));
+    }
+}
+
+#[test]
 fn localized_palette_shows_the_due_time_before_adding_a_task() {
     test_language::in_language("ja", || {
         let now = jiff::civil::date(2026, 12, 12).at(10, 0, 0, 0).to_zoned(jiff::tz::TimeZone::UTC).unwrap();
@@ -1344,6 +1416,24 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn shared_calendar_results_open_the_matching_account() {
+        let cals = ["a", "b"].map(|account| {
+            let mut kept = olo_calendar::store::Kept { account: account.into(), href: "https://example.org/team/".into(), name: "Team".into(), ..Default::default() };
+            let ics = "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:call\nDTSTART:20261118T100000Z\nDTEND:20261118T110000Z\nSUMMARY:Team call\nEND:VEVENT\nEND:VCALENDAR\n";
+            kept.items.insert("https://example.org/team/call.ics".into(), olo_calendar::store::Item { etag: "1".into(), ics: ics.into() });
+            olo_calendar::find::Read::of(&kept)
+        });
+        let now = jiff::civil::date(2026, 11, 18).at(9, 0, 0, 0).to_zoned(jiff::tz::TimeZone::UTC).unwrap();
+        let both = event_items(&cals, &Default::default(), "Team", &now, true);
+        assert_ne!(both[0].action, both[1].action);
+        assert_ne!(both[0].subtitle, both[1].subtitle);
+        let choices = serde_json::from_value(serde_json::json!({"visible":{"a":{"https://example.org/team/":false}}})).unwrap();
+        let visible = event_items(&cals, &choices, "Team", &now, true);
+        assert_eq!(visible.len(), 1);
+        assert_eq!(visible[0].action, both[1].action);
+    }
+
     /// Calendar's events as results: the title; when (today, tomorrow, a
     /// date; the year when it's another), where and which calendar under
     /// it; Return opens Calendar on that occurrence; found by its notes
@@ -1384,7 +1474,7 @@ mod tests {
         }
         let cals = [olo_calendar::find::Read::of(&kept)];
         let now = jiff::civil::date(2026, 11, 18).at(10, 30, 0, 0).to_zoned(jiff::tz::TimeZone::get("Europe/Amsterdam").unwrap()).unwrap();
-        let none = |_: &str| false;
+        let none = olo_calendar::store::Choices::default();
         let said = |query: &str, h24: bool| -> Vec<(String, String)> { event_items(&cals, &none, query, &now, h24).into_iter().map(|i| (i.title, i.subtitle)).collect() };
         assert_eq!(said("review", false), [("Design review".to_owned(), "Today, 2 PM – 3:30 PM · Room 2 · Work".to_owned()), ("Review conference".to_owned(), format!("{conference} · Work"))]);
         assert_eq!(said("standup", true), [("Standup".to_owned(), "Tomorrow, 09:30 – 10:00 · Work".to_owned())]);
@@ -1393,7 +1483,9 @@ mod tests {
         assert_eq!((found[0].kind, found[0].icon.as_deref()), (Kind::Event, Some("calendar")));
         // (Ranked by the palette's own matching: what was typed is among its words.)
         assert_eq!(ranked(&crate::rank::words("month view"), found.iter(), |_| 0).len(), 1);
-        assert!(event_items(&cals, &|_: &str| true, "review", &now, false).is_empty());
+        let mut hidden = none;
+        hidden.hidden.insert(kept.href);
+        assert!(event_items(&cals, &hidden, "review", &now, false).is_empty());
     }
 
     #[test]
@@ -1472,6 +1564,30 @@ mod tests {
         });
     }
 
+    #[test]
+    fn japanese_palette_commands_keep_the_query_and_the_slash_tokens() {
+        super::test_language::in_language("ja", || {
+            let list = crate::slash("/").unwrap();
+            let menu: Vec<_> = list.iter().map(|i| (i.title.as_str(), i.subtitle.as_str())).collect();
+            assert_eq!(menu, [("/ws", "ウェブを検索"), ("/ask", "AIに質問")]);
+            let item = |query: &str| crate::slash(query).unwrap().remove(0);
+            for (cmd, hint) in [("/ws", "/ws の後にウェブの検索語を入力"), ("/ask", "/ask の後にAIへの質問を入力")] {
+                let prompt = item(cmd);
+                assert_eq!(prompt.action, Action::Fill(format!("{cmd} ")));
+                assert_eq!(prompt.subtitle, hint);
+            }
+            let query = "Ana's {file} / “青”";
+            let search = item(&format!("/ws {query}"));
+            assert_eq!(search.title, format!("「{query}」をウェブで検索"));
+            assert_eq!(search.subtitle, "ウェブブラウザー");
+            assert_eq!(search.action, Action::Search(query.to_owned()));
+            let question = item(&format!("/ask {query}"));
+            assert_eq!(question.title, format!("「{query}」と質問"));
+            assert_eq!(question.subtitle, format!("Returnで{}のモデルに質問", olo_kit::words::menu_path(&["Preferences", "AI"])));
+            assert_eq!(question.action, Action::Ask(query.to_owned()));
+        });
+    }
+
     /// In German, Olo's apps are listed by their German names and still
     /// found by their English ones. GNOME's Calendar, also "Kalender" in
     /// German, says where it comes from, and both start their own
@@ -1519,6 +1635,26 @@ mod tests {
         let mut scored = vec![(1, &b, 0), (5, &a, 1)];
         best_first(&mut scored);
         assert_eq!(scored[0].1.title, "z");
+    }
+
+    #[test]
+    fn japanese_text_shortcuts_keep_their_english_searches_and_recent_keys() {
+        super::test_language::in_language("ja", || {
+            let items = text_items(olo_protocol::Platform::Mac, true);
+            let hits = |query: &str| ranked(&crate::rank::words(query), items.iter(), |_| 0);
+            for (title, english, key) in [
+                ("書類の末尾に移動", "Move to the end of the document", "keys:125+108"),
+                ("書類の末尾まで選択", "Select to the end of the document", "keys:125+42+108"),
+                ("前の単語を削除", "Delete the word before", "keys:56+14"),
+            ] {
+                let (_, item) = hits(title).into_iter().next().unwrap_or_else(|| panic!("no match for {title}"));
+                assert_eq!((item.title.as_str(), item.subtitle.as_str()), (title, "テキスト"));
+                assert_eq!(item.action.key().as_deref(), Some(key));
+                for query in [english, "text editing cursor caret"] {
+                    assert!(hits(query).iter().any(|(_, hit)| hit.action == item.action), "{query} no longer finds {title}");
+                }
+            }
+        });
     }
 
     /// Text editing's keys are in it, each pressed as the person would,
@@ -1640,7 +1776,7 @@ mod tests {
     fn experimental_pane_stays_searchable_when_otalk_is_off() {
         for otalk in [false, true] {
             let mut items = Vec::new();
-            preferences(&mut items, otalk);
+            preferences(&mut items, otalk, olo_kit_base::keys::platform());
             let search = |q: &str| ranked(&crate::rank::words(q), items.iter(), |_| 0);
             assert_eq!(search("experimental")[0].1.action, Action::Spawn(vec!["olo-preferences".into(), "experimental".into()]));
             let hits = search("Enable OTalk");
@@ -1653,13 +1789,53 @@ mod tests {
     }
 
     #[test]
+    fn preference_search_translates_the_control_and_path_but_keeps_the_launch_arguments() {
+        super::test_language::in_language("de", || {
+            use olo_protocol::shortcuts::{KeyboardProfile, Platform};
+            olo_kit_base::keys::set(&KeyboardProfile::builtin(Platform::Beos));
+            let mut items = Vec::new();
+            preferences(&mut items, false, olo_kit_base::keys::platform());
+            let action = Action::Spawn(
+                ["olo-preferences", "keyboard", "--tab", "Shortcuts", "--group", "Keyboard Profile", "--show", "The Hyper key (✦) includes ⇧ Shift"].map(String::from).to_vec(),
+            );
+            for query in ["Tastaturprofil Umschalt", "Hyper Shift"] {
+                let hits = ranked(&crate::rank::words(query), items.iter(), |_| 0);
+                let hit = hits.iter().find(|(_, i)| i.action == action).unwrap_or_else(|| panic!("missing {query}"));
+                assert_eq!(hit.1.title, "Die Hyper-Taste (✦) schließt Umschalt ein");
+                assert_eq!(hit.1.subtitle, "Einstellungen ▸ Tastatur ▸ Tastenkürzel ▸ Tastaturprofil");
+            }
+            assert!(items.iter().any(|i| i.title == "Tastatur" && i.subtitle == "Einstellungen"));
+            assert!(items.iter().any(|i| i.title == "Tastaturprofil: Befehlstaste"));
+            let brightness = "spawn:olo-preferences display --tab Colour --group  --show Everything else's brightness";
+            for query in ["everything else's brightness", "everything else’s brightness"] {
+                let hits = ranked(&crate::rank::words(query), items.iter(), |_| 0);
+                let item = hits.iter().find(|(_, i)| i.action.key().as_deref() == Some(brightness)).unwrap_or_else(|| panic!("missing {query}"));
+                assert_eq!(item.1.title, "Helligkeit von allem anderen");
+            }
+            let saved = "spawn:olo-preferences backgrounds --tab  --group Desktop Colour --show Colour";
+            for query in ["desktop color", "desktop colour"] {
+                let hits = ranked(&crate::rank::words(query), items.iter(), |_| 0);
+                let hit = hits.iter().find(|(_, i)| i.action.key().as_deref() == Some(saved)).unwrap_or_else(|| panic!("missing {query}"));
+                assert_eq!(hit.1.title, "Schreibtischfarbe: Farbe");
+            }
+        });
+    }
+
+    #[test]
     fn settings_by_their_names_and_other_names() {
         for (panel, name, _) in KNOWN_AS {
             assert!(olo_preferences_index::PREFERENCE_SETTINGS.iter().any(|s| s.panel == *panel && (s.name == *name || s.group == *name)), "no setting or box called {name:?} in {panel}");
         }
         let mut items = Vec::new();
-        preferences(&mut items, false);
+        preferences(&mut items, false, olo_kit_base::keys::platform());
         let first = |q: &str| ranked(&crate::rank::words(q), items.iter(), |_| 0).first().map(|(_, i)| (i.title.clone(), i.subtitle.clone()));
+        for column in ["Always float", "Open on"] {
+            let hits = ranked(&crate::rank::words(column), items.iter(), |_| 0);
+            assert!(
+                hits.iter().any(|(_, item)| matches!(&item.action, Action::Spawn(args) if args == &["olo-preferences", "windows", "--tab", "App Rules", "--group", "", "--show", column])),
+                "missing {column} in App Rules"
+            );
+        }
         for corner in ["Top left corner", "Top right corner", "Bottom left corner", "Bottom right corner"] {
             assert_eq!(first(&format!("{corner} app overview")), Some((corner.into(), "Preferences ▸ Hot Corners".into())));
         }
@@ -1691,8 +1867,31 @@ mod tests {
     }
 
     #[test]
-    fn search_urls() {
-        assert_eq!(search_url(" rust & café "), "https://www.google.com/search?q=rust+%26+caf%C3%A9");
+    fn search_urls_follow_browser_without_guessing_on_a_read_failure() {
+        use olo_protocol::browser::Search;
+        use std::{io::{BufRead, BufReader, Write}, os::unix::net::UnixStream, time::Instant};
+
+        let (client, server) = UnixStream::pair().unwrap();
+        let guard = Duration::from_secs(5);
+        server.set_read_timeout(Some(guard)).unwrap();
+        server.set_write_timeout(Some(guard)).unwrap();
+        let mut client = Client::from_connected_until(client, Instant::now() + guard).unwrap();
+        let serve = std::thread::spawn(move || {
+            let mut reader = BufReader::new(server);
+            for search in Search::ALL {
+                let mut request = String::new();
+                reader.read_line(&mut request).unwrap();
+                assert_eq!(serde_json::from_str::<Request>(&request).unwrap(), Request::GetSettings);
+                let mut settings = olo_protocol::Settings::default();
+                settings.browser.search = search;
+                writeln!(reader.get_mut(), "{}", serde_json::to_string(&Reply::Settings { settings }).unwrap()).unwrap();
+            }
+        });
+        for site in ["duckduckgo.com/", "www.google.com/search", "www.bing.com/search", "search.brave.com/search"] {
+            assert_eq!(search_url(&mut client, " rust & café + ").unwrap(), format!("https://{site}?q=rust+%26+caf%C3%A9+%2B"));
+        }
+        serve.join().unwrap();
+        assert!(search_url(&mut client, "private").is_err());
     }
 
     #[test]

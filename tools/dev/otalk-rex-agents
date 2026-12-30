@@ -119,7 +119,7 @@ def exercise(session, title, studio, intent, connected, *, check, wait_for, save
     session.find(lambda n: "session rename" in n.get("value", ""), dialog, role="Document")
     session.find("Scroll Bar", dialog, role="ScrollBar", value="1.00")
     session.click("Cancel", dialog)
-    wait_for("cancelled agent setup", lambda: all(w["title"] != dialog for w in session.screen()))
+    wait_for("canceled agent setup", lambda: all(w["title"] != dialog for w in session.screen()))
     check(not os.path.lexists(home / ".agents"), "Preview wrote to the skill folder.")
     session.click("Set Up Coding Agents…", title)
     session.find(str(skill), dialog, role="Label")

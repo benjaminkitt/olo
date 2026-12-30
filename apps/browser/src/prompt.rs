@@ -101,10 +101,14 @@ impl Question {
             Self::BeforeUnload(_) => tr("You may lose changes you made on this page.").into(),
             Self::Alert(text) | Self::Confirm(text) | Self::Prompt(text, _) => clean_title(text),
             Self::Bookmark(_, name) => name.clone(),
-            Self::ClearSite(_) => tr("Browser will remove cookies and stored data for this site and its embedded content. You may be signed out.").into(),
+            Self::ClearSite(_) => match crate::preferences::backend() {
+                olo_browser_engine::Backend::Ladybird => tr("Browser will remove cookies and stored data for this site and its embedded content. You may be signed out.").into(),
+                olo_browser_engine::Backend::Chromium => tr("Browser will remove cookies and stored data for this site. You may be signed out.").into(),
+            },
             Self::Forget { .. } => tr("Browser will remove your recent pages and history suggestions. Bookmarks will stay.").into(),
             Self::Chrome(url, _) => url[url::Position::BeforePath..].to_owned(),
-            Self::QuitDownloads(_) => tr("Closing Browser now will stop unfinished downloads.").into(),
+            Self::QuitDownloads(crate::closing::DownloadCheck::BeforeQuit(_)) => tr("Closing Browser now will stop unfinished downloads.").into(),
+            Self::QuitDownloads(crate::closing::DownloadCheck::LastWindow(_)) => tr("Closing this window will stop this profile’s unfinished downloads.").into(),
         }
     }
 
@@ -254,7 +258,7 @@ impl Browser {
             SightEvent::Hidden(_) if !prompt.shown => {}
             SightEvent::Hidden(_) | SightEvent::Lost(_) | SightEvent::Ended(_) | SightEvent::Shown { local: false, .. } => {
                 self.dismiss_prompt(cx);
-                self.status = tr("Browser cancelled the request because the window was not visible.").into();
+                self.status = tr("Browser canceled the request because the window was not visible.").into();
                 cx.invalidate();
             }
             _ => {}
@@ -366,7 +370,10 @@ impl Browser {
                     store.edit(Edit::Bookmark { url, title, folder: Some(folder) });
                 }
             }
-            Question::ClearSite(origin) if allowed => self.action(Action::ClearSiteData { origin }, cx),
+            Question::ClearSite(origin) if allowed => {
+                self.status.clear();
+                self.action(Action::ClearSiteData { origin }, cx);
+            }
             Question::Forget { sites, site, range } if allowed => {
                 if let Some(store) = self.library_writer(cx)
                     && site <= sites.len()
@@ -522,7 +529,7 @@ impl Browser {
         };
         if let Question::Forget { sites, site, range } = &p.question {
             let mut options = vec![tr("All sites").into()];
-            options.extend(sites.iter().cloned().map(Into::into));
+            options.extend(sites.iter().map(|site| if site == crate::session::LOCAL_HISTORY { tr("On this computer").into() } else { site.clone().into() }));
             let token = p.token;
             let width = (f32::from(cx.viewport_size().width) - 2. * m::TIGHT).min(482.) - 2. * if narrow { m::TIGHT } else { m::WINDOW_INSET };
             let origins = MenuField::new("history-sites", options, *site).label("Site").label_shown_open().width(width).on_change(cx.listener(move |v, i: &usize, cx| {

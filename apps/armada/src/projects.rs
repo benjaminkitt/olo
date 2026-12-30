@@ -53,11 +53,7 @@ pub(crate) fn running(tree: &TreeSummary, current: Option<usize>) -> DetailText 
 }
 
 pub(crate) fn requests(n: usize) -> Option<String> {
-    match n {
-        0 => None,
-        1 => Some(olo_kit::words::tr("1 needs you").to_owned()),
-        n => Some(olo_kit::tr!("{} need you", n)),
-    }
+    (n != 0).then(|| olo_kit::words::count(n as u64, "1 needs you", "{n} need you"))
 }
 
 /// What the closed location field's amber mark says of the projects other than the one shown
@@ -84,7 +80,7 @@ fn running_words(tree: &TreeSummary) -> String {
     match (tree.live_agents, tree.total_agents) {
         (_, 0) => olo_kit::words::tr("no agents").to_owned(),
         (0, _) => olo_kit::words::tr("none running").to_owned(),
-        (live, total) if live >= total => olo_kit::tr!("{} running", live),
+        (live, total) if live >= total => olo_kit::words::count(live as u64, "1 running", "{n} running"),
         (live, total) => olo_kit::tr!("{} of {} running", live, total),
     }
 }
@@ -115,8 +111,10 @@ pub(crate) fn tip(tree: &TreeSummary, home: &str) -> String {
 #[cfg(test)]
 pub(crate) mod test_host {
     use std::io::{BufRead, Read, Write};
-    use std::path::Path;
-    use std::sync::{Arc, mpsc};
+    use std::os::fd::AsRawFd as _;
+    use std::os::unix::net::UnixListener;
+    use std::path::{Path, PathBuf};
+    use std::sync::{Arc, Mutex, mpsc};
     use std::time::Duration;
 
     use olo_armada_proto::files::{FILES_HEADER, FileAnswer, FileAsk, FileHeader};
@@ -135,11 +133,58 @@ pub(crate) mod test_host {
         serve_on(std::os::unix::net::UnixListener::bind(sock).unwrap(), answer)
     }
 
-    pub(crate) fn serve_on(listener: std::os::unix::net::UnixListener, answer: impl Fn(&Request) -> Answer + Send + Sync + 'static) -> mpsc::Receiver<Request> {
+    pub(crate) struct Host {
+        path: PathBuf,
+        listener: Arc<UnixListener>,
+        ended: mpsc::Receiver<()>,
+        worker: Option<std::thread::JoinHandle<()>>,
+    }
+
+    static HOSTS: Mutex<Vec<Host>> = Mutex::new(Vec::new());
+
+    /// A window can keep using a host after the test drops its request
+    /// receiver. Stop accepting when the test removes the socket folder.
+    pub(crate) fn stop_in(folder: &Path) {
+        let hosts: Vec<_> = HOSTS.lock().unwrap().extract_if(.., |host| host.path.starts_with(folder)).collect();
+        drop(hosts);
+    }
+
+    impl Drop for Host {
+        fn drop(&mut self) {
+            // SAFETY: the Arc keeps this listener open. On Linux shutdown
+            // wakes accept even if no client ever connected.
+            let result = unsafe { libc::shutdown(self.listener.as_raw_fd(), libc::SHUT_RDWR) };
+            if result != 0 || self.ended.recv_timeout(WAIT) == Err(mpsc::RecvTimeoutError::Timeout) {
+                if !std::thread::panicking() {
+                    panic!("the test listener at {} did not stop", self.path.display());
+                }
+                return;
+            }
+            if let Err(panic) = self.worker.take().unwrap().join()
+                && !std::thread::panicking()
+            {
+                std::panic::resume_unwind(panic);
+            }
+        }
+    }
+
+    pub(crate) fn listen(listener: UnixListener, serve: impl FnOnce(&UnixListener) + Send + 'static) -> Host {
+        let path = listener.local_addr().unwrap().as_pathname().unwrap().to_owned();
+        let listener = Arc::new(listener);
+        let listening = listener.clone();
+        let (running, ended) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            let _running = running;
+            serve(&listening);
+        });
+        Host { path, listener, ended, worker: Some(worker) }
+    }
+
+    pub(crate) fn serve_on(listener: UnixListener, answer: impl Fn(&Request) -> Answer + Send + Sync + 'static) -> mpsc::Receiver<Request> {
         let (tx, asked) = mpsc::channel();
-        let answer = Arc::new(answer);
-        std::thread::spawn(move || {
-            for stream in listener.incoming().flatten() {
+        let host = listen(listener, move |listening| {
+            let answer = Arc::new(answer);
+            for stream in listening.incoming().map_while(Result::ok) {
                 let (tx, answer) = (tx.clone(), answer.clone());
                 std::thread::spawn(move || {
                     let mut out = stream.try_clone().unwrap();
@@ -172,7 +217,16 @@ pub(crate) mod test_host {
                 });
             }
         });
+        HOSTS.lock().unwrap().push(host);
         asked
+    }
+
+    #[test]
+    fn dropping_the_private_host_folder_stops_its_listener() {
+        let dir = crate::test_dir::TestDir::new("project-host");
+        let asked = serve(&dir.join("d.sock"), |_| Ok(ResponseData::Ok));
+        drop(dir);
+        assert!(matches!(asked.try_recv(), Err(mpsc::TryRecvError::Disconnected)), "the host still accepts requests after its folder is gone");
     }
 
     /// The daemon's status, as one that makes projects says it (`projects`) or one from before.
@@ -185,7 +239,36 @@ pub(crate) mod test_host {
     }
 
     pub(crate) fn project(id: &str, name: &str, total: usize) -> TreeSummary {
-        TreeSummary { tree_id: id.into(), name: name.into(), root_cwd: format!("/home/zoe/src/{id}"), owner_role_handle: None, lead: None, total_agents: total, live_agents: 0, attention_count: 0, pins_wanting: 0, accent: None }
+        TreeSummary {
+            tree_id: id.into(),
+            name: name.into(),
+            root_cwd: format!("/home/zoe/src/{id}"),
+            owner_role_handle: None,
+            lead: None,
+            total_agents: total,
+            live_agents: 0,
+            attention_count: 0,
+            pins_wanting: 0,
+            accent: None,
+        }
+    }
+
+    #[test]
+    fn the_project_picker_counts_running_agents_and_requests_in_its_language() {
+        let Some(language) = alone_in_each(&["de", "ru"], "projects::test_host::the_project_picker_counts_running_agents_and_requests_in_its_language") else { return };
+        olo_kit::words::set(&language);
+        let mut tree = project("shop", "Shop", 1);
+        tree.live_agents = 1;
+        if language == "de" {
+            assert_eq!(super::running(&tree, None).prefix.as_str(), "1 läuft");
+            tree.total_agents = 2;
+            tree.live_agents = 2;
+            assert_eq!(super::running_said(&tree), "2 laufen");
+        } else {
+            tree.pins_wanting = 21;
+            assert_eq!(super::running(&tree, None).status.unwrap().0.as_str(), "21 ждёт вас");
+            assert_eq!(super::running(&tree, Some(22)).status.unwrap().0.as_str(), "22 ждут вас");
+        }
     }
 
     /// `f` run on `window`'s looper, once what it changed is drawn. Never for what may close
@@ -207,20 +290,17 @@ pub(crate) mod test_host {
 
     /// Whether `window` comes to show something named `words` (as agents read it), in time.
     pub(crate) fn comes_to_show<V: View>(window: &WindowHandle<V>, words: &str) -> bool {
-        let until = std::time::Instant::now() + WAIT;
-        while std::time::Instant::now() < until {
-            ask(window, |_, _| ());
-            if shows(window, words) {
-                return true;
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        false
+        let words = words.to_owned();
+        drawn_until(window, move |nodes| contains(nodes, &words).then_some(())).is_some()
     }
 
     /// Whether `window` shows something named `words`, or holding them as its value.
     pub(crate) fn shows<V: View>(window: &WindowHandle<V>, words: &str) -> bool {
-        olo_kit::lint::nodes(window).into_iter().any(|n| n.name.as_deref() == Some(words) || n.value.as_deref() == Some(words))
+        contains(&olo_kit::lint::nodes(window), words)
+    }
+
+    fn contains(nodes: &[olo_kit_base::commands::UiNode], words: &str) -> bool {
+        nodes.iter().any(|n| n.name.as_deref() == Some(words) || n.value.as_deref() == Some(words))
     }
 
     /// Armada's window made `width` wide and 680 high, the agents' list put away, once it
@@ -336,26 +416,42 @@ pub(crate) mod test_host {
         alone_with(language, test, |_| ())
     }
 
+    /// Starts one copy per language. Each child reads its own language at startup.
+    pub(crate) fn alone_in_each(languages: &[&str], test: &str) -> Option<String> {
+        for language in languages {
+            if alone_in(language, test) {
+                let selected = std::env::var("OLO_LANGUAGE").unwrap();
+                assert!(languages.contains(&selected.as_str()));
+                return Some(selected);
+            }
+        }
+        None
+    }
+
     /// [`alone_in`], its process set up by `with` first (an environment of its own).
     pub(crate) fn alone_with(language: &str, test: &str, with: impl FnOnce(&mut tokio::process::Command)) -> bool {
-        const CASE: &str = "OLO_ARMADA_TEST_ALONE";
-        if std::env::var(CASE).as_deref() == Ok(test) {
+        let invocation = crate::test_invocation::Invocation { marker: "OLO_ARMADA_TEST_ALONE", test, args: &["--exact", test, "--nocapture", "--test-threads", "1"] };
+        if invocation.is_child() {
             return true;
         }
-        // (A child that hangs starting or ending is ended by the hang guard, which only ends
-        // a broken run: `kill_on_drop`, as the timeout drops it.)
-        const HANG_GUARD: Duration = Duration::from_secs(75);
         let mut child = tokio::process::Command::new(std::env::current_exe().unwrap());
-        child.args(["--exact", test, "--nocapture", "--test-threads", "1"]).env(CASE, test).env("OLO_LANGUAGE", language).kill_on_drop(true);
+        child.env("OLO_LANGUAGE", language);
         with(&mut child);
-        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-        let out = runtime
-            .block_on(async { tokio::time::timeout(HANG_GUARD, child.output()).await })
-            .unwrap_or_else(|_| panic!("{test}, in {language}, passed the 75 s hang guard"))
-            .unwrap();
+        invocation.prepare(child.as_std_mut());
+        let out = test_output(&mut child).unwrap_or_else(|e| panic!("{test}, in {language}: {e}"));
         let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
         assert!(out.status.success() && said.contains("1 passed"), "in {language}: {said}");
         false
+    }
+
+    /// Drain both pipes while the test runs. If the timeout drops the
+    /// future, kill the child before returning to the caller.
+    pub(crate) fn test_output(command: &mut tokio::process::Command) -> std::io::Result<std::process::Output> {
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+        let guard = olo_kit::lint::HANG_GUARD;
+        runtime
+            .block_on(async { tokio::time::timeout(guard, command.kill_on_drop(true).output()).await })
+            .map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, format!("the test did not finish in {guard:?}")))?
     }
 
     /// Run the case once with compositor decorations and once where Armada
@@ -472,6 +568,12 @@ pub(crate) mod test_host {
     /// not an older frame. The first look is now, and each next one comes at the window's
     /// next flush, with nothing asked of the window between looks.
     pub(crate) fn drawn_until<V: View, R: Send + 'static>(window: &WindowHandle<V>, find: impl Fn(&[olo_kit_base::commands::UiNode]) -> Option<R> + Send + 'static) -> Option<R> {
+        after_flush_until(window, move |cx| find(&olo_kit::agent::tree(cx).nodes))
+    }
+
+    /// Check the view or its controls at each flush until the window shows
+    /// what the test asked for.
+    pub(crate) fn after_flush_until<V: View, R: Send + 'static>(window: &WindowHandle<V>, find: impl Fn(&mut olo_kit::WindowCx) -> Option<R> + Send + 'static) -> Option<R> {
         let (found, comes) = mpsc::channel();
         window.with(move |cx| cx.flush_then(move |cx| look(cx, find, found)));
         comes.recv_timeout(COMES_GUARD).ok()
@@ -480,8 +582,8 @@ pub(crate) mod test_host {
     /// One look of [`drawn_until`]'s: sends what `find` finds, or looks again at the window's
     /// next flush. (It waits with `after_flush`: run from a flush's callbacks, `flush_then`
     /// would flush and look again at once.)
-    fn look<R: Send + 'static>(cx: &mut olo_kit::WindowCx, find: impl Fn(&[olo_kit_base::commands::UiNode]) -> Option<R> + Send + 'static, found: mpsc::Sender<R>) {
-        match find(&olo_kit::agent::tree(cx).nodes) {
+    fn look<R: Send + 'static>(cx: &mut olo_kit::WindowCx, find: impl Fn(&mut olo_kit::WindowCx) -> Option<R> + Send + 'static, found: mpsc::Sender<R>) {
+        match find(cx) {
             Some(it) => {
                 let _ = found.send(it);
             }
@@ -517,9 +619,33 @@ pub(crate) mod test_host {
         assert_eq!(calls.recv_timeout(COMES_GUARD), Err(mpsc::RecvTimeoutError::Disconnected), "a call to the host the turn started never ended");
     }
 
-    /// The requests asked by now, past those `asked` held.
-    pub(crate) fn drained(asked: &mpsc::Receiver<Request>) -> Vec<Request> {
-        std::thread::sleep(Duration::from_millis(100));
-        asked.try_iter().collect()
+    /// Start watching before a key or click. Its command can run on a
+    /// later turn than the one that sent it to the display.
+    pub(crate) fn watch_calls(window: &WindowHandle<crate::ArmadaApp>) -> impl FnOnce() + '_ {
+        let (watch, calls) = mpsc::channel();
+        ask(window, move |app, _| assert!(app.turn_calls.replace(watch).is_none()));
+        move || {
+            ask(window, |app, _| app.turn_calls = None);
+            ended(&calls);
+        }
+    }
+
+    /// Wait for the host to receive a matching request, then include any
+    /// others already received. Unrelated traffic cannot extend the deadline.
+    pub(crate) fn requested<R>(asked: &mpsc::Receiver<Request>, what: &str, take: impl Fn(Request) -> Option<R>) -> Vec<R> {
+        let end = std::time::Instant::now() + WAIT;
+        let first = loop {
+            let left = end.checked_duration_since(std::time::Instant::now()).unwrap_or_else(|| panic!("waiting for {what}"));
+            let request = asked.recv_timeout(left).unwrap_or_else(|e| panic!("waiting for {what}: {e}"));
+            if let Some(first) = take(request) {
+                break first;
+            }
+        };
+        std::iter::once(first).chain(asked.try_iter().filter_map(take)).collect()
+    }
+
+    /// Read a result after the app has processed a worker's reply.
+    pub(crate) fn comes<R: Send + 'static>(window: &WindowHandle<crate::ArmadaApp>, read: impl Fn(&crate::ArmadaApp) -> Option<R> + Send + 'static) -> Option<R> {
+        after_flush_until(window, move |cx| cx.update_main_view(|app: &mut crate::ArmadaApp, _| read(app)).flatten())
     }
 }

@@ -284,11 +284,15 @@ fn paint_row(v: &Mail, g: &mut olo_kit::Painter, r: Bounds<Pixels>, i: usize, fo
         paint_clock(g, c, quiet);
         when_at.origin.x -= px(4.0 + 11.0);
     }
-    let mut people: Vec<String> = v.book.people(t).iter().map(|p| p.shown().to_owned()).collect();
-    // ("Me" where it starts the line, as the reader writes it.)
-    if let Some(first) = people.first_mut().filter(|f| f.as_str() == "me") {
-        *first = olo_kit::words::tr("Me").to_owned();
-    }
+    // Another sender can have “me” as a display name.
+    let mine = &v.book.accounts[t.account].account.address;
+    let people: Vec<String> = v
+        .book
+        .people(t)
+        .iter()
+        .enumerate()
+        .map(|(i, p)| if p.address.eq_ignore_ascii_case(mine) { olo_kit::words::tr(if i == 0 { "Me" } else { "me" }).to_owned() } else { p.shown().to_owned() })
+        .collect();
     let who = if people.is_empty() { olo_kit::words::tr("(Nobody)").to_owned() } else { people.join(", ") };
     let count = (t.letters.len() > 1).then(|| t.letters.len().to_string());
     let count_w = count.as_ref().map_or(0.0, |c| f32::from(style::text_width(c.clone(), style::SMALL_SIZE, plain.clone())) + 8.0);
@@ -434,16 +438,16 @@ pub fn reveal(v: &mut Mail, row: usize) {
 /// What the place says when it has nothing.
 fn empty(v: &Mail) -> (&'static str, &'static str) {
     if !v.finding.is_empty() {
-        return ("Nothing found", "Only each mailbox's newest mail is kept here: search on the server for the rest, or everywhere kept with “in:anywhere”.");
+        return ("Nothing found", "Only each mailbox’s newest mail is kept here: search on the server for the rest, or everywhere kept with “in:anywhere”.");
     }
     match &v.settings.place {
-        Place::All { of: Gathered::Inboxes } => ("All caught up", "Nothing's in any inbox. New mail shows here as it comes."),
+        Place::All { of: Gathered::Inboxes } => ("All caught up", "Nothing’s in any inbox. New mail shows here as it comes."),
         Place::All { of: Gathered::Unread } => ("Nothing unread", "Every conversation has been read."),
         Place::All { of: Gathered::Starred } => ("Nothing starred", "Star a conversation (S) to keep it here."),
         Place::All { of: Gathered::Snoozed } => ("Nothing snoozed", "Snooze a conversation (H) and it waits here until its time."),
         Place::All { of: Gathered::Sent } => ("Nothing sent", "What you send shows here."),
-        Place::All { of: Gathered::Drafts } => ("No drafts", "Messages you're writing are kept here."),
-        Place::All { of: Gathered::Archive } => ("Nothing archived", "Archive a conversation (E) and it's kept here."),
+        Place::All { of: Gathered::Drafts } => ("No drafts", "Messages you’re writing are kept here."),
+        Place::All { of: Gathered::Archive } => ("Nothing archived", "Archive a conversation (E) and it’s kept here."),
         Place::All { of: Gathered::Trash } => ("The trash is empty", "What you delete waits here before it goes for good."),
         Place::Folder { .. } => ("Nothing here", "This mailbox has no mail."),
     }
@@ -580,7 +584,8 @@ fn menu(v: &mut Mail, e: &MouseDownEvent, cx: &mut Cx<Mail>) {
     let menu = olo_kit::Menu::new("Conversation")
         .item("Reply", "reply")
         .item("Reply All", "reply-all")
-        .item("Forward", "forward-message")
+        .item(crate::reader::forward_label(), "forward-message")
+        .english("Forward")
         .separator()
         .item(if t.unread > 0 { "Mark as Read" } else { "Mark as Unread" }, format!("read:{}:{key}", t.unread > 0))
         .item(if t.flagged { "Unstar" } else { "Star" }, format!("star:{}:{key}", !t.flagged))
@@ -589,14 +594,7 @@ fn menu(v: &mut Mail, e: &MouseDownEvent, cx: &mut Cx<Mail>) {
         .item("Archive", "archive")
         .enabled(v.book.in_role(&t, olo_mail::Role::Inbox))
         .item(if in_trash { "Delete for Good…" } else { "Move to Trash" }, "trash");
-    let view = cx.view_ref();
-    olo_kit::menu::context_menu(cx, menu, e.position, move |cmd, cx| {
-        let cmd = cmd.to_owned();
-        view.update(cx, move |v: &mut Mail, cx| {
-            use olo_kit::View as _;
-            v.command(&cmd, cx);
-        });
-    });
+    context(v, menu, e.position, cx);
 }
 
 /// The menu of a secondary click on one of several conversations chosen:
@@ -619,12 +617,69 @@ fn many_menu(v: &mut Mail, e: &MouseDownEvent, cx: &mut Cx<Mail>) {
         .item("Archive", "archive")
         .enabled(in_inbox)
         .item(if in_trash { "Delete for Good…" } else { "Move to Trash" }, "trash");
+    context(v, menu, e.position, cx);
+}
+
+/// The selection can move while the menu is open. Keep the conversations
+/// it named and check that they still belong to the same accounts.
+pub fn context(v: &Mail, menu: olo_kit::Menu, at: olo_kit::Point<Pixels>, cx: &mut Cx<Mail>) {
+    use crate::{Action, composer::How};
+    let threads = v.chosen_threads();
+    let delete = v.trash_shown() && threads.iter().any(|t| v.book.in_role(t, olo_mail::Role::Trash));
+    let letter = (threads.len() == 1).then(|| v.reply_letter(threads[0]));
+    let targets: Vec<_> = threads
+        .iter()
+        .map(|t| {
+            let a = &v.book.accounts[t.account];
+            (t.key.clone(), a.account.id(), a.reach.clone())
+        })
+        .collect();
     let view = cx.view_ref();
-    olo_kit::menu::context_menu(cx, menu, e.position, move |cmd, cx| {
+    olo_kit::menu::context_menu(cx, menu, at, move |cmd, cx| {
         let cmd = cmd.to_owned();
+        let targets = targets.clone();
+        let letter = letter.clone();
         view.update(cx, move |v: &mut Mail, cx| {
-            use olo_kit::View as _;
-            v.command(&cmd, cx);
+            let mut keys = Vec::with_capacity(targets.len());
+            for (key, account, reach) in targets {
+                if !v.thread_index(&key).is_some_and(|i| {
+                    let a = &v.book.accounts[v.book.threads[i].account];
+                    a.account.is(&account) && a.reach == reach
+                }) {
+                    v.say(olo_kit::words::tr("That conversation isn’t here any more."), cx);
+                    return;
+                }
+                keys.push(key);
+            }
+            let action = match cmd.as_str() {
+                "reply" | "reply-all" | "forward-message" => {
+                    if let Some(letter) = letter
+                        && !v.leaving
+                        && v.quitting.is_none()
+                        && !crate::resident::quit_pending()
+                    {
+                        let how = match cmd.as_str() {
+                            "reply" => How::Reply,
+                            "reply-all" => How::ReplyAll,
+                            _ => How::Forward,
+                        };
+                        v.reply_to(&letter, how, cx);
+                    }
+                    return;
+                }
+                "archive" => Action::Archive,
+                "trash" if delete && !v.trash_shown() => return,
+                "trash" if delete => Action::Delete,
+                "trash" => Action::Trash,
+                c if c.starts_with("read:") => Action::Read(c.split(':').nth(1) == Some("true")),
+                c if c.starts_with("star:") => Action::Star(c.split(':').nth(1) == Some("true")),
+                c if c.starts_with("snooze:") => {
+                    let Ok(at) = c[7..].parse() else { return };
+                    Action::Snooze(at)
+                }
+                _ => return,
+            };
+            let _ = v.act(&keys, action, cx);
         });
     });
 }

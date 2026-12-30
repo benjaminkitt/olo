@@ -453,7 +453,7 @@ impl Client {
                     && matches!(req.operation, Operation::Batch { .. } | Operation::ProposeMapping { .. } | Operation::Repair { .. } | Operation::Check { .. } | Operation::Preview { .. }) =>
             {
                 response.result = result;
-                response.fail("cancelled", "The request was cancelled.")
+                response.fail("cancelled", "The request was canceled.")
             }
             Ok(result) => {
                 response.ok = true;

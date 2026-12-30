@@ -3,7 +3,7 @@
 //! changes on disk, with the selection kept by item through it all.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -26,6 +26,8 @@ pub enum PendingSelection {
     History(PathBuf),
     Folder(PathBuf),
     Items(Vec<PathBuf>),
+    /// Only the response to this guarded listing may select these files.
+    Revealed(u64, Vec<PathBuf>),
     Restored(Vec<PathBuf>, Vec<Option<SavedIdentity>>),
 }
 
@@ -33,7 +35,7 @@ impl PendingSelection {
     fn as_slice(&self) -> &[PathBuf] {
         match self {
             Self::History(path) | Self::Folder(path) => std::slice::from_ref(path),
-            Self::Items(paths) | Self::Restored(paths, _) => paths,
+            Self::Items(paths) | Self::Revealed(_, paths) | Self::Restored(paths, _) => paths,
         }
     }
 }
@@ -46,13 +48,15 @@ pub struct Pane {
     pub list: ListState,
     /// Changed on disk while being listed: list again when it lands.
     pub dirty: bool,
-    /// The listing request whose result we are waiting for (see `Loader`).
+    /// The listing request we are waiting for. Zero means a remote
+    /// column is waiting for its parent's listing before it can start.
     pub generation: u64,
     pub loading: bool,
     /// Select the first item once listed (→ came in before the listing).
     pub first: bool,
     /// Free bytes reported by this pane's last listing worker (local or remote).
     pub free_bytes: Option<u64>,
+    pub omitted_names: u64,
     /// Disk change occurred in this pane while inactive; refresh free space once active.
     pub free_dirty: bool,
 }
@@ -69,6 +73,7 @@ impl Pane {
             loading: true,
             first: false,
             free_bytes: None,
+            omitted_names: 0,
             free_dirty: false,
         }
     }
@@ -124,16 +129,32 @@ pub type Order = Option<(SortKey, bool)>;
 /// A download stays with its destination kind as its percentage changes.
 /// Links and launchers sort by the description in the Kind column.
 fn shown_kind<'a>(e: &'a Entry, name: &mut impl FnMut(fs::Kind) -> &'static str) -> &'a str {
-    if e.broken || e.launcher.is_some() || e.leads_out.is_some() { e.shown().kind.as_str() } else { name(e.kind) }
+    if e.broken || e.launcher.is_some() || e.leads_out.is_some() { e.shown().kind.as_str() } else { e.file_kind(name) }
 }
 
 pub fn sort_entries(entries: &mut [Entry], order: Order) {
+    use olo_kit_base::files::natural_cmp;
+
+    // Compare the stem first so Untitled.md precedes Untitled 2.md.
+    // A leading dot alone belongs to the name.
+    fn stem(entry: &Entry) -> &str {
+        let name = entry.label();
+        if !entry.is_dir
+            && let Some((base, _)) = name.rsplit_once('.')
+            && !base.is_empty()
+        {
+            base
+        } else {
+            name
+        }
+    }
+
     let mut kind_name = olo_kit_base::files::kind_names();
     entries.sort_by(|a, b| {
         // Folders first, then the chosen key; names break ties, compared
         // as shown (a launcher by its application's name).
         let folders = b.is_dir.cmp(&a.is_dir);
-        let name = || olo_kit_base::files::natural_cmp(a.label(), b.label());
+        let name = || natural_cmp(stem(a), stem(b)).then_with(|| natural_cmp(a.label(), b.label()));
         let Some((key, asc)) = order else {
             let newest = || b.modified.cmp(&a.modified).then_with(name);
             return folders.then_with(|| if a.is_dir { name() } else { newest() });
@@ -160,6 +181,21 @@ impl FolderWin {
 
     /// List the root (`None`) or column `k` on a worker thread.
     pub fn request(&mut self, pane: Option<usize>) {
+        self.request_from(pane, None)
+    }
+
+    pub(crate) fn request_from(&mut self, pane: Option<usize>, source: Option<(String, Vec<PathBuf>)>) {
+        // Keep the restored location and selection available immediately.
+        // A deep path must not occupy a Rex connection for every ancestor.
+        if let Some(k) = pane
+            && fs::is_remote(&self.panes[k].path)
+            && if k == 0 { self.loading } else { self.panes[k - 1].loading }
+        {
+            let child = &mut self.panes[k];
+            child.generation = 0;
+            child.loading = true;
+            return;
+        }
         self.generation += 1;
         let generation = self.generation;
         let path = match pane {
@@ -178,15 +214,29 @@ impl FolderWin {
                 p.path.clone()
             }
         };
+        let source = source.map(|(host, files)| {
+            self.pending_select.retain(|(dir, _)| dir != &path);
+            if !files.is_empty() {
+                self.pending_select.push((path.clone(), PendingSelection::Revealed(generation, files)));
+            }
+            host
+        });
         let (hidden, counter, Loader { to }) = (self.hidden, self.listed.clone(), self.loader.clone());
         let counter = if pane.is_none() { counter } else { Arc::default() };
         std::thread::spawn(move || {
-            let (result, free_bytes, host_state, resolved, fetch_local_space) = if let Some(rex) = fs::rex_path(&path) {
-                match crate::remote::list(&rex, hidden) {
+            let (result, free_bytes, host_state, resolved, fetch_local_space) = if let Some(mut rex) = fs::rex_path(&path) {
+                let stable = source.map(|source| std::mem::replace(&mut rex.host, source));
+                let listing = crate::remote::list(&rex, hidden).and_then(|res| {
+                    if stable.as_ref().is_some_and(|expected| expected != &res.host) {
+                        return Err(olo_kit::words::tr("The host or its connection changed. Choose the host again.").to_owned());
+                    }
+                    Ok(res)
+                });
+                match listing {
                     Ok(res) => {
                         counter.fetch_add(res.entries.len() as u64, std::sync::atomic::Ordering::Relaxed);
                         let canonical = fs::RexPath::new(&res.host, &res.resolved).with_scheme(rex.scheme).to_path_buf();
-                        (Ok(res.entries), res.free_bytes, Some(crate::remote::HostState::Connected), Some(canonical), false)
+                        (Ok(res.entries), res.free_bytes, Some(crate::remote::HostState::Connected), Some((canonical, res.omitted_names)), false)
                     }
                     Err(e) => {
                         let st = crate::remote::host_state(&rex);
@@ -196,7 +246,7 @@ impl FolderWin {
             } else {
                 let r = fs::list_counting(&path, hidden, &counter).map_err(|e| match e.kind() {
                     std::io::ErrorKind::NotFound => olo_kit::words::tr("This folder was moved or deleted.").to_owned(),
-                    std::io::ErrorKind::PermissionDenied => olo_kit::words::tr("You don't have permission to see inside this folder.").to_owned(),
+                    std::io::ErrorKind::PermissionDenied => olo_kit::words::tr("You don’t have permission to see inside this folder.").to_owned(),
                     _ => e.to_string(),
                 });
                 let ok = r.is_ok();
@@ -217,12 +267,22 @@ impl FolderWin {
     }
 
     /// A listing came back; ignore it if a newer one was asked for since.
-    pub fn listed(&mut self, path: &Path, generation: u64, result: Result<Vec<Entry>, String>, free_bytes: Option<u64>, host_state: Option<crate::remote::HostState>, resolved: Option<PathBuf>) {
+    pub fn listed(
+        &mut self,
+        path: &Path,
+        generation: u64,
+        result: Result<Vec<Entry>, String>,
+        free_bytes: Option<u64>,
+        host_state: Option<crate::remote::HostState>,
+        resolved: Option<(PathBuf, u64)>,
+    ) {
         self.stamp += 1;
         let editing = self.rename_target();
         let sort = self.sort;
         let mut first = None;
+        let omitted_names = resolved.as_ref().map_or(0, |(_, n)| *n);
         if path == self.path && generation == self.root_generation {
+            self.omitted_names = omitted_names;
             self.loading = false;
             if let Some(st) = host_state {
                 self.remote_state = Some(st);
@@ -230,7 +290,7 @@ impl FolderWin {
             if free_bytes.is_some() || result.is_err() || fs::is_remote(path) {
                 self.free_bytes = free_bytes;
             }
-            if let Some(canon) = resolved
+            if let Some((canon, _)) = resolved
                 && canon != self.path
             {
                 if self.history.get(self.at) == Some(&self.path) {
@@ -264,6 +324,7 @@ impl FolderWin {
                 Ok(v) => {
                     let p = &mut self.panes[k];
                     p.loading = false;
+                    p.omitted_names = omitted_names;
                     if free_bytes.is_some() || fs::is_remote(path) {
                         p.free_bytes = free_bytes;
                     }
@@ -285,6 +346,9 @@ impl FolderWin {
         if let Some(k) = self.column_of(listed_dir) {
             self.check_child(k);
             self.select_pending(k, true);
+            if self.panes.get(k).is_some_and(|child| child.loading && child.generation == 0) {
+                self.request(Some(k));
+            }
         }
         // Back and Forward queue one child per folder, in order. Keep
         // unopened descendants while the preceding request can still
@@ -602,7 +666,10 @@ impl FolderWin {
     /// selected when that folder's listing brings them in.
     pub fn select_paths(&mut self, paths: &[PathBuf]) {
         let Some(dir) = paths.first().and_then(|p| fs::parent_of(p)) else { return };
-        let paths: Vec<PathBuf> = paths.iter().filter(|p| fs::parent_of(p).as_deref() == Some(dir.as_path())).cloned().collect();
+        // A row can satisfy only one pending selection. Counting a
+        // duplicate would reselect it after the person chose another.
+        let mut seen = HashSet::new();
+        let paths: Vec<PathBuf> = paths.iter().filter(|p| fs::parent_of(p).as_deref() == Some(dir.as_path()) && seen.insert(*p)).cloned().collect();
         let k = match self.column_of(&dir) {
             Some(k) => k,
             None if self.view == ViewMode::Columns && fs::starts_with_dir(&dir, &self.path) => {
@@ -661,6 +728,16 @@ impl FolderWin {
     pub(crate) fn select_pending(&mut self, k: usize, landed: bool) {
         let dir = self.column_at(k).0.to_owned();
         let Some((_, selection)) = self.pending_select.iter().find(|(d, _)| *d == dir).cloned() else { return };
+        if let PendingSelection::Revealed(generation, _) = &selection {
+            if k != 0 || *generation != self.root_generation {
+                self.pending_select.retain(|(d, _)| *d != dir);
+                return;
+            }
+            if !landed {
+                return;
+            }
+            self.active = 0;
+        }
         // Apply the saved selection once, on the complete listing. A
         // partial selection could grow while a double click is held.
         if !landed && matches!(selection, PendingSelection::Restored(..)) {
@@ -708,7 +785,7 @@ impl FolderWin {
             let expected: HashMap<_, _> = paths.iter().zip(identities).collect();
             entries.iter().enumerate().filter_map(|(i, e)| expected.get(&e.path)?.as_ref()?.matches(e).then_some(i)).collect()
         } else {
-            let folders_only = !matches!(selection, PendingSelection::Items(_));
+            let folders_only = !matches!(selection, PendingSelection::Items(_) | PendingSelection::Revealed(..));
             matching_rows(paths.iter().map(PathBuf::as_path), entries.iter().map(|e| e.path.as_path())).filter(|&i| !folders_only || entries[i].is_dir).collect()
         };
         let Some(&first) = rows.first() else { return paths.is_empty() };
@@ -826,6 +903,17 @@ mod tests {
         assert_eq!(names(&v), ["b", "a2", "A10", "new.txt", "mid.txt", "old.txt"]);
     }
 
+    #[test]
+    fn sorting_by_name_puts_the_original_before_its_numbered_copies() {
+        let mut files = ["Untitled 10.md", ".env 2", "Untitled 2.md", ".env", "Untitled.md", "Untitled", ".env 10", "Untitled.csv"].map(|name| item(name, false, 1));
+        let mut order = [".env", ".env 2", ".env 10", "Untitled", "Untitled.csv", "Untitled.md", "Untitled 2.md", "Untitled 10.md"];
+        sort_entries(&mut files, Some((SortKey::Name, true)));
+        assert_eq!(names(&files), order);
+        order.reverse();
+        sort_entries(&mut files, Some((SortKey::Name, false)));
+        assert_eq!(names(&files), order);
+    }
+
     /// By Kind, an item sorts by the kind its column shows: a broken
     /// link's "Broken Link", not the kind its name gives it.
     #[test]
@@ -853,6 +941,7 @@ mod tests {
             let name = document.file_name().unwrap().to_string_lossy();
             assert_eq!(name, text.file_name().unwrap().to_string_lossy());
             let image = path.join("b.png");
+            let remote = |name: &str| Entry { path: PathBuf::from(format!("armada://box/~/Downloads/{name}")), kind: olo_kit_base::files::kind_for_name(name, false, 0o644), ..item(name, false, 1) };
             let entries = vec![
                 Entry { kind: fs::Kind::Document, path: document.clone(), ..item(&name, false, 1) },
                 Entry { is_link: true, broken: true, leads_out: Some("/etc".into()), ..item("outside", false, 0) },
@@ -860,6 +949,8 @@ mod tests {
                 Entry { kind: fs::Kind::Archive, ..item("c.zip", false, 1) },
                 Entry { kind: fs::Kind::Pdf, downloading: Some(Some(100)), ..item("d.pdf.part", false, 5) },
                 Entry { path: text.clone(), ..item(&name, false, 1) },
+                remote("Reader.desktop"),
+                remote("Z.zip.crdownload"),
             ];
             let (restored, selection) = mpsc::channel();
             let (image_row, text_row) = (image.clone(), text.clone());
@@ -888,14 +979,16 @@ mod tests {
                 },
             );
             let rows = nodes.iter().filter(|node| node.role == "Row").collect::<Vec<_>>();
-            let expected = ["Archiv", "Bild", "Dokument", "Link zu /etc", "Wird heruntergeladen, 5\u{a0}%", "Text"];
+            let expected = ["Archiv", "Bild", "Dokument", "Link zu /etc", "Wird heruntergeladen, 5\u{a0}%", "Starter", "Text", "Wird heruntergeladen"];
             assert_eq!(rows.len(), expected.len());
             for (row, kind) in rows.iter().zip(expected) {
                 assert!(row.name.as_deref().unwrap().ends_with(kind), "expected {kind} in {:?}", row.name);
             }
             assert_eq!(rows[1].selected, Some(true));
             assert_eq!(rows[2].selected, Some(true));
-            assert_ne!(rows[5].selected, Some(true));
+            assert!(rows[5].name.as_deref().unwrap().contains("Reader.desktop"));
+            assert_ne!(rows[6].selected, Some(true));
+            assert!(rows[7].name.as_deref().unwrap().contains("Z.zip.crdownload"));
             assert_eq!(selection.try_recv().unwrap(), (vec![image, document.clone()], Some(document), Some(text)));
         });
     }
@@ -970,6 +1063,32 @@ mod tests {
             assert_eq!(paths, [path.join("first"), path.join("middle")]);
             assert!(restored);
             assert_eq!((anchor, cursor), (Some(path.join("first")), Some(path.join("first"))));
+        });
+    }
+
+    #[test]
+    fn duplicate_selection_requests_do_not_override_a_later_choice_on_refresh() {
+        crate::test_language::in_language("en", || {
+            let mut lint = olo_kit::lint::Lint::new();
+            let dir = crate::test_dir::new("selection-twice-");
+            let (built, drive) = (dir.path().to_owned(), dir.path().to_owned());
+            let (send, selected) = mpsc::channel();
+            lint.tree_after(
+                &olo_kit::WindowOptions::new("Files", 560.0, 380.0),
+                move |cx| FolderWin::new(1, built.clone(), ViewMode::List, false, cx),
+                move |view, cx| {
+                    let entry = |name: &str| Entry { path: drive.join(name), ..item(name, false, 1) };
+                    view.root_generation += 1;
+                    view.loading = false;
+                    view.entries = vec![entry("one"), entry("two")];
+                    view.select_paths(&[drive.join("one"), drive.join("one")]);
+                    assert_eq!(view.selected_paths(), [drive.join("one")]);
+                    view.list.select(1);
+                    view.apply(&[watch::Change::Item { dir: drive.clone(), path: drive.join("three"), entry: Some(entry("three")) }], cx);
+                    send.send(view.selected_paths()).unwrap();
+                },
+            );
+            assert_eq!(selected.try_recv().unwrap(), [dir.path().join("two")]);
         });
     }
 

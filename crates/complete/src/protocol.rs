@@ -136,20 +136,24 @@ pub const HINTER_MARK: &[u8] = b"olo-complete: this brush asks for hints (protoc
 /// Whether the program at `path` is a brush that asks olo-complete (its
 /// file holds [`HINTER_MARK`]). Reads the whole file: off the UI thread.
 pub fn asks_for_hints(path: &std::path::Path) -> bool {
-    use std::io::Read;
-    let Ok(mut f) = std::fs::File::open(path) else { return false };
+    std::fs::File::open(path).and_then(asks_for_hints_in).unwrap_or(false)
+}
+
+/// Check an already open executable. Terminal needs to distinguish a
+/// read failure from a complete program without the mark.
+pub fn asks_for_hints_in(mut f: impl std::io::Read) -> std::io::Result<bool> {
     let finder = memchr::memmem::Finder::new(HINTER_MARK);
     let keep = HINTER_MARK.len() - 1;
     let mut buf = vec![0u8; 1 << 20];
     let mut have = 0;
     loop {
-        let Ok(n) = f.read(&mut buf[have..]) else { return false };
+        let n = f.read(&mut buf[have..])?;
         if n == 0 {
-            return false;
+            return Ok(false);
         }
         have += n;
         if finder.find(&buf[..have]).is_some() {
-            return true;
+            return Ok(true);
         }
         // (The mark may straddle two reads: its length less one kept.)
         let tail = have.min(keep);
@@ -282,6 +286,10 @@ pub fn start() -> bool {
 }
 
 #[cfg(test)]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -290,8 +298,8 @@ mod tests {
     /// nothing.
     #[test]
     fn a_brush_that_asks_is_found_by_its_mark() {
-        let dir = std::env::temp_dir().join(format!("olo-complete-mark-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let scratch = super::test_dir::new("olo-complete-mark-");
+        let dir = scratch.path();
         let file = dir.join("brush");
         for at in [0usize, 4096, (1 << 20) - 10, (1 << 20) + 3, 3 << 20] {
             let mut bytes = vec![7u8; (3 << 20) + HINTER_MARK.len() + 5];
@@ -303,7 +311,7 @@ mod tests {
         almost.pop();
         std::fs::write(&file, [vec![0u8; 1 << 20], almost].concat()).unwrap();
         assert!(!asks_for_hints(&file));
-        std::fs::remove_dir_all(&dir).unwrap();
+        scratch.close().unwrap();
         assert!(!asks_for_hints(&file));
     }
 }

@@ -5,7 +5,12 @@ use olo_armada_proto::provider_accounts::*;
 use olo_kit::words::tr;
 use std::{sync::{Mutex, Weak}, time::{Duration, Instant}};
 
-type Login = (HostEntry, Weak<ArmadaConn>, String);
+#[derive(Default)]
+struct Login {
+    ticket: Option<(HostEntry, Weak<ArmadaConn>, String)>,
+    version: Option<u8>,
+}
+
 pub(super) struct Pane {
     programs: Vec<Program>,
     selected: Option<(CliKind, String)>,
@@ -14,15 +19,31 @@ pub(super) struct Pane {
     again: bool,
     failed: bool,
     sending: bool,
+    checking_mode: Option<CliKind>,
+    mode_refusal: Option<(CliKind, olo_kit::TimerId)>,
     refresh_due: bool,
     timer: Option<olo_kit::TimerId>,
-    login: Arc<Mutex<Option<Login>>>,
+    login: Arc<Mutex<Login>>,
+    sign_ins: Vec<crate::private_login::LoginWindow>,
 }
 
 impl Default for Pane {
     fn default() -> Self {
-        Self { programs: Vec::new(), selected: None, list: ListModel::new(false), loading: false, again: false,
-            failed: false, sending: false, refresh_due: false, timer: None, login: Default::default() }
+        Self {
+            programs: Vec::new(),
+            selected: None,
+            list: ListModel::new(false),
+            loading: false,
+            again: false,
+            failed: false,
+            sending: false,
+            checking_mode: None,
+            mode_refusal: None,
+            refresh_due: false,
+            timer: None,
+            login: Default::default(),
+            sign_ins: Vec::new(),
+        }
     }
 }
 
@@ -50,14 +71,6 @@ pub(super) enum Refused {
 /// A mode change that changed nothing, and why.
 pub(super) fn mode_unchanged(cli: CliKind, cause: &ModeCause) -> String {
     format!("{} {}", tr("The sign-in mode didn’t change."), mode_cause(cli, cause))
-}
-
-/// `p`'s mode change that didn't start, as its line says it: the sentence with its time,
-/// and the time alone.
-fn mode_said(cli: CliKind, p: &Program) -> Option<(String, String)> {
-    let failure = p.mode_failure.as_ref()?;
-    let at = time(failure.at);
-    Some((format!("{} {at}", mode_unchanged(cli, &failure.cause)), at))
 }
 
 /// Why a mode change changed nothing, by itself: for beside the words “Mode unchanged”.
@@ -172,22 +185,42 @@ impl ArmadaApp {
         self.accounts.programs.iter().find(|p| p.cli == cli)
     }
 
+    pub(super) fn checking_mode(&self, cli: CliKind) -> bool {
+        self.accounts.checking_mode == Some(cli)
+    }
+
+    // A preview can wait for the program to report its version. Until the host answers,
+    // keep the previous refusal out of this program's row, page and badge.
+    pub(super) fn mode_failure(&self, cli: CliKind) -> Option<&ModeFailure> {
+        if self.checking_mode(cli) {
+            return None;
+        }
+        self.account_program(cli)?.mode_failure.as_ref()
+    }
+
+    fn mode_said(&self, cli: CliKind) -> Option<(String, String)> {
+        let failure = self.mode_failure(cli)?;
+        let at = time(failure.at);
+        Some((format!("{} {at}", mode_unchanged(cli, &failure.cause)), at))
+    }
+
     /// `cli`'s mode change that didn't start, as its fault's sentence
     /// under the Providers table, the program's name first.
     pub(super) fn mode_unchanged(&self, cli: CliKind) -> Option<String> {
-        let failure = self.account_program(cli)?.mode_failure.as_ref()?;
+        let failure = self.mode_failure(cli)?;
         Some(format!("{} · {}", cli.display_name(), mode_unchanged(cli, &failure.cause)))
     }
 
     pub(super) fn forget_accounts(&mut self, cx: &mut Cx<Self>) {
         if let Some(timer) = self.accounts.timer.take() { cx.cancel(timer); }
         let login = self.accounts.login.clone();
-        *login.lock().unwrap() = None;
-        self.accounts = Pane { login, ..Default::default() };
+        *login.lock().unwrap() = Login::default();
+        let sign_ins = std::mem::take(&mut self.accounts.sign_ins);
+        self.accounts = Pane { login, sign_ins, ..Default::default() };
     }
 
     pub(super) fn account_ticket(&mut self, conn: &Arc<ArmadaConn>, ticket: &str) {
-        *self.accounts.login.lock().unwrap() = self.connected_host.clone().filter(|_| !ticket.is_empty()).map(|host| (host, Arc::downgrade(conn), ticket.into()));
+        self.accounts.login.lock().unwrap().ticket = self.connected_host.clone().filter(|_| !ticket.is_empty()).map(|host| (host, Arc::downgrade(conn), ticket.into()));
     }
 
     pub(super) fn note_accounts_refresh_due(&mut self) {
@@ -223,6 +256,7 @@ impl ArmadaApp {
             self.list_accounts(cx);
             return;
         }
+        self.accounts.login.lock().unwrap().version = answer.as_ref().and_then(|s| s.login_version);
         self.accounts.failed = answer.as_ref().is_none_or(|s| s.programs.is_empty());
         self.accounts.programs = answer.map(|s| s.programs).unwrap_or_default();
         if let Some(next) = self.accounts.programs.iter().filter_map(|p| p.refresh_after_ms)
@@ -287,16 +321,32 @@ impl ArmadaApp {
                 let Some(host) = self.connected_host.clone() else { return };
                 let user = conn.user().clone();
                 let login = Arc::downgrade(&self.accounts.login);
-                crate::private_login::open(cli, move || {
-                    let pair = login.upgrade()?.lock().unwrap().clone()?;
-                    let conn = pair.1.upgrade()?;
-                    (conn.user() == &user && pair.0 == host).then_some((conn, pair.2))
+                crate::private_login::open(&mut self.accounts.sign_ins, cli, self.config.terminal.clone(), host, user, move |host, user| {
+                    let state = login.upgrade()?;
+                    let state = state.lock().unwrap();
+                    let (current, conn, ticket) = state.ticket.as_ref()?;
+                    let conn = conn.upgrade()?;
+                    (conn.user() == user && current == host).then(|| (conn, ticket.clone(), state.version))
                 });
             }
             Event::Request(_, command) | Event::Clear(_, command, _) => {
                 if self.accounts.sending { return }
                 let Some(conn) = self.conn.clone() else { return };
                 self.accounts.sending = true;
+                self.accounts.checking_mode = match &command {
+                    Command::Mode { cli, .. } => Some(*cli),
+                    Command::ClearPin { cli, .. } if repeat.is_some() => Some(*cli),
+                    _ => None,
+                };
+                // A later message may already have replaced this refusal.
+                if let (Some(cli), Some((timer, _))) = (self.accounts.checking_mode, self.toast_timer)
+                    && self.accounts.mode_refusal == Some((cli, timer))
+                {
+                    cx.cancel(timer);
+                    self.toast_timer = None;
+                    self.toast = None;
+                    self.accounts.mode_refusal = None;
+                }
                 cx.work(move || {
                     let answer = execute(conn.clone(), &command)?;
                     if let (Command::ClearPin { cli, .. }, Some(target)) = (command, repeat) {
@@ -307,6 +357,7 @@ impl ArmadaApp {
             }
             Event::Answer(_, result) => {
                 self.accounts.sending = false;
+                let checked = self.accounts.checking_mode.take();
                 match result {
                     Ok(Some(preview)) => {
                         let label = self.account_program(preview.cli).and_then(|p| p.accounts.iter().find(|a| Some(&a.id) == preview.next_account.as_ref())).map(|a| label(a).to_owned());
@@ -319,6 +370,7 @@ impl ArmadaApp {
                             Refused::Mode(cli, cause) => mode_unchanged(cli, &cause),
                         };
                         self.say(said, true, cx);
+                        self.accounts.mode_refusal = checked.zip(self.toast_timer.map(|(timer, _)| timer));
                         self.list_accounts(cx);
                     }
                 }
@@ -457,8 +509,9 @@ impl ArmadaApp {
 
     pub(super) fn account_rows(&self, menu: Menu, managed: Option<CliKind>) -> Menu {
         let row = managed.and_then(|cli| self.account_program(cli));
-        let add =
-            row.is_some_and(|p| p.actions.iter().any(|a| matches!(a, Action::Add)) && !matches!(p.phase, Phase::SigningIn)) && !self.accounts.sending && self.accounts.login.lock().unwrap().is_some();
+        let add = row.is_some_and(|p| p.actions.iter().any(|a| matches!(a, Action::Add)) && !matches!(p.phase, Phase::SigningIn))
+            && !self.accounts.sending
+            && self.accounts.login.lock().unwrap().ticket.is_some();
         let can = |id| row.is_some_and(|p| self.account_choice(p, id).is_some());
         menu.item("Add Account…", "providers.add")
             .enabled(add)
@@ -504,6 +557,7 @@ impl ArmadaApp {
         }
         let visit = self.connect_generation;
         let mut field = MenuField::new("armada-program-signs-in-with", options, selected)
+            .opener(&self.pool_pane.mode_menu)
             .enabled(enabled)
             .on_change(cx.msg_with(move |i: &usize| choices.get(*i).map_or_else(|| event(Event::Refresh), |&target| Self::mode_message(visit, cli, mode, target))));
         let title = olo_kit::tr!("{} signs in with:", cli.display_name());
@@ -527,7 +581,7 @@ impl ArmadaApp {
         if reason && width < 430. {
             sum += under(m::CONTROL_HEIGHT);
         }
-        if let Some((said, _)) = row.and_then(|p| mode_said(cli, p)) {
+        if let Some((said, _)) = self.mode_said(cli) {
             sum += under(crate::providers::said_height(&said, width) - m::TIGHT);
         }
         // (The summary of the account chosen is counted with none chosen too, so choosing
@@ -541,7 +595,7 @@ impl ArmadaApp {
         let row = self.account_program(cli);
         // (A mode change that didn't start is said on a line of its own under the heading,
         // wrapped and whole. The page lays the rest out in the height that leaves.)
-        let failure = row.and_then(|p| mode_said(cli, p));
+        let failure = self.mode_said(cli);
         let page_h = height;
         let height = height - failure.as_ref().map_or(0., |(said, _)| crate::providers::said_height(said, width) - m::TIGHT + m::SPACING);
         let mut top = div().w_full().flex().flex_row().items_center().gap(px(m::SPACING)).flex_shrink_0();
@@ -549,10 +603,15 @@ impl ArmadaApp {
         let add = row.is_some_and(|p| p.actions.iter().any(|a| matches!(a, Action::Add)));
         let add_width = olo_kit::widgets::button_width("Add Account…", false);
         let beside = field.natural_width() + add_width + m::SPACING <= width;
-        let add_button = || Button::new("Add Account…").enabled(!self.accounts.sending && self.accounts.login.lock().unwrap().is_some()
-            && !row.is_some_and(|p| matches!(p.phase, Phase::SigningIn))).on_click(cx.msg(event(Event::Add(cli))));
+        let add_button = || {
+            Button::new("Add Account…")
+                .enabled(!self.accounts.sending && self.accounts.login.lock().unwrap().ticket.is_some() && !row.is_some_and(|p| matches!(p.phase, Phase::SigningIn)))
+                .on_click(cx.msg(event(Event::Add(cli))))
+        };
         top = top.child(field).child(div().flex_1().min_w_0());
-        if add && beside { top = top.child(add_button()); }
+        if add && beside {
+            top = top.child(add_button());
+        }
         let short = !tall;
         // (A short page has no room for that line, so it draws none and its list keeps
         // the page's whole height.)
@@ -605,25 +664,35 @@ impl ArmadaApp {
             let extra = if room >= 555. { 170. } else { 0. };
             let quota = if room >= 300. { 100. } else { 0. };
             let mut cols = vec![Column::new("Account", (room - status - extra - quota).max(72.)).no_sort(), Column::new("Status", status).no_sort()];
-            if quota > 0. { cols.push(Column::new("Remaining", quota).no_sort().right()); }
-            if extra > 0. { cols.push(Column::new("Quota", extra).no_sort()); }
-            let list = ColumnListView::new(cx, "provider-accounts", &self.accounts.list, cols, row.accounts.len(),
-                move |this: &Self, cell: &mut Cell, g: &mut Painter| {
-                    let Some(a) = this.account_program(cli).and_then(|p| p.accounts.get(cell.row)) else { return };
-                    let lowest = a.windows.iter().map(|w| w.remaining).min_by(f64::total_cmp);
-                    match cell.column {
-                        0 => cell.text(g, label(a).to_owned()),
-                        1 => cell.text(g, eligibility(a)),
-                        2 => {
-                            let text = lowest.map_or_else(|| tr("Unknown").to_owned(), percentage);
-                            if !cell.selected && lowest.is_some_and(|v| v <= 5.) {
-                                let p = theme::palette();
-                                cell.text_with(g, text, style::ui_font(FontWeight::NORMAL), warning_ink_on(p.document_background, &p));
-                            } else { cell.text(g, text); }
+            if quota > 0. {
+                cols.push(Column::new("Remaining", quota).no_sort().right());
+            }
+            if extra > 0. {
+                cols.push(Column::new("Quota", extra).no_sort());
+            }
+            crate::providers::provider_column_limits(&mut cols);
+            cols[1].min_width = cols[1].min_width.max(107.);
+            let list = ColumnListView::new(cx, "provider-accounts", &self.accounts.list, cols, row.accounts.len(), move |this: &Self, cell: &mut Cell, g: &mut Painter| {
+                let Some(a) = this.account_program(cli).and_then(|p| p.accounts.get(cell.row)) else { return };
+                let lowest = a.windows.iter().map(|w| w.remaining).min_by(f64::total_cmp);
+                match cell.column {
+                    0 => cell.text(g, label(a).to_owned()),
+                    1 => cell.text(g, eligibility(a)),
+                    2 => {
+                        let text = lowest.map_or_else(|| tr("Unknown").to_owned(), percentage);
+                        if !cell.selected && lowest.is_some_and(|v| v <= 5.) {
+                            let p = theme::palette();
+                            cell.text_with(g, text, style::ui_font(FontWeight::NORMAL), warning_ink_on(p.document_background, &p));
+                        } else {
+                            cell.text(g, text);
                         }
-                        _ => cell.text(g, reading(a)),
                     }
-                }).on_select(cx.msg(event(Event::Select(cli)))).on_open(cx.msg(event(Event::Details(cli))));
+                    _ => cell.text(g, reading(a)),
+                }
+            })
+            .fit_columns()
+            .on_select(cx.msg(event(Event::Select(cli))))
+            .on_open(cx.msg(event(Event::Details(cli))));
             let list = if short { list.no_header() } else { list };
             let well = div().w_full().flex_1().min_h_0();
             // Leave the extra space outside the list when only one full row fits. (Only a
@@ -697,6 +766,55 @@ impl ArmadaApp {
 mod tests {
     use super::*;
 
+    fn ready() -> Program {
+        Program {
+            cli: CliKind::Claude,
+            mode: Some(Mode::AccountPool),
+            phase: Phase::Ready,
+            generation: Some(1),
+            change_id: None,
+            counts: Counts { projects: 0, runs: 0, jobs: 0, pending: 0, paused: 0, missing: 0, stopped: 0, saved: 0 },
+            waiting: Vec::new(),
+            refresh_after_ms: Some(500),
+            next_account: None,
+            wake: None,
+            expected_reset: None,
+            reason: None,
+            fault: false,
+            mode_failure: None,
+            actions: Vec::new(),
+            accounts: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn repeated_add_account_before_a_host_update_opens_one_sign_in_window() {
+        use crate::projects::test_host::{WAIT, ask};
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("add-account-once");
+        let user = UserIdentity { handle: "dana".into(), email: String::new(), display_name: String::new(), auth_level: AuthLevel::LocalPeer { uid: 0 } };
+        let conn = Arc::new(ArmadaConn::LocalUnix { sock_path: dir.join("unused.sock"), user, next_id: Arc::default(), wait: crate::transport::ANSWER_WAIT });
+        let config = ClientConfig { hosts: Vec::new(), active_host_id: None, ..Default::default() };
+        let window = open_window(WindowOptions::new("Providers", 800., 600.), move |cx| ArmadaApp::with_config(None, config, cx));
+        ask(&window, move |app, cx| {
+            let mut status = crate::projects::test_host::status(true);
+            status.account_pool_revision = Some(REVISION);
+            app.status = Some(status);
+            app.connected_host = Some(serde_json::from_value(serde_json::json!({"id":"one","label":"One","address":"local"})).unwrap());
+            app.account_ticket(&conn, "fixture");
+            app.conn = Some(conn);
+            let mut program = ready();
+            program.actions.push(Action::Add);
+            app.accounts.programs = vec![program];
+            app.account_event(Event::Add(CliKind::Claude), cx);
+            app.account_event(Event::Add(CliKind::Claude), cx);
+        });
+        let title = olo_kit::tr!("Add {} Account", CliKind::Claude.display_name()).to_string();
+        let opened = olo_kit::ask_windows(WAIT, move |cx| (cx.window_title().as_ref() == title.as_str()).then(|| cx.close_window()));
+        window.close();
+        assert_eq!(opened.len(), 1, "Add Account stacked another dialog over the first");
+    }
+
     #[test]
     fn accounts_refresh_due_in_helm_runs_on_leaving_helm() {
         let _lint = olo_kit::lint::Lint::new();
@@ -713,25 +831,8 @@ mod tests {
             st.account_pool_revision = Some(1);
             app.status = Some(st);
             app.helm.active = true;
-            let prog = Program {
-                cli: CliKind::Claude,
-                mode: Some(Mode::AccountPool),
-                phase: Phase::Ready,
-                generation: Some(1),
-                change_id: None,
-                counts: Counts { projects: 0, runs: 0, jobs: 0, pending: 0, paused: 0, missing: 0, stopped: 0, saved: 0 },
-                waiting: Vec::new(),
-                refresh_after_ms: Some(500),
-                next_account: None,
-                wake: None,
-                expected_reset: None,
-                reason: None,
-                fault: false,
-                mode_failure: None,
-                actions: Vec::new(),
-                accounts: Vec::new(),
-            };
-            app.show_accounts(Instant::now(), Some(Snapshot { revision: 1, programs: vec![prog] }), cx);
+            let prog = ready();
+            app.show_accounts(Instant::now(), Some(Snapshot { revision: 1, programs: vec![prog], login_version: None }), cx);
             // Leaving Helm must run the missed refresh (`accounts.loading` becomes true).
             app.switch_helm(false, cx);
             let _ = tx.send(app.accounts.loading);

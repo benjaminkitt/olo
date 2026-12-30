@@ -140,7 +140,7 @@ pub fn render_move_panel(mv: &crate::moving::Move, phase: f32, on_do: impl Fn(&M
                         .child(small(
                             olo_kit::tr!("Your home, your agents’ settings, sign-ins and Rex sessions go straight from {} to the host you choose, not through this computer.", from).to_string(),
                         ))
-                        .child(body(olo_kit::tr!("Afterwards, {} is stopped; its files stay where they are.", from).to_string())),
+                        .child(body(olo_kit::tr!("Afterward, {} is stopped; its files stay where they are.", from).to_string())),
                 )
                 .child(buttons().child(button("Cancel", MoveDo::Cancel)).child(button("Continue", MoveDo::Choose).default(true)))
                 .into_element()
@@ -357,7 +357,7 @@ pub fn render_move_panel(mv: &crate::moving::Move, phase: f32, on_do: impl Fn(&M
             }
             // On the old host: when it stops, and what stops with it.
             let after = vec![
-                body(olo_kit::tr!("You can keep using {} while your files are copied. Then it stops for good, after a last copy of what changed; its files are kept.", from).to_string())
+                body(olo_kit::tr!("You can keep using {} during the first copy. Then Rex stops your programs and copies the last changes. The original files stay on the old host.", from).to_string())
                     .into_element(),
                 secondary(olo_kit::words::tr("Stopped with it: Rex, agents, services, timers and crontab (SSH stays up).").to_string()).into_element(),
             ];
@@ -416,7 +416,14 @@ pub fn render_move_panel(mv: &crate::moving::Move, phase: f32, on_do: impl Fn(&M
             }
             frame.child(gap(m::SPACING)).child(buttons().child(button("Close", MoveDo::Close).default(true))).into_element()
         }
-        Stage::Failed { what, why, stopped } => {
+        Stage::Failed { what, why, undoing: true, .. } => AlertFrame::new("warning")
+            .child(alert_title(what.clone()))
+            .child(gap(m::TIGHT))
+            .child(body(stop(why)))
+            .child(gap(m::SPACING))
+            .child(buttons().child(button("Try Again", MoveDo::Go).default(true)))
+            .into_element(),
+        Stage::Failed { what, why, stopped, .. } => {
             // (The title says what went wrong and, where it is, that the
             // old host is stopped; the cause as the host said it, quiet
             // and close under it; then what each button does.)
@@ -445,6 +452,13 @@ pub fn render_move_panel(mv: &crate::moving::Move, phase: f32, on_do: impl Fn(&M
             };
             frame.child(gap(m::SPACING)).child(row).into_element()
         }
+        Stage::GoingBack if mv.canceling_copy => progress(
+            olo_kit::words::tr("Undoing the move…").to_string(),
+            StatusBar::busy(phase).label(olo_kit::words::tr("Tidying up").to_string()),
+            olo_kit::tr!("Nothing of yours on {} was deleted.", from).to_string(),
+            olo_kit::tr!("You can keep using {} meanwhile.", from).to_string(),
+            false,
+        ),
         Stage::GoingBack => progress(
             olo_kit::words::tr("Undoing the move…").to_string(),
             StatusBar::busy(phase).label(olo_kit::tr!("Starting {} again and putting {} back", from, to).to_string()),

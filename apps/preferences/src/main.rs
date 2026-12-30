@@ -22,6 +22,9 @@ mod appearance;
 mod backup;
 
 #[cfg(test)]
+#[path = "../../../tools/dev/test_invocation.rs"]
+mod test_invocation;
+#[cfg(test)]
 #[path = "../../../tools/dev/test_language.rs"]
 mod test_language;
 
@@ -108,7 +111,7 @@ const APP_ID: &str = "olo.preferences";
 
 pub enum Msg {
     Refused(server::Refusal),
-    Settings(Box<Settings>),
+    Settings(Box<Settings>, u64),
     Outputs(Vec<OutputInfo>),
     Power(PowerStatus),
     /// Something a panel shows changed (it reads it from the server).
@@ -172,7 +175,7 @@ pub fn ask_program(name: &str, args: &[&str]) -> Result<String, String> {
     let mut c = why.chars();
     Err(match c.next() {
         Some(first) => first.to_uppercase().chain(c).collect(),
-        None => olo_kit::words::tr("Olo Doctor couldn't set it.").to_owned(),
+        None => olo_kit::words::tr("Olo Doctor couldn’t set it.").to_owned(),
     })
 }
 
@@ -293,7 +296,7 @@ impl Prefs {
                     self.history.done_merging(run, name, change, undo::merge);
                 }
             }
-            self.server.set_settings(Settings { otalk_enabled, ..s.clone() });
+            self.server.set_settings(before, Settings { otalk_enabled, ..s.clone() });
             self.redraw();
         }
     }
@@ -322,11 +325,11 @@ impl Prefs {
                 language::tell_others(&new.language);
             }
             let disabling_otalk = s.otalk_enabled() && !new.otalk_enabled();
-            *s = new;
+            let before = std::mem::replace(s, new);
             if disabling_otalk {
-                self.server.set_settings_for(s.clone(), purpose);
+                self.server.set_settings_for(before, s.clone(), purpose);
             } else {
-                self.server.set_settings(s.clone());
+                self.server.set_settings(before, s.clone());
             }
         }
         self.history.record(purpose, step.name, step.change);
@@ -419,6 +422,24 @@ impl Prefs {
                 _ => rest.push(a.clone()),
             }
         }
+        // An older command palette can send the English labels it indexed.
+        for label in [&mut tab, &mut group, &mut show].into_iter().flatten() {
+            let current = match label.as_str() {
+                "Colour" => "Color",
+                "Desktop Colour" => "Desktop Color",
+                "Olo's Choice" => "Olo’s Choice",
+                "Everything else's brightness" => "Everything else’s brightness",
+                "The kernel's own (recommended)" => "The kernel’s own (recommended)",
+                "Clean up the microphone's sound" => "Clean up the microphone’s sound",
+                "Even out the voice's level" => "Even out the voice’s level",
+                "A resting palm can't click (its pressure doesn't count)" => "A resting palm can’t click (its pressure doesn’t count)",
+                "Bell count colour" => "Bell count color",
+                "Favour the front app as you type and click" => "Favor the front app as you type and click",
+                "Fill the chosen tab with its group’s colour" => "Fill the chosen tab with its group’s color",
+                _ => continue,
+            };
+            *label = current.to_owned();
+        }
         let (files, panels) = files_and_panels(&rest);
         if panels.is_empty() && files.is_empty() {
             self.open_launcher(None);
@@ -467,7 +488,11 @@ impl Prefs {
                 olo_kit::widgets::open_app_alert("Preferences", "warning", &refusal.text(), &["OK"], |_| {});
                 return;
             }
-            Msg::Settings(mut s) => {
+            Msg::Settings(mut s, edit) => {
+                // An edit can also arrive while the reply waits on this looper.
+                if edit != self.server.latest_edit() {
+                    return;
+                }
                 // Undo must send Off when the previous settings omitted the
                 // field, or the server keeps the key the user just chose.
                 s.keyboard.drag_windows.get_or_insert(olo_protocol::DragKey::Off);
@@ -521,6 +546,8 @@ impl Prefs {
 /// (for Revert), and what it keeps of its own.
 pub struct PanelView {
     pub panel: Panel,
+    /// The language used to measure this window and set its title.
+    language: &'static str,
     /// The section of its pane shown (`Panel::sections`; a panel of one
     /// page: 0).
     pub section: usize,
@@ -602,7 +629,7 @@ impl PanelView {
     pub(crate) fn at(panel: Panel, section: usize, opened: Settings, cx: &mut Cx<Self>) -> Self {
         let section = section.min(panel.sections().len().saturating_sub(1));
         let state = panel::State::new(panel.page(section).panel(), cx);
-        PanelView { panel, section, opened, state, kept: Vec::new(), fields: Fields::default() }
+        PanelView { panel, language: olo_kit::words::current().code, section, opened, state, kept: Vec::new(), fields: Fields::default() }
     }
 
     /// What it shows: its panel's page, or its pane's section's.
@@ -858,7 +885,7 @@ impl View for PanelView {
                             _ => name,
                         };
                     }
-                    let name = setting_label(name).to_owned();
+                    let name = words::setting_label(name, olo_kit_base::keys::platform()).to_owned();
                     cx.after(LIGHT_AFTER, PanelMsg::Light { tab, group, name, tries: 20 });
                 }
             }
@@ -870,7 +897,7 @@ impl View for PanelView {
                 let on_tab = tab.as_deref().is_none_or(|t| t.is_empty() || !olo_kit::spotlight::show_tab(cx, t) || olo_kit::spotlight::tab_selected(cx, t));
                 // Raise Limit… opens this menu for keyboard use. The group
                 // can appear before the memory reading and its menu arrive.
-                let ready = if self.panel == Panel::Browser && name == setting_label("Limit per page") {
+                let ready = if self.panel == Panel::Browser && name == words::setting_label("Limit per page", olo_kit_base::keys::platform()) {
                     if !matches!(self.page(), panel::Page::Browser(browser::Page::Tabs)) {
                         return;
                     }
@@ -965,12 +992,6 @@ const APPLICATIONS: &[Group] = &[
     ("System tools", &[Panel::Doctor, Panel::Updates, Panel::Passwords]),
 ];
 
-/// The index strips a field label's colon. Its translation may still
-/// carry it, with a space before it in French.
-fn setting_label(name: &str) -> &str {
-    words::lookup(&format!("{name}:")).or_else(|| words::lookup(name)).unwrap_or(name).trim_end_matches(':').trim_end()
-}
-
 struct Destination {
     name: SharedString,
     location: SharedString,
@@ -979,6 +1000,13 @@ struct Destination {
 }
 
 impl Destination {
+    /// A translation can change both the label and the order of the results.
+    /// Compare the arguments that open the setting.
+    fn same_target(&self, other: &Self) -> bool {
+        let key = |s: &olo_preferences_index::Setting| (s.tab, s.group, s.name);
+        self.panel == other.panel && self.setting.map(key) == other.setting.map(key)
+    }
+
     fn open(&self) {
         if let Some(s) = self.setting {
             prefs().handle_args(&[s.panel.into(), "--tab".into(), s.tab.into(), "--group".into(), s.group.into(), "--show".into(), s.name.into()]);
@@ -992,13 +1020,22 @@ impl Destination {
 /// the visible words are translated. The arguments remain stable.
 fn destinations(query: &str, otalk_enabled: bool) -> Vec<Destination> {
     let query = query.trim().to_lowercase();
+    let query = if query.contains('\'') { query.replace('\'', "’") } else { query };
     if query.is_empty() {
         return Vec::new();
     }
     let alias = Panel::from_arg(&query.replace(' ', "-"));
     let matches = |text: &str| {
         let text = text.to_lowercase();
-        query.split_whitespace().all(|part| text.contains(part))
+        // The launcher restores the original search after an upgrade.
+        query.split_whitespace().all(|part| {
+            text.contains(part)
+                || match part {
+                    "colour" => text.contains("color"),
+                    "favour" => text.contains("favor"),
+                    _ => false,
+                }
+        })
     };
     let mut found = Vec::new();
     for &(title, panels) in SYSTEM.iter().chain(APPLICATIONS) {
@@ -1009,12 +1046,13 @@ fn destinations(query: &str, otalk_enabled: bool) -> Vec<Destination> {
             }
         }
     }
+    let platform = olo_kit_base::keys::platform();
     for s in olo_preferences_index::PREFERENCE_SETTINGS {
         let Some(panel) = Panel::from_arg(s.panel) else { continue };
         if !otalk_enabled && panel == Panel::Experimental && s.name == "Enable OTalk" {
             continue;
         }
-        let name = setting_label(s.name);
+        let name = words::setting_label(s.name, platform);
         let mut path = vec![words::tr(panel.title())];
         for level in [s.tab, s.group].into_iter().filter(|l| !l.is_empty()) {
             let text = words::lookup(level).unwrap_or(level);
@@ -1044,7 +1082,10 @@ fn destinations(query: &str, otalk_enabled: bool) -> Vec<Destination> {
     found
 }
 
+const SEARCH_HINT: &str = "Find a setting…";
+
 struct Launcher {
+    language: &'static str,
     tab: usize,
     hovered: Option<Panel>,
     search: olo_kit::Child<SearchField>,
@@ -1055,10 +1096,10 @@ struct Launcher {
 
 impl Launcher {
     fn new(cx: &mut Cx<Self>) -> Self {
-        let search = search_field(cx, "Find a setting…");
+        let search = search_field(cx, SEARCH_HINT);
         cx.subscribe(&search, |v: &mut Self, event: &SearchEvent, cx| match event {
             SearchEvent::Changed => {
-                v.update_search(olo_xdg::experimental::otalk_enabled(), cx);
+                v.update_search(olo_xdg::experimental::otalk_enabled(), false, cx);
                 v.hovered = None;
                 cx.notify();
             }
@@ -1068,16 +1109,26 @@ impl Launcher {
                 }
             }
         });
-        Self { tab: 0, hovered: None, search, results: Vec::new(), otalk_enabled: false, selection: ListModel::new(false) }
+        Self { language: words::current().code, tab: 0, hovered: None, search, results: Vec::new(), otalk_enabled: false, selection: ListModel::new(false) }
     }
 
-    fn update_search(&mut self, otalk_enabled: bool, cx: &mut Cx<Self>) {
+    fn update_search(&mut self, otalk_enabled: bool, keep_selection: bool, cx: &mut Cx<Self>) {
         self.otalk_enabled = otalk_enabled;
-        self.results = destinations(self.search.read(cx).text(cx), otalk_enabled);
-        self.selection.scroll().set_offset(cx, point(px(0.), px(0.)));
+        let results = destinations(self.search.read(cx).text(cx), otalk_enabled);
+        let selected = if keep_selection {
+            self.selection.selected_row().and_then(|row| self.results.get(row)).and_then(|old| results.iter().position(|item| item.same_target(old)))
+        } else {
+            (!results.is_empty()).then_some(0)
+        };
+        self.results = results;
         self.selection.state_mut().selected.clear();
-        if !self.results.is_empty() {
-            self.selection.select_row(0);
+        if let Some(row) = selected {
+            self.selection.select_row(row);
+        }
+        if let Some(row) = selected.filter(|_| keep_selection) {
+            self.selection.reveal(cx, row);
+        } else {
+            self.selection.scroll().set_offset(cx, point(px(0.), px(0.)));
         }
     }
 
@@ -1195,8 +1246,20 @@ impl View for Launcher {
         let width = f32::from(cx.viewport_size().width) - 4. * m::WINDOW_INSET;
         let query = self.search.read(cx).text(cx).trim().to_owned();
         let otalk_enabled = olo_xdg::experimental::otalk_enabled();
-        if !query.is_empty() && self.otalk_enabled != otalk_enabled {
-            self.update_search(otalk_enabled, cx);
+        let language = words::current().code;
+        let changed = self.language != language;
+        if changed {
+            self.language = language;
+            cx.set_window_title(words::tr("Preferences"));
+            self.search.update(cx, |search, cx| {
+                search.field().update(cx, |field, cx| {
+                    field.set_name(SEARCH_HINT, cx);
+                    field.set_hint(SEARCH_HINT, cx);
+                });
+            });
+        }
+        if !query.is_empty() && (changed || self.otalk_enabled != otalk_enabled) {
+            self.update_search(otalk_enabled, changed, cx);
         }
         let content = if query.is_empty() { self.groups(width, cx) } else { self.matches(&query, width, cx) };
         let tabs = TabView::new("preferences", vec!["System".into(), "Applications".into()], self.tab)
@@ -1317,7 +1380,9 @@ fn backup_cli(flag: &str, file: &std::path::Path, sealed: bool, only: Option<Vec
             let manifest = &selected.manifest;
             let choice = choose(manifest.parts())?;
             let words = if manifest.needs_passphrase() { Some(passphrase()?) } else { None };
-            backup::import_selected(&roots, &selected, words.as_deref().map(|w| w.as_str()), &backup::Here::this(), &choice, &|_, _| {}, &no).map(|i| {
+            let live = backup::settings_before(&choice);
+            backup::import_selected(&roots, &selected, words.as_deref().map(|w| w.as_str()), &backup::Here::this(), &choice, &|_, _| {}, &no).map(|mut i| {
+                i.reload_commands();
                 show(&i.manifest);
                 println!("imported {} {}, {} {}", i.files, if i.files == 1 { "file" } else { "files" }, i.secrets, if i.secrets == 1 { "password or sign-in" } else { "passwords and sign-ins" });
                 for note in &i.notes {
@@ -1327,12 +1392,14 @@ fn backup_cli(flag: &str, file: &std::path::Path, sealed: bool, only: Option<Vec
                     println!("the settings as they were: {}", p.display());
                 }
                 // app_server keeps its own copy: hand it the backup's.
-                if let Some(mut settings) = i.settings
-                    && let Some(now) = backup::settings_here()
-                    && let Ok(mut c) = olo_protocol::Client::connect()
-                {
-                    backup::for_here(&mut settings, Some(&now));
-                    let _ = c.request(&olo_protocol::Request::SetSettings { settings });
+                if let (Some(mut settings), Some(mut before)) = (i.settings, live) {
+                    backup::for_here(&mut settings, Some(&before));
+                    before.otalk_enabled = None;
+                    let request = olo_protocol::Request::EditSettings { before: Box::new(before), settings: Box::new(settings) };
+                    let answer = olo_protocol::Client::connect_until(std::time::Instant::now() + Duration::from_secs(10)).and_then(|mut c| c.request(&request));
+                    if !matches!(answer, Ok(olo_protocol::Reply::Ok)) {
+                        println!("note: {}", olo_kit::words::tr("The backup’s desktop settings are saved on disk, and the running desktop may save its own settings over them."));
+                    }
                 }
             })
         })()

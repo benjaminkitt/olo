@@ -9,6 +9,17 @@
 
 use serde::{Deserialize, Serialize};
 
+/// Read Supervisor's settings or a saved report, including any extra
+/// fields Supervisor needs at restart. A stray pipe mustn't block a reader.
+pub fn read_regular(path: &std::path::Path) -> std::io::Result<String> {
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let file = std::fs::File::options().read(true).custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY).open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "Expected a regular file"));
+    }
+    std::io::read_to_string(file)
+}
+
 /// Every number the supervisor's judgements go by, tunable in
 /// Preferences ▸ Performance.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -385,7 +396,7 @@ impl PerformanceSettings {
     }
 
     fn read_stamp(path: &std::path::Path) -> u8 {
-        std::fs::read_to_string(Self::migration_stamp_for(path)).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0)
+        read_regular(&Self::migration_stamp_for(path)).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0)
     }
 
     fn write_stamp(path: &std::path::Path, level: u8) {
@@ -447,7 +458,7 @@ impl PerformanceSettings {
 
     /// What `file` says, the one the settings at `path` are in.
     fn read_file(file: &std::path::Path, path: &std::path::Path) -> std::io::Result<PerformanceSettings> {
-        match std::fs::read_to_string(file) {
+        match read_regular(file) {
             Ok(text) => Self::read_text(&text, path),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 if file == path {
@@ -493,12 +504,27 @@ impl PerformanceSettings {
     /// [`PerformanceSettings::change`], of the file at `path`.
     pub fn change_in(path: &std::path::Path, edit: impl FnOnce(&mut PerformanceSettings)) -> std::io::Result<PerformanceSettings> {
         use std::io::{Error, ErrorKind};
+        use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
         std::fs::create_dir_all(path.parent().ok_or(ErrorKind::InvalidInput)?)?;
         // (Its folder is held, so the lock, the reading and the writing are
         // all in the same one, whatever is given its name meanwhile.)
         let held = InFolder::of(path)?;
         // (A file of its own: the settings' is a new one at each write.)
-        let lock = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(held.path().with_extension("lock"))?;
+        let lock_path = held.path().with_extension("lock");
+        let stamp = Self::migration_stamp_for(&held.path());
+        let alias = || Error::new(ErrorKind::InvalidData, "the settings, lock and migration stamp need separate files");
+        if held.path() == lock_path || held.path() == stamp {
+            return Err(alias());
+        }
+        // Creating the lock must not give a dangling settings link a file.
+        held.led_to()?;
+        let flags = libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY;
+        let lock = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).custom_flags(flags).open(&lock_path)?;
+        let lock_id = lock.metadata()?;
+        let owns_lock = || std::fs::symlink_metadata(&lock_path).is_ok_and(|m| m.is_file() && m.nlink() == 1 && InFolder::same(&m, &lock_id));
+        if !owns_lock() {
+            return Err(alias());
+        }
         Self::wait_for(&lock)?;
         // (One file, found once: what is read is what is written. Where
         // `path` is a link, the file it leads to is replaced and the link
@@ -508,8 +534,15 @@ impl PerformanceSettings {
         let (linked, read) = loop {
             let linked = held.led_to()?;
             let file = linked.as_ref().unwrap_or(&held);
-            let read = match std::fs::File::open(file.path()) {
-                Ok(read) => Some(read),
+            let read = match std::fs::OpenOptions::new().read(true).custom_flags(flags).open(file.path()) {
+                Ok(read) => {
+                    // A second flock on our own lock would wait forever.
+                    let id = read.metadata()?;
+                    if !id.is_file() || InFolder::same(&id, &lock_id) || std::fs::metadata(&stamp).is_ok_and(|m| InFolder::same(&m, &id)) {
+                        return Err(alias());
+                    }
+                    Some(read)
+                }
                 Err(e) if e.kind() != ErrorKind::NotFound => return Err(e),
                 Err(_) if linked.is_some() => return Err(Self::link_to_nothing()),
                 Err(_) => None,
@@ -536,7 +569,10 @@ impl PerformanceSettings {
         // (Asked where nothing is to be written too: the settings that are
         // used from now on may not say what was asked for.)
         let was = read.as_ref().map(|(_, was)| was);
-        if !held.is_folder_of(path) || !file.is_at(path, was) {
+        // A link can be redirected to another name for the same inode.
+        // Rename replaces only the name we opened.
+        let same_target = linked.is_none() || held.led_to()?.is_some_and(|now| now.name == file.name && file.is_folder_of(&now.path()));
+        if !owns_lock() || !same_target || !held.is_folder_of(path) || !file.is_at(path, was) {
             return Err(Error::new(ErrorKind::InvalidData, "it was changed, or leads to another file, since it was read"));
         }
         if write {
@@ -1118,6 +1154,62 @@ impl EcStorm {
     }
 }
 
+/// Terminal's shells belong to olo-termd. The window's PID alone
+/// can't tell Supervisor which shell has the keyboard.
+#[derive(Serialize, Deserialize)]
+pub struct TerminalTab {
+    display: String,
+    terminal: (i32, u64),
+    shell: (i32, u64),
+}
+
+impl TerminalTab {
+    fn path() -> std::io::Result<(String, std::path::PathBuf)> {
+        use std::os::unix::fs::MetadataExt as _;
+        let dir = crate::runtime::dir();
+        let meta = std::fs::symlink_metadata(&dir)?;
+        let display = std::env::var("WAYLAND_DISPLAY").unwrap_or_default();
+        let name = olo_xdg::display_name();
+        if name.is_empty() || !meta.is_dir() || meta.uid() != rustix::process::getuid().as_raw() || meta.mode() & 0o077 != 0 {
+            return Err(std::io::ErrorKind::PermissionDenied.into());
+        }
+        Ok((display, dir.join(format!("olo-terminal-tab-{name}.json"))))
+    }
+
+    /// Publish a tab change from Terminal's worker. A shell that exited
+    /// before the worker got here leaves no selection.
+    pub fn publish(shell: Option<i32>) -> std::io::Result<()> {
+        let (display, path) = Self::path()?;
+        let pid = std::process::id() as i32;
+        let identity = |pid| crate::program::started(pid).ok().flatten().map(|start| (pid, start));
+        if let (Some(terminal), Some(shell)) = (identity(pid), shell.and_then(identity)) {
+            let tab = Self { display, terminal, shell };
+            return olo_xdg::replace_file(&path, &serde_json::to_vec(&tab)?);
+        }
+        match std::fs::remove_file(path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            result => result,
+        }
+    }
+
+    /// Only a live Terminal and its original shell on this display count.
+    pub fn shell_for(pid: i32, start: u64) -> Option<(i32, u64)> {
+        use std::{
+            io::Read as _,
+            os::unix::fs::{MetadataExt as _, OpenOptionsExt as _},
+        };
+        let (display, path) = Self::path().ok()?;
+        let file = std::fs::File::options().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path).ok()?;
+        let meta = file.metadata().ok()?;
+        if !meta.is_file() || meta.uid() != rustix::process::getuid().as_raw() || meta.len() > 1024 {
+            return None;
+        }
+        let tab: Self = serde_json::from_reader(file.take(1024)).ok()?;
+        let alive = |(pid, start)| crate::program::started(pid).ok() == Some(Some(start));
+        (tab.display == display && tab.terminal == (pid, start) && alive(tab.terminal) && alive(tab.shell)).then_some(tab.shell)
+    }
+}
+
 impl SupervisorState {
     pub fn path() -> std::path::PathBuf {
         crate::runtime::dir().join("olo-supervisor.json")
@@ -1142,7 +1234,7 @@ impl SupervisorState {
     /// The file as it is, whoever wrote it (the supervisor itself,
     /// taking over from the one before it).
     pub fn read_from(path: &std::path::Path) -> SupervisorState {
-        std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+        read_regular(path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
     }
 
     pub fn save_to(&self, path: &std::path::Path) -> std::io::Result<()> {
@@ -1153,6 +1245,13 @@ impl SupervisorState {
         self.findings.iter().filter(|f| f.urgent).count()
     }
 }
+
+#[cfg(all(test, target_os = "linux"))]
+#[path = "../../../tools/dev/test_child.rs"]
+mod test_child;
+#[cfg(all(test, target_os = "linux"))]
+#[path = "../../../tools/dev/test_invocation.rs"]
+mod test_invocation;
 
 #[cfg(test)]
 mod tests {
@@ -1363,6 +1462,107 @@ mod tests {
         });
         assert!(turned.is_err());
         assert_eq!(now(["saved", "one"]), [(true, 8); 2]);
+
+        // Two names can still have the same inode. A save replaces only
+        // the first name and would leave Preferences reading the other.
+        let (first, second, path) = (dir.path().join("first"), dir.path().join("second"), dir.path().join("linked.json"));
+        std::fs::write(&first, r#"{"background_nice": 7}"#).unwrap();
+        std::fs::hard_link(&first, &second).unwrap();
+        std::os::unix::fs::symlink(&first, &path).unwrap();
+        let changed = PerformanceSettings::change_in(&path, |s| {
+            s.background_nice = 8;
+            std::os::unix::fs::symlink(&second, &link).unwrap();
+            std::fs::rename(&link, &path).unwrap();
+        });
+        assert!(changed.is_err());
+        for file in [&first, &second] {
+            assert_eq!(PerformanceSettings::read_from(file).unwrap().background_nice, 7);
+        }
+    }
+
+    #[test]
+    fn a_settings_save_cannot_write_the_migration_stamp_over_the_settings() {
+        let dir = crate::test_dir::new("performance-");
+        let settings = dir.path().join("performance.json");
+        let stamp = settings.with_extension("migrations");
+        let before = r#"{"background_nice": 7}"#;
+        std::fs::write(&stamp, before).unwrap();
+        std::os::unix::fs::symlink(&stamp, &settings).unwrap();
+        assert!(PerformanceSettings::change_in(&settings, |s| s.background_nice = 8).is_err());
+        assert_eq!(std::fs::read_to_string(&settings).unwrap(), before);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn supervisor_readers_do_not_wait_for_a_writer_on_a_stray_pipe() {
+        use std::{
+            ffi::CString,
+            path::Path,
+            process::Command,
+            time::{Duration, Instant},
+        };
+
+        const TEST: &str = "performance::tests::supervisor_readers_do_not_wait_for_a_writer_on_a_stray_pipe";
+        let run = test_invocation::Invocation { marker: "OLO_TEST_PERFORMANCE_FIFO", test: TEST, args: &["--exact", TEST] };
+        if run.is_child() {
+            assert!(PerformanceSettings::read_from(Path::new("pipe.json")).is_err());
+            assert!(PerformanceSettings::read_from(Path::new("performance.json")).unwrap().enabled);
+            assert!(!SupervisorState::load_from(Path::new("olo-supervisor.json")).running);
+            return;
+        }
+        let dir = crate::test_dir::new("supervisor-pipes-");
+        for name in ["pipe.json", "performance.migrations", "olo-supervisor.json"] {
+            let path = CString::new(dir.path().join(name).as_os_str().as_encoded_bytes()).unwrap();
+            // SAFETY: the private test path is terminated and lives through mkfifo.
+            assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
+        }
+        std::fs::write(dir.path().join("performance.json"), r#"{"enabled":true}"#).unwrap();
+        let mut child = run.prepare(Command::new(std::env::current_exe().unwrap()).current_dir(dir.path())).spawn().unwrap();
+        assert!(test_child::wait(&mut child, Instant::now() + Duration::from_secs(4)).success());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_settings_save_never_locks_the_same_file_twice() {
+        use std::{
+            os::unix::fs::symlink,
+            process::Command,
+            time::{Duration, Instant},
+        };
+        const TEST: &str = "performance::tests::a_settings_save_never_locks_the_same_file_twice";
+        let run = test_invocation::Invocation { marker: "OLO_TEST_PERFORMANCE_LOCK", test: TEST, args: &["--exact", TEST] };
+        let cases = ["hard", "link", "reverse", "dangling"];
+        if run.is_child() {
+            for name in cases {
+                let path = std::path::Path::new(name).join("performance.json");
+                assert!(PerformanceSettings::change_in(&path, |s| s.background_nice = 8).is_err(), "{name}");
+            }
+            return;
+        }
+        let dir = crate::test_dir::new("performance-");
+        let before = r#"{"background_nice": 7}"#;
+        for name in cases {
+            let folder = dir.path().join(name);
+            std::fs::create_dir(&folder).unwrap();
+            let (settings, lock) = (folder.join("performance.json"), folder.join("performance.lock"));
+            std::fs::write(&settings, before).unwrap();
+            match name {
+                "hard" => std::fs::hard_link(&settings, &lock).unwrap(),
+                "link" => symlink(&settings, &lock).unwrap(),
+                "reverse" => {
+                    std::fs::rename(&settings, &lock).unwrap();
+                    symlink(&lock, &settings).unwrap();
+                }
+                _ => symlink("missing", &lock).unwrap(),
+            }
+        }
+        // The parent owns the folder. A blocked flock dies with the child.
+        let mut child = run.prepare(Command::new(std::env::current_exe().unwrap()).current_dir(dir.path())).spawn().unwrap();
+        assert!(test_child::wait(&mut child, Instant::now() + Duration::from_secs(10)).success());
+        for name in cases {
+            assert_eq!(std::fs::read_to_string(dir.path().join(name).join("performance.json")).unwrap(), before);
+        }
+        assert!(!dir.path().join("dangling/missing").exists());
     }
 
     /// The settings' file is saved by an editor, or goes, while a change is

@@ -63,29 +63,36 @@ impl Strip {
 
     /// Its title and what it says.
     fn words(&self) -> Option<(String, String)> {
-        let its = "While its window is in front, the keys you press go to it. The keyboard works as usual in Rescue.";
-        let theirs = "While one of their windows is in front, the keys you press go to it. The keyboard works as usual in Rescue.";
-        // (An app that draws its own title bar has no tab to choose it in.)
+        use olo_kit::words::{count, tr};
+        let named = |a: &App| if a.name.is_empty() { tr("An app").to_owned() } else { olo_kit::tr!("“{}”", a.name) };
+        // An app that draws its own title bar has no tab to choose it in.
         let tabs = |apps: &[App]| apps.iter().all(|a| a.has_tab);
-        let named = |a: &App| if a.name.is_empty() { "An app".to_owned() } else { format!("“{}”", a.name) };
         Some(match self {
             Strip::None => return None,
             Strip::On(apps) => match &apps[..] {
-                [app] => (format!("{} captures the keyboard", named(app)), its.to_owned()),
-                [a, b] if !a.name.is_empty() && !b.name.is_empty() => (format!("{} and {} capture the keyboard", named(a), named(b)), theirs.to_owned()),
-                apps => (format!("{} apps capture the keyboard", apps.len()), theirs.to_owned()),
+                [app] => (olo_kit::tr!("{} captures the keyboard", named(app)), tr("While its window is in front, the keys you press go to it. The keyboard works as usual in Rescue.").to_owned()),
+                apps => {
+                    let title = match apps {
+                        [a, b] if !a.name.is_empty() && !b.name.is_empty() => olo_kit::tr!("{} and {} capture the keyboard", named(a), named(b)),
+                        _ => count(apps.len() as u64, "1 app captures the keyboard", "{n} apps capture the keyboard"),
+                    };
+                    (title, tr("While one of their windows is in front, the keys you press go to it. The keyboard works as usual in Rescue.").to_owned())
+                }
             },
             Strip::Ended(apps) => (
-                "Keyboard capture has ended".to_owned(),
+                tr("Keyboard capture has ended").to_owned(),
                 match &apps[..] {
                     [] => String::new(),
                     [app] => {
-                        let app = if app.name.is_empty() { "The app".to_owned() } else { named(app) };
-                        let menu = if tabs(apps) { ", or choose Keyboard Capture in its tab's menu" } else { "" };
-                        format!("{app} can't capture the keyboard again until you quit it and open it again{menu}.")
+                        let name = if app.name.is_empty() { tr("The app").to_owned() } else { named(app) };
+                        if app.has_tab {
+                            olo_kit::tr!("{} can’t capture the keyboard again until you quit it and open it again, or choose {} in its tab’s menu.", name, tr("Keyboard Capture"))
+                        } else {
+                            olo_kit::tr!("{} can’t capture the keyboard again until you quit it and open it again.", name)
+                        }
                     }
-                    apps if tabs(apps) => "These apps can't capture the keyboard again until you quit them and open them again, or choose Keyboard Capture in a tab's menu.".to_owned(),
-                    _ => "These apps can't capture the keyboard again until you quit them and open them again.".to_owned(),
+                    apps if tabs(apps) => olo_kit::tr!("These apps can’t capture the keyboard again until you quit them and open them again, or choose {} in a tab’s menu.", tr("Keyboard Capture")),
+                    _ => tr("These apps can’t capture the keyboard again until you quit them and open them again.").to_owned(),
                 },
             ),
         })
@@ -104,15 +111,43 @@ impl Strip {
 }
 
 #[cfg(test)]
+#[path = "../../../tools/dev/test_language.rs"]
+mod test_language;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    fn app(pid: i32, name: &str, state: State) -> App {
+        App { name: name.into(), app_id: "org.example.App".into(), pid: Some(pid), window_title: String::new(), state, has_tab: true }
+    }
+
+    #[test]
+    fn keyboard_capture_keeps_app_names_and_translates_the_instructions() {
+        test_language::in_language("de", || {
+            let mut strip = Strip::default();
+            strip.now(vec![app(1, "Archive", State::Paused)]);
+            let (title, note) = strip.words().unwrap();
+            assert_eq!(title, "„Archive“ übernimmt die Tastatur");
+            assert!(note.contains("Tastatureingaben"), "{note}");
+            strip.now(vec![app(1, "Archive", State::Refused)]);
+            let (title, note) = strip.words().unwrap();
+            assert_eq!(title, "Die Tastaturübernahme ist beendet");
+            assert!(note.starts_with("„Archive“") && note.contains("„Tastaturübernahme“"), "{note}");
+            olo_kit::words::set("ru");
+            for (n, title) in [(2, "2 приложения перехватывают ввод с клавиатуры"), (5, "5 приложений перехватывают ввод с клавиатуры")]
+            {
+                strip.now((1..=n).map(|pid| app(pid, "", State::Paused)).collect());
+                assert_eq!(strip.words().unwrap().0, title);
+            }
+        });
+    }
 
     /// Someone who came to Rescue to get the keyboard back reads who has
     /// it, and once they ended that, how it could come again. An app that
     /// quit meanwhile isn't said to be waiting for it.
     #[test]
     fn it_says_who_has_the_keyboard_and_that_it_ended() {
-        let app = |pid, name: &str, state| App { name: name.into(), app_id: "org.example.App".into(), pid: Some(pid), window_title: String::new(), state, has_tab: true };
         let no_tab = |pid, name: &str, state| App { has_tab: false, ..app(pid, name, state) };
         let (vm, viewer) = ("Virtual Machines", "Remote Desktop Viewer");
         let mut strip = Strip::default();
@@ -130,7 +165,7 @@ mod tests {
             said(vec![app(2, viewer, State::Paused), app(3, vm, State::Refused)]).0,
             words("“Remote Desktop Viewer” captures the keyboard", "While its window is in front, the keys you press go to it")
         );
-        let ended = "“Remote Desktop Viewer” can't capture the keyboard again until you quit it and open it again, or choose Keyboard Capture in its tab's menu.";
+        let ended = "“Remote Desktop Viewer” can’t capture the keyboard again until you quit it and open it again, or choose Keyboard Capture in its tab’s menu.";
         assert_eq!(said(vec![app(2, viewer, State::Refused), app(3, vm, State::Refused)]), (words("Keyboard capture has ended", ended), false));
         assert_eq!(said(vec![app(3, vm, State::Refused)]).0, words("Keyboard capture has ended", ended), "it moved under the pointer");
         let long = said(vec![app(3, &"n".repeat(60), State::Paused)]).0.unwrap().0;
@@ -143,10 +178,10 @@ mod tests {
             said(apps.into()).0.unwrap().1
         };
         let elsewhere = app(9, "", State::Asking);
-        assert_eq!(ended([no_tab(1, viewer, State::Refused), elsewhere.clone()]), "“Remote Desktop Viewer” can't capture the keyboard again until you quit it and open it again.");
-        assert_eq!(ended([no_tab(1, "", State::Refused), elsewhere]), "The app can't capture the keyboard again until you quit it and open it again.");
-        let both = "These apps can't capture the keyboard again until you quit them and open them again";
+        assert_eq!(ended([no_tab(1, viewer, State::Refused), elsewhere.clone()]), "“Remote Desktop Viewer” can’t capture the keyboard again until you quit it and open it again.");
+        assert_eq!(ended([no_tab(1, "", State::Refused), elsewhere]), "The app can’t capture the keyboard again until you quit it and open it again.");
+        let both = "These apps can’t capture the keyboard again until you quit them and open them again";
         assert_eq!(ended([app(1, vm, State::Refused), no_tab(2, viewer, State::Refused)]), format!("{both}."));
-        assert_eq!(ended([app(1, vm, State::Refused), app(2, viewer, State::Refused)]), format!("{both}, or choose Keyboard Capture in a tab's menu."));
+        assert_eq!(ended([app(1, vm, State::Refused), app(2, viewer, State::Refused)]), format!("{both}, or choose Keyboard Capture in a tab’s menu."));
     }
 }

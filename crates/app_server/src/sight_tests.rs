@@ -69,7 +69,8 @@ struct Client {
     shm: Option<wl_shm::WlShm>,
     shell: Option<xdg_wm_base::XdgWmBase>,
     sights: Option<Manager>,
-    configured: bool,
+    configured: Option<u32>,
+    defer_ack: bool,
     synced: usize,
     /// Each watch's events, by the watch's number, in order.
     heard: Vec<(usize, Heard)>,
@@ -81,7 +82,7 @@ impl Dispatch<wl_registry::WlRegistry, ()> for Client {
             match interface.as_str() {
                 "wl_compositor" => c.compositor = Some(registry.bind(name, version.min(4), qh, ())),
                 "wl_shm" => c.shm = Some(registry.bind(name, 1, qh, ())),
-                "xdg_wm_base" => c.shell = Some(registry.bind(name, 1, qh, ())),
+                "xdg_wm_base" => c.shell = Some(registry.bind(name, version.min(3), qh, ())),
                 "olo_surface_sight_manager_v1" => c.sights = Some(registry.bind(name, 1, qh, ())),
                 _ => {}
             }
@@ -100,8 +101,10 @@ impl Dispatch<xdg_wm_base::XdgWmBase, ()> for Client {
 impl Dispatch<xdg_surface::XdgSurface, ()> for Client {
     fn event(c: &mut Self, xdg: &xdg_surface::XdgSurface, event: xdg_surface::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
         if let xdg_surface::Event::Configure { serial } = event {
-            xdg.ack_configure(serial);
-            c.configured = true;
+            if !c.defer_ack {
+                xdg.ack_configure(serial);
+            }
+            c.configured = Some(serial);
         }
     }
 }
@@ -151,6 +154,40 @@ struct Program {
     _file: File,
     buffers: Vec<wl_buffer::WlBuffer>,
     watches: Vec<Sight>,
+}
+
+#[test]
+fn a_menus_shadow_reaches_the_full_screen_next_door_without_taking_input() {
+    use crate::focus::PointerFocusTarget;
+    use smithay::{
+        backend::renderer::{Color32F, element::Element, pixman::PixmanRenderer},
+        utils::Point,
+        wayland::shell::xdg::XdgShellHandler,
+    };
+
+    isolated("input_handler::sight_tests::a_menus_shadow_reaches_the_full_screen_next_door_without_taking_input", || {
+        let mut rig = Rig::start();
+        let mut app = super::touch_input_tests::Window::on_panel(&mut rig, 0, false);
+        let full = rig.state.all_windows().into_iter().find(|w| w.app_id() == "olo.test.touch-0").unwrap();
+        rig.state.fullscreen_request(full.0.toplevel().unwrap().clone(), None);
+        app.follow_sizes(&mut rig);
+        let mut other = Program::open(&mut rig, "olo.test.beside", (WIDTH + 1, 80));
+        let window = other.window(&rig);
+        rig.request_ok(olo_protocol::Request::Activate { id: window.id() });
+        let _menu = other.open_menu(&mut rig, (0, 25));
+        rig.state.space.refresh();
+        let at = rig.state.space.element_location(&window).unwrap();
+        let menu = window.menu_rects(at)[0];
+        assert_eq!(menu.loc.x, WIDTH + 1);
+        assert_eq!(crate::shell::shown_fullscreen(&rig.state.space, &rig.panels[0]), Some(full.clone()));
+        let point = Point::from((WIDTH - 1, menu.loc.y + menu.size.h / 2));
+        let target = rig.state.surface_under((f64::from(point.x), f64::from(point.y)).into());
+        assert!(matches!(target, Some((PointerFocusTarget::WlSurface(s), _)) if full.wl_surface().as_deref() == Some(&s)));
+        let mut renderer = PixmanRenderer::new().unwrap();
+        let (drawn, _) = crate::render::output_elements(&rig.panels[0], &rig.state.space, [], &mut renderer, None, Color32F::BLACK, false);
+        let over = drawn.iter().filter(|e| e.geometry(1.0.into()).contains(point)).count();
+        assert_eq!(over, 2, "the shadow and the full-screen window under it");
+    });
 }
 
 #[test]
@@ -224,7 +261,7 @@ impl Program {
         let pool = client.shm.as_ref().unwrap().create_pool(file.as_fd(), bytes, &qh, ());
         let mut program = Program { connection, queue, client, app_id: app_id.into(), surface, xdg, toplevel, pool, _file: file, buffers: Vec::new(), watches: Vec::new() };
         program.sync(rig);
-        assert!(program.client.configured, "the window's first configure");
+        assert!(program.client.configured.take().is_some(), "the window's first configure");
         program.draw(rig);
         let w = program.window(rig);
         w.meta().placed.set(true);
@@ -297,19 +334,25 @@ impl Program {
 
     /// Ask for the menu's position without committing its surface yet.
     fn place_menu(&self, parent: Option<&Menu>, at: (i32, i32), adjustment: Option<xdg_positioner::ConstraintAdjustment>) -> Menu {
+        self.position_menu(parent, |positioner| {
+            positioner.set_anchor_rect(0, 0, 1, 1);
+            positioner.set_anchor(xdg_positioner::Anchor::TopLeft);
+            positioner.set_offset(at.0, at.1);
+            if let Some(adjustment) = adjustment {
+                positioner.set_constraint_adjustment(adjustment);
+            }
+        })
+    }
+
+    fn position_menu(&self, parent: Option<&Menu>, place: impl FnOnce(&xdg_positioner::XdgPositioner)) -> Menu {
         let qh = self.queue.handle();
         let shell = self.client.shell.as_ref().unwrap();
         let positioner = shell.create_positioner(&qh, ());
         positioner.set_size(50, 50);
-        positioner.set_anchor_rect(0, 0, 1, 1);
-        positioner.set_anchor(xdg_positioner::Anchor::TopLeft);
         positioner.set_gravity(xdg_positioner::Gravity::BottomRight);
-        positioner.set_offset(at.0, at.1);
+        place(&positioner);
         let surface = self.client.compositor.as_ref().unwrap().create_surface(&qh, ());
         let xdg = shell.get_xdg_surface(&surface, &qh, ());
-        if let Some(adjustment) = adjustment {
-            positioner.set_constraint_adjustment(adjustment);
-        }
         let popup = xdg.get_popup(Some(parent.map_or(&self.xdg, |menu| &menu.xdg)), &positioner, &qh, ());
         positioner.destroy();
         Menu { surface, xdg, popup }
@@ -622,6 +665,110 @@ fn a_watch_is_shown_its_marked_commit_seen_and_loses_it_once_at_any_break() {
         rig.state.sight_tick();
         assert_eq!(amber.heard(&mut rig), [(a, Heard::Ended(End::SurfaceGone))]);
         assert_eq!(blue.heard(&mut rig), [], "another program's watchless window heard something");
+    });
+}
+
+#[test]
+fn a_third_menu_does_not_cover_the_first_after_move_flips_left() {
+    isolated("input_handler::sight_tests::a_third_menu_does_not_cover_the_first_after_move_flips_left", || {
+        use xdg_positioner::ConstraintAdjustment as Adjust;
+        let mut rig = Rig::start();
+        let mut app = Program::open(&mut rig, "olo.test.menus", (WIDTH - SIZE.0, 100));
+        let first = app.open_menu(&mut rig, (SIZE.0 - 75, 0));
+        let submenu = |app: &mut Program, rig: &mut Rig, parent: &Menu, adjustment| {
+            let menu = app.position_menu(Some(parent), |positioner| {
+                positioner.set_anchor_rect(1, 20, 46, 20);
+                positioner.set_anchor(xdg_positioner::Anchor::TopRight);
+                positioner.set_constraint_adjustment(adjustment);
+            });
+            app.configure_menu(rig, &menu);
+            app.draw_menu(rig, &menu);
+            menu
+        };
+        let flip = Adjust::FlipX | Adjust::FlipY | Adjust::SlideX | Adjust::SlideY;
+        let moves = submenu(&mut app, &mut rig, &first, flip);
+        let mut third = |adjustment| {
+            let screens = submenu(&mut app, &mut rig, &moves, adjustment);
+            let mut menus = rig.state.window_infos_with_frames().remove(0).popups;
+            menus.sort_by_key(|m| m.y);
+            let [first, moves, screens_at] = &menus[..] else { panic!("{menus:?}") };
+            assert!(moves.x < first.x, "Move must open to the left near the right edge");
+            assert!(screens_at.y < first.y + first.height, "the third menu reaches the last row");
+            screens.close(&mut app, &mut rig);
+            screens_at.x - moves.x
+        };
+        assert!(third(Adjust::SlideX) > 0, "a popup that forbids flipping must keep its requested side");
+        assert!(third(flip) < 0, "Agent Screen covered the first menu instead of continuing to the left");
+    });
+}
+
+#[test]
+fn a_submenu_follows_the_parent_configure_it_names() {
+    isolated("input_handler::sight_tests::a_submenu_follows_the_parent_configure_it_names", || {
+        use xdg_positioner::{Anchor, ConstraintAdjustment, Gravity};
+
+        let mut rig = Rig::start();
+        let mut app = Program::open(&mut rig, "olo.test.menus", (100, HEIGHT - 160));
+        enum Parent {
+            Committed,
+            NoHint,
+            Stale,
+            Acknowledged,
+            Sent,
+        }
+        let mut bottom = |order| {
+            let parent = app.open_menu(&mut rig, (0, 0));
+            let original = app.client.configured.take().unwrap();
+            let top = rig.state.window_infos_with_frames()[0].popups[0].y;
+            // The new parent fits. Its submenu needs to slide up by 20 points.
+            let position = app.client.shell.as_ref().unwrap().create_positioner(&app.queue.handle(), ());
+            position.set_size(50, 50);
+            position.set_anchor_rect(0, 0, 1, 1);
+            position.set_anchor(Anchor::TopLeft);
+            position.set_gravity(Gravity::BottomRight);
+            position.set_offset(0, HEIGHT - top - 70);
+            parent.popup.reposition(&position, 1);
+            position.destroy();
+            app.client.defer_ack = matches!(order, Parent::Sent);
+            app.sync(&mut rig);
+            app.client.defer_ack = false;
+            let moved = app.client.configured.take().unwrap();
+            assert_ne!(original, moved);
+            if matches!(order, Parent::Committed) {
+                app.draw_menu(&mut rig, &parent);
+            }
+            let child = app.position_menu(Some(&parent), |p| {
+                p.set_anchor_rect(0, 0, 1, 1);
+                p.set_anchor(Anchor::TopLeft);
+                p.set_offset(50, 40);
+                p.set_constraint_adjustment(ConstraintAdjustment::SlideY);
+                p.set_parent_size(50, 50);
+                match order {
+                    Parent::NoHint | Parent::Committed => {}
+                    Parent::Stale => p.set_parent_configure(original),
+                    Parent::Acknowledged | Parent::Sent => p.set_parent_configure(moved),
+                }
+            });
+            app.configure_menu(&mut rig, &child);
+            if matches!(order, Parent::Sent) {
+                parent.xdg.ack_configure(moved);
+            }
+            if matches!(order, Parent::Sent | Parent::Acknowledged) {
+                app.draw_menu(&mut rig, &parent);
+            }
+            app.draw_menu(&mut rig, &child);
+            let menus = rig.state.window_infos_with_frames().remove(0).popups;
+            let last = menus.iter().max_by_key(|m| m.x).unwrap();
+            child.close(&mut app, &mut rig);
+            parent.close(&mut app, &mut rig);
+            (last.y + last.height, top + 90)
+        };
+        assert_eq!(bottom(Parent::Committed).0, HEIGHT);
+        for order in [Parent::NoHint, Parent::Stale] {
+            let (actual, unmoved) = bottom(order);
+            assert_eq!(actual, unmoved, "the parent is still at its original position");
+        }
+        assert_eq!([bottom(Parent::Acknowledged).0, bottom(Parent::Sent).0], [HEIGHT; 2]);
     });
 }
 

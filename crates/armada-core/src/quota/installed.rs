@@ -54,6 +54,21 @@ impl Installed {
     pub fn read(path: &Path, ask: &Ask, stop: &Cancel) -> Result<Self> {
         let open = || {
             let file = OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(path).ok()?;
+            // Starting the version probe replaces descriptors 0, 1 and
+            // 2. Keep the program out of those slots even in a daemon
+            // started with one of its streams closed.
+            let file = if file.as_raw_fd() <= libc::STDERR_FILENO {
+                use std::os::fd::FromRawFd as _;
+                // SAFETY: file stays open and owns the original descriptor.
+                let copy = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 3) };
+                if copy < 0 {
+                    return None;
+                }
+                // SAFETY: fcntl returned a new descriptor for this file.
+                unsafe { File::from_raw_fd(copy) }
+            } else {
+                file
+            };
             let meta = file.metadata().ok()?;
             (path.is_absolute() && meta.is_file()).then_some((file, meta))
         };
@@ -94,12 +109,20 @@ impl Installed {
         }
         let held = self.file.as_raw_fd();
         let mut command = olo_armada_proto::fds::command(format!("/proc/self/fd/{held}"));
-        // The child keeps this one descriptor, the program's own file,
-        // open across its exec: a script's interpreter opens it again.
+        // A script's interpreter reopens the program after exec. The
+        // probe also needs its three streams. When /dev/null opened as
+        // stdin, dup2(0, 0) left its close-on-exec flag set.
         // SAFETY: fcntl alone between fork and exec, after the marking
         // `fds::command` does there.
         unsafe {
-            command.pre_exec(move || if libc::fcntl(held, libc::F_SETFD, 0) < 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) });
+            command.pre_exec(move || {
+                for fd in [libc::STDIN_FILENO, libc::STDOUT_FILENO, libc::STDERR_FILENO, held] {
+                    if libc::fcntl(fd, libc::F_SETFD, 0) < 0 {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                }
+                Ok(())
+            });
         }
         command
             .arg("--version")

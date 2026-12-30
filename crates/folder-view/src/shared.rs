@@ -289,8 +289,21 @@ pub fn open_with(cmd: &str, entries: &[Entry]) {
         if let Some(why) = fs::cannot_open_text(&unopened) {
             fs::cannot_open(why);
         }
-        if !fine.is_empty() {
-            olo_kit::open_with::run(&cmd, kind, fine.into_iter().map(|e| e.path).collect());
+        let mut paths = Vec::with_capacity(fine.len());
+        for e in fine {
+            let Some(remote) = fs::rex_path(&e.path) else {
+                paths.push(e.path);
+                continue;
+            };
+            // Open With and its Other… chooser hand local paths to
+            // applications. Use the same cached copy as Open.
+            match crate::remote::read_to_cache(&remote) {
+                Ok(local) => paths.push(local),
+                Err(why) => ask(FolderAsk::Said(olo_kit::tr!("Couldn’t open “{}”: {}", e.label(), why))),
+            }
+        }
+        if !paths.is_empty() {
+            olo_kit::open_with::run(&cmd, kind, paths);
         }
     });
 }
@@ -298,6 +311,9 @@ pub fn open_with(cmd: &str, entries: &[Entry]) {
 /// Empty Trash, asked over the window it was chosen in (`origin`: what it
 /// couldn't remove is said over that window too).
 pub fn confirm_empty_trash(cx: &mut WindowCx, origin: u64) {
+    if !olo_kit::tracker::can_empty_trash() {
+        return;
+    }
     let _ = open_alert(cx, "Empty Trash", "trash-full", "Are you sure you want to permanently remove all items from the Trash?", &["Cancel", "Empty Trash"], move |choice, _| {
         if *choice == Some(1) {
             ask(FolderAsk::Job { kind: JobKind::EmptyTrash, sources: Vec::new(), dest: None, origin: Some(origin) });
@@ -549,7 +565,7 @@ pub fn dropped_into_with_job(
             match fs::app_link_into(p, &dest) {
                 Ok(to) => names.extend(to.file_name().map(|n| n.to_string_lossy().into_owned())),
                 Err(e) => {
-                    failed = Some(olo_kit::tr!("Couldn't create a link: {}", e));
+                    failed = Some(olo_kit::tr!("Couldn’t create a link: {}", e));
                     break;
                 }
             }
@@ -583,14 +599,14 @@ pub fn dropped_into_with_job(
                 ask(FolderAsk::ReloadAll);
                 Ok(Vec::new())
             }
-            Some(Err(e)) => Err(olo_kit::tr!("Couldn't save what was dropped: {}", e)),
+            Some(Err(e)) => Err(olo_kit::tr!("Couldn’t save what was dropped: {}", e)),
             None => Ok(Vec::new()),
         };
     }
     // Nothing goes into itself.
     if let Some(p) = paths.iter().find(|p| (fs::is_remote(p) || p.is_dir()) && fs::starts_with_dir(&dest, p)) {
         let name = fs::leaf_name(p);
-        return Err(olo_kit::tr!("“{}” can't go inside itself.", name));
+        return Err(olo_kit::tr!("“{}” can’t go inside itself.", name));
     }
     let any_remote = fs::is_remote(&dest) || paths.iter().any(|p| fs::is_remote(p));
     let job = move |kind: JobKind, mut paths: Vec<PathBuf>, dest: PathBuf| {
@@ -623,7 +639,7 @@ pub fn dropped_into_with_job(
                             match fs::link_into(p, &dest) {
                                 Ok(l) => made.push(l),
                                 Err(e) => {
-                                    let _ = open_app_alert("Tracker", "about", &olo_kit::tr!("Couldn't create a link: {}", e), &["OK"], |_| {});
+                                    let _ = open_app_alert("Tracker", "about", &olo_kit::tr!("Couldn’t create a link: {}", e), &["OK"], |_| {});
                                     break;
                                 }
                             }

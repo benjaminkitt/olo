@@ -29,6 +29,8 @@ use crate::{
     sample::{Group, Source, Unit},
 };
 
+mod lately;
+
 /// A big graph's height in a card.
 const GRAPH: f32 = 120.0;
 /// A small one's (each core, each sensor).
@@ -304,7 +306,7 @@ fn pressure(values: [f64; 3]) -> String {
 }
 
 fn ghz(mhz: f64) -> String {
-    if mhz >= 1000.0 { format!("{} GHz", style::fixed(mhz / 1000.0, 2)) } else { Unit::Megahertz.format(mhz) }
+    if mhz >= 1000.0 { olo_kit::tr!("{} GHz", style::fixed(mhz / 1000.0, 2)) } else { Unit::Megahertz.format(mhz) }
 }
 
 /// The sidebar's figure for a section.
@@ -357,7 +359,7 @@ fn hottest(app: &Activity) -> Option<(String, f64)> {
 }
 
 /// Section `s`, `width` wide: cards on the gutter, scrolling.
-pub fn view(app: &mut Activity, s: Section, width: f32, cx: &mut Cx<Activity>) -> Element {
+pub fn view(app: &mut Activity, s: Section, width: f32, sidebar: bool, cx: &mut Cx<Activity>) -> Element {
     let me = cx.view_ref();
     let p = theme::palette();
     // Inside the gutter round the cards, the scroll bar and the cards' inset.
@@ -367,7 +369,7 @@ pub fn view(app: &mut Activity, s: Section, width: f32, cx: &mut Cx<Activity>) -
     let area = width - SCROLL_BAR - 2.0 * GAP;
     let inner = area - 2.0 * m::CARD_INSET;
     let cards: Vec<Element> = match s {
-        Section::Overview => overview(app, &me, area, cx),
+        Section::Overview => overview(app, &me, area, sidebar, cx),
         Section::Cpu => cpu(app, &me, inner, cx),
         Section::Memory => memory(app, area, inner, cx),
         Section::Disks => disks(app, &me, inner, cx),
@@ -398,7 +400,7 @@ fn battery_status(status: &str) -> &str {
     }
 }
 
-fn overview(app: &Activity, me: &Me, area: f32, cx: &Cx<Activity>) -> Vec<Element> {
+fn overview(app: &Activity, me: &Me, area: f32, sidebar: bool, cx: &Cx<Activity>) -> Vec<Element> {
     let p = theme::palette();
     let sys = &app.system;
     let mut cards: Vec<Section> = vec![Section::Cpu, Section::Memory, Section::Network, Section::Disks];
@@ -413,7 +415,7 @@ fn overview(app: &Activity, me: &Me, area: f32, cx: &Cx<Activity>) -> Vec<Elemen
     // the space saved when the section chooser or example label is absent.
     let viewport = cx.viewport_size();
     let mut graph_limit = MINI_GRAPH + (f32::from(viewport.height) - crate::MIN_HEIGHT).max(0.0);
-    if crate::section_layout(f32::from(viewport.width)).0 {
+    if sidebar {
         graph_limit += m::CONTROL_HEIGHT + m::SPACING;
     }
     if !app.example_data() {
@@ -674,7 +676,7 @@ fn cpu(app: &Activity, me: &Me, inner: f32, cx: &Cx<Activity>) -> Vec<Element> {
         let names: Vec<String> = sys.policies.iter().map(cluster_name).collect();
         let nk: Vec<&str> = names.iter().map(String::as_str).collect();
         let items = legend_items(app, &p, &fk, &nk);
-        let mut card = Card::new("frequencies", "Frequencies").caption_within("Each cluster's cores change speed together; the governor decides how", inner);
+        let mut card = Card::new("frequencies", "Frequencies").caption_within("Each cluster’s cores change speed together; the governor decides how", inner);
         let field_w = 220.0f32.min(inner);
         for (k, pol) in sys.policies.iter().enumerate() {
             let label: SharedString = olo_kit::tr!("{}: {} to {}, now {}", names[k], ghz(pol.min), ghz(pol.max), ghz(pol.now)).into();
@@ -827,7 +829,7 @@ fn disks(app: &Activity, me: &Me, inner: f32, cx: &Cx<Activity>) -> Vec<Element>
         let mut items = legend_items(app, &p, &k[..2], &[tr_keyed("Disk Read", "Read"), tr_keyed("Disk Written", "Written")]);
         items.push(figure("Busy", value(app, &keys[2])));
         items.push(figure("Requests", Unit::PerSecond.format(d.iops)));
-        items.push(figure("Each takes", format!("{} ms", style::fixed(d.latency_ms, 2))));
+        items.push(figure("Each takes", olo_kit::tr!("{} ms", style::fixed(d.latency_ms, 2))));
         // Its own account of its health (NVMe), with full access.
         let ctrl = crate::smart::controller_of(&d.name);
         let health = ctrl.as_ref().and_then(|c| sys.health.iter().find(|(n, _)| n == c)).map(|(_, h)| h.clone());
@@ -940,8 +942,8 @@ fn network(app: &Activity, me: &Me, inner: f32, cx: &Cx<Activity>) -> Vec<Elemen
         let keys = [format!("net:{}:rx", n.name), format!("net:{}:tx", n.name)];
         let k: Vec<&str> = keys.iter().map(String::as_str).collect();
         let mut items = legend_items(app, &p, &k, &[tr_keyed("Network In", "In"), tr_keyed("Network Out", "Out")]);
-        items.push(figure("Received", format_size(n.received)));
-        items.push(figure("Sent", format_size(n.sent)));
+        items.push(figure("Total received", format_size(n.received)));
+        items.push(figure("Total sent", format_size(n.sent)));
         if n.errors + n.drops > 0 {
             items.push(figure("Errors", style::integer(n.errors)));
             items.push(figure("Dropped", style::integer(n.drops)));
@@ -969,13 +971,13 @@ fn network(app: &Activity, me: &Me, inner: f32, cx: &Cx<Activity>) -> Vec<Elemen
         .take(8)
         .map(|pr| (pr.id(), format!("{} ({})", pr.name, pr.pid), olo_kit::tr!("{} in · {} out", Unit::Rate.format(pr.received.unwrap_or(0.0)), Unit::Rate.format(pr.sent.unwrap_or(0.0)))))
         .collect();
-    let caption = if app.access == Access::Full { "TCP's bytes, each second" } else { "TCP's bytes, each second (other users' need full access)" };
+    let caption = if app.access == Access::Full { "TCP’s bytes, each second" } else { "TCP’s bytes, each second (other users' need full access)" };
     let mut card = Card::new("net-programs", "Programs Using the Network").caption_within(caption, inner);
     card = if rows.is_empty() { card.child(StringView::new("None just now").height(FACT_ROW).color(style::card_ink(&p).dim)) } else { card.child(process_rows(me, "Received and sent", rows, inner)) };
     out.push(card.into_any_element());
     // Connections: who talks to whom.
     let full = app.access == Access::Full;
-    let caption = if full { "Every program's" } else { "Programs of other users show no name without full access" };
+    let caption = if full { "Every program’s" } else { "Programs of other users show no name without full access" };
     let needle = olo_kit::search::Needle::new(app.connections_search.read(cx).text().trim());
     let mut rows: Vec<&crate::sample::Connection> =
         app.connections.iter().filter(|cn| needle.is_empty() || [cn.local.as_str(), &cn.remote, &cn.state, &cn.process, cn.proto.as_str()].iter().any(|f| needle.in_text(f))).collect();
@@ -1066,7 +1068,13 @@ fn gpu(app: &Activity, me: &Me, area: f32, inner: f32, cx: &Cx<Activity>) -> Vec
         }
         let mut items = legend_items(app, &p, &keys, &names);
         items.extend(legend_items(app, &p, &[&jobs], &[tr("Jobs")]));
-        let caption = if g.asleep { olo_kit::tr!("{} driver · asleep: nothing is using it", g.driver) } else { olo_kit::tr!("{} driver", g.driver) };
+        let caption = if g.unavailable {
+            format!("{} · {}", olo_kit::tr!("{} driver", g.driver), tr("Unavailable"))
+        } else if g.asleep {
+            olo_kit::tr!("{} driver · asleep: nothing is using it", g.driver)
+        } else {
+            olo_kit::tr!("{} driver", g.driver)
+        };
         out.push(
             named_card(format!("gpu-{i}"), g.name.clone(), "GPU", Some(value(app, &busy)), caption, inner)
                 .child(graph(app, if i == 0 { Some(me) } else { None }, &keys, Some(100.0), GRAPH + 40.0, cx))
@@ -1124,7 +1132,7 @@ fn gpu(app: &Activity, me: &Me, area: f32, inner: f32, cx: &Cx<Activity>) -> Vec
             })
             .collect();
         let caption = match (g.asleep, app.access == Access::Full) {
-            (true, _) => "Nothing: it's asleep",
+            (true, _) => "Nothing: it’s asleep",
             (false, true) => "Its memory each holds",
             (false, false) => "Its memory each holds (other users' need full access)",
         };
@@ -1153,7 +1161,7 @@ fn history_graph(app: &Activity, id: &str, lines: &[(&str, &'static str, olo_the
     let items: Vec<LegendItem> = lines
         .iter()
         .map(|(key, name, hue)| {
-            let latest = app.frame_history.get(*key).and_then(|q| q.back()).map(|(_, v)| unit(*v)).unwrap_or_else(|| "—".into());
+            let latest = app.frame_history.get(*key).and_then(|q| q.back()).filter(|(_, v)| v.is_finite()).map(|(_, v)| unit(*v)).unwrap_or_else(|| "—".into());
             LegendItem { color: c(p.hue(*hue)), name: SharedString::from(tr(name)), value: latest.into() }
         })
         .collect();
@@ -1170,23 +1178,73 @@ fn history_graph(app: &Activity, id: &str, lines: &[(&str, &'static str, olo_the
 }
 
 fn ms_value(v: f64) -> String {
-    if v < 1.0 { format!("{} µs", style::fixed(v * 1000.0, 0)) } else { format!("{} ms", style::decimal(v)) }
+    if v < 1.0 { olo_kit::tr!("{} µs", style::fixed(v * 1000.0, 0)) } else { olo_kit::tr!("{} ms", style::decimal(v)) }
 }
 
 fn whole(v: f64) -> String {
     style::thousands(v.max(0.0).round() as usize)
 }
 
+/// app_server sends the same line to Activity and command-line clients.
+/// Keep a future or unfamiliar report intact, including all its reasons.
+fn scanout(line: &str) -> Option<String> {
+    if olo_kit::words::current().code == "en" {
+        return None;
+    }
+    let number = |s: &str| {
+        let n = s.parse::<u32>().ok()?;
+        (n.to_string() == s).then_some(n)
+    };
+    let (planes, rest) = line.split_once(" on a plane; ")?;
+    let (drawn, rest) = rest.split_once(" drawn (")?;
+    let (reasons, tail) = rest.split_once(')')?;
+    let (planes, drawn) = (number(planes)?, number(drawn)?);
+    let mut total = 0_u32;
+    let mut details = Vec::new();
+    if !reasons.is_empty() {
+        for item in reasons.split(", ") {
+            let (count, reason) = item.split_once(' ')?;
+            let count = number(count)?;
+            total = total.checked_add(count)?;
+            let n = style::integer(count);
+            details.push(match reason {
+                "not tried" => olo_kit::tr!("{} not attempted", n),
+                "format" => olo_kit::tr!("{} with an unsupported format", n),
+                "the driver refused" => olo_kit::tr!("{} refused by the driver", n),
+                "overlaps" => olo_kit::tr!("{} overlapping", n),
+                "underlay" => olo_kit::tr!("{} underneath", n),
+                "planes taken" => olo_kit::tr!("{} with planes in use", n),
+                "no dmabuf" => olo_kit::tr!("{} without a DMA buffer", n),
+                "not a candidate" => olo_kit::tr!("{} ineligible", n),
+                "no free plane" => olo_kit::tr!("{} without a free plane", n),
+                _ => return None,
+            });
+        }
+    }
+    if drawn != total {
+        return None;
+    }
+    let mut summary = olo_kit::tr!("{} on a plane, {} drawn", style::integer(planes), style::integer(drawn));
+    if !details.is_empty() {
+        summary = olo_kit::tr!("{} ({})", summary, details.join(", "));
+    }
+    if !tail.is_empty() {
+        let hidden = number(tail.strip_prefix("; ")?.strip_suffix(" hidden")?)?;
+        summary = olo_kit::tr!("{}, {}", summary, olo_kit::tr!("{} hidden", style::integer(hidden)));
+    }
+    Some(summary)
+}
+
 fn displays(app: &Activity, me: &Me, inner: f32, cx: &Cx<Activity>) -> Vec<Element> {
     let p = theme::palette();
     let ink = style::card_ink(&p);
-    let ms = |us: u64| format!("{} ms", style::decimal(us as f64 / 1000.0));
+    let ms = |us: u64| olo_kit::tr!("{} ms", style::decimal(us as f64 / 1000.0));
     let mut out = Vec::new();
     if app.displays.is_empty() {
         out.push(
             Card::new("displays-none", "Displays")
                 .caption("Nothing to show yet")
-                .child(para("app_server hasn't said yet, or this session has no displays of its own (a headless one).", ink.dim))
+                .child(para("app_server hasn’t said yet, or this session has no displays of its own (a headless one).", ink.dim))
                 .into_any_element(),
         );
     }
@@ -1200,9 +1258,9 @@ fn displays(app: &Activity, me: &Me, inner: f32, cx: &Cx<Activity>) -> Vec<Eleme
             (tr("Drawing").into(), olo_kit::tr!("{} typically, {} at the 95th percentile, {} to {}", ms(d.render_p50_us), ms(d.render_p95_us), ms(d.render_min_us), ms(d.render_max_us))),
             (tr("Pacing").into(), olo_kit::tr!("{} of each frame kept for drawing: a frame starts {} after the vblank", ms(d.budget_us), ms(d.delay_us))),
             (tr("Pointer").into(), if d.cursor_plane { olo_kit::words::tr("On a plane of its own: moving it draws nothing").into() } else { olo_kit::words::tr("Drawn into each frame").into() }),
-            (tr("Scan-out").into(), if d.scanout.is_empty() { "—".into() } else { d.scanout.clone() }),
+            (tr("Scan-out").into(), if d.scanout.is_empty() { "—".into() } else { scanout(&d.scanout).unwrap_or_else(|| d.scanout.clone()) }),
         ];
-        let figure = if d.resting { tr("resting").to_owned() } else { format!("{} fps", style::fixed(d.fps, 0)) };
+        let figure = if d.resting { tr("resting").to_owned() } else { olo_kit::tr!("{} fps", style::fixed(d.fps, 0)) };
         let caption = match d.late_minute {
             0 => olo_kit::words::tr("Every frame on time this last minute").to_owned(),
             1 => olo_kit::words::tr("A frame dropped in the last minute").to_owned(),
@@ -1260,8 +1318,8 @@ fn percent(v: f64) -> String {
 fn us_text(us: u32) -> String {
     match us {
         0 => tr("under 1 µs").into(),
-        1..1000 => format!("{us} µs"),
-        _ => format!("{} ms", style::decimal(us as f64 / 1000.0)),
+        1..1000 => olo_kit::tr!("{} µs", us),
+        _ => olo_kit::tr!("{} ms", style::decimal(us as f64 / 1000.0)),
     }
 }
 
@@ -1290,7 +1348,7 @@ fn ai(app: &Activity, inner: f32, cx: &Cx<Activity>) -> Vec<Element> {
         } else {
             (
                 "Off",
-                "brush’s grey hint after what you type can come from a tiny model of your own commands, here on this computer: what’s typed, the folder, the commands before it in that shell, the hour and the day. It’s turned on in Preferences ▸ Terminal.",
+                "brush’s gray hint after what you type can come from a tiny model of your own commands, here on this computer: what’s typed, the folder, the commands before it in that shell, the hour and the day. It’s turned on in Preferences ▸ Terminal.",
             )
         };
         let card = Card::new("ai-commands", "Command Suggestions")
@@ -1312,7 +1370,7 @@ fn ai(app: &Activity, inner: f32, cx: &Cx<Activity>) -> Vec<Element> {
     let mut out = vec![
         Card::new("ai-commands", "Command Suggestions")
             .figure(figure)
-            .caption_within("brush’s grey hints, from a tiny model of your own commands", inner)
+            .caption_within("brush’s gray hints, from a tiny model of your own commands", inner)
             .child(facts(rows, inner))
             .child(div().h(px(m::SPACING)))
             .child(buttons(vec![terminal_preferences(app)]))
@@ -1386,7 +1444,7 @@ fn ai(app: &Activity, inner: f32, cx: &Cx<Activity>) -> Vec<Element> {
 
 /// The pointer's and the touchpad's reports as app_server gets them, and
 /// what's done with each kind of input, over time.
-fn inputs(app: &Activity, inner: f32, cx: &Cx<Activity>) -> Vec<Element> {
+fn inputs(app: &mut Activity, inner: f32, cx: &Cx<Activity>) -> Vec<Element> {
     let p = theme::palette();
     let ink = style::card_ink(&p);
     let mut out = Vec::new();
@@ -1394,8 +1452,8 @@ fn inputs(app: &Activity, inner: f32, cx: &Cx<Activity>) -> Vec<Element> {
     // link, which no frame can make up for.
     {
         let h = &app.pointer_health;
-        let rate = if h.interval_us > 0 { format!("{} Hz", style::integer((1_000_000 / h.interval_us.max(1)).min(8000))) } else { "—".to_owned() };
-        let ms = |us: u64| format!("{} ms", style::fixed(us as f64 / 1000.0, 0));
+        let rate = if h.interval_us > 0 { olo_kit::tr!("{} Hz", style::integer((1_000_000 / h.interval_us.max(1)).min(8000))) } else { "—".to_owned() };
+        let ms = |us: u64| olo_kit::tr!("{} ms", style::fixed(us as f64 / 1000.0, 0));
         let rows: Vec<(String, String)> = vec![
             (tr("Reports").into(), olo_kit::tr!("{} in the last second, at {}", style::integer(h.reports_second), rate)),
             (
@@ -1409,9 +1467,9 @@ fn inputs(app: &Activity, inner: f32, cx: &Cx<Activity>) -> Vec<Element> {
         ];
         let figure = if h.reports_second > 0 { rate.clone() } else { tr("still").to_owned() };
         let caption = if h.gaps_minute > 0 {
-            "Reports going missing while the mouse moves: a receiver asleep (USB autosuspend; Olo's udev rule keeps it awake) or a 2.4 GHz link dropping packets (move the receiver nearer)"
+            "Reports going missing while the mouse moves: a receiver asleep (USB autosuspend; Olo’s udev rule keeps it awake) or a 2.4 GHz link dropping packets (move the receiver nearer)"
         } else {
-            "The mouse's reports arrive as they should"
+            "The mouse’s reports arrive as they should"
         };
         let mut card = Card::new("inputs-pointer", "Pointer").figure(figure).caption_within(caption, inner);
         if h.gaps_minute > 0 {
@@ -1425,9 +1483,9 @@ fn inputs(app: &Activity, inner: f32, cx: &Cx<Activity>) -> Vec<Element> {
     // so as quick as that thread is free (it draws frames too).
     let t = &app.touch_health;
     if t.filter || t.reports_minute > 0 {
-        let us = |us: u64| if us < 1000 { format!("{us} µs") } else { format!("{} ms", style::decimal(us as f64 / 1000.0)) };
+        let us = |us: u64| if us < 1000 { olo_kit::tr!("{} µs", us) } else { olo_kit::tr!("{} ms", style::decimal(us as f64 / 1000.0)) };
         let palms = if t.model && t.trained == 0 {
-            olo_kit::tr!("Olo's own palm model, made from {} touches of real hands (Preferences ▸ Touchpad & Mouse ▸ Touch trains one of yours)", style::integer(t.contacts))
+            olo_kit::tr!("Olo’s own palm model, made from {} touches of real hands (Preferences ▸ Touchpad & Mouse ▸ Touch trains one of yours)", style::integer(t.contacts))
         } else if t.model {
             let when = jiff::Timestamp::from_second(t.trained as i64)
                 .ok()
@@ -1440,7 +1498,7 @@ fn inputs(app: &Activity, inner: f32, cx: &Cx<Activity>) -> Vec<Element> {
         } else if t.filter {
             olo_kit::words::tr("By their size alone: the palm model is off (Preferences ▸ Touchpad & Mouse ▸ Touch)").into()
         } else {
-            olo_kit::words::tr("libinput's own: Olo's touch filter is off").into()
+            olo_kit::words::tr("libinput’s own: Olo’s touch filter is off").into()
         };
         let core = match t.util_min {
             1024.. => olo_kit::words::tr("on a fast core at a high clock").to_owned(),
@@ -1453,11 +1511,11 @@ fn inputs(app: &Activity, inner: f32, cx: &Cx<Activity>) -> Vec<Element> {
                 tr("Latency").into(),
                 if t.reports_minute > 0 {
                     olo_kit::tr!(
-                        "{} typically, {} at the 99th percentile, the longest {} ({} reports in the last minute)",
+                        "{} typically, {} at the 99th percentile, the longest {} ({})",
                         us(t.latency_p50_us),
                         us(t.latency_p99_us),
                         us(t.latency_max_us),
-                        style::integer(t.reports_minute)
+                        count(u64::from(t.reports_minute), "1 report in the last minute", "{n} reports in the last minute")
                     )
                 } else {
                     "—".into()
@@ -1477,12 +1535,17 @@ fn inputs(app: &Activity, inner: f32, cx: &Cx<Activity>) -> Vec<Element> {
         }
         // What the model makes of the touches now (judged here as the
         // filter judges them, while this section shows).
-        if let Some(s) = &app.palm_stats {
+        if let Some(s) = &mut app.palm_stats {
+            if let Some(at) = s.expire(std::time::Instant::now()) {
+                olo_kit::holds_until(at);
+            }
             let judged = if s.touches == 0 {
                 olo_kit::words::tr("No touches in the last minute").to_owned()
             } else {
-                let size = if s.by_size > 0 { format!(" {}", olo_kit::tr!("({} by their size)", style::integer(s.by_size))) } else { String::new() };
-                olo_kit::tr!("{} touches in the last minute, {} taken for palms{}", style::integer(s.touches), style::integer(s.palms), size)
+                let size = if s.by_size > 0 { format!(" {}", olo_kit::tr!("({} by size)", style::integer(s.by_size))) } else { String::new() };
+                let touches = count(s.touches, "1 touch in the last minute, {}{}", "{n} touches in the last minute, {}{}");
+                let palms = count(s.palms, "1 taken for a palm", "{n} taken for palms");
+                olo_kit::words::fill(&touches, &[&palms, &size])
             };
             rows.push((tr("Judged").into(), judged));
             if s.model && s.us_p50 > 0 {
@@ -1491,13 +1554,13 @@ fn inputs(app: &Activity, inner: f32, cx: &Cx<Activity>) -> Vec<Element> {
         }
         rows.push((
             olo_kit::words::tr("Runs on").into(),
-            olo_kit::tr!("app_server's main thread: nice {}{}, {}", t.nice, if t.realtime { format!(", {}", tr("realtime")) } else { String::new() }, core),
+            olo_kit::tr!("app_server’s main thread: nice {}{}, {}", t.nice, if t.realtime { format!(", {}", tr("realtime")) } else { String::new() }, core),
         ));
         // (Half a frame at 120 Hz: a touch waiting that long shows.)
         let slow = t.reports_minute > 0 && t.latency_p99_us > 4_000;
         let figure = if t.reports_minute > 0 { us(t.latency_p50_us) } else { tr("still").to_owned() };
         let caption = if slow {
-            "Some touches wait for app_server: the pad's reports are judged on the thread that draws, and it was busy"
+            "Some touches wait for app_server: the pad’s reports are judged on the thread that draws, and it was busy"
         } else if t.reports_minute > 0 {
             "Touches reach app_server as they come"
         } else {
@@ -1524,9 +1587,12 @@ fn inputs(app: &Activity, inner: f32, cx: &Cx<Activity>) -> Vec<Element> {
         let a = &app.inputs;
         let rows: Vec<(String, String)> = vec![
             (tr("Clicks").into(), olo_kit::tr!("{} in the last minute", style::integer(a.clicks_minute))),
-            (tr("Scrolling").into(), olo_kit::tr!("{} steps in the last minute (a wheel's notches, a touchpad's moves)", style::integer(a.scrolls_minute))),
-            (tr("Gestures").into(), olo_kit::tr!("{} begun in the last minute (swipes, pinches, holds)", style::integer(a.gestures_minute))),
-            (tr("Keys").into(), olo_kit::tr!("{} pressed in the last minute", style::integer(a.keys_minute))),
+            (
+                tr("Scrolling").into(),
+                count(u64::from(a.scrolls_minute), "1 step in the last minute (a wheel’s notches, a touchpad’s moves)", "{n} steps in the last minute (a wheel’s notches, a touchpad’s moves)"),
+            ),
+            (tr("Gestures").into(), count(u64::from(a.gestures_minute), "1 begun in the last minute (swipes, pinches, holds)", "{n} begun in the last minute (swipes, pinches, holds)")),
+            (tr("Keys").into(), count(u64::from(a.keys_minute), "1 pressed in the last minute", "{n} pressed in the last minute")),
         ];
         let busy = a.clicks_minute + a.scrolls_minute + a.gestures_minute + a.keys_minute;
         let card = Card::new("inputs-activity", "What You Did")
@@ -1569,7 +1635,7 @@ fn sensors(app: &Activity, inner: f32, cx: &Cx<Activity>) -> Vec<Element> {
         rows.push((tr("Now").into(), format!("{} Wh", style::decimal(b.energy))));
         rows.push((tr("Cycles").into(), style::integer(b.cycles)));
         rows.push((tr_keyed("Electrical Power", "Power").into(), Unit::Watts.format(b.watts.abs())));
-        rows.push((tr("Voltage").into(), format!("{} V", style::fixed(b.volts, 2))));
+        rows.push((tr("Voltage").into(), olo_kit::tr!("{} V", style::fixed(b.volts, 2))));
         if b.watts.abs() > 0.5 {
             let hours = if b.status == "Charging" { (b.full - b.energy) / b.watts.abs() } else { b.energy / b.watts.abs() };
             let label = if b.status == "Charging" { "Full in" } else { "Lasts" };
@@ -1681,7 +1747,7 @@ fn fan_words(cool: &crate::sample::Cooling) -> (String, Option<&'static str>, Op
             (olo_kit::tr!("{} profile · {}", tr(p.label()), short), Some(fact(p)), Some(level))
         }
         (None, "") => (String::new(), None, None),
-        (None, _) => (olo_kit::words::tr("Auto profile · the firmware's own curve").to_owned(), Some("Auto: the firmware's own curve"), None),
+        (None, _) => (olo_kit::words::tr("Auto profile · the firmware’s own curve").to_owned(), Some("Auto: the firmware’s own curve"), None),
     }
 }
 
@@ -1792,7 +1858,7 @@ fn system(app: &Activity, me: &Me, inner: f32, cx: &Cx<Activity>) -> Vec<Element
     let access = match app.access {
         Access::Full => tr("Full: every process, every setting"),
         Access::Asking => tr("Asking for the password…"),
-        Access::Mine => tr("This account's processes"),
+        Access::Mine => tr("This account’s processes"),
     };
     let rows: Vec<(String, String)> = vec![
         (tr("Model").into(), sys.model.clone()),
@@ -2047,8 +2113,7 @@ pub fn supervise(change: Supervise) {
             Supervise::Ignore(_) | Supervise::Preferences => {}
         };
         if let Err(e) = PerformanceSettings::change(edit) {
-            tracing::warn!("activity: {}: {e}", PerformanceSettings::path().display());
-            crate::tell(crate::Msg::Alert(tr("The change could not be saved.").into()));
+            crate::tell(crate::Msg::Alert(crate::processes::save_error(&PerformanceSettings::path(), &e)));
         }
     });
 }
@@ -2068,6 +2133,7 @@ pub fn cpus_text(to: &str) -> String {
 pub fn why(l: &Lowered) -> String {
     match &l.started_by {
         Some(by) => olo_kit::tr!("background work started by {}", by),
+        None if l.why == "a terminal's job, busy for a minute and more" => olo_kit::words::tr("a terminal’s job, busy for a minute and more").into(),
         None => of_text(&l.why).to_string(),
     }
 }
@@ -2104,9 +2170,9 @@ fn supervisor(app: &Activity, me: &Me, inner: f32, _: &Cx<Activity>) -> Vec<Elem
     let favoured = st.favoured.as_ref().map_or_else(|| "—".to_owned(), |(pid, app_id)| format!("{app_id} ({pid})"));
     let mut rows: Vec<(String, String)> = if st.running {
         vec![
-            (tr("Favoured").into(), favoured),
+            (tr("Favored").into(), favoured),
             (
-                olo_kit::words::tr("Olo's own").into(),
+                olo_kit::words::tr("Olo’s own").into(),
                 match st.raised.len() {
                     0 => olo_kit::words::tr("Each above everything else, as it started (rtkit)").to_owned(),
                     _ => st.raised.iter().map(|r| olo_kit::tr!("{} to nice {}", r.name, r.nice)).collect::<Vec<_>>().join(", "),
@@ -2198,7 +2264,7 @@ fn supervisor(app: &Activity, me: &Me, inner: f32, _: &Cx<Activity>) -> Vec<Elem
     // What it did lately, newest first.
     if !st.log.is_empty() {
         const SHOWN: usize = 12;
-        let rows: Vec<(String, String)> = st.log.iter().rev().take(SHOWN).map(|e| (clock(e.at as f64), e.text.clone())).collect();
+        let rows: Vec<(String, String)> = st.log.iter().rev().take(SHOWN).map(|e| (clock(e.at as f64), lately::line(&e.text))).collect();
         out.push(Card::new("lately", "Lately").child(facts(rows, inner)).into_any_element());
     }
     out
@@ -2336,6 +2402,30 @@ mod tests {
     /// themselves: the limit by this window's numbers, which are one more
     /// than the kernel's, and nothing of a nice that wasn't changed.
     #[test]
+    fn the_supervisors_recent_work_is_in_the_windows_language() {
+        crate::test_language::in_language("de", || {
+            let nodes = Lint::new().tree_after(
+                &WindowOptions::new("Activity Monitor", 1180., 790.),
+                |cx| {
+                    Page(cx.new_view(|cx| {
+                        let mut app = page(Section::Supervisor, cx);
+                        app.supervisor.log =
+                            ["Lowered Open (42): background work (by its name)", "Background programs are kept to CPUs 2 and 4", "Seems stuck: Import (17), 92% sure", "newer service (33)"]
+                                .map(|text| olo_protocol::performance::LogEntry { at: 10, text: text.to_owned() })
+                                .into();
+                        app
+                    }))
+                },
+                |_, _| {},
+            );
+            let rows = nodes.iter().filter_map(|line| line.value.as_deref()).collect::<Vec<_>>().join("\n");
+            for phrase in ["Priorität von Open (42) gesenkt", "CPUs 2 und 4", "Scheint zu hängen", "Import (17)", "newer service (33)"] {
+                assert!(rows.contains(phrase), "missing {phrase} in {rows}");
+            }
+        });
+    }
+
+    #[test]
     fn what_was_done_to_background_work() {
         use olo_protocol::performance::Limited;
         let cores = Some(Limited { to: "11-30,43-62".into(), ..Default::default() });
@@ -2377,6 +2467,37 @@ mod tests {
         let pollers = crate::Pollers { frames: std::sync::mpsc::channel().0, model_ask: std::sync::mpsc::channel().0 };
         let cpu = crate::Source { key: "cpu".into(), name: "CPU".into(), unit: Unit::Percent, color: olo_theme::Hue::Blue, max: Some(100.0), group: Group::Main };
         Activity::new(shared(section), crate::sample::Control::new(1000), [vec![cpu], vec![]], pollers, cx)
+    }
+
+    #[test]
+    fn switching_languages_in_an_open_monitor_updates_both_search_fields() {
+        use olo_kit::lint;
+
+        crate::test_language::in_language("en", || {
+            let _lint = Lint::new();
+            let window = olo_kit::open_window(WindowOptions::new("Activity Monitor", 1280., 760.), |cx| Page(cx.new_view(|cx| page(Section::Processes, cx))));
+            lint::settle(&window);
+            for (language, section, name, hint) in [
+                ("en", Section::Processes, "Search: name, command, user:, state:, kind:", "Search: name"),
+                ("de", Section::Processes, "Suche: Name, Befehl, user:, state:, kind:", "Suche: Name"),
+                ("de", Section::Network, "Suchen", "Adresse, Port"),
+                ("en", Section::Network, "Search", "Address, port"),
+            ] {
+                olo_kit::words::set(language);
+                window.update(move |v, cx| {
+                    v.0.update(cx, |app, cx| {
+                        app.settings.section = section;
+                        cx.invalidate();
+                    })
+                });
+                lint::settle(&window);
+                let names: Vec<_> = lint::nodes(&window).into_iter().filter(|n| n.role == "TextInput").filter_map(|n| n.name).collect();
+                assert!(names.iter().any(|s| s.as_str() == name), "expected {name} in {names:?}");
+                let text = lint::drawn(&window, olo_kit::review::drawn_text);
+                assert!(text.iter().any(|line| line.label.starts_with(hint)), "missing {hint}");
+            }
+            window.close();
+        });
     }
 
     fn process(id: Id, name: &str, cpu: f64) -> crate::sample::Proc {
@@ -2572,6 +2693,74 @@ mod tests {
     }
 
     #[test]
+    fn the_sidebar_and_network_totals_fit_in_german() {
+        crate::test_language::in_language("de", || {
+            let _lint = Lint::new();
+            let window = olo_kit::open_window(WindowOptions::new("Activity Monitor", 1000., 620.), |cx| {
+                Page(cx.new_view(|cx| {
+                    let mut app = page(Section::Network, cx);
+                    let source = |key: &str, unit| crate::Source { key: key.into(), name: key.into(), unit, color: olo_theme::Hue::Blue, max: None, group: Group::Main };
+                    app.take_sources(vec![source("memory", Unit::Bytes), source("net:eth0:rx", Unit::Rate), source("net:eth0:tx", Unit::Rate)], false);
+                    let memory = app.source("memory").unwrap();
+                    Rc::make_mut(&mut app.history[memory]).push_back((1., 12.5 * 1024_f64.powi(3)));
+                    app.system.interfaces.push(crate::sample::Interface { name: "eth0".into(), received: 8192, sent: 1024, ..Default::default() });
+                    app
+                }))
+            });
+            let text = olo_kit::lint::drawn(&window, olo_kit::review::drawn_text);
+            window.close();
+            let labels: Vec<_> = text.iter().map(|line| line.label.as_str()).collect();
+            for label in ["Arbeitsspeicher", "12,5 GB", "Insgesamt empfangen", "Insgesamt gesendet"] {
+                assert!(labels.contains(&label), "{label}: {labels:?}");
+            }
+        });
+    }
+
+    #[test]
+    fn display_timings_use_the_same_unit_as_the_refresh_interval() {
+        crate::test_language::in_language("ru", || {
+            let nodes = Lint::new().tree_after(
+                &WindowOptions::new("Activity Monitor", 1080., 720.),
+                |cx| {
+                    Page(cx.new_view(|cx| {
+                        let mut app = page(Section::Displays, cx);
+                        app.route = crate::Route::Example;
+                        app.displays = crate::demo_frames();
+                        app
+                    }))
+                },
+                |_, _| {},
+            );
+            for (name, amount) in [("Refresh", "16,7 мс"), ("Drawing", "4,9 мс"), ("Pacing", "6,9 мс")] {
+                let line = nodes.iter().find(|n| n.name.as_deref() == Some(tr(name))).and_then(|n| n.value.as_deref()).unwrap();
+                assert!(line.contains(amount) && !line.contains(" ms"), "{line}");
+            }
+        });
+    }
+
+    #[test]
+    fn scanout_reasons_follow_the_display_language() {
+        crate::test_language::in_language("de", || {
+            let nodes = Lint::new().tree_after(
+                &WindowOptions::new("Activity Monitor", 1080., 720.),
+                |cx| {
+                    Page(cx.new_view(|cx| {
+                        let mut app = page(Section::Displays, cx);
+                        app.route = crate::Route::Example;
+                        app.displays = crate::demo_frames();
+                        app.displays[1].scanout = "Future driver (42)".into();
+                        app
+                    }))
+                },
+                |_, _| {},
+            );
+            let rows: Vec<_> = nodes.iter().filter(|n| n.name.as_deref() == Some(tr("Scan-out"))).filter_map(|n| n.value.as_deref()).collect();
+            assert!(rows.iter().any(|line| line.contains("1 überlappt") && line.contains("6 nicht versucht")), "{rows:?}");
+            assert!(rows.contains(&"Future driver (42)"), "{rows:?}");
+        });
+    }
+
+    #[test]
     fn locale_figures_in_sidebar_graph_and_sorted_process_list() {
         crate::test_language::in_language("de", || {
             let mut lint = Lint::new();
@@ -2680,7 +2869,7 @@ mod tests {
             );
             let menu = nodes.iter().find(|n| n.role == "ComboBox" && n.value.as_deref() == Some("Umgebung")).unwrap();
             let row = nodes.iter().find(|n| n.role == "Row" && n.name.as_deref().is_some_and(|name| name.contains("LANG"))).unwrap();
-            let scroll = nodes.iter().find(|n| n.name.as_deref() == Some("Scroll Left")).unwrap();
+            let scroll = nodes.iter().find(|n| n.name.as_deref() == Some(olo_kit::words::tr("Scroll Left"))).unwrap();
             assert!(menu.y + menu.height <= row.y && row.y + row.height <= scroll.y);
         });
     }
@@ -2711,10 +2900,10 @@ mod tests {
             let nodes = resources(900.0, 780.0);
             assert!(nodes.iter().any(|n| n.name.as_deref() == Some("Wert 666 von 2.000")));
             let rows: Vec<_> = nodes.iter().filter(|n| n.role == "Row").filter_map(|n| n.name.as_deref()).collect();
-            for unit in ["Sekunden", "Byte", "Prozesse", "Dateien", "Sperren", "Signale", "µs", "ticks"] {
+            for unit in ["Sekunden", "Prozesse", "Dateien", "Sperren", "Signale", "µs", "ticks"] {
                 assert!(rows.iter().any(|row| row.ends_with(unit)), "{unit}: {rows:?}");
             }
-            assert!(rows.iter().any(|row| row.contains("1,0 KB") && row.ends_with("Byte")));
+            assert!(rows.iter().any(|row| row.contains("1,0 KB") && !row.ends_with("Byte")), "{rows:?}");
         });
     }
 
@@ -2729,7 +2918,7 @@ mod tests {
         for (width, height) in [(740.0, 520.0), (349.0, 720.0), (618.0, 361.0), (1254.0, 225.0)] {
             let nodes = resources(width, height);
             let button = nodes.iter().find(|n| n.name.as_deref() == Some(tr("Apply"))).unwrap();
-            let memory = nodes.iter().find(|n| n.role == "ComboBox" && n.name.as_deref() == Some(tr("Out of memory:").trim_end_matches(':'))).unwrap();
+            let memory = nodes.iter().find(|n| n.role == "ComboBox" && n.name.as_deref() == Some(olo_kit::words::label_name(tr("Out of memory:")))).unwrap();
             let first = nodes.iter().find(|n| n.role == "CheckBox" && n.name.as_deref() == Some("1")).unwrap();
             if memory.x > button.x + button.width {
                 assert!((first.y + first.height / 2.0 - memory.y - memory.height / 2.0).abs() < 1.0, "{width} pt");
@@ -2785,11 +2974,183 @@ mod tests {
     }
 
     #[test]
+    fn returning_to_inputs_drops_the_previous_touch_counts() {
+        let mut lint = Lint::new();
+        for reopen in [false, true] {
+            let nodes = lint.tree_after(
+                &WindowOptions::new("Activity Monitor", 1080., 750.),
+                |cx| {
+                    Page(cx.new_view(|cx| {
+                        let mut app = Activity::example(cx);
+                        app.settings.section = Section::Inputs;
+                        app.touch_health.filter = true;
+                        let mut stats = crate::palms::PalmStats::default();
+                        (stats.touches, stats.palms, stats.by_size) = (2, 1, 1);
+                        app.palm_stats = Some(stats);
+                        app
+                    }))
+                },
+                move |page, cx| {
+                    if reopen {
+                        page.0.update(cx, |app, cx| {
+                            app.set_section(Section::Overview, cx);
+                            app.set_section(Section::Inputs, cx);
+                        });
+                    }
+                },
+            );
+            let named = |name| nodes.iter().any(|n| n.name.as_deref() == Some(tr(name)));
+            assert!(named("Palms"));
+            assert_eq!(named("Judged"), !reopen, "the Touchpad card kept counts from the previous visit");
+        }
+    }
+
+    #[test]
+    fn a_quiet_touchpad_leaves_a_gap_between_latency_samples() {
+        use olo_kit::lint;
+
+        crate::test_language::in_language("en", || {
+            let _lint = Lint::new();
+            let window = olo_kit::open_window(WindowOptions::new("Activity Monitor", 1170., 735.), |cx| {
+                Page(cx.new_view(|cx| {
+                    let mut app = Activity::example(cx);
+                    app.settings.section = Section::Inputs;
+                    app
+                }))
+            });
+            lint::settle(&window);
+            for (reports_minute, latency_p50_us, latency_p99_us, typical, high) in [(1, 0, 0, "0 µs", "0 µs"), (0, 0, 0, "–", "–"), (100, 310, 625, "310 µs", "625 µs")] {
+                window.update(move |v, cx| {
+                    v.0.update(cx, |app, cx| {
+                        let touch = olo_protocol::TouchHealth { filter: true, reports_minute, latency_p50_us, latency_p99_us, latency_max_us: latency_p99_us, ..Default::default() };
+                        app.message(crate::Msg::Frames(vec![], false, Default::default(), touch, Default::default()), cx);
+                    });
+                });
+                lint::settle(&window);
+                let nodes = lint::nodes(&window);
+                let graph = nodes.iter().find(|n| n.role == "Figure" && n.value.as_deref().is_some_and(|s| s.contains("Reaching app_server"))).expect("visible touch latency plot");
+                let expected = format!("Reaching app_server, typically: {typical}, At the 99th percentile: {high}");
+                assert_eq!(graph.value.as_deref(), Some(expected.as_str()));
+            }
+            window.close();
+        });
+    }
+
+    #[test]
+    fn inputs_counts_reports_in_the_windows_language() {
+        use olo_kit::lint;
+
+        crate::test_language::in_language("en", || {
+            let _lint = Lint::new();
+            let window = olo_kit::open_window(WindowOptions::new("Activity Monitor", 1170., 735.), |cx| Page(cx.new_view(Activity::example)));
+            lint::settle(&window);
+            for (language, reports_minute, expected) in [
+                ("en", 1, "1 report in the last minute"),
+                ("de", 1, "1 Meldung in der letzten Minute"),
+                ("de", 1234, "1.234 Meldungen in der letzten Minute"),
+                ("ru", 21, "21 отчёт за последнюю минуту"),
+                ("ru", 22, "22 отчёта за последнюю минуту"),
+                ("ru", 11, "11 отчётов за последнюю минуту"),
+                ("ja", 1, "直近1分の報告1件"),
+            ] {
+                olo_kit::words::set(language);
+                window.update(move |v, cx| {
+                    v.0.update(cx, |app, cx| {
+                        app.settings.section = Section::Inputs;
+                        let touch = olo_protocol::TouchHealth { reports_minute, ..Default::default() };
+                        app.message(crate::Msg::Frames(vec![], false, Default::default(), touch, Default::default()), cx);
+                    });
+                });
+                lint::settle(&window);
+                let nodes = lint::nodes(&window);
+                let latency = nodes.iter().find(|n| n.name.as_deref() == Some(tr("Latency"))).and_then(|n| n.value.as_deref());
+                assert!(latency.is_some_and(|text| text.contains(expected)), "{language}: expected {expected} in {latency:?}");
+            }
+            window.close();
+        });
+    }
+
+    #[test]
+    fn inputs_count_touches_scroll_steps_gestures_and_keys() {
+        crate::test_language::in_language("en", || {
+            let mut lint = Lint::new();
+            let options = WindowOptions::new("Activity Monitor", 1170., 735.);
+            let mut missing = Vec::new();
+            for (language, n, expected) in [
+                ("en", 1, ["1 touch in the last minute, 1 taken for a palm (1 by size)", "1 step in the last minute", "1 begun in the last minute", "1 pressed in the last minute"]),
+                ("es", 1, ["1 toque en el último minuto, 1 tomado por una palma", "1 paso en el último minuto", "1 iniciado en el último minuto", "1 pulsada en el último minuto"]),
+                ("ru", 22, ["22 касания за последнюю минуту", "22 шага за последнюю минуту", "Начато жестов за минуту: 22", "Нажатий за минуту: 22"]),
+            ] {
+                olo_kit::words::set(language);
+                // Without a touchpad the activity rows fit without scrolling.
+                for pad in [true, false] {
+                    let nodes = lint.tree_after(
+                        &options,
+                        |cx| Page(cx.new_view(Activity::example)),
+                        move |v, cx| {
+                            v.0.update(cx, |app, cx| {
+                                app.settings.section = Section::Inputs;
+                                let touch = olo_protocol::TouchHealth { filter: pad, ..Default::default() };
+                                if pad {
+                                    let mut stats = crate::palms::PalmStats::default();
+                                    (stats.touches, stats.palms, stats.by_size) = (u64::from(n), 1, 1);
+                                    app.palm_stats = Some(stats);
+                                }
+                                let activity = olo_protocol::InputActivity { scrolls_minute: n, gestures_minute: n, keys_minute: n, ..Default::default() };
+                                app.message(crate::Msg::Frames(vec![], false, Default::default(), touch, activity), cx);
+                            });
+                        },
+                    );
+                    for phrase in if pad { &expected[..1] } else { &expected[1..] } {
+                        if !nodes.iter().any(|node| !node.offscreen && node.value.as_deref().is_some_and(|s| s.starts_with(*phrase))) {
+                            missing.push(*phrase);
+                        }
+                    }
+                }
+            }
+            assert!(missing.is_empty(), "missing input counts: {missing:?}");
+        });
+    }
+
+    #[test]
+    fn gpu_card_distinguishes_missing_readings_from_idle() {
+        let mut lint = Lint::new();
+        for unavailable in [false, true] {
+            let nodes = lint.tree_after(
+                &WindowOptions::new("Activity Monitor", 900., 620.),
+                move |cx| {
+                    Page(cx.new_view(|cx| {
+                        let mut app = Activity::example(cx);
+                        app.settings.section = Section::Gpu;
+                        let gpu = &mut app.system.gpus[0];
+                        gpu.name = "Test GPU".into();
+                        gpu.driver = "nvidia".into();
+                        gpu.memory_used = 0;
+                        gpu.memory_limit = 0;
+                        gpu.unavailable = unavailable;
+                        app.system.gpu_clients = None;
+                        for key in ["gpu-busy", "gpu-memory"] {
+                            let i = app.source(key).unwrap();
+                            Rc::make_mut(&mut app.history[i]).back_mut().unwrap().1 = if unavailable { f64::NAN } else { 0.0 };
+                        }
+                        app
+                    }))
+                },
+                |_, _| {},
+            );
+            let card = nodes.iter().find(|n| n.role == "Heading" && n.name.as_deref() == Some("Test GPU") && !n.offscreen).expect("visible GPU card");
+            let expected = if unavailable { "–".to_owned() } else { Unit::Percent.format(0.) };
+            assert_eq!(card.value.as_deref(), Some(expected.as_str()));
+            assert_eq!(nodes.iter().any(|n| !n.offscreen && n.name.as_deref().is_some_and(|s| s.contains(tr("Unavailable")))), unavailable);
+        }
+    }
+
+    #[test]
     fn cards_and_facts_take_the_row_in_a_vertical_third() {
         // (A vertical third of the smallest screen, 407 points of
         // content; beside Deskbar, 349; and the window's least.)
         for viewport in [407.0, 349.0, crate::MIN_WIDTH] {
-            let (_, section) = crate::section_layout(viewport);
+            let (_, section) = crate::section_layout(viewport, crate::SIDEBAR_WIDTH);
             let card = section - SCROLL_BAR - 2.0 * GAP;
             let inner = card - 2.0 * m::CARD_INSET;
             assert_eq!(columns(card, 6, 250.0, 3), [card]); // Overview

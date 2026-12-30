@@ -536,7 +536,7 @@ async fn run_job_lifecycle(
     // 1. Check Deskbar's Approve Without Asking off the async/UI thread.
     let auto = tokio::task::spawn_blocking(approving_without_asking).await.unwrap_or(false);
     if job.cancelled.load(Ordering::SeqCst) {
-        job.finish(false, Some(130), Some("olo: cancelled\n"));
+        job.finish(false, Some(130), Some("olo: canceled\n"));
         return;
     }
 
@@ -552,14 +552,14 @@ async fn run_job_lifecycle(
                 res = &mut rx => break res.unwrap_or(false),
                 _ = job.cancel_notify.notified() => {
                     approvals.cancel(&id);
-                    job.finish(false, Some(130), Some("olo: cancelled\n"));
+                    job.finish(false, Some(130), Some("olo: canceled\n"));
                     return;
                 }
                 _ = tokio::time::sleep(Duration::from_secs(2)) => {
                     let stale = job.buf.lock().unwrap_or_else(|e| e.into_inner()).last_seen.elapsed() > HEARTBEAT_TIMEOUT;
                     if stale || job.cancelled.load(Ordering::SeqCst) {
                         approvals.cancel(&id);
-                        job.finish(false, Some(130), Some("olo: cancelled\n"));
+                        job.finish(false, Some(130), Some("olo: canceled\n"));
                         return;
                     }
                 }
@@ -574,7 +574,7 @@ async fn run_job_lifecycle(
     }
 
     if job.cancelled.load(Ordering::SeqCst) {
-        job.finish(false, Some(130), Some("olo: cancelled\n"));
+        job.finish(false, Some(130), Some("olo: canceled\n"));
         return;
     }
 
@@ -814,7 +814,7 @@ mod tests {
         .await;
         assert!(started.is_ok(), "the long run never said it started within {WAIT:?}: {r}");
         jobs.cancel("cancel-1");
-        until_done(&mut r, &mut out, &jobs, "cancel-1", "cancelled").await;
+        until_done(&mut r, &mut out, &jobs, "cancel-1", "canceled").await;
         assert_eq!(r["ok"], false);
         assert_eq!(r["data"]["code"], 130);
     }

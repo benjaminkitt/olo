@@ -218,7 +218,7 @@ mod tests {
     use crate::detect::Sample;
 
     fn proc(pid: i32, ppid: i32, name: &str) -> Proc {
-        Proc { pid, ppid, name: name.into(), state: 'S', start: pid as u64, runs: Default::default(), sample: Sample::default() }
+        Proc { pid, ppid, job: Default::default(), name: name.into(), state: 'S', threads: 1, start: pid as u64, runs: Default::default(), sample: Sample::default() }
     }
 
     /// Each of `procs`' place, in words: by a name on the list "" for its

@@ -349,7 +349,7 @@ impl SearchField {
             let ink = c(p.document_background);
             g.paint_segment(x.origin, x.bottom_right(), px(1.25), false, ink);
             g.paint_segment(point(x.right(), x.top()), point(x.left(), x.bottom()), px(1.25), false, ink);
-            agent::record(g, agent::Node::button("Clear Search", k));
+            agent::record(g, agent::Node::button(crate::words::tr("Clear Search"), k));
         }
     }
 
@@ -359,7 +359,7 @@ impl SearchField {
         g.paint_quad(olo_interface::quad(frame, px(3.0), c(p.menu_background), style::hairline(g), style::shade(&p, p.menu_background, 1.4), BorderStyle::Solid));
         let row = |k: usize| Bounds { origin: point(frame.left() + px(1.0), frame.top() + px(m::TIGHT + k as f32 * m::LIST_ROW)), size: size(frame.size.width - px(2.0), px(m::LIST_ROW)) };
         let font = style::ui_font(FontWeight::NORMAL);
-        let dim = style::disabled_text(&p);
+        let detail_ink = style::secondary_on(&p, p.menu_background);
         for (k, s) in self.list.iter().enumerate() {
             let rr = row(k);
             g.note_pointer_edge(rr);
@@ -376,7 +376,7 @@ impl SearchField {
                 s.detail.clone(),
                 style::PLAIN_SIZE,
                 font.clone(),
-                if lit { ink } else { dim },
+                if lit { ink } else { detail_ink },
                 rr.size.width / 2.0,
             );
             let room = (detail.left() - px(m::SPACING)) - (rr.left() + px(m::TEXT_INSET));
@@ -396,7 +396,7 @@ fn row_at(frame: Bounds<Pixels>, y: Pixels) -> Option<usize> {
 /// The colours of a query's text: filters' keys in blue, what is left
 /// out in red.
 fn coloured(text: &str, keys: &[&str], p: &Palette) -> Vec<(Range<usize>, Hsla)> {
-    let (key, not) = (c(p.hues.blue), c(p.failure));
+    let (key, not) = (c(p.hue_text(olo_theme::Hue::Blue)), c(p.failure));
     let mut out = Vec::new();
     for t in tokens(text, keys) {
         let mut j = t.range.start;
@@ -630,24 +630,26 @@ impl FilterBar {
         let q = Query::parse(text, &keys(facets));
         let mut w = 0.0;
         for f in facets.iter().filter(|f| f.bar) {
-            w += pill_width(&pill_text(f, &q), !f.chosen(&q).is_empty()) + m::SPACING;
+            let (label, filters) = pill_text(f, &q);
+            w += pill_width(&label, filters) + m::SPACING;
         }
         w - m::SPACING
     }
 }
 
-fn chosen_values(f: &Facet, q: &Query) -> Vec<String> {
-    f.chosen(q).iter().map(|n| f.values.iter().find(|v| n.is(&v.value)).map_or_else(|| n.as_str().to_owned(), |v| v.value.clone())).collect()
+fn clear_width() -> f32 {
+    let label = crate::words::tr("Clear");
+    (f32::from(style::text_width(label, style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL))) + 2.0 * m::TEXT_INSET).ceil()
 }
 
-fn pill_text(f: &Facet, q: &Query) -> String {
-    let chosen = chosen_values(f, q);
+fn pill_text(f: &Facet, q: &Query) -> (String, bool) {
+    let chosen = f.selection(q).labels();
     let summary = match chosen.as_slice() {
         [] => f.any.clone(),
-        [one] => f.label_of(one),
-        [first, rest @ ..] => format!("{} +{}", f.label_of(first), rest.len()),
+        [one] => (*one).to_owned(),
+        [first, rest @ ..] => format!("{first} +{}", rest.len()),
     };
-    if f.label.is_empty() { summary } else { format!("{}: {summary}", f.label) }
+    (if f.label.is_empty() { summary } else { format!("{}: {summary}", f.label) }, !chosen.is_empty())
 }
 
 /// How wide a menu is for `text` (in bold when it filters), about.
@@ -768,19 +770,16 @@ impl IntoElement for Header {
     fn into_element(self) -> Element {
         let font = style::ui_font(FontWeight::NORMAL);
         let count_w = self.count.as_ref().map_or(0.0, |c| style::text_width_app(c, style::PLAIN_SIZE, &font).ceil() + m::SPACING);
-        let bar_w = FilterBar::width(&self.text, &self.facets) + m::SPACING + 40.0;
+        let menus = FilterBar::width(&self.text, &self.facets);
         // What it is at a width: the menus beside the field or under it,
         // and the room they have under it (all they need, mostly). The
         // field takes what's left, so any width of the same shape lays
         // out as it is; one of another has its view say it again.
         let (min_field, indent) = (self.min_field, self.indent);
         // (What its menus take in one row, Clear too: where they'd end.)
-        let clear_w = if self.clear && !self.text.trim().is_empty() {
-            m::SPACING + (f32::from(style::text_width("Clear", style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL))) + 2.0 * m::TEXT_INSET).ceil()
-        } else {
-            0.0
-        };
-        let natural = FilterBar::width(&self.text, &self.facets) + clear_w;
+        let clear_w = if self.clear && !self.text.trim().is_empty() { m::SPACING + clear_width() } else { 0.0 };
+        let natural = menus + clear_w;
+        let bar_w = (menus + m::SPACING + 40.0).max(natural);
         let shape = move |width: f32| {
             let one_row = width - bar_w - count_w - m::SPACING >= min_field;
             if one_row {
@@ -851,11 +850,11 @@ impl IntoElement for FilterBar {
         let labels: Vec<(SharedString, bool)> = bar
             .iter()
             .map(|f| {
-                let filters = !chosen_values(f, &q).is_empty();
-                (SharedString::from(pill_text(f, &q)), filters)
+                let (label, filters) = pill_text(f, &q);
+                (SharedString::from(label), filters)
             })
             .collect();
-        let clear_w = (self.clear && !self.text.trim().is_empty()).then(|| (f32::from(style::text_width("Clear", style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL))) + 2.0 * m::TEXT_INSET).ceil());
+        let clear_w = (self.clear && !self.text.trim().is_empty()).then(clear_width);
         // Each menu's row and width (and Clear's, last), wrapped in `most`.
         let mut widths: Vec<(f32, bool)> = labels.iter().map(|(l, filters)| (pill_width_shaped(l, *filters), true)).collect();
         widths.extend(clear_w.map(|w| (w, false)));
@@ -904,32 +903,25 @@ impl IntoElement for FilterBar {
             .on_click(move |_, cx| {
                 let pill = cx.listener_bounds();
                 let q = Query::parse(&text, &keys.iter().map(String::as_str).collect::<Vec<_>>());
-                let chosen = chosen_values(&facet, &q);
+                let chosen = facet.selection(&q);
                 let mut menu = Menu::new(facet.label.clone()).item(facet.any.clone(), "any").checked(chosen.is_empty()).separator();
                 for v in &facet.values {
-                    menu = menu.item(v.label.clone(), format!("v:{}", v.value)).checked(chosen.iter().any(|c| c.eq_ignore_ascii_case(&v.value)));
-                    // How many have it, where a shortcut would be.
+                    menu = menu.item(v.label.clone(), format!("v:{}", v.value)).checked(chosen.checked(&v.value));
                     if let Some(n) = v.count {
-                        menu = menu.keys(style::thousands(n));
+                        menu = menu.detail(style::thousands(n));
                     }
                 }
                 let (facet, text, keys, on_change) = (facet.clone(), text.clone(), keys.clone(), on_change.clone());
                 menu::popup(cx, menu, pill, Corner::BottomLeft, move |cmd, cx| {
                     let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
-                    let mut chosen = chosen_values(&facet, &Query::parse(&text, &keys));
-                    if cmd == "any" {
-                        chosen.clear();
+                    let query = Query::parse(&text, &keys);
+                    let refs = if cmd == "any" {
+                        Vec::new()
                     } else if let Some(v) = cmd.strip_prefix("v:") {
-                        match chosen.iter().position(|c| c.eq_ignore_ascii_case(v)) {
-                            Some(i) if facet.multiple => {
-                                chosen.remove(i);
-                            }
-                            Some(_) => {}
-                            None if facet.multiple => chosen.push(v.to_owned()),
-                            None => chosen = vec![v.to_owned()],
-                        }
-                    }
-                    let refs: Vec<&str> = chosen.iter().map(String::as_str).collect();
+                        facet.selection(&query).toggled(v)
+                    } else {
+                        return;
+                    };
                     let mut new = text.clone();
                     facet.set(&mut new, &keys, &refs);
                     if let Some(f) = &on_change
@@ -965,15 +957,17 @@ impl IntoElement for FilterBar {
         {
             {
                 let on_change = self.on_change.clone();
+                let clear = crate::words::tr("Clear");
                 cells[at].push(
-                    control(SharedString::from(format!("{}-clear", self.id)), w, m::CONTROL_HEIGHT, |g, r, s| {
+                    control(SharedString::from(format!("{}-clear", self.id)), w, m::CONTROL_HEIGHT, move |g, r, s| {
                         let p = theme::palette();
-                        let ink = if s.hovered { c(p.keyboard_navigation) } else { c(p.hues.blue) };
-                        let words = style::label(g, r.left() + px(m::TEXT_INSET), r.center().y, style::Align::Left, "Clear", style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL), ink);
+                        let ink = if s.hovered { c(olo_theme::readable(p.keyboard_navigation, p.panel_background, 4.5)) } else { style::link_ink(&p, p.panel_background) };
+                        let words = style::label(g, r.left() + px(m::TEXT_INSET), r.center().y, style::Align::Left, clear, style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL), ink);
                         if s.focused {
                             crate::widgets::buttons::focus_underline(g, words, &p);
                         }
                     })
+                    .look(clear)
                     .pointing()
                     .focusable()
                     .agent("Button", "Clear", None)
@@ -1054,7 +1048,8 @@ mod tests {
         });
         // (Once its first frame is drawn: before it, there is nothing to review.)
         let (review, _) = crate::lint::drawn(&window, |cx| crate::review::review_window(cx, false));
-        assert!(crate::lint::nodes(&window).iter().any(|n| n.name.as_deref() == Some("Clear Search")), "the field shows no clear button");
+        let clear = crate::words::tr("Clear Search");
+        assert!(crate::lint::nodes(&window).iter().any(|n| n.name.as_deref() == Some(clear)), "the field shows no clear button");
         let uneven: Vec<String> = review.findings.iter().filter(|f| f.kind == "uneven-gaps").map(|f| f.text.clone()).collect();
         window.close();
         assert!(uneven.is_empty(), "{uneven:?}");

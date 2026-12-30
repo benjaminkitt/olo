@@ -175,7 +175,9 @@ impl Page {
             // window is one width.)
             Page::Tracker => (Panel::DefaultApps.size().0, 222),
             Page::Browser(crate::browser::Page::Permissions) => (490, 338),
-            Page::Browser(crate::browser::Page::Appearance | crate::browser::Page::Tabs) => (490, 414),
+            Page::Browser(crate::browser::Page::Appearance) => (490, 414),
+            // The Dutch restart notice takes two lines while both limits are shown.
+            Page::Browser(crate::browser::Page::Tabs) => (490, 430),
             Page::Browser(_) => (490, 290),
             Page::Chrome => (Panel::DefaultApps.size().0, 222),
             Page::Updates => (360, 80),
@@ -266,7 +268,7 @@ impl Page {
                 settings.deskbar.running_group = from.deskbar.running_group;
             }
             Page::Network(_) => {}
-            Page::Tracker => settings.tracker = from.tracker.clone(),
+            Page::Tracker => settings.tracker.default_view = from.tracker.default_view,
             Page::Browser(page) => page.reset(settings, from),
             Page::Chrome => settings.chrome = from.chrome.clone(),
             Page::Updates => settings.check_for_system_updates = from.check_for_system_updates,
@@ -536,7 +538,10 @@ impl Panel {
     pub fn design(self) -> (f32, f32) {
         let pages = || (0..self.sections().len().max(1)).map(|at| self.page(at).size());
         if self == Panel::Integrations {
-            return (540.0 + self.sidebar().1, 344.0);
+            // The flexible spacer in the IMAP footer has a gap on either side.
+            let buttons = ["Add Account…", "Edit…", "Remove", "Check Again"].map(|label| olo_kit::widgets::button_width(label, false));
+            let footer = buttons.iter().sum::<f32>() + 4.0 * m::SPACING + 2.0 * m::WINDOW_INSET;
+            return (footer.max(540.0) + self.sidebar().1, 344.0);
         }
         if self == Panel::Telegram {
             return (528.0 + self.sidebar().1, 352.0);
@@ -827,7 +832,7 @@ impl Panel {
             // With its panel beside it: what it is, how Olo draws for it
             // and why. Leave room for both columns after their translated
             // labels, and let the height follow the display's rows.
-            Panel::Display => (1000, 300),
+            Panel::Display => (display::window_width(), 300),
             Panel::Experimental => (420, 120),
             Panel::Integrations => (540, 344),
             // 104 points more than before the Hyper key, so the Shortcuts
@@ -838,13 +843,11 @@ impl Panel {
             Panel::Language => (446, 222),
             Panel::Network => (504, 456),
             Panel::Notifications => (550, 260),
-            // (728 for the Disks tab, whose section headings are as tall as
-            // their Reset link: `Ui::settings_section`.)
-            Panel::Performance => (performance::WIDTH as u32, 728),
+            Panel::Performance => (performance::WIDTH as u32, 700),
             Panel::Phone => (500, 398),
             Panel::Power => (532, 200),
             Panel::ScreenSaver => (500, 400),
-            Panel::Security => (612, 300),
+            Panel::Security => (security::window_width(), 300),
             // The list, as tall as a session's services want, and the
             // chosen one's words and buttons under it.
             Panel::Services => (760, 520),
@@ -1152,7 +1155,13 @@ pub fn render(v: &mut PanelView, cx: &mut Cx<PanelView>) -> Element {
         (State::Rex(st), Some(s)) if page == Page::Rex(rex::Page::Hosts) => st.inspector(&s.rex.hosts),
         _ => None,
     };
-    if panel == Panel::Rex {
+    let language = olo_kit::words::current().code;
+    let changed = v.language != language;
+    if changed {
+        v.language = language;
+        olo_kit::set_fitted_width(cx, PanelView::design(panel).0, panel.narrowest());
+    }
+    if changed || panel == Panel::Rex {
         cx.set_window_title(inspector.as_ref().map_or_else(|| panel.window_title(), |(_, name, _)| format!("{} · {}", name, olo_kit::words::tr(panel.title()))));
     }
     let inspecting = inspector.is_some();
@@ -1402,6 +1411,22 @@ mod tests {
         assert!(!now.deskbar.main_display_only);
         Page::Whole(Panel::Deskbar).reset(&mut now, &edited, false);
         assert_eq!(now.deskbar, edited.deskbar);
+    }
+
+    #[test]
+    fn tracker_defaults_and_revert_leave_the_width_and_navigator_as_tracker_set_them() {
+        let defaults = Settings::default();
+        let mut opened = defaults.clone();
+        opened.tracker.default_view = olo_protocol::FolderView::List;
+        let mut settings = opened.clone();
+        settings.tracker.column_width = 319;
+        settings.tracker.show_navigator = false;
+        for (from, to_defaults) in [(&defaults, true), (&opened, false)] {
+            Page::Tracker.reset(&mut settings, from, to_defaults);
+            assert_eq!(settings.tracker.default_view, from.tracker.default_view);
+            assert_eq!(settings.tracker.column_width, 319);
+            assert!(!settings.tracker.show_navigator);
+        }
     }
 
     #[test]

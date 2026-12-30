@@ -111,9 +111,9 @@ fn publish(part: &Path, path: &Path, withdrawn: &Withdrawn, write: impl FnOnce(&
 }
 
 /// Finish encoding before creating a picture the saver can withdraw.
-fn encoded_png(img: image::RgbaImage) -> Result<Vec<u8>, String> {
+fn encoded_png(img: image::RgbaImage, scale: f64) -> Result<Vec<u8>, String> {
     let mut bytes = Vec::new();
-    image::DynamicImage::ImageRgba8(img).write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Png).map_err(|e| e.to_string())?;
+    olo_xdg::write_screenshot_png(&mut bytes, img.dimensions(), &img, scale).map_err(|e| e.to_string())?;
     Ok(bytes)
 }
 
@@ -127,13 +127,13 @@ fn write_rgba(mut file: impl Write, img: &image::RgbaImage) -> std::io::Result<(
 
 /// Each writer owns a private file beside the destination until the rename.
 /// Dropping it after a write or rename error removes only that writer's file.
-fn save_picture(path: &Path, format: ImageFormat, img: image::RgbaImage) -> Result<(), String> {
+fn save_picture(path: &Path, format: ImageFormat, img: image::RgbaImage, scale: f64) -> Result<(), String> {
     let dir = path.parent().ok_or("missing screenshot file name")?;
     let mut part = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
     match format {
         ImageFormat::Png => {
             let mut writer = std::io::BufWriter::new(part.as_file_mut());
-            image::DynamicImage::ImageRgba8(img).write_to(&mut writer, image::ImageFormat::Png).map_err(|e| e.to_string())?;
+            olo_xdg::write_screenshot_png(&mut writer, img.dimensions(), &img, scale).map_err(|e| e.to_string())?;
             writer.flush().map_err(|e| e.to_string())?;
         }
         ImageFormat::Rgba => write_rgba(part.as_file_mut(), &img).map_err(|e| e.to_string())?,
@@ -162,28 +162,34 @@ impl Shot {
 }
 
 impl<B: Backend + 'static> AnvilState<B> {
+    /// A lit mirror also draws its source's frame when the source panel
+    /// is dark at zero brightness.
+    pub(crate) fn can_capture_display(&self, output: &Output) -> bool {
+        let lit = |o: &Output| !self.displays_off.contains(o) && self.backend_data.output_on(o);
+        lit(output) || (!self.displays_off.contains(output) && self.mirrors.iter().any(|m| lit(m) && crate::render::mirror_source(m).as_ref() == Some(output)))
+    }
+
     /// Queue a screenshot for the right output's next frame.
     pub fn request_screenshot(&mut self, mut shot: Shot) -> Result<(), String> {
         if let Some(id) = shot.window {
             let window = self.space.elements().find(|w| w.id() == id).ok_or("no such window on screen")?;
             let geo = self.space.element_geometry(window).ok_or("no such window on screen")?;
             // The output that shows most of it.
-            shot.output = self.space.outputs().filter_map(|o| Some((o, self.space.output_geometry(o)?.intersection(geo)?))).max_by_key(|(_, r)| r.size.w * r.size.h).map(|(o, _)| o.name());
+            shot.output = self.space.outputs().filter(|o| self.can_capture_display(o)).filter_map(|o| Some((o, self.space.output_geometry(o)?.intersection(geo)?))).max_by_key(|(_, r)| r.size.w * r.size.h).map(|(o, _)| o.name());
             if shot.output.is_none() {
                 return Err("the window is off screen".into());
             }
         } else if let Some(name) = &shot.output {
-            if !self.space.outputs().chain(self.mirrors.iter()).any(|o| &o.name() == name) {
-                return Err(format!("no output {name}"));
-            }
+            let output = self.space.outputs().chain(&self.mirrors).find(|o| &o.name() == name).ok_or_else(|| format!("no output {name}"))?;
             // (It draws no frame to take it from: the request would wait
             // until it's back on, and then show what it wasn't asked for.)
-            if self.displays_off.iter().any(|o| &o.name() == name) {
+            if !self.can_capture_display(output) {
                 return Err(format!("{name} is switched off"));
             }
         } else {
             let at = self.pointer.current_location();
-            shot.output = self.space.output_under(at).next().or_else(|| self.space.outputs().next()).map(|o| o.name());
+            let output = self.space.output_under(at).chain(self.space.outputs()).find(|o| self.can_capture_display(o)).ok_or("no display to capture")?;
+            shot.output = Some(output.name());
         }
         self.ipc.pending_screenshots.push(shot);
         Ok(())
@@ -193,7 +199,8 @@ impl<B: Backend + 'static> AnvilState<B> {
 impl IpcState {
     /// The display went away or was switched off. A later frame could
     /// belong to a different display with the same name.
-    pub fn refuse_shots_for(&mut self, name: &str) {
+    pub fn end_display_captures(&mut self, name: &str) {
+        self.recording.take_if(|r| r.output.as_deref() == Some(name));
         let (theirs, rest) = std::mem::take(&mut self.pending_screenshots).into_iter().partition(|s: &Shot| s.output.as_deref() == Some(name));
         self.pending_screenshots = rest;
         for shot in theirs {
@@ -223,12 +230,21 @@ impl IpcState {
 /// [`finish`] takes them and saves it.
 pub struct Pending<M> {
     shot: Shot,
+    scale: f64,
     readback: Result<crate::render::Readback<M>, String>,
     cursor: Option<CapturedCursor>,
 }
 
+#[cfg(feature = "udev")]
+impl<M> Pending<M> {
+    pub(crate) fn failed(self, ipc: &mut IpcState, why: &str) {
+        let message = self.readback.err().unwrap_or_else(|| why.to_owned());
+        save(ipc, self.shot, Err(message), self.scale, None);
+    }
+}
+
 /// Take `shot` with `output`'s renderer and hand it to a thread to save,
-/// waiting for the GPU (the DRM backend's).
+/// waiting for the GPU on the nested desktop.
 #[allow(clippy::too_many_arguments)]
 pub fn take<R, T>(
     ipc: &mut IpcState,
@@ -252,7 +268,7 @@ pub fn take<R, T>(
 }
 
 /// Draw `shot` with `output`'s renderer and ask for its pixels, without
-/// waiting for them (headless: [`finish`] once a fence says the GPU is
+/// waiting for them ([`finish`] once a fence says the GPU is
 /// done, so a shot doesn't hold app_server's loop). `overlays` are what the
 /// backend draws over the windows (the lock screen, the twitcher), for
 /// whole-screen shots.
@@ -278,6 +294,7 @@ where
     let source = if shot.window.is_none() && icon.is_some() { crate::render::mirror_source(output) } else { None };
     let scene = source.as_ref().unwrap_or(output);
     let scale = scene.current_scale().fractional_scale();
+    let output_scale = output.current_scale().fractional_scale();
     let area = space.output_geometry(scene).unwrap_or_default();
     // Fit and clip the pointer with the windows. Even at 1x it can
     // extend into a mirror's margins if the save worker adds it later.
@@ -288,7 +305,7 @@ where
         let corner = (pointer - area.loc.to_f64()).to_physical(scale) - hotspot;
         let size = (image.size.0 as i32, image.size.1 as i32);
         let Some(cursor) = crate::render::picture(renderer, corner, &buffer, size, None, Kind::Cursor) else {
-            return Pending { shot, readback: Err("could not draw the pointer".into()), cursor: None };
+            return Pending { shot, scale: output_scale, readback: Err("could not draw the pointer".into()), cursor: None };
         };
         overlays.insert(0, CustomRenderElements::Pointer(cursor.into()));
     }
@@ -305,7 +322,7 @@ where
         }
         r
     });
-    Pending { shot, readback, cursor }
+    Pending { shot, scale: output_scale, readback, cursor }
 }
 
 /// Take a started shot's pixels (at once if the GPU is done) and hand it
@@ -315,9 +332,9 @@ where
     R: ExportMem,
     R::Error: std::fmt::Display,
 {
-    let Pending { shot, readback, cursor } = pending;
+    let Pending { shot, scale, readback, cursor } = pending;
     let captured = readback.and_then(|r| crate::render::offscreen_finish(renderer, r)).map(|img| (img, cursor));
-    save(ipc, shot, captured, None);
+    save(ipc, shot, captured, scale, None);
 }
 
 /// Render one window, alone over transparency: its tab and border too
@@ -353,13 +370,13 @@ type Captured = (image::RgbaImage, Option<CapturedCursor>);
 /// Draw the pointer in, encode and write on a thread; answer when done.
 /// A picture already taken (headless's screen as it is), saved and
 /// answered as a screenshot is.
-pub fn save_taken(ipc: &mut IpcState, shot: Shot, img: Result<image::RgbaImage, String>, gains: Option<[f64; 3]>, hdr: bool) {
+pub fn save_taken(ipc: &mut IpcState, shot: Shot, img: Result<image::RgbaImage, String>, scale: f64, gains: Option<[f64; 3]>, hdr: bool) {
     // A headless output has no CRTC to apply the scan-out ramps. Only an
     // explicit picture of the display signal includes them.
-    save(ipc, shot, img.map(|i| (i, None)), gains.filter(|g| *g != [1.0; 3]).map(|g| (g, hdr)));
+    save(ipc, shot, img.map(|i| (i, None)), scale, gains.filter(|g| *g != [1.0; 3]).map(|g| (g, hdr)));
 }
 
-fn save(ipc: &mut IpcState, shot: Shot, captured: Result<Captured, String>, scanout: Option<([f64; 3], bool)>) {
+fn save(ipc: &mut IpcState, shot: Shot, captured: Result<Captured, String>, scale: f64, scanout: Option<([f64; 3], bool)>) {
     let (mut img, cursor) = match captured {
         Ok(c) => c,
         Err(message) => {
@@ -400,11 +417,11 @@ fn save(ipc: &mut IpcState, shot: Shot, captured: Result<Captured, String>, scan
                 part.push(".part");
                 let part = PathBuf::from(part);
                 match format {
-                    ImageFormat::Png => encoded_png(img).and_then(|bytes| publish(&part, &path, withdrawn, |file| file.write_all(&bytes))),
+                    ImageFormat::Png => encoded_png(img, scale).and_then(|bytes| publish(&part, &path, withdrawn, |file| file.write_all(&bytes))),
                     ImageFormat::Rgba => publish(&part, &path, withdrawn, |file| write_rgba(file, &img)),
                 }
             } else {
-                save_picture(&path, format, img)
+                save_picture(&path, format, img, scale)
             };
             if let Some(tx) = done {
                 let _ = tx.send((id, res));
@@ -537,7 +554,7 @@ mod tests {
             let start = |rig: &mut Rig, format| {
                 let shot = Shot { conn: Some(conn.clone()), format, ..Shot::screen(path.clone()) };
                 let image = image::RgbaImage::from_pixel(64, 48, image::Rgba([1, 2, 3, 255]));
-                save_taken(&mut rig.state.ipc, shot, Ok(image), None, false);
+                save_taken(&mut rig.state.ipc, shot, Ok(image), 2.0, None, false);
             };
             let mut answer = |rig: &mut Rig| -> Reply {
                 rig.until("the screenshot did not finish", |_| !answers.buffer().is_empty() || ready(answers.get_ref().as_raw_fd(), 0));
@@ -553,7 +570,10 @@ mod tests {
                 assert_eq!([answer(&mut rig), answer(&mut rig)], [Reply::Ok, Reply::Ok]);
                 let bytes = std::fs::read(&path).unwrap();
                 let pixels = match format {
-                    ImageFormat::Png => image::load_from_memory(&bytes).unwrap().into_rgba8().into_raw(),
+                    ImageFormat::Png => {
+                        assert_eq!(olo_xdg::png_size(std::io::Cursor::new(&bytes)).unwrap().per_metre, Some((7559, 7559)));
+                        image::load_from_memory(&bytes).unwrap().into_rgba8().into_raw()
+                    }
                     ImageFormat::Rgba => bytes[8..].to_vec(),
                 };
                 assert!(pixels == [1, 2, 3, 255].repeat(64 * 48));
@@ -648,7 +668,7 @@ mod tests {
             let mut answers = std::io::BufReader::new(peer);
             let start = |rig: &mut Rig, withdrawn: &Withdrawn| {
                 let shot = Shot { conn: Some(conn.clone()), withdrawn: Some(withdrawn.clone()), ..Shot::screen(path.clone()) };
-                save_taken(&mut rig.state.ipc, shot, Ok(image::RgbaImage::new(4, 4)), None, false);
+                save_taken(&mut rig.state.ipc, shot, Ok(image::RgbaImage::new(4, 4)), 1.5, None, false);
             };
             let mut answer = |rig: &mut Rig| -> Reply {
                 let deadline = Instant::now() + HANG_GUARD;
@@ -702,6 +722,7 @@ mod tests {
             assert_eq!(answer(&mut rig), Reply::Ok);
             assert_eq!(creations(), [staged, (ReadFlags::MOVED_TO, "desktop.png".to_owned())]);
             assert_eq!(image::image_dimensions(&path).unwrap(), (4, 4));
+            assert_eq!(olo_xdg::png_size(std::io::Cursor::new(std::fs::read(&path).unwrap())).unwrap().per_metre, Some((5669, 5669)));
             withdraw(&shot, &path);
             assert!(!part.exists() && !path.exists());
             assert!(creations().is_empty());

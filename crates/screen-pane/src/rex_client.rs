@@ -112,9 +112,13 @@ impl RexSockClient {
         rex_sock::validate_request(req)?;
         let deadline = Instant::now() + timeout;
         let stream = self.connect_io(deadline, cancelled).map_err(|e| format!("Rex screens service isn’t reachable: {e}"))?;
+        Self::exchange(&stream, req, deadline, cancelled)
+    }
+
+    fn exchange(stream: &UnixStream, req: &RexSockRequest, deadline: Instant, cancelled: Option<&AtomicBool>) -> Result<RexSockResponse, String> {
         let encoded = rex_sock::encode_bounded_json_line(req, MAX_REQUEST_LINE_BYTES, "RexSockRequest").map_err(|e| format!("invalid request: {e}"))?;
-        rex_sock::write_all_deadline(&stream, &encoded, deadline, None, cancelled).map_err(|e| format!("couldn’t talk to Rex: {e}"))?;
-        match rex_sock::read_line_deadline(&stream, MAX_RESPONSE_LINE_BYTES, deadline, None, cancelled).map_err(|e| format!("invalid answer from Rex: {e}"))? {
+        rex_sock::write_all_deadline(stream, &encoded, deadline, None, cancelled).map_err(|e| format!("couldn’t talk to Rex: {e}"))?;
+        match rex_sock::read_line_deadline(stream, MAX_RESPONSE_LINE_BYTES, deadline, None, cancelled).map_err(|e| format!("invalid answer from Rex: {e}"))? {
             Some((line, _tail)) => {
                 let resp: RexSockResponse = serde_json::from_slice(&line).map_err(|e| format!("invalid answer from Rex: {e}"))?;
                 rex_sock::validate_response(&resp).map_err(|e| format!("invalid answer from Rex: {e}"))?;
@@ -144,7 +148,7 @@ impl RexSockClient {
     /// Fetch cached `olo-rex-link screen --protocol` capabilities for `host`.
     pub fn protocol(&self, host: &str) -> Result<(u32, Vec<String>, Vec<String>), String> {
         match self.rpc(&RexSockRequest::Protocol { host: host.to_owned() }, HANDSHAKE_TIMEOUT)? {
-            RexSockResponse::Protocol { proto, commands, capabilities } => Ok((proto, commands, capabilities)),
+            RexSockResponse::Protocol { proto, commands, capabilities, .. } => Ok((proto, commands, capabilities)),
             RexSockResponse::Error { message } => Err(message),
             other => Err(format!("unexpected answer to protocol: {other:?}")),
         }
@@ -170,8 +174,48 @@ impl RexSockClient {
     /// Stop `name` on `host`, checking `expected_started` and/or
     /// `expected_last_used` under the host's lifecycle lock.
     pub fn stop_screen(&self, host: &str, name: &str, expected_started: Option<u64>, expected_last_used: Option<u64>) -> Result<(), String> {
-        let req = RexSockRequest::Stop { host: host.to_owned(), name: name.to_owned(), expected_started, expected_last_used };
-        expect_ok(self.rpc(&req, RPC_TIMEOUT)?)
+        self.stop_screen_if_current(host, name, expected_started, expected_last_used, None)
+    }
+
+    /// Check Stop against the same desktop that advertised the guard.
+    /// With an older desktop, compare the latest list before sending
+    /// its original request. A lost or refused Stop is never repeated.
+    pub fn stop_screen_if_current(&self, host: &str, name: &str, expected_started: Option<u64>, expected_last_used: Option<u64>, expected_pid: Option<i32>) -> Result<(), String> {
+        let mut stop = RexSockRequest::Stop { host: host.to_owned(), name: name.to_owned(), expected_started, expected_last_used, expected_pid };
+        let Some(pid) = expected_pid else { return expect_ok(self.rpc(&stop, RPC_TIMEOUT)?) };
+        rex_sock::validate_request(&stop)?;
+        let deadline = Instant::now() + RPC_TIMEOUT;
+        let mut desktop = None;
+        let mut ask = |req: &RexSockRequest, by| {
+            let socket = self.connect_io(by, None).map_err(|e| format!("Rex screens service isn’t reachable: {e}"))?;
+            let peer = rex_sock::peer_credentials(&socket).map_err(|e| e.to_string())?.pid;
+            if peer <= 0 || desktop.replace(peer).is_some_and(|previous| previous != peer) {
+                return Err("The screen or its connection changed. Try again.".to_owned());
+            }
+            Self::exchange(&socket, req, by, None)
+        };
+        let probe = (Instant::now() + HANDSHAKE_TIMEOUT).min(deadline);
+        match ask(&RexSockRequest::Protocol { host: host.to_owned() }, probe)? {
+            RexSockResponse::Protocol { stop_pid: true, .. } => {}
+            RexSockResponse::Protocol { .. } => {
+                let RexSockResponse::Snapshot { state } = ask(&RexSockRequest::List, probe)? else {
+                    return Err("The screen or its connection changed. Try again.".into());
+                };
+                if !state
+                    .hosts
+                    .iter()
+                    .any(|h| h.key == host && h.state.is_connected() && h.screens.iter().any(|s| s.name == name && s.is_running() && s.started == expected_started && s.pid == Some(pid)))
+                {
+                    return Err("The screen or its connection changed. Try again.".into());
+                }
+                if let RexSockRequest::Stop { expected_pid, .. } = &mut stop {
+                    *expected_pid = None;
+                }
+            }
+            RexSockResponse::Error { message } => return Err(message),
+            _ => return Err("Rex did not confirm how to stop the screen.".into()),
+        }
+        expect_ok(ask(&stop, deadline)?)
     }
 
     /// Clear history of stopped `name` on `host`, checking `expected_started`
@@ -188,9 +232,10 @@ impl RexSockClient {
         expect_ok(self.rpc(&req, RPC_TIMEOUT)?)
     }
 
-    /// Archive or unarchive `name` on `host`.
-    pub fn archive(&self, host: &str, name: &str, archived: bool) -> Result<(), String> {
-        let req = RexSockRequest::Archive { host: host.to_owned(), name: name.to_owned(), archived };
+    /// Archive or unarchive the saved screen the list identified.
+    pub fn archive_listed(&self, host: &str, name: &str, archived: bool, expected: Option<rex_sock::ArchiveTarget>) -> Result<(), String> {
+        let expected = expected.ok_or_else(|| "Update Olo on this computer and on the host to archive or unarchive a screen from here.".to_owned())?;
+        let req = RexSockRequest::ArchiveExpected { host: host.to_owned(), name: name.to_owned(), archived, expected };
         expect_ok(self.rpc(&req, RPC_TIMEOUT)?)
     }
 
@@ -317,11 +362,12 @@ pub struct RexSockOpener {
     /// bound to this opener so `open_live` never attaches to a replacement
     /// session under the same screen name (Final pass B.1 / Astra #5).
     expected_started: Option<u64>,
+    expected_pid: Option<i32>,
 }
 
 impl RexSockOpener {
     pub fn new(client: RexSockClient, host: impl Into<String>) -> Self {
-        RexSockOpener { client, host: host.into(), expected_started: None }
+        RexSockOpener { client, host: host.into(), expected_started: None, expected_pid: None }
     }
 
     /// Bind `open_live` to one running session's `started` timestamp so retries
@@ -331,10 +377,16 @@ impl RexSockOpener {
         self
     }
 
-    fn verify_expected_started(&self, name: &str, cancelled: &Arc<AtomicBool>) -> Result<(), String> {
-        let Some(expected) = self.expected_started else {
-            return Ok(());
-        };
+    /// Two launches can have the same start time to the second.
+    pub fn with_expected_pid(mut self, pid: Option<i32>) -> Self {
+        self.expected_pid = pid;
+        self
+    }
+
+    fn verify_expected_started(&self, name: &str, cancelled: &Arc<AtomicBool>) -> Result<Option<i32>, String> {
+        if self.expected_started.is_none() && self.expected_pid.is_none() {
+            return Ok(None);
+        }
         let state = self.client.list_with_cancel(Some(cancelled))?;
         let Some(host) = state.hosts.iter().find(|h| h.key == self.host) else {
             return Err(format!("{}Host “{}” is no longer available.", crate::stream::OPEN_LIVE_SCREEN_GONE_PREFIX, self.host));
@@ -342,11 +394,12 @@ impl RexSockOpener {
         if !host.state.is_connected() {
             return Err(format!("“{}” is disconnected.", host.label));
         }
-        let matches = host.screens.iter().find(|s| s.name == name).is_some_and(|s| s.is_running() && s.started == Some(expected));
-        if !matches {
+        let Some(screen) =
+            host.screens.iter().find(|s| s.name == name && s.is_running() && self.expected_started.is_none_or(|t| s.started == Some(t)) && self.expected_pid.is_none_or(|p| p > 0 && s.pid == Some(p)))
+        else {
             return Err(format!("{}Screen “{name}” was stopped or replaced.", crate::stream::OPEN_LIVE_SCREEN_GONE_PREFIX));
-        }
-        Ok(())
+        };
+        Ok(screen.pid)
     }
 }
 
@@ -355,9 +408,12 @@ impl StreamOpener for RexSockOpener {
         // B.1 (#5): verify running `(host, name, started)` before opening the
         // relay and again right after `Ready` so a replacement session under
         // the same name is rejected terminally as `ScreenGone`.
-        self.verify_expected_started(name, &cancelled)?;
+        let before = self.verify_expected_started(name, &cancelled)?;
         let live = self.client.open_relay(&RexSockRequest::Stream { host: self.host.clone(), name: name.to_owned() }, &cancelled)?;
-        if let Err(err) = self.verify_expected_started(name, &cancelled) {
+        let after = self
+            .verify_expected_started(name, &cancelled)
+            .and_then(|now| if before.is_some() && now != before { Err(format!("{}Screen “{name}” was stopped or replaced.", crate::stream::OPEN_LIVE_SCREEN_GONE_PREFIX)) } else { Ok(()) });
+        if let Err(err) = after {
             if let Some(cancel) = live.cancel {
                 cancel();
             }
@@ -409,7 +465,7 @@ impl StreamOpener for RexSockOpener {
                 // B.3 (#2–#4): strict guard parser rejects malformed/duplicate/unknown flags
                 // rather than silently mapping invalid values to `None`.
                 let (_, expected_started, expected_last_used) = crate::screens::parse_expected_flags_strict(&args[2..], false)?;
-                to_out(self.client.stop_screen(&self.host, name, expected_started, expected_last_used).map(|()| String::new()))
+                to_out(self.client.stop_screen_if_current(&self.host, name, expected_started, expected_last_used, self.expected_pid).map(|()| String::new()))
             }
             "rename" => {
                 let name = args.get(1).ok_or("rename requires screen name")?;
@@ -424,13 +480,9 @@ impl StreamOpener for RexSockOpener {
                 }
                 to_out(self.client.clear_history(&self.host, name, expected_started, expected_last_used).map(|()| String::new()))
             }
-            "archive" => {
-                let name = args.get(1).ok_or("archive requires screen name")?;
-                to_out(self.client.archive(&self.host, name, true).map(|()| String::new()))
-            }
-            "unarchive" => {
-                let name = args.get(1).ok_or("unarchive requires screen name")?;
-                to_out(self.client.archive(&self.host, name, false).map(|()| String::new()))
+            "archive" | "unarchive" => {
+                let (name, archived, expected) = rex_sock::ArchiveTarget::parse_command(args)?;
+                to_out(self.client.archive_listed(&self.host, name, archived, Some(expected)).map(|()| String::new()))
             }
             "delete" => {
                 let name = args.get(1).ok_or("delete requires screen name")?;
@@ -474,6 +526,7 @@ mod tests {
                         rex_sock::write_response(
                             &mut conn,
                             &RexSockResponse::Protocol {
+                                stop_pid: false,
                                 proto: 1,
                                 commands: vec!["stream".into(), "history-stream".into()],
                                 capabilities: vec!["control-ack".into(), "stop-expected".into(), "stop-expected-started".into()],
@@ -505,7 +558,7 @@ mod tests {
                         let mut drain = [0u8; 16];
                         assert_eq!(reader.read(&mut drain).unwrap(), 0, "dropping write half must deliver EOF");
                     }
-                    RexSockRequest::Stop { host, name, expected_started, expected_last_used } => {
+                    RexSockRequest::Stop { host, name, expected_started, expected_last_used, expected_pid: None } => {
                         assert_eq!((host.as_str(), name.as_str(), expected_started, expected_last_used), ("dev-box", "review", Some(12345), Some(99_000)));
                         rex_sock::write_response(&mut conn, &RexSockResponse::Ok).unwrap();
                     }
@@ -606,6 +659,65 @@ mod tests {
     }
 
     #[test]
+    fn stopping_a_screen_sends_its_pid_only_to_a_desktop_that_checks_it() {
+        use serde_json::{Value, json};
+        use std::io::BufRead as _;
+
+        for (modern, listed) in [(true, 41), (false, 41), (false, 42)] {
+            let dir = crate::test_dir::with_limit("stop-pid-", 107 - "/rex.sock".len());
+            let socket = dir.path().join("rex.sock");
+            let listener = UnixListener::bind(&socket).unwrap();
+            listener.set_nonblocking(true).unwrap();
+            let opener = RexSockOpener::new(RexSockClient::with_socket(socket), "work").with_expected_started(Some(10)).with_expected_pid(Some(41));
+            let child = std::thread::spawn(move || {
+                let args = ["stop", "qa", "--expected-started", "10", "--expected-last-used", "500"].map(str::to_owned);
+                opener.run_command(&args, Arc::new(AtomicBool::new(false))).is_ok_and(|reply| reply.success())
+            });
+            let deadline = Instant::now() + Duration::from_secs(10);
+            let mut stops = Vec::new();
+            while !child.is_finished() {
+                assert!(Instant::now() < deadline, "waiting for the private Rex request");
+                let (mut conn, _) = match listener.accept() {
+                    Ok(next) => next,
+                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(Duration::from_millis(5));
+                        continue;
+                    }
+                    Err(e) => panic!("{e}"),
+                };
+                conn.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+                let mut line = String::new();
+                BufReader::new(&conn).read_line(&mut line).unwrap();
+                let req: Value = serde_json::from_str(&line).unwrap();
+                let response = match req["op"].as_str().unwrap() {
+                    "protocol" => {
+                        // Even an older desktop can forward the newer helper's capabilities.
+                        let mut reply = json!({"kind":"protocol","proto":1,"capabilities":["stop-expected","stop-expected-pid"]});
+                        if modern {
+                            reply["stop_pid"] = json!(true);
+                        }
+                        reply
+                    }
+                    "list" => json!({"kind":"snapshot","state":{"version":1,"socket":"","hosts":[{"key":"work","label":"Work","state":"connected",
+                        "screens":[{"name":"qa","state":"running","started":10,"pid":listed}]}]}}),
+                    "stop" => {
+                        stops.push(req);
+                        json!({"kind":"ok"})
+                    }
+                    _ => panic!("unexpected Rex request"),
+                };
+                writeln!(conn, "{response}").unwrap();
+            }
+            assert_eq!(child.join().unwrap(), listed == 41);
+            let mut expected = json!({"op":"stop","host":"work","name":"qa","expected_started":10,"expected_last_used":500});
+            if modern {
+                expected["expected_pid"] = json!(41);
+            }
+            assert_eq!(stops, if listed == 41 { vec![expected] } else { Vec::new() });
+        }
+    }
+
+    #[test]
     fn final_pass_b1_b3_open_live_expected_started_and_strict_flags() {
         use crate::rex_sock::{HostScreenState, RexHost, RexHostConn, STATE_VERSION};
         let folder = crate::test_dir::with_limit("olo-rex-client-b1-b3-", 107 - "/rex-b1.sock".len());
@@ -642,6 +754,8 @@ mod tests {
                     pid: Some(42),
                     started: Some(started),
                     launch_token: None,
+                    local_history: None,
+                    archive_directory: None,
                     last_used: None,
                     actions: Some(0),
                     controlled: false,
@@ -659,8 +773,7 @@ mod tests {
             assert!(matches!(rex_sock::read_request(&mut r1).unwrap().unwrap(), RexSockRequest::List));
             rex_sock::write_response(&mut c1, &RexSockResponse::Snapshot { state: make_state(2000) }).unwrap();
 
-            // 2. Post-Ready race: pre-open List sees started=1000, Stream opens Ready,
-            //    post-Ready List sees replacement started=2000 -> opener cancels relay!
+            // The screen restarted after List, within the same second.
             let (mut c2, _) = listener.accept().unwrap();
             let mut r2 = BufReader::new(c2.try_clone().unwrap());
             assert!(matches!(rex_sock::read_request(&mut r2).unwrap().unwrap(), RexSockRequest::List));
@@ -674,7 +787,9 @@ mod tests {
             let (mut c4, _) = listener.accept().unwrap();
             let mut r4 = BufReader::new(c4.try_clone().unwrap());
             assert!(matches!(rex_sock::read_request(&mut r4).unwrap().unwrap(), RexSockRequest::List));
-            rex_sock::write_response(&mut c4, &RexSockResponse::Snapshot { state: make_state(2000) }).unwrap();
+            let mut replacement = make_state(1000);
+            replacement.hosts[0].screens[0].pid = Some(43);
+            rex_sock::write_response(&mut c4, &RexSockResponse::Snapshot { state: replacement }).unwrap();
 
             // Stream c3 must receive immediate EOF because opener cancelled it on mismatch.
             let mut buf = [0u8; 8];
@@ -769,6 +884,8 @@ mod tests {
                 pid: Some(42),
                 started,
                 launch_token: None,
+                local_history: None,
+                archive_directory: None,
                 last_used: None,
                 actions: None,
                 controlled: false,
@@ -835,8 +952,22 @@ mod tests {
         };
         let host = std::env::var("OLO_TEST_EXPORT_HOST").expect("OLO_TEST_EXPORT_HOST");
         let name = std::env::var("OLO_TEST_EXPORT_NAME").expect("OLO_TEST_EXPORT_NAME");
-        let out = PathBuf::from(std::env::var("OLO_TEST_EXPORT_OUT").expect("OLO_TEST_EXPORT_OUT"));
-        let client = RexSockClient::new();
+        use std::os::unix::fs::MetadataExt as _;
+        let path = |key: &str| PathBuf::from(std::env::var_os(key).unwrap_or_else(|| panic!("set {key} to a private test path")));
+        let root = path("OLO_TEST_ROOT");
+        assert!(root.starts_with("/var/tmp") && root != std::path::Path::new("/var/tmp"));
+        assert_eq!(root.canonicalize().unwrap(), root);
+        let metadata = root.metadata().unwrap();
+        // SAFETY: geteuid has no preconditions.
+        assert!(metadata.is_dir() && metadata.uid() == unsafe { libc::geteuid() } && metadata.mode() & 0o077 == 0, "OLO_TEST_ROOT needs a private folder");
+        let socket = path("OLO_REX_SCREENS_SOCKET");
+        let out = path("OLO_TEST_EXPORT_OUT");
+        for file in [&socket, &out] {
+            assert!(file.starts_with(&root) && file.parent().unwrap().canonicalize().unwrap().starts_with(&root), "{} must be inside OLO_TEST_ROOT", file.display());
+        }
+        assert_eq!(socket.canonicalize().unwrap(), socket);
+        assert!(out.symlink_metadata().is_err_and(|error| error.kind() == io::ErrorKind::NotFound), "choose a fresh export path");
+        let client = RexSockClient::with_socket(socket);
         let opener = Arc::new(RexSockOpener::new(client, &host));
         let info = ScreenInfo {
             id: ScreenId::host(&host, &host, &name),

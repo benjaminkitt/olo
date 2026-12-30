@@ -145,7 +145,7 @@ fn today(book: &Book, now: &Zoned, count: usize, h24: bool) -> Glance {
     };
     let head = if detail.is_empty() { title.clone() } else { olo_kit::tr!("{} ({})", title, detail) };
     let tip = olo_kit::tr!("To-Do: {}: {}.", head, said.join("; "));
-    Glance { icon: Some("todo".into()), value: String::new(), title, detail, note: None, body: Some(Body::Lines { lines }), tip, plain: true, open: vec!["--show".to_owned(), due[0].todo.uid.clone()] }
+    Glance { icon: Some("todo".into()), value: String::new(), title, detail, note: None, body: Some(Body::Lines { lines }), tip, plain: true, open: crate::show_args(&due[0].todo.uid, &due[0].list) }
 }
 
 /// Upcoming at `now`: what's due after today, the soonest first.
@@ -180,7 +180,7 @@ fn upcoming(book: &Book, now: &Zoned, count: usize) -> Glance {
         body: Some(Body::Lines { lines }),
         tip,
         plain: true,
-        open: vec!["--show".to_owned(), later[0].todo.uid.clone()],
+        open: crate::show_args(&later[0].todo.uid, &later[0].list),
     }
 }
 
@@ -231,7 +231,7 @@ mod tests {
         assert_eq!((g.title.as_str(), g.detail.as_str()), ("2 due today", "1 overdue"));
         let Some(Body::Lines { lines }) = &g.body else { panic!("no lines") };
         assert_eq!(lines.iter().map(|l| (l.label.as_str(), l.text.as_str())).collect::<Vec<_>>(), [("Wed", "Fix the gate"), ("Today", "Bins"), ("3 PM", "Call Ann")]);
-        assert_eq!(g.open, ["--show", "a"]);
+        assert_eq!(g.open, ["--show", "a", "--list", "home"]);
         // Once 3 PM passes, the call is overdue (its mark red); at
         // midnight, what was today's is yesterday's.
         assert_eq!(t.entries.len(), 3);
@@ -241,6 +241,7 @@ mod tests {
         let up = timeline(&asked(2, "upcoming"), &book(), &now, false);
         let g = &up.entries[0].glance;
         assert_eq!(g.title, "2 coming up");
+        assert_eq!(g.open, ["--show", "d", "--list", "home"]);
         let Some(Body::Lines { lines }) = &g.body else { panic!("no lines") };
         assert_eq!(lines.iter().map(|l| (l.label.as_str(), l.text.as_str())).collect::<Vec<_>>(), [("Sat", "Paint"), ("Nov 30", "Dentist")]);
     }

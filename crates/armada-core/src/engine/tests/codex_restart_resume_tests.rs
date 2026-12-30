@@ -24,10 +24,17 @@ if "--version" in sys.argv:
     sys.exit(0)
 
 work = Path.cwd()
+
+# The test reads each marker as soon as its name appears.
+def write_atomic(path, text):
+    tmp = path.with_name(f".{path.name}.tmp.{os.getpid()}")
+    tmp.write_text(text)
+    os.replace(tmp, path)
+
 run_file = work / "run-count"
 run_num = int(run_file.read_text()) + 1 if run_file.exists() else 1
-run_file.write_text(str(run_num))
-(work / f"argv-{run_num}.json").write_text(json.dumps({"argv": sys.argv[1:]}))
+write_atomic(run_file, str(run_num))
+write_atomic(work / f"argv-{run_num}.json", json.dumps({"argv": sys.argv[1:]}))
 
 resuming = "resume" in sys.argv
 cid = None
@@ -56,7 +63,7 @@ def write_rollout(obj):
 def on_term(_signum, _frame):
     if open_turn is not None:
         write_rollout({"type": "event_msg", "payload": {"type": "turn_aborted", "turn_id": open_turn}})
-        (work / f"aborted-{run_num}").write_text(open_turn)
+        write_atomic(work / f"aborted-{run_num}", open_turn)
     sys.exit(0)
 
 signal.signal(signal.SIGTERM, on_term)
@@ -119,7 +126,7 @@ while True:
         sys.exit(0)
     if b"\x03" in chunk and open_turn is not None:
         write_rollout({"type": "event_msg", "payload": {"type": "turn_aborted", "turn_id": open_turn}})
-        (work / f"aborted-{run_num}").write_text(open_turn)
+        write_atomic(work / f"aborted-{run_num}", open_turn)
         open_turn = None
         show("interrupted")
         continue
@@ -135,7 +142,7 @@ while True:
     if not cleaned:
         continue
     sub_count += 1
-    (work / f"submitted-{run_num}-{sub_count}.txt").write_text(cleaned)
+    write_atomic(work / f"submitted-{run_num}-{sub_count}.txt", cleaned)
     turn_seq += 1
     open_turn = f"t-{run_num}-{turn_seq}"
     write_rollout({"type": "event_msg", "payload": {"type": "user_message", "message": cleaned}})
@@ -388,7 +395,8 @@ fn starting_codex_with_pending_return_gets_continuation_and_unsent_draft_is_put_
             supervised: false,
             rules: false,
         };
-        let adopted = deliver::Typed::adopt(draft, 0, rig.eng.clock_at());
+        let session = rig.eng.ptys.get("site", "coder").unwrap();
+        let adopted = deliver::Typed::adopt(draft, &session, rig.eng.clock_at());
         rig.eng.with_run(&("site".into(), "coder".into()), |m| m.typed = Some(adopted));
         assert!(rig.eng.with_run(&("site".into(), "coder".into()), |m| m.typed.is_some()));
 
@@ -548,8 +556,17 @@ fn rolling_restart_rechecks_working_under_run_hold_and_defers() {
 /// once, 2026-12-18 review.)
 #[test]
 fn a_sign_in_restarts_its_agents_once_for_whoever_started_it() {
+    use std::io::{BufRead as _, Write as _};
     use std::os::unix::fs::OpenOptionsExt as _;
-    let rig = RestartRig::new();
+    use std::os::unix::net::{UnixListener, UnixStream};
+    let dir = short_test_dir("signin");
+    let (state, home, run) = (dir.join("state"), dir.join("home"), dir.join("run"));
+    std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700).create(&run).unwrap();
+    let socket = dir.join("pool.sock");
+    let temp = crate::temp::AccountTemp::find(&home, &state, None);
+    let eng = ArmadaEngine::open_with(state, dir.join("daemon.sock"), home, "sam".into(), run.clone(), run.join("olo-armada"), temp, crate::pool::PoolAt::Named(socket.clone())).unwrap();
+    let (work, codex) = (dir.join("work"), dir.join("codex-home"));
+    let rig = RestartRig::in_folder(eng, Some(dir), work, codex);
     std::fs::write(rig.work.join("init-1"), "working").unwrap();
     rig.start_coder(rig.manifest());
     let state = || rig.eng.db.get_agent("site", "coder").unwrap().state;
@@ -586,6 +603,7 @@ fn a_sign_in_restarts_its_agents_once_for_whoever_started_it() {
         let reply = ask(&rig.eng, &person("bo"), asked);
         let Some(ResponseData::AgyLoginSession(sess)) = reply.data else { panic!("{reply:?}") };
         assert_eq!(sess.state, AgyLoginState::Completed, "{sess:?}");
+        assert_eq!(sess.restarting_agents, Some(1), "the busy coder's restart was deferred");
     }
     assert_eq!((deferred(), put_down_to().as_deref()), (1, Some("ana")), "asking again restarted the agents again, or for someone else");
 
@@ -600,6 +618,53 @@ fn a_sign_in_restarts_its_agents_once_for_whoever_started_it() {
     std::io::Write::write_all(&mut opened.expect("the stand-in had ended"), b"go\n").unwrap();
     until("the later sign-in deferred one more restart", HANG_GUARD_SECS, &|| deferred() == 2);
     assert_eq!(put_down_to().as_deref(), Some("cy"));
+
+    // The same busy agent stays on Token Manager when it serves Codex.
+    // This sign-in must leave the earlier, already deferred restart alone.
+    let listener = UnixListener::bind(&socket).unwrap();
+    let switches = socket.with_file_name("pool-clients.json");
+    let recorded = switches.clone();
+    let (looking, looked) = std::sync::mpsc::channel();
+    let (proceed, resumed) = std::sync::mpsc::channel();
+    let peer = std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let mut request = String::new();
+            if std::io::BufReader::new(&stream).read_line(&mut request).unwrap() == 0 {
+                break;
+            }
+            let enabled = recorded.exists();
+            if !enabled {
+                looking.send(()).unwrap();
+                resumed.recv_timeout(Duration::from_secs(10)).expect("the sign-in held a lock during the provider lookup");
+            }
+            let _ = writeln!(stream, "{}", serde_json::json!({"off":false, "clients":[["codex", enabled]]}));
+        }
+    });
+    sign_in("fake-codex-on-token-manager", &format!("exec 3<>{}\necho https://auth.openai.com/device\nread -r x <&3\n", shell_quote(&gate.to_string_lossy())));
+    let approve = |who| {
+        let session = start(who);
+        assert_eq!(session.state, AgyLoginState::AwaitingCode, "{session:?}");
+        std::fs::OpenOptions::new().write(true).custom_flags(libc::O_NONBLOCK).open(&gate).unwrap().write_all(b"go\n").unwrap();
+        looked.recv_timeout(Duration::from_secs(HANG_GUARD_SECS)).unwrap();
+        let waiting = rig.eng.agy_auth.poll_login(&session.login_id).unwrap();
+        assert_ne!(waiting.state, AgyLoginState::Completed);
+        assert_eq!(waiting.restarting_agents, None);
+        session
+    };
+    let cancelled = approve("cam");
+    assert_eq!(rig.eng.agy_auth.cancel_login(&cancelled.login_id).unwrap().state, AgyLoginState::Cancelled);
+    proceed.send(()).unwrap();
+    let pooled = approve("dan");
+    // The delayed view still says Off. The current client settings now say On.
+    std::fs::write(&switches, br#"{"accounts_required":false}"#).unwrap();
+    proceed.send(()).unwrap();
+    let latest = || rig.eng.agy_auth.poll_login(&pooled.login_id).unwrap();
+    until("the direct account was installed", HANG_GUARD_SECS, &|| latest().state == AgyLoginState::Completed);
+    drop(UnixStream::connect(&socket).unwrap());
+    peer.join().unwrap();
+    assert_eq!(latest().restarting_agents, Some(0));
+    assert_eq!((state(), deferred(), put_down_to().as_deref()), (AgentState::Working, 2, Some("cy")));
     let stop = Request::AgentStop { tree_id: "site".into(), handle: "coder".into(), tree_subtree: false };
     assert!(ask(&rig.eng, &CallerContext::operator(), stop).ok);
 }

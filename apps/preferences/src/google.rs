@@ -736,7 +736,7 @@ fn say(items: &mut Vec<Element>, doing: &Doing) {
     match doing {
         Doing::Nothing | Doing::Arrived | Doing::MissingClient(_) => {}
         Doing::Busy(what) | Doing::Said(what) | Doing::Agent { said: what, .. } => items.push(StringView::new(what.clone()).wrap(true).into_element()),
-        Doing::Failed(why) => items.push(StringView::new(why.clone()).wrap(true).color(olo_kit::style::c(olo_kit::theme::palette().failure)).into_element()),
+        Doing::Failed(why) => items.push(StringView::new(why.clone()).wrap(true).color(crate::form::problem_ink()).into_element()),
     }
 }
 

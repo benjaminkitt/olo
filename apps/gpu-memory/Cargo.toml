@@ -12,3 +12,7 @@ path = "src/main.rs"
 [dependencies]
 olo-crash.workspace = true
 olo-kmod.workspace = true
+
+[dev-dependencies]
+libc = "0.2"
+tempfile = "3"

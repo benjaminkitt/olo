@@ -169,10 +169,14 @@ fn trashed_here() -> Vec<String> {
 /// own too. (The Trash on the disk the test's files are on: nothing is moved to it from
 /// another. The runtime folder where a socket's path fits.)
 fn alone(test: &str) -> bool {
+    alone_in("en", test)
+}
+
+fn alone_in(language: &str, test: &str) -> bool {
     // Keep the promise socket under the builder's TMPDIR even with a 50-byte path.
     let run = TestDir::make("p.", "ops.", 107 - "/olo-promise/4194304-0123456789abcdef.sock".len(), None);
     let data = TestDir::new("ops-data");
-    crate::projects::test_host::alone_with("en", &format!("home_ops::tests::{test}"), |child| {
+    crate::projects::test_host::alone_with(language, &format!("home_ops::tests::{test}"), |child| {
         child.env("XDG_RUNTIME_DIR", &*run).env("XDG_DATA_HOME", &*data);
     })
 }
@@ -796,6 +800,35 @@ fn a_move_that_replaced_a_file_is_undone_and_done_again() {
     window.close();
 }
 
+#[test]
+fn a_file_conflict_gets_the_keyboard_and_escape_leaves_both_files_alone() {
+    if !alone("a_file_conflict_gets_the_keyboard_and_escape_leaves_both_files_alone") {
+        return;
+    }
+    let _lint = olo_kit::lint::Lint::new();
+    let dir = TestDir::new("ops");
+    let host = Host::quiet(&dir);
+    host.put("note.txt", "new");
+    host.put("to/note.txt", "original");
+    let id = "ops-keys";
+    let (window, win) = file_manager(id, &host, "note.txt");
+    for (kind, title) in [(JobKind::Copy, "Copy Name Conflicts"), (JobKind::Move, "Move Name Conflicts")] {
+        job(&window, win, kind, &[armada_path(id, "~/note.txt")], Some(armada_path(id, "~/to")));
+        question(&window, title);
+        let parent = ask(&window, |_, cx| cx.asked_forward());
+        let alert = olo_kit::ask_windows(HANG_GUARD, move |cx| cx.window_title().starts_with(title).then(|| cx.asked_forward()));
+        assert_eq!(alert.len(), 1);
+        assert!(alert[0] > parent, "{title} lost the keyboard to its parent");
+        let key = olo_kit::ask_windows(HANG_GUARD, move |cx| cx.window_title().starts_with(title).then(|| cx.headless_key("escape")));
+        key.into_iter().next().unwrap().recv_timeout(HANG_GUARD).unwrap();
+        olo_kit::lint::until_drawn(&window, "Escape to stop the transfer", |app, _| app.home_ops.is_empty());
+        assert_eq!(host.read("note.txt").as_deref(), Some("new"));
+        assert_eq!(host.read("to/note.txt").as_deref(), Some("original"));
+        assert_eq!(names(&host.home.join("to")), ["note.txt"]);
+    }
+    window.close();
+}
+
 /// Undo asked while another change runs, then stopped before its turn: the step is still
 /// there to undo. (Fault: it left the history as it was asked, so nothing could take the
 /// change back.)
@@ -1084,6 +1117,70 @@ fn empty_trash_says_why_what_the_host_cannot_look_at_stays() {
     drop(restore);
     assert!(asked.iter().any(|n| n.name.as_deref() == Some("The item in it is deleted for good.")), "{asked:?}");
     assert_eq!((said.as_deref(), host.trashed()), (Some("“note” couldn’t be removed: Permission denied (os error 13)."), vec!["note".to_owned()]));
+}
+
+#[test]
+fn empty_trash_translates_the_reason_but_keeps_the_host_name_and_unknown_errors() {
+    if !alone_in("de", "empty_trash_translates_the_reason_but_keeps_the_host_name_and_unknown_errors") {
+        return;
+    }
+    let _lint = olo_kit::lint::Lint::new();
+    assert_eq!(olo_kit::words::current().code, "de");
+    let quoted = "Pat's ” couldn’t be removed: notes";
+    let os = "Input/output error (os error 5)";
+    let custom = "host's own message (os error 123456)";
+    let mut mismatches = Vec::new();
+    for (id, name, reason, errno, translated) in [
+        ("ops-io", quoted, os, Some(5), Some("Ein-/Ausgabefehler (5)")),
+        ("ops-old", "old.txt", os, None, Some(os)),
+        ("ops-other", "new.txt", custom, Some(123456), Some(custom)),
+        ("ops-unknown-quoted", quoted, custom, Some(123456), Some(custom)),
+        ("ops-old-quoted", quoted, os, None, None),
+    ] {
+        let dir = TestDir::new("ops");
+        let host = Host::start(
+            &dir,
+            Arc::new(move |from_app, bytes| {
+                if !from_app
+                    && let Ok(mut msg) = serde_json::from_slice::<serde_json::Value>(bytes)
+                    && msg["said"] == "done"
+                    && msg["removed"] == 1
+                {
+                    msg["stopped"] = serde_json::json!({"code": "failed", "words": format!("“{name}” couldn’t be removed: {reason}.")});
+                    if let Some(errno) = errno {
+                        msg["stopped"]["removal"] = serde_json::json!({"name": name, "errno": errno});
+                    }
+                    *bytes = serde_json::to_vec(&msg).unwrap();
+                    bytes.push(b'\n');
+                }
+                true
+            }),
+        );
+        host.put("shown", "");
+        host.put(".local/share/Trash/files/removed", "one disposable file");
+        std::fs::create_dir(host.home.join(".local/share/Trash/info")).unwrap();
+        let (window, _) = file_manager(id, &host, "shown");
+        let before = olo_kit::window_count();
+        ask(&window, |app, cx| app.command("files:empty-trash", cx));
+        olo_kit::lint::until_drawn(&window, "the Empty Trash alert", move |app, _| olo_kit::window_count() > before || app.toast.is_some());
+        let titles = olo_kit::ask_windows(HANG_GUARD, |cx| Some(cx.window_title().to_string()));
+        let title = "Papierkorb auf";
+        assert!(titles.iter().any(|s| s.starts_with(title)), "{id} had {titles:?}, {:?}", ask(&window, |app, _| app.toast.clone().map(|(t, _)| t)));
+        let asked = question(&window, title);
+        press(title, &asked, "Papierkorb leeren");
+        olo_kit::lint::until_drawn(&window, "the host’s removal error", |app, _| app.toast.is_some());
+        settle(&window, Choice::Stop);
+        let text = ask(&window, |app, _| app.toast.clone().unwrap().0);
+        window.close();
+        let expected = match translated {
+            Some(detail) => format!("„{name}“ konnte nicht entfernt werden: {detail}."),
+            None => format!("“{name}” couldn’t be removed: {reason}."),
+        };
+        if text != expected {
+            mismatches.push((id, text, expected));
+        }
+    }
+    assert!(mismatches.is_empty(), "{mismatches:?}");
 }
 
 const TRASH_COUNT: usize = 18;

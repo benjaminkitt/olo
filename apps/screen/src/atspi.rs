@@ -14,6 +14,10 @@ use olo_kit::commands::{FieldLabel, UiNode, WindowTree};
 use olo_screen_fill_wire::Refusal;
 use zbus::{blocking::Connection, zvariant::OwnedObjectPath};
 
+mod focus;
+#[cfg(test)]
+mod menu_tests;
+
 const ACCESSIBLE: &str = "org.a11y.atspi.Accessible";
 const COMPONENT: &str = "org.a11y.atspi.Component";
 const TEXT: &str = "org.a11y.atspi.Text";
@@ -125,6 +129,14 @@ fn title_case(name: &str) -> String {
 /// The program `pid`'s windows (its AT-SPI frames, dialogs and windows),
 /// each a tree; None if it isn't on the accessibility bus.
 pub fn trees(pid: u32) -> Option<Vec<WindowTree>> {
+    read_trees(pid, false)
+}
+
+pub fn focused_trees(pid: u32) -> Option<Vec<WindowTree>> {
+    read_trees(pid, true)
+}
+
+fn read_trees(pid: u32, focus_only: bool) -> Option<Vec<WindowTree>> {
     let c = a11y_bus()?;
     let frames = frames(&c, pid)?;
     let mut out = Vec::new();
@@ -137,7 +149,11 @@ pub fn trees(pid: u32) -> Option<Vec<WindowTree>> {
         // (Places are from the window's geometry, its content to Olo.)
         let (_, _, w, h): (i32, i32, i32, i32) = call(&c, &frame, COMPONENT, "GetExtents", &(1u32,)).unwrap_or_default();
         let mut tree = WindowTree { title, width: w.max(0) as u32, height: h.max(0) as u32, active: has(&states, state::ACTIVE), ..Default::default() };
-        walk(&c, &frame, None, None, 0, &mut tree.nodes);
+        if focus_only {
+            focus::read(&c, &frame, &states, &mut tree.nodes);
+        } else {
+            walk(&c, &frame, None, None, 0, &mut tree.nodes);
+        }
         out.push(tree);
     }
     Some(out)
@@ -234,16 +250,46 @@ fn a_guarded_fill_requires_one_showing_frame_with_the_window_title() {
     assert_eq!(find(&hidden_match), Err(Refusal::WindowUnidentified));
 }
 
+/// A single labeled-by target on the same AT-SPI connection.
+fn label_for<'a>(node: &Ref, relations: &'a [(u32, Vec<Ref>)]) -> Option<&'a Ref> {
+    const LABELLED_BY: u32 = 2;
+    let mut labels = relations.iter().filter(|(kind, _)| *kind == LABELLED_BY).flat_map(|(_, refs)| refs);
+    let label = labels.next()?;
+    (labels.next().is_none() && label.0 == node.0).then_some(label)
+}
+
+/// GTK 4.22 can omit a menu item's name when its label has the
+/// presentation role. The label still exposes its text.
+fn menu_label(c: &Connection, item: &Ref) -> Option<String> {
+    let relations: Vec<(u32, Vec<Ref>)> = call(c, item, ACCESSIBLE, "GetRelationSet", &())?;
+    let label = label_for(item, &relations)?;
+    if label == item || !label.0.starts_with(':') {
+        return None;
+    }
+    let kind: String = call(c, label, ACCESSIBLE, "GetRoleName", &())?;
+    if !matches!(kind.as_str(), "label" | "presentation") {
+        return None;
+    }
+    let states: Vec<u32> = call(c, label, ACCESSIBLE, "GetState", &())?;
+    if !has(&states, state::SHOWING) || has(&states, state::EDITABLE) {
+        return None;
+    }
+    let count: i32 = property(c, label, TEXT, "CharacterCount")?;
+    if !(1..=4096).contains(&count) {
+        return None;
+    }
+    let text: String = call(c, label, TEXT, "GetText", &(0i32, count))?;
+    (text.chars().take(count as usize + 1).count() == count as usize && !text.trim().is_empty()).then_some(text)
+}
+
 /// Chrome can name a field after an SVG's title inside its label. The
 /// screen tree uses the label's own text and skips the icon. Only read
 /// static text from a wrapping label on the same connection. A failed
 /// read stops the probe. A label with only an icon has empty text.
 fn wrapping_label(c: &Connection, node: &Ref, left: &mut usize) -> Option<Option<String>> {
-    const LABELLED_BY: u32 = 2;
     let relations: Vec<(u32, Vec<Ref>)> = call(c, node, ACCESSIBLE, "GetRelationSet", &())?;
-    let mut labels = relations.iter().filter(|(kind, _)| *kind == LABELLED_BY).flat_map(|(_, refs)| refs);
-    let Some(label) = labels.next() else { return Some(None) };
-    if labels.next().is_some() || label.0 != node.0 || call::<String>(c, label, ACCESSIBLE, "GetRoleName", &())? != "label" {
+    let Some(label) = label_for(node, &relations) else { return Some(None) };
+    if call::<String>(c, label, ACCESSIBLE, "GetRoleName", &())? != "label" {
         return Some(None);
     }
     let children: Vec<Ref> = call(c, label, ACCESSIBLE, "GetChildren", &())?;
@@ -363,45 +409,58 @@ fn walk(c: &Connection, r: &Ref, parent: Option<u64>, named: Option<&str>, depth
     if depth > 0 && !has(&states, state::SHOWING) {
         return;
     }
+    let name;
+    let (me, named) = if let Some(mut node) = read_node(c, r, named, depth == 0, &states) {
+        let id = nodes.len() as u64 + 1;
+        node.id = id;
+        node.parent = parent;
+        name = node.name.clone();
+        nodes.push(node);
+        (Some(id), name.as_deref())
+    } else {
+        (parent, named)
+    };
+    for child in children(c, r) {
+        walk(c, &child, me, named, depth + 1, nodes);
+    }
+}
+
+/// Full trees and focus replies use identical roles, geometry and
+/// value handling, including the mask on password fields.
+fn read_node(c: &Connection, r: &Ref, named: Option<&str>, root: bool, states: &[u32]) -> Option<UiNode> {
     let role_name: String = call(c, r, ACCESSIBLE, "GetRoleName", &()).unwrap_or_default();
     let (role, clicks) = role(&role_name);
     let (x, y, w, h): (i32, i32, i32, i32) = call(c, r, COMPONENT, "GetExtents", &(1u32,)).unwrap_or((0, 0, 0, 0));
-    let name: Option<String> = property::<String>(c, r, ACCESSIBLE, "Name").filter(|n| !n.is_empty());
+    let mut name = property::<String>(c, r, ACCESSIBLE, "Name").filter(|n| !n.is_empty());
+    if name.is_none()
+        && matches!(role_name.as_str(), "menu item" | "menu item radio" | "menu item check box" | "radio menu item" | "check menu item")
+        && has(states, state::SHOWING)
+        && !has(states, state::EDITABLE)
+    {
+        name = menu_label(c, r);
+    }
     let value = value_of(c, r, &role);
-    let id = nodes.len() as u64 + 1;
-    let checkable = has(&states, state::CHECKABLE) || matches!(role.as_str(), "CheckBox" | "RadioButton" | "ToggleButton");
+    let checkable = has(states, state::CHECKABLE) || matches!(role.as_str(), "CheckBox" | "RadioButton" | "ToggleButton");
     // Containers say nothing to an agent (their children do), nor does
     // what has no size, nor a label saying its button's name again.
     let container = matches!(role.as_str(), "Panel" | "Filler" | "Unknown" | "Section" | "Grouping" | "ScrollPane" | "Viewport" | "Generic");
     let repeat = role == "Label" && name.is_some() && name.as_deref() == named;
-    let keep = depth == 0 || ((name.is_some() || value.is_some() || clicks || !container) && w > 0 && h > 0 && !repeat);
-    let my_name = if keep { name.clone() } else { None };
-    let me = if keep {
-        nodes.push(UiNode {
-            id,
-            parent,
-            role,
-            name,
-            value,
-            x: x as f32,
-            y: y as f32,
-            width: w.max(0) as f32,
-            height: h.max(0) as f32,
-            enabled: has(&states, state::ENABLED) || has(&states, state::SENSITIVE),
-            clickable: clicks,
-            focused: has(&states, state::FOCUSED),
-            checked: checkable.then(|| has(&states, state::CHECKED)),
-            selected: has(&states, state::SELECTABLE).then(|| has(&states, state::SELECTED)),
-            ..Default::default()
-        });
-        Some(id)
-    } else {
-        parent
-    };
-    let named = if keep { my_name.as_deref() } else { named };
-    for child in children(c, r) {
-        walk(c, &child, me, named, depth + 1, nodes);
-    }
+    let keep = root || ((name.is_some() || value.is_some() || clicks || !container) && w > 0 && h > 0 && !repeat);
+    keep.then_some(UiNode {
+        role,
+        name,
+        value,
+        x: x as f32,
+        y: y as f32,
+        width: w.max(0) as f32,
+        height: h.max(0) as f32,
+        enabled: has(states, state::ENABLED) || has(states, state::SENSITIVE),
+        clickable: clicks,
+        focused: has(states, state::FOCUSED),
+        checked: checkable.then(|| has(states, state::CHECKED)),
+        selected: has(states, state::SELECTABLE).then(|| has(states, state::SELECTED)),
+        ..Default::default()
+    })
 }
 
 /// A field's text, a slider's or spin button's number.

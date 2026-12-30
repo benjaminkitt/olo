@@ -20,7 +20,7 @@
 //! whose sender has left).
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
 };
 
@@ -250,13 +250,17 @@ impl Downloads {
     fn show_going(&mut self, list: &[Download]) {
         // One no longer told of, with no word of its end (taken out of
         // Chrome's list): its note goes with it.
-        let gone: Vec<u64> = self.going.keys().copied().filter(|id| !list.iter().any(|d| d.id == *id)).collect();
-        for id in gone {
-            if let Some(was) = self.going.remove(&id)
-                && self.shown.lock().unwrap_or_else(|e| e.into_inner()).remove(&was.note).is_some()
-            {
-                self.notes.close(was.note);
-            }
+        if !self.going.is_empty() {
+            let active: HashSet<_> = list.iter().map(|d| d.id).collect();
+            self.going.retain(|id, was| {
+                if active.contains(id) {
+                    return true;
+                }
+                if self.shown.lock().unwrap_or_else(|e| e.into_inner()).remove(&was.note).is_some() {
+                    self.notes.close(was.note);
+                }
+                false
+            });
         }
         for d in list {
             let note = going_note(d);
@@ -455,6 +459,35 @@ mod tests {
         assert_eq!(progress(&[d(1, 25, Some(100)), d(2, 50, Some(100))]), Some(0.375));
         // One of unknown size: no bar, just the count.
         assert_eq!(progress(&[d(1, 25, Some(100)), d(2, 50, None)]), None);
+    }
+
+    /// All the files can have the same name. Cancel must follow Chrome's
+    /// download ID through reordering, updates and removal from the list.
+    #[test]
+    fn progress_notes_keep_their_cancel_targets_across_refreshes() {
+        let mut downloads = Downloads::unconnected(SLACK);
+        let shown = downloads.shown.clone();
+        let cancel_targets = || {
+            shown
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .iter()
+                .map(|(&note, about)| {
+                    let About::Going(id) = about else { panic!("no Cancel for {note:?}") };
+                    (*id, note)
+                })
+                .collect::<HashMap<_, _>>()
+        };
+        downloads.going(&[d(1, 0, None), d(2, 0, None), d(3, 0, None)]);
+        let before = cancel_targets();
+        downloads.going(&[d(3, 1024, None), d(4, 0, None), d(1, 512, None)]);
+        let after = cancel_targets();
+        assert_eq!((before.len(), after.len()), (3, 3));
+        assert!(!after.contains_key(&2));
+        assert_eq!((after[&3], after[&1]), (before[&3], before[&1]));
+        assert!(after.contains_key(&4));
+        downloads.going(&[]);
+        assert!(cancel_targets().is_empty());
     }
 
     /// A finished download's file doesn't keep the mark of a file still

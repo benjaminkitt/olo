@@ -12,10 +12,7 @@ use bytes::Bytes;
 use http_body_util::BodyExt;
 use rustls::pki_types::ServerName;
 use serde_json::Value;
-use tokio::{
-    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
-    net::TcpStream,
-};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 use crate::{
     capture::{self, Capture, Sent},
@@ -547,7 +544,7 @@ impl std::fmt::Display for SendError {
 pub async fn send(b: &Built, up: &Upstreams) -> Result<Answer, SendError> {
     let _work = crate::ownership::destination(&b.host.to_ascii_lowercase()).map(crate::ownership::admit).transpose().map_err(SendError::BeforeSend)?;
     let (tls, host, port) = origin(&b.host, up).map_err(SendError::BeforeSend)?;
-    let tcp = tokio::time::timeout(Duration::from_secs(20), TcpStream::connect((host.as_str(), port)))
+    let tcp = tokio::time::timeout(Duration::from_secs(20), crate::connect::connect(&host, port))
         .await
         .map_err(|_| SendError::BeforeSend(format!("{host}: no connection")))?
         .map_err(|e| SendError::BeforeSend(format!("{host}: {e}")))?;

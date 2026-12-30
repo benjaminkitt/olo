@@ -127,7 +127,7 @@ fn prepared_windows() -> Result<()> {
     drop(pending);
     ensure!(!has_children()?);
     let cancelled = Arc::new(AtomicBool::new(true));
-    ensure!(Runtime::launch_prepared_window(start()?, program.clone(), imports.clone(), cancelled, |_| panic!("Cancelled before binding.")).is_err());
+    ensure!(Runtime::launch_prepared_window(start()?, program.clone(), imports.clone(), cancelled, |_| panic!("Canceled before binding.")).is_err());
     ensure!(!has_children()?);
     ensure!(Runtime::launch_prepared_window(start()?, program.clone(), vec![changed], Arc::default(), |_| panic!("A stale interface reached the owner.")).is_err());
     ensure!(!has_children()?);
@@ -144,7 +144,7 @@ fn prepared_windows() -> Result<()> {
     })
     .err()
     .unwrap();
-    ensure!(error.to_string().contains("cancelled"));
+    ensure!(error.to_string().contains("canceled"));
     ensure!(!has_children()?);
     let mut invalid = (*program).clone();
     invalid.source = app.replace("Text(", "Oops(").into();
@@ -1023,7 +1023,7 @@ fn cancel_initial_offer() -> Result<()> {
             self.waiting.send(flag.clone()).map_err(|e| e.to_string())?;
             self.resume.recv_timeout(Duration::from_secs(5)).map_err(|e| e.to_string())?;
             if flag.load(Ordering::Acquire) {
-                return Err("The action was cancelled.".into());
+                return Err("The action was canceled.".into());
             }
             Ok(json!(45))
         }
@@ -1052,7 +1052,7 @@ fn cancel_initial_offer() -> Result<()> {
             ensure!(Arc::ptr_eq(&cancel, &ready.recv_timeout(Duration::from_secs(5))?));
             cancel.store(true, Ordering::Release);
             release.send(())?;
-            ensure!(vm.join().unwrap().is_err_and(|e| e.say.contains("cancelled")));
+            ensure!(vm.join().unwrap().is_err_and(|e| e.say.contains("canceled")));
             Ok(())
         })?;
     }

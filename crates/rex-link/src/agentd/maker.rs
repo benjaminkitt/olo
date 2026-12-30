@@ -123,43 +123,53 @@ pub fn connected(payload: &serde_json::Value) -> Option<(&str, i32)> {
     Some((payload["client_id"].as_str().filter(|id| !id.is_empty())?, pid))
 }
 
-/// A command that runs for tests, as a `rex` command an agent ran
-/// would: `sleep`, started by a shell that is a plain `sh`, or (`agent`)
-/// a script named `claude`, which is how a coding agent's process is
-/// known (`olo_agent_screen::identify`). The shell and the command's pid;
-/// both end with [`Ran::drop`].
+/// A plain shell or a script named `claude` runs a command for the test.
+/// Both processes end when the fixture drops.
 #[cfg(test)]
 pub(super) struct Ran {
     pub shell: std::process::Child,
     pub command: i32,
-    dir: Option<std::path::PathBuf>,
+    _scratch: Option<tempfile::TempDir>,
 }
 
 #[cfg(test)]
 impl Ran {
     pub fn new(agent: bool, env: &[(&str, &str)]) -> Ran {
-        use std::io::{BufRead as _, BufReader};
+        use std::io::{BufRead as _, BufReader, Write as _};
+        use std::os::fd::OwnedFd;
         use std::os::unix::fs::PermissionsExt as _;
-        static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        let script = "sleep 30 & echo $!; wait";
-        let (mut run, dir) = if agent {
-            let dir = std::path::PathBuf::from(format!("/var/tmp/olo-maker-test-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
-            std::fs::create_dir_all(&dir).unwrap();
+        use std::os::unix::net::UnixStream;
+        use std::process::Stdio;
+        // The shell reaps its own command when this fixture closes stdin.
+        // No signal goes to a process number read from the shell's output.
+        let script = "exec 3<&0; /bin/cat <&3 & echo $!; wait";
+        let (mut run, scratch) = if agent {
+            let (scratch, dir) = crate::scratch::new("maker");
             let program = dir.join("claude");
             std::fs::write(&program, format!("#!/bin/sh\n{script}\n")).unwrap();
             std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
-            (std::process::Command::new(program), Some(dir))
+            (std::process::Command::new(program), Some(scratch))
         } else {
-            let mut sh = std::process::Command::new("sh");
+            let mut sh = std::process::Command::new("/bin/sh");
             sh.args(["-c", script]);
             (sh, None)
         };
-        // (Nothing of the pane this test itself may run in.)
-        run.env_remove("REX_BLOCK").env_remove("CODEX_THREAD_ID").envs(env.iter().copied()).stdout(std::process::Stdio::piped());
-        let mut shell = run.spawn().expect("the shell");
+        let (read, write) = UnixStream::pair().unwrap();
+        read.set_read_timeout(Some(std::time::Duration::from_secs(75))).unwrap();
+        run.env_clear().envs(env.iter().copied()).stdin(Stdio::piped()).stdout(Stdio::from(OwnedFd::from(write)));
+        let mut ran = Ran { shell: run.spawn().expect("the shell"), command: 0, _scratch: scratch };
+        drop(run);
+        let mut reader = BufReader::new(read);
         let mut line = String::new();
-        BufReader::new(shell.stdout.take().unwrap()).read_line(&mut line).unwrap();
-        Ran { shell, command: line.trim().parse().expect("the command's pid"), dir }
+        reader.read_line(&mut line).unwrap();
+        ran.command = line.trim().parse().expect("the command's pid");
+        // The shell can report $! during exec, when /proc/PID/environ
+        // reads empty. Only the new program can echo this line.
+        writeln!(ran.shell.stdin.as_mut().unwrap(), "ready").unwrap();
+        line.clear();
+        reader.read_line(&mut line).unwrap();
+        assert_eq!(line, "ready\n");
+        ran
     }
 
     /// Who its command is ([`Maker::read`]).
@@ -171,12 +181,8 @@ impl Ran {
 #[cfg(test)]
 impl Drop for Ran {
     fn drop(&mut self) {
-        unsafe { libc::kill(self.command, libc::SIGKILL) };
-        let _ = self.shell.kill();
+        drop(self.shell.stdin.take());
         let _ = self.shell.wait();
-        if let Some(dir) = &self.dir {
-            let _ = std::fs::remove_dir_all(dir);
-        }
     }
 }
 

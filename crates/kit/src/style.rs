@@ -304,6 +304,12 @@ pub fn link_ink(palette: &Palette, surface: Rgba) -> Hsla {
     c(olo_theme::readable(palette.hue(olo_theme::Hue::Blue), surface, 4.5))
 }
 
+/// Use the palette's failure red for words, adjusting it only when
+/// the contrast on `surface` falls below 4.5 to 1. Marks keep their own colour.
+pub fn failure_ink(palette: &Palette, surface: Rgba) -> Hsla {
+    c(olo_theme::readable(palette.failure, surface, 4.5))
+}
+
 /// The BeOS sunken well of text fields, lists and scroll views: a dark
 /// and light outer bevel and a darker inner line on top and left (the
 /// keyboard's colour all round when focused). In a light look the outer
@@ -462,6 +468,27 @@ pub fn text_width(text: impl Into<SharedString>, size: f32, font: Font) -> Pixel
     olo_interface::thread_text_system().shape_line(text, px(size), &[run], None).width
 }
 
+/// The parts of a status line that fit in the small UI font, in display
+/// order. Lower numbers drop first. Keep required messages (`None`) and
+/// draw them with [`label_fit`] if they alone exceed the available room.
+pub fn status_parts(parts: &[(SharedString, Option<u8>)], gap: Pixels, room: Pixels) -> impl Iterator<Item = &SharedString> {
+    let font = ui_font(FontWeight::NORMAL);
+    let mut shown = smallvec::SmallVec::<[(&SharedString, Option<u8>, Pixels); 8]>::new();
+    let mut total = -gap;
+    for (part, priority) in parts {
+        if !part.is_empty() {
+            let width = text_width(part.clone(), SMALL_SIZE, font.clone()) + gap;
+            total += width;
+            shown.push((part, *priority, width));
+        }
+    }
+    while total > room {
+        let Some((_, index)) = shown.iter().enumerate().filter_map(|(i, (_, priority, _))| priority.map(|p| (p, i))).min() else { break };
+        total -= shown.remove(index).2;
+    }
+    shown.into_iter().map(|(part, ..)| part)
+}
+
 /// One line of text with its capitals centred on `center_y` and its
 /// baseline on a device pixel, `x` its left edge, centre or right edge
 /// (`align`). Returns where it was drawn.
@@ -480,12 +507,13 @@ pub fn label(g: &mut Painter, x: Pixels, center_y: Pixels, align: Align, text: i
 /// `at`. Returns where it was drawn.
 pub fn key_cap(g: &mut Painter, at: Point<Pixels>, key: &str, palette: &Palette) -> Bounds<Pixels> {
     const HEIGHT: f32 = 16.0;
-    const PAD: f32 = 4.0;
+    const PAD: f32 = 3.5;
     const FONT: f32 = 11.0;
     let font = ui_font(FontWeight::BOLD);
-    let width = (f32::from(text_width(key.to_owned(), FONT, font.clone())) + 2.0 * PAD).max(HEIGHT).ceil();
-    let b = snap(g, Bounds { origin: at, size: size(px(width), px(HEIGHT)) });
     let w = hairline(g);
+    // Reserve the padding inside the frame on both sides of the letter.
+    let width = (f32::from(text_width(key.to_owned(), FONT, font.clone())) + 2.0 * (PAD + f32::from(w))).max(HEIGHT).ceil();
+    let b = snap(g, Bounds { origin: at, size: size(px(width), px(HEIGHT)) });
     rect(g, b.origin, b.bottom_right(), c(palette.frame_focused[0]));
     let inner = Bounds::from_corners(point(b.origin.x + w, b.origin.y + w), point(b.right() - w, b.bottom() - w));
     rect(g, inner.origin, inner.bottom_right(), c(palette.tab_focused));
@@ -578,8 +606,10 @@ fn paint_label(g: &mut Painter, x: Pixels, center_y: Pixels, align: Align, text:
             let (fill, ink) = find_mark(&p, current);
             let half = px(font_size * LINE_HEIGHT / 2.0);
             for r in &ranges {
-                let mark = snap(g, Bounds::from_corners(point(left + line.x_for_index(r.start), center_y - half), point(left + line.x_for_index(r.end), center_y + half)));
-                fill_rect(g, mark, c(fill));
+                for span in line.x_ranges(r.clone()) {
+                    let mark = snap(g, Bounds::from_corners(point(left + span.start, center_y - half), point(left + span.end, center_y + half)));
+                    fill_rect(g, mark, c(fill));
+                }
             }
             line.inked(&ranges, c(ink))
         }
@@ -629,7 +659,7 @@ fn fit_shaped(text: SharedString, max_width: Pixels, cut: impl Fn(&str, usize) -
         return text;
     }
     let ellipsis = shape("…".into()).width;
-    let mut end = line.index_for_x(max_width - ellipsis).unwrap_or(text.len());
+    let mut end = line.prefix_for_width(max_width - ellipsis);
     // Shaped as a whole, a cut can still come out a little wider (a
     // kern, a ligature taken apart): one character back until it fits.
     loop {
@@ -865,13 +895,9 @@ fn fit_middle_with_gap(text: &str, fits: impl Fn(&str) -> bool) -> (String, std:
     best
 }
 
-/// [`fit`] for a sentence (a reason, a status: prose, not a name or a
-/// path): cut where a word ends, never inside one, and before a
-/// bracket it would leave open ("…your SSH agent offered…", not
-/// "…offered (ed25519 SHA256:d…", which read as broken, not shortened,
-/// in the one line meant to be read first: Opus's look at Rex's Hosts
-/// and Ports, 2026-11-23). A name is cut where it stops fitting, as
-/// ever: every letter of it that shows tells it apart.
+/// Cut a sentence at a word or before a bracket it would leave open.
+/// Keep enough of a quoted name to tell it apart when at least three
+/// letters fit between the quotes.
 pub fn fit_words(g: &mut Painter, text: SharedString, font_size: f32, font: &Font, max_width: Pixels) -> SharedString {
     fit_words_with(g.text_system(), text, font_size, font, max_width)
 }
@@ -887,7 +913,55 @@ pub fn fit_words_with(text_system: &olo_interface::WindowTextSystem, text: Share
     // (What `fit` kept is the text's beginning, less a separator it
     // came to and the "…" it put.)
     let kept = cut.strip_suffix('…').unwrap_or(&cut).len().min(text.len());
+    let start = &text[..kept];
+    if let Some((open, close)) = open_quote(start)
+        && text[kept..].contains(close)
+        && ![('(', ')'), ('[', ']')].into_iter().any(|(left, right)| start.rfind(left).is_some_and(|at| !start[at..].contains(right)))
+    {
+        use unicode_segmentation::UnicodeSegmentation as _;
+        let from = open + '“'.len_utf8();
+        // Make room for the closing quote. Measure the whole line so
+        // kerning and ligatures at the cut are counted as drawn.
+        let mut end = from;
+        let mut letters = 0;
+        for letter in text[from..].graphemes(true) {
+            if end + letter.len() > kept {
+                break;
+            }
+            end += letter.len();
+            letters += usize::from(letter.chars().any(char::is_alphanumeric));
+        }
+        for (at, letter) in text[from..end].grapheme_indices(true).rev() {
+            if letters < 3 {
+                break;
+            }
+            if letter.chars().any(char::is_alphanumeric) {
+                let shown: SharedString = format!("{}…{close}", &text[..from + at + letter.len()]).into();
+                let run = TextRun { len: shown.len(), font: font.clone(), color: Hsla::default(), background_color: None, underline: None, strikethrough: None, size: None };
+                if text_system.shape_line(shown.clone(), px(font_size), &[run], None).width <= max_width {
+                    return shown;
+                }
+                letters -= 1;
+            }
+        }
+        // A name can start the sentence. The ordinary long-word
+        // fallback would leave its opening quote on its own.
+        return cut_short(&text, open).into();
+    }
     cut_short(&text, end_at_a_word(&text, kept)).into()
+}
+
+/// The same mark that opens an English quotation closes a German one.
+fn open_quote(text: &str) -> Option<(usize, char)> {
+    let mut quoted = None;
+    for (at, mark) in text.match_indices(['„', '“', '”']) {
+        quoted = match mark {
+            "„" => Some((at, '“')),
+            "“" if !matches!(quoted, Some((_, '“'))) => Some((at, '”')),
+            _ => None,
+        };
+    }
+    quoted
 }
 
 /// Where a sentence cut at byte `end` is cut instead: at the end of
@@ -899,22 +973,28 @@ fn end_at_a_word(text: &str, end: usize) -> usize {
     while !text.is_char_boundary(at) {
         at -= 1;
     }
-    // (Inside a word: what follows the cut is more of it.)
-    let inside = text[at..].chars().next().is_some_and(|c| !c.is_whitespace()) && text[..at].chars().next_back().is_some_and(|c| !c.is_whitespace());
-    if inside {
-        match text[..at].rfind(char::is_whitespace) {
-            Some(space) => at = space,
-            None => return end,
-        }
+    if let Some(mut after) = text[at..].chars().next() {
+        use unicode_segmentation::UnicodeSegmentation as _;
+        let Some(boundary) = text[..at].grapheme_indices(true).rev().find_map(|(index, letter)| {
+            let before = letter.chars().next()?;
+            let fits = olo_interface::LineWrapper::can_end_before(before, after);
+            after = before;
+            fits.then_some(if before.is_whitespace() { index } else { index + letter.len() })
+        }) else { return at };
+        at = boundary;
     }
-    for (open, close) in [('(', ')'), ('[', ']'), ('“', '”')] {
+    for (open, close) in [('(', ')'), ('[', ']')] {
         if let Some(opened) = text[..at].rfind(open)
             && !text[opened..at].contains(close)
         {
             at = opened;
         }
     }
-    if text[..at].trim().is_empty() { end } else { at }
+    if let Some((open, _)) = open_quote(&text[..at]) {
+        at = open;
+    }
+    let kept = text[..at].trim_end_matches(['、', '。', '，', '：', '；']);
+    if kept.trim().is_empty() { end } else { kept.len() }
 }
 
 /// `text` cut at byte `end` with "…": without the space, or the dash or
@@ -1491,15 +1571,14 @@ pub fn two_line_centres(cell: Bounds<Pixels>) -> (Pixels, Pixels) {
     (cell.top() + half / 2.0 + px(TWO_LINE_PULL), cell.top() + half * 1.5 - px(TWO_LINE_PULL))
 }
 
-/// `text` for one line: each line break (CR LF, CR or LF) one space. A
-/// name drawn as a label (a file's, a folder's) can hold one, and a line
-/// is shaped whole: what a field of one line takes, and what the Save All
-/// question draws of names and paths.
+/// Each line break becomes one space, including a CR LF pair or a
+/// Unicode line or paragraph separator. Single-line text fields and
+/// Save All use this for names and paths that can contain line breaks.
 pub fn one_line(text: &str) -> std::borrow::Cow<'_, str> {
-    if !text.contains(['\n', '\r']) {
+    if !text.contains(['\n', '\r', '\u{2028}', '\u{2029}']) {
         return text.into();
     }
-    text.replace("\r\n", " ").replace(['\n', '\r'], " ").into()
+    text.replace("\r\n", " ").replace(['\n', '\r', '\u{2028}', '\u{2029}'], " ").into()
 }
 
 /// [`label`] cut short with "…" to fit `max_width` ([`fit`]).
@@ -1628,6 +1707,13 @@ pub(crate) fn label_distinct_name(
     at
 }
 
+/// A whole point can end between pixels. If layout rounds that edge
+/// down, a name that fit when measured can lose letters when drawn.
+pub(crate) fn rounded_label_width(width: f32) -> f32 {
+    let scale = olo_interface::scale_factor();
+    width.ceil().max((width * scale).ceil() / scale)
+}
+
 /// A file's name as [`label_fit_name`] draws it in `max_width` (whole where it fits), and
 /// how wide that is: for a box as wide as what is drawn in it, where what follows the name
 /// sits right after it (Olo Agent Armada's attached files: a name, then its size). A box as
@@ -1636,10 +1722,10 @@ pub fn fit_name_width(text: &str, font_size: f32, font: Font, max_width: f32) ->
     let width = |t: &str| f32::from(text_width(t.to_owned(), font_size, font.clone()));
     let whole = width(text);
     if whole <= max_width {
-        return (text.to_owned().into(), whole.ceil());
+        return (text.to_owned().into(), rounded_label_width(whole));
     }
     let shown = fit_name_overflow_chars(text, |cand| width(cand) <= max_width);
-    let shown_w = width(&shown).ceil();
+    let shown_w = rounded_label_width(width(&shown));
     (shown.into(), shown_w)
 }
 
@@ -1683,7 +1769,7 @@ pub fn label_runs_fit(g: &mut Painter, x: Pixels, center_y: Pixels, align: Align
     }
     let ellipsis_run = |r: &TextRun| TextRun { len: "…".len(), background_color: None, ..r.clone() };
     let ellipsis = g.text_system().shape_line("…".into(), px(font_size), &[ellipsis_run(&runs[0])], None).width;
-    let mut end = line.index_for_x(max_width - ellipsis).unwrap_or(text.len());
+    let mut end = line.prefix_for_width(max_width - ellipsis);
     loop {
         let cut = text[..olo_interface::before_number(&text, end)].trim_end();
         // The runs as far as the cut, then the ellipsis.

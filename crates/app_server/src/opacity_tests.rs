@@ -165,8 +165,7 @@ fn window_opacity_damages_the_content_once_without_a_client_commit() {
     });
 }
 
-#[test]
-fn window_opacity_is_uniform_across_an_opaque_page_and_its_edges() {
+fn faded_page(renderer: &mut PixmanRenderer, w: &WindowElement, scale: f64) -> Vec<u8> {
     use smithay::{
         backend::{
             allocator::Fourcc,
@@ -174,28 +173,110 @@ fn window_opacity_is_uniform_across_an_opaque_page_and_its_edges() {
         },
         utils::{Rectangle, Transform},
     };
+    let size = (480, 400);
+    let mut image = renderer.create_buffer(Fourcc::Abgr8888, size.into()).unwrap();
+    let mut fb = renderer.bind(&mut image).unwrap();
+    let parts: Vec<crate::shell::WindowRenderElement<_>> = w.render_parts(renderer, (0, 0).into(), scale.into(), w.opacity(), false);
+    assert!(parts.len() >= 2);
+    let mut tracker = OutputDamageTracker::new(size, scale, Transform::Normal);
+    tracker.render_output(renderer, &mut fb, 0, &parts, [1.0; 4]).unwrap();
+    let copy = renderer.copy_framebuffer(&fb, Rectangle::from_size(size.into()), Fourcc::Abgr8888).unwrap();
+    renderer.map_texture(&copy).unwrap().to_vec()
+}
+
+#[test]
+fn window_opacity_is_uniform_across_an_opaque_page_and_its_edges() {
     isolated("input_handler::opacity_tests::window_opacity_is_uniform_across_an_opaque_page_and_its_edges", || {
         let mut rig = Rig::start();
         let mut app = Window::on_panel(&mut rig, 0, false);
-        app.add_page(&mut rig);
+        let page = app.add_page(&mut rig);
         let w = rig.state.all_windows().into_iter().find(|w| w.app_id() == "olo.test.touch-0").unwrap();
         set(&mut rig, &w.app_id(), Some((60, 60)));
         let mut renderer = PixmanRenderer::new().unwrap();
-        for scale in [1.0, 1.25, 1.5, 1.75, 2.0] {
-            let size = (480, 400);
-            let mut image = renderer.create_buffer(Fourcc::Abgr8888, size.into()).unwrap();
-            let mut fb = renderer.bind(&mut image).unwrap();
-            let parts: Vec<crate::shell::WindowRenderElement<_>> = w.render_parts(&mut renderer, (0, 0).into(), scale.into(), w.opacity(), false);
-            assert!(parts.len() >= 2);
-            let mut tracker = OutputDamageTracker::new(size, scale, Transform::Normal);
-            tracker.render_output(&mut renderer, &mut fb, 0, &parts, [1.0; 4]).unwrap();
-            let copy = renderer.copy_framebuffer(&fb, Rectangle::from_size(size.into()), Fourcc::Abgr8888).unwrap();
-            let bytes = renderer.map_texture(&copy).unwrap();
-            for (i, pixel) in bytes.as_chunks::<4>().0.iter().enumerate() {
-                assert!(pixel[0].abs_diff(102) <= 1 && pixel[3] == 255, "at {}x{} at {scale}x: {pixel:?}", i % 480, i / 480);
+        let mut failures = Vec::new();
+        for (kind, regions) in [
+            ("XRGB", &[][..]),
+            ("ARGB", &[(0, 0, 121, 107)][..]),
+            ("adjacent", &[(0, 0, 60, 107), (60, 0, 61, 107)][..]),
+            ("overlap", &[(0, 0, 80, 107), (79, 0, 42, 107)][..]),
+            ("past all edges", &[(-5, -10, 131, 127)][..]),
+        ] {
+            if !regions.is_empty() {
+                app.argb_page(&mut rig, &page, regions, true, None);
+            }
+            for scale in [1.0, 1.25, 1.5, 1.75, 2.0] {
+                let bytes = faded_page(&mut renderer, &w, scale);
+                if let Some((i, pixel)) = bytes.as_chunks::<4>().0.iter().enumerate().find(|(_, p)| p[0].abs_diff(102) > 1 || p[3] != 255) {
+                    failures.push((kind, scale, i % 480, i / 480, *pixel));
+                }
             }
         }
+        assert!(failures.is_empty(), "expected 60% black throughout (page, scale, x, y, wrong pixel): {failures:?}");
     });
+}
+
+#[test]
+fn window_opacity_keeps_an_uncovered_edge_visible() {
+    isolated("input_handler::opacity_tests::window_opacity_keeps_an_uncovered_edge_visible", || {
+        let mut rig = Rig::start();
+        let mut app = Window::on_panel(&mut rig, 0, false);
+        let page = app.add_page(&mut rig);
+        let w = rig.state.all_windows().into_iter().find(|w| w.app_id() == "olo.test.touch-0").unwrap();
+        set(&mut rig, &w.app_id(), Some((60, 60)));
+        let mut renderer = PixmanRenderer::new().unwrap();
+        // Each hint leaves the last column uncovered. The black parent
+        // should show through the clear pixel, faded over white.
+        for regions in
+            [&[(0, 0, 120, 107)][..], &[(0, 0, 60, 107), (60, 0, 60, 107)][..], &[(0, 0, 80, 107), (79, 0, 41, 107)][..], &[(-1, 0, 121, 107)][..], &[(0, 0, 120, 107), (-200, -200, 121, 107)][..]]
+        {
+            let x = 120;
+            app.argb_page(&mut rig, &page, regions, true, Some((x, 50)));
+            let bytes = faded_page(&mut renderer, &w, 1.0);
+            let i = (((53 + 50) * 480 + 61 + x) * 4) as usize;
+            assert!(bytes[i].abs_diff(102) <= 1, "at {x},50 with {regions:?}: {:?}", &bytes[i..i + 4]);
+        }
+    });
+}
+
+#[test]
+fn a_second_copy_of_a_surface_repaints_when_it_catches_up() {
+    use smithay::{
+        backend::{
+            allocator::Fourcc,
+            renderer::{
+                Bind, ExportMem, Offscreen,
+                damage::OutputDamageTracker,
+                element::{
+                    Kind,
+                    solid::{SolidColorBuffer, SolidColorRenderElement},
+                },
+            },
+        },
+        utils::{Rectangle, Transform},
+    };
+    let size = (80, 40);
+    let mut renderer = PixmanRenderer::new().unwrap();
+    let mut image = renderer.create_buffer(Fourcc::Abgr8888, size.into()).unwrap();
+    let mut fb = renderer.bind(&mut image).unwrap();
+    let mut tracker = OutputDamageTracker::new(size, 1.0, Transform::Normal);
+    // The first copy already has the new picture. Its neighbor still
+    // shows the previous one until the next frame.
+    let mut buffer = SolidColorBuffer::new((40, 40), [1.0; 4]);
+    let at = |x, buffer: &SolidColorBuffer| SolidColorRenderElement::from_buffer(buffer, (x, 0), 1.0, 1.0, Kind::Unspecified);
+    let old = at(40, &buffer);
+    buffer.set_color([0.0, 0.0, 0.0, 1.0]);
+    let mut repeated = Vec::new();
+    for (age, right, expected) in [(0, old, 255), (1, at(40, &buffer), 0)] {
+        let parts = [at(0, &buffer), right];
+        tracker.render_output(&mut renderer, &mut fb, age, &parts, [1.0; 4]).unwrap();
+        let copy = renderer.copy_framebuffer(&fb, Rectangle::from_size(size.into()), Fourcc::Abgr8888).unwrap();
+        let bytes = renderer.map_texture(&copy).unwrap();
+        assert_eq!((bytes[0], bytes[60 * 4]), (0, expected), "frame {age}, unchanged frames repainted: {repeated:?}");
+        if tracker.render_output(&mut renderer, &mut fb, 1, &parts, [1.0; 4]).unwrap().damage.is_some() {
+            repeated.push(age);
+        }
+    }
+    assert!(repeated.is_empty(), "unchanged frames repainted: {repeated:?}");
 }
 
 #[test]

@@ -69,6 +69,7 @@ enum Msg {
     /// How a fix run as this user is going (a download's share).
     Progress(String, String),
     Helper(Option<FromHelper>),
+    HelperEnded(Vec<String>, &'static str),
     /// What a fix left to do as this user is done (`checks::after_fix`).
     Followed,
     /// A fix has been at it a while: how long is said again (`status`).
@@ -80,6 +81,8 @@ enum Outcome {
     Fixing,
     Fixed,
     Failed(String),
+    /// Only a failed fix can turn the fix button into Try Again.
+    IgnoreFailed(String),
 }
 
 /// What comes back after an upgrade: what was fixed this time, and
@@ -433,7 +436,7 @@ impl Doctor {
                     wants_wizard = true;
                     continue;
                 }
-                if !self.history.dispatch(id) {
+                if !self.history.dispatch_with(id, Some(report)) {
                     continue;
                 }
                 self.outcomes.insert(id.clone(), Outcome::Fixing);
@@ -445,6 +448,7 @@ impl Doctor {
                 // On a worker: what's done as the person first (`prepare`:
                 // the start-up screen drawn, a suggestion's state kept), then
                 // the steps here, or handed to the root helper.
+                let applied_at = report.applied.get(id).map(|a| a.at);
                 let (to, id, steps, root, demo) = (cx.messenger(), id.clone(), fix.steps.clone(), fix.root, crate::demo::on());
                 std::thread::spawn(move || {
                     if demo {
@@ -452,7 +456,7 @@ impl Doctor {
                             to.send(Msg::Progress(id.clone(), text));
                         });
                         to.send(Msg::Ran(id, helper::Ran { results, ..Default::default() }));
-                    } else if let Err(e) = crate::checks::prepare(&id) {
+                    } else if let Err(e) = crate::applied::prepare(std::path::Path::new("/"), &id, applied_at) {
                         to.send(Msg::Ran(id, helper::Ran { results: vec![Err(e)], ..Default::default() }));
                     } else if root {
                         to.send(Msg::Prepared(id, steps));
@@ -490,7 +494,7 @@ impl Doctor {
     fn as_root(&mut self, id: String, steps: Vec<Step>, cx: &mut Cx<Self>) {
         if self.helper.is_none() {
             let to = cx.messenger();
-            match Helper::start(helper::way(), move |m| {
+            match Helper::for_window(move |m| {
                 to.send(Msg::Helper(m));
             }) {
                 Ok(h) => {
@@ -499,7 +503,7 @@ impl Doctor {
                 }
                 Err(e) => {
                     self.history.end(&id, cx);
-                    self.outcomes.insert(id, Outcome::Failed(format!("The administrator couldn't be asked: {e}.")));
+                    self.outcomes.insert(id, Outcome::Failed(e.into()));
                     return cx.invalidate();
                 }
             }
@@ -514,8 +518,16 @@ impl Doctor {
     /// and the tray as it says at once.
     fn ignore(&mut self, id: &str, on: bool, cx: &mut Cx<Self>) {
         if let Err(e) = crate::ignored::set(id, on) {
-            self.outcomes.insert(id.to_owned(), Outcome::Failed(format!("It couldn't be kept: {e}.")));
+            use std::io::ErrorKind;
+            let reason = match e.kind() {
+                ErrorKind::InvalidData | ErrorKind::UnexpectedEof | ErrorKind::InvalidInput => olo_kit::en!("The file couldn't be read.").into(),
+                _ => e.to_string(),
+            };
+            self.outcomes.insert(id.to_owned(), Outcome::IgnoreFailed(reason));
             return cx.invalidate();
+        }
+        if matches!(self.outcomes.get(id), Some(Outcome::IgnoreFailed(_))) {
+            self.outcomes.remove(id);
         }
         if let Some(r) = self.report.as_mut() {
             r.move_ignored(id, on);
@@ -598,6 +610,7 @@ impl Doctor {
     fn finished(&mut self, id: String, ran: helper::Ran, cx: &mut Cx<Self>) {
         let outcome = match ran.results.iter().find_map(|r| r.as_ref().err()) {
             Some(e) => Outcome::Failed(e.clone()),
+            None if ran.results.is_empty() && !crate::demo::on() => Outcome::Failed(olo_kit::en!("the request failed").into()),
             None => Outcome::Fixed,
         };
         if crate::demo::on() {
@@ -605,10 +618,10 @@ impl Doctor {
         }
         // A command-line fix may hold the history lock. Leave the row
         // busy until our update completes, before we scan the list again.
-        let fix = self.report.as_ref().and_then(|r| r.action(&id).map(|fix| (r.find(&id).map(|f| f.title.clone()), fix.clone())));
+        let entry = self.history.take_entry(&id);
         cx.work(
             move || {
-                if let Some(Err(e)) = keep_applied(&id, fix, &ran, outcome == Outcome::Fixed) {
+                if let Some(Err(e)) = keep_applied(&id, entry, &ran, outcome == Outcome::Fixed) {
                     tracing::warn!("doctor: what undoes {id} couldn't be kept: {e}");
                 }
                 (id, outcome)
@@ -652,17 +665,12 @@ impl Doctor {
                 }
             }
             None => {
-                // Refused (no password) or gone: what it had is undone.
-                let why = if self.helper_ready { "The administrator's helper quit." } else { "The administrator's password wasn't given." };
+                let helper = self.helper.take();
+                let ready = std::mem::take(&mut self.helper_ready);
                 let left: Vec<String> = self.queued.drain(..).map(|(_, id, _)| id).chain(std::mem::take(&mut self.running).into_values()).collect();
-                for id in left {
-                    self.history.end(&id, cx);
-                    self.progress.remove(&id);
-                    self.began.remove(&id);
-                    self.outcomes.insert(id, Outcome::Failed(why.into()));
+                if !left.is_empty() {
+                    cx.work(move || Helper::window_error(helper, ready), move |why| Msg::HelperEnded(left, why));
                 }
-                self.helper = None;
-                self.helper_ready = false;
             }
         }
         cx.invalidate();
@@ -752,6 +760,7 @@ impl Doctor {
             Some(Outcome::Fixing) => Some(StringView::new(said).wrap(true).color(going)),
             Some(Outcome::Fixed) => Some(StringView::new(done).color(style::c(p.hue_text(olo_theme::Hue::Green)))),
             Some(Outcome::Failed(e)) => Some(StringView::new(failure(e)).wrap(true).color(style::c(p.failure))),
+            Some(Outcome::IgnoreFailed(e)) => Some(ignore_error(e)),
             None => None,
         };
         // Checked to be done with the others (the button under the list),
@@ -788,11 +797,14 @@ impl Doctor {
             .child(choose)
             .child(Tag::new(f.severity.label()).fill(tag_fill(f.severity, &p)).beside_paragraph(style::PLAIN_SIZE))
             .child(div().flex_1().min_w_0().child(StringView::new(title.clone()).bold(true).wrap(true).color(ink.text)));
-        let mut buttons = div().flex().items_center().gap(px(m::SPACING));
-        let status = if inline {
+        let mut buttons = finding_actions();
+        // Keep the two actions together below an error saving Ignore.
+        let status = if inline || matches!(outcome, Some(Outcome::IgnoreFailed(_))) {
             status
         } else {
-            buttons = buttons.child(div().flex_1().min_w_0().children(status));
+            if let Some(status) = status {
+                buttons = buttons.child(div().flex_1().flex_basis(px(DETAIL_LEAST)).min_w_0().child(status));
+            }
             None
         };
         // Not wanted: set aside, quietly (ignored.rs). A link, so the
@@ -807,14 +819,7 @@ impl Doctor {
             );
         }
         if let Some(fix) = &f.fix {
-            let id = f.id.clone();
-            let label = if matches!(outcome, Some(Outcome::Failed(_))) { olo_kit::words::tr("Try Again").to_owned() } else { button_label(f, fix) };
-            buttons = buttons.child(
-                Button::new(label)
-                    .id(format!("fix-{}", f.id))
-                    .enabled(outcome != Some(&Outcome::Fixing))
-                    .on_click(cx.listener(move |d: &mut Doctor, _: &ClickEvent, cx| d.fix(std::slice::from_ref(&id), cx))),
-            );
+            buttons = buttons.child(fix_button(f, fix, outcome, cx));
         }
         // (Its paragraphs, a blank line between them in the text, set
         // half a line apart: a whole empty line was as much as the room
@@ -833,8 +838,26 @@ impl Doctor {
         // (That a fix may never end is said on a line of its own, the
         // card's whole width, over the row of buttons: beside them it
         // wrapped to three short lines and pushed them off their row.)
-        card(Some(title)).gap(px(m::TIGHT)).child(top).child(detail).children(still).child(div().pt(px(m::TIGHT)).child(buttons))
+        card(Some(title)).gap(px(m::TIGHT)).child(top).child(detail).children(status).children(still).child(div().pt(px(m::TIGHT)).child(buttons))
     }
+}
+
+/// A long translated fix can take a line of its own below Ignore.
+fn finding_actions() -> Element {
+    div().flex().flex_wrap().items_center().justify_end().gap(px(m::SPACING))
+}
+
+fn fix_button(f: &Finding, fix: &Fix, outcome: Option<&Outcome>, cx: &mut Cx<Doctor>) -> Button {
+    let label = if matches!(outcome, Some(Outcome::Failed(_))) { olo_kit::words::tr("Try Again").to_owned() } else { button_label(f, fix) };
+    let button = Button::new(label);
+    // The list has a scrollbar and a two-line border. Some translations
+    // need the small button even when the fix has the whole row.
+    let scale = cx.scale_factor();
+    let edge = 2.0 * style::line_pixels(scale) / scale;
+    let room = f32::from(cx.viewport_size().width) - olo_kit::widgets::SCROLL_BAR - 2.0 * (m::WINDOW_INSET + edge + m::SPACING + m::CARD_INSET);
+    let button = if button.natural_width() > room { button.small().max_width(room) } else { button };
+    let id = f.id.clone();
+    button.id(format!("fix-{id}")).enabled(outcome != Some(&Outcome::Fixing)).on_click(cx.listener(move |d: &mut Doctor, _: &ClickEvent, cx| d.fix(std::slice::from_ref(&id), cx)))
 }
 
 fn button_label(f: &Finding, fix: &Fix) -> String {
@@ -849,6 +872,11 @@ fn button_label(f: &Finding, fix: &Fix) -> String {
 
 fn failure(text: &str) -> String {
     crate::fix::package_refusal(text).unwrap_or_else(|| curled(text))
+}
+
+fn ignore_error(error: &str) -> StringView {
+    let reason = curled(olo_kit_base::files::system_reason(error));
+    StringView::new(olo_kit::tr!("Couldn’t save “{}”: {}", "doctor-ignored.json", reason)).wrap(true).color(style::c(theme::palette().failure))
 }
 
 /// Words as the window shows them: an apostrophe between two letters
@@ -966,6 +994,15 @@ impl View for Doctor {
                 }
             }
             Msg::Helper(m) => self.heard(m, cx),
+            Msg::HelperEnded(left, why) => {
+                for id in left {
+                    self.history.end(&id, cx);
+                    self.progress.remove(&id);
+                    self.began.remove(&id);
+                    self.outcomes.insert(id, Outcome::Failed(why.into()));
+                }
+                cx.invalidate();
+            }
         }
     }
 
@@ -1050,6 +1087,7 @@ impl View for Doctor {
                 list = list.child(self.finding_card(f, &ink, inline, cx));
             }
             let fine_ink = style::c(p.hue_text(olo_theme::Hue::Green));
+            let undo_label = |u: &checks::Undo| r.shown_detail(&u.id).unwrap_or_else(|| curled(&u.fix.label));
             // What was fixed: each thing applied that can be put back,
             // with Undo (applied.rs: kept from one day to the next), then
             // what was fixed this time that left nothing to undo.
@@ -1060,17 +1098,16 @@ impl View for Doctor {
                 list = list.child(latch(olo_kit::tr!("Fixed ({})", applied.len() + plain.len()), "fixed", open, |d, open| d.show_fixed = open, cx));
                 if open {
                     let mut lines = card(None).gap(px(m::STACK));
-                    let kept = crate::applied::all();
                     for u in applied {
                         let outcome = self.outcomes.get(&u.id);
                         let id = u.id.clone();
                         let label = match outcome {
                             Some(Outcome::Fixing) => olo_kit::words::tr("Undoing…").to_owned(),
                             Some(Outcome::Failed(_)) => olo_kit::words::tr("Try Again").to_owned(),
-                            _ => curled(&u.fix.label),
+                            _ => undo_label(u),
                         };
                         let mut text = div().flex().flex_col().gap(px(2.0)).child(StringView::new(curled(&u.title)).wrap(true).color(ink.text));
-                        if let Some(a) = crate::applied::of(&u.id).and_then(|finding| kept.iter().find(|a| a.id == finding)) {
+                        if let Some(a) = r.applied.get(&u.id) {
                             text = text.child(StringView::new(a.line()).wrap(true).color(ink.dim));
                         }
                         let mut side = div().flex().flex_col().items_end().gap(px(m::TIGHT)).child(
@@ -1110,7 +1147,7 @@ impl View for Doctor {
                             let label = match outcome {
                                 Some(Outcome::Fixing) => olo_kit::words::tr("Undoing…").to_owned(),
                                 Some(Outcome::Failed(_)) => olo_kit::words::tr("Try Again").to_owned(),
-                                _ => curled(&u.fix.label),
+                                _ => undo_label(u),
                             };
                             let mut side = div().flex().flex_col().items_end().gap(px(m::TIGHT)).child(
                                 Button::new(label)
@@ -1138,15 +1175,18 @@ impl View for Doctor {
                     let mut lines = card(None).gap(px(m::STACK));
                     // (The tags in a column as wide as the widest, so the
                     // titles line up.)
-                    let tags = r.ignored.iter().map(|f| style::tag_width(f.severity.label(), style::DETAIL_SIZE, &style::ui_font(olo_kit::FontWeight::BOLD))).fold(0.0, f32::max);
+                    let font = style::ui_font(olo_kit::FontWeight::BOLD);
+                    let tags = r.ignored.iter().map(|f| style::tag_width(olo_kit::words::tr(f.severity.label()), style::DETAIL_SIZE, &font)).fold(0.0, f32::max);
+                    let least = tags + m::MARK_GAP + link_button_width(olo_kit::words::tr("Stop Ignoring"));
                     for f in &r.ignored {
                         let outcome = self.outcomes.get(&f.id);
-                        let mut text = div().flex().flex_col().gap(px(2.0)).child(StringView::new(r.shown_detail(&f.title).unwrap_or_else(|| curled(&f.title))).wrap(true).color(ink.dim));
+                        let mut text = div().flex().flex_col().gap(px(m::TIGHT)).child(StringView::new(r.shown_detail(&f.title).unwrap_or_else(|| curled(&f.title))).wrap(true).color(ink.dim));
                         match outcome {
                             Some(Outcome::Fixing) => {
                                 text = text.child(StringView::new(self.progress.get(&f.id).cloned().unwrap_or_else(|| olo_kit::words::tr(words(Some(f.severity)).0).to_owned())).wrap(true).color(ink.dim))
                             }
                             Some(Outcome::Failed(e)) => text = text.child(StringView::new(failure(e)).wrap(true).color(style::c(p.failure))),
+                            Some(Outcome::IgnoreFailed(e)) => text = text.child(ignore_error(e)),
                             _ => {}
                         }
                         // (Back among the rest with a link, as Ignore set
@@ -1160,17 +1200,11 @@ impl View for Doctor {
                                     .on_click(cx.listener(move |d: &mut Doctor, _: &ClickEvent, cx| d.ignore(&id, false, cx))),
                             ),
                         );
-                        let side = f.fix.as_ref().map(|fix| {
-                            let id = f.id.clone();
-                            let label = if matches!(outcome, Some(Outcome::Failed(_))) { olo_kit::words::tr("Try Again").to_owned() } else { button_label(f, fix) };
-                            Button::new(label)
-                                .id(format!("fix-{}", f.id))
-                                .enabled(outcome != Some(&Outcome::Fixing))
-                                .on_click(cx.listener(move |d: &mut Doctor, _: &ClickEvent, cx| d.fix(std::slice::from_ref(&id), cx)))
-                                .into_element()
-                        });
+                        let side = f.fix.as_ref().map(|fix| fix_button(f, fix, outcome, cx));
                         let tag = div().w(px(tags)).flex_shrink_0().child(Tag::new(f.severity.label()).beside_paragraph(style::PLAIN_SIZE));
-                        lines = lines.child(row(tag, text, side));
+                        // Keep Stop Ignoring whole when the fix moves below the title.
+                        let main = row(tag, text, None).flex_1().flex_basis(px(least)).min_w_0();
+                        lines = lines.child(finding_actions().child(main).children(side));
                     }
                     list = list.child(lines);
                 }
@@ -1192,19 +1226,20 @@ impl View for Doctor {
 }
 
 /// Keep what a fix that ran did (its undo), or forget an undo that's
-/// done: what `finished` and the command line both do. `fix`: the
-/// finding's title (None: it was an undo's button) and the fix that ran.
-fn keep_applied(id: &str, fix: Option<(Option<String>, Fix)>, ran: &helper::Ran, fixed: bool) -> Option<std::io::Result<()>> {
+/// done. Use the entry from the report that supplied the action.
+fn keep_applied(id: &str, entry: Option<crate::applied::Applied>, ran: &helper::Ran, fixed: bool) -> Option<std::io::Result<()>> {
+    let mut entry = entry?;
     // An undo of ours, done: forgotten. (One that failed stays, to try
     // again.)
-    if let Some(finding) = crate::applied::of(id) {
-        return fixed.then(|| crate::applied::remove(finding));
+    if crate::applied::of(id).is_some() {
+        return fixed.then(|| crate::applied::remove(&entry));
     }
     // A finding's fix (not a suggestion's own undo button): kept, with
     // what undoes the steps that ran, all of them or the first of them.
-    let (Some(title), fix) = fix? else { return None };
-    let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    Some(crate::applied::add(crate::applied::Applied { id: id.to_owned(), title, label: fix.label, at, root: fix.root, undo: ran.undo.clone(), kept: ran.kept.clone() }))
+    entry.at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    entry.undo.clone_from(&ran.undo);
+    entry.kept.clone_from(&ran.kept);
+    Some(crate::applied::add(entry))
 }
 
 #[cfg(test)]
@@ -1276,6 +1311,7 @@ pub fn run() {
 fn fix_reply(rx: &std::sync::mpsc::Receiver<Option<FromHelper>>, expected: u64, mut progress: impl FnMut(String)) -> Result<helper::Ran, &'static str> {
     loop {
         match rx.recv() {
+            Ok(Some(FromHelper::Done { id, results, .. })) if id == expected && results.is_empty() => return Err("the root helper returned no results"),
             Ok(Some(FromHelper::Done { id, results, undo, kept })) if id == expected => return Ok(helper::Ran { results, undo, kept }),
             Ok(Some(FromHelper::Done { .. })) => return Err("the root helper returned a result for a different fix"),
             Ok(Some(FromHelper::Progress { id, text })) if id == expected => progress(text),
@@ -1352,7 +1388,7 @@ fn fix_from_the_command_line(ids: &[String]) -> i32 {
         println!("{title}: {}", fix.label);
         let ran = if crate::demo::on() {
             helper::Ran { results: crate::demo::fix(id, &mut |_| {}), ..Default::default() }
-        } else if let Err(e) = crate::checks::prepare(id) {
+        } else if let Err(e) = crate::applied::prepare(std::path::Path::new("/"), id, report.applied.get(*id).map(|a| a.at)) {
             helper::Ran { results: vec![Err(e)], ..Default::default() }
         } else if !fix.root || root {
             helper::run_steps_keeping(&fix.steps, &mut |text| println!("  {text}"))
@@ -1364,7 +1400,7 @@ fn fix_from_the_command_line(ids: &[String]) -> i32 {
                     Ok(h) => {
                         // Ready once the password is given.
                         if !matches!(rx.recv(), Ok(Some(FromHelper::Ready))) {
-                            eprintln!("{program}: root wasn't given");
+                            eprintln!("{program}: {}", h.why_gone());
                             return 1;
                         }
                         helper = Some((h, rx));
@@ -1389,10 +1425,12 @@ fn fix_from_the_command_line(ids: &[String]) -> i32 {
         // Kept with what undoes it (`olo-doctor --fix applied:ID`), as
         // the window keeps it; an undo done is forgotten.
         if !crate::demo::on() {
-            let done = ran.results.iter().all(Result::is_ok);
-            let finding = report.find(id).map(|f| f.title.clone());
-            if let Some(Err(e)) = keep_applied(id, Some((finding, (*fix).clone())), &ran, done) {
+            let done = !ran.results.is_empty() && ran.results.iter().all(Result::is_ok);
+            if let Some(Err(e)) = keep_applied(id, crate::applied::Applied::selected(&report, id), &ran, done) {
                 eprintln!("{program}: what undoes it couldn't be kept: {e}");
+            }
+            if done && let Some(follow) = checks::after_fix(id) {
+                follow();
             }
             for k in &ran.kept {
                 println!("  (Can't be undone: {k})");
@@ -1455,6 +1493,44 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn completing_an_undo_keeps_a_newer_fix_with_the_same_id() {
+        use crate::applied::{Applied, add, all, with_history};
+        use olo_kit::lint;
+        let home = crate::test_dir::new("doctor-undo-");
+        if lint::own_program_with("app::tests::completing_an_undo_keeps_a_newer_fix_with_the_same_id", |child| {
+            child.env_clear().env("HOME", home.path()).env("TMPDIR", home.path()).env("XDG_RUNTIME_DIR", home.path()).env("OLO_DOCTOR_APPLIED", home.path().join("applied.json"));
+        })
+        .is_some()
+        {
+            return;
+        }
+        let _lint = lint::Lint::new();
+        let file = home.path().join("setting");
+        let entry = |text: &str| Applied {
+            id: "setting".into(),
+            title: "Setting".into(),
+            label: "Fix".into(),
+            at: 1,
+            root: false,
+            undo: vec![Step::WriteFile { path: file.clone(), content: text.into(), mode: 0o600 }],
+            kept: Vec::new(),
+        };
+        add(entry("first")).unwrap();
+        let report = with_history(Report::default);
+        let window = olo_kit::open_window(WindowOptions::new(TITLE, 600., 580.), |_| Doctor { report: Some(report), scanning: true, ..Default::default() });
+        let replacement = entry("second");
+        window.update(move |d, cx| {
+            d.fix(&["applied:setting".into()], cx);
+            add(replacement).unwrap();
+            d.report = Some(with_history(Report::default));
+        });
+        lint::until_drawn(&window, "the undo reply", |d, _| d.rescan && !d.busy());
+        window.close();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "first");
+        assert_eq!(all(), [entry("second")]);
+    }
+
+    #[test]
     fn doctor_remains_responsive_while_keeping_an_undo() {
         use olo_kit::lint;
         let Some(lock) = crate::applied::tests::Held::in_child("app::tests::doctor_remains_responsive_while_keeping_an_undo") else { return };
@@ -1467,9 +1543,12 @@ pub(crate) mod tests {
         });
         let looper = lint::drawn(&window, |_| std::thread::current().id());
         window.update(|d, cx| {
-            assert!(d.history.dispatch("test"));
+            assert!(d.history.dispatch_with("test", d.report.as_ref()));
             d.outcomes.insert("test".into(), Outcome::Fixing);
             d.running.insert(1, "test".into());
+            // Check Again can return a new title for the same id while
+            // the helper is still working on the previous fix.
+            d.report.as_mut().unwrap().findings[0].title = "replacement".into();
             d.heard(Some(FromHelper::Done { id: 1, results: vec![Ok(())], undo: vec![], kept: vec!["record".into()] }), cx);
         });
         lock.check(looper, || {
@@ -1481,6 +1560,7 @@ pub(crate) mod tests {
         let saved = crate::applied::all();
         assert_eq!(saved.len(), 1);
         assert_eq!(saved[0].id, "test");
+        assert_eq!(saved[0].title, "test");
         assert_eq!(saved[0].kept, ["record"]);
     }
 
@@ -1508,7 +1588,7 @@ pub(crate) mod tests {
         let ran = |id: &str| Msg::Ran(id.into(), helper::Ran { results: vec![Ok(())], kept: vec![id.into()], ..Default::default() });
         window.update(move |d, _| {
             for id in ["one", "two"].into_iter().take(if pair { 2 } else { 1 }) {
-                assert!(d.history.dispatch(id));
+                assert!(d.history.dispatch_with(id, d.report.as_ref()));
                 d.outcomes.insert(id.into(), Outcome::Fixing);
             }
         });
@@ -1575,17 +1655,51 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_failed_helper_start_is_distinct_from_a_canceled_password_prompt() {
+        use olo_kit::lint;
+        let home = crate::test_dir::new("doctor-auth-");
+        if lint::own_program_with("app::tests::a_failed_helper_start_is_distinct_from_a_canceled_password_prompt", |child| {
+            child.env_clear().env("HOME", home.path()).env("TMPDIR", home.path()).env("XDG_RUNTIME_DIR", home.path()).env("OLO_LANGUAGE", "en");
+        })
+        .is_some()
+        {
+            return;
+        }
+        let _lint = lint::Lint::new();
+        let window = olo_kit::open_window(WindowOptions::new(TITLE, 600.0, 580.0), |_| Doctor { scanning: true, ..Doctor::default() });
+        for (code, explanation) in [(127, "Olo Doctor couldn’t start the administrator helper."), (126, "The request was canceled.")] {
+            window.update(move |d, cx| {
+                let to = cx.messenger();
+                d.helper = Some(Helper::pkexec_exit(code, move |m| _ = to.send(Msg::Helper(m))));
+                for id in ["first", "second"] {
+                    assert!(d.history.dispatch(id));
+                    d.outcomes.insert(id.into(), Outcome::Fixing);
+                    d.as_root(id.into(), vec![], cx);
+                }
+            });
+            lint::until_drawn(&window, "both fixes answered", |d, _| !d.busy());
+            let results = lint::drawn(&window, |cx| cx.update_main_view(|d: &mut Doctor, _| d.outcomes.clone()).unwrap());
+            for id in ["first", "second"] {
+                assert_eq!(results.get(id), Some(&Outcome::Failed(explanation.into())), "pkexec exit {code}, fix {id}");
+            }
+        }
+        window.close();
+    }
+
+    #[test]
     fn a_fix_reports_only_its_own_progress() {
         let (tx, rx) = std::sync::mpsc::channel();
         tx.send(Some(FromHelper::Progress { id: 7, text: "earlier".into() })).unwrap();
         tx.send(Some(FromHelper::Progress { id: 8, text: "current".into() })).unwrap();
         tx.send(Some(FromHelper::Done { id: 8, results: vec![Ok(())], undo: vec![], kept: vec!["saved".into()] })).unwrap();
+        tx.send(Some(FromHelper::Done { id: 9, results: vec![], undo: vec![], kept: vec![] })).unwrap();
         drop(tx);
         let mut shown = Vec::new();
         let ran = fix_reply(&rx, 8, |text| shown.push(text)).unwrap();
         assert_eq!(shown, ["current"]);
         assert_eq!(ran.results, [Ok(())]);
         assert_eq!(ran.kept, ["saved"]);
+        assert!(fix_reply(&rx, 9, |_| {}).is_err(), "a reply without results reported success");
     }
 
     #[test]
@@ -1625,6 +1739,100 @@ pub(crate) mod tests {
 
     fn finding(id: &str, severity: Severity) -> Finding {
         Finding { id: id.into(), severity, title: id.into(), detail: String::new(), fix: Some(Fix { label: "Fix".into(), root: false, steps: vec![] }) }
+    }
+
+    #[test]
+    fn an_ignore_error_never_offers_the_driver_install_as_a_retry() {
+        use olo_kit::lint;
+
+        let home = crate::test_dir::new("doctor-ignore-");
+        if lint::own_program_with("app::tests::an_ignore_error_never_offers_the_driver_install_as_a_retry", |child| {
+            child.env_clear().env("HOME", home.path()).env("TMPDIR", home.path()).env("XDG_RUNTIME_DIR", home.path()).env("OLO_DOCTOR_DEMO", "1");
+        })
+        .is_some()
+        {
+            return;
+        }
+        let _lint = lint::Lint::new();
+        let path = crate::ignored::path();
+        assert_eq!(path, std::env::temp_dir().join(".config/olo/doctor-ignored.json"));
+        std::fs::create_dir_all(&path).unwrap();
+        let mut report = Report::default();
+        checks::fedora_video(&mut report, Some((true, Vec::new())));
+        let window = olo_kit::open_window(WindowOptions::new(TITLE, 600.0, 580.0), |_| Doctor { report: Some(report), show_ignored: true, ..Doctor::default() });
+        let ignore = |on| {
+            window.update(move |d, cx| d.ignore("video:intel", on, cx));
+            lint::settle(&window);
+            let nodes = lint::nodes(&window);
+            let buttons = nodes.iter().filter(|n| n.role == "Button" && !n.offscreen).filter_map(|n| n.name.as_deref()).collect::<Vec<_>>();
+            assert!(buttons.contains(&"Install the Full Video Driver") && !buttons.contains(&"Try Again"), "{buttons:?}");
+            let ignored = buttons.contains(&"Stop Ignoring");
+            let error = nodes.iter().any(|n| !n.offscreen && n.name.as_deref().is_some_and(|name| name.contains("doctor-ignored.json")));
+            assert_eq!(error, on != ignored);
+            ignored
+        };
+        assert!(!ignore(true));
+        std::fs::remove_dir(&path).unwrap();
+        let damaged = br#"{"doctor":["other"]"#;
+        std::fs::write(&path, damaged).unwrap();
+        assert!(!ignore(true));
+        assert_eq!(std::fs::read(&path).unwrap(), damaged);
+        std::fs::remove_file(&path).unwrap();
+        assert!(ignore(true));
+        assert!(crate::ignored::all().contains("video:intel"));
+        std::fs::write(&path, damaged).unwrap();
+        assert!(ignore(false));
+        assert_eq!(std::fs::read(&path).unwrap(), damaged);
+        window.close();
+    }
+
+    #[test]
+    fn translated_actions_fit_a_third_of_the_screen_even_when_ignored() {
+        use olo_kit::lint;
+
+        crate::test_language::in_language("de", || {
+            let _lint = lint::Lint::new();
+            for lang in ["de", "es", "fr", "nl"] {
+                olo_kit::words::set(lang);
+                let mut report = Report::default();
+                checks::fedora_video(&mut report, Some((true, Vec::new())));
+                let mut temp = finding("tmp:memory", Severity::Advice);
+                temp.title = "Temporary files take memory".into();
+                temp.fix.as_mut().unwrap().label = "Keep Temporary Files on Disk".into();
+                report.ignored.push(temp);
+                let window = olo_kit::open_window(WindowOptions::new(TITLE, MIN_WIDTH, 740.0), move |_| Doctor { report: Some(report), show_ignored: true, ..Doctor::default() });
+                for scale in [1.0, 1.25, 1.5, 1.75, 2.0] {
+                    window.with(move |cx| cx.set_headless_scale(scale));
+                    lint::until_drawn(&window, "Doctor at its new scale", move |_, cx| cx.scale_factor() == scale);
+                    lint::settle(&window);
+                    let nodes = lint::nodes(&window);
+                    let card = nodes.iter().find(|n| n.role == "Group").unwrap();
+                    // Layout snaps each edge to a device pixel. At 1.25×,
+                    // an 86 point link can span either 107 or 108 pixels.
+                    let tolerance = 0.01 / scale;
+                    let full_width = |actual: f32, wanted: f32| {
+                        let pixels = wanted * scale;
+                        let measured = actual * scale;
+                        (measured - pixels.floor()).abs() < 0.01 || (measured - pixels.ceil()).abs() < 0.01
+                    };
+                    let button = |key| {
+                        let label = olo_kit::words::tr(key);
+                        let b = nodes.iter().find(|n| n.role == "Button" && n.name.as_deref() == Some(label) && !n.offscreen).unwrap_or_else(|| panic!("{lang} {scale}×: missing {label}"));
+                        assert!(b.x >= card.x + m::CARD_INSET - tolerance && b.x + b.width <= card.x + card.width - m::CARD_INSET + tolerance, "{lang} {scale}×: {b:?}");
+                        b
+                    };
+                    for (link, action) in [("Ignore", "Install the Full Video Driver"), ("Stop Ignoring", "Keep Temporary Files on Disk")] {
+                        let (ignore, fix) = (button(link), button(action));
+                        // Agents get the full name even when the button shortens its label.
+                        let small = (fix.height - m::SMALL_BUTTON_HEIGHT).abs() < tolerance;
+                        assert!(full_width(ignore.width, link_button_width(olo_kit::words::tr(link))), "{lang} {scale}×: {ignore:?}");
+                        assert!(full_width(fix.width, button_width(action, small)), "{lang} {scale}×: {fix:?}");
+                        assert!(ignore.x + ignore.width <= fix.x || ignore.y + ignore.height <= fix.y, "{lang} {scale}×: {ignore:?} {fix:?}");
+                    }
+                }
+                window.close();
+            }
+        });
     }
 
     #[test]

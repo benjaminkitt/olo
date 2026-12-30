@@ -155,6 +155,23 @@ def moves():
         assert kept.read_bytes() == b"kept"
 
 
+def screen():
+    # A screen can add to the shared Trash. Only the desktop may empty it.
+    env["OLO_SCREEN"] = "private-test"
+    note = home / "from-screen"
+    note.write_text("recover me")
+    run("--trash", note)
+    wait("file from the screen", lambda: (files / note.name).exists())
+    run("--empty-trash", refused=True)
+    run(files)
+    w = wait("screen's Trash window", lambda: window("Trash"))
+    entries = wait("Trash commands", lambda: menu(w, menus_in=w["surface"])["entries"])
+    assert not next(e for e in entries if e["command"] == "empty-trash")["enabled"]
+    assert not menu(w, invoke_in={"surface": w["surface"], "command": "empty-trash"})["ok"]
+    assert (files / "kept").read_bytes() == b"kept"
+    assert (files / note.name).read_text() == "recover me"
+
+
 def empty():
     for choice in ["Cancel", "Escape", "close", "Empty Trash"]:
         run("--empty-trash")
@@ -165,7 +182,7 @@ def empty():
     wait("explicit removal", lambda: files.exists() and not list(files.iterdir()))
 
 
-for check in (moves, empty):
+for check in (moves, screen, empty):
     try:
         env = start()
         check()

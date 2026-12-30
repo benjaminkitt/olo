@@ -9,7 +9,7 @@ Asks sudo once (tools/dev/cursor-thread-seat, the root half): a virtual
 display with a cursor plane (vkms) and a virtual mouse (uinput) on a seat
 of their own, "seat-olotest", which the person's session never sees. Then,
 as you, it starts a test app_server there (`OLO_TEST_SEAT`, libseat's noop session, a
-sandbox home and runtime folder under /var/tmp/olo-cursor-check; drawing
+private home and runtime folder, drawing
 in software, as vkms has no GPU: the cursor on its plane draws nothing as
 it moves) and:
 
@@ -36,11 +36,10 @@ mouse still followed). Then everything is undone (the app_server, the
 mouse, vkms, the rule) and the folder removed (--keep keeps it, its
 logs).
 """
-import array, fcntl, json, os, re, signal, socket, struct, subprocess, sys, threading, time
+import array, fcntl, json, os, re, runpy, shutil, signal, socket, struct, subprocess, sys, threading, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 TARGET = os.path.abspath(os.environ.get("CARGO_TARGET_DIR", os.path.join(ROOT, "target")))
-DIR = "/var/tmp/olo-cursor-check"
 EXE = os.path.join(TARGET, "release", "olo-app-server")
 KEEP = "--keep" in sys.argv
 HOLD = int(sys.argv[sys.argv.index("--hold") + 1]) if "--hold" in sys.argv else 400
@@ -338,9 +337,6 @@ def measure(p, sock, log_path, log_from, planes, mouse):
 def main():
     if not os.path.exists(EXE):
         sys.exit(f"no {EXE}: jato dev build --release -p app_server first")
-    if os.path.exists(DIR):
-        subprocess.run(["rm", "-rf", DIR])
-    os.makedirs(DIR)
     print("asking sudo for the check's own seat (vkms, a virtual mouse)…", flush=True)
     root = subprocess.Popen(["sudo", "/usr/bin/python3", "-I", os.path.join(ROOT, "tools", "dev", "cursor-thread-seat"), DIR, os.environ.get("USER", "")])
     try:
@@ -379,7 +375,7 @@ def main():
                 time.sleep(0.5)
                 on_plane("in HDR")
             shown = next((d for d in ipc(sock, {"type": "frames"}).get("displays", []) if d.get("output") == "Virtual-1"), {})
-            drawing = re.findall(r"app_server::desktop: colours output=\S+ drawing=(\w+)", log(log_path))
+            drawing = re.findall(r"app_server::desktop: colou?rs output=\S+ drawing=(\w+)", log(log_path))
             results["the display"] = {"drawn": drawing[-1] if drawing else "plain", "the pointer on its plane (app_server says)": shown.get("cursor_plane"), "scan-out": shown.get("scanout")}
             if HDR and (not drawing or drawing[-1] != "Hdr"):
                 sys.exit(f"the display isn't drawn as HDR: {drawing}")
@@ -424,9 +420,14 @@ def main():
             root.wait(30)
         except subprocess.TimeoutExpired:
             print("the root half didn't end: it undoes itself within 10 minutes")
-        if not KEEP:
-            subprocess.run(["rm", "-rf", DIR])
 
 
 if __name__ == "__main__":
-    main()
+    DIR = runpy.run_path(os.path.join(ROOT, "tools/dev/tsession-paths"))["check_root"]("cursor")
+    try:
+        main()
+    finally:
+        if KEEP:
+            print(f"Cursor check logs kept in {DIR}")
+        else:
+            shutil.rmtree(DIR)

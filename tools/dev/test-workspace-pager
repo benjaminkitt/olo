@@ -127,7 +127,7 @@ def check(root):
             wait_for("keyboard returned", lambda: (w := window()) and w.get("focused"))
             ts("up")
             if window()["workspace"] != 0:
-                raise AssertionError("a cancelled drag moved a window")
+                raise AssertionError("a canceled drag moved a window")
 
         begin()
         ts("key", 1)

@@ -126,7 +126,7 @@ fn family(group: Option<&Path>, inspect: bool, charged: bool) -> BTreeMap<u32, P
 pub struct Group {
     path: Option<PathBuf>,
     pub limits: MemoryLimits,
-    _reading: Published,
+    page_limit: Published,
     pub pressure: Option<File>,
     events: Option<File>,
 }
@@ -147,24 +147,37 @@ struct Reading {
 
 // The reading, and the watch that publishes it again.
 struct Published {
-    _reading: Arc<Reading>,
-    _watch: Option<olo_kit::watch::Watch>,
+    reading: Arc<Reading>,
+    watch: Mutex<Option<olo_kit::watch::Watch>>,
+}
+
+impl Published {
+    // An engine starts on a worker. Retry a refused watch there so a copy
+    // that missed the holder's exit can publish its own limit.
+    fn ensure_watch(&self) {
+        let mut watch = self.watch.lock().unwrap();
+        if !watch.as_ref().is_some_and(|w| w.covers(&self.reading.path)) {
+            *watch = self.reading.watch();
+        }
+    }
 }
 
 impl Reading {
-    /// Follows the name before the first look at it, so no copy's exit
-    /// is missed between the two.
     fn follow(path: PathBuf, mib: u32) -> Published {
-        let reading = Arc::new(Self { path: path.clone(), mib, held: Mutex::default() });
-        let again = reading.clone();
-        let watch = olo_kit::watch::watch([path.clone()], move |_| again.publish());
-        if !watch.as_ref().is_some_and(|watch| watch.covers(&path)) {
-            // The kernel can refuse a watch. This copy then never hears that the copy with
-            // the name has quit, and leaves the name without a holder.
-            eprintln!("Browser could not watch {}. After another copy of Browser quits, Preferences may not show this copy's page limit.", path.display());
+        let reading = Arc::new(Self { path, mib, held: Mutex::default() });
+        let watch = reading.watch();
+        if !watch.as_ref().is_some_and(|watch| watch.covers(&reading.path)) {
+            eprintln!("Browser could not watch {} for page limit changes. It will try again when the next engine starts.", reading.path.display());
         }
-        reading.publish();
-        Published { _reading: reading, _watch: watch }
+        Published { reading, watch: Mutex::new(watch) }
+    }
+
+    /// Watch the name before checking it so no copy's exit is missed between the two.
+    fn watch(self: &Arc<Self>) -> Option<olo_kit::watch::Watch> {
+        let again = self.clone();
+        let watch = olo_kit::watch::watch([self.path.clone()], move |_| again.publish());
+        self.publish();
+        watch
     }
 
     /// Puts this copy's limit under the name unless a running copy has
@@ -247,7 +260,7 @@ impl Group {
         let path = own.as_deref().and_then(|dir| create_content(dir, limits.browser_bytes));
         let pressure = path.iter().chain(&own).find_map(|p| trigger(&p.join("memory.pressure"))).or_else(|| trigger(Path::new("/proc/pressure/memory")));
         let events = path.as_ref().and_then(|p| File::open(p.join("memory.events")).ok());
-        Self { path, limits, pressure, events, _reading: Reading::follow(MemoryLimits::path(), limits.page_mib) }
+        Self { path, limits, pressure, events, page_limit: Reading::follow(MemoryLimits::path(), limits.page_mib) }
     }
 
     /// The new worker is blocked on its launch packet. Every service
@@ -259,6 +272,7 @@ impl Group {
                 return Err(io::Error::other("Browser worker left its content group"));
             }
         }
+        self.page_limit.ensure_watch();
         Ok(())
     }
 
@@ -310,16 +324,63 @@ mod tests {
         Some(u32::from_le_bytes(number))
     }
 
-    // A copy of Browser that opens its first page.
+    // Each handoff test runs alone. When another test spawns a child,
+    // that child can hold the previous copy's lock between fork and exec,
+    // even with close-on-exec set. Dropping our file must release the last
+    // handle before we check the value shown in Preferences.
     fn copy(path: &Path, mib: u32) -> Reading {
         let reading = Reading { path: path.into(), mib, held: Mutex::default() };
         reading.publish();
         reading
     }
 
+    #[test]
+    fn the_next_engine_recovers_a_page_limit_handoff_missed_while_watches_were_refused() {
+        if olo_kit::lint::own_program("memory::tests::the_next_engine_recovers_a_page_limit_handoff_missed_while_watches_were_refused").is_some() {
+            return;
+        }
+        use std::os::unix::fs::PermissionsExt;
+        if rustix::process::geteuid().is_root() {
+            // Root can watch a folder with mode 000.
+            return;
+        }
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("browser.limit");
+        let first = copy(&path, 512);
+        assert_eq!(shown(&path), Some(512));
+        // Refuse the second copy's watch without using up the account's watches.
+        fs::set_permissions(folder.path(), fs::Permissions::from_mode(0o000)).unwrap();
+        let limits = MemoryLimits::new(4096 * MIB, Some(1024));
+        let reading = Reading::follow(path.clone(), limits.page_mib);
+        fs::set_permissions(folder.path(), fs::Permissions::from_mode(0o700)).unwrap();
+        let second = Group { path: None, limits, pressure: None, events: None, page_limit: reading };
+        drop(first);
+        assert_eq!(shown(&path), None);
+        second.attach(process::id()).unwrap();
+        assert_eq!(shown(&path), Some(1024));
+        // An older Browser takes the name. Its exit must trigger the next handoff
+        // without another engine startup.
+        let older = write(&path, 2048).unwrap();
+        assert_eq!(shown(&path), Some(2048));
+        // An inherited handle keeps the reading live until the child
+        // starts its program. The last close must wake this Browser.
+        let inherited = older.try_clone().unwrap();
+        drop(older);
+        assert_eq!(shown(&path), Some(2048));
+        drop(inherited);
+        let deadline = std::time::Instant::now() + olo_kit::lint::HANG_GUARD;
+        while shown(&path) != Some(1024) {
+            assert!(std::time::Instant::now() < deadline, "Preferences did not get the page limit after the older Browser quit");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
     /// Two copies of Browser run on one display. The preference changed between their launches.
     #[test]
     fn a_second_copy_of_browser_leaves_the_first_copys_limit_for_preferences() {
+        if olo_kit::lint::own_program("memory::tests::a_second_copy_of_browser_leaves_the_first_copys_limit_for_preferences").is_some() {
+            return;
+        }
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("browser.limit");
         let first = copy(&path, 512);

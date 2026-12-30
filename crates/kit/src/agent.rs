@@ -129,9 +129,20 @@ pub fn tree_from(cx: &mut WindowCx, extend: impl Fn(&mut WindowCx, TreeReply) + 
     cx.window_state::<Shown>().extend = Some(std::rc::Rc::new(extend));
 }
 
+// app_server lists popups newest first. A menu keeps its owner active,
+// so put the menu ahead of the owner. Window IDs keep ties stable even
+// when an embedded document answers on a later turn.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum TreeOrder {
+    Menu(std::cmp::Reverse<olo_interface::WindowId>),
+    Active(olo_interface::WindowId),
+    Other(olo_interface::WindowId),
+}
+
 pub struct TreeReply {
     tree: WindowTree,
-    send: std::sync::mpsc::Sender<WindowTree>,
+    order: TreeOrder,
+    send: mpsc::Sender<(TreeOrder, WindowTree)>,
     privacy: Privacy,
     epoch: u64,
 }
@@ -147,10 +158,11 @@ impl TreeReply {
             for node in &mut self.tree.nodes {
                 if node.role == "PasswordInput" {
                     node.value = None;
+                    node.detail = None;
                     node.options.clear();
                 }
             }
-            let _ = self.send.send(self.tree);
+            let _ = self.send.send((self.order, self.tree));
         }
     }
 }
@@ -164,6 +176,9 @@ pub fn tree(cx: &mut WindowCx) -> WindowTree {
     let size = cx.viewport_size();
     let (w, h) = (f32::from(size.width), f32::from(size.height));
     let title = cx.window_title().to_string();
+    // A resize can reach the looper while the new frame is still held.
+    // Agents can read the controls, but their new positions aren't on screen yet.
+    let held = cx.commit_is_held();
     let mut nodes = vec![UiNode { id: 1, role: "Window".into(), name: Some(title.clone()), width: w, height: h, enabled: true, ..Default::default() }];
     // Text cut short to fit is read whole: a node named by what shows of
     // it ("Quarterly rep…") has its whole name, and one no node names is
@@ -175,7 +190,7 @@ pub fn tree(cx: &mut WindowCx) -> WindowTree {
         // which stays).
         let at = n.bounds;
         let shown = n.clip.map_or(at, |c| at.intersect(&c));
-        let offscreen = !n.bounds.is_empty() && !shown.has_device_pixels(cx.scale_factor());
+        let offscreen = held || (!n.bounds.is_empty() && !shown.has_device_pixels(cx.scale_factor()));
         let b = if offscreen { at } else { shown };
         // A clipped password must not come back as a separate full label.
         let password = n.role == "PasswordInput";
@@ -193,10 +208,13 @@ pub fn tree(cx: &mut WindowCx) -> WindowTree {
             role: n.role.into(),
             name,
             value: if password { None } else { text(&n.value) },
+            detail: if password { None } else { text(&n.detail) },
             x: f32::from(b.origin.x),
             y: f32::from(b.origin.y),
-            width: f32::from(b.size.width),
-            height: f32::from(b.size.height),
+            // A column already clipped to zero can lie beyond the
+            // window's clip. Intersecting it again leaves a negative span.
+            width: f32::from(b.size.width).max(0.0),
+            height: f32::from(b.size.height).max(0.0),
             offscreen,
             enabled: n.enabled,
             clickable: n.clickable,
@@ -221,6 +239,7 @@ pub fn tree(cx: &mut WindowCx) -> WindowTree {
             y: f32::from(b.origin.y),
             width: f32::from(b.size.width),
             height: f32::from(b.size.height),
+            offscreen: held,
             enabled: true,
             ..Default::default()
         });
@@ -256,19 +275,31 @@ fn trees() -> Vec<WindowTree> {
 }
 
 fn trees_within(wait: Duration) -> Vec<WindowTree> {
-    olo_interface::ask_windows_with(wait, |cx, reply| {
+    let mut replies = olo_interface::ask_windows_with(wait, |cx, reply| {
         cx.flush_then(move |cx| {
             if !protected(cx) {
                 let tree = tree(cx);
-                if let Some(extend) = cx.window_state::<Shown>().extend.clone() {
-                    let privacy = cx.window_state::<Privacy>().clone();
-                    extend(cx, TreeReply { tree, send: reply, epoch: privacy.epoch.get(), privacy });
+                let id = cx.window_id();
+                let order = if cx.window_state::<crate::review::NotReviewed>().0 {
+                    TreeOrder::Menu(std::cmp::Reverse(id))
+                } else if tree.active {
+                    TreeOrder::Active(id)
                 } else {
-                    let _ = reply.send(tree);
+                    TreeOrder::Other(id)
+                };
+                if !cx.commit_is_held()
+                    && let Some(extend) = cx.window_state::<Shown>().extend.clone()
+                {
+                    let privacy = cx.window_state::<Privacy>().clone();
+                    extend(cx, TreeReply { tree, order, send: reply, epoch: privacy.epoch.get(), privacy });
+                } else {
+                    let _ = reply.send((order, tree));
                 }
             }
         });
-    })
+    });
+    replies.sort_unstable_by_key(|(order, _)| *order);
+    replies.into_iter().map(|(_, tree)| tree).collect()
 }
 
 fn field_labels(surface: u32) -> Option<Vec<FieldLabel>> {
@@ -475,6 +506,10 @@ fn menus(surface: Option<u32>) -> Menus {
             return Some((cx.is_window_active(), Vec::new()));
         }
         let menus = crate::menu::window_menus(cx);
+        // A dynamic menu can switch the window to a private document.
+        if protected(cx) {
+            return Some((cx.is_window_active(), Vec::new()));
+        }
         (!menus.is_empty()).then(|| (cx.is_window_active(), menus))
     });
     found.sort_by_key(|(active, _)| !*active);
@@ -902,6 +937,16 @@ mod tests {
         assert_eq!(ask("save"), Some(InvocationResult::Handled(false)));
         assert_eq!(on(&window, |cx| cx.window_state::<MenuState>().asked), Some(before));
         assert_eq!(calls.load(Relaxed), 4);
+        on(&window, |cx| {
+            protect(cx, false);
+            crate::menu::offer_asked(cx, offered(), |cx| {
+                protect(cx, true);
+                Some(offered())
+            });
+        })
+        .unwrap();
+        assert!(menus(None).entries.is_empty(), "a menu refresh made the document private");
+        assert!(on(&window, protected).unwrap());
         window.close();
     }
 
@@ -924,10 +969,77 @@ mod tests {
         let _listener = commands::listen(answer).unwrap();
         let pid = std::process::id();
         assert_eq!(ask(pid, &MoveTo { surface: Some(42), ..Default::default() }), Moved::failed("Token Manager konnte dieses Fenster nicht finden."));
+        // Even if the busy check regresses, this process must never exec.
+        crate::on_upgrade_check(|_| Err(std::io::Error::other("unexpected restart")), || {});
+        crate::upgrade_waits_while(|| true);
+        assert_eq!(ask(pid, &MoveTo::default()), Moved::failed("Token Manager ist beschäftigt. Versuchen Sie später erneut, die Fenster zu verschieben."));
+        crate::upgrade_waits_while(|| false);
         for (error, suffix) in [("  Permission denied.\n", " Permission denied."), ("  ", "")] {
             crate::on_upgrade_check(move |_| Err(std::io::Error::other(error)), || {});
             assert_eq!(ask(pid, &MoveTo::default()), Moved::failed(format!("Token Manager konnte auf dem anderen Bildschirm nicht neu gestartet werden.{suffix}")));
         }
+    }
+
+    #[cfg(feature = "lint")]
+    #[test]
+    fn delayed_tree_replies_keep_the_menu_and_active_window_in_front() {
+        use crate::{Cx, Element, Menu, Styled as _, View, WindowOptions, div, lint};
+
+        let home = crate::test_dir::new("agent-order-");
+        if lint::own_program_with(std::thread::current().name().unwrap(), |child| {
+            child.env_clear().env("HOME", home.path()).env("XDG_RUNTIME_DIR", home.path()).env("TMPDIR", home.path());
+        })
+        .is_some()
+        {
+            return;
+        }
+        struct Page;
+        impl View for Page {
+            type Message = ();
+            fn body(&mut self, _: &mut Cx<Self>) -> Element {
+                div().size_full()
+            }
+        }
+
+        let _program = lint::Lint::new();
+        let (ready, requests) = mpsc::channel();
+        let pages = ["Work", "Home", "Inbox"].map(|title| {
+            let page = crate::open_window(WindowOptions::new(title, 320., 200.), |_| Page);
+            let ready = ready.clone();
+            lint::drawn(&page, move |cx| {
+                cx.headless_active(title == "Inbox");
+                tree_from(cx, move |cx, reply| {
+                    *cx.window_state::<Option<TreeReply>>() = Some(reply);
+                    ready.send(()).unwrap();
+                });
+            });
+            page
+        });
+        // Finish real requests for embedded document nodes in opposite
+        // orders, then ask again with the front window's menu open.
+        let read = |order: [usize; 3]| {
+            let reply = std::thread::spawn(trees);
+            for _ in &pages {
+                requests.recv_timeout(lint::DRAWN_GUARD).unwrap();
+            }
+            for i in order {
+                lint::drawn(&pages[i], |cx| {
+                    let answer = cx.window_state::<Option<TreeReply>>().take().unwrap();
+                    answer.finish(cx);
+                });
+            }
+            reply.join().unwrap().into_iter().map(|t| t.title).collect::<Vec<_>>()
+        };
+        let first = read([0, 1, 2]);
+        let second = read([2, 1, 0]);
+        lint::drawn(&pages[2], |cx| {
+            let menu = Menu::new("Actions").item("Reply", "reply");
+            crate::menu::context_menu(cx, menu, point(px(12.), px(12.)), |_, _| {}).unwrap();
+        });
+        let with_menu = read([1, 0, 2]);
+        assert_eq!(first, ["Inbox", "Work", "Home"]);
+        assert_eq!(second, first);
+        assert_eq!(with_menu, ["Actions", "Inbox", "Work", "Home"]);
     }
 
     #[cfg(feature = "lint")]
@@ -972,7 +1084,7 @@ mod tests {
             cx.headless_active(true);
             tree_from(cx, |cx, mut reply| {
                 reply.nodes().push(UiNode { id: 100, role: "Label".into(), name: Some("Gate 3".to_owned()), ..Default::default() });
-                reply.nodes().push(UiNode { id: 101, role: "PasswordInput".into(), value: Some("secret field".to_owned()), ..Default::default() });
+                reply.nodes().push(UiNode { id: 101, role: "PasswordInput".into(), value: Some("secret field".to_owned()), detail: Some("secret hint".to_owned()), ..Default::default() });
                 reply.finish(cx);
             });
         })
@@ -981,7 +1093,7 @@ mod tests {
         assert!(shown.nodes.iter().any(|n| n.name.as_deref() == Some("Gate 3")));
         let passwords: Vec<_> = shown.nodes.iter().filter(|n| n.role == "PasswordInput").collect();
         assert_eq!(passwords.len(), 2);
-        assert!(passwords.iter().all(|n| n.value.is_none()));
+        assert!(passwords.iter().all(|n| n.value.is_none() && n.detail.is_none()));
         assert!(on(&window, |cx| tree(cx).nodes.iter().all(|n| n.role != "PasswordInput" || n.value.is_none())).unwrap());
         let field = shown.nodes.iter().find(|n| n.name.as_deref() == Some("Destination")).unwrap().id;
         assert!(commands::focus(pid, field));

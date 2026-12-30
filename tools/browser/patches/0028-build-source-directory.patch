@@ -1,0 +1,20 @@
+diff --git a/Meta/RustBuildSupport/src/lib.rs b/Meta/RustBuildSupport/src/lib.rs
+--- a/Meta/RustBuildSupport/src/lib.rs
++++ b/Meta/RustBuildSupport/src/lib.rs
+@@ -13,8 +13,15 @@
+ use std::process::Command;
+
+-fn source_root() -> &'static Path {
++fn source_root() -> PathBuf {
++    // A cached build helper can come from another checkout. Look for
++    // the generators and vcpkg files in the tree CMake is building.
++    println!("cargo:rerun-if-env-changed=LADYBIRD_SOURCE_DIR");
++    if let Some(root) = env::var_os("LADYBIRD_SOURCE_DIR") {
++        return PathBuf::from(root);
++    }
+     Path::new(env!("CARGO_MANIFEST_DIR"))
+         .ancestors()
+         .nth(2)
+         .expect("the crate is two directories under the source root")
++        .to_owned()
+ }

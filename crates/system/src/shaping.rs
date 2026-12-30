@@ -26,20 +26,36 @@ pub struct Shape {
     pub loss: f32,
 }
 
+/// The invalid setting, so a panel can explain it in its own language.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShapeError {
+    Loss,
+    Delay,
+    Jitter,
+}
+
 impl Shape {
     pub fn is_nothing(&self) -> bool {
         self.rate_kbit == 0 && self.delay_ms == 0 && self.jitter_ms == 0 && self.loss <= 0.0
     }
 
     pub fn check(&self) -> Result<(), String> {
+        self.validate().map_err(|e| match e {
+            ShapeError::Loss => "loss is between 0 and 100 %".into(),
+            ShapeError::Delay => "a delay is at most a minute".into(),
+            ShapeError::Jitter => "the jitter is at most the delay".into(),
+        })
+    }
+
+    pub fn validate(&self) -> Result<(), ShapeError> {
         if !(0.0..=100.0).contains(&self.loss) || self.loss.is_nan() {
-            return Err("loss is between 0 and 100 %".into());
+            return Err(ShapeError::Loss);
         }
         if self.delay_ms > 60_000 || self.jitter_ms > 60_000 {
-            return Err("a delay is at most a minute".into());
+            return Err(ShapeError::Delay);
         }
         if self.jitter_ms > self.delay_ms {
-            return Err("the jitter is at most the delay".into());
+            return Err(ShapeError::Jitter);
         }
         Ok(())
     }

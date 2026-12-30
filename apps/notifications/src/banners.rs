@@ -27,7 +27,7 @@ use olo_protocol::notifications::shown_sender;
 use crate::{
     Card, GAP, SHOWN, Shared, WIDTH, look,
     markup::Span,
-    note_menu, paint_mark, pictures, raise_app,
+    note_menu, paint_mark, pictures,
     server::{Kind, Reason},
     web, with,
 };
@@ -142,6 +142,8 @@ enum Did {
 pub enum Told {
     /// The model changed (a card came, went, was pinned).
     Changed,
+    /// Move this layer without discarding an unfinished reply.
+    Corner(bool),
     /// A card's menu's command (`note_menu`, or `action:KEY`), for note
     /// `id`.
     Command(u32, String),
@@ -151,7 +153,7 @@ pub enum Told {
     Shown(u64),
     /// Note `id`'s picture, dragged out, was dropped as this (None:
     /// nowhere).
-    Dropped(u32, Option<DragAction>),
+    Dropped(u32, u64, Option<DragAction>),
 }
 
 /// Where each card's body was drawn, by note (for its links).
@@ -167,6 +169,7 @@ type Whose = (String, Option<String>, Option<String>, Option<[u8; 3]>, bool, Opt
 
 pub struct Banners {
     shared: Shared,
+    output: Option<String>,
     /// Faces measured, by card.
     faces: HashMap<u32, (FaceKey, look::Laid, Row)>,
     /// The surface's height and keyboard last asked for.
@@ -185,7 +188,7 @@ pub struct Banners {
     picture_lit: Option<u32>,
     /// A press on a card's picture: which card, and where (a drag once
     /// it has moved far enough).
-    press: Option<(u32, Point<Pixels>)>,
+    press: Option<(u32, u64, Point<Pixels>)>,
     /// The card whose picture is being dragged out (a click on it isn't
     /// one).
     dragging: Option<u32>,
@@ -382,10 +385,19 @@ pub fn draggable(look: &NoteLook) -> Option<PathBuf> {
     id.still_at(&path).then_some(path)
 }
 
+pub fn anchor(up: bool) -> (bool, bool, bool, bool) {
+    (up, !up, false, true)
+}
+
+pub fn margin(up: bool) -> (i32, i32, i32, i32) {
+    if up { (GAP as i32, GAP as i32, 0, 0) } else { (0, GAP as i32, GAP as i32, 0) }
+}
+
 impl Banners {
     pub fn new(shared: Shared, _: &mut Cx<Self>) -> Banners {
         Banners {
             shared,
+            output: None,
             faces: HashMap::new(),
             height: 0.0,
             keyboard: false,
@@ -399,14 +411,19 @@ impl Banners {
         }
     }
 
+    pub fn on_output(mut self, output: Option<String>) -> Self {
+        self.output = output;
+        self
+    }
+
     /// A press on card `id`'s picture moved far enough: its file dragged
     /// out (`dnd::files`: a folder copies it, a chat or a mail attaches
     /// it), its picture under the pointer (made with the one shown, on
     /// its worker; the kind's icon and its name where that isn't in yet).
     /// The card stays while it's dragged.
-    fn drag(&mut self, id: u32, cx: &mut Cx<Self>) {
+    fn drag(&mut self, id: u32, generation: u64, cx: &mut Cx<Self>) {
         self.press = None;
-        let Some(look) = self.shared.lock().unwrap().cards.iter().find(|c| c.note.id == id).map(|c| c.note.look.clone()) else { return };
+        let Some(look) = self.shared.lock().unwrap().cards.iter().find(|c| c.note.id == id && c.note.generation == generation).map(|c| c.note.look.clone()) else { return };
         // (Known from its look-over as the pointer came: no file system
         // here, on the thread that takes the pointer.)
         let Some(path) = pictures::checked_file(&look) else { return };
@@ -415,9 +432,9 @@ impl Banners {
         // (A file of its own beside its picture: a recording's video.)
         let icon = if look.file.as_deref().is_some_and(|f| Some(f) != look.image.as_deref()) { "video-x-generic" } else { "image-x-generic" };
         drag.icon = look::large_source(&look).and_then(|s| pictures::drag_image(&s, cx.scale_factor())).or_else(|| dnd::picture(cx, icon, 48.0, Some(&name), point(px(24.0), px(24.0))));
+        let Some(tag) = with(&self.shared, |n| n.begin_drag(id, generation)) else { return };
         self.dragging = Some(id);
-        with(&self.shared, |n| n.drag(Some(id)));
-        dnd::start(cx, drag, move |action| Told::Dropped(id, action));
+        dnd::start(cx, drag, move |action| Told::Dropped(id, tag, action));
     }
 
     /// The cards that show, laid out and grouped: as many as fit on the
@@ -440,7 +457,7 @@ impl Banners {
         let most = olo_kit::display_height(cx) - 2.0 * SCREEN_EDGE;
         let shared = self.shared.clone();
         let app = shared.lock().unwrap();
-        let cards: Vec<&Card> = app.cards.iter().take(SHOWN).collect();
+        let cards: Vec<&Card> = app.cards.iter().filter(|c| c.output == self.output).take(SHOWN).collect();
         // Each card's face, measured once for what it shows.
         let mut placed: Vec<Placed> = Vec::new();
         let mut seen = Vec::new();
@@ -527,7 +544,7 @@ impl Banners {
                 for c in &mut g.cards {
                     let mut h = TOP + c.laid.height;
                     if c.reply.is_some() {
-                        h += BUTTON_GAP + m::CONTROL_HEIGHT;
+                        h += 2.0 * (BUTTON_GAP + m::CONTROL_HEIGHT);
                     }
                     h += buttons_height(&c.row) + INSET;
                     c.rect = Bounds::new(point(px(0.0), px(y)), size(px(WIDTH), px(h.ceil())));
@@ -559,10 +576,8 @@ impl Banners {
                 if n.cards.iter().any(|c| c.note.id == id && c.note.no_close) {
                     return;
                 }
-                if let Some(card) = n.cards.iter().find(|c| c.note.id == id)
-                    && !crate::show_what(card.note.desktop_entry.as_deref(), &card.note.show)
-                {
-                    raise_app(card.note.desktop_entry.as_deref(), &card.note.app_name);
+                if let Some(card) = n.cards.iter().find(|c| c.note.id == id) {
+                    crate::act_or_raise(card.note.desktop_entry.as_deref(), &card.note.app_name, "default", &card.note.show);
                 }
                 n.remove(id, Reason::Dismissed);
             }
@@ -621,6 +636,10 @@ impl View for Banners {
     fn message(&mut self, told: Told, cx: &mut Cx<Self>) {
         match told {
             Told::Changed => {}
+            Told::Corner(up) => {
+                cx.set_layer_place(anchor(up), 0);
+                cx.set_layer_margin(margin(up));
+            }
             // (One of its actions, chosen from its menu: as its button.)
             Told::Command(id, command) => match command.strip_prefix("action:") {
                 Some(key) => self.did(id, Did::Action(key.to_owned()), cx),
@@ -645,13 +664,10 @@ impl View for Banners {
                     cx.on_next_frame(move |_| with(&shared, |n| n.shown(tag)));
                 });
             }
-            Told::Dropped(id, action) => {
+            Told::Dropped(id, tag, action) => {
                 self.dragging = None;
                 self.picture_lit = None;
-                with(&self.shared, |n| match action {
-                    Some(_) => n.dropped(id),
-                    None => n.drag(None),
-                });
+                with(&self.shared, |n| n.finish_drag(id, tag, action.is_some()));
             }
         }
         cx.invalidate();
@@ -662,12 +678,16 @@ impl View for Banners {
         // Those coming on screen have their time from now.
         let (hovered, more) = {
             let mut n = self.shared.lock().unwrap();
-            if fits > n.fits {
-                let from = n.fits;
-                n.wake(from..fits);
+            let old = n.fits.get(&self.output).copied().unwrap_or_default();
+            if fits > old {
+                n.wake(&self.output, old..fits);
             }
-            n.fits = fits;
-            (n.hovered, n.cards.len().saturating_sub(fits))
+            if let Some(count) = n.fits.get_mut(&self.output) {
+                *count = fits;
+            }
+            let cards = n.cards.iter().filter(|c| c.output == self.output);
+            self.dragging = cards.clone().find_map(|c| c.drag.map(|_| c.note.id));
+            (n.hovered, cards.count().saturating_sub(fits))
         };
         // As tall as they are (and a line under them while more wait
         // their turn than fit: they're in the list and on the bell, and
@@ -778,6 +798,24 @@ impl View for Banners {
                     // (Which card the pointer is on: only cards' edges
                     // matter.)
                     g.note_pointer_edge(rect);
+                    // Omitted buttons live in the card's context menu.
+                    // An agent can invoke one by its note id and key.
+                    for (key, label) in &c.actions {
+                        if key == "default" || c.row.buttons.iter().any(|(shown, _, _)| shown == key) {
+                            continue;
+                        }
+                        agent::record(
+                            g,
+                            agent::Node {
+                                role: "MenuItem",
+                                name: Some(label.clone().into()),
+                                value: Some(serde_json::json!({ "id": c.id, "action": key }).to_string().into()),
+                                bounds: rect,
+                                enabled: true,
+                                ..Default::default()
+                            },
+                        );
+                    }
                     let face = look::Face { title: &c.title, body: &c.body, look: &c.look, progress: c.progress, picture: c.picture.clone(), failed: c.failed, lit: picture_lit == Some(c.id) };
                     let at = rect.origin + point(px(INSET), px(TOP));
                     let painted = look::paint(g, &face, &c.laid, &c.ink, at, WIDTH - 2.0 * INSET);
@@ -852,7 +890,11 @@ impl View for Banners {
             .on_hover(cx.listener(|b: &mut Banners, inside: &bool, cx| {
                 if !*inside {
                     b.close_hover = None;
-                    with(&b.shared, |n| n.hover(None));
+                    with(&b.shared, |n| {
+                        if n.cards.iter().any(|c| Some(c.note.id) == n.hovered && c.output == b.output) {
+                            n.hover(None);
+                        }
+                    });
                     if b.picture_lit.take().is_some() {
                         cx.invalidate();
                     }
@@ -910,11 +952,12 @@ impl View for Banners {
                         MouseButton::Left,
                         cx.listener(move |b: &mut Banners, e: &MouseDownEvent, _| {
                             let on_picture = b.images.borrow().get(&id).is_some_and(|r| r.contains(&e.position));
-                            b.press = on_picture.then_some((id, e.position));
+                            b.press = None;
                             // (Its file looked at now, if it isn't known: the
                             // drag, a few points on, finds the answer.)
-                            if on_picture && let Some(look) = b.shared.lock().unwrap().cards.iter().find(|c| c.note.id == id).map(|c| c.note.look.clone()) {
-                                let _ = pictures::checked_file(&look);
+                            if on_picture && let Some(card) = b.shared.lock().unwrap().cards.iter().find(|c| c.note.id == id) {
+                                b.press = Some((id, card.note.generation, e.position));
+                                let _ = pictures::checked_file(&card.note.look);
                             }
                         }),
                     )
@@ -922,11 +965,11 @@ impl View for Banners {
                     // the History's: a brisk drag left, toward the windows,
                     // was off the card by its first move, and never began.)
                     .on_drag_move(cx.listener(move |b: &mut Banners, e: &MouseMoveEvent, cx| {
-                        let Some((pressed, at)) = b.press.filter(|(p, _)| *p == id) else { return };
+                        let Some((pressed, generation, at)) = b.press.filter(|(p, _, _)| *p == id) else { return };
                         if e.pressed_button != Some(MouseButton::Left) {
                             b.press = None;
                         } else if f32::from((e.position - at).x).hypot(f32::from((e.position - at).y)) >= DRAG_AFTER {
-                            b.drag(pressed, cx);
+                            b.drag(pressed, generation, cx);
                         }
                     }))
                     // (Let go of, anywhere: what was pressed is forgotten, so
@@ -1007,11 +1050,12 @@ impl View for Banners {
                     self.ensure_reply(id, hint, cx);
                     let Some(field) = self.replies.get(&id) else { continue };
                     let x = c.rect.left() + px(INSET);
-                    let send_w = m::BUTTON_MIN_WIDTH;
-                    let field_w = f32::from(c.rect.right() - x) - INSET - send_w - m::SPACING;
+                    let send_w = button_width("Send", false);
+                    let field_w = f32::from(c.rect.size.width) - 2.0 * INSET;
+                    let field_y = by - px(m::CONTROL_HEIGHT + BUTTON_GAP);
                     let typed = !field.read(cx).text().trim().is_empty();
                     // (Controls keep the card under them from the pointer.)
-                    root = root.child(div().absolute().left(x).top(by).occlude().child(TextControl::new(cx, field).width(field_w)));
+                    root = root.child(div().absolute().left(x).top(field_y).occlude().child(TextControl::new(cx, field).width(field_w)));
                     let send = Button::new("Send").id(format!("send-{id}")).min_width(send_w).enabled(typed).on_click(cx.listener(move |b: &mut Banners, e: &ClickEvent, cx| {
                         if !e.standard_click() {
                             return;

@@ -315,13 +315,16 @@ fn answer(data: &Data, id: &str) -> Value {
 
 /// An item not made (a dry run), as it would be given.
 fn preview(data: &Data, item: Item, state: ItemState) -> Value {
-    let entry = Entry { item, state, remote: None, dirty: true, rev: 0 };
+    let entry = Entry { item, state, remote: None, dirty: true, rev: 0, added: None };
     cli::full(data, &entry)
 }
 
 /// `change` made to `item`, in 1Password's order: the template, then the
 /// flags, then the assignments (which win over both).
 fn change_item(item: &mut Item, change: &ItemChange, new: bool) -> Result<(), String> {
+    // A template can omit the old field before the assignments run.
+    // Its replacement still needs an explicit SSHKEY type.
+    let legacy_key = !new && item.category == ItemCategory::SshKey && item.field("private_key").is_some_and(|f| f.field_type != ItemFieldType::SshKey);
     if let Some(t) = &change.template {
         from_template(item, t, new)?;
     }
@@ -365,7 +368,7 @@ fn change_item(item: &mut Item, change: &ItemChange, new: bool) -> Result<(), St
         }
     }
     for a in &change.assignments {
-        assign(item, a, new)?;
+        assign(item, a, legacy_key)?;
     }
     Ok(())
 }
@@ -560,7 +563,7 @@ fn names(written: &str, id: &str, title: &str) -> bool {
 }
 
 /// One assignment statement made to `item`.
-fn assign(item: &mut Item, a: &Assignment, new: bool) -> Result<(), String> {
+fn assign(item: &mut Item, a: &Assignment, legacy_key: bool) -> Result<(), String> {
     let kind = a.kind.as_deref().map(squeezed);
     // The notes, which aren't a field in Passwords.
     if a.section.is_none() && matches!(squeezed(&a.field).as_str(), "notesplain" | "notes") {
@@ -651,6 +654,7 @@ fn assign(item: &mut Item, a: &Assignment, new: bool) -> Result<(), String> {
                 section.is_none() && (b.id == a.field || key)
             });
             let (id, title, field_type) = match (template, kind) {
+                (Some(b), None) if legacy_key && b.field_type == ItemFieldType::SshKey => return Err(PRIVATE_KEY_TYPE.into()),
                 (Some(b), None) => (b.id, b.title, b.field_type),
                 (Some(b), Some(k)) if b.field_type == ItemFieldType::SshKey => {
                     if field_type_named(k)? != ItemFieldType::SshKey {
@@ -666,7 +670,6 @@ fn assign(item: &mut Item, a: &Assignment, new: bool) -> Result<(), String> {
             item.fields.push(field);
         }
     }
-    let _ = new;
     Ok(())
 }
 
@@ -1066,12 +1069,13 @@ mod tests {
 
     #[test]
     fn changing_a_legacy_text_key_requires_an_explicit_key_type() {
-        for with_template in [true, false] {
-            let (mut v, _dir) = fixture();
-            let mut old = v.data.entries.iter().find(|e| e.item.category == ItemCategory::SshKey).unwrap().item.clone();
-            old.fields[0] = ItemField::new("private_key", "Private Key", ItemFieldType::Text, "old");
+        let (mut v, _dir) = fixture();
+        let mut old = v.data.entries.iter().find(|e| e.item.category == ItemCategory::SshKey).unwrap().item.clone();
+        old.fields[0] = ItemField::new("private_key", "Private Key", ItemFieldType::Text, "old");
+        v.put(&old).unwrap();
+        for template in [None, Some(answer(&v.data, &old.id)), Some(json!({"fields": []}))] {
             v.put(&old).unwrap();
-            let template = with_template.then(|| answer(&v.data, &old.id));
+            let omitted = template.as_ref().is_some_and(|t| t["fields"] == json!([]));
             for dry_run in [true, false] {
                 let edit = |assignment| {
                     let change = ItemChange { template: template.clone(), ..query_change(&[assignment]) };
@@ -1081,8 +1085,18 @@ mod tests {
                 let error = write(&mut v, &edit("private_key=fixture")).err().expect("changed a text key");
                 assert!(!error.contains("fixture"));
                 assert!(serde_json::to_value(&v.data).unwrap() == before);
-                let (same, _) = write(&mut v, &edit("private_key=old")).unwrap();
-                assert_eq!(same["fields"][0]["type"], "CONCEALED");
+                if omitted {
+                    // An empty template may remove the field. Putting even
+                    // the same value back mustn't turn it into an SSH key.
+                    let change = ItemChange { template: template.clone(), ..Default::default() };
+                    let query = CliQuery::Edit { vault: None, item: old.id.clone(), change, dry_run: true, include_archive: false };
+                    let (removed, _) = write(&mut v, &query).unwrap();
+                    assert!(removed["fields"].as_array().unwrap().iter().all(|f| f["id"] != "private_key"));
+                    assert!(write(&mut v, &edit("private_key=old")).is_err());
+                } else {
+                    let (same, _) = write(&mut v, &edit("private_key=old")).unwrap();
+                    assert_eq!(same["fields"][0]["type"], "CONCEALED");
+                }
                 assert!(v.get("", &old.id).unwrap().fields == old.fields);
                 let (changed, _) = write(&mut v, &edit("private key[sshkey]=fixture")).unwrap();
                 assert_eq!(changed["fields"][0]["type"], "SSHKEY");

@@ -5,7 +5,7 @@
 
 Starts a headless session of its own under olo-session ("outside", so
 app_server restarts behind olo-wlproxy as an upgrade restarts it), its
-HOME a folder of its own under /var/tmp, with a touch screen that comes
+HOME a folder of its own, with a touch screen that comes
 2.5 s after each app_server starts (as libinput finds the ThinkPad's,
 `OLO_HEADLESS_TOUCH`) and a pen tablet (`OLO_HEADLESS_TABLET`), at a
 fractional scale (1.5 unless --scale). In it:
@@ -27,13 +27,11 @@ program's connection over a touch asked for before its seat had touch
 ("missing touch capability": Chrome and Slack gone), and GTK crashed on
 a tablet's cursor surface made again after it was destroyed.
 """
-import argparse, json, os, shutil, subprocess, sys, time
+import argparse, json, os, runpy, shutil, subprocess, sys, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 TARGET = os.path.abspath(os.environ.get("CARGO_TARGET_DIR", os.path.join(ROOT, "target")))
 N = "outside"
-SCRATCH = f"/var/tmp/olo-outside-check-{os.getpid()}"
-HOME = os.path.join(SCRATCH, "home")
 ENV = dict(os.environ, TSESSION_PROFILE="release", OLO_HEADLESS_TOUCH="2500", OLO_HEADLESS_TABLET="1")
 # Not the person's display; and no proxy of the shell's (a coding agent's
 # sandbox has one): Slack's first window waits for its sign-in page.
@@ -63,7 +61,7 @@ def windows():
 
 
 def display():
-    return json.load(open(f"/var/tmp/olo-dev/{N}/env.json"))["WAYLAND_DISPLAY"]
+    return json.load(open(f"{folders.desks}/{N}/env.json"))["WAYLAND_DISPLAY"]
 
 
 def ours(pattern):
@@ -103,7 +101,7 @@ def main():
     ap.add_argument("--keep", action="store_true", help="leave the session running (stop it with tsession stop outside)")
     # (A session this tool starts ends with it unless told: `tsession start`.)
     if "--keep" in sys.argv:
-        os.environ["TSESSION_OWNER"] = "none"
+        ENV["TSESSION_OWNER"] = "none"
     a = ap.parse_args()
     want = set(a.only.split(","))
     os.makedirs(HOME, exist_ok=True)
@@ -173,17 +171,20 @@ def main():
                 alive = [p for p in before[name] if os.path.exists(f"/proc/{p}")]
                 window = "" if name in windowless else f", window {'shown' if shown(see) else 'GONE'}"
                 check(len(alive) == len(before[name]) and (name in windowless or bool(shown(see))), f"{name}: {len(alive)} of {len(before[name])} processes{window}")
-        log = f"/var/tmp/olo-dev/{N}/app_server.log"
+        log = f"{folders.desks}/{N}/app_server.log"
         errors = [l.strip()[-160:] for l in open(log, errors="replace") if "app_server's error" in l] if os.path.exists(log) else []
         check(not errors, "no program's connection ended by app_server" + (f": {errors[:3]}" if errors else ""))
     finally:
         if not a.keep:
             ts("stop", N)
-            shutil.rmtree(SCRATCH, ignore_errors=True)
     if failures:
         sys.exit(f"{len(failures)} failed")
     print("all as they should be")
 
 
 if __name__ == "__main__":
-    main()
+    with runpy.run_path(os.path.join(ROOT, "tools/dev/tsession-paths"))["check_folders"](N, keep="--keep" in sys.argv[1:]) as folders:
+        SCRATCH = folders.work
+        HOME = os.path.join(SCRATCH, "home")
+        ENV.update(TSESSION_DIR=os.environ["TSESSION_DIR"], XDG_RUNTIME_DIR=folders.runtime)
+        main()

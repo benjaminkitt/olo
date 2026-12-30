@@ -305,20 +305,37 @@ def desktop(home, prefix, archive, version, tag):
         # path or network access. The title changes only after script runs.
         article = home / "Article.html"
         article.write_text("<title>Opening</title><p>West ridge</p><script>document.title='West ridge'</script>")
-        browser = launch(binary / "olo-browser", article)
-        socket_path = runtime / f"olo-menus-{browser.pid}.sock"
+        for engine in ("ladybird", "chromium"):
+            browser = launch(binary / "olo-browser", "--engine=" + engine, article)
+            socket_path = runtime / f"olo-menus-{browser.pid}.sock"
 
-        def reading():
-            require(running(browser, binary / "olo-browser"), "Browser exited before opening the article")
-            return socket_path.is_socket() and any(w["pid"] == browser.pid and w["title"].startswith("West ridge ·")
-                                                   for w in request(path, type="list_windows")["windows"])
+            def reading():
+                require(running(browser, binary / "olo-browser"), f"{engine} exited before opening the article")
+                return socket_path.is_socket() and next((w for w in request(path, type="list_windows")["windows"]
+                    if w["pid"] == browser.pid and w["title"].startswith("West ridge ·")), None)
 
-        wait_for("the installed Browser to open the article", reading, 30)
-        require(request(socket_path, invoke="about-app").get("ok"), "Browser did not open About")
-        wait_for("About to verify the installed engine", lambda: any(
-            node.get("name") == "The installed engine matches this Browser build."
-            for window in request(socket_path, tree=True) for node in window["nodes"]), 30)
-        print("Browser ran the article script and verified the installed engine in About.", flush=True)
+            def verified():
+                nodes = [n for w in request(socket_path, tree=True) for n in w["nodes"]]
+                return (any(n.get("name") == "The installed engine matches this Browser build." for n in nodes)
+                        and any(n.get("name") == "Browser engine" and n.get("value") == engine for n in nodes))
+
+            window = wait_for(f"the installed {engine} to open the article", reading, 45)
+            require(request(socket_path, invoke="about-app").get("ok"), "Browser did not open About")
+            wait_for(f"About to verify the installed {engine}", verified, 45)
+            require(request(path, type="close", id=window["id"])["type"] == "ok", "Could not close Browser")
+            require(browser.wait(45) == 0, f"Browser exited with an error after testing {engine}")
+            print(f"Browser ran the article script with {engine} and verified the installed engine in About.", flush=True)
+
+        # The software compositor above need not advertise any DMA-BUF
+        # layouts. Send a nonempty list to the same worker in a fresh profile.
+        base = share / "Browser/Engine"
+        digest = (base / "Releases" / version).read_text()
+        require(re.fullmatch(r"[0-9a-f]{64}\n", digest), "Invalid installed Browser receipt")
+        probe = Path(__file__).resolve().with_name("gpu-check")
+        if probe.parent.parts[-2:] == ("tools", "dev"):
+            probe = probe.parent.parent / "browser/gpu-check"
+        subprocess.run([sys.executable, "-I", probe, "--startup", base / "Versions" / digest.strip()],
+                       cwd=home, env=env, stdin=subprocess.DEVNULL, check=True, timeout=95)
     finally:
         for process in reversed(children):
             stop(process)

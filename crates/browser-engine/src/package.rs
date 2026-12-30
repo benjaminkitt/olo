@@ -1,7 +1,7 @@
-//! Browser checks one immutable engine directory before starting Hub.
+//! Browser checks one immutable engine directory before starting a worker.
 //! The selected directory stays open until its last worker exits.
 
-use crate::{HUB_PROTOCOL, REVISION, VERSION};
+use crate::Backend;
 use ed25519_dalek::{Signature, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -16,12 +16,12 @@ use std::{
 
 pub const MANIFEST: &str = "Browser.json";
 pub const SIGNATURE: &str = "Browser.sig";
-pub const WORKER: &str = "bin/olo-browser-engine";
+pub const WORKER: &str = Backend::Ladybird.worker();
 const BROWSER: &str = "bin/olo-browser";
-const REQUIRED: &[&str] = &[
-    BROWSER,
+const CEF_HELPER: &str = "lib/chromium/olo-cef";
+const LADYBIRD: &[&str] = &[
     WORKER,
-    "lib/libolo-ladybird.so",
+    Backend::Ladybird.adapter(),
     "lib/libavcodec-ladybird.so.63",
     "lib/libavformat-ladybird.so.63",
     "lib/libavutil-ladybird.so.61",
@@ -43,6 +43,23 @@ const REQUIRED: &[&str] = &[
     "share/Lagom/ladybird/WebCompat.json",
     "share/licenses/Ladybird",
     "share/licenses/ThirdParty.txt",
+];
+const CHROMIUM: &[&str] = &[
+    Backend::Chromium.worker(),
+    Backend::Chromium.adapter(),
+    CEF_HELPER,
+    "lib/chromium/libcef.so",
+    "lib/chromium/icudtl.dat",
+    "lib/chromium/v8_context_snapshot.bin",
+    "lib/chromium/resources.pak",
+    "lib/chromium/chrome_100_percent.pak",
+    "lib/chromium/chrome_200_percent.pak",
+    "lib/chromium/locales/en-US.pak",
+    "share/licenses/CEF",
+    "share/licenses/Chromium.html",
+];
+const SHARED: &[&str] = &[
+    BROWSER,
     "share/Browser/build.json",
     "share/Browser/Shield.txt",
     "share/olo/icons/svg/browser.svg",
@@ -71,13 +88,39 @@ struct Artifact {
     executable: bool,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-struct Manifest {
-    format: u32,
-    engine: String,
+struct Pin {
+    id: Backend,
+    version: String,
     revision: String,
-    hub: String,
+    protocol: String,
+}
+
+// Keep the original signed bytes for a Ladybird-only release. The pins
+// consume all manifest fields outside the common inventory below.
+#[derive(Serialize, Deserialize, PartialEq, Eq)]
+#[serde(untagged, deny_unknown_fields)]
+enum Pins {
+    Ladybird { format: u32, engine: String, revision: String, hub: String },
+    Set { format: u32, backends: Vec<Pin> },
+}
+
+impl Pins {
+    fn for_backends(backends: &[Backend]) -> Self {
+        if backends == [Backend::Ladybird] {
+            let engine = Backend::Ladybird;
+            return Self::Ladybird { format: 1, engine: engine.version().into(), revision: engine.revision().into(), hub: engine.protocol().into() };
+        }
+        let backends = backends.iter().map(|&id| Pin { id, version: id.version().into(), revision: id.revision().into(), protocol: id.protocol().into() }).collect();
+        Self::Set { format: 2, backends }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct Manifest {
+    #[serde(flatten)]
+    pins: Pins,
     abi: u32,
     profile: u32,
     architecture: String,
@@ -105,7 +148,7 @@ impl<'a> Scan<'a> {
     fn progress(&mut self, read: u64) -> io::Result<()> {
         self.done = self.done.saturating_add(read);
         if !(self.update)(self.done, self.total) {
-            return Err(io::Error::new(io::ErrorKind::Interrupted, "Browser package check cancelled"));
+            return Err(io::Error::new(io::ErrorKind::Interrupted, "Browser package check canceled"));
         }
         Ok(())
     }
@@ -197,28 +240,40 @@ fn collect(root: &Path, dir: &Path, files: &mut BTreeMap<String, Artifact>, scan
 fn inventory(root: &Path, scan: &mut Scan<'_>) -> io::Result<BTreeMap<String, Artifact>> {
     let mut files = BTreeMap::new();
     collect(root, Path::new(""), &mut files, scan)?;
-    for &name in REQUIRED {
-        let executable = name.starts_with("bin/") || name.starts_with("libexec/");
+    Ok(files)
+}
+
+fn require(files: &BTreeMap<String, Artifact>, components: &[&str]) -> io::Result<()> {
+    for &name in components {
+        let executable = name.starts_with("bin/") || name.starts_with("libexec/") || name == Backend::Chromium.worker() || name == CEF_HELPER;
         if files.get(name).is_none_or(|a| a.size == 0 || (executable && !a.executable)) {
             return Err(io::Error::new(io::ErrorKind::InvalidData, format!("Missing or unusable Browser component {name}")));
         }
     }
-    Ok(files)
+    Ok(())
+}
+
+// A staged worker without its adapter (or vice versa) is an incomplete
+// package. Reject it even when another backend is complete.
+fn backends(files: &BTreeMap<String, Artifact>) -> io::Result<Vec<Backend>> {
+    require(files, SHARED)?;
+    let mut found = Vec::new();
+    for (backend, components) in [(Backend::Ladybird, LADYBIRD), (Backend::Chromium, CHROMIUM)] {
+        if components.iter().any(|&name| files.contains_key(name)) {
+            require(files, components)?;
+            found.push(backend);
+        }
+    }
+    if found.is_empty() {
+        return Err(invalid("Browser package has no engine"));
+    }
+    Ok(found)
 }
 
 /// Release tooling submits these exact bytes for detached Ed25519 signing.
 pub fn prepare(root: &Path) -> io::Result<Vec<u8>> {
     let files = inventory(root, &mut Scan::new(None, 0, &mut |_, _| true))?;
-    let body = serde_json::to_vec_pretty(&Manifest {
-        format: 1,
-        engine: VERSION.into(),
-        revision: REVISION.into(),
-        hub: HUB_PROTOCOL.into(),
-        abi: 1,
-        profile: PROFILE,
-        architecture: env::consts::ARCH.into(),
-        files,
-    })?;
+    let body = serde_json::to_vec_pretty(&Manifest { pins: Pins::for_backends(&backends(&files)?), abi: 1, profile: PROFILE, architecture: env::consts::ARCH.into(), files })?;
     if body.len() as u64 > MAX_MANIFEST {
         return Err(invalid("Browser package manifest is too large"));
     }
@@ -257,6 +312,7 @@ pub struct Installation {
     pub root: PathBuf,
     pub digest: String,
     pub bytes: u64,
+    backends: Vec<Backend>,
     _reader: File,
 }
 
@@ -330,39 +386,57 @@ impl Installation {
         Self::inspect(root, &trust()?, Some(File::open("/proc/self/exe")?), running_release(&exe)?, &mut progress)
     }
 
-    /// About Browser uses the same checks as launch. Call on a worker.
+    /// Verify the running Browser and the entire package on a worker thread.
     /// Return false from the progress callback to stop reading the package.
     pub fn check_for_browser(root: &Path, progress: impl FnMut(u64, u64) -> bool) -> io::Result<()> {
         Self::for_browser(root, progress).map(drop)
+    }
+
+    /// About Browser checks the selected backend against the same signed set as launch.
+    pub fn check_backend_for_browser(root: &Path, backend: Backend, progress: impl FnMut(u64, u64) -> bool) -> io::Result<()> {
+        Self::for_browser(root, progress)?.require_backend(backend)
+    }
+
+    /// Return `Unsupported` if this signed set omits the selected backend.
+    pub fn require_backend(&self, backend: Backend) -> io::Result<()> {
+        if !self.backends.contains(&backend) {
+            return Err(io::Error::new(io::ErrorKind::Unsupported, format!("This Browser package does not include {}", backend.name())));
+        }
+        Ok(())
     }
 
     fn open(root: &Path, key: &VerifyingKey, ui: Option<File>) -> io::Result<Self> {
         Self::inspect(root, key, ui, None, &mut |_, _| true)
     }
 
-    fn inspect(root: &Path, key: &VerifyingKey, ui: Option<File>, release: Option<(&Path, &str)>, progress: &mut dyn FnMut(u64, u64) -> bool) -> io::Result<Self> {
-        let root = root.canonicalize()?;
-        let lock = OpenOptions::new().read(true).custom_flags(rustix::fs::OFlags::DIRECTORY.bits() as i32).open(&root)?;
-        lock.try_lock_shared()?;
+    /// List the engines offered at first launch without reading every
+    /// library. Opening a page still verifies every file and the running UI.
+    pub fn choices(root: &Path) -> io::Result<Vec<Backend>> {
+        Ok(Self::signed_manifest(&root.canonicalize()?, &trust()?)?.1)
+    }
+
+    fn signed_manifest(root: &Path, key: &VerifyingKey) -> io::Result<(Manifest, Vec<Backend>, String)> {
         let body = bounded(root.join(MANIFEST), MAX_MANIFEST)?;
         let sig = bounded(root.join(SIGNATURE), 64)?;
         let signature = Signature::from_slice(&sig).map_err(|_| invalid("Invalid Browser signature"))?;
         key.verify_strict(&body, &signature).map_err(|_| invalid("Browser package signature did not verify"))?;
         let digest = hex::encode(Sha256::digest(&body));
-        if installed_digest(&root).is_some_and(|name| name != digest) {
+        if installed_digest(root).is_some_and(|name| name != digest) {
             return Err(invalid("Browser version directory does not match its manifest"));
         }
         let manifest: Manifest = serde_json::from_slice(&body)?;
-        if manifest.format != 1
-            || manifest.revision != REVISION
-            || manifest.hub != HUB_PROTOCOL
-            || manifest.engine != VERSION
-            || manifest.abi != 1
-            || manifest.profile != PROFILE
-            || manifest.architecture != env::consts::ARCH
-        {
+        let backends = backends(&manifest.files)?;
+        if manifest.pins != Pins::for_backends(&backends) || manifest.abi != 1 || manifest.profile != PROFILE || manifest.architecture != env::consts::ARCH {
             return Err(invalid("Browser needs a matching engine and profile format"));
         }
+        Ok((manifest, backends, digest))
+    }
+
+    fn inspect(root: &Path, key: &VerifyingKey, ui: Option<File>, release: Option<(&Path, &str)>, progress: &mut dyn FnMut(u64, u64) -> bool) -> io::Result<Self> {
+        let root = root.canonicalize()?;
+        let lock = OpenOptions::new().read(true).custom_flags(rustix::fs::OFlags::DIRECTORY.bits() as i32).open(&root)?;
+        lock.try_lock_shared()?;
+        let (manifest, backends, digest) = Self::signed_manifest(&root, key)?;
         let bytes = manifest.files.values().try_fold(0u64, |size, artifact| size.checked_add(artifact.size)).ok_or_else(|| invalid("Invalid Browser package size"))?;
         // The signed inventory includes the window executable. Hash it
         // separately only when the caller runs a different copy.
@@ -390,7 +464,7 @@ impl Installation {
         {
             return Err(invalid("Browser and the installed engine belong to different builds"));
         }
-        Ok(Self { root, digest, bytes, _reader: lock })
+        Ok(Self { root, digest, bytes, backends, _reader: lock })
     }
 
     /// Switch a complete staged copy on the same filesystem. An interrupted
@@ -453,7 +527,7 @@ fn sync_version(path: &Path) -> io::Result<()> {
 
 const MARKER: &str = "OloProfile";
 
-/// A fresh profile needs a durable format number before Hub can write.
+/// A fresh profile needs a durable format number before its worker can write.
 /// Keep the file private until the package check has passed and the
 /// selected tab still needs this profile.
 pub(crate) struct ProfileMarker(tempfile::NamedTempFile);
@@ -503,17 +577,89 @@ mod tests {
     use ed25519_dalek::{Signer, SigningKey};
     use std::os::unix::fs::PermissionsExt;
 
-    fn staged(base: &Path, name: &str, key: &SigningKey) -> PathBuf {
-        let root = base.join(name);
-        for component in REQUIRED {
+    fn components(root: &Path, name: &str, parts: &[&str]) {
+        for component in parts {
             let path = root.join(component);
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(&path, format!("{component} {name}")).unwrap();
             fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
         }
+    }
+
+    fn staged(base: &Path, name: &str, key: &SigningKey) -> PathBuf {
+        let root = base.join(name);
+        components(&root, name, SHARED);
+        components(&root, name, LADYBIRD);
         let sig = key.sign(&prepare(&root).unwrap());
         fs::write(root.join(SIGNATURE), sig.to_bytes()).unwrap();
         root
+    }
+
+    #[test]
+    fn a_signed_package_only_offers_the_backends_it_includes() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = SigningKey::from_bytes(&[9; 32]);
+        let open = |root: &Path| Installation::open(root, &key.verifying_key(), None).unwrap();
+        let first = staged(dir.path(), "legacy", &key);
+        let legacy: serde_json::Value = serde_json::from_slice(&fs::read(first.join(MANIFEST)).unwrap()).unwrap();
+        assert_eq!(legacy["format"], 1);
+        assert_eq!(legacy["engine"], Backend::Ladybird.version());
+        assert_eq!(legacy["revision"], Backend::Ladybird.revision());
+        assert_eq!(legacy["hub"], Backend::Ladybird.protocol());
+        assert!(legacy.get("backends").is_none());
+        let ladybird = open(&first);
+        ladybird.require_backend(Backend::Ladybird).unwrap();
+        assert_eq!(ladybird.require_backend(Backend::Chromium).unwrap_err().kind(), io::ErrorKind::Unsupported);
+
+        let root = dir.path().join("chromium");
+        components(&root, "one", SHARED);
+        components(&root, "one", CHROMIUM);
+        let sig = key.sign(&prepare(&root).unwrap());
+        fs::write(root.join(SIGNATURE), sig.to_bytes()).unwrap();
+        let chromium = open(&root);
+        chromium.require_backend(Backend::Chromium).unwrap();
+        assert_eq!(chromium.require_backend(Backend::Ladybird).unwrap_err().kind(), io::ErrorKind::Unsupported);
+    }
+
+    #[test]
+    fn combined_packages_need_both_complete_engines_and_matching_pins() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("both");
+        let key = SigningKey::from_bytes(&[7; 32]);
+        components(&root, "set", SHARED);
+        components(&root, "set", LADYBIRD);
+        components(&root, "set", CHROMIUM);
+        let helper = root.join("lib/chromium/olo-cef");
+        fs::set_permissions(&helper, fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(prepare(&root).is_err());
+        fs::set_permissions(&helper, fs::Permissions::from_mode(0o755)).unwrap();
+        let manifest: serde_json::Value = serde_json::from_slice(&prepare(&root).unwrap()).unwrap();
+        assert_eq!(manifest["format"], 2);
+        let signed = |manifest: &serde_json::Value| {
+            let body = serde_json::to_vec(manifest).unwrap();
+            fs::write(root.join(MANIFEST), &body).unwrap();
+            fs::write(root.join(SIGNATURE), key.sign(&body).to_bytes()).unwrap();
+            Installation::open(&root, &key.verifying_key(), None)
+        };
+        let both = signed(&manifest).unwrap();
+        both.require_backend(Backend::Ladybird).unwrap();
+        both.require_backend(Backend::Chromium).unwrap();
+        drop(both);
+
+        let mut stale = manifest.clone();
+        stale["backends"][1]["protocol"] = "older".into();
+        assert!(signed(&stale).is_err());
+        let mut unknown = manifest.clone();
+        unknown["adapter"] = "../other.so".into();
+        assert!(signed(&unknown).is_err());
+        let mut mixed = manifest.clone();
+        mixed["backends"].as_array_mut().unwrap().remove(0);
+        assert!(signed(&mixed).is_err());
+        let mut incomplete = manifest;
+        let worker = "lib/chromium/olo-browser-engine";
+        incomplete["files"].as_object_mut().unwrap().remove(worker).unwrap();
+        fs::remove_file(root.join(worker)).unwrap();
+        assert!(signed(&incomplete).is_err());
     }
 
     #[test]

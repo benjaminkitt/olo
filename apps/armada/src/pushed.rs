@@ -278,40 +278,43 @@ impl ArmadaApp {
             return false;
         }
         let since = |n: u64| n > asked;
-        if since(pushed.trees) {
-            if listed.active_tree.as_ref().is_some_and(|tree| !self.trees.iter().any(|t| t.tree_id == *tree)) {
-                return false;
+        if since(pushed.trees) && listed.active_tree.as_ref().is_some_and(|tree| !self.trees.iter().any(|t| t.tree_id == *tree)) {
+            return false;
+        }
+        // A project read never installs the host's tables.
+        if !listed.project_only {
+            if since(pushed.trees) {
+                listed.trees.clone_from(&self.trees);
             }
-            listed.trees.clone_from(&self.trees);
-        }
-        if since(pushed.presence) {
-            listed.presence.clone_from(&self.presence);
-        }
-        if since(pushed.pool) {
-            listed.pool = self.pool.clone();
-        }
-        if since(pushed.providers) {
-            listed.providers.clone_from(&self.providers);
-        }
-        if since(pushed.screens) {
-            listed.screens.clone_from(&self.screens);
-            listed.screen_completeness = self.screen_completeness.clone();
-            listed.screens_inventory_revision = Some(self.screens_inventory_revision);
-            listed.screens_helper_revision = Some(self.screens_helper_revision);
-        }
-        if let Some(status) = listed.status.as_mut() {
-            self.keep_newer_host_status(status, asked);
-        }
-        if let Some(status) = &mut listed.status {
-            self.scrollback_as_pushed(status, asked);
-        }
-        if since(pushed.slots) {
-            listed.slots.clone_from(&self.slots);
-            listed.slots_failed = false;
-        }
-        if since(pushed.locks) {
-            listed.locks.clone_from(&self.locks);
-            listed.locks_failed = false;
+            if since(pushed.presence) {
+                listed.presence.clone_from(&self.presence);
+            }
+            if since(pushed.pool) {
+                listed.pool = self.pool.clone();
+            }
+            if since(pushed.providers) {
+                listed.providers.clone_from(&self.providers);
+            }
+            if since(pushed.screens) {
+                listed.screens.clone_from(&self.screens);
+                listed.screen_completeness = self.screen_completeness.clone();
+                listed.screens_inventory_revision = Some(self.screens_inventory_revision);
+                listed.screens_helper_revision = Some(self.screens_helper_revision);
+            }
+            if let Some(status) = listed.status.as_mut() {
+                self.keep_newer_host_status(status, asked);
+            }
+            if let Some(status) = &mut listed.status {
+                self.scrollback_as_pushed(status, asked);
+            }
+            if since(pushed.slots) {
+                listed.slots.clone_from(&self.slots);
+                listed.slots_failed = false;
+            }
+            if since(pushed.locks) {
+                listed.locks.clone_from(&self.locks);
+                listed.locks_failed = false;
+            }
         }
         if listed.active_tree.is_none() || listed.active_tree != self.active_tree {
             return true;
@@ -325,6 +328,7 @@ impl ArmadaApp {
         }
         if pushed.pin_bands_since(asked) {
             listed.pin_bands.clone_from(&self.pin_bands);
+            listed.busy.pin_bands = false;
         }
         if since(pushed.vault) {
             listed.vault = self.vault.clone();
@@ -335,11 +339,6 @@ impl ArmadaApp {
             listed.jobs_kept = true;
         }
         listed.agents = self.merge_listed_agents(std::mem::take(&mut listed.agents), asked);
-        // apply_snapshot installs the bands only when it accepts the pins.
-        // A separate PinList also calls pins_loaded, but carries no bands.
-        if !listed.pins_failed {
-            self.pushed.pin_bands_loaded(asked);
-        }
         true
     }
 

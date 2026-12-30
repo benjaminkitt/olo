@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Check page colours, responsive images and live theme changes across two Hubs."""
+"""Check page colors and responsive images in ordinary and private windows."""
 
 from collections import Counter
 import fcntl
@@ -14,8 +14,10 @@ until = desktop["until"]
 
 STYLES = {
     "/coast": "@media (prefers-color-scheme: dark) { html { background: #162c3f } aside { background: #ffe0ab } }",
-    "/plain": "",
-    "/copy": "",
+    # color() stays in that notation when Chromium returns the computed color.
+    "/plain": "html.night { background: color(srgb .1333333 .1333333 .23137255) } html.night aside { background: #f2c8a3 }",
+    # The author advertises both schemes but paints light paper in both.
+    "/copy": ":root { color-scheme: light dark }",
     "/paper": ":root { color-scheme: only light }",
     "/private": "",
 }
@@ -33,6 +35,8 @@ STYLES
 </picture>
 <script>
 const scheme = matchMedia('(prefers-color-scheme: dark)')
+// The image can finish after a late theme change, hiding a wrong first value.
+fetch('/first/' + (scheme.matches ? 'dark' : 'light') + location.pathname)
 const image = document.querySelector('img')
 let changes = 0
 function report() {
@@ -42,6 +46,8 @@ function report() {
         fetch('/private/' + mode + '/' + changes)
 }
 scheme.onchange = () => { ++changes; report() }
+if (location.pathname === '/plain')
+    addEventListener('click', () => document.documentElement.classList.toggle('night'))
 image.onload = report
 addEventListener('load', report)
 </script>"""
@@ -51,7 +57,21 @@ class Journal(memory["Article"]):
     def do_GET(self):
         if self.path in STYLES:
             self.server.visits[self.path] += 1
-            self.send(PAGE.replace("STYLES", STYLES[self.path]).encode(), headers={"Cache-Control": "no-store"})
+            page = PAGE.replace("STYLES", STYLES[self.path])
+            if self.path == "/coast":
+                page += f'<iframe src="{self.server.gauge}" style="position:fixed;border:0;left:10%;top:68%;width:30%;height:22%"></iframe>'
+            self.send(page.encode(), headers={"Cache-Control": "no-store"})
+        elif self.path == "/gauge":
+            self.server.loads += 1
+            self.send(b"""<!doctype html><style>
+                html { background: #fffcf5 }
+                aside { position: fixed; inset: 10% 5% 10% 70%; background: #304b56 }
+                @media (prefers-color-scheme: dark) { aside { background: #182435 } }
+                </style><aside></aside>""")
+        elif self.path.startswith("/first/"):
+            _, _, mode, page = self.path.split("/")
+            self.server.first[page] = mode
+            self.send(b"")
         elif self.path.startswith("/private/"):
             self.server.present.append(self.path)
             self.send(b"")
@@ -60,11 +80,16 @@ class Journal(memory["Article"]):
 
 
 def exercise(desk, server):
+    opacity = 1
+
     def theme(mode, darken=True):
+        nonlocal opacity
         settings = desk.ipc("get_settings")["settings"]
-        settings["appearance"]["theme"] = mode
+        settings["appearance"]["theme"] = "light" if mode == "light" else "dark"
+        settings["appearance"]["night_light"]["mode"] = "on" if mode == "night" else "off"
         settings["browser"]["auto_dark"] = darken
         assert desk.ipc("set_settings", settings=settings)["type"] == "ok"
+        opacity = {"light": 1, "dark": .82, "night": .64}[mode] if darken else 1
 
     def menu(enabled, checked):
         def ready():
@@ -72,21 +97,43 @@ def exercise(desk, server):
                        and item["enabled"] == enabled for item in desk.ask(menus=True)["entries"])
         until(ready)
 
-    def painted(title, background, inset=(24, 36, 53), *, area=None):
+    def painted(title, background, inset=(24, 36, 53), *, area=None, excluded=False):
+        # Browser blends the page onto black. Keep the author's original
+        # RGB values in the calls so changing one channel fails the check.
+        alpha = 1 if excluded else opacity
+        if background is not None:
+            background = tuple(round(c * alpha) for c in background)
+        inset = tuple(round(c * alpha) for c in inset)
+        observed = None
         if area is None:
-            desk.wait_title(title)
+            desk.wait_title(title, 45)
             area = until(lambda: next((n for n in desk.nodes() if n["role"] == "Document"), None))
 
         def visible(frame):
-            def colour(x):
-                return frame.getpixel((round(area["x"] + x * area["width"]), round(area["y"] + area["height"] / 2)))[:3]
+            nonlocal observed
 
-            paper, box = colour(.4), colour(.8)
+            def colour(x, y=.5):
+                return frame.getpixel((round(area["x"] + x * area["width"]), round(area["y"] + y * area["height"])))[:3]
+
+            observed = paper, box = colour(.4), colour(.8)
+            if title.startswith("coast "):
+                # The embedded site paints light paper inside a dark design.
+                # Its media query follows the desktop even on an excluded site.
+                gauge, mark = colour(.18, .79), colour(.34, .79)
+                observed += gauge, mark
+                source = (24, 36, 53) if " dark " in title else (48, 75, 86)
+                if mark != tuple(round(c * alpha) for c in source):
+                    return False
+                if (alpha == 1 and gauge != light) or (alpha < 1 and max(gauge) >= 96 * alpha):
+                    return False
             # The window's empty page area is dark too. Wait for the inset.
-            if box == inset and ((background is None and max(paper) < 96) or paper == background):
-                return paper, box
+            if box == inset and ((background is None and max(paper) < 96 * alpha) or paper == background):
+                return observed
 
-        print(title, desk.wait_picture(desk.directory / "article.png", visible))
+        try:
+            print(title, desk.wait_picture(desk.directory / "article.png", visible))
+        except TimeoutError:
+            raise AssertionError(f"{title} painted {observed}, expected {(background, inset)}") from None
         return area
 
     def refusal():
@@ -94,11 +141,16 @@ def exercise(desk, server):
 
     base = f"http://127.0.0.1:{server.server_port}"
     server.visits = Counter()
+    server.first = {}
     normal = desk.launch(base + "/coast", base + "/plain", base + "/paper", base + "/copy")
     sites = desk.directory / "home/.local/share/olo/Browser/LightSites.json"
     light = (255, 252, 245)
     painted("coast light 10 0", light)
     menu(False, True)
+    theme("dark")
+    painted("coast dark 20 1", (22, 44, 63), (255, 224, 171))
+    theme("night")
+    painted("coast dark 20 1", (22, 44, 63), (255, 224, 171))
     theme("dark")
     painted("coast dark 20 1", (22, 44, 63), (255, 224, 171))
     desk.next_tab()
@@ -121,14 +173,15 @@ def exercise(desk, server):
     print("A locked site list left the site darkened and said so.")
     desk.key(125, 42, 32)
     menu(True, False)
-    area = painted("plain dark 20 0", light)
+    area = painted("plain dark 20 0", light, excluded=True)
     assert json.loads(sites.read_text()) == {"version": 1, "hosts": ["127.0.0.1"]}
     saved = sites.stat().st_ino
 
     desk.launch("--private", base + "/private")
-    until(lambda: "/private/dark/0" in server.present)
+    # The private worker verifies its own engine files before the first request.
+    until(lambda: "/private/dark/0" in server.present, 45)
     # A private window exposes neither the page title nor its control tree.
-    painted("Private window with the saved choice", light, area=area)
+    painted("Private window with the saved choice", light, area=area, excluded=True)
     desk.key(125, 42, 32)
     painted("Private window after the shortcut", None, area=area)
     assert sites.stat().st_ino == saved
@@ -158,7 +211,13 @@ def exercise(desk, server):
     theme("dark", darken=False)
     painted("plain dark 20 2", light)
     theme("dark")
-    painted("plain dark 20 2", None)
+    area = painted("plain dark 20 2", None)
+    # A site can change its own colors with no navigation or desktop change.
+    # Preserve its pale accent against dark paper. Darken the light page again
+    # when the site switches back.
+    for background, inset in [((34, 34, 59), (242, 200, 163)), (None, (24, 36, 53))]:
+        desk.point(round(area["x"] + .4 * area["width"]), round(area["y"] + .5 * area["height"]))
+        painted("plain dark 20 2", background, inset)
     desk.next_tab()
     painted("paper dark 20 1", light)
     desk.next_tab()
@@ -167,18 +226,21 @@ def exercise(desk, server):
     for checked, colour in ((False, light), (True, None)):
         desk.key(125, 42, 32)
         menu(True, checked)
-        painted("copy dark 20 1", colour)
+        painted("copy dark 20 1", colour, excluded=not checked)
         desk.next_tab()
-        painted("coast dark 20 3", (22, 44, 63), (255, 224, 171))
+        painted("coast dark 20 3", (22, 44, 63), (255, 224, 171), excluded=not checked)
         desk.next_tab()
-        painted("plain dark 20 2", colour)
+        painted("plain dark 20 2", colour, excluded=not checked)
         desk.next_tab()
-        painted("paper dark 20 1", light)
+        painted("paper dark 20 1", light, excluded=not checked)
         desk.next_tab()
-        painted("copy dark 20 1", colour)
+        painted("copy dark 20 1", colour, excluded=not checked)
     assert server.visits == Counter(STYLES.keys()), server.visits
+    assert server.first == {"coast": "light", "plain": "dark", "private": "dark", "paper": "light", "copy": "light"}, server.first
 
 
 if __name__ == "__main__":
-    with memory["origins"](1, Journal) as (server,), desktop["private"]() as desk:
+    with memory["origins"](2, Journal) as (server, peer), desktop["private"]() as desk:
+        server.gauge = f"http://127.0.0.2:{peer.server_port}/gauge"
         exercise(desk, server)
+        assert peer.loads == 1, "Changing the theme reloaded the embedded site"

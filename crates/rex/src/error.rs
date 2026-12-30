@@ -67,6 +67,9 @@ pub enum RexError {
     /// by itself.
     #[error("ssh error: the key of {0} isn’t known to this computer")]
     SshHostUnknown(String),
+    /// The established connection differs from the one granted access to the agent.
+    #[error("ssh error: the host, account or key for {0} changed before agent forwarding completed")]
+    SshAgentIdentityChanged(String),
     /// The host answered with a different key from the one on this line.
     #[error("ssh error: the key of {host} isn’t the one this computer knows for it (line {line} of {path})")]
     SshHostChanged { host: String, line: usize, path: std::path::PathBuf },

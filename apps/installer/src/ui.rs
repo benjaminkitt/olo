@@ -362,7 +362,7 @@ impl Setup {
             .flex()
             .flex_col()
             .gap(px(m::SPACING))
-            .child(para(olo_kit::tr!("Read Olo’s licence. To install Olo, you must agree to it.")))
+            .child(para(olo_kit::tr!("Read Olo’s license. To install Olo, you must agree to it.")))
             .child(div().h(px(LICENCE_TALL)).child(ScrollView::new(&self.licence).background(theme::palette().document_background).child(div().p(px(m::TEXT_INSET)).child(words(LICENCE)))))
             .child(
                 div()
@@ -372,7 +372,7 @@ impl Setup {
                     .child(Button::new("Disagree").id("disagree").on_click(cx.msg(Msg::Quit)))
                     .child(Button::new("Agree").id("agree").default(true).on_click(cx.msg(Msg::Agree))),
             );
-        beos_window(olo_kit::tr!("Licence"), body, WIDE)
+        beos_window(olo_kit::tr!("License"), body, WIDE)
     }
 
     /// What the box of words says: what to do, then what is being done.
@@ -451,7 +451,7 @@ impl Setup {
             .flex_col()
             .gap(px(m::STACK))
             .child(choice(
-                CheckBox::new("Olo's login screen", ch.login_screen).id("login-screen").enabled(can).on_toggle(cx.msg_with(|on: &bool| Msg::LoginScreen(*on))),
+                CheckBox::new("Olo’s login screen", ch.login_screen).id("login-screen").enabled(can).on_toggle(cx.msg_with(|on: &bool| Msg::LoginScreen(*on))),
                 &updated(
                     had.login_screen,
                     if arch {
@@ -462,7 +462,7 @@ impl Setup {
                 ),
             ))
             .child(choice(
-                CheckBox::new("Olo's boot splash", ch.boot_splash).id("boot-splash").enabled(can).on_toggle(cx.msg_with(|on: &bool| Msg::BootSplash(*on))),
+                CheckBox::new("Olo’s boot splash", ch.boot_splash).id("boot-splash").enabled(can).on_toggle(cx.msg_with(|on: &bool| Msg::BootSplash(*on))),
                 &updated(had.boot_splash, olo_kit::tr!("Show Olo’s picture instead of the usual one when the computer starts.")),
             ));
         if !arch {

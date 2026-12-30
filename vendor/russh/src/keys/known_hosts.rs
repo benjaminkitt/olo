@@ -55,16 +55,22 @@ fn check_host_key(
     }) {
         return Err(Error::KeyRevoked { line: *line });
     }
-    let mut matched = false;
+    // During rotation either pin can match. Report the first conflict only
+    // after checking all the pins for this algorithm.
+    let algorithm = pubkey.algorithm();
+    let mut changed = None;
     for (line, recorded) in keys.ordinary {
-        if pubkey.algorithm() == recorded.algorithm() {
-            if *pubkey != recorded {
-                return Err(Error::KeyChanged { line });
-            }
-            matched = true;
+        if recorded.key_data() == pubkey.key_data() {
+            return Ok(true);
+        }
+        if changed.is_none() && algorithm == recorded.algorithm() {
+            changed = Some(line);
         }
     }
-    Ok(matched)
+    match changed {
+        Some(line) => Err(Error::KeyChanged { line }),
+        None => Ok(false),
+    }
 }
 
 /// The known_hosts file used by the default host key checks.
@@ -152,7 +158,7 @@ fn read_host_keys(host: &str, port: u16, path: &Path) -> Result<HostKeys, Error>
             marker if marker.starts_with(['@', '#']) => continue,
             hosts => (hosts, false),
         };
-        if !match_hostname(&host_port, &lower_host, hosts, revoked) {
+        if !match_hostname(&host_port, &lower_host, hosts) {
             continue;
         }
         let kind = match fields.next() {
@@ -161,12 +167,13 @@ fn read_host_keys(host: &str, port: u16, path: &Path) -> Result<HostKeys, Error>
             None => continue,
         };
         let encoded = fields.next().ok_or(Error::CouldNotReadKey)?;
-        let key = if revoked && kind.ends_with("-cert-v01@openssh.com") {
-            parse_revoked_certificate(kind, encoded)
-        } else {
-            parse_public_key_base64(encoded)
-        };
+        let certificate = revoked && kind.ends_with("-cert-v01@openssh.com");
+        let key = if certificate { parse_revoked_certificate(kind, encoded) } else { parse_public_key_base64(encoded) };
         match key {
+            // A revoked certificate's own type was checked before extracting its key.
+            Ok(key) if !certificate && key.algorithm().as_str() != kind => {
+                return Err(ssh_key::Error::AlgorithmUnknown.into());
+            }
             Ok(key) if revoked => keys.revoked.push((line, key)),
             Ok(key) => keys.ordinary.push((line, key)),
             // Olo: ssh-keyscan can write key types this library doesn't read.
@@ -204,14 +211,10 @@ fn blob_type(key: &str) -> Option<String> {
     String::from_utf8(name.to_vec()).ok()
 }
 
-fn match_hostname(host: &str, lower_host: &str, patterns: &str, allow_patterns: bool) -> bool {
+fn match_hostname(host: &str, lower_host: &str, patterns: &str) -> bool {
     let mut matched = false;
     for entry in patterns.split(',') {
-        let (negated, entry) = if allow_patterns {
-            entry.strip_prefix('!').map_or((false, entry), |entry| (true, entry))
-        } else {
-            (false, entry)
-        };
+        let (negated, entry) = entry.strip_prefix('!').map_or((false, entry), |entry| (true, entry));
         let matches = if let Some(encoded) = entry.strip_prefix("|1|") {
             let mut parts = encoded.split('|');
             let Some(Ok(salt)) = parts.next().map(|p| BASE64_MIME.decode(p.as_bytes())) else {
@@ -227,17 +230,12 @@ fn match_hostname(host: &str, lower_host: &str, patterns: &str, allow_patterns: 
                     .is_ok_and(|hmac| hmac.chain_update(name).verify_slice(&hash).is_ok())
             };
             hashed_from(lower_host) || (lower_host != host && hashed_from(host))
-        } else if allow_patterns {
-            match_host_pattern(host.as_bytes(), entry.as_bytes())
         } else {
-            host == entry
+            match_host_pattern(host.as_bytes(), entry.as_bytes())
         };
         if matches {
             if negated {
                 return false;
-            }
-            if !allow_patterns {
-                return true;
             }
             matched = true;
         }
@@ -245,7 +243,7 @@ fn match_hostname(host: &str, lower_host: &str, patterns: &str, allow_patterns: 
     matched
 }
 
-/// OpenSSH hostname wildcards used by revocation records. When a literal
+/// OpenSSH hostname wildcards used by pins and revocations. When a literal
 /// fails, let the most recent '*' consume one more byte and try its suffix.
 fn match_host_pattern(mut host: &[u8], mut pattern: &[u8]) -> bool {
     let mut star = None;
@@ -283,6 +281,11 @@ pub fn learn_known_hosts_path<P: AsRef<Path>>(
     pubkey: &ssh_key::PublicKey,
     path: P,
 ) -> Result<(), Error> {
+    // A trust prompt covers one host. Never save its name as a pattern,
+    // a list of hosts or a marker.
+    if host.is_empty() || host.starts_with(['@', '#', '!', '|']) || host.contains(['*', '?', ',']) || host.bytes().any(|byte| byte == b' ' || byte.is_ascii_control()) {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "known_hosts needs a single literal hostname").into());
+    }
     if let Some(parent) = path.as_ref().parent() {
         std::fs::create_dir_all(parent)?
     }
@@ -312,6 +315,7 @@ pub fn learn_known_hosts_path<P: AsRef<Path>>(
     }
     file.write_all(pubkey.to_openssh()?.as_bytes())?;
     file.write_all(b"\n")?;
+    file.flush()?;
     Ok(())
 }
 

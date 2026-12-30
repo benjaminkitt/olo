@@ -2,6 +2,7 @@
 """Check slow shutdown and isolation between headless desktops.
 
 Use the dev builds of app_server, olo-bus and olo-calendar.
+Run --screens with app_server, olo-bus and olo-screen.
 """
 import json
 import os
@@ -21,8 +22,12 @@ ROOT = Path(__file__).resolve().parents[2]
 TSESSION = ROOT / "tools/dev/tsession"
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 HANG_GUARD = 75
-scratch = Path(tempfile.mkdtemp(prefix="tsstop-", dir=os.environ["TMPDIR"]))
-name = scratch.name
+# Leave room for the desktop name and the sockets the fixture binds.
+base = Path(os.environ.get("TMPDIR") or "/var/tmp").resolve()
+if len(os.fsencode(base / "ts-12345678/unwatched/desks/check/armada/armadad.sock")) > 107:
+    base = Path("/var/tmp")
+scratch = Path(tempfile.mkdtemp(prefix="ts-", dir=base))
+name = "check"
 
 
 SHIM = """
@@ -236,6 +241,53 @@ def owner_ends():
         left = sorted(path.name for path in (desk / "desks").iterdir())
         assert not left, f"the watcher left the desktop's folder: {left}"
     print("The owner ended, and the watcher stopped the desktop and removed its folder.")
+
+
+def compositor_ends():
+    """The private bus exits with the compositor even when its owner stays."""
+    desk = scratch / "crash"
+    folder = info(desk).parent
+    folder.mkdir(mode=0o700, parents=True)
+    marker = {"OLO_TEST_DESKTOP_ID": os.urandom(16).hex()}
+    with stand_ins() as (stand_in, started):
+        compositor, bus, owner = stand_in(marker), stand_in(marker), stand_in({})
+        record = {**marker, "WAYLAND_DISPLAY": "fixture", "pid": compositor.pid}
+        info(desk).write_text(json.dumps(record))
+        (folder / f"busd.{bus.pid}.pid").write_text(str(bus.pid))
+        (folder / "app_server.log").write_text("crash report")
+        watching = watcher(desk, record, compositor, owner, started)
+        compositor.kill()
+        assert watching.wait(timeout=HANG_GUARD) == 0
+        assert bus.poll() is not None, "the private bus outlived the compositor"
+        assert owner.poll() is None and not info(desk).exists()
+        assert (folder / "app_server.log").read_text() == "crash report"
+    print("When the compositor exited, its watcher ended the bus and kept the logs.")
+
+
+def invalid_records():
+    """A FIFO must not block an explicit stop, even with no desktop record."""
+    desk = scratch / "fifo"
+    folder = info(desk).parent
+    desk.mkdir(mode=0o700)
+    folder.parent.mkdir(mode=0o700)
+    folder.mkdir(mode=0o700)
+    os.mkfifo(info(desk), 0o600)
+    os.mkfifo(folder / "stray.pid", 0o600)
+    ts(desk, "stop", name)
+    assert not list(folder.iterdir()), "stop left the unreadable records in place"
+
+
+def long_socket():
+    desk = scratch / ("a" * 55)
+    desk.mkdir(mode=0o700)
+    # 36 non-ASCII characters take 72 bytes in a Unix socket address.
+    try:
+        ts(desk, "start", "ü" * 36, "--owner", "none")
+    except RuntimeError as error:
+        assert "107" in str(error) and not any((desk / "desks").iterdir()), error
+    else:
+        ts(desk, "stop", "ü" * 36)
+        raise AssertionError("start accepted an overlong socket path")
 
 
 def owner_gone():
@@ -510,7 +562,7 @@ def owner_refused():
     desk.mkdir(mode=0o700)
     (desk / "h").mkdir(mode=0o700)
     try:
-        for owner in (["--owner", "9999999999"], ["--owner"], ["--owner", ""], ["--owner", "9" * 5000]):
+        for owner in (["--owner", "2147483647"], ["--owner", "9999999999"], ["--owner"], ["--owner", ""], ["--owner", "9" * 5000]):
             given = shlex.join(owner)[:40]
             try:
                 ts(desk, "start", name, "1280x800", "--light", "--scale", "1", "--home", str(desk / "h"), *owner)
@@ -632,7 +684,160 @@ def non_utf8_environ():
         child.wait()
 
 
+def same_name_checks():
+    """Two checks can have the same name and PID in separate namespaces."""
+    import runpy
+    from unittest.mock import patch
+
+    def record(folders, display):
+        desktop = Path(folders.desks) / name
+        desktop.mkdir()
+        (desktop / "env.json").write_text(json.dumps({"WAYLAND_DISPLAY": display}))
+        menu = Path(os.environ["XDG_RUNTIME_DIR"]) / "olo-menus-123.sock"
+        menu.touch(exist_ok=False)
+        return menu
+
+    with patch.dict(os.environ, TSESSION_DIR=str(scratch)):
+        check = runpy.run_path(TSESSION.parent / "tsession-paths")["check_folders"]
+        with check(name) as first:
+            kept = record(first, "first")
+            with check(name) as second:
+                removed = record(second, "second")
+                assert runpy.run_path(TSESSION)["load_env"](name)["WAYLAND_DISPLAY"] == "second"
+            assert runpy.run_path(TSESSION)["load_env"](name)["WAYLAND_DISPLAY"] == "first"
+            assert kept.exists() and not removed.exists()
+        assert not kept.exists() and scratch.is_dir()
+
+
+def separate_screens():
+    """Two desktops use the same Wayland runtime as a stand-in account."""
+    import runpy
+
+    built = runpy.run_path(TSESSION.parent / "dev-build")["bin_dir"]()
+    cli = built / "olo-screen"
+    runtime = scratch / "run"
+    runtime.mkdir(mode=0o700)
+    account = {"HOME": str(scratch), "XDG_RUNTIME_DIR": str(runtime), "PATH": "/usr/bin:/bin"}
+    inherited = {"CARGO_TARGET_DIR": str(built.parent), "TSESSION_PROFILE": built.name,
+                 "OLO_REX_SCREENS_DIR": str(scratch / "rex"), "OLO_REX_SCREENS_SOCKET": str(scratch / "rex.sock")}
+
+    def exported(desk):
+        words = shlex.split(ts(scratch, "env", desk, inherited=inherited))
+        return dict(word.split("=", 1) for word in words if word != "export")
+
+    def listed(env):
+        output = subprocess.check_output([cli, "list"], env=env, timeout=HANG_GUARD)
+        return [(screen["name"], screen.get("pid")) for screen in json.loads(output)]
+
+    def screen(env, label):
+        # A sleeping process with the session's command name and environment
+        # makes a running screen. Its socket never needs to exist.
+        child = subprocess.Popen(["olo-session", "300"], executable="/usr/bin/sleep",
+                                 env=dict(env, OLO_SCREEN=label), start_new_session=True)
+        cleanup.callback(child.wait, timeout=HANG_GUARD)
+        cleanup.callback(child.terminate)
+        folder = Path(env.get("OLO_TEST_SCREENS_RUNTIME", env["XDG_RUNTIME_DIR"])) / "olo-screens"
+        folder.mkdir(mode=0o700, exist_ok=True)
+        (folder / f"{label}.json").write_text(json.dumps({
+            "name": label, "pid": child.pid, "started": 1, "width": 800, "height": 600,
+            "scale": 1.0, "sound": False, "wayland_display": f"wayland-{label}",
+            "olo_socket": str(runtime / f"{label}.sock"),
+        }))
+        return [(label, child.pid)]
+
+    with ExitStack() as cleanup:
+        outer = screen(account, "outside")
+        assert listed(account) == outer
+        desktops = {}
+        # Fill the space tsession allows for a desktop name.
+        extra = 107 - len(os.fsencode(scratch / "desks/beta/armada/armadad.sock"))
+        long = "beta" + "x" * extra
+        for desk in ("alpha", long):
+            ts(scratch, "start", desk, "800x600", "--owner", "none", inherited=inherited)
+            cleanup.callback(ts, scratch, "stop", desk, inherited=inherited)
+            env = exported(desk)
+            assert Path(env["XDG_RUNTIME_DIR"]) == runtime
+            visible = listed(env)
+            assert not visible, f"{desk} can see another desktop's screens: {visible}"
+            for key in ("OLO_REX_SCREENS_DIR", "OLO_REX_SCREENS_SOCKET"):
+                assert not {**inherited, **env}[key]
+            desktops[desk] = env, screen(env, "same")
+        # Older desktop records did not include a screen registry. The
+        # older name for the folder must also stay inside this desktop.
+        record = scratch / "desks/alpha/env.json"
+        saved = json.loads(record.read_text())
+        registry = Path(saved.pop("OLO_TEST_SCREENS_RUNTIME"))
+        saved.pop("OLO_TEST_SCREENS_RUNTIME_FOR")
+        record.write_text(json.dumps(saved))
+        (registry / "olo-screens").rename(registry / "tabula-screens")
+        assert listed(exported("alpha")) == desktops["alpha"][1]
+        for desk, (env, expected) in desktops.items():
+            assert listed(env) == expected, f"tsession env {desk} listed the wrong screens"
+            said = ts(scratch, "run", desk, "olo-screen", "list", inherited=inherited)
+            try:
+                fd = os.pidfd_open(int(said.split()[-1]))
+            except ProcessLookupError:
+                pass
+            else:
+                with os.fdopen(fd, "rb") as child:
+                    assert select.select([child], [], [], HANG_GUARD)[0], "olo-screen list hung"
+            log = (scratch / "desks" / desk / "olo-screen.log").read_text()
+            assert [(s["name"], s["pid"]) for s in json.loads(log)] == expected, log
+        other, expected = desktops[long]
+        nested = scratch / "nested"
+        nested.mkdir(mode=0o700)
+        child = screen(dict(account, XDG_RUNTIME_DIR=str(nested)), "agent")
+        assert listed(dict(other, XDG_RUNTIME_DIR=str(nested))) == child
+        subprocess.run([cli, "stop", "same"], env=exported("alpha"), check=True, timeout=HANG_GUARD)
+        assert not any(pid for _, pid in listed(exported("alpha")))
+        assert listed(other) == expected and listed(account) == outer
+        long_screen_bus(cli, other)
+        assert listed(dict(other, XDG_RUNTIME_DIR=str(runtime) + "/")) == expected
+    print("Each desktop listed its own screen and left the account's screen alone.")
+
+
+def long_screen_bus(cli, env):
+    # The stand-in opens the actual socket the session was asked for.
+    # It exits before launching any programs or advertising a screen.
+    program = scratch / "olo-screen"
+    try:
+        os.link(cli.resolve(), program)
+    except OSError:
+        shutil.copy2(cli, program)
+    fixture = scratch / "olo-session"
+    fixture.write_text("""#!/usr/bin/python3
+import socket, sys
+path = sys.argv[sys.argv.index("--own-bus") + 1].removeprefix("unix:path=")
+with socket.socket(socket.AF_UNIX) as bus:
+    bus.bind(path)
+    open("bus-bound", "w").write(path)
+""")
+    fixture.chmod(0o700)
+    result = subprocess.run([program, "start", "x" * 40], cwd=scratch, env=env, capture_output=True, timeout=HANG_GUARD)
+    bound = scratch / "bus-bound"
+    assert bound.is_file(), result.stderr
+    path = Path(bound.read_text())
+    assert path.is_socket() and path.is_relative_to(env["OLO_TEST_SCREENS_RUNTIME"])
+
+
 def main():
+    if sys.argv[1:] == ["--screens"]:
+        try:
+            # Start and Stop look for stray sessions. Only the stand-ins
+            # and our private compositors can be seen in this /proc.
+            subprocess.run(["unshare", "--user", "--map-root-user", "--mount", "--pid", "--fork", "--kill-child",
+                            "--mount-proc", sys.executable, __file__, "--screen-fixtures"], check=True, timeout=4 * HANG_GUARD)
+        finally:
+            shutil.rmtree(scratch)
+        return
+    if sys.argv[1:] == ["--screen-fixtures"]:
+        try:
+            if os.getpid() != 1:
+                sys.exit("Use --screens to run the screen fixtures in a private PID namespace.")
+            separate_screens()
+        finally:
+            shutil.rmtree(scratch)
+        return
     if sys.argv[1:] == ["--non-utf8-environ"]:
         try:
             non_utf8_environ()
@@ -648,6 +853,7 @@ def main():
     # A private path is literal, including when stop looks for pid files.
     a, b = scratch / "a[1]", scratch / "a1"
     try:
+        same_name_checks()
         non_utf8_environ()
         # An empty setting uses the defaults. Help checks it without touching shared desktops.
         subprocess.run([sys.executable, TSESSION, "--help"], env={"TSESSION_DIR": ""}, stdout=subprocess.DEVNULL, check=True)
@@ -656,6 +862,9 @@ def main():
         slow_stop("slow")
         slow_stop("stuck")
         owner_ends()
+        compositor_ends()
+        invalid_records()
+        long_socket()
         owner_gone()
         name_reused()
         parent_swapped()
@@ -671,6 +880,7 @@ def main():
             for folder in (desk / "desks", desk / "run"):
                 assert folder.stat().st_mode & 0o7777 == 0o700, f"{folder} is no longer private"
             assert ts(desk, "list").split()[0] == name
+        assert left["MESA_SHADER_CACHE_DISABLE"] == "true"
         assert left["OLO_TEST_DESKTOP"] == right["OLO_TEST_DESKTOP"] == name
         assert left["WAYLAND_DISPLAY"] == right["WAYLAND_DISPLAY"]
         assert left["XDG_RUNTIME_DIR"] != right["XDG_RUNTIME_DIR"]

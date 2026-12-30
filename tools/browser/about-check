@@ -10,7 +10,7 @@ desktop = runpy.run_path(Path(__file__).with_name("desktop.py"))
 until = desktop["until"]
 
 
-def exercise(desk, dest, desktop_ui=None):
+def exercise(desk, dest, desktop_ui, engine, expect_unavailable):
     selected = desk.directory / "Current"
     broken = desk.directory / "Incomplete"
     broken.mkdir()
@@ -20,7 +20,7 @@ def exercise(desk, dest, desktop_ui=None):
     # The Current link must be missing at launch. Get the executable from
     # the signed package or the unpacked desktop independently of that link.
     binary = desktop_ui or package / "bin/olo-browser"
-    desk.command("run", "OLO_BROWSER_ENGINE=" + str(selected), binary.resolve(strict=True))
+    desk.command("run", "OLO_BROWSER_ENGINE=" + str(selected), binary.resolve(strict=True), "--engine=" + engine)
     pid = until(lambda: desk.mapped(desk.window()), 45)["pid"]
 
     def close():
@@ -31,6 +31,8 @@ def exercise(desk, dest, desktop_ui=None):
 
     def verify(name, message):
         until(lambda: desk.control("Check Again") and any(n.get("name") == message for n in desk.nodes()), 45)
+        if not any(n.get("name") == "Browser engine" and n.get("value") == engine for n in desk.nodes()):
+            raise RuntimeError(f"About did not identify {engine}")
         if desk.sample(pid)["processes"] != 1:
             raise RuntimeError("About started the web engine")
         desk.ts["move"](desk.name, 4, 4)
@@ -45,26 +47,33 @@ def exercise(desk, dest, desktop_ui=None):
     verify("missing", "Reinstall Browser to restore the missing engine.")
     selected.symlink_to(broken)
     desk.button("Check Again")
-    verify("incomplete", "Browser couldn’t verify Ladybird. Reinstall Browser, then check again.")
+    title = engine.capitalize()
+    verify("incomplete", f"Browser couldn’t verify {title}. Reinstall Browser, then check again.")
     selected.unlink()
     selected.symlink_to(package)
     desk.button("Check Again")
     close()
     assert desk.ask(invoke="about-app")["ok"]
-    verify("installed", "The installed engine matches this Browser build.")
+    if expect_unavailable:
+        verify("unavailable", f"Browser couldn’t find {title}. Choose another engine in Browser Preferences, then restart Browser.")
+    else:
+        verify("installed", "The installed engine matches this Browser build.")
     close()
-    print("About detected a missing engine, rejected an invalid set and verified the replacement.")
+    print("About rejected a missing and an invalid set, then reported", title,
+          "unavailable." if expect_unavailable else "installed.")
 
 
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("destination", type=Path)
     cli.add_argument("--desktop-ui", type=Path, help="olo-browser from the unpacked Olo desktop release")
+    cli.add_argument("--engine", choices=("ladybird", "chromium"), default="ladybird")
+    cli.add_argument("--expect-unavailable", action="store_true", help="Expect the signed set to omit the selected engine")
     args = cli.parse_args()
     args.destination.mkdir(parents=True)
     with desktop["private"]() as desk:
         try:
-            exercise(desk, args.destination, args.desktop_ui)
+            exercise(desk, args.destination, args.desktop_ui, args.engine, args.expect_unavailable)
         except Exception:
             if desk.window():
                 print([n.get("name") for n in desk.nodes()][-20:])

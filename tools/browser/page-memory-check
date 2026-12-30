@@ -90,8 +90,10 @@ def copy(desk, url, first):
         # The engine refuses a profile that another copy has open, so this copy shows a
         # notice where the page would be. The notice and the page both come after the
         # engine has started, which is when a copy publishes its limit.
-        refused = any(node.get("name") == "Browser could not open the page."
-                      for tree in desk.measure["ask"](other["pid"], {"tree": True}) for node in tree["nodes"])
+        labels = [node.get("name") for tree in desk.measure["ask"](other["pid"], {"tree": True}) for node in tree["nodes"]]
+        refused = "Browser could not open the page." in labels
+        if refused:
+            assert "Another copy of Browser is using this profile. Close that copy, then reload the page." in labels, labels
         return other if refused or other["title"].startswith("Field notes ·") else None
 
     return until(started, 45)
@@ -204,9 +206,19 @@ def limits(desk, server, url, destination):
     second = copy(desk, url, window)
     change(512)
     notice("The limit is 512 MiB per page.")
-    close(desk, window)
+    # The profile belongs to Hub until it too has finished saving.
+    hub, = [pid for pid, process in desk.sample(window["pid"])["tree"].items() if process["name"] == "ladybird-hub"]
+    fd = os.pidfd_open(hub)
+    try:
+        close(desk, window)
+        assert select.select([fd], [], [], 20)[0], "The first Browser's Hub stayed open"
+    finally:
+        os.close(fd)
     until(lambda: look() == (1024, True))
     notice("The limit is 1 GiB per page until Browser restarts, then 512 MiB.")
+    until(lambda: (desk.window() or {}).get("id") == second["id"])
+    assert desk.ask(invoke="reload")["ok"]
+    desk.wait_title("Field notes")
     close(desk, second)
     notice("The limit is 512 MiB per page.")
     desk.ipc("close", id=panel["id"])

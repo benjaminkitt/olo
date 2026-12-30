@@ -119,6 +119,12 @@ pub struct ClientState {
     /// app_server, as found when it connected: offered
     /// olo_raise_group_v1 (raise_group.rs).
     pub(crate) ours: std::sync::atomic::AtomicBool,
+    /// The first toplevel ends the wait for a new application's window.
+    pub(crate) opened: std::sync::atomic::AtomicBool,
+    /// The client's optional listener for interrupted menu shortcuts.
+    pub(crate) key_cancel: crate::chord::cancel::Listener,
+    /// The client's optional listener for stationary pointer entries.
+    pub(crate) pointer_entry: crate::focus::entry::Listener,
     /// The order of the client's last raise group raised: one of an
     /// order no higher is superseded (raise_group.rs).
     pub(crate) raised: std::sync::Mutex<Option<u32>>,
@@ -259,11 +265,9 @@ pub struct AnvilState<BackendData: Backend + 'static> {
     pub held_stop: Option<(WlSurface, std::time::Instant)>,
     /// A `repoint` waits for the end of this turn of the loop.
     pub repoint_queued: bool,
-    /// The pointer's focus is being set where the pointer already is
-    /// (what's under it changed: a window shown or moved under it, a
-    /// display's windows put back), not because it moved: what it comes
-    /// into isn't told it was brought there (`focus::PointerFocusTarget`).
-    pub repointing: bool,
+    /// The input moving the pointer now. A grab restoring focus at the
+    /// current position has no motion serial of its own.
+    pub(crate) moving_pointer: Option<smithay::utils::Serial>,
     /// Programs controlling the computer over libei (`remote.rs`).
     pub remote: crate::remote::Remote,
     /// A device connected over Remote Desktop, on a display of its own
@@ -641,7 +645,7 @@ impl<BackendData: Backend> WaylandDndGrabHandler for AnvilState<BackendData> {
         // Olo keeps one icon and one Escape for it. One begun while
         // another goes on is cancelled, and the first goes on as it was.
         if self.dragging {
-            info!(?type_, "a second drag-and-drop, cancelled");
+            info!(?type_, "a second drag-and-drop, canceled");
             source.cancel();
             return;
         }
@@ -742,6 +746,13 @@ impl<BackendData: Backend> SeatHandler for AnvilState<BackendData> {
 
     fn focus_changed(&mut self, seat: &Seat<Self>, target: Option<&KeyboardFocusTarget>) {
         self.keyboard_moves += 1;
+        // The Palette takes the keyboard without raising a window.
+        // Dim the active tab until focus_topmost raises a window again.
+        if matches!(target, Some(KeyboardFocusTarget::LayerSurface(layer)) if layer.namespace() == crate::power::PALETTE_LAYER)
+            && let Some(front) = self.space.elements().rev().find(|w| w.decoration().focused)
+        {
+            front.set_activate(false);
+        }
         self.security_key_taps.keyboard_moved();
         self.keymap.cancel_forwarded();
         // A tab's tip goes when something else comes forward (`tabtip`).
@@ -1071,6 +1082,7 @@ struct DesktopLaunch {
 
 #[derive(Default)]
 struct Launches {
+    choice: Option<Instant>,
     desktop: Vec<DesktopLaunch>,
     waiting: Vec<DesktopChild>,
     returning: HashMap<i32, ReturningApp>,
@@ -1195,6 +1207,32 @@ fn launch_pid(client: &Client, display: &DisplayHandle) -> Option<i32> {
 }
 
 impl<BackendData: Backend> AnvilState<BackendData> {
+    /// Record an explicit choice, separate from ordinary focus changes.
+    /// A menu closing over a window can be what started the request.
+    pub(crate) fn chose_window_or_workspace(&mut self) {
+        self.launches.choice = Some(Instant::now());
+        self.launches.client = None;
+        self.supersede_waiters(None);
+    }
+
+    /// Whether a window or workspace was chosen after `at`.
+    pub(crate) fn chose_since(&self, at: Instant) -> bool {
+        self.launches.choice.is_some_and(|choice| at < choice)
+    }
+
+    /// For a desktop launch the request predates the connection. With
+    /// no launcher receipt, the connection is the first sign of startup.
+    pub(crate) fn interrupted_startup(&mut self, client: &Client) -> bool {
+        use std::sync::atomic::Ordering::Relaxed;
+        let Some(state) = client.get_data::<ClientState>() else { return false };
+        if !state.ours.load(Relaxed) || state.opened.swap(true, Relaxed) {
+            return false;
+        }
+        let Some(choice) = self.launches.choice else { return false };
+        let child = self.launches.bind(state, || launch_pid(client, &self.display_handle));
+        child.map_or(state.connected.0, |child| child.issued) < choice
+    }
+
     /// A token that brings forward whatever window uses it, for a program
     /// about to be started. Anyone who can reach the IPC socket can raise
     /// windows anyway (`Request::Activate`).
@@ -1301,6 +1339,10 @@ impl<BackendData: Backend> XdgActivationHandler for AnvilState<BackendData> {
             return;
         }
         let now = Instant::now();
+        if self.launches.choice.is_some_and(|choice| token_data.timestamp < choice) {
+            self.xdg_activation_state.remove_token(&token);
+            return;
+        }
         let Some(launched) = self.launches.client_grant(now, &token_data, surface.client().map(|c| c.id())) else { return };
         // A focused app can hand the token from its own input to
         // another app, for example when opening a link.
@@ -1322,6 +1364,10 @@ impl<BackendData: Backend> XdgActivationHandler for AnvilState<BackendData> {
         // A token created by a different client needs its own proof
         // of input. The running app can ask for one on its own connection.
         let desktop = if maker.is_none() || maker == surface.client().map(|c| c.id()) { self.desktop_grant(now, &surface, Some(&token)) } else { None };
+        if let Some(i) = desktop && self.launches.choice.is_some_and(|choice| self.launches.desktop[i].at < choice) {
+            self.xdg_activation_state.remove_token(&self.launches.desktop.remove(i).token);
+            return;
+        }
         if !fresh && !handed && !launched && desktop.is_none() && !self.is_our_program(&surface) {
             tracing::info!(app = ?launch_app_id(&surface), token_app = ?token_data.app_id, "activation request ignored (no recent input)");
             return;
@@ -1330,10 +1376,22 @@ impl<BackendData: Backend> XdgActivationHandler for AnvilState<BackendData> {
         // A picture in picture stays above them without taking focus.
         let window = self.window_for_surface(&surface).or_else(|| self.parked.0.borrow().iter().find(|w| w.wl_surface().is_some_and(|s| *s == surface)).cloned());
         if let Some(window) = window.filter(|w| !w.meta().pip.get()) {
+            if !fresh && !handed && !launched && desktop.is_none() && window.meta().kept_back.get() {
+                return;
+            }
             if let Some(i) = desktop {
                 let launch = self.launches.desktop.remove(i);
                 tracing::debug!(app = %launch.app.id, elapsed = ?now.duration_since(launch.at), "desktop launch activated");
                 self.xdg_activation_state.remove_token(&launch.token);
+            }
+            // Not placed yet: its app's workspace may take it elsewhere,
+            // so place_on_first_content brings it forward again. The token is
+            // spent: a program that started with it passes it on to its
+            // children in its environment, and they must not move the
+            // display later with it.
+            if !window.meta().placed.get() && (handed || token_data.user_data.get::<IssuedToken>().is_some()) {
+                window.meta().asked_for.set(Some(now));
+                self.xdg_activation_state.remove_token(&token);
             }
             // focus_window must not spend a second launch.
             self.launches.restoring = desktop.is_some();
@@ -1944,6 +2002,8 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
         crate::close_group::init::<BackendData>(&dh);
         // Olo's own programs hear of a copy that is refused.
         crate::copy_answers::init::<BackendData>(&dh);
+        crate::chord::cancel::init::<BackendData>(&dh);
+        crate::focus::entry::init::<BackendData>(&dh);
         // Log Out, Restart and Shut Down ask Olo's own programs first.
         crate::session_end::init::<BackendData>(&dh);
         // Several windows of one of Olo's own programs raised as one act
@@ -2017,7 +2077,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             scroll_direction: (smithay::backend::input::AxisRelativeDirection::Identical, smithay::backend::input::AxisRelativeDirection::Identical),
             held_stop: None,
             repoint_queued: false,
-            repointing: false,
+            moving_pointer: None,
             remote: Default::default(),
             remote_desktop: Default::default(),
             last_paced_move: None,

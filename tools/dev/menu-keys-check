@@ -6,8 +6,8 @@
 (TERMINAL: the program whose tab menu is tried, target/release/olo-terminal
 if not said.)
 
-Starts a headless session of its own ("menukeys", HOME a folder of its own
-under /var/tmp) with Terminal in it, and does what a person does:
+The check opens Terminal in a headless session named "menukeys"
+with its own HOME. It then
 
   right-clicks the tab (its menu opens);
   rests the pointer on Add to Group (its submenu opens beside it);
@@ -24,14 +24,12 @@ the menus, Escape to a terminal's shell, and no menu took them
 open; smithay's `PopupPointerGrab::unset`). A submenu opened with the
 Right key was never touched: that's a press, with a serial of its own.
 """
-import json, os, shutil, socket, subprocess, sys, time
+import json, os, runpy, shlex, socket, subprocess, sys, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 TARGET = os.path.abspath(os.environ.get("CARGO_TARGET_DIR", os.path.join(ROOT, "target")))
 TS = [sys.executable, os.path.join(ROOT, "tools/dev/tsession")]
 N = "menukeys"
-SCRATCH = f"/var/tmp/olo-menu-keys-{os.getpid()}"
-HOME = os.path.join(SCRATCH, "home")
 BIN = sys.argv[1] if len(sys.argv) > 1 else os.path.join(TARGET, "release/olo-terminal")
 ESCAPE, ENTER = "1", "28"
 
@@ -98,7 +96,7 @@ def main():
         # (Its shell: cat, whose every byte is kept, so an Escape that
         # reached it shows.)
         got = os.path.join(SCRATCH, "typed")
-        ts("run", N, BIN, "-w", HOME, "-e", "sh", "-c", f"exec cat > {got}")
+        ts("run", N, BIN, "-w", HOME, "-e", "sh", "-c", f"exec cat > {shlex.quote(got)}")
         w = None
         for _ in range(40):
             time.sleep(0.25)
@@ -152,11 +150,13 @@ def main():
             except OSError:
                 pass
         ts("stop", N)
-        shutil.rmtree(SCRATCH, ignore_errors=True)
     if failures:
         sys.exit(f"{len(failures)} failed")
     print("all as it should be")
 
 
 if __name__ == "__main__":
-    main()
+    with runpy.run_path(os.path.join(ROOT, "tools/dev/tsession-paths"))["check_folders"](N) as folders:
+        SCRATCH = folders.work
+        HOME = os.path.join(SCRATCH, "home")
+        main()

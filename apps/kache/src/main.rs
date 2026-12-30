@@ -124,9 +124,27 @@ pub enum Msg {
     CleanedUp(Result<String, String>),
 }
 
-/// What `doing` says while the store is cleaned up or `index.db` is rewritten.
-const CLEANING_UP: &str = "Cleaning up the store…";
-const REWRITING_INDEX: &str = "Rewriting index.db…";
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Work {
+    Start,
+    Stop,
+    Restart,
+    CleanUp,
+    RewriteIndex,
+}
+
+impl Work {
+    fn label(self) -> &'static str {
+        use olo_kit::words::tr;
+        match self {
+            Self::Start => tr("Starting kache…"),
+            Self::Stop => tr("Stopping kache…"),
+            Self::Restart => tr("Restarting kache…"),
+            Self::CleanUp => tr("Cleaning up the store…"),
+            Self::RewriteIndex => tr("Rewriting index.db…"),
+        }
+    }
+}
 
 struct Kache {
     section: Section,
@@ -135,7 +153,7 @@ struct Kache {
     looking: bool,
     again: bool,
     /// What's being done (a restart, a clean-up), and the last word.
-    doing: Option<&'static str>,
+    doing: Option<Work>,
     note: Option<(String, bool)>,
     /// Each stepped setting's steps (`data::steps`) and the one chosen;
     /// each switch's state.
@@ -222,9 +240,9 @@ impl Kache {
             return;
         }
         self.doing = Some(match method {
-            "StopUnit" => "Stopping kache…",
-            "StartUnit" => "Starting kache…",
-            _ => "Restarting kache…",
+            "StopUnit" => Work::Stop,
+            "StartUnit" => Work::Start,
+            _ => Work::Restart,
         });
         cx.work(move || data::service(method), Msg::Service);
         cx.invalidate();
@@ -234,7 +252,7 @@ impl Kache {
         if self.doing.is_some() {
             return;
         }
-        self.doing = Some(CLEANING_UP);
+        self.doing = Some(Work::CleanUp);
         cx.work(data::clean_up, Msg::CleanedUp);
         cx.invalidate();
     }
@@ -243,7 +261,7 @@ impl Kache {
         if self.doing.is_some() {
             return;
         }
-        self.doing = Some(REWRITING_INDEX);
+        self.doing = Some(Work::RewriteIndex);
         cx.work(move || data::set_index_nocow(nocow), Msg::CleanedUp);
         cx.invalidate();
     }
@@ -268,13 +286,13 @@ impl Kache {
         let values = self.values();
         if data::demo() {
             self.saved_values = values;
-            self.say("Saved (made up). Restart kache for it to take them.", false);
+            self.say(olo_kit::words::tr("Saved (demo). Restart kache to use these settings."), false);
             return cx.invalidate();
         }
         match data::save_settings(&values) {
             Ok(()) => {
                 self.saved_values = values;
-                self.say("Saved. kache takes them as it starts again: Restart.", false);
+                self.say(olo_kit::words::tr("Saved settings take effect when kache restarts."), false);
             }
             Err(e) => self.say(e, true),
         }
@@ -313,7 +331,7 @@ impl Kache {
             "open-log" => {
                 let log = data::cache_dir().join("daemon.log");
                 if let Err(e) = olo_xdg::spawn_detached(&format!("olo-logs '{}'", log.display().to_string().replace('\'', "'\\''"))) {
-                    self.say(olo_kit::tr!("The log can't be opened: {}", e), true);
+                    self.say(olo_kit::tr!("The log can’t be opened: {}", e), true);
                 }
             }
             "close" | "quit" => olo_kit::quit(),
@@ -349,7 +367,7 @@ impl Kache {
             view = view.item(s.name(), s.command()).checked(self.section == s);
         }
         vec![
-            Menu::new("File").app_items(None).item("Refresh", "refresh").key("r").separator().item("Open kache's Log", "open-log").close_quit(),
+            Menu::new("File").app_items(None).item("Refresh", "refresh").key("r").separator().item("Open kache’s Log", "open-log").close_quit(),
             Menu::new("Kache")
                 .item("Restart", "restart")
                 .enabled(!busy && running.is_some())
@@ -396,13 +414,13 @@ impl Kache {
     /// What's being done, or the last word, under a section.
     fn status_line(&self) -> Option<Element> {
         let (text, failed) = match (&self.doing, &self.note) {
-            (Some(d), _) => ((*d).to_owned(), false),
+            (Some(d), _) => (d.label().to_owned(), false),
             (None, Some((t, f))) => (t.clone(), *f),
             (None, None) => return None,
         };
         let p = theme::palette();
         let mut s = StringView::new(text).wrap(true);
-        s = if failed { s.color(style::c(p.failure)) } else { s.dim(true) };
+        s = if failed { s.color(style::failure_ink(&p, p.panel_background)) } else { s.dim(true) };
         Some(s.into_element())
     }
 
@@ -445,8 +463,8 @@ impl Kache {
                 if u.active == "failed" { olo_kit::words::tr("kache is stopped: it failed").to_owned() } else { olo_kit::words::tr("kache is stopped").to_owned() },
                 olo_kit::words::tr("Builds go on without the cache until it starts.").to_owned(),
             ),
-            Some(_) => (olo_kit::words::tr("kache isn't set up as a service").into(), olo_kit::tr!("No {} for this account.", data::UNIT)),
-            None => (olo_kit::words::tr("kache's service can't be asked").into(), olo_kit::words::tr("The user session's systemd didn't answer.").into()),
+            Some(_) => (olo_kit::words::tr("kache isn’t set up as a service").into(), olo_kit::tr!("No {} for this account.", data::UNIT)),
+            None => (olo_kit::words::tr("kache’s service can’t be asked").into(), olo_kit::words::tr("The user session’s systemd didn’t answer.").into()),
         };
         let running = self.running();
         let buttons = div()
@@ -454,7 +472,7 @@ impl Kache {
             .gap(px(m::SPACING))
             // (Cleaning up a large store takes the daemon seconds to
             // minutes, how far unsaid: its button shows it working.)
-            .child(if self.doing == Some(CLEANING_UP) {
+            .child(if self.doing == Some(Work::CleanUp) {
                 Button::new("Clean Up Now").working(None)
             } else {
                 Button::new("Clean Up Now").enabled(!busy && snap.daemon.is_some()).on_click(cx.listener(|v: &mut Kache, _: &ClickEvent, cx| v.clean_up(cx)))
@@ -507,7 +525,7 @@ impl Kache {
                 }
                 card.child(Facts::new(facts).stack_when_narrow())
             }
-            None => Card::new("kache-store", "Store").figure("—").caption("kache's daemon isn't answering").child(Facts::new(Vec::new())),
+            None => Card::new("kache-store", "Store").figure("—").caption("kache’s daemon isn’t answering").child(Facts::new(Vec::new())),
         };
         let day = &snap.day;
         let rate = day.rate().map_or("—".to_owned(), |r| style::percent((r * 100.0).round(), 0));
@@ -518,7 +536,7 @@ impl Kache {
         if day.incremental > 0 {
             facts.push((olo_kit::words::tr("Built incrementally").into(), style::thousands(day.incremental as usize).into()));
         }
-        facts.push((olo_kit::words::tr("Couldn't be cached").into(), style::thousands(day.others as usize).into()));
+        facts.push((olo_kit::words::tr("Couldn’t be cached").into(), style::thousands(day.others as usize).into()));
         if day.saved_ms > 0 {
             facts.push((olo_kit::words::tr("Time saved").into(), olo_kit::tr!("about {}", data::span(day.saved_ms)).into()));
         }
@@ -557,14 +575,9 @@ impl Kache {
                     olo_kit::tr!("process {}", h.pid)
                 );
                 let pid = h.pid;
-                list = list.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(m::SPACING))
-                        .child(div().flex_1().min_w_0().child(StringView::new(what).cut(true)))
-                        .child(Button::new("End Test").id(format!("end-test-{pid}")).small().on_click(cx.listener(move |v: &mut Kache, _: &ClickEvent, cx| v.end_test(pid, cx)))),
-                );
+                list = list.child(div().flex().items_center().gap(px(m::SPACING)).child(div().flex_1().min_w_0().child(StringView::new(what).cut(true))).child(
+                    Button::new("End Test").id(format!("end-test-{pid}")).small().beside(style::PLAIN_SIZE).on_click(cx.listener(move |v: &mut Kache, _: &ClickEvent, cx| v.end_test(pid, cx))),
+                ));
             }
             col = col.child(Card::new("kache-tests", "Tests holding slots").caption("ending one gives its slots back to the pool").child(list));
         }
@@ -624,7 +637,7 @@ impl Kache {
                 .flex_shrink_0()
                 .gap(px(m::SPACING))
                 .child(div().min_w_0().child(Card::new("kache-projects", "Projects").caption("built most, the last 24 hours").child(Facts::new(projects))))
-                .child(div().min_w_0().child(Card::new("kache-slowest", "Slowest compiles").caption("a crate's misses together, the last 24 hours").child(Facts::new(slowest))))
+                .child(div().min_w_0().child(Card::new("kache-slowest", "Slowest compiles").caption("a crate’s misses together, the last 24 hours").child(Facts::new(slowest))))
                 .child(div().min_w_0().child(Card::new("kache-causes", "Why misses missed").caption("the last 24 hours").child(Facts::new(causes))))
         });
         // A crate and what came of it side by side, however narrow the
@@ -757,7 +770,7 @@ impl Kache {
         let footer = if let (2, Some(index)) = (at, btrfs) {
             let want = !index.nocow;
             let label = if index.nocow { "Restore copy-on-write" } else { "Disable copy-on-write" };
-            let action = if self.doing == Some(REWRITING_INDEX) {
+            let action = if self.doing == Some(Work::RewriteIndex) {
                 Button::new(label).working(None)
             } else {
                 Button::new(label).enabled(self.doing.is_none()).on_click(cx.listener(move |v: &mut Kache, _: &ClickEvent, cx| v.set_index_nocow(want, cx)))
@@ -886,7 +899,7 @@ fn hour_colours(p: &olo_theme::Palette) -> [olo_kit::Hsla; 4] {
 /// window: a third of a screen).
 fn hours_legend(day: &data::Day) -> Element {
     let counts = [day.hits, day.misses, day.incremental, day.others];
-    const NAMES: [&str; 4] = ["Hits", "Misses", "Built incrementally", "Couldn't be cached"];
+    const NAMES: [&str; 4] = ["Hits", "Misses", "Built incrementally", "Couldn’t be cached"];
     let items = move |colours: [olo_kit::Hsla; 4]| -> Vec<olo_kit::widgets::charts::LegendItem> {
         (0..4).map(|i| olo_kit::widgets::charts::LegendItem { color: colours[i], name: NAMES[i].into(), value: style::thousands(counts[i] as usize).into() }).collect()
     };
@@ -938,8 +951,11 @@ impl View for Kache {
             Msg::Service(r) => {
                 self.doing = None;
                 match r {
-                    Ok(u) if u.active == "failed" => self.say("kache failed as it started: its log says why (File ▸ Open kache's Log).", true),
-                    Ok(u) => self.say(if u.running() { "kache is running." } else { "kache is stopped." }, false),
+                    Ok(u) if u.active == "failed" => {
+                        let path = olo_kit::words::menu_path(&["File", "Open kache’s Log"]);
+                        self.say(olo_kit::tr!("kache couldn’t start. Choose {} to see why.", path), true);
+                    }
+                    Ok(u) => self.say(if u.running() { olo_kit::words::tr("kache is running.") } else { olo_kit::words::tr("kache is stopped.") }, false),
                     Err(e) => self.say(e, true),
                 }
                 self.look(cx);

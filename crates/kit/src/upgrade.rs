@@ -144,7 +144,8 @@ pub fn on_upgrade_failed(f: impl Fn() + Send + Sync + 'static) {
 /// says no. It's asked at once, then a quarter of a second later, then
 /// after twice as long each time, every 8 seconds at most
 /// ([`FREE_FIRST`], [`FREE_LONGEST`]), and at once again whenever the app
-/// says it may be free ([`upgrade_may_be_free`]).
+/// says it may be free ([`upgrade_may_be_free`]). A whole-app move
+/// checks the same work and refuses the move while it is pending.
 pub fn upgrade_waits_while(busy: impl Fn() -> bool + Send + Sync + 'static) {
     hooks().lock().unwrap_or_else(|e| e.into_inner()).busy = Some(Arc::new(busy));
 }
@@ -286,6 +287,13 @@ pub(crate) fn move_to(to: olo_kit_base::moving::MoveTo, reply: olo_kit_base::com
         let _ = reply.send(Moved::failed(crate::tr!("{} stays on this desktop. Move its windows one at a time.", app_name())));
         return;
     }
+    // An interactive move has a caller waiting for its answer. Refuse
+    // while work is pending, without starting an upgrade handoff.
+    let busy = hooks().lock().unwrap_or_else(|e| e.into_inner()).busy.clone();
+    if busy.is_some_and(|busy| busy()) {
+        let _ = reply.send(Moved::failed(crate::tr!("{} is busy. Try moving its windows again later.", app_name())));
+        return;
+    }
     // The whole app: said first (it is under way), then re-executed there
     // with its state, once the answer has gone.
     let binary = match Binary::current().for_exec() {
@@ -297,6 +305,9 @@ pub(crate) fn move_to(to: olo_kit_base::moving::MoveTo, reply: olo_kit_base::com
     };
     if let Err(e) = reply.send(Moved { ok: true, error: None, pid: Some(std::process::id()) }) {
         tracing::warn!("staying on this display because the move reply failed: {e}");
+        if let Some((_, _, check)) = &binary.checked {
+            (check.failed)();
+        }
         return;
     }
     tracing::info!("moving to another display");
@@ -423,17 +434,14 @@ fn lost_compositor(binary: &Binary) {
     }
     if gpu {
         tracing::warn!("the GPU device is lost: re-executing to start anew, with the state saved");
+    } else if errors.is_none() && olo_protocol::services::reload::in_progress() {
+        tracing::info!("the session is reloading app_server. Saving state and reconnecting");
     } else {
-        if errors.is_none() && olo_protocol::services::reload::in_progress() {
-            tracing::info!("the session is reloading app_server. Saving state and reconnecting");
-        } else {
-            tracing::warn!("the compositor is gone: re-executing to reconnect, with the state saved");
-        }
-        // An app that hands its work over (`on_upgrade_due`: Token Manager's
-        // gateway, whose connections aren't the compositor's) does so now
-        // as for an upgrade, and what is under way finishes first.
-        wait_until_free();
+        tracing::warn!("the compositor is gone: re-executing to reconnect, with the state saved");
     }
+    // A GPU reset also replaces this process. Let writers finish before
+    // taking the snapshot in either case.
+    wait_until_free();
     let Ok(binary) = binary.for_exec() else { return };
     let state = saved_state();
     // The person's app on an agent screen that has gone goes back to
@@ -821,7 +829,9 @@ mod tests {
 
         const CASE: &str = "upgrade::tests::a_restart_replays_launch_arguments_unless_the_app_opts_out";
         const CHILD: &str = "OLO_TEST_RESTART_ARGS";
-        if let Ok(mode) = std::env::var(CHILD) {
+        let invocation = crate::test_invocation::Invocation { marker: "OLO_TEST_RESTART_PARENT", test: CASE, args: &["--exact", CASE, "--nocapture"] };
+        if invocation.is_child() {
+            let mode = std::env::var(CHILD).unwrap();
             if mode == "omit" {
                 omit_args_on_restart();
             } else if mode == "pin" {
@@ -839,15 +849,8 @@ mod tests {
             let next = root.join("next");
             std::fs::write(&next, "#!/bin/sh\nprintf '%s\\n' \"$OLO_RESTARTED\" \"$#\" \"$@\" > \"$HOME/args\"\n").unwrap();
             std::fs::set_permissions(next, std::fs::Permissions::from_mode(0o700)).unwrap();
-            let status = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", CASE, "--nocapture"])
-                .env_clear()
-                .env("HOME", root)
-                .env("TMPDIR", root)
-                .env("XDG_RUNTIME_DIR", root)
-                .env(CHILD, mode)
-                .status()
-                .unwrap();
+            let mut cmd = std::process::Command::new(std::env::current_exe().unwrap());
+            let status = invocation.prepare(cmd.env_clear()).env("HOME", root).env("TMPDIR", root).env("XDG_RUNTIME_DIR", root).env(CHILD, mode).status().unwrap();
             assert!(status.success());
             let expected = match mode {
                 "omit" => "1\n0\n".into(),
@@ -867,13 +870,10 @@ mod tests {
         };
         const STAGE: &str = "OLO_TEST_RELOAD";
         const CASE: &str = "upgrade::tests::only_the_next_image_inherits_the_private_reader";
-        let next = || {
-            let mut cmd = Command::new(std::env::current_exe().unwrap());
-            cmd.args(["--exact", CASE, "--nocapture"]);
-            cmd
-        };
-        match std::env::var(STAGE).as_deref() {
-            Ok("old") => {
+        let invocation = crate::test_invocation::Invocation { marker: "OLO_TEST_RELOAD_PARENT", test: CASE, args: &["--exact", CASE, "--nocapture"] };
+        let stage = invocation.is_child().then(|| std::env::var(STAGE).unwrap());
+        match stage.as_deref() {
+            Some("old") => {
                 let (sender, socket) = UnixDatagram::pair().unwrap();
                 sender.send(b"sample").unwrap();
                 socket.set_nonblocking(true).unwrap();
@@ -885,11 +885,12 @@ mod tests {
                 assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
                 // SAFETY: the reader stays alive through both attempts.
                 assert_eq!(unsafe { libc::fcntl(fd, libc::F_GETFD) }, libc::FD_CLOEXEC);
-                let mut cmd = next();
-                cmd.env(STAGE, "new");
+                // After exec the child still has the same parent.
+                let mut cmd = Command::new(std::env::current_exe().unwrap());
+                cmd.args(invocation.args).env(STAGE, "new");
                 panic!("could not replace the test process: {}", olo_xdg::exec_private(&mut cmd, reader.as_fd()));
             }
-            Ok("new") => {
+            Some("new") => {
                 let fd: i32 = std::env::var("OLO_UPGRADE_FD").expect("exec lost the private reader").parse().unwrap();
                 let mut bytes = [0u8; 6];
                 // SAFETY: recv writes at most the size of this buffer.
@@ -897,10 +898,12 @@ mod tests {
                 assert!(n == 6 && &bytes == b"sample", "exec lost the private reader");
                 std::process::exit(42);
             }
-            _ => {
+            Some(other) => panic!("unknown reload stage {other}"),
+            None => {
                 let dir = tempfile::tempdir().unwrap();
-                let status = next()
-                    .env_clear()
+                let mut cmd = Command::new(std::env::current_exe().unwrap());
+                let status = invocation
+                    .prepare(cmd.env_clear())
                     .env(STAGE, "old")
                     .env("HOME", dir.path())
                     .env("TMPDIR", dir.path())
@@ -922,13 +925,14 @@ mod tests {
         use std::os::unix::fs::symlink;
         const CASE: &str = "upgrade::tests::a_checked_upgrade_uses_the_same_file_with_and_without_a_private_reader";
         const CHILD: &str = "OLO_TEST_CHECKED_UPGRADE";
-        let Ok(route) = std::env::var(CHILD) else {
+        let invocation = crate::test_invocation::Invocation { marker: "OLO_TEST_CHECKED_UPGRADE_PARENT", test: CASE, args: &["--exact", CASE, "--nocapture"] };
+        if !invocation.is_child() {
             for route in ["ordinary", "private", "move", "gpu"] {
                 let dir = tempfile::tempdir().unwrap();
                 let root = dir.path();
-                let status = std::process::Command::new(std::env::current_exe().unwrap())
-                    .args(["--exact", CASE, "--nocapture"])
-                    .env_clear()
+                let mut cmd = std::process::Command::new(std::env::current_exe().unwrap());
+                let status = invocation
+                    .prepare(cmd.env_clear())
                     .env("HOME", root)
                     .env("TMPDIR", root)
                     .env("XDG_RUNTIME_DIR", root)
@@ -942,7 +946,8 @@ mod tests {
                 assert_eq!(status.code(), Some(42), "{route} executed the replacement");
             }
             return;
-        };
+        }
+        let route = std::env::var(CHILD).unwrap();
         let path = std::env::temp_dir().join("next");
         if path.exists() {
             assert_eq!(std::env::var_os("OLO_UPGRADE_FD").is_some(), route == "private");

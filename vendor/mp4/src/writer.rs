@@ -1,7 +1,6 @@
 use byteorder::{BigEndian, WriteBytesExt};
 use std::io::{Seek, SeekFrom, Write};
 
-use crate::mp4box::*;
 use crate::track::Mp4TrackWriter;
 use crate::*;
 

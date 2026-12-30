@@ -230,7 +230,14 @@ impl Bar {
         }
         let (offset, _, _) = self.offsets();
         let at = if geo.max > 0.0 { (offset / geo.max).clamp(0.0, 1.0).abs() } else { 0.0 };
-        g.agent(agent::Node { role: "ScrollBar", name: Some("Scroll Bar".into()), value: Some(SharedString::from(format!("{at:.2}"))), bounds: geo.track, enabled, ..Default::default() });
+        g.agent(agent::Node {
+            role: "ScrollBar",
+            name: Some(crate::words::tr("Scroll Bar").into()),
+            value: Some(SharedString::from(format!("{at:.2}"))),
+            bounds: geo.track,
+            enabled,
+            ..Default::default()
+        });
     }
 
     fn measured(&self, forward: bool, page: bool, scale: f32) -> Option<f32> {
@@ -400,10 +407,10 @@ enum Arrow {
 impl Arrow {
     fn name(self) -> &'static str {
         match self {
-            Arrow::Up => "Scroll Up",
-            Arrow::Down => "Scroll Down",
-            Arrow::Left => "Scroll Left",
-            Arrow::Right => "Scroll Right",
+            Arrow::Up => crate::words::tr("Scroll Up"),
+            Arrow::Down => crate::words::tr("Scroll Down"),
+            Arrow::Left => crate::words::tr("Scroll Left"),
+            Arrow::Right => crate::words::tr("Scroll Right"),
         }
     }
 }
@@ -495,6 +502,7 @@ pub struct ScrollView {
     horizontal: bool,
     /// The vertical bar only while the content overflows.
     auto_hide: bool,
+    grows: bool,
     vertical_bar_gap: f32,
     border: bool,
     focused: bool,
@@ -519,6 +527,7 @@ impl ScrollView {
             vertical: true,
             horizontal: false,
             auto_hide: false,
+            grows: false,
             vertical_bar_gap: 0.0,
             border: true,
             focused: false,
@@ -569,6 +578,16 @@ impl ScrollView {
     /// of lists side by side, where bars on every one would be heavy.
     pub fn auto_hide(mut self, on: bool) -> Self {
         self.auto_hide = on;
+        self
+    }
+
+    /// In a fitted column, take the height of the children up to the
+    /// space the column leaves. For example, cap the column at
+    /// `screen_room()` and keep its title and buttons outside this list.
+    /// A sticky header, a clipped footer or self-scrolling content
+    /// still needs a viewport sized by the parent.
+    pub fn grows(mut self) -> Self {
+        self.grows = true;
         self
     }
 
@@ -670,7 +689,12 @@ impl IntoElement for ScrollView {
         };
         let clip = self.sticky.is_some() || self.clip_bottom.is_some();
         let trim = self.clip_bottom.unwrap_or_default();
-        let mut content = if clip {
+        let grows = self.grows && !clip && !self.own;
+        let mut content = if grows {
+            // Keep the scroller in flow so its children contribute to
+            // the column's natural height before flex shrinks it.
+            div().w_full().min_h_0().flex_auto()
+        } else if clip {
             div().absolute().left(px(0.0)).top(px(-cut)).right(px(0.0)).bottom(px(-trim))
         } else {
             div().absolute().left(px(inset)).top(px(inset + above)).right(px(right)).bottom(px(bottom + below))
@@ -739,7 +763,9 @@ impl IntoElement for ScrollView {
         .inset_0();
         let content = content.children(self.children);
         let content = if clip { div().absolute().left(px(inset)).top(px(inset + cut + above)).right(px(right)).bottom(px(bottom + below + trim)).overflow_hidden().child(content) } else { content };
-        let mut root = div().relative().size_full().child(backdrop).child(content);
+        let frame_box =
+            if grows { div().relative().w_full().min_h_0().flex().flex_col().pl(px(inset)).pr(px(right)).pt(px(inset + above)).pb(px(bottom + below)) } else { div().relative().size_full() };
+        let mut root = frame_box.child(backdrop).child(content);
         if let Some((_, height, header)) = self.sticky
             && sticking
         {
@@ -754,5 +780,61 @@ impl IntoElement for ScrollView {
             root = root.child(div().absolute().left(px(inset)).bottom(px(inset)).right(px(corner(vbar))).h(px(SCROLL_BAR)).child(ScrollBar::horizontal(&self.handle)));
         }
         root.child(frame)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Cx, View, WindowOptions, lint, open_window, widgets::Button};
+
+    #[test]
+    fn tab_reveals_a_button_below_the_fold_and_shift_tab_brings_the_first_one_back() {
+        struct Form {
+            down: ScrollHandle,
+            across: ScrollHandle,
+            show_page: bool,
+        }
+        impl View for Form {
+            type Message = ();
+
+            fn body(&mut self, _: &mut Cx<Self>) -> Element {
+                // The last button extends past the row. A clipped picture
+                // and an inactive page extend further but need no scrolling.
+                let picture = div().w(px(350.)).h(px(24.)).flex_shrink_0().overflow_hidden().child(div().w(px(600.)).h(px(24.)).flex_shrink_0());
+                let page = div().absolute().left(px(0.)).w(px(800.)).h(px(18.));
+                let page = if self.show_page { page } else { page.invisible() };
+                let row = div().relative().w_full().flex().flex_row().child(picture).child(Button::new("Last")).child(page);
+                let across = ScrollView::new(&self.across).vertical(false).horizontal(true).child(row);
+                let fields = div().w_full().flex().flex_col().child(Button::new("First")).child(div().h(px(360.)).flex_shrink_0()).child(div().h(px(48.)).flex_shrink_0().child(across));
+                ScrollView::new(&self.down).child(fields).into_element()
+            }
+        }
+        let _lint = lint::Lint::new();
+        let window = open_window(WindowOptions::new("Form", 280., 130.), |_| Form { down: ScrollHandle::new(), across: ScrollHandle::new(), show_page: false });
+        let ranges = || lint::drawn(&window, |cx| cx.update_main_view(|form: &mut Form, _| (form.down.max_offset(), form.across.max_offset(), form.across.bounds())).unwrap());
+        let (down, across, view) = ranges();
+        let last = lint::drawn(&window, |cx| crate::agent::tree(cx).nodes.into_iter().find(|n| n.name.as_deref() == Some("Last"))).unwrap();
+        assert!(down.height > px(0.) && across.width > px(0.), "vertical {down:?}, horizontal {across:?}, viewport {view:?}");
+        assert_eq!(view.right() + across.width, px(last.x + last.width));
+        for show_page in [true, false] {
+            window.update(move |form, cx| {
+                form.show_page = show_page;
+                cx.invalidate();
+            });
+            lint::settle(&window);
+            assert_eq!(ranges().1.width, if show_page { px(800.) - view.size.width } else { across.width });
+        }
+        let tab = |back, label| {
+            lint::drawn(&window, move |cx| cx.focus_next(back));
+            let nodes = lint::drawn(&window, |cx| crate::agent::tree(cx).nodes);
+            let focused = nodes.iter().find(|n| n.role == "Button" && n.focused).unwrap();
+            assert_eq!(focused.name.as_deref(), Some(label));
+            assert!(!focused.offscreen && focused.height >= crate::metrics::CONTROL_HEIGHT - 1. && focused.width >= crate::metrics::BUTTON_MIN_WIDTH - 1., "{focused:?}");
+        };
+        tab(false, "First");
+        tab(false, "Last");
+        tab(true, "First");
+        window.close();
     }
 }

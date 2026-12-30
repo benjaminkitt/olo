@@ -259,6 +259,17 @@ pub fn register_actions_for(revision: u32) -> Vec<KeymapAction> {
         no_palette: revision >= 75,
         ..Default::default()
     }));
+    // Other desktops can report input on a shared question. This
+    // action has no workspace command, shortcut or palette entry.
+    actions.push(KeymapAction {
+        name: crate::hub::client::INPUT_NOTICE.into(),
+        kind: Some("client".into()),
+        source: Some("olo-rex".into()),
+        no_palette: revision >= 75,
+        args: Some(json!({"type":"object", "additionalProperties":false,
+            "required":["question","pid"], "properties":{"question":{"type":"string"},"pid":{"type":"integer"}}})),
+        ..Default::default()
+    });
     actions
 }
 

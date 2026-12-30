@@ -7,6 +7,9 @@ use olo_rex_panels::{host_panel, server_panel};
 #[cfg(test)]
 #[path = "../../../tools/dev/test_dir.rs"]
 mod test_dir;
+#[cfg(test)]
+#[path = "../../../tools/dev/test_isolated.rs"]
+mod test_isolated;
 
 mod account;
 mod activity_marks;
@@ -231,7 +234,7 @@ pub fn run() {
                 } else if let Some(host) = req.focus_host {
                     ui::show_target(attention::Target::Host(host), None);
                 } else if let Some((h, s)) = req.session {
-                    ui::focus_session_from_cli(h, s);
+                    ui::select_session_from_cli(h, s, ui::LaunchTarget::Existing);
                 } else if req.open_settings {
                     ui::open_settings_from_cli();
                 } else if req.open_hosts {
@@ -274,7 +277,7 @@ pub fn run() {
         } else if let Some(host) = cli.focus_host {
             ui::show_target(attention::Target::Host(host), None);
         } else if let Some((h, s)) = cli.session {
-            ui::focus_session_from_cli(h, s);
+            ui::select_session_from_cli(h, s, ui::LaunchTarget::Opening);
         }
         if cli.open_settings {
             ui::open_settings_from_cli();

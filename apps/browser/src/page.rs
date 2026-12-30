@@ -16,6 +16,7 @@ pub struct Page {
     measured: Cell<Option<(u64, Viewport, f64)>>,
     window_size: Cell<Option<olo_kit::Size<Pixels>>>,
     pub redisplay: bool,
+    pub link: Option<String>,
     pub hz: f64,
     bounds: Cell<Bounds<Pixels>>,
     pressed: u8,
@@ -43,6 +44,7 @@ impl Page {
     }
 
     pub fn reset(&mut self) {
+        self.link = None;
         self.pressed = 0;
         self.preedit.clear();
         self.redisplay = false;
@@ -90,6 +92,7 @@ impl Browser {
         let target = cx.messenger();
         let hz = cx.display_refresh_hz().unwrap_or(60.);
         let window_size = cx.viewport_size();
+        let opacity = crate::preferences::page_opacity(&self.profile, &self.tab().origin());
         let canvas = cx.canvas(move |v, g, area| {
             // Wayland places a subsurface at whole logical coordinates.
             // Use the rounded device bounds for input and viewport size too.
@@ -111,10 +114,11 @@ impl Browser {
             }
             v.page.window_size.set(Some(window_size));
             v.page.bounds.set(bounds);
-            style::fill_rect(g, bounds, style::c(palette.document_background));
-            g.place_external(tab.surface, place);
+            style::fill_rect(g, bounds, if opacity < 1. { olo_kit::rgb(0).into() } else { style::c(palette.document_background) });
+            g.place_external_with_opacity(tab.surface, place, opacity);
             if !v.profile.private {
-                agent::record(g, agent::Node { role: "Document", name: Some(tab.label().into()), value: Some(tab.origin().into()), bounds, enabled: true, ..Default::default() });
+                let detail = tab.visible_frame.then(|| if tab.last_frame == Some(olo_kit::ExternalMemory::Bitmap) { "Shared bitmap" } else { "DMA-BUF" }.into());
+                agent::record(g, agent::Node { role: "Document", name: Some(tab.label().into()), value: Some(tab.origin().into()), detail, bounds, enabled: true, ..Default::default() });
             }
         });
         let body = if self.tab().state.editing {
@@ -177,7 +181,8 @@ impl Browser {
             }
         }))
         .on_scroll_wheel(cx.listener(|v, e: &ScrollWheelEvent, cx| {
-            if v.credentials.is_some() {
+            // Chromium reports the new position of a focused passkey field as it scrolls.
+            if v.credentials.is_some() && (v.tab().login.passkeys().is_empty() || crate::preferences::backend() != olo_browser_engine::Backend::Chromium) {
                 v.dismiss_suggestions(cx);
             }
             let mut event = v.pointer(5, e.position, e.modifiers);
@@ -272,6 +277,9 @@ impl Browser {
     }
 
     pub fn cancel_input(&mut self, cx: &mut Cx<Self>) {
+        if self.page.link.take().is_some() {
+            cx.invalidate();
+        }
         if self.page.focus.is_focused(cx) {
             cx.set_ime_surrounding_text(None);
         }

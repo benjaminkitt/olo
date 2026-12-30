@@ -75,7 +75,10 @@ fn as_sentence(text: &str) -> String {
 impl ArmadaEngine {
     /// Refused, in words, where this host has no project `tree_id`: nothing is kept for one.
     pub(super) fn pin_project(&self, tree_id: &str) -> Result<(), Refusal> {
-        self.db.get_tree(tree_id).map(|_| ()).map_err(|_| ("not_found".into(), format!("This host has no project `{tree_id}`.")))
+        self.db.get_tree(tree_id).map(|_| ()).map_err(|e| match e {
+            DbError::NotFound(_) => ("not_found".into(), format!("This host has no project `{tree_id}`.")),
+            e => e.refusal(),
+        })
     }
 
     /// `pin` (one of `pins`, its project's, or a new one) put where `arrange` says and looking
@@ -226,6 +229,11 @@ impl ArmadaEngine {
                 {
                     return Err(forbidden("Only people and the project's own agents comment on its pins."));
                 }
+                if let Some(agent) = &asking
+                    && self.db.agent_id_there(&tree_id, &agent.manifest.handle).map_err(dbe)?.as_ref() != Some(&agent.agent_id)
+                {
+                    return Err(DbError::AgentLeft.refusal());
+                }
                 let by = self.actor_of(caller, asking.as_ref());
                 let role = match &asking {
                     None => "person",
@@ -238,12 +246,13 @@ impl ArmadaEngine {
                     let Some(comment) = comment else {
                         return Err(("no_such_comment".into(), format!("pin `{name}` has no comment {id} (its comments: oa pin comments {tree_id} {name})")));
                     };
-                    if comment.author != me {
+                    if comment.author != me || comment.agent_id != by.agent_id {
                         return Err(forbidden(format!("Comment {id} is {}'s: only its author edits or deletes it.", comment.author.name())));
                     }
                     Ok(comment)
                 };
                 let now = now_ms();
+                let mut delivery = None;
                 match ask {
                     PinCommentAsk::Add { text } => {
                         let text = comment_words(&text)?;
@@ -257,7 +266,7 @@ impl ArmadaEngine {
                         let goes = self.comment_goes_to(caller, &pin, &me)?;
                         let id = self.db.pin_comment_add(&tree_id, &name, me.name(), role, &text, now).map_err(dbe)?;
                         drop(held);
-                        self.comment_delivered(&pin, (id, 0), goes, &me, &text);
+                        delivery = Some(((id, 0), goes, text));
                     }
                     PinCommentAsk::Edit { id, text, rev } => {
                         mine(id)?;
@@ -270,7 +279,7 @@ impl ArmadaEngine {
                         };
                         drop(held);
                         // (A saved edit is delivered again.)
-                        self.comment_delivered(&pin, (id, rev), goes, &me, &text);
+                        delivery = Some(((id, rev), goes, text));
                     }
                     PinCommentAsk::Remove { id } => {
                         mine(id)?;
@@ -288,7 +297,17 @@ impl ArmadaEngine {
                         self.db.pin_thread_seen(&tree_id, &name, &me, to.map_or(last, |to| to.min(last))).map_err(dbe)?;
                     }
                 }
-                let thread = self.thread_told(&tree_id, &name);
+                let thread = if let Some((comment, goes, text)) = delivery {
+                    // A waiting hook can acknowledge the comment before delivery
+                    // returns. Register this read first so the receipt can go in
+                    // the same update. Later receipts still trigger their own.
+                    self.read_and_told(&Untold::Thread(tree_id.clone(), name.clone()), PINS_PUSHED_EVERY, || {
+                        self.comment_delivered(&pin, comment, goes, &me, &text);
+                        self.push_thread(&tree_id, &name)
+                    })
+                } else {
+                    self.thread_told(&tree_id, &name)
+                };
                 let _ = self.pins_told(&tree_id);
                 let (said, threads) = thread.map_err(|e| e.refusal_once_kept())?;
                 Ok(ResponseData::PinComments(PinThreads { said, reader: Some(me), threads }))
@@ -364,7 +383,8 @@ impl ArmadaEngine {
         };
         let from = self.verified_envelope(caller, &from, Some(olo_armada_proto::PLACE_PINS_TAB))?;
         let mut to: Vec<String> = [pin.owner.clone()].into_iter().chain(self.tree_owner_read(&pin.tree_id).map_err(dbe)?).collect();
-        to.extend(pin.thread.iter().flat_map(|t| &t.comments).filter(|c| c.agent).map(|c| c.by.clone()));
+        // Retired authors keep their original handle with an @ suffix.
+        to.extend(pin.thread.iter().flat_map(|t| &t.comments).filter(|c| c.agent && !c.by.contains('@')).map(|c| c.by.clone()));
         let mut seen = std::collections::HashSet::new();
         to.retain(|h| !matches!(me, Reader::Agent(own) if own == h) && seen.insert(h.clone()));
         let to = to.into_iter().map(|handle| self.db.agent_there(&pin.tree_id, &handle).map(|agent| (handle, agent))).collect::<Result<_, _>>().map_err(dbe)?;
@@ -412,7 +432,7 @@ impl ArmadaEngine {
             // agent it was for has left then, and that is why. Only whose name it is now is
             // asked: another's row that can't be read is no less another's.)
             let left = code == "agent_left" || agent.is_none_or(|agent| self.db.agent_id_there(tree, &handle).is_ok_and(|now| now.as_ref() != Some(&agent.agent_id)));
-            let _ = self.db.pin_comment_kept_from((id, rev), &handle, if left { LEFT } else { &refused });
+            self.comment_refused(tree, &pin.name, (id, rev), &handle, if left { LEFT } else { &refused });
         }
         self.deliver_finish(begun);
     }
@@ -449,7 +469,7 @@ mod tests {
     use olo_armada_proto::{AgentManifest, AuthLevel, CallerContext, CliKind, Request, ResponseData, RpcEnvelope, RpcReply, UserIdentity};
 
     use super::super::ArmadaEngine;
-    use super::super::tests::{agent_caller, ask, project, test_engine, until};
+    use super::super::tests::{agent_caller, ask, pin_owner_at_prompt, project, test_engine, until};
 
     fn person(handle: &str) -> CallerContext {
         let user = UserIdentity { handle: handle.into(), email: String::new(), display_name: handle.into(), auth_level: AuthLevel::LocalPeer { uid: 0 } };
@@ -458,6 +478,48 @@ mod tests {
 
     fn code(reply: RpcReply) -> String {
         if reply.ok { "ok".to_owned() } else { reply.error_code.unwrap_or_default() }
+    }
+
+    fn open_resolved(eng: &Arc<ArmadaEngine>, reader: &CallerContext) {
+        let open = Request::PinFold { tree_id: "t".into(), names: vec![], fold: Some(false), ids: vec![], mine: true, bands: vec![String::new()] };
+        assert_eq!(code(ask(eng, reader, open)), "ok");
+    }
+
+    #[test]
+    fn an_empty_pin_name_cannot_remove_the_projects_personal_folds() {
+        let (eng, _dir) = test_engine();
+        let ana = person("ana");
+        open_resolved(&eng, &ana);
+        let before = eng.db.pin_bands("t").unwrap();
+        assert_eq!(before.len(), 1);
+        let removed = ask(&eng, &ana, Request::PinRemove { tree_id: "t".into(), name: String::new() });
+        assert_eq!(eng.db.pin_bands("t").unwrap(), before);
+        assert_eq!(code(removed), "invalid_request");
+    }
+
+    #[test]
+    fn an_appended_band_precedes_resolved_in_both_the_reply_and_the_next_listing() {
+        let (eng, _dir) = test_engine();
+        let ana = person("ana");
+        open_resolved(&eng, &ana);
+        let bands = |op| match ask(&eng, &ana, Request::PinBands { tree_id: "t".into(), ask: op }).data {
+            Some(ResponseData::PinBands(bands)) => bands,
+            other => panic!("expected the project's bands, got {other:?}"),
+        };
+        let added = bands(PinBandAsk::Add { name: "Next".into(), before: None, after: None, folded: false });
+        assert_eq!(added, bands(PinBandAsk::List));
+        assert_eq!(added.iter().map(|b| b.name.as_str()).collect::<Vec<_>>(), ["Next", olo_armada_proto::pin_board::RESOLVED_BAND]);
+    }
+
+    #[test]
+    fn an_unreadable_project_is_not_a_missing_project_when_adding_a_band() {
+        let (eng, _dir) = test_engine();
+        let sql = rusqlite::Connection::open(eng.db.path()).unwrap();
+        assert_eq!(sql.execute("UPDATE trees SET manifest_json = 'bad json' WHERE tree_id = 't'", []).unwrap(), 1);
+        let add = PinBandAsk::Add { name: "Next".into(), before: None, after: None, folded: false };
+        let reply = ask(&eng, &person("ana"), Request::PinBands { tree_id: "t".into(), ask: add });
+        assert_eq!(code(reply), "db_error");
+        assert!(eng.db.pin_bands("t").unwrap().is_empty());
     }
 
     /// Pin `plan` of `site` set with `board`, and nothing else of it but `title`.
@@ -729,20 +791,12 @@ mod tests {
     /// comment meanwhile was said to be waiting for it for good.)
     #[test]
     fn a_comment_is_typed_to_a_running_agent_while_other_pins_are_written() {
-        use std::os::unix::fs::PermissionsExt;
         use std::time::Duration;
         // (Ends a broken run, which would wait for good.)
         const HANG: Duration = Duration::from_secs(75);
         let (eng, dir): (Arc<ArmadaEngine>, _) = test_engine();
         project(&eng, "site");
-        let fake = dir.join("fake-pi");
-        std::fs::write(&fake, "#!/bin/sh\nwhile IFS= read -r line; do echo \"got<$line>\"; done\n").unwrap();
-        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
-        eng.agy_auth.override_cli(CliKind::Pi, fake);
-        let owner = AgentManifest::minimal("site", "b-run", CliKind::Pi, dir.to_str().unwrap());
-        let started = eng.handle(RpcEnvelope { id: 1, caller: CallerContext::operator(), request: Request::AgentUpsert { manifest: owner, start_now: true } });
-        assert!(started.ok, "{:?}", started.error);
-        let sess = eng.ptys.get("site", "b-run").expect("the agent runs");
+        let sess = pin_owner_at_prompt(&eng, "site", &dir);
         let run = agent_caller(&eng, "site", "b-run");
         for name in ["plan", "notes"] {
             let view = serde_json::json!({ "type": "text", "text": "{{n}}" });

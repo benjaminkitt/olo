@@ -31,13 +31,16 @@ pub struct ConversationPane {
     failed: Option<(String, String)>,
     /// A listing is out, for this record.
     asking: Option<String>,
+    /// The first Codex report blocked Start before the daemon could
+    /// record a conversation ID.
+    unread_first: bool,
     /// The daemon has no list of conversations (one older than it).
     older: bool,
 }
 
 impl Default for ConversationPane {
     fn default() -> Self {
-        Self { listed: None, list: ListModel::new(false), listed_for: None, failed: None, asking: None, older: false }
+        Self { listed: None, list: ListModel::new(false), listed_for: None, failed: None, asking: None, older: false, unread_first: false }
     }
 }
 
@@ -78,6 +81,7 @@ impl ConversationPane {
 pub enum ConversationMsg {
     /// Shown from elsewhere (Activity's item): the section chosen, in front.
     Show,
+    StartRefused,
     Listed(Result<Vec<ConversationInfo>, Failure>),
     /// The one selected, resumed at its next start.
     Resume,
@@ -126,7 +130,7 @@ fn standing(c: &ConversationInfo, unsure: bool, now: i64, h24: bool) -> String {
         olo_kit::tr!("Begun from one of these").to_owned()
     };
     let state = match c.last_written_ms {
-        Some(ms) if c.there => format!("{how} · {} · {}", olo_kit::tr!("written {}", at(ms)), olo_armada_proto::files::size_said(c.bytes)),
+        Some(ms) if c.there => format!("{how} · {} · {}", olo_kit::tr!("written {}", at(ms)), olo_kit_base::files::format_size(c.bytes)),
         _ => format!("{how} · {}", olo_kit::tr!("its record isn’t there")),
     };
     c.cli.map_or_else(|| state.clone(), |cli| format!("{} · {state}", cli.display_name()))
@@ -136,6 +140,9 @@ impl AdvancedWindow {
     /// The section shown: its conversations listed, where they aren't for the agent as it
     /// is now.
     pub(super) fn conversation_shown(&mut self, cx: &mut Cx<Self>) {
+        if self.agent.state.is_live() || self.agent.cli != CliKind::Codex || self.agent.lineage.conversation_id.is_some() || self.agent.lineage.unsure.is_some() {
+            self.conversation.unread_first = false;
+        }
         let now = said_of(&self.agent);
         if self.section != Section::Conversation || !self.conversation.asks_for(&now) {
             return;
@@ -205,7 +212,10 @@ impl AdvancedWindow {
 
     pub(super) fn conversation_message(&mut self, msg: ConversationMsg, cx: &mut Cx<Self>) {
         match msg {
-            ConversationMsg::Show => {
+            ConversationMsg::Show | ConversationMsg::StartRefused => {
+                if matches!(msg, ConversationMsg::StartRefused) {
+                    self.conversation.unread_first = true;
+                }
                 self.section = Section::Conversation;
                 self.said = None;
                 self.removing = None;
@@ -255,6 +265,7 @@ impl AdvancedWindow {
                 match got {
                     // (The daemon tells the agent as it is now: listed again by that.)
                     Ok(()) => {
+                        self.conversation.unread_first = false;
                         self.host_heard(cx);
                         let said = if afresh {
                             olo_kit::tr!("{} begins a new conversation at its next start.", self.agent.handle)
@@ -377,7 +388,8 @@ impl AdvancedWindow {
         if running {
             pane = pane.child(StringView::new(olo_kit::tr!("Stop {} to choose its conversation.", handle)).dim(true).wrap(true));
         }
-        buttons = buttons.child(Button::new(olo_kit::tr!("Start Afresh")).enabled(can && recorded).on_click(cx.msg(AdvancedMsg::Conversation(ConversationMsg::Fresh))));
+        buttons =
+            buttons.child(Button::new(olo_kit::tr!("Start Afresh")).enabled(can && (recorded || self.conversation.unread_first)).on_click(cx.msg(AdvancedMsg::Conversation(ConversationMsg::Fresh))));
         pane.child(buttons).into_element()
     }
 }

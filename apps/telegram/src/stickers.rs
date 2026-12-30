@@ -36,7 +36,7 @@ use olo_xdg::file;
 #[path = "../../../tools/dev/test_dir.rs"]
 mod test_dir;
 
-pub type Key = (ChatId, MsgId);
+pub type Key = (ChatId, MsgId, Option<olo_tg::AttachmentId>);
 
 /// A sticker's animation, read.
 #[derive(Clone)]
@@ -217,8 +217,8 @@ impl Stickers {
 
     /// Whether `key` is an animated sticker being shown (for the pointer
     /// coming over it or leaving).
-    pub fn is_shown(&self, key: Key) -> bool {
-        self.visible.contains(&key)
+    pub fn is_shown(&self, key: (ChatId, MsgId)) -> bool {
+        self.visible.iter().any(|&(chat, id, _)| (chat, id) == key)
     }
 
     /// An animated sticker drawn now, `size` device pixels, its whole

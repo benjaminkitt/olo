@@ -18,7 +18,7 @@
 use std::sync::Arc;
 
 use olo_rex_panels::{
-    account_panel::AccountDo,
+    account_panel::{AccountAction, AccountDo},
     carry::CarryAsk,
     move_panel::MoveDo,
     repos_panel::ReposAsk,
@@ -88,40 +88,57 @@ pub fn show_account(hub: &Arc<RexHub>, key: Option<&str>) -> bool {
 
 /// Opens the account of the host `key`, in Preferences. (Not for this
 /// computer.)
-pub fn open_account(hub: &Arc<RexHub>, key: &str) {
-    if show_account(hub, Some(key)) {
-        olo_kit::app_menu::open_settings(&format!("rex/host:{key}:account"));
+pub fn open_account(hub: &Arc<RexHub>, key: &str) -> bool {
+    if !show_account(hub, Some(key)) {
+        return false;
     }
+    olo_kit::app_menu::open_settings(&format!("rex/host:{key}:account"));
+    true
 }
 
 /// What a button of the account's page asks, done.
-pub fn account_do(hub: &Arc<RexHub>, what: AccountDo) {
-    let key = || crate::account::current().map(|shown| shown.key);
+pub fn account_do(hub: &Arc<RexHub>, what: AccountDo) -> Went {
     match what {
-        AccountDo::Run(items) => crate::account::run(hub, &items),
-        AccountDo::RemoveSkill => crate::account::remove_skill(hub),
-        AccountDo::Stop => crate::account::stop(hub),
-        AccountDo::Check => crate::account::check(hub),
+        AccountDo::RunOn { host, items } => return run_on(hub, &host, &items),
         AccountDo::Window(window) => hub.set_sessions_window(window),
-        AccountDo::Connect => {
-            if let Some(key) = key() {
-                hub.connect_host(&key);
-            }
-        }
-        // (Other windows of Preferences': its own to open where it is
-        // the one asking; asked by anybody else, opened there.)
         AccountDo::Repos => olo_kit::app_menu::open_settings("rex/repos"),
-        AccountDo::Carry => {
-            if let Some(key) = key() {
-                open_carry(hub, &key);
+        AccountDo::OnHost { host, action } => {
+            let accepted = match action {
+                AccountAction::RemoveSkill => crate::account::remove_skill(hub, &host),
+                AccountAction::Stop => crate::account::stop_for(hub, &host),
+                AccountAction::Check => crate::account::check_for(hub, &host),
+                // These commands take the key directly. Never look up a
+                // new target after checking the account.
+                _ if !crate::account::selected(&host) => false,
+                AccountAction::Connect => {
+                    hub.connect_host(&host);
+                    true
+                }
+                AccountAction::Carry => {
+                    open_carry(hub, &host);
+                    true
+                }
+                AccountAction::Host => {
+                    olo_kit::app_menu::open_settings(&format!("rex/host:{host}"));
+                    true
+                }
+            };
+            if !accepted {
+                return Err(account_changed());
             }
         }
-        AccountDo::Host => {
-            if let Some(key) = key() {
-                olo_kit::app_menu::open_settings(&format!("rex/host:{key}"));
-            }
-        }
+        // An older client did not identify a single account.
+        AccountDo::Run(_) | AccountDo::RemoveSkill | AccountDo::Stop | AccountDo::Check | AccountDo::Connect | AccountDo::Carry | AccountDo::Host => return Err(account_changed()),
     }
+    Ok(())
+}
+
+pub(crate) fn account_changed() -> (String, Option<String>) {
+    (olo_kit::words::tr("The host or its connection changed. Choose the host again.").into(), None)
+}
+
+fn run_on(hub: &Arc<RexHub>, host: &str, items: &[crate::account::Item]) -> Went {
+    crate::account::run_for(hub, items, host).then_some(()).ok_or_else(account_changed)
 }
 
 // ---- A host's agent settings
@@ -160,16 +177,20 @@ pub fn open_carry(hub: &Arc<RexHub>, key: &str) {
 }
 
 /// What the page asks, done.
-pub fn carry_ask(hub: &Arc<RexHub>, what: CarryAsk) {
-    match what {
-        CarryAsk::Tab(tab) => crate::carry::set_tab(tab),
-        CarryAsk::Check => crate::carry::check(hub),
-        CarryAsk::SetChoice { ids, choice } => crate::carry::set_choices_for(&ids, choice),
-        CarryAsk::SetRemember { ids, remember } => crate::carry::set_remember_for(&ids, remember),
-        CarryAsk::SetPreviewResult(result) => crate::carry::set_preview_result(result),
-        CarryAsk::Apply => crate::carry::apply(hub),
-        CarryAsk::Forget { items } => crate::carry::forget(hub, None, items.as_deref()),
+pub fn carry_ask(hub: &Arc<RexHub>, host: &str, what: CarryAsk) -> Went {
+    if host.is_empty() {
+        return Err(account_changed());
     }
+    let accepted = match what {
+        CarryAsk::Tab(tab) => crate::carry::edit(host, |shown| shown.tab = tab.min(1)),
+        CarryAsk::Check => crate::carry::check(hub, host),
+        CarryAsk::SetChoice { ids, choice } => crate::carry::edit(host, |shown| shown.set_choices_for(&ids, choice)),
+        CarryAsk::SetRemember { ids, remember } => crate::carry::edit(host, |shown| shown.set_remember_for(&ids, remember)),
+        CarryAsk::SetPreviewResult(result) => crate::carry::edit(host, |shown| shown.preview_result = result),
+        CarryAsk::Apply => crate::carry::apply(hub, host),
+        CarryAsk::Forget { items } => crate::carry::forget_from_page(hub, host, items.as_deref()),
+    };
+    accepted.then_some(()).ok_or_else(account_changed)
 }
 
 // ---- The person's repositories
@@ -194,7 +215,8 @@ pub fn repos_ask(hub: &Arc<RexHub>, what: ReposAsk) -> Went {
             // (The account's host is asked again how they stand there.)
             crate::account::check(hub);
         }
-        ReposAsk::Clone => crate::account::run(hub, &[crate::account::Item::Repos]),
+        ReposAsk::CloneOn { host } => return run_on(hub, &host, &[crate::account::Item::Repos]),
+        ReposAsk::Clone => return Err(account_changed()),
     }
     Ok(())
 }
@@ -283,14 +305,8 @@ pub fn move_page() -> Value {
 /// False where no move is under way and `key` is no host an account
 /// can be moved from.
 pub fn show_move(hub: &Arc<RexHub>, key: Option<&str>) -> bool {
-    use crate::moving::Stage;
     match key {
-        None => {
-            // (The demo's made-up move is nobody's to go on with.)
-            if crate::server::demo_mode() || !matches!(crate::moving::current().map(|m| m.stage), Some(Stage::Copying { .. } | Stage::Switching { .. })) {
-                crate::moving::cancel(hub);
-            }
-        }
+        None => crate::moving::cancel(hub),
         Some(key) if crate::moving::current().is_none() => {
             // (The demo's: a made-up move at a stage; nothing is connected to.)
             match demo_stage("OLO_REX_DEMO_MOVE") {
@@ -320,6 +336,7 @@ pub fn open_move(hub: &Arc<RexHub>, key: &str) {
 
 /// What a button of the move's page asks, done.
 pub fn move_do(hub: &Arc<RexHub>, what: MoveDo) {
+    use crate::moving::Stage;
     match what {
         MoveDo::Pick(i) => crate::moving::pick(i),
         MoveDo::Choose => {
@@ -335,18 +352,27 @@ pub fn move_do(hub: &Arc<RexHub>, what: MoveDo) {
         MoveDo::GoBack => crate::moving::go_back(hub),
         // (No other host to move to: Add Host, this move given up.)
         MoveDo::AddHost => {
-            crate::moving::cancel(hub);
-            olo_kit::app_menu::open_settings("rex/add-host");
+            if crate::moving::cancel_if(hub, |stage| matches!(stage, Stage::Choosing { choices, .. } if choices.is_empty())).is_some() {
+                olo_kit::app_menu::open_settings("rex/add-host");
+            }
         }
         // (Refused: the move given up, begun again for another host;
         // nothing was changed on either.)
         MoveDo::Rechoose => {
-            if let Some(source) = crate::moving::current().map(|m| m.source) {
-                crate::moving::cancel(hub);
+            if let Some(source) = crate::moving::cancel_if(hub, |stage| matches!(stage, Stage::Refused { more: true, .. })) {
                 crate::moving::begin(hub, &source);
             }
         }
         MoveDo::Cancel if move_just_changed() => {}
-        MoveDo::Cancel | MoveDo::Close => crate::moving::cancel(hub),
+        MoveDo::Cancel => {
+            crate::moving::cancel_if(hub, |stage| {
+                matches!(stage, Stage::Choosing { .. } | Stage::Looking { .. } | Stage::Confirm { .. } | Stage::Copying { .. } | Stage::Failed { stopped: false, .. })
+            });
+        }
+        MoveDo::Close => {
+            crate::moving::cancel_if(hub, |stage| {
+                matches!(stage, Stage::Choosing { choices, .. } if choices.is_empty()) || matches!(stage, Stage::Refused { .. } | Stage::Done { .. } | Stage::WentBack { .. })
+            });
+        }
     }
 }

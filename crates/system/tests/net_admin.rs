@@ -28,9 +28,9 @@ impl Drop for Killed {
     }
 }
 
-fn state(bus: &str) -> serde_json::Value {
-    let out = Command::new(env!("CARGO_BIN_EXE_nm-fake")).args(["--address", bus, "--tell", "state"]).output().expect("nm-fake --tell");
-    assert!(out.status.success(), "nm-fake --tell state: {}", String::from_utf8_lossy(&out.stderr));
+fn tell(bus: &str, what: &str) -> serde_json::Value {
+    let out = Command::new(env!("CARGO_BIN_EXE_nm-fake")).args(["--address", bus, "--tell", what]).output().expect("nm-fake --tell");
+    assert!(out.status.success(), "nm-fake --tell {what}: {}", String::from_utf8_lossy(&out.stderr));
     serde_json::from_slice(&out.stdout).expect("its state")
 }
 
@@ -68,8 +68,10 @@ fn saving_the_order_leaves_a_link_another_program_set_up_alone() {
             });
         });
         ready.recv_timeout(HANG_GUARD).expect("hang guard: private bus never listened");
+        let profiles = dir.join("profiles.json");
         let fake = Command::new(env!("CARGO_BIN_EXE_nm-fake"))
-            .args(["--address", &bus, "--wifi", "Home", "--external", "tailscale0"])
+            .args(["--address", &bus, "--wired", "--wifi", "Home", "--external", "tailscale0", "--dump"])
+            .arg(&profiles)
             .env("OLO_NET_ROOT", &root)
             .stderr(Stdio::null())
             .spawn()
@@ -80,31 +82,46 @@ fn saving_the_order_leaves_a_link_another_program_set_up_alone() {
             assert!(start.elapsed() < HANG_GUARD, "hang guard: nm-fake never answered");
             std::thread::sleep(Duration::from_millis(50));
         }
-        assert_eq!(link(&state(&bus), "wlan0")["metric"], 600, "Wi-Fi after Ethernet at first");
+        assert_eq!(link(&tell(&bus, "wired external"), "wlan0")["metric"], 600, "Wi-Fi after Ethernet at first");
 
-        // Wi-Fi first, as Preferences sends it.
-        let request = serde_json::json!({ "conf": NetConf { order: vec![Service::Wifi, Service::Ethernet], dns: Dns::default() } });
-        let mut admin = Command::new(env!("CARGO_BIN_EXE_olo-net-admin"))
-            .arg("serve")
-            .env("OLO_NM_BUS", &bus)
-            .env("OLO_NET_ROOT", &root)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("olo-net-admin");
-        let mut input = admin.stdin.take().unwrap();
-        writeln!(input, "{request}").unwrap();
-        drop(input);
-        let (tx, rx) = mpsc::channel();
-        std::thread::spawn(move || _ = tx.send(admin.wait_with_output()));
-        let out = rx.recv_timeout(HANG_GUARD).expect("hang guard: olo-net-admin never answered").expect("olo-net-admin's answer");
-        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), r#"{"ok":true}"#);
+        let save = |order| {
+            let dns = Dns { searches: vec!["studio.test".into()], ..Default::default() };
+            let request = serde_json::json!({ "conf": NetConf { order, dns } });
+            let mut admin = Command::new(env!("CARGO_BIN_EXE_olo-net-admin"))
+                .arg("serve")
+                .env("OLO_NM_BUS", &bus)
+                .env("OLO_NET_ROOT", &root)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+                .expect("olo-net-admin");
+            let mut input = admin.stdin.take().unwrap();
+            writeln!(input, "{request}").unwrap();
+            drop(input);
+            let (tx, rx) = mpsc::channel();
+            std::thread::spawn(move || _ = tx.send(admin.wait_with_output()));
+            let out = rx.recv_timeout(HANG_GUARD).expect("hang guard: olo-net-admin never answered").expect("olo-net-admin's answer");
+            serde_json::from_slice::<serde_json::Value>(&out.stdout).expect("the admin's reply")
+        };
 
-        let now = state(&bus);
+        // Wi-Fi first. Both Ethernet and the tunnel belong to another
+        // program. The Ethernet profile must keep its own search list.
+        assert_eq!(save(vec![Service::Wifi, Service::Ethernet]), serde_json::json!({"ok": true}));
+        let now = tell(&bus, "state");
         let (wifi, tunnel) = (link(&now, "wlan0"), link(&now, "tailscale0"));
         assert_eq!(wifi["metric"], 100, "the Wi-Fi link takes the new order: {now}");
         assert_eq!(tunnel["reapplied"], 0, "the tunnel another program set up is left alone: {now}");
+        let saved: Vec<serde_json::Value> = serde_json::from_slice(&std::fs::read(profiles).unwrap()).unwrap();
+        let searches = |kind: &str| saved.iter().find(|p| p["type"] == kind).unwrap()["searches"].clone();
+        assert_eq!(searches("802-11-wireless"), serde_json::json!(["studio.test"]));
+
+        // Now NetworkManager owns Ethernet, but its driver refuses the
+        // change. Wi-Fi still needs to take its new place.
+        tell(&bus, "wired refuse-reapply");
+        assert!(save(Service::ALL.to_vec())["error"].is_string());
+        let after = tell(&bus, "state");
+        assert_eq!((searches("802-3-ethernet"), link(&after, "wlan0")["metric"].clone()), (serde_json::json!([]), serde_json::json!(600)));
         drop(stop);
     });
 }

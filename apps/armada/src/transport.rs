@@ -58,12 +58,12 @@ pub(crate) const CONNECT_WAIT: Duration = Duration::from_secs(75);
 const PROBE_WAIT: Duration = Duration::from_secs(5);
 
 pub(crate) fn remaining(deadline: Instant) -> Result<Duration, String> {
-    deadline.checked_duration_since(Instant::now()).filter(|d| !d.is_zero()).ok_or_else(|| olo_kit::en!("the host didn't answer").to_owned())
+    deadline.checked_duration_since(Instant::now()).filter(|d| !d.is_zero()).ok_or_else(|| olo_kit::en!("the host didn’t answer").to_owned())
 }
 
 async fn until<T>(deadline: Option<Instant>, work: impl Future<Output = Result<T, String>>) -> Result<T, String> {
     match deadline {
-        Some(end) => tokio::time::timeout_at(end.into(), work).await.map_err(|_| olo_kit::en!("the host didn't answer").to_owned())?,
+        Some(end) => tokio::time::timeout_at(end.into(), work).await.map_err(|_| olo_kit::en!("the host didn’t answer").to_owned())?,
         None => work.await,
     }
 }
@@ -163,21 +163,31 @@ struct SshPictureGateState {
 }
 
 impl SshPictureGate {
-    pub(crate) fn acquire_slot(&self, limit: usize) {
+    pub(crate) fn acquire_slot(&self, limit: usize, stop: Option<&AtomicBool>) -> bool {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        while state.active >= limit {
+        loop {
+            if stop.is_some_and(|s| s.load(Ordering::Relaxed)) {
+                if state.active < limit {
+                    self.cv.notify_one();
+                }
+                return false;
+            }
+            if state.active < limit {
+                state.active += 1;
+                return true;
+            }
             #[cfg(test)]
             {
                 state.waiters += 1;
                 self.cv.notify_all();
             }
-            state = self.cv.wait(state).unwrap_or_else(|e| e.into_inner());
+            state =
+                if stop.is_some() { self.cv.wait_timeout(state, crate::transfers::STOP_HEARD).unwrap_or_else(|e| e.into_inner()).0 } else { self.cv.wait(state).unwrap_or_else(|e| e.into_inner()) };
             #[cfg(test)]
             {
                 state.waiters = state.waiters.saturating_sub(1);
             }
         }
-        state.active += 1;
     }
 
     pub(crate) fn release_slot(&self) {
@@ -379,7 +389,25 @@ impl ArmadaConn {
         }
     }
 
-    /// Connect to either `"local"` Unix socket or a remote SSH -> CNSA 2.0 QUIC (or SSH fallback) host.
+    /// Verify the host for Set Up without collecting the user's notices.
+    pub(super) fn verify_setup(host: &HostEntry, local_user: &LocalUserConfig) -> Result<(Self, olo_armada_proto::DaemonStatus), String> {
+        let sign_in = SignIn::default();
+        let deadline = Instant::now() + CONNECT_WAIT;
+        let conn = Self::connect_until(host, local_user, &sign_in, deadline)?;
+        let status = conn.status_until(&sign_in, deadline)?;
+        conn.set_daemon_wire(status.wire);
+        Ok((conn, status))
+    }
+
+    pub(super) fn status_until(&self, sign_in: &SignIn, deadline: Instant) -> Result<olo_armada_proto::DaemonStatus, String> {
+        let ResponseData::DaemonStatus(status) = self.read_until(Request::DaemonStatus, sign_in, deadline)? else { return Err("expected daemon status".into()) };
+        if status.protocol_version != PROTOCOL_VERSION {
+            return Err(format!("expected protocol {}, got {}", PROTOCOL_VERSION, status.protocol_version));
+        }
+        Ok(status)
+    }
+
+    #[cfg(test)]
     pub fn connect(host: &HostEntry, local_user: &LocalUserConfig) -> Result<(Self, ResponseData), String> {
         let sign_in = SignIn::default();
         let deadline = Instant::now() + CONNECT_WAIT;
@@ -810,7 +838,10 @@ impl ArmadaConn {
     }
 
     fn observed_pipe(
-        self: &Arc<Self>, open_wait: Duration, dial: Option<&SignIn>, session: Option<Closing>,
+        self: &Arc<Self>,
+        open_wait: Duration,
+        dial: Option<&SignIn>,
+        session: Option<(Closing, RpcStart)>,
         on_event: impl Fn(PipeEvent) + Send + Sync + 'static,
         progress: impl Fn(usize) + Send + Sync + 'static,
     ) -> Result<RpcPipe, String> {
@@ -856,7 +887,7 @@ impl ArmadaConn {
             Self::LocalUnix { sock_path, .. } => {
                 #[cfg(test)]
                 test_roads::socket(sock_path, "pipelined terminal input");
-                let stream = connect_unix_by_deadline(sock_path, Instant::now() + open_wait, dial)?;
+                let stream = connect_unix_by_deadline(sock_path, Instant::now() + open_wait, dial.map(LocalStop::Dial))?;
                 stream.set_nonblocking(false).map_err(|e| e.to_string())?;
                 stream.set_write_timeout(Some(ANSWER_WAIT)).map_err(|e| e.to_string())?;
                 let read_stream = stream.try_clone().map_err(|e| e.to_string())?;
@@ -980,7 +1011,10 @@ impl ArmadaConn {
                 let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
                 let (stop_tx, mut stop_rx) = tokio::sync::oneshot::channel::<()>();
                 let ssh = ssh.clone();
-                let (cmd, hello) = bridge_start("rpc", user, key_fp.as_deref(), None, older.load(Ordering::Relaxed));
+                let (session, RpcStart { line, hello }) = match session {
+                    Some((channel, start)) => (Some(channel), start),
+                    None => (None, rpc_start(user, key_fp.as_deref(), older.load(Ordering::Relaxed))?),
+                };
                 rt.spawn(async move {
                     let opened = tokio::select! {
                         _ = &mut stop_rx => return,
@@ -989,7 +1023,7 @@ impl ArmadaConn {
                                 Some(ch) => ch,
                                 None => Closing::new(ssh.channel_open_session().await.map_err(|e| format!("SSH open channel: {e}"))?),
                             };
-                            exec_line(&ch, "Asking the host's daemon", &cmd, LinePath::Account).await?;
+                            exec_line(&ch, line).await?;
                             if !hello.is_empty() {
                                 ch.data(&hello[..]).await.map_err(|e| format!("SSH write: {e}"))?;
                             }
@@ -1112,6 +1146,12 @@ impl ArmadaConn {
     /// aborting a QUIC file stream resets both directions promptly even while
     /// `copy_buf` is stalled on send-window backpressure or `open_bi` is pending.
     pub(crate) fn open_files_cancellable(&self, ask: olo_armada_proto::files::FileAsk) -> Result<(std::os::unix::net::UnixStream, StreamCancel), String> {
+        self.open_files_until(ask, None)
+    }
+
+    // The SSH and QUIC bridges open in the background. A local socket
+    // can wait here for a place in the daemon's queue or for a write.
+    pub(crate) fn open_files_until(&self, ask: olo_armada_proto::files::FileAsk, cancel: Option<crate::transfers::Cancel<'_>>) -> Result<(std::os::unix::net::UnixStream, StreamCancel), String> {
         use olo_armada_proto::files::{FILES_HEADER, FileAsk, FileHeader};
         let close = if matches!(ask, FileAsk::Put { .. } | FileAsk::HomePut { .. }) { QuicClose::DrainReplyOnPeerReset } else { QuicClose::ResetOnLocalEof };
         let user = match self {
@@ -1122,7 +1162,7 @@ impl ArmadaConn {
         let header = serde_json::to_string(&FileHeader { ask, user: Some(user.clone()) }).map_err(|e| e.to_string())?;
         match self {
             #[cfg(unix)]
-            Self::LocalUnix { sock_path, .. } => Ok((local_stream(sock_path, format!("{FILES_HEADER} {header}\n"))?, StreamCancel::default())),
+            Self::LocalUnix { sock_path, .. } => Ok((local_stream_until(sock_path, format!("{FILES_HEADER} {header}\n"), cancel.map(LocalStop::Save))?, StreamCancel::default())),
             Self::RemoteQuic { rt, conn, token, .. } => {
                 let inner = Arc::new((AtomicBool::new(false), tokio::sync::Notify::new()));
                 let stream = quic_stream_with_cancel(rt, conn, format!("AUTH {token} {FILES_HEADER}\n{header}\n"), Some(inner.clone()), close)?;
@@ -1164,7 +1204,8 @@ impl ArmadaConn {
 
     pub(super) fn spawn_presence_version(&self, replaces: Option<u64>, quick: u8, on_push: impl Fn(ServerPush) + Send + 'static, on_end: impl FnOnce() + Send + 'static) -> Option<PresenceOut> {
         let ended = Ended(Some(on_end));
-        let (stream, reader) = match self.open_presence(replaces, quick) {
+        let (consumed, window) = matches!(self, Self::RemoteQuic { .. }).then(|| tokio::sync::watch::channel(0u64)).unzip();
+        let (stream, reader) = match self.open_presence(replaces, quick, window) {
             Ok(both) => both,
             Err(e) => {
                 tracing::debug!("presence channel not opened: {e}");
@@ -1175,7 +1216,7 @@ impl ArmadaConn {
         let holding = Arc::downgrade(&held);
         let read = std::thread::Builder::new().name("armada-present".into()).spawn(move || {
             let _ended = ended;
-            read_pushes(reader, &holding, "a host's presence channel", on_push);
+            read_pushes(reader, &holding, "a host's presence channel", consumed, on_push);
         });
         let (tx, rx) = std::sync::mpsc::channel::<olo_armada_proto::presence::PresenceSays>();
         let write = std::thread::Builder::new().name("armada-present-out".into()).spawn(move || say_places(stream, &rx));
@@ -1226,7 +1267,7 @@ impl ArmadaConn {
     }
 
     /// [`ArmadaConn::spawn_presence`]'s channel, opened: its two ends, to write and to read.
-    fn open_presence(&self, replaces: Option<u64>, quick: u8) -> Result<(std::os::unix::net::UnixStream, std::os::unix::net::UnixStream), String> {
+    fn open_presence(&self, replaces: Option<u64>, quick: u8, window: Option<tokio::sync::watch::Receiver<u64>>) -> Result<(std::os::unix::net::UnixStream, std::os::unix::net::UnixStream), String> {
         use olo_armada_proto::presence::{PRESENT_HEADER, Presenting};
         let user = match self {
             #[cfg(unix)]
@@ -1251,7 +1292,11 @@ impl ArmadaConn {
         let stream = match self {
             #[cfg(unix)]
             Self::LocalUnix { sock_path, .. } => local_stream(sock_path, format!("{PRESENT_HEADER} {header}\n"))?,
-            Self::RemoteQuic { rt, conn, token, .. } => quic_stream_with_cancel(rt, conn, format!("AUTH {token} {PRESENT_HEADER}\n{header}\n"), None, QuicClose::FinishSendStopRecv)?,
+            Self::RemoteQuic { rt, conn, token, .. } => {
+                let word = olo_armada_proto::presence::PTY_OUT;
+                let hello = format!("AUTH {token} {PRESENT_HEADER} {word}\n{header}\n");
+                quic_pump(rt, conn, hello, None, QuicClose::FinishSendStopRecv, window)?
+            }
             Self::RemoteSshStdio { rt, ssh, user, key_fp, older, .. } => bridge_stream(rt, ssh, "present", user, key_fp.as_deref(), older, format!("{header}\n").as_bytes())?,
         };
         let reader = stream.try_clone().map_err(|e| e.to_string())?;
@@ -1276,7 +1321,7 @@ impl ArmadaConn {
                 let dial = Arc::new(SignIn::default());
                 let cancel = dial.clone();
                 if !stop.arm(move || cancel.cancel()) { return Err(String::new()) }
-                let socket = local_stream_until(sock_path, format!("{word} {header}\n"), Some(&dial))?;
+                let socket = local_stream_until(sock_path, format!("{word} {header}\n"), Some(LocalStop::Dial(&dial)))?;
                 (socket, StreamCancel::default())
             }
             Self::RemoteQuic { rt, conn, token, .. } => {
@@ -1285,10 +1330,10 @@ impl ArmadaConn {
                 (stream, cancel)
             }
             Self::RemoteSshStdio { rt, ssh, user, key_fp, older, .. } => {
-                let Some((channel, cancel)) = terminal_session(rt, ssh, stop)? else { return Ok(None) };
                 let (cmd, mut first) = bridge_start("helm-preview", user, key_fp.as_deref(), None, older.load(Ordering::Relaxed));
                 first.extend_from_slice(format!("{header}\n").as_bytes());
                 let line = carried("A bridge on the host", &cmd, LinePath::Account)?;
+                let Some((channel, cancel)) = terminal_session(rt, ssh, stop)? else { return Ok(None) };
                 let socket = ssh_socket(rt, async move { Some(channel) }, line, first, false, cancel.clone())?;
                 (socket, cancel)
             }
@@ -1315,9 +1360,10 @@ impl ArmadaConn {
         }
     }
 
-    pub fn open_login(&self, ticket: String, program: olo_armada_proto::CliKind) -> Result<std::os::unix::net::UnixStream, String> {
-        use olo_armada_proto::account_login::{HEADER, Open, VERSION};
-        let open = Open { version: VERSION, ticket, program, user: self.user().clone() };
+    pub fn open_login(&self, ticket: String, program: olo_armada_proto::CliKind, supported: Option<u8>) -> Result<std::os::unix::net::UnixStream, String> {
+        use olo_armada_proto::account_login::{HEADER, Open, VERSION, WITH_REASON};
+        let version = if supported.is_some_and(|v| v >= WITH_REASON) { WITH_REASON } else { VERSION };
+        let open = Open { version, ticket, program, user: self.user().clone() };
         let header = serde_json::to_string(&open).map_err(|e| e.to_string())?;
         match self {
             Self::LocalUnix { sock_path, .. } => local_stream(sock_path, format!("{HEADER} {header}\n")),
@@ -1379,7 +1425,7 @@ impl ArmadaConn {
         let holding = Arc::downgrade(&held);
         let read = std::thread::Builder::new().name("armada-push".into()).spawn(move || {
             let _ended = ended;
-            read_pushes(reader, &holding, "a host's push stream", on_push);
+            read_pushes(reader, &holding, "a host's push stream", None, on_push);
         });
         read.is_ok().then_some(PushStream { stream, held: Some(held) })
     }
@@ -1403,17 +1449,27 @@ impl Drop for PushStream {
 /// The host's pushes off `from`, each to `on_push`, till they stop. The log keeps why they
 /// did, unless the app let the stream go (nothing is `holding` it): its window says only
 /// that it connects again.
-fn read_pushes(from: std::os::unix::net::UnixStream, holding: &std::sync::Weak<()>, what: &str, on_push: impl Fn(ServerPush)) {
-    let mut lines = BufReader::new(from).lines();
+fn read_pushes(from: std::os::unix::net::UnixStream, holding: &std::sync::Weak<()>, what: &str, consumed: Option<tokio::sync::watch::Sender<u64>>, on_push: impl Fn(ServerPush)) {
+    use olo_armada_proto::presence::RECEIPT_BYTES;
+    let mut lines = BufReader::new(from);
+    let (mut read, mut reported) = (0u64, 0u64);
     let why = loop {
-        match lines.next() {
-            Some(Ok(line)) => {
+        let mut line = String::new();
+        match lines.read_line(&mut line) {
+            Ok(0) => break "it was closed".to_owned(),
+            Ok(n) => {
                 if let Ok(push) = serde_json::from_str::<ServerPush>(&line) {
                     on_push(push);
                 }
+                if let Some(consumed) = &consumed {
+                    read = read.saturating_add(n as u64);
+                    if read - reported >= RECEIPT_BYTES {
+                        reported = read;
+                        consumed.send_replace(read);
+                    }
+                }
             }
-            Some(Err(e)) => break format!("reading it failed: {e}"),
-            None => break "it was closed".to_owned(),
+            Err(e) => break format!("reading it failed: {e}"),
         }
     };
     if holding.strong_count() > 0 {
@@ -1626,10 +1682,11 @@ impl Hearing {
 /// between two; at rest, waits on `rx` alone. Ends when the app lets go, closing the
 /// channel (its reader ends with it), or when the host does.
 fn say_places(mut stream: std::os::unix::net::UnixStream, rx: &std::sync::mpsc::Receiver<olo_armada_proto::presence::PresenceSays>) {
-    use olo_armada_proto::presence::{PLACES_PUSHED_EVERY_MS, PresenceSays};
+    use olo_armada_proto::presence::{PLACES_PUSHED_EVERY_MS, PresenceSays, SAYS_LINE_MOST};
     let every = Duration::from_millis(PLACES_PUSHED_EVERY_MS);
     let mut last: Option<std::time::Instant> = None;
-    while let Ok(mut line) = rx.recv() {
+    let mut bytes = [0; SAYS_LINE_MOST];
+    'places: while let Ok(mut line) = rx.recv() {
         // (Within the least time of the last: what else comes till then, the latest.)
         if matches!(line, PresenceSays::Place { .. }) && let Some(due) = last.map(|at| at + every) {
             loop {
@@ -1654,8 +1711,27 @@ fn say_places(mut stream: std::os::unix::net::UnixStream, rx: &std::sync::mpsc::
                 }
             }
         }
-        let Ok(line) = serde_json::to_string(&line) else { continue };
-        if stream.write_all(format!("{line}\n").as_bytes()).is_err() {
+        // The daemon counts the newline and closes the channel on overflow.
+        // Preserve the visit so it still retires any previous quick answer.
+        // Omit whole fields. A prefix could identify another project.
+        let len = loop {
+            let mut room = &mut bytes[..SAYS_LINE_MOST - 1];
+            if serde_json::to_writer(&mut room, &line).is_ok() {
+                break SAYS_LINE_MOST - 1 - room.len();
+            }
+            match &mut line {
+                PresenceSays::Viewing { showing, .. } if showing.is_some() => *showing = None,
+                PresenceSays::Place { place } | PresenceSays::Viewing { place, .. } if place.agent.is_some() => {
+                    place.agent = None;
+                    place.typing = None;
+                    place.unlocked = false;
+                }
+                PresenceSays::Place { place } | PresenceSays::Viewing { place, .. } if place.tree_id.is_some() => *place = Default::default(),
+                _ => continue 'places,
+            }
+        };
+        bytes[len] = b'\n';
+        if stream.write_all(&bytes[..=len]).is_err() {
             break;
         }
         last = Some(std::time::Instant::now());
@@ -1746,13 +1822,33 @@ fn local_stream(sock_path: &std::path::Path, first: String) -> Result<std::os::u
 }
 
 #[cfg(unix)]
-fn local_stream_until(sock_path: &Path, first: String, dial: Option<&SignIn>) -> Result<std::os::unix::net::UnixStream, String> {
+#[derive(Clone, Copy)]
+enum LocalStop<'a> {
+    Dial(&'a SignIn),
+    Save(crate::transfers::Cancel<'a>),
+}
+
+#[cfg(unix)]
+impl LocalStop<'_> {
+    fn cancelled(self) -> bool {
+        match self {
+            Self::Dial(dial) => dial.cancelled.load(Ordering::Acquire),
+            Self::Save(save) => save.is_cancelled(),
+        }
+    }
+}
+
+#[cfg(unix)]
+fn local_stream_until(sock_path: &Path, first: String, stop: Option<LocalStop<'_>>) -> Result<std::os::unix::net::UnixStream, String> {
     #[cfg(test)]
     test_roads::socket(sock_path, "a stream from the daemon");
     let deadline = Instant::now() + ANSWER_WAIT;
-    let mut stream = connect_unix_by_deadline(sock_path, deadline, dial)?;
-    let _watch = dial.map(|d| d.watch(&stream)).transpose()?;
-    write_local(&mut stream, first.as_bytes(), deadline, dial)?;
+    let mut stream = connect_unix_by_deadline(sock_path, deadline, stop)?;
+    let _watch = match stop {
+        Some(LocalStop::Dial(d)) => Some(d.watch(&stream)?),
+        _ => None,
+    };
+    write_local(&mut stream, first.as_bytes(), deadline, stop)?;
     stream.set_nonblocking(false).map_err(|e| e.to_string())?;
     Ok(stream)
 }
@@ -1802,13 +1898,13 @@ impl Drop for CancelOnDrop {
 }
 
 #[cfg(unix)]
-fn poll_unix_fd(fd: std::os::unix::io::RawFd, events: libc::c_short, abs_deadline: Instant, dial: Option<&SignIn>) -> Result<(), String> {
+fn poll_unix_fd(fd: std::os::unix::io::RawFd, events: libc::c_short, abs_deadline: Instant, stop: Option<LocalStop<'_>>) -> Result<(), String> {
     loop {
-        if dial.is_some_and(|d| d.cancelled.load(Ordering::Acquire)) {
+        if stop.is_some_and(LocalStop::cancelled) {
             return Err(String::new());
         }
         let rem = remaining(abs_deadline)?;
-        let wait = if dial.is_some() && events == libc::POLLOUT { rem.min(Duration::from_millis(20)) } else { rem };
+        let wait = if stop.is_some() && events == libc::POLLOUT { rem.min(Duration::from_millis(20)) } else { rem };
         let timeout_ms = i32::try_from(wait.as_millis().max(1)).unwrap_or(i32::MAX);
         let mut pfd = libc::pollfd { fd, events, revents: 0 };
         let n = unsafe { libc::poll(&mut pfd, 1, timeout_ms) };
@@ -1834,7 +1930,7 @@ thread_local! {
 }
 
 #[cfg(unix)]
-fn connect_unix_by_deadline(sock_path: &Path, abs_deadline: Instant, dial: Option<&SignIn>) -> Result<std::os::unix::net::UnixStream, String> {
+fn connect_unix_by_deadline(sock_path: &Path, abs_deadline: Instant, stop: Option<LocalStop<'_>>) -> Result<std::os::unix::net::UnixStream, String> {
     use std::os::unix::ffi::OsStrExt as _;
     use std::os::unix::io::{AsRawFd as _, FromRawFd as _, OwnedFd};
 
@@ -1850,7 +1946,7 @@ fn connect_unix_by_deadline(sock_path: &Path, abs_deadline: Instant, dial: Optio
     let addr_len = (std::mem::offset_of!(libc::sockaddr_un, sun_path) + bytes.len() + 1) as libc::socklen_t;
 
     loop {
-        if dial.is_some_and(|d| d.cancelled.load(Ordering::Acquire)) {
+        if stop.is_some_and(LocalStop::cancelled) {
             return Err(String::new());
         }
         let _ = remaining(abs_deadline)?;
@@ -1866,7 +1962,7 @@ fn connect_unix_by_deadline(sock_path: &Path, abs_deadline: Instant, dial: Optio
         let err = std::io::Error::last_os_error();
         match err.raw_os_error() {
             Some(libc::EINPROGRESS) => {
-                poll_unix_fd(fd.as_raw_fd(), libc::POLLOUT, abs_deadline, dial)?;
+                poll_unix_fd(fd.as_raw_fd(), libc::POLLOUT, abs_deadline, stop)?;
                 let mut so_err: libc::c_int = 0;
                 let mut len = std::mem::size_of::<libc::c_int>() as libc::socklen_t;
                 let g = unsafe { libc::getsockopt(fd.as_raw_fd(), libc::SOL_SOCKET, libc::SO_ERROR, (&raw mut so_err).cast(), &mut len) };
@@ -1890,11 +1986,14 @@ fn connect_unix_by_deadline(sock_path: &Path, abs_deadline: Instant, dial: Optio
 }
 
 #[cfg(unix)]
-fn write_local(stream: &mut std::os::unix::net::UnixStream, body: &[u8], abs_deadline: Instant, dial: Option<&SignIn>) -> Result<(), String> {
+fn write_local(stream: &mut std::os::unix::net::UnixStream, body: &[u8], abs_deadline: Instant, stop: Option<LocalStop<'_>>) -> Result<(), String> {
     use std::os::fd::AsRawFd;
     let fd = stream.as_raw_fd();
     let mut written = 0;
     while written < body.len() {
+        if stop.is_some_and(LocalStop::cancelled) {
+            return Err(String::new());
+        }
         let _ = remaining(abs_deadline)?;
         match stream.write(&body[written..]) {
             Ok(0) => return Err(std::io::Error::from(std::io::ErrorKind::WriteZero).to_string()),
@@ -1903,7 +2002,7 @@ fn write_local(stream: &mut std::os::unix::net::UnixStream, body: &[u8], abs_dea
                 let _ = remaining(abs_deadline)?;
             }
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => poll_unix_fd(fd, libc::POLLOUT, abs_deadline, dial)?,
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => poll_unix_fd(fd, libc::POLLOUT, abs_deadline, stop)?,
             Err(e) => return Err(e.to_string()),
         }
     }
@@ -1918,11 +2017,12 @@ fn local_unix_call_by_deadline(sock_path: &Path, body: &[u8], abs_deadline: Inst
     use std::io::Read as _;
     use std::os::unix::io::AsRawFd as _;
 
-    let mut stream = connect_unix_by_deadline(sock_path, abs_deadline, dial)?;
+    let stop = dial.map(LocalStop::Dial);
+    let mut stream = connect_unix_by_deadline(sock_path, abs_deadline, stop)?;
     let _watch = dial.map(|d| d.watch(&stream)).transpose()?;
     let fd = stream.as_raw_fd();
 
-    write_local(&mut stream, body, abs_deadline, dial)?;
+    write_local(&mut stream, body, abs_deadline, stop)?;
 
     let mut resp = Vec::with_capacity(512);
     let mut chunk = [0u8; 4096];
@@ -1948,7 +2048,7 @@ fn local_unix_call_by_deadline(sock_path: &Path, body: &[u8], abs_deadline: Inst
                 }
             }
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => poll_unix_fd(fd, libc::POLLIN, abs_deadline, dial)?,
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => poll_unix_fd(fd, libc::POLLIN, abs_deadline, stop)?,
             Err(e) => return Err(e.to_string()),
         }
     }
@@ -2000,6 +2100,26 @@ async fn wait_stream_cancelled(cancel: &Option<Arc<(AtomicBool, tokio::sync::Not
     }
 }
 
+/// A remote write can wait indefinitely for credit. Watch the app's
+/// socket for cancellation while leaving its buffered bytes untouched.
+async fn app_hung_up(app: &tokio::net::UnixStream) {
+    use std::os::fd::AsFd as _;
+    use tokio::io::{Interest, Ready, unix::AsyncFd};
+    // A caller can finish writing and still need the reply. Wait until
+    // it closes its reader too. This separate registration can discard
+    // ordinary writable edges without clearing the pump's readiness.
+    let Ok(fd) = app.as_fd().try_clone_to_owned() else { return };
+    // SAFETY: the watch owns this duplicate and keeps its descriptor
+    // open and unchanged until it drops.
+    let Ok(watch) = (unsafe { AsyncFd::register_with_interest(fd, Interest::WRITABLE) }) else { return };
+    while let Ok(mut edge) = watch.writable().await {
+        if edge.ready().is_write_closed() {
+            break;
+        }
+        edge.clear_ready_matching(Ready::WRITABLE);
+    }
+}
+
 enum RecvToAppOutcome {
     PeerEndedOrErrored,
     LocalWriteFailed,
@@ -2041,12 +2161,101 @@ async fn pump_recv_to_app(what: &str, recv_buf: &mut tokio::io::BufReader<&mut q
     }
 }
 
+/// A positive marker is the only permission to open the companion.
+/// An older bridge or daemon starts with JSON, still in the buffer.
+async fn receive_presence(
+    conn: &quinn::Connection,
+    token: &str,
+    index: u64,
+    control: &mut tokio::io::BufReader<&mut quinn::RecvStream>,
+    app: &mut tokio::net::unix::OwnedWriteHalf,
+    mut consumed: tokio::sync::watch::Receiver<u64>,
+) -> std::io::Result<()> {
+    use olo_armada_proto::presence::{PTY_OUT, PTY_READY, PTY_WINDOW};
+    use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _};
+    if control.fill_buf().await?.first() != Some(&PTY_READY) {
+        drop(consumed);
+        tokio::io::copy_buf(control, app).await?;
+        return Ok(());
+    }
+    control.consume(1);
+    let output = tokio::time::timeout(Duration::from_secs(10), async {
+        let (mut send, output) = conn.open_bi().await.map_err(std::io::Error::other)?;
+        send.write_all(format!("AUTH {token} {PTY_OUT} {index}\n").as_bytes()).await?;
+        let _ = send.finish();
+        Ok::<_, std::io::Error>(output)
+    })
+    .await
+    .map_err(|_| std::io::ErrorKind::TimedOut)??;
+    let mut output = tokio::io::BufReader::with_capacity(64 << 10, output);
+    let mut delivered = 0u64;
+    let mut line = Vec::new();
+    loop {
+        let room = delivered > 0 && delivered.saturating_sub(*consumed.borrow_and_update()) < PTY_WINDOW;
+        // A partial terminal record must not hold up a control push.
+        // Keep up to 128 KiB, enough for a full 64 KiB PTY read in
+        // base64. Stream the rest of any larger record once committed.
+        let terminal = tokio::select! {
+            biased;
+            ready = control.fill_buf() => {
+                if ready?.is_empty() { return Ok(()) }
+                false
+            }
+            changed = consumed.changed(), if !room => {
+                if changed.is_err() { return Ok(()) }
+                continue;
+            }
+            read = async { (&mut output).take((128 << 10) - line.len() as u64).read_until(b'\n', &mut line).await }, if room => {
+                if read? == 0 { return Ok(()) }
+                true
+            }
+        };
+        if terminal {
+            app.write_all(&line).await?;
+            delivered = delivered.saturating_add(line.len() as u64);
+            let complete = line.ends_with(b"\n");
+            line.clear();
+            if complete {
+                continue;
+            }
+        }
+        // Only one line at a time goes to the app, including a large
+        // project listing. No second copy of the listing is needed.
+        let from: &mut (dyn tokio::io::AsyncBufRead + Unpin + Send) = if terminal { &mut output } else { &mut *control };
+        loop {
+            let bytes = from.fill_buf().await?;
+            if bytes.is_empty() {
+                return Ok(());
+            }
+            let end = bytes.iter().position(|b| *b == b'\n');
+            let n = end.map_or(bytes.len(), |i| i + 1);
+            app.write_all(&bytes[..n]).await?;
+            delivered = delivered.saturating_add(n as u64);
+            from.consume(n);
+            if end.is_some() {
+                break;
+            }
+        }
+    }
+}
+
 fn quic_stream_with_cancel(
     rt: &tokio::runtime::Runtime,
     conn: &quinn::Connection,
     header: String,
     cancel: Option<Arc<(AtomicBool, tokio::sync::Notify)>>,
     close: QuicClose,
+) -> Result<std::os::unix::net::UnixStream, String> {
+    quic_pump(rt, conn, header, cancel, close, None)
+}
+
+fn quic_pump(
+    rt: &tokio::runtime::Runtime,
+    conn: &quinn::Connection,
+    header: String,
+    cancel: Option<Arc<(AtomicBool, tokio::sync::Notify)>>,
+    close: QuicClose,
+    window: Option<tokio::sync::watch::Receiver<u64>>,
 ) -> Result<std::os::unix::net::UnixStream, String> {
     let (ours, theirs) = std::os::unix::net::UnixStream::pair().map_err(|e| e.to_string())?;
     theirs.set_nonblocking(true).map_err(|e| e.to_string())?;
@@ -2065,6 +2274,7 @@ fn quic_stream_with_cancel(
             biased;
             () = wait_stream_cancelled(&cancel) => return,
             res = conn.open_bi() => res,
+            () = app_hung_up(&theirs), if close == QuicClose::ResetOnLocalEof => return,
         };
         let (mut send, mut recv) = match opened {
             Ok(both) => both,
@@ -2081,7 +2291,12 @@ fn quic_stream_with_cancel(
             biased;
             () = wait_stream_cancelled(&cancel) => PumpFinish::ResetBoth,
             outcome = async {
-                if let Err(e) = send.write_all(header.as_bytes()).await {
+                let written = tokio::select! {
+                    biased;
+                    result = send.write_all(header.as_bytes()) => result,
+                    () = app_hung_up(app_buf.get_ref().as_ref()), if close == QuicClose::ResetOnLocalEof => return PumpFinish::ResetBoth,
+                };
+                if let Err(e) = written {
                     note_quic_end(what, &e.into());
                     return PumpFinish::ResetBoth;
                 }
@@ -2100,6 +2315,7 @@ fn quic_stream_with_cancel(
                         PumpFinish::Done
                     }
                     QuicClose::FinishSendStopRecv => {
+                        let index = send.id().index();
                         let mut to_peer = std::pin::pin!(tokio::io::copy_buf(&mut app_buf, &mut send));
                         let recv_res = tokio::select! {
                             biased;
@@ -2107,7 +2323,17 @@ fn quic_stream_with_cancel(
                                 note(&res);
                                 return if res.is_ok() { PumpFinish::FinishSendStopRecv } else { PumpFinish::ResetBoth };
                             }
-                            res = pump_recv_to_app(what, &mut recv_buf, &mut to_app) => res,
+                            res = async {
+                                if let Some(window) = window {
+                                    let token = header.split_whitespace().nth(1).expect("QUIC presence token");
+                                    if let Err(e) = receive_presence(&conn, token, index, &mut recv_buf, &mut to_app, window).await {
+                                        note_quic_end(what, &e);
+                                    }
+                                    RecvToAppOutcome::PeerEndedOrErrored
+                                } else {
+                                    pump_recv_to_app(what, &mut recv_buf, &mut to_app).await
+                                }
+                            } => res,
                         };
                         match recv_res {
                             // Peer output hit a closed local reader (e.g. `EPIPE` on `to_app`
@@ -2245,16 +2471,23 @@ fn ssh_socket(
     let bridge = async move {
         use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
         let Ok(theirs) = tokio::net::UnixStream::from_std(theirs) else { return };
-        let Some(mut channel) = open.await else { return };
-        if channel.exec(true, line).await.is_err() {
-            return;
-        }
-        if !first.is_empty() && channel.data(&first[..]).await.is_err() {
-            return;
-        }
+        let setup = async {
+            let channel = open.await?;
+            channel.exec(true, line).await.ok()?;
+            if !first.is_empty() {
+                channel.data(&first[..]).await.ok()?;
+            }
+            Some(channel)
+        };
+        let ready = tokio::select! {
+            biased;
+            result = setup => result,
+            () = app_hung_up(&theirs) => return,
+        };
+        let Some(mut channel) = ready else { return };
         let (mut from_app, mut to_app) = theirs.into_split();
         let mut buf = vec![0u8; 64 << 10];
-        let mut sent_eof = false;
+        let (mut sent_eof, mut received_eof) = (false, false);
         // Whether the app wrote bytes that went to the host, and whether it then ended its
         // writing: the one end that owes the host what was written last.
         let (mut wrote, mut finished) = (false, false);
@@ -2265,6 +2498,12 @@ fn ssh_socket(
                         if to_app.write_all(&data).await.is_err() {
                             break;
                         }
+                    }
+                    Some(russh::ChannelMsg::Eof) if port => {
+                        // The remote TCP peer can finish its reply before it
+                        // finishes reading the request.
+                        let _ = to_app.shutdown().await;
+                        received_eof = true;
                     }
                     Some(russh::ChannelMsg::Eof | russh::ChannelMsg::Close) | None => break,
                     Some(_) => {}
@@ -2280,12 +2519,23 @@ fn ssh_socket(
                     }
                     Err(_) => break,
                     Ok(n) => {
-                        if channel.data(&buf[..n]).await.is_err() {
+                        let sent = tokio::select! {
+                            biased;
+                            result = channel.data(&buf[..n]) => result,
+                            // After closing our own write half, HUP can also
+                            // mean the last bytes are still waiting to drain.
+                            () = app_hung_up(from_app.as_ref()), if !received_eof => break,
+                        };
+                        if sent.is_err() {
                             break;
                         }
                         wrote = true;
                     }
                 },
+            }
+            if sent_eof && received_eof {
+                finished = true;
+                break;
             }
         }
         // (The app's end first: it does not wait behind the session for a close in order.)
@@ -2532,7 +2782,7 @@ impl OrderedLink {
                         }
                     })
                     .await
-                    .map_err(|_| olo_kit::en!("the host didn't answer").to_owned())?
+                    .map_err(|_| olo_kit::en!("the host didn’t answer").to_owned())?
                 }));
                 if asked.is_err() {
                     self.let_go();
@@ -2548,9 +2798,9 @@ impl OrderedLink {
                     let deadline = tokio::time::Instant::now() + wait;
                     tokio::time::timeout_at(deadline, async {
                         if channel.is_none() {
+                            let RpcStart { line, hello } = rpc_start(user, key_fp.as_deref(), older.load(Ordering::Relaxed))?;
                             let opened = Closing::new(ssh.channel_open_session().await.map_err(|e| format!("SSH open channel: {e}"))?);
-                            let (cmd, hello) = bridge_start("rpc", user, key_fp.as_deref(), None, older.load(Ordering::Relaxed));
-                            exec_line(&opened, "Asking the host's daemon", &cmd, LinePath::Account).await?;
+                            exec_line(&opened, line).await?;
                             if !hello.is_empty() {
                                 opened.data(&hello[..]).await.map_err(|e| format!("SSH write: {e}"))?;
                             }
@@ -2576,7 +2826,7 @@ impl OrderedLink {
                         }
                     })
                     .await
-                    .map_err(|_| olo_kit::en!("the host didn't answer").to_owned())?
+                    .map_err(|_| olo_kit::en!("the host didn’t answer").to_owned())?
                 }));
                 if asked.is_err() {
                     self.let_go();
@@ -2625,7 +2875,8 @@ pub struct HostKey {
     pub kind: String,
     /// "SHA256:…"
     pub fingerprint: String,
-    /// The key itself, as an `authorized_keys` line has it.
+    /// The OpenSSH identity we saw. A certificate carries the signer
+    /// needed to check for revocation again when the person answers.
     pub openssh: String,
 }
 
@@ -2652,12 +2903,16 @@ impl HostKey {
     /// and says the refusal. (Before, the key was appended whatever the file had come to
     /// say, and `ssh`, which takes any line that matches, then knew a host by both keys.)
     pub fn trust(&self) -> Result<(), String> {
-        self.trust_in(&known_hosts_file())
+        self.trust_in(&known_hosts_file()?)
     }
 
     fn trust_in(&self, file: &std::path::Path) -> Result<(), String> {
-        let key = russh::keys::PublicKey::from_openssh(&self.openssh).map_err(|e| olo_kit::en!("the host’s key couldn’t be read: {}", e))?;
-        match russh::keys::known_hosts::check_known_hosts_path(&self.host, self.port, &key, file) {
+        use russh::keys::{Certificate, PublicKey, PublicKeyOrCertificate};
+        let identity = Certificate::from_openssh(&self.openssh)
+            .map(PublicKeyOrCertificate::from)
+            .or_else(|_| PublicKey::from_openssh(&self.openssh).map(PublicKeyOrCertificate::from))
+            .map_err(|e| olo_kit::en!("the host’s key couldn’t be read: {}", e))?;
+        match russh::keys::known_hosts::check_known_hosts_identity_path(&self.host, self.port, &identity, file) {
             Ok(false) => {}
             Ok(true) | Err(russh::keys::Error::KeyChanged { .. } | russh::keys::Error::KeyRevoked { .. }) => return Ok(()),
             Err(e) => return Err(olo_kit::en!("{}’s identity couldn’t be checked ({}). Nothing was sent to it.", self.host, e)),
@@ -2666,17 +2921,18 @@ impl HostKey {
             use std::os::unix::fs::DirBuilderExt as _;
             let _ = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir);
         }
-        russh::keys::known_hosts::learn_known_hosts_path(&self.host, self.port, &key, file).map_err(|e| olo_kit::en!("{} couldn’t be written: {}", file.display(), e))
+        russh::keys::known_hosts::learn_known_hosts_path(&self.host, self.port, &identity.public_key(), file).map_err(|e| olo_kit::en!("{} couldn’t be written: {}", file.display(), e))
     }
 }
 
 /// Where host keys are known: the person's own `~/.ssh/known_hosts`.
-fn known_hosts_file() -> PathBuf {
+fn known_hosts_file() -> Result<PathBuf, String> {
     #[cfg(test)]
     if let Some(dir) = TEST_KNOWN_HOSTS.lock().unwrap().upgrade() {
-        return dir.join("known_hosts");
+        return Ok(dir.join("known_hosts"));
     }
-    crate::config::account_file(PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".ssh/known_hosts"))
+    let home = olo_xdg::home_dir().ok_or_else(|| olo_kit::en!("Armada can’t find your SSH host keys because HOME doesn’t name an absolute path.").to_string())?;
+    Ok(crate::config::account_file(home.join(".ssh/known_hosts")))
 }
 
 /// A known-hosts file of the tests' own: a test never writes in the person's.
@@ -2837,9 +3093,9 @@ enum Unverified {
     Unknown(HostKey),
     /// Another key than the one known for the host: its fingerprint, and the line of the
     /// known-hosts file that has the old one.
-    Changed(String, usize),
+    Changed(String, usize, PathBuf),
     /// The fingerprint presented and the line that revokes it or its signer.
-    Revoked(String, usize),
+    Revoked(String, usize, PathBuf),
     Unreadable(String),
 }
 
@@ -2889,16 +3145,23 @@ impl russh::client::Handler for SshClientHandler {
         if self.accept_fingerprint.as_deref() == Some(fingerprint.as_str()) {
             return Ok(true);
         }
-        let found = match russh::keys::known_hosts::check_known_hosts_identity_path(&self.host, self.port, identity, known_hosts_file()) {
+        let path = match known_hosts_file() {
+            Ok(path) => path,
+            Err(why) => {
+                *self.unverified.lock().unwrap_or_else(|e| e.into_inner()) = Some(Unverified::Unreadable(why));
+                return Ok(false);
+            }
+        };
+        let found = match russh::keys::known_hosts::check_known_hosts_identity_path(&self.host, self.port, identity, &path) {
             Ok(true) => return Ok(true),
-            Ok(false) => match pubkey_openssh_line(&key) {
+            Ok(false) => match identity.certificate().map_or_else(|| pubkey_openssh_line(&key), |cert| cert.to_openssh().ok()) {
                 Some(openssh) => {
                     Unverified::Unknown(HostKey { host: self.host.clone(), port: self.port, kind: key.algorithm().to_string().trim_start_matches("ssh-").to_uppercase(), fingerprint, openssh })
                 }
                 None => Unverified::Unreadable(olo_kit::en!("its key couldn’t be read").into()),
             },
-            Err(russh::keys::Error::KeyChanged { line }) => Unverified::Changed(fingerprint, line),
-            Err(russh::keys::Error::KeyRevoked { line }) => Unverified::Revoked(fingerprint, line),
+            Err(russh::keys::Error::KeyChanged { line }) => Unverified::Changed(fingerprint, line, path),
+            Err(russh::keys::Error::KeyRevoked { line }) => Unverified::Revoked(fingerprint, line, path),
             Err(e) => Unverified::Unreadable(e.to_string()),
         };
         *self.unverified.lock().unwrap_or_else(|e| e.into_inner()) = Some(found);
@@ -2983,20 +3246,20 @@ async fn connect_and_auth_ssh_timed(
             }
             match refused {
                 Some(Unverified::Unknown(key)) => key.to_error(),
-                Some(Unverified::Changed(fingerprint, line)) => olo_kit::en!(
+                Some(Unverified::Changed(fingerprint, line, path)) => olo_kit::en!(
                     "{} answered with another key than the one this computer knows for it (now {}; the one known is on line {} of {}). Someone may be between you and the host, or the host was reinstalled. Nothing was sent to it. If it was reinstalled, forget the old key with: ssh-keygen -R {}",
                     ssh_host,
                     fingerprint,
                     line,
-                    known_hosts_file().display(),
+                    path.display(),
                     if ssh_port == 22 { ssh_host.to_owned() } else { format!("'[{ssh_host}]:{ssh_port}'") }
                 ),
-                Some(Unverified::Revoked(fingerprint, line)) => olo_kit::en!(
+                Some(Unverified::Revoked(fingerprint, line, path)) => olo_kit::en!(
                     "{} answered with a key that is revoked on this computer ({}; revoked on line {} of {}). Nothing was sent to it. The key is refused while that line is there.",
                     ssh_host,
                     fingerprint,
                     line,
-                    known_hosts_file().display()
+                    path.display()
                 ),
                 Some(Unverified::Unreadable(why)) => olo_kit::en!("{}’s identity couldn’t be checked ({}). Nothing was sent to it.", ssh_host, why),
                 None => olo_kit::en!("SSH connect {}:{}: {}", ssh_host, ssh_port, e),
@@ -3041,7 +3304,7 @@ async fn connect_and_auth_ssh_timed(
             if !res.success() {
                 // russh also returns Failure when its reply channel closes.
                 if handle.is_closed() {
-                    return Err(olo_kit::en!("the host didn't answer").into());
+                    return Err(olo_kit::en!("the host didn’t answer").into());
                 }
                 sign_in.needs_person.store(true, Ordering::Release);
                 return Err(olo_kit::en!("SSH server rejected op:// key for {}@{}", ssh_user, ssh_host));
@@ -3063,7 +3326,7 @@ async fn connect_and_auth_ssh_timed(
                 // file can't help on that connection either.
                 Err(_) if handle.is_closed() => {
                     sign_in.needs_person.store(false, Ordering::Release);
-                    return Err(olo_kit::en!("the host didn't answer").into());
+                    return Err(olo_kit::en!("the host didn’t answer").into());
                 }
                 Err(e) if matches!(auth, SshAuth::Agent { .. }) => return Err(e),
                 Err(e) => reasons.push(format!("SSH agent: {e}")),
@@ -3121,7 +3384,7 @@ async fn try_auth_key_file(
     let res = handle.authenticate_publickey(ssh_user, key_with_alg).await.map_err(|e| olo_kit::en!("SSH key auth error: {}", e))?;
     if !res.success() {
         if handle.is_closed() {
-            return Err(olo_kit::en!("the host didn't answer").into());
+            return Err(olo_kit::en!("the host didn’t answer").into());
         }
         sign_in.needs_person.store(true, Ordering::Release);
         return Err(olo_kit::en!("server rejected key {}", path.display()));
@@ -3329,6 +3592,23 @@ fn upload_time(bytes: &[u8]) -> Duration {
     Duration::from_secs(bytes.len() as u64 / 20_000)
 }
 
+struct CommandDeadline {
+    at: tokio::time::Instant,
+    limit: tokio::time::Instant,
+    idle: Duration,
+    total: Duration,
+}
+
+impl CommandDeadline {
+    fn timed_out(&self) -> String {
+        if self.at == self.limit && self.total > self.idle {
+            olo_kit::en!("the command didn’t end in {} s", self.total.as_secs())
+        } else {
+            olo_kit::en!("remote command timed out after {}s", self.idle.as_secs())
+        }
+    }
+}
+
 /// Keep the command timeout for opening the channel and for a stalled
 /// write. Each completed chunk can renew the wait, up to the allowance
 /// for sending the whole input. Leave at most one timeout for the reply.
@@ -3339,24 +3619,25 @@ async fn start_ssh_command(
     path: LinePath,
     stdin_bytes: Option<&[u8]>,
     timeout: Duration,
-) -> Result<(Closing, tokio::time::Instant), String> {
+) -> Result<(Closing, CommandDeadline), String> {
     use tokio::time::{Instant, timeout_at};
-    let timed_out = |_| olo_kit::en!("remote command timed out after {}s", timeout.as_secs());
-    let mut deadline = Instant::now() + timeout;
-    let channel = timeout_at(deadline, async {
+    let at = Instant::now() + timeout;
+    let extra = stdin_bytes.map_or(Duration::ZERO, upload_time);
+    let mut deadline = CommandDeadline { at, limit: at + extra, idle: timeout, total: timeout + extra };
+    let line = carried(what, command, path)?;
+    let channel = timeout_at(deadline.at, async {
         let channel = Closing::new(handle.channel_open_session().await.map_err(|e| format!("SSH open channel: {e}"))?);
-        exec_line(&channel, what, command, path).await?;
+        exec_line(&channel, line).await?;
         Ok::<_, String>(channel)
     })
     .await
-    .map_err(timed_out)??;
+    .map_err(|_| deadline.timed_out())??;
     if let Some(bytes) = stdin_bytes {
-        let limit = deadline + upload_time(bytes);
         for chunk in bytes.chunks(32 * 1024) {
-            timeout_at(deadline, channel.data(chunk)).await.map_err(timed_out)?.map_err(|e| format!("SSH stdin write: {e}"))?;
-            deadline = limit.min(Instant::now() + timeout);
+            timeout_at(deadline.at, channel.data(chunk)).await.map_err(|_| deadline.timed_out())?.map_err(|e| format!("SSH stdin write: {e}"))?;
+            deadline.at = deadline.limit.min(Instant::now() + timeout);
         }
-        timeout_at(deadline, channel.eof()).await.map_err(timed_out)?.map_err(|e| format!("SSH stdin eof: {e}"))?;
+        timeout_at(deadline.at, channel.eof()).await.map_err(|_| deadline.timed_out())?.map_err(|e| format!("SSH stdin eof: {e}"))?;
     }
     Ok((channel, deadline))
 }
@@ -3378,10 +3659,10 @@ async fn ssh_run(
 
     loop {
         let now = tokio::time::Instant::now();
-        if now >= deadline {
-            return Err(olo_kit::en!("remote command timed out after {}s", timeout.as_secs()));
+        if now >= deadline.at {
+            return Err(deadline.timed_out());
         }
-        match tokio::time::timeout(deadline - now, channel.wait()).await {
+        match tokio::time::timeout(deadline.at - now, channel.wait()).await {
             Ok(Some(russh::ChannelMsg::Data { data })) => stdout.report(&data, &mut on_line),
             Ok(Some(russh::ChannelMsg::ExtendedData { data, .. })) => stderr.report(&data, &mut on_line),
             Ok(Some(russh::ChannelMsg::ExitStatus { exit_status })) => {
@@ -3389,7 +3670,7 @@ async fn ssh_run(
             }
             Ok(None) => break,
             Ok(_) => {}
-            Err(_) => return Err(olo_kit::en!("remote command timed out after {}s", timeout.as_secs())),
+            Err(_) => return Err(deadline.timed_out()),
         }
     }
     let stdout = stdout.finish(&mut on_line);
@@ -3421,14 +3702,14 @@ fn bridge_reply(out: &ExecOutput) -> Result<RpcReply, String> {
 async fn ssh_probe(ssh: &russh::client::Handle<SshClientHandler>, user: &UserIdentity, key_fp: Option<&str>, older: &AtomicBool, body: &str, deadline: Instant) -> Result<Option<RpcReply>, String> {
     loop {
         let flags = older.load(Ordering::Relaxed);
-        let (cmd, mut input) = bridge_start("rpc", user, key_fp, None, flags);
+        let RpcStart { line, hello: mut input } = rpc_start(user, key_fp, flags)?;
         input.extend_from_slice(format!("{body}\n").as_bytes());
         let mut channel = match until(Some(deadline), async { Ok(ssh.channel_open_session().await) }).await? {
             Ok(channel) => Closing::new(channel),
             Err(russh::Error::ChannelOpenFailure(_)) => return Ok(None),
             Err(e) => return Err(format!("SSH open channel: {e}")),
         };
-        let said = until(Some(deadline), ssh_probe_reply(&mut channel, &cmd, &input)).await;
+        let said = until(Some(deadline), ssh_probe_reply(&mut channel, line, &input)).await;
         // (Closed now, the reply in hand or not: `Channel::close` waits for room in the
         // session's queue, and a close given up at the deadline was lost.)
         drop(channel);
@@ -3442,8 +3723,8 @@ async fn ssh_probe(ssh: &russh::client::Handle<SshClientHandler>, user: &UserIde
 
 /// [`ssh_probe`]'s question on its `channel`: the reply, or all the command said where it
 /// ended without one.
-async fn ssh_probe_reply(channel: &mut russh::Channel<russh::client::Msg>, cmd: &str, input: &[u8]) -> Result<Result<RpcReply, ExecOutput>, String> {
-    exec_line(channel, "Asking the host's daemon", cmd, LinePath::Account).await?;
+async fn ssh_probe_reply(channel: &mut russh::Channel<russh::client::Msg>, line: String, input: &[u8]) -> Result<Result<RpcReply, ExecOutput>, String> {
+    exec_line(channel, line).await?;
     channel.data(input).await.map_err(|e| format!("SSH stdin write: {e}"))?;
     channel.eof().await.map_err(|e| format!("SSH stdin eof: {e}"))?;
     let (mut stdout, mut stderr, mut exit_code) = (ReplyLines::default(), ReplyLines::default(), None);
@@ -3501,9 +3782,10 @@ async fn try_bootstrap_quic(
     };
     let (mut channel, established) = loop {
         let flags = older.load(Ordering::Relaxed);
-        let mut channel = Closing::new(handle.channel_open_session().await.map_err(|e| format!("SSH open channel: {e}"))?);
         let (cmd, hello) = bridge_start("quic", &person, Some(&key_info.fingerprint), None, flags);
-        exec_line(&channel, "Starting QUIC's bridge on the host", &cmd, LinePath::Account).await.map_err(|e| format!("the QUIC bridge: {e}"))?;
+        let line = carried("Starting QUIC's bridge on the host", &cmd, LinePath::Account).map_err(|e| format!("the QUIC bridge: {e}"))?;
+        let mut channel = Closing::new(handle.channel_open_session().await.map_err(|e| format!("SSH open channel: {e}"))?);
+        exec_line(&channel, line).await.map_err(|e| format!("the QUIC bridge: {e}"))?;
         if !hello.is_empty() {
             channel.data(&hello[..]).await.map_err(|e| format!("SSH write to the QUIC bridge: {e}"))?;
         }
@@ -3754,18 +4036,26 @@ pub(crate) fn by_sh(cmd: &str, path: LinePath) -> String {
     format!("exec /bin/sh -c '{first}olo_armada_cmd=$(printf %s {b64} | base64 -d) || exit 127; eval \"$olo_armada_cmd\"'")
 }
 
-/// The one road of every line the app gives a host over SSH (its bridges, QUIC's start, its
-/// helpers', Token Manager's, Set Up's and Deprovision's): [`by_sh`]'s, so it is read by sh
-/// whatever shell the account signs in to (ARMADA-HOST-9 S-3: under fish or tcsh none of them
-/// was, and the app reached no daemon there). One too long for a shell is refused here, by
-/// the name of the road (`what`), never its words: an older daemon's bridge is started with the
-/// person's name and email on its line ([`bridge_start`]'s flags).
-pub(crate) async fn exec_line(channel: &russh::Channel<russh::client::Msg>, what: &str, line: &str, path: LinePath) -> Result<(), String> {
-    channel.exec(true, carried(what, line, path)?).await.map_err(|e| format!("SSH exec: {e}"))
+struct RpcStart {
+    line: String,
+    hello: Vec<u8>,
 }
 
-/// [`by_sh`]'s line for `line`, where a shell takes it ([`one_argument`]).
-fn carried(what: &str, line: &str, path: LinePath) -> Result<String, String> {
+fn rpc_start(user: &UserIdentity, key_fp: Option<&str>, older: bool) -> Result<RpcStart, String> {
+    let (cmd, hello) = bridge_start("rpc", user, key_fp, None, older);
+    let line = carried("Asking the host's daemon", &cmd, LinePath::Account)?;
+    Ok(RpcStart { line, hello })
+}
+
+/// Send the line prepared by [`carried`] before opening the channel.
+pub(crate) async fn exec_line(channel: &russh::Channel<russh::client::Msg>, line: impl Into<Vec<u8>>) -> Result<(), String> {
+    channel.exec(true, line).await.map_err(|e| format!("SSH exec: {e}"))
+}
+
+/// Prepare the complete line for the account's shell before opening
+/// an SSH channel. An older bridge carries the person's name and email,
+/// so an error can name the operation but must keep the line private.
+pub(crate) fn carried(what: &str, line: &str, path: LinePath) -> Result<String, String> {
     one_argument(what, by_sh(line, path))
 }
 
@@ -3861,7 +4151,7 @@ impl FollowChannel for Closing {
     type Writer = ClosingWriter;
 
     async fn start(&self, command: &str) -> Result<(), String> {
-        exec_line(self, "A command on the host", command, LinePath::Account).await?;
+        exec_line(self, command.as_bytes()).await?;
         let _ = self.eof().await;
         Ok(())
     }
@@ -4038,13 +4328,14 @@ impl HostShell {
                 result
             }
             HostShell::Ssh(ssh) => {
+                let Ok(line) = carried("A command on the host", command, LinePath::Account) else { return Followed::NotBegun };
                 let opened = tokio::select! {
                     biased;
                     _ = wait_for_follow_stop(stop) => return Followed::NotBegun,
                     opened = ssh.channel_open_session() => opened,
                 };
                 let Ok(channel) = opened else { return Followed::NotBegun };
-                follow_ssh_channel(Closing::new(channel), command, chunk, stop).await
+                follow_ssh_channel(Closing::new(channel), &line, chunk, stop).await
             }
             #[cfg(test)]
             HostShell::Test(answer) => {
@@ -4078,6 +4369,38 @@ pub fn unanswered(said: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn no_account_causes_require_a_supported_login_version() {
+        use olo_armada_proto::{
+            account_login::{HEADER, Open},
+            provider_accounts::Snapshot,
+        };
+        use std::{
+            io::{BufRead, BufReader},
+            os::unix::net::UnixListener,
+        };
+        let dir = crate::test_dir::TestDir::new("login-version");
+        let path = dir.join("daemon.sock");
+        let listener = UnixListener::bind(&path).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let conn = crate::activity_tab::tests::file_control_conn(path);
+        for (advertised, expected) in [(None, 1), (Some(1), 1), (Some(2), 2), (Some(3), 2)] {
+            let mut listing = serde_json::json!({"revision": 1, "programs": []});
+            if let Some(v) = advertised {
+                listing["login_version"] = v.into();
+            }
+            let listing: Snapshot = serde_json::from_value(listing).unwrap();
+            let _stream = conn.open_login("fixture".into(), olo_armada_proto::CliKind::Claude, listing.login_version).unwrap();
+            let (peer, _) = listener.accept().unwrap();
+            peer.set_read_timeout(Some(std::time::Duration::from_secs(3))).unwrap();
+            let mut line = String::new();
+            BufReader::new(peer).read_line(&mut line).unwrap();
+            let (header, open) = line.split_once(' ').unwrap();
+            assert_eq!(header, HEADER);
+            assert_eq!(serde_json::from_str::<Open>(open).unwrap().version, expected);
+        }
+    }
 
     /// A probe counted every ping but an answered one as the host lost: one not sent yet,
     /// during a key exchange, and one whose answer waited behind what SSH's road was
@@ -4273,6 +4596,28 @@ mod tests {
         host.close_session(sibling);
         host.wait_until("the stream's last envelope to reach the host", ANSWER_WAIT, |h| h.envelopes.load(SeqCst) == heard + 2);
         host.wait_until("the stream's channel to close on the host", ANSWER_WAIT, |h| h.sessions.lock().unwrap()[at].closed);
+    }
+
+    #[test]
+    fn ssh_port_keeps_sending_after_the_host_finishes_its_reply() {
+        use std::io::{BufRead as _, Read as _, Write as _};
+        use std::sync::atomic::Ordering::SeqCst;
+        let host = test_rpc::MockRpcController::new();
+        let conn = test_rpc::ssh_conn(host.clone());
+        let ArmadaConn::RemoteSshStdio { rt, ssh, .. } = &*conn else { unreachable!() };
+        let mut app = ssh_stream(rt, ssh, "A forwarded port", "true".into(), Vec::new(), true).unwrap();
+        app.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        app.set_write_timeout(Some(Duration::from_secs(5))).unwrap();
+        app.write_all(&envelope_line(1)).unwrap();
+        let mut answers = std::io::BufReader::new(app.try_clone().unwrap());
+        assert!(answers.read_line(&mut String::new()).unwrap() > 0);
+        let session = host.sessions.lock().unwrap()[0].clone();
+        host.set_hold_replies(true);
+        rt.block_on(session.handle.eof(session.id)).unwrap();
+        assert_eq!(answers.read(&mut [0]).unwrap(), 0);
+        app.write_all(&envelope_line(2)).expect("the host closed only its writing half");
+        app.shutdown(std::net::Shutdown::Write).unwrap();
+        host.wait_until("the final request after the host's EOF", Duration::from_secs(5), |h| h.envelopes.load(SeqCst) == 2 && h.channel_eofs.load(SeqCst) == 1);
     }
 
     /// A stream the app only read (a followed job log, an older daemon's news) closed in
@@ -4524,6 +4869,77 @@ mod tests {
         tokio::time::timeout(wait, driver).await.expect("the SSH cleanup left both queues blocked").unwrap();
     }
 
+    fn test_host_key() -> HostKey {
+        HostKey {
+            host: "ssh.example".into(),
+            port: 22,
+            kind: "ED25519".into(),
+            fingerprint: String::new(),
+            openssh: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJdD7y3aLq454yWBdwLWbieU1ebz9/cu7/QEXn9OIeZJ".into(),
+        }
+    }
+
+    #[tokio::test]
+    async fn an_unavailable_home_never_uses_a_projects_host_keys() {
+        const TEST: &str = "transport::tests::an_unavailable_home_never_uses_a_projects_host_keys";
+        for value in [None, Some(""), Some("relative")] {
+            let mut folder = None;
+            if olo_kit::lint::own_program_with(TEST, |child| {
+                let dir = folder.insert(crate::test_dir::TestDir::new("no-ssh-home"));
+                child.env_clear().current_dir(&**dir).env("TMPDIR", &**dir);
+                if let Some(home) = value {
+                    child.env("HOME", home);
+                }
+            })
+            .is_some()
+            {
+                continue;
+            }
+            let key = test_host_key();
+            let home = std::env::var_os("HOME").unwrap_or_default();
+            assert!(home.is_empty() || home == "relative");
+            let path = std::env::current_dir().unwrap().join(home).join(".ssh/known_hosts");
+            assert!(crate::test_dir::is_a_tests(&path));
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, format!("{} {}\n", key.host, key.openssh)).unwrap();
+            let identity = russh::keys::PublicKey::from_openssh(&key.openssh).unwrap().into();
+            let mut handler =
+                SshClientHandler { host: key.host.clone(), port: key.port, unverified: Default::default(), round_trip: None, came: (std::time::Instant::now(), 0), accept_fingerprint: None };
+            assert!(!russh::client::Handler::check_server_key(&mut handler, &identity).await.unwrap());
+            assert!(matches!(handler.unverified.lock().unwrap().take(), Some(Unverified::Unreadable(_))));
+            std::fs::remove_file(&path).unwrap();
+            assert!(key.trust().is_err());
+            assert!(!path.exists());
+            return;
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_unsaved_host_key_is_not_reported_as_remembered() {
+        const TEST: &str = "transport::tests::an_unsaved_host_key_is_not_reported_as_remembered";
+        let mut folder = None;
+        if olo_kit::lint::own_program_with(TEST, |child| {
+            let dir = folder.insert(crate::test_dir::TestDir::new("ssh-full"));
+            child.env_clear().current_dir(&**dir).env("HOME", &**dir).env("TMPDIR", &**dir);
+        })
+        .is_some()
+        {
+            return;
+        }
+        let file = std::env::current_dir().unwrap().join("known_hosts");
+        assert!(crate::test_dir::is_a_tests(&file));
+        std::fs::write(&file, "").unwrap();
+        // SAFETY: this child runs this one test. Opening the file succeeds,
+        // but flushing the buffered key fails with EFBIG.
+        unsafe {
+            assert_ne!(libc::signal(libc::SIGXFSZ, libc::SIG_IGN), libc::SIG_ERR);
+            assert_eq!(libc::setrlimit(libc::RLIMIT_FSIZE, &libc::rlimit { rlim_cur: 0, rlim_max: 0 }), 0);
+        }
+        assert!(test_host_key().trust_in(&file).is_err());
+        assert_eq!(std::fs::metadata(file).unwrap().len(), 0);
+    }
+
     #[tokio::test]
     async fn revoked_or_unreadable_host_keys_need_no_trust_decision() {
         use russh::keys::{
@@ -4531,19 +4947,18 @@ mod tests {
             ssh_key::{certificate, private::Ed25519Keypair},
         };
 
-        const CHILD_HOME: &str = "OLO_ARMADA_TEST_KNOWN_HOSTS_HOME";
-        let Some(home) = std::env::var_os(CHILD_HOME).map(PathBuf::from) else {
-            let home = crate::test_dir::TestDir::new("host-policy");
-            let status = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", "transport::tests::revoked_or_unreadable_host_keys_need_no_trust_decision", "--nocapture"])
-                .env(CHILD_HOME, &*home)
-                .env("HOME", &*home)
-                .status()
-                .unwrap();
-            assert!(status.success(), "Armada's isolated known_hosts check failed");
+        const TEST: &str = "transport::tests::revoked_or_unreadable_host_keys_need_no_trust_decision";
+        let mut folder = None;
+        if olo_kit::lint::own_program_with(TEST, |child| {
+            let home = folder.insert(crate::test_dir::TestDir::new("host-policy"));
+            child.env_clear().current_dir(&**home).env("HOME", &**home).env("TMPDIR", &**home);
+        })
+        .is_some()
+        {
             return;
-        };
-        let path = known_hosts_file();
+        }
+        let home = std::env::current_dir().unwrap();
+        let path = known_hosts_file().unwrap();
         assert_eq!(path, home.join(".ssh/known_hosts"));
         std::fs::create_dir(path.parent().unwrap()).unwrap();
         let host = "ssh.example";
@@ -4557,12 +4972,22 @@ mod tests {
         let mut handler = SshClientHandler { host: host.into(), port: 22, unverified: Default::default(), round_trip: None, came: (std::time::Instant::now(), 0), accept_fingerprint: None };
         let leaf = leaf.public_key().to_openssh().unwrap();
         let signer = signer.public_key().to_openssh().unwrap();
+        assert!(!russh::client::Handler::check_server_key(&mut handler, &cert).await.unwrap());
+        let Some(Unverified::Unknown(offer)) = handler.unverified.lock().unwrap().take() else { panic!("no trust question") };
+        let answer = HostKey::in_error(&offer.to_error()).unwrap();
+        let revoked = format!("@revoked {host} {signer}\n");
+        std::fs::write(&path, &revoked).unwrap();
+        answer.trust().unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), revoked, "Trust saved a host after its signer was revoked");
+        std::fs::write(&path, "").unwrap();
+        answer.trust().unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap().trim(), format!("{host} {leaf}"));
         for (records, identity, line) in [(format!("@revoked {host} {leaf}\n"), &raw, 1), (format!("{host} {leaf}\n@revoked {host} {signer}\n"), &cert, 2)] {
             std::fs::write(&path, records).unwrap();
             assert!(!russh::client::Handler::check_server_key(&mut handler, identity).await.unwrap());
             let why = handler.unverified.lock().unwrap().take();
             let fingerprint = identity.public_key().fingerprint(HashAlg::Sha256).to_string();
-            assert!(matches!(why, Some(Unverified::Revoked(ref fp, at)) if *fp == fingerprint && at == line), "{why:?}");
+            assert!(matches!(why, Some(Unverified::Revoked(ref fp, at, ref file)) if *fp == fingerprint && at == line && file == &path), "{why:?}");
         }
         std::fs::remove_file(&path).unwrap();
         std::os::unix::fs::symlink("known_hosts", &path).unwrap();
@@ -4762,7 +5187,7 @@ mod tests {
         let listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
         let user = UserIdentity { handle: "sam".into(), email: String::new(), display_name: "Sam".into(), auth_level: AuthLevel::LocalPeer { uid: 0 } };
         let conn = ArmadaConn::LocalUnix { sock_path: sock, user, next_id: Default::default(), wait: ANSWER_WAIT };
-        let (write, read) = conn.open_presence(Some(9), quick::VERSION).unwrap();
+        let (write, read) = conn.open_presence(Some(9), quick::VERSION, None).unwrap();
         let (mut daemon, _) = listener.accept().unwrap();
         daemon.set_read_timeout(Some(Duration::from_secs(75))).unwrap();
         read.set_read_timeout(Some(Duration::from_secs(75))).unwrap();
@@ -4786,6 +5211,40 @@ mod tests {
         drop(out);
         say_places(write, &rx);
         assert!(matches!(serde_json::from_str(&lines.next().unwrap().unwrap()), Ok(PresenceSays::Place { .. })));
+    }
+
+    #[test]
+    fn oversized_places_keep_the_presence_channel_and_visit_order() {
+        use olo_armada_proto::presence::{Place, PlaceTab, PresenceSays, SAYS_LINE_MOST};
+        let (out, rx) = PresenceOut::heard();
+        let (writer, reader) = std::os::unix::net::UnixStream::pair().unwrap();
+        reader.set_read_timeout(Some(Duration::from_secs(75))).unwrap();
+        let here = Place { tree_id: Some("𐐀".repeat(40)), agent: Some("ana".into()), tab: Some(PlaceTab::Agent), ..Default::default() };
+        let long = Place { tree_id: Some("site".repeat(SAYS_LINE_MOST)), ..here.clone() };
+        let showing = olo_armada_proto::quick::Showing { view_seq: 4, question_id: "one".into(), pty_id: "term".into() };
+        out.say(long.clone());
+        out.visit(1, long, 1, Some(showing.clone()));
+        out.visit(1, here.clone(), 2, Some(olo_armada_proto::quick::Showing { question_id: "\\".repeat(SAYS_LINE_MOST / 2), ..showing.clone() }));
+        out.visit(1, here.clone(), 3, Some(showing.clone()));
+        drop(out);
+        say_places(writer, &rx);
+        let lines: Vec<_> = BufReader::new(reader)
+            .lines()
+            .map(|line| {
+                let line = line.unwrap();
+                assert!(line.len() < SAYS_LINE_MOST, "the daemon closes the channel at {} bytes including the newline", line.len() + 1);
+                serde_json::from_str::<PresenceSays>(&line).unwrap()
+            })
+            .collect();
+        assert_eq!(
+            lines,
+            [
+                PresenceSays::Place { place: Place::default() },
+                PresenceSays::Viewing { place: Place::default(), visit: 1, showing: None },
+                PresenceSays::Viewing { place: here.clone(), visit: 2, showing: None },
+                PresenceSays::Viewing { place: here, visit: 3, showing: Some(showing) },
+            ]
+        );
     }
 
     #[test]
@@ -4893,6 +5352,16 @@ mod tests {
         let mut more = String::new();
         let read = said.read_line(&mut more).map_err(|e| e.kind());
         assert_eq!(read, Ok(0), "an older daemon's push stream let go wasn't ended: {more:?}");
+    }
+
+    #[test]
+    fn a_command_too_large_after_quoting_opens_no_ssh_channel() {
+        let host = test_rpc::MockRpcController::new();
+        let conn = test_rpc::ssh_conn(host.clone());
+        let ArmadaConn::RemoteSshStdio { rt, ssh, .. } = &*conn else { unreachable!() };
+        let command = "x".repeat(LINE_MOST);
+        assert!(rt.block_on(ssh_exec(ssh, "A command", &command, LinePath::Account, None, Duration::from_secs(5), |_| {})).is_err());
+        assert!(host.sessions.lock().unwrap().is_empty(), "the host received a channel for a command the app refused");
     }
 
     /// Carrying a line to a host ([`by_sh`]) changes which shell reads it, and nothing else
@@ -5174,6 +5643,7 @@ pub(crate) mod test_rpc {
         pub(crate) channels_closed: AtomicUsize,
         pub(crate) channel_eofs: AtomicUsize,
         starve_windows: AtomicBool,
+        ssh_received: AtomicUsize,
         upload_delay: std::sync::OnceLock<Duration>,
         pub(crate) sessions: std::sync::Mutex<Vec<MockSession>>,
         refusal: std::sync::Mutex<Option<&'static str>>,
@@ -5538,6 +6008,7 @@ pub(crate) mod test_rpc {
 
             async fn data(&mut self, channel: russh::ChannelId, data: &[u8], session: &mut russh::server::Session) -> Result<(), Self::Error> {
                 let Some(ch) = self.channels.get_mut(&channel) else { return Ok(()) };
+                self.ctrl.ssh_received.fetch_add(data.len(), Ordering::SeqCst);
                 ch.buf.push_str(&String::from_utf8_lossy(data));
                 if let Some(delay) = self.ctrl.upload_delay.get() {
                     // SSH can split one 32 KiB write across several packets.
@@ -5828,6 +6299,14 @@ pub(crate) mod test_rpc {
         F: Fn(quinn::SendStream, quinn::RecvStream) -> Fut + Send + Sync + 'static,
         Fut: std::future::Future<Output = ()> + Send + 'static,
     {
+        quic_files_peer(stream_rwnd, None, on_stream)
+    }
+
+    fn quic_files_peer<F, Fut>(stream_rwnd: Option<u32>, no_streams: Option<std::sync::mpsc::Sender<quinn::Connection>>, on_stream: F) -> Arc<ArmadaConn>
+    where
+        F: Fn(quinn::SendStream, quinn::RecvStream) -> Fut + Send + Sync + 'static,
+        Fut: std::future::Future<Output = ()> + Send + 'static,
+    {
         let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
         let on_stream = Arc::new(on_stream);
         let (quic, ssh, token) = rt.block_on(async move {
@@ -5881,7 +6360,11 @@ pub(crate) mod test_rpc {
             srv_tls.alpn_protocols = vec![QUIC_ALPN.to_vec()];
             let srv_crypto = olo_pqc::quic::server(srv_tls).unwrap();
             let mut srv_cfg = quinn::ServerConfig::with_crypto(Arc::new(srv_crypto));
-            if let Some(rwnd) = stream_rwnd {
+            if no_streams.is_some() {
+                let mut transport = quinn::TransportConfig::default();
+                transport.max_concurrent_bidi_streams(0u32.into());
+                srv_cfg.transport_config(Arc::new(transport));
+            } else if let Some(rwnd) = stream_rwnd {
                 let mut transport = quinn::TransportConfig::default();
                 transport.stream_receive_window(rwnd.into());
                 srv_cfg.transport_config(Arc::new(transport));
@@ -5893,8 +6376,12 @@ pub(crate) mod test_rpc {
             tokio::spawn(async move {
                 while let Some(incoming) = srv_ep.accept().await {
                     let on_stream = on_stream.clone();
+                    let no_streams = no_streams.clone();
                     tokio::spawn(async move {
                         let Ok(conn) = incoming.await else { return };
+                        if let Some(connected) = no_streams {
+                            let _ = connected.send(conn.clone());
+                        }
                         while let Ok((send, recv)) = conn.accept_bi().await {
                             let on_stream = on_stream.clone();
                             tokio::spawn(async move {
@@ -5920,6 +6407,108 @@ pub(crate) mod test_rpc {
             (quic, Arc::new(ssh), token)
         });
         Arc::new(ArmadaConn::RemoteQuic { rt: Arc::new(rt), conn: quic, ssh, token, user: dana_user(), next_id: Arc::default(), older: false })
+    }
+
+    /// A bridge from before separate terminal output ignores the offer.
+    /// Only a positive answer permits the companion, once for this channel.
+    #[test]
+    fn a_quic_terminal_offer_keeps_legacy_pushes_and_prioritizes_the_roster() {
+        use tokio::io::AsyncBufReadExt as _;
+        const WAIT: Duration = Duration::from_secs(15);
+        for separate in [false, true] {
+            let (offered, offer) = std::sync::mpsc::channel();
+            let (release, paused) = std::sync::mpsc::channel();
+            let (ready, sent) = tokio::sync::watch::channel(false);
+            let conn = quic_files_conn(move |mut send, recv| {
+                let (offered, release, ready, mut sent) = (offered.clone(), release.clone(), ready.clone(), sent.clone());
+                async move {
+                    let mut from = tokio::io::BufReader::new(recv).lines();
+                    let header = from.next_line().await.unwrap().expect("authentication line");
+                    let mut words = header.split_whitespace().skip(2);
+                    let primary = words.next() == Some("PRESENT");
+                    if primary {
+                        let _ = offered.send(words.next() == Some("PTY_OUT_1"));
+                        let _ = from.next_line().await.unwrap().expect("presentation");
+                        if separate {
+                            send.write_all(b"+").await.unwrap();
+                        }
+                        let present = ServerPush::Present { conn: 73 }.to_json_line(true).unwrap();
+                        send.write_all(format!("{present}\n").as_bytes()).await.unwrap();
+                    }
+                    if !primary || !separate {
+                        if !primary {
+                            assert!(separate && header.ends_with(" PTY_OUT_1 0"));
+                        }
+                        for n in 1..=8 {
+                            let push = ServerPush::PtyOutput { tree_id: "t".into(), handle: "shell".into(), bytes: vec![b'X'; 60 << 10], pty_id: Some("session".into()), seq: Some(n) };
+                            send.write_all(format!("{}\n", push.to_json_line(true).unwrap()).as_bytes()).await.unwrap();
+                        }
+                        if !primary {
+                            send.finish().unwrap();
+                            let _ = tokio::time::timeout(WAIT, send.stopped()).await.unwrap();
+                            ready.send_replace(true);
+                            return;
+                        }
+                    } else {
+                        tokio::time::timeout(WAIT, sent.wait_for(|v| *v)).await.unwrap().unwrap();
+                    }
+                    let roster = ServerPush::PresenceUpdated(Vec::new()).to_json_line(true).unwrap();
+                    send.write_all(format!("{roster}\n").as_bytes()).await.unwrap();
+                    send.finish().unwrap();
+                    let _ = tokio::time::timeout(WAIT, send.stopped()).await.unwrap();
+                    let _ = release.send(());
+                }
+            });
+            let (tx, events) = std::sync::mpsc::channel();
+            let _out = conn
+                .spawn_presence(
+                    None,
+                    move |push| {
+                        if matches!(push, ServerPush::Present { .. }) {
+                            paused.recv_timeout(WAIT).expect("the host could not deliver the roster while the viewer was paused");
+                        }
+                        let _ = tx.send(push);
+                    },
+                    || {},
+                )
+                .unwrap();
+            assert!(offer.recv_timeout(WAIT).unwrap(), "no separate terminal offer");
+            assert!(matches!(events.recv_timeout(WAIT), Ok(ServerPush::Present { conn: 73 })));
+            let mut ahead = 0;
+            loop {
+                match events.recv_timeout(WAIT).expect("viewer lost the roster") {
+                    ServerPush::PresenceUpdated(_) => break,
+                    ServerPush::PtyOutput { seq, .. } => {
+                        ahead += 1;
+                        assert_eq!(seq, Some(ahead));
+                    }
+                    _ => panic!("unexpected push"),
+                }
+            }
+            if separate {
+                assert!(ahead <= 4, "the roster was behind {ahead} terminal lines");
+            } else {
+                assert_eq!(ahead, 8, "legacy output was truncated");
+            }
+        }
+    }
+
+    #[test]
+    fn dropping_a_download_releases_quic_even_before_the_host_allows_a_stream() {
+        use olo_armada_proto::files::FileAsk;
+        let (connected, received) = std::sync::mpsc::channel();
+        let conn = quic_files_peer(None, Some(connected), |_, _| async {});
+        let peer = received.recv_timeout(Duration::from_secs(10)).unwrap();
+        let ArmadaConn::RemoteQuic { rt, .. } = &*conn else { unreachable!() };
+        let runtime = rt.clone();
+        let download = conn.open_files(FileAsk::HomeGet { path: "notes".into() }).unwrap();
+        let attachment = conn.open_files(FileAsk::Get { tree_id: "t".into(), item_id: "a".into() }).unwrap();
+        drop(conn);
+        assert!(peer.close_reason().is_none());
+        drop((download, attachment));
+        runtime.block_on(async {
+            tokio::time::timeout(Duration::from_secs(3), peer.closed()).await.expect("abandoned downloads retained the connection while waiting for credit");
+        });
     }
 
     #[test]
@@ -5981,6 +6570,32 @@ pub(crate) mod test_rpc {
     }
 
     #[test]
+    fn ssh_setup_reports_the_full_upload_budget_when_it_runs_out() {
+        let host = MockRpcController::new();
+        let conn = ssh_conn(host.clone());
+        let ArmadaConn::RemoteSshStdio { rt, ssh, .. } = &*conn else { unreachable!() };
+        host.set_keep_commands_open(true);
+        let (open, held) = tokio::sync::oneshot::channel();
+        *host.hold_open.lock().unwrap() = Some(held);
+        let input = vec![b'x'; 32 * 1024];
+        rt.block_on(async {
+            // Opening consumes more than the one extra second granted
+            // for these bytes. The upload completes, and the command
+            // remains open until the total four seconds run out.
+            let upload = ssh_exec_to_end(ssh, "upload", "cat", LinePath::SystemFirst, Some(&input), Duration::from_secs(3), |_| {});
+            let release = async {
+                tokio::time::sleep(Duration::from_millis(1500)).await;
+                open.send(()).unwrap();
+            };
+            let both = async { tokio::join!(upload, release) };
+            let (answer, ()) = tokio::time::timeout(ANSWER_WAIT, both).await.expect("the SSH command never finished");
+            assert_eq!(host.ssh_received.load(std::sync::atomic::Ordering::SeqCst), input.len());
+            let error = answer.unwrap_err();
+            assert!(unanswered(&error) && (error.contains("4 s") || error.contains("4s")), "reported the idle wait after using the full allowance: {error}");
+        });
+    }
+
+    #[test]
     fn ssh_setup_can_outlast_the_reply_timeout_while_uploading() {
         let host = MockRpcController::new();
         // Two 32 KiB writes fill the window. The host grants credit as it
@@ -5994,6 +6609,28 @@ pub(crate) mod test_rpc {
             let result = tokio::time::timeout(ANSWER_WAIT, upload).await.expect("the host never answered").unwrap();
             assert_eq!((result.exit_code, result.stdout), (0, input.len().to_string()));
         });
+    }
+
+    #[test]
+    fn dropping_an_ssh_stream_interrupts_a_stalled_header_or_upload() {
+        use std::io::Write as _;
+        for header in [true, false] {
+            let host = MockRpcController::new();
+            host.set_starve_windows(true);
+            host.upload_delay.set(Duration::ZERO).unwrap();
+            let conn = ssh_conn(host.clone());
+            let ArmadaConn::RemoteSshStdio { rt, ssh, .. } = &*conn else { unreachable!() };
+            let data = vec![b'x'; 1 << 20];
+            let first = if header { data.clone() } else { Vec::new() };
+            let mut app = ssh_stream(rt, ssh, "A file", "true".into(), first, false).unwrap();
+            if !header {
+                app.set_write_timeout(Some(Duration::from_millis(500))).unwrap();
+                let _ = app.write_all(&data);
+            }
+            host.wait_until("the SSH window to fill", Duration::from_secs(5), |h| h.ssh_received.load(Ordering::SeqCst) >= 64 * 1024);
+            drop(app);
+            host.wait_until("the stalled channel to close", Duration::from_secs(3), |h| h.sessions.lock().unwrap()[0].closed);
+        }
     }
 
     #[test]
@@ -6508,7 +7145,7 @@ pub(crate) mod test_rpc {
             }
         });
 
-        let mut stream = conn.open_login("tk-1".into(), olo_armada_proto::CliKind::Claude).unwrap();
+        let mut stream = conn.open_login("tk-1".into(), olo_armada_proto::CliKind::Claude, None).unwrap();
         hdr_seen_rx.recv_timeout(HANG).expect("ACCOUNT_LOGIN header reached QUIC server");
         Kind::Start.send(&mut stream, &[]).unwrap();
         Kind::Input.send(&mut stream, &vec![b'x'; 1024]).unwrap();
@@ -6569,7 +7206,7 @@ pub(crate) mod test_rpc {
             }
         });
 
-        let mut reader = conn.open_login("tk-1".into(), olo_armada_proto::CliKind::Claude).unwrap();
+        let mut reader = conn.open_login("tk-1".into(), olo_armada_proto::CliKind::Claude, None).unwrap();
         // Keep the local write half open, as keys_channel, file_manager, and presence do.
         let _keep_writer_open = reader.try_clone().unwrap();
         reader.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
@@ -6641,7 +7278,7 @@ pub(crate) mod test_rpc {
         let _ = srv.join();
         assert!(req_read.load(Ordering::SeqCst), "mock server must have received and parsed the client RPC request");
         let err = res.expect_err("slow-drip peer must time out under 120 ms deadline");
-        assert!(err.contains("didn't answer"), "expected deadline timeout error, got: {err}");
+        assert!(err.contains("didn’t answer"), "expected deadline timeout error, got: {err}");
         assert!(elapsed >= Duration::from_millis(100) && elapsed < Duration::from_millis(320), "LocalUnix call_within must enforce one absolute 120 ms deadline, elapsed={elapsed:?}");
     }
 }

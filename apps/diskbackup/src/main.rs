@@ -55,6 +55,10 @@
 mod app;
 mod drive_setup;
 #[cfg(test)]
+#[path = "../../../tools/dev/test_language.rs"]
+mod test_language;
+
+#[cfg(test)]
 mod lint;
 mod restore;
 mod service;
@@ -263,9 +267,15 @@ fn open() -> Result<(Settings, Repo), String> {
 }
 
 pub(crate) fn set_up_folder(path: &str) -> Result<(), String> {
+    use std::os::unix::fs::OpenOptionsExt;
+
     let dir = PathBuf::from(path);
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let dir = dir.canonicalize().map_err(|e| e.to_string())?;
+    // Lock the folder itself. Two paths can name the same backup and
+    // on the first setup there's no config file to lock yet.
+    let folder = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW).open(&dir).map_err(|e| e.to_string())?;
+    target::lock_setup(&folder)?;
     let limits = target::Limits::new();
     let t = Target::Folder { path: dir.display().to_string() };
     let store = target::store(&t, &limits)?;
@@ -306,25 +316,37 @@ pub(crate) fn set_up_drive(client: olo_diskbackup::oauth::Client, signed: olo_di
 /// else one made with it (or a new key); the key kept in the keyring, the
 /// settings saying `t`, backing up on.
 fn set_up(t: Target, store: std::sync::Arc<dyn olo_diskbackup::Store>, said: &str) -> Result<(), String> {
-    // A backup there already: the keyring's key must open it.
-    let key = match Repo::open(store.clone(), target::key().unwrap_or_else(|_| Key::generate()), None) {
-        Ok(r) => r.key().clone(),
+    let before = target::setup_key()?;
+    let key = before.clone().unwrap_or_else(Key::generate);
+    match Repo::open(store.clone(), key.clone(), None) {
+        Ok(_) => {}
         Err(olo_diskbackup::Error::NoRepository) => {
-            let key = target::key().unwrap_or_else(|_| Key::generate());
-            Repo::init(store, key.clone(), Some(target::cache())).map_err(|e| e.to_string())?;
-            key
+            // Publish a configuration only after we can read its key back.
+            if before.is_none() {
+                target::keep_key(&key, None)?;
+            }
+            Repo::init(store, key, Some(target::cache())).map_err(|e| e.to_string())?;
         }
         // Another computer's (or this one's, set up again): its key from
         // Passwords, which keeps every one DiskBackup made.
         Err(olo_diskbackup::Error::WrongKey) => {
-            let keys = target::keys_in_passwords().map_err(|e| format!("there's a backup in {said} already: its key is needed, and Passwords couldn't give it ({e})"))?;
-            keys.into_iter()
-                .find_map(|k| Repo::open(store.clone(), k, None).ok().map(|r| r.key().clone()))
-                .ok_or_else(|| format!("there's a backup in {said} already, and none of the keys in Passwords (“{}”) opens it", target::KEY_TITLE))?
+            let keys = target::keys_in_passwords().map_err(|e| olo_kit::tr!("DiskBackup couldn’t open “config” in {}. Passwords couldn’t provide a key ({}).", said, e))?;
+            let mut found = None;
+            for candidate in keys {
+                match Repo::open(store.clone(), candidate, None) {
+                    Ok(repo) => {
+                        found = Some(repo.key().clone());
+                        break;
+                    }
+                    Err(olo_diskbackup::Error::WrongKey) => {}
+                    Err(e) => return Err(e.to_string()),
+                }
+            }
+            let recovered = found.ok_or_else(|| olo_kit::tr!("None of the keys in Passwords could open “config” in {}.", said))?;
+            target::keep_key(&recovered, before.as_ref())?;
         }
-        Err(e) => return Err(e.to_string()),
-    };
-    target::keep_key(&key)?;
+        Err(e) => return Err(olo_kit::words::of_said(&e.to_string())),
+    }
     let mut s = Settings::load();
     s.target = t;
     s.enabled = true;
@@ -495,14 +517,39 @@ fn snapshots() -> Result<(), String> {
 fn restore_cli(snap: &str, path: &str, to: Option<&String>) -> Result<(), String> {
     let (_, repo) = open()?;
     let all = repo.snapshots().map_err(|e| e.to_string())?;
-    let found = if snap == "latest" { all.last() } else { all.iter().find(|(id, _)| id.hex().starts_with(snap)) };
+    let found = if snap == "latest" {
+        all.last()
+    } else {
+        let mut matches = all.iter().filter(|(id, _)| id.hex().starts_with(snap));
+        let first = matches.next();
+        if matches.next().is_some() {
+            return Err(format!("{snap} is the start of more than one backup's id"));
+        }
+        first
+    };
     let (_, s) = found.ok_or_else(|| format!("no snapshot {snap}"))?;
-    let path = target::expand(path).canonicalize().unwrap_or_else(|_| target::expand(path));
-    let to = to.map(|t| target::expand(t)).unwrap_or_else(|| path.clone());
+    // The snapshot names the entry itself. Its live name may be missing
+    // or point somewhere else. Resolve .. in the snapshot's path.
+    let absolute = std::path::absolute(target::expand(path)).map_err(|e| e.to_string())?;
+    let mut path = PathBuf::new();
+    for part in absolute.components() {
+        if part == std::path::Component::ParentDir {
+            path.pop();
+        } else {
+            path.push(part.as_os_str());
+        }
+    }
+    let picked = to.is_some();
+    let mut to = to.map(|t| target::expand(t)).unwrap_or_else(|| path.clone());
+    if picked && to.file_name().is_none() {
+        to = to.canonicalize().map_err(|e| e.to_string())?;
+    }
     let (cancel, progress) = (AtomicBool::new(false), Progress::default());
     let said = std::sync::Once::new();
     let _lock = target::lock_to_read(&repo, &cancel, |why| said.call_once(|| eprintln!("Waiting: {why}…"))).map_err(|e| e.to_string())?;
-    olo_diskbackup::restore(&repo, &s.tree, &path, &to, &cancel, &progress).map_err(|e| e.to_string())?;
+    let replace = olo_diskbackup::restore::RestoreMode::Replace;
+    let result = if picked { replace.restore_to(&repo, &s.tree, &path, &mut to, &cancel, &progress) } else { replace.restore(&repo, &s.tree, &path, &mut to, &cancel, &progress) };
+    result.map_err(|e| e.to_string())?;
     println!("Put back {} as {} ({} files).", path.display(), to.display(), progress.files.load(std::sync::atomic::Ordering::Relaxed));
     Ok(())
 }

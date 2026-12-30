@@ -1,4 +1,4 @@
-//! Browser reads its memory limits at startup. Other choices apply to
+//! Browser reads its engine and memory limits at startup. Other choices apply to
 //! open windows. A block here also ends an existing grant.
 
 use crate::{PanelMsg, PanelView, form::Ui, panel};
@@ -7,10 +7,10 @@ use olo_kit::{
     settings::light_sites,
     style,
     widgets::{Alert, Button, Column, ColumnListView, ListModel, open_alert},
-    words::tr,
+    words::{self, tr},
 };
 use olo_protocol::Settings;
-use olo_protocol::browser::{MemoryLimits, Search, Sleep};
+use olo_protocol::browser::{Engine, MemoryLimits, Search, Sleep};
 use olo_system::session_groups;
 use std::{
     fs::{File, TryLockError},
@@ -195,11 +195,33 @@ impl Page {
     pub fn ui(self, ui: &mut Ui, state: &mut State) {
         let b = ui.s.browser;
         match self {
-            Self::General => ui.bbox("Address Bar", |ui| {
-                ui.choose("browser-provider", &Search::ALL.map(|p| (p, p.name())), &b.search, |f| f.label("Search provider"), |s, p| s.browser.search = p);
-                ui.note("Browser sends what you type to this provider only when you choose Search.");
-                ui.check_wrapped("Suggest tabs, bookmarks and history as I type", b.local_suggestions, |s, on| s.browser.local_suggestions = on);
-            }),
+            Self::General => {
+                // Keep the two fields in line and leave room for the open menu's check mark.
+                let divider = crate::form::divider_for(&["Browser engine", "Search provider"]) + m::SPACING;
+                let engines = Engine::ALL.map(|e| (e, e.name()));
+                let providers = Search::ALL.map(|p| (p, p.name()));
+                ui.bbox("Web Pages", |ui| {
+                    ui.choose(
+                        "browser-engine",
+                        &engines,
+                        &b.engine.unwrap_or_default(),
+                        |f| f.label("Browser engine").divider(divider).room_for(providers.map(|(_, name)| words::of(name))),
+                        |s, engine| s.browser.engine = Some(engine),
+                    );
+                    ui.note("Quit and reopen Browser to switch engines. Each engine keeps its own cookies and site data.");
+                });
+                ui.bbox("Address Bar", |ui| {
+                    ui.choose(
+                        "browser-provider",
+                        &providers,
+                        &b.search,
+                        |f| f.label("Search provider").divider(divider).room_for(engines.map(|(_, name)| words::of(name))),
+                        |s, p| s.browser.search = p,
+                    );
+                    ui.note("Press Enter to search with this provider. Browser keeps your typing private until you search.");
+                    ui.check_wrapped("Suggest tabs, bookmarks and history as I type", b.local_suggestions, |s, on| s.browser.local_suggestions = on);
+                });
+            }
             Self::Appearance => ui.bbox("Dark Pages", |ui| {
                 ui.check_wrapped("Darken light pages when the desktop is dark", b.auto_dark.unwrap_or(true), |s, on| s.browser.auto_dark = Some(on));
                 ui.note("Pages with their own dark version use it. Browser darkens the others and leaves photos and video as they are.");
@@ -235,7 +257,7 @@ impl Page {
                 ui.note("Clearing a block lets sites ask for permission. To change one site’s access, open Site Permissions in Browser.");
             }),
             Self::Downloads => ui.bbox("Downloads", |ui| {
-                ui.note("Browser asks where to save each file. The file panel starts in your Downloads folder.");
+                ui.note("Browser saves downloads in your Downloads folder.");
                 ui.check_wrapped("Show Downloads when a transfer starts", b.show_downloads, |s, on| s.browser.show_downloads = on);
                 ui.check_wrapped("Notify me when a download finishes", b.download_notifications, |s, on| s.browser.download_notifications = on);
             }),
@@ -247,6 +269,10 @@ impl Page {
         let old = from.browser;
         match self {
             Self::General => {
+                // Older servers omit the engine. Sending None would keep the current choice.
+                if b.engine != old.engine {
+                    b.engine = Some(old.engine.unwrap_or_default());
+                }
                 b.search = old.search;
                 b.local_suggestions = old.local_suggestions;
             }
@@ -267,5 +293,28 @@ impl Page {
                 b.download_notifications = old.download_notifications;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn general_resets_the_engine_without_changing_site_permissions() {
+        let defaults = Settings::default();
+        let mut opened = defaults.clone();
+        opened.browser.engine = Some(Engine::Chromium);
+        let mut settings = opened.clone();
+        settings.browser.blocks.camera = true;
+        let page = panel::Page::Browser(Page::General);
+        page.reset(&mut settings, &defaults, true);
+        assert_eq!(settings.browser.engine, Some(Engine::Ask));
+        page.reset(&mut settings, &opened, false);
+        assert_eq!(settings.browser.engine, Some(Engine::Chromium));
+        opened.browser.engine = None;
+        page.reset(&mut settings, &opened, false);
+        assert_eq!(settings.browser.engine, Some(Engine::Ask));
+        assert!(settings.browser.blocks.camera);
     }
 }

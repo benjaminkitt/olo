@@ -1,5 +1,12 @@
 //! The gateway against a fake provider: never a real account or service.
 
+#[path = "../../../tools/dev/test_child.rs"]
+mod test_child;
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+#[path = "../../../tools/dev/test_invocation.rs"]
+mod test_invocation;
+
 use olo_sync::Mutex;
 use std::{net::SocketAddr, sync::Arc};
 
@@ -1011,6 +1018,144 @@ async fn ask_claude(addr: SocketAddr) -> (u16, String) {
     (r.status().as_u16(), who)
 }
 
+/// Hold the renewal while the selected account changes. For an ordinary
+/// turn the sign-in expires before the first send. For a paid turn it is
+/// refused at the first send and renewed before the retry.
+async fn change_during_renewal(paid: bool, change: impl FnOnce(&Shared)) -> ((u16, String), Vec<String>) {
+    use tokio::sync::Notify;
+    let renewing = Arc::new(Notify::new());
+    let proceed = Arc::new(Notify::new());
+    let sends = Arc::new(Mutex::new(Vec::new()));
+    let fake = Router::new()
+        .route(
+            "/oauth",
+            post({
+                let (renewing, proceed) = (renewing.clone(), proceed.clone());
+                move || {
+                    let (renewing, proceed) = (renewing.clone(), proceed.clone());
+                    async move {
+                        renewing.notify_one();
+                        proceed.notified().await;
+                        axum::Json(json!({"access_token": "renewed", "refresh_token": "next", "expires_in": 3600}))
+                    }
+                }
+            }),
+        )
+        .route(
+            "/v1/messages",
+            post({
+                let sends = sends.clone();
+                move |h: HeaderMap| {
+                    let token = token(&h);
+                    let status = if token == "a" { StatusCode::UNAUTHORIZED } else { StatusCode::OK };
+                    sends.lock().unwrap().push(token);
+                    async move { (status, axum::Json(json!({}))) }
+                }
+            }),
+        );
+    let (shared, addr, _) = out_of_quota(&["a", "b"], &[], fake).await;
+    {
+        let mut p = shared.pool.lock().unwrap();
+        let mut sign_in = cred("a");
+        if paid {
+            p.saved.accounts[0].now_paid("opus", false, now() + 3600, "five_hour");
+        } else {
+            sign_in.expires_at = Some(now() - 1);
+            for a in &mut p.saved.accounts {
+                a.windows[0].used = 10.0;
+            }
+        }
+        p.saved.credentials.insert("a".into(), sign_in);
+    }
+    let answer = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        let request = ask_claude(addr);
+        tokio::pin!(request);
+        tokio::select! {
+            _ = renewing.notified() => {}
+            result = &mut request => panic!("request ended before renewal: {result:?}"),
+        }
+        change(&shared);
+        proceed.notify_one();
+        request.await
+    })
+    .await
+    .expect("the held renewal did not finish");
+    let sent = sends.lock().unwrap().clone();
+    (answer, sent)
+}
+
+#[ignore = "private Token Manager sockets and fake provider"]
+#[tokio::test(flavor = "multi_thread")]
+async fn dispatch_after_renewal_skips_a_new_refusal_and_a_paused_account() {
+    let chosen = ((200, "b".to_owned()), vec!["b".to_owned()]);
+    assert_eq!(change_during_renewal(false, |s| s.pool.lock().unwrap().saved.accounts[0].refuse_model("opus", now() + 3600)).await, chosen);
+    assert_eq!(change_during_renewal(false, |s| s.set_enabled("a", false).unwrap()).await, chosen);
+    let other = change_during_renewal(false, |s| s.pool.lock().unwrap().saved.accounts[0].refuse_model("sonnet", now() + 3600)).await;
+    assert_eq!(other, ((200, "a".into()), vec!["renewed".to_owned()]));
+}
+
+#[ignore = "private Token Manager sockets and fake provider"]
+#[tokio::test(flavor = "multi_thread")]
+async fn dispatch_after_renewal_obeys_a_new_usage_credit_limit() {
+    let (answer, sent) = change_during_renewal(true, |s| assert!(s.set_never_credits(true))).await;
+    assert_eq!(sent, ["a"], "retried on usage credits after they were disabled");
+    assert_eq!(answer.0, 429);
+    let (answer, sent) = change_during_renewal(true, |s| {
+        let mut p = s.pool.lock().unwrap();
+        let a = &mut p.saved.accounts[0];
+        a.paid = None;
+        a.windows[0].used = 10.0;
+    })
+    .await;
+    assert_eq!(answer, (200, "a".into()), "the usual allowance returned during renewal");
+    assert_eq!(sent, ["a", "renewed"]);
+    let (answer, sent) = change_during_renewal(true, |_| {}).await;
+    assert_eq!(answer, (200, "a".into()));
+    assert_eq!(sent, ["a", "renewed"]);
+}
+
+#[ignore = "private Token Manager sockets and fake provider"]
+#[tokio::test(flavor = "multi_thread")]
+async fn dispatch_after_renewal_spends_a_reset_only_if_it_still_restores_service() {
+    use std::sync::{OnceLock, Weak};
+    for change in ["opus", "pause", "sonnet"] {
+        let pool: Arc<OnceLock<Weak<Shared>>> = Arc::default();
+        let renewing = pool.clone();
+        let state = claims_state();
+        let grants = [("a", "ga")];
+        let answer: Answer = Arc::new(|_, _, _| (200, json!({"result": "reset"})));
+        let fake = claims_fake(state.clone(), grants.to_vec(), Duration::ZERO, answer).route(
+            "/oauth",
+            post(move || {
+                let shared = renewing.get().unwrap().upgrade().unwrap();
+                if change == "pause" {
+                    shared.set_enabled("a", false).unwrap();
+                } else {
+                    shared.pool.lock().unwrap().account_mut("a").unwrap().refuse_model(change, now() + 3600);
+                }
+                async { axum::Json(json!({"access_token": "a", "refresh_token": "next", "expires_in": 3600})) }
+            }),
+        );
+        let (shared, _, _) = out_of_quota(&["a"], &grants, fake).await;
+        pool.set(Arc::downgrade(&shared)).unwrap();
+        let mut expired = cred("a");
+        expired.expires_at = Some(now() - 1);
+        shared.pool.lock().unwrap().saved.credentials.insert("a".into(), expired);
+        let claim = shared.redeem_credit("a", Some("ga"), gateway::Why::Blocked("opus".into()));
+        let result = tokio::time::timeout(Duration::from_secs(10), claim).await.expect("held up claiming after renewal");
+        if change == "sonnet" {
+            result.unwrap();
+            assert_eq!(claimed_grants(&state), ["ga"]);
+        } else {
+            assert!(claimed_grants(&state).is_empty(), "spent the grant after {change}");
+            assert!(matches!(result, Err(gateway::Claimed::NotNow(_))));
+            let saved = shared.snapshot();
+            let a = saved.account("a").unwrap();
+            assert!(a.redeeming.is_none() && a.credits[0].remaining == 1);
+        }
+    }
+}
+
 /// Two requests turned away together, every account out: one reset claimed,
 /// and both served by it (Codex's review: each claimed one, two credits
 /// for what one gave back). Sent to the gateway's own address, each went
@@ -1094,6 +1239,135 @@ async fn an_unclear_claim_is_made_again_before_any_other() {
     assert!(state.made.lock().unwrap().iter().all(|m| m.0 == "org-a"));
 }
 
+/// Signing in again can leave the organization to the next profile read.
+/// If that read fails, the provider may still have spent the first request.
+#[ignore = "live: Token Manager, real processes and sockets"]
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unclear_claim_survives_a_failed_profile_read_after_sign_in() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let state = claims_state();
+    let grants = [("a", "ga")];
+    let answer: Answer = Arc::new(|_, _, n| if n == 1 { (503, json!({"error": "busy"})) } else { (200, json!({"result": "reset"})) });
+    let available = Arc::new(AtomicBool::new(false));
+    let profile = available.clone();
+    let fake = claims_fake(state.clone(), grants.to_vec(), Duration::ZERO, answer).route(
+        "/api/oauth/profile",
+        get(move || {
+            let ready = profile.load(Ordering::SeqCst);
+            async move { if ready { (StatusCode::OK, axum::Json(json!({"organization": {"uuid":"org-a"}}))) } else { (StatusCode::SERVICE_UNAVAILABLE, axum::Json(json!({}))) } }
+        }),
+    );
+    let (s, _, _) = out_of_quota(&["a"], &grants, fake).await;
+    s.pool.lock().unwrap().account_mut("a").unwrap().email = Some("pat@example.invalid".into());
+    assert!(s.redeem("a").await.is_err());
+    let said = gateway::SignedInAs { email: Some("Pat@example.invalid".into()), org: None, plan: None, separate: true };
+    assert!(s.reauth_as("a", cred("again"), said).is_some());
+    assert!(s.redeem("a").await.is_err());
+    assert_eq!(state.made.lock().unwrap().len(), 1);
+    available.store(true, Ordering::SeqCst);
+    s.redeem("a").await.unwrap();
+    let made = state.made.lock().unwrap();
+    assert_eq!(made.len(), 2);
+    assert!(made[0] == made[1], "the retry asked the provider for a second reset");
+}
+
+/// The old credit was visible when the new sign-in began. An action
+/// from that menu must wait for a credit list from the current login.
+#[ignore = "live: Token Manager, real processes and sockets"]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sign_in_without_a_workspace_waits_for_its_own_reset_credits() {
+    for (org, grant) in [("org-b", "gb"), ("org-a", "ga")] {
+        let state = claims_state();
+        let grants = [("a", "ga"), ("next", grant)];
+        let fake = claims_fake(state.clone(), grants.to_vec(), Duration::ZERO, Arc::new(|_, _, _| (200, json!({"result":"reset"}))))
+            .route("/api/oauth/profile", get(move || async move { axum::Json(json!({"organization":{"uuid":org}})) }));
+        let (s, _, _) = out_of_quota(&["a"], &grants, fake).await;
+        s.pool.lock().unwrap().account_mut("a").unwrap().email = Some("pat@example.invalid".into());
+        let said = gateway::SignedInAs { email: Some("pat@example.invalid".into()), org: None, plan: None, separate: true };
+        assert!(s.reauth_as("a", cred("next"), said).is_some());
+        let stale = s.redeem_credit("a", Some("ga"), gateway::Why::Asked).await;
+        assert!(state.made.lock().unwrap().is_empty(), "a prior login's credit was sent before checking the new workspace");
+        assert!(stale.is_err());
+
+        s.sync(Some("a")).await;
+        s.redeem("a").await.unwrap();
+        let made = state.made.lock().unwrap();
+        assert_eq!(made.len(), 1);
+        assert_eq!((made[0].0.as_str(), made[0].1.as_str()), (org, grant));
+    }
+}
+
+/// A profile read after a sign-in can be the first evidence that the
+/// same email address now uses another organization's reset credits.
+#[ignore = "live: Token Manager, real processes and sockets"]
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unanswered_reset_is_never_sent_to_a_different_organization_after_reload() {
+    let state = claims_state();
+    let grants = [("a", "ga")];
+    let fake = claims_fake(state.clone(), grants.to_vec(), Duration::ZERO, Arc::new(|_, _, _| (503, json!({}))))
+        .route("/api/oauth/profile", get(|| async { axum::Json(json!({"organization":{"uuid":"org-b"}})) }));
+    let (s, _, host) = out_of_quota(&["a"], &grants, fake).await;
+    s.pool.lock().unwrap().account_mut("a").unwrap().email = Some("pat@example.invalid".into());
+    assert!(s.redeem("a").await.is_err());
+    let said = gateway::SignedInAs { email: Some("pat@example.invalid".into()), org: None, plan: None, separate: true };
+    assert!(s.reauth_as("a", cred("again"), said).is_some());
+    let dir = test_dir::new("pool-pending-");
+    let disk = olo_token_pool::store::Store::with_key(dir.path().join("pool.vault"), [7; 32]);
+    disk.save(&s.pool.lock().unwrap().saved).unwrap();
+    let next = Shared::new(disk.read().unwrap(), None, Upstreams::fake(&format!("http://{host}")), || {});
+    assert!(next.redeem("a").await.is_err());
+    assert_eq!(state.made.lock().unwrap().len(), 1, "the other organization received the request");
+    next.sync(Some("a")).await;
+    disk.save(&next.pool.lock().unwrap().saved).unwrap();
+    let next = Shared::new(disk.read().unwrap(), None, Upstreams::fake(&format!("http://{host}")), || {});
+    assert_eq!(next.view(false).accounts[0].org.as_deref(), Some("org-b"));
+    assert!(next.view(false).accounts[0].credits.is_empty());
+    assert_eq!(next.hosted_status()["accounts"][0]["reset_credits"], json!([]));
+    {
+        let p = next.pool.lock().unwrap();
+        let a = p.account("a").unwrap();
+        assert!(a.manual_credit(now()).is_none() && a.claims_for("", now()).is_empty() && a.expiring_claim(now()).is_none());
+        let meters = olo_token_pool::meters::of(&p, &[], &Default::default(), 1);
+        assert_eq!(meters.accounts[0].windows[0].resets, 0);
+        assert!(!olo_token_pool::told::more(&p.saved.accounts, Provider::Claude, "", Some("a"), now(), |_| true));
+    }
+    assert!(next.redeem("a").await.is_err());
+    assert!(next.snapshot().account("a").unwrap().redeeming.is_some(), "the other organization's credit list settled the request");
+
+    let back = gateway::SignedInAs { email: Some("pat@example.invalid".into()), org: Some("org-a".into()), plan: None, separate: true };
+    assert!(next.reauth_as("a", cred("a"), back).is_some());
+    assert!(next.redeem("a").await.is_err(), "the other organization's empty list settled the request on return");
+    let made = state.made.lock().unwrap();
+    assert_eq!(made.len(), 2, "the original organization did not get the retry");
+    assert!(made[0] == made[1], "returning to the original organization spent another reset");
+}
+
+/// An unanswered request is the only way to repeat the same spend.
+/// A sign-in for another account must wait for the user's decision.
+#[ignore = "live: Token Manager, real processes and sockets"]
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unanswered_reset_survives_a_cancelled_sign_in_and_each_legacy_edit() {
+    let state = claims_state();
+    let grants = [("a", "ga")];
+    let fake = claims_fake(state.clone(), grants.to_vec(), Duration::ZERO, Arc::new(|_, _, _| (503, json!({}))));
+    let (s, _, _) = out_of_quota(&["a", "b"], &grants, fake).await;
+    s.pool.lock().unwrap().account_mut("a").unwrap().email = Some("pat@example.invalid".into());
+    assert!(s.redeem("a").await.is_err());
+    let said = gateway::SignedInAs { email: Some("sam@example.invalid".into()), org: Some("org-other".into()), plan: None, separate: true };
+    let before = s.snapshot().saved;
+    assert!(before.accounts[0].redeeming.is_some());
+    let attempted = s.take_sign_in(Some("a"), account("new", 3, 1000), cred("other"), said.clone(), |_| true);
+    assert!(attempted.is_err(), "the replacement dropped the request without confirmation");
+    assert!(s.reauth_as("a", cred("other"), said).is_none());
+    assert!(!s.reauth("a", cred("other")));
+    assert!(s.remove("a").is_err());
+    let after = s.snapshot().saved;
+    assert!(before.accounts == after.accounts && before.credentials == after.credentials, "the canceled change affected the account");
+    assert!(s.redeem("a").await.is_err());
+    let sent = state.made.lock().unwrap();
+    assert!(sent.len() == 2 && sent[0] == sent[1], "the retry did not reuse the original request");
+}
+
 /// One account, two grants that would let the request through: the first
 /// refused (nothing spent), the second is claimed (Codex's review: the
 /// search ended at the first).
@@ -1116,6 +1390,83 @@ fn claimed_grants(state: &Claims) -> Vec<String> {
 
 fn claims_state() -> Arc<Claims> {
     Arc::new(Claims { reset: Default::default(), made: Default::default(), hosts: Default::default() })
+}
+
+/// The provider used the grant. Its next report shows the refill, but
+/// the claim itself got no usable answer before Token Manager restarted.
+#[ignore = "live: Token Manager, real processes and sockets"]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lost_claim_reply_clears_only_the_saved_grants_hold_after_restart() {
+    use olo_token_pool::store::Store;
+    let state = claims_state();
+    let spent = state.clone();
+    let grants = [("a", "ga")];
+    let fake = claims_fake(state.clone(), grants.to_vec(), Duration::ZERO, Arc::new(move |_, _, _| {
+        spent.reset.lock().unwrap().push("a".into());
+        (503, json!({"error": "lost reply"}))
+    }));
+    let (s, _, host) = out_of_quota(&["a"], &grants, fake).await;
+    let until = now() + 3600;
+    {
+        let mut p = s.pool.lock().unwrap();
+        let a = p.account_mut("a").unwrap();
+        a.cooldown_until = Some(until);
+        a.model_cooldowns.insert("fable".into(), until);
+    }
+    let original = s.snapshot().saved;
+    assert!(s.redeem("a").await.is_err());
+    // A later report can change another meter without changing the
+    // scope of the grant that was spent.
+    let mut persisted = s.pool.lock().unwrap().saved.clone();
+    persisted.accounts[0].windows.push(olo_token_pool::model::Window {
+        name: "seven_day".into(), label: "Week".into(), used: 42.0, resets_at: Some(until + 86400), models: Vec::new(),
+    });
+    let dir = test_dir::new("pending-reset");
+    let disk = Store::with_key(dir.path().join("pool.vault"), [7; 32]);
+    disk.save(&persisted).unwrap();
+    assert!(serde_json::to_value(s.snapshot().saved).unwrap()["accounts"][0].get("pending_grant").is_none());
+    let saved = disk.read().unwrap();
+    let row = &saved.accounts[0];
+    assert!(row.redeeming.is_some() && row.credits.is_empty());
+    let request = row.redeeming.clone();
+    let restart = |saved| Shared::new(saved, None, Upstreams::fake(&format!("http://{host}")), || {});
+    let next = restart(saved);
+    next.redeem("a").await.unwrap();
+    let p = next.snapshot();
+    let a = p.account("a").unwrap();
+    assert_eq!(a.cooldown_until, None, "the five-hour reset left its hold in place");
+    assert_eq!(a.model_cooldowns.get("fable"), Some(&until));
+    assert!(a.windows.iter().any(|w| w.name == "five_hour" && w.used == 1.0), "the refill was overwritten");
+    assert!(a.windows.iter().any(|w| w.name == "seven_day" && w.used == 42.0));
+    assert!(a.redeeming.is_none());
+
+    let mut changed = disk.read().unwrap();
+    changed.accounts[0].refuse_all(until + 60);
+    let newer = restart(changed);
+    newer.redeem("a").await.unwrap();
+    assert_eq!(newer.snapshot().account("a").unwrap().cooldown_until, Some(until + 60));
+
+    for pair in [("ga", "different request"), ("another grant", request.as_ref().unwrap().1.as_str())] {
+        let mut changed = disk.read().unwrap();
+        changed.accounts[0].redeeming = Some((pair.0.into(), pair.1.into()));
+        let other = restart(changed);
+        other.redeem("a").await.unwrap();
+        assert_eq!(other.snapshot().account("a").unwrap().cooldown_until, Some(until));
+    }
+
+    // An older file has only the two IDs and no grant left to identify
+    // the affected limit. Leave the unknown holds alone.
+    let mut older = original;
+    older.accounts[0].credits.clear();
+    older.accounts[0].redeeming = request;
+    let old = json!({"accounts":older.accounts, "credentials":older.credentials});
+    let legacy = restart(serde_json::from_value(old).unwrap());
+    legacy.redeem("a").await.unwrap();
+    let p = legacy.snapshot();
+    let a = p.account("a").unwrap();
+    assert_eq!(a.cooldown_until, Some(until));
+    assert_eq!(a.model_cooldowns.get("fable"), Some(&until));
+    assert_eq!(claimed_grants(&state), ["ga"], "spent the reset twice");
 }
 
 /// While a claim is unclear, no credit is claimed by any way in: by hand
@@ -1862,6 +2213,170 @@ async fn codex_cooldown_without_exhausted_window_fetches_usage_and_claims_reset(
     assert_eq!(r.status(), 200, "Codex cooldown with Retry-After must fetch usage + reset credit and succeed");
 }
 
+#[ignore = "private Token Manager sockets and fake provider"]
+#[tokio::test(flavor = "multi_thread")]
+async fn pool_sync_a_superseded_error_does_not_delay_the_next_profile_read() {
+    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+    use tokio::sync::Notify;
+    let first = Arc::new(Notify::new());
+    let resume = Arc::new(Notify::new());
+    let reads = Arc::new(AtomicUsize::new(0));
+    let profiles = Arc::new(AtomicUsize::new(0));
+    let (started, release) = (first.clone(), resume.clone());
+    let fake = Router::new()
+        .route(
+            "/api/oauth/usage",
+            get(move |axum::extract::RawQuery(query): axum::extract::RawQuery| {
+                let credits = query.is_some_and(|q| q.contains("cedar_ember"));
+                let unavailable = !credits && reads.fetch_add(1, SeqCst) == 1;
+                async move {
+                    if unavailable {
+                        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+                    }
+                    axum::Json(json!({"five_hour":{"utilization":12,"resets_at":now()+3600},"cedar_ember":{"eligible":true,"grants":[]}})).into_response()
+                }
+            }),
+        )
+        .route(
+            "/api/oauth/profile",
+            get(move || {
+                let (first, started, release) = (profiles.fetch_add(1, SeqCst) == 0, started.clone(), release.clone());
+                async move {
+                    if first {
+                        started.notify_one();
+                        release.notified().await;
+                        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+                    }
+                    axum::Json(json!({"organization":{"uuid":"org-restored"}})).into_response()
+                }
+            }),
+        );
+    let (shared, _, _) = out_of_quota(&["a"], &[], fake).await;
+    shared.pool.lock().unwrap().account_mut("a").unwrap().org = None;
+    tokio::time::timeout(Duration::from_secs(10), async {
+        let slow = shared.sync(Some("a"));
+        tokio::pin!(slow);
+        tokio::select! {
+            _ = first.notified() => {}
+            _ = &mut slow => panic!("the first lookup ended without a profile request"),
+        }
+        // The next usage read fails before it can ask for the profile.
+        shared.sync(Some("a")).await;
+        resume.notify_one();
+        slow.await;
+        shared.sync(Some("a")).await;
+    })
+    .await
+    .expect("the held profile lookup did not finish");
+    assert_eq!(shared.snapshot().account("a").unwrap().org.as_deref(), Some("org-restored"));
+}
+
+#[ignore = "private Token Manager sockets and fake provider"]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pool_sync_warnings_keep_provider_responses_and_accounts_private() {
+    use std::process::{Command, Stdio};
+    use tracing::{Event, Metadata, Subscriber, span};
+    // Tracing caches callsite interest across threads. A parallel Sync
+    // can register the quota event before this subscriber sees it.
+    let current = std::thread::current();
+    let test = current.name().unwrap();
+    let invocation = test_invocation::Invocation { marker: "OLO_TEST_POOL_JOURNAL", test, args: &["--ignored", "--exact", test, "--nocapture"] };
+    if !invocation.is_child() {
+        let home = test_dir::new("pool-journal-");
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command.current_dir(home.path()).env_clear().env("HOME", home.path()).env("XDG_RUNTIME_DIR", home.path()).env("TMPDIR", home.path()).stdout(Stdio::null());
+        let mut child = invocation.prepare(&mut command).spawn().unwrap();
+        let status = test_child::wait(&mut child, std::time::Instant::now() + Duration::from_secs(30));
+        assert!(status.success(), "the private journal check exited with {status}");
+        return;
+    }
+    struct Journal(Arc<Mutex<Vec<String>>>);
+    impl Subscriber for Journal {
+        fn enabled(&self, meta: &Metadata<'_>) -> bool {
+            meta.target().starts_with("olo_token_pool::gateway") && *meta.level() <= tracing::Level::INFO
+        }
+        fn new_span(&self, _: &span::Attributes<'_>) -> span::Id {
+            span::Id::from_u64(1)
+        }
+        fn record(&self, _: &span::Id, _: &span::Record<'_>) {}
+        fn record_follows_from(&self, _: &span::Id, _: &span::Id) {}
+        fn enter(&self, _: &span::Id) {}
+        fn exit(&self, _: &span::Id) {}
+        fn event(&self, event: &Event<'_>) {
+            let mut fields = String::new();
+            event.record(&mut |_: &tracing::field::Field, value: &dyn std::fmt::Debug| {
+                fields.push_str(&format!("{value:?}"));
+            });
+            self.0.lock().unwrap().push(fields);
+        }
+    }
+    const ID: &str = "8d2cf18dc14042f4";
+    const OLD_ID: &str = "alice";
+    let usage = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let reads = usage.clone();
+    let fake = Router::new().route("/oauth", post(|| async { (StatusCode::SERVICE_UNAVAILABLE, "private-renewal-detail") })).route(
+        "/api/oauth/usage",
+        get(move |axum::extract::RawQuery(query): axum::extract::RawQuery| {
+            let reads = reads.clone();
+            async move {
+                if query.is_some_and(|q| q.contains("cedar_ember")) {
+                    return (StatusCode::BAD_GATEWAY, "private-credit-detail").into_response();
+                }
+                if reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst) > 0 {
+                    return (StatusCode::GATEWAY_TIMEOUT, "private-usage-detail").into_response();
+                }
+                axum::Json(json!({"five_hour":{"utilization":12,"resets_at":now()+3600}})).into_response()
+            }
+        }),
+    );
+    let fake = fake.route(
+        "/v1/messages",
+        post(|| async {
+            Response::builder()
+                .header("content-type", "application/json")
+                .header("anthropic-ratelimit-unified-status", "rejected")
+                .header("anthropic-ratelimit-unified-overage-status", "allowed")
+                .header("anthropic-ratelimit-unified-representative-claim", "five_hour")
+                .header("anthropic-ratelimit-unified-reset", (now() + 3600).to_string())
+                .body(Body::from("{}"))
+                .unwrap()
+        }),
+    );
+    let (shared, _, _) = out_of_quota(&[ID, OLD_ID], &[], fake).await;
+    shared.rename(ID, "private-name@example.invalid").unwrap();
+    shared.set_enabled(OLD_ID, false).unwrap();
+    let mut expiring = cred("test-account");
+    expiring.expires_at = Some(now() + 300);
+    shared.pool.lock().unwrap().saved.credentials.insert(ID.into(), expiring);
+    let events = Arc::new(Mutex::new(Vec::new()));
+    tracing::subscriber::set_global_default(Journal(events.clone())).unwrap();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        shared.sync(Some(ID)).await;
+        shared.sync(Some(ID)).await;
+        shared.sync(Some(OLD_ID)).await;
+        // An unexpected paid answer, followed by a request the pool
+        // already knows will use credits. Consume both complete replies.
+        for _ in 0..2 {
+            let mut headers = HeaderMap::new();
+            headers.insert("content-type", "application/json".parse().unwrap());
+            let body = axum::body::Bytes::from(json!({"model": "private-deployment", "messages":[]}).to_string());
+            let reply = gateway::serve(shared.clone(), Provider::Claude, "messages".into(), None, axum::http::Method::POST, headers, axum::http::Extensions::new(), body).await;
+            assert_eq!(reply.status(), StatusCode::OK);
+            assert_eq!(axum::body::to_bytes(reply.into_body(), 1024).await.unwrap(), "{}");
+        }
+        assert!(shared.snapshot().account(ID).unwrap().paid.is_some());
+    })
+    .await
+    .expect("the private sync did not finish");
+    assert_eq!(usage.load(std::sync::atomic::Ordering::SeqCst), 3, "missing a quota reply from the synthetic provider");
+    let events = events.lock().unwrap();
+    for status in ["502", "503", "504"] {
+        assert!(events.iter().any(|s| s.contains(&format!("HTTP {status}"))), "the journal lost HTTP {status}");
+    }
+    assert!(events.iter().all(|s| !s.contains("private-") && !s.contains(ID) && !s.contains(OLD_ID)), "the journal included a provider body, name or full account ID");
+    assert!(events.iter().any(|s| s.contains(&ID[..6])), "the journal lost the safe account prefix");
+}
+
 /// Regression for Astra R2 #7: an older slow `sync` response finishing after a
 /// newer `sync` discovered a grant must NOT overwrite the newer read's credits.
 #[ignore = "live: Token Manager, real processes and sockets"]
@@ -2079,6 +2594,82 @@ async fn a_request_never_sends_an_old_sign_ins_token_as_the_new_ones() {
     assert!(got.iter().skip(1).all(|(_, t)| t == "other"), "the old sign-in's token sent after it was signed in as another: {got:?}");
 }
 
+/// A reset has left the pool. Its account has to be there when the
+/// answer arrives, even if the operator signs in again or removes it.
+#[ignore = "live: Token Manager, real processes and sockets"]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_claim_awaiting_its_answer_keeps_its_account() {
+    use std::sync::{OnceLock, Weak};
+    let state = claims_state();
+    let grants = [("a", "ga")];
+    let pool: Arc<OnceLock<Weak<Shared>>> = Arc::default();
+    let attempts = Arc::new(OnceLock::new());
+    let (in_claim, tried) = (pool.clone(), attempts.clone());
+    let said = || gateway::SignedInAs { email: Some("sam@example.invalid".into()), plan: None, org: None, separate: true };
+    let replace = move |s: &Arc<Shared>| s.take_sign_in(Some("a"), account("other", 3, 18000), cred("other"), said(), |_| true);
+    let answer: Answer = Arc::new(move |_, _, _| {
+        let s = in_claim.get().unwrap().upgrade().unwrap();
+        let replaced = replace(&s).is_ok_and(|a| a.is_some());
+        let renewed_as_another = s.reauth_as("a", cred("other"), said()).is_some();
+        let removed = s.remove("a").is_ok();
+        let other_removed = s.remove("b").is_ok();
+        let _ = tried.set((replaced, renewed_as_another, removed, other_removed));
+        (200, json!({"result": "reset"}))
+    });
+    let fake = claims_fake(state.clone(), grants.to_vec(), std::time::Duration::ZERO, answer);
+    let (shared, _, _) = out_of_quota(&["a", "b"], &grants, fake).await;
+    shared.pool.lock().unwrap().account_mut("a").unwrap().email = Some("pat@example.invalid".into());
+    pool.set(Arc::downgrade(&shared)).unwrap();
+    let result = shared.redeem("a").await;
+    assert_eq!(attempts.get(), Some(&(false, false, false, true)), "a replacement or removal crossed the claim");
+    result.unwrap();
+    assert_eq!(claimed_grants(&state), ["ga"]);
+    let saved = shared.snapshot();
+    let a = saved.account("a").unwrap();
+    assert_eq!(a.email.as_deref(), Some("pat@example.invalid"));
+    assert!(a.redeeming.is_none() && a.credits.is_empty());
+    assert!(replace(&shared).unwrap().is_some(), "the claim is now settled");
+    shared.remove("a").unwrap();
+}
+
+#[ignore = "live: Token Manager, real processes and sockets"]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_claim_awaiting_its_answer_blocks_sync_only_until_cancelled() {
+    let received = Arc::new(tokio::sync::Notify::new());
+    let answer = Arc::new(tokio::sync::Notify::new());
+    let (sent, wait) = (received.clone(), answer.clone());
+    let fake = Router::new().route("/api/organizations/{org}/reset_rate_limits", post(move || {
+        let (sent, wait) = (sent.clone(), wait.clone());
+        async move {
+            sent.notify_one();
+            wait.notified().await;
+            axum::Json(json!({"result":"reset"}))
+        }
+    }));
+    let (s, _, _) = out_of_quota(&["a"], &[("a", "ga")], fake).await;
+    s.pool.lock().unwrap().account_mut("a").unwrap().email = Some("pat@example.invalid".into());
+    let claiming = s.clone();
+    let claim = tokio::spawn(async move { claiming.redeem("a").await });
+    tokio::time::timeout(Duration::from_secs(10), received.notified()).await.expect("no claim reached the provider");
+
+    let incoming = |name: &str| gateway::Synced {
+        provider: Provider::Claude, name: name.into(), email: Some(format!("{name}@example.invalid")),
+        plan: None, org: None, login: now() * 1000, for_id: None, credential: cred(name),
+    };
+    let batch = vec![incoming("sam"), incoming("pat")];
+    let first = s.take(batch.clone(), "desktop");
+    claim.abort();
+    let cancelled = claim.await;
+    answer.notify_one();
+    assert!(cancelled.unwrap_err().is_cancelled());
+    assert!(first.is_err(), "Sync changed the sign-in before the answer");
+    assert_eq!(s.snapshot().saved.accounts.len(), 1, "Sync took part of a refused batch");
+    let pending = s.snapshot().account("a").unwrap().redeeming.clone();
+    assert!(pending.is_some());
+    assert_eq!(s.take(batch, "desktop").unwrap().len(), 2, "a cancelled claim still holds the account");
+    assert_eq!(s.snapshot().account("a").unwrap().redeeming, pending, "the same account needs the same request ID");
+}
+
 /// Signed in as another account while its reset claim renews its sign-in:
 /// the claim is given up, never made with the old one's grant as the new
 /// one's, nor anything of it settled on the new one (Neon's and Astra's
@@ -2088,38 +2679,42 @@ async fn a_request_never_sends_an_old_sign_ins_token_as_the_new_ones() {
 #[ignore = "live: Token Manager, real processes and sockets"]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_claim_is_given_up_when_its_account_is_signed_in_as_another() {
-    let state = claims_state();
-    let grants = [("a", "ga")];
-    let pool: Arc<std::sync::OnceLock<Arc<Shared>>> = Default::default();
-    let p2 = pool.clone();
-    let fake = claims_fake(state.clone(), grants.to_vec(), std::time::Duration::ZERO, Arc::new(|_, _, _| (200, json!({"result": "reset"})))).route(
-        "/oauth",
-        post(move || {
-            let p2 = p2.clone();
-            async move {
-                // (Signed in as another account as the old one's sign-in
-                // is renewed.)
-                if let Some(s) = p2.get() {
-                    let said = gateway::SignedInAs { email: Some("sam@example.com".into()), plan: None, org: None, separate: false };
-                    s.reauth_as("a", cred("b"), said).unwrap();
+    for (email, org) in [("sam@example.com", None), ("pat@example.com", Some("org-b")), ("pat@example.com", None)] {
+        let state = claims_state();
+        let grants = [("a", "ga")];
+        let pool: Arc<std::sync::OnceLock<Arc<Shared>>> = Default::default();
+        let p2 = pool.clone();
+        let fake = claims_fake(state.clone(), grants.to_vec(), std::time::Duration::ZERO, Arc::new(|_, _, _| (200, json!({"result": "reset"})))).route(
+            "/oauth",
+            post(move || {
+                let p2 = p2.clone();
+                async move {
+                    // (Signed in as another account as the old one's sign-in
+                    // is renewed.)
+                    if let Some(s) = p2.get() {
+                        let said = gateway::SignedInAs { email: Some(email.into()), plan: None, org: org.map(str::to_owned), separate: false };
+                        s.reauth_as("a", cred("b"), said).unwrap();
+                    }
+                    axum::Json(json!({"access_token": "a2", "refresh_token": "r-a2", "expires_in": 3600}))
                 }
-                axum::Json(json!({"access_token": "a2", "refresh_token": "r-a2", "expires_in": 3600}))
-            }
-        }),
-    );
-    let (shared, addr, _) = out_of_quota(&["a"], &grants, fake).await;
-    let _ = pool.set(shared.clone());
-    {
-        let mut p = shared.pool.lock().unwrap();
-        p.account_mut("a").unwrap().email = Some("pat@example.com".into());
-        // (Due to be renewed as the claim gets it.)
-        p.saved.credentials.insert("a".into(), Credential { access: "a".into(), refresh: Some("r-a".into()), expires_at: Some(now() + 30), account_id: None });
+            }),
+        );
+        let (shared, addr, _) = out_of_quota(&["a"], &grants, fake).await;
+        let _ = pool.set(shared.clone());
+        {
+            let mut p = shared.pool.lock().unwrap();
+            p.account_mut("a").unwrap().email = Some("pat@example.com".into());
+            // (Due to be renewed as the claim gets it.)
+            p.saved.credentials.insert("a".into(), Credential { access: "a".into(), refresh: Some("r-a".into()), expires_at: Some(now() + 30), account_id: None });
+        }
+        let _ = ask_claude(addr).await;
+        assert!(claimed_grants(&state).is_empty(), "the old account's grant claimed after it was signed in as another");
+        let p = shared.snapshot();
+        let a = p.account("a").unwrap();
+        assert_eq!((a.email.as_deref(), &a.redeeming), (Some(email), &None), "the old account's claim left on the new one");
+        assert_eq!(a.org.as_deref(), org);
+        assert!(a.credits.is_empty(), "the replacement account inherited a reset credit");
     }
-    let _ = ask_claude(addr).await;
-    assert!(claimed_grants(&state).is_empty(), "the old account's grant claimed after it was signed in as another");
-    let p = shared.snapshot();
-    let a = p.account("a").unwrap();
-    assert_eq!((a.email.as_deref(), &a.redeeming), (Some("sam@example.com"), &None), "the old account's claim left on the new one");
 }
 /// A dormant Antigravity account — an older build's, left in the vault — is
 /// never asked anything: a whole background cycle (quota reads, sign-in
@@ -2143,6 +2738,7 @@ async fn a_dormant_antigravity_account_is_never_asked_anything() {
     let mut dormant = Account::new("g".into(), "g".into(), Provider::Antigravity);
     dormant.enabled = true;
     dormant.synced = Some(now() - 86_400);
+    dormant.credits.push(olo_token_pool::model::ResetCredit { id: "old".into(), remaining: 1, usable: true, ..Default::default() });
     saved.accounts.push(dormant);
     saved.credentials.insert("g".into(), Credential { access: "tok-g".into(), refresh: Some("r-g".into()), expires_at: Some(now() + 60), account_id: Some("proj".into()) });
     let shared = Shared::new(saved, None, Upstreams::fake(&format!("http://{up_addr}")), || {});
@@ -2154,6 +2750,13 @@ async fn a_dormant_antigravity_account_is_never_asked_anything() {
     shared.sync(None).await;
     tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     assert!(seen.lock().unwrap().is_empty(), "nothing was asked of Google: {:?}", seen.lock().unwrap());
+
+    // A client from an older version can still know the row ID.
+    shared.pool.lock().unwrap().saved.credentials.get_mut("g").unwrap().expires_at = Some(now() + 3600);
+    let result = shared.redeem("g").await;
+    assert!(seen.lock().unwrap().is_empty(), "a manual reset reached the dormant provider");
+    assert!(result.is_err());
+    assert_eq!(shared.snapshot().account("g").unwrap().credits[0].remaining, 1);
 
     // (The gateway answers nothing for it, either.)
     let client = reqwest::Client::new();

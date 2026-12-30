@@ -362,6 +362,7 @@ fn open_window(server: &Server, (w, h): (i32, i32)) -> Window<impl Fn()> {
 /// 2×; the second switched off, the window is on the first, which takes
 /// over as its primary display and tells it 1×.
 #[test]
+#[ignore = "live: moving a window between headless displays"]
 fn a_window_off_a_display_switched_off_follows_the_one_drawing_it() {
     let server = Server::with_screens("1280x800,1280x800", &[]);
     // (Headless screens start at 2×.)
@@ -778,6 +779,54 @@ fn watch_painted(server: &Server) -> impl FnMut() -> Vec<String> {
             }
         }
     }
+}
+
+#[test]
+#[ignore = "live: Agent Screens watches an independent pointer on a private display"]
+fn a_pointer_move_alone_tells_other_clients_to_take_a_picture() {
+    let server = Server::start();
+    let output = "HEADLESS-1";
+    let mut painted = watch_painted(&server);
+    let move_to = |x| server.ask(Request::Synthetic { events: vec![SyntheticEvent::Move { x, y: 120.0 }] });
+    move_to(100.0);
+    let desktop = server.display_picture(output);
+    let before = server.screenshot(output, true);
+    painted();
+
+    // Reading the display waits for the next frame. Only the screenshot
+    // with its pointer should change on this otherwise empty desktop.
+    move_to(200.0);
+    assert!(server.display_picture(output) == desktop);
+    assert!(server.screenshot(output, true) != before);
+    assert_eq!(painted(), [output]);
+    move_to(200.0);
+    server.display_picture(output);
+    assert!(painted().is_empty(), "a stationary pointer reported another frame");
+}
+
+#[test]
+#[ignore = "live: a private display between two Painted subscriptions"]
+fn a_new_watcher_sees_the_change_back_to_an_earlier_picture() {
+    let server = Server::with_screens("1280x800,1280x800", &[]);
+    let output = "HEADLESS-1";
+    // At 2× the second display starts at 640. Keep cursor events off
+    // the first display so they can't account for its notification.
+    server.ask(Request::Synthetic { events: vec![SyntheticEvent::Move { x: 810., y: 120. }] });
+    let mut first = server.ipc();
+    first.subscribe_to(&[EventKind::Painted]).unwrap();
+    let desktop = server.display_picture(output);
+    first.subscribe_to(&[]).unwrap();
+
+    let window = open_window(&server, (200, 140));
+    server.ask(Request::MoveToWorkspace { id: window.id, output: Some(output.into()), index: 0 });
+    assert!(server.display_picture(output) != desktop, "no window on the unwatched display");
+
+    let mut painted = watch_painted(&server);
+    server.ask(Request::Minimize { id: window.id });
+    assert!(server.display_picture(output) == desktop, "the desktop did not reappear");
+    assert_eq!(painted().iter().filter(|name| *name == output).count(), 1);
+    server.display_picture(output);
+    assert!(!painted().iter().any(|name| name == output), "repeated a still picture");
 }
 
 #[test]

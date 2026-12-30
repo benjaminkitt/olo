@@ -317,6 +317,7 @@ pub(crate) struct JobsPane {
     pub(crate) output: Child<TerminalView>,
     pub(super) output_drawn: bool,
     pub(super) output_lock: Rc<std::cell::RefCell<terminal_view::Lock>>,
+    output_selected: Rc<std::cell::Cell<bool>>,
     shown: Output,
     saving: Option<Saving>,
     /// The jobs listed, as indexes of the app's, in the list's order: made once a drawing.
@@ -409,6 +410,7 @@ impl JobsPane {
             sort: kept.sort,
             columns: Vec::new(),
             output_lock: output.read(cx).lock_flag(),
+            output_selected: output.read(cx).selection_flag(),
             output,
             output_drawn: false,
             shown: Output::None,
@@ -450,6 +452,7 @@ impl JobsPane {
         self.picked = vec![job_id.clone()];
         self.hold = None;
         self.asked = Some(job_id);
+        self.reveal = true;
         if let Some(side) = &self.side {
             side.show_rest();
         }
@@ -705,7 +708,7 @@ pub(crate) fn status_said(status: JobStatus) -> (StatusMark, &'static str) {
         JobStatus::Queued => (StatusMark::Off, "Waiting"),
         JobStatus::Succeeded => (StatusMark::Healthy, "Passed"),
         JobStatus::Failed => (StatusMark::Error, "Failed"),
-        JobStatus::Cancelled => (StatusMark::Off, "Cancelled"),
+        JobStatus::Cancelled => (StatusMark::Off, "Canceled"),
     }
 }
 
@@ -766,7 +769,9 @@ fn facets(jobs: &[JobRecord], listed: JobsListed, asker: &dyn Fn(&str) -> String
     let mut status = Facet::new("status", tr("Status")).any(tr("Any Status")).multiple();
     for s in [JobStatus::Running, JobStatus::Queued, JobStatus::Failed, JobStatus::Succeeded, JobStatus::Cancelled] {
         let said = status_said(s).1;
-        status = status.value(said.to_lowercase(), tr(said), Some(jobs.iter().filter(|j| j.status == s && j.archived_at.is_none()).count()));
+        // Keep the status token saved by older windows independent of the caption.
+        let value = if s == JobStatus::Cancelled { "cancelled".to_owned() } else { said.to_lowercase() };
+        status = status.value(value, tr(said), Some(jobs.iter().filter(|j| j.status == s && j.archived_at.is_none()).count()));
         // (Those running that may be waiting for an answer, after Running: running too.)
         if s == JobStatus::Running {
             status = status.value("asking".to_owned(), tr("Asking"), Some(jobs.iter().filter(|j| job_said(j).1 == "Asking").count()));
@@ -804,6 +809,7 @@ fn matches(q: &Query, job: &JobRecord) -> bool {
     q.matches(|key, n| match key {
         None => n.in_text(&job.name) || job.command.iter().any(|w| n.in_text(w)) || job.requested_by.as_deref().is_some_and(|by| n.in_text(by)),
         Some("status") if n.is("archived") => job.archived_at.is_some(),
+        Some("status") if n.is("cancelled") => job.status == JobStatus::Cancelled,
         Some("status") => n.is(status_said(job.status).1) || n.is(job_said(job).1),
         Some("by") => job.requested_by.as_deref().is_some_and(|by| n.is(by)),
         Some("slot") => job.slot_name.as_deref().is_some_and(|s| n.is(s)),
@@ -1213,10 +1219,10 @@ impl ArmadaApp {
         }
         match (job.status, job.start_error.as_deref(), job.end_unknown.as_deref(), job.exit_code, job.signal) {
             (JobStatus::Cancelled, ..) => Some(match (job.cancelled_by.as_deref().map(|by| self.asker_said(by)), job.started_at.is_some()) {
-                (Some(by), true) => olo_kit::tr!("cancelled by {}", by),
-                (Some(by), false) => olo_kit::tr!("cancelled by {} before it started", by),
-                (None, true) => olo_kit::words::tr("cancelled").to_owned(),
-                (None, false) => olo_kit::words::tr("cancelled before it started").to_owned(),
+                (Some(by), true) => olo_kit::tr!("canceled by {}", by),
+                (Some(by), false) => olo_kit::tr!("canceled by {} before it started", by),
+                (None, true) => olo_kit::words::tr("canceled").to_owned(),
+                (None, false) => olo_kit::words::tr("canceled before it started").to_owned(),
             }),
             (_, Some(why), ..) => Some(olo_kit::tr!("couldn’t start: {}", why)),
             (_, _, Some(how), ..) => Some(how.to_owned()),
@@ -1293,6 +1299,10 @@ impl ArmadaApp {
             if newest.is_none() {
                 pane.look_up = Some(asked);
             }
+        } else if self.jobs.is_empty() && self.conn.is_some() && self.active_tree.is_some() && pane.asked.is_some() && pane.asked == pane.chosen {
+            // Activity already knows the job ID even if the listing failed.
+            // Try it once. A name can still match when a listing arrives.
+            pane.look_up = pane.chosen.take();
         }
         // (Before the rows: a search may ask for a status.)
         held_in_step(&mut pane.held, &mut self.jobs);
@@ -1488,7 +1498,10 @@ impl ArmadaApp {
         if self.jobs_pane.shown.job() == Some(job.job_id.as_str()) {
             let is_live = matches!(self.jobs_pane.shown, Output::Live { .. });
             self.mark_job_run(cx);
-            if is_live || live.is_none() {
+            // A refused first snapshot leaves an empty screen. Once the
+            // process exits there is no next write to trigger another try.
+            let needs_log = is_live && !active(&job) && self.jobs_pane.sync.refused() && self.jobs_pane.sync.screen_pty().is_none();
+            if !needs_log && (is_live || live.is_none()) {
                 return;
             }
         }
@@ -1538,21 +1551,35 @@ impl ArmadaApp {
         (self.connect_generation, self.project_generation)
     }
 
+    /// A list already in flight may predate this job. Queue a new listing
+    /// and keep the older reply from taking the job off the screen.
+    fn reload_after_job_reply(&mut self, cx: &mut Cx<Self>) {
+        let now = self.pushed.ask();
+        self.pushed.jobs_loaded(now);
+        self.reload_jobs(cx);
+    }
+
     /// Ask the host for a job missing from the listing.
     fn look_up_job(&mut self, id: String, cx: &mut Cx<Self>) {
         let Some(conn) = self.conn.clone() else { return };
         let asked = id.clone();
         let visit = self.job_visit();
+        #[cfg(test)]
+        let watch = self.call_watch();
         cx.work(
-            move || match conn.call_reply(Request::JobShow { job_id: asked }) {
-                Ok(reply) if reply.ok => match reply.data {
-                    Some(ResponseData::Job(rec)) => Ok(Some(Box::new(rec))),
-                    _ => Err(olo_kit::words::tr("The host didn’t say the job.").to_owned()),
-                },
-                // (No job of that id: it was a name, of none listed, or a job gone.)
-                Ok(reply) if reply.error_code.as_deref() == Some("no_job") => Ok(None),
-                Ok(reply) => Err(reply.error.unwrap_or_else(|| olo_kit::words::tr("The host didn’t say the job.").to_owned())),
-                Err(trouble) => Err(trouble),
+            move || {
+                #[cfg(test)]
+                let _watch = watch;
+                match conn.call_reply(Request::JobShow { job_id: asked }) {
+                    Ok(reply) if reply.ok => match reply.data {
+                        Some(ResponseData::Job(rec)) => Ok(Some(Box::new(rec))),
+                        _ => Err(olo_kit::words::tr("The host didn’t say the job.").to_owned()),
+                    },
+                    // (No job of that id: it was a name, of none listed, or a job gone.)
+                    Ok(reply) if reply.error_code.as_deref() == Some("no_job") => Ok(None),
+                    Ok(reply) => Err(reply.error.unwrap_or_else(|| olo_kit::words::tr("The host didn’t say the job.").to_owned())),
+                    Err(trouble) => Err(trouble),
+                }
             },
             move |answer| Msg::Jobs(JobsMsg::Looked(visit, id, answer)),
         );
@@ -1560,6 +1587,16 @@ impl ArmadaApp {
 
     pub(crate) fn jobs_message(&mut self, msg: JobsMsg, cx: &mut Cx<Self>) {
         match &msg {
+            JobsMsg::Cancel
+                if self.pending_confirm.is_some()
+                    || self.tab != MainTab::Board
+                    || self.board_pane.view != crate::board::BoardView::Jobs
+                    || self.helm.active
+                    || self.conn.is_none()
+                    || self.page_actions_covered() =>
+            {
+                return;
+            }
             JobsMsg::Reran(visit, _) | JobsMsg::Looked(visit, ..) if *visit != self.job_visit() => return,
             JobsMsg::Reran(_, Ok(job)) if self.active_tree.as_deref() != Some(job.tree_id.as_str()) => return,
             _ => {}
@@ -1668,8 +1705,7 @@ impl ArmadaApp {
                 if jobs.is_empty() {
                     return;
                 }
-                self.pending_confirm = Some(ConfirmAction::CancelJobs { jobs });
-                cx.invalidate();
+                self.ask_confirmation(ConfirmAction::CancelJobs { jobs }, cx);
             }
             JobsMsg::Rerun => {
                 let jobs: Vec<JobRecord> = self.picked_jobs().into_iter().filter(|j| self.rerun_refused(j).is_none()).cloned().collect();
@@ -1702,13 +1738,16 @@ impl ArmadaApp {
                 if !self.jobs.iter().any(|j| j.job_id == rec.job_id) {
                     self.jobs.push(*rec);
                 }
-                self.reload_jobs(cx);
+                self.reload_after_job_reply(cx);
                 self.want_output(cx);
                 cx.invalidate();
             }
             JobsMsg::Looked(_, id, Ok(Some(rec))) => {
                 // (Chosen where nothing else was since it was asked.)
                 if self.jobs_pane.chosen.is_none() || self.jobs_pane.chosen.as_deref() == Some(id.as_str()) {
+                    if self.jobs_pane.asked.as_ref() == Some(&id) {
+                        self.jobs_pane.asked = None;
+                    }
                     // (Another project's, which a person may read: said whose, and shown not
                     // here, with this project's Run Again and Save Log. Nothing but `--job`
                     // names one: the listing and Activity are the project in front's.)
@@ -1720,6 +1759,9 @@ impl ArmadaApp {
                         };
                         self.say(said, false, cx);
                         return;
+                    }
+                    if active(&rec) && self.board_pane.fleet.is_reloading_project(self.project_generation) {
+                        self.reload_after_job_reply(cx);
                     }
                     self.jobs_pane.chosen = Some(rec.job_id.clone());
                     self.jobs_pane.held = Some(*rec);
@@ -1813,7 +1855,7 @@ impl ArmadaApp {
                 }
             }
             JobsMsg::SaveLog => {
-                let Some(job) = self.chosen_job().filter(|j| j.output_path.is_some()).cloned() else { return };
+                let Some(job) = self.chosen_job().filter(|j| j.output_path.is_some() || j.output_path_bytes.is_some()).cloned() else { return };
                 if self.jobs_pane.saving.is_some() {
                     return;
                 }
@@ -2010,6 +2052,17 @@ impl ArmadaApp {
             }
     }
 
+    /// A key can ask the menu for its shortcut while the terminal is handling it.
+    /// Read its selection and lock through the flags it keeps for that purpose.
+    pub(super) fn job_output_edit_state(&self, cx: &Cx<Self>) -> Option<(bool, bool)> {
+        let pane = &self.jobs_pane;
+        if self.helm.active || self.tab != MainTab::Board || self.board_pane.view != crate::board::BoardView::Jobs || !pane.output_drawn || !pane.output.is_focused(cx) {
+            return None;
+        }
+        let paste = matches!(&*pane.output_lock.borrow(), terminal_view::Lock::Unlocked(_)) && self.job_lock_visible() && self.job_terminal_target().is_some() && olo_kit::clipboard::has_text();
+        Some((pane.output_selected.get(), paste))
+    }
+
     /// The terminal that what is typed in the job shown live goes to: the one its pane holds
     /// a complete copy of, while its program runs. None before the first copy, from a change
     /// missing till the next, and once it has ended ([`Self::mark_job_run`]), whatever an
@@ -2140,7 +2193,7 @@ impl ArmadaApp {
             .item("Copy Log Path", "job.copy_log_path")
             .enabled(one.is_some_and(|j| j.output_path.is_some()))
             .item("Save Log As…", "job.save_log")
-            .enabled(one.is_some_and(|j| j.output_path.is_some()) && self.jobs_pane.saving.is_none())
+            .enabled(one.is_some_and(|j| j.output_path.is_some() || j.output_path_bytes.is_some()) && self.jobs_pane.saving.is_none())
     }
 
     /// The Jobs view, `avail_w` by `avail_h`.
@@ -3257,6 +3310,114 @@ mod tests {
     }
 
     #[test]
+    fn a_listed_job_opened_from_activity_shows_its_output_on_the_first_narrow_draw() {
+        use super::*;
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("job-first-draw");
+        let sock = dir.join("d.sock");
+        let _host = crate::heard_while_listed::host(&sock, true, vec![], vec![], vec![]);
+        let user = UserIdentity { handle: "sam".into(), email: String::new(), display_name: String::new(), auth_level: AuthLevel::LocalPeer { uid: 0 } };
+        let conn = Arc::new(ArmadaConn::LocalUnix { sock_path: sock, user, next_id: Default::default(), wait: crate::transport::ANSWER_WAIT });
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Olo Agent Armada", 620.0, 360.0), move |cx| {
+            let config = crate::config::ClientConfig { hosts: Vec::new(), active_host_id: None, ..Default::default() };
+            let mut app = ArmadaApp::with_config(None, config, cx);
+            app.connecting = false;
+            app.conn = Some(conn);
+            app.active_tree = Some("t".into());
+            app.tab = MainTab::Board;
+            app.board_pane.view = crate::board::BoardView::Jobs;
+            app.side_pane.show_rest();
+            app.jobs = vec![asking::job("j1", "succeeded", 1)];
+            app.jobs_pane.show_job("j1".into());
+            app
+        });
+        olo_kit::lint::settle(&window);
+        let nodes = olo_kit::lint::nodes(&window);
+        window.close();
+        assert!(nodes.iter().any(|n| n.role == "Button" && n.name.as_deref() == Some("Jobs")), "showed the list instead of the selected job");
+    }
+
+    #[test]
+    fn a_job_that_ends_without_a_first_terminal_snapshot_shows_the_kept_log() {
+        use super::*;
+        use crate::projects::test_host::ask;
+        let _lint = olo_kit::lint::Lint::new();
+        let (window, _asked, dir) = asking::window("jobs-ended-without-snapshot");
+        let sock = dir.join("job.sock");
+        let _host = crate::heard_while_listed::host(&sock, true, vec![], vec![], vec![]);
+        let user = UserIdentity { handle: "sam".into(), email: String::new(), display_name: String::new(), auth_level: AuthLevel::LocalPeer { uid: 0 } };
+        let conn = Arc::new(ArmadaConn::LocalUnix { sock_path: sock, user, next_id: Default::default(), wait: crate::transport::ANSWER_WAIT });
+        ask(&window, move |app, cx| {
+            app.conn = Some(conn.clone());
+            let mut job = asking::job("j1", "running", 1);
+            job.tty = true;
+            app.jobs = vec![job.clone()];
+            // The first attach arrived mid-sequence. The process exits
+            // without writing the byte that would allow another snapshot.
+            let pane = &mut app.jobs_pane;
+            pane.chosen = Some(job.job_id.clone());
+            pane.shown = Output::Live { job_id: job.job_id.clone(), tree_id: job.tree_id.clone(), name: job.name.clone(), present: 1, view_seq: None, conn };
+            pane.sync.show(Some((job.tree_id.clone(), olo_armada_proto::job_handle(&job.job_id))));
+            let request = pane.sync.ask().unwrap();
+            app.message(Msg::Jobs(JobsMsg::Attached(job.job_id.clone(), request, Attach::Refused)), cx);
+            job.status = JobStatus::Succeeded;
+            app.message(Msg::JobsLoaded(app.connect_generation, "t".into(), Some(vec![job]), None, None), cx);
+        });
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let output = loop {
+            let output = ask(&window, |app, cx| app.jobs_pane.output.read(cx).copy_text());
+            if output.contains("after") || std::time::Instant::now() >= until {
+                break output;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        window.close();
+        assert!(output.contains("after"), "the terminal stayed empty after the job ended: {output:?}");
+    }
+
+    #[test]
+    fn a_late_cancel_cannot_replace_a_question_or_ask_from_another_page() {
+        use super::*;
+        use crate::projects::test_host::ask;
+        let _lint = olo_kit::lint::Lint::new();
+        let (window, _asked, _dir) = asking::window("jobs-late-cancel");
+        olo_kit::lint::settle(&window);
+        let result = ask(&window, |app, cx| {
+            asking::select(app, &["build"], cx);
+            let existing = ConfirmAction::DismissBoardEntries { ids: vec!["draft".into(), "note".into()] };
+            app.pending_confirm = Some(existing.clone());
+            app.message(Msg::Jobs(JobsMsg::Cancel), cx);
+            let kept = app.pending_confirm.take() == Some(existing);
+            app.tab = MainTab::Activity;
+            app.message(Msg::Jobs(JobsMsg::Cancel), cx);
+            (kept, app.pending_confirm.is_none())
+        });
+        window.close();
+        assert_eq!(result, (true, true));
+    }
+
+    #[test]
+    fn a_log_with_a_non_text_host_path_can_be_saved_but_its_path_cannot_be_copied() {
+        use super::*;
+        use crate::projects::test_host::ask;
+        let _lint = olo_kit::lint::Lint::new();
+        let (window, _asked, _dir) = asking::window("log-path");
+        olo_kit::lint::settle(&window);
+        let commands = ask(&window, |app, cx| {
+            let row = app.jobs.iter_mut().find(|job| job.job_id == "audit").unwrap();
+            let mut wire = serde_json::to_value(&*row).unwrap();
+            wire["output_path_bytes"] = serde_json::json!(b"/test/\xff/audit.log");
+            *row = serde_json::from_value(wire).unwrap();
+            asking::select(app, &["audit"], cx);
+            let menu = app.job_menu(Menu::new("Job"), true, true);
+            let enabled = |name: &str| menu.items.iter().any(|entry| matches!(entry, olo_kit::MenuItem::Action(a) if a.command == name && a.enabled));
+            (enabled("job.save_log"), enabled("job.copy_log_path"))
+        });
+        window.close();
+        assert_eq!(commands, (true, false));
+    }
+
+    #[test]
     fn select_all_after_a_shorter_job_list_uses_the_new_rows_before_redraw() {
         use super::*;
         use crate::projects::test_host::ask;
@@ -3270,6 +3431,28 @@ mod tests {
         });
         window.close();
         assert_eq!(selected, ["lint", "deploy", "audit"]);
+    }
+
+    #[test]
+    fn a_list_already_in_flight_cannot_drop_the_job_just_opened_or_rerun() {
+        use super::*;
+        use crate::projects::test_host::ask;
+        let _lint = olo_kit::lint::Lint::new();
+        let mut selected = Vec::new();
+        for rerun in [false, true] {
+            let (window, _asked, _dir) = asking::window("jobs-stale-list");
+            selected.push(ask(&window, move |app, cx| {
+                app.reload_jobs(cx);
+                let job = Box::new(asking::job("new", "running", 7));
+                let reply = if rerun { JobsMsg::Reran(app.job_visit(), Ok(job)) } else { JobsMsg::Looked(app.job_visit(), job.job_id.clone(), Ok(Some(job))) };
+                app.message(Msg::Jobs(reply), cx);
+                // The listing asked for before the job began comes last.
+                asking::loaded(app, &[], "", cx);
+                app.chosen_job().map(|j| j.job_id.clone())
+            }));
+            window.close();
+        }
+        assert_eq!(selected, [Some("new".to_owned()), Some("new".to_owned())]);
     }
 
     #[test]
@@ -3293,11 +3476,30 @@ mod tests {
     }
 
     #[test]
+    fn the_saved_job_filter_and_the_new_status_spelling_find_the_same_job() {
+        use super::*;
+        use crate::projects::test_host::ask;
+        let _lint = olo_kit::lint::Lint::new();
+        let (window, _asked, _dir) = asking::window("jobs-status-spelling");
+        for query in ["status:cancelled", "status:canceled"] {
+            ask(&window, move |app, cx| {
+                app.jobs = vec![asking::job("stopped-build", "cancelled", 4), asking::job("finished-build", "succeeded", 3)];
+                app.message(Msg::Jobs(JobsMsg::Filtered(query.into())), cx);
+            });
+            olo_kit::lint::settle(&window);
+            let nodes = olo_kit::lint::nodes(&window);
+            let listed = |job: &str| nodes.iter().any(|n| n.role == "Row" && !n.offscreen && n.name.as_deref().is_some_and(|name| name.contains(job)));
+            assert!(listed("stopped-build") && !listed("finished-build"), "{query}: {nodes:?}");
+        }
+        window.close();
+    }
+
+    #[test]
     fn cancelling_jobs_that_finished_in_flight_reports_only_actual_cancellations() {
         use super::*;
         use crate::projects::test_host::ask;
         let _lint = olo_kit::lint::Lint::new();
-        for (ids, expected) in [(&["build"][..], "The job had already ended."), (&["build", "lint"][..], "The selected jobs had already ended."), (&["build", "deploy"][..], "Cancelled 1 job.")] {
+        for (ids, expected) in [(&["build"][..], "The job had already ended."), (&["build", "lint"][..], "The selected jobs had already ended."), (&["build", "deploy"][..], "Canceled 1 job.")] {
             let (window, _asked, _dir) = asking::with_cancel("jobs-ended", |id| if id == "deploy" { ResponseData::Ok } else { ResponseData::Job(asking::job(id, "succeeded", 4)) });
             olo_kit::lint::settle(&window);
             ask(&window, move |app, cx| {
@@ -3338,12 +3540,11 @@ mod tests {
                 app.message(Msg::CancelConfirm, cx);
                 loaded(app, &[], "", cx);
             });
-            let asked = ask(&window, move |app, cx| {
-                select(app, about, cx);
-                app.message(Msg::Jobs(JobsMsg::Cancel), cx);
-                asked_about(app)
-            });
-            assert_eq!(asked, Some(ids(about)), "Cancel asked nothing of two jobs");
+            ask(&window, move |app, cx| select(app, about, cx));
+            crate::projects_shown::click_node(&window, "Button", olo_kit::words::tr("Cancel Jobs…"));
+            assert_eq!(ask(&window, |app, _| asked_about(app)), Some(ids(about)), "Cancel asked nothing of two jobs");
+            let focused = olo_kit::lint::nodes(&window).into_iter().find(|n| n.focused).map(|n| (n.role, n.name, n.enabled));
+            assert_eq!(focused, Some(("Button".to_owned(), Some(olo_kit::words::tr("Don’t Cancel").to_owned()), true)));
         };
         let ask_running = || ask_of(&["build", "lint"]);
         // (What the window holds once it has drawn again.)

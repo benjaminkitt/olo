@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="olo_key_cancel_v1">
+  <copyright>
+    Copyright (c) 2026 the authors of Olo. MIT License (the LICENSE file
+    at the root of Olo's repository).
+  </copyright>
+
+  <interface name="olo_key_cancel_v1" version="2">
+    <description summary="end a keyboard shortcut waiting in a window">
+      When the desktop takes a key, the focused window does not see
+      that press. A client that handles shortcuts of two parts can
+      bind this object to receive a cancellation in keyboard order.
+      Only the most recent binding on the connection receives events.
+    </description>
+    <request name="destroy" type="destructor"/>
+    <event name="cancelled">
+      <description summary="the desktop took the next action">
+        Forget a shortcut waiting for its second key in this surface.
+        Keyboard focus and any outstanding key releases are unchanged.
+      </description>
+      <arg name="surface" type="object" interface="wl_surface"/>
+    </event>
+    <event name="terminal_command" since="2">
+      <description summary="modifiers held before a terminal shortcut was translated">
+        The following wl_keyboard.key press on this surface carries the
+        same serial and evdev key. Control and Shift are 1 if held by
+        the person, 0 otherwise. This event never replaces a key.
+        Discard it on a different key or a keyboard focus change.
+      </description>
+      <arg name="surface" type="object" interface="wl_surface"/>
+      <arg name="serial" type="uint"/>
+      <arg name="key" type="uint"/>
+      <arg name="control" type="uint"/>
+      <arg name="shift" type="uint"/>
+    </event>
+  </interface>
+</protocol>

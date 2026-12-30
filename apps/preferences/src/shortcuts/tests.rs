@@ -66,6 +66,7 @@ fn a_command_named_anew_can_be_changed() {
     let recorded: Arc<Mutex<Vec<String>>> = Default::default();
     // Whether it hangs up once it has saved the next one.
     static HANGS_UP: AtomicBool = AtomicBool::new(false);
+    static CANNOT_READ: AtomicBool = AtomicBool::new(false);
     // (/ is on 7 with Shift.)
     fn settings() -> Settings {
         let mut settings = Settings::default();
@@ -103,6 +104,7 @@ fn a_command_named_anew_can_be_changed() {
                         }
                         Request::Commands if hangs_up => return,
                         Request::Commands => Reply::Commands { commands: commands.lock().unwrap().clone() },
+                        Request::SetCommands { .. } if CANNOT_READ.swap(false, Ordering::SeqCst) => Reply::Error { message: "Cannot read command shortcuts from /settings/commands.json".into() },
                         Request::SetCommands { commands: mut next, was, recorded } => {
                             *typed.lock().unwrap() = recorded;
                             let mut commands = commands.lock().unwrap();
@@ -305,20 +307,24 @@ fn a_command_named_anew_can_be_changed() {
     tell();
     asked(7);
 
-    let refused = || {
+    let refused = |reason| {
         crate::lint::click(&window, "Button", "Save");
         lint::until_drawn(&window, "the refusal", |v, _| {
             let commands = &keyboard::state_of(v).unwrap().shortcuts.commands;
             !commands.busy && commands.error.is_some()
         });
-        assert!(shows("The commands changed. Cancel and open the shortcut again."));
+        assert!(shows(reason), "missing refusal: {reason}");
     };
-    *others.lock().unwrap() = Some(vec![by_now("Restored", "Cmd+F9")]);
     name("R", "P");
-    refused();
+    CANNOT_READ.store(true, Ordering::SeqCst);
+    refused("/settings/commands.json");
+    assert!(!shows("Check the program and its arguments."));
+    *others.lock().unwrap() = Some(vec![by_now("Restored", "Cmd+F9")]);
+    let changed = "The commands changed. Cancel and open the shortcut again.";
+    refused(changed);
     let theirs = vec![command("Restored", "Cmd+F9")];
     *commands.lock().unwrap() = theirs.clone();
-    refused();
+    refused(changed);
     assert_eq!(*commands.lock().unwrap(), theirs, "an earlier app_server saved it over them");
 }
 

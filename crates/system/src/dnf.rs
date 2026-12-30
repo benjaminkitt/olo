@@ -94,7 +94,7 @@ pub fn error_text(e: &zbus::Error) -> String {
         zbus::Error::MethodError(name, Some(text), _) if !text.is_empty() => {
             let n = name.as_str();
             if n.ends_with("NotAuthorized") || n.contains("PolicyKit") || n.ends_with("AccessDenied") || text.contains("Not authorized") {
-                "Not allowed (authentication was refused or cancelled).".into()
+                "Not allowed (authentication was refused or canceled).".into()
             } else {
                 text.trim().to_owned()
             }

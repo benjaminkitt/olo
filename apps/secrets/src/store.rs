@@ -989,6 +989,7 @@ pub fn new_key() -> Zeroizing<[u8; 32]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::private_bus::private_keyring;
 
     fn item(attrs: &[(&str, &str)], secret: &[u8]) -> Item {
         Item {
@@ -1532,39 +1533,40 @@ mod tests {
     }
 
     #[test]
+    fn the_saved_github_token_wins_over_a_session_copy_and_survives_reopening() {
+        use olo_system::{github, secrets};
+        const NAME: &str = "org.freedesktop.secrets";
+        let Some((dir, address, _bus)) = private_keyring("store::tests::the_saved_github_token_wins_over_a_session_copy_and_survives_reopening") else { return };
+        let serve = |store| {
+            let service = crate::service::State::new(store);
+            let server = zbus::blocking::connection::Builder::address(address.as_str()).unwrap().build().unwrap();
+            smol::block_on(service.export(server.inner().object_server())).unwrap();
+            server.request_name(NAME).unwrap();
+            server
+        };
+        let path = dir.join("secrets.store");
+        let key = new_key();
+        let mut store = Store::open(&path, key.clone()).unwrap();
+        store.data.serving_since = Some(1);
+        // A keyring is free to list the temporary collection first.
+        store.data.collections.sort_by_key(|c| c.id != SESSION);
+        store.put(SESSION, item(secrets::GITHUB.attributes, b"old-fixture"), true).unwrap();
+        let first = serve(store);
+        assert_eq!(github::token(), Some(("old-fixture".into(), github::Source::Olo)));
+        github::save("saved-fixture").unwrap();
+        assert_eq!(github::token(), Some(("saved-fixture".into(), github::Source::Olo)));
+        assert!(first.release_name(NAME).unwrap());
+        drop(first);
+        let _next = serve(Store::open(&path, key).unwrap());
+        assert_eq!(github::token(), Some(("saved-fixture".into(), github::Source::Olo)));
+    }
+
+    #[test]
     fn login_import_subset_rename_records_the_full_old_identity() {
-        use std::{collections::HashMap, process::Command, time::Duration};
+        use std::collections::HashMap;
         use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 
-        let Some(dir) = std::env::var_os("SECRETS_RENAME_TEST_CHILD") else {
-            let folder = crate::test_dir::with_limit("rename-", 102);
-            let dir = folder.path();
-            let status = Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", "store::tests::login_import_subset_rename_records_the_full_old_identity", "--nocapture"])
-                .env_clear()
-                .env("SECRETS_RENAME_TEST_CHILD", dir)
-                .env("HOME", dir)
-                .env("TMPDIR", dir)
-                .env("XDG_CONFIG_HOME", dir)
-                .env("XDG_RUNTIME_DIR", dir)
-                .env("DBUS_SYSTEM_BUS_ADDRESS", "unix:path=/nonexistent")
-                .env("DBUS_SESSION_BUS_ADDRESS", format!("unix:path={}/bus", dir.display()))
-                .status()
-                .unwrap();
-            assert!(status.success());
-            return;
-        };
-        let (_done, guard) = std::sync::mpsc::channel::<()>();
-        std::thread::spawn(move || {
-            if matches!(guard.recv_timeout(Duration::from_secs(60)), Err(std::sync::mpsc::RecvTimeoutError::Timeout)) {
-                eprintln!("private login Rename test stalled");
-                std::process::exit(1);
-            }
-        });
-        let dir = PathBuf::from(dir);
-        let address = format!("unix:path={}/bus", dir.display());
-        let mut bus = smol::block_on(olo_bus::bus::Bus::for_address(Some(&address))).unwrap();
-        let _bus = smol::spawn(async move { bus.run().await.unwrap() });
+        let Some((dir, address, _bus)) = private_keyring("store::tests::login_import_subset_rename_records_the_full_old_identity") else { return };
         let path = dir.join("secrets.store");
         let key = new_key();
         let mut store = Store::open(&path, key.clone()).unwrap();
@@ -2356,40 +2358,10 @@ mod tests {
 
     #[test]
     fn failed_changes_do_not_reach_the_next_save() {
-        use std::{collections::HashMap, fs, os::unix::fs::PermissionsExt, process::Command, time::Duration};
+        use std::{collections::HashMap, fs, os::unix::fs::PermissionsExt};
         use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 
-        const HANG_GUARD: Duration = Duration::from_secs(75);
-        let Some(dir) = std::env::var_os("SECRETS_DELETE_CHILD") else {
-            let folder = crate::test_dir::with_limit("delete-", 102);
-            let dir = folder.path();
-            let status = Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", "store::tests::failed_changes_do_not_reach_the_next_save", "--nocapture"])
-                .env_clear()
-                .env("SECRETS_DELETE_CHILD", dir)
-                .env("HOME", dir)
-                .env("TMPDIR", dir)
-                .env("XDG_CONFIG_HOME", dir)
-                .env("XDG_RUNTIME_DIR", dir)
-                .env("WAYLAND_DISPLAY", "test-display")
-                .env("DBUS_SYSTEM_BUS_ADDRESS", "unix:path=/nonexistent")
-                .env("DBUS_SESSION_BUS_ADDRESS", format!("unix:path={}/bus", dir.display()))
-                .status()
-                .unwrap();
-            assert!(status.success());
-            return;
-        };
-        let (_done, guard) = std::sync::mpsc::channel::<()>();
-        std::thread::spawn(move || {
-            if matches!(guard.recv_timeout(HANG_GUARD), Err(std::sync::mpsc::RecvTimeoutError::Timeout)) {
-                eprintln!("private Delete test stalled");
-                std::process::exit(1);
-            }
-        });
-        let dir = PathBuf::from(dir);
-        let address = format!("unix:path={}/bus", dir.display());
-        let mut bus = smol::block_on(olo_bus::bus::Bus::for_address(Some(&address))).unwrap();
-        let _bus = smol::spawn(async move { bus.run().await.unwrap() });
+        let Some((dir, address, _bus)) = private_keyring("store::tests::failed_changes_do_not_reach_the_next_save") else { return };
         let path = dir.join("secrets.store");
         let other = dir.join("unrelated");
         fs::write(&other, b"untouched").unwrap();

@@ -29,7 +29,6 @@ import runpy
 import http.server
 import json
 import os
-import shutil
 import socket
 import subprocess
 import sys
@@ -41,8 +40,6 @@ ROOT = os.path.dirname(os.path.dirname(HERE))
 PID = os.getpid()
 A = f"onewin-a-{PID}"
 B = f"onewin-b-{PID}"
-SCRATCH = f"/var/tmp/olo-one-window-check-{PID}"
-HOME = os.path.join(SCRATCH, "home")
 
 ENV = dict(os.environ)
 for var in (
@@ -94,12 +91,12 @@ def wait(fn, seconds=30.0, every=0.25):
 
 
 def session_env(sess):
-    return json.load(open(f"/var/tmp/olo-dev/{sess}/env.json"))
+    return json.load(open(f"{folders.desks}/{sess}/env.json"))
 
 
 def proxied_socket(sess):
     env = session_env(sess)
-    rdir = env.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+    rdir = env.get("XDG_RUNTIME_DIR") or folders.runtime
     wd = os.path.basename(env["WAYLAND_DISPLAY"])
     return os.path.join(rdir, f"olo-{wd}-proxied")
 
@@ -187,7 +184,6 @@ def main():
         print("FAIL Olo Chrome is not installed at ~/.local/share/olo/chrome", flush=True)
         sys.exit(1)
 
-    shutil.rmtree(SCRATCH, ignore_errors=True)
     os.makedirs(os.path.join(HOME, ".local/share/olo"), exist_ok=True)
     os.symlink(chrome_install, os.path.join(HOME, ".local/share/olo/chrome"))
     profile = os.path.join(SCRATCH, "chrome-profile")
@@ -203,7 +199,7 @@ def main():
 
         a_proxied = proxied_socket(A)
         b_proxied = proxied_socket(B)
-        rdir = session_env(A).get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+        rdir = session_env(A).get("XDG_RUNTIME_DIR") or folders.runtime
         chrome_bin = str(runpy.run_path(os.path.join(ROOT, "tools/dev/dev-build"))["bin_dir"]() / "olo-chrome")
         common_args = [
             "GTK_A11Y=none",
@@ -334,7 +330,6 @@ def main():
         if not keep:
             ts("stop", B)
             ts("stop", A)
-            shutil.rmtree(SCRATCH, ignore_errors=True)
         else:
             print(f"kept sessions {A} and {B}; scratch {SCRATCH}", flush=True)
 
@@ -345,4 +340,8 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    with runpy.run_path(os.path.join(ROOT, "tools/dev/tsession-paths"))["check_folders"](A, keep="--keep" in sys.argv[1:]) as folders:
+        SCRATCH = folders.work
+        HOME = os.path.join(SCRATCH, "home")
+        ENV.update(TSESSION_DIR=os.environ["TSESSION_DIR"], XDG_RUNTIME_DIR=folders.runtime)
+        main()

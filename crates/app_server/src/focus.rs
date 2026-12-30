@@ -1,5 +1,7 @@
 use std::{borrow::Cow, sync::Arc};
 
+pub(crate) mod entry;
+
 pub use smithay::{
     backend::input::{InputTime, KeyState},
     desktop::{LayerSurface, PopupKind},
@@ -122,16 +124,14 @@ impl<BackendData: Backend> PointerTarget<AnvilState<BackendData>> for PointerFoc
     fn enter(&self, seat: &Seat<AnvilState<BackendData>>, data: &mut AnvilState<BackendData>, event: &MotionEvent) {
         // The wheel may have turned while no surface had focus.
         data.wheel_axes = Default::default();
+        let moved = data.moving_pointer == Some(event.serial);
+        if !moved && let Self::WlSurface(surface) = self {
+            entry::stationary(surface, event.serial);
+        }
         self.inner_pointer_target().enter(seat, data, event);
-        // Brought there (a hand's move, an agent's): told with a move to
-        // where it came in, right after it came, which a surface that the
-        // pointer came into as it appeared under it, still, doesn't get
-        // (`repointing`). Olo's apps guard what appeared under a still
-        // pointer from the second press of a double click aimed at what
-        // was there before, and press at once what the pointer was
-        // brought to (the kit's `PlatformInput::PointerArrived`; Astra's
-        // and Neon's reviews, 2026-11-29).
-        if !data.repointing && matches!(self, Self::WlSurface(_)) {
+        // Older Olo clients recognise a deliberate entry by a motion at
+        // the same position immediately after enter.
+        if moved && matches!(self, Self::WlSurface(_)) {
             self.inner_pointer_target().motion(seat, data, event);
         }
     }
@@ -255,6 +255,21 @@ impl<BackendData: Backend> KeyboardTarget<AnvilState<BackendData>> for KeyboardF
             data.menus.press(client.id(), serial);
         }
         if let Some(target) = self.inner_keyboard_target() {
+            // Only the final recipient of a forwarded command press gets
+            // its modifiers. The keyboard event itself stays unchanged.
+            if state == KeyState::Pressed
+                && data.keymap.command_held()
+                && !data.keymap.captured()
+                && let Self::Window(window) = self
+                && !key.modified_sym().is_modifier_key()
+                && let Some(code) = key.raw_code().raw().checked_sub(8)
+                && data.keymap.is_held(&[code])
+                && window.alive()
+                && matches!(WindowElement(window.clone()).app_id().as_str(), "olo.terminal" | "olo.rex")
+                && let Some(surface) = window.wl_surface()
+            {
+                crate::chord::cancel::terminal_command(&surface, serial.into(), code, data.keymap.chord_now(0));
+            }
             target.key(seat, data, key, state, serial, time)
         }
     }

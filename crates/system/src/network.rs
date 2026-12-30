@@ -606,7 +606,7 @@ impl Device {
             70 | 80 | 90 => "Getting an address…",
             100 => "Connected",
             110 => "Disconnecting…",
-            120 => "Couldn't connect",
+            120 => "Couldn’t connect",
             _ => "Unknown",
         }
     }
@@ -614,8 +614,8 @@ impl Device {
     /// Why the last attempt failed, when that is worth saying.
     pub fn failure(&self) -> Option<&'static str> {
         match self.reason {
-            7 | 8 => Some("The password wasn't accepted."),
-            11 | 53 => Some("The network didn't answer."),
+            7 | 8 => Some("The password wasn’t accepted."),
+            11 | 53 => Some("The network didn’t answer."),
             5 | 6 | 17 => Some("No address was given out."),
             _ => None,
         }
@@ -1037,6 +1037,7 @@ const EXTERNAL: u32 = 0x80;
 /// settings were saved (2026-12-22).
 pub fn reapply_all() -> Result<()> {
     let c = conn()?;
+    let mut first_error = None;
     for p in devices_paths()? {
         if !device(&p).is_ok_and(|d| d.connected()) {
             continue;
@@ -1050,11 +1051,15 @@ pub fn reapply_all() -> Result<()> {
         let Ok(flags) = bus::property::<u32>(c, DEST, active.as_str(), ACTIVE, "StateFlags") else {
             continue;
         };
-        if flags & EXTERNAL == 0 {
-            reapply(p.as_str())?;
+        if flags & EXTERNAL == 0
+            && let Err(e) = reapply(p.as_str())
+        {
+            // A refusal on Ethernet shouldn't stop Wi-Fi taking its
+            // new route metric. Tell Preferences about the failure.
+            first_error.get_or_insert(e);
         }
     }
-    Ok(())
+    first_error.map_or(Ok(()), Err)
 }
 
 /// Connect a wired link: with its saved connection, or a new one.
@@ -1118,25 +1123,45 @@ pub struct Addressing {
     pub mtu: u32,
 }
 
+/// The invalid setting, so a panel can explain it in its own language.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AddressingError<'a> {
+    Mtu(u32),
+    Ipv6Mtu,
+    Address(&'a str),
+    Router(&'a str),
+    Dns(&'a str),
+}
+
 impl Addressing {
     pub fn check(&self) -> std::result::Result<(), String> {
+        self.validate().map_err(|e| match e {
+            AddressingError::Mtu(mtu) => format!("an MTU of {mtu} isn't one a link has (576 to 65535)"),
+            AddressingError::Ipv6Mtu => "IPv6 needs an MTU of 1280 or more".into(),
+            AddressingError::Address(address) => format!("“{address}” isn't an IPv4 address (192.168.1.20/24)"),
+            AddressingError::Router(router) => format!("“{router}” isn't a router's address"),
+            AddressingError::Dns(bad) => format!("“{bad}” isn't an IPv4 address"),
+        })
+    }
+
+    pub fn validate(&self) -> std::result::Result<(), AddressingError<'_>> {
         if self.mtu != 0 && !(576..=65535).contains(&self.mtu) {
-            return Err(format!("an MTU of {} isn't one a link has (576 to 65535)", self.mtu));
+            return Err(AddressingError::Mtu(self.mtu));
         }
         if self.mtu != 0 && self.mtu < 1280 && !matches!(self.ipv6, Ipv6::Off) {
-            return Err("IPv6 needs an MTU of 1280 or more".into());
+            return Err(AddressingError::Ipv6Mtu);
         }
         if self.manual {
             let (a, prefix) = self.address.split_once('/').unwrap_or((self.address.as_str(), "24"));
             if a.parse::<std::net::Ipv4Addr>().is_err() || !prefix.parse::<u8>().is_ok_and(|p| (1..=32).contains(&p)) {
-                return Err(format!("“{}” isn't an IPv4 address (192.168.1.20/24)", self.address));
+                return Err(AddressingError::Address(&self.address));
             }
             if !self.gateway.is_empty() && self.gateway.parse::<std::net::Ipv4Addr>().is_err() {
-                return Err(format!("“{}” isn't a router's address", self.gateway));
+                return Err(AddressingError::Router(&self.gateway));
             }
         }
         if let Some(bad) = self.dns.iter().find(|d| d.parse::<std::net::Ipv4Addr>().is_err()) {
-            return Err(format!("“{bad}” isn't an IPv4 address"));
+            return Err(AddressingError::Dns(bad));
         }
         Ok(())
     }
@@ -1211,7 +1236,18 @@ pub fn set_addressing_in(s: &mut Settings, v: &Addressing) -> Result<()> {
 /// Each Ethernet and Wi-Fi connection's search domains: `remove` taken
 /// out (what Olo gave them before), `add` put in.
 pub fn set_profile_searches(remove: &[String], add: &[String]) -> Result<()> {
-    for p in link_profiles()? {
+    let c = conn()?;
+    let mut profiles = link_profiles()?;
+    // NetworkManager lists Ethernet and Wi-Fi profiles for links set
+    // up by another program too. Check ownership before any updates.
+    let active: Vec<OwnedObjectPath> = bus::property(c, DEST, NM_PATH, NM, "ActiveConnections")?;
+    for link in active {
+        let profile: OwnedObjectPath = bus::property(c, DEST, link.as_str(), ACTIVE, "Connection")?;
+        if profiles.iter().any(|p| p == profile.as_str()) && bus::property::<u32>(c, DEST, link.as_str(), ACTIVE, "StateFlags")? & EXTERNAL != 0 {
+            profiles.retain(|p| p != profile.as_str());
+        }
+    }
+    for p in profiles {
         let s = profile_settings(&p)?;
         let mut changed = false;
         let mut next = s.clone();
@@ -1230,7 +1266,7 @@ pub fn set_profile_searches(remove: &[String], add: &[String]) -> Result<()> {
             }
         }
         if changed {
-            let _: HashMap<String, OwnedValue> = bus::call(conn()?, DEST, p.as_str(), CONNECTION, "Update2", &(next, 1u32, HashMap::<String, Value>::new()))?;
+            let _: HashMap<String, OwnedValue> = bus::call(c, DEST, p.as_str(), CONNECTION, "Update2", &(next, 1u32, HashMap::<String, Value>::new()))?;
         }
     }
     Ok(())

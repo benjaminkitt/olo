@@ -24,12 +24,14 @@ use std::{
     io::{self, Read},
     os::{
         fd::{AsRawFd as _, FromRawFd as _},
-        unix::fs::{MetadataExt as _, OpenOptionsExt as _, PermissionsExt as _},
+        unix::{
+            fs::{FileExt as _, MetadataExt as _, OpenOptionsExt as _, PermissionsExt as _},
+            process::CommandExt as _,
+        },
     },
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::{Command, ExitStatus, Stdio},
     sync::atomic::{AtomicU64, Ordering},
-    thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -129,7 +131,7 @@ fn random_nonce(tag: &str) -> String {
 
 fn clean_command(program: &str, cwd: &Path, home: &Path) -> Command {
     let mut cmd = Command::new(program);
-    cmd.env_clear().current_dir(cwd).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    cmd.env_clear().current_dir(cwd).stdin(Stdio::null());
     for name in ["PATH", "SSL_CERT_FILE", "SSL_CERT_DIR"] {
         if let Some(value) = std::env::var_os(name) {
             cmd.env(name, value);
@@ -159,42 +161,30 @@ fn clean_command(program: &str, cwd: &Path, home: &Path) -> Command {
     cmd
 }
 
-/// Run `cmd` with a hard timeout, draining stdout and stderr on background
-/// threads so pipes cannot block, and returning `(exit_code, stdout)`.
-/// Raw output is never logged by callers.
+fn run_command(cmd: &mut Command, timeout: Duration) -> Option<ExitStatus> {
+    let mut child = cmd.process_group(0).spawn().expect("failed to spawn CLI");
+    if let Some(status) = test_child::wait_until(&mut child, Instant::now() + timeout) {
+        return Some(status);
+    }
+    // SAFETY: the child leads a private group and has not been reaped.
+    unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
+    let _ = test_child::wait(&mut child, Instant::now() + Duration::from_secs(5));
+    None
+}
+
+/// A helper can inherit stdout and outlive the CLI. Read the answer
+/// present at exit without waiting for the helper to close a pipe.
 fn run_with_timeout(mut cmd: Command, timeout: Duration) -> (Option<i32>, String, bool) {
-    let mut child = cmd.spawn().expect("failed to spawn CLI");
-    let mut out_pipe = child.stdout.take().unwrap();
-    let mut err_pipe = child.stderr.take().unwrap();
-
-    let out_handle = thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = out_pipe.read_to_end(&mut buf);
-        String::from_utf8_lossy(&buf).into_owned()
-    });
-    let err_handle = thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = err_pipe.read_to_end(&mut buf);
-    });
-
-    let deadline = Instant::now() + timeout;
-    let mut timed_out = false;
-    let status = loop {
-        match child.try_wait().expect("try_wait failed") {
-            Some(s) => break Some(s),
-            None if Instant::now() >= deadline => {
-                timed_out = true;
-                let _ = child.kill();
-                let _ = child.wait();
-                break None;
-            }
-            None => thread::sleep(Duration::from_millis(50)),
-        }
+    let output = tempfile::tempfile_in(test_dir::root()).expect("open private CLI output");
+    cmd.stdout(output.try_clone().unwrap()).stderr(Stdio::null());
+    let Some(status) = run_command(&mut cmd, timeout) else {
+        return (None, String::new(), true);
     };
-
-    let stdout = out_handle.join().unwrap_or_default();
-    let _ = err_handle.join();
-    (status.and_then(|s| s.code()), stdout, timed_out)
+    let size = output.metadata().unwrap().len();
+    assert!(size <= 1024 * 1024, "the CLI's answer exceeded 1 MiB");
+    let mut bytes = vec![0; size as usize];
+    output.read_exact_at(&mut bytes, 0).unwrap();
+    (status.code(), String::from_utf8_lossy(&bytes).into_owned(), false)
 }
 
 /// Insert the test nonce line inside the installed managed block (right before
@@ -236,7 +226,23 @@ fn live_claude() {
 
     let ask = || {
         let mut cmd = clean_command("claude", &work, &home);
-        cmd.args(["-p", "--no-session-persistence", "--tools", "", "--effort", "low", "--output-format", "text", QUESTION]).env("CLAUDE_CONFIG_DIR", &cfg);
+        cmd.args([
+            "-p",
+            "--no-session-persistence",
+            "--tools",
+            "",
+            "--permission-mode",
+            "dontAsk",
+            "--settings",
+            r#"{"autoMemoryEnabled":false}"#,
+            "--effort",
+            "low",
+            "--output-format",
+            "text",
+            QUESTION,
+        ])
+        .env("CLAUDE_CONFIG_DIR", &cfg)
+        .env("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1");
         run_with_timeout(cmd, TIMEOUT)
     };
 
@@ -331,7 +337,8 @@ fn live_agy() {
         create_private(&home.join(".gemini/antigravity-unified-session")).expect("create the Antigravity test session marker");
     }
     fs::write(cli_dir.join("cache/onboarding.json"), r#"{"consumerOnboardingComplete":true,"enterpriseOnboardingComplete":true,"onboardingComplete":true}"#).unwrap();
-    fs::write(cli_dir.join("settings.json"), format!(r#"{{"trustedWorkspaces":["{}"]}}"#, work.display())).unwrap();
+    let settings = serde_json::json!({"trustedWorkspaces": [&work]});
+    fs::write(cli_dir.join("settings.json"), settings.to_string()).unwrap();
 
     let env = Env::default();
     let path = Harness::Antigravity.instructions_path(&home, &env);
@@ -365,8 +372,50 @@ fn live_agy() {
     eprintln!("live_agy: after remove -> nonce absent (exit 0)");
 }
 
+#[path = "../../../tools/dev/test_child.rs"]
+mod test_child;
+
 mod isolation {
     use super::*;
+
+    #[test]
+    fn a_finished_command_does_not_wait_for_inherited_output() {
+        use std::{
+            io::Write as _,
+            os::{fd::OwnedFd, unix::net::UnixStream},
+        };
+
+        let home = test_dir::new("context-pipe-");
+        let (mut release, gate) = UnixStream::pair().unwrap();
+        release.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let mut cmd = Command::new("/bin/bash");
+        // The helper inherits both output streams and waits for us to
+        // acknowledge the command's result. It gives up on its own if
+        // the caller is still waiting for those streams to close.
+        cmd.env_clear().current_dir(home.path()).env("HOME", home.path()).stdin(Stdio::from(OwnedFd::from(gate))).args([
+            "--noprofile",
+            "--norc",
+            "-c",
+            r#"
+                exec 3<&0
+                (read -r -t 3 line <&3 || printf 'still waiting'; printf end >&3) &
+                printf answer
+            "#,
+        ]);
+        let result = run_with_timeout(cmd, Duration::from_secs(2));
+        let _ = release.write_all(b"done\n");
+        let mut ack = [0; 3];
+        release.read_exact(&mut ack).expect("the helper did not finish");
+        assert_eq!(ack, *b"end");
+        assert_eq!(result, (Some(0), "answer".into(), false));
+    }
+
+    // The stand-ins report through files in the test home. Wait for the
+    // process even if a descendant keeps its output open.
+    fn run_fixture(mut command: Command) -> Option<i32> {
+        command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        run_command(&mut command, Duration::from_secs(75)).expect("the sign-in fixture did not finish").code()
+    }
 
     const CLAUDE: &str = ".claude/.credentials.json";
     const CODEX: &str = ".codex/auth.json";
@@ -384,6 +433,8 @@ case "$HOME" in "$root"/runs/olo-context-*/home) ;; *) exit 90 ;; esac
 case "$0" in
     */claude)
         slot=claude
+        printf '%s\n' "$@" > "$root/claude-options"
+        printf '%s' "${CLAUDE_CODE_DISABLE_AUTO_MEMORY-}" > "$root/memory-off"
         auth=$CLAUDE_CONFIG_DIR/.credentials.json
         instructions=$CLAUDE_CONFIG_DIR/CLAUDE.md ;;
     */codex)
@@ -392,6 +443,8 @@ case "$0" in
         instructions=$CODEX_HOME/AGENTS.md ;;
     */agy)
         slot=agy-legacy
+        printf '%s' "$PWD" > "$root/agy-work"
+        /usr/bin/cat "$HOME/.gemini/antigravity-cli/settings.json" > "$root/agy-settings"
         auth=$HOME/.gemini/antigravity-cli/antigravity-oauth-token
         if [ -f "$HOME/.gemini/antigravity-unified-session" ]; then
             slot=agy-unified
@@ -494,16 +547,11 @@ fi
                 .env("OPENAI_API_KEY", "fake parent API key")
                 .env("ANTHROPIC_API_KEY", "fake parent API key")
                 .env("HTTPS_PROXY", "http://127.0.0.1:9")
-                .env("NO_PROXY", "fake.parent.test")
-                .stdin(Stdio::null())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped());
+                .env("NO_PROXY", "fake.parent.test");
             if let Some(auth_dir) = auth_dir {
                 cmd.env("OLO_AGENT_CONTEXT_TEST_AUTH_DIR", auth_dir);
             }
-            let (code, _, timed_out) = run_with_timeout(cmd, Duration::from_secs(15));
-            assert!(!timed_out, "{harness} isolation test timed out");
-            code
+            run_fixture(cmd)
         }
     }
 
@@ -523,6 +571,30 @@ fi
     }
 
     #[test]
+    fn the_claude_fixture_turns_off_memory_and_denies_permission_prompts() {
+        let rig = Rig::new();
+        rig.provision("claude");
+        assert_eq!(rig.run("claude", Some(&rig.path("runs/fixtures"))), Some(0));
+        let options = fs::read_to_string(rig.path("claude-options")).unwrap();
+        let args: Vec<_> = options.lines().collect();
+        assert!(args.windows(2).any(|a| a == ["--permission-mode", "dontAsk"]));
+        let settings = args.windows(2).find(|a| a[0] == "--settings").expect("Claude settings");
+        let settings: serde_json::Value = serde_json::from_str(settings[1]).unwrap();
+        assert_eq!(settings["autoMemoryEnabled"], false);
+        assert_eq!(fs::read_to_string(rig.path("memory-off")).unwrap(), "1");
+    }
+
+    #[test]
+    fn the_agy_fixture_trusts_its_work_folder_even_when_the_name_contains_quotes() {
+        let rig = Rig::with_prefix(r#"quoted"\path-"#);
+        rig.provision("agy-unified");
+        assert_eq!(rig.run("agy", Some(&rig.path("runs/fixtures"))), Some(0));
+        let work = fs::read_to_string(rig.path("agy-work")).unwrap();
+        let settings: serde_json::Value = serde_json::from_slice(&fs::read(rig.path("agy-settings")).unwrap()).unwrap();
+        assert_eq!(settings["trustedWorkspaces"], serde_json::json!([work]));
+    }
+
+    #[test]
     fn stand_in_records_launch_before_reading_a_missing_sign_in() {
         let rig = Rig::new();
         let home = rig.path("runs/olo-context-no-sign-in/home");
@@ -530,10 +602,8 @@ fi
         fs::create_dir_all(&config).unwrap();
 
         let mut cmd = Command::new(rig.path("bin/claude"));
-        cmd.env_clear().env("HOME", &home).env("CLAUDE_CONFIG_DIR", &config).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
-        let (code, _, timed_out) = run_with_timeout(cmd, Duration::from_secs(5));
-
-        assert!(!timed_out);
+        cmd.env_clear().env("HOME", &home).env("CLAUDE_CONFIG_DIR", &config);
+        let code = run_fixture(cmd);
         assert!(code.is_some_and(|code| code != 0), "the stand-in must fail without a staged sign-in");
         assert!(!rig.path("first-call").exists(), "auth origin should be recorded only after a read");
         assert!(rig.path("launched").is_file(), "the stand-in launched but left no launch marker");

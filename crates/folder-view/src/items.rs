@@ -607,9 +607,9 @@ fn dragged_from() -> Option<PathBuf> {
 
 const REMOTE_HOST: &str = "application/x-olo-rex-host-";
 
-fn remote_host_type(host: &str) -> String {
+fn remote_host_type(path: &fs::RexPath) -> String {
     let mut h = DefaultHasher::new();
-    host.to_ascii_lowercase().hash(&mut h);
+    (path.scheme, &path.host).hash(&mut h);
     format!("{REMOTE_HOST}{:016x}", h.finish())
 }
 
@@ -620,7 +620,7 @@ fn of_a_host(o: &DropOffer) -> bool {
 
 /// Whether `o` is a drag of ours of items of the host folder `dir` is on.
 pub(crate) fn of_its_host(o: &DropOffer, dir: &Path) -> bool {
-    o.from_us && fs::rex_path(dir).is_some_and(|rp| o.has(&remote_host_type(&rp.host)))
+    o.from_us && fs::rex_path(dir).is_some_and(|rp| o.has(&remote_host_type(&rp)))
 }
 
 /// The items `drop` names: files here, else a host's by their addresses
@@ -630,7 +630,8 @@ pub fn dropped_paths(drop: &Dropped) -> Vec<PathBuf> {
     if !here.is_empty() || drop.mime != "text/uri-list" {
         return here;
     }
-    olo_kit_base::files::uri_list_paths(&String::from_utf8_lossy(&drop.data)).into_iter().filter(|p| fs::is_remote(p)).collect()
+    let Ok(list) = std::str::from_utf8(&drop.data) else { return Vec::new() };
+    olo_kit_base::files::uri_list_paths(list).into_iter().filter(|p| fs::is_remote(p)).collect()
 }
 
 /// What a drag of `paths` offers: the files, plus Olo's own types saying
@@ -645,7 +646,7 @@ pub fn offered(paths: &[PathBuf], ask: bool) -> olo_kit::OutgoingDrag {
         extra.push(folder_type(&dir));
     }
     if let Some(rp) = paths.first().and_then(|p| fs::rex_path(p)) {
-        extra.push(remote_host_type(&rp.host));
+        extra.push(remote_host_type(&rp));
     } else if let Some(dev) = paths.first().and_then(|p| std::fs::symlink_metadata(p).ok()).map(|m| m.dev()) {
         extra.push(device_type(dev));
     }
@@ -695,7 +696,11 @@ pub enum DropTarget {
 impl DropTarget {
     pub fn name(&self) -> String {
         match self {
-            DropTarget::Folder(p) => format!("folder:{}", p.display()),
+            DropTarget::Folder(p) => match p.to_str() {
+                Some(path) => format!("folder:{path}"),
+                // A replacement character could point at another folder.
+                None => format!("folder-uri:{}", olo_kit_base::files::file_uri(p)),
+            },
             DropTarget::Trash => "trash".into(),
             DropTarget::Place => "place".into(),
         }
@@ -705,7 +710,7 @@ impl DropTarget {
         match name {
             "trash" => Some(DropTarget::Trash),
             "place" => Some(DropTarget::Place),
-            _ => name.strip_prefix("folder:").map(|p| DropTarget::Folder(PathBuf::from(p))),
+            _ => name.strip_prefix("folder:").map(PathBuf::from).or_else(|| olo_xdg::open::file_uri_path(name.strip_prefix("folder-uri:")?)).map(DropTarget::Folder),
         }
     }
 }
@@ -739,7 +744,7 @@ pub fn take_drop(o: &DropOffer, dir: &Path) -> Option<DropAccept> {
             }
             DragAction::Move
         } else {
-            let same_fs = if let Some(rp) = fs::rex_path(dir) { o.has(&remote_host_type(&rp.host)) } else { std::fs::metadata(dir).is_ok_and(|m| o.has(&device_type(m.dev()))) };
+            let same_fs = if let Some(rp) = fs::rex_path(dir) { o.has(&remote_host_type(&rp)) } else { std::fs::metadata(dir).is_ok_and(|m| o.has(&device_type(m.dev()))) };
             let copy = !same_fs || !o.move_;
             // Only our own drags move: another program might delete what
             // it gave us once told it moved.
@@ -950,6 +955,40 @@ impl Rename {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_drop_keeps_the_original_bytes_of_the_local_folder_and_file() {
+        use std::os::unix::ffi::OsStrExt;
+        let root = crate::test_dir::new("tracker-drop-");
+        let dir = root.path().join(OsStr::from_bytes(b"Reports\xff"));
+        let other = root.path().join("Reports\u{fffd}");
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::create_dir(&other).unwrap();
+        let offer = DropOffer { types: vec!["text/uri-list".into()], copy: true, ..Default::default() };
+        for path in [dir, other] {
+            let accept = take_drop(&offer, &path).unwrap();
+            let drop =
+                Dropped { target: accept.target, mime: accept.mime, data: b"file:///draft%FF%25.txt\r\n".to_vec(), action: accept.action, position: Point::default(), types: vec![], from_us: false };
+            assert_eq!(DropTarget::parse(&drop.target), Some(DropTarget::Folder(path)));
+            assert_eq!(dropped_paths(&drop), [PathBuf::from(OsStr::from_bytes(b"/draft\xff%.txt"))]);
+        }
+    }
+
+    #[test]
+    fn a_host_drop_never_turns_a_malformed_uri_into_a_replacement_character() {
+        let mut drop = Dropped { target: "trash".into(), mime: "text/uri-list".into(), data: vec![], action: DragAction::Move, position: Point::default(), types: vec![], from_us: true };
+        for scheme in ["rex", "armada"] {
+            let literal = format!("{scheme}://dev/notes%EF%BF%BD%20.txt");
+            drop.data = format!("{literal}\r\n").into_bytes();
+            assert_eq!(dropped_paths(&drop), [PathBuf::from(&literal)]);
+            drop.data = format!("{scheme}://dev/notes\u{fffd}%20.txt\r\n").into_bytes();
+            assert_eq!(dropped_paths(&drop), [PathBuf::from(&literal)]);
+            drop.data = format!("{scheme}://dev/notes%FF%20.txt\r\n").into_bytes();
+            assert!(dropped_paths(&drop).is_empty());
+            drop.data = [format!("{scheme}://dev/notes").as_bytes(), b"\xff%20.txt\r\n"].concat();
+            assert!(dropped_paths(&drop).is_empty());
+        }
+    }
 
     #[test]
     fn icon_labels_show_filename_line_breaks_as_spaces() {

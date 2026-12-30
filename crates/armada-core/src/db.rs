@@ -245,6 +245,8 @@ impl ReaderPool {
 pub struct Db {
     path: PathBuf,
     conn: Mutex<Connection>,
+    /// IDs reserved for replies still being written, grouped by recipient.
+    notifying: Mutex<HashMap<String, HashSet<i64>>>,
     /// Concurrent WAL read-only connections (declared before `open` so every SQLite handle
     /// closes before `open_dbs::Open` drops in tests).
     readers: ReaderPool,
@@ -302,6 +304,73 @@ pub struct Db {
     /// dropped after `conn`). [`open_dbs`].
     #[cfg(test)]
     open: open_dbs::Open,
+}
+
+/// A socket reply holds at most 200 IDs. The rows stay unread on disk
+/// until the complete reply has been written. No lock spans that write.
+pub(crate) struct NoticeBatch<'a> {
+    db: &'a Db,
+    user: String,
+    ids: Vec<i64>,
+}
+
+impl NoticeBatch<'_> {
+    pub(crate) fn reserve(&mut self, user: &str) -> Result<Vec<QueuedNotification>, DbError> {
+        // Serialize selection and reservation with the other readers and
+        // delivery marks. Another request can take the next page meanwhile.
+        let c = self.db.conn.lock().unwrap();
+        let busy = self.db.notifying.lock().unwrap().get(user).map(serde_json::to_string).transpose()?;
+        let mut stmt = c.prepare_cached(
+            "SELECT id, ts, tree_id, handle, title, body, urgent FROM notifications
+             WHERE user_handle = ?1 AND delivered = 0 AND id NOT IN (SELECT value FROM json_each(?2))
+             ORDER BY id ASC LIMIT 200",
+        )?;
+        let items = stmt
+            .query_map(params![user, busy], |r| {
+                Ok(QueuedNotification { id: r.get::<_, i64>(0)? as u64, ts: r.get(1)?, tree_id: r.get(2)?, handle: r.get(3)?, title: r.get(4)?, body: r.get(5)?, urgent: r.get::<_, i64>(6)? != 0 })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        if !items.is_empty() {
+            self.user = user.to_owned();
+            self.ids = items.iter().map(|n| n.id as i64).collect();
+            self.db.notifying.lock().unwrap().entry(self.user.clone()).or_default().extend(self.ids.iter().copied());
+        }
+        Ok(items)
+    }
+
+    pub(crate) fn matches(&self, items: &[QueuedNotification]) -> bool {
+        !self.ids.is_empty() && self.ids.iter().copied().eq(items.iter().map(|item| item.id as i64))
+    }
+
+    pub(crate) fn delivered(self) -> Result<(), DbError> {
+        if !self.ids.is_empty() {
+            // An earlier page can still be in flight or have failed.
+            let ids = serde_json::to_string(&self.ids)?;
+            self.db
+                .conn
+                .lock()
+                .unwrap()
+                .execute("UPDATE notifications SET delivered = 1 WHERE user_handle = ?1 AND delivered = 0 AND id IN (SELECT value FROM json_each(?2))", params![self.user, ids])?;
+        }
+        Ok(())
+    }
+}
+
+impl Drop for NoticeBatch<'_> {
+    fn drop(&mut self) {
+        if self.ids.is_empty() {
+            return;
+        }
+        let mut pending = self.db.notifying.lock().unwrap();
+        if let Some(held) = pending.get_mut(&self.user) {
+            for id in &self.ids {
+                held.remove(id);
+            }
+            if held.is_empty() {
+                pending.remove(&self.user);
+            }
+        }
+    }
 }
 
 /// The databases open in a test's process, each till its connection has closed: what a test
@@ -363,11 +432,18 @@ pub(crate) fn pin_asks_key(tree_id: &str, handle: &str) -> String {
     format!("pin-asks/{tree_id}/{handle}")
 }
 
+pub(crate) fn clear_choice_key(agent_id: &str) -> String {
+    format!("claude-clear/{agent_id}")
+}
+
 /// `daemon_meta`'s keys for an older database's reading for Activity ([`Db::fill_activity_step`]):
 /// a database whose `FILL_NEXT` is there is not yet read whole, never listed as if it were.
 const FILL_FIRST: &str = "activity_fill_first";
 const FILL_NEXT: &str = "activity_fill_next";
 const FILL_END: &str = "activity_fill_end";
+/// The first event a host that predates the writer flag appended since the last
+/// check. Its sequence still orders the events when the clock has changed.
+const FILL_LATE: &str = "activity_fill_late";
 
 /// Events read for Activity in one of the reading's steps ([`Db::fill_activity_step`]): one
 /// transaction, the database's lock held for it alone.
@@ -387,7 +463,8 @@ const TEXT_OF: &str = "activity_text_of";
 
 /// How many items there are of an act, of an agent, by a who that isn't one (the name the
 /// words stored for searching have; empty where they have none, or an agent's handle is it).
-pub type ActCounts = HashMap<(String, Option<String>, String), u32>;
+/// Keep each writer's ID in the key across changes of agent.
+pub type ActCounts = HashMap<(String, Option<String>, String, Option<String>), u32>;
 
 /// What [`Db::count_activity_older`] counted, of each tree, for everyone and of what each
 /// person archived: up to which seq, and how many. Kept till one of the events counted changes
@@ -451,8 +528,31 @@ fn init_activity_text(c: &Connection) -> Result<(Vec<(i64, i64)>, i64), DbError>
     // (Each its own query: as one, SQLite reads a whole index for them.)
     let first: Option<i64> = tx.query_row("SELECT MIN(seq) FROM events", [], |r| r.get(0))?;
     let last: Option<i64> = tx.query_row("SELECT MAX(seq) FROM events", [], |r| r.get(0))?;
+    let late = meta(FILL_LATE)?.and_then(|v| v.parse::<i64>().ok());
+    if late.is_some() {
+        tx.execute("DELETE FROM daemon_meta WHERE key = ?1", params![FILL_LATE])?;
+    }
     if let (Some(first), Some(last)) = (first, last) {
-        let checked = if made { None } else { meta(TEXT_CHECKED)?.and_then(|v| v.parse::<i64>().ok()) };
+        let mut checked = if made { None } else { meta(TEXT_CHECKED)?.and_then(|v| v.parse::<i64>().ok()) };
+        if let Some(start) = late.map(|seq| seq.max(first)).filter(|&seq| seq <= last) {
+            // A previous read may still be in progress. Keep its place and
+            // extend its end to cover writes since the interruption.
+            for key in [FILL_FIRST, FILL_NEXT] {
+                tx.execute("INSERT OR IGNORE INTO daemon_meta(key, value) VALUES(?1, ?2)", params![key, start.to_string()])?;
+            }
+            tx.execute("INSERT INTO daemon_meta(key, value) VALUES(?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value", params![FILL_END, last.to_string()])?;
+            // An intermediate release may have checked for searchable words
+            // before the event had a classification. Cover that gap once.
+            if checked.is_some_and(|seq| seq >= start) {
+                checked = Some(start - 1);
+                let before = spanned(&todo);
+                todo.retain_mut(|(lo, hi)| {
+                    *hi = (*hi).min(start - 1);
+                    *lo <= *hi
+                });
+                of -= before - spanned(&todo);
+            }
+        }
         let from = checked.map_or(first, |c| c + 1).max(first);
         if from <= last {
             todo.insert(0, (from, last));
@@ -608,6 +708,7 @@ impl Db {
             path,
             conn: Mutex::new(conn),
             readers,
+            notifying: Mutex::new(HashMap::new()),
             pinned_inbox: Mutex::new(pinned_inbox),
             inbox_gen: std::sync::atomic::AtomicU64::new(1),
             tree_version: std::sync::atomic::AtomicU64::new(1),
@@ -760,6 +861,11 @@ impl Db {
             })?;
         tx.commit()?;
         Ok(count as u64)
+    }
+
+    pub(crate) fn set_meta_if_absent(&self, key: &str, value: &str) -> Result<bool, DbError> {
+        let c = self.conn.lock().unwrap();
+        Ok(c.execute("INSERT INTO daemon_meta(key, value) VALUES(?1, ?2) ON CONFLICT(key) DO NOTHING", params![key, value])? == 1)
     }
 
     pub fn set_meta(&self, key: &str, value: Option<&str>) -> Result<(), DbError> {
@@ -916,10 +1022,30 @@ impl Db {
     /// [`Self::create_project`] refuses it. Written only where `change` changed it (a colour
     /// given again as it was writes nothing). What it is now.
     pub fn update_tree(&self, tree_id: &str, change: impl FnOnce(&mut TreeManifest)) -> Result<TreeManifest, DbError> {
+        self.update_tree_as(tree_id, None, change)
+    }
+
+    /// A folder lookup can take long enough for the project to change
+    /// hands. Check the caller again in the transaction that saves the edit.
+    pub(crate) fn update_tree_as(&self, tree_id: &str, agent: Option<&StoredAgent>, change: impl FnOnce(&mut TreeManifest)) -> Result<TreeManifest, DbError> {
         let now = now_ms();
-        let c = self.conn.lock().unwrap();
+        let guard = self.conn.lock().unwrap();
+        let c = write_tx(&guard)?;
         let json: Option<String> = c.query_row("SELECT manifest_json FROM trees WHERE tree_id = ?1", params![tree_id], |r| r.get(0)).optional()?;
         let mut tree: TreeManifest = serde_json::from_str(&json.ok_or_else(|| DbError::NotFound(format!("tree `{tree_id}`")))?)?;
+        if let Some(agent) = agent {
+            let handle = &agent.manifest.handle;
+            if agent.manifest.tree_id != tree_id || tree.owner_role_handle.as_ref() != Some(handle) {
+                return Err(DbError::ProjectChanged);
+            }
+            let current = match read_agent(&c, tree_id, handle) {
+                Err(DbError::NotFound(_)) => return Err(DbError::ProjectChanged),
+                result => result?,
+            };
+            if current.agent_id != agent.agent_id || current.manifest.cli == olo_armada_proto::CliKind::Command || current.lineage.is_fork || current.lineage.read_only_fork {
+                return Err(DbError::ProjectChanged);
+            }
+        }
         let before = tree.clone();
         change(&mut tree);
         tree.tree_id = tree_id.to_owned();
@@ -941,8 +1067,41 @@ impl Db {
             "UPDATE trees SET name = ?2, root_cwd = ?3, manifest_json = ?4, updated_at = ?5 WHERE tree_id = ?1",
             params![tree_id, tree.name, tree.root_cwd, serde_json::to_string(&tree)?, now],
         )?;
+        c.commit()?;
         self.bump_tree_version();
         Ok(tree)
+    }
+
+    /// A project must keep its old lead if the adopted fork cannot be
+    /// made writable. A terminal cannot take the lead and returns false.
+    pub(crate) fn adopt_lead(&self, tree_id: &str, handle: &str, from_fork: bool) -> Result<bool, DbError> {
+        let db = self.conn.lock().unwrap();
+        let tx = write_tx(&db)?;
+        let mut tree = Self::tree_on(&tx, tree_id)?;
+        let mut lead = read_agent(&tx, tree_id, handle)?;
+        if lead.manifest.cli == olo_armada_proto::CliKind::Command {
+            return Ok(false);
+        }
+        let changed = tree.owner_role_handle.as_deref() != Some(handle);
+        if changed {
+            tree.owner_role_handle = Some(handle.to_owned());
+            tree.agents.clear();
+            Self::write_tree(&tx, &tree)?;
+        }
+        let writable = from_fork && lead.lineage.read_only_fork;
+        if writable {
+            lead.lineage.read_only_fork = false;
+            write_agent(&tx, &lead, self.save_time())?;
+        }
+        tx.commit()?;
+        if changed {
+            self.bump_tree_version();
+        }
+        if writable {
+            self.sync_standing_approval(tree_id, handle, &lead.state);
+            self.bump_agent_version(tree_id, handle);
+        }
+        Ok(true)
     }
 
     /// Whether another tree than `tree_id` is named `name` ([`olo_armada_proto::project::name_key`]).
@@ -1128,6 +1287,24 @@ impl Db {
     pub(crate) fn has_agent(&self, tree: &str, handle: &str) -> Result<bool, DbError> {
         let db = self.read_conn();
         Ok(db.query_row("SELECT EXISTS (SELECT 1 FROM agents WHERE tree_id = ?1 AND handle = ?2 AND pruned = 0)", params![tree, handle], |row| row.get(0))?)
+    }
+
+    /// After two desktops propose the same name, try a gap in this
+    /// project's terminal numbers. The insert still checks the name.
+    pub(crate) fn free_terminal_handle(&self, tree_id: &str) -> Result<String, DbError> {
+        let taken = {
+            let c = self.read_conn();
+            let mut query = c.prepare_cached("SELECT handle FROM agents WHERE tree_id = ?1 AND handle GLOB 'term-[1-9]*' AND pruned = 0")?;
+            query.query_map([tree_id], |r| r.get(0))?.collect::<Result<HashSet<String>, _>>()?
+        };
+        // Among N + 1 names at least one is free.
+        for n in 1..=taken.len() {
+            let handle = format!("term-{n}");
+            if !taken.contains(&handle) {
+                return Ok(handle);
+            }
+        }
+        Ok(format!("term-{}", taken.len() + 1))
     }
 
     /// Lightweight `(tree_count, live_agent_count)` for `DaemonStatus` without loading or
@@ -1403,11 +1580,31 @@ impl Db {
 
     /// A late reply can leave the agent alone, including its last save time.
     pub(super) fn update_agent_if(&self, tree_id: &str, handle: &str, change: impl FnOnce(&mut StoredAgent) -> bool) -> Result<(StoredAgent, bool), DbError> {
+        self.update_agent_choice(tree_id, handle, None, change)
+    }
+
+    /// Save the choice and the records it passed over together. A later move
+    /// invalidates the choice, even if the agent returns to the same conversation.
+    pub(super) fn update_agent_choice(&self, tree_id: &str, handle: &str, clears: Option<&str>, change: impl FnOnce(&mut StoredAgent) -> bool) -> Result<(StoredAgent, bool), DbError> {
         let c = self.conn.lock().unwrap();
         let mut agent = read_agent(&c, tree_id, handle)?;
+        let before = agent.lineage.conversation_since_ms;
+        let claude = agent.manifest.cli == olo_armada_proto::CliKind::Claude;
         let changed = change(&mut agent);
         if changed {
-            agent.updated_at = write_agent(&c, &agent, self.save_time())?;
+            if claude && (clears.is_some() || before != agent.lineage.conversation_since_ms) {
+                let tx = write_tx(&c)?;
+                let key = clear_choice_key(&agent.agent_id);
+                if let (Some(since), Some(records)) = (agent.lineage.conversation_since_ms, clears.filter(|s| !s.is_empty())) {
+                    tx.execute("INSERT OR REPLACE INTO daemon_meta(key, value) VALUES(?1, ?2)", params![key, format!("{since}:{records}")])?;
+                } else {
+                    tx.execute("DELETE FROM daemon_meta WHERE key = ?1", [key])?;
+                }
+                agent.updated_at = write_agent(&tx, &agent, self.save_time())?;
+                tx.commit()?;
+            } else {
+                agent.updated_at = write_agent(&c, &agent, self.save_time())?;
+            }
             self.sync_standing_approval(tree_id, handle, &agent.state);
             self.bump_agent_version(tree_id, handle);
         }
@@ -1683,7 +1880,8 @@ impl Db {
     }
 
     /// Record a reminder only while the same approval and live PTY still stand.
-    /// The database writer and PTY registry stay held until the event is appended.
+    /// The database writer and that terminal's exit lock stay held
+    /// until the event is appended. Other terminals remain available.
     pub(super) fn append_approval_reraise(
         &self,
         ptys: &olo_armada_pty::PtyManager,
@@ -1764,14 +1962,29 @@ impl Db {
                 let run = run_after(before.as_ref(), handle, &payload);
                 (Some(run.n), run.from, run.by, run.by_from)
             }
+            // A job normally names its requester only by handle. Record its ID
+            // for Watch and Activity while the job still belongs to that
+            // agent. Pruning removes both in the same transaction.
+            _ if matches!(kind, EventKind::JobStarted | EventKind::JobAsking | EventKind::JobFinished) && agent_id.is_none() && handle.is_some_and(|h| !h.starts_with('@')) => {
+                let job = payload.get("job_id").and_then(|id| id.as_str());
+                let requester = c
+                    .prepare_cached(
+                        "SELECT a.agent_id FROM jobs j JOIN agents a ON a.tree_id = j.tree_id AND a.handle = ?3 AND a.pruned = 0
+                     WHERE j.tree_id = ?1 AND j.job_id = ?2 AND CASE WHEN json_valid(j.record_json)
+                     THEN json_extract(j.record_json, '$.requested_by') = ?3 END",
+                    )?
+                    .query_row(params![tree_id, job, handle], |r| r.get::<_, String>(0))
+                    .optional()?;
+                (None, None, requester, None)
+            }
             // (Between agents: who wrote it, for the list, whose handle is who it was written to.)
             Some((act::MESSAGE, _)) => (None, None, message_sender(tree_id, &payload), None),
             _ => (None, None, None, None),
         };
         let (act, act_key) = of.map_or((None, None), |(a, k)| (Some(a), Some(k)));
         c.execute(
-            "INSERT INTO events(ts, tree_id, agent_id, handle, kind, summary, payload_json, last_message, act, act_key, act_n, act_from, act_by, act_by_from)
-             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+            "INSERT INTO events(ts, tree_id, agent_id, handle, kind, summary, payload_json, last_message, act, act_key, act_n, act_from, act_by, act_by_from, act_checked)
+             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, 1)",
             params![ts, tree_id, agent_id, handle, kind_str, summary, payload_json, last_message, act, act_key, act_n, act_from, act_by, act_by_from],
         )?;
         let seq = c.last_insert_rowid() as u64;
@@ -2079,9 +2292,9 @@ impl Db {
         let named = "(e.act = 'people' OR e.handle IS NULL OR substr(e.handle, 1, 1) = '@')";
         let as_what = counted_as();
         let sql = format!(
-            "SELECT {as_what}, e.handle, COALESCE(t.who, ''), COUNT(*) FROM {of}
+            "SELECT {as_what}, e.handle, COALESCE(t.who, ''), {ACTIVITY_WRITER}, COUNT(*) FROM {of}
              LEFT JOIN activity_text t ON t.seq = e.seq AND {named}
-             WHERE e.tree_id = ?1 AND e.act IN {LISTED} AND e.seq >= ?2 AND e.seq < ?3 AND ?4 IS ?4 AND {NEWEST_ASKING} GROUP BY 1, 2, 3"
+             WHERE e.tree_id = ?1 AND e.act IN {LISTED} AND e.seq >= ?2 AND e.seq < ?3 AND ?4 IS ?4 AND {NEWEST_ASKING} GROUP BY 1, 2, 3, 4"
         );
         while from < below {
             let to = self.older_step(tree_id, from, below)?.unwrap_or(below);
@@ -2094,7 +2307,7 @@ impl Db {
             let mut stmt = c.prepare_cached(&sql)?;
             let mut rows = stmt.query(params![tree_id, from, to, archived_by])?;
             while let Some(r) = rows.next()? {
-                *counts.entry((r.get(0)?, r.get(1)?, r.get(2)?)).or_default() += r.get::<_, i64>(3)?.max(0) as u32;
+                *counts.entry((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)).or_default() += r.get::<_, i64>(4)?.max(0) as u32;
             }
             from = to;
         }
@@ -2129,6 +2342,25 @@ impl Db {
         let last: Option<i64> =
             c.prepare_cached("SELECT MAX(seq) FROM events WHERE tree_id = ?1 AND act_key = ?2 AND act = 'wants' AND seq < ?3")?.query_row(params![tree_id, key, seq as i64], |r| r.get(0))?;
         Ok(last.map(|s| s as u64))
+    }
+
+    /// Permanent IDs for the file, job and pin events on this page.
+    /// Only readers restricted to part of a project need this extra read.
+    pub(crate) fn activity_writers(&self, tree: &str, seqs: &[u64]) -> Result<HashMap<u64, String>, DbError> {
+        if seqs.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let c = self.read_conn();
+        let mut stmt = c.prepare_cached(&format!("SELECT e.seq, {ACTIVITY_WRITER} FROM json_each(?2) j JOIN events e ON e.seq = j.value WHERE e.tree_id = ?1"))?;
+        let rows = stmt.query_map(params![tree, serde_json::to_string(seqs)?], |r| Ok((r.get::<_, i64>(0)? as u64, r.get::<_, Option<String>>(1)?)))?;
+        let mut writers = HashMap::new();
+        for row in rows {
+            let (seq, writer) = row?;
+            if let Some(id) = writer {
+                writers.insert(seq, id);
+            }
+        }
+        Ok(writers)
     }
 
     /// Who each of events `seqs` is of, as a list's Who column says it (an agent's handle, a
@@ -2242,6 +2474,14 @@ impl Db {
             })
             .optional()?;
         let Some((head, total, from, by, by_from, by_person, number)) = head.filter(|(h, ..)| h.act == act::PIN_CHANGED) else { return Ok(None) };
+        // act_n is cumulative. The first surviving event tells us how
+        // many changes expired before it, including grouped changes.
+        let (from, expired): (i64, i64) = c
+            .prepare_cached(
+                "SELECT seq, CASE WHEN seq = ?3 THEN 0 ELSE MAX(0, COALESCE(act_n, 1) - COALESCE(json_extract(payload_json, '$.count'), 1)) END
+             FROM events WHERE tree_id = ?1 AND act_key = ?2 AND act = 'pin_changed' AND seq BETWEEN ?3 AND ?4 ORDER BY seq LIMIT 1",
+            )?
+            .query_row(params![tree_id, name, from, head.seq as i64], |r| Ok((r.get(0)?, r.get(1)?)))?;
         // (Seen up to its newest seen: what came after is news, however many.)
         let seen: Option<(i64, i64)> = c
             .prepare_cached(
@@ -2250,16 +2490,18 @@ impl Db {
             )?
             .query_row(params![tree_id, person, name, from, to as i64], |r| Ok((r.get(0)?, r.get(1)?)))
             .optional()?;
-        let (seen_seq, seen_n) = seen.unwrap_or((from - 1, 0));
+        let (seen_seq, seen_n) = seen.unwrap_or((from - 1, expired));
         let unseen_from: Option<i64> = if seen_seq >= head.seq as i64 {
             None
+        } else if seen_seq < from {
+            Some(from)
         } else {
             c.prepare_cached("SELECT seq FROM events WHERE tree_id = ?1 AND act_key = ?2 AND act = 'pin_changed' AND seq > ?3 ORDER BY seq LIMIT 1")?.query_row(params![tree_id, name, seen_seq], |r| r.get(0)).optional()?
         };
         Ok(Some(PinRun {
             head,
             by_person,
-            total: total.max(1) as u64,
+            total: (total - expired).max(1) as u64,
             from: from as u64,
             by,
             by_from: by_from as u64,
@@ -2420,19 +2662,19 @@ impl Db {
     /// The tree's agents as a list of what happened needs them: each one's handle, its lead,
     /// its role, its state, what it waits for, its last words; never its whole record.
     pub fn agents_now(&self, tree_id: &str) -> Result<Vec<AgentNow>, DbError> {
-        type Raw = (String, String, Option<String>, Option<String>, String, String, Option<String>, Option<i64>);
+        type Raw = (String, String, Option<String>, Option<String>, String, String, Option<String>, Option<i64>, Option<String>);
         let raw: Vec<Raw> = {
             let c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
             let mut stmt = c.prepare_cached(
                 "SELECT agent_id, handle, json_extract(manifest_json, '$.parent_handle'), json_extract(manifest_json, '$.role'), state_json, wait_state_json, last_message,
-                        json_extract(lineage_json, '$.unsure.at_ms')
+                        json_extract(lineage_json, '$.unsure.at_ms'), json_extract(lineage_json, '$.unsure.reported')
                  FROM agents WHERE tree_id = ?1 AND pruned = 0",
             )?;
-            stmt.query_map(params![tree_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?)))?.collect::<Result<Vec<_>, _>>()?
+            stmt.query_map(params![tree_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?)))?.collect::<Result<Vec<_>, _>>()?
         };
         Ok(raw
             .into_iter()
-            .map(|(agent_id, handle, parent, role, state, wait, last_message, unsure_at_ms)| AgentNow {
+            .map(|(agent_id, handle, parent, role, state, wait, last_message, unsure_at_ms, unsure_reported)| AgentNow {
                 agent_id,
                 handle,
                 parent,
@@ -2441,6 +2683,7 @@ impl Db {
                 wait_state: serde_json::from_str(&wait).unwrap_or_default(),
                 last_message,
                 unsure_at_ms,
+                unsure_reported,
             })
             .collect())
     }
@@ -2739,14 +2982,23 @@ impl Db {
             let mut items: BTreeSet<u64> = seqs.iter().copied().collect();
             for (key, from, first) in runs {
                 let mut run: Vec<(i64, bool, bool, bool)> = Vec::new();
-                let mut rows = changes.query(params![tree_id, key, person, from, if anew { from } else { first }])?;
-                while let Some(r) = rows.next()?.filter(|r| r.get(1) == Ok(true)) {
+                let mut rows = changes.query(params![tree_id, key, person, from, if anew || read { from } else { first }])?;
+                while let Some(r) = rows.next()? {
+                    if !r.get::<_, bool>(1)? {
+                        break;
+                    }
                     run.push((r.get(0)?, r.get(2)?, r.get(3)?, r.get(4)?));
                 }
                 let gone = run.last().is_some_and(|(_, archived, ..)| *archived);
                 // (Their own as far as nobody else's news comes between.)
                 let mut next = true;
                 for (seq, archived, kept, own) in run {
+                    if read && seq < first {
+                        if kept {
+                            items.insert(seq as u64);
+                        }
+                        continue;
+                    }
                     let before = past.get(&key).is_none_or(|past| (seq as u64) < *past);
                     let marked = if anew { back || !(gone || archived) } else { seq > first && (before && (read && kept || sees && own && next) || back && archived) };
                     next = marked || items.contains(&(seq as u64)) || next && archived;
@@ -2920,12 +3172,43 @@ impl Db {
         Ok(seq.unwrap_or(0) as u64)
     }
 
-    pub fn set_role_cursor(&self, tree_id: &str, role: &str, seq: u64) -> Result<(), DbError> {
+    /// An explicit acknowledgment can repair a cursor saved by an older
+    /// host before it checked the number. Retention can remove a project's
+    /// last event. Only a number outside the range SQLite has ever issued
+    /// for events is known to be unusable.
+    pub(super) fn acknowledge_watch(&self, tree_id: &str, role: &str, seq: u64) -> Result<bool, DbError> {
         let c = self.conn.lock().unwrap();
+        let (old, issued, last): (i64, i64, i64) = c.query_row(
+            "SELECT COALESCE((SELECT last_seq FROM cursors WHERE tree_id=?1 AND role=?2),0),
+                    COALESCE((SELECT seq FROM sqlite_sequence WHERE name='events'),0),
+                    COALESCE((SELECT MAX(seq) FROM events WHERE tree_id=?1),0)",
+            params![tree_id, role],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )?;
+        let valid = (0..=issued).contains(&old);
+        if valid && seq <= old as u64 {
+            return Ok(true);
+        }
+        if seq > last as u64 {
+            return Ok(false);
+        }
+        Self::record_cursor(&c, tree_id, role, seq, (!valid).then_some(old))?;
+        Ok(true)
+    }
+
+    pub fn set_role_cursor(&self, tree_id: &str, role: &str, seq: u64) -> Result<(), DbError> {
+        Self::record_cursor(&self.conn.lock().unwrap(), tree_id, role, seq, None)
+    }
+
+    // A replay or a watch that finishes late must not rewind another
+    // reader's acknowledgment. Only replace the broken value we read.
+    fn record_cursor(c: &Connection, tree_id: &str, role: &str, seq: u64, repair: Option<i64>) -> Result<(), DbError> {
+        let seq = i64::try_from(seq).map_err(|why| rusqlite::Error::ToSqlConversionFailure(Box::new(why)))?;
         c.execute(
             "INSERT INTO cursors(tree_id, role, last_seq, updated_at) VALUES(?1, ?2, ?3, ?4)
-             ON CONFLICT(tree_id, role) DO UPDATE SET last_seq=excluded.last_seq, updated_at=excluded.updated_at",
-            params![tree_id, role, seq as i64, now_ms()],
+             ON CONFLICT(tree_id, role) DO UPDATE SET last_seq=excluded.last_seq, updated_at=excluded.updated_at
+             WHERE (cursors.last_seq >= 0 AND cursors.last_seq < excluded.last_seq) OR cursors.last_seq = ?5",
+            params![tree_id, role, seq, now_ms(), repair],
         )?;
         Ok(())
     }
@@ -3113,6 +3396,9 @@ impl Db {
             [tree],
         )?;
         replace(&mut now);
+        if agent.manifest.cli == olo_armada_proto::CliKind::Claude && (now.manifest.cli != agent.manifest.cli || now.lineage.conversation_id != agent.lineage.conversation_id) {
+            tx.execute("DELETE FROM daemon_meta WHERE key = ?1", [clear_choice_key(&agent.agent_id)])?;
+        }
         now.updated_at = write_agent(&tx, &now, self.save_time())?;
         tx.commit()?;
         self.sync_standing_approval(tree, handle, &now.state);
@@ -3125,6 +3411,19 @@ impl Db {
     pub(super) fn handover_pending(&self, tree: &str, handle: &str) -> Result<bool, DbError> {
         let c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         Ok(c.prepare_cached("SELECT 1 FROM inbox WHERE tree_id = ?1 AND agent_handle = ?2 AND kind = 'harness_handover' AND (delivered_at IS NULL OR handing = 1)")?.exists(params![tree, handle])?)
+    }
+
+    pub(super) fn return_stopped_handover(&self, tree: &str, handle: &str, id: &str) -> Result<(), DbError> {
+        let c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        if c.execute(
+            "UPDATE inbox SET delivered_at = NULL, via = NULL, handing = 0
+             WHERE tree_id = ?1 AND agent_handle = ?2 AND id = ?3 AND via = ?4 AND kind = 'harness_handover' AND handing = 1",
+            params![tree, handle, id, DeliveryRoad::Typed.as_str()],
+        )? != 0
+        {
+            self.bump_inbox_gen();
+        }
+        Ok(())
     }
 
     /// Record a road that passed over the queue without marking any message as given.
@@ -4110,20 +4409,14 @@ impl Db {
         Ok(QueuedNotification { id, ts, tree_id: tree_id.to_owned(), handle: handle.map(str::to_owned), title: title.to_owned(), body: body.to_owned(), urgent })
     }
 
+    pub(crate) fn notice_batch(&self) -> NoticeBatch<'_> {
+        NoticeBatch { db: self, user: String::new(), ids: Vec::new() }
+    }
+
     pub fn drain_notifications(&self, user_handle: &str) -> Result<Vec<QueuedNotification>, DbError> {
-        let c = self.conn.lock().unwrap();
-        let tx = write_tx(&c)?;
-        let items = {
-            let mut stmt = tx.prepare_cached("SELECT id, ts, tree_id, handle, title, body, urgent FROM notifications WHERE user_handle = ?1 AND delivered = 0 ORDER BY id ASC LIMIT 200")?;
-            stmt.query_map(params![user_handle], |r| {
-                Ok(QueuedNotification { id: r.get::<_, i64>(0)? as u64, ts: r.get(1)?, tree_id: r.get(2)?, handle: r.get(3)?, title: r.get(4)?, body: r.get(5)?, urgent: r.get::<_, i64>(6)? != 0 })
-            })?
-            .collect::<Result<Vec<_>, _>>()?
-        };
-        if let Some(last) = items.last() {
-            tx.execute("UPDATE notifications SET delivered = 1 WHERE user_handle = ?1 AND delivered = 0 AND id <= ?2", params![user_handle, last.id as i64])?;
-        }
-        tx.commit()?;
+        let mut batch = self.notice_batch();
+        let items = batch.reserve(user_handle)?;
+        batch.delivered()?;
         Ok(items)
     }
 
@@ -4446,7 +4739,7 @@ impl Db {
             // (Each run of changes with one that goes: the newest that does, and the newest
             // before that which stays. `+ts`: found by the pin, never through all the tree's.)
             let mut runs = tx.prepare_cached(
-                "SELECT g.act_key, g.newest, (SELECT MAX(e.seq) FROM events e WHERE e.tree_id = ?1 AND e.act_key = g.act_key AND e.act = 'pin_changed' AND e.seq BETWEEN g.first AND g.newest AND +e.ts >= ?2)
+                "SELECT g.act_key, g.first, g.newest, (SELECT MAX(e.seq) FROM events e WHERE e.tree_id = ?1 AND e.act_key = g.act_key AND e.act = 'pin_changed' AND e.seq BETWEEN g.first AND g.newest AND +e.ts >= ?2)
                  FROM (SELECT act_key, COALESCE(act_from, seq) AS first, MAX(seq) AS newest FROM events WHERE tree_id = ?1 AND ts < ?2 AND act = 'pin_changed' GROUP BY 1, 2) g",
             )?;
             // (Each mark in its turn, the newest last: seen up to it, archived or kept unread as
@@ -4458,10 +4751,11 @@ impl Db {
                  ON CONFLICT(seq, person) DO UPDATE SET seen_at = CASE WHEN excluded.unread = 0 THEN COALESCE(excluded.seen_at, seen_at) END,
                      archived = excluded.archived, unread = excluded.unread",
             )?;
-            let runs = runs.query_map(params![tree_id, cutoff], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<Result<Vec<(String, i64, Option<i64>)>, _>>()?;
-            for (pin, goes, stays) in runs {
+            let runs = runs.query_map(params![tree_id, cutoff], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect::<Result<Vec<(String, i64, i64, Option<i64>)>, _>>()?;
+            for (pin, first, goes, stays) in runs {
                 if let Some(stays) = stays {
                     marks.execute(params![tree_id, pin, stays, goes])?;
+                    recount_after_gap(&tx, tree_id, &pin, first, goes, cutoff)?;
                 }
             }
         }
@@ -4477,6 +4771,37 @@ impl Db {
         }
         Ok(events)
     }
+}
+
+/// Only a clock rollback can expire a change after an earlier one survives.
+/// Recount the surviving changes after the first such gap. The prefix still
+/// has its original counts, which pin_run uses to subtract earlier expirations.
+fn recount_after_gap(c: &Connection, tree: &str, pin: &str, first: i64, last_expired: i64, cutoff: i64) -> rusqlite::Result<()> {
+    let mut at: i64 = c
+        .prepare_cached(
+            "SELECT MIN(seq) FROM events WHERE tree_id = ?1 AND act_key = ?2 AND act = 'pin_changed' AND +ts < ?5 AND seq <= ?4
+         AND seq > (SELECT MIN(seq) FROM events WHERE tree_id = ?1 AND act_key = ?2 AND act = 'pin_changed' AND seq BETWEEN ?3 AND ?4 AND +ts >= ?5)",
+        )?
+        .query_row(params![tree, pin, first, last_expired, cutoff], |r| r.get(0))?;
+    let mut before = run_before(c, tree, pin, at)?;
+    let mut next = c.prepare_cached(
+        "SELECT seq, COALESCE(act_from, seq), handle, payload_json FROM events WHERE tree_id = ?1 AND act_key = ?2
+         AND act = 'pin_changed' AND seq > ?3 AND +ts >= ?4 ORDER BY seq LIMIT 1",
+    )?;
+    let mut update = c.prepare_cached("UPDATE events SET act_n = ?2, act_by_from = ?3 WHERE seq = ?1")?;
+    loop {
+        let row = next.query_row(params![tree, pin, at, cutoff], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, Option<String>>(2)?, r.get::<_, String>(3)?))).optional()?;
+        let Some((seq, run, handle, payload)) = row else { break };
+        if run != first {
+            break;
+        }
+        let payload = serde_json::from_str(&payload).unwrap_or(serde_json::Value::Null);
+        let after = run_after(before.as_ref(), handle.as_deref(), &payload);
+        update.execute(params![seq, after.n, after.by_from])?;
+        before = Some(RunStands { change: true, n: after.n, from: first, by: after.by, by_from: after.by_from.unwrap_or(seq) });
+        at = seq;
+    }
+    Ok(())
 }
 
 /// The meta key that says the update making every project's Vault its agents' was made.
@@ -4684,7 +5009,18 @@ fn write_agent(c: &Connection, agent: &StoredAgent, now: i64) -> Result<i64, DbE
 /// a person removes it.)
 fn forget_agent(tx: &rusqlite::Transaction<'_>, tree_id: &str, handle: &str) -> Result<usize, DbError> {
     let now = now_ms();
-    let n = tx.execute("DELETE FROM agents WHERE tree_id = ?1 AND handle = ?2", params![tree_id, handle])?;
+    let removed = tx.query_row("DELETE FROM agents WHERE tree_id = ?1 AND handle = ?2 RETURNING agent_id", params![tree_id, handle], |r| r.get::<_, String>(0)).optional()?;
+    // The source runs as its owner. Never leave a command for a
+    // replacement agent if a pin can't be read or updated.
+    if let Some(id) = &removed {
+        tx.execute("DELETE FROM daemon_meta WHERE key = ?1", [clear_choice_key(id)])?;
+        pin_board::agent_left(tx, tree_id, id)?;
+        tx.execute(
+            "UPDATE pins SET pin_json = json_remove(pin_json, '$.source', '$.source_state')
+             WHERE tree_id = ?1 AND json_extract(pin_json, '$.source.set_by') = ?2",
+            params![tree_id, handle],
+        )?;
+    }
     // (Its mail goes with it: kept by the name, a message queued while it was stopped was
     // the next one's of that name, a person's terminal's too, and typed into its shell. What
     // of it is a message, or a reply of its own, stays in Activity, no agent's.)
@@ -4700,7 +5036,7 @@ fn forget_agent(tx: &rusqlite::Transaction<'_>, tree_id: &str, handle: &str) -> 
         tree.owner_role_handle = None;
         tx.execute("UPDATE trees SET manifest_json = ?2, updated_at = ?3 WHERE tree_id = ?1", params![tree_id, serde_json::to_string(&tree)?, now])?;
     }
-    Ok(n)
+    Ok(usize::from(removed.is_some()))
 }
 
 /// The jobs of tree `tree_id` that `handle` asked for ([`JobRecord::requested_by`]).
@@ -4881,7 +5217,7 @@ fn inbox_kind_str(kind: InboxKind) -> &'static str {
 fn init_schema(c: &Connection) -> Result<(), rusqlite::Error> {
     init_tables(c)?;
     // (Agent Pins' board and comments, kept beside the pins: a store from before has none.)
-    c.execute_batch(pin_board::SCHEMA)?;
+    pin_board::init(c)?;
     // An empty project key has always meant every project. Keep the original
     // IDs, revisions and copy records until the skill files are safe.
     if c.prepare("SELECT 1 FROM integrations LIMIT 1")?.exists([])? {
@@ -4978,6 +5314,22 @@ fn init_schema(c: &Connection) -> Result<(), rusqlite::Error> {
     // (Which agent wrote the message an event says, by its id: `replies::message_said`.)
     if !c.prepare("SELECT 1 FROM pragma_table_info('events') WHERE name = 'act_by_id'")?.exists([])? {
         c.execute_batch("ALTER TABLE events ADD COLUMN act_by_id TEXT")?;
+    }
+    // An unlisted event can have a null classification even when the
+    // writer checked it. Only a writer that omits the new column needs a
+    // later pass. On installation, check the existing history once in the
+    // background. The first sequence is an index lookup.
+    if !c.prepare("SELECT 1 FROM pragma_table_info('events') WHERE name = 'act_checked'")?.exists([])? {
+        let tx = write_tx(c)?;
+        tx.execute_batch(&format!(
+            "ALTER TABLE events ADD COLUMN act_checked INTEGER;
+             CREATE TRIGGER activity_late AFTER INSERT ON events WHEN NEW.act_checked IS NULL
+             BEGIN
+                 INSERT OR IGNORE INTO daemon_meta(key, value) VALUES('{FILL_LATE}', NEW.seq);
+             END;
+             INSERT OR IGNORE INTO daemon_meta(key, value) SELECT '{FILL_LATE}', seq FROM events ORDER BY seq LIMIT 1;"
+        ))?;
+        tx.commit()?;
     }
     // (Who changed a Status Board entry, a person or not, and how the host knew them:
     // ARMADA-HOST-7 part 2. An entry not changed since is said by no one's word.)
@@ -5078,7 +5430,8 @@ fn fill_candidates() -> String {
         .map(|kind| format!("'{}'", k(kind)))
         .collect();
     format!(
-        "SELECT seq, tree_id, handle, kind, payload_json, ts FROM events WHERE seq BETWEEN ?1 AND ?2 AND (kind IN ({}) OR (kind = '{}' AND payload_json LIKE '%quota_exhausted%') OR (kind = '{}' AND payload_json LIKE '%failed%') OR (kind IN ({}) AND payload_json LIKE '%\"by_person\"%')) ORDER BY seq",
+        "SELECT seq, tree_id, handle, kind, payload_json, ts, act IS NOT NULL FROM events
+         WHERE seq BETWEEN ?1 AND ?2 AND (act IN ('pin', 'pin_changed') OR (act IS NULL AND (kind IN ({}) OR (kind = '{}' AND payload_json LIKE '%quota_exhausted%') OR (kind = '{}' AND payload_json LIKE '%failed%') OR (kind IN ({}) AND payload_json LIKE '%\"by_person\"%')))) ORDER BY seq",
         plain.join(", "),
         k(EventKind::StateChanged),
         k(EventKind::JobFinished),
@@ -5106,11 +5459,17 @@ fn fill_batch(c: &Connection, state: &mut FillState, lo: i64, hi: i64) -> rusqli
             .collect::<Result<_, _>>()?;
         state.terminals = Some(terminals);
     }
-    type Raw = (i64, String, Option<String>, String, String, i64);
-    let rows: Vec<Raw> = c.prepare_cached(&fill_candidates())?.query_map(params![lo, hi], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))?.collect::<Result<_, _>>()?;
-    let mut write = c.prepare_cached("UPDATE events SET act = ?2, act_key = ?3, act_n = ?4, act_from = ?5, act_by = ?6, act_by_from = ?7 WHERE seq = ?1")?;
+    type Raw = (i64, String, Option<String>, String, String, i64, bool);
+    let rows: Vec<Raw> =
+        c.prepare_cached(&fill_candidates())?.query_map(params![lo, hi], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)))?.collect::<Result<_, _>>()?;
+    // A recovered pin change can extend a later run. Keep existing marks,
+    // including an explicit decision to leave one's own update unread.
+    let mut write = c.prepare_cached(
+        "UPDATE events SET act = ?2, act_key = ?3, act_n = ?4, act_from = ?5, act_by = ?6, act_by_from = ?7
+        WHERE seq = ?1 AND (act IS NULL OR act_n IS NOT ?4 OR act_from IS NOT ?5 OR act_by IS NOT ?6 OR act_by_from IS NOT ?7)",
+    )?;
     let mut seen = c.prepare_cached("INSERT OR IGNORE INTO activity_marks(seq, person, tree_id, seen_at, archived) VALUES(?1, ?2, ?3, ?4, 0)")?;
-    for (seq, tree, handle, kind, payload, ts) in rows {
+    for (seq, tree, handle, kind, payload, ts, classified) in rows {
         let Ok(kind) = serde_json::from_str::<EventKind>(&kind) else { continue };
         let payload: serde_json::Value = serde_json::from_str(&payload).unwrap_or(serde_json::Value::Null);
         if kind == EventKind::AgentExited && handle.as_ref().is_some_and(|h| state.terminals.as_ref().is_some_and(|t| t.contains(&(tree.clone(), h.clone())))) {
@@ -5136,6 +5495,9 @@ fn fill_batch(c: &Connection, state: &mut FillState, lo: i64, hi: i64) -> rusqli
         };
         let (n, from, by, by_from) = after.map_or((None, None, None, None), |a| (Some(a.n), a.from, a.by, a.by_from));
         write.execute(params![seq, act, key, n, from, by, by_from])?;
+        if classified {
+            continue;
+        }
         // (A person's: those between agents are read after, `Db::fill_messages_step`.)
         replies::message_said(c, seq, &tree, None, kind, &payload)?;
         if let Some(person) = payload.get("by_person").and_then(|v| v.as_str()).filter(|p| !p.is_empty())
@@ -5178,6 +5540,17 @@ impl BoardBy<'_> {
 /// What a list reaches back through, newest first, as SQL (a pin's changes and a turn's end
 /// apart: a pin's run is read by pin, a turn's end by agent; a person's doings, ARMADA-HOST-7).
 pub const LISTED: &str = "('file', 'pin', 'wants', 'agent', 'job', 'people')";
+
+/// File and pin events name their agent directly. Older sent files
+/// can also identify the sender by the delivery. Jobs keep the
+/// requester's ID in their Activity column, including job events
+/// that only Watch shows (no Activity category).
+const ACTIVITY_WRITER: &str = "CASE
+    WHEN e.act = 'job' OR e.act IS NULL THEN COALESCE(e.agent_id, e.act_by)
+    WHEN e.act = 'file' THEN COALESCE(e.agent_id, (
+        SELECT CASE WHEN json_valid(d.delivery_json) THEN json_extract(d.delivery_json, '$.from_agent_id') END
+        FROM deliveries d WHERE d.tree_id = e.tree_id AND d.item_id = e.act_key))
+    WHEN e.act IN ('pin','pin_changed') OR (e.act = 'wants' AND e.act_key GLOB 'pin-ask:*') THEN e.agent_id END";
 
 /// Of an approval, a question or a decision asked again, its newest asking alone, as a list
 /// has it: as SQL, of an event `e`.
@@ -5300,6 +5673,7 @@ pub struct AgentNow {
     pub last_message: Option<String>,
     /// When its conversation was marked unsure, while it is (ARMADA-HOST-20).
     pub unsure_at_ms: Option<i64>,
+    pub unsure_reported: Option<String>,
 }
 
 fn init_tables(c: &Connection) -> Result<(), rusqlite::Error> {

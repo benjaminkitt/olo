@@ -59,6 +59,10 @@ pub struct Entry {
 /// never show.)
 #[derive(Clone, Default)]
 pub struct Shown {
+    // The column preview and Get Info can draw straight from the
+    // listing, even when the item's disk has stopped answering.
+    pub(crate) created: Option<SystemTime>,
+    pub(crate) link: Option<std::sync::Arc<PathBuf>>,
     texts: std::sync::OnceLock<std::sync::Arc<ShownTexts>>,
     look: std::sync::OnceLock<u64>,
     // The worker may have started before the setting changed.
@@ -79,11 +83,10 @@ struct Modified {
     text: SharedString,
 }
 
-/// (Made of the entry's other fields: two entries alike in those are
-/// alike.)
+/// Drawing the entry may fill its text and layout caches.
 impl PartialEq for Shown {
-    fn eq(&self, _: &Shown) -> bool {
-        true
+    fn eq(&self, other: &Shown) -> bool {
+        self.created == other.created && self.link == other.link
     }
 }
 
@@ -147,7 +150,7 @@ impl Entry {
     pub fn shown(&self) -> &ShownTexts {
         self.shown.texts.get_or_init(|| {
             let kind = match (self.downloading, self.broken) {
-                (None, false) if self.launcher.is_none() && self.leads_out.is_none() => SharedString::new_static(self.kind.display_name()),
+                (None, false) if self.launcher.is_none() && self.leads_out.is_none() => SharedString::new_static(self.file_kind(Kind::display_name)),
                 _ => self.kind_text().into(),
             };
             let name = display_basename(self.label().as_ref()).into();
@@ -211,6 +214,19 @@ impl Entry {
         size.clone()
     }
 
+    /// A remote listing supplies only a name and metadata. Classify these
+    /// names for the Kind column without changing the filename or giving
+    /// a remote file a local launch action.
+    pub(crate) fn file_kind(&self, ordinary: impl FnOnce(Kind) -> &'static str) -> &'static str {
+        if !self.is_dir {
+            let launcher = self.name.strip_suffix(".desktop").is_some_and(|stem| !stem.is_empty());
+            if (launcher || download_name(&self.name).is_some()) && is_remote(&self.path) {
+                return if launcher { olo_kit::tr!("Launcher") } else { olo_kit::words::tr_keyed("File Downloading", "Downloading") };
+            }
+        }
+        ordinary(self.kind)
+    }
+
     /// Its Kind column: "Downloading, 31%" for a download, "Broken Link"
     /// for a link whose target is gone, "Link to /etc" for one leading out
     /// of what the view may show.
@@ -228,7 +244,7 @@ impl Entry {
         match (self.downloading, self.progress()) {
             (Some(_), Some(p)) => olo_kit::tr!("Downloading, {}", olo_kit::style::percent(f64::from((p * 100.0).floor()), 0)),
             (Some(_), None) => olo_kit::words::tr_keyed("File Downloading", "Downloading").into(),
-            (None, _) => self.kind.display_name().into(),
+            (None, _) => self.file_kind(Kind::display_name).into(),
         }
     }
 
@@ -346,7 +362,7 @@ fn lexical(path: &Path) -> PathBuf {
     out
 }
 
-/// `entries` parted, each local one looked at as it is now (not as it
+/// `entries` parted, each local item and each Rex link looked at as it is now (not as it
 /// was listed: a file since a link to nothing, a link since gone): those
 /// that can be opened, read again, and those that can't, and why. It reads
 /// the disk: for a worker thread.
@@ -354,6 +370,31 @@ pub fn reachable(entries: Vec<Entry>) -> (Vec<Entry>, Vec<Unopened>) {
     let permissions = LauncherRead::new();
     let (mut fine, mut unopened) = (Vec::new(), Vec::new());
     for e in entries {
+        if e.is_link
+            && let Some(rex) = RexPath::from_path(&e.path)
+        {
+            let status = crate::remote::stat(&rex);
+            let mut problem = LinkProblem::Unreachable;
+            let mut target = None;
+            if let Ok(st) = status {
+                if !st.exists {
+                    problem = LinkProblem::Gone;
+                } else if let Some(fresh) = st.entry
+                    && !fresh.broken
+                {
+                    fine.push(fresh);
+                    continue;
+                } else if let Some(raw) = st.link_target {
+                    // A relative target starts beside the link on the
+                    // host. Keep any .. in it as the host wrote it.
+                    let mut remote = RexPath::new(st.host, &st.resolved);
+                    remote.path = if raw.starts_with('/') { raw } else { format!("{}/{}", remote.parent().map_or(String::new(), |p| p.path).trim_end_matches('/'), raw) };
+                    target = Some(remote.to_path_buf());
+                }
+            }
+            unopened.push(Unopened { label: display_path(&e.path), folder: None, problem, target });
+            continue;
+        }
         if is_remote(&e.path) {
             fine.push(e);
             continue;
@@ -381,10 +422,14 @@ pub fn cannot_open_text(unopened: &[Unopened]) -> Option<String> {
     if rest.is_empty() {
         let name = first.target.as_ref().and_then(|t| t.file_name()).map(|n| n.to_string_lossy().into_owned());
         let folder = first.target.as_ref().and_then(|t| t.parent()).filter(|f| Some(*f) != first.folder.as_deref());
-        let what = name.map(|name| match folder {
-            Some(folder) => olo_kit::tr!("“{}” in {}", name, display_path(folder)),
-            None => olo_kit::tr!("“{}”", name),
-        });
+        let what = if let Some(remote) = first.target.as_ref().filter(|path| is_remote(path)) {
+            Some(olo_kit::tr!("“{}”", remote.display()))
+        } else {
+            name.map(|name| match folder {
+                Some(folder) => olo_kit::tr!("“{}” in {}", name, display_path(folder)),
+                None => olo_kit::tr!("“{}”", name),
+            })
+        };
         let why = match (first.problem, what) {
             // (The name last: a long one, which can't be broken, takes the
             // next line whole, not "is missing." left alone on it: Gemini's
@@ -458,23 +503,23 @@ pub fn leaf_name(path: &Path) -> String {
     path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "/".into())
 }
 
-/// Whether `path` equals `ancestor` or lies beneath it (handles both local and `rex://`).
-/// Rejects unmatched `..` segments in home-relative `rex://` suffixes (e.g.
-/// `~/../shared` is NOT beneath `~`, while hidden names like `..foo` are).
+/// Only the host can tell where a parent step leads after following a
+/// link. A path with such a step cannot supply a chain of child folders.
+fn remote_suffix<'a>(path: &'a RexPath, ancestor: &RexPath) -> Option<&'a str> {
+    if !path.same_host(ancestor) {
+        return None;
+    }
+    if path.path == ancestor.path {
+        return Some("");
+    }
+    let tail = if ancestor.path == "/" { path.path.strip_prefix('/')? } else { path.path.strip_prefix(&ancestor.path)?.strip_prefix('/')? };
+    (!tail.split('/').any(|part| part == "..")).then_some(tail)
+}
+
+/// Whether `path` equals `ancestor` or lies beneath it.
 pub fn starts_with_dir(path: &Path, ancestor: &Path) -> bool {
     match (rex_path(path), rex_path(ancestor)) {
-        (Some(p), Some(a)) => {
-            if !p.host.eq_ignore_ascii_case(&a.host) {
-                return false;
-            }
-            if p.path == a.path {
-                return true;
-            }
-            let Some(tail) = (if a.path == "/" { p.path.strip_prefix('/') } else { p.path.strip_prefix(&a.path).and_then(|r| r.strip_prefix('/')) }) else {
-                return false;
-            };
-            tail != ".." && !tail.starts_with("../")
-        }
+        (Some(p), Some(a)) => remote_suffix(&p, &a).is_some(),
         (None, None) => path.starts_with(ancestor),
         _ => false,
     }
@@ -483,19 +528,7 @@ pub fn starts_with_dir(path: &Path, ancestor: &Path) -> bool {
 /// Child path segments from `ancestor` down to `path` (empty if equal, `None` if unrelated).
 pub fn relative_segments(path: &Path, ancestor: &Path) -> Option<Vec<String>> {
     match (rex_path(path), rex_path(ancestor)) {
-        (Some(p), Some(a)) => {
-            if !p.host.eq_ignore_ascii_case(&a.host) {
-                return None;
-            }
-            if p.path == a.path {
-                return Some(Vec::new());
-            }
-            let tail = if a.path == "/" { p.path.strip_prefix('/')? } else { p.path.strip_prefix(&a.path)?.strip_prefix('/')? };
-            if tail == ".." || tail.starts_with("../") {
-                return None;
-            }
-            Some(tail.split('/').filter(|s| !s.is_empty()).map(str::to_owned).collect())
-        }
+        (Some(p), Some(a)) => Some(remote_suffix(&p, &a)?.split('/').filter(|s| !s.is_empty()).map(str::to_owned).collect()),
         (None, None) => path.strip_prefix(ancestor).ok().map(|r| r.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect()),
         _ => None,
     }
@@ -579,6 +612,9 @@ fn entry_checked(path: &Path, launchers: Option<&LauncherRead>) -> std::io::Resu
     // (A launcher is read as it is listed, on the lister's worker: a file
     // of a few hundred bytes, and only one named `….desktop`.)
     let launcher = if is_dir || broken || downloading.is_some() { None } else { launchers.and_then(|read| crate::launchers::read(path, &read.permissions)) };
+    let link = if is_link { fs::read_link(path).ok().map(std::sync::Arc::new) } else { None };
+    let program = if is_link { link.as_deref().map(PathBuf::as_path) } else { Some(path) };
+    let icon = if is_dir || broken { None } else { program.and_then(app_icon) };
     Ok(Some(Entry {
         name,
         path: path.to_owned(),
@@ -590,12 +626,12 @@ fn entry_checked(path: &Path, launchers: Option<&LauncherRead>) -> std::io::Resu
         mode,
         // A download is the kind it will be.
         kind: kind_for(downloading.as_ref().map_or(path, |(done, _)| done.as_path()), is_dir, mode),
-        app_icon: if is_dir || broken { None } else { app_icon(path, is_link) },
+        app_icon: icon,
         launcher,
         downloading: downloading.map(|(_, total)| total),
         leads_out: None,
         ident,
-        shown: Shown { apps: launchers.map_or(0, |read| read.apps), ..Default::default() },
+        shown: Shown { created: meta.created().ok(), link, apps: launchers.map_or(0, |read| read.apps), ..Default::default() },
     }))
 }
 
@@ -633,8 +669,7 @@ pub fn refresh_launchers<'a>(entries: impl IntoIterator<Item = &'a mut Entry>) -
 }
 
 /// One of our applications' icons, for its program or a link to it.
-fn app_icon(path: &Path, is_link: bool) -> Option<&'static str> {
-    let target = if is_link { fs::read_link(path).ok()? } else { path.to_owned() };
+fn app_icon(target: &Path) -> Option<&'static str> {
     let name = target.file_name()?.to_str()?;
     olo_xdg::apps::OUR_APPS.iter().find(|(bin, _, _)| *bin == name).map(|(_, _, icon)| *icon)
 }
@@ -703,8 +738,8 @@ pub fn list_counting(dir: &Path, hidden: bool, count: &std::sync::atomic::Atomic
         let entries: Vec<Entry> = hosts
             .into_iter()
             .map(|h| Entry {
-                path: RexPath::new(&h.label, "/").to_path_buf(),
-                name: h.label,
+                path: RexPath::new(&h.authority, "/").to_path_buf(),
+                name: if h.authority == h.label { h.label } else { format!("{} ({})", h.label, h.authority) },
                 is_dir: true,
                 is_link: false,
                 broken: false,
@@ -1064,27 +1099,32 @@ pub fn open(entry: &Entry) {
 /// one alert however many there are (a selection of broken links was a
 /// stack of alerts: review, 2026-11-28), and the rest opened.
 pub fn open_files(entries: &[Entry], from: Option<OpenedFrom>) {
-    let (local, remote): (Vec<&Entry>, Vec<&Entry>) = entries.iter().partition(|e| !is_remote(&e.path));
+    open_checked(entries, from, false);
+}
+
+pub(crate) fn open_checked(entries: &[Entry], from: Option<OpenedFrom>, new_window: bool) {
+    let (check, remote): (Vec<&Entry>, Vec<&Entry>) = entries.iter().partition(|e| !is_remote(&e.path) || e.is_link && RexPath::is_rex(&e.path));
     // (A link to a folder on a host is listed as the folder it leads to: gone into as one,
     // not read as a file there.)
     let folders = from.as_ref().map_or(0, |f| f.folders) + remote.iter().filter(|e| e.is_dir).count();
+    let here = !new_window && folders + check.iter().filter(|e| e.is_dir).count() == 1;
     for e in remote {
-        open_one(e, from.as_ref(), folders);
+        open_one(e, from.as_ref(), here);
     }
-    if local.is_empty() {
+    if check.is_empty() {
         return;
     }
-    let local: Vec<Entry> = local.into_iter().cloned().collect();
+    let check: Vec<Entry> = check.into_iter().cloned().collect();
     std::thread::spawn(move || {
-        let (fine, unopened) = reachable(local);
+        let (fine, unopened) = reachable(check);
         // A folder now (a link to one that wasn't there when it was
         // listed): as a folder of the selection goes, in the window it
         // was opened from where it's the only one, else a window of its
         // own (it opened a window even for a lone folder in an existing
         // one: review, 2026-11-28).
-        let folders = from.as_ref().map_or(0, |f| f.folders) + fine.iter().filter(|e| e.is_dir).count();
+        let here = !new_window && folders + fine.iter().filter(|e| e.is_dir).count() == 1;
         for e in &fine {
-            open_one(e, from.as_ref(), folders);
+            open_one(e, from.as_ref(), here);
         }
         if let Some(why) = cannot_open_text(&unopened) {
             cannot_open(why);
@@ -1092,12 +1132,11 @@ pub fn open_files(entries: &[Entry], from: Option<OpenedFrom>) {
     });
 }
 
-/// Opens `e`, one of `folders` folders opened together from `from`: a file by its app, a
-/// lone folder in the window it was opened from, several each in a window.
-fn open_one(e: &Entry, from: Option<&OpenedFrom>, folders: usize) {
+/// A lone folder can open in the window it came from.
+fn open_one(e: &Entry, from: Option<&OpenedFrom>, here: bool) {
     match (from, e.is_dir) {
         (_, false) => open_now(e),
-        (Some(f), true) if folders == 1 => crate::ask(crate::FolderAsk::GoIn { win: f.win, path: e.path.clone(), select: None }),
+        (Some(f), true) if here => crate::ask(crate::FolderAsk::GoIn { win: f.win, path: e.path.clone(), select: None }),
         (Some(f), true) => crate::holder().open_from(f.win, e.path.clone(), Some(f.path.clone())),
         (None, true) => crate::ask(crate::FolderAsk::Open { path: e.path.clone(), from: None }),
     }
@@ -1577,12 +1616,17 @@ pub(crate) mod tests {
         let home = PathBuf::from("rex://dev-box/~");
         assert!(starts_with_dir(Path::new("rex://dev-box/~/src/olo"), &home));
         assert_eq!(relative_segments(Path::new("rex://dev-box/~/src/olo"), &home), Some(vec!["src".to_owned(), "olo".to_owned()]));
-        // Escaping `~` via `..` must NOT match `starts_with_dir` or produce traversal segments.
-        assert!(!starts_with_dir(Path::new("rex://dev-box/~/../shared"), &home));
-        assert_eq!(relative_segments(Path::new("rex://dev-box/~/../shared"), &home), None);
-        assert!(!starts_with_dir(Path::new("rex://dev-box/~/.."), &home));
-        assert_eq!(relative_segments(Path::new("rex://dev-box/~/.."), &home), None);
-        assert!(!starts_with_dir(Path::new("rex://dev-box/~/src/../../etc"), &home));
+        for elsewhere in ["rex://Dev-box/~/src", "armada://dev-box/~/src"] {
+            assert!(!starts_with_dir(Path::new(elsewhere), &home));
+            assert_eq!(relative_segments(Path::new(elsewhere), &home), None);
+        }
+        for path in ["rex://dev-box/~/../shared", "rex://dev-box/~/..", "rex://dev-box/~/link/../file", "rex://dev-box/~/src/../../etc", "rex://dev-box/~/src/.."] {
+            assert!(!starts_with_dir(Path::new(path), &home), "{path}");
+            assert_eq!(relative_segments(Path::new(path), &home), None, "{path}");
+        }
+        let hidden = Path::new("rex://dev-box/~/src/..foo");
+        assert!(starts_with_dir(hidden, &home));
+        assert_eq!(relative_segments(hidden, &home), Some(vec!["src".to_owned(), "..foo".to_owned()]));
 
         // Non-UTF-8 local column paths round-trip through relative_components + join_os.
         #[cfg(unix)]

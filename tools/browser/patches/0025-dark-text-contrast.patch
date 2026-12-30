@@ -1,0 +1,155 @@
+diff --git a/Libraries/LibWeb/Rust/src/painting/display_list/recorder.rs b/Libraries/LibWeb/Rust/src/painting/display_list/recorder.rs
+--- a/Libraries/LibWeb/Rust/src/painting/display_list/recorder.rs
++++ b/Libraries/LibWeb/Rust/src/painting/display_list/recorder.rs
+@@ -343,8 +343,9 @@
+     // Present only while force-dark is on for this page; every color-bearing command resolves through it.
+     force_dark: Option<ForceDarkResolver>,
+     // The color behind whatever is being drawn right now, as authored: the element's own background, set around
+-    // the draws whose force-dark result is judged against it (borders and selections). None outside those scopes.
++    // the draws whose force-dark result is judged against it (borders, selections and text).
+     contrast_backdrop: Option<Color>,
++    text_colors: std::collections::HashMap<(Color, Color), Color>,
+     context: ContextRef,
+     ambient_inline_clips: Vec<PendingInlineClip>,
+     ambient_inline_transform: Option<AffineTransform>,
+@@ -353,6 +354,47 @@
+     enclosing_group_transform: Option<AffineTransform>,
+     // Present only while a recording for the display list dump notes where its records come from.
+     record_noting: Option<Box<RecordNoting>>,
++}
++
++// Olo can dim the whole page to 64% in night mode. Check the colors after that blend,
++// leaving a little room above 4.5 for the compositor's rounding.
++fn readable_text(authored: Color, filtered: Color, paper: Color) -> Color {
++    let black = Color::from_rgb(0, 0, 0);
++    let night = |color: Color| color.interpolate(black, 1.0 - 0.64);
++    let background = night(paper);
++    let contrast = |ink| night(paper.blend(ink)).contrast_ratio(background);
++    const MINIMUM: f64 = 4.6;
++    if contrast(filtered) >= MINIMUM {
++        return filtered;
++    }
++    // Dark ink on a yellow button can already be right even though the foreground rule inverted it.
++    if contrast(authored) >= MINIMUM {
++        return authored;
++    }
++
++    // Retain the hue and alpha. Raise value before reducing saturation, or darken toward black.
++    let white = Color::from_rgb(255, 255, 255).with_alpha(authored.alpha());
++    let black = black.with_alpha(authored.alpha());
++    let (start, end) = if contrast(white) > contrast(black) {
++        let (hue, saturation, _) = authored.to_hsv();
++        let vivid = Color::from_hsv(hue, saturation, 1.0).with_alpha(authored.alpha());
++        if contrast(vivid) >= MINIMUM { (authored, vivid) } else { (vivid, white) }
++    } else {
++        (authored, black)
++    };
++    let mut best = end;
++    let (mut near, mut far) = (0.0, 1.0);
++    for _ in 0..8 {
++        let mid = (near + far) * 0.5;
++        let candidate = start.interpolate(end, mid);
++        if contrast(candidate) >= MINIMUM {
++            far = mid;
++            best = candidate;
++        } else {
++            near = mid;
++        }
++    }
++    best
+ }
+
+ impl DisplayListRecorder {
+@@ -486,11 +528,30 @@
+     }
+
+     pub fn resolve_color(&mut self, color: Color, force_dark_role: ForceDarkRole) -> Color {
+-        let backdrop = self.contrast_backdrop;
+-        match &mut self.force_dark {
+-            Some(resolver) => resolver.resolve_against_backdrop(color, force_dark_role, backdrop),
+-            None => color,
+-        }
++        let Some(resolver) = &mut self.force_dark else {
++            return color;
++        };
++        if force_dark_role == ForceDarkRole::Foreground && color.alpha() != 0
++            && let Some(backdrop) = self.contrast_backdrop.filter(|c| c.alpha() == 255)
++        {
++            let key = (color, backdrop);
++            if let Some(ink) = self.text_colors.get(&key) {
++                return *ink;
++            }
++            let filtered = resolver.resolve(color, force_dark_role);
++            let paper = resolver.resolve(backdrop, ForceDarkRole::Background);
++            let ink = if paper == backdrop && filtered == color {
++                color
++            } else {
++                readable_text(color, filtered, paper)
++            };
++            if self.text_colors.len() >= 256 {
++                self.text_colors.clear();
++            }
++            self.text_colors.insert(key, ink);
++            return ink;
++        }
++        resolver.resolve_against_backdrop(color, force_dark_role, self.contrast_backdrop)
+     }
+
+     /// Swaps in the backdrop for a scope of draws and hands back what was there, for the caller to restore.
+diff --git a/Libraries/LibWeb/Rust/src/painting/record/paint/text.rs b/Libraries/LibWeb/Rust/src/painting/record/paint/text.rs
+--- a/Libraries/LibWeb/Rust/src/painting/record/paint/text.rs
++++ b/Libraries/LibWeb/Rust/src/painting/record/paint/text.rs
+@@ -1268,6 +1268,30 @@
+     String::from_utf16_lossy(&rendered_text.text[start..end])
+ }
+
++// Look through transparent wrappers for a solid button, panel or page color. A photo,
++// gradient or translucent layer makes the color behind the glyphs uncertain.
++fn text_backdrop<O: Observer>(recorder: &PaintRecorder<'_, O>, mut node: NodeSlotId) -> Option<Color> {
++    for _ in 0..16 {
++        if let Some(style) = recorder.source.node_style_if_live(node) {
++            if crate::painting::style_queries::background_layers_have_image(style)
++                || style.background().background_color_clip == crate::css::css_enums::background_box::TEXT
++            {
++                return None;
++            }
++            let color = Color(style.background_color());
++            if color.alpha() != 0 {
++                return (color.alpha() == 255).then_some(color);
++            }
++        }
++        let Some(parent) = recorder.source.node_parent_if_live(node) else {
++            let page = recorder.inputs.uncaptured;
++            return Some(page.canvas_color.blend(page.background_color));
++        };
++        node = parent;
++    }
++    None
++}
++
+ fn paint_text_fragment<O: Observer>(
+     recorder: &mut PaintRecorder<'_, O>,
+     block: NodeSlotId,
+@@ -1368,6 +1392,14 @@
+         .recorder
+         .notes_record_origins()
+         .then(|| fragment_text(recorder.source, fragment, span.start_code_unit..span.end_code_unit));
++    // Use the same backdrop for the link's glyphs and its underline. Highlights and
++    // outlined text have their own layers between the text and the box background.
++    let backdrop = if span.highlights.is_empty() && stroke_width == 0.0 && recorder.recorder.force_dark_settings().is_some() {
++        text_backdrop(recorder, fragment.style_source)
++    } else {
++        None
++    };
++    let previous = recorder.recorder.set_contrast_backdrop(backdrop);
+     // https://drafts.csswg.org/css-text-decor-4/#painting-order
+     // As in [CSS2], text decorations are drawn immediately over/under the text they decorate, in the following order
+     // (bottommost first):
+@@ -1420,6 +1452,7 @@
+         decoration_sets,
+         TextDecorationSet::lines_over_text,
+     );
++    recorder.recorder.set_contrast_backdrop(previous);
+ }
+
+ fn paint_decorations<O: Observer>(

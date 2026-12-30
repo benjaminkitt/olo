@@ -24,7 +24,7 @@ use smithay::{
             gles::{GlesError, GlesMapping, GlesRenderer, GlesTexture},
         },
     },
-    input::keyboard::LedState,
+    input::{keyboard::LedState, pointer::CursorIcon},
     output::{Mode, Output, OutputModeSource, PhysicalProperties, Subpixel, WeakOutput},
     reexports::{
         calloop::{
@@ -34,7 +34,7 @@ use smithay::{
         wayland_protocols::wp::presentation_time::server::wp_presentation_feedback,
         wayland_server::{Display, protocol::wl_surface},
     },
-    utils::{Buffer, Monotonic, Size, Time, Transform},
+    utils::{Buffer, Monotonic, Physical, Point, Size, Time, Transform},
     wayland::{
         dmabuf::{DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier},
         presentation::Refresh,
@@ -62,6 +62,8 @@ struct Screen {
     output: Output,
     target: GlesTexture,
     damage_tracker: OutputDamageTracker,
+    /// Screenshots add the pointer after reading the display buffer.
+    pictured_pointer: Option<(Point<i32, Physical>, CursorIcon)>,
     /// The source and fit used for the previous frame on a mirror.
     mirror: Option<(WeakOutput, crate::render::Fit)>,
     /// When its next frame is due.
@@ -310,7 +312,7 @@ impl Backend for HeadlessData {
         // Every pixel again, in the new colours.
         screen.damage_tracker = OutputDamageTracker::from_output(output);
         screen.hdr = None;
-        info!(output = output.name(), drawing = ?crate::color::drawing(output), "colours (simulated)");
+        info!(output = output.name(), drawing = ?crate::color::drawing(output), "colors (simulated)");
         Ok(())
     }
 
@@ -394,6 +396,7 @@ impl Screen {
             output,
             target,
             damage_tracker,
+            pictured_pointer: None,
             mirror: None,
             due: std::time::Instant::now(),
             presentation: PresentationClock::default(),
@@ -437,6 +440,12 @@ impl Screen {
 
     /// Keep the current picture and its damage until GL accepts the new size.
     fn resize(&mut self, renderer: &mut GlesRenderer, size: Size<i32, Buffer>) -> Result<(), String> {
+        use smithay::backend::renderer::Texture;
+        // Battery Saver changes the refresh rate without changing
+        // the pixels. Keep the current colour and HDR targets.
+        if self.target.size() == size {
+            return Ok(());
+        }
         let made = bound_target(renderer, Fourcc::Abgr8888, size).map(|target| {
             self.target = target;
             self.damage_tracker = OutputDamageTracker::from_output(&self.output);
@@ -981,7 +990,7 @@ fn add_output(state: &mut AnvilState<HeadlessData>, output: &Output) {
     }
     state.apply_output_settings(output);
     if let Err(e) = state.apply_color(output) {
-        warn!(output = output.name(), "colours: {e}");
+        warn!(output = output.name(), "colors: {e}");
     }
     state.space.map_output(output, (0, 0));
     crate::shell::fixup_positions(&mut state.space, &state.settings.display, state.pointer.current_location());
@@ -1041,7 +1050,7 @@ fn frames_due(state: &mut AnvilState<HeadlessData>) -> std::time::Instant {
                 None => Err("the display could not draw its picture".into()),
             };
             let hdr = matches!(crate::color::drawing(&screen.output), crate::color::Drawing::Hdr { .. });
-            crate::screenshot::save_taken(&mut state.ipc, shot, img, state.white_point, hdr);
+            crate::screenshot::save_taken(&mut state.ipc, shot, img, screen.output.current_scale().fractional_scale(), state.white_point, hdr);
         }
         // (A resting look that found only the keep-warm pixel changed
         // rests on.)
@@ -1128,7 +1137,7 @@ fn render_frame(state: &mut AnvilState<HeadlessData>, index: usize, frame: Durat
     // Only the source of a mirror has a place in the desktop.
     let source = crate::render::mirror_source(&screen);
     let output = source.as_ref().unwrap_or(&screen);
-    state.space.output_geometry(output)?;
+    let area = state.space.output_geometry(output)?;
     let mirror = source.as_ref().map(|s| (s, crate::render::fit_outputs(&screen, s, &state.space)));
     let (start, name) = (std::time::Instant::now(), screen.name());
     let frame_target = mirror.is_none().then(|| state.backend_data.screens[index].presentation.target(state.clock.now(), frame));
@@ -1148,6 +1157,14 @@ fn render_frame(state: &mut AnvilState<HeadlessData>, index: usize, frame: Durat
     let locked = state.lock.locked();
     // (Compared with the last frame only while someone watches.)
     let watched = mirror.is_none() && state.ipc.wanted(olo_protocol::EventKind::Painted);
+    let pointer = if watched && !locked {
+        let at = state.pointer.current_location();
+        crate::cursor::pictured(&crate::saver::shown_cursor(&state.saver, &state.cursor_status))
+            .filter(|_| area.to_f64().contains(at))
+            .map(|icon| ((at - area.loc.to_f64()).to_physical(output.current_scale().fractional_scale()).to_i32_round(), icon))
+    } else {
+        None
+    };
     crate::render::watch_content(watched);
     let data = &mut state.backend_data;
     let screen = &mut data.screens[index];
@@ -1252,8 +1269,9 @@ fn render_frame(state: &mut AnvilState<HeadlessData>, index: usize, frame: Durat
             Some(damaged)
         }
         (Ok((damaged, sync, states)), Some(frame_target)) => {
-            // Something new to see, not just the keep-warm pixel.
-            let seen = damaged && watched && crate::render::content_changed();
+            // Moving the pointer on an empty desktop leaves the buffer unchanged.
+            let seen = watched && (pointer != screen.pictured_pointer || damaged && crate::render::content_changed());
+            screen.pictured_pointer = pointer;
             screen.drawn = Some(sync);
             // Without this every surface counts as off-screen and Smithay
             // throttles its frame callbacks to one a second.

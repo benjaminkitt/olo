@@ -46,9 +46,11 @@ pub(crate) fn tell_server(req: Request) {
     });
 }
 
-/// `name` on one line.
-fn one_line(name: &str) -> String {
-    olo_kit::style::one_line(name).into_owned()
+/// Without a window, app_server reports the executable name instead
+/// of an app id. The notice and its Quit button use the same name.
+fn program_name(id: &str, name: &mut impl FnMut(&str) -> String) -> String {
+    let label = id.strip_prefix("olo-").and_then(olo_xdg::apps::our_app).map_or_else(|| name(id), |(label, _)| label.to_owned());
+    if label.trim().is_empty() { olo_kit::words::tr("An app").to_owned() } else { olo_kit::style::one_line(&label).into_owned() }
 }
 
 /// A restart or a shut down every program agreed to, asked of the system
@@ -130,9 +132,9 @@ fn cancel_label(why: SessionEndWhy) -> &'static str {
 /// What the notice says once a program ended before it answered.
 fn cancelled_summary(why: SessionEndWhy) -> &'static str {
     match why {
-        SessionEndWhy::LogOut => olo_kit::tr!("Log out cancelled"),
-        SessionEndWhy::Restart => olo_kit::tr!("Restart cancelled"),
-        SessionEndWhy::ShutDown => olo_kit::tr!("Shut down cancelled"),
+        SessionEndWhy::LogOut => olo_kit::tr!("Log out canceled"),
+        SessionEndWhy::Restart => olo_kit::tr!("Restart canceled"),
+        SessionEndWhy::ShutDown => olo_kit::tr!("Shut down canceled"),
     }
 }
 
@@ -161,12 +163,16 @@ impl Notice {
     /// `name` gives an app's name from its id.
     pub(crate) fn follow(&mut self, act: &SessionEnding, mut name: impl FnMut(&str) -> String) {
         match &act.state {
-            SessionEndState::Asking { waiting: Some(waiting) } => self.waiting(act.serial, act.why, waiting, name),
+            SessionEndState::Asking { waiting: Some(waiting) } => {
+                let note = Self::waiting_note(act.serial, act.why, waiting, name);
+                let id = self.shown;
+                self.shown = Some(self.notes().show(id, note));
+            }
             // (Nothing asked yet: a log out with nothing unsaved shows
             // nothing.)
             SessionEndState::Asking { waiting: None } => {}
             SessionEndState::Cancelled { stopped: Some(app_id) } => {
-                let note = Note::new(cancelled_summary(act.why)).body(olo_kit::tr!("{} stopped before it answered.", one_line(&name(app_id))));
+                let note = Note::new(cancelled_summary(act.why)).body(olo_kit::tr!("{} stopped before it answered.", program_name(app_id, &mut name)));
                 let id = self.shown.take();
                 self.notes().show(id, note);
             }
@@ -174,15 +180,13 @@ impl Notice {
         }
     }
 
-    fn waiting(&mut self, serial: u32, why: SessionEndWhy, waiting: &Waiting, mut name: impl FnMut(&str) -> String) {
-        // (Names are what apps' files say: a line break in one would put
-        // one in a button's label.)
-        let app = one_line(&name(&waiting.app_id));
+    fn waiting_note(serial: u32, why: SessionEndWhy, waiting: &Waiting, mut name: impl FnMut(&str) -> String) -> Note {
+        let app = program_name(&waiting.app_id, &mut name);
         let body = if waiting.unanswering {
             olo_kit::tr!("{} isn’t answering.", app)
         } else {
             match &waiting.next {
-                Some(next) => olo_kit::tr!("Waiting for your answer in {0}. {1} is next.", app, one_line(&name(next))),
+                Some(next) => olo_kit::tr!("Waiting for your answer in {0}. {1} is next.", app, program_name(next, &mut name)),
                 None => olo_kit::tr!("Waiting for your answer in {}.", app),
             }
         };
@@ -190,11 +194,10 @@ impl Notice {
         note.silent = true;
         // (Its Quit before its Cancel, so Cancel stays where it was.)
         if waiting.quit {
-            note = note.action(format!("quit:{serial}:{}", waiting.turn), olo_kit::tr!("Quit {}", app));
+            let quit = if waiting.app_id.trim().is_empty() { olo_kit::words::tr("Quit").to_owned() } else { olo_kit::tr!("Quit {}", app) };
+            note = note.action(format!("quit:{serial}:{}", waiting.turn), quit);
         }
-        note = note.action(format!("cancel:{serial}"), cancel_label(why));
-        let id = self.shown;
-        self.shown = Some(self.notes().show(id, note));
+        note.action(format!("cancel:{serial}"), cancel_label(why))
     }
 
     /// The notice taken down.
@@ -220,6 +223,19 @@ impl Notice {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn log_out_names_a_windowless_program_in_the_notice_and_its_quit_button() {
+        crate::test_language::in_language("en", || {
+            let mut deskbar = crate::Deskbar::new(Vec::new(), crate::Spot::TopRight, Default::default(), Default::default(), crate::sni::Host::none());
+            for (id, expected, quit) in [("olo-styled-edit", "StyledEdit", "Quit StyledEdit"), ("olo.styled-edit", "StyledEdit", "Quit StyledEdit"), ("", "An app", "Quit")] {
+                let waiting = Waiting { turn: 5, app_id: id.into(), next: None, unanswering: true, quit: true };
+                let note = Notice::waiting_note(2, SessionEndWhy::LogOut, &waiting, |id| deskbar.app_name(id).0);
+                assert_eq!(note.body, format!("{expected} isn’t answering."));
+                assert_eq!(note.actions[0], ("quit:2:5".to_string(), quit.to_string()));
+            }
+        });
+    }
 
     /// A restart every program agreed to, told again while the system is
     /// being asked for it (the person pressed Restart again, Deskbar's

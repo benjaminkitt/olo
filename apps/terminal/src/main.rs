@@ -27,6 +27,9 @@ mod graphics;
 mod groups;
 mod io;
 mod links;
+#[cfg(test)]
+#[allow(dead_code)]
+mod pty;
 mod repos;
 mod said;
 mod session;
@@ -292,6 +295,7 @@ impl Settings {
 pub(crate) struct Tab {
     session: Session,
     mouse: Mouse,
+    keys: ui::HeldKeys,
     /// What drawing its screen keeps between frames.
     pane: Arc<Mutex<view::Pane>>,
     /// What its tab says: the name the person gave it, else its agent's
@@ -358,34 +362,32 @@ pub(crate) struct AutoApprove {
     pub(crate) pending: Option<Pending>,
     /// How many it has answered.
     pub(crate) approved: u32,
-    /// The question the person stopped before Terminal restarted (its
-    /// key, at least 1): still theirs when it's seen again.
+    /// Stop belongs to the tab until the agent returns to its field.
+    /// Keep a nonzero key for compatibility with older saved windows.
     theirs: Option<u64>,
 }
 
 impl AutoApprove {
     /// As kept: 0, or the key of the question the person stopped.
     fn saved(&self) -> u64 {
-        match &self.pending {
-            Some(p) if p.stopped => p.key.max(1),
-            Some(_) => 0,
-            None => self.theirs.unwrap_or(0),
-        }
+        self.theirs.unwrap_or(0)
+    }
+
+    fn stop(&mut self) -> bool {
+        let Some(p) = self.pending.take() else { return false };
+        self.theirs = Some(p.key.max(1));
+        true
     }
 }
 
 pub(crate) struct Pending {
     /// Which question (`agent::Ask::key`).
     key: u64,
-    /// The key it had before a box with no command of its own was keyed
-    /// by what it asks about (`agent::Ask::was`): what a Stop holds by,
-    /// while the box stands.
-    was: u64,
+    /// The distance to Yes when the countdown started.
+    down: usize,
     question: String,
     /// When it answers.
     pub(crate) due: Instant,
-    /// The person typed, or pressed Stop: it's theirs.
-    pub(crate) stopped: bool,
     /// Looks once due that didn't find it (a screen read as it's drawn).
     misses: u32,
     /// Its mark was moved down to its yes for this once (a question
@@ -393,6 +395,17 @@ pub(crate) struct Pending {
     /// mark is seen to stand there.
     moved: bool,
     _timer: Timer,
+}
+
+impl Pending {
+    fn selection_changed(&self, read: &agent::Approval) -> bool {
+        match read {
+            agent::Approval::Question(ask) => ask.key == self.key && ask.down != self.down && !(self.moved && ask.down == 0),
+            agent::Approval::OtherAnswer(key) => *key == self.key,
+            agent::Approval::OtherTrustAnswer(question) => question == &self.question,
+            _ => false,
+        }
+    }
 }
 
 /// How long a question shows before it's answered ("after 30s").
@@ -474,10 +487,16 @@ impl Tab {
         self.attention_seen.filter(|t| t.elapsed() < olo_kit::widgets::strip::dot_fade()).map(Some)
     }
 
+    fn leave(&mut self) {
+        self.keys.leave(&self.session);
+        self.mouse.leave(&self.session);
+    }
+
     fn new(session: Session) -> Tab {
         Tab {
             session,
             mouse: Mouse::default(),
+            keys: ui::HeldKeys::default(),
             pane: Arc::default(),
             title: "Terminal".into(),
             bell: None,
@@ -511,7 +530,7 @@ impl Tab {
         let says = self.keep_going_says(says);
         let keep = self.keep_going.as_ref().map(|_| format!("kept going (\u{201c}{says}\u{201d} after two quiet minutes, at most hourly)"));
         let approve = self.auto_approve.as_ref().map(|a| match &a.pending {
-            Some(p) if !p.stopped => format!("auto approving: Yes to \u{201c}{}\u{201d} in {} s", p.question, p.due.saturating_duration_since(Instant::now()).as_secs_f32().ceil()),
+            Some(p) => format!("auto approving: Yes to \u{201c}{}\u{201d} in {} s", p.question, p.due.saturating_duration_since(Instant::now()).as_secs_f32().ceil()),
             _ => olo_kit::tr!("auto approving (Yes after {} s; {} answered)", auto_approve_after().as_secs(), a.approved),
         });
         let what = match self.agent {
@@ -520,6 +539,33 @@ impl Tab {
         };
         let parts: Vec<String> = [what, keep, approve].into_iter().flatten().collect();
         (!parts.is_empty()).then(|| parts.join("; "))
+    }
+
+    /// Ignore keys that only scroll history and empty input method replies.
+    fn typed_here(&mut self, cx: &mut Cx, win: WindowId, before: u64) {
+        if self.session.input_serial() == before {
+            return;
+        }
+        if let Some(k) = self.keep_going.as_mut() {
+            k.since = Instant::now();
+        }
+        let Some(a) = self.auto_approve.as_mut() else { return };
+        if a.stop() {
+            cx.redraw(win);
+        } else if a.theirs.is_none()
+            && let Some((agent, _)) = self.agent
+        {
+            // The watcher can still be waiting for a second reading
+            // when the person types into a partly drawn chooser.
+            let Some(term) = self.session.term.try_lock_unfair() else {
+                a.theirs = Some(1);
+                return;
+            };
+            let (text, state) = agent::activity(agent, &term);
+            if state == State::Blocked || (state == State::Idle && !olo_agent_screen::at_prompt(agent, &text) && olo_agent_screen::unread_box_question_for(agent, &text).is_some()) {
+                a.theirs = Some(agent::approvable_for(agent, &text).map_or(1, |ask| ask.key.max(1)));
+            }
+        }
     }
 
     /// The agent in its foreground, if one is.
@@ -574,6 +620,8 @@ pub(crate) struct TermWin {
     titled: Option<Instant>,
     title_due: bool,
     focused: bool,
+    /// A new window assumes focus until the kit first tells us.
+    focus_known: bool,
     /// Its tabs' groups (`Tab::group`): each one's tabs side by side,
     /// in the order they first come (`tidy`).
     groups: Vec<Group>,
@@ -609,6 +657,7 @@ impl TermWin {
             titled: None,
             title_due: false,
             focused: true,
+            focus_known: false,
             groups,
             tiled: false,
             tile_groups: Vec::new(),
@@ -787,16 +836,17 @@ impl TermWin {
 
     fn leave_active_tab(&mut self) {
         let tab = self.tab_mut();
-        tab.mouse.leave(&tab.session);
+        tab.leave();
         if self.focused {
             self.tab().report_focus(false);
         }
     }
 
     fn set_focused(&mut self, focused: bool) {
-        if focused == self.focused {
+        if self.focus_known && focused == self.focused {
             return;
         }
+        self.focus_known = true;
         if focused {
             self.tab().report_focus(true);
         } else {
@@ -831,7 +881,7 @@ impl TermWin {
     fn take(&mut self, i: usize) -> Tab {
         let was_active = i == self.active;
         let mut tab = self.tabs.remove(i);
-        tab.mouse.leave(&tab.session);
+        tab.leave();
         if self.active > i {
             self.active -= 1;
         }
@@ -1024,13 +1074,13 @@ const RETITLE_AFTER: std::time::Duration = std::time::Duration::from_millis(400)
 
 /// Where Terminal keeps its windows for the next time it starts, beside
 /// the shells olo-termd keeps (only for us: folders say what you work on).
-fn layout_path() -> PathBuf {
-    olo_xdg::state_dir().join("terminal").join("windows.json")
+fn layout_path() -> Option<PathBuf> {
+    wire::kept_file("windows.json")
 }
 
 /// The windows as Terminal last kept them.
 fn remembered() -> Option<Saved> {
-    serde_json::from_str(&std::fs::read_to_string(layout_path()).ok()?).ok()
+    serde_json::from_str(&std::fs::read_to_string(layout_path()?).ok()?).ok()
 }
 
 /// Room beside and above the grid: the menu bar, and the tab strip (down
@@ -1313,9 +1363,13 @@ impl Terminal {
     }
 
     fn open(&mut self, cx: &mut Cx, cwd: Option<PathBuf>, command: Option<Vec<String>>) {
+        self.open_start(cx, Start::Spawn { command, cwd });
+    }
+
+    fn open_start(&mut self, cx: &mut Cx, start: Start) {
         let (cols, rows) = (self.settings.cols, self.settings.rows);
         let options = self.window_options(cols, rows);
-        self.add(cx, options, Size { cols, rows }, Some((cols, rows)), vec![Start::Spawn { command, cwd }], 0, Default::default(), None);
+        self.add(cx, options, Size { cols, rows }, Some((cols, rows)), vec![start], 0, Default::default(), None);
     }
 
     /// A window on shells olo-termd already has (sized as it was, if
@@ -1864,7 +1918,7 @@ impl Terminal {
             // Its window goes, its shells with the tabs.
             let Some(Win::Term(mut t)) = self.windows.remove(&win) else { return };
             let tab = t.tab_mut();
-            tab.mouse.leave(&tab.session);
+            tab.leave();
             cx.close_window(win);
             t.tabs
         } else {
@@ -1933,7 +1987,7 @@ impl Terminal {
         }
         let Some(Win::Term(mut from)) = self.windows.remove(&window) else { return };
         let tab = from.tab_mut();
-        tab.mouse.leave(&tab.session);
+        tab.leave();
         cx.close_window(window);
         let TermWin { tabs, groups, active, .. } = *from;
         let shown = tabs.get(active).map(|x| x.session.id);
@@ -1986,6 +2040,9 @@ impl Terminal {
         t.leave_active_tab();
         t.tabs.push(tab);
         t.active = t.tabs.len() - 1;
+        if t.focused {
+            t.tab().report_focus(true);
+        }
         self.auto_group(cx, to);
         cx.redraw(to);
         cx.activate(to);
@@ -2017,8 +2074,8 @@ impl Terminal {
             }
             "group-new-tab" => {
                 let Some(g) = g else { return true };
-                let cwd = t.members(g).last().and_then(|&i| t.tabs[i].session.foreground_cwd());
-                self.add_tab_at(cx, win, Start::Spawn { command: None, cwd }, Some(g));
+                let start = t.members(g).last().map(|&i| t.tabs[i].session.new_shell_here()).unwrap_or(Start::Spawn { command: None, cwd: None });
+                self.add_tab_at(cx, win, start, Some(g));
             }
             "save-group" | "group-save" => {
                 let Some(g) = g else { return true };
@@ -2364,7 +2421,6 @@ impl Terminal {
         let Some(Win::Term(t)) = self.windows.get_mut(&win) else { return None };
         let tab = &mut t.tabs[i];
         let says = tab.keep_going_says(&self.keep_going_says).to_owned();
-        let idle = matches!(tab.agent, Some((_, State::Idle)));
         let k = tab.keep_going.as_mut()?;
         let (quiet, enough) = (k.since.elapsed(), keep_going_quiet());
         if quiet < enough {
@@ -2379,26 +2435,35 @@ impl Terminal {
         // Working, asking a question (its answer is the person's), or no
         // agent at all: not now. Nor anything but its own prompt showing
         // (read now): a chooser would take the Return as a choice.
-        let at_prompt = match tab.agent {
-            Some((agent, State::Idle)) => agent::at_prompt(agent, &agent::screen_text(&tab.session.term.lock())),
-            _ => false,
-        };
-        if !at_prompt {
-            if idle {
+        let Some((agent, State::Idle)) = tab.agent else { return Some(enough) };
+        let before = {
+            let Some(term) = tab.session.term.try_lock_unfair() else {
+                return Some(std::time::Duration::from_millis(150));
+            };
+            let Some(screen) = agent::continuation_prompt(agent, &term) else {
                 tracing::info!(shell, "keep it going: not at its prompt (a chooser?); not now");
-            }
-            return Some(enough);
-        }
+                return Some(enough);
+            };
+            screen
+        };
         let k = tab.keep_going.as_mut()?;
         k.said = Some(now);
         k.since = Instant::now();
+        let foreground = tab.session.shared.foreground();
+        let input = tab.session.input_serial();
         tab.session.write(says.as_bytes().to_vec());
-        tracing::info!(shell, "keep it going: said \"{says}\"");
+        tracing::info!(shell, "keep it going: sent a message");
         // Its Return a moment after, as a person types it (all at once, a
         // TUI may take it as pasted text, the Return a new line in it).
         cx.later(std::time::Duration::from_millis(150), move |t, _| {
             if let Some((win, i)) = t.find_shell(shell)
                 && let Some(Win::Term(w)) = t.windows.get(&win)
+                && w.tabs[i].keep_going.as_ref().is_some_and(|k| k.said == Some(now))
+                && w.tabs[i].session.shared.foreground() == foreground
+                && w.tabs[i].session.input_serial() == input
+                && w.tabs[i].agent == Some((agent, State::Idle))
+                && let Some(term) = w.tabs[i].session.term.try_lock_unfair()
+                && olo_agent_screen::can_submit_continuation(agent, &before, &agent::visible_text(&term), &says)
             {
                 w.tabs[i].session.write(b"\r".to_vec());
             }
@@ -2426,10 +2491,10 @@ impl Terminal {
         tracing::info!(shell, on, "auto approve");
         // (Read now, whether or not the agent's been seen yet: after a
         // restart it hasn't.)
-        let ask = if on { tab.agent().and_then(|a| agent::approvable_for(a, &agent::screen_text(&tab.session.term.lock()))) } else { None };
+        let ask = if on { tab.agent().and_then(|a| agent::approvable_for(a, &agent::screen_text(a, &tab.session.term.lock()))) } else { None };
         cx.redraw(win);
         if let Some(ask) = ask {
-            self.auto_approve_asking(cx, agent::Asking(shell, Some(ask)));
+            self.auto_approve_asking(cx, agent::Asking(shell, agent::Approval::Question(ask)));
         }
     }
 
@@ -2438,36 +2503,44 @@ impl Terminal {
     fn auto_approve_asking(&mut self, cx: &mut Cx, agent::Asking(shell, ask): agent::Asking) {
         let Some((win, i)) = self.find_shell(shell) else { return };
         let Some(Win::Term(t)) = self.windows.get_mut(&win) else { return };
-        let Some(a) = t.tabs[i].auto_approve.as_mut() else { return };
+        let tab = &mut t.tabs[i];
+        let Some(a) = tab.auto_approve.as_mut() else { return };
+        if a.pending.as_ref().is_some_and(|p| p.selection_changed(&ask)) {
+            a.stop();
+            self.remember_soon(cx);
+            cx.redraw(win);
+            return;
+        }
         match ask {
-            None => {
-                if a.pending.take().is_some() {
-                    cx.redraw(win);
-                }
-            }
-            Some(ask) if a.pending.as_ref().is_some_and(|p| p.key == ask.key) => {}
-            // A question the person stopped stays theirs for as long as what stands is the same by the key
-            // it had before (its newer key is of the rows read of it, which change with the pane's size): the
-            // countdown goes by the newer key, a Stop is never lost to it.
-            Some(ask) if a.pending.as_ref().is_some_and(|p| p.stopped && p.was == ask.was) => {
-                if let Some(p) = a.pending.as_mut() {
-                    p.key = ask.key;
-                }
-            }
-            // Stopped before Terminal restarted: still theirs.
-            // (By the key it has now, or the one a build before this one's saved: `Ask::was`.)
-            Some(ask) if a.theirs == Some(ask.key.max(1)) || a.theirs == Some(ask.was.max(1)) => {
-                tracing::info!(shell, question = ask.question, "auto approve: stopped before the restart; still the person's");
-                a.pending = Some(Pending { key: ask.key, was: ask.was, question: ask.question, due: Instant::now(), stopped: true, misses: 0, moved: false, _timer: Timer::none() });
-            }
-            Some(ask) => {
-                a.theirs = None;
+            agent::Approval::Question(ask) if a.theirs.is_some() || a.pending.as_ref().is_some_and(|p| p.key == ask.key) => {}
+            agent::Approval::Question(ask) => {
                 let key = ask.key;
                 // (Looked at once now, then as often as it says.)
                 let timer = cx.repeating(std::time::Duration::ZERO, move |t, cx| t.auto_approve_tick(cx, shell, key));
                 tracing::info!(shell, question = ask.question, "auto approve: waiting {} s to answer Yes", auto_approve_after().as_secs());
-                a.pending = Some(Pending { key, was: ask.was, question: ask.question, due: Instant::now() + auto_approve_after(), stopped: false, misses: 0, moved: false, _timer: timer });
+                a.pending = Some(Pending { key, down: ask.down, question: ask.question, due: Instant::now() + auto_approve_after(), misses: 0, moved: false, _timer: timer });
                 cx.redraw(win);
+            }
+            other => {
+                if a.pending.take().is_some() {
+                    cx.redraw(win);
+                }
+                // A newer redraw may have overtaken this field report.
+                if let agent::Approval::Field(agent) = other
+                    && a.theirs.is_some()
+                    && tab.session.exited.is_none()
+                {
+                    let Some(term) = tab.session.term.try_lock_unfair() else {
+                        self.agents.recheck_field(shell);
+                        return;
+                    };
+                    let (text, state) = agent::activity(agent, &term);
+                    drop(term);
+                    if state != State::Blocked && olo_agent_screen::at_prompt(agent, &text) {
+                        a.theirs = None;
+                        self.remember_soon(cx);
+                    }
+                }
             }
         }
     }
@@ -2481,7 +2554,7 @@ impl Terminal {
         let Some(Win::Term(t)) = self.windows.get_mut(&win) else { return None };
         let title = t.tabs[i].title.clone();
         let tab = &mut t.tabs[i];
-        let p = tab.auto_approve.as_ref()?.pending.as_ref().filter(|p| p.key == key && !p.stopped)?;
+        let p = tab.auto_approve.as_ref()?.pending.as_ref().filter(|p| p.key == key)?;
         let left = p.due.saturating_duration_since(Instant::now());
         cx.redraw(win);
         if !left.is_zero() {
@@ -2495,8 +2568,18 @@ impl Terminal {
         // yes is further down (Claude Code's read outside the working
         // directories: the fourth), the mark is moved there first, once,
         // and Return is only for a mark seen to stand on it.
-        let now = tab.agent().and_then(|a| agent::approvable_for(a, &agent::screen_text(&tab.session.term.lock())));
+        let now = tab.agent().map_or(agent::Approval::Unknown, |agent| {
+            let (text, state) = agent::activity(agent, &tab.session.term.lock());
+            agent::Approval::read(agent, &text, state)
+        });
+        let changed = p.selection_changed(&now);
         let a = tab.auto_approve.as_mut()?;
+        if changed {
+            a.stop();
+            self.remember_soon(cx);
+            return None;
+        }
+        let now = if let agent::Approval::Question(ask) = now { Some(ask) } else { None };
         if let Some(ask) = now.as_ref().filter(|n| n.key == key && n.down > 0) {
             let p = a.pending.as_mut()?;
             if !p.moved {
@@ -2528,9 +2611,9 @@ impl Terminal {
     pub(crate) fn auto_approve_stop(&mut self, cx: &mut Cx, shell: u64) {
         let Some((win, i)) = self.find_shell(shell) else { return };
         let Some(Win::Term(t)) = self.windows.get_mut(&win) else { return };
-        if let Some(p) = t.tabs[i].auto_approve.as_mut().and_then(|a| a.pending.as_mut()).filter(|p| !p.stopped) {
-            p.stopped = true;
-            tracing::info!(shell, question = p.question, "auto approve: stopped; the person answers");
+        if t.tabs[i].auto_approve.as_mut().is_some_and(AutoApprove::stop) {
+            tracing::info!(shell, "auto approve: stopped; the person answers");
+            self.remember_soon(cx);
             cx.redraw(win);
         }
     }
@@ -2623,26 +2706,31 @@ impl Terminal {
             None => tab.title.clone(),
         };
         let folder = tab.session.cwd().and_then(|d| d.file_name().map(|n| n.to_string_lossy().into_owned()));
-        let body = match folder {
-            Some(f) => format!("In “{place}”, in {f}."),
-            None => format!("In “{place}”."),
-        };
-        let (summary, kind) = match state {
-            State::Blocked => (olo_kit::tr!("{} needs your answer", agent.name()), NoteKind::Important),
-            _ => (olo_kit::tr!("{} is waiting for you", agent.name()), NoteKind::Information),
-        };
-        let body = match tab.auto_approve.as_ref().and_then(|a| a.pending.as_ref()).filter(|p| state == State::Blocked && !p.stopped) {
-            Some(p) => olo_kit::tr!("{} Auto Approve answers Yes in {} s.", body, p.due.saturating_duration_since(Instant::now()).as_secs_f32().ceil()),
-            None => body,
-        };
-        // (Shown by a click whenever: while the note is open, its action;
-        // closed since, as the agent went on, or after Terminal or the
-        // notifications centre started again, the centre starts
-        // `olo-terminal --show-shell ID`, which this Terminal takes.)
-        let note = Note::new(summary).body(body).kind(kind).action("default", "Show").shows([SHOW_SHELL.to_owned(), shell.to_string()]);
+        let approve_in = tab.auto_approve.as_ref().and_then(|a| a.pending.as_ref()).filter(|_| state == State::Blocked).map(|p| p.due.saturating_duration_since(Instant::now()).as_secs_f32().ceil());
+        let note = attention_note(agent, state, shell, &place, folder.as_deref(), approve_in);
         let id = self.notifier.show(self.notes.get(&shell).copied(), note);
         self.notes.insert(shell, id);
     }
+}
+
+fn attention_note(agent: Agent, state: State, shell: u64, place: &str, folder: Option<&str>, approve_in: Option<f32>) -> Note {
+    let body = match folder {
+        Some(f) => olo_kit::tr!("In “{}”, in {}.", place, f),
+        None => olo_kit::tr!("In “{}”.", place),
+    };
+    let (summary, kind) = match state {
+        State::Blocked => (olo_kit::tr!("{} needs your answer", agent.name()), NoteKind::Important),
+        _ => (olo_kit::tr!("{} is waiting for you", agent.name()), NoteKind::Information),
+    };
+    let body = match approve_in {
+        Some(seconds) => olo_kit::tr!("{} Auto Approve answers Yes in {} s.", body, seconds),
+        None => body,
+    };
+    // (Shown by a click whenever: while the note is open, its action;
+    // closed since, as the agent went on, or after Terminal or the
+    // notifications centre started again, the centre starts
+    // `olo-terminal --show-shell ID`, which this Terminal takes.)
+    Note::new(summary).body(body).kind(kind).action("default", olo_kit::words::tr("Show")).shows([SHOW_SHELL.to_owned(), shell.to_string()])
 }
 
 /// What `say_waiting`'s words are made of (each waiting tab's shell, its
@@ -2839,10 +2927,7 @@ impl Terminal {
                         let what = r.summary();
                         tracing::info!(ok, what, "sudo approved without asking: done");
                         // Quietly, so it doesn't pass unseen.
-                        let title = if ok { "Approved without asking" } else { "sudo said no" };
-                        let mut note = Note::new(title).body(what);
-                        note.silent = true;
-                        self.notifier.show(None, note);
+                        self.notifier.show(None, r.result_note(ok));
                     }
                     sudo::Approved::AskPerson if r.quiet => {
                         tracing::warn!(what = r.summary(), "sudo -n approved without asking: the password didn't do");
@@ -3012,9 +3097,12 @@ impl Terminal {
     /// Files dropped on a terminal are typed as their paths (quoted for
     /// the shell, as macOS's Terminal does), text as if pasted.
     pub(crate) fn dropped(&mut self, cx: &mut Cx, window: WindowId, paths: &[PathBuf], text: Option<&str>) {
-        let Some(Win::Term(t)) = self.windows.get(&window) else { return };
+        let Some(Win::Term(t)) = self.windows.get_mut(&window) else { return };
         let text = if paths.is_empty() { text.unwrap_or_default().to_owned() } else { paths.iter().map(|p| shell_quote(&p.to_string_lossy())).collect::<Vec<_>>().join(" ") + " " };
+        let before = t.tab().session.input_serial();
         view::paste(&t.tab().session, &text);
+        t.tab_mut().typed_here(cx, window, before);
+        self.remember_soon(cx);
         cx.activate(window);
     }
 
@@ -3211,12 +3299,12 @@ impl Terminal {
         let Some(Win::Term(t)) = self.windows.get_mut(&window) else { return };
         match command {
             "new" => {
-                let cwd = t.tab().session.foreground_cwd();
-                self.open(cx, cwd, None);
+                let start = t.tab().session.new_shell_here();
+                self.open_start(cx, start);
             }
             "new-tab" => {
-                let cwd = t.tab().session.foreground_cwd();
-                self.add_tab(cx, window, Start::Spawn { command: None, cwd });
+                let start = t.tab().session.new_shell_here();
+                self.add_tab(cx, window, start);
             }
             "close" => {
                 let shell = t.tab().session.id;
@@ -3848,35 +3936,45 @@ impl Terminal {
     }
 
     fn remember(&mut self, now: bool) {
-        // (Nor once it has quit: kept as it was then. A Terminal that
-        // stays on after Quit, holding what was copied for the clipboard,
-        // wrote its windows again as they closed, none: all of them, their
-        // groups and each tab's Keep It Going and Auto Approve forgotten.)
-        if self.link.ended() || self.link.leaving() {
-            return;
+        if now {
+            // A worker may still have the same layout queued at Quit.
+            self.remembered = None;
         }
-        let Ok(text) = serde_json::to_string(&self.layout()) else { return };
-        if self.remembered.as_deref() == Some(text.as_str()) {
-            return;
-        }
-        self.remembered = Some(text.clone());
-        let write = move || {
-            use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-            let path = layout_path();
-            if let Some(dir) = path.parent() {
-                let _ = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir);
-            }
-            let new = path.with_extension("json.new");
-            let file = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&new);
-            if file.and_then(|mut f| std::io::Write::write_all(&mut f, text.as_bytes())).is_ok() {
-                let _ = std::fs::rename(&new, &path);
-            }
-        };
+        let Some(write) = self.layout_write() else { return };
         if now {
             write();
         } else {
             std::thread::spawn(write);
         }
+    }
+
+    fn layout_write(&mut self) -> Option<impl FnOnce() + Send + 'static + use<>> {
+        // (Nor once it has quit: kept as it was then. A Terminal that
+        // stays on after Quit, holding what was copied for the clipboard,
+        // wrote its windows again as they closed, none: all of them, their
+        // groups and each tab's Keep It Going and Auto Approve forgotten.)
+        if self.link.ended() || self.link.leaving() {
+            return None;
+        }
+        let text = serde_json::to_string(&self.layout()).ok()?;
+        if self.remembered.as_deref() == Some(text.as_str()) {
+            return None;
+        }
+        self.remembered = Some(text.clone());
+        // The last window can close before an earlier worker even
+        // starts. Take turns at the file and skip superseded layouts.
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static LATEST: AtomicU64 = AtomicU64::new(0);
+        static WRITER: Mutex<()> = Mutex::new(());
+        let job = LATEST.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
+        Some(move || {
+            let _writer = WRITER.lock().unwrap_or_else(|e| e.into_inner());
+            if LATEST.load(Ordering::Relaxed) == job
+                && let Some(path) = layout_path()
+            {
+                let _ = wire::write_kept(&path, text.as_bytes());
+            }
+        })
     }
 }
 
@@ -3994,6 +4092,7 @@ fn main() {
         // started a Terminal of its own, and agents' titles never arrived
         // ("Terminal isn't answering").
         instance::listen(APP_ID, olo_kit::proxy());
+        session::report_selection();
         sudo::listen(olo_kit::proxy());
         let proxy = olo_kit::proxy();
         let look = olo_kit::theme::palette();
@@ -4069,7 +4168,7 @@ fn main() {
         // olo-termd's, which ends with it.
         olo_kit::refuse_moves_while(|| {
             (std::env::var_os("OLO_SCREEN").is_some() && olo_kit_base::moving::home().is_none())
-                .then(|| olo_kit::words::tr("Terminal's shells here belong to this screen and end with it: open the person's own Terminal for work to keep").to_owned())
+                .then(|| olo_kit::words::tr("Terminal’s shells here belong to this screen and end with it: open the person’s own Terminal for work to keep").to_owned())
         });
         widgets::strip::on_window_dropped(|window, onto, place| {
             let (Some(window), Some(onto)) = (ui::window_of(window), ui::window_of(onto)) else { return };
@@ -4092,7 +4191,9 @@ fn main() {
                     let text = olo_kit::text_system();
                     let mut catalogs = font_styles.borrow_mut();
                     let requested = if family.is_empty() { style::MONO_FONT } else { &family };
-                    if !catalogs.contains_key(requested) {
+                    // Ask again for a family that had no styles: it may have
+                    // been installed since.
+                    if catalogs.get(requested).is_none_or(|c: &olo_kit::FontFamilyStyles| c.styles.is_empty()) {
                         catalogs.insert(requested.to_owned(), text.monospaced_font_styles(requested).map_err(|error| error.to_string())?);
                     }
                     let Some(selected) = catalogs[requested].select(&selected_style, FontWeight(weight as u16 as f32)) else {
@@ -4202,6 +4303,75 @@ fn tile_groups_toggled(chosen: &[String], all: &[String], name: &str) -> Vec<Str
         out.clear();
     }
     out
+}
+
+#[cfg(test)]
+#[path = "../../../tools/dev/test_language.rs"]
+mod test_language;
+
+#[test]
+fn terminal_notifications_translate_the_context_and_keep_the_command() {
+    test_language::in_language("de", || {
+        let note = attention_note(Agent::Codex, State::Blocked, 7, "Open", Some("O'Neil"), None);
+        assert_eq!(note.summary, "Codex braucht Ihre Antwort");
+        assert_eq!(note.body, "In „Open“ im Ordner „O'Neil“.");
+        assert_eq!(note.actions, [("default".to_owned(), "Zeigen".to_owned())]);
+        assert_eq!(note.shows, [SHOW_SHELL, "7"]);
+        let idle = attention_note(Agent::Codex, State::Idle, 7, "Open", None, None);
+        assert_eq!(idle.body, "In „Open“.");
+        let (stream, _peer) = std::os::unix::net::UnixStream::pair().unwrap();
+        let request = sudo::Request::new(1, stream, &["echo".into(), "Save As".into()], Some(Agent::Codex), Some("Open".into()));
+        assert_eq!(request.summary(), "Codex (in “Open”): sudo echo 'Save As'");
+        let granted = request.result_note(true);
+        assert_eq!(granted.summary, "Ohne Nachfrage genehmigt");
+        assert_eq!(granted.body, "Codex (in „Open“): sudo echo 'Save As'");
+        assert!(granted.silent);
+        assert_eq!(request.result_note(false).summary, "sudo hat den Befehl abgelehnt");
+    });
+}
+
+#[cfg(test)]
+mod layout_tests {
+    use std::fs;
+
+    #[test]
+    fn an_agent_screen_restores_and_forgets_only_its_own_shells() {
+        for name in [None, Some("study"), Some(".."), Some("moved")] {
+            let mut folder = None;
+            if olo_kit::lint::own_program_with(std::thread::current().name().unwrap(), |cmd| {
+                let home = folder.insert(super::test_dir::new("term-layout-")).path();
+                cmd.env_clear().env("HOME", home).env("TMPDIR", home);
+                if let Some(name) = name {
+                    cmd.env("OLO_SCREEN", name);
+                    if name == "moved" {
+                        cmd.env("OLO_HOME", r#"{"set":[["WAYLAND_DISPLAY","wayland-2"]],"unset":["OLO_SCREEN"]}"#);
+                    }
+                }
+            })
+            .is_some()
+            {
+                continue;
+            }
+            let personal = olo_xdg::state_dir().join("terminal");
+            let study = olo_xdg::state_dir().join("screens/study/terminal");
+            for (dir, shell) in [(&personal, 11), (&study, 29)] {
+                fs::create_dir_all(dir).unwrap();
+                let layout = serde_json::json!({"windows":[{"shell":shell,"size":[604,480]}]});
+                fs::write(dir.join("windows.json"), layout.to_string()).unwrap();
+                fs::write(dir.join("shell-000000000000000b.z"), "lines").unwrap();
+            }
+            let loaded = super::remembered().map(|state| state.windows[0].shell);
+            super::client::forget_kept();
+            let kept = |dir: &std::path::Path| dir.join("shell-000000000000000b.z").exists();
+            let expected = match std::env::var("OLO_SCREEN").as_deref() {
+                Err(_) | Ok("moved") => (Some(11), false, true),
+                Ok("study") => (Some(29), true, false),
+                _ => (None, true, true),
+            };
+            assert_eq!((loaded, kept(&personal), kept(&study)), expected);
+            return;
+        }
+    }
 }
 
 #[cfg(test)]

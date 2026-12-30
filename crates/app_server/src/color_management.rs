@@ -238,7 +238,7 @@ impl<B: Backend + 'static> Dispatch2<WpColorManagerV1, AnvilState<B>> for Global
                 let exists = with_states(&surface, |s| s.data_map.get_or_insert_threadsafe(HasColorObject::default).0.swap(true, Ordering::SeqCst));
                 data_init.init(id, CmSurface(surface.downgrade()));
                 if exists {
-                    resource.post_error(wp_color_manager_v1::Error::SurfaceExists, "the surface has a colour management object already");
+                    resource.post_error(wp_color_manager_v1::Error::SurfaceExists, "the surface has a color management object already");
                 }
             }
             Request::GetSurfaceFeedback { id, surface } => {
@@ -247,7 +247,7 @@ impl<B: Backend + 'static> Dispatch2<WpColorManagerV1, AnvilState<B>> for Global
             }
             Request::CreateIccCreator { obj } => {
                 data_init.init(obj, CmIcc);
-                resource.post_error(wp_color_manager_v1::Error::UnsupportedFeature, "ICC files aren't taken: describe colours parametrically");
+                resource.post_error(wp_color_manager_v1::Error::UnsupportedFeature, "ICC files aren't taken: describe colors parametrically");
             }
             Request::CreateParametricCreator { obj } => {
                 data_init.init(obj, CmParams::default());
@@ -292,7 +292,9 @@ impl<B: Backend + 'static> Dispatch2<WpColorManagementSurfaceV1, AnvilState<B>> 
     ) {
         use wp_color_management_surface_v1::Request;
         let Ok(surface) = self.0.upgrade() else {
-            resource.post_error(wp_color_management_surface_v1::Error::Inert, "the surface is gone");
+            if !matches!(request, Request::Destroy) {
+                resource.post_error(wp_color_management_surface_v1::Error::Inert, "the surface is gone");
+            }
             return;
         };
         let says = |source| with_states(&surface, |s| s.cached_state.get::<SurfaceColor>().pending().0 = source);
@@ -305,7 +307,7 @@ impl<B: Backend + 'static> Dispatch2<WpColorManagementSurfaceV1, AnvilState<B>> 
                 }
                 match image_description.data::<CmDescription>().and_then(|d| d.0) {
                     Some(d) => {
-                        tracing::info!(surface = ?surface.id(), primaries = ?d.named, tf = d.tf, converted = d.source().is_some(), "a window says what colours it holds");
+                        tracing::info!(surface = ?surface.id(), primaries = ?d.named, tf = d.tf, converted = d.source().is_some(), "a window says what colors it holds");
                         says(d.source());
                     }
                     None => resource.post_error(wp_color_management_surface_v1::Error::ImageDescription, "that image description isn't ready"),
@@ -440,7 +442,7 @@ impl<B: Backend + 'static> Dispatch2<WpImageDescriptionCreatorParamsV1, AnvilSta
                 if primaries.plausible() {
                     r.ready(d.identity());
                 } else {
-                    r.failed(wp_image_description_v1::Cause::Unsupported, "those primaries aren't colours".into());
+                    r.failed(wp_image_description_v1::Cause::Unsupported, "those primaries aren't colors".into());
                 }
             }
             _ => {}

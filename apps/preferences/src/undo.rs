@@ -7,7 +7,7 @@
 //! in is one step (`olo_kit::undo::History::done_merging`). Named for the
 //! control: Edit ▸ Undo “Play a sound when Olo starts”.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use olo_kit::undo::{History, Purpose};
 use olo_protocol::{AppOpacity, Settings};
@@ -31,6 +31,9 @@ enum Setting {
     // Remove Rule and Restore from Backup can affect several rows
     // for one app. Their order decides which rule applies.
     OpacityRows(Vec<(usize, AppOpacity)>),
+    // A restore can put unchanged rows in a different order. Keep the
+    // app IDs alone so replay doesn't write back an old slider value.
+    OpacityOrder(Vec<String>),
 }
 
 /// The server sends back the settings it kept. Reverse the history move
@@ -83,6 +86,20 @@ fn opacity_changes(old: &[AppOpacity], new: &[AppOpacity], out: &mut Vec<Diff>) 
     for (side, rules) in [old, new].into_iter().enumerate() {
         for (i, rule) in rules.iter().enumerate() {
             by_app.entry(&rule.app_id).or_default()[side].push((i, rule));
+        }
+    }
+    if old.iter().map(|r| &r.app_id).ne(new.iter().map(|r| &r.app_id)) {
+        // Match repeated IDs in priority order. An insertion or removal
+        // on its own leaves the surviving rows in the same relative order.
+        let mut positions = vec![None; old.len()];
+        for [before, after] in by_app.values() {
+            for ((i, _), (j, _)) in before.iter().zip(after) {
+                positions[*i] = Some(*j);
+            }
+        }
+        if !positions.into_iter().flatten().is_sorted() {
+            let ids = |rules: &[AppOpacity]| Setting::OpacityOrder(rules.iter().map(|r| r.app_id.clone()).collect());
+            out.push(Diff { path: vec!["tiling".into(), "app_opacity".into()], before: ids(old), after: ids(new) });
         }
     }
     for (id, [before, after]) in by_app {
@@ -157,6 +174,7 @@ pub fn apply(s: &Settings, step: &[Diff], redo: bool) -> Option<Settings> {
     let mut sliders = BTreeMap::<&str, Sliders>::new();
     let mut replace = BTreeSet::new();
     let mut missing = Vec::new();
+    let mut order = None;
     for d in step {
         match if redo { &d.after } else { &d.before } {
             Setting::Json(value) => set_at(&mut v, &d.path, value.clone()),
@@ -182,6 +200,7 @@ pub fn apply(s: &Settings, step: &[Diff], redo: bool) -> Option<Settings> {
                 replace.insert(d.path.last()?.as_str());
                 missing.extend_from_slice(rows);
             }
+            Setting::OpacityOrder(ids) => order = Some(ids),
         }
     }
     // A step from before app_server knew the number of a security key's
@@ -194,7 +213,7 @@ pub fn apply(s: &Settings, step: &[Diff], redo: bool) -> Option<Settings> {
     }
     let mut settings: Settings = serde_json::from_value(v).ok()?;
     if let Some(rules) = &mut settings.tiling.app_opacity
-        && (!sliders.is_empty() || !replace.is_empty())
+        && (!sliders.is_empty() || !replace.is_empty() || order.is_some())
     {
         rules.retain_mut(|rule| {
             let id = rule.app_id.as_str();
@@ -214,6 +233,20 @@ pub fn apply(s: &Settings, step: &[Diff], redo: bool) -> Option<Settings> {
         missing.sort_unstable_by_key(|(i, _)| *i);
         for (i, rule) in missing {
             rules.insert(i.min(rules.len()), rule);
+        }
+        if let Some(order) = order {
+            // Reorder only rows that are still here. Leave a rule added
+            // by another client in its own slot.
+            let mut slots = BTreeMap::<&str, VecDeque<usize>>::new();
+            for (i, rule) in rules.iter().enumerate() {
+                slots.entry(&rule.app_id).or_default().push_back(i);
+            }
+            let mut indices: Vec<_> = order.iter().filter_map(|id| slots.get_mut(id.as_str())?.pop_front()).collect();
+            let ordered: Vec<_> = indices.iter().map(|&i| rules[i].clone()).collect();
+            indices.sort_unstable();
+            for (i, rule) in indices.into_iter().zip(ordered) {
+                rules[i] = rule;
+            }
         }
     }
     Some(settings)
@@ -414,6 +447,23 @@ mod tests {
         assert_eq!(undone.tiling, start.tiling);
         undone.tiling.set_app_opacity("olo.mail", Some((85, 100)));
         assert_eq!(apply(&undone, &step, true).unwrap().tiling.app_opacity("olo.mail"), (85, 60));
+    }
+
+    #[test]
+    fn window_opacity_undo_restores_interleaved_rows_without_reverting_later_edits() {
+        let rule = |id: &str, focused| AppOpacity { app_id: id.into(), focused, unfocused: 100 };
+        let mut start = Settings::default();
+        start.tiling.app_opacity = Some(vec![rule("olo.mail", 90), rule("olo.browser", 85), rule("olo.mail", 60)]);
+        let mut restored = start.clone();
+        restored.tiling.app_opacity.as_mut().unwrap().swap(0, 1);
+        let step = diff(&start, &restored);
+        for settings in [&mut start, &mut restored] {
+            settings.tiling.set_app_opacity("olo.browser", Some((85, 45)));
+            settings.tiling.set_app_opacity("olo.calendar", Some((80, 70)));
+        }
+        let undone = apply(&restored, &step, false).unwrap();
+        assert_eq!(undone.tiling, start.tiling);
+        assert_eq!(apply(&undone, &step, true).unwrap().tiling, restored.tiling);
     }
 
     #[test]

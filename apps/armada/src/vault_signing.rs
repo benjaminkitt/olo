@@ -393,7 +393,7 @@ impl View for Review {
                     cx.after(Duration::from_millis((left - 1) % 1000 + 1), Event::Tick);
                 }
                 Event::Enable => self.armed = true,
-                Event::Ended => self.end(olo_kit::tr!("This signing request was answered or cancelled.").into()),
+                Event::Ended => self.end(olo_kit::tr!("This signing request was answered or canceled.").into()),
                 Event::Failed(why) => self.end(why),
                 Event::Answer(allow) if self.armed && !self.sending => {
                     self.sending = true;
@@ -572,7 +572,7 @@ fn a_replaced_request_keeps_its_sheet_but_cannot_answer_the_next_one() {
             app.signing_message(Message::Answer(first, true), cx);
             app.signing.entries[0].ticket.clone()
         });
-        assert!(comes_to_show(&sheet, "This signing request was answered or cancelled."));
+        assert!(comes_to_show(&sheet, "This signing request was answered or canceled."));
         assert_eq!(crate::projects::test_host::dialog_buttons(&sheet, csd), ["Close"]);
         sheet.close();
         let answered = ask(&window, |app, cx| {

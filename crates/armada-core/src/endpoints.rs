@@ -331,6 +331,10 @@ impl Endpoint {
         (l.daemon.clone(), l.keys.clone())
     }
 
+    fn sockets_in_place(&self, listening: &Listening) -> bool {
+        private_dir(&self.dir) && RUN_SOCKETS.into_iter().zip(listening.files).all(|(name, file)| file.is_some() && socket_file(&self.dir.join(name)) == file)
+    }
+
     /// The run's end of the supervisor's channel, for the run being started (the daemon
     /// keeps no copy: when the run ends, its end of the channel says so).
     pub fn take_supervised(&self) -> Option<Arc<OwnedFd>> {
@@ -354,14 +358,13 @@ impl Endpoint {
         self.closed.load(Ordering::SeqCst)
     }
 
-    /// Ends this run's sockets: no more connections taken, the ones open cut, the folders
-    /// removed, the supervisor's channel closed.
-    pub fn close(&self) {
+    /// Stop both listeners and cut open connections once, even if two callers race.
+    fn stop_serving(&self) -> bool {
         // (Marked closed under the registry's lock: a connection is registered under it only
         // while open, so none taken as it closed is missed by the cut below.)
         let mut connections = self.connections.lock().unwrap_or_else(|e| e.into_inner());
         if self.closed.swap(true, Ordering::SeqCst) {
-            return;
+            return false;
         }
         let (daemon, keys) = self.listeners();
         // SAFETY: shutting down listening sockets we own wakes their accept().
@@ -372,7 +375,14 @@ impl Endpoint {
         for (_, conn) in connections.drain() {
             let _ = conn.shutdown(std::net::Shutdown::Both);
         }
-        drop(connections);
+        true
+    }
+
+    /// End this run's sockets and supervisor channel, then remove the run's folders.
+    pub fn close(&self) {
+        if !self.stop_serving() {
+            return;
+        }
         if let Some(waiter) = self.waiter.lock().unwrap_or_else(|e| e.into_inner()).take() {
             waiter.end();
         }
@@ -509,6 +519,35 @@ pub struct Endpoints {
     unwatched: Mutex<Option<String>>,
     /// Whose sockets' folder each of its watches is on, by watch descriptor.
     watched: Mutex<HashMap<i32, Weak<Endpoint>>>,
+    /// An existing inotify instance could not add a run's folder.
+    retry_socket_watches: AtomicBool,
+    #[cfg(test)]
+    pub(crate) before_socket_watch: Mutex<Option<Box<dyn FnOnce(&Path) -> std::io::Result<()> + Send>>>,
+    #[cfg(test)]
+    listeners: Mutex<Vec<std::thread::JoinHandle<()>>>,
+}
+
+// A daemon hands its listeners to the next build across exec. A unit
+// test drops the engine and keeps this process alive for the next test.
+// Stop the listeners without removing any run's files on disk.
+#[cfg(test)]
+impl Drop for Endpoints {
+    fn drop(&mut self) {
+        for ep in self.map.get_mut().unwrap_or_else(|e| e.into_inner()).values() {
+            ep.stop_serving();
+        }
+        let until = Instant::now() + Duration::from_secs(5);
+        for listener in self.listeners.get_mut().unwrap_or_else(|e| e.into_inner()).drain(..) {
+            while !listener.is_finished() {
+                if Instant::now() >= until {
+                    eprintln!("timed out waiting for {:?} to stop accepting connections", listener.thread().name());
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            let _ = listener.join();
+        }
+    }
 }
 
 /// What a run's screens are kept in, in its runtime folder (`olo-screen`'s own name).
@@ -657,21 +696,29 @@ fn make_one_private_dir(path: &Path) -> Result<(), String> {
     if private_dir(path) { Ok(()) } else { Err(format!("{} isn't a folder of this account's that only it can enter", path.display())) }
 }
 
-/// The runs' watch ([`watch_runs`]): its inotify, and the eventfd its thread is told by that
-/// its engine is gone. Each is its thread's as well, closed once both have let it go: the
-/// thread as it ends, told as this is dropped with its engine. (Kept by the daemon alone,
-/// an engine's instance outlived it, its thread asleep in `read` till the process ended: in
-/// a test binary, one an engine with a run.)
+/// The thread holds both descriptors until it exits. The eventfd wakes
+/// it to retry missed watches, or to stop once the engine has gone.
 struct RunsWatch {
     inotify: Arc<OwnedFd>,
-    ended: Arc<OwnedFd>,
+    wakeup: Arc<OwnedFd>,
+}
+
+impl RunsWatch {
+    fn wake(&self) {
+        let one: u64 = 1;
+        loop {
+            // SAFETY: 8 bytes of ours written to our own eventfd.
+            let n = unsafe { libc::write(self.wakeup.as_raw_fd(), (&raw const one).cast(), 8) };
+            if n >= 0 || std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
+                return;
+            }
+        }
+    }
 }
 
 impl Drop for RunsWatch {
     fn drop(&mut self) {
-        let one: u64 = 1;
-        // SAFETY: 8 bytes of ours written to our own eventfd.
-        unsafe { libc::write(self.ended.as_raw_fd(), (&raw const one).cast(), 8) };
+        self.wake();
     }
 }
 
@@ -696,96 +743,112 @@ fn watch_runs(engine: Weak<ArmadaEngine>, late: bool) -> Result<RunsWatch, Strin
     // SAFETY: inotify_init1 has no preconditions.
     let inotify = owned(unsafe { libc::inotify_init1(libc::IN_CLOEXEC) }, "inotify")?;
     // SAFETY: eventfd takes a count and flags.
-    let ended = owned(unsafe { libc::eventfd(0, libc::EFD_CLOEXEC | libc::EFD_NONBLOCK) }, "its eventfd")?;
-    let watch = RunsWatch { inotify: inotify.clone(), ended: ended.clone() };
-    std::thread::Builder::new().name("agent-runs-watch".into()).spawn(move || {
-        let (fd, end) = (inotify.as_raw_fd(), ended.as_raw_fd());
-        let mut buf = [0u8; 4096];
-        let mut told: Option<std::time::Instant> = None;
-        // (Whether inotify has events within `ms`, -1 till it has; None once the watch is
-        // dropped, or inotify can't be waited on.)
-        let wait = |ms: libc::c_int| -> Option<bool> {
+    let wakeup = owned(unsafe { libc::eventfd(0, libc::EFD_CLOEXEC | libc::EFD_NONBLOCK) }, "its eventfd")?;
+    let watch = RunsWatch { inotify: inotify.clone(), wakeup: wakeup.clone() };
+    std::thread::Builder::new()
+        .name("agent-runs-watch".into())
+        .spawn(move || {
+            let (fd, wake) = (inotify.as_raw_fd(), wakeup.as_raw_fd());
+            let mut buf = [0u8; 4096];
+            let mut told: Option<std::time::Instant> = None;
+            // (Whether inotify has events within `ms`, -1 till it has; None once the watch is
+            // dropped, or inotify can't be waited on.)
+            let wait = |ms: libc::c_int| -> Option<bool> {
+                loop {
+                    let mut fds = [libc::pollfd { fd, events: libc::POLLIN, revents: 0 }, libc::pollfd { fd: wake, events: libc::POLLIN, revents: 0 }];
+                    // SAFETY: two pollfds of ours.
+                    let ready = unsafe { libc::poll(fds.as_mut_ptr(), 2, ms) };
+                    if ready < 0 && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
+                        continue;
+                    }
+                    if ready < 0 || fds.iter().any(|f| f.revents & (libc::POLLERR | libc::POLLHUP | libc::POLLNVAL) != 0) {
+                        return None;
+                    }
+                    if fds[1].revents & libc::POLLIN != 0 {
+                        let mut count = 0u64;
+                        // SAFETY: this thread owns the eventfd and reads one u64.
+                        let n = unsafe { libc::read(wake, (&raw mut count).cast(), 8) };
+                        if n < 0 && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
+                            continue;
+                        }
+                        if n != 8 {
+                            return None;
+                        }
+                        let engine = engine.upgrade()?;
+                        let runs = engine.endpoints.watch_open(fd);
+                        engine.sockets_changed(&runs);
+                    }
+                    return Some(fds[0].revents & libc::POLLIN != 0);
+                }
+            };
+            // (The watch and what befell it, of each event read: `struct inotify_event`.)
+            let read = |buf: &mut [u8], events: &mut Vec<(i32, u32)>| -> isize {
+                // SAFETY: reads into a buffer of ours from the inotify descriptor, which lives as
+                // long as this thread.
+                let n = unsafe { libc::read(fd, buf.as_mut_ptr().cast(), buf.len()) };
+                let mut at = 0;
+                while n > 0 && at + 16 <= n as usize {
+                    let field = |i: usize| [buf[at + i], buf[at + i + 1], buf[at + i + 2], buf[at + i + 3]];
+                    events.push((i32::from_ne_bytes(field(0)), u32::from_ne_bytes(field(4))));
+                    at += 16 + u32::from_ne_bytes(field(12)) as usize;
+                }
+                n
+            };
+            // (Made late: every run open now watched, then each looked at once and the screens
+            // told again, as at a queue that overflowed, so what befell a run while nothing
+            // watched is seen: its sockets removed, made again; its folder gone, cut off. Here,
+            // never on the start that made the watch, which may be a run's mend, under its lock.)
+            if late {
+                let Some(engine) = engine.upgrade() else { return };
+                let runs = engine.endpoints.watch_open(fd);
+                if !runs.is_empty() {
+                    engine.sockets_changed(&runs);
+                }
+                engine.screens_changed();
+                told = Some(std::time::Instant::now());
+            }
             loop {
-                let mut fds = [libc::pollfd { fd, events: libc::POLLIN, revents: 0 }, libc::pollfd { fd: end, events: libc::POLLIN, revents: 0 }];
-                // SAFETY: two pollfds of ours.
-                let ready = unsafe { libc::poll(fds.as_mut_ptr(), 2, ms) };
-                if ready < 0 && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
-                    continue;
-                }
-                if ready < 0 || fds[1].revents != 0 || fds[0].revents & (libc::POLLERR | libc::POLLHUP | libc::POLLNVAL) != 0 {
-                    return None;
-                }
-                return Some(fds[0].revents & libc::POLLIN != 0);
-            }
-        };
-        // (The watch and what befell it, of each event read: `struct inotify_event`.)
-        let read = |buf: &mut [u8], events: &mut Vec<(i32, u32)>| -> isize {
-            // SAFETY: reads into a buffer of ours from the inotify descriptor, which lives as
-            // long as this thread.
-            let n = unsafe { libc::read(fd, buf.as_mut_ptr().cast(), buf.len()) };
-            let mut at = 0;
-            while n > 0 && at + 16 <= n as usize {
-                let field = |i: usize| [buf[at + i], buf[at + i + 1], buf[at + i + 2], buf[at + i + 3]];
-                events.push((i32::from_ne_bytes(field(0)), u32::from_ne_bytes(field(4))));
-                at += 16 + u32::from_ne_bytes(field(12)) as usize;
-            }
-            n
-        };
-        // (Made late: every run open now watched, then each looked at once and the screens
-        // told again, as at a queue that overflowed, so what befell a run while nothing
-        // watched is seen: its sockets removed, made again; its folder gone, cut off. Here,
-        // never on the start that made the watch, which may be a run's mend, under its lock.)
-        if late {
-            let Some(engine) = engine.upgrade() else { return };
-            let runs = engine.endpoints.watch_open(fd);
-            if !runs.is_empty() {
-                engine.sockets_changed(&runs);
-            }
-            engine.screens_changed();
-            told = Some(std::time::Instant::now());
-        }
-        loop {
-            let mut events = Vec::new();
-            match wait(-1) {
-                None => return,
-                Some(false) => continue,
-                Some(true) => {}
-            }
-            if read(&mut buf, &mut events) <= 0 {
-                if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
-                    continue;
-                }
-                return;
-            }
-            let began = std::time::Instant::now();
-            loop {
-                match wait(300) {
+                let mut events = Vec::new();
+                match wait(-1) {
                     None => return,
-                    Some(false) => break,
-                    Some(true) if began.elapsed() > Duration::from_secs(2) => break,
+                    Some(false) => continue,
                     Some(true) => {}
                 }
-                read(&mut buf, &mut events);
+                if read(&mut buf, &mut events) <= 0 {
+                    if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
+                        continue;
+                    }
+                    return;
+                }
+                let began = std::time::Instant::now();
+                loop {
+                    match wait(300) {
+                        None => return,
+                        Some(false) => break,
+                        Some(true) if began.elapsed() > Duration::from_secs(2) => break,
+                        Some(true) => {}
+                    }
+                    read(&mut buf, &mut events);
+                }
+                let Some(engine) = engine.upgrade() else { return };
+                let (runs, screens) = engine.endpoints.sort_events(&events);
+                if !runs.is_empty() {
+                    engine.sockets_changed(&runs);
+                }
+                if !screens {
+                    continue;
+                }
+                if let Some(at) = told
+                    && at.elapsed() < Duration::from_secs(1)
+                {
+                    std::thread::sleep(Duration::from_secs(1) - at.elapsed());
+                }
+                engine.screens_changed();
+                told = Some(std::time::Instant::now());
             }
-            let Some(engine) = engine.upgrade() else { return };
-            let (runs, screens) = engine.endpoints.sort_events(&events);
-            if !runs.is_empty() {
-                engine.sockets_changed(&runs);
-            }
-            if !screens {
-                continue;
-            }
-            if let Some(at) = told
-                && at.elapsed() < Duration::from_secs(1)
-            {
-                std::thread::sleep(Duration::from_secs(1) - at.elapsed());
-            }
-            engine.screens_changed();
-            told = Some(std::time::Instant::now());
-        }
-    })
-    // (Not begun: the watch let go here with no thread to tell, its descriptors closed.)
-    .map_err(|e| format!("its thread: {e}"))?;
+        })
+        // (Not begun: the watch let go here with no thread to tell, its descriptors closed.)
+        .map_err(|e| format!("its thread: {e}"))?;
     Ok(watch)
 }
 
@@ -841,6 +904,11 @@ impl Endpoints {
             watch: Mutex::new(None),
             unwatched: Mutex::new(None),
             watched: Mutex::new(HashMap::new()),
+            retry_socket_watches: AtomicBool::new(false),
+            #[cfg(test)]
+            before_socket_watch: Mutex::new(None),
+            #[cfg(test)]
+            listeners: Mutex::new(Vec::new()),
         }
     }
 
@@ -960,7 +1028,10 @@ impl Endpoints {
     /// The account's own runtime screens folder (`runtime/olo-screens`) watched via the shared
     /// inotify descriptor so stopping an account screen wakes `HostSync` with zero timers.
     pub fn watch_account_screens(&self, engine: &Arc<ArmadaEngine>, runtime: &Path) {
-        if let Some(dir) = account_screens_to_watch(runtime)
+        // Watch the same registry as olo-screen on a test desktop.
+        let test =
+            std::env::var_os("OLO_TEST_SCREENS_RUNTIME").map(PathBuf::from).filter(|p| p.is_absolute() && std::env::var_os("OLO_TEST_SCREENS_RUNTIME_FOR").as_deref().map(Path::new) == Some(runtime));
+        if let Some(dir) = account_screens_to_watch(test.as_deref().unwrap_or(runtime))
             && let Some(fd) = self.watch_fd(engine)
         {
             watch_screen_entries(fd, &dir);
@@ -983,10 +1054,27 @@ impl Endpoints {
         use std::os::unix::ffi::OsStrExt as _;
         let Ok(path) = std::ffi::CString::new(ep.dir.as_os_str().as_bytes()) else { return };
         let mask = libc::IN_CREATE | libc::IN_DELETE | libc::IN_MOVED_TO | libc::IN_MOVED_FROM | libc::IN_DELETE_SELF | libc::IN_MOVE_SELF | libc::IN_ONLYDIR | libc::IN_DONT_FOLLOW;
-        // SAFETY: a NUL-terminated path and our inotify descriptor.
-        let wd = unsafe { libc::inotify_add_watch(fd, path.as_ptr(), mask) };
-        if wd >= 0 {
-            self.watched.lock().unwrap_or_else(|e| e.into_inner()).insert(wd, Arc::downgrade(ep));
+        let install = || -> std::io::Result<i32> {
+            #[cfg(test)]
+            if let Some(before) = self.before_socket_watch.lock().unwrap().take() {
+                before(&ep.dir)?;
+            }
+            // SAFETY: a NUL-terminated path and our inotify descriptor.
+            let wd = unsafe { libc::inotify_add_watch(fd, path.as_ptr(), mask) };
+            if wd < 0 { Err(std::io::Error::last_os_error()) } else { Ok(wd) }
+        };
+        // An event can arrive as soon as the kernel accepts this watch.
+        // Route it only after the descriptor has its run.
+        let mut watched = self.watched.lock().unwrap_or_else(|e| e.into_inner());
+        match install() {
+            Ok(wd) => {
+                watched.insert(wd, Arc::downgrade(ep));
+            }
+            Err(e) => {
+                if !self.retry_socket_watches.swap(true, Ordering::AcqRel) {
+                    tracing::warn!("cannot watch {}: {e}. The next run will retry the socket watches", ep.dir.display());
+                }
+            }
         }
     }
 
@@ -1038,8 +1126,7 @@ impl Endpoints {
             return Mended::CutOff(why.clone());
         }
         let paths = [ep.daemon_socket(), ep.keys_socket()];
-        let whole = |l: &Listening, i: usize| l.files[i].is_some() && socket_file(&paths[i]) == l.files[i];
-        if private_dir(&ep.dir) && whole(&l, 0) && whole(&l, 1) {
+        if ep.sockets_in_place(&l) {
             return Mended::Kept;
         }
         let cut = |l: &mut Listening, why: String| {
@@ -1097,6 +1184,8 @@ impl Endpoints {
             replaced |= clear_unless_private(&dir).map_err(gone)?;
             make_one_private_dir(&dir).map_err(gone)?;
         }
+        // A second removal can follow the first bind immediately.
+        self.watch_sockets(engine, ep);
         let mut sockets: [Option<(UnixListener, (u64, u64))>; 2] = [None, None];
         for (i, file) in RUN_SOCKETS.into_iter().enumerate() {
             let path = ep.dir.join(file);
@@ -1118,7 +1207,6 @@ impl Endpoints {
         if ep.supervisor.is_some() {
             self.watch_run(engine, &ep.run);
         }
-        self.watch_sockets(engine, ep);
         Ok(Remade { replaced, sockets })
     }
 
@@ -1290,8 +1378,16 @@ impl Endpoints {
         if ep.supervisor.is_some() {
             self.watch_run(engine, &ep.run);
         }
+        let retry = self.retry_socket_watches.swap(false, Ordering::AcqRel);
         self.watch_sockets(engine, &ep);
         serve(Arc::downgrade(engine), ep.clone());
+        // A new run needs its listeners to construct the endpoint. Check
+        // both names again once the watch can see every later removal.
+        if (retry || !ep.sockets_in_place(&ep.listening.lock().unwrap_or_else(|e| e.into_inner())))
+            && let Some(watch) = self.watch.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
+        {
+            watch.wake();
+        }
         Ok(ep)
     }
 
@@ -1571,7 +1667,9 @@ fn serve(engine: Weak<ArmadaEngine>, ep: Arc<Endpoint>) {
 /// Takes connections on `listener`, `ep`'s daemon socket or (`keys`) its SSH agent, till
 /// the run is closed or the socket made again in its place ([`Endpoints::mend`]).
 fn serve_one(engine: Weak<ArmadaEngine>, ep: Arc<Endpoint>, keys: bool, listener: Arc<UnixListener>) {
-    let _ = std::thread::Builder::new().name(if keys { "agent-keys" } else { "agent-rpc" }.into()).spawn(move || {
+    #[cfg(test)]
+    let owner = engine.clone();
+    let _serving = std::thread::Builder::new().name(if keys { "agent-keys" } else { "agent-rpc" }.into()).spawn(move || {
         let current = || {
             let l = ep.listening.lock().unwrap_or_else(|e| e.into_inner());
             Arc::ptr_eq(if keys { &l.keys } else { &l.daemon }, &listener)
@@ -1655,6 +1753,10 @@ fn serve_one(engine: Weak<ArmadaEngine>, ep: Arc<Endpoint>, keys: bool, listener
             }
         }
     });
+    #[cfg(test)]
+    if let (Some(engine), Ok(listener)) = (owner.upgrade(), _serving) {
+        engine.endpoints.listeners.lock().unwrap_or_else(|e| e.into_inner()).push(listener);
+    }
 }
 
 /// What a connection to the daemon's own socket says first to have a command of Olo's
@@ -1804,6 +1906,30 @@ fn validate_bridge_identity(ident: &olo_armada_proto::UserIdentity) -> bool {
         olo_armada_proto::AuthLevel::ClaimedHandle { handle, email } => handle == &ident.handle && email == &ident.email,
         olo_armada_proto::AuthLevel::LocalPeer { .. } => false,
     }
+}
+
+/// Commit a delivery only for the notices in the final wire reply.
+/// A peer that stops reading must not keep a batch reserved indefinitely.
+fn write_notices(out: &mut UnixStream, bytes: &[u8], reply: &RpcReply, batch: crate::db::NoticeBatch<'_>, until: Instant) -> bool {
+    use olo_armada_proto::ResponseData;
+
+    let Some(ResponseData::Hello { queued_notifications: items, .. } | ResponseData::Notifications(items)) = reply.data.as_ref() else {
+        drop(batch);
+        return out.write_all(bytes).is_ok();
+    };
+    if !reply.ok || !batch.matches(items) {
+        drop(batch);
+        return out.write_all(bytes).is_ok();
+    }
+    let Ok(previous) = out.write_timeout() else { return false };
+    let deadline = previous.map_or(until, |shorter| until.min(Instant::now() + shorter));
+    let written = crate::keys::write_by(out, bytes, deadline);
+    // A persistent connection must give later requests their usual timeout.
+    let restored = out.set_write_timeout(previous).is_ok();
+    if written && let Err(error) = batch.delivered() {
+        tracing::warn!(%error, "could not mark the notices delivered, the next connection may repeat them");
+    }
+    written && restored
 }
 
 fn serve_counted(engine: &Arc<ArmadaEngine>, stream: UnixStream, principal: Principal, people: bool, mut ask: Option<Ask>, may_bridge: bool) {
@@ -1968,6 +2094,7 @@ fn serve_counted(engine: &Arc<ArmadaEngine>, stream: UnixStream, principal: Prin
             continue;
         }
         // Parse the RPC envelope and its `"wire"` level in a single JSON pass.
+        let mut notices = None;
         let reply = match RpcEnvelope::from_line(trimmed) {
             Ok((mut env, wire)) => {
                 if waits(&env.request)
@@ -2002,11 +2129,15 @@ fn serve_counted(engine: &Arc<ArmadaEngine>, stream: UnixStream, principal: Prin
                     verified_from_socket: cached_cred.is_some(),
                     ..env.caller
                 };
-                engine.handle(env).for_wire(wire)
+                if matches!(env.request, olo_armada_proto::Request::Hello { .. } | olo_armada_proto::Request::NotificationsDrain { .. }) {
+                    notices = Some((engine.db.notice_batch(), Instant::now() + env.request.answered_within()));
+                }
+                engine.handle_for_reply(env, notices.as_mut().map(|(batch, _)| batch)).for_wire(wire)
             }
             Err(e) => RpcReply::err(0, "invalid_json", format!("malformed RPC envelope: {e}")),
         };
         let Ok(mut json) = serde_json::to_string(&reply) else {
+            drop(notices);
             engine.request_answered(false);
             if let Some(ask) = ask.as_mut() {
                 ask.idle();
@@ -2014,7 +2145,10 @@ fn serve_counted(engine: &Arc<ArmadaEngine>, stream: UnixStream, principal: Prin
             continue;
         };
         json.push('\n');
-        let written = out.write_all(json.as_bytes()).is_ok();
+        let written = match notices {
+            Some((batch, deadline)) => write_notices(&mut out, json.as_bytes(), &reply, batch, deadline),
+            None => out.write_all(json.as_bytes()).is_ok(),
+        };
         // (What a hook's answer handed over is given once it is written, and put back where
         // it wasn't: a hook past its time has gone, its words never read.)
         engine.request_answered(written);
@@ -2031,6 +2165,29 @@ fn serve_counted(engine: &Arc<ArmadaEngine>, stream: UnixStream, principal: Prin
 mod tests {
     use super::*;
     use olo_armada_proto::Request;
+
+    #[test]
+    fn dropping_the_engine_stops_both_agent_listeners() {
+        let dir = crate::engine::tests::short_test_dir("listeners");
+        let run = dir.join("run");
+        make_private_dir(&run).unwrap();
+        let engine = ArmadaEngine::open_in(dir.join("state"), dir.join("armadad.sock"), dir.join("home"), "olo-agent-armada".into(), run).unwrap();
+        let endpoint = engine.endpoints.open(&engine, "site", "qa", "test-agent", false).unwrap();
+        let sockets = [endpoint.daemon_socket(), endpoint.keys_socket()];
+        let run = Arc::downgrade(&endpoint);
+        drop(endpoint);
+        drop(engine);
+
+        // A watcher can be finishing a request when the test lets go.
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        while run.strong_count() != 0 && std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        for socket in sockets {
+            assert!(UnixStream::connect(&socket).is_err(), "{} still accepts new clients after its engine is gone", socket.display());
+        }
+        assert!(run.upgrade().is_none(), "an agent listener still holds the run");
+    }
 
     #[test]
     fn account_screen_watch_requires_a_private_runtime_and_a_safe_child() {
@@ -2070,6 +2227,148 @@ mod tests {
         std::fs::set_permissions(&legacy, std::fs::Permissions::from_mode(0o775)).unwrap();
         assert!(account_screens_to_watch(runtime.path()).is_none());
         assert!(!runtime.path().join("olo-screens").exists());
+    }
+
+    #[test]
+    fn a_failed_hello_write_keeps_each_users_own_notices() {
+        notice_after_failed_write(false);
+    }
+
+    #[test]
+    fn a_failed_explicit_drain_write_keeps_each_users_own_notices() {
+        notice_after_failed_write(true);
+    }
+
+    fn notice_after_failed_write(explicit: bool) {
+        use olo_armada_proto::{AuthLevel, PROTOCOL_VERSION, ResponseData, UserIdentity};
+
+        let dir = crate::engine::tests::short_test_dir("notices");
+        let run = dir.join("run");
+        make_private_dir(&run).unwrap();
+        let engine = ArmadaEngine::open_in(dir.join("state"), dir.join("daemon.sock"), dir.join("home"), "olo-agent-armada".into(), run).unwrap();
+        let asks = Arc::new(Asks::default());
+        let queue = |who: &str, words: &str| engine.db.queue_notification(who, "site", Some("lead"), "Site", words, false).unwrap();
+        let receive = |who: &str, lose_reply: bool| {
+            let user = UserIdentity { handle: who.into(), email: String::new(), display_name: who.into(), auth_level: AuthLevel::LocalPeer { uid: 1000 } };
+            let caller = CallerContext { user: Some(user.clone()), ..CallerContext::operator() };
+            let request = if explicit { Request::NotificationsDrain { user_handle: who.into() } } else { Request::Hello { protocol_version: PROTOCOL_VERSION, client_name: "test".into(), user } };
+            let (mut app, daemon) = UnixStream::pair().unwrap();
+            for socket in [&app, &daemon] {
+                socket.set_write_timeout(Some(Duration::from_secs(5))).unwrap();
+                socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            }
+            writeln!(app, "{}", serde_json::to_string(&RpcEnvelope { id: 1, caller, request }).unwrap()).unwrap();
+            // Keep the request leg open. The daemon accepts this request but
+            // cannot deliver its answer to a reader that has already left.
+            app.shutdown(if lose_reply { std::net::Shutdown::Read } else { std::net::Shutdown::Write }).unwrap();
+            serve_peoples(&engine, daemon, asks.ask());
+            assert!(asks.none());
+            if lose_reply {
+                return Vec::new();
+            }
+            let line = read_line_bounded(&mut BufReader::new(app), 512 * 1024).expect("daemon reply");
+            let reply: RpcReply = serde_json::from_slice(&line).unwrap();
+            assert!(reply.ok, "{reply:?}");
+            match reply.data {
+                Some(ResponseData::Hello { queued_notifications, .. }) if !explicit => queued_notifications,
+                Some(ResponseData::Notifications(items)) if explicit => items,
+                other => panic!("unexpected reply {other:?}"),
+            }
+        };
+
+        let earlier = queue("dana", "already shown");
+        assert_eq!(receive("dana", false), [earlier]);
+        let first = queue("dana", "one");
+        let other = queue("sam", "separate");
+        let second = queue("dana", "two");
+        receive("dana", true);
+        let later = queue("dana", "after the failed write");
+        assert_eq!(receive("sam", false), [other]);
+        assert_eq!(receive("dana", false), [first, second, later]);
+        assert!(receive("dana", false).is_empty());
+        assert!(receive("sam", false).is_empty());
+    }
+
+    #[test]
+    fn a_failed_partial_reply_keeps_its_notices_when_a_second_reader_finishes_first() {
+        hold_first_notice(false);
+    }
+
+    #[test]
+    fn a_failed_notice_timeout_releases_the_batch_and_restores_the_shorter_timeout() {
+        hold_first_notice(true);
+    }
+
+    fn hold_first_notice(stall: bool) {
+        use olo_armada_proto::{AuthLevel, PROTOCOL_VERSION, ResponseData, UserIdentity};
+
+        let dir = crate::engine::tests::short_test_dir("notice-pages");
+        let run = dir.join("run");
+        make_private_dir(&run).unwrap();
+        let engine = ArmadaEngine::open_in(dir.join("state"), dir.join("daemon.sock"), dir.join("home"), "olo-agent-armada".into(), run).unwrap();
+        let asks = Arc::new(Asks::default());
+        let open = |hello: bool| {
+            let (mut app, daemon) = UnixStream::pair().unwrap();
+            socket2::SockRef::from(&daemon).set_send_buffer_size(8192).unwrap();
+            for socket in [&app, &daemon] {
+                socket.set_write_timeout(Some(Duration::from_secs(15))).unwrap();
+                socket.set_read_timeout(Some(Duration::from_secs(15))).unwrap();
+            }
+            if stall && hello {
+                daemon.set_write_timeout(Some(Duration::from_millis(250))).unwrap();
+            }
+            let prior = daemon.write_timeout().unwrap();
+            let watch = daemon.try_clone().unwrap();
+            let user = UserIdentity { handle: "dana".into(), email: String::new(), display_name: "Dana".into(), auth_level: AuthLevel::LocalPeer { uid: 1000 } };
+            let caller = CallerContext { user: Some(user.clone()), ..CallerContext::operator() };
+            let request = if hello { Request::Hello { protocol_version: PROTOCOL_VERSION, client_name: "test".into(), user } } else { Request::NotificationsDrain { user_handle: "dana".into() } };
+            writeln!(app, "{}", serde_json::to_string(&RpcEnvelope { id: 1, caller, request }).unwrap()).unwrap();
+            app.shutdown(std::net::Shutdown::Write).unwrap();
+            let (engine, ask) = (engine.clone(), asks.ask());
+            let (done, finished) = std::sync::mpsc::channel();
+            let served = std::thread::spawn(move || {
+                serve_peoples(&engine, daemon, ask);
+                done.send(watch.write_timeout().unwrap()).unwrap();
+            });
+            (app, move || {
+                let restored = finished.recv_timeout(Duration::from_secs(15)).expect("the reserved reply finished by its deadline");
+                served.join().unwrap();
+                assert_eq!(restored, prior, "the next request inherited a notice write timeout");
+            })
+        };
+        let receive = || {
+            let (app, finish) = open(false);
+            let line = read_line_bounded(&mut BufReader::new(app), 512 * 1024).expect("another reader can receive a page");
+            finish();
+            let reply: RpcReply = serde_json::from_slice(&line).unwrap();
+            assert!(reply.ok, "{reply:?}");
+            let Some(ResponseData::Notifications(items)) = reply.data else { panic!("expected notices") };
+            items
+        };
+
+        let put = |body: &str| engine.db.queue_notification("dana", "site", None, "Site", body, false).unwrap();
+        let old = put(&"x".repeat(128 * 1024));
+        let (mut app, first) = open(true);
+        // Reading a byte proves the first reply is on its way. The rest
+        // cannot fit in the socket, so a second client can finish first.
+        app.read_exact(&mut [0]).unwrap();
+        if !stall {
+            let newer = put("newer");
+            assert_eq!(receive(), [newer]);
+            assert!(receive().is_empty());
+            let (_, expired, _) = engine.db.purge_retention("site", i64::MAX).unwrap();
+            app.shutdown(std::net::Shutdown::Read).unwrap();
+            first();
+            assert_eq!(expired, 1, "only the delivered notice can expire");
+        } else {
+            // Keep the reader open and leave the rest of the reply unread.
+            first();
+        }
+        let retried = receive();
+        assert_eq!(retried.iter().map(|n| n.id).collect::<Vec<_>>(), [old.id]);
+        assert_eq!(retried[0].body.len(), old.body.len());
+        assert!(receive().is_empty());
+        assert!(asks.none());
     }
 
     /// An ask made as the daemon handed itself over waits on the people's socket for the

@@ -34,6 +34,7 @@ use std::{
 use crate::fs;
 use olo_files::kept::Locked;
 use olo_files::trash::{Folders, GivesModes, MODES, OpenedUp, Receipt, Restored, Unshut, hold_folders};
+use olo_kit::files::system_reason;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -77,10 +78,9 @@ impl From<olo_folder_view::JobKind> for Kind {
 pub struct Job {
     pub id: u64,
     pub kind: Kind,
-    /// "Copying 3 items to “Documents”".
-    pub title: String,
-    /// "Finished copying 3 items to “Documents”", for a notification.
-    pub finished: String,
+    pub folder: Option<Destination>,
+    /// The preview name of a file pasted onto a remote host.
+    pub saving: Option<String>,
     /// Where the items went, if anywhere.
     pub dest: Option<PathBuf>,
     /// What it was started on (to run it again with a password).
@@ -134,32 +134,126 @@ pub struct Outcome {
 
 pub use olo_folder_view::Leftovers;
 
-fn title(kind: Kind, sources: &[PathBuf], dest: Option<&Path>) -> String {
-    let what = match sources {
-        [one] => format!("“{}”", fs::leaf_name(one)),
-        many => format!("{} items", many.len()),
-    };
-    let to = dest.map(|d| format!(" to “{}”", fs::display_name(d))).unwrap_or_default();
-    match kind {
-        Kind::Copy => format!("Copying {what}{to}"),
-        Kind::Move => format!("Moving {what}{to}"),
-        Kind::Duplicate => format!("Duplicating {what}"),
-        Kind::Trash | Kind::RequestedTrash => olo_kit::tr!("Moving {} to the Trash", what),
-        Kind::Restore => format!("Restoring {what}"),
-        Kind::EmptyTrash => olo_kit::words::tr("Emptying the Trash").into(),
-        Kind::Delete => olo_kit::tr!("Deleting {}", what),
-        Kind::PutBack => olo_kit::tr!("Putting {} back", what),
-        Kind::Compress(f) => format!("Compressing {what} ({})", f.label()),
-        Kind::Extract => format!("Extracting {what}"),
+/// A destination's name stays as supplied unless Tracker itself names the folder.
+pub enum Destination {
+    Home,
+    Trash,
+    Named(String),
+}
+
+impl Destination {
+    pub fn new(dir: &Path) -> Self {
+        if dir == fs::home() {
+            Self::Home
+        } else if dir == fs::trash_files() {
+            Self::Trash
+        } else {
+            Self::Named(fs::display_name(dir))
+        }
+    }
+
+    fn quoted(&self) -> String {
+        let name = match self {
+            Self::Home => olo_kit::words::tr("Home"),
+            Self::Trash => olo_kit::words::tr("Trash"),
+            Self::Named(name) => name.as_str(),
+        };
+        olo_kit::tr!("“{}”", name)
     }
 }
 
-/// The job's title once it is done: "Finished copying …".
-fn finished(kind: Kind, sources: &[PathBuf], dest: Option<&Path>) -> String {
-    let t = title(kind, sources, dest);
-    let mut lower = t.chars();
-    let first = lower.next().map(|c| c.to_lowercase().collect::<String>()).unwrap_or_default();
-    format!("Finished {first}{}", lower.as_str())
+impl Job {
+    pub fn title(&self) -> String {
+        self.description(false)
+    }
+
+    pub fn notification(&self) -> olo_kit::notify::Note {
+        let note = olo_kit::notify::Note::new(self.description(true));
+        if self.dest.is_some() { note.action("default", olo_kit::words::tr("Show")) } else { note }
+    }
+
+    fn description(&self, done: bool) -> String {
+        use olo_kit::{tr, words};
+        let to = self.folder.as_ref().map(Destination::quoted);
+        if let (Some(name), Some(to)) = (&self.saving, &to) {
+            let what = tr!("“{}”", name);
+            return if done { tr!("Saved {} to {}", what, to) } else { tr!("Saving {} to {}", what, to) };
+        }
+        let what = match self.sources.as_slice() {
+            [one] => tr!("“{}”", fs::leaf_name(one)),
+            many => words::grouped_count(many.len() as u64, "1 item", "{n} items"),
+        };
+        match self.kind {
+            Kind::Copy => match to {
+                Some(to) if done => tr!("Copied {} to {}", what, to),
+                Some(to) => tr!("Copying {} to {}", what, to),
+                None if done => tr!("Copied {}", what),
+                None => tr!("Copying {}", what),
+            },
+            Kind::Move => match to {
+                Some(to) if done => tr!("Moved {} to {}", what, to),
+                Some(to) => tr!("Moving {} to {}", what, to),
+                None if done => tr!("Moved {}", what),
+                None => tr!("Moving {}", what),
+            },
+            Kind::Duplicate => {
+                if done {
+                    tr!("Duplicated {}", what)
+                } else {
+                    tr!("Duplicating {}", what)
+                }
+            }
+            Kind::Trash | Kind::RequestedTrash => {
+                if done {
+                    tr!("Moved {} to the Trash", what)
+                } else {
+                    tr!("Moving {} to the Trash", what)
+                }
+            }
+            Kind::Restore => {
+                if done {
+                    tr!("Restored {}", what)
+                } else {
+                    tr!("Restoring {}", what)
+                }
+            }
+            Kind::EmptyTrash => {
+                if done {
+                    words::tr("Emptied the Trash").into()
+                } else {
+                    words::tr("Emptying the Trash").into()
+                }
+            }
+            Kind::Delete => {
+                if done {
+                    tr!("Deleted {}", what)
+                } else {
+                    tr!("Deleting {}", what)
+                }
+            }
+            Kind::PutBack => {
+                if done {
+                    tr!("Put {} back", what)
+                } else {
+                    tr!("Putting {} back", what)
+                }
+            }
+            Kind::Compress(f) => {
+                if done {
+                    tr!("Compressed {} ({})", what, f.label())
+                } else {
+                    tr!("Compressing {} ({})", what, f.label())
+                }
+            }
+            Kind::Extract => {
+                if done {
+                    tr!("Extracted {}", what)
+                } else {
+                    tr!("Extracting {}", what)
+                }
+            }
+        }
+    }
 }
 
 /// Start a job on a worker thread. Targets hold paths for Put Back or
@@ -175,8 +269,8 @@ pub fn start_with(id: u64, kind: Kind, sources: Vec<PathBuf>, dest: Option<PathB
     let job = Job {
         id,
         kind,
-        title: title(kind, &sources, dest.as_deref()),
-        finished: finished(kind, &sources, dest.as_deref()),
+        folder: dest.as_deref().map(Destination::new),
+        saving: None,
         dest: dest.clone(),
         sources: sources.clone(),
         progress: Arc::new(Progress { counting: AtomicBool::new(true), ..Default::default() }),
@@ -379,7 +473,7 @@ impl Worker<'_> {
                     self.p.set_current(fs::leaf_name(s));
                     let name = |p: &Path| p.file_name().unwrap_or_default().to_string_lossy().into_owned();
                     if sfs::symlink_metadata(s).is_err() {
-                        return Err(io::Error::other(olo_kit::tr!("“{}” isn't there any more", name(s))));
+                        return Err(io::Error::other(olo_kit::tr!("“{}” isn’t there any more", name(s))));
                     }
                     if sfs::symlink_metadata(target).is_ok() {
                         return Err(io::Error::other(olo_kit::tr!("something else is called “{}” there now", name(target))));
@@ -411,7 +505,23 @@ impl Worker<'_> {
                     // out of `files` and `info`. An Empty Trash waits for both, as
                     // for any move there: BUG-22.)
                     let mut mover = Moving::new(self, s, &trash);
-                    let receipt = olo_files::trash::move_to_trash_recorded(&trash, s, origin, || self.check(), |_, to| mover.publish_to_trash(to)).map_err(|e| context(e, origin))?;
+                    let receipt = olo_files::trash::move_to_trash_recorded(&trash, s, origin, || self.check(), |_, to| mover.publish_to_trash(to)).map_err(|e| {
+                        mover.report_cleanup(&mut out.stayed);
+                        // If publication succeeded but the record changed,
+                        // the error about Undo must not hide a partial move.
+                        if let Some((at, why)) = mover.left.take() {
+                            let partial = olo_kit::tr!(
+                                "“{}” was copied to “{}”, but what it came from, “{}”, couldn’t all be removed: {}",
+                                fs::leaf_name(origin),
+                                at.display(),
+                                origin.display(),
+                                why.sentence()
+                            );
+                            io::Error::other(format!("{partial}\n\n{e}"))
+                        } else {
+                            context(e, origin)
+                        }
+                    })?;
                     let target = moved_or(Ok(receipt.at.clone()), &mut mover, origin, &mut out.stayed)?;
                     moved.push((origin.clone(), target));
                     out.trashed.push(receipt);
@@ -435,12 +545,12 @@ impl Worker<'_> {
                     let claim = if let Some(items) = receipts {
                         let Some(claim) = items[i].claim()? else {
                             out.stale_trash = true;
-                            return Err(io::Error::other(olo_kit::tr!("“{}” isn't in the Trash any more", fs::leaf_name(&items[i].origin))));
+                            return Err(io::Error::other(olo_kit::tr!("“{}” isn’t in the Trash any more", fs::leaf_name(&items[i].origin))));
                         };
                         claim
                     } else {
                         if sfs::symlink_metadata(s).is_err() {
-                            return Err(io::Error::other(olo_kit::tr!("“{}” isn't in the Trash any more", s.file_name().unwrap_or_default().to_string_lossy())));
+                            return Err(io::Error::other(olo_kit::tr!("“{}” isn’t in the Trash any more", s.file_name().unwrap_or_default().to_string_lossy())));
                         }
                         fs::claim(s)?
                     };
@@ -522,8 +632,10 @@ impl Worker<'_> {
         self.check()?;
         self.p.total_items.fetch_add(1, Ordering::Relaxed);
         if sfs::symlink_metadata(p)?.is_dir() {
-            // (A folder that can't be read is an error, not an empty one.)
-            for e in sfs::read_dir(p)? {
+            // Keep counting the directory we opened. If someone
+            // substituted a link, don't count anything through it.
+            let folder = open_dir(p)?;
+            for e in sfs::read_dir(by_fd(&folder))? {
                 self.count_items(&e?.path())?;
             }
         }
@@ -626,6 +738,9 @@ impl Worker<'_> {
     /// here, for an alert); what can't even be put back stays in the stage
     /// it was moved to, named with where it is.
     fn empty_trash_at(&self, trash: &Path, warning: &mut Option<Leftovers>) -> io::Result<()> {
+        if !olo_kit::tracker::can_empty_trash() {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
         self.empty_trash_at_with(trash, &mut |p, gone| self.remove(p, gone), warning)
     }
 
@@ -897,6 +1012,12 @@ impl Worker<'_> {
     /// (same-host rename/copy/delete via `olo-rex-link fs`, cross-host and
     /// desktop↔host transfers via `olo-rex-sync` with progress and Stop).
     fn run_remote(&self, kind: Kind, sources: &[PathBuf], dest: Option<&Path>, targets: &[PathBuf], out: &mut Outcome) -> io::Result<()> {
+        // Refuse the whole drop before copying any earlier file or downloading a Rex source.
+        self.check()?;
+        let mut paths = sources.iter().chain(targets).map(PathBuf::as_path).chain(dest);
+        if paths.any(|path| path.to_str().is_some_and(|s| s.starts_with(fs::ARMADA_SCHEME))) {
+            return Err(io::Error::other(olo_folder_view::remote::armada_address_error()));
+        }
         let created = &mut out.created;
         let moved = &mut out.moved;
         match kind {
@@ -922,7 +1043,7 @@ impl Worker<'_> {
                     };
                     let st = crate::rex::stat(&sr).map_err(|e| context(io::Error::other(e), s))?;
                     if !st.exists {
-                        return Err(io::Error::other(olo_kit::tr!("“{}” isn't there any more", fs::leaf_name(s))));
+                        return Err(io::Error::other(olo_kit::tr!("“{}” isn’t there any more", fs::leaf_name(s))));
                     }
                     let dst_st = crate::rex::stat(&tr).map_err(|e| context(io::Error::other(e), target))?;
                     if dst_st.exists {
@@ -939,7 +1060,7 @@ impl Worker<'_> {
                 self.p.total_items.store(sources.len() as u64, Ordering::Relaxed);
                 for s in sources {
                     if !fs::is_remote(s) {
-                        let _ = self.measure(s);
+                        self.measure_bytes(s)?;
                     } else if let Some(rp) = fs::rex_path(s)
                         && let Ok(st) = crate::rex::stat(&rp)
                         && let Some(e) = st.entry
@@ -955,8 +1076,8 @@ impl Worker<'_> {
                         Some(d) => d.to_owned(),
                         None => fs::parent_of(s).ok_or_else(|| io::Error::other("no destination folder"))?,
                     };
-                    let made = self.copy_any(s, &dir).map_err(|e| context(e, s))?;
-                    created.push(made);
+                    let copied = self.copy_any_checked(s, &dir, false, &mut out.stayed).map_err(|e| context(e, s))?;
+                    created.push(copied.made);
                     self.p.done_items.fetch_add(1, Ordering::Relaxed);
                 }
             }
@@ -965,8 +1086,11 @@ impl Worker<'_> {
                 self.p.total_items.store(sources.len() as u64, Ordering::Relaxed);
                 for s in sources {
                     if !fs::is_remote(s) {
-                        let _ = self.measure(s);
+                        if fs::is_remote(dir) || crosses(s, dir) {
+                            self.measure_bytes(s)?;
+                        }
                     } else if let Some(rp) = fs::rex_path(s)
+                        && !fs::rex_path(dir).is_some_and(|to| rp.same_host(&to))
                         && let Ok(st) = crate::rex::stat(&rp)
                         && let Some(e) = st.entry
                     {
@@ -978,7 +1102,7 @@ impl Worker<'_> {
                     self.check()?;
                     self.p.set_current(fs::leaf_name(s));
                     match (fs::rex_path(s), fs::rex_path(dir)) {
-                        (Some(sr), Some(dr)) if sr.host.eq_ignore_ascii_case(&dr.host) => {
+                        (Some(sr), Some(dr)) if sr.same_host(&dr) => {
                             let target = dr.join(sr.file_name());
                             let moved_to = crate::rex::rename(&sr, &target, true).map_err(|e| context(io::Error::other(e), s))?;
                             let pb = moved_to.to_path_buf();
@@ -990,13 +1114,18 @@ impl Worker<'_> {
                             // same move as everywhere else — a no-replace rename, or
                             // a staged copy published whole, its source let go of
                             // only once that is done and verified.
+                            if s.parent().is_some_and(|here| same_folder(here, dir)) {
+                                self.p.done_items.fetch_add(1, Ordering::Relaxed);
+                                continue;
+                            }
                             let mut mover = Moving::new(self, s, dir);
-                            let target = fs::move_into_free(dir, s.file_name().unwrap_or_default(), s, |_, to| mover.to(to)).map_err(|e| context(e, s))?;
+                            let went = fs::move_into_free(dir, s.file_name().unwrap_or_default(), s, |_, to| mover.to(to)).map_err(|e| context(e, s));
+                            let target = moved_or(went, &mut mover, s, &mut out.stayed)?;
                             moved.push((s.clone(), target.clone()));
                             created.push(target);
                         }
                         _ => {
-                            let copied = self.copy_any_checked(s, dir, true).map_err(|e| context(e, s))?;
+                            let copied = self.copy_any_checked(s, dir, true, &mut out.stayed).map_err(|e| context(e, s))?;
                             // Only remove source when the transfer explicitly confirmed
                             // completeness AND source identity/endpoint matches what was copied.
                             if !copied.complete {
@@ -1032,17 +1161,13 @@ impl Worker<'_> {
     }
 
     /// Copy one source (`s`, local or `rex://`) into folder `dir` (local or `rex://`).
-    fn copy_any(&self, s: &Path, dir: &Path) -> io::Result<PathBuf> {
-        self.copy_any_checked(s, dir, false).map(|c| c.made)
-    }
-
-    fn copy_any_checked(&self, s: &Path, dir: &Path, for_move: bool) -> io::Result<CopiedItem> {
+    fn copy_any_checked(&self, s: &Path, dir: &Path, for_move: bool, stayed: &mut Option<Leftovers>) -> io::Result<CopiedItem> {
         let leaf = fs::leaf_name(s);
         let same_parent = fs::parent_of(s).as_deref() == Some(dir);
         let wanted_name = if same_parent { fs::copy_name(&leaf) } else { leaf };
         match (fs::rex_path(s), fs::rex_path(dir)) {
             // Same remote host: native copy on the host (cancellable via Stop).
-            (Some(sr), Some(dr)) if sr.host.eq_ignore_ascii_case(&dr.host) => {
+            (Some(sr), Some(dr)) if sr.same_host(&dr) => {
                 let target = dr.join(&wanted_name);
                 let made = crate::rex::copy_remote(&sr, &target, self.cancel, Some(self.cancel_wake))?;
                 Ok(CopiedItem { made: made.to_path_buf(), complete: true, remote_source: None, local_source: None })
@@ -1088,22 +1213,30 @@ impl Worker<'_> {
                 }
                 let is_dir = st.entry.as_ref().is_some_and(|e| e.is_dir && !e.is_link);
                 let expect_res = crate::rex::RemoveExpect::from_stat(&st);
-                let stage_guard = StageDir::claim(Path::new("/var/tmp"))?;
-                let dl = crate::rex::download_checked(&sr, &stage_guard.0, &wanted_name, is_dir, self.p, self.cancel, Some(self.cancel_wake))?;
-                let expect_res = expect_res.and_then(|exp| {
-                    if let Some(dl_ep) = &dl.endpoint_id
-                        && exp.endpoint_id != *dl_ep
-                    {
-                        return Err("Source host endpoint changed between stat and download.".into());
+                let mut stage = StageDir::claim(Path::new("/var/tmp"))?;
+                let result = (|| {
+                    let dl = crate::rex::download_checked(&sr, &stage.path, &wanted_name, is_dir, self.p, self.cancel, Some(self.cancel_wake))?;
+                    if !same_folder(&stage.path, &by_fd(&stage.fd)) {
+                        return Err(io::Error::other(olo_kit::words::tr("The destination folder changed during the copy.")));
                     }
-                    Ok(exp)
-                });
-                let up = crate::rex::upload_checked(&dl.path, &dr, &wanted_name, is_dir, self.p, self.cancel, Some(self.cancel_wake))?;
-                Ok(CopiedItem { made: up.path.to_path_buf(), complete: dl.complete && up.complete, remote_source: Some((sr, is_dir, expect_res)), local_source: None })
+                    let expect_res = expect_res.and_then(|exp| {
+                        if let Some(dl_ep) = &dl.endpoint_id
+                            && exp.endpoint_id != *dl_ep
+                        {
+                            return Err("Source host endpoint changed between stat and download.".into());
+                        }
+                        Ok(exp)
+                    });
+                    let up = crate::rex::upload_checked(&dl.path, &dr, &wanted_name, is_dir, self.p, self.cancel, Some(self.cancel_wake))?;
+                    Ok(CopiedItem { made: up.path.to_path_buf(), complete: dl.complete && up.complete, remote_source: Some((sr, is_dir, expect_res)), local_source: None })
+                })();
+                report(stayed, stage.clean(false));
+                result
             }
             (None, None) => {
                 let target = fs::copy_target(s, dir);
-                self.copy(s, &target)?;
+                // A mixed job counts selected items, like a move.
+                self.copy_as(s, &target, false)?;
                 Ok(CopiedItem { made: target, complete: true, remote_source: None, local_source: None })
             }
         }
@@ -1129,6 +1262,7 @@ struct Moving<'a, 'w> {
     stage_in: &'a Path,
     manifest: Option<LocalSourceManifest>,
     staged: Option<Staged>,
+    cleanup: Option<Leftovers>,
     /// Published at this path, with part of its source not let go of, and
     /// why (`to` said `There`).
     left: Option<(PathBuf, Why)>,
@@ -1139,22 +1273,26 @@ struct Moving<'a, 'w> {
 /// file to the target.
 struct Staged {
     dir: StageDir,
-    fd: File,
     child: OsString,
 }
 
-fn sync_volume(dir: &File) {
-    // SAFETY: the directory stays open for the call.
-    let _result = unsafe { libc::syncfs(dir.as_raw_fd()) };
+fn sync_volume(dir: &File) -> io::Result<()> {
+    let fd = dir.as_raw_fd();
     #[cfg(test)]
-    if _result == 0 {
-        tests::SYNCED_DEVICE.set(Some(dir.metadata().unwrap().dev()));
+    let fd = if tests::FAIL_SYNC.replace(false) { -1 } else { fd };
+    // SAFETY: the directory stays open for the call. A test can ask
+    // the kernel for a failed flush with an invalid descriptor.
+    if unsafe { libc::syncfs(fd) } != 0 {
+        return Err(io::Error::last_os_error());
     }
+    #[cfg(test)]
+    tests::SYNCED_DEVICE.set(Some(dir.metadata()?.dev()));
+    Ok(())
 }
 
 impl<'a, 'w> Moving<'a, 'w> {
     fn new(w: &'a Worker<'w>, from: &'a Path, stage_in: &'a Path) -> Self {
-        Self { w, from, stage_in, manifest: None, staged: None, left: None }
+        Self { w, from, stage_in, manifest: None, staged: None, cleanup: None, left: None }
     }
 
     /// `from` moved to `to`, never over anything there: `EEXIST` where the name
@@ -1174,7 +1312,7 @@ impl<'a, 'w> Moving<'a, 'w> {
             let at = match stage {
                 None => from,
                 Some(stage) => {
-                    child = PathBuf::from(format!("/proc/self/fd/{}", stage.fd.as_raw_fd())).join(&stage.child);
+                    child = by_fd(&stage.dir.fd).join(&stage.child);
                     &child
                 }
             };
@@ -1209,35 +1347,26 @@ impl<'a, 'w> Moving<'a, 'w> {
                 self.w.measure_bytes(self.from).map_err(fs::Moved::Nowhere)?;
             }
             let manifest = LocalSourceManifest::capture(self.from).map_err(|e| fs::Moved::Nowhere(context(e, self.from)))?;
-            let dir = StageDir::claim(self.stage_in).map_err(|e| fs::Moved::Nowhere(context(e, self.stage_in)))?;
             let child = self.from.file_name().map(OsStr::to_os_string).ok_or_else(|| fs::Moved::Nowhere(io::Error::other("nothing to move: a path with no name")))?;
-            let child_path = dir.0.join(&child);
-            let fd = open_dir(&dir.0).map_err(|e| fs::Moved::Nowhere(context(e, &dir.0)))?;
+            let dir = StageDir::claim(self.stage_in).map_err(|e| fs::Moved::Nowhere(context(e, self.stage_in)))?;
+            let child_path = by_fd(&dir.fd).join(&child);
+            self.staged = Some(Staged { dir, child });
             if let Err(e) = self.w.copy_as(self.from, &child_path, false) {
                 // (What the copy made goes with the stage; the name it was going
                 // to has never been touched.)
                 return Err(fs::Moved::Nowhere(context(e, self.from)));
             }
             self.manifest = Some(manifest);
-            self.staged = Some(Staged { dir, fd, child });
         }
         // (The copy is done: Stop is asked once more before anything is
         // published, and before every publish after a name taken.)
         self.w.check().map_err(fs::Moved::Nowhere)?;
         let staged = self.staged.as_ref().expect("a stage");
         before(Some(staged))?;
-        match fs::rename_new_from(&staged.fd, &staged.child, to) {
+        match fs::rename_new_from(&staged.dir.fd, &staged.child, to) {
             Ok(()) => {}
             Err(e) if e.raw_os_error() == Some(libc::EEXIST) => return Err(fs::Moved::Nowhere(io::Error::from_raw_os_error(libc::EEXIST))),
-            Err(e) => {
-                // (The stage goes, and where it was left is said.)
-                let left = staged.dir.0.display().to_string();
-                let said = self.clean();
-                return Err(fs::Moved::Nowhere(match said {
-                    Some(ce) => io::Error::other(olo_kit::tr!("“{}” couldn’t be put in place: {} Its copy is at “{}”, and couldn’t be removed: {}", to.display(), e, left, ce)),
-                    None => context(e, to),
-                }));
-            }
+            Err(e) => return Err(fs::Moved::Nowhere(context(e, to))),
         }
         // (Published: it is there, and the move has happened. Letting go of the
         // source is all that is left — only what was copied and still matches
@@ -1247,9 +1376,10 @@ impl<'a, 'w> Moving<'a, 'w> {
         // (And on the disk, before any of the source goes: after a power cut
         // there is the copy or the source, never neither — BUG-25. One call
         // for the destination's file system, where the copy just went.)
-        sync_volume(&staged.fd);
-        self.finish();
-        manifest.remove_verified().map_err(|e| {
+        let flushed = sync_volume(&staged.dir.fd);
+        // The child has left. Don't remove anything that arrived after it.
+        self.cleanup = self.staged.take().and_then(|mut s| s.dir.clean(true));
+        flushed.and_then(|()| manifest.remove_verified()).map_err(|e| {
             // (Where it is now, and why its source stayed: the move
             // happened, and is counted, undone and said as one that did.)
             self.left = Some((to.to_path_buf(), Why::of(&e)));
@@ -1263,18 +1393,19 @@ impl<'a, 'w> Moving<'a, 'w> {
         })
     }
 
-    /// The stage, removed: what this move claimed, and a failure said with where
-    /// it was left.
-    fn clean(&mut self) -> Option<io::Error> {
-        match self.staged.take() {
-            Some(staged) => staged.dir.remove().err(),
-            None => None,
-        }
+    fn report_cleanup(&mut self, stayed: &mut Option<Leftovers>) {
+        // A failure or Stop before publication can leave a partial copy.
+        report(stayed, self.cleanup.take().or_else(|| self.staged.take().and_then(|mut s| s.dir.clean(false))));
     }
+}
 
-    /// The stage of a published copy: empty, so it goes quietly.
-    fn finish(&mut self) {
-        let _ = self.staged.take();
+fn report(stayed: &mut Option<Leftovers>, note: Option<Leftovers>) {
+    let Some(note) = note else { return };
+    if let Some(previous) = stayed {
+        previous.message.push_str("\n\n");
+        previous.message.push_str(&note.message);
+    } else {
+        *stayed = Some(note);
     }
 }
 
@@ -1284,7 +1415,7 @@ impl<'a, 'w> Moving<'a, 'w> {
 /// in a warning alert, in plain words, never as "An error occurred while
 /// moving" (it moved: QA 021). Any other failure is the caller's.
 fn moved_or(result: io::Result<PathBuf>, mover: &mut Moving, from: &Path, stayed: &mut Option<Leftovers>) -> io::Result<PathBuf> {
-    match (result, mover.left.take()) {
+    let result = match (result, mover.left.take()) {
         (_, Some((at, why))) => {
             stayed.get_or_insert_with(|| Leftovers {
                 title: "Tracker",
@@ -1299,7 +1430,9 @@ fn moved_or(result: io::Result<PathBuf>, mover: &mut Moving, from: &Path, stayed
             Ok(at)
         }
         (result, _) => result,
-    }
+    };
+    mover.report_cleanup(stayed);
+    result
 }
 
 /// Whether moving `from` into `into` is a copy: they are on different
@@ -1323,7 +1456,14 @@ fn same_folder(a: &Path, b: &Path) -> bool {
 /// published by.
 fn open_dir(p: &Path) -> io::Result<File> {
     use std::os::unix::fs::OpenOptionsExt as _;
-    sfs::OpenOptions::new().read(true).custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC).open(p)
+    let folder = sfs::OpenOptions::new().read(true).custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC).open(p)?;
+    #[cfg(test)]
+    tests::after_lookup(p);
+    Ok(folder)
+}
+
+fn by_fd(folder: &File) -> PathBuf {
+    PathBuf::from(format!("/proc/self/fd/{}", folder.as_raw_fd()))
 }
 
 struct CopiedItem {
@@ -1445,7 +1585,11 @@ impl LocalSourceManifest {
 /// folder the item is going to, holding the copy until it is published. What
 /// it removes is what it claimed, and only that (including `0555` read-only
 /// subdirectories); a name that is taken is passed over, never removed.
-struct StageDir(PathBuf);
+struct StageDir {
+    path: PathBuf,
+    fd: File,
+    cleaned: bool,
+}
 
 impl StageDir {
     /// A new directory of its own in `parent`: a unique name, made
@@ -1458,7 +1602,25 @@ impl StageDir {
             let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
             let dir = parent.join(format!(".olo-stage-{pid}-{seq}-{nanos}"));
             match sfs::DirBuilder::new().mode(0o700).create(&dir) {
-                Ok(()) => return Ok(Self(dir)),
+                Ok(()) => {
+                    let made = sfs::symlink_metadata(&dir)?;
+                    let fd = open_dir(&dir)?;
+                    let here = fd.metadata()?;
+                    if (made.dev(), made.ino()) != (here.dev(), here.ino()) {
+                        return Err(io::Error::other(olo_kit::words::tr("The destination folder changed during the copy.")));
+                    }
+                    let mut stage = Self { path: dir, fd, cleaned: false };
+                    // Some volumes report success for mode 0700 but
+                    // apply a mount-wide mask that lets others in.
+                    // SAFETY: geteuid takes no argument.
+                    if here.uid() != unsafe { libc::geteuid() } || here.mode() & 0o777 != 0o700 {
+                        if let Some(left) = stage.clean(true) {
+                            return Err(io::Error::other(left.message));
+                        }
+                        return Err(io::ErrorKind::PermissionDenied.into());
+                    }
+                    return Ok(stage);
+                }
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
                 Err(e) => return Err(e),
             }
@@ -1466,10 +1628,29 @@ impl StageDir {
         Err(io::Error::new(io::ErrorKind::AlreadyExists, "could not claim a staging directory"))
     }
 
-    /// It, and what a copy left inside it, removed (through the
-    /// permission-aware walk; a stage already gone is not an error).
-    fn remove(&self) -> io::Result<()> {
-        remove_tree(&self.0, &mut |_| Ok(()), &mut || Ok(()), &mut 0)
+    /// Walk from the descriptor even if a different folder now has
+    /// this name. Only remove the empty directory at its current name.
+    fn remove(&self, empty: bool) -> io::Result<()> {
+        let own = fs::OwnFolder::open_at(self.fd.as_raw_fd(), c".")?;
+        if own.stat()?.st_nlink == 0 {
+            return Ok(());
+        }
+        let own = if empty { own } else { emptied(own, &self.path, &mut |_| Ok(()), &mut || Ok(()), &mut 0, &mut |_, _| Ok(()))? };
+        let path = sfs::read_link(by_fd(&self.fd))?;
+        let name = std::ffi::CString::new(path.as_os_str().as_encoded_bytes())?;
+        if !own.is_at(libc::AT_FDCWD, &name)? {
+            return Err(io::Error::from_raw_os_error(libc::ESTALE));
+        }
+        sfs::remove_dir(path).inspect_err(|_| own.restore())
+    }
+
+    fn clean(&mut self, empty: bool) -> Option<Leftovers> {
+        if std::mem::replace(&mut self.cleaned, true) {
+            return None;
+        }
+        let e = self.remove(empty).err()?;
+        let path = sfs::read_link(by_fd(&self.fd)).unwrap_or_else(|_| self.path.clone());
+        Some(Leftovers { title: "Tracker", message: olo_kit::tr!("“{}” couldn’t be removed: {}.", fs::display_path(&path), e), show: Some(path) })
     }
 }
 
@@ -1493,11 +1674,12 @@ impl Drop for StageDirGuard {
 /// so nothing outside the tree is ever reached. `at` is told each path as
 /// it is reached (progress, and a Stop) and may fail the walk. A `dir`
 /// already gone is not an error.
+#[cfg(test)]
 fn remove_tree(dir: &Path, at: &mut dyn FnMut(&Path) -> io::Result<()>, check: &mut dyn FnMut() -> io::Result<()>, gone: &mut u64) -> io::Result<()> {
     remove_tree_noting(dir, at, check, gone, &mut |_, _| Ok(()))
 }
 
-/// [`remove_tree`], `changing` told each folder whose mode the walk is
+/// Remove the tree, telling `changing` about each folder whose mode the walk is
 /// about to change, with the folder as it is (Empty Trash keeps its mode).
 fn remove_tree_noting(
     dir: &Path,
@@ -2029,7 +2211,7 @@ impl Why {
             Some(libc::EROFS) => Why::ReadOnlyDisk,
             _ => {
                 let said = e.to_string();
-                Why::Other(system_reason(&said).to_owned())
+                Why::Other(system_reason(&said).trim_end_matches('.').to_owned())
             }
         }
     }
@@ -2044,10 +2226,6 @@ impl Why {
             Why::Other(said) => olo_kit::tr!("The system’s reason: {}.", said).to_string(),
         }
     }
-}
-
-fn system_reason(said: &str) -> &str {
-    said.split(" (os error ").next().unwrap_or(said).trim_end_matches('.')
 }
 
 /// How many names an alert gives before "and N more".
@@ -2106,7 +2284,7 @@ fn leftovers(stayed: &[Stayed], unrecovered: &Unrecovered) -> Option<Leftovers> 
     for (dir, error) in &unrecovered.unreadable {
         let place = fs::display_path(dir);
         let folder = olo_kit::tr!("Some items may still be in “{}”, but Tracker couldn’t read that folder.", place);
-        let reason = olo_kit::tr!("The system’s reason: {}.", system_reason(error));
+        let reason = olo_kit::tr!("The system’s reason: {}.", system_reason(error).trim_end_matches('.'));
         paragraphs.push(format!("{folder} {reason}"));
     }
     Some(Leftovers { title: "Empty Trash", message: format!("{title}\n\n{}", paragraphs.join("\n\n")), show })
@@ -2114,7 +2292,9 @@ fn leftovers(stayed: &[Stayed], unrecovered: &Unrecovered) -> Option<Leftovers> 
 
 impl Drop for StageDir {
     fn drop(&mut self) {
-        let _ = remove_tree(&self.0, &mut |_| Ok(()), &mut || Ok(()), &mut 0);
+        if let Some(left) = self.clean(false) {
+            tracing::warn!("{}", left.message);
+        }
     }
 }
 
@@ -2827,10 +3007,11 @@ fn put_back_but(
                         done = true;
                         break;
                     }
-                    Err(_) => {
-                        // Rename succeeded, so the item is at `to`: preserve the reserved live
-                        // record (do not unlink or roll it back) and leave the stage link for the
-                        // next recovery to reconcile once the filesystem lookup recovers.
+                    Err(error) => {
+                        // The rename succeeded but Tracker can't verify
+                        // the destination. Report it and keep both record
+                        // names for the next recovery.
+                        kept.unreadable(files, error);
                         done = !identity.matches(&from);
                         break;
                     }
@@ -2944,13 +3125,6 @@ fn record_name(name: &std::ffi::OsStr) -> std::ffi::OsString {
     record
 }
 
-/// Records in a stage's `info` whose item isn't in its `files`: the item
-/// went, its record couldn't, so the record goes now (and the stage can
-/// close). A record that names something still there is left alone, and so is
-/// one whose item can't be looked for. One that can be another program's,
-/// taken out of the Trash by its name just as that was put there by a host's
-/// daemon, goes back to the Trash's `info`: what it is of can be in the
-/// Trash's `files`, as an item of that name there may be, or on its way there.
 fn sweep_stage_entries(dir: &Path) -> io::Result<sfs::ReadDir> {
     #[cfg(test)]
     if tests::SWEEP_READ_ERROR.with_borrow_mut(|failure| {
@@ -2966,6 +3140,11 @@ fn sweep_stage_entries(dir: &Path) -> io::Result<sfs::ReadDir> {
     sfs::read_dir(dir)
 }
 
+/// Remove records left in the stage's `info` after their items left
+/// `files`. Keep the record if the item is still there or the lookup
+/// failed. A host daemon may have put a record in the Trash while we
+/// were staging it. Try to return that record to the live `info` folder
+/// without replacing a newer record of the same name.
 fn sweep_orphan_records(stage: &Path, live_files: &Path, live_info: &Path, contents: &StageContents, restored: &BTreeSet<OsString>, kept: &mut Unrecovered) {
     use std::os::unix::ffi::OsStrExt as _;
     let (old_files, old_info) = (stage.join("files"), stage.join("info"));
@@ -3104,6 +3283,7 @@ fn trash_turn(trash: &Path, wait: &mut dyn FnMut() -> io::Result<()>) -> io::Res
             Err(e) => return Err(e),
         }
         std::thread::sleep(std::time::Duration::from_millis(50));
+        wait()?;
     }
 }
 
@@ -3326,7 +3506,7 @@ pub fn amount(job: &Job) -> String {
     let (tb, db) = (p.total_bytes.load(Ordering::Relaxed), p.done_bytes.load(Ordering::Relaxed));
     let (ti, di) = (p.total_items.load(Ordering::Relaxed), p.done_items.load(Ordering::Relaxed));
     if p.counting.load(Ordering::Relaxed) {
-        "Preparing…".into()
+        olo_kit::words::tr("Preparing…").into()
     } else if tb > 0 {
         olo_kit::tr!("{} of {}", fs::format_size(db.min(tb)), fs::format_size(tb))
     } else {
@@ -3369,13 +3549,23 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
     use std::sync::mpsc;
 
+    type DirectoryChange = Box<dyn FnOnce(&Path)>;
+    thread_local! {
+        static AFTER_LOOKUP: std::cell::RefCell<Option<DirectoryChange>> = const { std::cell::RefCell::new(None) };
+    }
+
+    pub(super) fn after_lookup(path: &Path) {
+        if let Some(change) = AFTER_LOOKUP.take() {
+            change(path);
+        }
+    }
+
     #[derive(Clone, Copy)]
     enum RenameRefusal {
         All(i32),
         Record { rollback: bool },
         RecordWithContender,
         RecordForItem,
-        RestoreRecordWithContender,
         RestoreRecordAndRollbackRefused,
         CancelDuringStaging { refuse: bool },
         CurrentStageRollback,
@@ -3418,15 +3608,6 @@ mod tests {
             RenameRefusal::RecordForItem => {
                 let staged = from.parent().and_then(Path::parent).and_then(Path::file_name).is_some_and(is_stage);
                 from.file_name().is_some_and(|n| n == "retain.trashinfo" || staged && n == "retain").then_some(libc::EOPNOTSUPP)
-            }
-            RenameRefusal::RestoreRecordWithContender => {
-                if from.file_name().is_some_and(|name| name == "notes.trashinfo") {
-                    let peer = from.parent().unwrap().parent().unwrap().join("files/notes");
-                    sfs::OpenOptions::new().create_new(true).write(true).open(peer).unwrap().write_all(b"contender").unwrap();
-                    Some(libc::EOPNOTSUPP)
-                } else {
-                    None
-                }
             }
             RenameRefusal::RestoreRecordAndRollbackRefused => {
                 let staged = from.parent().and_then(Path::parent).and_then(Path::file_name).is_some_and(is_stage);
@@ -4543,9 +4724,11 @@ mod tests {
             sfs::write(stage.join("info/note.trashinfo"), "[Trash Info]").unwrap();
             ONE_NAME.set(one_name);
             UNSEEN.set(Some(files.join("note")));
-            let _ = recover_trash(trash);
+            let (back, uncertain) = recover_trash(trash);
             UNSEEN.set(None);
             ONE_NAME.set(false);
+            assert_eq!(back, 0);
+            assert!(uncertain.unreadable.contains_key(&files), "the destination could not be verified: {uncertain:?}");
             assert_eq!(sfs::read_to_string(files.join("note")).unwrap(), "left", "one_name={one_name}: item is in live Trash");
             assert_eq!(sfs::read_to_string(info.join("note.trashinfo")).unwrap(), "[Trash Info]", "one_name={one_name}: live record preserved");
             let (back, kept) = recover_trash(trash);
@@ -4938,13 +5121,36 @@ mod tests {
     }
 
     #[test]
+    fn transfer_titles_and_completion_notices_keep_the_filenames() {
+        crate::test_language::in_language("de", || {
+            let scratch = crate::test_dir::new("tracker-words-");
+            let from = scratch.path().join("Open");
+            let to = scratch.path().join("Home");
+            std::fs::write(&from, b"message").unwrap();
+            std::fs::create_dir(&to).unwrap();
+            let (tx, rx) = mpsc::channel();
+            let job = start(1, Kind::Copy, vec![from], Some(to.clone()), Vec::new(), move |out| tx.send(out).unwrap());
+            let outcome = rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+            assert!(outcome.error.is_none(), "{:?}", outcome.error);
+            assert_eq!(std::fs::read(to.join("Open")).unwrap(), b"message");
+            assert_eq!(job.title(), "„Open“ nach „Home“ kopieren");
+            let note = job.notification();
+            assert_eq!(note.summary, "„Open“ nach „Home“ kopiert");
+            assert_eq!(note.actions, [("default".to_owned(), "Zeigen".to_owned())]);
+            olo_kit::words::set("en");
+            assert_eq!(job.title(), "Copying “Open” to “Home”");
+            assert_eq!(job.notification().summary, "Copied “Open” to “Home”");
+        });
+    }
+
+    #[test]
     fn locale_figures_for_a_transfer() {
         crate::test_language::in_language("de", || {
             let job = Job {
                 id: 1,
                 kind: Kind::Copy,
-                title: String::new(),
-                finished: String::new(),
+                folder: None,
+                saving: None,
                 dest: None,
                 sources: vec![],
                 progress: Arc::default(),
@@ -4953,6 +5159,9 @@ mod tests {
                 started: Instant::now(),
             };
             let p = &job.progress;
+            p.counting.store(true, Ordering::Relaxed);
+            assert_eq!(amount(&job), "Wird vorbereitet…");
+            p.counting.store(false, Ordering::Relaxed);
             p.total_items.store(2345, Ordering::Relaxed);
             p.done_items.store(1206, Ordering::Relaxed);
             assert_eq!(amount(&job), "1.206 von 2.345 Objekten");
@@ -4967,6 +5176,7 @@ mod tests {
     // device that worker flushed, even when other moves run in parallel.
     thread_local! {
         pub(super) static SYNCED_DEVICE: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+        pub(super) static FAIL_SYNC: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     }
 
     fn wait_for_worker<T>(kind: Kind, rx: mpsc::Receiver<T>) -> T {
@@ -5088,13 +5298,17 @@ mod tests {
             w.empty_trash_at_with(
                 trash,
                 &mut |q, gone| {
-                    if q.file_name().is_some_and(|n| n == "Reports") { Err(io::Error::new(io::ErrorKind::PermissionDenied, "Permission denied (os error 13)")) } else { w.remove(q, gone) }
+                    if q.file_name().is_some_and(|n| n == "Reports") {
+                        Err(io::Error::new(io::ErrorKind::PermissionDenied, "Permission denied for Notes (os error 7).txt (os error 13)"))
+                    } else {
+                        w.remove(q, gone)
+                    }
                 },
                 warning,
             )
         })
         .expect("the emptying goes on");
-        let said = Leftovers { title: "Empty Trash", message: "“Reports” stayed in the Trash.\n\nThe system’s reason: Permission denied.".into(), show: None };
+        let said = Leftovers { title: "Empty Trash", message: "“Reports” stayed in the Trash.\n\nThe system’s reason: Permission denied for Notes (os error 7).txt.".into(), show: None };
         assert_eq!(stayed, Some(said), "what stayed, and why in plain words");
         assert_eq!(sfs::read_to_string(files.join("Reports/top.txt")).unwrap(), "t", "it is back in the Trash, whole");
         assert!(info.join("Reports.trashinfo").exists(), "with its record");
@@ -5788,6 +6002,17 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_stop_as_the_other_emptying_finishes_does_not_take_its_turn() {
+        let scratch = crate::test_dir::new("empty-stopped-");
+        let trash = scratch.path();
+        let mut other = Some(olo_files::kept::Locked::new(File::open(trash).unwrap()).unwrap());
+        // The other emptying ends and the person presses Stop while
+        // Tracker is waiting to try the lock again.
+        let turn = trash_turn(trash, &mut || if other.take().is_some() { Ok(()) } else { Err(cancelled()) });
+        assert!(turn.is_err_and(|e| e.kind() == io::ErrorKind::Interrupted));
+    }
+
     /// Till what came since Empty Trash looked is back in the Trash, no daemon
     /// has the folders that were swapped in, as it had to wait for those that
     /// went out. (Fault: they were anyone's at once, so a daemon could take the
@@ -6269,6 +6494,33 @@ mod tests {
         assert!(!dir.join("a/x copy.txt").exists());
     }
 
+    #[test]
+    fn copy_and_duplicate_keep_byte_names_distinct_from_replacement_characters() {
+        use std::os::unix::ffi::OsStrExt as _;
+
+        let scratch = crate::test_dir::new("tracker-copy-bytes-");
+        let dir = scratch.path();
+        let into = dir.join("Copies");
+        sfs::create_dir(&into).unwrap();
+        let bytes = OsStr::from_bytes(b"caf\xe9.txt");
+        let literal = "caf\u{fffd}.txt";
+        sfs::write(dir.join(bytes), "one").unwrap();
+        sfs::write(dir.join(literal), "two").unwrap();
+        let sources = vec![dir.join(bytes), dir.join(literal)];
+        let copied = run(Kind::Copy, sources.clone(), Some(into.clone()));
+        let duplicate = run(Kind::Duplicate, sources.clone(), None);
+        let again = run(Kind::Duplicate, duplicate.created.clone(), None);
+        for result in [&copied, &duplicate, &again] {
+            assert!(result.error.is_none(), "{result:?}");
+            assert_eq!(result.created.len(), 2);
+            assert_eq!(sfs::read_to_string(&result.created[0]).unwrap(), "one");
+            assert_eq!(sfs::read_to_string(&result.created[1]).unwrap(), "two");
+        }
+        assert_eq!(copied.created, [into.join(bytes), into.join(literal)]);
+        assert_eq!(duplicate.created, [dir.join(OsStr::from_bytes(b"caf\xe9 copy.txt")), dir.join("caf\u{fffd} copy.txt")]);
+        assert_eq!(again.created, [dir.join(OsStr::from_bytes(b"caf\xe9 copy 2.txt")), dir.join("caf\u{fffd} copy 2.txt")]);
+    }
+
     /// A name that isn't UTF-8 keeps its bytes through the Trash and back:
     /// trashed, then restored, it is at the path it came from. (Told as
     /// text on the way, a byte that isn't UTF-8 came back as U+FFFD: another
@@ -6366,6 +6618,130 @@ mod tests {
             }
         }
         Some((disk, crate::test_dir::create(shm, prefix, 6)))
+    }
+
+    #[test]
+    fn a_move_keeps_the_source_if_the_destination_cannot_be_flushed() {
+        let Some((disk, shm)) = move_folders("tracker-flush-") else { return };
+        let from = disk.path().join("Notes");
+        sfs::write(&from, "the only copy").unwrap();
+        let w = Worker { p: &Progress::default(), cancel: &AtomicBool::new(false), cancel_wake: &CancelWake::new() };
+        let mut out = Outcome::default();
+        FAIL_SYNC.set(true);
+        w.run(Kind::Move, std::slice::from_ref(&from), Some(shm.path()), &[], None, &mut out).unwrap();
+        assert_eq!(sfs::read(shm.path().join("Notes")).unwrap(), b"the only copy");
+        assert_eq!(sfs::read(&from).unwrap(), b"the only copy");
+        assert_eq!(out.stayed.unwrap().show.as_deref(), Some(from.as_path()));
+    }
+
+    #[test]
+    fn a_move_keeps_its_copy_and_leaves_a_replacement_stage_alone() {
+        let Some((disk, shm)) = move_folders("tracker-claimed-") else { return };
+        let from = disk.path().join("Reports");
+        let dir = shm.path();
+        sfs::create_dir(&from).unwrap();
+        sfs::write(from.join("May"), "ours").unwrap();
+        let displaced = dir.join("displaced");
+        AFTER_LOOKUP.set(Some(Box::new(move |stage| {
+            sfs::rename(stage, displaced).unwrap();
+            sfs::create_dir(stage).unwrap();
+            sfs::write(stage.join("Leave me"), "theirs").unwrap();
+        })));
+        let w = Worker { p: &Progress::default(), cancel: &AtomicBool::new(false), cancel_wake: &CancelWake::new() };
+        let mut result = Outcome::default();
+        let moved = w.run(Kind::Move, std::slice::from_ref(&from), Some(dir), &[], None, &mut result);
+        let original_name = sfs::read_dir(dir).unwrap().flatten().find(|e| e.file_name().as_encoded_bytes().starts_with(b".olo-stage-"));
+        assert!(original_name.is_some(), "cleanup took the replacement folder: {moved:?}");
+        let claimed = original_name.unwrap().path();
+        assert_eq!(sfs::read(claimed.join("Leave me")).unwrap(), b"theirs");
+        assert_eq!(entries(&claimed), ["Leave me"]);
+        moved.unwrap();
+        assert_eq!(sfs::read(dir.join("Reports/May")).unwrap(), b"ours");
+        assert!(!from.exists() && !dir.join("displaced").exists());
+    }
+
+    #[test]
+    fn a_published_move_reports_a_stage_that_is_no_longer_empty() {
+        let Some((disk, shm)) = move_folders("tracker-cleanup-") else { return };
+        let from = disk.path().join("Notes");
+        sfs::write(&from, "ours").unwrap();
+        AFTER_LOOKUP.set(Some(Box::new(|stage| sfs::write(stage.join("arrived"), "theirs").unwrap())));
+        let w = Worker { p: &Progress::default(), cancel: &AtomicBool::new(false), cancel_wake: &CancelWake::new() };
+        let mut out = Outcome::default();
+        w.run(Kind::Move, &[from], Some(shm.path()), &[], None, &mut out).unwrap();
+        assert_eq!(sfs::read(shm.path().join("Notes")).unwrap(), b"ours");
+        let stage = out.stayed.expect("the leftover folder should be reported").show.unwrap();
+        assert_eq!(sfs::read(stage.join("arrived")).unwrap(), b"theirs");
+    }
+
+    #[test]
+    fn a_move_refuses_a_stage_whose_volume_left_it_public() {
+        let Some((disk, shm)) = move_folders("tracker-stage-mode-") else { return };
+        let from = disk.path().join("Notes");
+        sfs::write(&from, "private").unwrap();
+        AFTER_LOOKUP.set(Some(Box::new(|stage| sfs::set_permissions(stage, sfs::Permissions::from_mode(0o755)).unwrap())));
+        let w = Worker { p: &Progress::default(), cancel: &AtomicBool::new(false), cancel_wake: &CancelWake::new() };
+        let moved = w.run(Kind::Move, std::slice::from_ref(&from), Some(shm.path()), &[], None, &mut Outcome::default());
+        assert!(moved.is_err());
+        assert_eq!(sfs::read(&from).unwrap(), b"private");
+        assert!(entries(shm.path()).is_empty());
+    }
+
+    #[test]
+    fn empty_trash_does_not_count_the_target_of_a_link_swapped_in() {
+        let scratch = crate::test_dir::new("tracker-count-");
+        let root = scratch.path();
+        let trash = root.join("Trash");
+        let from = root.join("Reports");
+        let decoy = root.join("Elsewhere");
+        sfs::create_dir(&from).unwrap();
+        sfs::write(from.join("May"), "ours").unwrap();
+        sfs::create_dir(&decoy).unwrap();
+        for i in 0..12 {
+            sfs::write(decoy.join(i.to_string()), "leave me").unwrap();
+        }
+        fs::move_to_trash_in(&trash, &from, "Reports", &from, || Ok(()), |f, t| fs::rename_new(f, t).map_err(fs::Moved::Nowhere)).unwrap();
+        let displaced = root.join("displaced");
+        AFTER_LOOKUP.set(Some(Box::new(move |folder| {
+            sfs::rename(folder, displaced).unwrap();
+            std::os::unix::fs::symlink(decoy, folder).unwrap();
+        })));
+        let p = Progress::default();
+        let w = Worker { p: &p, cancel: &AtomicBool::new(false), cancel_wake: &CancelWake::new() };
+        let _ = w.empty_trash_at(&trash, &mut None);
+        assert_eq!(sfs::read(root.join("displaced/May")).unwrap(), b"ours");
+        assert_eq!(entries(&root.join("Elsewhere")).len(), 12);
+        assert_eq!(p.total_items.load(Ordering::Relaxed), 2, "only Reports and May belong to this job");
+    }
+
+    #[test]
+    fn a_mixed_transfer_counts_the_selected_items_and_the_bytes_it_copies() {
+        let root = crate::test_dir::new("tracker-mixed-");
+        if olo_kit::lint::own_program_with(std::thread::current().name().unwrap(), |child| {
+            let home = root.path();
+            child.env_clear().env("HOME", home).env("XDG_RUNTIME_DIR", home).env("OLO_REX_FILES_SOCKET", home.join("no-connection")).current_dir(home);
+        })
+        .is_some()
+        {
+            return;
+        }
+        let dir = std::env::current_dir().unwrap();
+        let local = dir.join("reports");
+        let remote = fs::RexPath::new("off", "/unavailable").to_path_buf();
+        sfs::create_dir(&local).unwrap();
+        sfs::write(local.join("may"), "file").unwrap();
+        for (kind, name, bytes) in [(Kind::Copy, "copies", 4), (Kind::Move, "moved", 0)] {
+            let dest = dir.join(name);
+            sfs::create_dir(&dest).unwrap();
+            let (tx, rx) = mpsc::channel();
+            let job = start(1, kind, vec![local.clone(), remote.clone()], Some(dest.clone()), vec![], move |o| tx.send(o).unwrap());
+            let outcome = wait_for_worker(kind, rx);
+            assert!(outcome.error.is_some());
+            assert_eq!(sfs::read(dest.join("reports/may")).unwrap(), b"file");
+            let read = |n: &AtomicU64| n.load(Ordering::Relaxed);
+            let p = job.progress;
+            assert_eq!((read(&p.done_items), read(&p.total_items), read(&p.done_bytes), read(&p.total_bytes)), (1, 2, bytes, bytes), "{kind:?}");
+        }
     }
 
     /// A move across file systems counts what was chosen, and knows its
@@ -6628,15 +7004,15 @@ mod tests {
         let scratch = crate::test_dir::new("hop-");
         let h1 = StageDir::claim(scratch.path()).unwrap();
         let h2 = StageDir::claim(scratch.path()).unwrap();
-        assert_ne!(h1.0, h2.0, "concurrent host-to-host hops must never share an outer stage");
-        assert_eq!(sfs::metadata(&h1.0).unwrap().permissions().mode() & 0o777, 0o700);
-        assert_eq!(sfs::metadata(&h2.0).unwrap().permissions().mode() & 0o777, 0o700);
-        let ro = h1.0.join("sub");
+        assert_ne!(h1.path, h2.path, "concurrent host-to-host hops must never share an outer stage");
+        assert_eq!(sfs::metadata(&h1.path).unwrap().permissions().mode() & 0o777, 0o700);
+        assert_eq!(sfs::metadata(&h2.path).unwrap().permissions().mode() & 0o777, 0o700);
+        let ro = h1.path.join("sub");
         sfs::create_dir(&ro).unwrap();
         sfs::write(ro.join("f.txt"), b"x").unwrap();
         sfs::set_permissions(&ro, sfs::Permissions::from_mode(0o555)).unwrap();
-        let p1 = h1.0.clone();
-        let p2 = h2.0.clone();
+        let p1 = h1.path.clone();
+        let p2 = h2.path.clone();
         drop(h1);
         drop(h2);
         assert!(!p1.exists(), "hop stage with 0555 subdir must clean up on drop");

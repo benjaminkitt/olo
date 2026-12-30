@@ -493,7 +493,7 @@ fn add(sock: &Path, cli: CliKind, json: bool) -> Result<()> {
         Kind::Added => ("added", "Account added."),
         Kind::AlreadyActive => ("active", "This account is already active."),
         Kind::InUse => ("in_use", "This sign-in is in use. Stop its writers before replacing it."),
-        Kind::Cancel => ("cancelled", "Cancelled. No account added."),
+        Kind::Cancel => ("cancelled", "Canceled. No account added."),
         _ => ("no_account", "No account added."),
     };
     if result != Kind::Added {

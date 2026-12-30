@@ -2,7 +2,10 @@
 //! subscription or handover entry. Only its worker can ask the pool to save.
 use super::ArmadaEngine;
 use olo_armada_proto::activity::AccountStep;
-use olo_armada_proto::{AccountReason, CliKind, UserIdentity, account_login::{self as wire, Kind, Open}};
+use olo_armada_proto::{
+    AccountReason, CliKind, UserIdentity,
+    account_login::{self as wire, Failure, Kind, Open},
+};
 use olo_armada_pty::SpawnedPty;
 use std::{
     collections::{HashMap, HashSet, VecDeque},
@@ -10,7 +13,11 @@ use std::{
     net::Shutdown,
     os::unix::net::UnixStream,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}, mpsc::{self, SyncSender}},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{self, SyncSender},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -58,12 +65,83 @@ struct Session {
     events: SyncSender<Event>,
     stop: AtomicBool,
     pool: Mutex<Option<UnixStream>>,
-    attached: AtomicBool,
+    visit: Mutex<Visit>,
     recheck: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
+#[derive(Default)]
+enum Visit {
+    #[default]
+    Away,
+    Attached,
+    // Dropping the socket wakes the previous reader on reattachment
+    // or when the sign-in finishes. Each disconnect gets its own pair.
+    Waiting(Arc<UnixStream>),
+}
+
+impl Session {
+    fn attach(&self) -> bool {
+        let mut visit = self.visit.lock().unwrap();
+        if matches!(*visit, Visit::Attached) {
+            return false;
+        }
+        *visit = Visit::Attached;
+        true
+    }
+
+    fn detach(self: Arc<Self>, peer: Option<olo_armada_proto::Asker>) {
+        if self.events.send(Event::Disconnect).is_err() {
+            return;
+        }
+        let Some((peer, (wait, wake))) = peer.and_then(|p| UnixStream::pair().ok().map(|pair| (p, pair))) else {
+            *self.visit.lock().unwrap() = Visit::Away;
+            return;
+        };
+        let wake = Arc::new(wake);
+        let mine = Arc::downgrade(&wake);
+        *self.visit.lock().unwrap() = Visit::Waiting(wake);
+        // Waiting must not keep the session or its key alive.
+        let login = Arc::downgrade(&self);
+        drop(self);
+        if !local_client_exited(peer, wait) {
+            return;
+        }
+        let Some(login) = login.upgrade() else { return };
+        {
+            let mut visit = login.visit.lock().unwrap();
+            // A new process might already have attached and gone away.
+            if !matches!(&*visit, Visit::Waiting(current) if mine.ptr_eq(&Arc::downgrade(current))) {
+                return;
+            }
+            // Reserve this visit until the worker has discarded the sign-in.
+            *visit = Visit::Attached;
+        }
+        let _ = login.events.send(Event::Command(Kind::Cancel, Zeroizing::new(Vec::new())));
+    }
+}
+
+// Socket EOF alone is not proof of a crash. A dying process can close its
+// files before its pidfd signals exit, so wait for the first of the two
+// descriptors. A failed wait leaves the ordinary reconnect deadline intact.
+fn local_client_exited(peer: olo_armada_proto::Asker, wait: UnixStream) -> bool {
+    use std::os::fd::AsRawFd;
+    let mut fds = [libc::pollfd { fd: peer.0.as_raw_fd(), events: libc::POLLIN, revents: 0 }, libc::pollfd { fd: wait.as_raw_fd(), events: libc::POLLIN, revents: 0 }];
+    let by = Instant::now() + DEADLINE;
+    loop {
+        let remaining = by.saturating_duration_since(Instant::now());
+        // SAFETY: both descriptors stay open and poll can only fill these two entries.
+        let ready = unsafe { libc::poll(fds.as_mut_ptr(), 2, remaining.as_millis() as i32) };
+        if ready >= 0 {
+            return ready > 0 && fds[0].revents & libc::POLLIN != 0 && fds[1].revents == 0;
+        }
+        if remaining.is_zero() || io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
+            return false;
+        }
+    }
+}
+
 enum Event {
-    Connect(UnixStream),
+    Connect(UnixStream, u8),
     Disconnect,
     Command(Kind, Bytes),
     Output(Bytes),
@@ -118,6 +196,8 @@ impl Lease {
         let mut book = self.engine.sign_ins.0.lock().unwrap();
         self.released = Some(book.live.remove(&self.program));
         book.replying.push(self.program);
+        // Verify the roster in sign-in order. Try Again can start another
+        // sign-in before the previous reply has finished.
         self.engine.login_finished(self.program, roster.ok());
     }
 }
@@ -132,10 +212,17 @@ impl Drop for Lease {
         if let Some(at) = book.replying.iter().position(|p| *p == self.program) {
             book.replying.swap_remove(at);
         }
+        // A selection made while the reply was pending could not take
+        // its permit. The last reply must wake it even if the children's
+        // deadline has already passed and no quota check is due.
+        let released = !book.live.contains_key(&self.program) && !book.replying.contains(&self.program);
         if book.pending && book.idle() {
             self.engine.ptys.wake_forker();
         }
         drop(book);
+        if released {
+            self.engine.login_replied(self.program);
+        }
         self.engine.account_view_changed();
         if let Some(s) = session && let Some(recheck) = s.recheck.lock().unwrap().take() {
             recheck();
@@ -195,9 +282,8 @@ impl ArmadaEngine {
     }
 
     /// The scheduler's hard stop takes priority even with a full input queue.
-    /// It ends any wait on the pool at once. The pool hears the sign-in end
-    /// once the worker has ended the program and lets go of the stage. Once
-    /// it returns, the worker asks the pool to save nothing more.
+    /// It interrupts pool reads except for the bounded reply to a save
+    /// already requested. The worker can request no more saves after this.
     pub fn stop_private_login(&self, program: CliKind) {
         if let Some(s) = self.sign_ins.0.lock().unwrap().live.get(&program) {
             let pool = s.pool.lock().unwrap();
@@ -221,36 +307,67 @@ impl ArmadaEngine {
             // SAFETY: getuid has no preconditions.
             *uid = unsafe { libc::getuid() };
         }
-        if open.version != wire::VERSION || !self.login_person(&open) || !crate::pool::PROGRAMS.contains(&open.program) { return }
+        if !matches!(open.version, wire::VERSION | wire::WITH_REASON) || !self.login_person(&open) || !crate::pool::PROGRAMS.contains(&open.program) {
+            return;
+        }
         let within = Some(Duration::from_secs(5));
-        if out.set_read_timeout(within).is_err() || out.set_write_timeout(within).is_err() { return }
+        if out.set_read_timeout(within).is_err() || out.set_write_timeout(within).is_err() {
+            return;
+        }
         let Ok((action, bytes)) = Kind::read(&mut reader) else { return };
-        if out.set_read_timeout(None).is_err() || !self.login_person(&open) { return }
+        if out.set_read_timeout(None).is_err() || !self.login_person(&open) {
+            return;
+        }
+        // A remote socket belongs to the bridge. Its exit can mean the
+        // network went away while the app still has its key.
+        let peer = match &open.user.auth_level {
+            olo_armada_proto::AuthLevel::LocalPeer { .. } => crate::endpoints::peer_pidfd(&out).or_else(|| {
+                // Before Linux 6.5 the socket gives us only the PID.
+                // Watch for exit before replying with the reconnect key.
+                let (pid, _) = crate::endpoints::peer_cred(&out)?;
+                super::waits::exit_fd(pid).map(olo_armada_proto::Asker)
+            }),
+            _ => None,
+        };
         let session = match action {
-            Kind::Start => self.begin_login(&open),
-            Kind::Attach => self.sign_ins.0.lock().unwrap().live.get(&open.program)
-                .filter(|s| s.owner == open.user && bytes[..] == s.key[..]).cloned(),
+            Kind::Start => self.begin_login(&open, &out),
+            Kind::Attach => self.sign_ins.0.lock().unwrap().live.get(&open.program).filter(|s| s.owner == open.user && bytes[..] == s.key[..]).cloned(),
             _ => None,
         };
         let Some(s) = session else { return };
         drop(bytes);
-        if s.attached.swap(true, Ordering::AcqRel) { return }
-        if s.events.send(Event::Connect(out)).is_err() { return }
-        while let Ok((kind, data)) = Kind::read(&mut reader) {
-            if !self.login_person(&open) || s.events.send(Event::Command(kind, data)).is_err() { break }
+        if !s.attach() {
+            return;
         }
-        let _ = s.events.send(Event::Disconnect);
-        s.attached.store(false, Ordering::Release);
+        if s.events.send(Event::Connect(out, open.version)).is_err() {
+            return;
+        }
+        while let Ok((kind, data)) = Kind::read(&mut reader) {
+            if !self.login_person(&open) || s.events.send(Event::Command(kind, data)).is_err() {
+                break;
+            }
+        }
+        drop(reader);
+        s.detach(peer);
     }
 
-    fn begin_login(self: &Arc<Self>, open: &Open) -> Option<Arc<Session>> {
+    fn begin_login(self: &Arc<Self>, open: &Open, out: &UnixStream) -> Option<Arc<Session>> {
         let program = open.program;
-        if !self.account_holds().iter().any(|h| h.reason == AccountReason::Managed && h.programs.contains(&program)) { return None }
-        let bin = self.agy_auth.find_cli_binary(program)?;
+        if !self.account_holds().iter().any(|h| h.reason == AccountReason::Managed && h.programs.contains(&program)) {
+            return None;
+        }
+        let cannot_start = || {
+            // Older clients expect a disconnect before the first key.
+            if open.version == wire::WITH_REASON {
+                let _ = Kind::NoAccount.send(out, &[Failure::CouldNotStart as u8]);
+            }
+            None
+        };
+        let Some(bin) = self.agy_auth.find_cli_binary(program) else { return cannot_start() };
         let mut key = Zeroizing::new([0; wire::KEY_BYTES]);
         getrandom::fill(&mut *key).ok()?;
         let (tx, rx) = mpsc::sync_channel(EVENTS);
-        let session = Arc::new(Session { owner: open.user.clone(), key, stop: false.into(), pool: Mutex::default(), attached: false.into(), recheck: Mutex::default(), events: tx });
+        let session = Arc::new(Session { owner: open.user.clone(), key, stop: false.into(), pool: Mutex::default(), visit: Mutex::default(), recheck: Mutex::default(), events: tx });
         {
             let mut book = self.sign_ins.0.lock().unwrap();
             if book.pending || book.replacing || book.choosing.contains(&program) || book.live.contains_key(&program) { return None }
@@ -259,31 +376,33 @@ impl ArmadaEngine {
         let mut lease = Lease { engine: self.clone(), program, released: None };
         if self.changing_mode(program) { return None }
         let s = session.clone();
-        thread::Builder::new().name("private-sign-in".into()).spawn(move || {
+        let started = thread::Builder::new().name("private-sign-in".into()).spawn(move || {
             lease.engine.account_view_changed();
             let mut terminal = Terminal::new();
-            let result = terminal.run(&lease, &s, bin, rx).unwrap_or(Kind::NoAccount);
+            let deadline = Instant::now() + DEADLINE;
+            let result = terminal.run(&lease, &s, bin, rx, deadline).unwrap_or(Kind::NoAccount);
+            if s.stop.load(Ordering::Acquire) {
+                terminal.reason = Some(Failure::Stopped);
+            } else if Instant::now() >= deadline {
+                terminal.reason = Some(Failure::TimedOut);
+            }
             s.pool.lock().unwrap().take();
             terminal.child.take();
             lease.release();
             #[cfg(test)]
-            {
-                let between = lease.engine.sign_ins.0.lock().unwrap().between.take();
-                if let Some(between) = between { between() }
-            }
+            lease.engine.sign_ins.before_reply();
             terminal.dispose(result);
-            let (step, words) = if matches!(result, Kind::Added) {
-                (AccountStep::Added, "Account added.")
-            } else {
-                (AccountStep::NotAdded, "No account added.")
-            };
+            let (step, words) = if matches!(result, Kind::Added) { (AccountStep::Added, "Account added.") } else { (AccountStep::NotAdded, "No account added.") };
             lease.engine.account_news(program, &olo_armada_proto::new_id(), step, words);
-        }).ok()?;
+        });
+        if started.is_err() {
+            return cannot_start();
+        }
         Some(session)
     }
 }
 
-struct Child(SpawnedPty, SyncSender<Bytes>);
+struct Child(Arc<SpawnedPty>, wire::WriteQueue);
 impl Drop for Child {
     fn drop(&mut self) {
         // A helper can keep the terminal open after its leader exits.
@@ -296,6 +415,8 @@ impl Drop for Child {
 
 struct Terminal {
     app: Option<UnixStream>,
+    version: u8,
+    reason: Option<Failure>,
     screen: Bytes,
     state: Option<Kind>,
     child: Option<Child>,
@@ -303,7 +424,7 @@ struct Terminal {
 
 impl Terminal {
     fn new() -> Self {
-        Self { app: None, screen: Zeroizing::new(Vec::with_capacity(SCREEN)), state: None, child: None }
+        Self { app: None, version: wire::VERSION, reason: None, screen: Zeroizing::new(Vec::with_capacity(SCREEN)), state: None, child: None }
     }
 
     fn detach(&mut self) {
@@ -312,7 +433,10 @@ impl Terminal {
 
     fn dispose(&mut self, result: Kind) {
         self.child.take();
-        self.send(result, &[]);
+        // A sign-in can outlive either client. Use the version of the
+        // connection receiving the outcome, even after a reconnect.
+        let reason = self.reason.filter(|_| result == Kind::NoAccount && self.version == wire::WITH_REASON).map(|cause| cause as u8);
+        self.send(result, reason.as_slice());
         self.detach();
     }
 
@@ -322,7 +446,7 @@ impl Terminal {
         }
     }
 
-    fn connect(&mut self, mut app: UnixStream, session: &Session) {
+    fn connect(&mut self, mut app: UnixStream, version: u8, session: &Session) {
         let mut replay = || -> io::Result<()> {
             app.set_write_timeout(Some(Duration::from_secs(1)))?;
             Kind::Key.send(&mut app, &session.key[..])?;
@@ -333,6 +457,7 @@ impl Terminal {
             Ok(())
         };
         if replay().is_ok() {
+            self.version = version;
             self.app = Some(app);
         } else {
             let _ = app.shutdown(Shutdown::Both);
@@ -374,13 +499,27 @@ impl Terminal {
             let Ok(event) = rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) else { return Ok(None) };
             match event {
                 Event::Help(line_mode) => return Ok(Some(line_mode)),
-                Event::Connect(app) => self.connect(app, session),
+                Event::Connect(app, version) => self.connect(app, version, session),
                 Event::Disconnect => self.detach(),
                 Event::Command(Kind::Decline | Kind::Cancel, _) | Event::Stop => return Ok(None),
                 #[cfg(test)]
-                Event::Time(time) if time >= deadline => return Ok(None),
-                Event::Command(..) if held.len() < EVENTS => held.push_back(event),
-                Event::Command(..) => return Err(io::ErrorKind::WouldBlock.into()),
+                Event::Time(time) if time >= deadline => {
+                    self.reason = Some(Failure::TimedOut);
+                    return Ok(None);
+                }
+                Event::Command(kind, data) => {
+                    let joined = kind == Kind::Input
+                        && held.back_mut().is_some_and(|e| match e {
+                            Event::Command(Kind::Input, last) => wire::append_input(last, &data),
+                            _ => false,
+                        });
+                    if !joined {
+                        if held.len() == EVENTS {
+                            return Err(io::ErrorKind::WouldBlock.into());
+                        }
+                        held.push_back(Event::Command(kind, data));
+                    }
+                }
                 _ => {}
             }
             if Instant::now() >= deadline || session.stop.load(Ordering::Acquire) { return Ok(None) }
@@ -392,12 +531,21 @@ impl Terminal {
         let path = crate::account_path::path(&lease.engine.home_dir, Some(&bin), None);
         let cfg = crate::agy_auth::private_login_config(lease.program, bin, root, path, line_mode);
         // (Room for every key held while agy's help was asked.)
-        let (input, pending) = mpsc::sync_channel::<Bytes>(EVENTS);
-        let child = Child(SpawnedPty::spawn(&cfg).map_err(|_| io::ErrorKind::Other)?, input);
+        let (input, pending) = wire::write_queue();
+        let child = Child(Arc::new(SpawnedPty::spawn(&cfg).map_err(|_| io::ErrorKind::Other)?), input);
+        let terminal = child.0.clone();
         let mut write = std::fs::File::from(child.0.master.try_clone()?);
         thread::Builder::new().name("login-input".into()).spawn(move || {
-            while let Ok(data) = pending.recv() {
-                if write.write_all(&data).is_err() { break }
+            for (kind, data) in pending {
+                let sent = if kind == Kind::Size {
+                    let size = |i| u16::from_be_bytes([data[i], data[i + 1]]).clamp(1, 500);
+                    terminal.resize(size(0), size(2), 0, 0)
+                } else {
+                    write.write_all(&data)
+                };
+                if sent.is_err() {
+                    break;
+                }
             }
         })?;
         let pid = child.0.pid;
@@ -423,13 +571,14 @@ impl Terminal {
         Ok(line_mode)
     }
 
-    fn run(&mut self, lease: &Lease, session: &Session, bin: PathBuf, rx: mpsc::Receiver<Event>) -> io::Result<Kind> {
+    fn run(&mut self, lease: &Lease, session: &Session, bin: PathBuf, rx: mpsc::Receiver<Event>, deadline: Instant) -> io::Result<Kind> {
         use Kind::*;
-        let deadline = Instant::now() + DEADLINE;
-        let Ok(Event::Connect(app)) = rx.recv_timeout(DEADLINE) else { return Ok(NoAccount) };
-        self.connect(app, session);
-        if !lease.engine.login_owner(lease.program) { return Ok(NoAccount) }
-        let (mut stage, root) = Stage::open(lease, deadline, session)?;
+        let Ok(Event::Connect(app, version)) = rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) else { return Ok(NoAccount) };
+        self.connect(app, version, session);
+        if !lease.engine.login_owner(lease.program) {
+            return Ok(NoAccount);
+        }
+        let (mut stage, root) = Stage::open(lease, deadline, session).inspect_err(|_| self.reason = Some(Failure::CouldNotStart))?;
         let outcome = self.staged(lease, session, (bin, root), rx, &mut stage, deadline);
         // (The program has ended, and been reaped, before the pool hears the
         // sign-in end, so nothing of it writes in the home the pool removes.)
@@ -447,21 +596,28 @@ impl Terminal {
     fn staged(&mut self, lease: &Lease, session: &Session, (bin, root): (PathBuf, Option<PathBuf>), rx: mpsc::Receiver<Event>, stage: &mut Stage, deadline: Instant) -> io::Result<Kind> {
         use Kind::*;
         let stopped = || Instant::now() >= deadline || session.stop.load(Ordering::Acquire);
-        if stopped() { return Ok(NoAccount) }
+        if stopped() {
+            return Ok(NoAccount);
+        }
         let retry = root.is_none();
         let (mut strict, mut held) = (false, VecDeque::new());
         if let Some(root) = root {
-            let line_mode = lease.program == CliKind::Antigravity && match self.ask_help(lease, session, (&bin, &root), &rx, deadline, &mut held)? {
-                Some(line_mode) => line_mode,
-                None => {
-                    // (A Cancel discards the sign-in. After a stop the pool
-                    // hears the end when the stage goes.)
-                    if !stopped() { stage.0.write_all(b"X")?; }
-                    return Ok(NoAccount);
-                }
-            };
-            if stopped() { return Ok(NoAccount) }
-            strict = self.launch(lease, bin, root, line_mode, session.events.clone())?;
+            let line_mode = lease.program == CliKind::Antigravity
+                && match self.ask_help(lease, session, (&bin, &root), &rx, deadline, &mut held).inspect_err(|_| self.reason = Some(Failure::CouldNotStart))? {
+                    Some(line_mode) => line_mode,
+                    None => {
+                        // (A Cancel discards the sign-in. After a stop the pool
+                        // hears the end when the stage goes.)
+                        if !stopped() {
+                            stage.0.write_all(b"X")?;
+                        }
+                        return Ok(NoAccount);
+                    }
+                };
+            if stopped() {
+                return Ok(NoAccount);
+            }
+            strict = self.launch(lease, bin, root, line_mode, session.events.clone()).inspect_err(|_| self.reason = Some(Failure::CouldNotStart))?;
         } else {
             self.state = Some(SaveFailed);
             self.send(SaveFailed, &[]);
@@ -476,11 +632,24 @@ impl Terminal {
                 }
             };
             #[cfg(test)]
-            if let Event::Time(time) = event && time >= deadline { return Ok(NoAccount) }
-            if stopped() { return Ok(NoAccount) }
+            if let Event::Time(time) = event
+                && time >= deadline
+            {
+                self.reason = Some(Failure::TimedOut);
+                return Ok(NoAccount);
+            }
+            if stopped() {
+                return Ok(NoAccount);
+            }
             let command = match event {
-                Event::Connect(app) => { self.connect(app, session); continue }
-                Event::Disconnect => { self.detach(); continue }
+                Event::Connect(app, version) => {
+                    self.connect(app, version, session);
+                    continue;
+                }
+                Event::Disconnect => {
+                    self.detach();
+                    continue;
+                }
                 Event::Output(data) => {
                     let excess = (self.screen.len() + data.len()).saturating_sub(SCREEN);
                     self.screen.drain(..excess);
@@ -488,18 +657,25 @@ impl Terminal {
                     self.send(Output, &data);
                     continue;
                 }
-                Event::Eof => { eof = true; None }
-                Event::Exit(clean) => { exited = true; failed = strict && !clean; None }
-                Event::Command(Input, data) if !closed && !exited => {
-                    self.child.as_ref().unwrap().1.try_send(data).map_err(|_| io::ErrorKind::WouldBlock)?;
+                Event::Eof => {
+                    eof = true;
+                    None
+                }
+                Event::Exit(clean) => {
+                    exited = true;
+                    failed = strict && !clean;
+                    None
+                }
+                Event::Command(kind @ (Input | Size), data) if !exited && (!closed || kind == Size) => {
+                    if !self.child.as_ref().unwrap().1.push(kind, data) {
+                        return Err(io::ErrorKind::WouldBlock.into());
+                    }
                     continue;
                 }
-                Event::Command(Size, data) if !exited => {
-                    let size = |i| u16::from_be_bytes([data[i], data[i + 1]]).clamp(1, 500);
-                    self.child.as_ref().unwrap().0.resize(size(0), size(2), 0, 0)?;
-                    continue;
+                Event::Command(Close, _) if !closed => {
+                    closed = true;
+                    None
                 }
-                Event::Command(Close, _) if !closed => { closed = true; None }
                 Event::Command(Confirm, _) if self.state == Some(Standby) => Some(b'Y'),
                 Event::Command(Retry, _) if self.state == Some(SaveFailed) => Some(b'R'),
                 Event::Command(Decline | Cancel, _) => {
@@ -601,11 +777,21 @@ impl Stage {
 
     fn capture(&mut self, command: u8, deadline: Instant, session: &Session) -> io::Result<Kind> {
         // (Asked under the lock a stop takes, so never once a stop has come.)
-        let pool = session.pool.lock().unwrap();
+        let mut pool = session.pool.lock().unwrap();
         if session.stop.load(Ordering::Acquire) { return Ok(Kind::NoAccount) }
         self.0.write_all(&[command])?;
+        // The pool can commit as soon as it reads our command. Leave
+        // that reply readable across a stop, including on a retry.
+        let socket = pool.take();
         drop(pool);
-        Ok(match self.reply(deadline)? {
+        let result = self.reply(deadline);
+        let mut pool = session.pool.lock().unwrap();
+        *pool = socket;
+        if session.stop.load(Ordering::Acquire) {
+            let _ = self.0.shutdown(Shutdown::Read);
+        }
+        drop(pool);
+        Ok(match result? {
             b'A' => {
                 let _ = self.0.write_all(b"D");
                 Kind::Added
@@ -626,12 +812,18 @@ impl Sessions {
         events.send(Event::Time(Instant::now() + DEADLINE)).unwrap();
     }
     pub(super) fn detached(&self, cli: CliKind) -> bool {
-        self.0.lock().unwrap().live.get(&cli).is_some_and(|s| !s.attached.load(Ordering::Acquire))
+        self.0.lock().unwrap().live.get(&cli).is_some_and(|s| !matches!(*s.visit.lock().unwrap(), Visit::Attached))
     }
     // Runs `then` on the next sign-in's worker once it has freed its
     // program, before the app hears the outcome.
     pub(super) fn between_release_and_reply(&self, then: impl FnOnce() + Send + 'static) {
         self.0.lock().unwrap().between = Some(Box::new(then));
+    }
+    fn before_reply(&self) {
+        let between = self.0.lock().unwrap().between.take();
+        if let Some(between) = between {
+            between()
+        }
     }
     // Runs `then` once the next help of agy has exited and been reaped,
     // before the sign-in that asked it goes on.
@@ -656,13 +848,13 @@ impl ArmadaEngine {
         let daemon = pool.try_clone().unwrap();
         let (events, _rx) = mpsc::sync_channel(1);
         events.send(Event::Disconnect).unwrap();
-        let session = Arc::new(Session {
-            owner: user, key: Zeroizing::new([0; wire::KEY_BYTES]), events,
-            stop: false.into(), pool: Mutex::new(Some(pool)), attached: false.into(), recheck: Mutex::default(),
-        });
+        let session =
+            Arc::new(Session { owner: user, key: Zeroizing::new([0; wire::KEY_BYTES]), events, stop: false.into(), pool: Mutex::new(Some(pool)), visit: Mutex::default(), recheck: Mutex::default() });
         assert!(self.sign_ins.0.lock().unwrap().live.insert(program, session).is_none());
-        let _lease = Lease { engine: self.clone(), program, released: None };
+        let mut lease = Lease { engine: self.clone(), program, released: None };
         run(peer, daemon);
+        lease.release();
+        self.sign_ins.before_reply();
     }
 }
 
@@ -676,7 +868,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut cfg = crate::agy_auth::private_login_config(CliKind::Codex, "/bin/sh".into(), dir.path().to_owned(), "/usr/bin:/bin".into(), false);
         cfg.argv = vec!["/bin/sh".into(), "-c".into(), "trap '' HUP; sleep 6 & exit 0".into()];
-        let child = Child(SpawnedPty::spawn(&cfg).unwrap(), mpsc::sync_channel(1).0);
+        let child = Child(Arc::new(SpawnedPty::spawn(&cfg).unwrap()), wire::write_queue().0);
         let master = child.0.master.try_clone().unwrap();
         let hung_up = |within| {
             let mut fd = libc::pollfd { fd: master.as_raw_fd(), events: 0, revents: 0 };

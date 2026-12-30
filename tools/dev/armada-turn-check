@@ -37,23 +37,14 @@ frames a second, the app's share of a core and its wakeups a second, and app_ser
 share: what `tools/dev/cost` says over the same seconds.
 """
 import runpy
-import json, os, shutil, socket, subprocess, sys, time
+import json, os, socket, subprocess, sys, time
 
 from PIL import Image, ImageChops
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 TS = [sys.executable, os.path.join(ROOT, "tools/dev/tsession")]
 COST = [sys.executable, os.path.join(ROOT, "tools/dev/cost")]
-# (The account's own and the run's: test desktops of every account on this host share one
-# folder, and a desktop's config outlives it, so one named again starts with the last
-# run's: the app's handle that run's, not the seed's person.)
 N = f"armturn-{os.getuid()}-{os.getpid()}"
-SCRATCH = f"/var/tmp/olo-armada-turns-{os.getpid()}"
-HOME = os.path.join(SCRATCH, "home")
-STATE = os.path.join(HOME, ".armada-lint")
-# (Its `oa` calls and the app are the seed's made-up person's, as armada-lint's daemon is:
-# nothing shown, in a shot kept or said, carries this computer's account's name.)
-ENV = {"OLO_ARMADA_STATE_DIR": STATE, "OLO_ARMADA_SOCK": os.path.join(STATE, "armadad.sock"), "USER": "dana", "LOGNAME": "dana"}
 BUILD = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else str(runpy.run_path(os.path.join(ROOT, "tools/dev/dev-build"))["bin_dir"]())
 TREE = "website"
 OURS = [f"t{n:02}" for n in range(1, 41)]
@@ -221,7 +212,7 @@ def main():
                 os.remove(go)
 
     print(ts("start", N, "2560x1600", "--home", HOME, "--scale", "2").stdout.strip(), flush=True)
-    server = json.load(open(f"/var/tmp/olo-dev/{N}/env.json"))["pid"]
+    server = json.load(open(f"{check_dirs.desks}/{N}/env.json"))["pid"]
     ts("run", N, "env", *[f"{k}={v}" for k, v in ENV.items()], os.path.join(BUILD, "olo-armada"), "--agent", "b-copy", "--board", "fleet")
     w = until(lambda: (lambda w: w if w and not w.get("settling") and w["content"]["width"] > 0 else None)(main_window()), 30.0)
     check(w is not None, "Armada's window is up")
@@ -427,18 +418,22 @@ def main():
     print(f"(the profile: {os.path.basename(os.path.normpath(BUILD))}; the daemon {daemon})")
 
 
-try:
-    main()
-finally:
-    ts("stop", N)
-    shutil.rmtree(os.path.join("/var/tmp/olo-dev", N), ignore_errors=True)
-    # (Ours aren't the lead's: armada-lint's end stops the lead's tree, its jobs and its
-    # daemon, and ours are stopped first. Then the folder, the daemon gone.)
-    if "oa" in ours_running:
-        for handle in OURS:
-            ours_running["oa"]("stop", TREE, handle)
-    if "daemon" in ours_running:
-        subprocess.run([os.path.join(ROOT, "tools/dev/armada-lint"), "end", str(ours_running["daemon"])], env={**os.environ, "HOME": HOME, "ARMADA_BIN": BUILD}, capture_output=True, timeout=120)
-    shutil.rmtree(SCRATCH, ignore_errors=True)
-print(f"armada-turn-check: {len(failures)} failed" + "".join(f"\n  {f}" for f in failures) if failures else "armada-turn-check: all passed")
-sys.exit(1 if failures else 0)
+with runpy.run_path(os.path.join(ROOT, "tools/dev/tsession-paths"))["check_folders"](N) as check_dirs:
+    SCRATCH = check_dirs.work
+    HOME = os.path.join(SCRATCH, "home")
+    STATE = os.path.join(HOME, ".armada-lint")
+    # Both oa and the app use the same account as the seed's daemon.
+    ENV = {"OLO_ARMADA_STATE_DIR": STATE, "OLO_ARMADA_SOCK": os.path.join(STATE, "armadad.sock"), "USER": "dana", "LOGNAME": "dana"}
+    try:
+        main()
+    finally:
+        ts("stop", N)
+        # (Ours aren't the lead's: armada-lint's end stops the lead's tree, its jobs and its
+        # daemon, and ours are stopped first. Then the folder, the daemon gone.)
+        if "oa" in ours_running:
+            for handle in OURS:
+                ours_running["oa"]("stop", TREE, handle)
+        if "daemon" in ours_running:
+            subprocess.run([os.path.join(ROOT, "tools/dev/armada-lint"), "end", str(ours_running["daemon"])], env={**os.environ, "HOME": HOME, "ARMADA_BIN": BUILD}, capture_output=True, timeout=120)
+    print(f"armada-turn-check: {len(failures)} failed" + "".join(f"\n  {f}" for f in failures) if failures else "armada-turn-check: all passed")
+    sys.exit(1 if failures else 0)

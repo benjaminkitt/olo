@@ -86,7 +86,6 @@ pub fn paint(g: &mut Painter, r: Bounds<Pixels>, name: &str, marks: Marks) {
             // tick, the same picture drawn again between ticks.
             let ring = point(r.right() - px(4.0), r.top() + px(4.0));
             let turn = ring_turn(g.moment());
-            mark(g, ring, 4.0, rim, rim, Glyph::None, rim);
             working_ring(g, ring, turn, rim, style::c(p.keyboard_navigation), p.mode == olo_theme::ThemeMode::Dark);
             g.paint_again_within(0.1);
         }
@@ -378,6 +377,9 @@ fn working_ring(g: &mut Painter, centre: Point<Pixels>, turn: f32, rim: Hsla, st
     let stroke = (outer / 4.0).round();
     let (cx, cy) = ((f32::from(centre.x) * s).round(), (f32::from(centre.y) * s).round());
     let (r1, r0) = (outer / 2.0, outer / 2.0 - stroke);
+    // The rim and the ring share a center. A separate disc snapped
+    // to a glyph's stroke left the ring against the icon at 1×.
+    let edge = r1 + s.round().max(1.0);
     // The faint ring: the accent in the rim's colour, less of it in dark
     // (a strong ring there shaded like a raised knob lit from above, and
     // outweighed the title of a tab behind). The head: the accent, in
@@ -386,12 +388,15 @@ fn working_ring(g: &mut Painter, centre: Point<Pixels>, turn: f32, rim: Hsla, st
     // the head, so the leading edge is crisp and the trailing one fades.
     let faint = blend(rim, strong, if dark { 0.33 } else { 0.38 });
     let head = if dark { Hsla { l: strong.l.max(0.76), ..strong } } else { strong };
-    let shades = [head, blend(faint, head, if dark { 0.6 } else { 0.72 }), blend(faint, head, if dark { 0.3 } else { 0.36 }), faint];
+    let shades = [head, blend(faint, head, if dark { 0.6 } else { 0.72 }), blend(faint, head, if dark { 0.3 } else { 0.36 }), faint, rim];
     // Which shade a pixel has, by how far behind the head it is.
     let shade = |x: f32, y: f32| -> Option<usize> {
         let d = x * x + y * y;
-        if d > r1 * r1 || d < r0 * r0 {
+        if d > edge * edge {
             return None;
+        }
+        if d > r1 * r1 || d < r0 * r0 {
+            return Some(4);
         }
         // (A sixth of a turn of head, then two steps of tail of a ninth
         // each: at 1× six pixels and four and four of the ring's 36.
@@ -408,17 +413,17 @@ fn working_ring(g: &mut Painter, centre: Point<Pixels>, turn: f32, rim: Hsla, st
             3
         })
     };
-    let n = outer as i32;
+    let n = (2.0 * edge) as i32;
     for row in 0..n {
-        let y = row as f32 - r1 + 0.5;
+        let y = row as f32 - edge + 0.5;
         // (A row's pixels of one shade side by side are one piece.)
         let mut run: Option<(i32, usize)> = None;
         for col in 0..=n {
-            let here = if col < n { shade(col as f32 - r1 + 0.5, y) } else { None };
+            let here = if col < n { shade(col as f32 - edge + 0.5, y) } else { None };
             if let Some((from, of)) = run
                 && here != Some(of)
             {
-                let piece = Bounds { origin: point(px((cx - r1 + from as f32) / s), px((cy - r1 + row as f32) / s)), size: size(px((col - from) as f32 / s), px(1.0 / s)) };
+                let piece = Bounds { origin: point(px((cx - edge + from as f32) / s), px((cy - edge + row as f32) / s)), size: size(px((col - from) as f32 / s), px(1.0 / s)) };
                 g.paint_quad(fill(piece, shades[of]));
                 run = None;
             }

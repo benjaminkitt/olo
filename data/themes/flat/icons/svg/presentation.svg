@@ -10,7 +10,8 @@
 <path class="from48" fill="none" stroke="#c3ccd9" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M9 11H58L58 11V50Q58 53 55 53H9Q6 53 6 50V14Q6 11 9 11Z"/>
 <path class="from48" fill="#f8fafc" d="M9 11H58L58 11V50Q58 53 55 53H9Q6 53 6 50V14Q6 11 9 11Z"/>
 <path class="from48" fill="#cbd5e1" d="M58 11V9Q58 11 60 11H58Z"/>
-<rect x="6" y="11" width="52" height="9" rx="3" fill="#f97316"/>
+<rect class="upto16" x="6" y="12" width="52" height="8" rx="3" fill="#f97316"/>
+<rect class="from24" x="6" y="11" width="52" height="9" rx="3" fill="#f97316"/>
 <rect x="6" y="16" width="52" height="4" fill="#f97316"/>
 <circle cx="22" cy="36" r="9" fill="#f97316"/>
 <path fill="#fbbf24" d="M22 36V27A9 9 0 0 1 31 36Z"/>

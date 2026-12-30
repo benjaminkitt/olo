@@ -13,7 +13,10 @@ use std::{
     cmp::Reverse,
     collections::{BinaryHeap, VecDeque},
     io::BufReader,
-    sync::{Arc, atomic::Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -846,27 +849,23 @@ fn open(input: &Input) -> Result<Box<dyn Demux>, String> {
 
 /// The picture showing `at` seconds into `input` (the first after a seek
 /// there, as Viewer seeks), as RGBA: a video looked at without playing it
-/// (an agent checking what it recorded: `olo-screen video-frame`). On the
-/// caller's thread and a decoder's, done when it's out.
+/// (an agent checking what it recorded: `olo-screen video-frame`).
 pub fn picture_at(input: &Input, at: f64) -> Result<Image, String> {
-    let shared = Arc::new((Mutex::new(Shared { seek: Some(at.max(0.0)), ..Default::default() }), Condvar::new()));
-    let (s, i) = (shared.clone(), input.clone());
-    let worker = std::thread::Builder::new().name("video frame".into()).spawn(move || decode(&i, &s)).map_err(|e| e.to_string())?;
-    let (m, cv) = &*shared;
-    let mut sh = m.lock().unwrap();
-    // (The decoder says nothing as it queues: looked at now and then.)
-    while sh.queue.is_empty() && !sh.eof && sh.error.is_none() && !worker.is_finished() {
-        sh = cv.wait_timeout(sh, Duration::from_millis(10)).unwrap().0;
-    }
-    let first = sh.queue.front().map(|f| f.pic.picture(false, false, None));
-    sh.stop = true;
-    drop(sh);
-    cv.notify_all();
-    let ended = worker.join().map_err(|_| "the decoder failed".to_string())?;
-    match first {
-        Some(p) => Ok(p.into_image()),
-        None => Err(ended.err().unwrap_or_else(|| format!("nothing showing at {at} s"))),
-    }
+    one_picture(open(input)?, at, &AtomicBool::new(false))
+}
+
+pub(crate) fn edited_poster(reader: mp4::Mp4Reader<BufReader<Box<dyn ReadSeek>>>, video: media::Mp4Video, cancel: &AtomicBool) -> Result<Image, String> {
+    let movie = Mp4::from_track(reader, video)?;
+    let start = movie.time.edit.gap;
+    let end = movie.presentation_end().ok_or("no visible picture in the edit")?;
+    one_picture(Box::new(movie), start + (end - start) / 10., cancel)
+}
+
+fn one_picture(demux: Box<dyn Demux>, at: f64, cancel: &AtomicBool) -> Result<Image, String> {
+    let shared = (Mutex::new(Shared { seek: Some(at.max(0.0)), device: Device::Processor, ..Default::default() }), Condvar::new());
+    decode_stream(demux, &shared, "video frame", Some(cancel))?;
+    let frame = shared.0.lock().unwrap().queue.pop_front().ok_or_else(|| format!("nothing showing at {at} s"))?;
+    Ok(frame.pic.picture(false, false, None).into_image())
 }
 
 /// What has come before a seek's target, as the decoder goes to it.
@@ -965,21 +964,27 @@ fn va_codec(codec: Codec) -> olo_vaapi::decode::Codec {
     }
 }
 
-/// A sample as a GPU's parser takes it: HEVC's NAL units Annex B (start
-/// codes, not lengths), with its parameter sets first after a start or
-/// a seek (`fresh`); others as they are.
+/// Convert HEVC for a GPU before queuing its presentation time. After a
+/// seek the first intact packet still needs the parameter sets.
 #[cfg(feature = "gpu")]
-fn annex_b<'a>(hevc: Option<&hevc::Config>, fresh: &mut bool, data: &'a [u8]) -> std::borrow::Cow<'a, [u8]> {
-    let Some(cfg) = hevc else { return std::borrow::Cow::Borrowed(data) };
-    let mut out = Vec::with_capacity(data.len() + 128);
-    if std::mem::take(fresh) {
+fn gpu_packet(dec: &mut Decoder, packet: &mut Packet) -> Result<(), &'static str> {
+    let (cfg, fresh) = match dec {
+        Decoder::Nv(n) => (&n.hevc, &mut n.fresh),
+        Decoder::Va(v) => (&v.hevc, &mut v.fresh),
+        _ => return Ok(()),
+    };
+    let Some(cfg) = cfg else { return Ok(()) };
+    let mut out = Vec::with_capacity(packet.data.len() + 128);
+    if *fresh {
         for set in &cfg.sets {
             out.extend_from_slice(&[0, 0, 0, 1]);
             out.extend_from_slice(set);
         }
     }
-    media::avcc_to_annexb(data, usize::from(cfg.nal_len), &mut out);
-    std::borrow::Cow::Owned(out)
+    media::avcc_to_annexb(&packet.data, usize::from(cfg.nal_len), &mut out)?;
+    *fresh = false;
+    packet.data = out;
+    Ok(())
 }
 
 /// NVDEC, and what it needs of the stream: HEVC's parameter sets and its
@@ -990,14 +995,6 @@ struct Nv {
     dec: olo_video::nvdec::Nvdec,
     hevc: Option<hevc::Config>,
     fresh: bool,
-}
-
-#[cfg(feature = "gpu")]
-impl Nv {
-    /// `data` as NVDEC's parser takes it.
-    fn packet<'a>(&mut self, data: &'a [u8]) -> std::borrow::Cow<'a, [u8]> {
-        annex_b(self.hevc.as_ref(), &mut self.fresh, data)
-    }
 }
 
 /// The names said of what decodes.
@@ -1119,14 +1116,20 @@ fn next_time(times: &mut Pending, pts: Option<i64>) -> Option<(i64, i64)> {
         while times.peek().is_some_and(|Reverse((t, ..))| *t < pts) {
             times.pop();
         }
+        if times.peek().is_some_and(|Reverse((t, ..))| *t != pts) {
+            return None;
+        }
     }
     let Reverse((t, d, hidden)) = times.pop()?;
     (!hidden).then_some((t, d))
 }
 
 fn decode(input: &Input, shared: &(Mutex<Shared>, Condvar)) -> Result<(), String> {
+    decode_stream(open(input)?, shared, &input.name, None)
+}
+
+fn decode_stream(mut demux: Box<dyn Demux>, shared: &(Mutex<Shared>, Condvar), _name: &str, one: Option<&AtomicBool>) -> Result<(), String> {
     let (m, cv) = shared;
-    let mut demux = open(input)?;
     let codec = demux.codec();
     let (device, planes) = {
         let sh = m.lock().unwrap();
@@ -1192,6 +1195,12 @@ fn decode(input: &Input, shared: &(Mutex<Shared>, Condvar)) -> Result<(), String
         true
     };
     loop {
+        if let Some(cancel) = one {
+            let sh = m.lock().unwrap();
+            if cancel.load(Ordering::Relaxed) || sh.eof || !sh.queue.is_empty() {
+                return Ok(());
+            }
+        }
         ripen(m);
         {
             let mut sh = m.lock().unwrap();
@@ -1238,13 +1247,17 @@ fn decode(input: &Input, shared: &(Mutex<Shared>, Condvar)) -> Result<(), String
                 from = t;
             }
         }
-        let packet = demux.next();
+        let mut packet = demux.next();
         let ended = packet.is_none();
-        if let Some(p) = &packet
-            && !matches!(dec, Decoder::Hevc(_))
-        {
-            let (t, d) = p.timing();
-            times.push(Reverse((t, d, p.hidden)));
+        if let Some(p) = &mut packet {
+            #[cfg(feature = "gpu")]
+            if gpu_packet(&mut dec, p).is_err() {
+                continue;
+            }
+            if !matches!(dec, Decoder::Hevc(_)) {
+                let (t, d) = p.timing();
+                times.push(Reverse((t, d, p.hidden)));
+            }
         }
         match (&mut dec, packet) {
             (Decoder::H264(d), Some(p)) => {
@@ -1285,17 +1298,14 @@ fn decode(input: &Input, shared: &(Mutex<Shared>, Condvar)) -> Result<(), String
             (Decoder::Nv(n), p) => {
                 nv_out.clear();
                 let failed = match &p {
-                    Some(p) => {
-                        let data = n.packet(&p.data);
-                        n.dec.decode(&data, (p.pts * 1e6) as i64, &mut nv_out).err()
-                    }
+                    Some(p) => n.dec.decode(&p.data, p.timing().0, &mut nv_out).err(),
                     None => {
                         n.dec.flush(&mut nv_out);
                         None
                     }
                 };
                 if let Some(e) = failed {
-                    tracing::info!("video {}: NVDEC: {e}; the processor decodes", input.name);
+                    tracing::info!("video {_name}: NVDEC: {e}; the processor decodes");
                     dec = Decoder::new(codec, demux.as_ref())?;
                     m.lock().unwrap().decoding = ON_PROCESSOR;
                     demux.seek(from);
@@ -1326,16 +1336,13 @@ fn decode(input: &Input, shared: &(Mutex<Shared>, Condvar)) -> Result<(), String
             (Decoder::Va(v), p) => {
                 va_out.clear();
                 let failed = match &p {
-                    Some(p) => {
-                        let data = annex_b(v.hevc.as_ref(), &mut v.fresh, &p.data);
-                        v.dec.decode(&data, (p.pts * 1e6) as i64, &mut va_out).err()
-                    }
+                    Some(p) => v.dec.decode(&p.data, p.timing().0, &mut va_out).err(),
                     // (H.264's and HEVC's last pictures, held for their
                     // order.)
                     None => v.dec.flush(&mut va_out).err(),
                 };
                 if let Some(e) = failed {
-                    tracing::info!("video {}: VA-API: {e}; the processor decodes", input.name);
+                    tracing::info!("video {_name}: VA-API: {e}; the processor decodes");
                     dec = Decoder::new(codec, demux.as_ref())?;
                     m.lock().unwrap().decoding = ON_PROCESSOR;
                     demux.seek(from);
@@ -1522,7 +1529,12 @@ impl Mp4 {
     fn open(input: &Input) -> Result<Mp4, String> {
         let (f, size) = input.open()?;
         let reader = mp4::Mp4Reader::read_header(BufReader::new(f), size).map_err(|e| e.to_string())?;
-        let media::Mp4Video { id: track, codec, entries, hevc, colour, edit, .. } = media::mp4_video(&reader, || movie_header(input))?.ok_or("This video's format can't be played.")?;
+        let video = media::mp4_video(&reader, || movie_header(input))?.ok_or("This video's format can't be played.")?;
+        Self::from_track(reader, video)
+    }
+
+    fn from_track(reader: mp4::Mp4Reader<BufReader<Box<dyn ReadSeek>>>, video: media::Mp4Video) -> Result<Mp4, String> {
+        let media::Mp4Video { id: track, codec, entries, hevc, colour, edit, .. } = video;
         let time = Mp4Timeline::new(&reader.tracks()[&track], edit)?;
         let hevc = hevc.map(|config| (config, colour));
         Ok(Mp4 { track, codec, time, entries, hevc, colour, next: 1, reader })
@@ -1559,7 +1571,11 @@ impl Demux for Mp4 {
             // frames or superframes, HEVC's length-prefixed NAL units.)
             match self.codec {
                 Codec::Av1 | Codec::Vp9 | Codec::Hevc => data.extend_from_slice(&s.bytes),
-                Codec::H264 => media::avcc_to_annexb(&s.bytes, entry.nal_len, &mut data),
+                Codec::H264 => {
+                    if media::avcc_to_annexb(&s.bytes, entry.nal_len, &mut data).is_err() {
+                        continue;
+                    }
+                }
             }
             let tick = s.start_time as i64 + i64::from(s.rendering_offset);
             let until = self.time.ends.get(id as usize - 1).copied().unwrap_or_else(|| tick + i64::from(s.duration));
@@ -1687,9 +1703,11 @@ impl Demux for Mkv {
             let mut data = Vec::with_capacity(self.frame.data.len() + 64);
             if self.fresh || self.key() {
                 data.extend_from_slice(&self.sets);
-                self.fresh = false;
             }
-            media::avcc_to_annexb(&self.frame.data, self.nal_len, &mut data);
+            if media::avcc_to_annexb(&self.frame.data, self.nal_len, &mut data).is_err() {
+                continue;
+            }
+            self.fresh = false;
             return Some(Packet { pts, data, dur, hidden: false });
         }
         None
@@ -1860,6 +1878,34 @@ mod tests {
     }
 
     #[test]
+    fn mp4_window_an_incomplete_nal_cannot_become_the_poster() {
+        let dir = tempfile::tempdir_in("/var/tmp").unwrap();
+        let path = dir.path().join("fragments.mp4");
+        fragment_pairs(&path, false);
+        let mut reader = mp4::read_mp4(std::fs::File::open(&path).unwrap()).unwrap();
+        let mut bytes = std::fs::read(&path).unwrap();
+        // Each dark sample claims one byte beyond its end. Clamping the
+        // length would still show a picture from the damaged fragment.
+        for id in [1, 2] {
+            let sample = reader.read_sample(1, id).unwrap().unwrap().bytes;
+            let mut at = bytes.windows(sample.len()).position(|w| w == &sample[..]).unwrap();
+            let end = at + sample.len();
+            loop {
+                let n = u32::from_be_bytes(bytes[at..at + 4].try_into().unwrap());
+                if at + 4 + n as usize == end {
+                    bytes[at..at + 4].copy_from_slice(&(n + 1).to_be_bytes());
+                    break;
+                }
+                at += 4 + n as usize;
+            }
+        }
+        std::fs::write(&path, bytes).unwrap();
+        let poster = movie_info(&path).picture.unwrap();
+        assert!(poster.rgba[poster.rgba.len() / 2] > 110);
+        assert_eq!(all_pictures(&path), [0.5, 0.6]);
+    }
+
+    #[test]
     fn mp4_window_finite_edit_stops_before_the_next_key_frame() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("finite.mp4");
@@ -1869,6 +1915,11 @@ mod tests {
         // The first visible picture starts in the middle of a dark packet.
         edit_fragment_pairs(&path, 400, 200);
         assert_eq!(all_pictures(&path), [0.0, 0.3]);
+        // Only the light fragment survives this edit. Its poster must
+        // not reveal a picture that was cut from the beginning.
+        edit_fragment_pairs(&path, 400, 600);
+        let poster = movie_info(&path).picture.unwrap();
+        assert!(poster.rgba[poster.rgba.len() / 2] > 110, "the poster shows the hidden fragment");
     }
 
     fn reordered_hevc(path: &std::path::Path) {
@@ -1914,6 +1965,18 @@ mod tests {
         let at = bytes.windows(4).rposition(|w| w == b"stts").unwrap() - 4;
         bytes.splice(at..at, ctts);
         std::fs::write(path, bytes).unwrap();
+    }
+
+    #[test]
+    fn mp4_window_does_not_offer_playback_without_all_composition_times() {
+        let dir = tempfile::tempdir_in("/var/tmp").unwrap();
+        let path = dir.path().join("short-table.mp4");
+        reordered_hevc(&path);
+        put_offsets(&path, &[0; 8]); // The ninth picture has no presentation offset.
+        let input = Input::file(&path);
+        assert!(Mp4::open(&input).is_err());
+        assert!(!movie_info(&path).playable);
+        assert!(probe(&input).is_err());
     }
 
     #[test]
@@ -2028,6 +2091,9 @@ mod tests {
     fn decoder_pts_skips_suppressed_leading_pictures() {
         let mut times = Pending::from([Reverse((200, 100, false)), Reverse((0, 100, true)), Reverse((100, 100, true)), Reverse((300, 100, false))]);
         assert_eq!(next_time(&mut times, Some(200)), Some((200, 100)));
+        // A late picture has no timestamp left. The next visible one
+        // still needs its own time.
+        assert_eq!(next_time(&mut times, Some(100)), None);
         assert_eq!(next_time(&mut times, Some(300)), Some((300, 100)));
         assert!(times.is_empty());
     }
@@ -2240,21 +2306,33 @@ mod tests {
         let n = u32::from_le_bytes(ivf[32..36].try_into().unwrap()) as usize;
         let packet = &ivf[44..44 + n];
         let mut entry = description(b"vp09", b"vpcC", &[1, 0, 0, 0, 2, 31, 0xa2, 1, 1, 1, 0, 0]);
-        let mut mux = olo_video::Mp4::copying(&path, 160, 90, 1000, entry.clone()).unwrap();
-        mux.add_sample(packet, true, 500).unwrap();
-        // Change the compressor name so the muxer keeps both entries.
-        entry[50..52].copy_from_slice(&[1, b'B']);
-        mux.next_entry(entry).unwrap();
-        mux.add_sample(packet, true, 500).unwrap();
-        mux.finish().unwrap();
-        let input = Input::file(&path);
-        let mut demux = Mp4::open(&input).unwrap();
-        assert_eq!(demux.codec(), Codec::Vp9);
-        assert!(demux.next().unwrap().data == packet);
-        assert!(demux.next().unwrap().data == packet);
-        let m = movie_info(&path);
-        assert!(m.playable && m.picture.is_some());
-        assert_eq!(all_pictures(&path), [0.0, 0.5]);
+        entry.extend_from_slice(b"\0\0\0\x13colrnclx\0\x09\0\x10\0\x09\0");
+        let size = entry.len() as u32;
+        entry[..4].copy_from_slice(&size.to_be_bytes());
+        for two in [true, false] {
+            // The track scales its 160 × 90 picture for display.
+            let mut mux = olo_video::Mp4::copying(&path, 320, 180, 1000, entry.clone()).unwrap();
+            mux.add_sample(packet, true, 500).unwrap();
+            if two {
+                // Change the compressor name so the muxer keeps both entries.
+                let mut next = entry.clone();
+                next[50..52].copy_from_slice(&[1, b'B']);
+                mux.next_entry(next).unwrap();
+            }
+            mux.add_sample(packet, true, 500).unwrap();
+            mux.finish().unwrap();
+            let input = Input::file(&path);
+            let mut demux = Mp4::open(&input).unwrap();
+            assert_eq!(demux.codec(), Codec::Vp9);
+            assert!(demux.next().unwrap().data == packet);
+            assert!(demux.next().unwrap().data == packet);
+            let m = movie_info(&path);
+            assert!(m.playable && m.picture.is_some());
+            let info = probe(&input).unwrap();
+            let hdr = m.rows.iter().any(|(_, value)| value.contains("BT.2020"));
+            assert_eq!((info.width, info.height, hdr), (160, 90, true), "two entries: {two}");
+            assert_eq!(all_pictures(&path), [0.0, 0.5]);
+        }
     }
 
     fn two_descriptions(path: &std::path::Path, hevc_only: bool, indices: [u32; 2]) {
@@ -2297,8 +2375,10 @@ mod tests {
         let demux = Mp4::open(&Input::file(&path)).unwrap();
         assert_eq!(demux.codec(), Codec::Hevc);
         assert_eq!(demux.hevc().unwrap().0.nal_len, 4);
+        assert_eq!(probe(&Input::file(&path)).unwrap().duration, Some(1.0));
         two_descriptions(&path, false, [2, 2]);
         assert_eq!(Mp4::open(&Input::file(&path)).unwrap().codec(), Codec::Av1);
+        assert_eq!(probe(&Input::file(&path)).unwrap().duration, Some(1.0));
     }
 
     #[test]
@@ -2637,7 +2717,7 @@ mod tests {
         let dir = std::path::PathBuf::from(std::env::var("OLO_SAMPLES").expect("OLO_SAMPLES"));
         let path = dir.join("bear-1280x720-hevc-10bit-hdr10.mp4");
         let Ok(crate::load::Update::Body(crate::load::Body::Media(m))) = media::video(&path, &Arc::new(std::sync::atomic::AtomicBool::new(false))) else { panic!("no facts") };
-        let colour = m.rows.iter().find(|r| r.0 == "Colour").map(|r| r.1.as_str());
+        let colour = m.rows.iter().find(|r| r.0 == "Color").map(|r| r.1.as_str());
         assert_eq!(colour, Some("HDR (PQ), BT.2020"), "{:?}", m.rows);
         let input = Input::file(&path);
         assert!(picture_at(&input, 1.0).unwrap().p3);

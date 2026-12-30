@@ -39,6 +39,8 @@ pub struct State {
     sdr_nits: Option<(String, f32, Instant)>,
     /// The tab beside the display's settings: its panel, or its colours.
     side_tab: usize,
+    /// Each column has its own label width in the current language.
+    dividers: Option<(&'static str, f32, f32)>,
     /// The screen being dragged in the map: where the press was and
     /// where the pointer is.
     drag: Option<(String, Point<Pixels>, Point<Pixels>)>,
@@ -70,8 +72,8 @@ struct Confirm {
 /// How a change waiting to be kept is undone.
 #[derive(Clone)]
 enum Undo {
-    /// Back to the mode that worked.
-    Mode(Mode),
+    /// The mode that worked and the size under review.
+    Mode(Mode, (i32, i32)),
     /// HDR off again (a display that went dark, or wrong, as it came on).
     Hdr,
 }
@@ -217,6 +219,26 @@ fn display_name(o: &OutputInfo) -> String {
     o.display_name()
 }
 
+fn label_width() -> f32 {
+    olo_kit::widgets::divider_for(&["Resolution:", "Refresh rate:", "Scale:", "Rotation:", "Use as:", "Technology:", "Stripes:", "Text:", "Show sRGB:"]).max(90.0)
+}
+
+fn identify_width() -> f32 {
+    let note = style::text_width(olo_kit::tr!("Main display: the desktop is here."), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL));
+    let left = olo_kit::widgets::check_box_width("Make this the main display").max(m::TEXT_INSET + f32::from(note).ceil());
+    let row = left + m::SPACING + olo_kit::widgets::button_width("Identify", false);
+    (row / 2.0).ceil() * 2.0
+}
+
+/// Keep the sensor controls and the Identify row on one line. A second
+/// line in either can push Graphics below the smallest desktop.
+pub fn window_width() -> u32 {
+    let field = ["Variable refresh rate", "Rotate automatically in tablet mode", "Adjust brightness automatically"].into_iter().map(olo_kit::widgets::check_box_width).fold(identify_width(), f32::max);
+    let column = 2.0 * m::BOX_INSET + label_width() + field;
+    let width = 2.0 * (m::WINDOW_INSET + column) + crate::form::COLUMN_GAP;
+    (width.max(1000.0) / 2.0).ceil() as u32 * 2
+}
+
 /// The panel: its window grows to a display's rows (its brightness, its
 /// panel's notes), scrolling only past the screen's room (`panel::Fit`).
 /// How wide Display's window is at least for the display's box and its
@@ -321,7 +343,17 @@ fn panel(ui: &mut Ui, outputs: &[OutputInfo], power: Option<&PowerStatus>, serve
     let Some(o) = outputs.iter().find(|o| st.selected.as_deref() == Some(&o.name)).cloned() else {
         return;
     };
-    let label_w = olo_kit::widgets::divider_for(&["Resolution:", "Refresh rate:", "Scale:", "Rotation:", "Use as:", "Technology:", "Stripes:", "Text:", "Show sRGB:"]).max(90.0);
+    let language = olo_kit::words::current().code;
+    let (label_w, panel_w) = match st.dividers {
+        Some((lang, left, right)) if lang == language => (left, right),
+        _ => {
+            let left = label_width();
+            // “Refresh rate” can take twice as much room as any label on the right.
+            let right = olo_kit::widgets::divider_for(&["Make:", "Size:", "Refresh:", "Technology:", "Stripes:", "Text:"]).max(90.0);
+            st.dividers = Some((language, left, right));
+            (left, right)
+        }
+    };
     let title = shown_name(&o, outputs);
     // The display's settings, and beside them its panel: what it is and
     // how Olo draws for it (side by side, so a laptop's short screen has
@@ -340,17 +372,17 @@ fn panel(ui: &mut Ui, outputs: &[OutputInfo], power: Option<&PowerStatus>, serve
     let has_color = o.color.as_ref().is_some_and(|c| c.primaries().is_some());
     let facts = if has_color {
         let tab = st.side_tab.min(1);
-        let items = ui.collect(|ui| if tab == 0 { panel_box(ui, &o, label_w, server, field, refresh) } else { color_box(ui, &o, &title, label_w, server, st) });
+        let items = ui.collect(|ui| if tab == 0 { panel_box(ui, &o, panel_w, server, field, refresh) } else { color_box(ui, &o, &title, label_w, server, st) });
         let pick = ui.on_view(|v, i: &usize, cx| {
             if let Some(st) = state_of(v) {
                 st.side_tab = *i;
             }
             cx.notify();
         });
-        let tabs: Vec<SharedString> = ["Display Panel", "Colour"].into_iter().map(SharedString::from).collect();
+        let tabs: Vec<SharedString> = ["Display Panel", "Color"].into_iter().map(SharedString::from).collect();
         vec![TabView::new(format!("display-side-{}", o.name), tabs, tab).grows().on_select(pick).child(div().flex_1().flex().flex_col().gap(px(m::SPACING)).children(items)).into_element()]
     } else {
-        ui.collect(|ui| ui.bbox("Display Panel", |ui| panel_box(ui, &o, label_w, server, field, refresh)))
+        ui.collect(|ui| ui.bbox("Display Panel", |ui| panel_box(ui, &o, panel_w, server, field, refresh)))
     };
     // (Narrower than the two need, beside Deskbar at 2×: the panel's box
     // under the display's, scrolled only down; side by side, scrolled
@@ -527,10 +559,7 @@ fn display_box(ui: &mut Ui, o: &OutputInfo, outputs: &[OutputInfo], power: Optio
     // main display note or checkbox beside the button.
     let mut field = field_width(names.iter().chain(&rate_texts).chain(&scale_texts).chain(&rotation_texts).chain(&uses)).max(panel_field);
     if !uses.is_empty() && o.mirror_of.is_none() && !o.off {
-        let note = style::text_width(olo_kit::tr!("Main display: the desktop is here."), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL));
-        let left = olo_kit::widgets::check_box_width("Make this the main display").max(m::TEXT_INSET + f32::from(note).ceil());
-        let row = left + m::SPACING + olo_kit::widgets::button_width("Identify", false);
-        field = field.max((row / 2.0).ceil() * 2.0);
+        field = field.max(identify_width());
     }
     // A new mode, to be kept or reverted (to what worked before, even
     // after several changes).
@@ -540,7 +569,7 @@ fn display_box(ui: &mut Ui, o: &OutputInfo, outputs: &[OutputInfo], power: Optio
             if chosen == current {
                 return;
             }
-            let preview = ask_to_keep(v, cx, &name, &shown, Undo::Mode(current.clone()), &server);
+            let preview = ask_to_keep(v, cx, &name, &shown, Undo::Mode(current.clone(), (chosen.width, chosen.height)), &server);
             server.preview_output(&name, OutputConfig { mode: Some(chosen), ..Default::default() }, preview);
         }
     };
@@ -758,7 +787,22 @@ fn panel_box(ui: &mut Ui, o: &OutputInfo, label_w: f32, server: &Server, field: 
             server2.configure_output(&name, OutputConfig { text, ..Default::default() });
         });
         // Why, under the fields' text.
-        ui.add(div().pl(px(label_w + m::TEXT_INSET)).child(StringView::new(olo_kit::words::of_said(&panel.text_why)).dim(true).wrap(true)));
+        let mut why = olo_kit::words::of_said(&panel.text_why);
+        // The monitor description stays as supplied. Only the density and
+        // app_server’s explanation of its pixels form this separate line.
+        if why == panel.text_why
+            && let Some((density, reason)) = why.strip_prefix("At ").and_then(|line| line.split_once(" pixels per inch, "))
+            && density.parse::<u32>().is_ok()
+            && matches!(
+                reason,
+                "each pixel's red, green and blue stripes are drawn separately, as ClearType does: a third of a pixel's sharpness across."
+                    | "text is hinted so its stems and baseline fall on whole pixels; not drawn per stripe, as it's turned so its stripes run down."
+                    | "text is hinted so its stems and baseline fall on whole pixels; not drawn per stripe, as the order of its color stripes isn't known."
+            )
+        {
+            why = why.replace('\'', "’");
+        }
+        ui.add(div().pl(px(label_w + m::TEXT_INSET)).child(StringView::new(why).dim(true).wrap(true)));
     })(ui);
 }
 
@@ -785,7 +829,7 @@ fn panel_choices(panel: &olo_protocol::panels::Panel) -> [Vec<String>; 3] {
     use olo_protocol::panels::{Source, Subpixel, TextMode};
     let from = |source: Source| match source {
         Source::Display => tr("the display says"),
-        Source::Guess => tr("Olo's guess"),
+        Source::Guess => tr("Olo’s guess"),
         Source::Setting => tr("your choice"),
     };
     let automatic = || tr("Automatic").to_owned();
@@ -828,7 +872,7 @@ fn color_box(ui: &mut Ui, o: &OutputInfo, shown: &str, label_w: f32, server: &Se
             Some((name, _)) => name.to_string(),
             None => olo_kit::tr!("Narrower than sRGB ({}% of it)", format!("{:.0}", primaries.coverage(&olo_color::Primaries::SRGB) * 100.0)),
         };
-        row(ui, "Colours:", gamut);
+        row(ui, "Colors:", gamut);
         if let Some(peak) = color.peak_nits {
             let light = match color.full_nits.filter(|f| (f - peak).abs() > 1.0) {
                 Some(full) => olo_kit::tr!("{} cd/m² at most, {} over the whole screen", format!("{:.0}", peak), format!("{:.0}", full)),
@@ -845,8 +889,8 @@ fn color_box(ui: &mut Ui, o: &OutputInfo, shown: &str, label_w: f32, server: &Se
                 to.configure_output(&name, OutputConfig { color_mode, ..Default::default() });
             });
             let why = match mode {
-                ColorMode::Accurate => "What's made for sRGB (nearly everything) looks as it was made; wider colours are for what has them.",
-                ColorMode::Vivid => "sRGB's colours stretched over the panel's: brighter and more saturated than anything was made.",
+                ColorMode::Accurate => "What’s made for sRGB (nearly everything) looks as it was made; wider colors are for what has them.",
+                ColorMode::Vivid => "sRGB's colors stretched over the panel's: brighter and more saturated than anything was made.",
             };
             ui.add(div().pl(px(label_w + m::TEXT_INSET)).child(StringView::new(why).dim(true).wrap(true)));
         }
@@ -855,7 +899,7 @@ fn color_box(ui: &mut Ui, o: &OutputInfo, shown: &str, label_w: f32, server: &Se
             ui.add(
                 div()
                     .pl(px(label_w + m::TEXT_INSET))
-                    .child(StringView::new("HDR needs a setting at the computer's start: Olo Doctor offers it (“The built-in display's HDR is off”).").dim(true).wrap(true)),
+                    .child(StringView::new("HDR needs a setting at the computer’s start: Olo Doctor offers it (“The built-in display’s HDR is off”).").dim(true).wrap(true)),
             );
         }
         // HDR, kept only once seen to work (an alert asks, and reverts it).
@@ -886,7 +930,7 @@ fn color_box(ui: &mut Ui, o: &OutputInfo, shown: &str, label_w: f32, server: &Se
                 ui.add(
                     Slider::new(format!("sdr-{}", o.name), nits, color::MIN_SDR_NITS..=color::MAX_SDR_NITS)
                         .step(1.0)
-                        .label("Everything else's brightness")
+                        .label("Everything else’s brightness")
                         .value_text(format!("{nits:.0} cd/m²"))
                         .on_change(set),
                 );
@@ -934,22 +978,30 @@ fn rearrange(outputs: &[OutputInfo], name: &str, delta: (f32, f32), k: f32, serv
 fn ask_to_keep(v: &mut PanelView, cx: &mut Cx<PanelView>, name: &str, shown: &str, undo: Undo, server: &Server) -> Arc<()> {
     let Some(st) = state_of(v) else { return Arc::new(()) };
     let until = Instant::now() + Duration::from_secs(KEEP_SECS);
+    // A second choice can change the resolution while the first question
+    // is open. Revert still goes back to the mode before either change.
+    let question = |first: &Undo| match (first, &undo) {
+        (Undo::Mode(previous, _), Undo::Mode(_, size)) if (previous.width, previous.height) == *size => olo_kit::tr!("Keep the new refresh rate of {}?", shown),
+        (_, Undo::Mode(..)) => olo_kit::tr!("Keep the new resolution of {}?", shown),
+        (_, Undo::Hdr) => olo_kit::tr!("Keep HDR on for {}?", shown),
+    };
     if let Some(c) = &mut st.confirm
         && c.name == name
-        && matches!((&c.undo, &undo), (Undo::Mode(_), Undo::Mode(_)) | (Undo::Hdr, Undo::Hdr))
+        && matches!((&c.undo, &undo), (Undo::Mode(..), Undo::Mode(..)) | (Undo::Hdr, Undo::Hdr))
     {
         c.until.set(until);
         c.changes += 1;
+        if let Some(alert) = &c.alert {
+            let text = question(&c.undo);
+            alert.update(cx, |a, cx| a.set_message(text, cx));
+        }
         return c.preview.clone();
     }
     if let Some(alert) = st.confirm.take().and_then(|c| c.alert) {
         alert.close(cx);
     }
     let until = Rc::new(Cell::new(until));
-    let question = match undo {
-        Undo::Mode(_) => olo_kit::tr!("Keep the new resolution of {}?", shown),
-        Undo::Hdr => olo_kit::tr!("Keep HDR on for {}?", shown),
-    };
+    let question = question(&undo);
     let says = Rc::new(|left: u64| if left == 1 { olo_kit::words::tr("Reverting in 1 second.").to_owned() } else { olo_kit::tr!("Reverting in {} seconds.", left) });
     let view = cx.view_ref();
     let answered = {
@@ -959,7 +1011,7 @@ fn ask_to_keep(v: &mut PanelView, cx: &mut Cx<PanelView>, name: &str, shown: &st
             // or the time up undo it.
             if *choice != Some(1) {
                 match &undo {
-                    Undo::Mode(previous) => server.configure_output(&name, OutputConfig { mode: Some(previous.clone()), ..Default::default() }),
+                    Undo::Mode(previous, _) => server.configure_output(&name, OutputConfig { mode: Some(previous.clone()), ..Default::default() }),
                     Undo::Hdr => server.configure_output(&name, OutputConfig { hdr: Some(false), ..Default::default() }),
                 }
             }
@@ -1054,7 +1106,7 @@ fn graphics(ui: &mut Ui, outputs: &[OutputInfo], st: &mut State) {
             ui.add(
                 div()
                     .pl(px(label_w + m::TEXT_INSET))
-                    .child(StringView::new("Each display is drawn by the graphics it's wired to, so no frame crosses between them; the second sleeps while nothing uses it.").dim(true).wrap(true)),
+                    .child(StringView::new("Each display is drawn by the graphics it’s wired to, so no frame crosses between them; the second sleeps while nothing uses it.").dim(true).wrap(true)),
             );
         }
     });
@@ -1082,12 +1134,60 @@ mod tests {
     }
 
     #[test]
+    fn the_display_panel_shows_each_auto_choice_in_full_in_french() {
+        use olo_kit::{WindowOptions, lint};
+        use panel::Panel;
+
+        crate::test_language::in_language("fr", || {
+            let _lint = lint::Lint::new();
+            crate::set_for_tests(crate::lint::fresh_prefs());
+            let panel = Panel::Display;
+            let (w, h) = PanelView::design(panel);
+            let window = olo_kit::open_window(WindowOptions::new(panel.window_title(), w, h).fits_content(), move |cx| PanelView::new(panel, olo_protocol::Settings::default(), cx));
+            lint::settle(&window);
+            let cuts = lint::drawn(&window, |cx| cx.cut_texts());
+            let fields = lint::nodes(&window);
+            window.close();
+            let automatic = olo_kit::words::tr("Automatic");
+            let choices: Vec<_> = fields.iter().filter(|n| n.role == "ComboBox" && !n.offscreen).filter_map(|n| n.value.as_deref()).filter(|v| v.starts_with(automatic)).collect();
+            assert_eq!(choices.len(), 3);
+            for choice in choices {
+                assert!(!cuts.iter().any(|(_, whole)| whole.as_str() == choice), "Display shortened {choice}");
+            }
+        });
+    }
+
+    #[test]
     fn nearest_refresh_handles_the_full_range_of_modes() {
         let rates = [i32::MIN, 59_940, 60_000, i32::MAX];
         let nearest = |current| *rates.iter().min_by_key(|&&rate| rate_distance(rate, current)).unwrap();
         assert_eq!(nearest(i32::MAX - 1), i32::MAX);
         assert_eq!(nearest(i32::MIN + 1), i32::MIN);
         assert_eq!(nearest(59_970), 60_000);
+    }
+
+    #[test]
+    fn display_confirmation_names_the_setting_that_changed() {
+        use olo_kit::{WindowOptions, lint, menu};
+
+        let _lint = lint::Lint::new();
+        for (field, prompt) in [("Resolution", "Keep the new resolution of "), ("Refresh rate", "Keep the new refresh rate of ")] {
+            let mut prefs = crate::lint::fresh_prefs();
+            let display = &mut prefs.outputs[0];
+            display.modes.push(Mode { refresh: 60_000, ..display.current_mode.clone().unwrap() });
+            crate::set_for_tests(prefs);
+            let panel = panel::Panel::Display;
+            let (w, h) = panel.design();
+            let window = olo_kit::open_window(WindowOptions::new(panel.window_title(), w, h).fits_content(), move |cx| PanelView::new(panel, olo_protocol::Settings::default(), cx));
+            crate::lint::click(&window, "ComboBox", field);
+            assert!(lint::drawn(&window, |cx| menu::choose_shown(cx, "1")), "{field}");
+            let alert =
+                lint::drawn(&window, |cx| cx.update_main_view(|v: &mut PanelView, cx| Some(state_of(v)?.confirm.as_ref()?.alert.as_ref()?.handle(cx))).flatten()).expect("the confirmation window");
+            let shown = lint::drawn(&alert, |cx| olo_kit::agent::tree(cx).nodes);
+            alert.close();
+            window.close();
+            assert!(shown.iter().any(|n| n.name.as_deref().is_some_and(|s| s.starts_with(prompt))), "{field}: {shown:?}");
+        }
     }
 
     #[ignore = "live: rendering, headless windows"]
@@ -1127,7 +1227,7 @@ mod tests {
     fn its_popups_are_one_width() {
         let short: Vec<String> = vec!["60 Hz".into(), "Standard".into(), "90°".into()];
         assert_eq!(field_width(&short), FIELD);
-        let long = vec!["Automatic: RGB stripes (Olo's guess)".to_owned(), "200% (Retina)".to_owned()];
+        let long = vec!["Automatic: RGB stripes (Olo’s guess)".to_owned(), "200% (Retina)".to_owned()];
         let wide = field_width(short.iter().chain(&long));
         assert!(wide > FIELD && wide % 2.0 == 0.0, "{wide}: wider, on the two-point grid");
         assert_eq!(popup_width("Scale:", 90.0, FIELD), 90.0 + FIELD);

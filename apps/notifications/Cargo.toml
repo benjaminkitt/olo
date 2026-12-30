@@ -27,4 +27,6 @@ tracing.workspace = true
 zbus = { version = "5.19", default-features = false, features = ["blocking-api", "async-io"] }
 
 [dev-dependencies]
+olo-bus = { path = "../../crates/bus" }
+olo-kit = { workspace = true, features = ["lint"] }
 tempfile = "3"

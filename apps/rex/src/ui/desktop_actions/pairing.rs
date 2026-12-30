@@ -421,7 +421,8 @@ impl View for Devices {
         olo_kit::agent::protect(cx, pending || self.state.open_until.is_some() || self.invitation.is_some());
         let mut page = div().flex().flex_col().p(px(m::WINDOW_INSET)).gap(px(m::SPACING)).child(StringView::new("This computer").bold(true));
         if let Some(problem) = self.problem {
-            page = page.child(StringView::new(problem).lines(3).color(style::c(theme::palette().failure)));
+            let p = theme::palette();
+            page = page.child(StringView::new(problem).lines(3).color(style::failure_ink(&p, p.panel_background)));
         }
         if let Some(reason) = &self.blocked {
             page = page.child(StringView::new(reason.clone()).lines(4).dim(true));

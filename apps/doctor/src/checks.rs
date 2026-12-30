@@ -106,7 +106,7 @@ fn foreign_program(program: &str) -> Option<&'static str> {
         "gsd-media-keys" => en!("GNOME's media keys daemon ({})"),
         "gsd-power" => en!("GNOME's power daemon ({})"),
         "gsd-xsettings" => en!("GNOME's XSettings daemon ({})"),
-        "gsd-color" => en!("GNOME's colour daemon ({})"),
+        "gsd-color" => en!("GNOME's color daemon ({})"),
         _ => return None,
     })
 }
@@ -238,6 +238,9 @@ pub struct Report {
     /// redraws the window without another scan. The report stays English.
     #[serde(skip)]
     pub(crate) details: BTreeMap<String, Detail>,
+    /// The history behind each displayed Undo, keyed by its action id.
+    #[serde(skip)]
+    pub(crate) applied: BTreeMap<String, crate::applied::Applied>,
 }
 
 /// Keep data such as a desktop name separate from words like “for 2 days”.
@@ -247,7 +250,9 @@ pub(crate) enum Detail {
     Number(u64),
     Entries(u64),
     Gigabytes(u64),
+    TurnNs(u64),
     Swap(u64),
+    KernelBytes(u64),
     Menu(&'static [&'static str]),
     Phrase(&'static str, Vec<Detail>),
     /// One of Olo's own sentences, as a check keeps it (in English).
@@ -291,20 +296,36 @@ impl Detail {
             Gigabytes(n) => {
                 let g = *n as f64 / 1e9;
                 let places = usize::from(g < 10.0);
-                let figure = if window { olo_kit::style::fixed(g, places) } else { format!("{g:.places$}") };
-                format!("{figure} GB")
+                if window { olo_kit::files::SizeUnit::Gigabyte.format(g, places) } else { format!("{g:.places$} GB") }
+            }
+            Detail::TurnNs(ns) => {
+                let ms = (*ns as f64 / 1e6).to_string();
+                if window { olo_kit::tr!("{} ms", ms.replace('.', &olo_kit::style::decimal_mark().to_string())) } else { format!("{ms} ms") }
             }
             Swap(n) if window => {
+                use olo_kit::files::SizeUnit;
                 let b = *n as f64;
                 let (scale, places, unit) = match n {
                     0..1000 => return olo_kit::files::byte_count(*n).replace(' ', "\u{a0}"),
-                    1000..1_000_000 => (1e3, 0, "KB"),
-                    1_000_000..1_000_000_000 => (1e6, 1, "MB"),
-                    _ => (1e9, 2, "GB"),
+                    1000..1_000_000 => (1e3, 0, SizeUnit::Kilobyte),
+                    1_000_000..1_000_000_000 => (1e6, 1, SizeUnit::Megabyte),
+                    _ => (1e9, 2, SizeUnit::Gigabyte),
                 };
-                format!("{}\u{a0}{unit}", olo_kit::style::fixed(b / scale, places))
+                unit.format(b / scale, places).replace(' ', "\u{a0}")
             }
             Swap(n) => olo_system::dnf::size_words(*n).replace(' ', "\u{a0}"),
+            Detail::KernelBytes(n) => {
+                use olo_kit::files::SizeUnit;
+                let bytes = *n;
+                let (unit, scale, places) = if bytes >= 1 << 30 { (SizeUnit::Gigabyte, 1 << 30, usize::from(bytes % (1 << 30) != 0)) } else { (SizeUnit::Megabyte, 1 << 20, 0) };
+                let amount = bytes as f64 / f64::from(scale);
+                if window {
+                    unit.format(amount, places)
+                } else {
+                    let suffix = if bytes >= 1 << 30 { "GB" } else { "MB" };
+                    format!("{amount:.places$} {suffix}")
+                }
+            }
             Menu(path) if window => words::menu_path(path),
             Menu(path) => path.join(" ▸ "),
             Count(key, n) if window => words::grouped_count(*n, key, key),
@@ -326,7 +347,7 @@ impl Detail {
 }
 
 impl Report {
-    fn keep_detail(&mut self, key: &str, parts: Detail) {
+    pub(crate) fn keep_detail(&mut self, key: &str, parts: Detail) {
         let old = self.details.insert(key.into(), parts);
         debug_assert!(old.is_none_or(|previous| previous == self.details[key]), "conflicting text for {key}");
     }
@@ -377,6 +398,7 @@ impl Report {
         self.undo.extend(other.undo);
         self.ignored.extend(other.ignored);
         self.details.extend(other.details);
+        self.applied.extend(other.applied);
     }
 
     /// The findings most pressing first (critical, problems, what's
@@ -567,16 +589,16 @@ impl Roots {
         // SAFETY: getuid has no preconditions.
         let uid = sudo_uid.unwrap_or_else(|| unsafe { libc::getuid() });
         let scope = scope_of(&std::fs::read_to_string("/proc/self/cgroup").unwrap_or_default());
-        // AirPods paired, as BlueZ says (the service needn't be running).
-        let airpods = olo_system::bluetooth::status().map(|s| s.devices.iter().any(|d| d.paired && d.modalias.as_deref().is_some_and(olo_system::airpods::is_airpods))).unwrap_or(false);
-        let phones: Vec<bool> = olo_system::bluetooth::status()
-            .map(|s| s.devices.iter().filter(|d| d.paired && d.icon == "phone").map(|d| d.modalias.as_deref().is_some_and(|m| m.to_ascii_lowercase().starts_with("bluetooth:v004c"))).collect())
-            .unwrap_or_default();
-        let (phone, iphone) = (!phones.is_empty(), phones.contains(&true));
-        let phone_connected = olo_system::bluetooth::status().map(|s| s.devices.iter().any(|d| d.paired && d.connected && d.icon == "phone")).unwrap_or(false);
-        let bluetooth_class = olo_system::bluetooth::status().ok().and_then(|s| s.adapter).map(|a| a.class);
-        let bluetooth_stuck =
-            olo_system::bluetooth::status().ok().and_then(|s| s.adapter).filter(|a| a.not_answering()).map(|a| a.path.rsplit('/').next().unwrap_or_default().to_owned()).into_iter().collect();
+        // Use one snapshot for every check. Looking for a paired
+        // phone or AirPods must leave a stopped BlueZ stopped.
+        let bluetooth = olo_system::bluetooth::status_if_running().ok().flatten().unwrap_or_default();
+        let airpods = bluetooth.devices.iter().any(|d| d.paired && d.modalias.as_deref().is_some_and(olo_system::airpods::is_airpods));
+        let mut phones = bluetooth.devices.iter().filter(|d| d.paired && d.icon == "phone");
+        let phone = phones.clone().next().is_some();
+        let iphone = phones.clone().any(|d| d.modalias.as_deref().is_some_and(|m| m.to_ascii_lowercase().starts_with("bluetooth:v004c")));
+        let phone_connected = phones.any(|d| d.connected);
+        let bluetooth_class = bluetooth.adapter.as_ref().map(|a| a.class);
+        let bluetooth_stuck = bluetooth.adapter.filter(|a| a.not_answering()).map(|a| a.path.rsplit('/').next().unwrap_or_default().to_owned()).into_iter().collect();
         Roots {
             fs: PathBuf::from("/"),
             bin,
@@ -923,12 +945,13 @@ pub fn look() -> Report {
     if crate::demo::on() {
         return crate::demo::report();
     }
-    let mut report = scan(&Roots::real());
-    report.merge(crate::suggest::scan());
-    fixes_this_system_makes(&mut report, Path::new("/"));
-    report.set_aside(&crate::ignored::all());
-    // What was applied and can be undone (applied.rs).
-    crate::applied::into_report(&mut report);
+    let mut report = crate::applied::with_history(|| {
+        let mut report = scan(&Roots::real());
+        report.merge(crate::suggest::scan());
+        fixes_this_system_makes(&mut report, Path::new("/"));
+        report.set_aside(&crate::ignored::all());
+        report
+    });
     report.sort();
     tell_tray(&report);
     report
@@ -2343,13 +2366,28 @@ fn rtkit(roots: &Roots, r: &mut Report) {
         // (Not answering, busy: nothing said this look; it said "systemd
         // couldn't be asked" and was gone at the next.)
         Err(e) => tracing::info!("doctor: systemd didn't say how rtkit is: {e}"),
-        Ok(s) if !s.loaded => r.findings.push(Finding {
-            id: "rtkit".into(),
-            severity: Severity::Advice,
-            title: en!("rtkit isn't installed").into(),
-            detail: en!("The Performance supervisor raises app_server, the session and Deskbar above other programs through rtkit (the package is rtkit on Fedora, rtkit on Debian and Ubuntu). Without it they run at the normal priority.").into(),
-            fix: None,
-        }),
+        Ok(s) if !s.loaded => {
+            // Arch's resolver counts an installed provider as installed.
+            let available =
+                crate::distro::of(&roots.fs) == crate::distro::System::Arch && (roots.packages)(&["rtkit"]).is_some_and(|found| found.iter().any(|(name, installed)| name == "rtkit" && !installed));
+            let detail = if available {
+                en!("Olo Doctor installs and starts rtkit so app_server, the session and Deskbar can run at higher priority.")
+            } else {
+                en!(
+                    "The Performance supervisor raises app_server, the session and Deskbar above other programs through rtkit (the package is rtkit on Fedora, rtkit on Debian and Ubuntu). Without it they run at the normal priority."
+                )
+            };
+            let fix = available.then(|| Fix {
+                label: en!("Install the Service").into(),
+                root: true,
+                steps: vec![
+                    Step::InstallPackages { names: vec!["rtkit".into()] },
+                    Step::Unit { name: unit.into(), action: UnitAction::Reload },
+                    Step::Unit { name: unit.into(), action: UnitAction::Start },
+                ],
+            });
+            r.findings.push(Finding { id: "rtkit".into(), severity: Severity::Advice, title: en!("rtkit isn't installed").into(), detail: detail.into(), fix });
+        }
         Ok(s) if !s.active => {
             let mut steps = vec![Step::Unit { name: unit.into(), action: UnitAction::Start }];
             if !s.enabled {
@@ -3059,7 +3097,7 @@ fn inotify_said(now: &[(&'static str, u64, u64)], used: u64, steps: Vec<Step>, o
         Some((_, limit)) => (
             Severity::Advice,
             Phrase(en!("Only {} files may be open at once on this computer"), vec![Number(limit)]),
-            Phrase(en!("Every program's open files count towards this computer's {}. With none left, no program can open a file."), vec![Number(limit)]),
+            Phrase(en!("Every program's open files count toward this computer's {}. With none left, no program can open a file."), vec![Number(limit)]),
         ),
         None => (
             Severity::Advice,
@@ -3888,7 +3926,7 @@ fn session_groups(roots: &Roots, r: &mut Report) {
         });
         return;
     }
-    let detail = r.describe("session-groups", Phrase(en!("Olo's login screen can divide your session in two, the desktop and background work, so that background programs run when the desktop leaves the processors idle and are the first to give up memory when it runs short ({}, {}). systemd leaves such a division alone only where a setting for login sessions says so. This writes that setting. It applies to sessions started afterwards: log out and in again, or restart."), vec![Menu(&["Preferences", "Performance"]), Phrase(en!("Background programs give up their memory first"), vec![])]));
+    let detail = r.describe("session-groups", Phrase(en!("Olo's login screen can divide your session in two, the desktop and background work, so that background programs run when the desktop leaves the processors idle and are the first to give up memory when it runs short ({}, {}). systemd leaves such a division alone only where a setting for login sessions says so. This writes that setting. It applies to sessions started afterward: log out and in again, or restart."), vec![Menu(&["Preferences", "Performance"]), Phrase(en!("Background programs give up their memory first"), vec![])]));
     r.findings.push(Finding {
         id: "session-groups".into(),
         severity: Severity::Advice,
@@ -4183,7 +4221,7 @@ fn pci_devices(fs: &Path) -> Vec<Pci> {
                 vendor,
                 driver: std::fs::read_link(dir.join("driver")).ok().and_then(|d| d.file_name().map(|n| n.to_string_lossy().into_owned())),
                 secondary_match: (display && matches!(vendor, 0x10de | 0x1002)).then(|| SecondaryGpuMatch::read(&dir, class)).flatten(),
-                product: display.then(|| hex(&dir.join("device")).and_then(|n| u16::try_from(n).ok())).flatten(),
+                product: (display || vendor == 0x8086).then(|| hex(&dir.join("device")).and_then(|n| u16::try_from(n).ok())).flatten(),
                 power_control: read(&dir.join("power/control")).map(|s| s.trim().to_owned()),
                 dir,
             })
@@ -4527,9 +4565,15 @@ fn gpu_driver(roots: &Roots, pcis: &[Pci], boot: Option<&Pci>, r: &mut Report) {
             }
             Some((_, false)) => {
                 let install = match (arch, secure_boot) {
-                    (true, true) => en!("The fix installs NVIDIA's driver ({}, from the system's repositories, with the kernel's headers to build it), built for this kernel; restart when it's done, and enrol its signing key when the computer asks (Secure Boot)."),
-                    (true, false) => en!("The fix installs NVIDIA's driver ({}, from the system's repositories, with the kernel's headers to build it), built for this kernel; restart when it's done."),
-                    (false, true) => en!("The fix installs NVIDIA's driver ({}, from the system's NVIDIA repository), built for this kernel; restart when it's done, and enrol its signing key when the computer asks (Secure Boot)."),
+                    (true, true) => en!(
+                        "The fix installs NVIDIA's driver ({}, from the system's repositories, with the kernel's headers to build it), built for this kernel; restart when it's done, and enroll its signing key when the computer asks (Secure Boot)."
+                    ),
+                    (true, false) => {
+                        en!("The fix installs NVIDIA's driver ({}, from the system's repositories, with the kernel's headers to build it), built for this kernel; restart when it's done.")
+                    }
+                    (false, true) => en!(
+                        "The fix installs NVIDIA's driver ({}, from the system's NVIDIA repository), built for this kernel; restart when it's done, and enroll its signing key when the computer asks (Secure Boot)."
+                    ),
                     (false, false) => en!("The fix installs NVIDIA's driver ({}, from the system's NVIDIA repository), built for this kernel; restart when it's done."),
                 };
                 parts.push(Phrase(install, vec![Data(driver.clone())]));
@@ -5089,17 +5133,25 @@ fn ec_guard(roots: &Roots, r: &mut Report) {
     }
     // How the service's last try went, where it has tried.
     let failed = read(&fs.join("run/olo-ec-storm/status")).and_then(|s| s.trim().strip_prefix("failed: ").map(str::to_owned));
-    let tried = failed.filter(|why| !why.contains("headers aren't installed") && !why.contains("make couldn't be run")).map(|why| format!(" Its service's last try: {why}.")).unwrap_or_default();
+    let failed = failed.filter(|why| !why.contains("headers aren't installed") && !why.contains("make couldn't be run"));
+    let detail = r.describe("ec-guard", module_offer(vec![Phrase(en!("Repeated events from a laptop’s embedded controller can delay brightness keys, charging updates and USB-C detection. One ThinkPad P1 reported its charger 23 times a second. Olo builds olo_ec_storm for this kernel and loads it at every start. The module counts repeats while it handles the first event so other events can get through."), vec![])], &steps, failed));
     r.findings.push(Finding {
         id: "ec-guard".into(),
         severity: Severity::Suggestion,
-        title: "Guard the keys against a flood of controller events".into(),
-        detail: format!(
-            "A laptop's embedded controller tells the system of each thing that happens to it (a key of the top row, the lid, the charger), and the kernel lines up a handler for each without limit. A controller that repeats itself, as a ThinkPad P1's did with its charger 23 times a second, fills that line faster than it empties, and the brightness keys and news of the charger and the USB-C ports wait behind for as long as it lasts. The fix puts Olo's guard in the kernel (olo_ec_storm, a module built for this kernel{} and loaded at every start): of one event arriving over and over, one runs its handler and the rest are only counted, so the others run as they come. It changes nothing while the controller behaves.{tried}",
-            if steps.iter().any(|s| matches!(s, Step::InstallPackages { .. })) { "; what building it needs (the kernel's headers, the compiler, make) is installed first" } else { "" }
-        ),
-        fix: Some(Fix { label: "Guard the Keys".into(), root: true, steps }),
+        title: en!("Guard the keys against a flood of controller events").into(),
+        detail,
+        fix: Some(Fix { label: en!("Guard the Keys").into(), root: true, steps }),
     });
+}
+
+fn module_offer(mut parts: Vec<Detail>, steps: &[Step], failed: Option<String>) -> Detail {
+    if steps.iter().any(|s| matches!(s, Step::InstallPackages { .. })) {
+        parts.push(Phrase(en!("Olo first installs the kernel headers, compiler and make."), vec![]));
+    }
+    if let Some(why) = failed {
+        parts.push(Phrase(en!("The last attempt failed. {}"), vec![Data(why)]));
+    }
+    List(Join::Sentences, parts)
 }
 
 /// The laptop's embedded controller is flooding the kernel with events,
@@ -5141,34 +5193,66 @@ fn tcp_bbr3(roots: &Roots, r: &mut Report) {
     let steps = if ours { bbr3_steps(roots) } else { Vec::new() };
     let kept = fs.join(BBR3_UNIT_PATH).is_file() && (roots.units)(BBR3_SERVICE).is_ok_and(|s| s.enabled);
     let in_use = bbr3_in_use(roots);
+    if in_use && now == "bbr3" && !kernels_module {
+        if fs.join(BBR3_PROGRAM_PATH).is_file() && steps.iter().any(|s| matches!(s, Step::CopyFile { .. })) {
+            r.findings.push(Finding {
+                id: "tcp-bbr3:service".into(),
+                severity: Severity::Advice,
+                title: en!("Update the BBRv3 service").into(),
+                detail: en!("This computer still uses an older copy of olo-bbr3. Earlier builds leaked 256 bytes per outgoing TCP connection. Update the service, then restart the computer to load the new module.").into(),
+                fix: Some(Fix { label: en!("Update It").into(), root: true, steps }),
+            });
+            return;
+        }
+        let places = olo_kmod::Places { root: fs.clone() };
+        let changed = read(&fs.join("proc/sys/kernel/osrelease")).and_then(|release| places.source_changed("tcp_bbr3", &release));
+        if changed.unwrap_or_else(|| read(&fs.join(BBR3_SAID)).as_deref() == Some("bbr3: restart")) {
+            r.findings.push(Finding {
+                id: "tcp-bbr3:restart".into(),
+                severity: Severity::Advice,
+                title: en!("Restart to use the updated BBRv3 module").into(),
+                detail: en!("The running kernel still uses an older tcp_bbr3 module. Restart to load the installed version.").into(),
+                fix: None,
+            });
+            return;
+        }
+    }
     if in_use && steps.is_empty() && (ours || kept) {
-        r.fine.push(Fine {
-            title: "TCP sends with BBRv3".into(),
-            detail: if now == "bbr" {
-                "New connections use this kernel's own bbr, which is BBRv3.".into()
-            } else if kernels_module {
-                "New connections use bbr3, the BBRv3 module that comes with this kernel.".into()
-            } else {
-                // (Built for whatever kernel an update brings: said where
-                // that kernel's series is one it hasn't been checked on.)
-                let series = olo_system::kernel_tuning::series(&read(&fs.join("proc/sys/kernel/osrelease")).unwrap_or_default());
-                format!(
-                    "New connections use bbr3: Olo's module (Google's BBRv3, made for the kernel as it comes), built for this kernel and loaded at every start.{}",
-                    if series.is_empty() || olo_system::kernel_tuning::bbr3_checked_on(&series) {
-                        String::new()
-                    } else {
-                        format!(" It was built for this kernel as for any, but hasn't yet passed its self-check on this kernel's series ({series}): an Olo update brings that.")
-                    }
-                )
-            },
-        });
+        let title = en!("TCP sends with BBRv3");
+        let detail = if now == "bbr" {
+            en!("New connections use this kernel's own bbr, which is BBRv3.").into()
+        } else if kernels_module {
+            en!("New connections use bbr3, the BBRv3 module that comes with this kernel.").into()
+        } else {
+            // (Built for whatever kernel an update brings: said where
+            // that kernel's series is one it hasn't been checked on.)
+            let series = olo_system::kernel_tuning::series(&read(&fs.join("proc/sys/kernel/osrelease")).unwrap_or_default());
+            let checked = series.is_empty() || olo_system::kernel_tuning::bbr3_checked_on(&series);
+            let mut parts = vec![Phrase(en!("New connections use bbr3. Olo built the module for this kernel and loads it at every start."), vec![])];
+            if !checked {
+                parts.push(Phrase(en!("The module has yet to pass its self-check on the {} kernel series."), vec![Data(series.clone())]));
+            }
+            r.keep_detail(title, List(Join::Sentences, parts));
+            format!(
+                "New connections use bbr3: Olo's module (Google's BBRv3, made for the kernel as it comes), built for this kernel and loaded at every start.{}",
+                if checked {
+                    String::new()
+                } else {
+                    format!(" It was built for this kernel as for any, but hasn't yet passed its self-check on this kernel's series ({series}): an Olo update brings that.")
+                }
+            )
+        };
+        r.fine.push(Fine { title: title.into(), detail });
         return;
     }
     if in_use {
+        let status = Phrase(en!("New connections use BBRv3 ({}). The startup service is missing or out of date."), vec![Data(now.clone())]);
+        let install = if ours { en!("Olo can install the current service to select BBRv3 at every start.") } else { en!("Olo cannot install the service because olo-bbr3 is missing.") };
+        r.keep_detail("tcp-bbr3:service", List(Join::Sentences, vec![status, Phrase(install, vec![])]));
         r.findings.push(Finding {
             id: "tcp-bbr3:service".into(),
             severity: Severity::Advice,
-            title: "TCP sends with BBRv3 only until the next start".into(),
+            title: en!("TCP sends with BBRv3 only until the next start").into(),
             detail: format!(
                 "New connections use BBRv3 ({now}), but the service that sees to it at every start (and builds Olo's module for each new kernel) isn't installed, or isn't this build's. {}",
                 if ours { "The fix puts it in place." } else { "This Olo has no olo-bbr3 beside it to install it from." }
@@ -5181,32 +5265,38 @@ fn tcp_bbr3(roots: &Roots, r: &mut Report) {
     if !ours || (secure_boot && !kernels && !kernels_module) {
         return;
     }
-    let does = match now.as_str() {
-        "cubic" => "CUBIC, Linux's default: it sends faster and faster until a buffer along the way overflows and a packet is dropped, so an upload keeps the slowest link's queue full, and everything else waits behind it".to_owned(),
-        "bbr" => "the kernel's bbr, which is BBRv1: it goes by a model of the path too, but loses many more packets where the path's buffers are small (0.6% of what it sent was sent again, against BBRv3's 0.03%, in the test below), and takes more than its share beside other connections (40 of the 50 Mbit/s beside a CUBIC flow, where BBRv3 took 25)".to_owned(),
-        other => other.to_owned(),
-    };
-    // How the service's last try went, where it has tried.
-    let failed = read(&fs.join(BBR3_SAID)).and_then(|s| s.strip_prefix("failed: ").map(str::to_owned));
-    let how = if kernels {
-        "This kernel has it as its own bbr; the fix has new connections use it, now and at every start.".to_owned()
-    } else if kernels_module {
-        "This kernel comes with it as a module of its own (tcp_bbr3); the fix has new connections use it, now and at every start.".to_owned()
+    let how = if kernels || kernels_module {
+        Phrase(en!("This kernel supplies BBRv3 as {}. Olo selects it now and at every start."), vec![Data(if kernels { "bbr" } else { "tcp_bbr3" }.into())])
     } else {
-        format!(
-            "Linux doesn't have it, so the fix puts in Olo's module (tcp_bbr3: Google's BBRv3, made for the kernel as it comes) and a service that builds it for each new kernel at its first start (a few seconds), loads it at every start and has new connections use it{}.{}",
-            if steps.iter().any(|s| matches!(s, Step::InstallPackages { .. })) { "; what building it needs (the kernel's headers, the compiler, make) is installed first" } else { "" },
-            failed.map(|why| format!(" At its last try it couldn't: {why}.")).unwrap_or_default()
-        )
+        Phrase(en!("Olo builds tcp_bbr3 in a few seconds the first time each new kernel starts. It loads the module at every start and uses it for new connections."), vec![])
     };
+    let algorithm = match now.as_str() {
+        "cubic" => "CUBIC",
+        "bbr" => "BBRv1",
+        other => other,
+    };
+    let mut parts = vec![Phrase(
+        en!(
+            "New TCP connections use {0}. BBRv3 estimates the available bandwidth and round-trip time to pace outgoing data. On a 50 Mbit/s link with a 40 ms round trip, BBRv3 sent 45.8 Mbit/s with a 43 ms round trip. CUBIC sent 47.1 Mbit/s with a 69 ms round trip. The sender controls the speed of incoming data. {1}"
+        ),
+        vec![Data(algorithm.into()), how],
+    )];
+    if now == "cubic" {
+        parts.push(Phrase(en!("CUBIC is the Linux default. During an upload, it fills the queue on the slowest link until a packet drops. Other traffic waits behind it."), vec![]));
+    } else if now == "bbr" {
+        parts.push(Phrase(
+            en!("In the same test, BBRv1 retransmitted 0.6% of its data and BBRv3 retransmitted 0.03%. Alongside a CUBIC connection, BBRv1 took 40 of the 50 Mbit/s. BBRv3 took 25 Mbit/s."),
+            vec![],
+        ));
+    }
+    let failed = read(&fs.join(BBR3_SAID)).and_then(|s| s.strip_prefix("failed: ").map(str::to_owned));
+    let detail = r.describe("tcp-bbr3", module_offer(parts, &steps, failed));
     r.findings.push(Finding {
         id: "tcp-bbr3".into(),
         severity: Severity::Suggestion,
-        title: "TCP could send with BBRv3".into(),
-        detail: format!(
-            "New TCP connections here use {does}. BBRv3 (Google's) keeps a model of the path, its bandwidth and its round-trip time, and sends at that: on a test link of 50 Mbit/s with 40 ms of round trip it sent 45.8 Mbit/s to CUBIC's 47.1, with the round trip at 43 ms where CUBIC's was 69. It governs what this computer sends (uploads, calls, what it serves to others); what it receives is paced by whoever sends it. {how}"
-        ),
-        fix: Some(Fix { label: "Use BBRv3".into(), root: true, steps }),
+        title: en!("TCP could send with BBRv3").into(),
+        detail,
+        fix: Some(Fix { label: en!("Use BBRv3").into(), root: true, steps }),
     });
 }
 
@@ -5231,50 +5321,64 @@ fn tcp_bbr3(roots: &Roots, r: &mut Report) {
 fn kernel_settings(roots: &Roots, r: &mut Report) {
     use olo_system::kernel_tuning::{self as tuning, Setting};
     let places = crate::kernel::places(&roots.fs);
-    let size = |bytes: u64| {
-        if bytes >= 1 << 30 {
-            if bytes % (1 << 30) == 0 { format!("{} GB", bytes >> 30) } else { format!("{:.1} GB", bytes as f64 / (1u64 << 30) as f64) }
-        } else {
-            format!("{:.0} MB", bytes as f64 / (1u64 << 20) as f64)
-        }
+    use Detail::KernelBytes;
+    let size = |bytes| KernelBytes(bytes).text(false);
+
+    // The command report keeps the full explanation and measurements.
+    // A card says which kernel setting is active and when the change applies.
+    let when = |live| {
+        let text = if live { en!("The change takes effect now and at every start.") } else { en!("The running kernel is locked down. The change takes effect at the next start.") };
+        Phrase(text, vec![])
     };
 
     // Preemption.
     if let Some(p) = tuning::preemption(&places) {
         let steps = crate::kernel::steps(Setting::Preemption, true, &places);
         if p.on() {
-            r.fine.push(Fine { title: "The kernel switches to a woken program at once".into(), detail: "Full preemption, now and at every start.".into() });
+            r.fine.push(Fine { title: en!("The kernel switches to a woken program at once").into(), detail: en!("Full preemption, now and at every start.").into() });
         } else if steps.is_empty() {
             // (Kept for the next start, and this kernel can't be switched
             // while it runs: nothing to do but restart.)
+            let title = en!("The kernel switches to a woken program at once from the next restart");
+            r.keep_detail(title, Phrase(en!("The running kernel is locked to {}. Full preemption takes effect at the next start."), vec![Data(p.now().into())]));
             r.fine.push(Fine {
-                title: "The kernel switches to a woken program at once from the next restart".into(),
+                title: title.into(),
                 detail: format!("Full preemption is set for every start; the running kernel is on {} until then (it's locked down, so it can't be switched while it runs).", p.now()),
             });
         } else if p.lost {
             // Kept for every start, and this start was made without it.
+            let what =
+                Phrase(en!("Full preemption was saved, but this boot entry lacks preempt=full. The kernel is using {}. Olo restores the option in all boot entries."), vec![Data(p.now().into())]);
+            r.keep_detail("kernel:preemption", List(Join::Sentences, vec![what, when(p.live)]));
             r.findings.push(Finding {
                 id: "kernel:preemption".into(),
                 severity: Severity::Advice,
-                title: "The kernel was started without full preemption".into(),
+                title: en!("The kernel was started without full preemption").into(),
                 detail: format!(
                     "Full preemption is kept for every start, but this start's boot entry doesn't have preempt=full (an entry made some other way than from the kept command line, as a new kernel's can be), so the kernel is on {}. The fix puts it in every boot entry again{}.",
                     p.now(),
                     if p.live { ", and switches the running kernel now" } else { ", from the next restart" }
                 ),
-                fix: Some(Fix { label: "Preempt at Once".into(), root: true, steps }),
+                fix: Some(Fix { label: en!("Preempt at Once").into(), root: true, steps }),
             });
         } else if !p.chosen_otherwise() && !scheduled_by_another(&roots.fs) {
+            let what = Phrase(
+                en!(
+                    "Linux uses {}. Under load, an app can wait up to a millisecond each time it wakes. Full preemption lets the kernel switch to it immediately. Olo adds preempt=full to the boot options."
+                ),
+                vec![Data(p.now().into())],
+            );
+            r.keep_detail("kernel:preemption", List(Join::Sentences, vec![what, when(p.live)]));
             r.findings.push(Finding {
                 id: "kernel:preemption".into(),
                 severity: Severity::Suggestion,
-                title: "A program woken while the processors are busy waits for the kernel's tick".into(),
+                title: en!("A program woken while the processors are busy waits for the kernel's tick").into(),
                 detail: format!(
                     "Linux here preempts lazily ({}): a program woken while every processor is busy (a build, an export) isn't switched to until the kernel's next tick, up to a millisecond later, at each step of what it does for you. Told to preempt fully, the kernel switches at once: with every processor computing at low priority, 99 in 100 wakes ran within 4 µs where they took 950, and the work itself got as much done (within 1% computing, writing and passing messages). Olo's window server is realtime and runs at once either way; this is for the programs it shows. The fix starts the kernel with preempt=full from the next restart{}.",
                     p.now(),
                     if p.live { ", and switches the running kernel now" } else { " (the running kernel is locked down, so it can't be switched until then)" }
                 ),
-                fix: Some(Fix { label: "Preempt at Once".into(), root: true, steps }),
+                fix: Some(Fix { label: en!("Preempt at Once").into(), root: true, steps }),
             });
         }
     }
@@ -5282,22 +5386,31 @@ fn kernel_settings(roots: &Roots, r: &mut Report) {
     // Short turns on the processors.
     if let Some(t) = tuning::turns(&places) {
         let steps = crate::kernel::steps(Setting::ShortTurns, true, &places);
-        let ms = |ns: u64| format!("{} ms", ns as f64 / 1e6);
+        let ms = |ns| Detail::TurnNs(ns).text(false);
         if t.on() {
-            r.fine.push(Fine {
-                title: "A busy program's turn on a processor is short".into(),
-                detail: format!("{}, now and at every start (the kernel comes with {} here).", ms(t.now_ns()), ms(t.built_ns)),
-            });
+            let title = en!("A busy program's turn on a processor is short");
+            r.keep_detail(title, Phrase(en!("Olo uses CPU time slices of {} now and at every start. The kernel default is {}."), vec![Detail::TurnNs(t.now_ns()), Detail::TurnNs(t.built_ns)]));
+            r.fine.push(Fine { title: title.into(), detail: format!("{}, now and at every start (the kernel comes with {} here).", ms(t.now_ns()), ms(t.built_ns)) });
         } else if steps.is_empty() {
+            let title = en!("A busy program's turn on a processor is short from the next restart");
+            r.keep_detail(
+                title,
+                Phrase(en!("Olo will use CPU time slices of {} from the next start. The running kernel is locked to {}."), vec![Detail::TurnNs(tuning::SHORT_TURN_NS), Detail::TurnNs(t.now_ns())]),
+            );
             r.fine.push(Fine {
-                title: "A busy program's turn on a processor is short from the next restart".into(),
+                title: title.into(),
                 detail: format!("{} is set for every start; the running kernel is on {} until then (it's locked down, so it can't be set while it runs).", ms(tuning::SHORT_TURN_NS), ms(t.now_ns())),
             });
         } else if !scheduled_by_another(&roots.fs) {
+            let what = Phrase(
+                en!("A busy program can keep a processor for {} before another gets a turn. Shortening the time slice to {} can reduce delays when apps redraw windows or handle keystrokes."),
+                vec![Detail::TurnNs(t.now_ns()), Detail::TurnNs(tuning::SHORT_TURN_NS)],
+            );
+            r.keep_detail("kernel:short-turns", List(Join::Sentences, vec![what, when(t.live)]));
             r.findings.push(Finding {
                 id: "kernel:short-turns".into(),
                 severity: Severity::Advice,
-                title: "Under load, what you're waiting for waits its turn behind busy programs".into(),
+                title: en!("Under load, what you're waiting for waits its turn behind busy programs").into(),
                 detail: format!(
                     "A busy program keeps a processor for {} here before one that is waiting gets it: Linux lengthens that turn with the number of processors, from {}. Whatever is woken while every processor is busy waits out a turn, at each step of what it does: a window drawing, the Terminal passing a key on, and the kernel's own workers that hand every frame to the GPU. With turns of {} (measured on a computer of 16 processors under a build), such waits of over a millisecond were six times rarer and the longest a third as long. The fix sets it for every start{}.",
                     ms(t.now_ns()),
@@ -5305,7 +5418,7 @@ fn kernel_settings(roots: &Roots, r: &mut Report) {
                     ms(tuning::SHORT_TURN_NS),
                     if t.live { ", and now" } else { " (the running kernel is locked down, so it can't be set until then)" }
                 ),
-                fix: Some(Fix { label: "Keep Turns Short".into(), root: true, steps }),
+                fix: Some(Fix { label: en!("Keep Turns Short").into(), root: true, steps }),
             });
         }
     }
@@ -5314,22 +5427,30 @@ fn kernel_settings(roots: &Roots, r: &mut Report) {
     let s = tuning::slow_disks(&places);
     if s.can {
         if s.on() {
-            r.fine.push(Fine {
-                title: "Removable disks' writes are limited".into(),
-                detail: format!("{} may wait in memory for each: those here now, and each as it's plugged in.", size(tuning::SLOW_DISK_BYTES)),
-            });
+            let title = en!("Removable disks' writes are limited");
+            r.keep_detail(title, Phrase(en!("Each removable disk can have up to {} waiting to be written."), vec![KernelBytes(tuning::SLOW_DISK_BYTES)]));
+            r.fine.push(Fine { title: title.into(), detail: format!("{} may wait in memory for each: those here now, and each as it's plugged in.", size(tuning::SLOW_DISK_BYTES)) });
         } else {
+            let mut parts = vec![Phrase(en!("A copy can appear complete while data is still waiting to reach the drive. Eject waits for those writes."), vec![])];
+            if s.may_wait > 0 {
+                parts.push(Phrase(en!("Up to {} can be waiting."), vec![KernelBytes(s.may_wait)]));
+            }
+            parts.push(Phrase(en!("Olo installs a rule that limits the write buffer to {} per removable disk when you connect it."), vec![KernelBytes(tuning::SLOW_DISK_BYTES)]));
+            if !s.disks.is_empty() {
+                parts.push(Phrase(en!("Olo also applies the limit to removable disks already connected."), vec![]));
+            }
+            r.keep_detail("kernel:slow-disks", List(Join::Sentences, parts));
             r.findings.push(Finding {
                 id: "kernel:slow-disks".into(),
                 severity: Severity::Suggestion,
-                title: "A removable disk's writes pile up in memory".into(),
+                title: en!("A removable disk's writes pile up in memory").into(),
                 detail: format!(
                     "{} written to a USB stick or a card may wait in memory here, as for any disk: a copy seems done at once, and the disk is then written for minutes while Eject waits, or is pulled out with the files not on it. With {} at most waiting for each removable disk, a copy goes at the disk's own pace and what it wrote is on the disk a moment later: of 600 MB copied to a stick that takes 10 MB a second, 280 MB were still in memory when the copy ended and 28 s went by before it could be taken out; limited, 14 MB and 1.5 s. The whole took as long either way. The fix {}installs a rule that limits each as it's plugged in.",
                     if s.may_wait > 0 { format!("Up to {}", size(s.may_wait)) } else { "Gigabytes".to_owned() },
                     size(tuning::SLOW_DISK_BYTES),
                     if s.disks.is_empty() { "" } else { "limits those here now and " }
                 ),
-                fix: Some(Fix { label: "Limit Removable Disks".into(), root: true, steps: crate::kernel::steps(Setting::SlowDisks, true, &places) }),
+                fix: Some(Fix { label: en!("Limit Removable Disks").into(), root: true, steps: crate::kernel::steps(Setting::SlowDisks, true, &places) }),
             });
         }
     }
@@ -5337,17 +5458,29 @@ fn kernel_settings(roots: &Roots, r: &mut Report) {
     // Dirty writeback caps (large-RAM machines).
     if let Some(d) = tuning::dirty_writeback(&places) {
         if d.on() {
+            let title = en!("Unwritten data in memory is capped");
+            r.keep_detail(
+                title,
+                Phrase(
+                    en!("Linux starts writing at {} and limits pending data to {}. These settings persist across restarts."),
+                    vec![KernelBytes(tuning::DIRTY_BACKGROUND_BYTES), KernelBytes(tuning::DIRTY_BYTES)],
+                ),
+            );
             r.fine.push(Fine {
-                title: "Unwritten data in memory is capped".into(),
+                title: title.into(),
                 detail: format!("Writes start flushing at {} and cap at {}, now and at every start.", size(tuning::DIRTY_BACKGROUND_BYTES), size(tuning::DIRTY_BYTES)),
             });
         } else if !d.chosen_otherwise() {
             let steps = crate::kernel::steps(Setting::DirtyWriteback, true, &places);
             if !steps.is_empty() {
+                r.keep_detail("kernel:dirty-writeback", Phrase(
+                    en!("Up to {} can wait for disk writes on this computer. Writing it all at once can delay reads and Btrfs commits. Olo starts background writes at {} and limits pending data to {}, now and at every start."),
+                    vec![KernelBytes(d.limit_now_bytes.max(d.ram_bytes / 5)), KernelBytes(tuning::DIRTY_BACKGROUND_BYTES), KernelBytes(tuning::DIRTY_BYTES)],
+                ));
                 r.findings.push(Finding {
                     id: "kernel:dirty-writeback".into(),
                     severity: Severity::Suggestion,
-                    title: "Gigabytes of unwritten data can pile up in memory".into(),
+                    title: en!("Gigabytes of unwritten data can pile up in memory").into(),
                     detail: format!(
                         "With Linux's percentage defaults ({}% / {}%), up to {} can pile up unwritten on this {} machine before flushing all at once — stalling interactive reads and Btrfs commits during builds. Capping writeback in bytes (starting at {}, capped at {}) drains writes smoothly in the background instead. The fix sets vm.dirty_background_bytes and vm.dirty_bytes now and at every start.",
                         d.bg_ratio,
@@ -5357,7 +5490,7 @@ fn kernel_settings(roots: &Roots, r: &mut Report) {
                         size(tuning::DIRTY_BACKGROUND_BYTES),
                         size(tuning::DIRTY_BYTES),
                     ),
-                    fix: Some(Fix { label: "Cap Writeback".into(), root: true, steps }),
+                    fix: Some(Fix { label: en!("Cap Writeback").into(), root: true, steps }),
                 });
             }
         }
@@ -5368,19 +5501,23 @@ fn kernel_settings(roots: &Roots, r: &mut Report) {
         && n.can()
     {
         if n.on() {
-            r.fine.push(Fine { title: "NVMe drives use the kyber I/O scheduler".into(), detail: "Reads stay responsive under heavy writes and discards, now and at every start.".into() });
+            r.fine.push(Fine { title: en!("NVMe drives use the kyber I/O scheduler").into(), detail: en!("Reads stay responsive under heavy writes and discards, now and at every start.").into() });
         } else if !n.chosen_otherwise() {
             let steps = crate::kernel::steps(Setting::NvmeScheduler, true, &places);
             if !steps.is_empty() {
                 let names = n.disks.iter().filter(|d| d.has_kyber).map(|d| d.name.as_str()).collect::<Vec<_>>().join(", ");
+                r.keep_detail("kernel:nvme-scheduler", Phrase(
+                    en!("Linux uses “none” for {}. Heavy writes and block discards can delay reads. Kyber limits these delays. Olo switches these drives to Kyber now and installs a udev rule to do the same at every start."),
+                    vec![Data(names.clone())],
+                ));
                 r.findings.push(Finding {
                     id: "kernel:nvme-scheduler".into(),
                     severity: Severity::Suggestion,
-                    title: "NVMe drives run without an I/O scheduler".into(),
+                    title: en!("NVMe drives run without an I/O scheduler").into(),
                     detail: format!(
                         "Linux runs NVMe drives ({names}) with scheduler “none”, which throttles background writeback (blk-wbt) but gives no latency isolation against heavy synchronous writes or discards (such as Btrfs commits or kache clean-ups). Switching to kyber keeps read latency bounded during write storms with low multi-queue overhead. The fix switches {names} to kyber now and installs a udev rule for every start."
                     ),
-                    fix: Some(Fix { label: "Use Kyber".into(), root: true, steps }),
+                    fix: Some(Fix { label: en!("Use Kyber").into(), root: true, steps }),
                 });
             }
         }
@@ -5439,7 +5576,7 @@ fn intel_video(roots: &Roots, pcis: &[Pci], r: &mut Report) {
             severity: Severity::Advice,
             title: en!("Intel graphics can't decode videos").into(),
             detail: en!(
-                "Intel's video driver ({}) isn't installed, so videos are decoded by the processor (a whole core for 4K at 60 frames a second) or by waking the NVIDIA card. The fix installs it from the system's repositories, and videos opened afterwards decode on the Intel GPU, with a quarter of a core.",
+                "Intel's video driver ({}) isn't installed, so videos are decoded by the processor (a whole core for 4K at 60 frames a second) or by waking the NVIDIA card. The fix installs it from the system's repositories, and videos opened afterward decode on the Intel GPU, with a quarter of a core.",
                 INTEL_MEDIA,
             ),
             fix: Some(Fix { label: en!("Install the Video Driver").into(), root: true, steps: vec![Step::InstallPackages { names: vec![INTEL_MEDIA.into()] }] }),
@@ -5490,8 +5627,8 @@ pub(crate) fn fedora_video(r: &mut Report, install: Option<(bool, Vec<Step>)>) {
     );
     let how = match install {
         None => en!("Add RPM Fusion's free and nonfree repositories and install {}, as rpmfusion.org says."),
-        Some((true, _)) => en!("The fix installs it ({}, from RPM Fusion); videos opened afterwards use it."),
-        Some((false, _)) => en!("The fix adds RPM Fusion's repositories (their release packages, as rpmfusion.org says to) and installs it ({}); videos opened afterwards use it."),
+        Some((true, _)) => en!("The fix installs it ({}, from RPM Fusion); videos opened afterward use it."),
+        Some((false, _)) => en!("The fix adds RPM Fusion's repositories (their release packages, as rpmfusion.org says to) and installs it ({}); videos opened afterward use it."),
     };
     let detail = r.describe("video:intel", List(Join::Sentences, vec![Phrase(what, vec![]), Phrase(how, vec![Data(INTEL_MEDIA.into())])]));
     let fix = install.map(|(_, steps)| Fix { label: en!("Install the Full Video Driver").into(), root: true, steps });
@@ -5556,6 +5693,13 @@ fn login_keyring(roots: &Roots, r: &mut Report) {
     let sealed = roots.bin.parent().is_some_and(|local| local.parent().is_some_and(|home| home.join(".config/olo/secrets.login").exists()));
     if status["locked"].as_bool() == Some(true) {
         let why = status["error"].as_str().unwrap_or("the login password wasn't given");
+        let cause = match status["error"].as_str() {
+            Some(error) => Data(error.into()),
+            None => Phrase(en!("No login password was supplied."), vec![]),
+        };
+        let help = Phrase(en!("Use the notification or choose {}."), vec![Menu(&["Preferences", "Security", "Codes & Secrets", "App secrets", "Unlock…"])]);
+        let locked = Phrase(en!("Programs can’t read their sign-ins, keys and Wi-Fi passwords until you unlock them with your login password."), vec![]);
+        r.keep_detail("keyring:locked", List(Join::Paragraphs, vec![cause, List(Join::Sentences, vec![locked, help])]));
         r.findings.push(Finding {
             id: "keyring:locked".into(),
             severity: Severity::Problem,
@@ -5569,15 +5713,20 @@ fn login_keyring(roots: &Roots, r: &mut Report) {
         return;
     }
     if sealed {
+        r.keep_detail(en!("Olo's keyring opens when you log in"), Phrase(en!("The Olo login screen uses your password to unlock app secrets. Other login screens may ask for it again."), vec![]));
         r.fine.push(Fine {
-            title: "Olo's keyring opens when you log in".into(),
+            title: en!("Olo's keyring opens when you log in").into(),
             detail: "Programs' secrets are in Olo's keyring, which your login password opens (at Olo's login screen; another asks for it once).".into(),
         });
     } else {
+        r.keep_detail(
+            "keyring:unsealed",
+            Phrase(en!("The keyring is open now. The next time olo-secrets starts, it will ask for your login password once so it can unlock the keyring at login."), vec![]),
+        );
         r.findings.push(Finding {
             id: "keyring:unsealed".into(),
             severity: Severity::Advice,
-            title: "Olo's keyring isn't opened by your login yet".into(),
+            title: en!("Olo's keyring isn't opened by your login yet").into(),
             detail:
                 "It's open now, but its key isn't sealed by your login password, so the next login asks for it. olo-secrets asks once to seal it when it starts again (an upgrade, or the next login)."
                     .into(),
@@ -5609,34 +5758,50 @@ fn secrets_store(roots: &Roots, procs: &[Proc], r: &mut Report) {
     if let Some(v) = status.as_ref().filter(|v| v["serving"].as_bool() == Some(true)) {
         if login_keyrings(v) > 1 {
             let service = procs.iter().find(|p| p.uid == roots.uid && p.name == "olo-secrets");
+            r.keep_detail(
+                "secrets:two-logins",
+                Phrase(
+                    en!("gh reads “login” and can miss a token saved in “Login”. Olo restarts olo-secrets to merge the keyrings. Apps keep running and the newest copy of each secret is kept."),
+                    vec![],
+                ),
+            );
             r.findings.push(Finding {
                 id: "secrets:two-logins".into(),
                 severity: Severity::Problem,
-                title: "Olo's keyring has two login keyrings".into(),
+                title: en!("Olo's keyring has two login keyrings").into(),
                 detail: "Programs that keep their secrets in the login keyring don't all look in the same one: gh (through go-keyring) reads “login”, others the default, “Login”, so gh can lose its token. olo-secrets merges them, each secret kept once (the newest), as it starts; the fix starts it again (its programs carry on).".into(),
-                fix: service.map(|p| Fix { label: "Merge Them".into(), root: false, steps: vec![Step::Signal { process: p.id(), signal: libc::SIGTERM }] }),
+                fix: service.map(|p| Fix { label: en!("Merge Them").into(), root: false, steps: vec![Step::Signal { process: p.id(), signal: libc::SIGTERM }] }),
             });
             return;
         }
+        let title = en!("Programs' secrets are in one login keyring");
+        let mut notes = Vec::new();
         let detail = match v.get("healed") {
             Some(h) => {
                 let merged = h["merged"].as_array().map_or(0, Vec::len);
                 let twice = h["duplicates"].as_u64().unwrap_or(0);
                 let mut said = Vec::new();
                 if merged > 0 {
+                    notes.push(Phrase(en!("Olo merged the login keyrings at startup."), vec![]));
                     said.push("a second login keyring merged in".to_owned());
                 }
                 if twice > 0 {
+                    notes.push(Phrase(en!("Olo kept the newest copy of each duplicate ({})."), vec![Number(twice)]));
                     said.push(format!("{twice} secret{} kept twice now kept once, the newest", if twice == 1 { "" } else { "s" }));
                 }
                 if said.is_empty() {
+                    notes.push(Phrase(en!("Olo applied the GNOME Keyring schema at startup."), vec![]));
                     said.push("its items given GNOME's schema".into());
                 }
                 format!("Olo's keyring mended itself as it started: {}.", said.join("; "))
             }
             None => "Olo's keyring keeps programs' secrets in one login keyring, as GNOME Keyring would.".into(),
         };
-        r.fine.push(Fine { title: "Programs' secrets are in one login keyring".into(), detail });
+        if notes.is_empty() {
+            notes.push(Phrase(en!("Olo stores app secrets in a single keyring, as GNOME Keyring does."), vec![]));
+        }
+        r.keep_detail(title, List(Join::Sentences, notes));
+        r.fine.push(Fine { title: title.into(), detail });
         return;
     }
 }
@@ -5946,14 +6111,21 @@ fn presence_rule(roots: &Roots, r: &mut Report) {
     let Some(sensor) = std::fs::read_dir(&iio).into_iter().flatten().flatten().map(|e| e.path()).find(|p| read(&p.join("name")).is_some_and(|n| n.trim() == "prox")) else { return };
     let installed = std::fs::read_to_string(roots.fs.join(PRESENCE_RULE_PATH)).ok();
     if installed.as_deref() == Some(PRESENCE_RULE) {
-        r.fine.push(Fine { title: "The presence sensor can be read".into(), detail: "Olo's rule gives the session its buffer (73-olo-presence.rules).".into() });
+        r.fine.push(Fine { title: en!("The presence sensor can be read").into(), detail: en!("Olo's rule gives the session its buffer (73-olo-presence.rules).").into() });
         return;
     }
     let name = sensor.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    r.keep_detail(
+        "rule:presence",
+        Phrase(
+            en!("In {}, you can have Olo lock the screen when you leave and wake it when you return. Olo installs {} so this session can read the sensor."),
+            vec![Menu(&["Preferences", "Power"]), Data(format!("/{PRESENCE_RULE_PATH}"))],
+        ),
+    );
     r.findings.push(Finding {
         id: "rule:presence".into(),
         severity: Severity::Advice,
-        title: if installed.is_some() { "Olo's presence sensor rule is out of date".into() } else { "The presence sensor can't be read".into() },
+        title: if installed.is_some() { en!("Olo's presence sensor rule is out of date").into() } else { en!("The presence sensor can't be read").into() },
         detail: "This computer can tell when someone is in front of it (its human presence sensor), so Olo can lock the screen when you walk away and wake it when you come back (Preferences ▸ Power). The fix installs /etc/udev/rules.d/73-olo-presence.rules, which gives the session the sensor.".into(),
         fix: Some(Fix {
             label: "Install the Rule".into(),
@@ -5991,8 +6163,11 @@ fn security_keys(roots: &Roots, r: &mut Report) {
     let shut: Vec<&(String, String)> = keys.iter().filter(|(node, _)| !can_read_write(&roots.fs.join("dev").join(node))).collect();
     if shut.is_empty() {
         let n = keys.len();
+        let title = if n == 1 { en!("The security key plugged in can be used").into() } else { words::en_with(en!("The {} security keys plugged in can be used"), &[&n]) };
+        let names = List(Join::Names, keys.iter().map(|(_, name)| Data(name.clone())).collect());
+        r.keep_detail(&title, Phrase(en!("A touch can approve requests from sudo, {} and the lock screen ({})."), vec![Menu(&["Passwords"]), names]));
         r.fine.push(Fine {
-            title: if n == 1 { "The security key plugged in can be used".into() } else { format!("The {n} security keys plugged in can be used") },
+            title,
             detail: format!(
                 "Its FIDO interface is yours to open, so a touch can approve sudo, Passwords and the lock screen ({}).",
                 keys.iter().map(|(_, n)| n.as_str()).collect::<Vec<_>>().join(", ")
@@ -6001,10 +6176,18 @@ fn security_keys(roots: &Roots, r: &mut Report) {
         return;
     }
     let names = shut.iter().map(|(_, n)| n.as_str()).collect::<Vec<_>>().join(", ");
+    let keys = List(Join::Names, shut.iter().map(|(_, name)| Data(name.clone())).collect());
+    r.keep_detail(
+        "rule:security-keys",
+        Phrase(
+            en!("Olo cannot open the FIDO interface ({}). This prevents setup in {} and approval by touch. Olo installs {} to give the person at this computer access."),
+            vec![keys, Menu(&["Preferences", "Security"]), Data(format!("/{SECURITY_KEY_RULE_PATH}"))],
+        ),
+    );
     r.findings.push(Finding {
         id: "rule:security-keys".into(),
         severity: Severity::Advice,
-        title: "A security key plugged in can't be used".into(),
+        title: en!("A security key plugged in can't be used").into(),
         detail: format!(
             "Its FIDO interface isn't yours to open ({names}), so it can't be set up in Preferences ▸ Security or approve anything with a touch. The fix installs /etc/udev/rules.d/74-olo-security-keys.rules, which gives a security key to the person at the computer, as systemd's own rules do elsewhere."
         ),
@@ -6059,20 +6242,29 @@ fn panel_hdr(roots: &Roots, r: &mut Report) {
     let started_with = read(&roots.fs.join("proc/cmdline")).is_some_and(|c| c.split_whitespace().any(|a| a == arg));
     let peak = color.peak_nits.unwrap_or_default();
     if started_with {
-        r.fine.push(Fine {
-            title: "The built-in display's HDR is the kernel's to switch".into(),
-            detail: format!("Started with {arg}: Preferences ▸ Display ▸ Colour offers HDR, up to {peak:.0} cd/m²."),
-        });
+        let title = en!("The built-in display's HDR is the kernel's to switch");
+        r.keep_detail(
+            title,
+            Phrase(
+                en!("Linux started with {}. You can enable HDR in {} at up to {} cd/m²."),
+                vec![Data(arg.clone()), Menu(&["Preferences", "Display", "Color"]), Number(peak.round_ties_even() as u64)],
+            ),
+        );
+        r.fine.push(Fine { title: title.into(), detail: format!("Started with {arg}: Preferences ▸ Display ▸ Color offers HDR, up to {peak:.0} cd/m².") });
         return;
     }
+    r.keep_detail("boot:panel-hdr", Phrase(
+        en!("This display supports HDR up to {} cd/m². Olo adds {} to all boot entries, including future kernels. From the next start, the Intel driver also controls brightness through HDR. If brightness stops working, remove {} from {} and the entries in {}."),
+        vec![Number(peak.round_ties_even() as u64), Data(arg.clone()), Data(arg.clone()), Data("/etc/kernel/cmdline".into()), Data("/boot/loader/entries".into())],
+    ));
     r.findings.push(Finding {
         id: "boot:panel-hdr".into(),
         severity: Severity::Advice,
-        title: "The built-in display's HDR is off".into(),
+        title: en!("The built-in display's HDR is off").into(),
         detail: format!(
             "This display can show HDR, up to {peak:.0} cd/m², through its own HDR interface, which Linux's Intel driver uses only when started with {arg}. The fix starts it so from the next restart (every boot entry and new kernels too). The driver then sets the display's brightness through that interface as well, in nits; if brightness stops working, remove {arg} from /etc/kernel/cmdline and the entries in /boot/loader/entries."
         ),
-        fix: Some(Fix { label: "Turn On HDR at Start".into(), root: true, steps: vec![Step::AddKernelArgument { arg, root: "/".into() }] }),
+        fix: Some(Fix { label: en!("Turn On HDR at Start").into(), root: true, steps: vec![Step::AddKernelArgument { arg, root: "/".into() }] }),
     });
 }
 
@@ -6095,27 +6287,32 @@ fn thunderbolt(roots: &Roots, r: &mut Report) {
         }
         let what = [read(&d.join("vendor_name")), read(&d.join("device_name"))].into_iter().flatten().map(|s| s.trim().to_owned()).collect::<Vec<_>>().join(" ");
         match read(&d.join("authorized")).as_deref().map(str::trim) {
-            Some("0") => waiting.push((name, if what.is_empty() { "A Thunderbolt device".into() } else { what })),
+            Some("0") => waiting.push((name, if what.is_empty() { Phrase(en!("A Thunderbolt device"), vec![]) } else { Data(what) })),
             _ => allowed += 1,
         }
     }
     if waiting.is_empty() {
         if allowed > 0 {
-            r.fine.push(Fine { title: "Thunderbolt devices are let in".into(), detail: format!("{allowed} connected, each allowed.") });
+            let title = en!("Thunderbolt devices are let in");
+            r.keep_detail(title, Phrase(en!("All connected Thunderbolt devices are allowed ({})."), vec![Number(allowed)]));
+            r.fine.push(Fine { title: title.into(), detail: format!("{allowed} connected, each allowed.") });
         }
         return;
     }
-    let names: Vec<String> = waiting.iter().map(|(_, w)| w.clone()).collect();
+    let names = List(Join::Names, waiting.iter().map(|(_, w)| w.clone()).collect());
+    let title = r.describe_title(Phrase(en!("{} is plugged in but not allowed"), vec![names]));
     // (Remembered, so it's let in whenever it comes: allowed by the
     // kernel's `authorized` alone it waited again at its next plugging
     // in and at every start.)
     let steps = waiting.iter().map(|(n, _)| Step::AllowThunderbolt { device: n.clone(), uid: read(&dir.join(n).join("unique_id")).map(|u| u.trim().to_owned()).unwrap_or_default() }).collect();
+    let id = format!("thunderbolt:{}", waiting.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>().join(","));
+    r.keep_detail(&id, Phrase(en!("Thunderbolt docks, displays and drives need your permission to work. Allow only devices you recognize. Olo remembers your choice and allows them automatically the next time you connect them."), vec![]));
     r.findings.push(Finding {
-        id: format!("thunderbolt:{}", waiting.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>().join(",")),
+        id,
         severity: Severity::Problem,
-        title: format!("{} is plugged in but not allowed", names.join(", ")),
+        title,
         detail: "This computer's Thunderbolt lets a device in only once it's allowed, and it hasn't been: until then a dock, a display or a drive on it does nothing. Allow it if you know it: it's remembered, and let in whenever it's plugged in from then on.".into(),
-        fix: Some(Fix { label: "Allow It".into(), root: true, steps }),
+        fix: Some(Fix { label: en!("Allow It").into(), root: true, steps }),
     });
 }
 
@@ -6130,22 +6327,41 @@ fn thunderbolt(roots: &Roots, r: &mut Report) {
 /// 2026-11-10, "olo should just set ephemeral stuff like that"), and
 /// the way back takes the rule away.
 fn thunderbolt_usb2(roots: &Roots, pcis: &[Pci], r: &mut Report) {
-    let Some(xhci) = pcis.iter().find(|p| p.vendor == 0x8086 && read(&p.dir.join("device")).is_some_and(|d| d.trim().trim_start_matches("0x").eq_ignore_ascii_case("5782"))) else { return };
-    // Its root hubs (usbN), kept awake with it.
-    let mut hubs: Vec<String> = std::fs::read_dir(&xhci.dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|e| e.file_name().to_str().filter(|n| n.starts_with("usb") && n[3..].parse::<u32>().is_ok()).map(str::to_owned))
-        .collect();
-    hubs.sort();
-    let sys = PathBuf::from("/sys/bus/pci/devices").join(&xhci.address);
+    // The installed rule covers all matching controllers. Keep one
+    // action and use the first PCI address as its existing identifier.
+    let mut controllers = pcis.iter().filter(|p| p.vendor == 0x8086 && p.product == Some(0x5782)).peekable();
+    let Some(&first) = controllers.peek() else { return };
+    let mut controls = Vec::new();
+    let mut awake = true;
+    for controller in controllers {
+        // A controller may disappear during the scan. An incomplete
+        // list cannot confirm the setting or supply a complete undo.
+        let Ok(entries) = std::fs::read_dir(&controller.dir) else { return };
+        let mut hubs = Vec::new();
+        for entry in entries {
+            let Ok(entry) = entry else { return };
+            let name = entry.file_name();
+            if name.to_str().and_then(|n| n.strip_prefix("usb")).is_some_and(|n| n.parse::<u32>().is_ok()) {
+                hubs.push(name);
+            }
+        }
+        if hubs.is_empty() {
+            return;
+        }
+        hubs.sort();
+        let sys = PathBuf::from("/sys/bus/pci/devices").join(&controller.address);
+        controls.push(sys.join("power/control"));
+        awake &= controller.power_control.as_deref() == Some("on");
+        for hub in hubs {
+            controls.push(sys.join(&hub).join("power/control"));
+            awake &= read(&controller.dir.join(hub).join("power/control")).as_deref() == Some("on");
+        }
+    }
     let rule = std::fs::read_to_string(roots.fs.join(THUNDERBOLT_USB_RULE_PATH)).ok().as_deref() == Some(THUNDERBOLT_USB_RULE);
-    let power = |value: &str| -> Vec<Step> {
-        std::iter::once(sys.join("power/control")).chain(hubs.iter().map(|h| sys.join(h).join("power/control"))).map(|path| Step::WriteSysfs { path, value: value.into() }).collect()
-    };
-    if rule && xhci.power_control.as_deref() == Some("on") {
-        let title = "The Thunderbolt 5 ports' USB is kept awake";
+    let power = |value: &str| controls.iter().map(|path| Step::WriteSysfs { path: path.clone(), value: value.into() }).collect::<Vec<_>>();
+    if rule && awake {
+        let title = en!("The Thunderbolt 5 ports' USB is kept awake");
+        r.keep_detail(title, Phrase(en!("The rule 75-olo-thunderbolt-usb.rules applies at every start. Reconnect your USB 2 device to the Thunderbolt 5 port. If it works now, the sleeping controller may have missed the connection."), vec![]));
         r.fine.push(Fine {
             title: title.into(),
             detail: "At every start (75-olo-thunderbolt-usb.rules). Plug a USB 2 device (a security key, a keyboard) into a Thunderbolt 5 port: if it's seen now, its controller was missing the plug while asleep.".into(),
@@ -6153,7 +6369,7 @@ fn thunderbolt_usb2(roots: &Roots, pcis: &[Pci], r: &mut Report) {
         // The way back: the rule away, and asleep when idle again.
         let mut steps = vec![Step::RemoveFile { path: PathBuf::from("/").join(THUNDERBOLT_USB_RULE_PATH) }];
         steps.extend(power("auto"));
-        r.undo.push(Undo { id: format!("usb2:thunderbolt5:{}:undo", xhci.address), title: title.into(), fix: Fix { label: en!("Let It Sleep").into(), root: true, steps } });
+        r.undo.push(Undo { id: format!("usb2:thunderbolt5:{}:undo", first.address), title: title.into(), fix: Fix { label: en!("Let It Sleep").into(), root: true, steps } });
         return;
     }
     // The rule, for every start from now; and awake now.
@@ -6162,10 +6378,12 @@ fn thunderbolt_usb2(roots: &Roots, pcis: &[Pci], r: &mut Report) {
         steps.push(Step::WriteFile { path: PathBuf::from("/").join(THUNDERBOLT_USB_RULE_PATH), content: THUNDERBOLT_USB_RULE.into(), mode: 0o644 });
     }
     steps.extend(power("on"));
+    let id = format!("usb2:thunderbolt5:{}", first.address);
+    r.keep_detail(&id, Phrase(en!("Try another USB-C port. The USB controller for Thunderbolt 5 may miss a connection while asleep. To test this, keep it awake now and at every start, then reconnect the device. This uses a little more power. Olo Doctor can let it sleep again."), vec![]));
     r.findings.push(Finding {
-        id: format!("usb2:thunderbolt5:{}", xhci.address),
+        id,
         severity: Severity::Advice,
-        title: "A USB 2 device in a Thunderbolt 5 port may go unseen".into(),
+        title: en!("A USB 2 device in a Thunderbolt 5 port may go unseen").into(),
         detail: "This computer's Thunderbolt 5 ports have a USB controller of their own, and a USB 2 device in one (a security key, a keyboard, a mouse's receiver) wasn't seen at all here, though USB 3 drives were and the same key worked at once in another port. Meanwhile, plug such devices into another USB-C port. To find out whether the controller misses the plug while it sleeps, the fix keeps it awake, now and at every start (a little power; Olo Doctor can let it sleep again): then plug the device in again.".into(),
         fix: Some(Fix { label: "Keep It Awake".into(), root: true, steps }),
     });
@@ -6274,8 +6492,9 @@ pub(crate) fn sound_finding(r: &mut Report, mut parts: Vec<&str>, waiting: Vec<S
 /// (A marker older than the process is another's, left by one that
 /// ended before it could take it away, whose pid this one has again.)
 fn finishing(roots: &Roots, pid: i32) -> bool {
-    let Ok(marked) = std::fs::metadata(roots.temp.runtime.join("olo-upgrade-waits").join(pid.to_string())) else { return false };
-    let marked_ago = marked.modified().ok().and_then(|t| t.elapsed().ok()).map_or(0.0, |d| d.as_secs_f64());
+    let path = roots.temp.runtime.join("olo-upgrade-waits").join(pid.to_string());
+    let Ok(Some(marked)) = olo_kit_base::restore::UpgradeMarker::modified(&path) else { return false };
+    let marked_ago = marked.elapsed().map_or(0.0, |d| d.as_secs_f64());
     age(&roots.fs, pid).is_none_or(|running| marked_ago <= running + 1.0)
 }
 
@@ -6307,21 +6526,34 @@ fn stale(roots: &Roots, procs: &[Proc], r: &mut Report) {
         .partition(|(_, by)| by.is_some());
     let old: Vec<&Proc> = old.into_iter().map(|(p, _)| p).collect();
     if old.is_empty() {
+        let title = en!("Every Olo program runs the installed version");
         let detail = if theirs.is_empty() {
             String::new()
         } else {
+            let commands = theirs.iter().map(|(p, by)| Phrase(en!("{} ({}), started by {}"), vec![Data(p.name.clone()), Data(p.pid.to_string()), Data(by.clone().unwrap_or_default())])).collect();
+            r.keep_detail(
+                title,
+                List(
+                    Join::Paragraphs,
+                    vec![List(Join::Descriptions, commands), Phrase(en!("These commands started before the upgrade and will finish normally. New commands use the installed version."), vec![])],
+                ),
+            );
             let names: Vec<String> = theirs.iter().map(|(p, by)| format!("{} ({}), started by {}", p.name, p.pid, by.as_deref().unwrap_or_default())).collect();
             let what = if theirs.len() == 1 { "a command from before the upgrade, which ends with what it's doing" } else { "commands from before the upgrade, which end with what they're doing" };
             format!("{}: {what}; the next one started is the current version.", names.join("; "))
         };
-        r.fine.push(Fine { title: "Every Olo program runs the installed version".into(), detail });
+        r.fine.push(Fine { title: title.into(), detail });
         return;
     }
     let names: Vec<String> = old.iter().map(|p| format!("{} ({})", p.name, p.pid)).collect();
+    let title = format!("{} still running an older version", plural(old.len(), "Olo program is", "Olo programs are"));
+    r.keep_detail(&title, Phrase(en!("Olo programs still running an older version ({})"), vec![Number(old.len() as u64)]));
+    let programs = List(Join::Names, names.iter().cloned().map(Data).collect());
+    r.keep_detail("stale", List(Join::Paragraphs, vec![programs, Phrase(en!("The upgrade replaced these programs. Quit them so the session can start the installed versions."), vec![])]));
     r.findings.push(Finding {
         id: "stale".into(),
         severity: Severity::Advice,
-        title: format!("{} still running an older version", plural(old.len(), "Olo program is", "Olo programs are")),
+        title,
         detail: format!("{}: each runs a program file an upgrade has since replaced. Quitting them lets the session start the current version.", names.join(", ")),
         fix: Some(Fix { label: "Quit Them".into(), root: false, steps: old.iter().map(|p| Step::Signal { process: p.id(), signal: libc::SIGTERM }).collect() }),
     });
@@ -6381,14 +6613,23 @@ fn token_pool(roots: &Roots, procs: &[Proc], r: &mut Report) {
             [] => String::new(),
         }
     };
+    // The process and port numbers must match the IDs shown by the system.
+    let pids = |ids: &[i32]| List(Join::Names, ids.iter().map(|pid| Data(pid.to_string())).collect());
     let quit = |label: &str| Fix { label: label.into(), root: false, steps: pools.iter().filter(|p| idle.contains(&p.pid)).map(|p| Step::Signal { process: p.id(), signal: libc::SIGTERM }).collect() };
     if serving.is_empty() {
         let others = olo_system::listening::holders(&roots.fs, port, |pid| !ids.contains(&pid) && procs.iter().any(|p| p.pid == pid && p.uid == roots.uid));
         if let Some(other) = others.iter().find_map(|h| procs.iter().find(|p| p.pid == *h)) {
+            r.keep_detail(
+                "token-pool:port",
+                Phrase(
+                    en!("{} (PID {}) is using port {}. Claude Code and Codex cannot reach Token Manager. Quit the other program, then quit Token Manager in {}. The session restarts Token Manager."),
+                    vec![Data(other.name.clone()), Data(other.pid.to_string()), Data(port.to_string()), Menu(&["Activity Monitor"])],
+                ),
+            );
             r.findings.push(Finding {
                 id: "token-pool:port".into(),
                 severity: Severity::Problem,
-                title: "Another program has Token Manager's port".into(),
+                title: en!("Another program has Token Manager's port").into(),
                 detail: format!(
                     "{} (process {}) listens on port {port}, where Token Manager's gateway does, so Token Manager can't, and Claude Code and Codex can't reach the gateway. Quit it, then quit Token Manager from Activity Monitor: the session starts it again on its port.",
                     other.name, other.pid
@@ -6396,31 +6637,41 @@ fn token_pool(roots: &Roots, procs: &[Proc], r: &mut Report) {
                 fix: None,
             });
         } else if !idle.is_empty() {
+            r.keep_detail(
+                "token-pool:no-gateway",
+                Phrase(en!("Token Manager runs (PID {}) but does not listen on port {}. Restart it so Claude Code and Codex can reach it."), vec![pids(&idle), Data(port.to_string())]),
+            );
             r.findings.push(Finding {
                 id: "token-pool:no-gateway".into(),
                 severity: Severity::Problem,
-                title: "Token Manager's gateway isn't running".into(),
+                title: en!("Token Manager's gateway isn't running").into(),
                 detail: format!("Token Manager runs ({}), but nothing listens on port {port}, so Claude Code and Codex can't reach it. Starting it again starts its gateway.", processes(&idle)),
-                fix: Some(quit("Start It Again")),
+                fix: Some(quit(en!("Start It Again"))),
             });
         }
         return;
     }
     if !idle.is_empty() {
+        r.keep_detail("token-pool:twice", Phrase(
+            en!("Claude Code and Codex use Token Manager (PID {}). The extra copy (PID {}) cannot use the same port and shows no requests. Quit the extra copy. The session restarts it to monitor the active copy."),
+            vec![pids(&serving), pids(&idle)],
+        ));
         r.findings.push(Finding {
             id: "token-pool:twice".into(),
             severity: Severity::Problem,
-            title: "Token Manager is running twice".into(),
+            title: en!("Token Manager is running twice").into(),
             detail: format!(
                 "Token Manager ({}) serves Claude Code and Codex; another ({}) started beside it and couldn't take its port, so it serves nothing: its window shows no requests, and opening Token Manager may show it. Quitting it fixes this; the session starts it again to look after the one serving.",
                 processes(&serving),
                 processes(&idle)
             ),
-            fix: Some(quit(if idle.len() == 1 { "Quit It" } else { "Quit Them" })),
+            fix: Some(quit(if idle.len() == 1 { en!("Quit It") } else { "Quit Them" })),
         });
         return;
     }
-    r.fine.push(Fine { title: "Token Manager serves Claude Code and Codex".into(), detail: format!("Its gateway listens on port {port} ({}).", processes(&serving)) });
+    let title = en!("Token Manager serves Claude Code and Codex");
+    r.keep_detail(title, Phrase(en!("The gateway listens on port {} (PID {})."), vec![Data(port.to_string()), pids(&serving)]));
+    r.fine.push(Fine { title: title.into(), detail: format!("Its gateway listens on port {port} ({}).", processes(&serving)) });
 }
 
 /// Olo's login screen gave the seat to another this boot (olo-login's
@@ -6472,16 +6723,18 @@ fn own_login_screen(roots: &Roots, r: &mut Report) {
         let missing = ls::missing_pam(&roots.fs);
         if !missing.is_empty() {
             let files: Vec<String> = missing.iter().map(|n| format!("/etc/pam.d/{n}")).collect();
+            let missing = List(Join::Names, files.iter().cloned().map(Data).collect());
+            r.keep_detail("login:own-pam", Phrase(en!("PAM cannot check passwords because these rules are missing ({}). Olo restores only the missing files."), vec![missing]));
             r.findings.push(Finding {
                 id: "login:own-pam".into(),
                 severity: Severity::Problem,
-                title: "Olo's login screen can't log anyone in".into(),
+                title: en!("Olo's login screen can't log anyone in").into(),
                 detail: format!(
                     "{} {}, so PAM has no rules for checking the password typed at Olo's login screen, and refuses it. The fix puts back what's missing and changes nothing else.",
                     files.join(" and "),
                     if files.len() == 1 { "is missing" } else { "are missing" }
                 ),
-                fix: Some(Fix { label: "Repair the Login Screen".into(), root: true, steps: ls::pam_repair(&roots.fs) }),
+                fix: Some(Fix { label: en!("Repair the Login Screen").into(), root: true, steps: ls::pam_repair(&roots.fs) }),
             });
             return;
         }
@@ -6491,10 +6744,17 @@ fn own_login_screen(roots: &Roots, r: &mut Report) {
             // keyring: programs' secrets stay locked till it's asked for
             // again.)
             let keyring = old.contains(&"pam_olo_keyring.so");
+            let mut advice = Vec::new();
+            if keyring {
+                advice.push(Phrase(en!("The keyring module is missing or out of date. You may need to enter your password again after signing in."), vec![]));
+            }
+            let files = List(Join::Names, old.iter().map(|name| Data((*name).into())).collect());
+            advice.push(Phrase(en!("The login screen keeps separate copies of these files ({}). Olo updates them from the installed version for the next sign-in."), vec![files]));
+            r.keep_detail("login:own-older", List(Join::Sentences, advice));
             r.findings.push(Finding {
                 id: "login:own-older".into(),
                 severity: if keyring { Severity::Problem } else { Severity::Advice },
-                title: if keyring { "Logging in doesn't open your keyring".into() } else { "Olo's login screen runs an older version".into() },
+                title: if keyring { en!("Logging in doesn't open your keyring").into() } else { en!("Olo's login screen runs an older version").into() },
                 detail: format!(
                     "{}It runs copies of Olo's programs of its own ({}), which an upgrade doesn't replace. The fix copies the installed ones over them, for the next time it shows.",
                     if keyring {
@@ -6504,13 +6764,18 @@ fn own_login_screen(roots: &Roots, r: &mut Report) {
                     },
                     old.join(", ")
                 ),
-                fix: Some(Fix { label: "Update the Login Screen".into(), root: true, steps: ls::steps(&roots.bin, &share, None) }),
+                fix: Some(Fix { label: en!("Update the Login Screen").into(), root: true, steps: ls::steps(&roots.bin, &share, None) }),
             });
             return;
         }
-        let title = "Olo's own login screen greets you";
+        let title = en!("Olo's own login screen greets you");
         // The way back, to the login screen it took the place of.
         let previous = ls::previous(&roots.fs);
+        let current = match previous {
+            Some((_, name)) => Phrase(en!("The installed version of Olo handles sign-in in place of {}."), vec![Data(name.into())]),
+            None => Phrase(en!("The installed version of Olo handles sign-in."), vec![]),
+        };
+        r.keep_detail(title, current);
         let detail = match previous {
             Some((_, name)) => format!("In {name}'s place, running the installed version of Olo."),
             None => "Running the installed version of Olo.".to_owned(),
@@ -6521,7 +6786,7 @@ fn own_login_screen(roots: &Roots, r: &mut Report) {
                 id: "login:own-undo".into(),
                 title: title.into(),
                 fix: Fix {
-                    label: format!("Go Back to {name}"),
+                    label: words::en_with(en!("Go Back to {}"), &[&name]),
                     root: true,
                     steps: vec![Step::Unit { name: ls::SERVICE.into(), action: crate::fix::UnitAction::Disable }, Step::Unit { name: other.into(), action: crate::fix::UnitAction::Enable }],
                 },
@@ -6537,13 +6802,24 @@ fn own_login_screen(roots: &Roots, r: &mut Report) {
         Some(u) => u.trim_end_matches(".service").to_owned(),
         None => "none of Olo's".to_owned(),
     };
+    let title = format!("The login screen is {now}, not Olo's own");
+    let mut advice =
+        vec![Phrase(en!("The Olo login screen supports passwords, fingerprints and face unlock. Your password also unlocks the keyring. The change takes effect at the next start."), vec![])];
+    let heading = if let Some(unit) = dm.as_deref() {
+        advice.push(Phrase(en!("The current login screen stays installed. You can switch back in Olo Doctor."), vec![]));
+        Phrase(en!("{} handles sign-in"), vec![Data(unit.trim_end_matches(".service").to_ascii_uppercase())])
+    } else {
+        Phrase(en!("The Olo login screen is available"), vec![])
+    };
+    r.keep_detail(&title, heading);
+    r.keep_detail("login:own", List(Join::Sentences, advice));
     r.findings.push(Finding {
         id: "login:own".into(),
         severity: Severity::Advice,
-        title: format!("The login screen is {now}, not Olo's own"),
+        title,
         detail: "Olo has a login screen of its own: the people on this computer and their pictures, the password, fingerprint and face unlock, in Olo's look; your password there also opens Olo's keyring. The fix makes it the login screen from the next start. The one it replaces stays installed, and Olo Doctor offers to go back to it."
             .into(),
-        fix: Some(Fix { label: "Use Olo's Login Screen".into(), root: true, steps: ls::steps(&roots.bin, &share, dm.as_deref()) }),
+        fix: Some(Fix { label: en!("Use Olo's Login Screen").into(), root: true, steps: ls::steps(&roots.bin, &share, dm.as_deref()) }),
     });
 }
 
@@ -6607,42 +6883,81 @@ fn fan_profile(roots: &Roots, r: &mut Report) {
     let recovering = matches!(state.level(), Some((olo_system::fans::STUCK, _)));
     let firmware = if recovering { "" } else { "Until then the fans are the firmware's own, which wait for the heat and fall behind it: the processor is slowed for it under load." };
     let fix = |label: &str, steps: Vec<Step>| Some(Fix { label: label.into(), root: true, steps });
+    let advice = |r: &mut Report, id: &str, mut parts: Vec<Detail>| {
+        if !recovering {
+            parts.push(Phrase(en!("For now, the firmware controls the fans. Under load, heat can slow the processor."), vec![]));
+        }
+        r.keep_detail(id, List(Join::Sentences, parts));
+    };
     match amiss {
-        Some(Amiss::NextStart) => r.findings.push(Finding {
-            id: "fans:next-start".into(),
-            severity: Severity::Advice,
-            title: format!("The {chosen} fan profile starts with the computer's next start"),
-            detail: format!(
-                "The fans' driver (thinkpad_acpi) lets them be set only if it's told to as it's loaded, and this time it wasn't. It is told to from the next start on: nothing more is needed. {firmware}{}",
-                if steps.is_empty() { "" } else { " The fix brings Olo's fan service up to date meanwhile." }
-            ),
-            fix: if steps.is_empty() { None } else { fix("Update the Fan Service", steps) },
-        }),
-        Some(Amiss::Driver) => r.findings.push(Finding {
-            id: "fans:driver".into(),
-            severity: Severity::Problem,
-            title: format!("The {chosen} fan profile isn't in force"),
-            detail: format!(
-                "The fans' driver (thinkpad_acpi) doesn't let them be set, and nothing tells it to when it's loaded (it may have been told by hand before the computer last started). The fix tells it to at every start (/etc/modprobe.d/olo-fans.conf): {chosen} is in force from the next one. {firmware}"
-            ),
-            fix: fix("Repair the Fan Profile", steps),
-        }),
-        Some(Amiss::Stopped) => r.findings.push(Finding {
-            id: "fans:stopped".into(),
-            severity: Severity::Problem,
-            title: format!("The {chosen} fan profile isn't in force"),
-            detail: format!("Olo's fan service (olo-fans) isn't running. The fix starts it{}. {firmware}", if older { ", from the installed version of Olo" } else { "" }).trim_end().into(),
-            fix: fix("Start the Fan Service", steps),
-        }),
-        None if !steps.is_empty() => r.findings.push(Finding {
-            id: "fans:older".into(),
-            severity: Severity::Advice,
-            title: if older { "Olo's fan service runs an older version".into() } else { "Olo's fan service isn't set up as this version sets it up".into() },
-            detail: "It runs as the system's, from a copy of its own (/usr/local/libexec/olo/olo-fans) that an upgrade doesn't replace. The fix brings the copy and its settings up to date and starts it again; the fans are the firmware's for the moment that takes.".into(),
-            fix: fix("Update the Fan Service", steps),
-        }),
+        Some(Amiss::NextStart) => {
+            let mut notes = vec![Phrase(en!("The thinkpad_acpi driver loaded without fan control. The setting is saved for the next start."), vec![])];
+            if !steps.is_empty() {
+                notes.push(Phrase(en!("Olo can update the fan service now."), vec![]));
+            }
+            advice(r, "fans:next-start", notes);
+            let title = r.describe_title(Phrase(en!("The {} fan profile starts with the computer's next start"), vec![Said(chosen.into())]));
+            r.findings.push(Finding {
+                id: "fans:next-start".into(),
+                severity: Severity::Advice,
+                title,
+                detail: format!(
+                    "The fans' driver (thinkpad_acpi) lets them be set only if it's told to as it's loaded, and this time it wasn't. It is told to from the next start on: nothing more is needed. {firmware}{}",
+                    if steps.is_empty() { "" } else { " The fix brings Olo's fan service up to date meanwhile." }
+                ),
+                fix: if steps.is_empty() { None } else { fix(en!("Update the Fan Service"), steps) },
+            });
+        }
+        Some(Amiss::Driver) => {
+            advice(r, "fans:driver", vec![Phrase(en!("The thinkpad_acpi driver blocks fan control. Olo enables it in /etc/modprobe.d/olo-fans.conf for the next start and later starts."), vec![])]);
+            let title = r.describe_title(Phrase(en!("The {} fan profile isn't in force"), vec![Said(chosen.into())]));
+            r.findings.push(Finding {
+                id: "fans:driver".into(),
+                severity: Severity::Problem,
+                title,
+                detail: format!(
+                    "The fans' driver (thinkpad_acpi) doesn't let them be set, and nothing tells it to when it's loaded (it may have been told by hand before the computer last started). The fix tells it to at every start (/etc/modprobe.d/olo-fans.conf): {chosen} is in force from the next one. {firmware}"
+                ),
+                fix: fix(en!("Repair the Fan Profile"), steps),
+            });
+        }
+        Some(Amiss::Stopped) => {
+            let mut notes = vec![Phrase(en!("The fan service (olo-fans) is stopped. Olo can start it now."), vec![])];
+            if older {
+                notes.push(Phrase(en!("Olo uses the copy that came with the installed version."), vec![]));
+            }
+            advice(r, "fans:stopped", notes);
+            let title = r.describe_title(Phrase(en!("The {} fan profile isn't in force"), vec![Said(chosen.into())]));
+            r.findings.push(Finding {
+                id: "fans:stopped".into(),
+                severity: Severity::Problem,
+                title,
+                detail: format!("Olo's fan service (olo-fans) isn't running. The fix starts it{}. {firmware}", if older { ", from the installed version of Olo" } else { "" }).trim_end().into(),
+                fix: fix(en!("Start the Fan Service"), steps),
+            });
+        }
+        None if !steps.is_empty() => {
+            r.keep_detail(
+                "fans:older",
+                Phrase(
+                    en!("The system runs a separate copy of olo-fans ({}). Olo updates the copy and its settings, then restarts it. The firmware controls the fans during the restart."),
+                    vec![Data("/usr/local/libexec/olo/olo-fans".into())],
+                ),
+            );
+            r.findings.push(Finding {
+                id: "fans:older".into(),
+                severity: Severity::Advice,
+                title: if older { en!("Olo's fan service runs an older version").into() } else { en!("Olo's fan service isn't set up as this version sets it up").into() },
+                detail: "It runs as the system's, from a copy of its own (/usr/local/libexec/olo/olo-fans) that an upgrade doesn't replace. The fix brings the copy and its settings up to date and starts it again; the fans are the firmware's for the moment that takes.".into(),
+                fix: fix(en!("Update the Fan Service"), steps),
+            });
+        }
         None if recovering => {}
-        None => r.fine.push(Fine { title: "The fans run ahead of the heat".into(), detail: format!("The {chosen} fan profile is in force: Olo's fan service is running, the installed version.") }),
+        None => {
+            let title = en!("The fans run ahead of the heat");
+            r.keep_detail(title, Phrase(en!("The installed fan service is running with the {} profile."), vec![Said(chosen.into())]));
+            r.fine.push(Fine { title: title.into(), detail: format!("The {chosen} fan profile is in force: Olo's fan service is running, the installed version.") });
+        }
     }
 }
 
@@ -6660,19 +6975,22 @@ fn login_entry(roots: &Roots, r: &mut Report) {
     let exec = installed.as_deref().and_then(|t| t.lines().find_map(|l| l.strip_prefix("Exec=")).map(str::to_owned));
     let runs = exec.as_deref().is_some_and(|e| Path::new(e).exists() || !e.contains('/'));
     if installed.is_some() && runs {
-        r.fine.push(Fine { title: "Olo is on the login screen".into(), detail: format!("/{found} runs {}.", exec.unwrap_or_default()) });
+        let title = en!("Olo is on the login screen");
+        let detail = r.describe(title, Phrase(en!("{} runs {}."), vec![Data(format!("/{found}")), Data(exec.unwrap_or_default())]));
+        r.fine.push(Fine { title: title.into(), detail });
         return;
     }
     if !session.exists() {
         // Not installed (a build tree): nothing to point the entry at.
         return;
     }
+    r.keep_detail("login", Phrase(en!("Olo writes {} to start {}."), vec![Data(format!("/{home}")), Data(session.display().to_string())]));
     r.findings.push(Finding {
         id: "login".into(),
         severity: Severity::Advice,
-        title: if installed.is_some() { "The login screen's Olo entry runs a program that isn't there".into() } else { "Olo isn't on the login screen".into() },
+        title: if installed.is_some() { en!("The login screen's Olo entry runs a program that isn't there").into() } else { en!("Olo isn't on the login screen").into() },
         detail: format!("/{home} should start {}. The fix writes it.", session.display()),
-        fix: Some(Fix { label: "Write the Entry".into(), root: true, steps: vec![Step::WriteFile { path: PathBuf::from("/").join(home), content: wanted, mode: 0o644 }] }),
+        fix: Some(Fix { label: en!("Write the Entry").into(), root: true, steps: vec![Step::WriteFile { path: PathBuf::from("/").join(home), content: wanted, mode: 0o644 }] }),
     });
 }
 
@@ -7100,6 +7418,33 @@ mod tests {
     /// its service kept; and not offered with no controller, on a kernel
     /// series the driver wasn't checked in, or without its program.
     #[test]
+    fn controller_and_tcp_offers_follow_the_language_of_the_window() {
+        crate::test_language::in_language("de", || {
+            let (fs, roots) = machine("kernel-offers");
+            for program in ["olo-bbr3", "olo-ec-storm"] {
+                std::fs::write(roots.bin.join(program), "service").unwrap();
+            }
+            for (path, value) in [("proc/sys/net/ipv4/tcp_congestion_control", "bbr\n"), ("proc/sys/kernel/osrelease", "7.2.15-300.fc45.x86_64\n"), ("run/olo-bbr3/status", "failed: E42\n")] {
+                let path = fs.join(path);
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(path, value).unwrap();
+            }
+            std::fs::create_dir_all(fs.join("sys/bus/acpi/devices/PNP0C09:00")).unwrap();
+            let mut report = Report::default();
+            ec_guard(&roots, &mut report);
+            tcp_bbr3(&roots, &mut report);
+            for (language, keys, tcp) in [("de", "Tasten schützen", "BBRv3 verwenden"), ("ja", "キーを保護", "BBRv3 を使用")] {
+                let text = crate::app::shown(&report, language);
+                for term in [keys, tcp, "BBRv1", "olo_ec_storm", "E42"] {
+                    assert!(text.contains(term), "missing {term} in {text}");
+                }
+                assert!(!text.contains("New TCP connections") && !text.contains("embedded controller"));
+            }
+            assert_eq!(report.find("tcp-bbr3").unwrap().title, "TCP could send with BBRv3");
+        });
+    }
+
+    #[test]
     fn the_ec_guard_is_suggested_then_fine() {
         let (fs, roots) = machine("ec-guard");
         let w = |p: &str, c: &str| {
@@ -7120,7 +7465,7 @@ mod tests {
             [
                 "Installing kernel-devel-matched, gcc, make",
                 "Installing /usr/local/libexec/olo/olo-ec-storm",
-                "Labelling /usr/local/libexec/olo/olo-ec-storm for SELinux",
+                "Labeling /usr/local/libexec/olo/olo-ec-storm for SELinux",
                 "Writing /etc/systemd/system/olo-ec-storm.service",
                 "Reloading systemd for olo-ec-storm.service",
                 "Enabling olo-ec-storm.service",
@@ -7861,6 +8206,11 @@ mod tests {
         let r = look(&roots);
         let f = r.find("swap-size").unwrap();
         assert!(crate::app::shown(&r, "de").contains("8,59 GB"));
+        for (language, capacity, cost) in [("fr", "8,59\u{a0}Go", "230,4\u{a0}Mo"), ("ru", "8,59\u{a0}ГБ", "230,4\u{a0}МБ")] {
+            let shown = crate::app::shown(&r, language);
+            assert!(shown.contains(capacity) && shown.contains(cost), "{shown}");
+        }
+        olo_kit::words::set("de");
         assert_eq!((f.severity, f.title.as_str()), (Severity::Suggestion, "More swap, for what should be swapped"));
         assert!(f.detail.starts_with("Swap is 8.59\u{a0}GB in compressed memory, and the computer has 66.83\u{a0}GB of memory."), "{}", f.detail);
         assert!(f.detail.contains("Empty, it takes about 230.4\u{a0}MB for the kernel's own tables"), "{}", f.detail);
@@ -7991,6 +8341,34 @@ mod tests {
     }
 
     #[test]
+    fn the_bbr_service_note_distinguishes_a_missing_installer_in_german() {
+        crate::test_language::in_language("de", || {
+            let (fs, roots) = machine("tcp-language");
+            let path = fs.join(TCP_CONGESTION_PATH);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, b"bbr\n").unwrap();
+            let roots = Roots { kernels_bbr: Some(3), bin: fs.join("test-bin"), ..roots };
+            std::fs::create_dir_all(&roots.bin).unwrap();
+            for installer in [false, true] {
+                if installer {
+                    std::fs::write(roots.bin.join(BBR3_PROGRAM), b"fixture").unwrap();
+                }
+                let mut report = Report::default();
+                tcp_bbr3(&roots, &mut report);
+                let advice = report.find("tcp-bbr3:service").unwrap();
+                assert_eq!(advice.fix.is_some(), installer);
+                assert!(advice.detail.starts_with("New connections use BBRv3 (bbr)"));
+                let english = serde_json::to_value(&report).unwrap();
+                let de = crate::app::shown(&report, "de");
+                assert!(de.contains("TCP verwendet BBRv3 nur bis zum nächsten Start") && de.contains("(bbr)"), "{de}");
+                assert_eq!(de.contains("Bei jedem Start beibehalten"), installer, "{de}");
+                assert_eq!(de.contains("olo-bbr3 fehlt"), !installer, "{de}");
+                assert_eq!(serde_json::to_value(&report).unwrap(), english);
+            }
+        });
+    }
+
+    #[test]
     fn the_window_translates_the_phone_path_but_keeps_the_service_error() {
         crate::test_language::in_language("de", || {
             let (fs, mut roots) = machine("phone-words");
@@ -8059,6 +8437,29 @@ mod tests {
     }
 
     #[test]
+    fn processor_turns_keep_their_values_when_the_window_language_changes() {
+        crate::test_language::in_language("de", || {
+            let (fs, roots) = machine("processor-turns-language");
+            let online = fs.join("sys/devices/system/cpu/online");
+            std::fs::create_dir_all(online.parent().unwrap()).unwrap();
+            std::fs::write(online, b"0-15\n").unwrap();
+            let mut report = Report::default();
+            kernel_settings(&roots, &mut report);
+            let advice = report.find("kernel:short-turns").unwrap();
+            assert!(advice.detail.starts_with("A busy program keeps a processor for 2.8 ms here"));
+            assert_eq!(advice.fix.as_ref().unwrap().label, "Keep Turns Short");
+            let english = serde_json::to_value(&report).unwrap();
+            let de = crate::app::shown(&report, "de");
+            for text in ["2,8 ms", "0,7 ms", "Zeitscheiben verkürzen"] {
+                assert!(de.contains(text), "missing {text} in {de}");
+            }
+            let ru = crate::app::shown(&report, "ru");
+            assert!(ru.contains("2,8 мс") && ru.contains("0,7 мс"), "{ru}");
+            assert_eq!(serde_json::to_value(&report).unwrap(), english);
+        });
+    }
+
+    #[test]
     fn the_window_explains_language_and_file_limits_without_translating_the_report() {
         crate::test_language::in_language("de", || {
             let (fs, mut roots) = machine("language-and-limits");
@@ -8082,6 +8483,30 @@ mod tests {
                 assert!(ja.contains(text), "missing {text} in {ja}");
             }
             assert_eq!(serde_json::to_value(&r).unwrap(), report);
+        });
+    }
+
+    #[test]
+    fn nvme_advice_keeps_the_drive_name_and_the_english_report() {
+        crate::test_language::in_language("de", || {
+            let (fs, roots) = machine("nvme-language");
+            let disk = fs.join("sys/block/nvme7n2");
+            std::fs::create_dir_all(disk.join("queue")).unwrap();
+            std::fs::write(disk.join("size"), b"1000000\n").unwrap();
+            std::fs::write(disk.join("queue/scheduler"), b"[none] mq-deadline kyber\n").unwrap();
+            let mut report = Report::default();
+            kernel_settings(&roots, &mut report);
+            let finding = report.find("kernel:nvme-scheduler").unwrap();
+            assert!(finding.detail.starts_with("Linux runs NVMe drives (nvme7n2)"));
+            assert_eq!(finding.fix.as_ref().unwrap().label, "Use Kyber");
+            let english = serde_json::to_value(&report).unwrap();
+            let de = crate::app::shown(&report, "de");
+            for text in ["NVMe-Laufwerke verwenden keinen E/A-Scheduler", "nvme7n2", "Kyber verwenden", "udev-Regel"] {
+                assert!(de.contains(text), "missing {text} in {de}");
+            }
+            let ja = crate::app::shown(&report, "ja");
+            assert!(ja.contains("Kyber を使う") && ja.contains("nvme7n2") && ja.contains("udev ルール"), "{ja}");
+            assert_eq!(serde_json::to_value(&report).unwrap(), english);
         });
     }
 
@@ -8136,6 +8561,31 @@ mod tests {
                 assert!(ja.contains(&words::menu_path(path)), "{id} in {ja}");
             }
         });
+    }
+
+    #[test]
+    fn arch_offers_rtkit_only_when_the_package_is_available_and_missing() {
+        let (fs, mut roots) = machine("arch-rtkit");
+        std::fs::create_dir_all(fs.join("etc")).unwrap();
+        std::fs::write(fs.join("etc/os-release"), "ID=cachyos\nID_LIKE=arch\n").unwrap();
+        roots.units = Box::new(|_| Ok(UnitState::default()));
+        assert!(scan(&roots).find("rtkit").unwrap().fix.is_none());
+        for installed in [true, false] {
+            roots.packages = Box::new(move |names| Some(names.iter().filter(|n| **n == "rtkit").map(|n| (n.to_string(), installed)).collect()));
+            let mut report = scan(&roots);
+            fixes_this_system_makes(&mut report, &fs);
+            let fix = report.action("rtkit");
+            if installed {
+                assert!(fix.is_none());
+            } else {
+                let fix = fix.expect("the repository has rtkit");
+                assert!(fix.root);
+                let unit = |action| Step::Unit { name: "rtkit-daemon.service".into(), action };
+                assert_eq!(fix.steps, [Step::InstallPackages { names: vec!["rtkit".into()] }, unit(UnitAction::Reload), unit(UnitAction::Start)]);
+            }
+        }
+        std::fs::write(fs.join("etc/os-release"), "ID=debian\n").unwrap();
+        assert!(scan(&roots).action("rtkit").is_none());
     }
 
     /// What Olo needs to run, missing: said with the packages, the fix
@@ -8269,6 +8719,38 @@ mod tests {
         }
     }
 
+    #[test]
+    fn program_advice_keeps_names_port_and_process_ids() {
+        crate::test_language::in_language("de", || {
+            let (fs, mut roots) = machine("program-language");
+            roots.pool_port = 32021;
+            let write = |p: &str, value: &str| {
+                let path = fs.join(p);
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(path, value).unwrap();
+            };
+            write("proc/900/cmdline", "Sam's-runner\0");
+            write("proc/41015/cmdline", "olo-pool\0--service\0");
+            write("proc/41015/environ", "OLO_POOL_PORT=32021\0");
+            write("proc/41016/cmdline", "Lee's-listener\0");
+            write("proc/net/tcp", &format!("header\n0: 0100007F:{:04X} 00000000:0000 0A 0:0 0:0 0 1000 0 555\n", roots.pool_port));
+            std::fs::create_dir_all(fs.join("proc/41016/fd")).unwrap();
+            std::os::unix::fs::symlink("socket:[555]", fs.join("proc/41016/fd/3")).unwrap();
+            let mut report = Report::default();
+            let procs = processes(&roots.fs);
+            stale(&roots, &procs, &mut report);
+            token_pool(&roots, &procs, &mut report);
+            assert!(report.find("token-pool:port").unwrap().fix.is_none());
+            assert!(report.find("stale").unwrap().title.ends_with("still running an older version"));
+            let english = serde_json::to_value(&report).unwrap();
+            let de = crate::app::shown(&report, "de");
+            for text in ["ältere Version", "Sam's-runner (900)", "Lee's-listener", "41016", "32021", "Aktivitätsanzeige"] {
+                assert!(de.contains(text), "missing {text} in {de}");
+            }
+            assert_eq!(serde_json::to_value(&report).unwrap(), english);
+        });
+    }
+
     /// Token Manager running twice (Ben, 2026-11-09): the copy serving holds
     /// the gateway's listening socket, the session's beside it doesn't, and
     /// is quit; the keeper, the command line's own and a launch on its way
@@ -8341,6 +8823,11 @@ mod tests {
         w("proc/951/environ", "OLO_POOL_PORT=27891\0");
         assert!(scan(&roots).find("token-pool:no-gateway").is_none());
         std::fs::remove_file(fs.join("proc/951/environ")).unwrap();
+        // A link under the service's PID does not mean an upgrade waits.
+        w("run/user/1000/other", "");
+        link("../other", "run/user/1000/olo-upgrade-waits/951");
+        assert!(scan(&roots).find("token-pool:no-gateway").is_some(), "a linked marker hid the missing gateway");
+        std::fs::remove_file(fs.join("run/user/1000/olo-upgrade-waits/951")).unwrap();
         // A marker older than the process (another's, its pid again)
         // doesn't make it one finishing.
         w("run/user/1000/olo-upgrade-waits/951", "");
@@ -8645,6 +9132,75 @@ mod tests {
         assert!(fine.detail.contains("a second login keyring merged in") && fine.detail.contains("2 secrets kept twice"), "{}", fine.detail);
     }
 
+    fn two_thunderbolt5_controllers() -> (Scratch, Roots) {
+        let (fs, roots) = machine("tb5-pair");
+        for (slot, hubs) in [("0000:a9:00.0", [5, 6]), ("0000:b9:00.0", [7, 8])] {
+            let controller = fs.join("sys/bus/pci/devices").join(slot);
+            std::fs::create_dir_all(controller.join("power")).unwrap();
+            for (file, value) in [("vendor", "0x8086"), ("device", "0x5782"), ("class", "0x0c0330"), ("power/control", "on")] {
+                std::fs::write(controller.join(file), value).unwrap();
+            }
+            for hub in hubs {
+                let power = controller.join(format!("usb{hub}/power"));
+                std::fs::create_dir_all(&power).unwrap();
+                std::fs::write(power.join("control"), "on").unwrap();
+            }
+        }
+        let rule = fs.join(THUNDERBOLT_USB_RULE_PATH);
+        std::fs::create_dir_all(rule.parent().unwrap()).unwrap();
+        std::fs::write(rule, THUNDERBOLT_USB_RULE).unwrap();
+        (fs, roots)
+    }
+
+    #[test]
+    fn thunderbolt5_usb2_checks_every_controller_the_rule_covers() {
+        let (fs, roots) = two_thunderbolt5_controllers();
+        let second = fs.join("sys/bus/pci/devices/0000:b9:00.0/usb7/power/control");
+        let inspect = || {
+            let mut report = Report::default();
+            thunderbolt_usb2(&roots, &pci_devices(&roots.fs), &mut report);
+            report
+        };
+        let writes = |fix: &Fix, value: &str| {
+            fix.steps
+                .iter()
+                .filter_map(|step| match step {
+                    Step::WriteSysfs { path, value: v } if v == value => Some(path.clone()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let all = ["0000:a9:00.0", "0000:a9:00.0/usb5", "0000:a9:00.0/usb6", "0000:b9:00.0", "0000:b9:00.0/usb7", "0000:b9:00.0/usb8"]
+            .map(|name| PathBuf::from("/sys/bus/pci/devices").join(name).join("power/control"));
+        std::fs::write(&second, "auto").unwrap();
+        let report = inspect();
+        assert!(report.fine.is_empty(), "the second controller's USB 2 hub can still sleep");
+        assert_eq!(report.findings.len(), 1);
+        let fix = report.action("usb2:thunderbolt5:0000:a9:00.0").expect("one action for the shared rule");
+        assert_eq!(writes(fix, "on"), all);
+        std::fs::write(&second, "on").unwrap();
+        let report = inspect();
+        assert_eq!((report.fine.len(), report.undo.len()), (1, 1));
+        let undo = report.action("usb2:thunderbolt5:0000:a9:00.0:undo").unwrap();
+        assert_eq!(writes(undo, "auto"), all);
+        assert_eq!(undo.steps.iter().filter(|s| matches!(s, Step::RemoveFile { .. })).count(), 1);
+    }
+
+    #[test]
+    fn thunderbolt5_usb2_never_confirms_an_incomplete_hub_scan() {
+        let (fs, roots) = two_thunderbolt5_controllers();
+        let pcis = pci_devices(&roots.fs);
+        let second = fs.join("sys/bus/pci/devices/0000:b9:00.0");
+        // The controller disappeared after the PCI scan and before
+        // Doctor could list its hubs. No permissions or delays required.
+        std::fs::rename(second, fs.join("unplugged")).unwrap();
+        let mut report = Report::default();
+        thunderbolt_usb2(&roots, &pcis, &mut report);
+        assert!(report.fine.is_empty(), "Doctor reported success without checking every root hub");
+        assert!(report.undo.is_empty());
+        assert!(report.findings.iter().all(|f| f.fix.is_none()));
+    }
+
     /// Barlow Ridge's USB controller found: said, with a fix keeping it and
     /// its root hubs awake; once awake, fine.
     #[test]
@@ -8686,8 +9242,15 @@ mod tests {
         let r = scan(&roots);
         let f = r.find("usb2:thunderbolt5:0000:a9:00.0").expect("awake only until the next start");
         assert!(matches!(&f.fix.as_ref().unwrap().steps[0], Step::WriteFile { content, .. } if content == THUNDERBOLT_USB_RULE));
-        // With the rule: as it should be, and a way back.
+        // An installed rule doesn't prove that both root hubs stayed awake.
         w("etc/udev/rules.d/75-olo-thunderbolt-usb.rules", THUNDERBOLT_USB_RULE);
+        w(&format!("{dev}/usb5/power/control"), "auto\n");
+        w(&format!("{dev}/usb6/power/control"), "on\n");
+        let r = scan(&roots);
+        let f = r.find("usb2:thunderbolt5:0000:a9:00.0").expect("the USB 2 root hub can still sleep");
+        assert!(f.fix.as_ref().unwrap().steps.iter().any(|s| matches!(s, Step::WriteSysfs { path, value } if path.ends_with("usb5/power/control") && value == "on")));
+        assert!(!r.fine.iter().any(|f| f.title == "The Thunderbolt 5 ports' USB is kept awake"));
+        w(&format!("{dev}/usb5/power/control"), "on\n");
         let r = scan(&roots);
         assert!(r.find("usb2:thunderbolt5:0000:a9:00.0").is_none());
         assert!(r.fine.iter().any(|f| f.title == "The Thunderbolt 5 ports' USB is kept awake"));
@@ -8713,6 +9276,35 @@ mod tests {
         r.move_ignored(&id, false);
         assert_eq!((r.problems(), r.fixable().count(), r.findings.len()), before);
         assert!(r.ignored.is_empty());
+    }
+
+    #[test]
+    fn login_screen_advice_keeps_paths_and_the_current_display_manager() {
+        crate::test_language::in_language("de", || {
+            let (fs, mut roots) = machine("login-language");
+            roots.bin = fs.join("Sam's Office/bin");
+            std::fs::create_dir_all(&roots.bin).unwrap();
+            for name in ["olo-login", "olo-greeter", "olo-session"] {
+                std::fs::write(roots.bin.join(name), "program").unwrap();
+            }
+            let system = fs.join("etc/systemd/system");
+            let link = system.join("display-manager.service");
+            std::fs::create_dir_all(&system).unwrap();
+            for (which, text) in [("gdm.service", "Olo-Anmeldebildschirm verwenden"), ("olo-login.service", "Anmeldebildschirm reparieren")] {
+                std::fs::write(system.join(which), "[Unit]\n").unwrap();
+                std::os::unix::fs::symlink(system.join(which), &link).unwrap();
+                let mut report = Report::default();
+                login_entry(&roots, &mut report);
+                own_login_screen(&roots, &mut report);
+                let original = serde_json::to_value(&report).unwrap();
+                let de = crate::app::shown(&report, "de");
+                for word in [text, "Eintrag schreiben", "Sam's Office/bin/olo-session", if which == "gdm.service" { "GDM" } else { "/etc/pam.d/olo-login" }] {
+                    assert!(de.contains(word), "missing {word} in {de}");
+                }
+                assert_eq!(serde_json::to_value(&report).unwrap(), original);
+                std::fs::remove_file(&link).unwrap();
+            }
+        });
     }
 
     /// Olo's login screen offered over GDM; in use and current, fine with
@@ -8812,6 +9404,33 @@ mod tests {
         let f = r.find("login:own-older").expect("its update offered");
         assert!(f.detail.contains("olo-greeter") && !f.detail.contains("olo-session"), "{}", f.detail);
         assert_eq!(f.fix.as_ref().unwrap().label, "Update the Login Screen");
+    }
+
+    #[test]
+    fn the_fan_profile_and_driver_advice_use_the_window_language() {
+        crate::test_language::in_language("de", || {
+            let (fs, roots) = machine("fan-language");
+            let paths = olo_system::fans::Places::under(&fs);
+            let write = |path: PathBuf, value: &str| {
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(path, value).unwrap();
+            };
+            write(paths.fan(), "status:\t\tenabled\nspeed:\t\t2880\nlevel:\t\tauto\n");
+            write(paths.fan_control(), "N\n");
+            write(roots.bin.join(crate::fans::PROGRAM), "fan fixture");
+            write(paths.program(), "fan fixture");
+            write(paths.unit(), crate::fans::UNIT);
+            write(paths.profile(), "cool\n");
+            let mut report = Report::default();
+            fan_profile(&roots, &mut report);
+            assert_eq!(report.find("fans:driver").unwrap().fix.as_ref().unwrap().label, "Repair the Fan Profile");
+            let english = serde_json::to_value(&report).unwrap();
+            let de = crate::app::shown(&report, "de");
+            for text in ["Lüfterprofil reparieren", "Kühl", "thinkpad_acpi", "/etc/modprobe.d/olo-fans.conf"] {
+                assert!(de.contains(text), "missing {text} in {de}");
+            }
+            assert_eq!(serde_json::to_value(&report).unwrap(), english);
+        });
     }
 
     /// Cool, chosen: in force and said so; and each way it isn't, with
@@ -8971,6 +9590,44 @@ WantedBy=multi-user.target
     }
 
     #[test]
+    fn the_disk_advice_keeps_local_limits_and_an_english_report() {
+        crate::test_language::in_language("de", || {
+            let (fs, roots) = machine("disk-limits-language");
+            let write = |name: &str, contents: &str| {
+                let path = fs.join(name);
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(path, contents).unwrap();
+            };
+            write("proc/meminfo", "MemTotal: 16777216 kB\n");
+            for (name, value) in [("dirty_bytes", "0"), ("dirty_background_bytes", "0"), ("dirty_ratio", "20"), ("dirty_background_ratio", "10")] {
+                write(&format!("proc/sys/vm/{name}"), value);
+            }
+            write("sys/block/sdb/removable", "1");
+            write("sys/block/sdb/size", "60000");
+            write("sys/block/sdb/bdi/strict_limit", "0");
+            for attached in [true, false] {
+                if !attached {
+                    write("sys/block/sdb/size", "0");
+                }
+                let mut report = Report::default();
+                kernel_settings(&roots, &mut report);
+                let slow = report.find("kernel:slow-disks").unwrap();
+                assert_eq!(slow.detail.contains("limits those here now"), attached);
+                assert!(report.find("kernel:dirty-writeback").unwrap().detail.contains("3.2 GB"));
+                let english = serde_json::to_value(&report).unwrap();
+                let de = crate::app::shown(&report, "de");
+                for text in ["Schreibpuffer begrenzen", "Wechseldatenträger begrenzen", "16 MB", "3,2 GB", "256 MB", "1 GB"] {
+                    assert!(de.contains(text), "missing {text} in {de}");
+                }
+                assert_eq!(de.contains("bereits angeschlossene"), attached, "{de}");
+                let fr = crate::app::shown(&report, "fr");
+                assert!(fr.contains("16 Mo") && fr.contains("3,2 Go"), "{fr}");
+                assert_eq!(serde_json::to_value(&report).unwrap(), english);
+            }
+        });
+    }
+
+    #[test]
     fn the_window_explains_both_the_login_handover_and_the_next_start() {
         crate::test_language::in_language("de", || {
             let (fs, roots) = machine("login-words");
@@ -9004,6 +9661,36 @@ WantedBy=multi-user.target
             let mut other = Report::default();
             login_screen_handed_over(&roots, &mut other);
             assert!(crate::app::shown(&other, "ja").contains("sam (E42)"));
+        });
+    }
+
+    #[test]
+    fn the_preemption_advice_says_when_the_kernel_can_switch() {
+        crate::test_language::in_language("de", || {
+            let (fs, roots) = machine("preemption-language");
+            let write = |name: &str, contents: &str| {
+                let path = fs.join(name);
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(path, contents).unwrap();
+            };
+            write("proc/sys/kernel/osrelease", "7.2.15\n");
+            write("lib/modules/7.2.15/config", "CONFIG_PREEMPT_LAZY=y\nCONFIG_PREEMPT_DYNAMIC=y\n");
+            write("proc/cmdline", "ro quiet\n");
+            write("etc/kernel/cmdline", "ro quiet\n");
+            for (lock, when) in [("[none] integrity", "sofort"), ("none [integrity]", "erst beim nächsten Start")] {
+                write("sys/kernel/security/lockdown", lock);
+                let mut report = Report::default();
+                kernel_settings(&roots, &mut report);
+                let finding = report.find("kernel:preemption").unwrap();
+                assert!(finding.detail.starts_with("Linux here preempts lazily (lazy)"));
+                assert_eq!(finding.fix.as_ref().unwrap().label, "Preempt at Once");
+                let english = serde_json::to_value(&report).unwrap();
+                let de = crate::app::shown(&report, "de");
+                for text in ["Volle Präemption aktivieren", "lazy", "preempt=full", when] {
+                    assert!(de.contains(text), "missing {text} in {de}");
+                }
+                assert_eq!(serde_json::to_value(&report).unwrap(), english);
+            }
         });
     }
 
@@ -9676,6 +10363,32 @@ WantedBy=multi-user.target
         let _ = std::fs::remove_dir_all(&fs);
     }
 
+    #[test]
+    fn the_keyring_advice_shows_the_current_security_tab_and_the_original_error() {
+        crate::test_language::in_language("de", || {
+            let (fs, roots) = machine("keyring-language");
+            let status = fs.join(format!("run/user/{}/olo-secrets.json", roots.uid));
+            std::fs::create_dir_all(status.parent().unwrap()).unwrap();
+            std::fs::write(&status, br#"{"locked":true,"error":"Sam's service (EIO)"}"#).unwrap();
+            let mut report = Report::default();
+            login_keyring(&roots, &mut report);
+            let english = serde_json::to_value(&report).unwrap();
+            let de = crate::app::shown(&report, "de").replace('\u{a0}', " ");
+            for text in ["Sam's service (EIO)", "Sicherheit", "Codes und Geheimnisse", "App-Geheimnisse", "Entsperren"] {
+                assert!(de.contains(text), "missing {text} in {de}");
+            }
+            assert_eq!(serde_json::to_value(&report).unwrap(), english);
+            std::fs::write(&status, br#"{"serving":true,"collections":[{"id":"login"},{"id":"Login"}]}"#).unwrap();
+            let mut report = Report::default();
+            login_keyring(&roots, &mut report);
+            secrets_store(&roots, &[], &mut report);
+            let de = crate::app::shown(&report, "de");
+            for text in ["Bei der Anmeldung bleibt der Schlüsselbund gesperrt", "Zwei Schlüsselbunde für die Anmeldung", "olo-secrets", "gh"] {
+                assert!(de.contains(text), "missing {text} in {de}");
+            }
+        });
+    }
+
     /// Olo's keyring: locked said (with how to unlock), open but not sealed
     /// by the login password advised, sealed fine; nothing of GNOME's
     /// offered.
@@ -9702,6 +10415,45 @@ WantedBy=multi-user.target
         login_keyring(&roots, &mut r);
         assert!(r.findings.is_empty());
         assert_eq!(r.fine[0].title, "Olo's keyring opens when you log in");
+    }
+
+    #[test]
+    fn device_advice_keeps_device_names_paths_and_boot_options() {
+        crate::test_language::in_language("de", || {
+            let (fs, roots) = machine("device-language");
+            let write = |name: &str, data: &[u8]| {
+                let path = fs.join(name);
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(path, data).unwrap();
+            };
+            write("sys/bus/iio/devices/iio:device3/name", b"prox\n");
+            write("sys/class/hidraw/hidraw7/device/report_descriptor", &[0x06, 0xD0, 0xF1, 0x09, 0x01, 0xA1, 0x01]);
+            write("sys/class/hidraw/hidraw7/device/uevent", b"HID_NAME=Sam's Key\n");
+            let oled = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../crates/system/tests/edid/thinkpad-p1-gen9-oled.bin")).unwrap();
+            write("sys/class/drm/card0-eDP-1/status", b"connected\n");
+            write("sys/class/drm/card0-eDP-1/edid", &oled);
+            std::fs::create_dir_all(fs.join("sys/class/drm/card0/device")).unwrap();
+            std::os::unix::fs::symlink(fs.join("sys/bus/pci/drivers/xe"), fs.join("sys/class/drm/card0/device/driver")).unwrap();
+            let mut report = Report::default();
+            presence_rule(&roots, &mut report);
+            security_keys(&roots, &mut report);
+            panel_hdr(&roots, &mut report);
+            let english = serde_json::to_value(&report).unwrap();
+            let de = crate::app::shown(&report, "de");
+            for text in [
+                "Anwesenheitssensor",
+                "73-olo-presence.rules",
+                "Sicherheitsschlüssel",
+                "Sam's Key",
+                "74-olo-security-keys.rules",
+                "HDR beim Start aktivieren",
+                "xe.enable_dpcd_backlight=3",
+                "/boot/loader/entries",
+            ] {
+                assert!(de.contains(text), "missing {text} in {de}");
+            }
+            assert_eq!(serde_json::to_value(&report).unwrap(), english);
+        });
     }
 
     #[test]
@@ -9733,6 +10485,27 @@ WantedBy=multi-user.target
         panel_hdr(&roots, &mut r);
         assert!(r.findings.is_empty());
         assert_eq!(r.fine[0].title, "The built-in display's HDR is the kernel's to switch");
+    }
+
+    #[test]
+    fn the_thunderbolt_advice_keeps_the_dock_name_and_explains_later_connections() {
+        crate::test_language::in_language("de", || {
+            let (fs, roots) = two_thunderbolt5_controllers();
+            let dock = fs.join("sys/bus/thunderbolt/devices/0-1");
+            std::fs::create_dir_all(&dock).unwrap();
+            std::fs::write(dock.join("authorized"), "0").unwrap();
+            std::fs::write(dock.join("device_name"), "Sam's Dock").unwrap();
+            std::fs::write(fs.join("sys/bus/pci/devices/0000:b9:00.0/usb7/power/control"), "auto").unwrap();
+            let mut report = Report::default();
+            thunderbolt(&roots, &mut report);
+            thunderbolt_usb2(&roots, &pci_devices(&roots.fs), &mut report);
+            let english = serde_json::to_value(&report).unwrap();
+            let de = crate::app::shown(&report, "de");
+            for text in ["Sam's Dock", "nur Geräte", "beim nächsten Anschließen", "Zulassen", "USB 2", "Thunderbolt 5", "wach"] {
+                assert!(de.contains(text), "missing {text} in {de}");
+            }
+            assert_eq!(serde_json::to_value(&report).unwrap(), english);
+        });
     }
 
     #[test]
@@ -10067,7 +10840,7 @@ WantedBy=multi-user.target
         let said = |roots: &Roots| scan(roots).find("tcp-bbr3").map(|f| f.fix.as_ref().unwrap().steps.iter().map(Step::describe).collect::<Vec<_>>());
         let install = [
             "Installing /usr/local/libexec/olo/olo-bbr3",
-            "Labelling /usr/local/libexec/olo/olo-bbr3 for SELinux",
+            "Labeling /usr/local/libexec/olo/olo-bbr3 for SELinux",
             "Writing /etc/systemd/system/olo-bbr3.service",
             "Reloading systemd for olo-bbr3.service",
             "Enabling olo-bbr3.service",
@@ -10076,22 +10849,22 @@ WantedBy=multi-user.target
         // Nothing to build with: installed first.
         let f = scan(&roots).find("tcp-bbr3").unwrap().clone();
         assert_eq!((f.severity, f.fix.as_ref().unwrap().label.as_str(), f.fix.as_ref().unwrap().root), (Severity::Suggestion, "Use BBRv3", true));
-        assert!(f.detail.starts_with("New TCP connections here use CUBIC, Linux's default") && f.detail.ends_with("the compiler, make) is installed first."), "{}", f.detail);
+        assert!(f.detail.contains("CUBIC is the Linux default") && f.detail.ends_with("kernel headers, compiler and make."), "{}", f.detail);
         assert_eq!(said(&roots).unwrap(), [&["Installing kernel-devel-matched, gcc, make"][..], &install[..]].concat());
         // The kernel's headers, make and the compiler there: the service alone.
         w("lib/modules/7.2.15-300.fc45.x86_64/build/Makefile", "");
         w("usr/bin/make", "");
         w("usr/bin/gcc", "");
         assert_eq!(said(&roots).unwrap(), install);
-        assert!(scan(&roots).find("tcp-bbr3").unwrap().detail.ends_with("has new connections use it."));
+        assert!(!scan(&roots).find("tcp-bbr3").unwrap().detail.contains("kernel headers"));
         // The kernel's BBRv1 in use: said for what it is.
         w("proc/sys/net/ipv4/tcp_congestion_control", "bbr\n");
         let roots = Roots { kernels_bbr: Some(1), ..roots };
-        assert!(scan(&roots).find("tcp-bbr3").unwrap().detail.starts_with("New TCP connections here use the kernel's bbr, which is BBRv1"));
+        assert!(scan(&roots).find("tcp-bbr3").unwrap().detail.contains("BBRv1 retransmitted 0.6%"));
         // Its service tried and couldn't: why is said, and the fix stays.
         w("run/olo-bbr3/status", "failed: the kernel's build failed: no rule\n");
         let f = scan(&roots).find("tcp-bbr3").unwrap().clone();
-        assert!(f.detail.ends_with("At its last try it couldn't: the kernel's build failed: no rule.") && f.fix.is_some(), "{}", f.detail);
+        assert!(f.detail.ends_with("the kernel's build failed: no rule") && f.fix.is_some(), "{}", f.detail);
         // In use, its service this build's, enabled and run: fine.
         w("run/olo-bbr3/status", "bbr3\n");
         w("proc/sys/net/ipv4/tcp_congestion_control", "bbr3\n");
@@ -10103,6 +10876,14 @@ WantedBy=multi-user.target
         let r = scan(&roots);
         assert!(r.find("tcp-bbr3").is_none() && r.find("tcp-bbr3:service").is_none(), "{:?}", r.find("tcp-bbr3").or(r.find("tcp-bbr3:service")).map(|f| f.detail.clone()));
         assert!(r.fine.iter().any(|f| f.title == "TCP sends with BBRv3" && f.detail.ends_with("built for this kernel and loaded at every start.")));
+        // The service was refreshed while the previous module was still in use.
+        w("sys/module/tcp_bbr3/srcversion", "ABCDEFABCDEFABCDEFABCDEF\n");
+        w("lib/modules/7.2.15-300.fc45.x86_64/extra/olo/tcp_bbr3.ko", "\0srcversion=00112233445566778899AABB\0");
+        let pending = scan(&roots);
+        assert!(pending.find("tcp-bbr3:restart").is_some_and(|f| f.fix.is_none()));
+        assert!(!pending.fine.iter().any(|f| f.title == "TCP sends with BBRv3"));
+        w("sys/module/tcp_bbr3/srcversion", "00112233445566778899aabb\n");
+        assert!(scan(&roots).find("tcp-bbr3:restart").is_none());
         // A kernel an update brought, of a series the module hasn't been
         // checked on: built and in use all the same, and said.
         w("proc/sys/kernel/osrelease", "7.9.1-200.fc46.x86_64\n");
@@ -10114,12 +10895,13 @@ WantedBy=multi-user.target
         // An older build's program there: brought up to date.
         w("usr/local/libexec/olo/olo-bbr3", "an older service");
         let f = scan(&roots).find("tcp-bbr3:service").unwrap().clone();
-        assert_eq!((f.severity, f.fix.as_ref().unwrap().label.as_str()), (Severity::Advice, "Keep It at Every Start"));
+        assert_eq!((f.severity, f.fix.as_ref().unwrap().label.as_str()), (Severity::Advice, "Update It"));
+        assert!(f.detail.contains("256 bytes") && f.detail.contains("restart"));
         assert_eq!(
             f.fix.as_ref().unwrap().steps.iter().map(Step::describe).collect::<Vec<_>>(),
             [
                 "Installing /usr/local/libexec/olo/olo-bbr3",
-                "Labelling /usr/local/libexec/olo/olo-bbr3 for SELinux",
+                "Labeling /usr/local/libexec/olo/olo-bbr3 for SELinux",
                 "Reloading systemd for olo-bbr3.service",
                 "Enabling olo-bbr3.service",
                 "Restarting olo-bbr3.service"
@@ -10135,7 +10917,7 @@ WantedBy=multi-user.target
         std::fs::remove_file(fs.join("usr/bin/gcc")).unwrap();
         let roots = Roots { kernels_bbr: Some(3), ..roots };
         let f = scan(&roots).find("tcp-bbr3").unwrap().clone();
-        assert!(f.detail.ends_with("This kernel has it as its own bbr; the fix has new connections use it, now and at every start."), "{}", f.detail);
+        assert!(f.detail.contains("This kernel supplies BBRv3 as bbr."), "{}", f.detail);
         assert_eq!(said(&roots).unwrap(), ["Restarting olo-bbr3.service"]);
         w("proc/sys/net/ipv4/tcp_congestion_control", "bbr\n");
         let r = scan(&roots);
@@ -10152,7 +10934,7 @@ WantedBy=multi-user.target
         // signed, with nothing to build and nothing installed to build with.
         w("lib/modules/7.2.15-300.fc45.x86_64/kernel/net/ipv4/tcp_bbr3.ko.zst", "");
         let f = scan(&roots).find("tcp-bbr3").unwrap().clone();
-        assert!(f.detail.ends_with("This kernel comes with it as a module of its own (tcp_bbr3); the fix has new connections use it, now and at every start."), "{}", f.detail);
+        assert!(f.detail.contains("This kernel supplies BBRv3 as tcp_bbr3."), "{}", f.detail);
         assert_eq!(said(&roots).unwrap(), ["Restarting olo-bbr3.service"]);
         // In use: said as the kernel's module, not as one Olo built.
         w("proc/sys/net/ipv4/tcp_congestion_control", "bbr3\n");
@@ -10214,7 +10996,7 @@ WantedBy=multi-user.target
         let said = |roots: &Roots| look(roots, true).find("graphics-pages").map(|f| f.fix.as_ref().unwrap().steps.iter().map(Step::describe).collect::<Vec<_>>());
         let install = [
             "Installing /usr/local/libexec/olo/olo-gpu-pages",
-            "Labelling /usr/local/libexec/olo/olo-gpu-pages for SELinux",
+            "Labeling /usr/local/libexec/olo/olo-gpu-pages for SELinux",
             "Writing /etc/systemd/system/olo-gpu-pages.service",
             "Reloading systemd for olo-gpu-pages.service",
             "Enabling olo-gpu-pages.service",
@@ -10341,7 +11123,7 @@ WantedBy=multi-user.target
         let said = |roots: &Roots| scan(roots).find("graphics-swap").map(|f| f.fix.as_ref().unwrap().steps.iter().map(Step::describe).collect::<Vec<_>>());
         let install = [
             "Installing /usr/local/libexec/olo/olo-gpu-memory",
-            "Labelling /usr/local/libexec/olo/olo-gpu-memory for SELinux",
+            "Labeling /usr/local/libexec/olo/olo-gpu-memory for SELinux",
             "Writing /etc/systemd/system/olo-gpu-memory.service",
             "Reloading systemd for olo-gpu-memory.service",
             "Enabling olo-gpu-memory.service",

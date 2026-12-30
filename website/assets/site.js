@@ -405,7 +405,7 @@
   var aboutSet = function (look) {
     showSet();
     var r = $('input[name="iconset"]:checked'), name = $("b", r.parentNode).textContent, about = $("#iconset-about");
-    var said = " " + (look === "tokyo-night" ? "Tokyo Night uses Classic's icons, like every colour scheme. " : "") + r.dataset.about;
+    var said = " " + (look === "tokyo-night" ? "Tokyo Night uses Classic's icons, like every color scheme. " : "") + r.dataset.about;
     $("#iconset-icons").setAttribute("aria-label", "Sixteen of Olo's icons, in the " + name + " set");
     // (Unchanged, left alone: it is read out when it changes.)
     if (about.textContent === name + "." + said) return;

@@ -2,7 +2,7 @@
 //! (`olo_protocol::glance`), the same wherever it's shown (Deskbar's row,
 //! a cell beside other widgets, the tray, a preview).
 //!
-//! - [`height`]: how tall it is at a size, from what it has.
+//! - [`height_in`]: how tall it is at a size and a given width.
 //! - [`paint`]: at a size in a row: small, its headline on one line;
 //!   medium or large, the headline (an icon, the value big, the title
 //!   after it, the detail under), a note, then its body: slots across
@@ -48,6 +48,20 @@ fn slots_height(slots: &[Slot]) -> f32 {
     let row = if slots.iter().any(|s| s.icon.is_some()) { SLOTS } else { SLOTS_PLAIN };
     row + if slots.iter().any(|s| s.level.is_some()) { LEVELS } else { 0.0 }
 }
+
+/// Keep a count directly above its bar. Share the hours evenly between
+/// rows so the last row doesn't leave a single bar across the widget.
+fn slot_rows(slots: &[Slot], width: f32) -> std::slice::Chunks<'_, Slot> {
+    if slots.is_empty() || slots.iter().any(|s| s.icon.is_some()) {
+        return slots.chunks(slots.len().max(1));
+    }
+    let font = style::ui_font(FontWeight::NORMAL);
+    let widest = slots.iter().map(|s| style::text_width_app(&s.value, style::SMALL_SIZE, &font)).fold(10.0, f32::max);
+    // Two points between counts. Limit the extra height on short screens.
+    let (across, _) = olo_kit_base::masonry::columns(width, widest + 2.0, 0.0);
+    let rows = slots.len().div_ceil(across).min(4);
+    slots.chunks(slots.len().div_ceil(rows))
+}
 /// A span's row.
 const SPAN: f32 = 18.0;
 /// A small glance's one line.
@@ -74,6 +88,18 @@ fn head_of(gl: &Glance, size: Size) -> f32 {
 /// How tall `glance` is drawn at `size` (one not come yet: its headline's).
 pub fn height(glance: Option<&Glance>, size: Size) -> f32 {
     height_for(glance, size, Inbox::default())
+}
+
+/// Height after wrapping hourly counts to the width between text insets.
+pub fn height_in(glance: Option<&Glance>, size: Size, width: f32) -> f32 {
+    let h = height(glance, size);
+    if size != Size::Small
+        && let Some(Body::Slots { slots, .. }) = glance.and_then(|gl| gl.body.as_ref())
+    {
+        h + slot_rows(slots, width).len().saturating_sub(1) as f32 * slots_height(slots)
+    } else {
+        h
+    }
 }
 
 /// [`height`], knowing an inbox's live state (a post-clear receipt keeps
@@ -138,7 +164,18 @@ pub fn paint(g: &mut Painter, r: Bounds<Pixels>, glance: &Glance, size: Size, in
             y += NOTE;
         }
         match &glance.body {
-            Some(Body::Slots { slots, hue }) => paint_slots(g, left, right, y, slots, *hue, size, &p),
+            Some(Body::Slots { slots, hue }) => {
+                let mut rows = slot_rows(slots, right - left);
+                let pitch = slots_height(slots);
+                // A caller that reserved only one row still gets all its bars.
+                if y + pitch * rows.len() as f32 > f32::from(r.bottom() + style::hairline(g)) - PAD {
+                    rows = slots.chunks(slots.len().max(1));
+                }
+                for row in rows {
+                    paint_slots(g, left, right, y, row, *hue, size, &p);
+                    y += pitch;
+                }
+            }
             Some(Body::Spans { spans, min, max }) => paint_spans(g, left, right, y + 2.0, spans, *min, *max, &p),
             Some(Body::Lines { lines }) => paint_lines(g, left, right, y + 2.0, lines, &p),
             Some(Body::Inbox { .. }) | None => {}
@@ -181,9 +218,9 @@ const INBOX_NAV_INK: f32 = 1.5;
 const INBOX_HEAD: f32 = 16.0;
 const INBOX_TITLE: f32 = 19.0;
 const INBOX_TEXT: f32 = 15.0;
-/// (A point over its buttons' 20 and their 3 below: at 1.25× a card's
-/// text came 5.4 points from them, under the least things keep apart.)
-const INBOX_BAR: f32 = 25.0;
+/// Leave room for the second bold title line. At 1.75× the gap above
+/// Next shrank to 5.4 points when the baseline landed on the next pixel.
+const INBOX_BAR: f32 = 27.0;
 /// A button on it.
 const INBOX_BUTTON: (f32, f32) = (22.0, 20.0);
 /// Clear All stands on the card's centre line, its own group (browse |
@@ -323,6 +360,15 @@ fn inbox_mark_place(part: InboxPart, b: Bounds<Pixels>) -> Bounds<Pixels> {
     }
 }
 
+const INBOX_TIP_EDGE: f32 = 4.0;
+
+/// The text and anchor for a button in the Inbox footer.
+pub fn inbox_foot_tip(row: Bounds<Pixels>, button: Bounds<Pixels>, text: String, preview: bool, size: Size) -> (String, Bounds<Pixels>) {
+    let (text, width) = crate::tip::text_in_width(text, f32::from(row.size.width) - 2.0 * INBOX_TIP_EDGE);
+    let anchor = inbox_tip_anchor(row, button, width, preview, size);
+    (text, anchor)
+}
+
 /// The anchor to give an Inbox foot button's tip, `w` points wide, for
 /// the button `b` in row `r` (Deskbar's): the tip opens under it, as wide
 /// as it, the platform's gap below it (`TipPlace::Below`, 4 points). So
@@ -331,12 +377,11 @@ fn inbox_mark_place(part: InboxPart, b: Bounds<Pixels>) -> Bounds<Pixels> {
 /// right end, Clear All's over the desktop and every one against the
 /// card: Opus's look, 2026-11-29.)
 pub fn inbox_tip_anchor(r: Bounds<Pixels>, b: Bounds<Pixels>, w: f32, preview: bool, size: Size) -> Bounds<Pixels> {
-    const EDGE: f32 = 4.0;
     const TIP_GAP: f32 = 4.0;
     const UNDER: f32 = 2.0;
     let peek = if size == Size::Small { 0.0 } else { INBOX_UNDER as f32 * INBOX_PEEK };
     let stack_bottom = f32::from(r.top()) + INBOX_PAD + inbox_card_height(preview, size) + peek;
-    let left = (f32::from(b.center().x) - w / 2.0).max(f32::from(r.left()) + EDGE).min(f32::from(r.right()) - EDGE - w);
+    let left = (f32::from(b.center().x) - w / 2.0).max(f32::from(r.left()) + INBOX_TIP_EDGE).min(f32::from(r.right()) - INBOX_TIP_EDGE - w);
     let bottom = (stack_bottom + UNDER - TIP_GAP).max(f32::from(b.bottom()));
     Bounds::from_corners(point(px(left), b.top()), point(px(left + w), px(bottom)))
 }
@@ -1047,6 +1092,7 @@ fn paint_inbox(g: &mut Painter, r: Bounds<Pixels>, cards: &[olo_protocol::notifi
         let left = f32::from(r.left()) + inset;
         let icon = style::snap_centred(g, point(px(left + INBOX_ICON / 2.0), r.center().y), INBOX_ICON, INBOX_ICON);
         icons::paint_faded(g, icon, "notifications", 0.55);
+        let empty = crate::words::tr("Nothing new");
         let b = style::label_fit(
             g,
             // (Where Deskbar's rows under it start their names: the review
@@ -1054,13 +1100,13 @@ fn paint_inbox(g: &mut Painter, r: Bounds<Pixels>, cards: &[olo_protocol::notifi
             icon.right() + px(8.0),
             r.center().y,
             Align::Left,
-            "Nothing new",
+            empty,
             style::PLAIN_SIZE,
             style::ui_font(FontWeight::NORMAL),
             dim,
             r.right() - px(inset) - icon.right() - px(8.0),
         );
-        said(g, "Nothing new", b);
+        said(g, empty, b);
         return;
     };
     let at = shown.selected.min(cards.len() - 1);
@@ -1093,10 +1139,32 @@ fn paint_inbox(g: &mut Painter, r: Bounds<Pixels>, cards: &[olo_protocol::notifi
     // its stem's middle: its end tells one screenshot from the next, which
     // "screenshot4…" doesn't.)
     let names_file = picture.as_ref().is_some_and(|(pic, ..)| std::path::Path::new(&pic.file).file_name().is_some_and(|n| n.to_string_lossy() == card.title.as_str()));
+    let event = card.title.rsplit_once(" · ").filter(|(source, event)| !source.is_empty() && !event.is_empty());
     let title_fit = |g: &mut Painter, x: Pixels, cy: Pixels, font: Font, room: Pixels| {
         let said: SharedString = card.title.clone().into();
         if names_file {
             style::label_fit_name(g, x, cy, Align::Left, said, style::PLAIN_SIZE, font, ink.text, room)
+        } else if let Some((_, event)) = event
+            && style::text_width(said.clone(), style::PLAIN_SIZE, font.clone()) > room
+        {
+            // Keep the event, or at least its last word, after the shortened
+            // source. A long session name used to hide “Agent finished”.
+            for end in std::iter::once(event).chain(event.rsplit_once(' ').map(|(_, word)| word)) {
+                let tail = format!(" {end}");
+                let left = room - style::text_width(tail.clone(), style::PLAIN_SIZE, font.clone());
+                let Some(prefix) = said.strip_suffix(&tail).filter(|_| left > px(0.0)) else { continue };
+                let head = style::fit(g, prefix.to_owned().into(), style::PLAIN_SIZE, &font, left);
+                if head.as_ref() == "…" {
+                    continue;
+                }
+                let compact = format!("{head}{tail}");
+                if style::text_width(compact.clone(), style::PLAIN_SIZE, font.clone()) <= room {
+                    let at = style::label(g, x, cy, Align::Left, compact, style::PLAIN_SIZE, font, ink.text);
+                    g.note_cut(said, at);
+                    return at;
+                }
+            }
+            style::label_fit_middle(g, x, cy, Align::Left, said, style::PLAIN_SIZE, font, ink.text, room)
         } else {
             style::label_fit(g, x, cy, Align::Left, said, style::PLAIN_SIZE, font, ink.text, room)
         }
@@ -1108,7 +1176,7 @@ fn paint_inbox(g: &mut Painter, r: Bounds<Pixels>, cards: &[olo_protocol::notifi
     let fresh = card.strength(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()));
     let bold = style::ui_font(FontWeight::BOLD);
     let plain = style::ui_font(FontWeight::NORMAL);
-    let who = if card.app.trim().is_empty() { "Notification" } else { card.app.trim() };
+    let who = if card.app.trim().is_empty() { crate::words::tr("Notification") } else { card.app.trim() };
     if size == Size::Small {
         // One line: the dot, the title, Snooze and Dismiss.
         let cy = face.center().y;
@@ -1128,7 +1196,7 @@ fn paint_inbox(g: &mut Painter, r: Bounds<Pixels>, cards: &[olo_protocol::notifi
         let cy = icon.center().y;
         let mut name_right = right;
         if cards.len() > 1 {
-            let count = format!("{} of {}", at + 1, cards.len());
+            let count = crate::tr!("{} of {}", at + 1, cards.len());
             let b = style::label(g, right, cy, Align::Right, count, style::DETAIL_SIZE, plain.clone(), ink.dim);
             name_right = b.left() - px(6.0);
         }
@@ -1148,7 +1216,14 @@ fn paint_inbox(g: &mut Painter, r: Bounds<Pixels>, cards: &[olo_protocol::notifi
         // a file's name is one word, cut in its stem's middle where it is long.)
         let long = lines > 0 && picture.is_none() && style::fit(g, card.title.clone().into(), style::PLAIN_SIZE, &bold, words_right - x).as_ref() != card.title.as_str();
         if long {
-            for (i, line) in inbox_wrap(g, &card.title, 2, f32::from(words_right - x), &bold, style::PLAIN_SIZE).into_iter().enumerate() {
+            let room = words_right - x;
+            let title = match event {
+                Some((source, event)) => {
+                    vec![style::fit(g, format!("{source} ·").into(), style::PLAIN_SIZE, &bold, room), style::fit_middle(g, event.to_owned().into(), style::PLAIN_SIZE, &bold, room)]
+                }
+                None => inbox_wrap(g, &card.title, 2, f32::from(room), &bold, style::PLAIN_SIZE),
+            };
+            for (i, line) in title.into_iter().enumerate() {
                 style::label(g, x, cy + px((INBOX_TITLE / 2.0 - 1.0 + INBOX_TEXT / 2.0) * i as f32), Align::Left, line, style::PLAIN_SIZE, bold.clone(), ink.text);
             }
         } else {
@@ -1244,18 +1319,25 @@ fn paint_head(g: &mut Painter, left: f32, right: f32, top: f32, gl: &Glance, siz
     if !gl.value.is_empty() {
         let b = style::label_fit(g, px(x), px(first), Align::Left, gl.value.clone(), value_size, bold.clone(), ink, px((right - x).max(0.0)));
         said(g, &gl.value, b);
-        after = f32::from(b.right()) + 5.0;
+        after = f32::from(b.right()) + crate::metrics::TIGHT;
     }
     if !gl.title.is_empty() && after < right {
-        // (On the value's baseline, not its middle: smaller words beside
-        // big figures.)
-        let y = first + (value_size - style::PLAIN_SIZE) * 0.36;
-        let b = style::label_fit(g, px(after), px(y), Align::Left, gl.title.clone(), style::PLAIN_SIZE, bold, ink, px(right - after));
+        let baseline = style::baseline_at(g, px(first), value_size);
+        let b = style::label_on_baseline_fit(g, px(after), baseline, Align::Left, gl.title.clone(), style::PLAIN_SIZE, bold, ink, px(right - after));
         said(g, &gl.title, b);
     }
     if !gl.detail.is_empty() {
-        let b = style::label_fit(g, px(x), px(second), Align::Left, gl.detail.clone(), style::SMALL_SIZE, plain, dim, px((right - x).max(0.0)));
-        said(g, &gl.detail, b);
+        let room = px((right - x).max(0.0));
+        // Weather's daily range takes priority over the condition. The tip keeps both.
+        let mut detail = SharedString::from(gl.detail.clone());
+        if matches!(gl.body, Some(Body::Spans { .. }))
+            && let Some((_, range)) = gl.detail.split_once(" · ")
+            && style::text_width(detail.clone(), style::SMALL_SIZE, plain.clone()) > room
+        {
+            detail = SharedString::from(range.to_owned());
+        }
+        let b = style::label_fit(g, px(x), px(second), Align::Left, detail.clone(), style::SMALL_SIZE, plain, dim, room);
+        said(g, &detail, b);
     }
 }
 
@@ -1331,15 +1413,19 @@ fn paint_slots(g: &mut Painter, left: f32, right: f32, top: f32, slots: &[Slot],
     let s = g.scale_factor();
     // Keep every column and its accessible label. On a narrow strip
     // leave space between complete times instead of drawing “10:…”.
+    let gap = crate::metrics::TIGHT / 2.0;
     let mut next_label = left;
+    let height = slots_height(slots);
     for (i, slot) in slots.iter().enumerate() {
         let cx = left + w * (i as f32 + 0.5);
-        let cell = Bounds::from_corners(point(px(left + w * i as f32), px(top)), point(px(left + w * (i + 1) as f32), px(top + slots_height(slots))));
+        let cell = Bounds::from_corners(point(px(left + w * i as f32), px(top)), point(px(left + w * (i + 1) as f32), px(top + height)));
         let width = style::text_width_app(&slot.label, style::SMALL_SIZE, &plain);
-        let x = (cx - width / 2.0).max(left);
+        // A first time that fills its column starts at the same inset
+        // as the heading icon. Shorter times stay over their counts.
+        let x = if i == 0 && !icons && width + gap >= w { left } else { (cx - width / 2.0).max(left) };
         if x >= next_label && x + width <= right {
             style::label(g, px(x), px(top + 6.0), Align::Left, slot.label.clone(), style::SMALL_SIZE, plain.clone(), dim);
-            next_label = x + width + 3.0;
+            next_label = x + width + gap;
         }
         if let Some(icon) = &slot.icon {
             let b = style::snap_centred(g, point(px(cx), px(top + 13.0 + 10.0)), icon_size, icon_size);
@@ -1360,7 +1446,7 @@ fn paint_slots(g: &mut Painter, left: f32, right: f32, top: f32, slots: &[Slot],
                 let h = (full * level).max(2.0 / s);
                 let bar = style::snap(g, Bounds::from_corners(point(px(cx - bw / 2.0), px(bottom - h)), point(px(cx + bw / 2.0), px(bottom))));
                 g.paint_quad(fill(bar, colour).corner_radii(px(1.5)));
-                value = format!("{value}, {}%", (level * 100.0).round());
+                value = format!("{value}, {}", style::percent(f64::from((level * 100.0).round()), 0));
             }
         }
         agent::record(g, agent::Node { role: "ListItem", name: Some(slot.label.clone().into()), value: Some(value.into()), bounds: cell, enabled: true, ..Default::default() });
@@ -1420,7 +1506,7 @@ fn paint_spans(g: &mut Painter, left: f32, right: f32, top: f32, spans: &[Span],
             let paint = linear_gradient(90.0, linear_color_stop(style::c(warmth(p, a)), 0.0), linear_color_stop(style::c(warmth(p, b)), 1.0));
             g.paint_quad(fill(seg, paint).corner_radii(px(thick / 2.0)));
         }
-        let value = format!("{} to {}", span.low_text, span.high_text);
+        let value = crate::tr!("{} to {}", span.low_text, span.high_text);
         agent::record(g, agent::Node { role: "ListItem", name: Some(span.label.clone().into()), value: Some(value.into()), bounds: row, enabled: true, ..Default::default() });
     }
 }
@@ -1636,10 +1722,12 @@ mod tests {
         use olo_protocol::glance as g;
 
         const CHILD: &str = "OLO_TEST_GLANCE_CLOCK";
-        if std::env::var_os(CHILD).is_none() {
+        const TEST: &str = "glance::tests::a_provider_changes_clocks_with_deskbar";
+        let invocation = crate::test_invocation::Invocation { marker: "OLO_TEST_GLANCE_PARENT", test: TEST, args: &["--exact", TEST, "--nocapture"] };
+        if !invocation.is_child() {
             let root = crate::test_dir::new("clk");
-            let result = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", "glance::tests::a_provider_changes_clocks_with_deskbar", "--nocapture"])
+            let result = invocation
+                .prepare(&mut std::process::Command::new(std::env::current_exe().unwrap()))
                 .env(CHILD, root.path())
                 .env("OLO_SOCKET", root.path().join("s"))
                 .env_remove("OLO_LANGUAGE")
@@ -1650,6 +1738,7 @@ mod tests {
             return;
         }
 
+        crate::theme::enable_test_server();
         let root = std::path::PathBuf::from(std::env::var_os(CHILD).unwrap());
         let server = UnixListener::bind(root.join("s")).unwrap();
         std::thread::spawn(move || {
@@ -1745,6 +1834,13 @@ mod tests {
         // Previous, at the left, with a wide tip: in from the row's start.
         let a = inbox_tip_anchor(row, place(InboxPart::Previous), 100.0, true, Size::Medium);
         assert_eq!(a.left(), row.left() + px(4.0));
+        // Longer tips still fit between the same edges, with every word visible.
+        for words in ["Snooze until more is waiting", "Beide Mitteilungen löschen", "Schlummern für 15 Minuten", "Alle 3 Mitteilungen löschen"] {
+            let (tip, at) = inbox_foot_tip(row, all, words.to_owned(), true, Size::Medium);
+            assert_eq!(tip.split_whitespace().collect::<Vec<_>>(), words.split_whitespace().collect::<Vec<_>>());
+            assert_eq!(at.size.width, px(crate::tip::text_size(&tip).0));
+            assert!(at.left() >= row.left() + px(4.0) && at.right() <= row.right() - px(4.0), "{tip}: {at:?}");
+        }
     }
 
     /// Clear All on an inbox's card: there for a stack with more than one
@@ -1932,6 +2028,165 @@ mod tests {
     }
 
     #[test]
+    fn the_inbox_keeps_the_event_in_a_long_title_and_counts_in_the_desktop_language() {
+        use crate::{Cx, Element, Styled as _, View, WindowOptions, canvas, lint, metrics, open_window};
+        use olo_protocol::notifications::InboxCard;
+
+        struct Cards(Size);
+        impl View for Cards {
+            type Message = ();
+
+            fn body(&mut self, _: &mut Cx<Self>) -> Element {
+                let size = self.0;
+                let top = InboxCard { app: "Rex".into(), title: "morning-crew · Agent finished".into(), ..Default::default() };
+                let body = Body::Inbox { cards: vec![top, InboxCard::default()], snooze_minutes: 15, preview: true };
+                let gl = Glance { body: Some(body), ..Glance::default() };
+                canvas(move |g, r| paint(g, r, &gl, size, 9., Inbox::default())).size_full()
+            }
+        }
+        crate::test_language::in_language("de", || {
+            let _lint = lint::Lint::new();
+            let lines = |size| {
+                let window = open_window(WindowOptions::new("Inbox", metrics::DESKBAR_WIDTH, 120.), move |_| Cards(size));
+                let parts = lint::drawn(&window, crate::review::drawn_parts);
+                window.close();
+                parts.texts.into_iter().map(|t| t.label).collect::<Vec<_>>()
+            };
+            let small = lines(Size::Small);
+            let medium = lines(Size::Medium);
+            assert!(small.iter().any(|s| s.contains('…') && s.ends_with("finished")), "{small:?}, {medium:?}");
+            assert!(medium.iter().any(|s| s == "Agent finished"), "{medium:?}");
+            assert!(medium.iter().any(|s| s == "1 von 2"), "{medium:?}");
+        });
+    }
+
+    #[test]
+    fn the_agent_reads_a_slots_level_in_the_widgets_language() {
+        use crate::{Cx, Element, Styled as _, View, WindowOptions, canvas, lint, metrics};
+
+        struct Hours;
+        impl View for Hours {
+            type Message = ();
+
+            fn body(&mut self, _: &mut Cx<Self>) -> Element {
+                let slot = Slot { label: "14".into(), value: "24".into(), level: Some(0.125), icon: None };
+                let gl = Glance { body: Some(Body::Slots { slots: vec![slot], hue: None }), ..Glance::default() };
+                canvas(move |g, r| paint(g, r, &gl, Size::Medium, 9., Inbox::default())).size_full()
+            }
+        }
+        crate::test_language::in_language("fr", || {
+            let nodes = lint::Lint::new().tree_after(&WindowOptions::new("Kache", metrics::DESKBAR_WIDTH, 108.), |_| Hours, |_, _| {});
+            let slot = nodes.iter().find(|n| n.role == "ListItem" && n.name.as_deref() == Some("14")).unwrap();
+            assert_eq!(slot.value.as_deref(), Some("24, 13\u{a0}%"));
+        });
+    }
+
+    #[test]
+    fn twelve_hours_of_builds_keep_each_count_over_its_own_bar() {
+        use crate::{Cx, Element, Styled as _, View, WindowOptions, canvas, lint, metrics, open_window};
+
+        struct Hours(Glance);
+        impl View for Hours {
+            type Message = ();
+
+            fn body(&mut self, _: &mut Cx<Self>) -> Element {
+                let gl = self.0.clone();
+                canvas(move |g, r| paint(g, r, &gl, Size::Medium, 9., Inbox::default())).size_full()
+            }
+        }
+        let _lint = lint::Lint::new();
+        for (width, large) in [(metrics::DESKBAR_WIDTH, "1,2 k"), (metrics::DESKBAR_WIDTH, "11\u{202f}200,0\u{a0}k"), (128., "11,2 k"), (420., "11,2 k")] {
+            let counts = ["128", "44", "96", "600", "23", "184", "250", large, "99", "140", "468", "8"];
+            let slots = counts.iter().enumerate().map(|(i, value)| Slot { label: format!("{} h", 10 + i), value: value.to_string(), level: Some(0.5), icon: None }).collect();
+            let gl = Glance { body: Some(Body::Slots { slots, hue: None }), ..Glance::default() };
+            let h = height_in(Some(&gl), Size::Medium, width - 18.);
+            assert!(h <= 216., "{h} pt for twelve hours");
+            let window = open_window(WindowOptions::new("Kache", width, h), move |_| Hours(gl.clone()));
+            for scale in [1., 1.25, 1.5, 1.75, 2.] {
+                lint::drawn(&window, move |cx| cx.set_headless_scale(scale));
+                lint::until_drawn(&window, "the Deskbar scale", move |_, cx| cx.scale_factor() == scale);
+                let (lines, tree, cut) = lint::drawn(&window, |cx| (crate::review::drawn_text(cx), crate::agent::tree(cx), cx.cut_texts()));
+                assert!(cut.is_empty(), "{width} pt at {scale}×: {cut:?}");
+                let cells: Vec<_> = tree.nodes.iter().filter(|n| n.role == "ListItem").collect();
+                assert_eq!(cells.len(), counts.len());
+                for (i, (cell, count)) in cells.iter().zip(counts).enumerate() {
+                    assert_eq!(cell.name.as_deref(), Some(format!("{} h", 10 + i).as_str()));
+                    assert!(cell.value.as_deref().unwrap().starts_with(count));
+                    let line = lines.iter().find(|line| line.label == count).unwrap_or_else(|| panic!("missing {count} in {lines:?}"));
+                    assert!((line.rect.center().x - cell.x - cell.width / 2.).abs() <= 1. / scale, "{line:?}, {cell:?}");
+                    assert!(line.rect.width() + 1. < cell.width && cell.y + cell.height <= h + 0.01, "{line:?}, {cell:?}");
+                    if i > 0 {
+                        let last = cells[i - 1];
+                        assert!(cell.x + 0.01 >= last.x + last.width || cell.y + 0.01 >= last.y + last.height);
+                    }
+                }
+            }
+            window.close();
+        }
+    }
+
+    #[test]
+    fn the_widget_title_shares_the_rates_baseline_and_the_first_hour_meets_the_inset() {
+        use crate::{Cx, Element, Styled as _, View, WindowOptions, canvas, lint, metrics, open_window};
+
+        struct Status;
+        impl View for Status {
+            type Message = ();
+
+            fn body(&mut self, _: &mut Cx<Self>) -> Element {
+                let slots = (4..10).map(|h| Slot { label: format!("{h} AM"), value: "44".into(), level: Some(0.5), icon: None }).collect();
+                let gl = Glance { icon: Some("kache".into()), value: "63 %".into(), title: "Kache".into(), body: Some(Body::Slots { slots, hue: None }), ..Glance::default() };
+                canvas(move |g, r| paint(g, r, &gl, Size::Medium, 9., Inbox::default())).size_full()
+            }
+        }
+        let _lint = lint::Lint::new();
+        let window = open_window(WindowOptions::new("Kache", metrics::DESKBAR_WIDTH, 90.), |_| Status);
+        let mut faults = Vec::new();
+        for scale in [1., 1.25, 1.5, 1.75, 2.] {
+            lint::drawn(&window, move |cx| cx.set_headless_scale(scale));
+            lint::until_drawn(&window, "the Deskbar scale", move |_, cx| cx.scale_factor() == scale);
+            let lines = lint::drawn(&window, crate::review::drawn_text);
+            let line = |label: &str| lines.iter().find(|t| t.label == label).unwrap_or_else(|| panic!("missing {label} in {lines:?}"));
+            let (value, title, first) = (line("63 %"), line("Kache"), line("4 AM"));
+            let gap = title.rect.left() - value.rect.right();
+            let inset = (9. * scale).round() / scale;
+            if value.baseline != title.baseline || gap < metrics::TIGHT - 0.5 || (first.rect.left() - inset).abs() > 0.01 {
+                faults.push((scale, value.baseline, title.baseline, gap, first.rect.left(), inset));
+            }
+        }
+        window.close();
+        assert!(faults.is_empty(), "scale, baselines, title gap, first hour and inset: {faults:?}");
+    }
+
+    #[test]
+    fn daily_temperatures_stay_whole_in_a_narrow_deskbar() {
+        use crate::{Cx, Element, Styled as _, View, WindowOptions, canvas, lint, metrics, open_window};
+        const FULL: &str = "Leichter Regen · Max. 12°, min. 6°";
+        struct Days;
+        impl View for Days {
+            type Message = ();
+
+            fn body(&mut self, _: &mut Cx<Self>) -> Element {
+                let body = Body::Spans { spans: vec![Span { label: "Heute".into(), low: 6., high: 12., low_text: "6°".into(), high_text: "12°".into(), ..Span::default() }], min: 6., max: 12. };
+                let gl = Glance { icon: Some("weather".into()), detail: FULL.into(), body: Some(body), ..Glance::default() };
+                canvas(move |g, r| paint(g, r, &gl, Size::Medium, 9., Inbox::default())).size_full()
+            }
+        }
+        crate::test_language::in_language("de", || {
+            let _lint = lint::Lint::new();
+            for (width, expected) in [(metrics::DESKBAR_WIDTH, "Max. 12°, min. 6°"), (300., FULL)] {
+                let window = open_window(WindowOptions::new("Days", width, 100.), |_| Days);
+                let (labels, cut) = lint::drawn(&window, |cx| (cx.agent_nodes(), cx.cut_texts()));
+                window.close();
+                assert!(labels.iter().any(|n| n.name.as_ref().is_some_and(|s| s.as_str() == expected)), "{width} pt: {labels:?}");
+                let day = labels.iter().find(|n| n.name.as_ref().is_some_and(|s| s.as_str() == "Heute")).unwrap();
+                assert_eq!(day.value.as_ref().map(|v| v.as_str()), Some("6° bis 12°"));
+                assert!(cut.is_empty(), "{width} pt: {cut:?}");
+            }
+        });
+    }
+
+    #[test]
     fn heights_follow_what_it_has() {
         let mut gl = Glance { value: "44°".into(), ..Glance::default() };
         assert_eq!(height(None, Size::Small), LINE);
@@ -1941,6 +2196,7 @@ mod tests {
         gl.note = Some("Rain stopping in 34 minutes".into());
         gl.body = Some(Body::Slots { slots: vec![Slot { label: "14".into(), icon: Some("weather".into()), ..Slot::default() }; 6], hue: None });
         assert_eq!(height(Some(&gl), Size::Medium), PAD + HEAD + NOTE + SLOTS + PAD);
+        assert_eq!(height_in(Some(&gl), Size::Medium, 110.), height(Some(&gl), Size::Medium));
         gl.body = Some(Body::Slots { slots: vec![Slot { level: Some(0.4), icon: Some("weather".into()), ..Slot::default() }; 6], hue: None });
         assert_eq!(height(Some(&gl), Size::Large), PAD + HEAD_LARGE + NOTE + SLOTS + LEVELS + PAD);
         // No icon among them: the label over the value.

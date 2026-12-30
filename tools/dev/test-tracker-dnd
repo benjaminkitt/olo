@@ -187,7 +187,7 @@ module["main"]()
                     return "file saved"
                 log = trace(offset)
                 if "dnd_drop_performed(" not in log and re.search(r"wl_data_source#\d+\.cancelled", log):
-                    return "drop cancelled"
+                    return "drop canceled"
                 return None
 
             outcome = wait_for(f"the outcome for {filename}", completed)

@@ -28,18 +28,20 @@ use olo_sync::Mutex;
 #[allow(dead_code)]
 #[path = "../../../tools/dev/test_dir.rs"]
 mod test_dir;
+#[path = "../../../tools/dev/test_invocation.rs"]
+mod test_invocation;
 
 const HANG_GUARD: Duration = Duration::from_secs(75);
 
 /// How a child test is run: the case it is, and the folders it was given.
 fn isolated(case: &str, test: &str) -> Option<Paths> {
-    const CASE: &str = "OLO_ROSTER_CASE";
-    if std::env::var(CASE).as_deref() == Ok(case) {
+    let invocation = test_invocation::Invocation { marker: "OLO_ROSTER_CASE", test, args: &["--exact", test, "--nocapture"] };
+    if invocation.is_child() {
         return Some(Paths::from_env());
     }
     let dir = test_dir::with_limit("kit-roster-", 70);
     let paths = Paths::make(dir.path());
-    let mut cmd = child_command(case, test, &paths);
+    let mut cmd = child_command(&invocation, &paths);
     let out = run_bounded(&mut cmd);
     assert!(out.status.success() && String::from_utf8_lossy(&out.stdout).contains("1 passed"), "{case}: {}", String::from_utf8_lossy(&out.stderr));
     None
@@ -73,10 +75,10 @@ impl Paths {
 
 /// A child process with every folder and socket of its own set before it
 /// starts: no environment is changed in a running test process.
-fn child_command(case: &str, test: &str, paths: &Paths) -> Command {
+fn child_command(invocation: &test_invocation::Invocation<'_>, paths: &Paths) -> Command {
     let mut cmd = Command::new(std::env::current_exe().unwrap());
-    cmd.args(["--exact", test, "--nocapture"])
-        .env_clear()
+    invocation
+        .prepare(cmd.env_clear())
         .env("HOME", &paths.home)
         .env("XDG_RUNTIME_DIR", &paths.runtime)
         .env("XDG_CONFIG_HOME", paths.home.join(".config"))
@@ -88,7 +90,6 @@ fn child_command(case: &str, test: &str, paths: &Paths) -> Command {
         .env("TEMP", &paths.tmp)
         .env("OLO_HEADLESS", "1")
         .env(olo_protocol::SOCKET_ENV, &paths.socket)
-        .env("OLO_ROSTER_CASE", case)
         .env("PATH", "/usr/bin:/bin");
     cmd
 }
@@ -502,6 +503,7 @@ fn a_launch_is_not_taken_while_the_launch_gate_refuses() {
     use std::sync::atomic::{AtomicBool, Ordering};
     static ALLOW: AtomicBool = AtomicBool::new(false);
     let server = Server::new(&paths.socket);
+    let (ready, listening) = mpsc::channel();
     let (accepted_tx, accepted) = mpsc::channel::<Vec<String>>();
     let (ended_tx, ended) = mpsc::channel();
     let app: JoinHandle<()> = std::thread::spawn(move || {
@@ -514,6 +516,7 @@ fn a_launch_is_not_taken_while_the_launch_gate_refuses() {
                 }
             });
             olo_kit::instance::listen("olo.roster-gate", olo_kit::proxy());
+            let _ = ready.send(());
         });
         let _ = ended_tx.send(());
     });
@@ -522,11 +525,8 @@ fn a_launch_is_not_taken_while_the_launch_gate_refuses() {
     let display = olo_xdg::display_name();
     let display = if display.is_empty() { "wayland-0".to_owned() } else { display };
     let sock = paths.runtime.join(format!("olo.roster-gate-{display}.sock"));
-    let deadline = Instant::now() + HANG_GUARD;
-    while !sock.exists() {
-        assert!(Instant::now() < deadline, "the app never listened for launches");
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    // The socket path appears before the kernel accepts connections.
+    wait_channel(&listening, "the app never listened for launches");
     let send = |args: &[&str]| -> String {
         let stream = UnixStream::connect(&sock).unwrap();
         stream.set_read_timeout(Some(HANG_GUARD)).unwrap();
@@ -557,10 +557,11 @@ fn a_launch_is_not_taken_while_the_launch_gate_refuses() {
 /// fresh deadline, not the expired one of the wait).
 #[test]
 fn run_bounded_captures_output_written_right_before_exit() {
-    const CASE: &str = "OLO_ROSTER_OUTPUT_CASE";
-    if std::env::var_os(CASE).is_none() {
+    const TEST: &str = "run_bounded_captures_output_written_right_before_exit";
+    let invocation = test_invocation::Invocation { marker: "OLO_ROSTER_OUTPUT_CASE", test: TEST, args: &["--exact", TEST, "--nocapture"] };
+    if !invocation.is_child() {
         let mut cmd = Command::new(std::env::current_exe().unwrap());
-        cmd.args(["--exact", "run_bounded_captures_output_written_right_before_exit", "--nocapture"]).env(CASE, "1");
+        invocation.prepare(cmd.env_clear());
         let out = run_bounded(&mut cmd);
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         assert!(String::from_utf8_lossy(&out.stdout).contains("final stdout line"), "stdout lost: {:?}", String::from_utf8_lossy(&out.stdout));

@@ -647,6 +647,10 @@ pub enum Shortcut {
     Command(u16),
 }
 
+/// A SetCommands refusal followed by the file path alone. Preferences
+/// can explain the failure without displaying a program's arguments.
+pub const UNREADABLE_COMMANDS: &str = "Cannot read command shortcuts from ";
+
 /// A program of the person's own started by keys, whatever the keyboard profile (kept in
 /// app_server's `commands.json`, apart from the settings): a
 /// text-to-speech client reading the selection, a script. app_server
@@ -1427,10 +1431,10 @@ pub const SHORTCUTS: &[ShortcutInfo] = &[
     s(Shortcut::Swap(Dir::Down), "swap-down", FOCUS, "Swap with the tile below", &["Ctrl+Alt+Shift+Cmd+J"], &["Ctrl+Alt+Shift+Cmd+J"], &["Ctrl+Alt+Shift+Cmd+J"]),
     s(Shortcut::Swap(Dir::Up), "swap-up", FOCUS, "Swap with the tile above", &["Ctrl+Alt+Shift+Cmd+K"], &["Ctrl+Alt+Shift+Cmd+K"], &["Ctrl+Alt+Shift+Cmd+K"]),
     s(Shortcut::Swap(Dir::Right), "swap-right", FOCUS, "Swap with the tile to the right", &["Ctrl+Alt+Shift+Cmd+L"], &["Ctrl+Alt+Shift+Cmd+L"], &["Ctrl+Alt+Shift+Cmd+L"]),
-    s(Shortcut::Resize(Dir::Left), "resize-left", EDGES, "Move the tile's edge left", &["Ctrl+Alt+Shift+Cmd+Left"], &["Ctrl+Alt+Shift+Cmd+Left"], &["Ctrl+Alt+Shift+Cmd+Left"]),
-    s(Shortcut::Resize(Dir::Right), "resize-right", EDGES, "Move the tile's edge right", &["Ctrl+Alt+Shift+Cmd+Right"], &["Ctrl+Alt+Shift+Cmd+Right"], &["Ctrl+Alt+Shift+Cmd+Right"]),
-    s(Shortcut::Resize(Dir::Up), "resize-up", EDGES, "Move the tile's edge up", &["Ctrl+Alt+Shift+Cmd+Up"], &["Ctrl+Alt+Shift+Cmd+Up"], &["Ctrl+Alt+Shift+Cmd+Up"]),
-    s(Shortcut::Resize(Dir::Down), "resize-down", EDGES, "Move the tile's edge down", &["Ctrl+Alt+Shift+Cmd+Down"], &["Ctrl+Alt+Shift+Cmd+Down"], &["Ctrl+Alt+Shift+Cmd+Down"]),
+    s(Shortcut::Resize(Dir::Left), "resize-left", EDGES, "Move the tile’s edge left", &["Ctrl+Alt+Shift+Cmd+Left"], &["Ctrl+Alt+Shift+Cmd+Left"], &["Ctrl+Alt+Shift+Cmd+Left"]),
+    s(Shortcut::Resize(Dir::Right), "resize-right", EDGES, "Move the tile’s edge right", &["Ctrl+Alt+Shift+Cmd+Right"], &["Ctrl+Alt+Shift+Cmd+Right"], &["Ctrl+Alt+Shift+Cmd+Right"]),
+    s(Shortcut::Resize(Dir::Up), "resize-up", EDGES, "Move the tile’s edge up", &["Ctrl+Alt+Shift+Cmd+Up"], &["Ctrl+Alt+Shift+Cmd+Up"], &["Ctrl+Alt+Shift+Cmd+Up"]),
+    s(Shortcut::Resize(Dir::Down), "resize-down", EDGES, "Move the tile’s edge down", &["Ctrl+Alt+Shift+Cmd+Down"], &["Ctrl+Alt+Shift+Cmd+Down"], &["Ctrl+Alt+Shift+Cmd+Down"]),
     s(Shortcut::NextLayout, "next-layout", AUTO_TILING, "Next auto-tiling layout", &["Ctrl+Alt+Cmd+Space"], &["Ctrl+Alt+Cmd+Space"], &["Ctrl+Alt+Cmd+Space"]),
     s(Shortcut::PreviousLayout, "previous-layout", AUTO_TILING, "Previous auto-tiling layout", &["Ctrl+Alt+Shift+Cmd+Space"], &["Ctrl+Alt+Shift+Cmd+Space"], &["Ctrl+Alt+Shift+Cmd+Space"]),
     s(Shortcut::RotateTiles(true), "rotate-tiles", REARRANGE, "Rotate the tiles", &["Ctrl+Alt+Cmd+R"], &["Ctrl+Alt+Cmd+R"], &["Ctrl+Alt+Cmd+R"]),
@@ -1438,7 +1442,7 @@ pub const SHORTCUTS: &[ShortcutInfo] = &[
     s(Shortcut::FlipTiles(true), "flip-tiles-across", REARRANGE, "Flip the tiles left and right", &["Ctrl+Alt+Cmd+X"], &["Ctrl+Alt+Cmd+X"], &["Ctrl+Alt+Cmd+X"]),
     s(Shortcut::FlipTiles(false), "flip-tiles-up-down", REARRANGE, "Flip the tiles top and bottom", &["Ctrl+Alt+Cmd+Y"], &["Ctrl+Alt+Cmd+Y"], &["Ctrl+Alt+Cmd+Y"]),
     s(Shortcut::EvenOutTiles, "even-out-tiles", REARRANGE, "Even out the tiles", &["Ctrl+Alt+Cmd+Equal"], &["Ctrl+Alt+Cmd+Equal"], &["Ctrl+Alt+Cmd+Equal"]),
-    s(Shortcut::ToggleSplit, "toggle-split", EDGES, "Turn the tile's split", &["Ctrl+Alt+Cmd+S"], &["Ctrl+Alt+Cmd+S"], &["Ctrl+Alt+Cmd+S"]),
+    s(Shortcut::ToggleSplit, "toggle-split", EDGES, "Turn the tile’s split", &["Ctrl+Alt+Cmd+S"], &["Ctrl+Alt+Cmd+S"], &["Ctrl+Alt+Cmd+S"]),
     s(Shortcut::MoreGap, "more-gap", AUTO_TILING, "More space between windows", &["Ctrl+Alt+Cmd+BracketRight"], &["Ctrl+Alt+Cmd+BracketRight"], &["Ctrl+Alt+Cmd+BracketRight"]),
     s(Shortcut::LessGap, "less-gap", AUTO_TILING, "Less space between windows", &["Ctrl+Alt+Cmd+BracketLeft"], &["Ctrl+Alt+Cmd+BracketLeft"], &["Ctrl+Alt+Cmd+BracketLeft"]),
     s(Shortcut::MoreMains, "more-main-windows", AUTO_TILING, "More main windows", &["Ctrl+Alt+Cmd+I"], &["Ctrl+Alt+Cmd+I"], &["Ctrl+Alt+Cmd+I"]),
@@ -1446,21 +1450,21 @@ pub const SHORTCUTS: &[ShortcutInfo] = &[
     s(Shortcut::BiggerMain, "bigger-main", AUTO_TILING, "Make the main windows bigger", &["Ctrl+Alt+Cmd+Period"], &["Ctrl+Alt+Cmd+Period"], &["Ctrl+Alt+Cmd+Period"]),
     s(Shortcut::SmallerMain, "smaller-main", AUTO_TILING, "Make the main windows smaller", &["Ctrl+Alt+Cmd+Comma"], &["Ctrl+Alt+Cmd+Comma"], &["Ctrl+Alt+Cmd+Comma"]),
     s(Shortcut::AllWorkspaces, "all-workspaces", WORKSPACES, "Show on all workspaces", &["Ctrl+Alt+Cmd+A"], &["Ctrl+Alt+Cmd+A"], &["Ctrl+Alt+Cmd+A"]),
-    s(Shortcut::Preselect(Dir::Left), "preselect-left", EDGES, "Next window to the tile's left", &["Ctrl+Shift+Cmd+H"], &["Ctrl+Shift+Cmd+H"], &["Ctrl+Shift+Cmd+H"]),
+    s(Shortcut::Preselect(Dir::Left), "preselect-left", EDGES, "Next window to the tile’s left", &["Ctrl+Shift+Cmd+H"], &["Ctrl+Shift+Cmd+H"], &["Ctrl+Shift+Cmd+H"]),
     s(Shortcut::Preselect(Dir::Down), "preselect-down", EDGES, "Next window below the tile", &["Ctrl+Shift+Cmd+J"], &["Ctrl+Shift+Cmd+J"], &["Ctrl+Shift+Cmd+J"]),
     s(Shortcut::Preselect(Dir::Up), "preselect-up", EDGES, "Next window above the tile", &["Ctrl+Shift+Cmd+K"], &["Ctrl+Shift+Cmd+K"], &["Ctrl+Shift+Cmd+K"]),
-    s(Shortcut::Preselect(Dir::Right), "preselect-right", EDGES, "Next window to the tile's right", &["Ctrl+Shift+Cmd+L"], &["Ctrl+Shift+Cmd+L"], &["Ctrl+Shift+Cmd+L"]),
+    s(Shortcut::Preselect(Dir::Right), "preselect-right", EDGES, "Next window to the tile’s right", &["Ctrl+Shift+Cmd+L"], &["Ctrl+Shift+Cmd+L"], &["Ctrl+Shift+Cmd+L"]),
     s(Shortcut::FocusInOrder(true), "focus-next-tile", FOCUS, "Focus the next tile", &["Ctrl+Alt+Cmd+N"], &["Ctrl+Alt+Cmd+N"], &["Ctrl+Alt+Cmd+N"]),
     s(Shortcut::FocusInOrder(false), "focus-previous-tile", FOCUS, "Focus the previous tile", &["Ctrl+Alt+Cmd+P"], &["Ctrl+Alt+Cmd+P"], &["Ctrl+Alt+Cmd+P"]),
     s(Shortcut::SwapInOrder(true), "swap-next-tile", FOCUS, "Swap with the next tile", &["Ctrl+Alt+Shift+Cmd+N"], &["Ctrl+Alt+Shift+Cmd+N"], &["Ctrl+Alt+Shift+Cmd+N"]),
     s(Shortcut::SwapInOrder(false), "swap-previous-tile", FOCUS, "Swap with the previous tile", &["Ctrl+Alt+Shift+Cmd+P"], &["Ctrl+Alt+Shift+Cmd+P"], &["Ctrl+Alt+Shift+Cmd+P"]),
     s(Shortcut::ColumnWidth, "column-width", EDGES, "Next column width (Scrolling)", &["Ctrl+Alt+Cmd+W"], &["Ctrl+Alt+Cmd+W"], &["Ctrl+Alt+Cmd+W"]),
-    s(Shortcut::RotateWindows(true), "rotate-windows", REARRANGE, "Move every tile's window on one", &["Ctrl+Alt+Shift+Cmd+Period"], &["Ctrl+Alt+Shift+Cmd+Period"], &["Ctrl+Alt+Shift+Cmd+Period"]),
+    s(Shortcut::RotateWindows(true), "rotate-windows", REARRANGE, "Move every tile’s window on one", &["Ctrl+Alt+Shift+Cmd+Period"], &["Ctrl+Alt+Shift+Cmd+Period"], &["Ctrl+Alt+Shift+Cmd+Period"]),
     s(
         Shortcut::RotateWindows(false),
         "rotate-windows-back",
         REARRANGE,
-        "Move every tile's window back one",
+        "Move every tile’s window back one",
         &["Ctrl+Alt+Shift+Cmd+Comma"],
         &["Ctrl+Alt+Shift+Cmd+Comma"],
         &["Ctrl+Alt+Shift+Cmd+Comma"],
@@ -1617,7 +1621,7 @@ pub const SHORTCUTS: &[ShortcutInfo] = &[
     s(Shortcut::SwitchAppsHere, "switch-apps-here", SWITCHING, "Switch applications on the workspaces showing", &["Alt+Tab"], &[], &[]),
     s(Shortcut::SwitchWindows, "switch-windows", SWITCHING, "Switch windows of the application", &["Cmd+Grave"], &["Alt+Grave"], &["Ctrl+Grave"]),
     s(Shortcut::Overview, "overview", SWITCHING, "Overview of every window", &["Ctrl+Up"], &["Cmd+Tab"], &["Cmd+Space"]),
-    s(Shortcut::AppOverview, "app-overview", SWITCHING, "Overview of the application's windows", &["Ctrl+Down"], &["Ctrl+Down"], &["Ctrl+Down"]),
+    s(Shortcut::AppOverview, "app-overview", SWITCHING, "Overview of the application’s windows", &["Ctrl+Down"], &["Ctrl+Down"], &["Ctrl+Down"]),
     s(Shortcut::Palette, "palette", DESKTOP, "Command palette", &["Cmd+Space"], &["Cmd+S"], &["Alt+Space"]),
     s(Shortcut::Find, "find", DESKTOP, "Find", &["Alt+Cmd+Space"], &["Cmd+F"], &["Ctrl+Alt+F"]),
     s(Shortcut::QuickTerminal, QUICK_TERMINAL, DESKTOP, "Show or Hide Quick Terminal", &[], &[], &[]),
@@ -1841,7 +1845,7 @@ fn kept_chord(chord: Chord) -> Option<&'static str> {
     if MODIFIER_KEYS.contains(&chord.key) {
         return Some("A modifier key alone can't start a command.");
     } else if chord.key == ESCAPE {
-        return Some("Escape is kept for cancelling.");
+        return Some("Escape is kept for canceling.");
     }
     Reserved::of(chord).map(|kept| match kept {
         Reserved::Rescue => "These keys are kept for Olo Rescue.",
@@ -2000,7 +2004,7 @@ struct Row {
     /// Its key goes by something else than what it types.
     special: bool,
     works: bool,
-    /// What has its keys, by another name of them, and that name.
+    /// The shortcut that took these keys, and the name it uses for them.
     by: Option<(Whose, Keys)>,
     /// Nothing has its keys, and they don't start the command.
     gone: bool,
@@ -2084,6 +2088,12 @@ fn settle(rows: &mut [Row], start: impl Fn(&Keys) -> bool) {
             if row.keys.clashes(&other.keys) {
                 if row.scope.is_none() && other.scope.is_none() {
                     row.works = false;
+                    // A hand-edited profile can assign exactly the same
+                    // keys twice. Show the action app_server actually runs.
+                    if row.whose != other.whose && matches!((row.whose, other.whose), (Whose::Entry(_), Whose::Entry(_))) {
+                        row.by = Some((other.whose, other.keys));
+                        break;
+                    }
                 }
             } else if (row.special || other.special) && row.pressed.clashes(&other.pressed) {
                 (row.works, row.by) = (false, Some((other.whose, other.keys)));
@@ -2103,7 +2113,7 @@ fn settle(rows: &mut [Row], start: impl Fn(&Keys) -> bool) {
 /// them before one that comes with the platform, and one that names its
 /// Shift before one that borrows it.
 pub fn shadowed(profile: &KeyboardProfile, commands: &[CommandShortcut], letters: &Letters) -> Vec<Shadowed> {
-    if !two_names(profile, commands.iter(), letters) {
+    if profile.shortcuts.is_empty() && !two_names(profile, commands.iter(), letters) {
         return Vec::new();
     }
     weigh(profile, commands.iter().enumerate(), letters, |_| true).into_iter().filter_map(Row::shadowed).collect()
@@ -2114,7 +2124,7 @@ pub fn shadowed(profile: &KeyboardProfile, commands: &[CommandShortcut], letters
 /// whose program is gone has none of them and takes nobody's. Keys of its that
 /// start another command are that one's.
 pub fn shadowed_in_list(profile: &KeyboardProfile, commands: &[CommandShortcut], starting: &[String], letters: &Letters) -> Vec<Shadowed> {
-    if !two_names(profile, commands.iter(), letters) {
+    if profile.shortcuts.is_empty() && !two_names(profile, commands.iter(), letters) {
         return Vec::new();
     }
     let starting: Vec<Keys> = starting.iter().filter_map(|keys| keys.parse().ok()).collect();
@@ -2317,6 +2327,18 @@ impl Entry {
         }
         match profile.shortcuts.get(self.id) {
             Some(keys) => keys.iter().filter_map(|k| k.parse().ok()).collect(),
+            // A profile saved before Viewer listed its movie shortcuts may
+            // already use one of those keys, even to start a two-step shortcut.
+            None if matches!(self.id, "viewer.edit-video" | "viewer.trim" | "viewer.video-fill") && !profile.shortcuts.is_empty() => {
+                let mut defaults = self.default_keys(profile.platform);
+                defaults.retain(|key| {
+                    !profile
+                        .shortcuts
+                        .iter()
+                        .any(|(id, keys)| keys.iter().filter_map(|k| k.parse::<Keys>().ok()).any(|other| key.clashes(&other)) && entry(id).is_some_and(|other| self.clashes_with(&other)))
+                });
+                defaults
+            }
             None => self.default_keys(profile.platform),
         }
     }
@@ -3518,6 +3540,20 @@ mod tests {
     }
 
     #[test]
+    fn a_hand_edited_desktop_shortcut_shows_which_action_has_its_keys() {
+        let mut profile = KeyboardProfile::default();
+        let keys: Keys = "Ctrl+Cmd+F9".parse().unwrap();
+        for id in ["zoom", "overview"] {
+            profile.shortcuts.insert(id.into(), vec![keys.to_string()]);
+        }
+        let bound: Vec<_> = bindings_with(&profile, &[]).into_iter().filter_map(|(k, action)| (k == keys).then_some(action)).collect();
+        assert_eq!(bound, [Shortcut::Zoom]);
+        let lost = shadowed_in_list(&profile, &[], &[], &Letters::default());
+        assert_eq!(lost, [Shadowed { whose: Whose::Entry("overview"), keys, by: Whose::Entry("zoom") }]);
+        assert_eq!(shadowed(&profile, &[], &Letters::default()), lost);
+    }
+
+    #[test]
     fn apps_own_workspaces() {
         let mut t = TilingSettings::default();
         assert_eq!(t.app_workspace("olo.logs"), None);
@@ -3663,7 +3699,35 @@ mod tests {
         let mut p = KeyboardProfile::default();
         assert_eq!(assign(&mut p, "viewer.crop", "Cmd+L".parse().ok()), ["Rotate Left"]);
         assert_eq!(entry("logs.live").unwrap().keys(&p), ["Cmd+L".parse::<Keys>().unwrap()]);
-        assert!(assign(&mut p, "viewer.crop", "Cmd+T".parse().ok()).is_empty());
+        assert_eq!(assign(&mut p, "viewer.crop", "Cmd+T".parse().ok()), ["Trim…"]);
+        assert_eq!(entry("app.new-tab").unwrap().keys(&p), ["Cmd+T".parse::<Keys>().unwrap()]);
+    }
+
+    #[test]
+    fn older_viewer_profiles_keep_existing_shortcuts_over_new_movie_defaults() {
+        let mut p = KeyboardProfile::default();
+        for (chosen, keys, added) in [("viewer.crop", "Cmd+E", "viewer.edit-video"), ("viewer.zoom-fit", "Cmd+T", "viewer.trim"), ("viewer.export", "Cmd+Shift+9 U", "viewer.video-fill")] {
+            p.shortcuts.insert(chosen.into(), vec![keys.into()]);
+            assert_eq!(working_keys(chosen, &p), [keys.parse::<Keys>().unwrap()]);
+            assert!(working_keys(added, &p).is_empty(), "{added} took {keys}");
+        }
+        let mut keyboard = crate::KeyboardSettings::default();
+        keyboard.profile = p;
+        keyboard.save_profile_as("Older");
+        assert!(keyboard.pick_profile("Mac"));
+        keyboard.save_profile_as("Movies");
+        keyboard.record("logs.live", Some("Cmd+T".parse().unwrap()));
+        assert_eq!(working_keys("viewer.trim", &keyboard.profile), ["Cmd+T".parse::<Keys>().unwrap()]);
+        keyboard.record("viewer.trim", Some("Cmd+U".parse().unwrap()));
+        keyboard.record("viewer.edit-video", None);
+        assert!(keyboard.pick_profile("Older"));
+        assert!(working_keys("viewer.trim", &keyboard.profile).is_empty());
+        assert_eq!(working_keys("viewer.zoom-fit", &keyboard.profile), ["Cmd+T".parse::<Keys>().unwrap()]);
+        assert!(keyboard.pick_profile("Movies"));
+        assert_eq!(working_keys("viewer.trim", &keyboard.profile), ["Cmd+U".parse::<Keys>().unwrap()]);
+        assert!(working_keys("viewer.edit-video", &keyboard.profile).is_empty());
+        assert!(keyboard.pick_profile("Mac"));
+        assert_eq!(working_keys("viewer.edit-video", &keyboard.profile), ["Cmd+E".parse::<Keys>().unwrap()]);
     }
 
     /// Each of Chrome's commands says what Chrome takes for it, and a

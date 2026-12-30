@@ -49,8 +49,13 @@ def check_buffers(folder, raw_runs):
         if live.get(storage) != ticket:
             raise RuntimeError(f"{phase} without a live buffer {storage}, use {ticket}")
         before, start = previous[ticket]
+        if phase in ("dmabuf", "bitmap") and before == "received":
+            # This describes the received frame. Its queue time still
+            # starts at receipt, including on traces without this row.
+            previous[ticket] = (phase, start)
+            continue
         elapsed = (at - start) * 1000
-        if phase == "ready" and before == "received":
+        if phase == "ready" and before in ("received", "dmabuf", "bitmap"):
             waits.append(elapsed)
         elif phase == "submitted" and before == "ready":
             posted += 1
@@ -89,7 +94,7 @@ def check_buffers(folder, raw_runs):
         times = (start, scrolls[i], arrived, submitted[ticket], displayed)
         for name, before, after in zip(phases, times, times[1:]):
             if after < before:
-                raise RuntimeError(f"Timing for {name} ran backwards on frame {ticket}")
+                raise RuntimeError(f"Timing for {name} ran backward on frame {ticket}")
             phases[name].append(round((after - before) * 1000, 3))
         latencies.append(round((displayed - start) * 1000, 3))
     stats["input_phases_ms"] = phases

@@ -108,12 +108,33 @@ pub fn audio(path: &Path) -> Result<Update, String> {
 }
 
 pub fn video(path: &Path, cancel: &Arc<AtomicBool>) -> Result<Update, String> {
+    video_from(path, cancel, open_held_regular_file(path)?, false)
+}
+
+/// Screenshot can save a GIF or an MP4 under another extension.
+/// Verify the opened file before reading its format or its contents.
+#[cfg(feature = "kit")]
+pub(crate) fn recording(path: &Path, cancel: &Arc<AtomicBool>, check: impl FnOnce(&std::fs::Metadata) -> Result<(), String>) -> Result<Update, String> {
     let (file, metadata, entry) = open_held_regular_file(path)?;
+    check(&metadata)?;
+    use std::os::unix::fs::FileExt as _;
+    let mut signature = [0; 6];
+    if file.read_exact_at(&mut signature, 0).is_ok() && matches!(&signature, b"GIF87a" | b"GIF89a") {
+        return crate::load::recording_gif(file, &metadata, path);
+    }
+    video_from(path, cancel, (file, metadata, entry), true)
+}
+
+fn video_from(path: &Path, cancel: &Arc<AtomicBool>, (file, metadata, entry): (File, std::fs::Metadata, File), recording: bool) -> Result<Update, String> {
     let name = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
-    let source = Some(crate::input::Input::held(path, entry, &metadata));
+    let mut input = crate::input::Input::held(path, entry, &metadata);
+    if recording {
+        input.ext = "mp4".into();
+    }
+    let matroska = matches!(input.ext.as_str(), "mkv" | "webm");
+    let source = Some(input);
     let mut m = Media { picture: None, title: name, subtitle: String::new(), rows: Vec::new(), duration: None, playable: false, video: true, note: "Video".into(), chapters: Vec::new(), source };
-    let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
-    let res = if matches!(ext.as_str(), "mkv" | "webm") { mkv(file, &mut m, cancel) } else { mp4(&file, metadata.len(), &mut m, cancel) };
+    let res = if matroska { mkv(file, &mut m, cancel) } else { mp4(file, metadata.len(), &mut m, cancel) };
     if let Err(e) = res {
         tracing::debug!("video {}: {e}", path.display());
     }
@@ -123,8 +144,8 @@ pub fn video(path: &Path, cancel: &Arc<AtomicBool>) -> Result<Update, String> {
     Ok(Update::Body(Body::Media(m)))
 }
 
-fn mp4(file: &File, size: u64, m: &mut Media, cancel: &Arc<AtomicBool>) -> Result<(), String> {
-    let mut reader = file;
+fn mp4(file: File, size: u64, m: &mut Media, cancel: &Arc<AtomicBool>) -> Result<(), String> {
+    let mut reader: Box<dyn crate::input::ReadSeek> = Box::new(file);
     let header = moov(&mut reader, size);
     if let Some(bytes) = &header {
         m.chapters = mp4_chapters(bytes);
@@ -133,12 +154,13 @@ fn mp4(file: &File, size: u64, m: &mut Media, cancel: &Arc<AtomicBool>) -> Resul
     let mut r = mp4::Mp4Reader::read_header(BufReader::new(reader), size).map_err(|e| e.to_string())?;
     let audio = r.tracks().values().any(|t| t.media_type().ok() == Some(mp4::MediaType::AAC));
     m.duration = movie_seconds(&r);
-    let Some(Mp4Video { id, codec, width: w, height: h, entries, hevc, colour, edit }) = mp4_video(&r, || header)? else {
+    let Some(video) = mp4_video(&r, || header)? else {
         m.note = "MPEG-4 file".into();
         return Ok(());
     };
+    let (id, codec, w, h) = (video.id, video.codec, video.width, video.height);
     let t = &r.tracks()[&id];
-    m.duration = m.duration.or_else(|| edit.fragment_seconds(t));
+    m.duration = m.duration.or_else(|| video.edit.fragment_seconds(t));
     let name = match codec {
         Codec::H264 => "H.264",
         Codec::Hevc => "HEVC",
@@ -155,10 +177,18 @@ fn mp4(file: &File, size: u64, m: &mut Media, cancel: &Arc<AtomicBool>) -> Resul
     if audio {
         fmt += "; AAC audio";
     }
-    let display_colour = hevc.as_ref().map_or(colour, |config| olo_images::hevc::colour_of(config, colour));
+    let display_colour = video.hevc.as_ref().map_or(video.colour, |config| olo_images::hevc::colour_of(config, video.colour));
     m.rows.push(("Format".into(), fmt));
     m.rows.extend(colour_row(&display_colour));
     m.note = format!("{name} video, {w} × {h}");
+    if t.trak.edts.is_some() {
+        // A trim keeps earlier pictures that its decoder needs. Ask
+        // playback which picture actually shows within the edit.
+        m.playable = true;
+        m.picture = Some(crate::video::edited_poster(r, video, cancel)?);
+        return Ok(());
+    }
+    let Mp4Video { entries, hevc, colour, .. } = video;
     let count = t.sample_count();
     let target = (count / 10).max(1);
     let syncs = t.sync_samples().map_err(|e| e.to_string())?;
@@ -231,7 +261,9 @@ fn mp4(file: &File, size: u64, m: &mut Media, cancel: &Arc<AtomicBool>) -> Resul
         if sample.is_sync {
             annexb.extend_from_slice(&entry.sets);
         }
-        avcc_to_annexb(&sample.bytes, entry.nal_len, &mut annexb);
+        if avcc_to_annexb(&sample.bytes, entry.nal_len, &mut annexb).is_err() {
+            continue;
+        }
         if let Ok(Some(yuv)) = dec.decode(&annexb) {
             m.picture = Some(yuv_image(&yuv));
             break;
@@ -315,9 +347,11 @@ fn mkv(file: File, m: &mut Media, cancel: &Arc<AtomicBool>) -> Result<(), String
                 annexb.extend_from_slice(&[0, 0, 0, 1]);
                 annexb.extend_from_slice(ps);
             }
-            first = false;
         }
-        avcc_to_annexb(&frame.data, len, &mut annexb);
+        if avcc_to_annexb(&frame.data, len, &mut annexb).is_err() {
+            continue;
+        }
+        first = false;
         if let Ok(Some(yuv)) = dec.decode(&annexb) {
             m.picture = Some(yuv_image(&yuv));
             break;
@@ -411,7 +445,7 @@ fn hevc_poster<R: std::io::Read + std::io::Seek>(
     Ok(())
 }
 
-/// "Colour" among a video's facts, when it's more than SDR's sRGB-ish:
+/// "Color" among a video's facts, when it's more than SDR's sRGB-ish:
 /// "HDR (PQ), BT.2020, mastered to 1,000 cd/m²", "HDR (HLG), BT.2020",
 /// "Display P3". (From the container; a stream that says it only in
 /// itself, AV1's sequence header, is shown right all the same.)
@@ -435,7 +469,7 @@ pub(crate) fn colour_row(c: &olo_images::hevc::Colour) -> Option<(String, String
         let n = if n >= 1000 { format!("{},{:03}", n / 1000, n % 1000) } else { n.to_string() };
         parts.push(format!("mastered to {n} cd/m²"));
     }
-    (!parts.is_empty()).then(|| ("Colour".into(), parts.join(", ")))
+    (!parts.is_empty()).then(|| ("Color".into(), parts.join(", ")))
 }
 
 /// A Matroska video track's colour (H.273's codes: matrix, primaries,
@@ -626,24 +660,29 @@ pub(crate) fn mp4_video<R: std::io::Read + Seek>(reader: &mp4::Mp4Reader<R>, hea
         }
         let runs = track.sample_description_runs().map_err(|e| e.to_string())?;
         let Some(&(_, first)) = runs.first() else { continue };
-        // The reader already parsed entry 1 for ordinary H.264 and VP9.
+        // A short composition table makes playback impossible. Ask the
+        // reader before the poster and probe advertise a playable video.
+        track.sample_durations().map_err(|e| e.to_string())?;
+        // For VP9 the reader has the dimensions but lacks the color boxes.
+        // Read those like any other VP9 description, unless the movie
+        // header exceeds the size we can read whole.
         if first == 1 && runs.len() == 1 {
             let stsd = &track.trak.mdia.minf.stbl.stsd;
-            if stsd.avc1.is_some() || stsd.vp09.is_some() {
-                let mut params = Parameters::default();
-                let codec = if let Some(a) = &stsd.avc1 {
-                    let c = &a.avcc;
-                    params.nal_len = usize::from(c.length_size_minus_one & 3) + 1;
-                    for ps in c.sequence_parameter_sets.iter().chain(&c.picture_parameter_sets) {
-                        params.sets.extend_from_slice(&[0, 0, 0, 1]);
-                        params.sets.extend_from_slice(&ps.bytes);
-                    }
-                    Codec::H264
-                } else {
-                    Codec::Vp9
-                };
+            let mut params = Parameters::default();
+            let parsed = if let Some(a) = &stsd.avc1 {
+                let c = &a.avcc;
+                params.nal_len = usize::from(c.length_size_minus_one & 3) + 1;
+                for ps in c.sequence_parameter_sets.iter().chain(&c.picture_parameter_sets) {
+                    params.sets.extend_from_slice(&[0, 0, 0, 1]);
+                    params.sets.extend_from_slice(&ps.bytes);
+                }
+                Some((Codec::H264, a.width, a.height))
+            } else {
+                stsd.vp09.as_ref().filter(|_| header.is_none()).map(|v| (Codec::Vp9, v.width, v.height))
+            };
+            if let Some((codec, width, height)) = parsed {
                 let entries = Mp4Entries { runs, entries: vec![params] };
-                return Ok(Some(Mp4Video { edit: Mp4Edit::of(track, reader.timescale())?, id, codec, width: track.width(), height: track.height(), colour: Default::default(), hevc: None, entries }));
+                return Ok(Some(Mp4Video { edit: Mp4Edit::of(track, reader.timescale())?, id, codec, width, height, colour: Default::default(), hevc: None, entries }));
             }
         }
         let moov = header.as_deref().ok_or("missing movie header")?;
@@ -829,16 +868,11 @@ pub(crate) fn parse_avcc(b: &[u8]) -> Option<(usize, Vec<Vec<u8>>)> {
 }
 
 /// Length-prefixed NAL units (as stored in mp4/mkv) to start-code form.
-pub(crate) fn avcc_to_annexb(data: &[u8], len: usize, out: &mut Vec<u8>) {
-    let mut at = 0;
-    while at + len <= data.len() {
-        let n = data[at..at + len].iter().fold(0usize, |a, &b| a << 8 | b as usize);
-        at += len;
-        let end = (at + n).min(data.len());
+pub(crate) fn avcc_to_annexb(data: &[u8], len: usize, out: &mut Vec<u8>) -> Result<(), &'static str> {
+    olo_images::visit_nals(data, len, |nal| {
         out.extend_from_slice(&[0, 0, 0, 1]);
-        out.extend_from_slice(&data[at..end]);
-        at = end;
-    }
+        out.extend_from_slice(nal);
+    })
 }
 
 pub(crate) fn yuv_image(yuv: &openh264::decoder::DecodedYUV<'_>) -> Image {
@@ -882,7 +916,7 @@ mod tests {
     #[test]
     fn avcc_conversion() {
         let mut out = Vec::new();
-        avcc_to_annexb(&[0, 0, 0, 2, 0x65, 0xaa, 0, 0, 0, 1, 0x41], 4, &mut out);
+        avcc_to_annexb(&[0, 0, 0, 2, 0x65, 0xaa, 0, 0, 0, 1, 0x41], 4, &mut out).unwrap();
         assert_eq!(out, vec![0, 0, 0, 1, 0x65, 0xaa, 0, 0, 0, 1, 0x41]);
         let rec = [1, 0x64, 0, 0x1f, 0xff, 0xe1, 0, 2, 0x67, 1, 1, 0, 1, 0x68];
         let (len, sets) = parse_avcc(&rec).unwrap();

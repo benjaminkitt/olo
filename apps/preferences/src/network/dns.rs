@@ -37,7 +37,7 @@ fn words(f: &Child<TextField>, cx: &WindowCx) -> Vec<String> {
 
 impl Edit {
     pub fn new(cx: &mut Cx<PanelView>) -> Edit {
-        Edit { servers: field(cx, "Each network's own"), searches: field(cx, "None, or corp.example"), loaded: None }
+        Edit { servers: field(cx, "Each network’s own"), searches: field(cx, "None, or corp.example"), loaded: None }
     }
 
     fn edited(&self, cx: &WindowCx) -> Dns {
@@ -56,7 +56,7 @@ pub fn ui(ui: &mut Ui, st: &mut State, status: &Status, extra: &Extra, busy: boo
     }
     let edited = e.edited(ui.cx);
     // The resolver the servers are, if they're one.
-    let mut names: Vec<SharedString> = vec![olo_kit::words::tr("Each Network's Own").into()];
+    let mut names: Vec<SharedString> = vec![olo_kit::words::tr("Each Network’s Own").into()];
     names.extend(RESOLVERS.iter().map(|(n, _)| SharedString::from(*n)));
     names.push(olo_kit::words::tr("Servers of Your Own").into());
     let chosen = if edited.servers.is_empty() { 0 } else { RESOLVERS.iter().position(|(_, a)| words_of(a) == edited.servers).map_or(names.len() - 1, |i| i + 1) };
@@ -87,10 +87,10 @@ pub fn ui(ui: &mut Ui, st: &mut State, status: &Status, extra: &Extra, busy: boo
         .servers
         .iter()
         .find(|s| !valid_server(s))
-        .map(|s| olo_kit::tr!("“{}” isn't an IP address.", s))
-        .or_else(|| edited.searches.iter().find(|d| !valid_domain(d)).map(|d| olo_kit::tr!("“{}” isn't a domain.", d)));
+        .map(|s| olo_kit::tr!("“{}” isn’t an IP address.", s))
+        .or_else(|| edited.searches.iter().find(|d| !valid_domain(d)).map(|d| olo_kit::tr!("“{}” isn’t a domain.", d)));
     if let Some(why) = &bad {
-        ui.label(why.clone());
+        ui.problem_note(why.clone());
     }
     // What each link asks now.
     let asked: Vec<(String, String)> = status
@@ -104,7 +104,7 @@ pub fn ui(ui: &mut Ui, st: &mut State, status: &Status, extra: &Extra, busy: boo
         let rows: Vec<(&str, String)> = asked.iter().map(|(a, b)| (a.as_str(), b.clone())).collect();
         super::rows(ui, DIVIDER, &rows);
     }
-    ui.note("Applying asks for an administrator's password once while this window is open.");
+    ui.note("Applying asks for an administrator’s password once while this window is open.");
     ui.add(div().flex_1());
     let changed = edited != applied;
     let revert = ui.on_click_view(|v, cx| {

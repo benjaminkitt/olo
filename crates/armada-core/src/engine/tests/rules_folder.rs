@@ -665,6 +665,45 @@ fn an_agents_folders_are_given_by_whole_paths() {
     assert_eq!((run.exists(), root.join("owner").exists()), (false, true), "the run's folder, and the daemon's mark");
 }
 
+fn watched_run(eng: &Arc<ArmadaEngine>, handle: &str) -> Arc<crate::endpoints::Endpoint> {
+    let manifest = AgentManifest::minimal("t", handle, CliKind::Command, "/srv/t");
+    assert!(eng.handle(RpcEnvelope { id: 1, caller: CallerContext::operator(), request: Request::AgentUpsert { manifest, start_now: false } }).ok);
+    let id = eng.db.get_agent("t", handle).unwrap().agent_id;
+    open_watched(eng, "t", handle, &id)
+}
+
+#[test]
+fn a_second_removal_before_the_replacement_folder_is_watched_cannot_lose_a_socket() {
+    let (eng, dir) = test_engine();
+    let ep = watched_run(&eng, "a");
+    // Remove any socket the daemon has already published by the time
+    // it asks inotify for the new folder.
+    *eng.endpoints.before_socket_watch.lock().unwrap() = Some(Box::new(|dir| match fs::remove_file(dir.join("d.sock")) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        result => result,
+    }));
+    fs::rename(&ep.dir, dir.join("gone")).unwrap();
+    until_watched(&eng, "replacement sockets", 10, &|| !eng.db.list_events_since("t", 0, &[EventKind::SocketsRemade], 1).unwrap().is_empty());
+    std::os::unix::net::UnixStream::connect(ep.daemon_socket()).expect("the replacement daemon socket is gone");
+    fs::remove_file(ep.keys_socket()).unwrap();
+    until_watched(&eng, "the next replacement", 10, &|| std::os::unix::net::UnixStream::connect(ep.keys_socket()).is_ok());
+}
+
+#[test]
+fn the_next_run_retries_a_refused_folder_watch_and_recovers_a_missed_removal() {
+    let (eng, _dir) = test_engine();
+    let _first = watched_run(&eng, "first");
+    *eng.endpoints.before_socket_watch.lock().unwrap() = Some(Box::new(|_| Err(std::io::Error::from_raw_os_error(libc::ENOSPC))));
+    let ep = watched_run(&eng, "second");
+    std::os::unix::net::UnixStream::connect(ep.keys_socket()).unwrap();
+    fs::remove_file(ep.daemon_socket()).unwrap();
+    let _next = watched_run(&eng, "third");
+    until_watched(&eng, "the removal missed while inotify had no watches", 10, &|| std::os::unix::net::UnixStream::connect(ep.daemon_socket()).is_ok());
+    fs::remove_file(ep.keys_socket()).unwrap();
+    until_watched(&eng, "a removal after the watch returned", 10, &|| std::os::unix::net::UnixStream::connect(ep.keys_socket()).is_ok());
+    assert!(ep.cut_off().is_none());
+}
+
 /// A run that a daemon before made by a path from where it runs keeps its
 /// sockets where the whole path is too long for one: a socket that is gone
 /// is made again, and answers where the run looks for it.
@@ -729,10 +768,51 @@ fn rules_that_cant_be_named_to_the_program_go_with_the_first_message() {
     let host = Host::of(eng, base.to_path_buf(), None);
     let folders = host.begin().unwrap();
     let due = host.eng.with_run(&("site".into(), "qa".into()), |run| run.rules_due);
+    let skills: Vec<_> = folders.iter().flat_map(|path| skills_in(&path.join(".agents/skills"))).collect();
     host.stop();
     assert!(due && folders.len() == 1 && folders[0].starts_with(&run), "due with its first message: {due}, given: {folders:?}");
+    assert_eq!(skills, found(&[("notes", "one")]));
     let agent = host.eng.db.get_agent("site", "qa").unwrap().agent_id;
     assert!(!here.join("state/agents").join(agent).join("rules").exists(), "a folder was made for rules that are given another way");
+}
+
+#[test]
+fn a_saved_skill_under_a_non_utf8_state_folder_never_uses_its_lossy_twin() {
+    let dir = short_test_dir("raw");
+    let state = dir.join(OsStr::from_bytes(b"state-\xff"));
+    let run = dir.join("run");
+    private(&run);
+    let eng = ArmadaEngine::open_in(state.clone(), dir.join("armadad.sock"), dir.join("home"), "olo-agent-armada".into(), run.clone()).unwrap();
+    let host = Host::of(eng, dir.to_path_buf(), Some(dir));
+    let mut row = host.eng.db.all_skills().unwrap().pop().unwrap();
+    let keep = |r: &olo_armada_proto::integrations::Installed| host.eng.db.save_integration(&r.id, &r.projects, "skill", &r.name, Some(r)).unwrap();
+    let work = host.dir.join("work");
+    fs::remove_dir_all(work.join("source")).unwrap();
+    // Older releases saved the displayed name. A real folder can have
+    // that spelling, with a different skill in it.
+    let folder = state.join("skills/objects").join(&row.revision);
+    row.copies[0].folder = folder.to_string_lossy().into_owned();
+    let twin = Path::new(&row.copies[0].folder).join("notes");
+    skill(&twin, "the other folder");
+    row.copies[0].harnesses.extend([CliKind::Pi, CliKind::Claude]);
+    keep(&row);
+    host.eng.migrate_skills().unwrap();
+    assert_eq!(host.start().unwrap(), found(&[("notes", "one")]));
+    let held = crate::folder_brings::Held::open(&work).unwrap();
+    let mut agent = host.eng.db.get_agent("site", "qa").unwrap();
+    for cli in [CliKind::Pi, CliKind::Claude] {
+        agent.manifest.cli = cli;
+        let mut args = vec!["program".into()];
+        assert!(host.eng.managed_skills(&agent, &held, [&work, &work], None, &run, &mut args).is_err(), "gave {cli:?} {args:?}");
+    }
+    assert_eq!(read(twin.join("SKILL.md")), "the other folder");
+
+    // A different byte in a new copy's address cannot name this revision.
+    let other = host.dir.join(OsStr::from_bytes(b"state-\xfe")).join("skills/objects").join(&row.revision);
+    row.copies[0].folder = url::Url::from_file_path(other).unwrap().to_string();
+    keep(&row);
+    host.eng.migrate_skills().unwrap();
+    assert!(host.start().unwrap().is_empty(), "a different state folder supplied the skill");
 }
 
 /// A conversation refused as another folder's is told by the folders a

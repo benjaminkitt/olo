@@ -529,7 +529,7 @@ fn line(text: impl Into<SharedString>, failing: bool, bold: bool, height: f32) -
     let look = style::key((&text, failing, bold));
     canvas(move |g, b| {
         let p = theme::palette();
-        let color = if failing { c(p.failure) } else { c(p.panel_text) };
+        let color = if failing { style::failure_ink(&p, p.panel_background) } else { c(p.panel_text) };
         style::label_fit(g, b.left(), b.center().y, style::Align::Left, text.clone(), style::PLAIN_SIZE, style::ui_font(if bold { FontWeight::BOLD } else { FontWeight::NORMAL }), color, b.size.width);
     })
     .paint_key(look)
@@ -1336,7 +1336,9 @@ impl DriveSetup {
                         }
                         disks::write_image(&disk.path, &image, &flag, &mut |p| {
                             let f = p.done as f32 / p.total.max(1) as f32;
-                            report(Some(f), format!("{} of {}, {}/s", format_size(p.done), format_size(p.total), format_size(p.rate as u64)));
+                            let progress = olo_kit::tr!("{} of {}", format_size(p.done), format_size(p.total));
+                            let rate = olo_kit::tr!("{}/s", format_size(p.rate as u64));
+                            report(Some(f), olo_kit::tr!("{}, {}", progress, rate));
                         })?;
                         Ok(Some(Item::Disk(disk.path.clone())))
                     },

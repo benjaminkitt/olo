@@ -443,8 +443,7 @@ mod tests {
     /// escalates about one or about itself.
     #[test]
     fn the_shared_minders_command_routes_each_action() {
-        let dir = std::path::PathBuf::from(format!("/var/tmp/olo-shared-minder-script-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let (_fixture, dir) = crate::agents::scratch::new("shared-minder-script");
         let helper = dir.join("it's a helper");
         std::fs::write(&helper, "#!/bin/sh\nfor a in \"$@\"; do printf '[%s]' \"$a\"; done\n").unwrap();
         let mind = dir.join(COMMAND);
@@ -478,7 +477,6 @@ mod tests {
         for refused in [&["stop", "alpha"][..], &["start", "claude"], &["prune"], &[]] {
             assert_eq!(run(refused), (Some(2), String::new()), "{refused:?}");
         }
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -509,8 +507,7 @@ mod tests {
     /// given.
     #[test]
     fn the_minders_command_names_its_agent_for_it() {
-        let dir = std::path::PathBuf::from(format!("/var/tmp/olo-minder-script-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let (_fixture, dir) = crate::agents::scratch::new("minder-script");
         let helper = dir.join("it's a helper");
         std::fs::write(&helper, "#!/bin/sh\nfor a in \"$@\"; do printf '[%s]' \"$a\"; done\n").unwrap();
         let mind = dir.join(COMMAND);
@@ -541,7 +538,6 @@ mod tests {
         for refused in [&["stop"][..], &["start", "claude"], &["list"], &[]] {
             assert_eq!(run(refused), (Some(2), String::new()), "{refused:?}");
         }
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

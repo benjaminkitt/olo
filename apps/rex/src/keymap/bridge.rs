@@ -90,6 +90,23 @@ pub(super) fn catalog_with_panels(panels: bool) -> Vec<ActionSpec> {
     };
     let mut commands = vec![
         ActionSpec {
+            id: "olo.tell",
+            title: "Send a Message to a Rex Agent",
+            category: "Olo Bridge",
+            keywords: &["agent", "message"],
+            args_schema: Some(json!({
+                "type":"object", "properties":{"target":{"type":"string"},"text":{"type":"string"},"wait":{"type":"integer"},"json":{"type":"boolean"}},
+                "required":["target","text","wait","json"]
+            })),
+        },
+        ActionSpec {
+            id: "olo.targets",
+            title: "List Connected Rex Hosts, Sessions and Agents",
+            category: "Olo Bridge",
+            keywords: &["agent", "reference", "session"],
+            args_schema: Some(json!({"type":"object","properties":{"json":{"type":"boolean"}}})),
+        },
+        ActionSpec {
             id: "olo.agent.start",
             title: "Launch a Native Nested Subagent Tab in Olo Rex Client",
             category: "Olo Bridge",

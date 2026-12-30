@@ -72,6 +72,7 @@ pub(crate) struct Contact {
     pub(crate) output: Option<Output>,
     pub(crate) route: Route,
     pub(crate) raw: TouchSlot,
+    pub(crate) owner: Option<crate::swipe::Hand>,
 }
 
 #[derive(Debug)]
@@ -154,7 +155,15 @@ impl TouchScreens {
     }
 
     pub(crate) fn begin(&mut self, source: Source, raw: TouchSlot, slot: TouchSlot, output: Option<Output>, route: Route) {
-        self.contacts.push(Contact { source, raw, slot, output, route });
+        self.contacts.push(Contact { source, raw, slot, output, route, owner: None });
+    }
+
+    pub(crate) fn synthetic_contact(&mut self, raw: TouchSlot) -> Option<&mut Contact> {
+        self.contacts.iter_mut().find(|c| c.source == Source::Synthetic && c.raw == raw)
+    }
+
+    pub(crate) fn contacts(&self) -> &[Contact] {
+        &self.contacts
     }
 
     pub(crate) fn end(&mut self, source: Source, raw: TouchSlot) -> Option<Contact> {

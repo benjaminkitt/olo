@@ -1027,8 +1027,7 @@ mod quit_tests {
     use super::*;
     use std::time::{Duration, Instant};
 
-    #[test]
-    fn quit_honours_a_late_clipboard_handoff() {
+    fn in_own_program() -> bool {
         // Each app gets one display for the lifetime of its process.
         let thread = std::thread::current();
         let test = thread.name().unwrap();
@@ -1044,6 +1043,14 @@ mod quit_tests {
                 .spawn()
                 .unwrap();
             assert!(test_child::wait(&mut child, Instant::now() + Duration::from_secs(10)).success());
+            return false;
+        }
+        true
+    }
+
+    #[test]
+    fn quit_honours_a_late_clipboard_handoff() {
+        if !in_own_program() {
             return;
         }
         quit_limit_for_tests(Duration::from_secs(1));
@@ -1056,6 +1063,69 @@ mod quit_tests {
         });
         run("olo.late-clipboard", |app| app.quit());
         assert!(lingering_for_tests(), "Quit lost the display's clipboard handoff");
+    }
+
+    fn after_quit_without_workers<T>(test: impl FnOnce() -> T) -> Option<T> {
+        if !in_own_program() {
+            return None;
+        }
+        run("olo.late-clipboard", |app| app.quit());
+        assert_eq!(olo_app::pool::threads(), 0);
+
+        // SAFETY: only the supervised child changes its own soft limit.
+        // Root is exempt, but can still check ordering and reentry.
+        let mut was = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+        assert_eq!(unsafe { libc::getrlimit(libc::RLIMIT_NPROC, &mut was) }, 0);
+        let set = |limit: &libc::rlimit| assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_NPROC, limit) }, 0);
+        set(&libc::rlimit { rlim_cur: 0, ..was });
+        let result = test();
+        set(&was);
+        Some(result)
+    }
+
+    #[test]
+    fn after_quit_clipboard_replies_arrive_even_if_no_worker_can_start() {
+        use crate::{ClipboardItem, clipboard};
+
+        let Some(replies) = after_quit_without_workers(|| {
+            let caller = std::thread::current().id();
+            let (tx, rx) = std::sync::mpsc::channel();
+            clipboard::write_then(ClipboardItem::new_string("first".into()), move |taken| {
+                assert_ne!(std::thread::current().id(), caller);
+                tx.send(if taken { "taken" } else { "refused" }).unwrap();
+                let copy = tx.clone();
+                clipboard::write_then(ClipboardItem::new_string("again".into()), move |taken| {
+                    copy.send(if taken { "taken again" } else { "refused again" }).unwrap();
+                });
+                let paste = tx.clone();
+                clipboard::paste_item(move |item| paste.send(if item.is_some() { "pasted" } else { "nothing to paste" }).unwrap());
+                tx.send("asked").unwrap();
+            });
+            let deadline = Instant::now() + Duration::from_secs(2);
+            (0..4).map(|_| rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))).collect::<Result<Vec<_>, _>>()
+        }) else {
+            return;
+        };
+        assert_eq!(replies.expect("a clipboard reply was lost after Quit"), ["refused", "asked", "refused again", "nothing to paste"]);
+    }
+
+    #[test]
+    fn a_clipboard_reply_survives_the_last_looper_and_a_panicking_recipient() {
+        let Some(answer) = after_quit_without_workers(|| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let mut last = Looper::new("last window");
+            last.handle().post(move |looper| {
+                crate::clipboard::paste_item(|_| panic!("the first recipient failed"));
+                crate::clipboard::paste_item(move |item| tx.send(item.is_none()).unwrap());
+                // Quit before the pool can retry on this looper.
+                looper.quit();
+            });
+            last.run();
+            rx.recv_timeout(Duration::from_secs(2))
+        }) else {
+            return;
+        };
+        assert!(answer.expect("the second paste never got an answer"));
     }
 }
 

@@ -80,9 +80,12 @@
 #   decides a failure: a build that fails with it in use says so, and
 #   --from-nothing runs one without it.
 # OLO_LADYBIRD_SRC names the pinned tools/browser/build-engine checkout.
-# The VM and release container mount it read only. Unless the release
-# signer supplies OLO_BROWSER_SIGNING_PUBLIC and OLO_BROWSER_SIGNATURE,
-# one key lives in the build container's tmpfs until it signs Browser.
+# Build Chromium and Ladybird's extra decoders in $WORK/chromium
+# and $WORK/codecs. OLO_BROWSER_CHROMIUM and OLO_BROWSER_CODECS can
+# name other absolute paths. The release container mounts these
+# directories read only. Unless the release signer supplies
+# OLO_BROWSER_SIGNING_PUBLIC and OLO_BROWSER_SIGNATURE, one key lives
+# in the build container's tmpfs until it signs Browser.
 # OLO_RELEASE_MACHINE=1 asks for the machine where containers could run.
 # Where the build goes, the suite goes: wherever the build is a
 # machine's, the suite runs in that machine too, never in the session
@@ -112,9 +115,9 @@
 #     be "<unknown>" (plain strip left every frame unknown, v2026.12.10.2).
 #  6. Names it vYYYY.MM.DD, "Olo YYYY.MM.DD"; a second one on a day
 #     vYYYY.MM.DD.2, "Olo YYYY.MM.DD (update 2)", and so on.
-#  7. Publishes it at HEAD's full hash with the five files, as the
+#  7. Publishes it at HEAD's full hash with the checked files, as the
 #     latest; a file that didn't go up is sent again (three tries).
-#  8. Checks GitHub has each file whole (its size).
+#  8. Checks the tag's commit and each uploaded file's size and SHA-256.
 #  9. Keeps the latest release and the two before it on GitHub and
 #     deletes the older ones (tools/release-prune.sh; Ben, 2026-11-26:
 #     "for the releases in github let's just keep latest + 2 previous
@@ -528,7 +531,14 @@ in_image() {
     $DOCKER run --rm "${USERNS[@]}" "${NOPROXY[@]}" "${CONTAINER_OPTS[@]}" --user "$(id -u):$(id -g)" \
         -v "$SRC_AT:$ROOT" -v "$TARGET_AT:$ROOT/target" -v "$GIT_DIR_OF_ALL:$GIT_DIR_OF_ALL:ro" ${GIT_OBJECTS[@]+"${GIT_OBJECTS[@]}"} -v "$REGISTRY_AT:/home/builder/.cargo/registry" \
         -v "$JATO_AT:/usr/local/bin/jato:ro" -v "$JATO_CACHE_AT:/jato" -e JATO_CACHE_DIR=/jato -e HOME=/home/builder ${JATO_BUDGET[@]+"${JATO_BUDGET[@]}"} \
-        --platform "$OLO_PLATFORM" --pull=never "$@" -w "$ROOT" "$IMAGE_ID" sh -c "git config --global --add safe.directory '$ROOT'; git config --global --add safe.directory '$REPO'; git config --global --add safe.directory '${GIT_DIR_OF_ALL%/.git}'; $IN"
+        --platform "$OLO_PLATFORM" --pull=never "$@" -w "$ROOT" "$IMAGE_ID" sh -c '
+            script=$1
+            shift
+            for directory in "$@"; do
+                git config --global --add safe.directory "$directory" || exit 1
+            done
+            exec sh -c "$script"
+        ' sh "$IN" "$ROOT" "$REPO" "${GIT_DIR_OF_ALL%/.git}"
 }
 
 step "1. the commit"
@@ -561,8 +571,17 @@ problem=$(bash tools/pack-wallpapers.sh --check 2>&1) || fail "$problem"
 native=${OLO_LADYBIRD_SRC:-$WORK/ladybird}
 [[ $native = /* && -x "$native/Build/olo/libexec/ladybird-hub" ]] ||
     fail "set OLO_LADYBIRD_SRC to the full path of the pinned tools/browser/build-engine checkout"
-native=$(realpath -e "$native")
-LADYBIRD_AT=$native
+LADYBIRD_AT=$(realpath -e "$native")
+native_flags=$(tools/browser/stage-engine --check-native "$LADYBIRD_AT/Build/olo" 2>&1) || fail "$native_flags"
+say "$native_flags"
+CHROMIUM_AT=${OLO_BROWSER_CHROMIUM-$WORK/chromium}
+CODECS_AT=${OLO_BROWSER_CODECS-$WORK/codecs}
+[[ $CHROMIUM_AT = /* && ! -L $CHROMIUM_AT && -f $CHROMIUM_AT/Chromium.json ]] ||
+    fail "run tools/browser/build-chromium $WORK/chromium or set OLO_BROWSER_CHROMIUM to its output directory"
+[[ $CODECS_AT = /* && ! -L $CODECS_AT && -f $CODECS_AT/Codecs.json ]] ||
+    fail "run tools/browser/build-codecs $WORK/codecs or set OLO_BROWSER_CODECS to its output directory"
+CHROMIUM_AT=$(realpath -e "$CHROMIUM_AT")
+CODECS_AT=$(realpath -e "$CODECS_AT")
 browser_sign_args=()
 if [[ -v OLO_BROWSER_SIGNING_PUBLIC || -v OLO_BROWSER_SIGNATURE ]]; then
     [[ ${OLO_BROWSER_SIGNING_PUBLIC:-} =~ ^[[:xdigit:]]{64}$ && -f ${OLO_BROWSER_SIGNATURE:-} ]] ||
@@ -573,7 +592,6 @@ if [[ -v OLO_BROWSER_SIGNING_PUBLIC || -v OLO_BROWSER_SIGNATURE ]]; then
 else
     browser_sign_args+=(--tmpfs /run/olo-browser-signing:rw,nosuid,nodev,noexec,size=1m,mode=1777)
 fi
-browser_args=(-v "$LADYBIRD_AT:/opt/olo-ladybird:ro" -e OLO_LADYBIRD_SRC=/opt/olo-ladybird "${browser_sign_args[@]}")
 # (The release's container has its target mounted over the checkout's
 # target/, and the suite's build here writes to target/ itself: made
 # first, as the caller's. Left for the container to make as its mount
@@ -590,7 +608,7 @@ say "HEAD $SHA, $on, checked out in $ROOT"
 # machine and its suite's runner. For a release they are the commit's own,
 # so that what is published was made as the commit says; a dry run may try
 # them as they are here, against an older commit, and says so.)
-TOOLS=(tools/publish-release.sh tools/release-image/platform.sh tools/dev/image-pins tools/readme-changelog.py tools/dev/armada-vm tools/dev/test-budget tools/dev/release-checkout tools/dev/release-rust tools/dev/release-upgrade)
+TOOLS=(tools/publish-release.sh tools/release-image/platform.sh tools/dev/image-pins tools/readme-changelog.py tools/dev/armada-vm tools/dev/test-budget tools/dev/release-checkout tools/dev/release-rust tools/dev/release-upgrade tools/browser/gpu-check tools/dev/release-artifacts)
 # (Untracked ones too: a tool here that the commit lacks isn't the commit's.)
 changed=$( { git -C "$REPO" diff --name-only "$SHA" -- "${TOOLS[@]}" && git -C "$REPO" ls-files --others --exclude-standard -- "${TOOLS[@]}"; } 2>> "$LOG" | tr '\n' ' ') \
     || fail "the release's tools here couldn't be compared with the commit's (see $LOG)"
@@ -620,6 +638,7 @@ if [ "$image_same" = 0 ]; then
     say "dry run: the image is built from tools/release-image and tools/image-pins as they are here, not as the commit has them"
 fi
 cp "$REPO/tools/dev/test-budget" "$WORK/test-budget"
+cp "$REPO/tools/dev/release-artifacts" "$IMAGE_DIR/release-artifacts" || fail "couldn't copy the artifact checker"
 # Choose VERSION and TAG before building so release binaries carry the exact
 # release tag (`OLO_RELEASE_TAG`) and archive version (`OLO_RELEASE_VERSION`)
 # that will be published, while dev builds leave both unset.
@@ -700,7 +719,13 @@ cat > "$WORK/machine-prepare.sh" <<'EOF'
 set -eu
 key=$1 uid=$2 gid=$3 files=$4 most=$5 queued=$6 filemax=$7
 shift 7
-sudo dnf -y install podman "$@"
+sudo dnf -y install podman zstd "$@"
+# Installing the build dependencies can update libzstd alone. Check the
+# command before saving an image that later releases will reuse.
+if ! zstd --version; then
+    sudo dnf -y upgrade zstd libzstd
+    zstd --version
+fi
 . ~/olo-prepare/release-image/platform.sh
 id=$(image_build podman --build-arg UID="$uid" --build-arg GID="$gid" -t olo-fedora44-build ~/olo-prepare/release-image)
 # (The image's layers as the release's containers see them, this user's own
@@ -1011,13 +1036,26 @@ EOF
     # (Copy the pinned Ladybird checkout onto the machine's own disk in one
     # tar stream: stage-engine verifies all ~70,000 tracked files against its
     # commit and patches, which took ~46 minutes over 9p vs ~1 minute locally.)
+    copy_browser_input() {
+        local source=$1 dest=$2
+        tar -C "$source" -cf - . | "$VM" ssh "$MACHINE" "mkdir '$dest' && if command -v tar >/dev/null 2>&1; then tar -C '$dest' -xf -; else python3 -c 'import sys, tarfile; tarfile.open(fileobj=sys.stdin.buffer, mode=\"r|\").extractall(sys.argv[1], filter=\"data\")' '$dest'; fi" >> "$LOG" 2>&1 \
+            || fail "couldn't copy the Browser files to $dest on the release machine (see $LOG)"
+        say "copied the Browser files to $dest on the release machine"
+    }
+    copy_browser_input "$LADYBIRD_AT" /home/sam/olo-ladybird
     LADYBIRD_AT=/home/sam/olo-ladybird
-    tar -C "$native" -cf - . | "$VM" ssh "$MACHINE" "chmod -R u+w '$LADYBIRD_AT' 2>/dev/null || true; rm -rf '$LADYBIRD_AT' && mkdir -p '$LADYBIRD_AT' && if command -v tar >/dev/null 2>&1; then tar -C '$LADYBIRD_AT' -xf -; else python3 -c 'import sys, tarfile; tarfile.open(fileobj=sys.stdin.buffer, mode=\"r|\").extractall(sys.argv[1], filter=\"data\")' '$LADYBIRD_AT'; fi" >> "$LOG" 2>&1 \
-        || fail "the Ladybird checkout couldn't be copied to the machine's own disk (see $LOG)"
-    browser_args=(-v "$LADYBIRD_AT:/opt/olo-ladybird:ro" -e OLO_LADYBIRD_SRC=/opt/olo-ladybird "${browser_sign_args[@]}")
-    say "the Ladybird checkout copied to the machine's own disk, $LADYBIRD_AT"
-    lap "ladybird copy"
+    copy_browser_input "$CHROMIUM_AT" /home/sam/olo-browser-chromium
+    CHROMIUM_AT=/home/sam/olo-browser-chromium
+    copy_browser_input "$CODECS_AT" /home/sam/olo-browser-codecs
+    CODECS_AT=/home/sam/olo-browser-codecs
+    lap "browser copy"
 fi
+browser_args=(
+    -v "$LADYBIRD_AT:/opt/olo-ladybird:ro" -e OLO_LADYBIRD_SRC=/opt/olo-ladybird
+    -v "$CHROMIUM_AT:/opt/olo-browser-chromium:ro" -e OLO_BROWSER_CHROMIUM=/opt/olo-browser-chromium
+    -v "$CODECS_AT:/opt/olo-browser-codecs:ro" -e OLO_BROWSER_CODECS=/opt/olo-browser-codecs
+    "${browser_sign_args[@]}"
+)
 
 step "2. release verification"
 # (Where there is a machine, the suite runs in it as its sam, on a
@@ -1052,7 +1090,7 @@ suite_failed() {
     if [ -n "$MACHINE" ]; then
         rm -rf "$WORK/suite"
         mkdir -p "$WORK/suite"
-        guest sh -c "cp /var/tmp/olo-test-budget-* '$WORK/suite/'" >> "$LOG" 2>&1 || true
+        guest sh -c 'cp /var/tmp/olo-test-budget-* "$1"' sh "$WORK/suite/" >> "$LOG" 2>&1 || true
         say "the suite's own output, copied out of the machine: $WORK/suite"
         # (Where the copy lacked a crate, Cargo's words say it wasn't there
         # offline, and the crate is named. Any other error is said as Cargo
@@ -1138,19 +1176,22 @@ fi
 step "3. the files"
 rm -rf "$WORK/target/dist"
 IN="tools/release.sh target/dist" in_image -e "OLO_RELEASE_TAG=$TAG" -e "OLO_RELEASE_VERSION=$VERSION" -e "OLO_RELEASE_REPO=$PUBLISH_REPO" >> "$LOG" 2>&1 || fail "tools/release.sh failed (see $LOG)"
+DIST="$WORK/target/dist"
+ARCHIVE="$DIST/olo-$VERSION-x86_64.tar.zst"
+ARTIFACT_TOOL="$IMAGE_DIR/release-artifacts"
+release_files=(/usr/bin/python3 -I "$ARTIFACT_TOOL" record "$TARGET_AT/dist" "$VERSION")
+if [ -n "$MACHINE" ]; then release_files=(guest "${release_files[@]}"); fi
+DIGESTS=$("${release_files[@]}" 2>> "$LOG") \
+    || fail "the files don't match the release or its checksums (see $LOG)"
+FILES=()
+while read -r digest name; do FILES+=("$DIST/$name"); done <<< "$DIGESTS"
+# Setup tests the guest's copy. The live upgrade and the upload use the
+# copy on the host. Both must match the same list of checked files.
 if [ -n "$MACHINE" ]; then
     guest cp -a "$TARGET_AT/dist" "$WORK/target/" >> "$LOG" 2>&1 || fail "the files couldn't be copied out of the machine (see $LOG)"
+    (cd "$DIST" && sha256sum --strict --check - <<< "$DIGESTS") >> "$LOG" 2>&1 \
+        || fail "the files copied from the release machine don't match the build (see $LOG)"
 fi
-DIST="$WORK/target/dist"
-ARCHIVE=$(ls "$DIST"/olo-*-x86_64.tar.zst | grep -v wallpapers | head -1)
-VERSION=$(basename "$ARCHIVE" | sed -E 's/^olo-(.*)-x86_64\.tar\.zst$/\1/')
-FILES=("$DIST/olo-installer-x86_64" "$DIST/olo-installer-x86_64.sha256" "$DIST/olo-installer-x86_64.sha512" "$ARCHIVE" "$ARCHIVE.sha256" "$ARCHIVE.sha512" "$DIST/olo-wallpapers-$VERSION.tar.zst")
-for extra in Olo-Agent-Armada-x86_64.AppImage olo-armadad-linux-x86_64 oa-linux-x86_64 olo-armadad-linux-aarch64 oa-linux-aarch64; do
-    if [ -s "$DIST/$extra" ]; then
-        FILES+=("$DIST/$extra" "$DIST/$extra.sha256" "$DIST/$extra.sha512")
-    fi
-done
-for f in "${FILES[@]}"; do [ -s "$f" ] || fail "tools/release.sh didn't make $(basename "$f")"; done
 say "Olo $VERSION: $(du -ch "${FILES[@]}" | tail -1 | cut -f1) in ${#FILES[@]} files"
 lap "files"
 
@@ -1159,7 +1200,21 @@ step "3b. the helper Rex carries"
 # didn't build carries an empty one, and Activity then shows nothing of the
 # desktop's agents at all. It must be there for this machine, and answer
 # for agents — `agent --protocol` and `agent` (BUG-29).)
-IN="tools/dev/rex-carried-check target/release" in_image >> "$LOG" 2>&1 || fail "Rex carries no helper that answers for agents (see $LOG)"
+# The VM's build directory goes away before step 10. Keep this build's
+# helpers in the shared work folder beside the image inputs.
+HOST_INPUTS="$IMAGE_DIR/host-upgrade"
+check_helper="tools/dev/rex-carried-check target/release"
+host_mount=()
+if [ "$DRY" = 0 ] && [ "${OLO_NO_HOST_UPGRADE:-}" != 1 ]; then
+    mkdir -m 0700 "$HOST_INPUTS"
+    check_helper+=" --stage-host /release-host"
+    host_mount=(-v "$HOST_INPUTS:/release-host")
+fi
+IN="$check_helper" in_image "${host_mount[@]}" >> "$LOG" 2>&1 || fail "Rex carries no helper that answers for agents (see $LOG)"
+if [ -d "$HOST_INPUTS/target" ]; then
+    ln -s "$ROOT" "$HOST_INPUTS/src"
+    ln -s "$DIST" "$HOST_INPUTS/target/dist"
+fi
 say "$(grep -E '^PASS: ' "$LOG" | tail -1)"
 lap "helper"
 
@@ -1179,16 +1234,17 @@ direct_upgrade() (
     area=$(mktemp -d "$WORK/upgrade.XXXXXXXX") || exit 1
     trap 'rm -r -- "$area"' EXIT
     cp "$REPO/tools/dev/release-upgrade" "$area/check" || exit 1
+    cp "$REPO/tools/browser/gpu-check" "$area/gpu-check" || exit 1
     selected=$(/usr/bin/python3 -I "$area/check" prepare "$TAG" "$area/source.tar") || exit 1
     read -r previous commit <<< "$selected" || exit 1
     echo "Direct upgrade from $previous at $commit to $VERSION"
-    # Only the archive and check cross 9p. Give each run its own folder
+    # Only the archive and checks cross 9p. Give each run its own folder
     # outside the release target. The container always sees /upgrade.
     mounted=$area
     if [ -n "$MACHINE" ]; then
         mounted=$(guest mktemp -d /home/sam/olo-upgrade.XXXXXXXX) || exit 1
         trap 'rm -r -- "$area"; guest rm -r -- "$mounted"' EXIT
-        guest cp "$area/check" "$area/source.tar" "$mounted/" || exit 1
+        guest cp "$area/check" "$area/gpu-check" "$area/source.tar" "$mounted/" || exit 1
     fi
     IN='python3 -I -u /upgrade/check build /upgrade/source.tar /upgrade/previous "$OLD_TAG" "$OLD_COMMIT"' \
         in_image -v "$mounted:/upgrade" -e "OLD_TAG=$previous" -e "OLD_COMMIT=$commit" \
@@ -1211,15 +1267,30 @@ set -e
 # (What dnf says when it can't is said: thrown away, a mirror it couldn't
 # reach ended the publish with no word of why.)
 dnf -y -q install libinput libseat libdisplay-info libxkbcommon mesa-libgbm mesa-libEGL libdrm pixman freetype harfbuzz fontconfig pipewire-libs pulseaudio-libs elfutils-libelf pam vulkan-loader sqlite-libs openssl-libs kmod-libs zstd tar > /tmp/dnf.log 2>&1 || { echo "couldn't install the libraries to check against: $(tail -2 /tmp/dnf.log | tr '\n' ' ')"; exit 3; }
+if ! zstd --version; then
+    dnf -y -q upgrade zstd libzstd
+    zstd --version
+fi
 mkdir -p /x && cd /x && zstd -dc /dist/$ARCHIVE | tar -xf -
 n=0; for b in olo/bin/*; do out=$(ldd "$b" 2>&1 | grep "not found" || true); if [ -n "$out" ]; then echo "$b: $out"; n=$((n+1)); fi; done
 total=$(ls olo/bin | wc -l)
-for b in olo/share/olo/Browser/Engine/Versions/*; do
-    for f in "$b"/bin/* "$b"/lib/* "$b"/libexec/*; do
+check_browser_libraries() {
+    for f in "$@"; do
+        [ ! -d "$f" ] || continue
         total=$((total+1))
         out=$(ldd -r "$f" 2>&1) && ! printf '%s\n' "$out" | grep -Eq 'not found|undefined symbol' && continue
         echo "$f: $out"; n=$((n+1))
     done
+}
+for b in olo/share/olo/Browser/Engine/Versions/*; do
+    check_browser_libraries "$b"/bin/* "$b"/lib/* "$b"/libexec/*
+    if [ -d "$b/lib/chromium" ]; then
+        # Test the same CEF packages that Setup installs on minimal Fedora.
+        dnf -y -q install nss alsa-lib cups-libs pango at-spi2-atk libglvnd-gles \
+            libXcomposite libXdamage libXrandr > /tmp/dnf.log 2>&1 ||
+            { echo "couldn't install the Chromium libraries: $(tail -2 /tmp/dnf.log | tr '\n' ' ')"; exit 3; }
+        check_browser_libraries "$b"/lib/chromium/olo-browser-engine "$b"/lib/chromium/olo-cef "$b"/lib/chromium/*.so*
+    fi
 done
 echo "missing: $n of $total, $(ldd --version | head -1)"
 # (What a crash report names: each program made to panic as its crash
@@ -1289,13 +1360,15 @@ machine_end
 lap "machine put away"
 
 step "6. its name"
-if [ "$DRY" = 0 ] && { gh release view "$TAG" > /dev/null 2>&1 || git ls-remote --exit-code --tags origin "refs/tags/$TAG" > /dev/null 2>&1; }; then
+if [ "$DRY" = 0 ] && { gh release view "$TAG" --repo "$PUBLISH_REPO" > /dev/null 2>&1 || git ls-remote --exit-code --tags origin "refs/tags/$TAG" > /dev/null 2>&1; }; then
     fail "tag $TAG was published while this release was building; run publish-release.sh again so the binaries carry the new tag"
 fi
 sed "s/VERSION/$VERSION/g" "$NOTES" > "$WORK/notes.md"
 say "$TAG, \"$TITLE\""
 lap "name"
 
+(cd "$DIST" && sha256sum --strict --check - <<< "$DIGESTS") >> "$LOG" 2>&1 \
+    || fail "the release files changed during the checks (see $LOG)"
 if [ "$DRY" = 1 ]; then
     if [ "${OLO_NO_README_UPDATE:-}" != 1 ]; then
         rm -rf "$WORK/readme-dryrun"
@@ -1320,43 +1393,18 @@ if [ "$DRY" = 1 ]; then
 fi
 
 step "7. published"
-if ! gh release create "$TAG" --title "$TITLE" --target "$SHA" --notes-file "$WORK/notes.md" --latest "${FILES[@]}" >> "$LOG" 2>&1; then
-    gh release view "$TAG" > /dev/null 2>&1 || fail "GitHub didn't take the release (see $LOG)"
-    say "the release is there, some of its files may not be: sent again below"
+if ! gh release create "$TAG" --repo "$PUBLISH_REPO" --title "$TITLE" --target "$SHA" --notes-file "$WORK/notes.md" --latest "${FILES[@]}" >> "$LOG" 2>&1; then
+    say "GitHub didn't confirm the upload. Checking the release and its files."
 fi
-# (A file that didn't go up, or went up short, is sent again. What gh
-# says when it can't answer goes to the log: an empty answer was read as
-# "not whole", and update 8's check failed on a file that was.)
-whole() { gh release view "$TAG" --json assets -q ".assets[] | select(.name == \"$(basename "$1")\") | .size" 2>>"$LOG"; }
-for f in "${FILES[@]}"; do
-    for try in 1 2 3; do
-        [ "$(whole "$f")" = "$(stat -c %s "$f")" ] && break
-        say "$(basename "$f") isn't whole there: sending it again ($try of 3)"
-        gh release upload "$TAG" "$f" --clobber >> "$LOG" 2>&1 || true
-    done
-done
-
 lap "published"
 step "8. checked"
-# (Asked again, a few seconds apart, before a file is said not to be
-# whole: GitHub's answer just after a large upload can lag or fail, and
-# update 8's wallpapers, whole there, were said not to be 7 s after they
-# were seen whole.)
-for f in "${FILES[@]}"; do
-    want=$(stat -c %s "$f")
-    for try in 1 2 3 4 5; do
-        got=$(whole "$f")
-        [ "$got" = "$want" ] && break
-        [ "$try" = 5 ] && fail "$(basename "$f") isn't whole on GitHub: it says ${got:-nothing} of $want bytes"
-        say "$(basename "$f"): GitHub says ${got:-nothing} of $want bytes; asking again in 10 s ($try of 5)"
-        sleep 10
-    done
-done
+/usr/bin/python3 -I "$ARTIFACT_TOOL" finish "$DIST" "$PUBLISH_REPO" "$TAG" "$SHA" <<< "$DIGESTS" >> "$LOG" 2>&1 \
+    || fail "couldn't verify the published tag and release files (see $LOG)"
 lap "checked"
 step "9. the older releases"
 # (Only now, with the new one up whole: the last three are never fewer
 # than three good ones.)
-if out=$("$REPO/tools/release-prune.sh" 2>&1); then
+if out=$(GH_REPO="$PUBLISH_REPO" "$REPO/tools/release-prune.sh" 2>&1); then
     say "$(echo "$out" | tail -1)"
 else
     say "the older releases weren't all deleted: $(echo "$out" | grep -E "couldn't|didn't" | head -3 | tr '\n' ' ')(tools/release-prune.sh again)"
@@ -1397,14 +1445,17 @@ lap "readme changelog"
 step "10. this host"
 if [ "${OLO_NO_HOST_UPGRADE:-}" = 1 ]; then
     say "left as it is (OLO_NO_HOST_UPGRADE)"
-elif out=$(OLO_RELEASE_WORK="$WORK" "$REPO/tools/dev/host-upgrade" 2>&1); then
+elif out=$(OLO_RELEASE_WORK="$HOST_INPUTS" "$REPO/tools/dev/host-upgrade" 2>&1); then
     echo "$out" >> "$LOG"
     say "$(echo "$out" | tail -1)"
 else
     echo "$out" >> "$LOG"
-    say "this host wasn't upgraded: $(echo "$out" | tail -1) (tools/dev/host-upgrade again)"
+    say "this host wasn't upgraded: $(echo "$out" | tail -1)"
+    if retry=$(mktemp -d "$WORK/retry.XXXXXXXX") && mv -- "$HOST_INPUTS" "$retry/inputs"; then
+        say "to retry this build: tools/dev/host-upgrade --work $(printf '%q' "$retry/inputs")"
+    fi
 fi
-URL=$(gh release view "$TAG" --json url -q .url)
+URL=$(gh release view "$TAG" --repo "$PUBLISH_REPO" --json url -q .url)
 lap "this host"
 times_said
 say "published $URL"

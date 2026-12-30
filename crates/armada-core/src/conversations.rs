@@ -36,7 +36,7 @@ use std::ffi::OsStr;
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::os::unix::fs::{DirEntryExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
@@ -70,6 +70,9 @@ impl Store {
 
     pub(crate) fn for_agent(home: &Path, manifest: &AgentManifest, scratch: &Path) -> Store {
         let mut store = Self::of(home, &manifest.cwd, &manifest.env, scratch);
+        if manifest.env_strip.iter().any(|key| key == "CODEX_HOME") {
+            store.codex = home.join(".codex");
+        }
         if manifest.cli == CliKind::Pi {
             // Pi sees the environment left after env_strip. Its --agent-dir
             // takes precedence over the environment's settings folder.
@@ -96,6 +99,10 @@ impl Store {
             CliKind::Antigravity => self.home = root.to_owned(),
             _ => {}
         }
+    }
+
+    pub(crate) fn managed_claude(&self) -> bool {
+        self.claude.is_some()
     }
 
     pub(crate) fn claude_projects(&self) -> PathBuf {
@@ -150,7 +157,7 @@ impl Held {
     }
 
     pub fn holds(&self, path: &Path) -> bool {
-        fs::metadata(path).is_ok_and(|m| self.0.contains(&(m.dev(), m.ino())))
+        read_path(path, |p| fs::metadata(p)).is_ok_and(|m| self.0.contains(&(m.dev(), m.ino())))
     }
 }
 
@@ -192,7 +199,17 @@ pub fn find(cli: CliKind, store: &Store, cwd: &str, spawned: SystemTime, held: &
     let mut sure: Vec<String> = candidates
         .into_iter()
         .filter(|c| c.holders.iter().any(|p| held.holds(p)))
-        .filter(|c| matches!(names(cli, store, &c.record, &c.id), Names::Folders(folders) if folders.iter().any(|f| same_folder(f, Path::new(cwd)))))
+        .filter(|c| {
+            if cli != CliKind::Codex {
+                return matches!(names(cli, store, &c.record, &c.id), Names::Folders(folders) if folders.iter().any(|f| same_folder(f, Path::new(cwd))));
+            }
+            #[cfg(test)]
+            if let Some(hook) = BEFORE_HELD_OPENED.with(|hook| hook.borrow_mut().take()) {
+                hook();
+            }
+            let Ok(Some(file)) = open_record(&c.record) else { return false };
+            file.metadata().is_ok_and(|meta| held.0.contains(&(meta.dev(), meta.ino()))) && codex_record_matches(&file, cwd, &c.id)
+        })
         .map(|c| c.id)
         .collect();
     sure.sort();
@@ -230,8 +247,12 @@ pub fn owner(cli: CliKind, store: &Store, cwd: &str, conversation_id: &str) -> O
         CliKind::Claude => {
             let projects = store.claude_projects();
             let file = format!("{conversation_id}.jsonl");
-            if projects.join(crate::harness::claude_project_key(cwd)).join(&file).is_file() {
-                return Owner::Its;
+            let record = projects.join(crate::harness::claude_project_key(cwd)).join(&file);
+            if let Ok(meta) = record.symlink_metadata() {
+                if meta.is_file() {
+                    return Owner::Its;
+                }
+                return Owner::Unknown { record: Some(record), why: "Claude Code’s transcript is not a regular file".into(), refused: true };
             }
             let Some(other) = claude_anywhere(store, conversation_id) else {
                 return Owner::Unknown { record: None, why: "its harness has no record of it here".into(), refused: false };
@@ -240,8 +261,7 @@ pub fn owner(cli: CliKind, store: &Store, cwd: &str, conversation_id: &str) -> O
             // Claude Code's folder for it.)
             let project = other.parent().map(Path::to_path_buf).unwrap_or_default();
             let key = project.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            let folder = json_lines(&other, 200)
-                .iter()
+            let folder = head_objects(cli, &other, 200, RECORD_BYTES)
                 .filter_map(|v| v.get("cwd").and_then(|c| c.as_str()).map(PathBuf::from))
                 .find(|f| crate::harness::claude_project_key(&f.to_string_lossy()) == key)
                 .unwrap_or(project);
@@ -301,6 +321,7 @@ fn names(cli: CliKind, store: &Store, record: &Path, id: &str) -> Names {
             Err(_) => return Names::Refused("its record couldn’t be read".into()),
         },
         CliKind::Antigravity => match agy_folders(record, &store.scratch) {
+            Ok(folders) if folders.is_empty() => return Names::Refused("its record names no folder".into()),
             Ok(folders) => folders,
             Err(why) => return Names::Refused(format!("its database couldn’t be read ({why})")),
         },
@@ -341,10 +362,35 @@ fn pi_filename(path: &Path, id: &str) -> bool {
 }
 
 fn pi_header(path: &Path) -> Option<(String, PathBuf)> {
+    let file = open_record(path).ok()??;
+    pi_line(&pi_header_bytes(&file).ok()?)
+}
+
+fn pi_header_bytes(file: &fs::File) -> std::io::Result<Vec<u8>> {
     use std::io::Read as _;
-    let mut header = String::new();
-    BufReader::new(open_quietly(path).ok()?).take(8192).read_line(&mut header).ok()?;
-    let record: serde_json::Value = serde_json::from_str(&header).ok()?;
+    let mut header = Vec::new();
+    BufReader::new(file).take(8193).read_until(b'\n', &mut header)?;
+    Ok(header)
+}
+
+/// Check the open file. A different session may now occupy the path
+/// found during discovery, and a new header may still be incomplete.
+pub(crate) fn pi_file_is(file: &fs::File, id: &str, cwd: &str) -> std::io::Result<Option<bool>> {
+    let header = pi_header_bytes(file)?;
+    let its = pi_line(&header).is_some_and(|(actual, dir)| actual == id && same_folder(&dir, Path::new(cwd)));
+    Ok((its || header.ends_with(b"\n") || header.len() > 8192).then_some(its))
+}
+
+fn pi_session_at(path: PathBuf, id: &str, cwd: &str) -> std::io::Result<Option<RecordFile>> {
+    let Some(file) = open_record(&path)? else { return Ok(None) };
+    Ok((pi_file_is(&file, id, cwd)? == Some(true)).then(|| RecordFile::opened(path, file)))
+}
+
+pub(crate) fn pi_line(header: &[u8]) -> Option<(String, PathBuf)> {
+    if header.len() > 8192 {
+        return None;
+    }
+    let record: serde_json::Value = serde_json::from_slice(header).ok()?;
     if record["type"].as_str()? != "session" {
         return None;
     }
@@ -353,8 +399,7 @@ fn pi_header(path: &Path) -> Option<(String, PathBuf)> {
 
 /// The same folder: as written, or once links are followed where both are there.
 pub(crate) fn same_folder(a: &Path, b: &Path) -> bool {
-    let trim = |p: &Path| PathBuf::from(p.to_string_lossy().trim_end_matches('/'));
-    trim(a) == trim(b) || matches!((fs::canonicalize(a), fs::canonicalize(b)), (Ok(x), Ok(y)) if x == y)
+    a == b || matches!((fs::canonicalize(a), fs::canonicalize(b)), (Ok(x), Ok(y)) if x == y)
 }
 
 /// When process `pid` began, on the wall clock: its start in `/proc/PID/stat` (ticks since
@@ -377,22 +422,47 @@ pub fn process_began(pid: u32) -> Option<SystemTime> {
     SystemTime::now().checked_sub(since_boot.checked_sub(began_after_boot)?)
 }
 
+/// Codex opens a relative home from its working folder. The two names
+/// can each fit but be too long together. Anchor a long read at an
+/// open folder and keep the original name for the agent's record.
+fn read_path<T>(path: &Path, read: impl FnOnce(&Path) -> std::io::Result<T>) -> std::io::Result<T> {
+    const LIMIT: usize = libc::PATH_MAX as usize;
+    if path.as_os_str().len() < LIMIT {
+        return read(path);
+    }
+    let mut name = path.as_os_str().to_owned();
+    let mut held: std::os::fd::OwnedFd;
+    while name.len() >= LIMIT {
+        let bytes = name.as_bytes();
+        let too_long = || std::io::Error::from_raw_os_error(libc::ENAMETOOLONG);
+        let end = bytes[..LIMIT].iter().rposition(|b| *b == b'/').filter(|at| *at > 0).ok_or_else(too_long)?;
+        held = fs::OpenOptions::new().read(true).custom_flags(libc::O_PATH | libc::O_DIRECTORY).open(OsStr::from_bytes(&bytes[..end]))?.into();
+        let mut next = crate::folder_brings::by_fd(&held).into_os_string();
+        next.push(OsStr::from_bytes(&bytes[end..]));
+        if next.len() >= name.len() {
+            return Err(too_long());
+        }
+        name = next;
+    }
+    read(Path::new(&name))
+}
+
 /// Whether `path` was made at `since` or after: `Err` where its file system gives no time of
 /// making, and nothing can be told made since anything; a file gone meanwhile wasn't made
 /// since. Asked of the kernel ([`crate::temp::made_at`]): a static build's
 /// `Metadata::created()` says none on every file system.
 fn born_since(path: &Path, since: SystemTime, harness: &str) -> Result<bool, String> {
-    match crate::temp::made_at(path) {
+    match read_path(path, |p| Ok(crate::temp::made_at(p))).ok().flatten() {
         Some(at) => Ok(at >= since),
-        None if fs::metadata(path).is_err() => Ok(false),
+        None if read_path(path, |p| fs::metadata(p)).is_err() => Ok(false),
         None => Err(format!("the file system {harness} keeps its conversations on gives no time a file was made")),
     }
 }
 
 /// The folders under `dir` changed at `since` or after: a file made in one changes it.
 fn changed_since(dir: &Path, since: SystemTime) -> Vec<PathBuf> {
-    let Ok(entries) = fs::read_dir(dir) else { return Vec::new() };
-    entries.flatten().map(|e| e.path()).filter(|p| fs::metadata(p).is_ok_and(|m| m.is_dir() && m.modified().is_ok_and(|at| at >= since))).collect()
+    let Ok(entries) = read_path(dir, |p| fs::read_dir(p)) else { return Vec::new() };
+    entries.flatten().map(|e| dir.join(e.file_name())).filter(|p| read_path(p, |p| fs::metadata(p)).is_ok_and(|m| m.is_dir() && m.modified().is_ok_and(|at| at >= since))).collect()
 }
 
 fn codex_candidates(store: &Store, spawned: SystemTime) -> Result<Vec<Candidate>, String> {
@@ -401,16 +471,16 @@ fn codex_candidates(store: &Store, spawned: SystemTime) -> Result<Vec<Candidate>
     // year and month folders change only when a day or month is begun, so all are listed.)
     let sessions = store.codex_sessions();
     let mut files = Vec::new();
-    for year in fs::read_dir(&sessions).into_iter().flatten().flatten().map(|e| e.path()) {
-        for month in fs::read_dir(&year).into_iter().flatten().flatten().map(|e| e.path()) {
+    for year in read_path(&sessions, |p| fs::read_dir(p)).into_iter().flatten().flatten().map(|e| sessions.join(e.file_name())) {
+        for month in read_path(&year, |p| fs::read_dir(p)).into_iter().flatten().flatten().map(|e| year.join(e.file_name())) {
             for day in changed_since(&month, spawned) {
                 files.extend(
-                    fs::read_dir(&day)
+                    read_path(&day, |p| fs::read_dir(p))
                         .into_iter()
                         .flatten()
                         .flatten()
                         .filter(|e| e.file_type().is_ok_and(|kind| kind.is_file()) && e.file_name().to_str().is_some_and(|name| codex_rollout_id(name).is_some()))
-                        .map(|e| e.path()),
+                        .map(|e| day.join(e.file_name())),
                 );
             }
         }
@@ -428,7 +498,7 @@ fn codex_candidates(store: &Store, spawned: SystemTime) -> Result<Vec<Candidate>
             // where Codex makes one, names the session's id beside its own: not the run's. On
             // this host's rollouts, 2026-12-08, every one a session's own, `id` = `session_id`.)
             let id = codex_rollout_id(p.file_name()?.to_str()?)?.to_owned();
-            matches!(codex_says(&p, &id), Ok(Ok(_))).then(|| Candidate { id, record: p.clone(), holders: vec![p] })
+            Some(Candidate { id, record: p.clone(), holders: vec![p] })
         })
         .collect())
 }
@@ -455,31 +525,38 @@ fn agy_candidates(store: &Store, spawned: SystemTime) -> Result<Vec<Candidate>, 
 
 fn claude_anywhere(store: &Store, conversation_id: &str) -> Option<PathBuf> {
     let name = format!("{conversation_id}.jsonl");
-    fs::read_dir(store.claude_projects()).ok()?.flatten().map(|d| d.path().join(&name)).find(|p| p.is_file())
+    fs::read_dir(store.claude_projects()).ok()?.flatten().map(|d| d.path().join(&name)).find(|p| p.symlink_metadata().is_ok_and(|m| m.is_file()))
 }
 
 /// A file opened to read without moving its access time where the daemon may (its own), and
 /// plainly where it may not.
 pub(crate) fn open_quietly(path: &Path) -> std::io::Result<fs::File> {
-    fs::OpenOptions::new().read(true).custom_flags(libc::O_NOATIME).open(path).or_else(|_| fs::File::open(path))
+    let open = |flags| fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK | flags).open(path);
+    let file = open(libc::O_NOATIME).or_else(|_| open(0))?;
+    if !file.metadata()?.is_file() {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    }
+    Ok(file)
 }
 
 /// The file at `path` opened to read, where it is one itself: None of a link, of anything
 /// else, and where nothing is there. For a record told by its name, which a link could lead
 /// anywhere. An error is one that couldn't be opened.
 pub(crate) fn open_record(path: &Path) -> std::io::Result<Option<fs::File>> {
-    let open = |flags| fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | flags).open(path);
-    match open(libc::O_NOATIME).or_else(|_| open(0)) {
+    let opened = read_path(path, |path| {
+        let open = |flags| fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | flags).open(path);
+        open(libc::O_NOATIME).or_else(|_| open(0))
+    });
+    match opened {
         Ok(file) => Ok(file.metadata()?.is_file().then_some(file)),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound || error.raw_os_error() == Some(libc::ELOOP) => Ok(None),
         Err(error) => Err(error),
     }
 }
 
-/// `cli`'s record at `path`, opened to read: Codex's, whatever its name, only where it is a
-/// file itself ([`open_record`]).
+/// Read Claude Code, Codex and Pi records only from regular files ([`open_record`]).
 pub(crate) fn open_transcript(cli: CliKind, path: &Path) -> std::io::Result<fs::File> {
-    if cli == CliKind::Codex {
+    if matches!(cli, CliKind::Claude | CliKind::Codex | CliKind::Pi) {
         return open_record(path)?.ok_or_else(|| std::io::ErrorKind::NotFound.into());
     }
     open_quietly(path)
@@ -488,11 +565,6 @@ pub(crate) fn open_transcript(cli: CliKind, path: &Path) -> std::io::Result<fs::
 /// The most of one JSONL record kept in memory, which can hold an entire image. A larger one
 /// is left in the harness's own file.
 pub(crate) const RECORD_BYTES: usize = 32 << 20;
-
-/// The first `most` lines of `path` that are JSON objects, none over [`RECORD_BYTES`].
-fn json_lines(path: &Path, most: usize) -> Vec<serde_json::Value> {
-    head_objects(path, most, RECORD_BYTES)
-}
 
 fn sidecar(db: &Path, suffix: &str) -> PathBuf {
     let mut name = db.as_os_str().to_owned();
@@ -565,6 +637,15 @@ fn file_versions(db: &Path, missing: AgyReadError) -> Result<Database, AgyReadEr
     Ok((version(db)?.ok_or(missing)?, version(&sidecar(db, "-wal"))?))
 }
 
+pub(crate) fn agy_workspaces(c: &rusqlite::Connection) -> rusqlite::Result<Vec<PathBuf>> {
+    let blob: Vec<u8> = c.query_row("SELECT data FROM trajectory_metadata_blob WHERE id = 'main'", [], |r| r.get(0))?;
+    let mut uris = Vec::new();
+    file_uris(&blob, &mut uris, 0);
+    // An added folder can come before the workspace's own folder.
+    let mut seen = HashSet::new();
+    Ok(uris.iter().filter_map(|u| uri_path(u)).filter(|f| seen.insert(f.clone())).collect())
+}
+
 // Cache only the folder names from successful private reads. Every start
 // still checks those names against its own working directory and backs up
 // the conversation. No file copy or SQLite query holds the cache lock.
@@ -584,12 +665,7 @@ fn agy_folders(db: &Path, scratch: &Path) -> Result<Vec<PathBuf>, AgyReadError> 
         tracing::debug!(stage = "agy_owner", cached = true, elapsed_us = started.elapsed().as_micros() as u64);
         return Ok(folders);
     }
-    let blob = read_agy_copy(db, &version, scratch, |c| c.query_row("SELECT data FROM trajectory_metadata_blob WHERE id = 'main'", [], |r| r.get::<_, Vec<u8>>(0)))?;
-    let mut uris = Vec::new();
-    file_uris(&blob, &mut uris, 0);
-    // An added folder can come before the workspace's own folder.
-    let mut seen = HashSet::new();
-    let folders: Vec<_> = uris.iter().filter_map(|u| uri_path(u)).filter(|f| seen.insert(f.clone())).collect();
+    let folders = read_agy_copy(db, &version, scratch, agy_workspaces)?;
     verify_database(db, &version)?;
     if !folders.is_empty() && folders.len() <= 128 && folders.iter().map(|f| f.as_os_str().len()).sum::<usize>() <= 64 * 1024 {
         let mut recent = RECENT.lock().unwrap();
@@ -660,35 +736,42 @@ fn sweep_left_reads(scratch: &Path) {
 /// The first `most` lines of `path`, each a JSON object, each read no further than `cap`
 /// bytes (a longer one is passed over, unread past that): what a record says of itself at
 /// its head, whatever its size.
-pub(crate) fn head_objects(path: &Path, most: usize, cap: usize) -> Vec<serde_json::Value> {
+fn head_objects(cli: CliKind, path: &Path, most: usize, cap: usize) -> impl Iterator<Item = serde_json::Value> {
+    head_objects_of(open_transcript(cli, path).ok(), most, cap)
+}
+
+pub(crate) fn head_objects_of(file: Option<fs::File>, most: usize, cap: usize) -> impl Iterator<Item = serde_json::Value> {
     use std::io::Read;
-    let Ok(file) = open_quietly(path) else { return Vec::new() };
-    // (No further than its length as it is now.)
-    let Ok(length) = file.metadata().map(|m| m.len()) else { return Vec::new() };
-    let mut reader = BufReader::new(file.take(length));
-    let mut out = Vec::new();
-    for left in (0..most).rev() {
-        let mut line = Vec::new();
-        // (A byte past `cap`: a line that fills it and ends with the file is whole.)
-        let read = (&mut reader).take(cap as u64 + 1).read_until(b'\n', &mut line);
-        match read {
-            Ok(0) | Err(_) => break,
-            Ok(_) if line.len() > cap => {
-                // (The rest of it passed over, never kept, where a line after it is asked for.)
-                if left == 0 || line.last() != Some(&b'\n') && reader.skip_until(b'\n').is_err() {
-                    break;
+    let mut input = file.and_then(|file| {
+        let length = file.metadata().ok()?.len();
+        Some(BufReader::new(file.take(length)))
+    });
+    let mut remaining = (0..most).rev();
+    std::iter::from_fn(move || {
+        let reader = input.as_mut()?;
+        for left in remaining.by_ref() {
+            let mut line = Vec::new();
+            // (A byte past `cap`: a line that fills it and ends with the file is whole.)
+            let read = (&mut *reader).take(cap as u64 + 1).read_until(b'\n', &mut line);
+            match read {
+                Ok(0) | Err(_) => break,
+                Ok(_) if line.len() > cap => {
+                    // (The rest of it passed over, never kept, where a line after it is asked for.)
+                    if left == 0 || line.last() != Some(&b'\n') && reader.skip_until(b'\n').is_err() {
+                        break;
+                    }
                 }
-            }
-            Ok(_) => {
-                if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&line)
-                    && v.is_object()
-                {
-                    out.push(v);
+                Ok(_) => {
+                    if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&line)
+                        && v.is_object()
+                    {
+                        return Some(v);
+                    }
                 }
             }
         }
-    }
-    out
+        None
+    })
 }
 
 /// What Claude Code's record of a conversation says it was begun from: its `derived-from`
@@ -696,7 +779,7 @@ pub(crate) fn head_objects(path: &Path, most: usize, cap: usize) -> Vec<serde_js
 /// 2.1.339 writes it for a `/clear` and a nested `claude`), as (the id, how). None where it
 /// says none, or isn't there.
 pub fn claude_derived_from(transcript: &Path) -> Option<(String, String)> {
-    head_objects(transcript, 8, 64 << 10).into_iter().find(|v| v.get("type").and_then(|t| t.as_str()) == Some("derived-from")).and_then(|v| {
+    head_objects(CliKind::Claude, transcript, 8, 64 << 10).find(|v| v.get("type").and_then(|t| t.as_str()) == Some("derived-from")).and_then(|v| {
         let first = v.get("sessions")?.as_array()?.first()?.clone();
         Some((first.get("id")?.as_str()?.to_owned(), first.get("via").and_then(|w| w.as_str()).unwrap_or_default().to_owned()))
     })
@@ -706,7 +789,7 @@ pub fn claude_derived_from(transcript: &Path) -> Option<(String, String)> {
 /// or a `/fork`'s: each of its lines carries `forkedFrom`, 2.1.339, run 1208-190541), read at
 /// its head alone.
 pub fn claude_forked_from(transcript: &Path) -> Option<String> {
-    head_objects(transcript, 8, 64 << 10).into_iter().find_map(|v| v.pointer("/forkedFrom/sessionId").and_then(|s| s.as_str()).map(str::to_owned))
+    head_objects(CliKind::Claude, transcript, 8, 64 << 10).find_map(|v| v.pointer("/forkedFrom/sessionId").and_then(|s| s.as_str()).map(str::to_owned))
 }
 
 /// A conversation's record where it was found, for what is done with it after: its path, and
@@ -727,7 +810,7 @@ fn nothing_there(error: &std::io::Error) -> bool {
 /// Whether a rollout may be read at `path`: a file is there itself, or that can't be told now.
 /// Not where a link was put there, nor where nothing is.
 pub(crate) fn may_be_rollout(path: &Path) -> bool {
-    fs::symlink_metadata(path).map_or_else(|error| !nothing_there(&error), |there| there.is_file())
+    read_path(path, |p| fs::symlink_metadata(p)).map_or_else(|error| !nothing_there(&error), |there| there.is_file())
 }
 
 impl RecordFile {
@@ -737,15 +820,14 @@ impl RecordFile {
     }
 
     /// `file`, just opened at `path`.
-    fn opened(path: PathBuf, file: fs::File) -> Self {
+    pub(crate) fn opened(path: PathBuf, file: fs::File) -> Self {
         Self { path, read: Some(Arc::new(file)) }
     }
 
-    /// The record an agent's record names at `path`, where one is there: Codex's the file
-    /// there now, where it is one itself ([`open_record`]). An error is one that couldn't be
-    /// looked at.
+    /// For Claude Code and Codex, keep the regular file we found at `path`.
+    /// An error means we could not check the file.
     pub(crate) fn recorded(cli: CliKind, path: PathBuf) -> std::io::Result<Option<Self>> {
-        if cli == CliKind::Codex {
+        if matches!(cli, CliKind::Codex | CliKind::Claude) {
             return Ok(open_record(&path)?.map(|file| Self::opened(path, file)));
         }
         Self::named(path).there()
@@ -761,7 +843,7 @@ impl RecordFile {
                 hook();
             }
         });
-        let at_path = if self.read.is_some() { fs::symlink_metadata(&self.path) } else { fs::metadata(&self.path) };
+        let at_path = read_path(&self.path, |p| if self.read.is_some() { fs::symlink_metadata(p) } else { fs::metadata(p) });
         let there = match at_path {
             Ok(there) => there,
             Err(error) if nothing_there(&error) => return Ok(false),
@@ -787,6 +869,10 @@ impl RecordFile {
     /// Its path as an agent's record keeps it ([`path_kept`]), where it stands.
     pub(crate) fn path_now(&self) -> Option<String> {
         self.stands().then(|| path_kept(&self.path)).flatten()
+    }
+
+    pub(crate) fn metadata(&self) -> std::io::Result<fs::Metadata> {
+        self.read.as_ref().map_or_else(|| fs::metadata(&self.path), |file| file.metadata())
     }
 
     /// It, opened to read: the file that was read, where one was, whatever is at its path.
@@ -841,18 +927,39 @@ impl HeldConversation {
 /// others): it may be the one the run is in, and those found say nothing without it.
 /// `recorded`: the conversation its agent's record names.
 pub fn held_now(cli: CliKind, store: &Store, cwd: &str, pids: &[u32], recorded: Option<&str>) -> std::io::Result<Vec<HeldConversation>> {
+    // /proc names the open file under its resolved folder, even when
+    // the run got a relative home or a link to the sessions folder.
+    let root = match cli {
+        CliKind::Codex => store.codex_sessions(),
+        CliKind::Antigravity => store.agy().join("presence"),
+        _ => return Ok(Vec::new()),
+    };
+    let root = match read_path(&root, |p| fs::canonicalize(p)) {
+        Ok(root) => root,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) if cli == CliKind::Codex && e.raw_os_error() == Some(libc::ENAMETOOLONG) => root,
+        Err(e) => return Err(e),
+    };
     let named = |file: &Path| match cli {
-        CliKind::Codex if file.starts_with(store.codex_sessions()) => file.file_name().and_then(|n| n.to_str()).and_then(codex_rollout_id).map(str::to_owned),
-        CliKind::Antigravity if file.parent() == Some(store.agy().join("presence").as_path()) && file.extension().is_some_and(|x| x == "lock") => {
-            file.file_stem().and_then(|n| n.to_str()).map(str::to_owned)
-        }
+        CliKind::Codex if file.starts_with(&root) => file.file_name().and_then(|n| n.to_str()).and_then(codex_rollout_id).map(str::to_owned),
+        CliKind::Antigravity if file.parent() == Some(root.as_path()) && file.extension().is_some_and(|x| x == "lock") => file.file_stem().and_then(|n| n.to_str()).map(str::to_owned),
         _ => None,
     };
     let (mut held, mut seen) = (Vec::new(), HashSet::new());
+    let mut unnamed: HashMap<u64, Vec<PathBuf>> = HashMap::new();
     for fd in open_files(pids)? {
         // (By its name first: nothing else a run has open is opened here.)
-        if path_of(&fd).is_none_or(|file| named(&file).is_none()) {
-            continue;
+        match path_of(&fd) {
+            Ok(Some(file)) if named(&file).is_some() => {}
+            Err(e) if cli == CliKind::Codex && e.raw_os_error() == Some(libc::ENAMETOOLONG) => {
+                if let Some(meta) = fs::metadata(&fd).map(Some).or_else(closed_since)?
+                    && meta.is_file()
+                {
+                    unnamed.entry(meta.ino()).or_default().push(fd);
+                }
+                continue;
+            }
+            _ => continue,
         }
         #[cfg(test)]
         if let Some(hook) = BEFORE_HELD_OPENED.with(|hook| hook.borrow_mut().take()) {
@@ -879,6 +986,26 @@ pub fn held_now(cli: CliKind, store: &Store, cwd: &str, pids: &[u32], recorded: 
         };
         if its {
             let record = (cli == CliKind::Codex).then(|| RecordFile::opened(file, opened));
+            held.push((inode, HeldConversation { id, record, written: meta.modified().ok() }));
+            keep_last(&mut held, recorded);
+        }
+    }
+    // Linux cannot print a path longer than PATH_MAX through /proc.
+    // Only then look up the open files by inode under this Codex home.
+    if !unnamed.is_empty() {
+        let names = matching_rollouts(&store.codex_sessions(), |id, entry| unnamed.contains_key(&entry.ino()).then(|| id.to_owned()))?;
+        for (path, id, inode) in names {
+            let Some(fds) = unnamed.get(&inode.1) else { continue };
+            let Some(file) = open_record(&path)? else { continue };
+            let meta = file.metadata()?;
+            if (meta.dev(), meta.ino()) != inode
+                || !fds.iter().any(|fd| fs::metadata(fd).is_ok_and(|m| (m.dev(), m.ino()) == inode))
+                || !seen.insert((id.clone(), inode))
+                || !begun_in(&codex_file_says(&file, &id)?, cwd)
+            {
+                continue;
+            }
+            let record = Some(RecordFile::opened(path, file));
             held.push((inode, HeldConversation { id, record, written: meta.modified().ok() }));
             keep_last(&mut held, recorded);
         }
@@ -934,13 +1061,13 @@ fn closed_since<T>(error: std::io::Error) -> std::io::Result<Option<T>> {
 /// The path `/proc` gives the file open at `fd`, a descriptor under it: the one it had, where
 /// another was put there or it was removed since. (`/proc` puts ` (deleted)` after it then,
 /// which a file's own name may end with too: that is its name where that file is there.)
-fn path_of(fd: &Path) -> Option<PathBuf> {
-    let to = fs::read_link(fd).ok()?;
+fn path_of(fd: &Path) -> std::io::Result<Option<PathBuf>> {
+    let to = fs::read_link(fd)?;
     // (Off its bytes: a path needn't be text.)
     let had = to.as_os_str().as_bytes().strip_suffix(b" (deleted)").map(|path| Path::new(OsStr::from_bytes(path)));
     let there = || matches!((fs::metadata(fd), fs::symlink_metadata(&to)), (Ok(open), Ok(named)) if (open.dev(), open.ino()) == (named.dev(), named.ino()));
     let file = had.filter(|_| !there()).unwrap_or(&to);
-    file.is_absolute().then(|| file.to_path_buf())
+    Ok(file.is_absolute().then(|| file.to_path_buf()))
 }
 
 /// The regular file open at `fd`, a process's descriptor under `/proc`, and its path: another
@@ -955,7 +1082,7 @@ fn held_file(fd: &Path) -> std::io::Result<Option<(PathBuf, fs::File)>> {
         return Ok(None);
     }
     let own = PathBuf::from(format!("/proc/self/fd/{}", taken.as_raw_fd()));
-    let Some(path) = path_of(&own) else { return Ok(None) };
+    let Some(path) = path_of(&own)? else { return Ok(None) };
     Ok(Some((path, open_quietly(&own)?)))
 }
 
@@ -1022,8 +1149,7 @@ fn uri_path(uri: &str) -> Option<PathBuf> {
         out.push(bytes[i]);
         i += 1;
     }
-    let path = PathBuf::from(<std::ffi::OsString as std::os::unix::ffi::OsStringExt>::from_vec(out));
-    Some(PathBuf::from(path.to_string_lossy().trim_end_matches('/')))
+    Some(PathBuf::from(<std::ffi::OsString as std::os::unix::ffi::OsStringExt>::from_vec(out)))
 }
 
 impl Store {
@@ -1076,7 +1202,7 @@ pub(crate) fn managed_record(cli: CliKind, store: &Store, cwd: &str, id: &str) -
         return store.claude_transcript(cwd, id).to_str().is_some_and(|p| store.claude_recorded(cwd, id, p));
     }
     if cli == CliKind::Antigravity {
-        return owner(cli, store, cwd, id) == Owner::Its && !json_lines(&store.agy_log(id), 1).is_empty();
+        return owner(cli, store, cwd, id) == Owner::Its && head_objects(cli, &store.agy_log(id), 1, RECORD_BYTES).next().is_some();
     }
     if cli != CliKind::Codex {
         return false;
@@ -1171,6 +1297,12 @@ fn its_record(files: Vec<PathBuf>, cwd: &str, id: &str) -> std::io::Result<Optio
 /// may have been put there since, of another conversation or folder. An error is one that
 /// couldn't be looked at.
 pub(crate) fn record_named(cli: CliKind, cwd: &str, id: &str, path: &str) -> std::io::Result<Option<RecordFile>> {
+    if cli == CliKind::Pi {
+        return pi_session_at(path.into(), id, cwd);
+    }
+    if cli != CliKind::Codex {
+        return RecordFile::recorded(cli, path.into());
+    }
     let Some(record) = RecordFile::recorded(cli, path.into())? else { return Ok(None) };
     let its = record.read.as_deref().map_or(Ok(true), |file| codex_file_says(file, id).map(|said| begun_in(&said, cwd)))?;
     Ok(its.then_some(record))
@@ -1186,7 +1318,13 @@ pub(crate) fn record_looked_for(cli: CliKind, store: &Store, cwd: &str, id: &str
     if let Some(Ok(Some(record))) = named {
         return Ok(Some(record));
     }
-    let found = crate::harness::record_of(cli, store, cwd, id);
+    // Discovery by ID alone may find the same file again.
+    // Validate its working folder on the handle used for the read.
+    let found = if cli == CliKind::Pi {
+        pi_record(store, id).map_or(Ok(None), |path| pi_session_at(path, id, cwd))
+    } else {
+        crate::harness::record_of(cli, store, cwd, id)
+    };
     match named {
         Some(Err(error)) if !matches!(found, Ok(Some(_))) => Err(error),
         _ => Ok(found.ok().flatten()),
@@ -1229,6 +1367,21 @@ pub(crate) fn codex_rollout_id(name: &str) -> Option<&str> {
 /// nothing found is known to be the only one. (No `sessions` folder, or one gone since it was
 /// listed, holds none.)
 pub(crate) fn codex_rollouts<'a>(sessions: &Path, ids: &[&'a str]) -> std::io::Result<HashMap<&'a str, Vec<PathBuf>>> {
+    let mut named = matching_rollouts(sessions, |named, _| ids.iter().copied().find(|id| *id == named))?;
+    named.sort();
+    let mut found: HashMap<&str, Vec<PathBuf>> = HashMap::new();
+    let mut files = HashSet::new();
+    for (path, id, file) in named {
+        if files.insert((id, file)) {
+            found.entry(id).or_default().push(path);
+        }
+    }
+    Ok(found)
+}
+
+type NamedRollout<T> = (PathBuf, T, (u64, u64));
+
+fn matching_rollouts<T>(sessions: &Path, wanted: impl Fn(&str, &fs::DirEntry) -> Option<T>) -> std::io::Result<Vec<NamedRollout<T>>> {
     fn there<T>(found: std::io::Result<T>) -> std::io::Result<Option<T>> {
         match found {
             Ok(found) => Ok(Some(found)),
@@ -1241,39 +1394,31 @@ pub(crate) fn codex_rollouts<'a>(sessions: &Path, ids: &[&'a str]) -> std::io::R
     let mut listed = HashSet::new();
     while let Some(folder) = folders.pop() {
         // (Once, whatever links lead to it.)
-        let Some(meta) = there(fs::metadata(&folder))? else { continue };
+        let Some(meta) = there(read_path(&folder, |p| fs::metadata(p)))? else { continue };
         if !listed.insert((meta.dev(), meta.ino())) {
             continue;
         }
-        for entry in there(fs::read_dir(&folder))?.into_iter().flatten() {
+        for entry in there(read_path(&folder, |p| fs::read_dir(p)))?.into_iter().flatten() {
             let entry = entry?;
             let Some(kind) = there(entry.file_type())? else { continue };
             let name = entry.file_name();
-            let id = name.to_str().and_then(codex_rollout_id).and_then(|named| ids.iter().find(|id| **id == named));
+            let id = name.to_str().and_then(codex_rollout_id).and_then(|named| wanted(named, &entry));
             if !kind.is_dir() && !kind.is_symlink() && id.is_none() {
                 continue;
             }
-            let path = entry.path();
+            let path = folder.join(name);
             // (Its own, not what a link leads to.)
             if let Some(id) = id.filter(|_| !kind.is_dir())
                 && let Some(meta) = there(entry.metadata())?
             {
-                named.push((path.clone(), *id, (meta.dev(), meta.ino())));
+                named.push((path.clone(), id, (meta.dev(), meta.ino())));
             }
-            if kind.is_dir() || kind.is_symlink() && there(fs::metadata(&path))?.is_some_and(|meta| meta.is_dir()) {
+            if kind.is_dir() || kind.is_symlink() && there(read_path(&path, |p| fs::metadata(p)))?.is_some_and(|meta| meta.is_dir()) {
                 folders.push(path);
             }
         }
     }
-    named.sort();
-    let mut found: HashMap<&str, Vec<PathBuf>> = HashMap::new();
-    let mut files = HashSet::new();
-    for (path, id, file) in named {
-        if files.insert((id, file)) {
-            found.entry(id).or_default().push(path);
-        }
-    }
-    Ok(found)
+    Ok(named)
 }
 
 /// [`codex_rollouts`] of one ID.
@@ -1285,6 +1430,36 @@ pub(crate) fn codex_rollouts_of(sessions: &Path, id: &str) -> std::io::Result<Ve
 pub(crate) mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn codex_session_discovery_and_resume_use_a_long_relative_home() {
+        use std::os::fd::AsRawFd as _;
+        let base = crate::engine::tests::short_test_dir("cx");
+        let cwd = base.join(format!("{}/", "w".repeat(222)).repeat(16));
+        let relative = format!("{}/", "c".repeat(202)).repeat(4);
+        fs::create_dir_all(&cwd).unwrap();
+        let mut agent = AgentManifest::minimal("site", "builder", CliKind::Codex, cwd.to_string_lossy());
+        agent.env.insert("CODEX_HOME".into(), relative.clone());
+        let store = Store::for_agent(&base.join("home"), &agent, &base.join("reads"));
+        assert!(store.codex.as_os_str().len() >= libc::PATH_MAX as usize);
+        // Codex can use the relative name from its working folder.
+        let work = fs::File::open(&cwd).unwrap();
+        let sessions = PathBuf::from(format!("/proc/self/fd/{}", work.as_raw_fd())).join(relative).join("sessions");
+        let name = "2026/12/08/rollout-2026-12-08T09-00-00-mine.jsonl";
+        let file = sessions.join(name);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let row = serde_json::json!({"type":"session_meta", "payload":{"id":"mine", "session_id":"mine", "cwd":cwd}});
+        fs::write(&file, format!("{row}\n")).unwrap();
+        let open = fs::File::open(&file).unwrap();
+        let pids = [std::process::id()];
+        let found = find(CliKind::Codex, &store, &agent.cwd, SystemTime::UNIX_EPOCH, &Held::of(&pids));
+        let probe = crate::harness::probe_conversation(CliKind::Codex, &store, &agent.cwd, "mine");
+        assert_eq!((found, probe.found, probe.bytes), (Finding::Known("mine".into()), true, open.metadata().unwrap().len()));
+        assert!(probe.mtime_ms > 0 && probe.transcript_path == Some(store.codex_sessions().join(name)));
+        assert_eq!(owner(CliKind::Codex, &store, &agent.cwd, "mine"), Owner::Its);
+        let active = held_now(CliKind::Codex, &store, &agent.cwd, &pids, None).unwrap();
+        assert_eq!(active.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["mine"]);
+    }
 
     /// The Codex conversation a run is in is the one its processes hold open: a session's own
     /// rollout naming its folder. A thread under it (a subagent's), another folder's, and one
@@ -1311,6 +1486,13 @@ pub(crate) mod tests {
         let open: Vec<fs::File> = [&own, &thread, &other].into_iter().map(|p| fs::File::open(p).unwrap()).collect();
         let held = held_now(CliKind::Codex, &store, &folder, &[std::process::id()], None).unwrap();
         assert_eq!(held.iter().map(|one| (one.id.as_str(), &one.record.as_ref().unwrap().path)).collect::<Vec<_>>(), [("0a0a0a0a-0000-4000-8000-000000000001", &own)]);
+        let mut linked = store.clone();
+        linked.codex = cwd.join("../through-link");
+        fs::create_dir_all(&linked.codex).unwrap();
+        std::os::unix::fs::symlink(store.codex_sessions(), linked.codex_sessions()).unwrap();
+        let via_link = held_now(CliKind::Codex, &linked, &folder, &[std::process::id()], None).unwrap();
+        assert_eq!(via_link.iter().map(|one| &one.id).collect::<Vec<_>>(), [&held[0].id]);
+        drop(via_link);
         // (What was found keeps its file open too.)
         drop((open, held));
         assert!(held_now(CliKind::Codex, &store, &folder, &[std::process::id()], None).unwrap().is_empty());
@@ -1416,7 +1598,7 @@ pub(crate) mod tests {
     /// The workspace's folder for temporary files. (Its access times count only where its
     /// file system keeps them: not on a `noatime` one, as this host's `/var/tmp` is.)
     fn scratch_dir() -> crate::engine::tests::TestDir {
-        crate::engine::tests::TestDir(std::env::temp_dir().join(format!("olo-conversations-test-{}", new_id())))
+        crate::engine::tests::short_test_dir("conversations")
     }
 
     #[test]
@@ -1563,8 +1745,47 @@ pub(crate) mod tests {
         let _theirs = rollout("01a2-theirs", &folder);
         assert_eq!(find(CliKind::Codex, &store, &cwd, since, &ours()), Finding::Known("01a2-mine".into()));
         assert!(store.codex_sessions().starts_with(folder.join("codex-home")), "{:?}", store.codex_sessions());
+        let another = rollout("replacement", &beside);
+        fs::write(&another, format!("{}\n", serde_json::json!({"type":"session_meta", "payload":{"id":"01a2-mine", "cwd":beside}}))).unwrap();
+        BEFORE_HELD_OPENED.with(|hook| {
+            *hook.borrow_mut() = Some(Box::new(move || fs::rename(another, day.join("rollout-2026-12-08T09-00-00-01a2-mine.jsonl")).unwrap()));
+        });
+        assert_eq!(find(CliKind::Codex, &store, &beside.to_string_lossy(), since, &ours()), Finding::NotYet);
         drop(mine);
         assert_eq!(find(CliKind::Codex, &store, &cwd, since, &ours()), Finding::NotYet, "neither held: none is guessed");
+    }
+
+    #[test]
+    fn antigravity_workspace_names_do_not_merge_at_a_non_utf8_byte() {
+        use std::os::unix::fs::symlink;
+
+        let base = scratch_dir();
+        let original = base.join(OsStr::from_bytes(b"site-\xff"));
+        let other = base.join("site-\u{fffd}");
+        let alias = base.join("alias");
+        fs::create_dir(&original).unwrap();
+        fs::create_dir(&other).unwrap();
+        symlink(&original, &alias).unwrap();
+        let store = Store::of(&base.join("home"), other.to_str().unwrap(), &BTreeMap::new(), &base.join("reads"));
+        // The database stores this path as a percent-encoded file URI.
+        agy_conversation(&store.agy(), "c-1", &[&base.join("site-%FF/")], &base.join("stage"));
+        let check = |path: &Path| owner(CliKind::Antigravity, &store, path.to_str().unwrap(), "c-1");
+        assert_eq!(check(&other), Owner::Another { record: store.agy_db("c-1"), folders: vec![original] });
+        assert_eq!(check(&alias), Owner::Its);
+    }
+
+    #[test]
+    fn an_antigravity_import_keeps_the_workspace_recorded_in_the_database() {
+        let base = scratch_dir();
+        let (home, work) = (base.join("source"), base.join("work"));
+        let (cwd, other) = (work.to_string_lossy(), base.join("other"));
+        let store = Store::of(&base.join("target"), &cwd, &BTreeMap::new(), &base.join("reads"));
+        agy_conversation(&home.join(".gemini/antigravity-cli"), "c-1", &[&work], &base.join("staging"));
+        let bring = |dest: &str| crate::harness::import_session(CliKind::Antigravity, &home, &store, "c-1", &cwd, dest);
+        assert!(bring(&other.to_string_lossy()).is_err());
+        assert!(!store.agy_db("c-1").exists());
+        bring(&cwd).unwrap();
+        assert_eq!(owner(CliKind::Antigravity, &store, &cwd, "c-1"), Owner::Its);
     }
 
     #[test]
@@ -1587,6 +1808,19 @@ pub(crate) mod tests {
         let first = samples.remove(0);
         samples.sort();
         println!("agy db={} first={first:?} warm_p50={:?} warm_p95={:?}", fs::metadata(&db).unwrap().len(), samples[9], samples[18]);
+    }
+
+    #[test]
+    fn an_empty_antigravity_record_cannot_use_the_missing_record_fallback() {
+        let base = scratch_dir();
+        let work = base.join("site");
+        let cwd = work.to_str().unwrap();
+        let store = Store::of(&base.join("home"), cwd, &BTreeMap::new(), &base.join("reads"));
+        let check = || owner(CliKind::Antigravity, &store, cwd, "c-1");
+        assert!(matches!(check(), Owner::Unknown { record: None, refused: false, .. }));
+        agy_conversation(&store.agy(), "c-1", &[], &base.join("stage"));
+        assert!(matches!(check(), Owner::Unknown { record: Some(_), refused: true, .. }));
+        assert!(store.agy_db("c-1").is_file());
     }
 
     #[test]

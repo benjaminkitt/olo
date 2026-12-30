@@ -157,8 +157,8 @@ mod tests {
 
     #[test]
     fn finds_the_profile_holding_the_token() {
-        let root = std::env::temp_dir().join(format!("olo-chrome-profile-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        let scratch = crate::test_dir::new("olo-chrome-profile-test-");
+        let root = scratch.path().join("files");
         let ext = "abcdefghijklmnopabcdefghijklmnop";
         for (dir, token) in [("Default", "11112222333344445555666677778888"), ("Profile 2", "aaaabbbbccccddddeeeeffff00001111")] {
             let store = root.join(dir).join("Local Extension Settings").join(ext);
@@ -190,12 +190,12 @@ mod tests {
         std::fs::write(store3.join("000001.log"), b"token:ccccddddeeeeffff0000111122223333").unwrap();
         std::fs::write(p3.join("Preferences"), serde_json::json!({ "account_info": [{ "account_id": "a1", "email": "google.only@example.com" }] }).to_string()).unwrap();
         assert_eq!(find(&root, ext, "ccccddddeeeeffff0000111122223333").unwrap().email, "google.only@example.com");
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
     fn finds_the_profiles_with_the_storage_open() {
-        let root = std::env::temp_dir().join(format!("olo-chrome-open-test-{}", std::process::id()));
+        let scratch = crate::test_dir::new("olo-chrome-open-test-");
+        let root = scratch.path().join("files");
         let ext = "abcdefghijklmnopabcdefghijklmnop";
         let store = root.join("Profile 4").join("Local Extension Settings").join(ext);
         std::fs::create_dir_all(&store).unwrap();
@@ -203,6 +203,5 @@ mod tests {
         let open = open_profiles(std::process::id(), ext);
         assert!(open.contains(&root.join("Profile 4")), "{open:?}");
         assert!(open_profiles(std::process::id(), "someotherextensionidabcdefghijkl").iter().all(|p| !p.starts_with(&root)));
-        let _ = std::fs::remove_dir_all(&root);
     }
 }

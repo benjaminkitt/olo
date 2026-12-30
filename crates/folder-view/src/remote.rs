@@ -48,6 +48,9 @@ impl HostState {
 #[derive(Debug, Clone)]
 pub struct HostInfo {
     pub label: String,
+    /// The host in its file addresses. Rex supplies id:KEY where
+    /// the label is shared or names this computer.
+    pub authority: String,
     pub state: HostState,
 }
 
@@ -56,6 +59,8 @@ pub struct ListResult {
     pub host: String,
     pub resolved: String,
     pub free_bytes: Option<u64>,
+    /// Names the host couldn't send without changing which file they name.
+    pub omitted_names: u64,
     pub entries: Vec<Entry>,
 }
 
@@ -65,6 +70,8 @@ pub struct StatResult {
     pub resolved: String,
     pub exists: bool,
     pub entry: Option<Entry>,
+    /// The link target as written on the host, when the helper reports it.
+    pub link_target: Option<String>,
     pub endpoint_id: Option<String>,
     pub dev: Option<u64>,
     pub ino: Option<u64>,
@@ -116,12 +123,20 @@ pub fn set(scheme: RemoteScheme, remote: impl Remote) {
     .set(Box::new(remote));
 }
 
+/// What to tell the user when only the Armada address arrived, without a way to reach it.
+pub fn armada_address_error() -> &'static str {
+    olo_kit_base::words::tr("This address works only in Olo Agent Armada. Open the file or folder there.")
+}
+
 fn remote(scheme: RemoteScheme) -> Result<&'static dyn Remote, String> {
-    let (got, why) = match scheme {
-        RemoteScheme::Rex => (&REX, "Remote hosts can’t be reached from here."),
-        RemoteScheme::Armada => (&ARMADA, "A host of Olo Agent Armada’s is shown in Olo Agent Armada."),
+    let got = match scheme {
+        RemoteScheme::Rex => &REX,
+        RemoteScheme::Armada => &ARMADA,
     };
-    got.get().map(|r| &**r).ok_or_else(|| why.to_owned())
+    got.get().map(|r| &**r).ok_or_else(|| match scheme {
+        RemoteScheme::Rex => "Remote hosts can’t be reached from here.".to_owned(),
+        RemoteScheme::Armada => armada_address_error().to_owned(),
+    })
 }
 
 /// Olo Rex's hosts (the `rex://` root lists them).

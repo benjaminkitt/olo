@@ -566,9 +566,7 @@ impl Lock {
             return;
         }
         self.unlocking = true;
-        if let Some(reader) = &self.reader {
-            reader.stop.stop();
-        }
+        self.stop_fingerprint();
         // Who unlocked, as it happened: a password typed on the device's
         // display is the device's; one typed at the computer, a finger or
         // a face, the person's. (When the thread below decided it from who
@@ -656,7 +654,11 @@ impl Lock {
             Msg::Asks { login, .. } | Msg::Says { login, .. } | Msg::Password { login, .. } if login != self.login => {}
             Msg::Asks { question, .. } => {
                 self.status = Status::Asked;
-                self.question = (!question.text.is_empty()).then_some((question.text, question.shown));
+                self.question = match (question.text.is_empty(), question.shown) {
+                    (true, false) => None,
+                    (true, true) => Some((olo_kit::tr!("Your answer").to_owned(), true)),
+                    (false, shown) => Some((question.text, shown)),
+                };
                 self.turn += 1;
                 self.said = question.said;
                 self.finger_refused = None;
@@ -698,7 +700,7 @@ impl Lock {
                 self.finger_refused = self.finger.clone();
             }
             Msg::Finger { event: fingerprint::Event::NoMatch, .. } => {
-                self.finger = Some(olo_kit::tr!("Fingerprint not recognised").into());
+                self.finger = Some(olo_kit::tr!("Fingerprint not recognized").into());
                 self.finger_refused = self.finger.clone();
                 self.shake();
             }
@@ -709,7 +711,7 @@ impl Lock {
                     // (A look begun before the device connected.)
                     _ if self.device_here => {}
                     olo_system::face::Look::Match => self.unlock(Verified::Face),
-                    olo_system::face::Look::NotYou => self.face_note = Some(olo_kit::tr!("Your face wasn’t recognised.").into()),
+                    olo_system::face::Look::NotYou => self.face_note = Some(olo_kit::tr!("Your face wasn’t recognized.").into()),
                     _ => {}
                 }
             }
@@ -1035,7 +1037,7 @@ impl View for Screen {
                 // clearly locked but still the person's.
                 let dimmed = olo_theme::mix([r, g, b, 255], [p.scrim[0], p.scrim[1], p.scrim[2], 255], 0.55);
                 style::fill_rect(g2, bounds, style::c(dimmed));
-                let ink = style::c(p.desktop_text);
+                let ink = style::c(olo_theme::readable(p.desktop_text, dimmed, 4.5));
                 let x = bounds.center().x;
                 let y = bounds.top() + bounds.size.height * 0.22;
                 style::label(g2, x, y, style::Align::Center, time.clone(), 72.0, style::ui_font(FontWeight::BOLD), ink);
@@ -1104,7 +1106,7 @@ impl Screen {
             style::label(g, text_x, icon.top() + px(16.0), style::Align::Left, name.clone(), 16.0, style::ui_font(FontWeight::BOLD), ink);
             let mut y = icon.top() + px(38.0);
             if name != user {
-                style::label(g, text_x, y, style::Align::Left, user.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL), style::disabled_text(&p));
+                style::label(g, text_x, y, style::Align::Left, user.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL), style::secondary_text(&p));
                 y += px(18.0);
             }
             style::label(g, text_x, y, style::Align::Left, olo_kit::tr!("This computer is locked."), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL), ink);
@@ -1115,7 +1117,7 @@ impl Screen {
         let field = div().absolute().left(px(inset)).right(px(inset)).top(px(inset + 64.0 + inset)).h(px(m::CONTROL_HEIGHT)).child(TextControl::new(cx, &self.field));
         // Grow down from the field, leaving a margin at the screen edge.
         let p = theme::palette();
-        let color = if error { style::c(p.failure) } else { style::disabled_text(&p) };
+        let color = if error { style::c(olo_theme::readable(p.failure, p.panel_background, 4.5)) } else { style::secondary_text(&p) };
         let remote = self.shown.line.clone();
         let below = if remote.is_some() { olo_kit::REMOTE_LINE_GAP + olo_kit::REMOTE_LINE_HEIGHT } else { 0.0 };
         let room = (f32::from(cx.viewport_size().height) - PANEL.1) / 2.0 - BELOW_CENTRE - inset - below;
@@ -1157,6 +1159,9 @@ fn main() {
     // A session or install from before the rename (Tabula) carries on.
     olo_xdg::legacy::adopt();
     olo_kit::run(APP_ID, |app: &mut AppCx| {
+        // Remote Desktop can briefly leave Lock without a display.
+        // Keep the same prompt until unlock or the session lock ends.
+        olo_kit::stay_resident();
         let user = auth::current_user().unwrap_or_else(|| "user".into());
         let name = auth::full_name(&user).unwrap_or_else(|| user.clone());
         let desktop = olo_kit::settings::current().unwrap_or_default().workspace_color(0);
@@ -1199,6 +1204,10 @@ fn main() {
     }
 }
 
+#[cfg(all(test, debug_assertions))]
+#[allow(dead_code)]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
 #[cfg(test)]
 #[path = "../../../tools/dev/test_language.rs"]
 mod test_language;
@@ -1267,7 +1276,8 @@ fn only_a_wrong_password_is_called_one() {
 /// the test's own (Remote Desktop used here: its kept folder is there),
 /// and a private PAM stack that asks for the password and knows
 /// [`RIGHT`](remote_tests::RIGHT). The service is the files it reads.
-#[cfg(test)]
+/// Only debug builds use the test's PAM rules and fingerprint bus.
+#[cfg(all(test, debug_assertions))]
 mod remote_tests {
     use super::*;
     use std::{path::PathBuf, sync::mpsc, thread::JoinHandle};
@@ -1285,21 +1295,11 @@ mod remote_tests {
         answers: mpsc::Receiver<bool>,
         /// Each time the lock reached for fprintd's bus, and for the face
         /// service's (the test's stand-ins, `readers`).
-        fprint: mpsc::Receiver<()>,
-        face: mpsc::Receiver<()>,
+        fprint: mpsc::Receiver<std::os::unix::net::UnixStream>,
+        face: mpsc::Receiver<std::os::unix::net::UnixStream>,
         /// The threads the lock leaves the program to wait for.
         worker: mpsc::Receiver<JoinHandle<()>>,
         ended: mpsc::Receiver<()>,
-    }
-
-    /// The test's folder, removed once its program has ended, passed or
-    /// not.
-    struct Gone(PathBuf);
-
-    impl Drop for Gone {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
     }
 
     /// Runs `test` (`remote_tests::NAME`) in a program of its own, the
@@ -1308,11 +1308,12 @@ mod remote_tests {
     /// fprintd's bus and the face service's are the test's own, and no
     /// password is checked (a private PAM service keeps the reader off).
     fn in_own_program(test: &str, real: bool, readers: bool) -> Option<Rig> {
-        let dir = PathBuf::from(format!("/var/tmp/olo-lock-{}-{}", test.rsplit("::").next().unwrap(), std::process::id()));
-        let mut gone = None;
+        let mut home = None;
         let ran = olo_kit::lint::own_program_with(test, |child| {
-            gone = Some(Gone(dir.clone()));
-            let _ = std::fs::remove_dir_all(&dir);
+            // PAM rules, the bus addresses and check.sh all name this folder.
+            let folder = test_dir::with_limit("lock-", 107 - "/fprint".len());
+            let safe = folder.path().as_os_str().as_encoded_bytes().iter().all(|b| b.is_ascii_alphanumeric() || b"/._-".contains(b));
+            let dir = home.insert(if safe { folder } else { test_dir::create("/var/tmp".as_ref(), "lock-", 6) }).path();
             std::fs::create_dir_all(dir.join("state/olo/remote-desktop")).unwrap();
             std::fs::create_dir_all(dir.join("pam")).unwrap();
             let check = dir.join("check.sh");
@@ -1326,8 +1327,11 @@ mod remote_tests {
             let stack = format!("auth [success=done default=ignore] pam_exec.so expose_authtok quiet {}\nauth required pam_deny.so\naccount required pam_permit.so\n", check.display());
             std::fs::write(dir.join("pam/lock"), stack).unwrap();
             child
-                .env("XDG_RUNTIME_DIR", &dir)
+                .env("HOME", dir)
+                .env("XDG_RUNTIME_DIR", dir)
                 .env("XDG_STATE_HOME", dir.join("state"))
+                .env("DBUS_SYSTEM_BUS_ADDRESS", "unix:path=/nonexistent")
+                .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent")
                 .env("OLO_LANGUAGE", "en")
                 .env_remove("WAYLAND_DISPLAY")
                 .env_remove("OLO_SOCKET")
@@ -1345,22 +1349,19 @@ mod remote_tests {
             }
         });
         if ran.is_some() {
-            drop(gone);
             return None;
         }
         let (told, answers) = mpsc::channel();
         let (worker, waited) = mpsc::channel();
-        // The stand-ins hear each connection and hang up: the lock's
-        // thread hears that nobody is there.
+        // Each test can hang up or hold a reader's bus connection open.
         let stand_in = |name: &str| {
             let (heard, hears) = mpsc::channel();
             if readers {
                 let run = PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR").unwrap());
                 let listener = std::os::unix::net::UnixListener::bind(run.join(name)).unwrap();
                 std::thread::spawn(move || {
-                    for stream in listener.incoming() {
-                        drop(stream);
-                        if heard.send(()).is_err() {
+                    for stream in listener.incoming().flatten() {
+                        if heard.send(stream).is_err() {
                             return;
                         }
                     }
@@ -1780,6 +1781,19 @@ mod remote_tests {
         assert_eq!(rd::seen_at(&rd::seen_path()), None, "the person's return marked");
     }
 
+    #[test]
+    fn unlocking_does_not_wait_for_the_fingerprint_bus() {
+        let Some(rig) = in_own_program("remote_tests::unlocking_does_not_wait_for_the_fingerprint_bus", true, true) else { return };
+        rig.covers(&[PANEL], true);
+        let listen = rig.with(|lock| lock.listen);
+        let enrolled = rig.fprint.recv_timeout(HANG_GUARD).expect("the reader wasn't asked to listen");
+        olo_kit::proxy().send(Msg::Finger { listen, event: fingerprint::Event::Match });
+        let stop = rig.fprint.recv_timeout(HANG_GUARD).expect("the reader wasn't asked to stop");
+        let ended = rig.ended.recv_timeout(Duration::from_secs(5));
+        drop((stop, enrolled));
+        ended.expect("unlock waited for the fingerprint bus");
+    }
+
     // While a device is connected to this session (its display among
     // those the lock screen covers), only the password unlocks. Neither
     // the device's input nor a finger or a face at the computer could
@@ -1819,6 +1833,26 @@ mod remote_tests {
 
         rig.with(|_| olo_kit::quit());
         rig.ended.recv_timeout(HANG_GUARD).expect("the lock didn't end");
+    }
+
+    #[test]
+    fn a_visible_prompt_with_no_label_can_take_an_empty_answer() {
+        let Some(rig) = in_own_program("remote_tests::a_visible_prompt_with_no_label_can_take_an_empty_answer", true, false) else { return };
+        pam("PASSWORD\nauth requisite ASKS asks= want=");
+        rig.reads();
+        rig.covers(&[PANEL], true);
+        rig.types(PANEL, RIGHT);
+        let window = rig.window(PANEL);
+        olo_kit::lint::until_drawn(&window, "the prompt after the password", |screen, _| !screen.checking());
+        rig.presses(PANEL, "x");
+        olo_kit::lint::drawn(&window, |_| ());
+        let nodes = olo_kit::lint::nodes(&window);
+        let field = nodes.iter().find(|n| n.role == "TextInput").unwrap();
+        assert_eq!(field.name.as_deref(), Some("Your answer"));
+        assert_eq!(field.value.as_deref(), Some("x"));
+        rig.presses(PANEL, "backspace");
+        rig.presses(PANEL, "enter");
+        rig.unlocked();
     }
 
     // PAM's question after the password was answered with the password, so

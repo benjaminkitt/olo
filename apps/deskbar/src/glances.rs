@@ -1,8 +1,7 @@
 //! Deskbar tells each app which widgets to supply. It starts missing
 //! providers at most once a minute and replaces a running provider
 //! when its executable changes. An inotify watch follows each widget's
-//! timeline. Deskbar draws the current entry with the kit and advances
-//! it on the minute.
+//! timeline. Deskbar advances each widget when its next entry is due.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -167,6 +166,8 @@ pub struct Glances {
     /// Each widget's timeline, and the entry it showed last (its time).
     timelines: HashMap<u32, Timeline>,
     showing: HashMap<u32, i64>,
+    /// First entry due before the clock's next minute.
+    next_turn: Option<Instant>,
     /// An inbox's card on top, by its `(attention, id)` key (None: the first),
     /// and the part of an inbox the pointer is on / pressing.
     selected: HashMap<u32, (CardKey, usize)>,
@@ -260,8 +261,12 @@ impl Glances {
         for w in widgets {
             self.measures.insert(w.id, w.measure.clone());
         }
+        let before = self.timelines.len();
         self.timelines.retain(|id, _| self.measures.get(id).is_some_and(|m| prev_measures.get(id) == Some(m)));
         self.showing.retain(|id, _| self.timelines.contains_key(id));
+        if self.timelines.len() != before {
+            self.turned();
+        }
 
         let mut wanted: HashMap<&'static str, Requests> = HashMap::new();
         for w in widgets {
@@ -406,13 +411,24 @@ impl Glances {
         });
     }
 
-    /// Whether a widget's entry for the time is another than it showed
-    /// (the clock's minute came).
+    /// Whether the clock or timer reached a new entry.
     pub fn turned(&mut self) -> bool {
-        let t = now();
+        self.turned_at(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default(), Instant::now())
+    }
+
+    fn turned_at(&mut self, wall: Duration, at: Instant) -> bool {
+        let t = wall.as_secs() as i64;
         let mut any = false;
+        self.next_turn = None;
         for (id, timeline) in &self.timelines {
-            let from = timeline.entries.iter().rev().find(|e| e.from <= t).map_or(i64::MIN, |e| e.from);
+            let next = timeline.entries.partition_point(|entry| entry.from <= t);
+            let from = timeline.entries.get(next.saturating_sub(1)).map_or(i64::MIN, |e| e.from);
+            if let Some(entry) = timeline.entries.get(next.max(1))
+                && entry.from / 60 == t / 60
+            {
+                let due = at + Duration::from_secs(entry.from as u64).saturating_sub(wall);
+                self.next_turn = Some(self.next_turn.map_or(due, |earlier| earlier.min(due)));
+            }
             if self.showing.insert(*id, from) != Some(from) {
                 any = true;
             }
@@ -814,16 +830,14 @@ impl Glances {
         }
     }
 
-    /// Soonest live inbox timer deadline across all active receipts and
-    /// single-card optimistic hides — drives Deskbar's single cancellable
-    /// looper timer (Astra 12).
-    pub fn next_deadline(&self) -> Option<Instant> {
+    /// When the clock shows seconds it already catches every entry.
+    pub fn next_deadline(&self, show_seconds: bool) -> Option<Instant> {
         let receipts = self.receipts.values().filter(|r| !r.due).filter_map(|r| r.expires_at);
         let hides = self.gone.values().flat_map(|m| m.values()).filter_map(|g| match g {
             GoneAt::Until(until) => Some(*until),
             GoneAt::InFlight(_) | GoneAt::Confirmed => None,
         });
-        receipts.chain(hides).min()
+        receipts.chain(hides).chain(self.next_turn.filter(|_| !show_seconds)).min()
     }
 
     /// Fire all inbox deadlines due by `at_now`: collapses due receipts when
@@ -831,7 +845,7 @@ impl Glances {
     /// hovered), and prunes expired single-card `Until` hides (never pruning
     /// `Confirmed` clears, Astra 10). Returns whether visible state changed.
     pub fn tick_timers(&mut self, at_now: Instant) -> bool {
-        let mut changed = false;
+        let mut changed = self.next_turn.is_some_and(|at| at_now >= at) && self.turned();
         let hot_widget = self.hot.map(|(w, _)| w);
         let mut remove = Vec::new();
         for (&widget, r) in &mut self.receipts {
@@ -927,7 +941,7 @@ impl Glances {
             };
             return olo_kit::glance::inbox_height_for(has_card_or_receipt, *preview, w.size);
         }
-        olo_kit::glance::height(gl, w.size)
+        olo_kit::glance::height_in(gl, w.size, crate::WIDTH - 2.0 * crate::TRAY_TEXT)
     }
 
     /// Its tip in words.
@@ -952,7 +966,7 @@ impl Glances {
                 card = card.part(Part::Rows { heading: None, rows });
             }
             Some(Body::Spans { spans, .. }) => {
-                let rows = spans.iter().map(|s| Row::new(s.label.clone(), format!("{} to {}", s.low_text, s.high_text))).collect();
+                let rows = spans.iter().map(|s| Row::new(s.label.clone(), olo_kit::tr!("{} to {}", s.low_text, s.high_text))).collect();
                 card = card.part(Part::Rows { heading: None, rows });
             }
             Some(Body::Lines { lines }) => {
@@ -1202,6 +1216,59 @@ mod tests {
     }
     use olo_protocol::glance::Entry;
 
+    #[test]
+    fn the_weather_card_shows_the_range_in_the_desktop_language() {
+        crate::test_language::in_language("de", || {
+            let mut gl = Glances::default();
+            let weather = Widget::new(1, Measure::App { app: "weather".into(), glance: "days".into(), options: Default::default() });
+            let span = g::Span { label: "Heute".into(), low: 6., high: 12., low_text: "6°".into(), high_text: "12°".into(), ..Default::default() };
+            let body = Body::Spans { spans: vec![span], min: 6., max: 12. };
+            let entry = Entry { from: 0, glance: Glance { body: Some(body), ..Default::default() } };
+            gl.timelines.insert(weather.id, Timeline { made: 0, entries: vec![entry] });
+            let card = gl.card(&weather);
+            let [Part::Rows { rows, .. }] = card.parts.as_slice() else { panic!("missing daily temperatures") };
+            assert_eq!((rows[0].name.as_str(), rows[0].value.as_str()), ("Heute", "6° bis 12°"));
+        });
+    }
+
+    #[test]
+    fn a_widget_turns_between_minute_ticks() {
+        let mut gl = Glances::default();
+        let entry = |from, title: &str| Entry { from, glance: Glance { title: title.into(), ..Default::default() } };
+        gl.timelines.insert(1, Timeline { made: 60, entries: vec![entry(60, "Soon"), entry(75, "Now"), entry(81, "Over"), entry(120, "Next")] });
+        let start = Instant::now();
+        gl.turned_at(Duration::from_millis(62_500), start);
+        let first = start + Duration::from_millis(12_500);
+        assert_eq!(gl.next_deadline(false), Some(first), "the minute clock won’t redraw at second 15");
+        assert_eq!(gl.next_deadline(true), None);
+        assert!(gl.turned_at(Duration::from_secs(75), first));
+        let second = first + Duration::from_secs(6);
+        assert_eq!(gl.next_deadline(false), Some(second));
+        assert!(gl.turned_at(Duration::from_secs(81), second));
+        assert_eq!(gl.next_deadline(false), None, "the minute clock will handle the next change");
+    }
+
+    #[test]
+    fn inbox_tips_explain_what_clears_and_what_stays_in_german() {
+        crate::test_language::in_language("de", || {
+            let mut gl = Glances::default();
+            let mut cards = vec![card(1, false, false, 100), card(2, false, false, 101)];
+            let mut tip = |cards: &[InboxCard]| {
+                set_cards(&mut gl, 12, cards.to_vec());
+                let snapshot = gl.inbox_snapshot(12).unwrap();
+                let count = snapshot.clear_plan.unwrap().0.len();
+                (olo_kit::glance::inbox_clear_all_tip(count, count < snapshot.count), snapshot.stays)
+            };
+            assert_eq!(tip(&cards), ("Beide Mitteilungen löschen".into(), None));
+            cards.push(card(3, false, false, 102));
+            assert_eq!(tip(&cards), ("Alle 3 Mitteilungen löschen".into(), None));
+            cards.push(card(4, true, false, 103));
+            assert_eq!(tip(&cards), ("3 Mitteilungen löschen".into(), Some("1 bleibt offen".into())));
+            cards.push(card(5, false, true, 104));
+            assert_eq!(tip(&cards).1.as_deref(), Some("1 angeheftet, 1 offen"));
+        });
+    }
+
     fn card(id: u32, attention: bool, pinned: bool, time: u64) -> InboxCard {
         InboxCard { id, app: "Rex".into(), title: format!("Card {id}"), attention, pinned, time, instance: if attention { 0 } else { u64::from(id) * 10 }, ..Default::default() }
     }
@@ -1335,7 +1402,7 @@ mod tests {
         let mut gl = Glances::default();
         set_cards(&mut gl, 12, vec![card(1, false, false, 10), card(2, false, false, 20)]);
         let (g1, _) = gl.begin_clear_all(12, &[(1, 10), (2, 20)]).unwrap();
-        assert!(gl.next_deadline().is_some(), "single timer deadline armed");
+        assert!(gl.next_deadline(false).is_some(), "single timer deadline armed");
 
         // Stray ID 999 in reply is filtered out (Astra 16); only 1 and 2 count.
         gl.finish_clear_all(12, g1, Ok((vec![1, 2, 999, 1], ":1.7".into(), "b-ok".into())));
@@ -1347,14 +1414,14 @@ mod tests {
         assert_eq!((saved[0].widget, saved[0].count, saved[0].owner.as_str(), saved[0].batch.as_str()), (12, 2, ":1.7", "b-ok"));
         let mut reloaded = Glances::default();
         reloaded.restore_receipts(saved);
-        assert!(reloaded.inbox_receipt(12).is_some() && reloaded.next_deadline().is_some());
+        assert!(reloaded.inbox_receipt(12).is_some() && reloaded.next_deadline(false).is_some());
 
         // Changing widget 12 from Inbox to CPU clears its receipt & timer deadline (Astra 12, 21).
         let cpu = Widget::new(12, Measure::Cpu { cores: false });
         let proxy = olo_kit::Proxy::new(|_| {});
         reloaded.set(&[cpu], &proxy);
         assert_eq!(reloaded.inbox_receipt(12), None);
-        assert_eq!(reloaded.next_deadline(), None, "no timer deadline left after widget kind change");
+        assert_eq!(reloaded.next_deadline(false), None, "no timer deadline left after widget kind change");
 
         // Service failure / timeout brings cards back and shows "Nothing was cleared" (Item 3 / Astra 9).
         let mut gl2 = Glances::default();
@@ -1366,6 +1433,6 @@ mod tests {
         assert_eq!(gl2.inbox_shown(12).receipt, Some(olo_kit::glance::InboxReceipt::NothingCleared));
         assert!(gl2.dismiss_notice_receipt(12, g2));
         assert_eq!(gl2.inbox_receipt(12), None);
-        assert_eq!(gl2.next_deadline(), None, "zero pending deadlines once dismissed");
+        assert_eq!(gl2.next_deadline(false), None, "zero pending deadlines once dismissed");
     }
 }

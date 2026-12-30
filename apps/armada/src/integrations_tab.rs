@@ -253,8 +253,11 @@ impl Catalog {
                     result.listed = true;
                     result.entries.extend(data.skills.into_iter().filter(|s| s.scope == scope && matches!(s.origin, Origin::Imported { .. })).map(Entry::Skill))
                 }
-                Err(e) => result.errors.push(format!("{} · {}", tr(if scope == Scope::Host { "Global" } else { "Project" }), e)),
-                _ => result.errors.push(tr("the daemon answered something else").into()),
+                other => {
+                    let place = tr(if scope == Scope::Host { "Global" } else { "Project" });
+                    let reason = other.err().unwrap_or_else(|| tr("the daemon answered something else").into());
+                    result.errors.push(format!("{place} · {reason}"));
+                }
             }
         }
         result
@@ -267,6 +270,7 @@ pub(super) struct Pane {
     pub(super) list: ListModel,
     pub(super) filter: Child<TextField>,
     pub(super) filter_drawn: bool,
+    scope_menu: olo_kit::widgets::menu_field::Opener,
     at: Option<usize>,
     from: std::sync::Weak<ArmadaConn>,
     ticket: u64,
@@ -293,6 +297,7 @@ impl Pane {
             places,
             filter,
             filter_drawn: false,
+            scope_menu: Default::default(),
             at: None,
             from: Default::default(),
             start_skills: false,
@@ -312,6 +317,10 @@ impl Pane {
 
     pub(super) fn skills(&self) -> bool {
         self.at.is_some_and(|i| self.places[i].skills)
+    }
+
+    pub(super) fn open_scope(&self, cx: &mut Cx<ArmadaApp>) -> bool {
+        self.at.is_some() && self.scope_menu.open(cx)
     }
 
     /// Whether a server or a skill can be added. A server waits for a list of this read to
@@ -687,7 +696,9 @@ impl ArmadaApp {
         })
         .on_select(cx.msg(Msg::Integrations(Action::Select)))
         .on_open(cx.msg_with(|_: &usize| Msg::Integrations(Action::Details)))
-        .empty_text(if pane.at.is_none() {
+        .empty_text(if pane.at.is_none() && self.waiting_for_network() {
+            "Waiting for the network"
+        } else if pane.at.is_none() {
             "Connecting to host…"
         } else if pane.reading {
             "Reading…"
@@ -792,6 +803,7 @@ impl ArmadaApp {
             head = head.child(ArrowButton::back("Show Agents").on_click(cx.msg(Msg::ShowSidebar)));
         }
         let range = MenuField::new("mcp-scope", ["All", "Projects", "Global"].map(SharedString::from).to_vec(), if project.is_empty() { 2 } else { pane.choice().map_or(0, |c| c.range.min(2)) })
+            .opener(&pane.scope_menu)
             .enabled(!project.is_empty())
             .name("Scope")
             .on_change(cx.msg_with(|i: &usize| Msg::Integrations(Action::Range(*i))));
@@ -813,10 +825,14 @@ impl ArmadaApp {
             page = page.child(head.child(div().flex_1()).child(add)).child(bar().child(range).child(filter));
         }
         let errors = &pane.catalog.errors;
-        if let Some(first) = errors.first() {
-            page = page.child(StringView::new(first.clone()).small(true).color(style::c(theme::palette().failure)).cut(true).height(m::LABEL_ROW));
+        if !errors.is_empty() {
+            let p = theme::palette();
+            let ink = style::c(olo_theme::readable(p.failure, p.panel_background, 4.5));
+            for error in errors {
+                page = page.child(StringView::new(error.clone()).small(true).color(ink).cut(true).height(m::LABEL_ROW));
+            }
         }
-        let remaining = h - (if together { 1.0 } else { 2.0 }) * (m::CONTROL_HEIGHT + gap) - if errors.is_empty() { 0.0 } else { m::LABEL_ROW + gap };
+        let remaining = h - (if together { 1.0 } else { 2.0 }) * (m::CONTROL_HEIGHT + gap) - errors.len() as f32 * (m::LABEL_ROW + gap);
         let table = self.integration_table(cx, w, &project);
         page = page.child(div().w_full().flex_1().min_h_0().child(table));
         if let Some(row) = item.filter(|_| !short) {
@@ -1013,8 +1029,9 @@ mod tests {
             app.message(Msg::SelectTab(MainTab::Integrations.index()), cx);
         });
         assert!(comes_to_show(&window, "https://orchard.example/mcp"));
+        assert!(ask(&window, |app, cx| app.command("integrations.scope", cx)));
+        assert!(crate::projects::test_host::choose(&window, "2"), "Scope opens the field where Global is the third choice");
         let editor = ask(&window, |app, cx| {
-            app.message(Msg::Integrations(Action::Range(2)), cx);
             app.message(Msg::Integrations(Action::Open(Task::Test)), cx);
             app.message(Msg::Integrations(Action::Range(1)), cx);
             app.integrations.dialog.clone().unwrap()
@@ -1094,14 +1111,21 @@ mod tests {
             });
             (shown, item, opened)
         };
+        let failed_scopes = || {
+            let lines = olo_kit::lint::drawn(&window, olo_kit::review::drawn_lines);
+            ["Project", "Global"].map(|scope| lines.iter().any(|(line, ..)| line.starts_with(&format!("{} · ", tr(scope)))))
+        };
         assert!(says("Couldn’t read the MCP servers"));
+        assert_eq!(failed_scopes(), [true, true]);
         assert_eq!(add("Add Server…", "integrations.add"), (false, false, false));
         project_lists.store(true, Ordering::Relaxed);
         ask(&window, |app, cx| app.message(Msg::Integrations(Action::Refresh), cx));
         assert!(says("No MCP servers"));
+        assert_eq!(failed_scopes(), [false, true]);
         assert_eq!(add("Add Server…", "integrations.add"), (true, true, true));
         ask(&window, |app, cx| app.message(Msg::Integrations(Action::View(true)), cx));
         assert!(says("Couldn’t read the skills"));
+        assert_eq!(failed_scopes(), [true, true]);
         assert_eq!(add("Import Skill…", "integrations.import"), (true, true, true));
         window.close();
     }

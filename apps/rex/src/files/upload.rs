@@ -80,6 +80,7 @@ impl Pane {
                 self.input_program().await?;
                 self.check()?;
                 self.permit.begin()?;
+                self.before_input();
             }
             self.progress(said.clone(), 0, stamp.size);
             let res = self.ctrl.terminal_upload_begin(&self.key.session_id, &self.key.block_id, &transfer_reference("upload"), name, stamp.size, batch).await.map_err(message)?;
@@ -107,6 +108,9 @@ impl Pane {
                 self.input_program().await?;
             }
             self.check()?;
+            if idx + 1 == total {
+                self.before_input();
+            }
             stream.finish_write().await.map_err(message)?;
             stream.finish_transfer().await.map_err(message)?;
         }
@@ -127,6 +131,45 @@ impl Pane {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dropping_a_file_stops_the_current_approval_before_the_upload() {
+        let hub = RexHub::test_offline(|_| {});
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("picture.png");
+        std::fs::write(&path, b"image").unwrap();
+        hub.rt.block_on(async {
+            let (control, mut requests) = hub.test_requests().await;
+            let key = install_test_pane(&hub, control);
+            let pane = hub.file_pane(&key).unwrap();
+            {
+                let mut g = pane.block.lock().unwrap();
+                g.input_ready = true;
+                g.data_connected = true;
+                g.terminal.vt_write("Claude Code\r\n● Bash(ls)\r\n Do you want to proceed?\r\n ❯ 1. Yes\r\n   2. No\r\n Esc to cancel\r\n".as_bytes());
+            }
+            hub.set_help(&key, |h| h.auto_approve = true);
+            assert!(pane.block.lock().unwrap().watch.counting(Instant::now()).is_some());
+            let mut upload = Box::pin(pane.insert_files(vec![path]));
+            tokio::time::timeout(Duration::from_secs(3), async {
+                loop {
+                    let (request, answer) = tokio::select! {
+                        result = &mut upload => panic!("upload ended early: {result:?}"),
+                        request = requests.recv() => request.unwrap(),
+                    };
+                    if request["method"] == "com.superlogical.terminal.upload_begin" {
+                        assert!(hub.help(&key).theirs.is_some(), "the upload left Auto Approve counting down");
+                        break;
+                    }
+                    assert_eq!(request["method"], "com.superlogical.terminal.process");
+                    answer.send(json!({})).unwrap();
+                }
+            })
+            .await
+            .unwrap();
+            hub.set_help(&key, |h| h.auto_approve = false);
+        });
+    }
 
     #[test]
     fn an_acknowledged_picture_can_be_in_the_background_but_needs_the_same_pane_and_connection() {

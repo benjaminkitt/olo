@@ -124,6 +124,10 @@ pub struct Placement {
     pub tile: Option<olo_protocol::Tile>,
     #[serde(default)]
     pub part: Option<(f32, f32, f32, f32)>,
+    /// Windows placed by the same Arrange request or Tile All command.
+    /// Older layouts kept only their fractions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arrangement: Option<u64>,
     /// Zoomed to a part of its display (0.75, 0.5), and its own frame to
     /// go back to (x, y, width, height): so again after a reload (they
     /// were lost, and a window that fits what it shows took its own size
@@ -368,6 +372,9 @@ pub fn load() -> Vec<Placement> {
     // after theirs.
     for p in &fresh {
         crate::shell::groups::reserve_restored(&p.grouping, p.tab_order);
+        if let Some(id) = p.arrangement {
+            crate::shell::tiling::reserve_arrangement(id);
+        }
     }
     fresh
 }
@@ -441,6 +448,7 @@ impl<B: Backend + 'static> AnvilState<B> {
         Some(Placement {
             tile,
             part,
+            arrangement: Self::arranged_part(w).and_then(|p| p.arrangement),
             to_part,
             own_frame,
             app_id: olo_xdg::legacy::new_app_id(&app_id),
@@ -602,13 +610,19 @@ impl<B: Backend + 'static> AnvilState<B> {
         // depth they came back in whatever order their app showed them,
         // and two windows of one app changed places under a third, four
         // upgrades in six.
-        let shown = self.space.elements().count();
         let showing: Vec<u64> = self.space.elements().map(|w| w.id()).collect();
+        // A returning window waits offscreen for its display or its
+        // parent. It already claimed its place from self.layout.
+        let mut windows = self.all_windows();
+        for w in self.waiting_for_display.iter().chain(&self.waiting_for_parent) {
+            if w.alive() && w.meta().returning.borrow().is_some() && !windows.contains(w) {
+                windows.push(w.clone());
+            }
+        }
         // Those that went: still away (remembered), or back already and
         // not shown yet (one that reconnected just as this app_server is
         // told to go keeps the place it claimed, `placement_of`).
-        let back: Vec<(usize, Placement)> =
-            self.all_windows().iter().enumerate().filter(|(_, w)| !w.meta().placed.get()).filter_map(|(i, w)| w.meta().returning.borrow().clone().map(|p| (i, p))).collect();
+        let back: Vec<(usize, Placement)> = windows.iter().enumerate().filter(|(_, w)| !w.meta().placed.get()).filter_map(|(i, w)| w.meta().returning.borrow().clone().map(|p| (i, p))).collect();
         let away = self.layout.iter().enumerate().filter(|(_, p)| now().saturating_sub(p.at) < KEEP.as_secs()).map(|(at, p)| (WasAt::Remembered(at), p));
         let went: Vec<(WasAt, &Placement)> = away.chain(back.iter().map(|(i, p)| (WasAt::Back(*i), p))).filter(|(_, p)| p.stacking.is_some()).collect();
         let gone: Vec<Gone<'_>> = went.iter().enumerate().filter_map(|(at, (_, p))| p.stacking.as_ref().map(|(under, over)| Gone { at, id: p.id, under, over })).collect();
@@ -622,13 +636,12 @@ impl<B: Backend + 'static> AnvilState<B> {
             was: u64,
             slot: u64,
         }
-        let (here, mut list): (Vec<Open>, Vec<Placement>) = self
-            .all_windows()
+        let (here, mut list): (Vec<Open>, Vec<Placement>) = windows
             .iter()
             .enumerate()
             .filter_map(|(i, w)| {
                 let p = self.placement_of(w, focused.as_ref())?;
-                let depth = if i < shown && w.meta().placed.get() {
+                let depth = if i < showing.len() && w.meta().placed.get() {
                     depth_of(Who::Showing(i))
                 } else {
                     match depth_of_gone(WasAt::Back(i)) {
@@ -640,10 +653,6 @@ impl<B: Backend + 'static> AnvilState<B> {
                 Some((Open { id: w.id(), was: meta.was.get(), slot: meta.slot.get() }, Placement { depth, ..p }))
             })
             .unzip();
-        // Each window's slot, by its id (the list follows `all_windows`
-        // where it has a place).
-        let windows = self.all_windows();
-        let ids: Vec<u64> = windows.iter().filter(|w| !w.app_id().is_empty() && (w.meta().placed.get() || w.meta().returning.borrow().is_some())).map(|w| w.id()).collect();
         let open = list.len();
         list.extend(in_save_order(&self.layout).map(|(at, p)| {
             let depth = match depth_of_gone(WasAt::Remembered(at)) {
@@ -694,7 +703,7 @@ impl<B: Backend + 'static> AnvilState<B> {
             p.parent_slot = slot;
         }
         // Each tile names its window's slot or all its group's slots.
-        let slot_of = |id: u64| ids.iter().position(|&i| i == id).filter(|&i| i < open).map(|i| i as u64 + 1);
+        let slot_of = |id: u64| here.iter().position(|w| w.id == id).map(|i| list[i].slot);
         // A tile with only an app and title must name the slot the
         // returning window will claim.
         let like = |app_id: &str, title: &str| matching_place(&list, |p| p.app_id == app_id && p.title == title).map(|i| list[i].slot);
@@ -957,7 +966,8 @@ impl<B: Backend + 'static> AnvilState<B> {
         }
         meta.restored_part.set(p.tile.map(|t| p.part.unwrap_or(t.fraction())));
         if !in_tile {
-            Self::set_tile_state(&window, p.tile, p.part);
+            let part = p.part.map(|fraction| crate::shell::tiling::ArrangedPart { fraction, arrangement: p.arrangement });
+            Self::restore_tile(&window, p.tile, part);
             // (Zoomed to a part again, with its own frame to go back to.)
             if let Some(part) = p.to_part {
                 Self::set_zoomed_to_part(&window, Some(part));
@@ -1030,10 +1040,9 @@ impl<B: Backend + 'static> AnvilState<B> {
         // The window whose keyboard this gives, and where it went (to it,
         // or to an alert over it): checked again once stacked, below.
         let mut gave: Option<(WindowElement, WindowElement)> = None;
-        // Its own window over it with the keyboard, and whether that has
-        // drawn: one not drawn yet keeps nothing, and a new one (not
-        // coming back) takes the keyboard back as it draws, below.
-        let child = self.modal_child_focused(&window);
+        // A dialog with the keyboard. A new one that hasn't drawn yet
+        // takes the keyboard back as it draws, below.
+        let child = self.focused_dialog(&window, p.id == 0 && !p.closed);
         let newcomer = child.as_ref().filter(|(c, drawn)| !drawn && !self.held(c) && !c.meta().placed.get() && c.meta().returning.borrow().is_none()).map(|(c, _)| c.clone());
         if p.minimized {
             // Minimized, on its own workspace (showing or not).
@@ -1130,7 +1139,7 @@ impl<B: Backend + 'static> AnvilState<B> {
         {
             self.focus_window(&front);
         }
-        // A new window of its own over it, not drawn yet, gave up the
+        // A new dialog over it, not drawn yet, gave up the
         // keyboard to a window that isn't an alert: it takes it back as it
         // draws, if that window still has it (`give_when_drawn`). (Given
         // to an alert instead, the keyboard stays with the alert.)
@@ -1138,7 +1147,7 @@ impl<B: Backend + 'static> AnvilState<B> {
             && let Some(newcomer) = newcomer
             && let Some(now) = self.focused_window().filter(|f| *f != newcomer && !crate::shell::groups::is_alert(f))
         {
-            newcomer.meta().focus_when_drawn.set(Some(now.id()));
+            newcomer.meta().focus_when_drawn.set(Some(crate::desktop::FocusWhenDrawn::From(now.id())));
         }
         // A quiet window stays behind the window with the keyboard, as it
         // opened: mapping it here put it on top, and its act, or none if
@@ -1181,6 +1190,17 @@ impl<B: Backend + 'static> AnvilState<B> {
         let mut over: Vec<(u32, WindowElement)> =
             self.space.elements().filter(|w| *w != window).filter_map(|w| w.meta().restored_depth.get().filter(|(d, t)| *d > depth && t.elapsed() < KEEP).map(|(d, _)| (d, w.clone()))).collect();
         over.sort_by_key(|(d, _)| std::cmp::Reverse(*d));
+        // A tab can reconnect after the one above it, while the app
+        // that had the keyboard is still starting. Give the visible tab
+        // the keyboard before restoring the rest of the stack.
+        if self.focused_window().as_ref() == Some(window) && self.groupable(window)
+            && let Some(key) = self.group_key(window)
+            && let Some((_, front)) = over.iter().find(|(_, w)| {
+                self.groupable(w) && self.group_key(w).as_ref() == Some(&key) && self.window_output(w) == self.window_output(window) && self.can_return_keyboard_to(w)
+            })
+        {
+            self.focus_window(front);
+        }
         for (_, w) in &over {
             self.space.raise_element_above(w, window, false);
         }
@@ -1212,20 +1232,36 @@ impl<B: Backend + 'static> AnvilState<B> {
         self.space.map_element(window, want, true);
     }
 
-    /// Open an alert that names no parent (one asked from the desktop, a
-    /// menu or Deskbar, where no window of its app had the focus) in the
-    /// middle of the display the pointer is on, where the person is: not
-    /// in the next cascade slot, which may be on another display or under
-    /// other windows. In front, as a new window is, and kept over its
-    /// app's windows (`keep_children_above`).
-    pub fn place_alert(&mut self, surface: &WlSurface) {
-        let Some(window) = self.space.elements().find(|w| w.wl_surface().as_deref() == Some(surface)).cloned() else {
-            return;
-        };
-        if !crate::shell::groups::is_parentless_alert(&window) {
+    /// Place a parentless alert over the document that had the keyboard
+    /// when it opened, if both belong to the same app on the same
+    /// connection. This chooses a position only. An alert of the app
+    /// still outlives the document. A service or a desktop alert opens
+    /// in the middle of the display under the pointer.
+    pub(crate) fn place_alert(&mut self, window: &WindowElement, document: Option<&WindowElement>) {
+        use smithay::reexports::wayland_server::Resource as _;
+        if !crate::shell::groups::is_parentless_alert(window) {
             return;
         }
-        self.place_in_display_middle(&window);
+        if let Some(doc) = document
+            && !self.quiet(window)
+            && window.meta().born_in.get().is_none()
+            && window.meta().launch_place.borrow().is_none()
+            && crate::shell::live(doc)
+            && self.space.element_location(doc).is_some()
+            && !doc.tab_only()
+            && !crate::shell::groups::is_alert(doc)
+            && self.parent_window(doc).is_none()
+            && let Some(owner) = window.wl_surface().and_then(|s| s.client())
+            && doc.wl_surface().and_then(|s| s.client()).is_some_and(|client| client.id() == owner.id())
+            && window.app_id() == doc.app_id()
+        {
+            let g = smithay::desktop::space::SpaceElement::geometry(window);
+            if let Some(at) = self.child_frame(doc, g.size) {
+                self.space.map_element(window.clone(), at.frame.loc - g.loc, true);
+                return;
+            }
+        }
+        self.place_in_display_middle(window);
     }
 
     /// `window` in the middle of the display the pointer is on, kept off
@@ -1265,8 +1301,13 @@ impl<B: Backend + 'static> AnvilState<B> {
     /// meanwhile keeps it, as it does from one put away with a window on
     /// another workspace that it moved to (`go_with`).
     pub(crate) fn give_when_drawn(&mut self, window: &WindowElement) {
+        use crate::desktop::FocusWhenDrawn;
         let Some(from) = window.meta().focus_when_drawn.take() else { return };
-        if self.space.element_location(window).is_some() && !self.quiet(window) && !self.held(window) && self.focused_window().is_some_and(|f| f.id() == from) {
+        let available = match from {
+            FocusWhenDrawn::From(id) => self.focused_window().is_some_and(|w| w.id() == id),
+            FocusWhenDrawn::Vacant => !self.lock.locked() && !crate::rescue::active() && self.seat.get_keyboard().is_some_and(|k| k.current_focus().is_none()),
+        };
+        if available && self.space.element_location(window).is_some() && !self.quiet(window) && !self.held(window) {
             self.focus_window(window);
         }
     }
@@ -1312,25 +1353,17 @@ impl<B: Backend + 'static> AnvilState<B> {
     /// nor one not drawn yet (begun, it is in the space before its first
     /// content) or unmapped since. A dialog that isn't an alert (a Find
     /// panel) leaves the keyboard to its window.
-    fn alert_over(&self, base: &WindowElement) -> Option<WindowElement> {
+    pub(crate) fn alert_over(&self, base: &WindowElement) -> Option<WindowElement> {
         let shown = |w: &WindowElement| w.meta().placed.get() && !w.meta().no_buffer.get() && !self.held(w);
         self.space.elements().rev().find(|w| *w != base && crate::shell::groups::is_alert(w) && shown(w) && self.is_or_over((*w).clone(), base)).cloned()
     }
 
-    /// The window with the keyboard, where it is `window`'s own over it: a
-    /// dialog or an alert naming it as parent, or an alert of its app
-    /// naming none. An app that asks something as it starts (Rex showing
-    /// a move it closed in the middle of; every demo window the lint
-    /// opens) opens the alert before its window has shown; the window,
-    /// put back where it was as it then shows, took the keyboard back
-    /// (`restore_placement`), and the alert sat grey, Return and Escape
-    /// going to the window under it (Opus 5.5's look at the Move window,
-    /// 2026-11-25: "a dialog with a grey tab looks dead"). It keeps it.
-    /// Not a dialog that isn't an alert coming back itself (a Find
-    /// panel): it took the keyboard only as it opened, and gives it to
-    /// the window or to an alert over it. With whether it has drawn: one
-    /// not drawn yet keeps nothing (`restore_placement`).
-    fn modal_child_focused(&self, window: &WindowElement) -> Option<(WindowElement, bool)> {
+    /// A dialog that should keep the keyboard as `window` returns, and
+    /// whether it has drawn. Rex can ask about an interrupted move before
+    /// it draws its main window. Return and Escape must reach the alert.
+    /// A returning Find panel, on the other hand, gives the keyboard back
+    /// to its window or to an alert over it.
+    fn focused_dialog(&self, window: &WindowElement, reloading: bool) -> Option<(WindowElement, bool)> {
         use smithay::reexports::wayland_server::Resource;
         // (Drawn: one only begun, before its first commit or after it,
         // shows nothing. One drawn before its window was placed waits for
@@ -1341,8 +1374,17 @@ impl<B: Backend + 'static> AnvilState<B> {
         let names_it = new_or_alert && focused.0.toplevel().and_then(|t| t.parent()).is_some_and(|p| window.wl_surface().as_deref() == Some(&p));
         let client = |w: &WindowElement| w.wl_surface().and_then(|s| s.client()).map(|c| c.id());
         let its_apps_alert = crate::shell::groups::is_parentless_alert(&focused) && client(&focused).is_some() && client(&focused) == client(window);
+        // The portal can open a file chooser without a parent between
+        // a returning window's first configure and its first buffer.
+        // IDs follow creation order on this server, unlike draw order.
+        let new_panel = reloading
+            && focused.id() > window.id()
+            && !focused.meta().put_back.get()
+            && focused.meta().returning.borrow().is_none()
+            && !self.quiet(&focused)
+            && focused.0.toplevel().is_some_and(|t| t.parent().is_none() && crate::shell::groups::is_dialog(t));
         let drawn = drawn(&focused);
-        (names_it || its_apps_alert).then_some((focused, drawn))
+        (names_it || its_apps_alert || new_panel).then_some((focused, drawn))
     }
 
     /// `parent` has just been placed (put back where it was, or where a
@@ -1472,6 +1514,23 @@ impl<B: Backend + 'static> AnvilState<B> {
     pub(crate) fn has_children(&self, parent: &WlSurface) -> bool {
         let names = |w: &WindowElement| w.0.toplevel().and_then(|t| t.parent()).as_ref() == Some(parent);
         self.space.elements().any(names) || self.parked.0.borrow().iter().any(names) || self.waiting_for_parent.iter().any(names)
+    }
+
+    /// The same position and display limits apply whether a dialog's
+    /// owner was named or an app alert opened over its current document.
+    fn child_frame(&self, parent: &WindowElement, size: smithay::utils::Size<i32, smithay::utils::Logical>) -> Option<Centred> {
+        let pg = self.parent_frame(parent)?;
+        let over = over_parent(pg, size);
+        let Point { mut x, mut y, .. } = over;
+        // Leave room for the screen margin so keep_on_screen won't
+        // move a newly centred child away from its anchor.
+        let centre = (pg.loc + Point::from((pg.size.w / 2, pg.size.h / 2))).to_f64();
+        if let Some(out) = self.space.output_under(centre).next().cloned().and_then(|o| self.usable_area(&o)) {
+            use crate::shell::ON_SCREEN_MARGIN as MARGIN;
+            x = x.min(out.loc.x + out.size.w - size.w - MARGIN).max(out.loc.x);
+            y = y.min(out.loc.y + out.size.h - size.h - MARGIN).max(out.loc.y);
+        }
+        Some(Centred::placed(Centre::Parent, smithay::utils::Rectangle::new((x, y).into(), size), over.x))
     }
 
     /// Where `parent` is, or, put away, where it comes back: the frame its
@@ -1683,23 +1742,21 @@ impl<B: Backend + 'static> AnvilState<B> {
             return;
         };
         let Some(parent) = self.parent_window(&window) else { return };
-        let Some(pg) = self.parent_frame(&parent) else { return };
         let g = smithay::desktop::space::SpaceElement::geometry(&window);
-        let over = over_parent(pg, g.size);
-        let Point { mut x, mut y, .. } = over;
-        // A child bigger than its parent (Quick Look) mustn't hang off the
-        // screen or under Deskbar: it rises above the parent's top if it
-        // has to. Its right and bottom edges stay `ON_SCREEN_MARGIN` inside
-        // the area: `keep_on_screen` would move a child placed closer, and
-        // the moved child would lose its anchor.
-        let centre = (pg.loc + Point::from((pg.size.w / 2, pg.size.h / 2))).to_f64();
-        if let Some(out) = self.space.output_under(centre).next().cloned().and_then(|o| self.usable_area(&o)) {
-            use crate::shell::ON_SCREEN_MARGIN as MARGIN;
-            x = x.min(out.loc.x + out.size.w - g.size.w - MARGIN).max(out.loc.x);
-            y = y.min(out.loc.y + out.size.h - g.size.h - MARGIN).max(out.loc.y);
-        }
-        window.meta().centred.set(Some(Centred::placed(Centre::Parent, smithay::utils::Rectangle::new((x, y).into(), g.size), over.x)));
-        let to = Point::from((x, y)) - g.loc;
+        let Some(at) = self.child_frame(&parent, g.size) else {
+            // A client can show its dialog while the parent waits for
+            // a display. Remember where it first appeared so the parent
+            // can bring it along unless someone moved it meanwhile.
+            if raise
+                && !parent.meta().placed.get()
+                && let Some(frame) = self.parent_frame(&window)
+            {
+                window.meta().centred.set(Some(Centred::placed(Centre::Parent, frame, frame.loc.x)));
+            }
+            return;
+        };
+        let to = at.frame.loc - g.loc;
+        window.meta().centred.set(Some(at));
         let parent_shows = self.space.element_location(&parent).is_some();
         let quiet = self.quiet(&window);
         let takes_it = quiet && self.raise_groups.is_superseded(surface) && !window.meta().minimized.get() && self.focused_window().as_ref() == Some(&parent);
@@ -2207,6 +2264,64 @@ mod reload_tests {
             let p = reload(&mut rig, None);
             assert_eq!((p.grouping, p.tab_order), (group, order));
             assert_eq!((p.x, p.y), SECOND);
+        });
+    }
+
+    #[test]
+    fn a_second_reload_keeps_a_window_waiting_for_its_display() {
+        isolated_with_env("layout::reload_tests::a_second_reload_keeps_a_window_waiting_for_its_display", &[("WAYLAND_DISPLAY", "wayland-layout")], || {
+            let mut rig = Rig::start();
+            let _client = Window::framed(&mut rig, 0);
+            let w = window(&rig, 0);
+            let mut place = rig.state.placement_of(&w, None).unwrap();
+            place.client = None;
+            place.screen = Some(("DP-9".into(), [0, 0, 640, 480]));
+            place.screen_key = None;
+            (place.x, place.y) = SECOND;
+            rig.state.layout.push(place);
+            // The window reconnects before DRM reports DP-9.
+            w.meta().placed.set(false);
+            let surface = w.wl_surface().unwrap();
+            rig.state.display_wait_until = Some(std::time::Instant::now() + DISPLAY_WAIT);
+            rig.state.claim_placement(&surface);
+            rig.state.restore_placement(&surface);
+            assert!(rig.state.waiting_for_display.contains(&w));
+
+            rig.state.save_layout();
+            let saved = load().pop().expect("the waiting window's place");
+            assert!(!saved.closed);
+            assert_eq!(saved.screen.unwrap().0, "DP-9");
+            assert_eq!((saved.x, saved.y), SECOND);
+        });
+    }
+
+    #[test]
+    fn picture_in_picture_does_not_take_a_saved_tiles_slot() {
+        use crate::shell::autotile::SavedNode;
+        isolated_with_env("layout::reload_tests::picture_in_picture_does_not_take_a_saved_tiles_slot", &[("WAYLAND_DISPLAY", "wayland-layout")], || {
+            let mut rig = Rig::start();
+            let _pip = Window::framed(&mut rig, 1);
+            window(&rig, 1).meta().pip.set(true);
+            let _client = Window::framed(&mut rig, 0);
+            let tile = window(&rig, 0);
+            let panel = rig.panels[0].clone();
+            assert!(rig.state.set_auto_tiling(Some(true), Some(0), Some(panel.clone())));
+            rig.state.auto_tick();
+            assert!(rig.state.auto_tiled(&tile));
+            rig.state.space.raise_element(&tile, false);
+            rig.state.save_layout();
+            let places = load();
+            assert_eq!(places.len(), 1);
+            assert_eq!(places[0].title, "Amber");
+            let tree = load_trees().into_iter().find(|t| t.output == panel.name()).unwrap();
+            fn has_slot(tree: &SavedNode, slot: u64) -> bool {
+                match tree {
+                    SavedNode::Slots(slots) => slots.as_slice() == [slot],
+                    SavedNode::Split { a, b, .. } => has_slot(a, slot) || has_slot(b, slot),
+                    _ => false,
+                }
+            }
+            assert!(has_slot(&tree.tree, places[0].slot), "{:?}", tree.tree);
         });
     }
 

@@ -1,0 +1,147 @@
+diff --git a/Libraries/LibWebView/CanonicalDocument.h b/Libraries/LibWebView/CanonicalDocument.h
+--- a/Libraries/LibWebView/CanonicalDocument.h
++++ b/Libraries/LibWebView/CanonicalDocument.h
+@@ -54,6 +54,8 @@
+     };
+     Optional<CertificateError> const& certificate_error() const { return m_certificate_error; }
+     void set_certificate_error(CertificateError error) { m_certificate_error = move(error); }
++    bool missing_local_file() const { return m_missing_local_file; }
++    void set_missing_local_file() { m_missing_local_file = true; }
+
+     Vector<URL::URL> const& favicon_redirect_sources() const { return m_favicon_redirect_sources; }
+     void set_favicon_redirect_sources(Vector<URL::URL> sources) { m_favicon_redirect_sources = move(sources); }
+@@ -151,6 +153,7 @@
+     Array<u64, Web::Permissions::PERMISSION_NAMES.size()> m_device_grants {};
+     URL::URL m_creation_url;
+     Optional<CertificateError> m_certificate_error;
++    bool m_missing_local_file { false };
+     Vector<URL::URL> m_favicon_redirect_sources;
+     URL::Origin m_origin;
+     NonnullRefPtr<CanonicalBrowsingContext> m_browsing_context;
+diff --git a/Libraries/LibWebView/FetchController.cpp b/Libraries/LibWebView/FetchController.cpp
+--- a/Libraries/LibWebView/FetchController.cpp
++++ b/Libraries/LibWebView/FetchController.cpp
+@@ -136,6 +136,7 @@
+ RefPtr<Web::Fetch::Engine::NetworkTransportHandle> NetworkLoader::load(Web::Fetch::Engine::NetworkLoadRequest& request, OnHeadersReceived on_headers_received, OnDataReceived on_data_received, OnCachedBodyAvailable on_cached_body_available, OnComplete on_complete, Requests::RequestClient::TransferLease transfer_lease)
+ {
+     auto const& url = request.url().value();
++    m_local_file_read = nullptr;
+     request.start_timer();
+
+     if (m_content_blocking == ContentBlocking::Enabled && content_blocking_applies_to(request)) {
+@@ -255,7 +256,8 @@
+
+     // NB: The UI process reads the file off its main thread, and answers on the loop the fetch runs on.
+     auto path = request.url()->file_path();
+-    Threading::ThreadPool::the().submit([path = move(path), event_loop = Core::EventLoop::current_weak(), on_headers_received = move(on_headers_received), on_data_received = move(on_data_received), on_complete = move(on_complete)] mutable {
++    m_local_file_read = adopt_ref(*new LocalFileRead);
++    Threading::ThreadPool::the().submit([read = m_local_file_read, path = move(path), event_loop = Core::EventLoop::current_weak(), on_headers_received = move(on_headers_received), on_data_received = move(on_data_received), on_complete = move(on_complete)] mutable {
+         struct LocalFile {
+             ByteBuffer contents;
+             time_t modified_time { 0 };
+@@ -268,8 +270,9 @@
+             return LocalFile { TRY(file->read_until_eof()), stat.st_mtime };
+         };
+         auto local_file = read_local_file();
+-        event_loop->deferred_invoke([path = move(path), local_file = move(local_file), on_headers_received = move(on_headers_received), on_data_received = move(on_data_received), on_complete = move(on_complete)] mutable {
++        event_loop->deferred_invoke([read = move(read), path = move(path), local_file = move(local_file), on_headers_received = move(on_headers_received), on_data_received = move(on_data_received), on_complete = move(on_complete)] mutable {
+             if (local_file.is_error()) {
++                read->missing = local_file.error().is_errno() && local_file.error().code() == ENOENT;
+                 auto error = ByteString::formatted("{}", local_file.error());
+                 on_complete(false, {}, error, {});
+                 return;
+diff --git a/Libraries/LibWebView/FetchController.h b/Libraries/LibWebView/FetchController.h
+--- a/Libraries/LibWebView/FetchController.h
++++ b/Libraries/LibWebView/FetchController.h
+@@ -6,6 +6,7 @@
+
+ #pragma once
+
++#include <AK/AtomicRefCounted.h>
+ #include <AK/Function.h>
+ #include <AK/HashTable.h>
+ #include <AK/NonnullRefPtr.h>
+@@ -70,6 +71,7 @@
+
+     // The client of the request it loaded last over the network.
+     RefPtr<PartitionedRequestServerClient> const& client() const { return m_client; }
++    bool missing_local_file() const { return m_local_file_read && m_local_file_read->missing; }
+
+     virtual bool can_load() const override { return true; }
+     virtual RefPtr<Web::Fetch::Engine::NetworkTransportHandle> load(Web::Fetch::Engine::NetworkLoadRequest&, OnHeadersReceived, OnDataReceived, OnCachedBodyAvailable, OnComplete, Requests::RequestClient::TransferLease) override;
+@@ -85,6 +87,13 @@
+     ClientProvider m_client_provider;
+     ContentBlocking m_content_blocking { ContentBlocking::Disabled };
+     MayReadLocalFile m_may_read_local_file { MayReadLocalFile::No };
++
++    // The loader belongs to this navigation. Its worker passes the result
++    // back to the fetch loop, which alone reads and writes this flag.
++    struct LocalFileRead : AtomicRefCounted<LocalFileRead> {
++        bool missing { false };
++    };
++    RefPtr<LocalFileRead> m_local_file_read;
+     RefPtr<PartitionedRequestServerClient> m_client;
+     bool m_disk_cache_enabled_for_testing { false };
+     bool m_uses_proxy_autoconfig { false };
+diff --git a/Libraries/LibWebView/NavigationLoader.cpp b/Libraries/LibWebView/NavigationLoader.cpp
+--- a/Libraries/LibWebView/NavigationLoader.cpp
++++ b/Libraries/LibWebView/NavigationLoader.cpp
+@@ -559,8 +559,12 @@
+     auto placed_or_error = navigable.place_document(*m_document_state, choose_the_document(move(content), is_navigation_failure), population_page);
+     if (!placed_or_error.is_error())
+         m_populated_document = placed_or_error.value().document;
+-    if (is_navigation_failure == IsNavigationFailure::Yes && m_populated_document && m_document_content.has_value() && m_navigable && m_navigable->is_top_level_traversable())
+-        record_certificate_error(*m_populated_document, m_document_content->get<Web::HTML::NavigationErrorPage>());
++    if (is_navigation_failure == IsNavigationFailure::Yes && m_populated_document && m_document_content.has_value() && m_navigable && m_navigable->is_top_level_traversable()) {
++        auto const& failure = m_document_content->get<Web::HTML::NavigationErrorPage>();
++        if (m_result.has_value() && m_result->missing_local_file && failure.failed_url.scheme() == "file"sv)
++            m_populated_document->set_missing_local_file();
++        record_certificate_error(*m_populated_document, failure);
++    }
+
+     // Obtaining the page can replace the tab's process, whose change callbacks can cancel the population.
+     if (!m_population_completion_steps) {
+diff --git a/Libraries/LibWebView/NavigationParams.h b/Libraries/LibWebView/NavigationParams.h
+--- a/Libraries/LibWebView/NavigationParams.h
++++ b/Libraries/LibWebView/NavigationParams.h
+@@ -37,6 +37,7 @@
+     Variant<Web::HTML::NavigationParamsNullOrError, NavigationParams, Web::HTML::NonFetchSchemeNavigationParams> navigation_params;
+     Web::HTML::HistoryEntryUpdates history_entry_updates {};
+     Optional<URL::URL> failed_url {};
++    bool missing_local_file { false };
+ };
+
+ }
+diff --git a/Libraries/LibWebView/NavigationParamsCreation.cpp b/Libraries/LibWebView/NavigationParamsCreation.cpp
+--- a/Libraries/LibWebView/NavigationParamsCreation.cpp
++++ b/Libraries/LibWebView/NavigationParamsCreation.cpp
+@@ -716,6 +716,7 @@
+     //       - locationURL is a URL whose scheme is a fetch scheme
+     //     then return null.
+     if (m_response->is_network_error()) {
++        m_result.missing_local_file = m_current_url.scheme() == "file"sv && m_network_loader->missing_local_file();
+         // AD-HOC: We pass the error message if we have one in NullWithError
+         m_result.navigation_params = m_response->network_error_message().map([](auto const& error_message) {
+             return Utf16String::from_utf8(error_message);
+diff --git a/Services/Hub/HubClient.ipc b/Services/Hub/HubClient.ipc
+--- a/Services/Hub/HubClient.ipc
++++ b/Services/Hub/HubClient.ipc
+@@ -228,6 +228,7 @@
+     String handle;
+     bool is_loading;
+     bool error_document;
++    bool missing_local_file;
+     Optional<String> certificate_origin;
+     Optional<String> certificate_reason;
+     bool crash_overlay_active;
+diff --git a/Services/Hub/View.cpp b/Services/Hub/View.cpp
+--- a/Services/Hub/View.cpp
++++ b/Services/Hub/View.cpp
+@@ -1108,6 +1108,7 @@
+     if (has_traversable()) {
+         auto const& document = traversable().active_document();
+         state.error_document = document.creation_url() == URL::about_error();
++        state.missing_local_file = state.error_document && state.url.scheme() == "file"sv && document.missing_local_file();
+         if (auto const& error = document.certificate_error(); error.has_value()) {
+             state.certificate_origin = error->origin;
+             state.certificate_reason = error->reason;

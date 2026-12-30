@@ -70,7 +70,7 @@ impl ArmadaApp {
 
     fn picture_state(&self, key: &Key, activity: bool) -> State {
         let saved = self.activity.saved.get(&key.host, &key.tree, &key.item).cloned();
-        let source_busy = if activity { self.activity_save_busy() } else { self.checking_activity_picture(key) || self.pictures.writing.contains(key) };
+        let source_busy = if activity { self.activity_save_busy_on(&key.host) } else { self.checking_activity_picture(key) || self.pictures.writing.contains(key) };
         let busy = self.pictures.checking_pins.contains(key) || source_busy;
         State { saved, busy, revision: self.activity.saved.revision(key), missing: self.activity.saved.missing(key) }
     }
@@ -102,11 +102,11 @@ impl ArmadaApp {
                 } else if let Some(path) = state.saved {
                     let reserved = if activity {
                         if key.host != self.host_key() {
-                            reply.send(PictureMsg::Failed(olo_kit::tr!("The connection to this host ended.").into()));
+                            self.picture_save_failed(&key.host, reply, olo_kit::tr!("The connection to this host ended.").into(), cx);
                             return;
                         }
                         let Some(id) = self.reserve_activity_save(Some(key.clone()), cx) else {
-                            reply.send(PictureMsg::Failed(olo_kit::tr!("The connection to this host ended.").into()));
+                            self.picture_save_failed(&key.host, reply, olo_kit::tr!("The connection to this host ended.").into(), cx);
                             return;
                         };
                         Some(id)
@@ -132,7 +132,7 @@ impl ArmadaApp {
                 if let Some(id) = reserved {
                     if !self.take_activity_save_check(id, cx) {
                         // A host change cancels the reservation even if another connection is live now.
-                        reply.send(PictureMsg::Failed(olo_kit::tr!("The connection to this host ended.").into()));
+                        self.picture_save_failed(&picture.key.host, reply, olo_kit::tr!("The connection to this host ended.").into(), cx);
                         return;
                     }
                 } else if !self.pictures.checking_pins.remove(&picture.key) {
@@ -164,12 +164,18 @@ impl ArmadaApp {
                 self.pictures.writing.remove(&key);
                 match result {
                     Ok(receipt) => self.activity.saved.recorded(receipt),
-                    Err(why) => {
-                        reply.send(PictureMsg::Failed(why));
-                    }
+                    Err(why) => self.picture_save_failed(&key.host, reply, why, cx),
                 }
                 self.update_picture_windows();
             }
+        }
+    }
+
+    pub(crate) fn picture_save_failed(&mut self, host: &str, reply: Messenger<PictureMsg>, why: String, cx: &mut Cx<Self>) {
+        // Closing the picture leaves the save running. Tell the same host's
+        // main window if the picture can no longer show the error.
+        if !reply.send(PictureMsg::Failed(why.clone())) && !self.leaving_host() && host == self.host_key() {
+            self.say(why, true, cx);
         }
     }
 
@@ -185,11 +191,11 @@ impl ArmadaApp {
                 // The selection may have changed since the picture opened.
                 if self.conn.is_none() || self.leaving_host() || key.host != self.host_key() {
                     self.update_picture_windows();
-                    reply.send(PictureMsg::Failed(olo_kit::tr!("The connection to this host ended.").into()));
+                    self.picture_save_failed(&key.host, reply, olo_kit::tr!("The connection to this host ended.").into(), cx);
                     return;
                 }
                 self.activity_save(vec![file.as_ref().clone()], cx);
-                if let Some(saving) = &mut self.activity.saving {
+                if let Some(saving) = self.activity.saving.iter_mut().find(|saving| saving.host == key.host) {
                     saving.picture = Some(reply);
                 } else {
                     self.update_picture_windows();
@@ -239,6 +245,7 @@ struct PictureWindow {
     present: bool,
     check_id: u64,
     checking: Option<FileCheck>,
+    file_menu: Option<olo_kit::LocalWindow<menu::MenuPopup>>,
 }
 
 struct FileCheck {
@@ -276,7 +283,7 @@ impl PictureWindow {
             });
             cx.subscribe(&image, |_: &mut Self, _: &image_view::ZoomChanged, cx| cx.invalidate());
             let present = state.saved.is_some() && !state.missing;
-            let mut window = Self { image, picture, state, parent, present, check_id: 0, checking: None };
+            let mut window = Self { image, picture, state, parent, present, check_id: 0, checking: None, file_menu: None };
             window.check_file(false, cx);
             window
         })
@@ -334,6 +341,7 @@ impl View for PictureWindow {
     }
 
     fn message(&mut self, msg: PictureMsg, cx: &mut Cx<Self>) {
+        let showed_folder = self.saved_path().is_some();
         match msg {
             PictureMsg::Command(command) => {
                 self.command(command, cx);
@@ -367,6 +375,13 @@ impl View for PictureWindow {
                 olo_kit::widgets::open_alert(cx, "Olo Agent Armada", "warning", &message, &["OK"], |_, _| {});
                 cx.invalidate();
             }
+        }
+        // The picture menu keeps the file action it opened with. Another
+        // menu may have taken its place while the file check was running.
+        if showed_folder != self.saved_path().is_some()
+            && let Some(popup) = self.file_menu.take()
+        {
+            popup.update(cx, |menu, cx| menu.close(cx));
         }
     }
 
@@ -418,7 +433,7 @@ impl View for PictureWindow {
                 v.check_file(false, cx);
                 let mut menu = v.file_item(v.image.read(cx).zoom_menu().separator());
                 menu::resolve(std::slice::from_mut(&mut menu), true);
-                menu::context_menu(cx, menu, e.position, menu::on_command);
+                v.file_menu = menu::context_menu(cx, menu, e.position, menu::on_command);
             }),
         );
         div().size_full().flex().flex_col().child(image).child(buttons).into_element()
@@ -519,6 +534,68 @@ fn activating_a_saved_picture_checks_the_file_off_the_picture_looper() {
     let checked_on = probe.recv_timeout(WAIT).unwrap();
     release.send(()).unwrap();
     assert_ne!(checked_on, looper, "activation checked the saved path on the picture looper");
+    window.close();
+    app.close();
+}
+
+#[cfg(test)]
+#[test]
+fn a_removed_picture_retires_only_its_stale_show_in_folder_menu() {
+    use crate::projects::test_host::{WAIT, ask, comes_to_show};
+
+    let _lint = olo_kit::lint::Lint::new();
+    let dir = crate::test_dir::TestDir::new("picture-menu");
+    let path = dir.join("saved.png");
+    std::fs::write(&path, b"saved").unwrap();
+    let (picture, decoded) = pin_fixture("picture-menu");
+    let app = olo_kit::open_window(WindowOptions::new("Armada", 1060., 680.), |cx| ArmadaApp::with_config(None, Default::default(), cx));
+    let (sent, observed) = std::sync::mpsc::channel();
+    let parent = Messenger::new(app.looper().clone(), move |_, request| {
+        if let Request::Observed(_, exists) = request {
+            let _ = sent.send(exists);
+        }
+    });
+    let window = PictureWindow::open(decoded, picture, State::default(), parent);
+    let state = State { saved: Some(path.clone()), revision: 1, ..State::default() };
+    ask(&window, move |v, cx| v.message(PictureMsg::State(state), cx));
+    let at = olo_kit::point(px(48.), px(48.));
+    let menu = || ask(&window, |_, cx| menu::shown(cx));
+    let open = || {
+        let (entered, release) = saved_io_test::hold(path.clone());
+        ask(&window, move |_, cx| cx.headless_move(at, None, Default::default())).recv_timeout(WAIT).unwrap();
+        for down in [true, false] {
+            ask(&window, move |_, cx| cx.headless_button(at, MouseButton::Right, down)).recv_timeout(WAIT).unwrap();
+        }
+        entered.recv_timeout(WAIT).unwrap();
+        release
+    };
+    std::fs::remove_file(&path).unwrap();
+    let release = open();
+    assert!(menu().unwrap().find_action("show-in-folder").is_some_and(|a| a.enabled));
+    release.send(()).unwrap();
+    assert!(!observed.recv_timeout(WAIT).unwrap());
+    assert!(comes_to_show(&window, olo_kit::words::tr("Save")));
+    assert!(menu().is_none(), "Show in Folder stayed open after the saved file disappeared");
+
+    let release = open();
+    release.send(()).unwrap();
+    assert!(!observed.recv_timeout(WAIT).unwrap());
+    assert!(menu().unwrap().find_action("save").is_some_and(|a| a.enabled), "an unchanged check closed Save");
+    ask(&window, |_, cx| menu::put_away(cx));
+
+    std::fs::write(&path, b"restored").unwrap();
+    let release = open();
+    ask(&window, move |v, cx| {
+        menu::put_away(cx);
+        let zoom = v.image.read(cx).zoom_menu();
+        menu::context_menu(cx, zoom, at, menu::on_command).expect("a newer menu opens");
+    });
+    release.send(()).unwrap();
+    assert!(observed.recv_timeout(WAIT).unwrap());
+    assert!(comes_to_show(&window, olo_kit::words::tr("Show in Folder")));
+    let newer = menu().expect("the old check dismissed the newer menu");
+    assert!(newer.find_action("zoom-fit").is_some() && newer.find_action("save").is_none());
+    ask(&window, |_, cx| menu::put_away(cx));
     window.close();
     app.close();
 }
@@ -691,6 +768,66 @@ fn saving_a_pin_picture_twice_returns_one_file_and_a_failed_write_allows_a_retry
     assert!(nodes.iter().any(|n| n.role == "Button" && n.name.as_deref() == Some(olo_kit::tr!("Save")) && n.enabled));
     window.close();
     app.close();
+}
+
+#[cfg(test)]
+#[test]
+fn a_picture_that_closed_before_save_failed_reports_the_error_in_armada() {
+    use crate::{
+        activity_tab::tests::file_control_conn,
+        projects::test_host::{WAIT, ask},
+    };
+    use std::{fs, sync::mpsc};
+
+    let Some(home) = crate::pins::pin_files::tests::in_a_home_of_its_own("picture_window::a_picture_that_closed_before_save_failed_reports_the_error_in_armada") else { return };
+    let _lint = olo_kit::lint::Lint::new();
+    fs::create_dir_all(home.join("Downloads")).unwrap();
+    fs::write(home.join("Downloads/Olo Agent Armada"), b"blocked").unwrap();
+    let conn = file_control_conn(home.join("absent.sock"));
+    let app = olo_kit::open_window(WindowOptions::new("Armada", 1060., 680.), move |cx| {
+        let mut app = ArmadaApp::with_config(None, Default::default(), cx);
+        app.conn = Some(conn);
+        app
+    });
+
+    let mut results = Vec::new();
+    for activity in [false, true] {
+        let (mut picture, decoded) = pin_fixture("plot");
+        let source = Arc::get_mut(&mut picture).unwrap();
+        source.key.host.clear();
+        if activity {
+            let file = serde_json::from_value(serde_json::json!({
+                "kind": "file", "tree_id": "t", "item_id": "plot", "from_handle": "docs",
+                "at_ms": 0, "name": "plot.png", "size": 1, "sha256": ""
+            }))
+            .unwrap();
+            source.source = Source::Activity(Arc::new(file));
+        }
+        let key = source.key.clone();
+        let window = PictureWindow::open(decoded, picture, State::default(), app.messenger().map(Msg::Picture));
+        let (entered, release) = saved_io_test::hold(home.join("config/user-dirs.dirs"));
+        assert!(ask(&window, |v, cx| v.command("save", cx)));
+        entered.recv_timeout(WAIT).unwrap();
+        let (ended, closed) = mpsc::channel();
+        window.looper().on_end(move || {
+            let _ = ended.send(());
+        });
+        window.close();
+        closed.recv_timeout(WAIT).unwrap();
+
+        let (sent, finished) = mpsc::channel();
+        let watcher = Messenger::new(app.looper().clone(), move |_, msg| {
+            if matches!(msg, PictureMsg::State(State { busy: false, .. })) {
+                let _ = sent.send(());
+            }
+        });
+        ask(&app, move |app, _| app.pictures.open.push((key, activity, watcher)));
+        release.send(()).unwrap();
+        finished.recv_timeout(WAIT).unwrap();
+        results.push(ask(&app, |app, _| app.toast.take().is_some_and(|(why, failed)| failed && !why.is_empty())));
+    }
+    app.close();
+    assert_eq!(results, [true, true], "errors from Pin and Activity pictures");
 }
 
 #[cfg(test)]

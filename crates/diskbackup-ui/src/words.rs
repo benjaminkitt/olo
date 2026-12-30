@@ -5,7 +5,11 @@ use chrono::{Local, TimeZone};
 use olo_kit::when::{calendar, clock_time, twenty_four_hour, with_time};
 use olo_protocol::diskbackup::{Check, Doing, Keep, Progress, Settings, Stage, State, Target, Unfinished};
 
-pub use olo_protocol::diskbackup::words::{count, size};
+pub use olo_kit::diskbackup::size;
+
+pub fn count(n: u64) -> String {
+    olo_kit::style::integer(n)
+}
 
 /// The five DiskBackup tabs, in order.
 pub const TABS: [&str; 5] = ["Schedule", "Files", "Backups", "Speed & Resources", "Destination"];
@@ -150,10 +154,8 @@ pub fn beside(name: &str, time: i64) -> String {
 /// File size formatting for Restore file tables (includes exact byte counts under 1 KB).
 pub fn restore_size(b: u64) -> String {
     match b {
-        0..1000 => format!("{b} bytes"),
-        1000..1_000_000 => format!("{} KB", b.div_ceil(1000)),
-        1_000_000..1_000_000_000 => format!("{:.1} MB", b as f64 / 1e6),
-        _ => format!("{:.2} GB", b as f64 / 1e9),
+        0..1000 => olo_kit::files::byte_count(b),
+        _ => size(b),
     }
 }
 
@@ -168,7 +170,7 @@ pub fn speed_label(kbs: u64) -> String {
 
 /// Localized counted noun with grouped numerals ("312,004 files").
 pub fn counted(n: u64, one: &'static str, other: &'static str) -> String {
-    olo_kit::words::count(n, one, other).replacen(&n.to_string(), &count(n), 1)
+    olo_kit::words::grouped_count(n, one, other)
 }
 
 fn minutes(n: i64) -> String {
@@ -243,11 +245,41 @@ pub fn check_cell(c: Option<&Check>) -> &'static str {
     }
 }
 
+/// A service reply as the window shows it. Keep paths and diagnostic details
+/// as received. Only change the fixed words of an untranslated English reply.
+pub fn service_error(text: &str) -> String {
+    let shown = olo_kit::words::of_said(text);
+    if shown != text || !text.contains('\'') {
+        return shown;
+    }
+    if matches!(
+        text,
+        "DiskBackup isn't signed in to Google Drive on this computer: set it up again (Back Up To ▸ Google Drive…)"
+            | "the backup isn't open"
+            | "the key isn't in this computer's keyring: set DiskBackup up again, or put its key back from Passwords"
+    ) {
+        return text.replace('\'', "’");
+    }
+    if let Some(value) = text.strip_prefix("erasing every backup didn't finish: ") {
+        return format!("erasing every backup didn’t finish: {value}");
+    }
+    if let Some(value) = text.strip_prefix("the keyring can't be read: ") {
+        return format!("the keyring can’t be read: {value}");
+    }
+    if let Some(value) = text.strip_prefix("the keyring can't keep it: ") {
+        return format!("the keyring can’t keep it: {value}");
+    }
+    if let Some(value) = text.strip_suffix(" isn't there (a disk not plugged in?)") {
+        return format!("{value} isn’t there (a disk not plugged in?)");
+    }
+    shown
+}
+
 /// Validation status sentence using `home` to shorten affected file paths.
 pub fn check_words(c: Option<&Check>, home: &str) -> String {
     let Some(c) = c else { return olo_kit::words::tr("Not checked yet: Validate reads it back and checks it’s whole.").into() };
     if let Some(e) = &c.error {
-        return olo_kit::tr!("Couldn’t be checked {}: {}.", ago(c.time), olo_kit::words::of_said(e));
+        return olo_kit::tr!("Couldn’t be checked {}: {}.", ago(c.time), service_error(e));
     }
     if !c.problems.is_empty() {
         let mut t = format!("Damaged (found {}): {}.", ago(c.time), c.problems.join("; "));
@@ -342,7 +374,7 @@ pub fn headline(st: &State, s: &Settings, home: &str, host: Option<&str>) -> (St
                 }
                 w if w.starts_with("no network") => (olo_kit::words::tr("Waiting for the network").to_owned(), olo_kit::tr!("It goes on once there’s one. {}. {}.", last, to)),
                 w => {
-                    let mut w = olo_kit::words::of_said(w);
+                    let mut w = service_error(w);
                     if let Some(c) = w.chars().next() {
                         w.replace_range(..c.len_utf8(), &c.to_uppercase().to_string());
                     }
@@ -367,7 +399,7 @@ pub fn headline(st: &State, s: &Settings, home: &str, host: Option<&str>) -> (St
             let whole = ok.map_or(olo_kit::words::tr("No backup has finished yet").to_owned(), |t| olo_kit::tr!("The last whole one was {}", ago(t)));
             let when = ago(l.time);
             let when = when.get(..1).map_or(when.clone(), |c| format!("{}{}", c.to_uppercase(), &when[1..]));
-            (olo_kit::words::tr("Backup didn’t finish").into(), olo_kit::tr!("{}: {}. {}. {}", when, olo_kit::words::of_said(l.error.as_deref().unwrap_or_default()), whole, next), true)
+            (olo_kit::words::tr("Backup didn’t finish").into(), olo_kit::tr!("{}: {}. {}. {}", when, service_error(l.error.as_deref().unwrap_or_default()), whole, next), true)
         }
         (None, _) => (
             olo_kit::words::tr("Not backed up yet").into(),
@@ -378,11 +410,7 @@ pub fn headline(st: &State, s: &Settings, home: &str, host: Option<&str>) -> (St
 }
 
 pub fn reading_headline(p: &Progress, s: &Settings, home: &str) -> (String, String, bool) {
-    let title = match s.paths.as_slice() {
-        [p] if p == "~" => olo_kit::words::tr("Backing up your home folder").to_owned(),
-        [p] => olo_kit::tr!("Backing up {}", p),
-        ps => olo_kit::words::count(ps.len() as u64, "Backing up 1 folder", "Backing up {n} folders"),
-    };
+    let title = olo_kit::diskbackup::backing_up(s);
     if p.current.is_empty() {
         return (title, olo_kit::tr!("To {}.", s.target.describe()), false);
     }
@@ -443,5 +471,17 @@ fn local_dates_snapshot_age_changes_at_twelve_hours() {
         assert_eq!(ago_at(at, at + 43_200), "昨日の午後3:21");
         olo_kit::clock::set_twenty_four_hour(true);
         assert_eq!(ago_at(at, at + 43_200), "昨日の15:21");
+    });
+}
+
+#[test]
+fn the_validation_note_preserves_the_disk_name_in_both_languages() {
+    crate::test_language::in_language("en", || {
+        let check = Check { time: now(), error: Some("/mnt/O'Neil isn't there (a disk not plugged in?)".into()), ..Default::default() };
+        let english = check_words(Some(&check), "/home/me");
+        assert!(english.contains("/mnt/O'Neil isn’t there"), "{english}");
+        olo_kit::words::set("de");
+        let german = check_words(Some(&check), "/home/me");
+        assert!(german.contains("/mnt/O'Neil ist nicht da"), "{german}");
     });
 }

@@ -1135,14 +1135,10 @@ enum Link {
     },
     /// Being made, behind the streams that go over SSH meanwhile. Dropping
     /// aborts the bootstrap task and wakes any `OLO_REX_QUIC=yes` waiters.
-    Starting {
-        generation: u64,
-        target_gen: u64,
-        helper_id: String,
-        abort: tokio::task::AbortHandle,
-        done: tokio::sync::watch::Sender<bool>,
-    },
-    Down(std::time::Instant),
+    Starting { generation: u64, target_gen: u64, helper_id: String, abort: tokio::task::AbortHandle, done: tokio::sync::watch::Sender<bool> },
+    /// Retry delays belong to the pool whose attempt failed. A delayed
+    /// network change must keep a refusal from a newer pool.
+    Down { until: std::time::Instant, target_gen: u64 },
 }
 
 impl Drop for Link {
@@ -1312,18 +1308,19 @@ impl SshSessionPool {
         }
         let kept = {
             let mut channels = self.agent_channels.lock().unwrap_or_else(|e| e.into_inner());
-            if channels.get(target).is_some_and(|k| k.network < network) { channels.remove(target) } else { None }
+            // A forward can read the new network number and still open
+            // its channel on the old pool before we take it out.
+            let before = channels.get(target).is_some_and(|k| k.network < network || (k.network == network && k.target_gen <= fence));
+            if before { channels.remove(target) } else { None }
         };
         if let Some(kept) = kept {
             kept.stop(AgentForwardEnd::ChannelClosed);
         }
-        // (A link of a pool had before the change, or a link that couldn't
-        // be made: a new network tries again at once.)
+        // A new network can retry failures from the previous one at once.
         let gone = {
             let mut links = self.links.lock().unwrap_or_else(|e| e.into_inner());
             let before = match links.get(target) {
-                Some(Link::Up { target_gen, .. } | Link::Starting { target_gen, .. }) => *target_gen <= fence,
-                Some(Link::Down(_)) => true,
+                Some(Link::Up { target_gen, .. } | Link::Starting { target_gen, .. } | Link::Down { target_gen, .. }) => *target_gen <= fence,
                 None => false,
             };
             if before { links.remove(target) } else { None }
@@ -1351,7 +1348,7 @@ impl SshSessionPool {
             return Err(RexError::Ssh(format!("the agent forwarded to {} was revoked or replaced before completing", target.display())));
         }
         if slot.expected.as_ref().is_some_and(|exp| verified != Some(exp)) {
-            return Err(RexError::SshHostUnknown(format!("{} identity changed before agent forwarding completed", target.display())));
+            return Err(RexError::SshAgentIdentityChanged(target.display()));
         }
         if self.network_of(target) != expected_net {
             return Err(RexError::Ssh(format!("the agent forwarded to {} on a network since left was let go of", target.display())));
@@ -1549,7 +1546,7 @@ impl SshSessionPool {
                 Some(Link::Up { link, helper_id, screens_supported, target_gen: g, .. }) if link.alive() && *helper_id == helper && *g == target_gen => {
                     return Some((link.clone(), screens_supported.clone()));
                 }
-                Some(Link::Down(until)) if std::time::Instant::now() < *until => return None,
+                Some(Link::Down { until, .. }) if std::time::Instant::now() < *until => return None,
                 Some(Link::Starting { helper_id, target_gen: g, done, .. }) if *helper_id == helper && *g == target_gen => {
                     if wait_sync {
                         wait_rx = Some(done.subscribe());
@@ -1630,7 +1627,7 @@ impl SshSessionPool {
             }
             Err(why) => {
                 tracing::info!("ssh: no link over UDP to {} ({why}); its streams go over SSH", target.display());
-                links.insert(target.clone(), Link::Down(std::time::Instant::now() + LINK_AGAIN));
+                links.insert(target.clone(), Link::Down { until: std::time::Instant::now() + LINK_AGAIN, target_gen });
             }
         }
     }
@@ -1647,8 +1644,11 @@ impl SshSessionPool {
         }
         tracing::info!("ssh: {}'s link over UDP failed ({why}); its streams go over SSH", target.display());
         let mut links = self.links.lock().unwrap_or_else(|e| e.into_inner());
-        if matches!(links.get(target), Some(Link::Up { link, .. }) if Arc::ptr_eq(link, failed)) {
-            links.insert(target.clone(), Link::Down(std::time::Instant::now() + LINK_AGAIN));
+        if let Some(Link::Up { link, target_gen, .. }) = links.get(target)
+            && Arc::ptr_eq(link, failed)
+        {
+            let target_gen = *target_gen;
+            links.insert(target.clone(), Link::Down { until: std::time::Instant::now() + LINK_AGAIN, target_gen });
         }
     }
 
@@ -2060,9 +2060,9 @@ impl SshSessionPool {
         *helper_guard = new_id.clone();
         let mut links = self.links.lock().unwrap_or_else(|e| e.into_inner());
         let stays = |link: &Link| match (&new_id, link) {
-            (None, link) => matches!(link, Link::Down(_)),
+            (None, link) => matches!(link, Link::Down { .. }),
             (Some(id), Link::Up { helper_id, .. } | Link::Starting { helper_id, .. }) => helper_id == id,
-            (Some(_), Link::Down(_)) => false,
+            (Some(_), Link::Down { .. }) => false,
         };
         let going: Vec<SshTarget> = links.iter().filter(|(_, link)| !stays(link)).map(|(target, _)| target.clone()).collect();
         let gone: Vec<Link> = going.iter().filter_map(|target| links.remove(target)).collect();
@@ -2184,7 +2184,7 @@ impl SshSessionPool {
         if let Some(exp) = &expected_verified
             && pooled.verified.as_ref() != Some(exp)
         {
-            return Err(RexError::SshHostUnknown(format!("{}’s SSH host or account changed while connected", target.display())));
+            return Err(RexError::SshAgentIdentityChanged(target.display()));
         }
         let kept = async {
             channel.agent_forward(false).await.map_err(|e| RexError::Ssh(format!("asking {} to forward the agent failed: {e}", target.display())))?;
@@ -4360,7 +4360,7 @@ async fn authenticate(
 }
 
 fn cancelled() -> RexError {
-    RexError::Ssh("SSH authentication cancelled".into())
+    RexError::Ssh("SSH authentication canceled".into())
 }
 
 fn shell_escape(s: &str) -> String {
@@ -4529,6 +4529,55 @@ pub fn screen_command(helper: Option<&str>, args: &[String]) -> String {
 #[cfg(test)]
 mod dial_tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn ssh_key_files_follow_regular_links_and_refuse_pipes() {
+        use russh::keys::{
+            self, PrivateKey,
+            ssh_key::{self, LineEnding, certificate, private::Ed25519Keypair},
+        };
+        use std::io::ErrorKind;
+        use std::os::unix::{ffi::OsStrExt as _, fs::OpenOptionsExt as _};
+
+        let dir = crate::test_dir::new("rex-key-files-");
+        let path = dir.path().join("fixture");
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink("fixture", &link).unwrap();
+        let signer = PrivateKey::from(Ed25519Keypair::from_seed(&[1; 32]));
+        let key = PrivateKey::from(Ed25519Keypair::from_seed(&[2; 32]));
+        let mut builder = certificate::Builder::new(vec![3; 32], key.public_key(), 0, u64::MAX).unwrap();
+        builder.valid_principal("fixture").unwrap();
+        let certificate = builder.sign(&signer).unwrap();
+        std::fs::write(&path, key.to_openssh(LineEnding::LF).unwrap().as_bytes()).unwrap();
+        assert_eq!(keys::load_secret_key(&link, None).unwrap().public_key(), key.public_key());
+        std::fs::write(&path, key.public_key().to_openssh().unwrap()).unwrap();
+        assert_eq!(&keys::load_public_key(&link).unwrap(), key.public_key());
+        std::fs::write(&path, certificate.to_openssh().unwrap()).unwrap();
+        assert_eq!(keys::load_openssh_certificate(&link).unwrap(), certificate);
+
+        // Replace the linked file with a FIFO. Keep a writer open so a
+        // blocking reader would wait for input even after opening it.
+        std::fs::remove_file(&path).unwrap();
+        let name = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+        // SAFETY: name is a terminated path inside this test's private folder.
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+        let writer = std::fs::OpenOptions::new().read(true).write(true).custom_flags(libc::O_NONBLOCK).open(&path).unwrap();
+        let (send, recv) = std::sync::mpsc::channel();
+        let reader = std::thread::spawn(move || {
+            let refused = [
+                matches!(keys::load_secret_key(&link, None), Err(keys::Error::IO(e)) if e.kind() == ErrorKind::InvalidInput),
+                matches!(keys::load_public_key(&link), Err(keys::Error::IO(e)) if e.kind() == ErrorKind::InvalidInput),
+                matches!(keys::load_openssh_certificate(&link), Err(ssh_key::Error::Io(ErrorKind::InvalidInput))),
+            ];
+            let _ = send.send(refused);
+        });
+        let refused = recv.recv_timeout(Duration::from_secs(3));
+        std::fs::remove_file(path).unwrap();
+        drop(writer);
+        reader.join().unwrap();
+        assert_eq!(refused, Ok([true; 3]), "an SSH file loader waited for data or parsed the pipe");
+    }
 
     #[tokio::test]
     async fn known_hosts_policy_applies_before_the_primary_key_pin() {
@@ -5214,8 +5263,8 @@ mod dial_tests {
         let (tp, kept) = (pool.target_pool(&here), pool.target_pool(&other));
         {
             let mut links = pool.links.lock().unwrap();
-            links.insert(here.clone(), Link::Down(std::time::Instant::now() + LINK_AGAIN));
-            links.insert(other.clone(), Link::Down(std::time::Instant::now() + LINK_AGAIN));
+            links.insert(here.clone(), Link::Down { until: std::time::Instant::now() + LINK_AGAIN, target_gen: tp.generation });
+            links.insert(other.clone(), Link::Down { until: std::time::Instant::now() + LINK_AGAIN, target_gen: kept.generation });
         }
         let waiting = tokio::spawn({
             let tp = tp.clone();
@@ -5227,7 +5276,7 @@ mod dial_tests {
         assert!(!Arc::ptr_eq(&pool.target_pool(&here), &tp), "the next channel goes on a pool of the new network");
         let links = pool.links.lock().unwrap();
         assert!(!links.contains_key(&here), "the link is tried again on the new network");
-        assert!(matches!(links.get(&other), Some(Link::Down(_))), "another host's is left as it was");
+        assert!(matches!(links.get(&other), Some(Link::Down { .. })), "another host's is left as it was");
         assert!(!kept.is_closed() && Arc::ptr_eq(&pool.target_pool(&other), &kept));
     }
 
@@ -5256,7 +5305,7 @@ mod dial_tests {
         let target = SshTarget::parse("ssh://you@dev-box:22").unwrap();
         assert!(pool.on_network_change(&target, 4), "the first host to say it");
         let made_on_new = pool.target_pool(&target);
-        pool.links.lock().unwrap().insert(target.clone(), Link::Down(std::time::Instant::now() + LINK_AGAIN));
+        pool.links.lock().unwrap().insert(target.clone(), Link::Down { until: std::time::Instant::now() + LINK_AGAIN, target_gen: made_on_new.generation });
         assert!(!pool.on_network_change(&target, 4), "the second, of the same network");
         assert!(!made_on_new.is_closed() && Arc::ptr_eq(&pool.target_pool(&target), &made_on_new), "what the first made on the new network stays");
         assert!(pool.links.lock().unwrap().contains_key(&target));
@@ -5353,7 +5402,8 @@ mod dial_tests {
         assert!(pool.install_kept_agent(&target, new_net, relay_gen, pooled.verified.as_ref(), mk(1, new_net)).is_err(), "older ID must not overwrite newer");
         // A mismatched verified identity (e.g. ~/.ssh/config pointed to another account) is refused.
         let other = Verified { hostname: "other.example".into(), port: 22, user: "other".into(), key: "ssh-ed25519 AAAA".into() };
-        assert!(matches!(pool.install_kept_agent(&target, new_net, relay_gen, Some(&other), mk(4, new_net)), Err(RexError::SshHostUnknown(_))));
+        let changed = pool.install_kept_agent(&target, new_net, relay_gen, Some(&other), mk(4, new_net)).err().expect("the grant belongs to another identity");
+        assert!(matches!(changed, RexError::SshAgentIdentityChanged(ref host) if *host == target.display()), "{changed}");
         assert_eq!(pool.agent_channels.lock().unwrap().get(&target).map(|k| k.id), Some(2));
         srv.abort();
     }
@@ -6280,6 +6330,11 @@ mod round3_mock_server_tests {
         let target = SshTarget::parse("ssh://tester@127.0.0.1:22").unwrap();
         let stats = Arc::new(MockStats::default());
         let (_pooled, srv) = attach_mock_primary(&pool, &target, stats.clone(), 65536).await;
+        let other = Verified { hostname: "other.example".into(), port: 22, user: "other".into(), key: "ssh-ed25519 AAAA".into() };
+        pool.set_agent_pinned(&target, Some(Arc::new(|_| Some(Vec::new()))), Some(other));
+        let changed = pool.forward_agent_watched_opts(&target, None, false).await.unwrap_err();
+        assert!(matches!(changed, RexError::SshAgentIdentityChanged(ref host) if *host == target.display()), "{changed}");
+        assert_eq!(stats.agent_forward_count.load(Ordering::SeqCst), 0);
         pool.set_agent(&target, Some(Arc::new(|_| Some(Vec::new()))));
 
         // 1. Peer closes AGENT_KEPT channel while SSH session stays alive -> ChannelClosed fires immediately,
@@ -6711,9 +6766,46 @@ mod round3_mock_server_tests {
         }
     }
 
+    /// Cancel after the server's confirmation has reached the client, before
+    /// the caller takes the channel. The driver and server run on this same
+    /// thread, so neither can answer during the first poll.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_confirmed_unclaimed_open_releases_the_only_ssh_slot() {
+        use std::task::{Context, Wake, Waker};
+
+        struct Confirmation(tokio::sync::Notify);
+        impl Wake for Confirmation {
+            fn wake(self: Arc<Self>) {
+                self.0.notify_one();
+            }
+        }
+
+        let stats = Arc::new(MockStats::default());
+        stats.max_sessions.store(1, Ordering::SeqCst);
+        let (handle, srv) = start_mock_ssh(stats.clone(), 65536).await;
+        let ready = Arc::new(Confirmation(tokio::sync::Notify::new()));
+        let waker = Waker::from(ready.clone());
+        let mut open = Box::pin(handle.channel_open_session());
+        assert!(open.as_mut().poll(&mut Context::from_waker(&waker)).is_pending());
+        tokio::time::timeout(Duration::from_secs(5), ready.0.notified()).await.expect("the client never received the open confirmation");
+        assert_eq!(stats.active_sessions.load(Ordering::SeqCst), 1);
+        drop(open);
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while stats.close_count.load(Ordering::SeqCst) == 0 || handle.open_channel_count().await.unwrap() != (0, 0) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            assert_eq!(stats.close_count.load(Ordering::SeqCst), 1);
+            let next = handle.channel_open_session().await.expect("the next open must have the slot");
+            drop(GuardedChannel::new(next, tokio::runtime::Handle::current()));
+        })
+        .await
+        .expect("the unclaimed channel did not release its slot");
+        srv.abort();
+    }
+
     /// Findings 9 (dup reply), 10 (no detached OPEN task, bounded EXEC ack,
     /// early data preserved), 11 (refused bootstrap / exit before close),
-    /// 15a (unclaimed open confirmation & plain-thread `into_stream` drop),
+    /// 15a (plain-thread `into_stream` drop),
     /// 15b (peer CLOSE with pending outbound data does not wedge sibling;
     /// closing-ID wraparound reservation), Test Finding 3 (public `exec_pty`
     /// & `open_channel_count` error), and `Ran.stderr` + `exec_bounded` early close.
@@ -6855,15 +6947,12 @@ mod round3_mock_server_tests {
             srv.abort();
         }
 
-        // 5. Finding 15a: plain-thread `into_stream()` drop never panics AND
-        //    dropping `channel_open_session` AFTER confirmation was already queued
-        //    closes the unclaimed channel synchronously via `UnclaimedOpenGuard`!
+        // A stream dropped on a plain OS thread must still close its channel.
         {
             let stats = Arc::new(MockStats::default());
             stats.max_sessions.store(1, Ordering::SeqCst);
             let (handle, srv) = start_mock_ssh(stats.clone(), 65536).await;
 
-            // 5a. Plain OS thread drop of `into_stream()` must NOT panic and must close the channel.
             let ch = handle.channel_open_session().await.unwrap();
             let stream = ch.into_stream();
             std::thread::spawn(move || drop(stream)).join().expect("plain-thread into_stream drop must not panic");
@@ -6872,33 +6961,7 @@ mod round3_mock_server_tests {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
             assert_eq!(handle.open_channel_count().await.unwrap(), (0, 0));
-
-            // 5b. Unclaimed open confirmation: poll future ONCE to send Msg::ChannelOpenSession,
-            //     wait for server to confirm (so ChannelMsg::Open sits in receiver unread),
-            //     then DROP the future without polling again -> UnclaimedOpenGuard closes it!
-            {
-                let mut open_fut = Box::pin(handle.channel_open_session());
-                let waker = futures_util::task::noop_waker();
-                let mut cx = std::task::Context::from_waker(&waker);
-                assert!(open_fut.as_mut().poll(&mut cx).is_pending(), "first poll submits open and awaits confirmation");
-                // Wait until server confirmed (active_sessions == 1) and confirmation reached client driver.
-                let wait_until = std::time::Instant::now() + Duration::from_secs(2);
-                while stats.active_sessions.load(Ordering::SeqCst) < 1 && std::time::Instant::now() < wait_until {
-                    tokio::time::sleep(Duration::from_millis(5)).await;
-                }
-                tokio::time::sleep(Duration::from_millis(40)).await;
-                // Drop WITHOUT polling again — confirmation is already queued inside `receiver`!
-                drop(open_fut);
-            }
-            let deadline = std::time::Instant::now() + Duration::from_secs(2);
-            while (stats.close_count.load(Ordering::SeqCst) < 2 || handle.open_channel_count().await.unwrap() != (0, 0)) && std::time::Instant::now() < deadline {
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-            assert_eq!(stats.close_count.load(Ordering::SeqCst), 2, "UnclaimedOpenGuard must close already-confirmed unclaimed channel");
-            assert_eq!(handle.open_channel_count().await.unwrap(), (0, 0));
-            // Single slot is free again!
-            let next = GuardedChannel::new(handle.channel_open_session().await.expect("1-slot server must admit next open"), rt.clone());
-            drop(next);
+            assert_eq!(stats.close_count.load(Ordering::SeqCst), 1);
             srv.abort();
         }
 
@@ -7107,6 +7170,43 @@ mod round3_mock_server_tests {
         if link_gen(&pool).is_some() || !newer.is_closed() {
             wrong.push("what was had before the next change was kept".to_owned());
         }
+
+        // A forward can see the new network number before the old
+        // pool is removed. Its channel still belongs to that pool.
+        let old = pool.target_pool(&target);
+        let (stop_tx, mut stopped) = tokio::sync::oneshot::channel();
+        {
+            let targets = pool.targets.lock().unwrap();
+            let (p, t) = (pool.clone(), target.clone());
+            let change = std::thread::spawn(move || p.on_network_change(&t, 5));
+            wait_for("the new network number", &|| pool.network_of(&target) == 5);
+            let kept = KeptAgent { id: 3, network: pool.network_of(&target), target_gen: old.generation, pooled: None, stop_tx: Some(stop_tx) };
+            pool.agent_channels.lock().unwrap().insert(target.clone(), kept);
+            drop(targets);
+            assert!(change.join().unwrap());
+        }
+        if stopped.try_recv() != Ok(AgentForwardEnd::ChannelClosed) {
+            wrong.push("a forwarded channel stayed on the retired pool".into());
+        }
+
+        // A refusal on the replacement pool must keep its retry delay.
+        // A later change of network should allow an immediate retry.
+        {
+            let before = pool.target_pool(&target);
+            let mut links = pool.links.lock().unwrap();
+            let (p, t) = (pool.clone(), target.clone());
+            let change = std::thread::spawn(move || p.on_network_change(&t, 6));
+            wait_for("the old pool to close", &|| before.is_closed());
+            let current = pool.target_pool(&target);
+            pool.made(&mut links, &target, "h1", current.generation, Err("UDP unavailable".into()));
+            drop(links);
+            assert!(change.join().unwrap());
+        }
+        if !matches!(pool.links.lock().unwrap().get(&target), Some(Link::Down { .. })) {
+            wrong.push("the new network lost its QUIC retry delay".into());
+        }
+        assert!(pool.on_network_change(&target, 7));
+        assert!(!pool.links.lock().unwrap().contains_key(&target));
         assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
@@ -7578,7 +7678,7 @@ mod round3_mock_server_tests {
         assert!(!closed3.load(std::sync::atomic::Ordering::SeqCst));
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn put_stream_drain_renews_pre_exit_only_and_fixes_post_exit_deadline() {
         use russh::ChannelMsg;
         // 1. Pre-exit drain receives 5 progress lines 60 ms apart (300 ms total) with a 180 ms

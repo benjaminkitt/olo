@@ -1,4 +1,6 @@
 """The desktop folders and build paths that tsession and ui-lint share."""
+from contextlib import contextmanager
+import errno
 import os
 import shutil
 import stat
@@ -10,10 +12,125 @@ if PRIVATE and not os.path.isabs(PRIVATE):
     sys.exit("TSESSION_DIR must be an absolute path")
 
 
-def paths(uid):
-    if PRIVATE:
-        return os.path.join(PRIVATE, "desks"), os.path.join(PRIVATE, "run")
+def pidfd_open(pid, started=None):
+    """Pin a process or report a confirmed exit, including on older Linux."""
+    try:
+        return os.pidfd_open(pid)
+    except OSError as error:
+        # A reaped group leader and a live thread can both give EINVAL.
+        if error.errno != errno.EINVAL or pid <= 0:
+            raise
+        try:
+            with open(f"/proc/{pid}/stat", "rb") as stat_file:
+                now = int(stat_file.read().rsplit(b")", 1)[1].split()[19])
+        except (FileNotFoundError, ProcessLookupError):
+            # A private procfs can hide a live task. Signal zero checks
+            # for it without sending a signal. Only ESRCH proves an exit.
+            os.kill(pid, 0)
+        except (IndexError, ValueError):
+            raise error
+        else:
+            if started is not None and started != now:
+                raise ProcessLookupError(errno.ESRCH, os.strerror(errno.ESRCH)) from error
+        raise
+
+
+def paths(uid, root=PRIVATE):
+    if root:
+        return os.path.join(root, "desks"), os.path.join(root, "run")
     return "/var/tmp/olo-dev", f"/run/user/{uid}"
+
+
+def private_folder(folder):
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    info = os.lstat(folder)
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o700:
+        sys.exit(f"TSESSION_DIR needs a private directory owned by this account (mode 0700) at {folder}")
+
+
+def check_root(name, *, max_bytes=None):
+    """A fresh TSESSION_DIR with room for the desktop's longest socket path."""
+    import tempfile
+    if PRIVATE:
+        private_folder(PRIVATE)
+        base = PRIVATE
+    else:
+        base = os.path.realpath(os.environ.get("TMPDIR") or "/var/tmp")
+        root = os.path.join(base, "tc-XXXXXXXX")
+        path = os.path.join(root, "desks", name, "armada", "armadad.sock")
+        too_long = max_bytes is not None and len(os.fsencode(root)) > max_bytes
+        if base == "/tmp" or base.startswith("/tmp/") or too_long or len(os.fsencode(path)) > 107:
+            base = "/var/tmp"
+    return tempfile.mkdtemp(prefix="tc-", dir=base)
+
+
+@contextmanager
+def check_folders(name, keep=False):
+    """Give one check its own home, desktops and menu sockets."""
+    import shlex
+    from types import SimpleNamespace
+    previous = {key: os.environ.get(key) for key in ("TSESSION_DIR", "XDG_RUNTIME_DIR", "TSESSION_OWNER")}
+    root = check_root(name)
+    desks, runtime = paths(os.getuid(), root)
+    folders = SimpleNamespace(work=os.path.join(root, "work"), desks=desks, runtime=runtime, keep=keep)
+    try:
+        os.environ["TSESSION_DIR"] = root
+        if keep:
+            os.environ["TSESSION_OWNER"] = "none"
+        prepare(root)
+        yield folders
+    finally:
+        for key, value in previous.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+        if folders.keep:
+            print(f"Use TSESSION_DIR={shlex.quote(root)} with tools/dev/tsession for this check.")
+        else:
+            shutil.rmtree(root)
+
+
+class CheckDesktop:
+    """One check's tsession, with a fresh home and runtime even on concurrent runs."""
+
+    def __init__(self, name, profile):
+        self.name = name
+        self.profile = profile
+        self.root = None
+
+    def __call__(self, action, *args):
+        import subprocess
+        if self.root is None:
+            raise RuntimeError("The test desktop is not running.")
+        env = dict(os.environ, TSESSION_PROFILE=self.profile, TSESSION_DIR=self.root, TSESSION_TREE_ONLY="1",
+                   DBUS_SYSTEM_BUS_ADDRESS=f"unix:path={self.root}/no-system-bus", PULSE_SERVER=f"unix:{self.root}/no-sound")
+        for key in ("WAYLAND_DISPLAY", "OLO_SOCKET", "OLO_SESSION", "OLO_SESSION_PID", "OLO_REAL_SESSION"):
+            env.pop(key, None)
+        tool = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tsession")
+        cmd = ["/usr/bin/python3", tool, action, self.name, *map(str, args)]
+        result = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=90)
+        if result.returncode:
+            sys.exit(f"{self.name}-check: tsession {action} failed: {result.stderr or result.stdout}")
+        return result.stdout
+
+    @contextmanager
+    def running(self, size, keep=False):
+        import shlex
+        self.root = check_root(self.name)
+        started = False
+        try:
+            print(self("start", size, "--owner", "none" if keep else os.getpid()).strip())
+            started = True
+            yield
+        finally:
+            if keep and started:
+                print(f"Stop the test desktop with TSESSION_DIR={shlex.quote(self.root)} tools/dev/tsession stop {self.name}")
+            else:
+                if started:
+                    self("stop")
+                shutil.rmtree(self.root)
+            self.root = None
 
 
 def build_hint(packages, profile):
@@ -32,13 +149,10 @@ def build_hint(packages, profile):
             f"Set CARGO_TARGET_DIR to the directory above {profile} in the reported executable path")
 
 
-def prepare():
+def prepare(root=PRIVATE):
     """Keep private sessions off the account's runtime directory, even during cleanup."""
-    if PRIVATE:
-        uid = os.getuid()
-        for folder in (PRIVATE, *paths(uid)):
-            os.makedirs(folder, mode=0o700, exist_ok=True)
-            info = os.lstat(folder)
-            if not stat.S_ISDIR(info.st_mode) or info.st_uid != uid or stat.S_IMODE(info.st_mode) != 0o700:
-                sys.exit(f"TSESSION_DIR needs a private directory owned by this account (mode 0700) at {folder}")
-        os.environ["XDG_RUNTIME_DIR"] = paths(uid)[1]
+    if root:
+        desks, runtime = paths(os.getuid(), root)
+        for folder in (root, desks, runtime):
+            private_folder(folder)
+        os.environ["XDG_RUNTIME_DIR"] = runtime

@@ -41,6 +41,7 @@ pub(super) const SCHEMA: &str = "
         tree_id TEXT NOT NULL,
         pin TEXT NOT NULL,
         author TEXT NOT NULL,
+        agent_id TEXT,
         role TEXT NOT NULL,
         body TEXT NOT NULL,
         at INTEGER NOT NULL,
@@ -70,6 +71,39 @@ pub(super) const SCHEMA: &str = "
     );
 ";
 
+/// Older comments and read marks named agents by handle alone. Use the
+/// timestamp in the agent's UUIDv7. Changes in the same millisecond
+/// cannot establish which agent held the handle.
+pub(super) fn init(c: &Connection) -> rusqlite::Result<()> {
+    c.execute_batch(SCHEMA)?;
+    if c.prepare("SELECT 1 FROM pragma_table_info('pin_comments') WHERE name = 'agent_id'")?.exists([])? {
+        return Ok(());
+    }
+    let tx = super::write_tx(c)?;
+    tx.execute_batch(
+        "ALTER TABLE pin_comments ADD COLUMN agent_id TEXT;
+         UPDATE pin_comments SET agent_id = (
+             SELECT agent_id FROM agents a WHERE a.tree_id = pin_comments.tree_id AND a.handle = pin_comments.author AND a.pruned = 0
+             AND substr(a.agent_id, 15, 1) = '7' AND substr(replace(a.agent_id, '-', ''), 1, 12) < printf('%012x', pin_comments.at)
+         ) WHERE role != 'person';
+         UPDATE pin_comments SET author = author || '@' || id WHERE role != 'person' AND agent_id IS NULL;
+         UPDATE pin_comment_seen SET reader = COALESCE((
+             SELECT 'agent-id:' || a.agent_id FROM agents a JOIN pin_comments c ON c.id = pin_comment_seen.last
+             WHERE a.tree_id = pin_comment_seen.tree_id AND a.handle = substr(pin_comment_seen.reader, 7) AND a.pruned = 0
+             AND substr(a.agent_id, 15, 1) = '7' AND substr(replace(a.agent_id, '-', ''), 1, 12) < printf('%012x', c.at)
+         ), 'former:' || reader) WHERE reader GLOB 'agent:*';",
+    )?;
+    tx.commit()
+}
+
+/// An agent handle cannot contain @. Keep the original handle readable
+/// while distinguishing its author on clients that compare names alone.
+pub(super) fn agent_left(c: &Connection, tree: &str, id: &str) -> rusqlite::Result<()> {
+    c.execute("UPDATE pin_comments SET author = author || '@' || substr(agent_id, -8) WHERE tree_id = ?1 AND agent_id = ?2", params![tree, id])?;
+    c.execute("DELETE FROM pin_comment_seen WHERE tree_id = ?1 AND reader = 'agent-id:' || ?2", params![tree, id])?;
+    Ok(())
+}
+
 /// The tables whose rows name a project: an id any of them holds is never a new project's.
 pub(super) const OF_PROJECTS: [&str; 5] = ["pin_bands", "pin_person_folds", "pin_threads", "pin_comments", "pin_comment_seen"];
 
@@ -82,6 +116,7 @@ pub struct StoredComment {
     pub tree_id: String,
     pub pin: String,
     pub author: Reader,
+    pub agent_id: Option<String>,
     pub deleted: bool,
 }
 
@@ -147,10 +182,31 @@ fn summaries(c: &Connection, tree_id: &str, pin: Option<&str>) -> Result<BTreeMa
         }
     }
     let mut stmt = c.prepare(&format!("SELECT pin, reader, last FROM pin_comment_seen WHERE {its}"))?;
-    for row in stmt.query_map(asked, |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?)))? {
+    let mut agent_marks = false;
+    for row in stmt.query_map(asked.clone(), |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?)))? {
         let (pin, reader, last) = row?;
+        if reader.starts_with("former:") {
+            continue;
+        }
+        if reader.starts_with("agent-id:") {
+            agent_marks = true;
+            continue;
+        }
         if let Some(thread) = threads.get_mut(&pin) {
             thread.seen.insert(reader, last as u64);
+        }
+    }
+    // A person's marks can still be read when the agents table is unavailable.
+    if agent_marks {
+        let mut stmt = c.prepare(&format!(
+            "WITH marks AS (SELECT pin, reader, last FROM pin_comment_seen WHERE {its} AND reader GLOB 'agent-id:*')
+             SELECT m.pin, a.handle, m.last FROM marks m JOIN agents a ON a.agent_id = substr(m.reader, 10) AND a.tree_id = ?1 AND a.pruned = 0"
+        ))?;
+        for row in stmt.query_map(asked, |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?)))? {
+            let (pin, handle, last) = row?;
+            if let Some(thread) = threads.get_mut(&pin) {
+                thread.seen.insert(Reader::Agent(handle).key(), last as u64);
+            }
         }
     }
     Ok(threads)
@@ -203,12 +259,14 @@ pub(super) fn forget_pin(c: &Connection, tree_id: &str, name: &str) -> Result<bo
     Ok(thread || receipts > 0)
 }
 
-/// Comment `id`, as it was written now, says which pin it is on. What is written of one that
-/// doesn't isn't kept: it would be missing from the thread its author is answered with, and
-/// nothing would say so.
-fn says_its_pin(c: &Connection, id: i64) -> Result<(), DbError> {
-    let its = c.query_row("SELECT tree_id, pin FROM pin_comments WHERE id = ?1", params![id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)));
-    Ok(its.optional().map(drop)?)
+/// Verify the stored comment before committing. SQLite returns the
+/// updated row before any AFTER triggers can move or remove it.
+fn says_its_pin(c: &Connection, id: i64, tree_id: &str, pin: &str) -> Result<(), DbError> {
+    let mut query = c.prepare_cached("SELECT 1 FROM pin_comments WHERE id = ?1 AND tree_id = ?2 AND pin = ?3")?;
+    if !query.exists(params![id, tree_id, pin])? {
+        return Err(DbError::CommentUnread(id as u64));
+    }
+    Ok(())
 }
 
 fn bands_in(c: &Connection, tree_id: &str) -> Result<Vec<PinBand>, DbError> {
@@ -304,9 +362,10 @@ impl Db {
     /// has checked its name.
     pub fn pin_band_add(&self, tree_id: &str, band: PinBand, index: usize) -> Result<Vec<PinBand>, DbError> {
         let c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
-        let mut bands = bands_in(&c, tree_id)?;
-        bands.insert(index.min(bands.len()), band);
         let tx = super::write_tx(&c)?;
+        let mut bands = bands_in(&tx, tree_id)?;
+        let end = bands.partition_point(|b| b.name != RESOLVED_BAND);
+        bands.insert(index.min(end), band);
         put_bands(&tx, tree_id, &bands)?;
         tx.commit()?;
         Ok(bands)
@@ -397,13 +456,11 @@ impl Db {
     pub fn pin_comment_add(&self, tree_id: &str, pin: &str, author: &str, role: &str, body: &str, at: i64) -> Result<u64, DbError> {
         let c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let tx = super::write_tx(&c)?;
-        tx.execute("INSERT INTO pin_comments(tree_id, pin, author, role, body, at) VALUES(?1, ?2, ?3, ?4, ?5, ?6)", params![tree_id, pin, author, role, body, at])?;
+        let agent_id = if role == "person" { None } else { Some(super::agent_id_of(&tx, tree_id, author)?.ok_or(DbError::AgentLeft)?) };
+        tx.execute("INSERT INTO pin_comments(tree_id, pin, author, agent_id, role, body, at) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7)", params![tree_id, pin, author, agent_id, role, body, at])?;
         let id = tx.last_insert_rowid();
-        says_its_pin(&tx, id)?;
-        tx.execute(
-            "INSERT INTO pin_threads(tree_id, pin) VALUES(?1, ?2) ON CONFLICT(tree_id, pin) DO UPDATE SET resolved_at = NULL, resolved_by = NULL",
-            params![tree_id, pin],
-        )?;
+        says_its_pin(&tx, id, tree_id, pin)?;
+        tx.execute("INSERT INTO pin_threads(tree_id, pin) VALUES(?1, ?2) ON CONFLICT(tree_id, pin) DO UPDATE SET resolved_at = NULL, resolved_by = NULL", params![tree_id, pin])?;
         // (Its author's own is never new to them. How far they have read stays as it was: one
         // written meanwhile by another, before theirs, is still new.)
         tx.commit()?;
@@ -413,8 +470,8 @@ impl Db {
     /// Comment `id`, where it is one.
     pub fn pin_comment(&self, id: u64) -> Result<Option<StoredComment>, DbError> {
         let c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
-        Ok(c.query_row("SELECT tree_id, pin, author, role, deleted_at IS NOT NULL FROM pin_comments WHERE id = ?1", params![id as i64], |r| {
-            Ok(StoredComment { tree_id: r.get(0)?, pin: r.get(1)?, author: Reader::of(&r.get::<_, String>(2)?, &r.get::<_, String>(3)?), deleted: r.get(4)? })
+        Ok(c.query_row("SELECT tree_id, pin, author, role, deleted_at IS NOT NULL, agent_id FROM pin_comments WHERE id = ?1", params![id as i64], |r| {
+            Ok(StoredComment { tree_id: r.get(0)?, pin: r.get(1)?, author: Reader::of(&r.get::<_, String>(2)?, &r.get::<_, String>(3)?), deleted: r.get(4)?, agent_id: r.get(5)? })
         })
         .optional()?)
     }
@@ -425,22 +482,22 @@ impl Db {
     pub fn pin_comment_edit(&self, id: u64, was: Option<u64>, body: &str, at: i64) -> Result<Option<u64>, DbError> {
         let c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let tx = super::write_tx(&c)?;
-        let set = "UPDATE pin_comments SET body = ?2, edited_at = ?3, rev = rev + 1 WHERE id = ?1 AND rev = COALESCE(?4, rev) RETURNING rev";
-        let rev = tx.query_row(set, params![id as i64, body, at, was.map(|was| was as i64)], |r| r.get::<_, i64>(0)).optional()?;
-        if rev.is_some() {
-            says_its_pin(&tx, id as i64)?;
-            tx.execute("DELETE FROM pin_comment_receipts WHERE comment = ?1", params![id as i64])?;
-        }
+        let set = "UPDATE pin_comments SET body = ?2, edited_at = ?3, rev = rev + 1 WHERE id = ?1 AND rev = COALESCE(?4, rev) RETURNING rev, tree_id, pin";
+        let row = tx.query_row(set, params![id as i64, body, at, was.map(|was| was as i64)], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))).optional()?;
+        let Some((rev, tree_id, pin)) = row else { return Ok(None) };
+        says_its_pin(&tx, id as i64, &tree_id, &pin)?;
+        tx.execute("DELETE FROM pin_comment_receipts WHERE comment = ?1", params![id as i64])?;
         tx.commit()?;
-        Ok(rev.map(|rev| rev as u64))
+        Ok(Some(rev as u64))
     }
 
     /// Comment `id` deleted at `at`: its words go, and a line that it was stays.
     pub fn pin_comment_delete(&self, id: u64, at: i64) -> Result<(), DbError> {
         let c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let tx = super::write_tx(&c)?;
-        tx.execute("UPDATE pin_comments SET body = '', deleted_at = ?2 WHERE id = ?1", params![id as i64, at])?;
-        says_its_pin(&tx, id as i64)?;
+        let delete = "UPDATE pin_comments SET body = '', deleted_at = ?2 WHERE id = ?1 RETURNING tree_id, pin";
+        let (tree_id, pin) = tx.query_row(delete, params![id as i64, at], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+        says_its_pin(&tx, id as i64, &tree_id, &pin)?;
         tx.execute("DELETE FROM pin_comment_receipts WHERE comment = ?1", params![id as i64])?;
         tx.commit()?;
         Ok(())
@@ -448,9 +505,9 @@ impl Db {
 
     /// Why revision `rev` of comment `id` (0: as it was written) couldn't go to `to`. (Where it
     /// went, its receipt is kept with its entry: [`crate::db::EntryOf::comment`].)
-    pub fn pin_comment_kept_from(&self, comment: (u64, u64), to: &str, why: &str) -> Result<(), DbError> {
+    pub fn pin_comment_kept_from(&self, comment: (u64, u64), to: &str, why: &str) -> Result<bool, DbError> {
         let c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
-        put_receipt(&c, comment, to, None, Some(why)).map(|_| ())
+        put_receipt(&c, comment, to, None, Some(why))
     }
 
     /// Pin `pin`'s thread resolved by `by` at `at`, or (none) open again.
@@ -462,10 +519,14 @@ impl Db {
     /// `reader` has seen pin `pin`'s thread to its comment `last`.
     pub fn pin_thread_seen(&self, tree_id: &str, pin: &str, reader: &Reader, last: u64) -> Result<(), DbError> {
         let c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let key = match reader {
+            Reader::Person(_) => reader.key(),
+            Reader::Agent(handle) => format!("agent-id:{}", super::agent_id_of(&c, tree_id, handle)?.ok_or(DbError::AgentLeft)?),
+        };
         c.execute(
             "INSERT INTO pin_comment_seen(tree_id, pin, reader, last) VALUES(?1, ?2, ?3, ?4)
              ON CONFLICT(tree_id, pin, reader) DO UPDATE SET last = MAX(last, excluded.last)",
-            params![tree_id, pin, reader.key(), last as i64],
+            params![tree_id, pin, key, last as i64],
         )?;
         Ok(())
     }
@@ -485,9 +546,8 @@ impl Db {
 
     /// `tree_id`'s threads (`pin`: that pin's alone), each with its pin's title, in the order
     /// their pins were made, and when they were read ([`PinThreads::said`], given under the
-    /// lock they are read under, so a later number is never an older thread). A receipt says
-    /// delivered where its entry was given, else waiting (the caller tells a waiting one from
-    /// one kept for an agent that isn't running).
+    /// lock they are read under, so a later number is never an older thread). Only a receipt
+    /// with its original message still in the inbox can be waiting for delivery.
     pub fn pin_threads(&self, tree_id: &str, pin: Option<&str>) -> Result<(u64, Vec<PinThreadFull>), DbError> {
         let c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let said = self.said_under(&c);
@@ -520,13 +580,31 @@ impl Db {
         }
         // (By its own word or its comment's: said whichever of them can't be read.)
         let theirs = format!("{its} OR comment IN (SELECT id FROM pin_comments WHERE {its})");
-        let mut stmt = c.prepare(&format!("SELECT comment, recipient, msg_id, why, delivered_at FROM pin_comment_receipts WHERE {theirs} ORDER BY comment, recipient"))?;
+        // Removing an agent clears its inbox. A replacement can have the same handle.
+        // Check only pending receipts and keep the message ID for a late confirmation.
+        let mut stmt = c.prepare(&format!(
+            "SELECT comment, recipient, msg_id, why, delivered_at,
+                    CASE WHEN delivered_at IS NULL AND msg_id IS NOT NULL THEN EXISTS (
+                        SELECT 1 FROM inbox WHERE id = receipt.msg_id
+                        AND tree_id = receipt.tree_id AND agent_handle = receipt.recipient
+                    ) ELSE 0 END
+             FROM pin_comment_receipts AS receipt WHERE {theirs} ORDER BY comment, recipient"
+        ))?;
         let mut receipts: BTreeMap<u64, Vec<PinReceipt>> = BTreeMap::new();
-        for row in stmt.query_map(asked, |r| Ok((r.get::<_, i64>(0)? as u64, r.get::<_, String>(1)?, r.get::<_, Option<String>>(2)?, r.get::<_, Option<String>>(3)?, r.get::<_, Option<i64>>(4)?)))? {
-            let (comment, to, msg_id, why, delivered) = row?;
+        let mut rows = stmt.query(asked)?;
+        while let Some(row) = rows.next()? {
+            let comment = row.get::<_, i64>(0)? as u64;
+            let to = row.get(1)?;
+            let msg_id = row.get::<_, Option<String>>(2)?;
+            let mut why = row.get(3)?;
+            let delivered = row.get(4)?;
             let state = match (msg_id, delivered) {
                 (_, Some(_)) => ReceiptState::Delivered,
-                (Some(_), None) => ReceiptState::Waiting,
+                (Some(_), None) if row.get::<_, bool>(5)? => ReceiptState::Waiting,
+                (Some(_), None) => {
+                    why = Some(olo_armada_proto::pin_board::LEFT.to_owned());
+                    ReceiptState::NotDelivered
+                }
                 (None, None) => ReceiptState::NotDelivered,
             };
             receipts.entry(comment).or_default().push(PinReceipt { to, state, at: delivered, why: why.filter(|_| state == ReceiptState::NotDelivered) });
@@ -562,6 +640,61 @@ impl Db {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A failed write must leave the comment under its original pin. Use
+    /// SQLite triggers to lose the row or change one part of its address.
+    #[test]
+    fn a_comment_cannot_move_to_another_pin_or_disappear_during_a_write() {
+        let dir = crate::engine::tests::short_test_dir("comment-address");
+        let db = Db::open(dir.join("d.sqlite")).unwrap();
+        let sql = Connection::open(db.path()).unwrap();
+        let add = || db.pin_comment_add("t", "plan", "ana", "person", "Friday?", 1);
+        sql.execute_batch("CREATE TRIGGER move AFTER INSERT ON pin_comments BEGIN UPDATE pin_comments SET tree_id = 'other' WHERE id = NEW.id; END;").unwrap();
+        assert!(add().is_err());
+        assert_eq!(db.pin_comment_counts("other", "plan").unwrap(), (0, 0));
+        sql.execute_batch("DROP TRIGGER move").unwrap();
+        let id = add().unwrap();
+        sql.execute_batch(
+            "CREATE TRIGGER rename_pin AFTER UPDATE OF edited_at ON pin_comments BEGIN UPDATE pin_comments SET pin = 'other' WHERE id = NEW.id; END;
+             CREATE TRIGGER disappear AFTER UPDATE OF deleted_at ON pin_comments BEGIN DELETE FROM pin_comments WHERE id = NEW.id; END;",
+        )
+        .unwrap();
+        assert!(db.pin_comment_edit(id, Some(0), "Monday?", 2).is_err());
+        assert!(db.pin_comment_delete(id, 3).is_err());
+        let (_, threads) = db.pin_threads("t", Some("plan")).unwrap();
+        assert_eq!(threads[0].comments[0].text, "Friday?");
+    }
+
+    #[test]
+    fn pin_history_upgrades_agent_authors_and_reads_only_for_the_original_agent() {
+        use olo_armada_proto::{AgentManifest, CliKind};
+        let dir = crate::engine::tests::short_test_dir("pin-authors");
+        let path = dir.join("old.sqlite");
+        let db = Db::open(&path).unwrap();
+        const CREATED: i64 = 0x0191_0000_0000;
+        for name in ["reused", "tie", "same"] {
+            db.upsert_agent(&AgentManifest::minimal("t", name, CliKind::Claude, "/srv")).unwrap();
+        }
+        drop(db);
+        {
+            let c = Connection::open(&path).unwrap();
+            c.execute_batch("ALTER TABLE pin_comments DROP COLUMN agent_id").unwrap();
+            for (id, author, at) in [(1, "reused", CREATED - 1), (2, "tie", CREATED), (3, "same", CREATED + 1)] {
+                c.execute("UPDATE agents SET agent_id = ?1 WHERE handle = ?2", params![format!("01910000-0000-7000-8000-{id:012}"), author]).unwrap();
+                c.execute("INSERT INTO pin_comments(id,tree_id,pin,author,role,body,at) VALUES(?1,'t','plan',?2,'agent','Before the upgrade',?3)", params![id, author, at]).unwrap();
+                c.execute("INSERT INTO pin_comment_seen VALUES('t','plan','agent:' || ?1,?2)", params![author, id]).unwrap();
+            }
+        }
+        for _ in 0..2 {
+            let db = Db::open(&path).unwrap();
+            assert!(db.pin_comment(2).unwrap().unwrap().agent_id.is_none());
+            assert_eq!(db.pin_comment(3).unwrap().unwrap().agent_id.as_deref(), Some("01910000-0000-7000-8000-000000000003"));
+            let summary = db.pin_threads("t", Some("plan")).unwrap().1[0].summary();
+            assert_eq!(summary.new_for(&Reader::Agent("same".into())), 0);
+            assert_eq!(summary.new_for(&Reader::Agent("reused".into())), 3);
+            assert_eq!(summary.new_for(&Reader::Agent("tie".into())), 3);
+        }
+    }
 
     /// A store from before these tables opens with its pins whole and newest first, and a
     /// thread kept beside a pin survives the pin set again and goes when it is removed.
@@ -618,7 +751,10 @@ mod tests {
     /// say which pin it was on.)
     #[test]
     fn a_receipt_outlives_its_message_and_is_of_the_words_there_now() {
-        use olo_armada_proto::pin_board::ReceiptState::{Delivered, Waiting};
+        use olo_armada_proto::pin_board::{
+            LEFT,
+            ReceiptState::{Delivered, NotDelivered, Waiting},
+        };
         use olo_armada_proto::{AgentManifest, CliKind, DeliveryRoad, InboxKind, MessageEnvelope};
         let dir = crate::engine::tests::short_test_dir("pin-receipts");
         let db = Db::open(dir.join("d.sqlite")).unwrap();
@@ -626,7 +762,7 @@ mod tests {
         let agents = ["a", "b", "c", "d"].map(|name| (name, db.upsert_agent(&AgentManifest::minimal("t", name, CliKind::Claude, "/srv")).unwrap().agent_id));
         let entry = |to: &str, comment: (u64, u64)| {
             let agent_id = agents.iter().find(|(name, _)| *name == to).unwrap().1.clone();
-            let of = crate::db::EntryOf { comment: Some(comment), for_agent: Some(agent_id), ..Default::default() };
+            let of = crate::db::EntryOf { from_bar: Some("pin_comment".into()), comment: Some(comment), for_agent: Some(agent_id), ..Default::default() };
             db.add_entry_of("t", to, "New comment", &from, false, InboxKind::Message, None, &of).map(|item| item.id)
         };
         let give = |to: &str| {
@@ -649,6 +785,17 @@ mod tests {
         db.confirm_given(&[late]).unwrap();
         db.purge_retention("t", i64::MAX).unwrap();
         assert_eq!(states(), [("a".to_owned(), Delivered), ("b".to_owned(), Waiting), ("c".to_owned(), Delivered)]);
+
+        // An unrelated message waiting for the next b cannot carry this comment.
+        for name in ["b", "c"] {
+            assert!(db.prune_agent("t", name).unwrap());
+            let next = db.upsert_agent(&AgentManifest::minimal("t", name, CliKind::Claude, "/srv")).unwrap();
+            let of = crate::db::EntryOf { for_agent: Some(next.agent_id), ..Default::default() };
+            db.add_entry_of("t", name, "New work", &from, false, InboxKind::Message, None, &of).unwrap();
+        }
+        assert_eq!(states(), [("a".to_owned(), Delivered), ("b".to_owned(), NotDelivered), ("c".to_owned(), Delivered)]);
+        let receipt = &db.pin_threads("t", Some("plan")).unwrap().1[0].comments[0].receipts[1];
+        assert_eq!(receipt.why.as_deref(), Some(LEFT));
 
         let rev = db.pin_comment_edit(id, None, "Monday?", 20).unwrap().unwrap();
         assert!(states().is_empty(), "the old words' receipts stand under the new ones");

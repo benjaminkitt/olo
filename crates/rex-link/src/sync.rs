@@ -47,25 +47,22 @@ impl Write for Stdio {
     }
 }
 
-/// Resolve `~`, `~/…`, or relative sync roots against `$HOME` WITHOUT lexically
-/// popping `..` (so kernel symlink resolution for `link/../docs` is preserved)
-/// and failing explicitly if `$HOME` is unset rather than defaulting to `/`.
+pub(crate) fn home_dir() -> io::Result<PathBuf> {
+    std::env::var_os("HOME").map(PathBuf::from).filter(|p| p.is_absolute()).ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "HOME must name an absolute path"))
+}
+
+/// Expand home-relative names without removing `..`. The kernel must
+/// resolve a symlink in `link/../docs` before looking for its parent.
 pub(crate) fn resolve_root(raw: &str) -> io::Result<PathBuf> {
-    let need_home = || -> io::Result<PathBuf> {
-        match std::env::var_os("HOME") {
-            Some(h) if !h.is_empty() => Ok(PathBuf::from(h)),
-            _ => Err(io::Error::new(io::ErrorKind::NotFound, "HOME is not set")),
-        }
-    };
     if raw == "~" {
-        return need_home();
+        return home_dir();
     }
     if let Some(rest) = raw.strip_prefix("~/") {
-        return Ok(need_home()?.join(rest));
+        return Ok(home_dir()?.join(rest.trim_start_matches('/')));
     }
     let p = PathBuf::from(raw);
     if p.is_relative() {
-        return Ok(need_home()?.join(p));
+        return Ok(home_dir()?.join(p));
     }
     Ok(p)
 }
@@ -73,7 +70,7 @@ pub(crate) fn resolve_root(raw: &str) -> io::Result<PathBuf> {
 /// Where the index of `root` is kept between sessions: one file a folder,
 /// named by its whole path.
 fn cache_for(root: &Path) -> Option<PathBuf> {
-    let base = std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))?;
+    let base = std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from).filter(|p| p.is_absolute()).or_else(|| home_dir().ok().map(|h| h.join(".cache")))?;
     let whole = std::path::absolute(root).ok()?;
     let name: String = olo_rex_sync::chunk::chunk_id(whole.as_os_str().as_encoded_bytes()).iter().map(|b| format!("{b:02x}")).collect();
     Some(base.join("olo/rex-sync").join(format!("{name}.idx")))
@@ -257,8 +254,46 @@ pub fn run(args: Vec<String>) -> ! {
 }
 
 #[cfg(test)]
+#[path = "../../../tools/dev/test_invocation.rs"]
+mod test_invocation;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_transfer_never_uses_the_helpers_working_directory_as_home() {
+        let test = "sync::tests::a_transfer_never_uses_the_helpers_working_directory_as_home";
+        let invocation = test_invocation::Invocation { marker: "OLO_REX_TEST_HOME_PATHS", test, args: &["--exact", test, "--nocapture"] };
+        if invocation.is_child() {
+            let home = PathBuf::from(std::env::var_os("HOME").unwrap());
+            let here = std::env::current_dir().unwrap();
+            for resolve in [crate::fs_op::try_resolve_path, resolve_root] {
+                assert_eq!(resolve(here.to_str().unwrap()).unwrap(), here);
+                if home.is_absolute() {
+                    assert_eq!(resolve("~//notes ").unwrap(), home.join("notes "));
+                    assert_eq!(resolve("notes ").unwrap(), home.join("notes "));
+                } else {
+                    assert!(resolve("~").is_err() && resolve("notes").is_err());
+                }
+            }
+            let cache = cache_for(&here);
+            if home.is_absolute() {
+                assert!(cache.unwrap().starts_with(home.join(".cache/olo/rex-sync")));
+            } else {
+                assert!(cache.is_none(), "{cache:?}");
+            }
+            return;
+        }
+        let dir = tempfile::tempdir_in("/var/tmp").unwrap();
+        for home in [dir.path().join("home"), PathBuf::from("relative"), PathBuf::new()] {
+            let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+            child.current_dir(dir.path()).env("HOME", home).env("XDG_CACHE_HOME", "relative-cache");
+            let out = invocation.prepare(&mut child).output().unwrap();
+            let said = String::from_utf8_lossy(&out.stdout);
+            assert!(out.status.success() && said.contains("1 passed"), "{said}{}", String::from_utf8_lossy(&out.stderr));
+        }
+    }
 
     #[test]
     fn resolve_root_expands_tilde_and_preserves_dotdot_for_kernel() {

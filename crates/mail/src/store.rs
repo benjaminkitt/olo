@@ -281,6 +281,9 @@ pub struct Draft {
     pub attachments: Vec<PathBuf>,
     pub in_reply_to: String,
     pub references: Vec<String>,
+    /// The message to mark answered, in the account that received it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub answers: Option<OnServer>,
     /// The message it forwards, whose attachments go with it: in its
     /// own account, whichever this one is sent from.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -369,6 +372,20 @@ pub fn root() -> PathBuf {
 /// Held while an account's files are read and written again.
 pub struct Locked {
     _file: std::fs::File,
+}
+
+/// Only a revision mismatch means that another editor has changed
+/// the draft. An I/O error can also say a file already exists.
+#[derive(Debug)]
+pub enum DraftError {
+    Changed,
+    Io(io::Error),
+}
+
+impl From<io::Error> for DraftError {
+    fn from(error: io::Error) -> Self {
+        Self::Io(error)
+    }
 }
 
 /// The most bodies kept an account; past it, the oldest read go.
@@ -605,22 +622,84 @@ impl Store {
         self.root.join("drafts")
     }
 
+    fn draft_path(&self, id: &str) -> PathBuf {
+        self.drafts_dir().join(format!("{:016x}.json", fnv(&[id])))
+    }
+
+    fn read_draft(path: &Path) -> io::Result<Draft> {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        let file = std::fs::File::options().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY).open(path)?;
+        if !file.metadata()?.is_file() {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        Ok(serde_json::from_reader(io::BufReader::new(file))?)
+    }
+
+    // A writer can reuse a name only when it knows there is no draft.
+    fn draft_at(&self, id: &str) -> io::Result<Option<Draft>> {
+        match Self::read_draft(&self.draft_path(id)) {
+            Ok(draft) if draft.id == id => Ok(Some(draft)),
+            Ok(_) => Err(io::ErrorKind::InvalidData.into()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
     /// The drafts kept, the last saved first.
     pub fn drafts(&self) -> Vec<Draft> {
-        let mut out: Vec<Draft> = std::fs::read_dir(self.drafts_dir()).into_iter().flatten().flatten().filter_map(|e| Store::read_json(&e.path())).collect();
+        let mut out: Vec<Draft> = std::fs::read_dir(self.drafts_dir()).into_iter().flatten().flatten().filter_map(|e| Self::read_draft(&e.path()).ok()).collect();
         out.sort_by_key(|d: &Draft| std::cmp::Reverse(d.saved));
         out
     }
 
     pub fn save_draft(&self, draft: &Draft) -> io::Result<()> {
-        let name = format!("{:016x}.json", fnv(&[&draft.id]));
-        self.write_durable(&self.drafts_dir().join(name), &serde_json::to_vec_pretty(draft).map_err(io::Error::other)?)
+        let _held = self.lock_file("drafts")?;
+        self.write_draft(draft)
+    }
+
+    fn write_draft(&self, draft: &Draft) -> io::Result<()> {
+        self.write_durable(&self.draft_path(&draft.id), &serde_json::to_vec_pretty(draft).map_err(io::Error::other)?)
+    }
+
+    /// Replace only the revision this editor read or last saved. For a
+    /// new draft or an Undo, the name must still be free.
+    pub fn save_draft_at(&self, draft: &Draft, revision: Option<u64>) -> Result<(), DraftError> {
+        let _held = self.lock_file("drafts")?;
+        if self.draft_at(&draft.id)?.map(|d| d.rev) != revision {
+            return Err(DraftError::Changed);
+        }
+        self.write_draft(draft).map_err(DraftError::Io)
     }
 
     /// A draft let go of (sent, or thrown away). Err: it's still there
     /// (it would be sent again: Astra's review); none there is Ok.
     pub fn remove_draft(&self, id: &str) -> io::Result<()> {
-        match std::fs::remove_file(self.drafts_dir().join(format!("{:016x}.json", fnv(&[id])))) {
+        let _held = self.lock_file("drafts")?;
+        self.unlink_draft(id)
+    }
+
+    /// A delayed Send or Delete can remove only its own draft.
+    pub fn remove_draft_at(&self, id: &str, revision: u64) -> Result<(), DraftError> {
+        let _held = self.lock_file("drafts")?;
+        match self.draft_at(id)? {
+            None => Ok(()),
+            Some(d) if d.rev == revision => self.unlink_draft(id).map_err(DraftError::Io),
+            Some(_) => Err(DraftError::Changed),
+        }
+    }
+
+    /// After SMTP succeeds only the revision sent needs to go. If the
+    /// id now names another revision, the old one is already gone.
+    pub fn remove_sent_draft(&self, id: &str, revision: u64) -> io::Result<()> {
+        match self.remove_draft_at(id, revision) {
+            Ok(()) | Err(DraftError::Changed) => Ok(()),
+            Err(DraftError::Io(e)) => Err(e),
+        }
+    }
+
+    fn unlink_draft(&self, id: &str) -> io::Result<()> {
+        match std::fs::remove_file(self.draft_path(id)) {
+            Ok(()) => std::fs::File::open(self.drafts_dir())?.sync_all(),
             Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
             _ => Ok(()),
         }
@@ -754,6 +833,23 @@ pub struct Kept {
 }
 
 impl Draft {
+    /// Drafts saved before account IDs contain only an address. Use it
+    /// when one account has that address, and leave a choice to the
+    /// sender when two providers share it.
+    pub fn account_index<'a>(&self, accounts: impl Iterator<Item = &'a Account>) -> Option<usize> {
+        let mut by_address = None;
+        let mut ambiguous = false;
+        for (index, account) in accounts.enumerate() {
+            if account.is(&self.account) {
+                return Some(index);
+            }
+            if account.address.eq_ignore_ascii_case(&self.account) {
+                ambiguous |= by_address.replace(index).is_some();
+            }
+        }
+        if ambiguous { None } else { by_address }
+    }
+
     /// Its words as a message from `from`, to read it by (its files
     /// named only: they're read when it's sent).
     pub fn outgoing(&self, from: &str) -> crate::compose::Outgoing {
@@ -807,10 +903,7 @@ pub fn add_local_drafts(kept: &mut [Kept], drafts: &[Draft]) {
     for d in drafts.iter().filter(|d| d.server.is_none() || d.rev > d.uploaded) {
         // (Its account by its id; a draft of before ids, by its address,
         // where only one account has it: Astra's review.)
-        let at = kept.iter().position(|k| k.account.is(&d.account)).or_else(|| {
-            let by_address: Vec<usize> = kept.iter().enumerate().filter(|(_, k)| k.account.address.eq_ignore_ascii_case(&d.account)).map(|(i, _)| i).collect();
-            (by_address.len() == 1).then(|| by_address[0])
-        });
+        let at = d.account_index(kept.iter().map(|k| &k.account));
         let Some(k) = at.map(|i| &mut kept[i]) else { continue };
         let from = k.account.address.clone();
         // (No Drafts listed yet (offline the first time): one shown here.)

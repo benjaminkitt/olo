@@ -31,6 +31,7 @@ use std::collections::HashMap;
 use olo_kit::{
     AppCx, Child, Cx, Element, LayerKeyboard, LayerShellLayer, ParentElement as _, Proxy, Styled as _, View, WindowHandle, WindowOptions, canvas, div, icons, metrics as m, px, style, theme,
     widgets::{BBox, Button, Column, ColumnListView, ListModel, StringView, heading, open_alert},
+    words::tr,
 };
 use olo_protocol::{Client, Event, EventKind, OutputInfo, Reply, Request};
 
@@ -72,11 +73,14 @@ impl Rescue {
     /// Where Rescue is, as another display's surface says it.
     fn there(&self) -> String {
         self.main_display().and_then(|n| self.outputs.iter().find(|o| o.name == n)).map_or_else(
-            || "another display".to_owned(),
+            || tr("Rescue is on another display.").to_owned(),
             // (Its number too, among displays of one name.)
-            |o| match o.number.filter(|_| self.outputs.iter().filter(|x| x.display_name() == o.display_name()).count() > 1) {
-                Some(n) => format!("{} ({})", o.display_name(), olo_protocol::display_label(n)),
-                None => o.display_name(),
+            |o| {
+                let name = match o.number.filter(|_| self.outputs.iter().filter(|x| x.display_name() == o.display_name()).count() > 1) {
+                    Some(n) => format!("{} ({})", o.display_name(), olo_protocol::display_label(n)),
+                    None => o.display_name(),
+                };
+                olo_kit::tr!("Rescue is on {}.", name)
             },
         )
     }
@@ -156,7 +160,7 @@ fn ask(req: Request) {
 
 /// One of Olo's programs, started on its own.
 fn start(program: &str, args: &[&str]) -> Result<(), String> {
-    let path = olo_xdg::find_program(program).ok_or_else(|| format!("{program} isn't installed"))?;
+    let path = olo_xdg::find_program(program).ok_or_else(|| olo_kit::tr!("{} isn’t installed", program))?;
     let mut child = std::process::Command::new(path).args(args).spawn().map_err(|e| e.to_string())?;
     std::thread::spawn(move || child.wait());
     Ok(())
@@ -233,22 +237,23 @@ impl Screen {
         std::thread::spawn(move || {
             let result = (|| {
                 let mut c = Client::connect().map_err(|e| e.to_string())?;
-                let Reply::Settings { mut settings } = c.request(&Request::GetSettings).map_err(|e| e.to_string())? else { return Err("app_server didn't say".to_owned()) };
+                let Reply::Settings { mut settings } = c.request(&Request::GetSettings).map_err(|e| e.to_string())? else { return Err(tr("app_server didn’t return the settings").to_owned()) };
+                let before = Box::new(settings.clone());
                 let brightness: Vec<(String, f32)> = settings.display.outputs.iter().filter_map(|(k, c)| Some((k.clone(), c.brightness?))).collect();
                 settings.display = Default::default();
                 for (k, b) in brightness {
                     settings.display.outputs.entry(k).or_default().brightness = Some(b);
                 }
-                c.request(&Request::SetSettings { settings }).map_err(|e| e.to_string())?;
+                c.request(&Request::EditSettings { before, settings: Box::new(settings) }).map_err(|e| e.to_string())?;
                 Ok(())
             })();
             proxy.send(Done(match result {
-                Ok(()) => ("The displays' settings are Olo's own again, from when you leave Rescue.".into(), false),
-                Err(e) => (format!("The displays' settings weren't reset: {e}"), true),
+                Ok(()) => (olo_kit::words::tr("The displays’ settings are Olo’s own again, from when you leave Rescue.").into(), false),
+                Err(e) => (olo_kit::tr!("Couldn’t reset the display settings. {}", e), true),
             }));
         });
         if let Some(main) = &mut self.main {
-            main.note = Some(("Resetting the displays' settings…".into(), false));
+            main.note = Some((tr("Resetting the displays' settings…").into(), false));
         }
     }
 }
@@ -257,8 +262,12 @@ impl Main {
     fn open_panel(&mut self, arg: Option<&str>) {
         let args: Vec<&str> = arg.into_iter().collect();
         self.note = Some(match start("olo-preferences", &args) {
-            Ok(()) => (format!("Preferences opens{}; what you change there applies when you leave Rescue.", arg.map(|a| format!(" ({a})")).unwrap_or_default()), false),
-            Err(e) => (format!("Preferences didn't open: {e}"), true),
+            Ok(()) => {
+                let panel = arg.and_then(|a| olo_xdg::apps::PREFERENCE_PANELS.iter().find(|p| p.0 == a));
+                let name = panel.map_or("Preferences", |p| p.1);
+                (olo_kit::tr!("Opening {}. Changes take effect when you leave Rescue.", tr(name)), false)
+            }
+            Err(e) => (olo_kit::tr!("Couldn’t open Preferences. {}", e), true),
         });
     }
 
@@ -275,10 +284,10 @@ impl Main {
             self.found(others);
         }
         self.note = Some(match ended {
-            Ok(true) if force => (format!("{} ({}) was made to quit.", p.name, p.id.pid), false),
-            Ok(true) => (format!("{} ({}) was asked to quit.", p.name, p.id.pid), false),
-            Ok(false) => (format!("{} ({}) has already quit.", p.name, p.id.pid), false),
-            Err(e) => (format!("{} ({}) wasn't ended: {e}", p.name, p.id.pid), true),
+            Ok(true) if force => (olo_kit::tr!("{} ({}) was made to quit.", p.name, p.id.pid), false),
+            Ok(true) => (olo_kit::tr!("{} ({}) was asked to quit.", p.name, p.id.pid), false),
+            Ok(false) => (olo_kit::tr!("{} ({}) has already quit.", p.name, p.id.pid), false),
+            Err(e) => (olo_kit::tr!("Couldn’t end {} ({}). {}", p.name, p.id.pid, e), true),
         });
     }
 
@@ -335,7 +344,7 @@ impl View for Screen {
                     cx,
                     "Reset Display Settings",
                     "warning",
-                    "Every display goes back to Olo's own resolution, scale, arrangement and colours when you leave Rescue. Its brightness stays as it is.",
+                    "When you leave Rescue, Olo restores the default resolution, scale, arrangement and colors on each display. Brightness stays the same.",
                     &["Cancel", "Reset"],
                     answer,
                 );
@@ -344,7 +353,7 @@ impl View for Screen {
             (ScreenMsg::Reset(Some(1)), Some(_)) => self.reset_displays(),
             (ScreenMsg::LogOutAsked, Some(_)) => {
                 let answer = cx.msg_with(|choice: &Option<usize>| ScreenMsg::LogOut(*choice));
-                open_alert(cx, "Log Out", "log-out", "Every program ends, and you're back at the login screen.", &["Cancel", "Log Out"], answer);
+                open_alert(cx, "Log Out", "log-out", "Every program ends, and you return to the login screen.", &["Cancel", "Log Out"], answer);
                 return;
             }
             (ScreenMsg::LogOut(Some(1)), Some(_)) => {
@@ -395,7 +404,7 @@ impl Screen {
                 .gap(px(m::SPACING))
                 .child(icon("warning", 32.0))
                 .child(StringView::new(TITLE).bold(true))
-                .child(StringView::new(format!("Rescue is on {}.", self.there)).dim(true))
+                .child(StringView::new(self.there.clone()).dim(true))
                 .child(Button::new("Show Rescue Here").id("show-here").on_click(cx.msg(ScreenMsg::ShowHere))),
         )
     }
@@ -410,8 +419,8 @@ impl Screen {
             .child(icon("warning", 32.0))
             .child(
                 div().flex_1().min_w_0().flex().flex_col().child(StringView::new(TITLE).bold(true).height(m::LABEL_ROW + 2.0)).child(
-                    StringView::new(format!(
-                        "Your windows are put away and the displays, keyboard and pointer are on safe settings until you leave. {} brings Rescue back.",
+                    StringView::new(olo_kit::tr!(
+                        "Rescue hides your windows and uses safe display, keyboard and pointer settings until you leave. Press {} to return to Rescue.",
                         olo_protocol::rescue::KEYS
                     ))
                     .dim(true)
@@ -421,7 +430,7 @@ impl Screen {
             .child(Button::new("Leave Rescue").id("leave").default(true).on_click(cx.msg(ScreenMsg::Leave)));
         let note = main.note.clone().map(|(text, bad)| {
             let v = StringView::new(text).wrap(true);
-            if bad { v.color(style::c(p.failure)) } else { v.dim(true) }
+            if bad { v.color(style::failure_ink(&p, p.panel_background)) } else { v.dim(true) }
         });
 
         // The left: the displays, Preferences, the desktop.
@@ -431,12 +440,12 @@ impl Screen {
         let panels = olo_xdg::apps::PREFERENCE_PANELS;
         let panel_list = ColumnListView::new(cx, "rescue-panels", &main.panels, vec![Column::new("Panel", 240.0)], panels.len(), move |_: &Screen, cell, g| {
             if let Some((_, name, icon)) = panels.get(cell.row) {
-                cell.icon_text(g, icon, "preferences", *name);
+                cell.icon_text(g, icon, "preferences", tr(name));
             }
         })
         .row_key(|_, row| row as u64)
         .no_header()
-        .type_select(move |_, row| panels.get(row).map_or("", |p| p.1).into())
+        .type_select(move |_, row| panels.get(row).map_or("", |p| tr(p.1)).into())
         .on_select(cx.msg(ScreenMsg::Selected))
         .on_open(cx.msg_with(move |row: &usize| ScreenMsg::OpenPanel(panels.get(*row).map(|p| p.0))));
         let chosen = main.chosen_panel();
@@ -459,6 +468,7 @@ impl Screen {
         let desktop = BBox::new("Desktop").child(StringView::new("Start Olo over (Rescue stays on), log out, or restart the computer.").wrap(true)).child(
             div()
                 .flex()
+                .flex_wrap()
                 .gap(px(m::TIGHT))
                 .child(Button::new("Start Over").id("start-over").on_click(|_, _| {
                     let _ = start("olo-session", &["reload"]);
@@ -471,7 +481,7 @@ impl Screen {
         // The right: the terminal, the processes.
         let mut shell = div().flex_1().min_h_0().flex().flex_col().gap(px(m::TIGHT)).child(heading("Terminal"));
         if let Some(e) = &main.session.error {
-            shell = shell.child(StringView::new(e.clone()).color(style::c(p.failure)));
+            shell = shell.child(StringView::new(e.clone()).color(style::failure_ink(&p, p.panel_background)));
         } else if main.session.exited() {
             shell = shell.child(StringView::new("The shell has ended.").dim(true));
         }

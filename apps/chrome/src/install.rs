@@ -103,7 +103,9 @@ fn arch() -> Result<&'static str, String> {
 fn agent() -> ureq::Agent {
     olo_pqc::tls::install_default();
     let tls = ureq::tls::TlsConfig::builder().root_certs(ureq::tls::RootCerts::PlatformVerifier).build();
-    ureq::Agent::config_builder().tls_config(tls).max_redirects(10).user_agent("Olo").timeout_connect(Some(Duration::from_secs(30))).timeout_per_read(Some(Duration::from_secs(60))).build().into()
+    let config =
+        ureq::Agent::config_builder().tls_config(tls).max_redirects(10).user_agent("Olo").timeout_connect(Some(Duration::from_secs(30))).timeout_per_read(Some(Duration::from_secs(60))).build();
+    olo_net::http::download_agent(config)
 }
 
 /// `url`'s answer (asked again across a network change: `olo_net`).

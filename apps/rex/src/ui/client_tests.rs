@@ -702,6 +702,30 @@ fn cancellation_prevents_a_queued_desktop_job_from_starting() {
 }
 
 #[test]
+fn the_startup_session_leaves_ssh_in_front_and_a_later_launch_raises_rex() {
+    let Some(desk) = Desk::open("the_startup_session_leaves_ssh_in_front_and_a_later_launch_raises_rex") else { return };
+    select_copy_test_pane(&desk);
+    {
+        let mut state = desk.hub.state.lock().unwrap();
+        let work = state.hosts.get_mut("work").unwrap();
+        let mut next = work.sessions["S"].clone();
+        next.session_id = "review".into();
+        work.session_summaries.push(olo_rex_client::SessionSummary { session_id: "review".into(), label: "Review".into() });
+        work.sessions.insert("review".into(), next);
+    }
+    let raises = || drawn(&desk.window, |cx| cx.headless_activations()).recv_timeout(WAIT).unwrap();
+    let shown = || drawn(&desk.window, |cx| cx.update_main_view(|v: &mut RexWindow, _| v.active_session.clone()).unwrap());
+    assert_eq!(shown().as_deref(), Some("S"));
+    let before = raises();
+    select_session_from_cli("work".into(), "review".into(), LaunchTarget::Opening);
+    assert_eq!(shown().as_deref(), Some("review"));
+    assert_eq!(raises(), before, "opening the initial session raised the workspace over SSH Authentication");
+    select_session_from_cli("work".into(), "S".into(), LaunchTarget::Existing);
+    assert_eq!(shown().as_deref(), Some("S"));
+    assert_eq!(raises(), before + 1, "the forwarded command left its workspace behind");
+}
+
+#[test]
 fn new_window_returns_the_workspace_that_opened_without_creating_a_session() {
     let Some(mut desk) = Desk::open("new_window_returns_the_workspace_that_opened_without_creating_a_session") else { return };
     let opened = desk.run("client.window.new");
@@ -871,6 +895,28 @@ fn clicking_the_key_hint_opens_all_continuations_without_sending_a_key() {
     });
     panel.close();
     assert_eq!(desk.shown(), shown);
+}
+
+#[test]
+fn a_missing_ready_target_cannot_run_on_the_previous_account() {
+    let Some(desk) = Desk::open("a_missing_ready_target_cannot_run_on_the_previous_account") else { return };
+    crate::account::tests::busy_alpha(&desk.hub);
+    // Neither command can open Preferences. The named host is already
+    // gone, and the account left on screen has no worker.
+    for (key, action) in [("beta", "host.ready:beta:repos"), ("alpha", "host.ready:alpha:all")] {
+        desk.hub.state.lock().unwrap().hosts.remove(key);
+        let warned = drawn(&desk.window, move |cx| {
+            cx.update_main_view(|v: &mut RexWindow, cx| {
+                v.clear_feedback();
+                v.command(action, cx);
+                v.notice.text().is_some()
+            })
+            .unwrap()
+        });
+        let account = crate::account::current().unwrap();
+        assert!(account.queue.is_empty(), "{action} queued {:?} on {}", account.queue, account.key);
+        assert!(warned, "Rex silently ignored the missing target of {action}");
+    }
 }
 
 #[test]

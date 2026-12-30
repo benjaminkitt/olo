@@ -67,16 +67,26 @@
 //!
 //! - `account`: a far host's account made ready for agents
 //!   (`{"shown":…,"stands":…}`: `account::Shown` and the host's
-//!   `HostStands`). [`Do::ShowAccount`] says the host; [`Do::Account`]
-//!   is an `AccountDo` (`{"run":[{"step":"codex"},"skill"]}`, `"check"`,
-//!   `"stop"`).
+//!   `HostStands`). [`Do::ShowAccount`] selects the host. [`Do::Account`]
+//!   accepts an `AccountDo`. Set Up sends `run_on` with the displayed
+//!   host key and the items to run. Other host actions, including
+//!   Check and Stop, send `on_host` with that key and the action.
 //! - `carry`: this computer's agent settings against that host's, item
 //!   by item (`carry::Shown`: the items and their previews, never the
-//!   files). [`Do::ShowCarry`]; [`Do::Carry`] is a `CarryAsk`
-//!   (`{"set_choice":{"ids":["…"],"choice":"merge"}}`, `"apply"`).
+//!   files). [`Do::ShowCarry`] chooses the host. [`Do::Carry`] sends the
+//!   host key and a `CarryAsk`, as in
+//!   `{"target":"3f2a…","action":{"tab":1}}`.
+//! - `backup_restore` (since protocol 4) shows a host's snapshots and
+//!   the files in one folder. [`Do::ShowBackupRestore`] chooses the
+//!   host. [`Do::BackupRestore`] sends `target` beside `action`. Copy
+//!   `host_key` to `target.host`, `selected_snapshot` to `target.snapshot`
+//!   and `dir` to `target.dir`. Set `target.question` to
+//!   `confirm_replace.question` if an alert is pending, otherwise null.
+//!   A later question about the same files has a different identifier.
 //! - `repos`: the person's repositories (`{"repos":[…]}`); how each
 //!   stands on a host is in that host's `account` page. [`Do::Repos`]
-//!   is a `ReposAsk` (`{"set":[…]}`, `"clone"`).
+//!   accepts a `ReposAsk`. The `set` action updates the shared list.
+//!   The `clone_on` action specifies which host should clone it.
 //! - `setup`: a host being added and set up to run Rex (`setup::Setup`).
 //!   [`Do::Setup`] is a `SetupAsk` (`{"begin":{"name":"Build",
 //!   "address":"ssh://you@build","mode":"shared","set_up":true}}`, then
@@ -89,8 +99,20 @@
 //! ```json
 //! {"show":["hosts","account"]}
 //! {"do":{"id":6,"what":{"show_account":{"host":"3f2a…"}}}}
-//! {"do":{"id":7,"what":{"account":"check"}}}
+//! {"do":{"id":7,"what":{"account":{"on_host":{"host":"3f2a…","action":"check"}}}}}
+//! {"do":{"id":8,"what":{"account":{"run_on":{"host":"3f2a…","items":[{"step":"codex"},"skill"]}}}}}
+//! {"do":{"id":9,"what":{"repos":{"clone_on":{"host":"3f2a…"}}}}}
 //! ```
+//!
+//! Rex checks that the Account window still has the requested host
+//! before acting. Older clients omit the key in `run`, `clone` and
+//! other account actions such as `"stop"`. Rex accepts them only when
+//! the connection has identified one account and it is still selected.
+//! Older Agent Settings and Restore requests also use the single host
+//! their connection identified. Rex refuses an answer that could refer
+//! to two outstanding Restore alerts. A current client always includes
+//! the target. A Rex version that predates these targets rejects the
+//! request until that app has also been upgraded.
 //!
 //! Since protocol 5, [`Do::Otalk`] opens a local agent chooser. The
 //! person reviews the text and chooses whether to start an agent.
@@ -514,7 +536,7 @@ pub enum Do {
     ShowCarry {
         host: Option<String>,
     },
-    /// What the `carry` page asks: a `CarryAsk` of `olo-rex-panels`.
+    /// Agent Settings sends a `PageAction<String, CarryAsk>` from `olo-rex-panels`.
     Carry(serde_json::Value),
     /// What the `repos` page asks: a `ReposAsk` of `olo-rex-panels`.
     Repos(serde_json::Value),
@@ -532,7 +554,7 @@ pub enum Do {
     ShowBackupRestore {
         host: Option<String>,
     },
-    /// What the `backup_restore` window asks: a `BackupRestoreDo` of `olo-rex-panels`.
+    /// Restore sends a `PageAction<RestoreTarget, BackupRestoreDo>` from `olo-rex-panels`.
     BackupRestore(serde_json::Value),
     /// Open the local chooser with a draft for the person to review.
     Otalk(Box<Otalk>),

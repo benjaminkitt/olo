@@ -32,7 +32,13 @@ pub mod totp;
 pub mod types;
 
 use olo_sync::Mutex;
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::HashMap,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -224,7 +230,7 @@ impl ClientBuilder {
         };
         let desktop = Desktop { account, socket: self.socket };
         let id = init_client(&desktop, &self.config)?;
-        Ok(Client { inner: Arc::new(Inner { desktop, config: self.config, id: Mutex::new(id) }) })
+        Ok(Client { inner: Arc::new(Inner { desktop, config: self.config, id: Mutex::new(id), revoked: AtomicBool::new(false) }) })
     }
 }
 
@@ -237,6 +243,7 @@ struct Inner {
     desktop: Desktop,
     config: ClientConfig,
     id: Mutex<u64>,
+    revoked: AtomicBool,
 }
 
 impl Drop for Inner {
@@ -281,6 +288,13 @@ impl Client {
         &self.inner.desktop.account
     }
 
+    /// Stop this client and its clones from starting another call or
+    /// renewing an expired session. An outstanding call can finish.
+    /// Dropping the last clone releases the registration.
+    pub fn revoke(&self) {
+        self.inner.revoked.store(true, Ordering::Release);
+    }
+
     pub fn secrets(&self) -> Secrets<'_> {
         Secrets(self)
     }
@@ -307,12 +321,18 @@ impl Client {
                     "parameters": { "name": method, "parameters": parameters },
                 }
             });
-            self.inner.desktop.call("invoke", serde_json::to_vec(&config)?)
+            let payload = serde_json::to_vec(&config)?;
+            if self.inner.revoked.load(Ordering::Acquire) {
+                return Err(Error::DesktopSessionExpired("client revoked".into()));
+            }
+            self.inner.desktop.call("invoke", payload)
         };
         let id = *self.inner.id.lock().unwrap_or_else(|e| e.into_inner());
         match call(id) {
-            Err(Error::DesktopSessionExpired(_)) => {
+            Err(Error::DesktopSessionExpired(_)) if !self.inner.revoked.load(Ordering::Acquire) => {
                 let id = init_client(&self.inner.desktop, &self.inner.config)?;
+                // Keep the new ID for release even if the client was
+                // revoked while the person answered the prompt.
                 *self.inner.id.lock().unwrap_or_else(|e| e.into_inner()) = id;
                 call(id)
             }

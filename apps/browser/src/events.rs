@@ -14,10 +14,7 @@ use olo_kit::{
     point, px, size,
     words::tr,
 };
-use std::{
-    path::{Path, PathBuf},
-    sync::atomic::Ordering,
-};
+use std::path::PathBuf;
 
 impl Browser {
     // `run` is the engine run that sent the event. Its tokens and request numbers mean
@@ -67,7 +64,7 @@ impl Browser {
             }
             Change::AppOpenUrlInNewWindow { url, .. } => {
                 if let Some(url) = session::address(&url) {
-                    app(AppEvent::Open(self.profile.clone(), Open::New(vec![url.into()], None)));
+                    app(AppEvent::Open(self.profile.clone(), Open::pages(vec![url.into()])));
                 }
             }
             Change::AppDisplayErrorDialog { message } | Change::Error { message } => {
@@ -75,8 +72,9 @@ impl Browser {
                 cx.invalidate();
             }
             Change::AppAskUserForDownloadPath { request_id, file } => {
-                let name =
-                    Path::new(&file).file_name().and_then(|p| p.to_str()).map(session::clean_title).filter(|s| !s.is_empty() && !s.starts_with('.')).unwrap_or_else(|| tr("Download").to_owned());
+                // The title limit could cut off the file's extension.
+                let name = crate::downloads::file_name(&file).replace('\\', "_");
+                let name = if name.is_empty() || name.starts_with('.') || name.len() > 255 { tr("Download").to_owned() } else { name };
                 cx.work(
                     || olo_xdg::user_dir("DOWNLOAD").unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join("Downloads")),
                     move |folder| Msg::ChooseDownload(run, request_id, name, folder),
@@ -133,7 +131,7 @@ impl Browser {
         if tab.state == state && !finished_adoption {
             return;
         }
-        let title_changed = !state.title.is_empty() && state.title != tab.record.title;
+        let title_changed = !state.error_document && !state.title.is_empty() && state.title != tab.record.title;
         if title_changed {
             tab.record.title = session::clean_title(&state.title);
         }
@@ -164,10 +162,12 @@ impl Browser {
         if tab.state.loading && !state.loading && !tab.committed.is_empty() {
             tab.pending_url = None;
         }
+        let was_failed = tab.failed_document();
         let certificate_changed = tab.state.certificate_error != state.certificate_error;
         let changed = address_changed
             || certificate_changed
             || tab.state.error_document != state.error_document
+            || tab.state.missing_local_file != state.missing_local_file
             || tab.state.loading != state.loading
             || tab.state.crashed != state.crashed
             || tab.state.memory_limit != state.memory_limit
@@ -209,12 +209,10 @@ impl Browser {
                 self.sync_address(cx);
             }
             self.sync_protection(cx);
-            if self.tab().error.is_some() || self.tab().state.certificate_error.is_some() {
-                self.clear_surface(cx);
-                self.dismiss_prompt(cx);
-                if self.finding {
-                    self.perform("end-find", cx);
-                }
+            if self.tab().error.is_some() || self.tab().state.certificate_error.is_some() || self.tab().failed_document() {
+                self.hide_failed_document(cx);
+            } else if was_failed {
+                self.resume_document(cx);
             } else if certificate_changed {
                 self.page.reset();
             }
@@ -245,6 +243,14 @@ impl Browser {
         }
     }
 
+    fn hide_failed_document(&mut self, cx: &mut Cx<Self>) {
+        self.clear_surface(cx);
+        self.dismiss_prompt(cx);
+        if self.finding {
+            self.perform("end-find", cx);
+        }
+    }
+
     fn commit(&mut self, index: usize, cx: &mut Cx<Self>) {
         if index == self.selected {
             if self.preview.is_some() {
@@ -262,6 +268,9 @@ impl Browser {
         current.generation += 1;
         current.icon = None;
         current.committed = current.state.url.clone();
+        if current.state.error_document || current.committed.starts_with("file:") && current.state.title.is_empty() {
+            current.record.title.clear();
+        }
         current.adopting_view = false;
         current.sync_inspector_reload();
         current.login.navigate(&current.origin(), current.generation, cx);
@@ -271,6 +280,9 @@ impl Browser {
         current.awaiting.clear();
         current.hung = false;
         if index == self.selected {
+            if current.failed_document() {
+                self.hide_failed_document(cx);
+            }
             if !self.editing {
                 self.sync_address(cx);
             }
@@ -336,7 +348,27 @@ impl Browser {
             | Change::ViewDismissPasskeyPrompt => {
                 return self.passkey_event(i, change, cx);
             }
-            Change::FilePicker { request, origin, multiple, accepts } => return self.choose_files(i, request, origin, multiple, accepts, cx),
+            Change::FilePicker { request, origin, multiple, accepts, directory } => {
+                use crate::upload::Picker;
+                let picker = if directory {
+                    Picker::Folder
+                } else if multiple {
+                    Picker::Multiple
+                } else {
+                    Picker::Single
+                };
+                return self.choose_files(i, request, origin, picker, accepts, cx);
+            }
+            Change::FilePickerClosed { request } => return self.picker_closed(id, request, cx),
+            Change::FileUploadFailed { document, issue } if active && self.tabs[i].state.document_serial == document => {
+                self.status = match issue.as_str() {
+                    "space" => tr("Browser needs more disk space to prepare these files."),
+                    "name" => tr("This folder is too large or has unsupported file names."),
+                    _ => tr("Browser couldn’t open the selected files."),
+                }
+                .into();
+                cx.invalidate();
+            }
             Change::ViewOfferLogin { origin, username, password } if active => {
                 return self.offer_login(origin, username, password, cx);
             }
@@ -387,8 +419,8 @@ impl Browser {
                 }
                 self.checkpoint();
             }
-            Change::ViewLinkHover { url } if active => self.status = session::clean_title(&url),
-            Change::ViewLinkUnhover if active => self.status.clear(),
+            Change::ViewLinkHover { url } if active && self.showing_page() => self.page.link = Some(session::clean_title(&url)),
+            Change::ViewLinkUnhover if active => self.page.link = None,
             Change::ViewReleaseInput { input_id } | Change::ViewFinishHandlingMouseEvent { input_id } | Change::ViewFinishHandlingKeyEvent { input_id } => {
                 // The hub can finish and then release the same input.
                 // Neither reply acknowledges a later key in the batch.
@@ -463,7 +495,7 @@ impl Browser {
             }
             Change::ViewRequestBeforeUnload { answer_id, .. } => {
                 if active {
-                    self.ask(Question::BeforeUnload(answer_id), cx);
+                    self.before_unload(answer_id, cx);
                 } else {
                     let _ = self.tabs[i].post(&self.profile, answer_id, Action::Answer { accepted: false });
                 }
@@ -566,8 +598,6 @@ impl Browser {
                 }
             }
             Change::Fallback => {
-                self.tabs[i].bitmap = true;
-                self.profile.gpu.store(false, Ordering::Release);
                 if active {
                     self.clear_surface(cx);
                 }
@@ -620,12 +650,42 @@ mod tests {
     use crate::window_test;
 
     #[test]
+    fn downloads_puts_away_the_link_preview_even_if_the_page_replies_late() {
+        const LINK: &str = "https://example.org/next";
+        let Some(opened) = window_test::open("events::tests::downloads_puts_away_the_link_preview_even_if_the_page_replies_late") else { return };
+        opened.commit("https://example.org/", "Ridge");
+        let hover = || {
+            opened.with(|browser, cx| {
+                let event = Event { id: Some(browser.tab().id), view: 7, change: Change::ViewLinkHover { url: LINK.into() } };
+                browser.event(3, event, cx);
+            })
+        };
+        let preview = || olo_kit::lint::drawn(&opened.window, |cx| olo_kit::review::drawn_lines(cx).iter().any(|(text, ..)| text == LINK));
+        hover();
+        assert!(preview());
+        opened.with(|browser, cx| {
+            browser.perform("downloads", cx);
+        });
+        let covering = preview();
+        hover();
+        let late = preview();
+        opened.with(|browser, cx| {
+            browser.perform("dismiss", cx);
+        });
+        let back = preview();
+        opened.close();
+        assert!(!covering && !late && !back, "covered {covering}, late {late}, back on the page {back}");
+    }
+
+    #[test]
     fn a_finished_related_view_can_reload_and_go_back_on_adoption() {
         let Some(opened) = window_test::open("events::tests::a_finished_related_view_can_reload_and_go_back_on_adoption") else { return };
         const ADDRESS: &str = "http://127.0.0.1:12345/child";
         let snapshots = opened.with(|browser, cx| {
             let mut seen = Vec::new();
-            for (prepared, url, loading) in [(Some(ADDRESS.to_owned()), ADDRESS, false), (None, "about:blank", false), (None, ADDRESS, true), (None, ADDRESS, false)] {
+            for (prepared, url, loading, replay) in
+                [(Some(ADDRESS.to_owned()), ADDRESS, false, false), (None, "about:blank", false, false), (None, ADDRESS, true, false), (None, ADDRESS, false, false), (None, ADDRESS, true, true)]
+            {
                 let run = 3;
                 browser.event(run, Event { id: None, view: 0, change: Change::Related { token: next_id(), active: false, window: false, url: prepared } }, cx);
                 let tab = &mut browser.tabs[browser.selected + 1];
@@ -635,7 +695,13 @@ mod tests {
                 tab.related = None;
                 let id = tab.id;
                 let state = PageState { url: url.into(), loading, back: true, forward: true, document_space: 1, document_serial: 2, ..PageState::default() };
-                browser.event(run, Event { id: Some(id), view: next_id(), change: Change::State(state) }, cx);
+                let view = next_id();
+                browser.event(run, Event { id: Some(id), view, change: Change::State(state) }, cx);
+                if replay {
+                    // The child is still waiting for an image. Its top-level
+                    // commit reached the adapter before it had a tab.
+                    browser.event(run, Event { id: Some(id), view, change: Change::ViewTopLevelNavigationCommit }, cx);
+                }
                 let tab = &browser.tabs[browser.selected + 1];
                 seen.push((
                     tab.committed.clone(),
@@ -653,11 +719,12 @@ mod tests {
             assert_eq!(*controls, [false; 4]);
             assert_eq!(*reloads, [false; 2]);
         }
-        let (committed, pending, controls, reloads) = &snapshots[3];
-        assert_eq!(committed, ADDRESS, "the state of the finished child must restore its committed address");
-        assert_eq!(*pending, None);
-        assert_eq!(*controls, [true; 4]);
-        assert_eq!(*reloads, [true; 2]);
+        for (committed, pending, controls, reloads) in &snapshots[3..] {
+            assert_eq!(committed, ADDRESS);
+            assert_eq!(*pending, None);
+            assert_eq!(*controls, [true; 4]);
+            assert_eq!(*reloads, [true; 2]);
+        }
     }
 
     /// The engine can stop after a page asks for a window and before the

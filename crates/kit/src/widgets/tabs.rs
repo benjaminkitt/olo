@@ -760,14 +760,10 @@ mod tests {
     /// measure an app picks its tabs' form by.)
     #[test]
     fn whole_width_follows_a_count_and_the_language_at_once() {
-        const CASE: &str = "OLO_KIT_TABS_TEST_LANGUAGE";
-        if std::env::var_os(CASE).is_none() {
-            let out = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", "widgets::tabs::tests::whole_width_follows_a_count_and_the_language_at_once", "--nocapture", "--test-threads", "1"])
-                .env(CASE, "1")
-                .env_remove("OLO_LANGUAGE")
-                .output()
-                .unwrap();
+        const TEST: &str = "widgets::tabs::tests::whole_width_follows_a_count_and_the_language_at_once";
+        let invocation = crate::test_invocation::Invocation { marker: "OLO_KIT_TABS_TEST_LANGUAGE", test: TEST, args: &["--exact", TEST, "--nocapture", "--test-threads", "1"] };
+        if !invocation.is_child() {
+            let out = invocation.prepare(&mut std::process::Command::new(std::env::current_exe().unwrap())).env_remove("OLO_LANGUAGE").output().unwrap();
             assert!(out.status.success() && String::from_utf8_lossy(&out.stdout).contains("1 passed"), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
             return;
         }

@@ -200,11 +200,36 @@ pub enum Ask {
     /// Return which of `paths` currently exist on this host's filesystem.
     CheckExists {
         paths: Vec<String>,
+        #[serde(default)]
+        check_parent: bool,
     },
     /// Restore `(from_in_snapshot, to_on_host)` pairs directly on this host.
     Restore {
         snapshot: String,
         pairs: Vec<(String, String)>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parent: Option<crate::restore::FolderId>,
+    },
+    /// Keep Both. The service chooses a free name for every pair.
+    /// A distinct command makes older hosts reject this request. A
+    /// field on Restore would be ignored and allow replacement.
+    RestoreBeside {
+        snapshot: String,
+        pairs: Vec<(String, String)>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parent: Option<crate::restore::FolderId>,
+    },
+    /// Replace only the destinations the person saw in the question.
+    /// Every other name must still be available after the copy.
+    RestoreChecked {
+        snapshot: String,
+        pairs: Vec<(String, String)>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parent: Option<crate::restore::FolderId>,
+        replace: Vec<String>,
+        /// Only Restore Here may recreate missing parent folders.
+        #[serde(default)]
+        restore_here: bool,
     },
     /// Cancel an active restore.
     StopRestore,

@@ -133,7 +133,12 @@ def private_bus(d, env):
     log = open(os.path.join(d, "busd.log"), "w")
     cmd = [olo_bus] if use_olo else [BUSD, "--address"]
     p = subprocess.Popen(as_owner([*cmd, f"unix:path={path}"], child_env=env), env=env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
-    open(os.path.join(d, f"busd.{p.pid}.pid"), "w").write(str(p.pid))
+    try:
+        with open(os.path.join(d, f"busd.{p.pid}.pid"), "w") as record:
+            record.write(str(p.pid))
+    except OSError:
+        end({p.pid: log.name}, env[DESKTOP_ID])
+        raise
     guard = time.monotonic() + START_HANG_GUARD
     while p.poll() is None:
         if os.path.exists(path):
@@ -146,12 +151,12 @@ def private_bus(d, env):
 
 GRAPHICS_ENV = ("OLO_HEADLESS_RENDERER", "LIBGL_ALWAYS_SOFTWARE", "GALLIUM_DRIVER", "LP_NUM_THREADS",
                 "VK_LOADER_DRIVERS_SELECT", "VK_DRIVER_FILES", "__EGL_VENDOR_LIBRARY_FILENAMES",
-                "VK_IMPLICIT_LAYER_PATH")
+                "VK_IMPLICIT_LAYER_PATH", "MESA_SHADER_CACHE_DISABLE")
 
 def as_owner(cmd, *, child_env=None):
     if os.getuid() == 0 and OWNER.pw_uid != 0:
         if child_env is not None:
-            cmd = ["/usr/bin/env", *(f"{k}={child_env[k]}" for k in GRAPHICS_ENV + HOME_ENV if k in child_env), *cmd]
+            cmd = ["/usr/bin/env", *(f"{k}={child_env[k]}" for k in GRAPHICS_ENV + HOME_ENV + SCREEN_ENV if k in child_env), *cmd]
         cmd = ["sudo", "-u", OWNER.pw_name, "--preserve-env=OLO_TEST_DESKTOP,OLO_TEST_DESKTOP_ID,WAYLAND_DISPLAY,OLO_SOCKET,XDG_RUNTIME_DIR,XDG_CONFIG_HOME,XDG_STATE_HOME,XDG_CACHE_HOME,RUST_LOG,OLO_THEME,OLO_DATA,OLO_SESSION,OLO_SESSION_PID,HOME,PATH,PULSE_SERVER,OLO_PAM_CONFDIR,OLO_PAM_SERVICE,OLO_PASSWORDS_KEYFILE,OLO_WLPROXY_DEBUG,OLO_UDISKS_BUS,DBUS_SESSION_BUS_ADDRESS,OLO_REX_MANAGE_SOCK"] + cmd
     return cmd
 
@@ -172,7 +177,8 @@ def ident(path):
 
 def load_env(name, check=True):
     try:
-        e = json.load(open(os.path.join(sdir(name), "env.json")))
+        with open(os.path.join(sdir(name), "env.json")) as record:
+            e = json.load(record)
     except FileNotFoundError:
         sys.exit(f"no session {name!r}; run: tsession start {name}")
     # Started before the rename.
@@ -298,6 +304,24 @@ def refuse_anothers(name, done="started"):
 
 HOME_ENV = ("HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "OLO_ARMADA_STATE_DIR",
             "OLO_ARMADA_SOCK", "OLO_ARMADA_POOL_SOCK", "OLO_POOL_PORT", "OLO_POOL_PROXY_PORT")
+SCREEN_ENV = ("OLO_TEST_SCREENS_RUNTIME", "OLO_TEST_SCREENS_RUNTIME_FOR")
+SCREEN_REDIRECTS = ("OLO_SCREENS_STATE", "OLO_SCREENS_STATE_FOR", "OLO_REX_SCREENS_DIR", "OLO_REX_SCREENS_SOCKET")
+
+
+def screen_env(d, runtime):
+    """Keep the screen registry private while Wayland uses the shared runtime."""
+    folder = os.path.join(d, "r")
+    try:
+        os.mkdir(folder, 0o700)
+        if os.getuid() == 0:
+            os.chown(folder, OWNER.pw_uid, OWNER.pw_gid, follow_symlinks=False)
+    except FileExistsError:
+        pass
+    info = os.lstat(folder)
+    uid = OWNER.pw_uid if os.getuid() == 0 else os.getuid()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != uid or stat.S_IMODE(info.st_mode) != 0o700:
+        sys.exit(f"tsession: Agent Screens needs a private directory owned by this account (mode 0700) at {folder}")
+    return {"OLO_TEST_SCREENS_RUNTIME": folder, "OLO_TEST_SCREENS_RUNTIME_FOR": runtime}
 
 
 def scratch_home(path):
@@ -311,6 +335,22 @@ def scratch_home(path):
 def start(name, args):
     refuse_anothers(name)
     owner = owner_of(args)
+    with ExitStack() as handles:
+        # Pin the process before doing any setup. A PID can be reused
+        # while we wait for the desktop to start.
+        theirs = None
+        if owner:
+            try:
+                theirs = above_stdio(os.pidfd_open(int(owner)))
+            except OSError as error:
+                sys.exit(f"tsession: cannot watch --owner {owner}: {error}")
+            handles.callback(os.close, theirs)
+            if exited(theirs):
+                sys.exit(f"tsession: --owner {owner} has already exited")
+        start_desktop(name, args, owner, theirs, handles)
+
+
+def start_desktop(name, args, owner, theirs, handles):
     # What it and everything started for it is known by, its bus too (Olo
     # Doctor lists test desktops left running, and its fix ends all of
     # one: `OLO_TEST_DESKTOP` in their environment).
@@ -331,10 +371,18 @@ def start(name, args):
             sys.exit(f"tsession: TSESSION_SESSION_EXE points to a missing file ({exe[0]}). Correct the path or unset TSESSION_SESSION_EXE.")
         package = "olo-session" if session else "app_server"
         sys.exit(f"tsession: {exe[0]} is missing. Build it with {build_command(package)}.")
+    if not os.access(exe[0], os.X_OK):
+        sys.exit(f"tsession: cannot execute {exe[0]}")
     d = sdir(name)
+    # Linux reserves one byte of sockaddr_un.sun_path for the NUL.
+    for path in (os.path.join(d, "bus"), os.path.join(d, "rex-manage.sock"),
+                 os.path.join(d, "armada", "armadad.sock"), os.path.join(RUNTIME, "olo-wayland-1.sock")):
+        if len(os.fsencode(path)) > 107:
+            sys.exit(f"tsession: socket path exceeds 107 bytes ({path}). Use a shorter TSESSION_DIR or desktop name.")
     if os.path.exists(os.path.join(d, "env.json")):
         stop(name)
     desks, made = make_folder(d)
+    handles.callback(os.close, desks)
     # (Every account's sessions share it: changed only where it isn't so already.
     # Another account's folder can't be changed by this one, and the chmod failed
     # every start of a second account's on the host.)
@@ -364,7 +412,8 @@ def start(name, args):
            "XDG_CACHE_HOME": os.path.join(home, ".cache") if given else os.path.join(d, "cache"),
            "XDG_DATA_HOME": os.path.join(home, ".local/share"),
            "OLO_ARMADA_STATE_DIR": state, "OLO_ARMADA_SOCK": os.path.join(state, "armadad.sock"),
-           "OLO_ARMADA_POOL_SOCK": "", "OLO_POOL_PORT": "0", "OLO_POOL_PROXY_PORT": "0"}
+           "OLO_ARMADA_POOL_SOCK": "", "OLO_POOL_PORT": "0", "OLO_POOL_PROXY_PORT": "0",
+           **screen_env(d, RUNTIME)}
     folders = [home] if given else [home, own["XDG_STATE_HOME"], own["XDG_CACHE_HOME"]]
     for folder in folders:
         os.makedirs(folder, mode=0o700, exist_ok=True)
@@ -398,6 +447,8 @@ def start(name, args):
         layers = os.path.join(d, "software-implicit-layers")
         os.makedirs(layers, exist_ok=True)
         graphics["VK_IMPLICIT_LAYER_PATH"] = layers
+    # The session's cache can disappear while a driver is still writing.
+    graphics["MESA_SHADER_CACHE_DISABLE"] = "true"
     env.update(graphics)
     # A lock-order cycle (olo-sync, debug builds) is reported with the
     # stacks of both orders only when backtraces are captured.
@@ -422,21 +473,24 @@ def start(name, args):
     env["OLO_REX_MANAGE_SOCK"] = os.path.join(d, "rex-manage.sock")
     # A desktop started inside another one must replace the inherited ID.
     env[DESKTOP_ID] = os.urandom(16).hex()
-    env["DBUS_SESSION_BUS_ADDRESS"] = private_bus(d, env)
     env.pop("WAYLAND_DISPLAY", None)
     env.pop("OLO_SOCKET", None)
-    # (Nor an agent's own screens' folder, which an agent's runs are given:
-    # a test desktop's screens keep theirs in its own state folder, or its
-    # home's.)
-    env.pop("OLO_SCREENS_STATE", None)
-    env.pop("OLO_SCREENS_STATE_FOR", None)
+    # A desktop started by an agent inherits neither its screen histories
+    # nor the address of the Rex serving its other screens.
+    for key in SCREEN_REDIRECTS:
+        env.pop(key, None)
     # (What ended desktops left, forgotten first: the name this one takes
     # may be one of theirs.)
     tidy(quiet=True)
     log = open(os.path.join(d, "app_server.log"), "w")
     if os.environ.get("OLO_UPGRADE_FROM"):
         exe = ["env", "OLO_UPGRADE_FROM=" + os.environ["OLO_UPGRADE_FROM"]] + exe
-    p = subprocess.Popen(as_owner(exe, child_env=env), env=env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+    env["DBUS_SESSION_BUS_ADDRESS"] = private_bus(d, env)
+    try:
+        p = subprocess.Popen(as_owner(exe, child_env=env), env=env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+    except OSError:
+        end(pid_files(d), env[DESKTOP_ID])
+        raise
     # A driver can stop during startup, before env.json or the owner
     # watcher exists. Record the detached leader with its inherited log.
     try:
@@ -488,7 +542,7 @@ def start(name, args):
             e["sockets"] = [ident(os.path.join(RUNTIME, e["WAYLAND_DISPLAY"])), ident(e["OLO_SOCKET"])]
             json.dump(e, open(os.path.join(d, "env.json"), "w"))
             if owner:
-                watched(name, owner, d, made, desks, e, p.pid)
+                watched(name, owner, theirs, d, made, desks, e, p.pid)
             print(f"{name}: {e['WAYLAND_DISPLAY']} ({size}, {theme}, {scale:g}×)")
             return
         if p.poll() is not None or time.monotonic() >= guard:
@@ -522,7 +576,7 @@ def pid_files(d):
     roots = {}
     for f in glob.glob(os.path.join(glob.escape(d), "*.pid")):
         try:
-            pid = int(open(f).read())
+            pid = int(regular(f) or "")
             roots[pid] = f.removesuffix(f".{pid}.pid") + ".log"
         except (OSError, ValueError):
             pass
@@ -558,12 +612,12 @@ def exited(fd):
     return bool(poll.poll(0))
 
 
-def parent_of(pid):
-    """The current parent, excluding processes that have already exited."""
+def parent_and_start(pid):
+    """The current parent and start tick of a running process."""
     try:
         with open(f"/proc/{pid}/stat", "rb") as stat:
-            state, parent, *_ = stat.read().rsplit(b") ", 1)[1].split()
-        return None if state in (b"Z", b"X") else int(parent)
+            fields = stat.read().rsplit(b") ", 1)[1].split()
+        return None if fields[0] in (b"Z", b"X") else (int(fields[1]), int(fields[19]))
     except (OSError, IndexError, ValueError):
         return None
 
@@ -578,7 +632,7 @@ def alive(roots, desktop_id, held, handles, by_id):
 
     def take(pid, parent=None):
         try:
-            fd = os.pidfd_open(pid)
+            fd = PATHS["pidfd_open"](pid, starts[pid])
         except ProcessLookupError:
             return False
         # Recheck after opening. If /proc now names a replacement, the
@@ -586,7 +640,7 @@ def alive(roots, desktop_id, held, handles, by_id):
         if parent is not None:
             # A child such as olo-armadad can make its environment unreadable.
             # Check the link while we still know which parent this is.
-            verified = parent_of(pid) == parent and not exited(held[parent])
+            verified = parent_and_start(pid) == (parent, starts[pid]) and not exited(held[parent])
         elif pid in roots:
             verified = leader(pid, desktop_id, roots[pid])
         else:
@@ -599,12 +653,13 @@ def alive(roots, desktop_id, held, handles, by_id):
         return True
 
     skip = (os.getpid(), os.getppid())
-    kids, candidates = {}, []
+    kids, candidates, starts = {}, [], {}
     for proc in os.listdir("/proc"):
         if not proc.isdigit() or (pid := int(proc)) in skip:
             continue
-        if (parent := parent_of(pid)) is None:
+        if (identity := parent_and_start(pid)) is None:
             continue
+        parent, starts[pid] = identity
         kids.setdefault(parent, []).append(pid)
         if pid not in held:
             if pid in roots:
@@ -778,7 +833,7 @@ def stop(name):
     refuse_anothers(name, "stopped")
     d = sdir(name)
     try:
-        e = json.load(open(os.path.join(d, "env.json")))
+        e = json.loads(regular(os.path.join(d, "env.json")) or "")
     except (OSError, ValueError):
         e = None
     roots = pid_files(d)
@@ -790,7 +845,8 @@ def stop(name):
     tree, detached = end(roots, desktop_id)
     print(f"{name}: ended {tree} by recorded tree and {detached} by desktop ID")
     for f in glob.glob(os.path.join(glob.escape(d), "*.pid")):
-        os.remove(f)
+        with suppress(FileNotFoundError):
+            os.remove(f)
     try:
         os.remove(os.path.join(d, "env.json"))
     except FileNotFoundError:
@@ -833,15 +889,19 @@ def above_stdio(fd):
     return high
 
 
-def regular(name, folder):
-    """The text of file `name` in `folder` (an fd), or None where it isn't
+def regular(name, folder=None):
+    """The text of file `name` in `folder` (an optional fd), or None where it isn't
     a regular file: a FIFO left at that name would block a read."""
     try:
         fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder)
     except OSError:
         return None
     with open(fd) as f:
-        return f.read() if stat.S_ISREG(os.fstat(fd).st_mode) else None
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None
+        # Only a PID or a session record belongs here.
+        text = f.read(1024 * 1024 + 1)
+        return text if len(text) <= 1024 * 1024 else None
 
 
 @contextmanager
@@ -895,7 +955,7 @@ def make_folder(d):
     sys.exit(f"tsession: {parent} kept being removed (hang guard expired)")
 
 
-def watched(name, owner, d, made, desks, e, pid):
+def watched(name, owner, theirs, d, made, desks, e, pid):
     """Start the watcher of `start --owner` and wait until it holds what it
     needs: the desktop's folder, its device and inode, and record, on its
     stdin; an fd of the desktops' folder; pidfds of the compositor
@@ -911,12 +971,6 @@ def watched(name, owner, d, made, desks, e, pid):
         with ExitStack() as fds:
             session = above_stdio(os.pidfd_open(pid))
             fds.callback(os.close, session)
-            try:
-                theirs = above_stdio(os.pidfd_open(int(owner)))
-                fds.callback(os.close, theirs)
-            except ProcessLookupError:
-                # (Gone already: the watcher stops the desktop at once.)
-                theirs = None
             # (Written whole before the watcher starts, so nothing here
             # waits on it to read.)
             given = os.memfd_create("tsession-watch")
@@ -1020,7 +1074,7 @@ def end_recorded(name, d, made, e, desks, keep_logs=False):
 
 def watch(name):
     """`start --owner`'s watcher: waits for the desktop or its owner to
-    end, and if the owner goes first, ends the desktop (`end_recorded`).
+    end, then stops the other processes that belong to the desktop.
     `start` gives it the folder and record on stdin, with fds of the
     desktops' folder, the compositor and the owner, and returns once it
     says "watching"."""
@@ -1029,18 +1083,25 @@ def watch(name):
     print("watching", flush=True)
     # (`start` has stopped reading: what it says from here goes to its log.)
     os.dup2(2, 1)
-    if theirs is not None:
-        p = select.poll()
-        p.register(theirs, select.POLLIN)
-        p.register(session, select.POLLIN)
-        if theirs not in {fd for fd, _ in p.poll()}:
-            return
-    end_recorded(name, given["folder"], given["made"], given["record"], given["desks"])
+    p = select.poll()
+    p.register(theirs, select.POLLIN)
+    p.register(session, select.POLLIN)
+    ended = {fd for fd, _ in p.poll()}
+    # A compositor crash must not orphan the bus. Keep the logs for
+    # its owner, retiring only the record of this particular desktop.
+    end_recorded(name, given["folder"], given["made"], given["record"], given["desks"],
+                 keep_logs=theirs not in ended)
 
 def client_env(name):
     e = load_env(name)
     if not all(key in e for key in HOME_ENV):
         sys.exit(f"{name}: restart this older desktop before using it so its apps have a private home")
+    if not all(key in e for key in SCREEN_ENV):
+        # Apps launched in a desktop started by an older tsession need
+        # the same private registry as those on a new desktop.
+        e.update(screen_env(sdir(name), e["XDG_RUNTIME_DIR"]))
+    # A shell evaluating `tsession env` may already have these set.
+    e.update(dict.fromkeys(SCREEN_REDIRECTS, ""))
     return e
 
 
@@ -1067,8 +1128,8 @@ def run(name, cmd):
         env.pop(DESKTOP_ID, None)
     env.setdefault("RUST_LIB_BACKTRACE", "1")
     # (The session's own screens' folder, never an agent's: see `start`.)
-    env.pop("OLO_SCREENS_STATE", None)
-    env.pop("OLO_SCREENS_STATE_FOR", None)
+    for key in SCREEN_REDIRECTS:
+        env.pop(key, None)
     # Headless sessions are silent: point the sound server at a plain file
     # (connecting fails) rather than the user's real speakers.
     mute = os.path.join(sdir(name), "no-sound")
@@ -1193,9 +1254,10 @@ SHIFTED = {'!': '1', '@': '2', '#': '3', '$': '4', '%': '5', '^': '6', '&': '7',
            '_': '-', '+': '=', '{': '[', '}': ']', ':': ';', '"': "'", '<': ',', '>': '.', '?': '/', '~': '`', '|': '\\'}
 
 def press(name, codes):
-    synth(name, [{"type": "key", "key": c, "pressed": True} for c in codes])
-    time.sleep(0.02)
-    synth(name, [{"type": "key", "key": c, "pressed": False} for c in reversed(codes)])
+    # A slow reply must not leave the key repeating in the focused app.
+    events = [{"type": "key", "key": c, "pressed": True} for c in codes]
+    events.extend({"type": "key", "key": c, "pressed": False} for c in reversed(codes))
+    synth(name, events)
     time.sleep(0.02)
 
 def move(name, x, y):
@@ -1227,6 +1289,8 @@ def main():
                 continue
             print(os.path.basename(os.path.dirname(d)), e.get("WAYLAND_DISPLAY", "?"), running_for(e))
         return
+    if cmd == "key" and len(sys.argv) < 4:
+        sys.exit("tsession key needs a desktop name and at least one evdev key code.")
     name, a = sys.argv[2], sys.argv[3:]
     if cmd == "start":
         start(name, a)
@@ -1303,7 +1367,16 @@ def main():
         synth(name, [{"type": "button", "button": 0x110, "pressed": False}])
         time.sleep(0.15)
     elif cmd == "key":
-        press(name, [int(c) for c in a])
+        codes = []
+        for word in a:
+            try:
+                code = int(word)
+            except ValueError:
+                sys.exit(f"tsession key expected a numeric evdev code, got {word!r}. Use 29 for Ctrl or 42 for Shift.")
+            if not 0 <= code <= 0xffffffff:
+                sys.exit(f"tsession key can't send {word!r}. An evdev code must fit in an unsigned 32-bit number.")
+            codes.append(code)
+        press(name, codes)
         time.sleep(0.1)
     elif cmd == "type":
         for ch in " ".join(a):

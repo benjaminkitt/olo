@@ -108,7 +108,7 @@ def exercise(session, title, sample, intent, connected, *, check, wait_for, rpc,
             # Both windows have the same title. Command+comma opens the
             # shared desktop pane. The palette opens this profile's editor.
             session.kit("key", 125, 51)
-            shared, _ = session.find("Hosts", PANEL, role="ListItem")
+            shared, _ = session.find("Hosts", PANEL, role="Tab")
             check(shared["focused"] and Path(f"/proc/{shared['pid']}/exe").samefile("/target/debug/olo-preferences"),
                   "Command+comma missed the desktop preferences.")
             session.kit("key", 125, 17)

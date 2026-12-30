@@ -70,6 +70,8 @@ pub enum Body {
     /// Spreadsheets and CSV: each sheet's rows.
     Table {
         sheets: Vec<(String, crate::table::Rows)>,
+        /// The note explains the search limit when a CSV or TSV has more rows.
+        limited: bool,
         note: String,
     },
     /// Folders and archives.
@@ -165,7 +167,7 @@ pub fn load(entry: &Item, want: Want, cancel: &Arc<AtomicBool>, send: Send) {
                 }
                 match open_text(&entry.path) {
                     Ok(Some(reader)) => return text::load_from(&entry.path, reader, cancel, send),
-                    Ok(None) => Ok(Update::Body(Body::Card { note: entry.kind.name().into() })),
+                    Ok(None) => Ok(Update::Body(Body::Card { note: entry.kind.display_name().into() })),
                     Err(why) => Err(why),
                 }
             }
@@ -444,6 +446,12 @@ fn image(path: &Path, max: u32) -> Result<Update, String> {
     image_from(open_picture(path)?, path, max)
 }
 
+/// Decode the same GIF whose file identity the caller checked.
+#[cfg(feature = "kit")]
+pub(crate) fn recording_gif(file: File, metadata: &Metadata, path: &Path) -> Result<Update, String> {
+    image_from((file, Leaf::File(fs::Identity::of(metadata))), path, MAX_ZOOMABLE)
+}
+
 fn image_from((file, leaf): (File, Leaf), path: &Path, max: u32) -> Result<Update, String> {
     let source = picture_stamp(&file, path, leaf)?;
     let name = if told_by_name(path) { path } else { Path::new("") };
@@ -588,7 +596,7 @@ fn font(path: &Path) -> Result<Update, String> {
 
 /// Facts about an item for its footer when nothing else says more.
 pub fn summary(e: &Item) -> String {
-    if e.is_dir { e.kind.name().into() } else { format!("{}, {}", e.kind.name(), fs::format_size(e.size)) }
+    if e.is_dir { e.kind.display_name().into() } else { format!("{}, {}", e.kind.display_name(), fs::format_size(e.size)) }
 }
 
 #[cfg(test)]

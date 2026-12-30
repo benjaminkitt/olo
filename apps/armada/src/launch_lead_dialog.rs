@@ -575,7 +575,9 @@ mod tests {
                 assert!(Instant::now() < until, "Launch Lead did not draw its working directory and launch button");
                 std::thread::sleep(Duration::from_millis(10));
             };
-            window.with(move |cx| cx.headless_click(at));
+            window.with(move |cx| {
+                cx.headless_click(at);
+            });
             let Request::AgentUpsert { manifest, start_now: true } = asked.recv_timeout(LAUNCH_HANG_GUARD).expect("the host receives the launch request") else {
                 panic!("the host did not receive a request to start the lead");
             };

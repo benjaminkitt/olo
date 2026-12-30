@@ -26,6 +26,10 @@ url = "2"
 zeroize = "1"
 rusqlite = { version = "0.39", features = ["bundled"] }
 
+[dev-dependencies]
+libc = "0.2"
+tempfile = "3"
+
 [[bin]]
 name = "onepassword-fake"
 path = "src/bin/fake.rs"

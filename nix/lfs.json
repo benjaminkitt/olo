@@ -30,18 +30,18 @@
     "size": 7983136
   },
   "vendor/ghostty-vt/lib/aarch64-linux-musl/libghostty-vt.a": {
-    "rev": "18573e8bc687f8af255abbd43d4cb3b1b94bab21",
-    "sha256": "03684847bad821cb5407f61c8d8548490d9054d516b2f6e486902ea8000a3633",
-    "size": 4359870
+    "rev": "8b9fdd3261e5745488f9d750609935f07f7ce1ca",
+    "sha256": "1f33c702c96b1d85af88e304048196172b7d72d869b7f0649227a35a1d71dcc6",
+    "size": 4359874
   },
   "vendor/ghostty-vt/lib/x86_64-linux-gnu/libghostty-vt.a": {
-    "rev": "86599218ccaa4b29f28919e1204090abccf9f047",
-    "sha256": "d5e8cf708d4c2bf4169a1b2111f38ddf1a31f5c9a213b3fdea0bc49a7670fc68",
-    "size": 3721440
+    "rev": "8b9fdd3261e5745488f9d750609935f07f7ce1ca",
+    "sha256": "b2cd8a4b6109999d7189e3e3d8ff1561f1d12b8dcdb84670c5be49e0ce4d35f9",
+    "size": 3721456
   },
   "vendor/ghostty-vt/lib/x86_64-linux-musl/libghostty-vt.a": {
-    "rev": "18573e8bc687f8af255abbd43d4cb3b1b94bab21",
-    "sha256": "71d044fafb7a145bfa2d47e9f0bfebd2d84052d14f383466cd197514e9024dc2",
-    "size": 6169180
+    "rev": "8b9fdd3261e5745488f9d750609935f07f7ce1ca",
+    "sha256": "230968b66b5acc7293378304bdb1d8a8df26a35bd63cf761901cf19a069ce9d8",
+    "size": 3721448
   }
 }

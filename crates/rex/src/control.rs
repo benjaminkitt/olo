@@ -99,7 +99,7 @@ impl PendingCall {
         let mut ready = call.followers;
         while let Some((next, reply)) = ready.pop() {
             if let Some(call) = pending.remove(&next) {
-                let result = if cancelled { Err(RexError::Closed("preceding Rex request cancelled".into())) } else { Ok(reply) };
+                let result = if cancelled { Err(RexError::Closed("preceding Rex request canceled".into())) } else { Ok(reply) };
                 let _ = call.tx.send(result);
                 ready.extend(call.followers);
             }
@@ -1287,6 +1287,17 @@ impl ControlClient {
     }
 
     pub async fn terminal_format_area(&self, session_id: &str, block_id: &str, format: &str, area: Option<&crate::CaptureArea>) -> Result<RpcResult<String>, RexError> {
+        self.terminal_capture(session_id, block_id, format, area, None).await
+    }
+
+    /// Read the last rows for an input decision. Older servers include
+    /// history in a capture. Skip it only if the end of the same capture
+    /// contains every requested row, including the start of the first.
+    pub async fn terminal_screen_tail(&self, session_id: &str, block_id: &str, rows: u16) -> Result<RpcResult<String>, RexError> {
+        self.terminal_capture(session_id, block_id, "text", None, Some(rows.max(1))).await
+    }
+
+    async fn terminal_capture(&self, session_id: &str, block_id: &str, format: &str, area: Option<&crate::CaptureArea>, rows: Option<u16>) -> Result<RpcResult<String>, RexError> {
         #[derive(serde::Deserialize)]
         struct Resp {
             content: String,
@@ -1294,7 +1305,8 @@ impl ControlClient {
             total: Option<usize>,
             eof: Option<bool>,
         }
-        let limit = self.max_message_bytes.saturating_sub(1024).clamp(1, 960 * 1024);
+        const SCREEN: usize = 256 * 1024;
+        let limit = self.max_message_bytes.saturating_sub(1024).clamp(1, if rows.is_some() { SCREEN } else { 960 * 1024 });
         let mut args = json!({ "format": format, "trim": true, "max_bytes": limit });
         if let Some(area) = area {
             args["area"] = serde_json::to_value(area)?;
@@ -1302,25 +1314,45 @@ impl ControlClient {
         let r: RpcResult<Resp> = self.call_block("com.superlogical.terminal.format", session_id, block_id, Some(args)).await?;
         let Resp { mut content, id, total, eof } = r.payload;
         let invalid = || RexError::Protocol("inconsistent terminal capture length or end marker".into());
+        let mut skipped = false;
         if let Some(total) = total {
             if content.len() > total || eof.is_some_and(|end| end != (content.len() == total)) {
                 return Err(invalid());
             }
             if content.len() < total {
                 let id = id.ok_or_else(invalid)?;
-                while content.len() < total {
-                    let chunk = self.terminal_blob_read(session_id, block_id, id, content.len()).await?.payload;
-                    if chunk.id != id || chunk.total != total || chunk.data.is_empty() || chunk.data.len() > total - content.len() {
+                let mut offset = content.len();
+                if rows.is_some() && total - offset > SCREEN / 4 {
+                    skipped = true;
+                    offset = total - SCREEN / 4;
+                    content.clear();
+                }
+                let mut chunks = 0;
+                while offset < total {
+                    if rows.is_some() && chunks == 8 {
                         return Err(invalid());
                     }
+                    let chunk = self.terminal_blob_read(session_id, block_id, id, offset).await?.payload;
+                    if chunk.id != id || chunk.total != total || chunk.data.is_empty() || chunk.data.len() > total - offset {
+                        return Err(invalid());
+                    }
+                    chunks += 1;
+                    offset += chunk.data.len();
                     content.push_str(&chunk.data);
-                    if chunk.eof != (content.len() == total) {
+                    if chunk.eof != (offset == total) {
                         return Err(invalid());
                     }
                 }
             }
         } else if id.is_some() || eof == Some(false) {
             return Err(invalid());
+        }
+        if let Some(rows) = rows {
+            if let Some((at, _)) = content.rmatch_indices('\n').nth(usize::from(rows) - 1) {
+                content.drain(..=at);
+            } else if skipped {
+                return Err(RexError::Protocol("terminal capture omits the start of the active screen".into()));
+            }
         }
         Ok(RpcResult { seq: r.seq, payload: content })
     }

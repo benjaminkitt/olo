@@ -238,6 +238,7 @@ struct Model {
     /// The widths the person dragged columns to, by their titles (a
     /// table whose columns come and go, as Activity's GPUs', keeps them).
     widths: HashMap<SharedString, f32>,
+    fit_columns: bool,
     /// The columns left to right, by their titles, as the person moved
     /// them (empty: as given; a column not in it where it was given).
     order: Vec<SharedString>,
@@ -342,6 +343,7 @@ impl ListModel {
             header_cursor: None,
             sortable: None,
             widths: HashMap::new(),
+            fit_columns: false,
             order: Vec::new(),
             arranged: false,
             mark: None,
@@ -585,6 +587,9 @@ impl ListModel {
                 shown_of.get(row).copied().filter(|&s| s != usize::MAX)
             };
             m.state.remap_rows(follow);
+            // The first click may already have ended. Its position
+            // counts toward a double click only while it names that row.
+            m.pressed = m.pressed.filter(|&row| follow(row) == Some(row));
             if let Some(Drag::Press { row, base: selection, .. }) = &mut m.drag {
                 if row.is_some_and(|r| follow(r) != Some(r)) {
                     m.cancel_row_press();
@@ -939,14 +944,14 @@ impl Cell<'_> {
 }
 
 /// Text in a cell `b`: inset, kept to `align`'s side, cut short to fit.
-fn cell_text(g: &mut Painter, b: Bounds<Pixels>, align: style::Align, text: SharedString, font: Font, color: Hsla) {
+fn cell_text(g: &mut Painter, b: Bounds<Pixels>, align: style::Align, text: SharedString, font: Font, color: Hsla) -> Bounds<Pixels> {
     let inset = px(m::CELL_INSET);
     let x = match align {
         style::Align::Left => b.left() + inset,
         style::Align::Center => b.center().x,
         style::Align::Right => b.right() - inset,
     };
-    style::label_fit(g, x, b.center().y, align, text, style::PLAIN_SIZE, font, color, b.size.width - inset * 2.0);
+    style::label_fit(g, x, b.center().y, align, text, style::PLAIN_SIZE, font, color, b.size.width - inset * 2.0)
 }
 
 type RowFn = Rc<dyn Fn(&usize, &mut WindowCx)>;
@@ -1027,6 +1032,7 @@ pub struct ColumnListView<V> {
     keyboard: bool,
     /// What moves its selection has it ([`ColumnListView::driven`]).
     driven: bool,
+    fit_columns: bool,
 }
 
 impl<V: View> ColumnListView<V> {
@@ -1052,7 +1058,17 @@ impl<V: View> ColumnListView<V> {
             framed: true,
             keyboard: true,
             driven: false,
+            fit_columns: false,
         }
+    }
+
+    /// Keep the columns in view as the window or a divider moves.
+    /// Later columns yield space down to [`Column::min_width`]. The list
+    /// scrolls sideways only when even those widths don't fit. A wider
+    /// window restores the widths the person chose.
+    pub fn fit_columns(mut self) -> Self {
+        self.fit_columns = true;
+        self
     }
 
     /// What row `row` shows, as a number that changes when it does (its
@@ -1259,7 +1275,27 @@ impl<V: View> ColumnListView<V> {
 
 /// The columns' widths, by their own indices: as dragged, else as given.
 fn widths(model: &Model, columns: &[Column]) -> Vec<f32> {
-    columns.iter().map(|c| model.widths.get(&c.title).copied().unwrap_or(c.width)).collect()
+    let mut wanted: Vec<f32> = columns.iter().map(|c| model.widths.get(&c.title).copied().unwrap_or(c.width)).collect();
+    if model.fit_columns {
+        let room = f32::from(model.scroll.bounds().size.width);
+        for (w, column) in wanted.iter_mut().zip(columns) {
+            *w = w.max(column.min_width);
+        }
+        let mut over = wanted.iter().sum::<f32>() - room;
+        if room > 0.0 && over > 0.0 {
+            // Work from the trailing edge so the divider under the
+            // pointer moves until the columns after it reach their limits.
+            for i in order(model, columns).into_iter().rev() {
+                let give = over.min(wanted[i] - columns[i].min_width);
+                wanted[i] -= give;
+                over -= give;
+                if over <= 0.0 {
+                    break;
+                }
+            }
+        }
+    }
+    wanted
 }
 
 /// The columns left to right, by their own indices: as moved, those
@@ -1343,9 +1379,30 @@ fn spans(widths: &[f32], left: Pixels, right: Pixels, sideways: bool) -> Vec<(Pi
         .collect()
 }
 
-/// The room a title keeps at its right for the sort arrow, where its list
-/// is sorted by it.
+/// Space beside the sorted column's title.
 const SORT_ARROW_ROOM: f32 = 12.0;
+
+/// Draw the sorted title and return the arrow's center. A right-aligned
+/// title keeps its edge over the numbers. Put the arrow just before
+/// the first letter of the title that actually fits.
+fn sort_arrow_place(g: &mut Painter, mut b: Bounds<Pixels>, col: &Column, color: Hsla) -> Option<Pixels> {
+    let font = style::ui_font(FontWeight::BOLD);
+    let room = b.size.width - px(SORT_ARROW_ROOM + 2.0 * m::CELL_INSET);
+    if col.title.is_empty() || (room < style::text_width("…", style::PLAIN_SIZE, font.clone()) && room < style::text_width(col.title.clone(), style::PLAIN_SIZE, font.clone())) {
+        // Even an ellipsis would overlap the arrow. Keep the title in
+        // the tip and leave a point on either side of the 7-point arrow.
+        g.note_cut(col.title.clone(), b);
+        return (b.size.width >= px(9.0)).then(|| b.center().x);
+    }
+    let right = b.right();
+    let before = col.align == style::Align::Right;
+    b.size.width -= px(SORT_ARROW_ROOM);
+    if before {
+        b.origin.x += px(SORT_ARROW_ROOM);
+    }
+    let label = cell_text(g, b, col.align, col.title.clone(), font, color);
+    Some(if before { label.left() - px(8.0) } else { right - px(10.0) })
+}
 
 /// The sort arrow, centred on (`x`, `y`): its point up when ascending.
 pub fn sort_arrow(g: &mut Painter, x: Pixels, y: Pixels, ascending: bool, color: Hsla) {
@@ -1393,8 +1450,16 @@ impl<V: View> IntoElement for ColumnListView<V> {
         }
         {
             let mut m = model.0.borrow_mut();
+            if self.rows < m.rows && m.sorted.is_none() {
+                // sort_rows follows the selected and pressed items when
+                // the order changes. A plain list has only row numbers.
+                m.state.remap_rows(|r| (r < self.rows).then_some(r));
+                m.cancel_row_press();
+                m.rows_revision += 1;
+            }
             m.rows = self.rows;
             m.row_height = self.row_height;
+            m.fit_columns = self.fit_columns;
             m.keyboard = self.keyboard;
             m.sortable = (self.header && self.handlers.sort.is_some() && self.columns.iter().any(|c| c.sorts)).then(|| self.columns.clone());
             if !self.focused || m.sortable.is_none() {
@@ -1508,7 +1573,7 @@ impl<V: View> IntoElement for ColumnListView<V> {
         // The last column stretches to the right edge. Place its controls
         // again before paint if layout changed that edge, even when the
         // list still fits without a horizontal bar.
-        let placed_at = (!over.is_empty()).then_some(view.width);
+        let placed_at = (self.fit_columns || !over.is_empty()).then_some(view.width);
         let (near_scroll, near_columns, near_model) = (scroll.clone(), columns.clone(), model.clone());
         list = list.on_scroll(move |offset, cx| {
             let view = near_scroll.bounds().size;
@@ -2331,12 +2396,14 @@ fn header(id: &SharedString, model: &ListModel, columns: &Rc<[Column]>, handlers
                     style::vline_left_of(g, r.right(), r.top() + px(2.0), r.bottom() - px(2.0), style::c(colors.divider));
                 }
                 let sorted = sort.filter(|(c, _)| *c == i);
-                let font = style::ui_font(if sorted.is_some() { FontWeight::BOLD } else { FontWeight::NORMAL });
-                let text = Bounds::from_corners(r.origin, point(r.right() - px(if sorted.is_some() { SORT_ARROW_ROOM } else { 0.0 }), r.bottom()));
-                cell_text(g, text, col.align, col.title.clone(), font, style::c(p.panel_text));
+                let ink = style::c(p.panel_text);
                 if let Some((_, ascending)) = sorted {
-                    let y = style::snap_coord(g, r.center().y);
-                    sort_arrow(g, r.right() - px(10.0), y, ascending, style::c(p.panel_text));
+                    if let Some(x) = sort_arrow_place(g, r, col, ink) {
+                        let y = style::snap_coord(g, r.center().y);
+                        sort_arrow(g, x, y, ascending, ink);
+                    }
+                } else {
+                    cell_text(g, r, col.align, col.title.clone(), style::ui_font(FontWeight::NORMAL), ink);
                 }
                 // (One scrolled out of view is there, none wide, at the
                 // view's edge: not to be clicked.)

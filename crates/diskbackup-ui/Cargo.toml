@@ -13,3 +13,6 @@ olo-theme.workspace = true
 chrono = "0.4"
 serde.workspace = true
 serde_json.workspace = true
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+libc = "0.2"

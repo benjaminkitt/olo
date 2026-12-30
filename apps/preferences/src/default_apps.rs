@@ -452,7 +452,7 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
             _ => offered(ui, st, &found),
         }
         if let Some(why) = error {
-            ui.problem_note(olo_kit::tr!("Couldn't save: {}", why));
+            ui.problem_note(olo_kit::tr!("Couldn’t save: {}", why));
         }
     });
     let pick = ui.on_view(|v, i: &usize, cx| {
@@ -701,10 +701,10 @@ fn offered(ui: &mut Ui, st: &State, found: &Found) {
     let (reset_tx, reset_mime) = (st.tx.clone(), mime.clone());
     ui.row(|ui| {
         // (The note takes what the button leaves, wrapped.)
-        let note = ui.collect(|ui| ui.note("Tracker's Open With ▸ offers these for this kind, in this order."));
+        let note = ui.collect(|ui| ui.note("Tracker’s Open With ▸ offers these for this kind, in this order."));
         ui.add(div().flex_1().min_w(px(0.0)).children(note));
         ui.enabled_if(offer.set, |ui| {
-            ui.button("Olo's Choice", move |_, _| {
+            ui.button("Olo’s Choice", move |_, _| {
                 let _ = reset_tx.send(Job::Offer(reset_mime.clone(), Vec::new()));
             })
         });
@@ -824,8 +824,11 @@ mod tests {
 
     #[test]
     fn kind_edits_keep_the_list_and_each_kinds_app() {
-        const CHILD: &str = "OLO_TEST_OVERSIZED_KINDS_EDIT";
-        if let Some(root) = std::env::var_os(CHILD).map(std::path::PathBuf::from) {
+        let thread = std::thread::current();
+        let test = thread.name().unwrap();
+        let invocation = crate::test_invocation::Invocation { marker: "OLO_TEST_OVERSIZED_KINDS_EDIT", test, args: &["--exact", test, "--nocapture"] };
+        if invocation.is_child() {
+            let root = std::env::current_dir().unwrap();
             // JPEG is a known type here (read once, before any kind is).
             let globs = root.join("home/.local/share/mime");
             fs::create_dir_all(&globs).unwrap();
@@ -986,16 +989,9 @@ mod tests {
             return;
         }
         let dir = tempfile::tempdir().unwrap();
-        let status = Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", std::thread::current().name().unwrap(), "--nocapture"])
-            .env_clear()
-            .env(CHILD, dir.path())
-            .current_dir(dir.path())
-            .env("HOME", dir.path().join("home"))
-            .env("XDG_CONFIG_HOME", dir.path().join("config"))
-            .env("XDG_DATA_DIRS", "")
-            .status()
-            .unwrap();
-        assert!(status.success(), "{status}");
+        let root = dir.path().canonicalize().unwrap();
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        let result = invocation.prepare(command.env_clear()).current_dir(&root).env("HOME", root.join("home")).env("XDG_CONFIG_HOME", root.join("config")).env("XDG_DATA_DIRS", "").output().unwrap();
+        assert!(result.status.success() && String::from_utf8_lossy(&result.stdout).contains("1 passed"), "{result:?}");
     }
 }

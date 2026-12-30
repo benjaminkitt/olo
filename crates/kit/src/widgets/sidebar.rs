@@ -91,6 +91,8 @@ pub struct Row {
     pub label: SharedString,
     /// Its value at the right, if it has one.
     pub value: Option<SharedString>,
+    /// A heading's value can lose its middle to keep both ends.
+    pub middle_cut: bool,
     /// A heading over the rows that follow (not chosen).
     pub heading: bool,
     /// A dot of this colour where its icon would be (To-Do's lists,
@@ -105,13 +107,13 @@ pub struct Row {
 
 impl Row {
     pub fn new(icon: impl Into<SharedString>, label: impl Into<SharedString>) -> Row {
-        Row { icon: icon.into(), label: crate::words::of(label), value: None, heading: false, dot: None, count: None, tip: None }
+        Row { icon: icon.into(), label: crate::words::of(label), value: None, middle_cut: false, heading: false, dot: None, count: None, tip: None }
     }
 
     /// A heading; with no words, a gap setting what follows apart
     /// (Passwords' Archive, under its categories).
     pub fn heading(label: impl Into<SharedString>) -> Row {
-        Row { icon: SharedString::default(), label: crate::words::of(label), value: None, heading: true, dot: None, count: None, tip: None }
+        Row { icon: SharedString::default(), label: crate::words::of(label), value: None, middle_cut: false, heading: true, dot: None, count: None, tip: None }
     }
 
     /// How tall it stands by itself ([`tall_at`]: among its rows).
@@ -128,6 +130,15 @@ impl Row {
     /// heading's own words need the room.
     pub fn value(mut self, value: impl Into<SharedString>) -> Row {
         self.value = Some(crate::words::of(value));
+        self.middle_cut = false;
+        self
+    }
+
+    /// A host name or other identifier beside the heading. Keep the
+    /// start and the distinguishing suffix when the whole name won't fit.
+    pub fn identifier(mut self, value: impl Into<SharedString>) -> Row {
+        self.value = Some(value.into());
+        self.middle_cut = true;
         self
     }
 
@@ -389,8 +400,8 @@ impl Sidebar {
         self
     }
 
-    /// Its rows name sections, each what its page is for (an agent's Advanced window's), as
-    /// a tab view's tabs do: a name cut short with "…", or a heading run past its row, is a
+    /// Agents read each page as a Tab with its position among the sections.
+    /// A name cut short with "…", or a heading run past its row, is a
     /// fault the review finds ("text-cut"), as a tab's is. Size it with [`width`]. (A list
     /// of things, to-do lists or screens, may be cut: their whole is in a tip.)
     pub fn sections(mut self) -> Self {
@@ -534,13 +545,21 @@ impl Sidebar {
         let line = if checked && bare { 0.0 } else { 1.0 / cx.scale_factor() };
         let several = !also.is_empty();
         let tips = id.clone();
+        let pages = sections.then(|| rows.iter().filter(|row| !row.heading).count());
+        let mut page = 0;
         let list = div().w_full().flex().flex_col().pt(px(if checked { 0.0 } else { m::TIGHT })).children(rows.iter().enumerate().map(|(i, row)| {
             let tall = if checked { pitch } else { tall_at(&rows, i) };
             if row.heading && row.label.is_empty() {
                 return div().h(px(tall)).flex_shrink_0();
             }
             let selected = !row.heading && (chosen == Some(i) || also.contains(&i));
-            let key = style::key((row, checked, icons, selected, selected && focused));
+            let active = focused && chosen == Some(i);
+            let position = (sections && !row.heading).then(|| {
+                let here = page;
+                page += 1;
+                here
+            });
+            let key = style::key((row, checked, icons, selected, selected && focused, active, position, pages));
             let painted = row.clone();
             let symbol = symbols.clone();
             let el = control_canvas(move |g, r, state| {
@@ -555,14 +574,15 @@ impl Sidebar {
                     if sections && t.right() > right + px(0.5) {
                         crate::review::cut_name(g, t, &row.label);
                     }
-                    // Its value at its right, on the heading's own line
-                    // and in its size, in plain letters: whole, or not at
-                    // all where the heading's words need the room (agents
-                    // read it either way).
-                    if let Some(v) = &row.value
-                        && t.right() + px(m::SPACING) + style::text_width(v.clone(), style::SMALL_SIZE, plain.clone()) <= right + px(0.5)
-                    {
-                        style::label(g, right, middle, style::Align::Right, v.clone(), style::SMALL_SIZE, plain, style::secondary_text(&p));
+                    // Counts such as "14 of 39 running" must fit in full.
+                    if let Some(v) = &row.value {
+                        let room = right - t.right() - px(m::SPACING);
+                        let ink = style::secondary_text(&p);
+                        if row.middle_cut && room >= style::text_width("…", style::SMALL_SIZE, plain.clone()) {
+                            style::label_fit_middle(g, right, middle, style::Align::Right, v.clone(), style::SMALL_SIZE, plain, ink, room);
+                        } else if style::text_width(v.clone(), style::SMALL_SIZE, plain.clone()) <= room + px(0.5) {
+                            style::label(g, right, middle, style::Align::Right, v.clone(), style::SMALL_SIZE, plain, ink);
+                        }
                     }
                     g.agent(agent::Node { role: "Heading", name: Some(row.label.clone()), value: row.value.clone(), bounds: t, enabled: true, ..Default::default() });
                     return;
@@ -627,13 +647,16 @@ impl Sidebar {
                     (None, value) => row.tip.clone().or_else(|| value.clone()),
                 };
                 g.agent(agent::Node {
-                    role: "ListItem",
+                    role: if sections { "Tab" } else { "ListItem" },
                     name: Some(row.label.clone()),
                     value: read,
                     bounds: r,
                     enabled: true,
                     clickable: true,
+                    focused: active,
                     selected: Some(selected),
+                    row: position,
+                    rows: pages,
                     ..Default::default()
                 });
             })
@@ -1290,6 +1313,7 @@ mod tests {
     /// A sidebar `wide` points wide whose heading has a value.
     struct Narrow {
         wide: f32,
+        rows: Vec<Row>,
     }
 
     fn counted() -> Vec<Row> {
@@ -1300,7 +1324,7 @@ mod tests {
         type Message = ();
 
         fn body(&mut self, cx: &mut Cx<Self>) -> Element {
-            let list = Sidebar::new("narrow", counted(), 1).build(cx);
+            let list = Sidebar::new("narrow", self.rows.clone(), 1).sections().build(cx);
             div().size_full().flex().flex_row().child(div().w(px(self.wide)).h_full().flex_shrink_0().child(list)).child(div().flex_1()).into_element()
         }
     }
@@ -1316,8 +1340,9 @@ mod tests {
         let _lint = crate::lint::Lint::new();
         let room = width(&counted());
         for (wide, there) in [(room, true), (room - 4.0, false)] {
-            let window = crate::open_window(crate::WindowOptions::new("Narrow", wide + 100.0, 120.0), move |_| Narrow { wide });
+            let window = crate::open_window(crate::WindowOptions::new("Narrow", wide + 100.0, 120.0), move |_| Narrow { wide, rows: counted() });
             let nodes = read(&window);
+            assert!(nodes.iter().any(|n| n.role == "Tab" && n.name.as_deref() == Some("One") && n.selected == Some(true) && n.row == Some(0) && n.rows == Some(1)));
             let said = nodes.iter().find(|n| n.role == "Heading").and_then(|n| n.value.clone());
             assert_eq!(said.as_deref(), Some("14 of 39 running"), "{wide}: what agents read of the heading");
             let parts = crate::lint::drawn(&window, crate::review::drawn_parts);
@@ -1330,6 +1355,18 @@ mod tests {
             }
             window.close();
         }
+    }
+
+    #[test]
+    fn a_host_heading_keeps_both_ends_of_a_long_identifier() {
+        let _lint = crate::lint::Lint::new();
+        let host = "builder.example.internal-09";
+        let window = crate::open_window(crate::WindowOptions::new("Host", 300., 120.), move |_| Narrow { wide: 174., rows: vec![Row::heading("Host").identifier(host), Row::new("", "Status")] });
+        let nodes = read(&window);
+        assert!(nodes.iter().any(|n| n.role == "Heading" && n.value.as_deref() == Some(host)));
+        let ink = crate::lint::drawn(&window, crate::review::drawn_text);
+        assert!(ink.iter().any(|t| t.label.starts_with('b') && t.label.contains('…') && t.label.ends_with("09")), "{ink:?}");
+        window.close();
     }
 
     /// A sidebar of pages and a bare list of agents under it are one
@@ -1412,10 +1449,13 @@ mod tests {
         key(&window, "tab");
         key(&window, "down");
         assert_eq!(selects(&window), ["Activity"], "Tab stays with the pages while a page is chosen");
+        let focused = || read(&window).into_iter().filter(|n| n.role == "ListItem" && n.focused).filter_map(|n| n.name).collect::<Vec<_>>();
+        assert_eq!(focused(), ["Activity"]);
         // An agent is chosen, and the keyboard is taken away. Tab gives
         // it to the agents: ↓ moves the agent, and no page is chosen.
         point_at(&window, row(&read(&window), "builder").center(), true);
         assert_eq!(selects(&window), ["builder"]);
+        assert!(focused().is_empty());
         crate::lint::on(&window, |cx| cx.blur()).expect("the window answers");
         key(&window, "tab");
         key(&window, "down");

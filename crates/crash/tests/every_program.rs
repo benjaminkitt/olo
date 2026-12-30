@@ -53,10 +53,11 @@ const INIT_FIRST: [(&str, &str); 3] = [
     ),
     (
         "apps/armadad/src/main.rs",
-        r#"let mut first = std::env::args().skip(1);
-           if matches!(first.next().as_deref(), Some("agent-init" | "sandbox-init")) {
-               let rest: Vec<String> = first.collect();
-               std::process::exit(olo_armada_pty::init::main(&rest));
+        r#"let mut raw_args = std::env::args_os();
+           let argv0 = raw_args.next().unwrap_or_default();
+           let Some(args) = olo_armadad::cli::text_arguments(raw_args) else { return std::process::ExitCode::from(2) };
+           if matches!(args.first().map(String::as_str), Some("agent-init" | "sandbox-init")) {
+               std::process::exit(olo_armada_pty::init::main(&args[1..]));
            }"#,
     ),
     ("crates/session/src/main.rs", "let failed = unsafe { olo_system::fds::exec_failed() };"),
@@ -151,8 +152,22 @@ fn main_bodies(text: &str) -> impl Iterator<Item = impl Iterator<Item = &str>> {
                 ")" | "]" | "}" => depth = depth.saturating_sub(1),
                 "fn" if depth == 0 => {
                     let mut body = stream.clone();
-                    if body.by_ref().take(3).eq(["main", "(", ")"]) && body.find(|&t| matches!(t, "{" | ";")) == Some("{") {
-                        return Some(body);
+                    if body.clone().take(2).eq(["r", "#"]) {
+                        let _ = body.nth(1);
+                    }
+                    if !body.by_ref().take(3).eq(["main", "(", ")"]) {
+                        continue;
+                    }
+                    // An array length in the return type has its own semicolon.
+                    let mut nested = 0usize;
+                    for token in body.by_ref() {
+                        match token {
+                            "{" if nested == 0 => return Some(body),
+                            ";" if nested == 0 => break,
+                            "(" | "[" | "{" => nested += 1,
+                            ")" | "]" | "}" => nested = nested.saturating_sub(1),
+                            _ => {}
+                        }
                     }
                 }
                 _ => {}
@@ -221,7 +236,7 @@ fn comments_and_literals_cannot_stand_in_for_main() {
 fn each_cfg_variant_has_to_install_the_report() {
     for init in std::iter::once("").chain(INIT_FIRST.map(|(_, init)| init)) {
         let check = |first: &str, second: &str| {
-            let text = format!("#[cfg(unix)]\nfn main() {{ {first} }}\n#[cfg(not(unix))]\npub fn main() {{ {second} }}");
+            let text = format!("#[cfg(unix)]\nfn main() {{ {first} }}\n#[cfg(not(unix))]\npub fn r#main() {{ {second} }}");
             main_bodies(&text).map(|body| installs_first(body, init)).collect::<Vec<_>>()
         };
         let good = format!("{init} olo_crash::install();");
@@ -233,7 +248,7 @@ fn each_cfg_variant_has_to_install_the_report() {
 
 #[test]
 fn the_first_statement_can_share_a_line_with_the_brace() {
-    for header in ["fn main()", "pub fn main() -> std::process::ExitCode"] {
+    for header in ["fn main()", "pub fn main() -> std::process::ExitCode", "fn main() -> Result<(), [u8; 4]>"] {
         let check = |body: &str| installs_first(main_bodies(&format!("{header} {{ {body} }}")).next().unwrap(), "");
         assert!(check("olo_crash::install(); run();"));
         assert!(check("/* before */ olo_crash::install(); // first\n run();"));

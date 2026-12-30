@@ -9,6 +9,20 @@ fn names_in_the_same_folder_keep_their_spaces() {
 }
 
 #[test]
+fn quick_look_and_tracker_read_the_same_file_above_a_directory_link() {
+    let root = crate::test_dir::new("rex-link-parent-");
+    let folder = root.path();
+    std::fs::create_dir_all(folder.join("home/inbox")).unwrap();
+    std::os::unix::fs::symlink("home/inbox", folder.join("desk")).unwrap();
+    std::fs::write(folder.join("home/note"), b"from the linked folder").unwrap();
+    std::fs::write(folder.join("note"), b"unrelated sibling").unwrap();
+    let preview = preview::resolve("desk/../note", folder.to_str().unwrap(), None).unwrap();
+    assert_eq!(std::fs::read(&preview).unwrap(), b"from the linked folder");
+    let tracker = olo_kit_base::tracker::RexPath::new("dev-box", &preview);
+    assert_eq!(std::fs::read(&tracker.path).unwrap(), b"from the linked folder");
+}
+
+#[test]
 fn a_provider_is_not_a_shell_and_a_relay_is_not_local() {
     let b = BlockInfo { creator_name: "com.superlogical.fs".into(), ui: vec!["terminal".into()], ..Default::default() };
     assert!(!terminal(&b));
@@ -452,7 +466,7 @@ fn a_cross_host_drop_keeps_source_paths_private_and_stops_from_either_pane() {
                     }
                 };
                 let (result, _) = tokio::join!(target.drop_from(source.clone(), drag.unwrap(), (8, 1)), response);
-                let reason = if case == "invalid request" { "The pane requested an invalid set of files." } else { "Transfer cancelled." };
+                let reason = if case == "invalid request" { "The pane requested an invalid set of files." } else { "Transfer canceled." };
                 assert_eq!(result.unwrap_err(), reason);
                 assert!(left.try_recv().is_err() && right.try_recv().is_err());
                 assert!(source.job_id().is_none() && target.job_id().is_none());
@@ -509,7 +523,7 @@ fn an_internal_drag_needs_the_compositor_copy_and_the_same_live_panes() {
                     () = peer => unreachable!(),
                 };
                 match case {
-                    "cancelled" => assert_eq!(result.unwrap_err(), "Transfer cancelled."),
+                    "cancelled" => assert_eq!(result.unwrap_err(), "Transfer canceled."),
                     "expired" => assert_eq!(result.unwrap_err(), "This drag has expired. Drag the files again."),
                     "target changed" => assert_eq!(result.unwrap_err(), CHANGED),
                     _ => result.unwrap(),

@@ -144,7 +144,11 @@ fn link(proxy: olo_kit::Proxy) -> &'static Link {
                     s.busy = false;
                     s.error = r.err().map(|e| {
                         tracing::warn!("timedated: {e}");
-                        if systime::needs_auth(&e) { olo_kit::tr!("The {} wasn't changed: an administrator's password is needed.", what) } else { olo_kit::tr!("The {} couldn't be changed.", what) }
+                        if systime::needs_auth(&e) {
+                            olo_kit::tr!("The {} wasn’t changed: an administrator’s password is needed.", what)
+                        } else {
+                            olo_kit::tr!("The {} couldn’t be changed.", what)
+                        }
                     });
                     drop(s);
                     wake();
@@ -263,7 +267,7 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
             _ => clock(ui, &clock_settings, &now),
         }
         if status.is_none() {
-            ui.note("The clock service (systemd-timedated) isn't answering.");
+            ui.note("The clock service (systemd-timedated) isn’t answering.");
         } else if busy {
             ui.note("Changing…");
         } else if let Some(e) = &error {
@@ -701,14 +705,7 @@ mod tests {
     fn the_time_field_reads_its_own_clock_in_every_language() {
         // The catalog is process-wide. Exercise the actual field and its
         // parser together without switching the other panels' language.
-        const CHILD: &str = "OLO_TEST_PREFERENCES_CLOCK";
-        if std::env::var_os(CHILD).is_none() {
-            let output = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", "datetime::tests::the_time_field_reads_its_own_clock_in_every_language", "--nocapture"])
-                .env(CHILD, "1")
-                .output()
-                .unwrap();
-            assert!(output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"), "{output:?}");
+        if olo_kit::lint::own_program("datetime::tests::the_time_field_reads_its_own_clock_in_every_language").is_some() {
             return;
         }
         for language in &olo_kit::words::LANGUAGES {

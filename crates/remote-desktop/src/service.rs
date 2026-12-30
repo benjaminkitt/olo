@@ -32,6 +32,7 @@ use std::{
 
 use ironrdp_server::{PendingSession, RdpServer, ServerError, ServerEvent};
 use olo_greet::remote::{self as login, FromLogin, RemoteDevice, ToLogin};
+use olo_kit_base::restore::UpgradeMarker;
 use olo_protocol::remote_desktop::{self as rd, CantListen, CantStart, Connected, Connection, Device, Listening, Network, Present, Recent, Refusal, Settings, State, Status};
 use tokio::{
     io::{AsyncBufReadExt as _, BufReader},
@@ -57,7 +58,7 @@ const LOGIN_GUARD: Duration = Duration::from_secs(30);
 /// How long a device that passed the password waits for the one before
 /// it to give the computer back: past that it is turned away, since
 /// app_server takes one remote session at a time.
-const TAKEOVER_GUARD: Duration = Duration::from_secs(30);
+const TAKEOVER_GUARD: Duration = crate::display::GIVE_BACK_GUARD.saturating_add(LOGIN_GUARD);
 /// How long the session's task may take to give the computer back once
 /// the connection has ended: only a hang guard.
 const CLOSE_GUARD: Duration = Duration::from_secs(30);
@@ -336,6 +337,10 @@ pub struct World {
     /// The unit started and set to start with the computer (true), or set
     /// not to (false).
     pub unit: Box<dyn Fn(bool) -> Result<(), String> + Send + Sync>,
+    /// Update the program named by an already running unit.
+    pub refresh_unit: Box<dyn Fn() -> Result<(), String> + Send + Sync>,
+    /// Whether the process named in the state file belongs to the unit.
+    pub in_unit: Box<dyn Fn(i32) -> bool + Send + Sync>,
     /// How the unit stands now.
     pub unit_state: Box<dyn Fn() -> UnitRun + Send + Sync>,
     /// Where the lock screen tells of wrong passwords
@@ -386,9 +391,16 @@ impl World {
             nla: rd::nla_path(),
             enrolled: Box::new(|| login::enrolled(Path::new("/"), true)),
             unit: Box::new(|on| if on { start_unit() } else { olo_system::systemd::user_disable(rd::UNIT).map_err(|e| e.to_string()) }),
-            unit_state: Box::new(|| match olo_system::systemd::user_unit(rd::UNIT) {
-                Ok(u) if !u.loaded || u.active == "failed" || u.active == "inactive" => UnitRun::Stopped,
-                Ok(u) => UnitRun::Running(i32::try_from(u.pid).ok().filter(|&p| p > 0)),
+            refresh_unit: Box::new(|| {
+                if write_unit()? {
+                    olo_system::systemd::user_reload().map_err(|e| e.to_string())?;
+                }
+                Ok(())
+            }),
+            in_unit: Box::new(|pid| olo_system::systemd::user_unit_of(pid).as_deref() == Some(rd::UNIT)),
+            unit_state: Box::new(|| match olo_system::systemd::user_service_pid(rd::UNIT) {
+                Ok(None) => UnitRun::Stopped,
+                Ok(Some(pid)) => UnitRun::Running(i32::try_from(pid).ok().filter(|&p| p > 0)),
                 // (Can't be asked now: looked at again.)
                 Err(_) => UnitRun::Running(None),
             }),
@@ -532,20 +544,35 @@ fn show_notice(told: Told) {
 /// program) written, the unit set to start with the computer, and
 /// started.
 fn start_unit() -> Result<(), String> {
+    write_unit()?;
+    olo_system::systemd::user_enable(rd::UNIT).map_err(|e| e.to_string())
+}
+
+fn write_unit() -> Result<bool, String> {
     let exe = crate::program_file().map_err(|e| e.to_string())?;
-    // (A unit's file is text, so it can't name a program whose path isn't
-    // UTF-8. The path with its bytes replaced would name no program.)
-    let exe = exe.to_str().ok_or_else(|| format!("{}: a unit can't name a program whose path isn't UTF-8", exe.display()))?.replace('%', "%%").replace('"', "\\\"");
     let dir = olo_xdg::config_dir().parent().map(|c| c.join("systemd/user")).ok_or("no settings folder")?;
+    write_unit_in(&dir, &exe)
+}
+
+pub(super) fn write_unit_in(dir: &Path, exe: &Path) -> Result<bool, String> {
+    // systemd validates the executable after decoding unit file escapes.
+    // Refuse unsupported paths before replacing a working unit.
+    let exe = exe.to_str().ok_or("systemd needs a UTF-8 path to the Remote Desktop program")?;
+    if exe.bytes().any(|b| b.is_ascii_control() || matches!(b, b'\\' | b'\'' | b'"')) {
+        return Err("systemd cannot run Remote Desktop from a path containing a quote, backslash or ASCII control character".into());
+    }
+    // In the executable name, dollar signs are literal and percent
+    // signs introduce systemd specifiers.
+    let exe = exe.replace('%', "%%");
     let text = format!(
         "[Unit]\nDescription=Olo Remote Desktop, before sign-in\n\n[Service]\nExecStart=\"{exe}\" --before-sign-in\nExecStopPost=\"{exe}\" --restore-sound\nRestart=on-failure\n\n[Install]\nWantedBy=default.target\n"
     );
     let path = dir.join(rd::UNIT);
-    if std::fs::read_to_string(&path).ok().as_deref() != Some(text.as_str()) {
-        std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-        std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
+    if std::fs::read_to_string(&path).ok().as_deref() == Some(text.as_str()) {
+        return Ok(false);
     }
-    olo_system::systemd::user_enable(rd::UNIT).map_err(|e| e.to_string())
+    olo_xdg::replace_file(&path, text.as_bytes()).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(true)
 }
 
 /// What NLA checks, written for the unit: the person's alone (0600),
@@ -568,57 +595,6 @@ fn read_nla(path: &Path) -> Result<Zeroizing<String>, String> {
         return Err("the password for before sign-in is damaged".into());
     }
     Ok(credential)
-}
-
-/// Writes olo-session's marker at `path` (as `olo_kit_base::restore::mark_waiting`
-/// does; olo-session's `check_stale` reads it), which says that the
-/// service waits for its device before it becomes the new version. The
-/// file is made new, never written through a link: anything else at
-/// `path` is taken away first. Its folder must be one of this account's
-/// ([`markers_folder`]).
-fn write_upgrade_marker(path: &Path) -> std::io::Result<()> {
-    use std::os::unix::fs::OpenOptionsExt as _;
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-        if !markers_folder(dir) {
-            return Err(std::io::Error::other(format!("{} isn't a folder of this account's", dir.display())));
-        }
-    }
-    let make = || std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(path).map(drop);
-    match make() {
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-            if std::fs::symlink_metadata(path)?.is_file() {
-                return Ok(());
-            }
-            std::fs::remove_file(path)?;
-            make()
-        }
-        made => made,
-    }
-}
-
-/// Whether `dir`, where the markers go, is a folder of this account's
-/// itself, not a link to one elsewhere: the service makes and removes a
-/// marker only in such a folder, so it never writes or removes a file
-/// elsewhere through a link.
-fn markers_folder(dir: &Path) -> bool {
-    use std::os::unix::fs::MetadataExt as _;
-    // SAFETY: geteuid can't fail and has no preconditions.
-    let me = unsafe { libc::geteuid() };
-    std::fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir() && m.uid() == me)
-}
-
-/// Whether the marker at `path` is there: a file, in a folder of this
-/// account's.
-fn upgrade_marker_there(path: &Path) -> bool {
-    path.parent().is_some_and(markers_folder) && std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file())
-}
-
-/// Removes the marker at `path`, from a folder of this account's only.
-fn remove_upgrade_marker(path: &Path) {
-    if path.parent().is_some_and(markers_folder) {
-        let _ = std::fs::remove_file(path);
-    }
 }
 
 /// Whether a stop is among the wakes not yet heard. The rest don't
@@ -764,11 +740,46 @@ fn turned_away(recent: &Path, id: u64) {
     });
 }
 
-/// Change the connections of late, newest last, at most
-/// [`Recent::MOST`]. Connections that can't be read now are left as they
-/// are, and the change goes: written over, they would be lost.
+/// Only broken JSON needs a new file. A newer Olo may understand
+/// fields or values this one doesn't, so leave those files alone.
+fn recent_for_update(path: &Path) -> std::io::Result<Recent> {
+    use std::io::{Error, ErrorKind};
+    match std::fs::symlink_metadata(path) {
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Recent::default()),
+        Ok(m) if !m.is_file() => return Err(Error::other("expected a regular file")),
+        other => other?,
+    };
+    let bytes = std::fs::read(path)?;
+    let value = match serde_json::from_slice::<serde_json::Value>(&bytes) {
+        Ok(value) => value,
+        Err(e) if e.is_syntax() || e.is_eof() => {
+            // A hard link keeps the original bytes through the atomic
+            // replacement below, even if writing the new list fails.
+            for n in 0..100 {
+                let name = if n == 0 { "json.damaged".to_owned() } else { format!("json.damaged.{n}") };
+                let kept = path.with_extension(name);
+                match std::fs::hard_link(path, &kept) {
+                    Ok(()) => {
+                        eprintln!("olo-remote-desktop: kept damaged recent connections in {}", kept.display());
+                        return Ok(Recent::default());
+                    }
+                    Err(error) if error.kind() == ErrorKind::AlreadyExists => continue,
+                    Err(error) => return Err(error),
+                }
+            }
+            return Err(ErrorKind::AlreadyExists.into());
+        }
+        Err(e) => return Err(e.into()),
+    };
+    if value.as_object().is_some_and(|fields| fields.keys().any(|k| k != "connections")) {
+        return Err(Error::new(ErrorKind::InvalidData, "unknown recent connections format"));
+    }
+    serde_json::from_value(value).map_err(Into::into)
+}
+
+/// Change the connections of late, newest last, at most [`Recent::MOST`].
 fn record(path: &Path, change: impl FnOnce(&mut Recent)) {
-    let mut recent = match Recent::read_from(path) {
+    let mut recent = match recent_for_update(path) {
         Ok(recent) => recent,
         Err(e) => {
             eprintln!("olo-remote-desktop: recent connections can't be read, so nothing is added to them: {}: {e}", path.display());
@@ -834,6 +845,9 @@ pub struct Service {
     /// The settings couldn't be read at the start: off until they can,
     /// and nothing of before sign-in is undone meanwhile.
     settings_unread: bool,
+    /// A settings change can be reported while the file is unreadable.
+    /// Keep the current settings until a retry reads the replacement.
+    settings_retry: Option<(tokio::time::Instant, u32)>,
     wifi: Vec<(String, String)>,
     present: BTreeMap<Network, Vec<IpAddr>>,
     listeners: HashMap<SocketAddr, Listener>,
@@ -891,7 +905,7 @@ pub struct Service {
     upgrade: bool,
     /// While olo-session is told that the upgrade waits for the device
     /// connected (`World::upgrade_waits`).
-    upgrade_waits: bool,
+    upgrade_waits: Option<UpgradeMarker>,
     /// The marker couldn't be written when last tried (the error is said
     /// once). It is tried again at each wake, and [`MARK_AGAIN`] after a
     /// try that failed: whether that try is due, and how many there have
@@ -912,19 +926,20 @@ impl Service {
         // (A marker left under this pid: by the old version, which became
         // this one without removing it, or by a process that had the pid
         // before. The service starts with no device to wait for.)
-        remove_upgrade_marker(&world.upgrade_waits);
+        UpgradeMarker::clear_old(&world.upgrade_waits);
         let (done_tx, mut done) = mpsc::unbounded_channel();
         let (accepted_tx, mut accepted) = mpsc::channel(ACCEPTED);
         let (settings, settings_unread) = match Settings::read_from(&world.settings) {
             Ok(settings) => (settings, false),
             Err(e) => {
-                eprintln!("olo-remote-desktop: {}: {e}; read again at the next change", world.settings.display());
+                eprintln!("olo-remote-desktop: {}: {e}; trying again", world.settings.display());
                 (Settings::default(), true)
             }
         };
         let mut s = Service {
             settings,
             settings_unread,
+            settings_retry: None,
             wifi: Vec::new(),
             present: BTreeMap::new(),
             listeners: HashMap::new(),
@@ -957,7 +972,7 @@ impl Service {
             unit_rechecks: 0,
             quit: false,
             upgrade: false,
-            upgrade_waits: false,
+            upgrade_waits: None,
             upgrade_unmarked: false,
             mark_again: false,
             mark_tries: 0,
@@ -968,6 +983,9 @@ impl Service {
         s.lock_wrong = rd::wrong_at_lock_since(&s.world.lock_wrong, 0).1;
         s.seen = rd::seen_at(&s.world.seen);
         s.apply().await;
+        if s.settings_unread {
+            s.retry_settings(0);
+        }
         // (The person signed in, or the service started again in their
         // session.)
         if s.world.mode == Mode::Session {
@@ -988,10 +1006,16 @@ impl Service {
             // after the upgrade and cut the device off. The unit writes it
             // too: started from the desktop, it has the session's display
             // in its environment, and olo-session finds it.)
-            if s.upgrade && !s.upgrade_waits {
+            if s.upgrade && s.upgrade_waits.is_none() {
                 s.mark_upgrade_waits();
             }
+            let retry = s.settings_retry;
             tokio::select! {
+                tries = async move {
+                    let Some((at, tries)) = retry else { return std::future::pending().await };
+                    tokio::time::sleep_until(at).await;
+                    tries
+                } => s.read_settings(tries).await,
                 w = wake.recv() => match w {
                     Some(Wake::Stop) | None => break Exit::Stopped,
                     Some(w) => s.woken(w).await,
@@ -1023,23 +1047,21 @@ impl Service {
             let _ = std::fs::remove_file(&s.world.state);
         }
         // (The process may go on as the new version, under the same pid.)
-        if s.upgrade_waits {
-            remove_upgrade_marker(&s.world.upgrade_waits);
-        }
+        drop(s.upgrade_waits.take());
         // (A stop heard while the service ended comes first too.)
         if exit == Exit::Upgrade && stop_waits(&mut wake) { Exit::Stopped } else { exit }
     }
 
     /// Tells olo-session that the upgrade waits for the device connected
-    /// ([`write_upgrade_marker`]), or says why it can't, once.
+    /// ([`UpgradeMarker`]), or says why it can't, once.
     fn mark_upgrade_waits(&mut self) {
         let path = &self.world.upgrade_waits;
-        match write_upgrade_marker(path) {
-            Ok(()) => {
+        match UpgradeMarker::publish(path) {
+            Ok(marker) => {
                 if self.upgrade_unmarked {
                     eprintln!("olo-remote-desktop: {}: written now", path.display());
                 }
-                (self.upgrade_waits, self.upgrade_unmarked) = (true, false);
+                (self.upgrade_waits, self.upgrade_unmarked) = (Some(marker), false);
             }
             Err(e) => {
                 if !self.upgrade_unmarked {
@@ -1070,31 +1092,38 @@ impl Service {
         self.current.is_none() && self.at_password == 0
     }
 
+    fn retry_settings(&mut self, tried: u32) {
+        // Use the same short backoff as a busy port. A fresh file
+        // notification always gets an immediate read.
+        self.settings_retry = (tried < PORT_TRIES).then(|| (tokio::time::Instant::now() + PORT_AGAIN * (1 << tried), tried + 1));
+    }
+
+    async fn read_settings(&mut self, tried: u32) {
+        match Settings::read_from(&self.world.settings) {
+            Ok(settings) => {
+                self.settings = settings;
+                self.settings_unread = false;
+                self.settings_retry = None;
+            }
+            Err(e) => {
+                eprintln!("olo-remote-desktop: {}: {e}; the settings in force stay", self.world.settings.display());
+                self.retry_settings(tried);
+                return;
+            }
+        }
+        self.unit_failed = false;
+        if !self.settings.enabled && self.world.mode == Mode::Session {
+            self.keys = None;
+        }
+        if let Some(c) = &self.current {
+            c.session.follow(self.settings.sound, self.settings.clipboard);
+        }
+        self.apply().await;
+    }
+
     async fn woken(&mut self, w: Wake) {
         match w {
-            Wake::Settings => {
-                match Settings::read_from(&self.world.settings) {
-                    Ok(settings) => {
-                        self.settings = settings;
-                        self.settings_unread = false;
-                    }
-                    // (What is in force stays: an error that passes turns
-                    // nothing off. Read again at the next change.)
-                    Err(e) => {
-                        eprintln!("olo-remote-desktop: {}: {e}; the settings in force stay", self.world.settings.display());
-                        return;
-                    }
-                }
-                self.unit_failed = false;
-                if !self.settings.enabled && self.world.mode == Mode::Session {
-                    self.keys = None;
-                }
-                // (Sound and the clipboard follow their boxes at once.)
-                if let Some(c) = &self.current {
-                    c.session.follow(self.settings.sound, self.settings.clipboard);
-                }
-                self.apply().await;
-            }
+            Wake::Settings => self.read_settings(0).await,
             // (Unlocked: the keys can be read now, a new password too.)
             Wake::Keyring => {
                 if self.keys.is_none() || self.password_pending {
@@ -1133,9 +1162,9 @@ impl Service {
                 // (olo-session's next SIGURG looks at the marker again: one
                 // that has gone since it was written, or been replaced, is
                 // written again, with tries of its own.)
-                if self.upgrade_waits && !upgrade_marker_there(&self.world.upgrade_waits) {
+                if self.upgrade_waits.as_ref().is_some_and(|m| !m.visible(&self.world.upgrade_waits)) {
                     eprintln!("olo-remote-desktop: {}: no longer there; writing it again", self.world.upgrade_waits.display());
-                    (self.upgrade_waits, self.mark_tries) = (false, 0);
+                    (self.upgrade_waits, self.mark_tries) = (None, 0);
                 }
             }
             Wake::Stop => {}
@@ -1162,7 +1191,14 @@ impl Service {
     /// file written, the unit started), or when it serves already (this
     /// copy started again meanwhile); otherwise it goes on serving.
     async fn stand_by(&mut self) -> bool {
-        if self.before_sign_in() && !self.unit_failed {
+        let wanted = self.before_sign_in() && !self.unit_failed;
+        // A unit can still be finishing its last connection after Off.
+        // It owns the status and its files until it exits.
+        if !wanted && !self.published && !self.standing_by && (self.world.nla.exists() || self.world.state.exists()) && self.unit_still_running().await {
+            self.step_aside().await;
+            return true;
+        }
+        if wanted {
             // (Its device first: the unit takes over once it has gone.)
             if self.current.is_some() {
                 return false;
@@ -1170,10 +1206,16 @@ impl Service {
             if !self.standing_by {
                 // The unit serves already: this copy started again (an
                 // upgrade, a new session) while it did, so it stands by
-                // without touching the unit or its state, and writes the
+                // without restarting the unit or changing its state, and writes the
                 // unit's password again once it can read the keyring.
                 if !self.published && self.follow_unit() {
                     self.step_aside().await;
+                    // An upgrade can move the executable. The next start
+                    // of the unit must use the new path.
+                    let world = Arc::clone(&self.world);
+                    if let Err(e) = tokio::task::spawn_blocking(move || (world.refresh_unit)()).await.map_err(|e| e.to_string()).and_then(|r| r) {
+                        eprintln!("olo-remote-desktop: cannot update the unit for before sign-in: {e}");
+                    }
                     self.password_pending = true;
                     self.renew_nla().await;
                     return true;
@@ -1217,7 +1259,7 @@ impl Service {
         }
         if self.standing_by {
             // (The unit keeps its device until it goes, then ends.)
-            if self.follow_unit() {
+            if self.following_unit() || (self.unit_recheck && self.world.nla.exists()) {
                 return true;
             }
             self.standing_by = false;
@@ -1266,7 +1308,7 @@ impl Service {
         // (A process that has ended can linger a moment before it is
         // reaped, still there to `kill(pid, 0)`.)
         // SAFETY: signal 0 only asks whether the process is there.
-        if pid <= 0 || self.unit_ended == Some(pid) || unsafe { libc::kill(pid, 0) } != 0 {
+        if pid <= 0 || self.unit_ended == Some(pid) || unsafe { libc::kill(pid, 0) } != 0 || !(self.world.in_unit)(pid) {
             return false;
         }
         // (The tests' unit is a task of this process: nothing to follow.)
@@ -1315,12 +1357,22 @@ impl Service {
     /// or names no process for, is looked at again soon, for a minute at
     /// most; one stopped for good leaves this copy to serve.
     async fn unit_check(&mut self) {
-        if !self.standing_by {
+        if !self.standing_by || self.unit_still_running().await {
             return;
         }
+        if self.before_sign_in() {
+            eprintln!("olo-remote-desktop: the service for before sign-in stopped: this copy answers until the settings change");
+            self.unit_failed = true;
+        }
+        self.apply().await;
+    }
+
+    /// A queued start can own the password file before the first PID
+    /// appears in state.json. Ask the manager and follow it as it starts.
+    async fn unit_still_running(&mut self) -> bool {
         if self.follow_unit() {
             self.unit_rechecks = 0;
-            return;
+            return true;
         }
         let world = Arc::clone(&self.world);
         let run = tokio::task::spawn_blocking(move || (world.unit_state)()).await.unwrap_or(UnitRun::Running(None));
@@ -1328,6 +1380,7 @@ impl Service {
             UnitRun::Running(Some(pid)) if self.unit_ended != Some(pid) => {
                 self.unit_rechecks = 0;
                 self.follow(pid);
+                true
             }
             UnitRun::Running(_) if self.unit_rechecks < UNIT_RECHECKS => {
                 if !self.unit_recheck {
@@ -1339,14 +1392,12 @@ impl Service {
                         let _ = done.send(Done::UnitCheck);
                     });
                 }
+                true
             }
             UnitRun::Running(_) | UnitRun::Stopped => {
+                self.unit_recheck = false;
                 self.unit_rechecks = 0;
-                if self.before_sign_in() {
-                    eprintln!("olo-remote-desktop: the service for before sign-in stopped: this copy answers until the settings change");
-                    self.unit_failed = true;
-                }
-                self.apply().await;
+                false
             }
         }
     }
@@ -1464,6 +1515,7 @@ impl Service {
         {
             self.settings = settings;
             self.settings_unread = false;
+            self.settings_retry = None;
         }
         match self.world.mode {
             Mode::Session => {
@@ -1696,15 +1748,14 @@ impl Service {
 
     /// Connection `id`'s row says when it ended (once).
     fn end_row(&mut self, id: u64, did_not_sign_in: bool) {
-        if self.open_rows.remove(&id).is_none() {
-            return;
-        }
+        let Some(session) = self.open_rows.remove(&id) else { return };
+        let turned_away = session.enter_failed.load(SeqCst);
         let at = now();
         self.record(|r| {
             if let Some(e) = r.connections.iter_mut().rev().find(|e| e.id == id && e.refused.is_none()) {
                 e.ended.get_or_insert(at);
-                // (A device turned away is marked already.)
-                e.did_not_sign_in |= did_not_sign_in;
+                e.turned_away |= turned_away;
+                e.did_not_sign_in |= did_not_sign_in || turned_away;
             }
         });
     }

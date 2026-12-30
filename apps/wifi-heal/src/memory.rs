@@ -345,19 +345,10 @@ pub fn watch(tx: mpsc::Sender<Ev>) {
 mod tests {
     use super::*;
 
-    struct Scratch(std::path::PathBuf);
-    impl Scratch {
-        fn new(tag: &str) -> Self {
-            let p = std::path::PathBuf::from(format!("/var/tmp/olo-wifi-heal-test-{}-{tag}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&p);
-            std::fs::create_dir_all(p.join("sys/vm")).unwrap();
-            Self(p)
-        }
-    }
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
+    fn proc_tree(tag: &str) -> tempfile::TempDir {
+        let scratch = crate::test_dir::new(&format!("olo-wifi-heal-{tag}-"));
+        std::fs::create_dir_all(scratch.path().join("sys/vm")).unwrap();
+        scratch
     }
 
     /// Real `/proc/buddyinfo` captured right before `btintel_pcie` failed with
@@ -387,20 +378,21 @@ Node 0, zone   Normal 1230859 940119 445590 158188  49308  21088  13285   8552  
     /// bails out immediately on non-ENOMEM without touching `/proc/sys/vm/*`.
     #[test]
     fn bind_reclaim_escalates_only_on_oom_and_stops_when_recovered() {
-        let s = Scratch::new("reclaim");
+        let scratch = proc_tree("reclaim");
+        let root = scratch.path();
 
         // Non-ENOMEM fails immediately with zero VM writes.
         let mut synced = false;
-        let err = bind_with_reclaim_in(&s.0, || synced = true, || Err(io::Error::from_raw_os_error(libc::ENODEV))).unwrap_err();
+        let err = bind_with_reclaim_in(root, || synced = true, || Err(io::Error::from_raw_os_error(libc::ENODEV))).unwrap_err();
         assert_eq!(err.raw_os_error(), Some(libc::ENODEV));
         assert!(!synced);
-        assert!(!s.0.join("sys/vm/compact_memory").exists());
-        assert!(!s.0.join("sys/vm/drop_caches").exists());
+        assert!(!root.join("sys/vm/compact_memory").exists());
+        assert!(!root.join("sys/vm/drop_caches").exists());
 
         // ENOMEM recovered at step 2 (slab reclaim + compaction): never calls sync() or drop_caches=3.
         let mut tries = 0usize;
         let level = bind_with_reclaim_in(
-            &s.0,
+            root,
             || synced = true,
             || {
                 tries += 1;
@@ -410,13 +402,13 @@ Node 0, zone   Normal 1230859 940119 445590 158188  49308  21088  13285   8552  
         .unwrap();
         assert_eq!(level, ReclaimLevel::SlabAndCompacted);
         assert!(!synced);
-        assert_eq!(std::fs::read_to_string(s.0.join("sys/vm/drop_caches")).unwrap(), "2\n");
-        assert_eq!(std::fs::read_to_string(s.0.join("sys/vm/compact_memory")).unwrap(), "1\n");
+        assert_eq!(std::fs::read_to_string(root.join("sys/vm/drop_caches")).unwrap(), "2\n");
+        assert_eq!(std::fs::read_to_string(root.join("sys/vm/compact_memory")).unwrap(), "1\n");
 
         // ENOMEM needing step 3 (last resort): calls sync(), drops caches=3, compacts, succeeds.
         let mut tries = 0usize;
         let level = bind_with_reclaim_in(
-            &s.0,
+            root,
             || synced = true,
             || {
                 tries += 1;
@@ -426,7 +418,7 @@ Node 0, zone   Normal 1230859 940119 445590 158188  49308  21088  13285   8552  
         .unwrap();
         assert_eq!(level, ReclaimLevel::CachesAndCompacted);
         assert!(synced);
-        assert_eq!(std::fs::read_to_string(s.0.join("sys/vm/drop_caches")).unwrap(), "3\n");
+        assert_eq!(std::fs::read_to_string(root.join("sys/vm/drop_caches")).unwrap(), "3\n");
     }
 
     /// Proactive compactor skips healthy memory, never writes `drop_caches=3`,
@@ -434,37 +426,38 @@ Node 0, zone   Normal 1230859 940119 445590 158188  49308  21088  13285   8552  
     /// and obeys cooldowns.
     #[test]
     fn proactive_compactor_respects_thresholds_and_cooldowns() {
-        let s = Scratch::new("proactive");
+        let scratch = proc_tree("proactive");
+        let root = scratch.path();
         let write_buddy = |n: u64| {
-            std::fs::write(s.0.join("buddyinfo"), format!("Node 0, zone Normal 0 0 0 0 0 0 0 0 0 100 {n}\n")).unwrap();
+            std::fs::write(root.join("buddyinfo"), format!("Node 0, zone Normal 0 0 0 0 0 0 0 0 0 100 {n}\n")).unwrap();
         };
         let mut c = Compactor::default();
         let t0 = Instant::now();
 
         // Healthy (>= 4 blocks): no action.
         write_buddy(12);
-        assert_eq!(c.check_and_compact_in(&s.0, 10, t0), None);
-        assert!(!s.0.join("sys/vm/compact_memory").exists());
+        assert_eq!(c.check_and_compact_in(root, 10, t0), None);
+        assert!(!root.join("sys/vm/compact_memory").exists());
 
         // Low but non-zero (2 blocks): pure compaction only, never drops slab.
         write_buddy(2);
-        let run = c.check_and_compact_in(&s.0, 10, t0).expect("compacted");
+        let run = c.check_and_compact_in(root, 10, t0).expect("compacted");
         assert_eq!(run.level, ReclaimLevel::Compacted);
-        assert!(!s.0.join("sys/vm/drop_caches").exists());
+        assert!(!root.join("sys/vm/drop_caches").exists());
 
         // Within 30-min cooldown: skipped even at 0 blocks.
         write_buddy(0);
-        assert_eq!(c.check_and_compact_in(&s.0, 10, t0 + Duration::from_secs(60)), None);
+        assert_eq!(c.check_and_compact_in(root, 10, t0 + Duration::from_secs(60)), None);
 
         // Past 30-min cooldown and still 0 after pure compaction: reclaims slab (2, never 3).
-        let run = c.check_and_compact_in(&s.0, 10, t0 + COMPACT_COOLDOWN).expect("slab+compact");
+        let run = c.check_and_compact_in(root, 10, t0 + COMPACT_COOLDOWN).expect("slab+compact");
         assert_eq!(run.level, ReclaimLevel::SlabAndCompacted);
-        assert_eq!(std::fs::read_to_string(s.0.join("sys/vm/drop_caches")).unwrap(), "2\n");
+        assert_eq!(std::fs::read_to_string(root.join("sys/vm/drop_caches")).unwrap(), "2\n");
 
         // Next 30 min later (still within 2-hour slab cooldown): compacts only, no slab drop.
-        let _ = std::fs::remove_file(s.0.join("sys/vm/drop_caches"));
-        let run = c.check_and_compact_in(&s.0, 10, t0 + COMPACT_COOLDOWN * 2).expect("compact only");
+        let _ = std::fs::remove_file(root.join("sys/vm/drop_caches"));
+        let run = c.check_and_compact_in(root, 10, t0 + COMPACT_COOLDOWN * 2).expect("compact only");
         assert_eq!(run.level, ReclaimLevel::Compacted);
-        assert!(!s.0.join("sys/vm/drop_caches").exists());
+        assert!(!root.join("sys/vm/drop_caches").exists());
     }
 }

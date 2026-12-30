@@ -51,8 +51,8 @@ mod tests {
 
     #[test]
     fn a_card_is_usable_unless_it_failed_or_its_driver_is_going() {
-        let sys = std::env::temp_dir().join(format!("olo-video-nvidia-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&sys);
+        let scratch = crate::test_dir::new("olo-video-nvidia-");
+        let sys = scratch.path().join("sys");
         let w = |p: &str, c: &str| {
             let path = sys.join(p);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -81,6 +81,5 @@ mod tests {
         assert!(usable_in(&sys).is_err_and(|e| e.contains("unloaded")));
         w("module/nvidia_uvm/initstate", "live\n");
         assert_eq!(usable_in(&sys), Ok(()));
-        let _ = std::fs::remove_dir_all(&sys);
     }
 }

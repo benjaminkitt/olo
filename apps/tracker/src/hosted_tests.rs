@@ -17,6 +17,571 @@ struct Host {
     opened: Option<String>,
 }
 
+fn private_rex() -> Option<std::os::unix::net::UnixListener> {
+    let mut scratch = None;
+    if lint::own_program_with(std::thread::current().name().unwrap(), |child| {
+        let home = scratch.insert(test_dir::with_limit("rex-folder-", 100)).path();
+        child.env_clear().env("HOME", home).env("XDG_RUNTIME_DIR", home).env("OLO_REX_FILES_SOCKET", home.join("files")).current_dir(home);
+    })
+    .is_some()
+    {
+        return None;
+    }
+    let socket = std::env::current_dir().unwrap().join("files");
+    assert_eq!(olo_kit_base::tracker::rex_files_socket(), socket);
+    olo_folder_view::set_holder(holder::Tracker { hosted: false });
+    olo_folder_view::remote::set(fs::RemoteScheme::Rex, holder::Rex);
+    Some(std::os::unix::net::UnixListener::bind(&socket).unwrap())
+}
+
+fn pending(listener: &std::os::unix::net::UnixListener, ms: i32) -> bool {
+    use std::os::fd::AsRawFd;
+    let mut poll = libc::pollfd { fd: listener.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+    // SAFETY: one live listener, one writable poll record.
+    let n = unsafe { libc::poll(&mut poll, 1, ms) };
+    assert!(n >= 0);
+    n > 0
+}
+
+fn answer(listener: &std::os::unix::net::UnixListener, reply: serde_json::Value) -> serde_json::Value {
+    use std::io::{BufRead, BufReader, Write};
+    let (mut stream, _) = listener.accept().unwrap();
+    stream.set_read_timeout(Some(std::time::Duration::from_secs(10))).unwrap();
+    let mut line = String::new();
+    BufReader::new(&stream).read_line(&mut line).unwrap();
+    let request = serde_json::from_str(&line).unwrap();
+    writeln!(stream, "{reply}").unwrap();
+    request
+}
+
+#[test]
+fn an_armada_reveal_never_asks_the_rex_host_with_the_same_name() {
+    use serde_json::json;
+    let Some(listener) = private_rex() else { return };
+    let _lint = lint::Lint::new();
+    let address = "armada://Build/~/Report%20A";
+    let read = std::thread::spawn(move || {
+        let path = fs::rex_path(Path::new(address)).unwrap();
+        let in_folder = olo_folder_view::remote::stat(&path).err().expect("the folder view has no Armada host");
+        let armada = Shows::of([found(Path::new(address), false)]);
+        let rex = found(Path::new("rex://Build/~/Report%20B"), false);
+        (armada, rex, in_folder)
+    });
+    let mut requests = Vec::new();
+    for _ in 0..3 {
+        assert!(pending(&listener, 10000), "waiting for the Rex request");
+        let req = answer(&listener, json!({"ok":true,"exists":true,"entry":{"name":"Report B","size":8}}));
+        requests.push((req["op"].clone(), req["host"].clone(), req["path"].clone()));
+        if req["path"] == "~/Report B" {
+            break;
+        }
+    }
+    let (shows, rex, in_folder) = read.join().unwrap();
+    assert_eq!(requests, [(json!("stat"), json!("Build"), json!("~/Report B"))]);
+    assert_eq!(rex, Found::File { folder: "rex://Build/~".into(), file: "rex://Build/~/Report%20B".into() });
+    assert!(shows.folders.is_empty());
+    let mut hub = Hub::new(Default::default(), None, Notifier::new(olo_kit::proxy(), "Tracker", APP_ID));
+    let asked = hub.reveals.ask();
+    let chain = hub.revealing.entry(asked).or_default().alerts.clone();
+    hub.show(asked, shows, true);
+    let (done, wait) = std::sync::mpsc::channel();
+    chain.when_idle(move || done.send(()).unwrap());
+    wait.recv_timeout(lint::DRAWN_GUARD).expect("the Armada address alert");
+    let alerts = chain.alerts();
+    assert_eq!(alerts.len(), 1);
+    lint::settle(&alerts[0]);
+    let words = lint::nodes(&alerts[0]).into_iter().filter_map(|n| n.name.map(|s| s.to_string())).collect::<Vec<_>>().join(" ");
+    assert!(words.contains("Olo Agent Armada") && !words.contains("Rex") && words.contains(&in_folder), "{words}");
+    alerts[0].close();
+}
+
+#[test]
+fn a_rex_reveal_explains_hidden_files_and_selects_the_visible_ones() {
+    use serde_json::json;
+    let Some(listener) = private_rex() else { return };
+    let _lint = lint::Lint::new();
+    let mut hub = Hub::new(Default::default(), None, Notifier::new(olo_kit::proxy(), "Tracker", APP_ID));
+    for (dir, show) in [("/docs", false), ("/src", true)] {
+        shared().hidden.store(show, Ordering::Relaxed);
+        let at = |name| fs::RexPath::new("Build", &format!("{dir}/{name}")).to_path_buf();
+        let paths = [at(".notes"), at("Report")];
+        let files = paths.clone();
+        let read = std::thread::spawn(move || Shows::of(files.iter().map(|path| found(path, false))));
+        for name in [".notes", "Report"] {
+            assert!(pending(&listener, 10000));
+            let request = answer(&listener, json!({"ok":true, "exists":true, "entry":{"name":name, "size":8}}));
+            assert_eq!(request["path"], format!("{dir}/{name}"));
+        }
+        let asked = hub.reveals.ask();
+        let chain = hub.revealing.entry(asked).or_default().alerts.clone();
+        hub.show(asked, read.join().unwrap(), true);
+        let mut entries = vec![json!({"name":"Report", "size":8})];
+        if show {
+            entries.push(json!({"name":".notes", "size":8}));
+        }
+        assert!(pending(&listener, 10000));
+        let request = answer(&listener, json!({"ok":true, "entries":entries}));
+        assert_eq!(request["hidden"], show);
+        let window = hub.folder(hub.windows.last().unwrap().id).unwrap();
+        lint::until_drawn(window, "the visible file", |view, _| !view.loading && !view.selected_paths().is_empty());
+        let selected = lint::drawn(window, |cx| cx.update_main_view(|view: &mut FolderWin, _| view.selected_paths()).unwrap());
+        assert!(selected.contains(&paths[1]));
+        assert_eq!(selected.contains(&paths[0]), show);
+        let (done, wait) = std::sync::mpsc::channel();
+        chain.when_idle(move || done.send(()).unwrap());
+        wait.recv_timeout(lint::DRAWN_GUARD).expect("the reveal alerts opened");
+        let alerts = chain.alerts();
+        assert_eq!(alerts.len(), usize::from(!show));
+        for alert in alerts {
+            let text = lint::nodes(&alert).into_iter().filter_map(|node| node.name.map(|s| s.to_string())).collect::<Vec<_>>().join(" ");
+            assert!(text.contains(".notes") && text.contains("Show Hidden Files"), "{text}");
+            alert.close();
+        }
+        window.close();
+    }
+}
+
+#[test]
+fn a_rex_reveal_keeps_the_source_through_the_listing_and_saves_the_normal_name() {
+    use serde_json::json;
+    let Some(listener) = private_rex() else { return };
+    let _lint = lint::Lint::new();
+    let mut hub = Hub::new(Default::default(), None, Notifier::new(olo_kit::proxy(), "Tracker", APP_ID));
+    let host = format!("id:reveal:{:064x}:id:Build", 1);
+    let item = fs::RexPath::new(&host, "/docs/Report 2.txt").to_path_buf();
+    let entry = json!({"name":"Report 2.txt","size":8});
+    let read = std::thread::spawn(move || found(&item, false));
+    assert!(pending(&listener, 10000));
+    let request = answer(&listener, json!({"ok":true, "host":host, "exists":true, "entry":entry}));
+    assert_eq!(request["host"], host);
+    let asked = hub.reveals.ask();
+    hub.show(asked, Shows::of([read.join().unwrap()]), true);
+    assert!(pending(&listener, 10000));
+    let later = json!({"name":"Later", "size":10});
+    let other = json!({"name":"Other", "size":11});
+    let request = answer(&listener, json!({"ok":true, "host":"id:Build", "entries":[entry, later, other]}));
+    assert_eq!(request["host"], host);
+    assert_eq!(request["path"], "/docs");
+    let shown = hub.windows.last().unwrap();
+    let window = hub.folder(shown.id).unwrap();
+    lint::until_drawn(window, "the original host’s folder", |view, _| !view.loading);
+    let (path, selected) = lint::drawn(window, |cx| cx.update_main_view(|view: &mut FolderWin, _| (view.location(), view.selected_paths())).unwrap());
+    let dir = fs::RexPath::new("id:Build", "/docs");
+    assert_eq!(path, dir.to_path_buf());
+    assert_eq!(selected, [dir.join("Report 2.txt").to_path_buf()]);
+    assert_eq!(shown.path, Some(dir.to_path_buf()));
+    let (id, window) = (shown.id, window.clone());
+
+    // The same folder is already open, with old rows under both
+    // requested names. Only the first connection answers this listing.
+    let read = |stamp: u64, name: &str| {
+        let host = format!("id:reveal:{stamp:064x}:id:Build");
+        let item = fs::RexPath::new(&host, "/docs").join(name).to_path_buf();
+        let stat = std::thread::spawn(move || found(&item, false));
+        assert!(pending(&listener, 10000));
+        let request = answer(&listener, json!({"ok":true, "host":host, "exists":true, "entry":{"name":name}}));
+        assert_eq!(request["host"], host);
+        stat.join().unwrap()
+    };
+    let asked = hub.reveals.ask();
+    let chain = hub.revealing.entry(asked).or_default().alerts.clone();
+    hub.show(asked, Shows::of([read(2, "Later"), read(3, "Other")]), true);
+    assert_eq!(hub.windows.len(), 1);
+    assert_eq!(hub.windows[0].id, id);
+    assert!(pending(&listener, 10000), "a cached folder still needs the guarded listing");
+    let waiting = lint::drawn(&window, |cx| cx.update_main_view(|view: &mut FolderWin, _| view.selected_paths()).unwrap());
+    assert_eq!(waiting, selected, "the cached rows changed before the connection was checked");
+    let request = answer(&listener, json!({"ok":true, "host":"id:Build", "entries":[later, other]}));
+    assert_eq!(request["host"], format!("id:reveal:{:064x}:id:Build", 2));
+    lint::until_drawn(&window, "the guarded relisting", |view, _| !view.loading);
+    let files = lint::drawn(&window, |cx| cx.update_main_view(|view: &mut FolderWin, _| view.selected_paths()).unwrap());
+    assert_eq!(files, [dir.join("Later").to_path_buf()]);
+    let (done, wait) = std::sync::mpsc::channel();
+    chain.when_idle(move || done.send(()).unwrap());
+    wait.recv_timeout(lint::DRAWN_GUARD).expect("the changed host was reported");
+    let alerts = chain.alerts();
+    assert_eq!(alerts.len(), 1);
+    alerts[0].close();
+    window.close();
+}
+
+#[test]
+fn a_rex_listing_keeps_the_real_replacement_character_and_counts_unreadable_names() {
+    use serde_json::json;
+    let Some(listener) = private_rex() else { return };
+    let _lint = lint::Lint::new();
+    let real = json!({"name":"note\u{fffd}.txt", "size":13, "lstat_dev":1, "lstat_ino":10});
+    let alias = json!({"name":"note\u{fffd}.txt", "size":5, "lstat_dev":1, "lstat_ino":11});
+    let plain = json!({"name":"plain.txt", "size":4});
+    for old in [true, false] {
+        let window = olo_kit::open_window(WindowOptions::new("Docs", 720., 480.), |cx| FolderWin::new(1, fs::RexPath::new("Build", "/docs").to_path_buf(), ViewMode::List, false, cx));
+        let reply = if old { json!({"ok":true, "entries":[alias, real, plain]}) } else { json!({"ok":true, "omitted_names":1, "entries":[real, plain]}) };
+        assert!(pending(&listener, 10000));
+        assert_eq!(answer(&listener, reply)["op"], "list");
+        let until = std::time::Instant::now() + lint::DRAWN_GUARD;
+        let mut rows = loop {
+            if pending(&listener, 10) {
+                let check = answer(&listener, json!({"ok":true,"exists":true,"entry":real}));
+                assert!(old && check["op"] == "stat", "{check}");
+                assert_eq!(check["path"], "/docs/note\u{fffd}.txt");
+            }
+            if let Some(rows) =
+                lint::drawn(&window, |cx| cx.update_main_view(|view: &mut FolderWin, _| (!view.loading).then(|| view.entries.iter().map(|e| (e.name.clone(), e.size)).collect::<Vec<_>>())).unwrap())
+            {
+                break rows;
+            }
+            assert!(std::time::Instant::now() < until, "waiting for the remote folder");
+        };
+        rows.sort();
+        assert_eq!(rows, [("note\u{fffd}.txt".to_owned(), 13), ("plain.txt".to_owned(), 4)]);
+        assert!(lint::nodes(&window).iter().any(|node| node.name.as_ref().is_some_and(|s| s.contains("1 file couldn’t be read."))));
+        window.close();
+    }
+}
+
+#[test]
+fn the_root_tilde_entry_cannot_open_home_but_a_tilde_inside_home_is_a_file() {
+    use serde_json::json;
+    let Some(listener) = private_rex() else { return };
+    for (path, resolved) in [("~", "/home/kim"), ("/", "/")] {
+        let listing = std::thread::spawn(move || rex::list(&fs::RexPath::new("Build", path), true));
+        assert!(pending(&listener, 10000));
+        let reply = json!({"ok":true, "resolved":resolved, "entries":[{"name":"~"}, {"name":"..foo"}]});
+        let request = answer(&listener, reply);
+        assert_eq!(request["path"], path);
+        let result = listing.join().unwrap().unwrap();
+        let paths: Vec<_> = result.entries.iter().map(|e| e.path.to_str().unwrap()).collect();
+        if path == "/" {
+            assert_eq!(paths, ["rex://Build/..foo"]);
+            assert_eq!(result.omitted_names, 1);
+        } else {
+            assert_eq!(paths, ["rex://Build/home/kim/~", "rex://Build/home/kim/..foo"]);
+            assert_eq!(result.omitted_names, 0);
+        }
+    }
+}
+
+#[test]
+fn a_broken_rex_link_shows_its_status_and_checks_the_host_again_on_open() {
+    use serde_json::json;
+    let Some(listener) = private_rex() else { return };
+    let listing = std::thread::spawn(|| fs::list(std::path::Path::new("rex://Build/docs"), false));
+    let broken = json!({"name": "lost.txt", "is_link": true, "mode": 0o120777, "size": 12, "broken": true, "link_target": "/other/report.txt"});
+    let old = json!({"name": "old.txt", "is_link": true, "mode": 0o120777, "size": 9});
+    let good = json!({"name": "back.txt", "is_link": true, "mode": 0o100644, "size": 40});
+    assert!(pending(&listener, 10000));
+    let request = answer(&listener, json!({"ok": true, "entries": [broken, old, good]}));
+    assert_eq!(request["op"], "list");
+    let entries = listing.join().unwrap().unwrap();
+    assert_eq!(entries.len(), 3);
+    for entry in &entries[..2] {
+        assert_eq!(entry.kind_text(), "Broken Link");
+        assert_eq!(entry.size_text(), "—");
+    }
+    assert!(!entries[2].broken);
+
+    for (mut entry, current) in entries.into_iter().zip([broken, old, good]) {
+        // A target can disappear or return after the folder was listed.
+        entry.broken = !entry.broken;
+        let path = entry.path.clone();
+        let read = std::thread::spawn(move || fs::reachable(vec![entry]));
+        assert!(pending(&listener, 10000), "checking {path:?}");
+        let request = answer(&listener, json!({"ok": true, "exists": true, "entry": current}));
+        assert_eq!(request["op"], "stat");
+        assert_eq!(request["host"], "Build");
+        let (fine, unopened) = read.join().unwrap();
+        if path.ends_with("back.txt") {
+            assert_eq!(fine.len(), 1);
+            assert!(!fine[0].broken && unopened.is_empty());
+        } else {
+            assert!(fine.is_empty());
+            let alert = fs::cannot_open_text(&unopened).unwrap();
+            assert!(alert.contains(path.to_str().unwrap()), "{alert}");
+            if path.ends_with("lost.txt") {
+                assert!(alert.contains("rex://Build/other") && alert.contains("report.txt"), "{alert}");
+            } else {
+                assert!(alert.contains("can’t be reached"), "{alert}");
+            }
+        }
+    }
+}
+
+#[test]
+fn opening_a_directory_link_after_its_target_is_gone_keeps_the_original_folder() {
+    if !in_private_home() {
+        return;
+    }
+    let _lint = lint::Lint::new();
+    olo_folder_view::set_holder(holder::Tracker { hosted: false });
+    let target = fs::home().join("Project");
+    std::fs::create_dir(&target).unwrap();
+    std::os::unix::fs::symlink(&target, fs::home().join("Shortcut")).unwrap();
+    let window = olo_kit::open_window(WindowOptions::new("Home", 720., 480.), |cx| FolderWin::new(1, fs::home(), ViewMode::List, false, cx));
+    lint::until_drawn(&window, "the directory link", |view, _| view.entries.iter().any(|e| e.is_link && e.is_dir));
+    std::fs::remove_dir(&target).unwrap();
+    let folder = lint::drawn(&window, |cx| {
+        cx.update_main_view(|view: &mut FolderWin, cx| {
+            let item = view.entries.iter().find(|e| e.is_link).unwrap().clone();
+            view.open(&item, cx);
+            view.location()
+        })
+        .unwrap()
+    });
+    assert_eq!(folder, fs::home());
+    let until = std::time::Instant::now() + lint::DRAWN_GUARD;
+    loop {
+        let alerts = olo_kit::ask_windows_with(until.saturating_duration_since(std::time::Instant::now()), |cx, to| {
+            cx.flush_then(move |cx| {
+                let tree = olo_kit::agent::tree(cx);
+                if tree.nodes.iter().any(|node| node.name.as_ref().is_some_and(|s| s.contains("can’t be opened"))) {
+                    let _ = to.send(());
+                    cx.close_window();
+                }
+            });
+        });
+        if !alerts.is_empty() {
+            break;
+        }
+        assert!(std::time::Instant::now() < until, "the missing target had no warning");
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    window.close();
+}
+
+#[test]
+fn the_rex_browser_keeps_hosts_with_the_same_label_distinct() {
+    use serde_json::json;
+    let Some(listener) = private_rex() else { return };
+    let listing = std::thread::spawn(|| fs::list(std::path::Path::new("rex://"), false));
+    assert!(pending(&listener, 10000), "waiting for the host list");
+    let hosts = json!([
+        {"label": "Build", "authority": "id:Prod", "state": "connected"},
+        {"label": "Build", "authority": "id:prod", "state": "connected"},
+        {"label": "Local", "authority": "id:far", "state": "connected"},
+        {"label": "local", "authority": "id:other", "state": "connected"},
+        {"label": "Old server", "state": "connected"}
+    ]);
+    assert_eq!(answer(&listener, json!({"ok": true, "hosts": hosts}))["op"], "hosts");
+    let entries = listing.join().unwrap().unwrap();
+    assert_eq!(entries.len(), 5);
+    let (opened, next) = std::sync::mpsc::channel();
+    let ended = lint::program_that_ends(move |app| {
+        let mut hub = Hub::new(Default::default(), None, Notifier::new(olo_kit::proxy(), "Tracker", APP_ID));
+        olo_kit::message_handler(app, move |message, _| {
+            let before = hub.windows.len();
+            hub.message(message);
+            if let Some(Shown { win: Win::Folder(window), .. }) = hub.windows.get(before) {
+                opened.send(window.clone()).unwrap();
+            }
+        });
+    });
+    let mut windows = Vec::new();
+    for (label, authority) in [("Build", "id:Prod"), ("Build", "id:prod"), ("Local", "id:far"), ("local", "id:other"), ("Old server", "Old server")] {
+        let row = entries.iter().find(|e| e.path == fs::RexPath::new(authority, "/").to_path_buf()).unwrap_or_else(|| panic!("missing host {authority}"));
+        assert!(row.label().contains(label) && row.label().contains(authority), "{}", row.label());
+        // Tracker resolves a supplied path and opens a browser row by different routes.
+        let path = row.path.clone();
+        let resolved = std::thread::spawn(move || found(&path, false));
+        assert!(pending(&listener, 10000), "waiting for stat on {authority}");
+        let stat = answer(&listener, json!({"ok":true, "host":authority, "exists":true, "entry":{"is_dir":true}}));
+        assert_eq!(stat["op"], "stat");
+        assert_eq!(stat["host"], authority);
+        assert_eq!(stat["path"], "/");
+        assert!(matches!(resolved.join().unwrap(), Found::Folder(dir) if dir == row.path));
+
+        // Keep earlier windows open. Reusing a same-named host's window would skip the listing.
+        assert!(row.is_dir && fs::is_remote(&row.path));
+        fs::open(row);
+        let window = next.recv_timeout(lint::DRAWN_GUARD).expect("a separate window for the chosen host");
+        assert!(pending(&listener, 10000), "waiting for list on {authority}");
+        let list = answer(&listener, json!({"ok":true, "host":authority, "entries":[{"name":"Project","is_dir":true}]}));
+        assert_eq!(list["op"], "list");
+        assert_eq!(list["host"], authority);
+        assert_eq!(list["path"], "/");
+        lint::until_drawn(&window, "the selected host's folder", |view, _| !view.loading && !view.entries.is_empty());
+        let (folder, child) = lint::drawn(&window, |cx| cx.update_main_view(|view: &mut FolderWin, _| (view.location(), view.entries[0].path.clone())).unwrap());
+        assert_eq!(folder, row.path);
+        assert_eq!(child, fs::RexPath::new(authority, "/Project").to_path_buf());
+        windows.push(window);
+    }
+    for window in windows {
+        window.close();
+    }
+    ended.recv_timeout(lint::DRAWN_GUARD).expect("Tracker closed");
+}
+
+#[test]
+fn dragging_between_distinct_rex_hosts_offers_a_copy() {
+    use olo_folder_view::items;
+    use olo_kit::{DragAction, DropOffer};
+    let from = fs::RexPath::new("id:Prod", "/src/Notes 1.txt").to_path_buf();
+    let drag = items::offered(std::slice::from_ref(&from), false);
+    let list = drag.types.iter().find(|(kind, _)| kind == "text/uri-list").unwrap();
+    assert_eq!(olo_kit_base::files::uri_list_paths(std::str::from_utf8(&list.1).unwrap()), [from]);
+    let offer = DropOffer { from_us: true, copy: drag.copy, move_: drag.move_, types: drag.types.into_iter().map(|(mime, _)| mime).collect(), ..Default::default() };
+    let action = |to: &str| items::take_drop(&offer, std::path::Path::new(to)).unwrap().action;
+    assert_eq!(action("rex://id:Prod/docs"), DragAction::Move);
+    assert_eq!(action("rex://id:prod/docs"), DragAction::Copy);
+    assert_eq!(action("armada://id:Prod/~/docs"), DragAction::Copy);
+}
+
+#[test]
+fn an_unpromised_armada_copy_never_uses_rex_for_either_end() {
+    use std::{
+        sync::mpsc,
+        time::{Duration, Instant},
+    };
+    let Some(listener) = private_rex() else { return };
+    let here = std::env::current_dir().unwrap();
+    let local = here.join("Notes");
+    std::fs::write(&local, "old").unwrap();
+    let to = here.join("Drop");
+    std::fs::create_dir(&to).unwrap();
+    let file = PathBuf::from("armada://Build/~/Notes");
+    let folder = PathBuf::from("armada://Build/~/docs");
+    let mut sent = Vec::new();
+    let mut results = Vec::new();
+    for (src, dst) in [(vec![file.clone()], to.clone()), (vec![local.clone()], folder.clone()), (vec![PathBuf::from("rex://Build/~/Notes")], folder), (vec![local.clone(), file], to.clone())] {
+        let (send, done) = mpsc::channel();
+        let _job = ops::start(1, ops::Kind::Copy, src, Some(dst), vec![], move |o| send.send(o).unwrap());
+        let until = Instant::now() + Duration::from_secs(10);
+        let result = loop {
+            if let Ok(out) = done.try_recv() {
+                break out;
+            }
+            assert!(Instant::now() < until, "waiting for the refused copy");
+            if pending(&listener, 10) {
+                let request = answer(&listener, serde_json::json!({"ok":false,"error":"not a Rex path"}));
+                sent.push(request["op"].clone());
+            }
+        };
+        results.push(result);
+    }
+    assert!(sent.is_empty(), "Tracker sent these requests for Armada addresses to Rex: {sent:?}");
+    for result in results {
+        assert!(result.error.as_deref().is_some_and(|s| s.contains("Olo Agent Armada")), "{:?}", result.error);
+        assert!(result.created.is_empty() && result.moved.is_empty());
+    }
+    assert_eq!(std::fs::read(&local).unwrap(), b"old");
+    assert!(std::fs::read_dir(&to).unwrap().next().is_none(), "part of a refused drop was copied");
+}
+
+#[test]
+fn a_move_between_distinct_rex_hosts_never_renames_on_the_source() {
+    use std::{
+        sync::mpsc,
+        time::{Duration, Instant},
+    };
+    let Some(listener) = private_rex() else { return };
+    for kind in [ops::Kind::Move, ops::Kind::Copy] {
+        let from = fs::RexPath::new("id:Prod", "/src/Notes.txt").to_path_buf();
+        let to = fs::RexPath::new("id:prod", "/docs").to_path_buf();
+        let (send, done) = mpsc::channel();
+        let _job = ops::start(1, kind, vec![from], Some(to), vec![], move |o| send.send(o).unwrap());
+        // The source has disappeared. A local operation on the first host
+        // would put the file in the wrong place if it returned.
+        let until = Instant::now() + Duration::from_secs(10);
+        let mut asked = Vec::new();
+        let result = loop {
+            if let Ok(result) = done.try_recv() {
+                break result;
+            }
+            assert!(Instant::now() < until, "waiting for {kind:?}");
+            if pending(&listener, 10) {
+                let request = answer(&listener, serde_json::json!({"ok": true, "exists": false}));
+                asked.push(request["op"].as_str().unwrap().to_owned());
+            }
+        };
+        assert!(asked.iter().any(|op| op == "stat") && !asked.iter().any(|op| op == "rename" || op == "copy_remote"), "{asked:?}");
+        assert!(result.error.is_some() && result.moved.is_empty() && result.created.is_empty());
+    }
+}
+
+#[test]
+fn open_with_offers_the_local_copy_of_a_rex_file() {
+    use std::{
+        io::{BufRead, BufReader, Write},
+        time::{Duration, Instant},
+    };
+
+    let Some(listener) = private_rex() else { return };
+    listener.set_nonblocking(true).unwrap();
+    let _lint = lint::Lint::new();
+    let local = std::env::current_dir().unwrap().join("Cached copy.txt");
+    std::fs::write(&local, "Notes").unwrap();
+    let mut entry = fs::entry(&local).unwrap();
+    entry.path = fs::RexPath::new("dev", "/Reports/Notes.txt").to_path_buf();
+    entry.name = "Notes.txt".to_owned();
+    open_with(olo_kit::open_with::OTHER, &[entry]);
+
+    // The chooser names the file it would hand to the selected app.
+    // Give the copy a different name so the two paths are distinguishable.
+    let until = Instant::now() + lint::DRAWN_GUARD;
+    loop {
+        match listener.accept() {
+            Ok((mut stream, _)) => {
+                stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+                let mut line = String::new();
+                BufReader::new(&stream).read_line(&mut line).unwrap();
+                let request: serde_json::Value = serde_json::from_str(&line).unwrap();
+                assert_eq!(request["op"], "read_to_cache");
+                assert_eq!(request["path"], "/Reports/Notes.txt");
+                writeln!(stream, "{}", serde_json::json!({"ok": true, "local": local})).unwrap();
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+            Err(e) => panic!("the private Rex socket: {e}"),
+        }
+        let names = olo_kit::ask_windows_with(until.saturating_duration_since(Instant::now()), |cx, to| {
+            cx.flush_then(move |cx| {
+                if let Some(name) = olo_kit::agent::tree(cx).nodes.into_iter().find(|n| n.role == "CheckBox").and_then(|n| n.name) {
+                    let _ = to.send(name);
+                    cx.close_window();
+                }
+            });
+        });
+        if let Some(name) = names.first() {
+            assert!(name.contains("Cached copy.txt"), "the chooser offered {name:?}");
+            break;
+        }
+        assert!(Instant::now() < until, "Open With did not show its choice");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+#[test]
+fn restoring_remote_columns_lists_one_folder_at_a_time_and_keeps_the_selection() {
+    use std::{
+        io::{BufRead, BufReader, Write},
+        time::Duration,
+    };
+    let Some(listener) = private_rex() else { return };
+    let _lint = lint::Lint::new();
+    let at = |path| fs::RexPath::new("dev", path).to_path_buf();
+    let final_dir = at("/src/lib/tests");
+    let selected = at("/src/lib/tests/input.txt");
+    let folder = final_dir.clone();
+    let file = selected.clone();
+    let window = olo_kit::open_window(WindowOptions::new("Files", 820., 420.), move |cx| {
+        let mut view = FolderWin::new(1, at("/src"), ViewMode::Columns, false, cx);
+        view.restore_columns(Some(&folder), &[file]);
+        view
+    });
+    for (path, name, is_dir) in [("/src", "lib", true), ("/src/lib", "tests", true), ("/src/lib/tests", "input.txt", false)] {
+        assert!(pending(&listener, 10000), "waiting for {path}");
+        let (mut stream, _) = listener.accept().unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        let mut line = String::new();
+        BufReader::new(&stream).read_line(&mut line).unwrap();
+        let request: serde_json::Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(request["op"], "list");
+        assert_eq!(request["path"], path);
+        assert!(!pending(&listener, 50), "another request arrived before {path} was listed");
+        writeln!(stream, "{}", serde_json::json!({"ok": true, "entries": [{"name": name, "is_dir": is_dir}]})).unwrap();
+    }
+    lint::until_drawn(&window, "the file in the last column", move |v, _| v.location() == final_dir && v.selected_paths() == std::slice::from_ref(&selected));
+    window.close();
+}
+
 impl View for Host {
     type Message = ();
 
@@ -25,12 +590,11 @@ impl View for Host {
     }
 }
 
-#[test]
-fn a_hosted_folder_has_tracker_menus_and_keeps_paths_out_of_script_events() {
+fn in_private_home() -> bool {
     // The folder starts at Home. Run this test alone with its own Home,
     // settings and sockets, without changing other tests' environment.
     let mut folder = None;
-    if lint::own_program_with(std::thread::current().name().unwrap(), |child| {
+    lint::own_program_with(std::thread::current().name().unwrap(), |child| {
         let scratch = folder.insert(test_dir::new("folder-pane-"));
         let home = scratch.path().join("Home");
         std::fs::create_dir(&home).unwrap();
@@ -46,8 +610,67 @@ fn a_hosted_folder_has_tracker_menus_and_keeps_paths_out_of_script_events() {
             .env("XDG_DATA_HOME", scratch.path().join("data"))
             .env("OLO_POOL_PORT", "0");
     })
-    .is_some()
-    {
+    .is_none()
+}
+
+type Release = std::sync::mpsc::Sender<()>;
+static READING: std::sync::OnceLock<std::sync::mpsc::Sender<Release>> = std::sync::OnceLock::new();
+
+/// Hold a local lookup until the hub answers another message.
+pub(super) fn before_open() {
+    if let Some(reading) = READING.get() {
+        let (release, held) = std::sync::mpsc::channel();
+        reading.send(release).unwrap();
+        held.recv_timeout(std::time::Duration::from_secs(30)).expect("the test released the disk");
+    }
+}
+
+#[test]
+fn a_slow_local_open_keeps_the_tracker_hub_responsive() {
+    if !in_private_home() {
+        return;
+    }
+    use std::{sync::mpsc, time::Duration};
+    struct Ping;
+    let (reading, held) = mpsc::channel();
+    READING.set(reading).unwrap();
+    let (answer, heard) = mpsc::channel();
+    let (opened, folder) = mpsc::channel();
+    let ended = lint::program_that_ends(move |app| {
+        olo_folder_view::set_holder(holder::Tracker { hosted: false });
+        let mut hub = Hub::new(Default::default(), None, Notifier::new(olo_kit::proxy(), "Tracker", APP_ID));
+        let mut opened = Some(opened);
+        olo_kit::message_handler(app, move |message, _| {
+            if message.is::<Ping>() {
+                let _ = answer.send(());
+                return;
+            }
+            hub.message(message);
+            if let Some(Shown { win: Win::Folder(window), .. }) = hub.windows.first()
+                && let Some(send) = opened.take()
+            {
+                let _ = send.send(window.clone());
+            }
+        });
+    });
+    let check = || {
+        let release = held.recv_timeout(Duration::from_secs(10)).expect("the disk lookup started");
+        olo_kit::proxy().send(Ping);
+        let reply = heard.recv_timeout(Duration::from_secs(5));
+        release.send(()).unwrap();
+        reply.expect("the hub stopped answering until the disk replied");
+    };
+    olo_kit::proxy().send(Launch::new(vec![fs::home().join("missing").into_os_string().into_string().unwrap()], None));
+    check();
+    to_hub(FolderAsk::Open { path: fs::home(), from: None });
+    check();
+    folder.recv_timeout(Duration::from_secs(10)).expect("the requested folder opened").close();
+    ended.recv_timeout(Duration::from_secs(10)).expect("Tracker closed");
+}
+
+#[test]
+fn a_hosted_folder_has_tracker_menus_and_keeps_paths_out_of_script_events() {
+    if !in_private_home() {
         return;
     }
 

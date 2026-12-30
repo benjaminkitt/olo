@@ -959,7 +959,7 @@ impl Hub {
                     }
                 }
             }
-            HubEvent::Cancel(turn) if turn == self.turn && !self.broker().is_some_and(|b| b.ready.is_none()) => self.finish(Err("The update was cancelled.".into())),
+            HubEvent::Cancel(turn) if turn == self.turn && !self.broker().is_some_and(|b| b.ready.is_none()) => self.finish(Err("The update was canceled.".into())),
             _ => {}
         }
         if let Some(choice) = &mut self.decision

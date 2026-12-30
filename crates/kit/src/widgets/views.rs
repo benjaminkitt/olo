@@ -18,6 +18,7 @@ pub struct StringView {
     mono: bool,
     color: Option<Hsla>,
     height: f32,
+    rise: f32,
     wrap: bool,
     cut: bool,
     cut_words: bool,
@@ -49,6 +50,7 @@ impl StringView {
             mono: false,
             color: None,
             height: m::CONTROL_HEIGHT,
+            rise: 0.0,
             wrap: false,
             cut: false,
             cut_words: false,
@@ -172,6 +174,12 @@ impl StringView {
         self
     }
 
+    /// Lift the first line into the margin above an alert's title.
+    pub(super) fn raised(mut self, points: f32) -> Self {
+        self.rise = points;
+        self
+    }
+
     /// Secondary text (status, hints), in the disabled text's colour.
     pub fn dim(mut self, on: bool) -> Self {
         self.dim = on;
@@ -234,6 +242,14 @@ impl StringView {
 
 impl IntoElement for StringView {
     fn into_element(self) -> Element {
+        let rise = self.rise;
+        let words = self.words();
+        if rise == 0.0 { words } else { words.mt(px(-rise)) }
+    }
+}
+
+impl StringView {
+    fn words(self) -> Element {
         let weight = if self.bold { FontWeight::BOLD } else { FontWeight::NORMAL };
         let (mono, font) = (self.mono, self.font());
         if self.wrap
@@ -317,7 +333,7 @@ impl IntoElement for StringView {
             .h(px(self.height));
         }
         let whole = style::text_width(self.text.clone(), size, font.clone());
-        let w = f32::from(whole).ceil();
+        let w = style::rounded_label_width(f32::from(whole));
         let (text, dim, color, height, beside, line) = (self.text, self.dim, self.color, self.height, self.beside, self.line);
         let key = style::key((&text, dim, style::ink_key(color), size.to_bits(), self.bold, mono, beside.map(f32::to_bits), line.map(f32::to_bits), &found));
         canvas(move |g, b| {
@@ -342,7 +358,7 @@ impl IntoElement for StringView {
 }
 
 /// Where `text` breaks into lines `width` wide at `size`: each line's bytes.
-pub(super) fn paragraph_rows(text: &str, size: f32, font: &olo_interface::Font, width: f32) -> Vec<std::ops::Range<usize>> {
+pub(crate) fn paragraph_rows(text: &str, size: f32, font: &olo_interface::Font, width: f32) -> Vec<std::ops::Range<usize>> {
     let mut wrapper = olo_interface::text_system().line_wrapper(font.clone(), px(size));
     let mut rows = Vec::new();
     let mut start = 0;
@@ -635,10 +651,11 @@ impl IntoElement for Tag {
         canvas(move |g, b| {
             let p = theme::palette();
             let (paint, ink) = match fill {
-                Some(f) => (style::c(f), style::ink_on(f)),
-                None => (style::c(olo_theme::mix(p.document_background, p.document_text, 0.13)), style::c(olo_theme::mix(p.document_background, p.document_text, 0.62))),
+                Some(f) => (f, p.ink_on(f)),
+                None => (olo_theme::mix(p.document_background, p.document_text, 0.13), olo_theme::mix(p.document_background, p.document_text, 0.62)),
             };
-            let r = style::tag(g, b.left(), b.top() + px(middle), &text, style::DETAIL_SIZE, font.clone(), paint, ink);
+            let ink = olo_theme::readable(ink, paint, 4.5);
+            let r = style::tag(g, b.left(), b.top() + px(middle), &text, style::DETAIL_SIZE, font.clone(), style::c(paint), style::c(ink));
             g.agent(agent::Node::label(text.clone(), r));
         })
         .paint_key(key)

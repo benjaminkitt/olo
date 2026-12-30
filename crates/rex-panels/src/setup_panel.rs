@@ -55,7 +55,7 @@ pub fn render_add_host_panel(
     let form = if let Some(mode) = mode {
         let modes: Vec<SharedString> = olo_rex_client::ServerMode::ALL.iter().map(|m| olo_kit::words::tr(m.name()).into()).collect();
         let chosen = olo_rex_client::ServerMode::ALL.iter().position(|m| *m == mode).unwrap_or(0);
-        let says = if over_ssh { mode.says() } else { "Only a host reached over SSH (ssh://you@host) is set up from here." };
+        let says = if over_ssh { mode.says() } else { olo_kit::words::en("Only a host reached over SSH (ssh://you@host) is set up from here.") };
         form
             // (What the menu's choice means, close under it: its own.)
             .child(
@@ -111,6 +111,27 @@ pub enum SetupAsk {
     Key(usize),
 }
 
+/// A service reply as the window shows it. Keep paths and diagnostic details
+/// as received. Only change the fixed words of an untranslated English reply.
+fn setup_reason(text: &str) -> String {
+    let shown = olo_kit::words::of_said(text);
+    if shown != text || !text.contains('\'') {
+        return shown;
+    }
+    if matches!(
+        text,
+        "This sets Rex up on Linux. That machine runs something else: see Rex's documentation for it."
+            | "The login server needs systemd, which doesn't run that machine. Rex's documentation says how to set it up with OpenRC."
+            | "The shared server needs systemd, which doesn't run that machine. Rex's documentation says how to set it up with OpenRC."
+    ) {
+        return text.replace('\'', "’");
+    }
+    if let Some(value) = text.strip_prefix("This sets Rex up on Linux. That machine runs ").and_then(|rest| rest.strip_suffix(": see Rex's documentation for it.")) {
+        return format!("This sets Rex up on Linux. That machine runs {value}: see Rex’s documentation for it.");
+    }
+    shown
+}
+
 /// The Add Host window while a host is set up: looked at, what it needs
 /// put to the person, root signed in, the steps carried out with what
 /// they write, or why it didn't go. Waiting and working have one
@@ -119,7 +140,13 @@ pub enum SetupAsk {
 /// the words and the bar and nothing else; what needs the person (a key
 /// to choose, something that didn't go) is an alert, its icon beside it.
 /// (`phase`: where a busy bar's block is.)
-pub fn render_setup_panel(setup: &crate::setup::Setup, phase: f32, on_do: impl Fn(&SetupDo, &mut WindowCx) + 'static, on_key: impl Fn(&usize, &mut WindowCx) + 'static) -> Element {
+pub fn render_setup_panel(
+    setup: &crate::setup::Setup,
+    phase: f32,
+    steps_scroll: &olo_kit::ScrollHandle,
+    on_do: impl Fn(&SetupDo, &mut WindowCx) + 'static,
+    on_key: impl Fn(&usize, &mut WindowCx) + 'static,
+) -> Element {
     use crate::setup::Stage;
     use olo_kit::widgets::{AlertFrame, StatusBar, alert_title};
     let p = theme::palette();
@@ -162,7 +189,7 @@ pub fn render_setup_panel(setup: &crate::setup::Setup, phase: f32, on_do: impl F
             buttons().child(button("Cancel", SetupDo::Back)),
         ),
         Stage::Working { steps, at, said, stopping } => {
-            let title = steps.get(*at).map(|s| olo_kit::words::of(s.title.clone()).to_string()).unwrap_or_default();
+            let title = steps.get(*at).map(|s| olo_kit::words::of_said(&s.title)).unwrap_or_default();
             // (A sliver for the step under way: the bar is never dead.)
             let bar = StatusBar::new((*at as f32 + 0.15) / steps.len().max(1) as f32).label(title).trailing(olo_kit::tr!("{} of {}", at + 1, steps.len()));
             let under = if *stopping { StringView::new("Stopping after this step…") } else { StringView::new(if said.is_empty() { " ".to_owned() } else { said.clone() }).mono(true) };
@@ -179,7 +206,8 @@ pub fn render_setup_panel(setup: &crate::setup::Setup, phase: f32, on_do: impl F
             // them (root's first, as they are carried out), each group
             // under its heading, set apart from the one before.
             let number = f32::from(style::text_width(format!("{}.", steps.len()), style::PLAIN_SIZE, style::ui_font(olo_kit::FontWeight::NORMAL))).ceil() + m::TIGHT;
-            let room = command_room(width - number);
+            let scroll = olo_kit::widgets::ScrollView::new(steps_scroll).grows().border(false).auto_hide(true).vertical_bar_gap(m::TIGHT);
+            let room = command_room(width - number - scroll.vertical_bar_space());
             let mut list = div().flex().flex_col().w_full();
             for (n, step) in steps.iter().enumerate() {
                 if n == 0 || steps[n - 1].root != step.root {
@@ -225,9 +253,11 @@ pub fn render_setup_panel(setup: &crate::setup::Setup, phase: f32, on_do: impl F
                     None if step.root && setup.root_by == olo_rex_client::provision::RootBy::Sudo => command_lines(&olo_rex_client::provision::by_sudo(&step.shown()), room),
                     None => command_lines(&step.shown(), room),
                 };
-                let mut said = div().flex_1().min_w_0().flex().flex_col().gap(px(m::TIGHT - 2.0)).child(body(olo_kit::words::of(step.title.clone()).to_string()));
-                if !step.what.is_empty() {
-                    said = said.child(small(olo_kit::words::of(step.what.clone()).to_string()));
+                let mut said = div().flex_1().min_w_0().flex().flex_col().gap(px(m::TIGHT - 2.0)).child(body(olo_kit::words::of_said(&step.title)));
+                if let Some(file) = step.adds_to() {
+                    said = said.child(small(olo_kit::tr!("Only accounts in {} can sign in. Rex keeps any existing default account.", file)));
+                } else if !step.what.is_empty() {
+                    said = said.child(small(olo_kit::words::of_said(&step.what)));
                 }
                 // (What to be afraid of, in the warning's colour and no
                 // other words in it, before what is run.)
@@ -237,12 +267,12 @@ pub fn render_setup_panel(setup: &crate::setup::Setup, phase: f32, on_do: impl F
                 said = said.child(well(mono_lines(shown)));
                 list = list.child(div().flex().flex_row().items_start().w_full().child(div().w(px(number)).flex_shrink_0().child(body(format!("{}.", n + 1)))).child(said));
             }
-            let go = if *ends_sessions { "Stop Server and Set Up" } else { "Set Up" };
+            let go = if *ends_sessions { olo_kit::words::en("Stop Server and Set Up") } else { "Set Up" };
             // (The window's title 2 points over its groups' headings, so the
             // eye starts at the top: Opus's look, "Heading sizes are flat".)
             let title = StringView::new(heading).bold(true).size(style::PLAIN_SIZE + 2.0).wrap(true);
             let foot = buttons().child(button("Back", SetupDo::Back).default(*ends_sessions)).child(button(go, SetupDo::Go).default(!*ends_sessions));
-            col().child(title).child(list.pt(px(m::SPACING))).child(foot)
+            col().max_h(px(olo_kit::screen_room())).child(title).child(scroll.child(list.pt(px(m::SPACING)))).child(foot.flex_shrink_0())
         }
         // What needs the person: an alert.
         Stage::RootKey { keys, .. } if keys.is_empty() => AlertFrame::new("key")
@@ -265,7 +295,7 @@ pub fn render_setup_panel(setup: &crate::setup::Setup, phase: f32, on_do: impl F
             )
             .into_element(),
         Stage::RootKey { keys, chosen, .. } => AlertFrame::new("key")
-            .child(alert_title(olo_kit::tr!("{} didn’t accept your keys for root", setup.host())))
+            .child(alert_title(olo_kit::tr!("Root on {} didn’t accept your keys", setup.host())))
             .child(gap(m::TIGHT))
             // (The fact first, then what follows from it, and the way
             // to act on it: both looks.)
@@ -298,9 +328,9 @@ pub fn render_setup_panel(setup: &crate::setup::Setup, phase: f32, on_do: impl F
         }
         // (What the host is, said, with the one way on: back.)
         Stage::Cant { what, why } => AlertFrame::new("info")
-            .child(alert_title(what.clone()))
+            .child(alert_title(olo_kit::words::of_said(what)))
             .child(gap(m::TIGHT))
-            .child(body(why.clone()))
+            .child(body(setup_reason(why)))
             .child(gap(m::SPACING))
             .child(buttons().child(button("Back", SetupDo::Back).default(true)))
             .into_element(),

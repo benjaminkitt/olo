@@ -196,8 +196,10 @@ fn saved_forward_can_outlive_its_session_only_when_kept() {
     }
 }
 
+mod agent_forward;
 mod alert_focus;
 mod program_panels;
+mod remote_reveal;
 
 #[test]
 fn companion_streams_follow_the_socket_chosen_for_this_control_connection() {
@@ -781,12 +783,15 @@ fn agent_reforward_stops_after_changed_or_revoked_host_key() {
     let host = "ssh.example:22".to_owned();
     let errors = [
         RexError::SshHostUnknown(host.clone()),
+        RexError::SshAgentIdentityChanged(host.clone()),
         RexError::SshHostChanged { host: host.clone(), line: 1, path: "known_hosts".into() },
         RexError::SshHostRevoked { host, line: 2, path: "known_hosts".into() },
         RexError::Timeout,
     ];
     let outcomes = errors.each_ref().map(|error| (agent_reforward_permanent(error, true), agent_reforward_permanent(error, false)));
-    assert_eq!(outcomes, [(true, false), (true, true), (true, true), (false, false)]);
+    assert_eq!(outcomes, [(true, false), (true, false), (true, true), (true, true), (false, false)]);
+    assert!(routes::needs_attention(&errors[1]));
+    assert!(!attach_again(&errors[1]));
 }
 
 /// Minimal RFC 3174 SHA-1 for in-process RFC 6455 WebSocket handshakes in
@@ -894,6 +899,31 @@ impl RexHub {
     }
 
     // Capture the FIFO entries before a transport or a server encoder sees them.
+    pub(crate) fn test_tab_creation(&self, host: &str) -> impl FnMut(Option<&str>) {
+        let (send, mut queue) = tokio::sync::mpsc::unbounded_channel();
+        self.state.lock().unwrap().hosts.get_mut(host).unwrap().window_tx = Some(send);
+        move |id| {
+            let HostWindowOp::CreateWindow { on_created, .. } = queue.try_recv().expect("the New Tab request") else { panic!("expected New Tab") };
+            if let Some(completed) = on_created {
+                completed(id.map(str::to_owned));
+            }
+        }
+    }
+
+    pub(crate) fn test_size_claims(&self, host: &str) -> impl FnMut() -> Vec<(String, Vec<String>)> {
+        let (send, mut commands) = tokio::sync::mpsc::unbounded_channel();
+        self.state.lock().unwrap().hosts.get_mut(host).unwrap().input_tx = Some(send);
+        move || {
+            let mut claims = Vec::new();
+            while let Ok(op) = commands.try_recv() {
+                if let HostInputOp::Own { session_id, block_ids } = op {
+                    claims.push((session_id, block_ids));
+                }
+            }
+            claims
+        }
+    }
+
     pub(crate) fn test_terminal_writes(&self, host: &str) -> impl FnMut() -> Vec<Value> {
         let (send, mut commands) = tokio::sync::mpsc::unbounded_channel();
         self.state.lock().unwrap().hosts.get_mut(host).unwrap().input_tx = Some(send);
@@ -1277,6 +1307,44 @@ fn child_of(host_key: &str, block_id: &str, cwd: &str) -> crate::subagents::Nati
     }
 }
 
+#[test]
+fn open_in_tracker_asks_for_the_panes_current_folder_and_rechecks_the_host() {
+    let hub = RexHub::test_offline(|_| {});
+    hub.rt.block_on(async {
+        let (ctrl, mut wire) = hub.test_requests().await;
+        let key = BlockKey { host_key: "work".into(), session_id: "s1".into(), block_id: "b1".into() };
+        let mut host = host_over_ssh("work", "work", 10, 4);
+        host.control = Some(ctrl);
+        let mut pane = BlockRuntime::new(80, 24, &TerminalTheme::default());
+        pane.pwd = "/cached".into();
+        {
+            let mut state = hub.state.lock().unwrap();
+            state.hosts.insert(key.host_key.clone(), host);
+            state.blocks.insert(key.clone(), Arc::new(Mutex::new(pane)));
+        }
+        let pin = HostPin::MustMatch(hub.tracker_pin("work"));
+        let state = hub.state.clone();
+        let server = tokio::spawn(async move {
+            let active = json!({"foreground":{"pid":12,"name":"vim","cwd":"/live"}, "child":{"pid":11,"name":"sh","cwd":"/shell"}});
+            for (reply, reconnect) in [(active.clone(), false), (json!({}), false), (active, true)] {
+                let (ask, answer) = wire.recv().await.unwrap();
+                assert_eq!(ask["method"], "com.superlogical.terminal.process");
+                assert_eq!(ask["payload"]["session_id"], "s1");
+                assert_eq!(ask["payload"]["block_id"], "b1");
+                if reconnect {
+                    state.lock().unwrap().hosts.get_mut("work").unwrap().screens_conn_id += 1;
+                }
+                answer.send(reply).unwrap();
+            }
+        });
+        for path in [Some("live"), Some("cached"), None] {
+            let opened = hub.tracker_place(&key, pin).await;
+            assert_eq!(opened, path.map(|p| TrackerPlace::There(format!("rex://work/{p}"))));
+        }
+        tokio::time::timeout(Duration::from_secs(5), server).await.unwrap().unwrap();
+    });
+}
+
 /// The hub's answer for a pane: its live folder, else its child's
 /// registry folder, else home; and none for a host replaced or
 /// reconnected since the menu was made, a menu that had no pin (it
@@ -1303,26 +1371,27 @@ fn open_in_tracker_is_for_the_host_the_menu_was_made_for() {
         st.blocks.insert(key("dev-box", "b-child"), Arc::new(Mutex::new(BlockRuntime::new(80, 24, &theme))));
         st.subagents.register(child_of("dev-box", "b-child", "/srv/worktrees/child"));
     }
+    let place = |bk: &BlockKey, pin| hub.rt.block_on(hub.tracker_place(bk, pin));
     let pin = hub.tracker_pin("dev-box");
     assert_eq!(pin, Some((22, 7)));
     let made_for = HostPin::MustMatch(pin);
-    assert_eq!(hub.tracker_place(&key("dev-box", "b-lead"), made_for), Some(TrackerPlace::There("rex://dev-box/srv/lead".into())), "the lead's live folder");
-    assert_eq!(hub.tracker_place(&key("dev-box", "b-child"), made_for), Some(TrackerPlace::There("rex://dev-box/srv/worktrees/child".into())), "an exited child's worktree");
-    assert_eq!(hub.tracker_place(&key("dev-box", "b-none"), made_for), Some(TrackerPlace::There("rex://dev-box/~".into())), "home");
-    assert!(matches!(hub.tracker_place(&key("local", "b-none"), HostPin::MustMatch(hub.tracker_pin("local"))), Some(TrackerPlace::Here(_))));
+    assert_eq!(place(&key("dev-box", "b-lead"), made_for), Some(TrackerPlace::There("rex://dev-box/srv/lead".into())), "the lead's live folder");
+    assert_eq!(place(&key("dev-box", "b-child"), made_for), Some(TrackerPlace::There("rex://dev-box/srv/worktrees/child".into())), "an exited child's worktree");
+    assert_eq!(place(&key("dev-box", "b-none"), made_for), Some(TrackerPlace::There("rex://dev-box/~".into())), "home");
+    assert!(matches!(place(&key("local", "b-none"), HostPin::MustMatch(hub.tracker_pin("local"))), Some(TrackerPlace::Here(_))));
     // A menu that had no pin opens nothing: never as if unpinned.
-    assert_eq!(hub.tracker_place(&key("dev-box", "b-lead"), HostPin::MustMatch(None)), None);
+    assert_eq!(place(&key("dev-box", "b-lead"), HostPin::MustMatch(None)), None);
     // A host reached otherwise than over SSH: Tracker can't, so no pin and nothing.
     assert_eq!(hub.tracker_pin("web-box"), None);
-    assert_eq!(hub.tracker_place(&key("web-box", "b-none"), HostPin::Any), None);
+    assert_eq!(place(&key("web-box", "b-none"), HostPin::Any), None);
     // Olo's helper turned off for the host: the same.
     hub.state.lock().unwrap_or_else(|e| e.into_inner()).settings.helper_hosts.insert("dev-box".into(), "off".into());
     assert_eq!(hub.tracker_pin("dev-box"), None);
-    assert_eq!(hub.tracker_place(&key("dev-box", "b-lead"), made_for), None);
+    assert_eq!(place(&key("dev-box", "b-lead"), made_for), None);
     hub.state.lock().unwrap_or_else(|e| e.into_inner()).settings.helper_hosts.remove("dev-box");
     // The host connected again (another connection) or replaced since the menu: nothing.
     hub.state.lock().unwrap_or_else(|e| e.into_inner()).hosts.get_mut("dev-box").unwrap().screens_conn_id = 8;
-    assert_eq!(hub.tracker_place(&key("dev-box", "b-lead"), made_for), None);
+    assert_eq!(place(&key("dev-box", "b-lead"), made_for), None);
     hub.state.lock().unwrap_or_else(|e| e.into_inner()).hosts.get_mut("dev-box").unwrap().screens_conn_id = 0;
     assert_eq!(hub.tracker_pin("dev-box"), None, "disconnected: the menu's item is off");
 }
@@ -3249,6 +3318,24 @@ fn a_moved_tab_is_put_before_the_one_that_follows_it_there() {
     assert_eq!(moved_before(&ids, 0, 4), None);
 }
 
+#[test]
+fn a_codex_clock_quoted_in_a_draft_cannot_start_a_turn() {
+    use olo_agent_screen::{Agent, approvable_for, field_empty_drawn};
+
+    let mut pane = BlockRuntime::new(80, 12, &TerminalTheme::default());
+    pane.process = Some(demo_process("codex"));
+    let rule = "─".repeat(76);
+    let clock = "• Working (12s • esc to interrupt)";
+    for (above, expected) in [(clock, AgentActivity::Working), ("• Worked for 12s", AgentActivity::Idle)] {
+        let screen = format!("\x1b[2J\x1b[6;1H{above}\r\n{rule}\r\n› Explain this line from the terminal\r\n  {clock}\r\n{rule}\r\n  GPT-5.5 default · /work\r\n  ← for agents · ? for shortcuts");
+        pane.terminal.vt_write(screen.as_bytes());
+        let text = pane.screen_bottom(12);
+        assert!(!field_empty_drawn(Agent::Codex, &text, &text));
+        assert!(approvable_for(Agent::Codex, &text).is_none());
+        assert_eq!(pane.recompute_activity(), expected);
+    }
+}
+
 /// The server's word that a pane works is believed until the agent's
 /// own screen says its turn is over: Claude Code goes on reporting
 /// work while a shell it started still runs (its screen as it drew
@@ -3276,6 +3363,572 @@ fn a_turn_that_is_over_is_not_work_whatever_the_server_says() {
     let mut b = BlockRuntime::new(100, 12, &themes::from_olo_terminal(&olo_theme::Palette::light().terminal));
     b.program_statuses = vec![ProgramStatusRecord { state: "done".into(), ..Default::default() }];
     assert_eq!(b.recompute_activity(), AgentActivity::Done);
+
+    // Codex shows a prompt while it streams its answer. Its working
+    // report still applies when the clock has scrolled out of view.
+    let mut b = BlockRuntime::new(100, 12, &themes::from_olo_terminal(&olo_theme::Palette::light().terminal));
+    b.program_statuses = working();
+    b.terminal.vt_write("OpenAI Codex\r\n› Ask Codex to do anything\r\n\r\n  GPT-6.2-Astra max · /work · Context 52% left".as_bytes());
+    assert_eq!(b.recompute_activity(), AgentActivity::Working);
+}
+
+#[test]
+fn a_codex_clock_above_a_long_queue_keeps_the_pane_working() {
+    let mut pane = BlockRuntime::new(90, 60, &TerminalTheme::default());
+    pane.process = Some(demo_process("codex"));
+    let queue = "    with another line\r\n".repeat(33);
+    let rule = "─".repeat(68);
+    for (clock, expected) in
+        [("• Working (12s • esc to interrupt)", AgentActivity::Working), ("• Working (12s • esc to inter\r\n  rupt)", AgentActivity::Working), ("• The result", AgentActivity::Idle)]
+    {
+        let screen = format!(
+            "\x1b[2J\x1b[19;1H{clock}\r\n• Messages to be submitted after next tool call\r\n  ↳ Check this\r\n{queue}{rule}\r\n› Ask Codex to do anything\r\n{rule}\r\n  model high · Amber\r\n  ← for agents · ? for shortcuts"
+        );
+        pane.terminal.vt_write(screen.as_bytes());
+        assert_eq!(pane.recompute_activity(), expected);
+    }
+}
+
+fn approval_pane(hub: &RexHub, host: &str, ctrl: ControlClient) -> BlockKey {
+    let key = BlockKey { host_key: host.into(), session_id: "s".into(), block_id: "b".into() };
+    let mut live = HostRuntime::test_connected(host, HashMap::new());
+    live.control = Some(ctrl);
+    let mut pane = BlockRuntime::new(90, 10, &TerminalTheme::default());
+    pane.data_connected = true;
+    pane.input_ready = true;
+    pane.terminal.vt_write("Claude Code\r\n● Bash(ls)\r\n Do you want to proceed?\r\n ❯ 1. Yes\r\n   2. No\r\n Esc to cancel\r\n".as_bytes());
+    let mut state = hub.state.lock().unwrap();
+    state.hosts.insert(host.into(), live);
+    state.blocks.insert(key.clone(), Arc::new(Mutex::new(pane)));
+    HELP.lock().unwrap().insert(key.clone(), Help { auto_approve: true, ..Help::default() });
+    key
+}
+
+// Drive the same countdown the pane draws, without a live Rex server.
+mod stop_lifecycle {
+    use super::*;
+
+    const QUESTION: &str = "Claude Code\r\n● Bash(ls)\r\n Do you want to proceed?\r\n ❯ 1. Yes\r\n   2. No\r\n Esc to cancel\r\n";
+    pub(super) const OTHER: &str = "Claude Code\r\n● Bash(pwd)\r\n Do you want to proceed with pwd?\r\n ❯ 1. Yes\r\n   2. No\r\n Esc to cancel\r\n";
+    const PARTIAL: &str = "Claude Code\r\n● Bash(ls)\r\n Do you want to proceed?\r\n";
+    pub(super) const REST: &str = "Claude Code\r\n● Done.\r\n──────────────────────────────\r\n❯ \r\n──────────────────────────────\r\n  ? for shortcuts\r\n";
+
+    struct Pane {
+        hub: Arc<RexHub>,
+        key: BlockKey,
+    }
+
+    impl Drop for Pane {
+        fn drop(&mut self) {
+            HELP.lock().unwrap().remove(&self.key);
+        }
+    }
+
+    impl Pane {
+        fn new(host: &str) -> Self {
+            let hub = RexHub::test_offline(|_| {});
+            let (ctrl, _wire) = hub.rt.block_on(hub.test_requests());
+            let key = approval_pane(&hub, host, ctrl);
+            Self { hub, key }
+        }
+
+        fn block(&self) -> Arc<Mutex<BlockRuntime>> {
+            self.hub.state.lock().unwrap().blocks[&self.key].clone()
+        }
+
+        fn redraw(&self, screen: &str) -> bool {
+            let pane = self.block();
+            pane.lock().unwrap().terminal.vt_write(format!("\x1b[2J\x1b[H{screen}").as_bytes());
+            self.hub.inner.agent_look(&self.key);
+            let block = pane.lock().unwrap();
+            block.watch.counting(Instant::now()).is_some()
+        }
+
+        fn stop(&self) {
+            assert!(self.redraw(QUESTION), "the initial question should count down");
+            self.hub.stop_auto_approve(&self.key);
+            assert!(!self.redraw(QUESTION), "the stopped question started again");
+        }
+
+        fn attach(&self, cols: u16) {
+            let (ctrl, _wire) = self.hub.rt.block_on(self.hub.test_requests());
+            let mut state = self.hub.state.lock().unwrap();
+            state.hosts.get_mut(&self.key.host_key).unwrap().control = Some(ctrl);
+            let mut pane = BlockRuntime::new(cols, 10, &TerminalTheme::default());
+            pane.input_ready = true;
+            pane.data_connected = true;
+            state.blocks.insert(self.key.clone(), Arc::new(Mutex::new(pane)));
+        }
+    }
+
+    #[test]
+    fn a_confirmed_return_to_the_input_field_ends_the_previous_stop() {
+        let pane = Pane::new("stop-ended");
+        pane.stop();
+        assert!(!pane.redraw(REST));
+        let (_, screen) = pane.block().lock().unwrap().agent_screen();
+        assert!(olo_agent_screen::at_prompt(olo_agent_screen::Agent::Claude, &screen));
+        assert!(pane.redraw(QUESTION), "a new identical question inherited an ended Stop");
+    }
+
+    #[test]
+    fn a_partial_repaint_cannot_end_a_stop() {
+        let pane = Pane::new("stop-repaint");
+        pane.stop();
+        for blank in ["", "Claude Code\r\n", PARTIAL] {
+            assert!(!pane.redraw(blank));
+            assert!(!pane.redraw(QUESTION), "a partial screen ended the Stop");
+        }
+        assert!(!pane.redraw(&format!("\x1b[?2026h{REST}")));
+        assert!(!pane.redraw(&format!("{QUESTION}\x1b[?2026l")), "an unfinished update exposed the old field");
+    }
+
+    #[test]
+    fn a_disconnected_snapshot_cannot_end_a_stop() {
+        let pane = Pane::new("stop-disconnected");
+        pane.stop();
+        {
+            let block = pane.block();
+            let mut g = block.lock().unwrap();
+            g.input_ready = false;
+            g.data_connected = false;
+        }
+        pane.hub.state.lock().unwrap().hosts.get_mut(&pane.key.host_key).unwrap().control = None;
+        assert!(!pane.redraw(REST));
+        pane.attach(61);
+        assert!(!pane.redraw(QUESTION), "a stale input field cleared the Stop while disconnected");
+    }
+
+    #[test]
+    fn reloading_a_stop_cannot_rearm_a_different_box_on_the_same_pane() {
+        let pane = Pane::new("stop-restored");
+        pane.stop();
+        let saved = serde_json::to_vec(&pane.hub.help(&pane.key)).unwrap();
+        pane.attach(60);
+        HELP.lock().unwrap().insert(pane.key.clone(), serde_json::from_slice(&saved).unwrap());
+        assert!(!pane.redraw(OTHER), "a different box at restart is not an observed end");
+    }
+
+    #[test]
+    fn passive_reads_and_another_session_leave_each_countdown_alone() {
+        let pane = Pane::new("stop-separate-sessions");
+        assert!(pane.redraw(QUESTION));
+        pane.attach(90);
+        assert!(pane.redraw(QUESTION), "connecting without input stopped the question");
+        pane.stop();
+        let other = Pane { hub: pane.hub.clone(), key: BlockKey { session_id: "other".into(), ..pane.key.clone() } };
+        HELP.lock().unwrap().insert(other.key.clone(), Help { auto_approve: true, ..Help::default() });
+        other.attach(90);
+        assert!(other.redraw(QUESTION), "a different session inherited the Stop");
+        assert!(!pane.redraw(QUESTION), "reading the new session cleared the original Stop");
+    }
+
+    #[test]
+    fn a_closed_writer_cannot_claim_a_question() {
+        let pane = Pane::new("stop-closed-writer");
+        assert!(pane.redraw(QUESTION));
+        drop(pane.hub.test_terminal_writes(&pane.key.host_key));
+        pane.hub.write_input(&pane.key, b"x".to_vec(), None);
+        assert!(pane.redraw(QUESTION), "the queue refused the key");
+        let mut writes = pane.hub.test_terminal_writes(&pane.key.host_key);
+        pane.hub.write_input(&pane.key, b"x".to_vec(), None);
+        assert_eq!(writes(), [json!(["s", "b", "x"])]);
+        assert!(!pane.redraw(QUESTION), "the queue accepted the key");
+    }
+
+    #[test]
+    fn a_key_at_the_input_field_does_not_claim_a_later_question() {
+        let pane = Pane::new("stop-idle");
+        let mut writes = pane.hub.test_terminal_writes(&pane.key.host_key);
+        assert!(!pane.redraw(REST));
+        pane.hub.write_input(&pane.key, b"x".to_vec(), None);
+        assert_eq!(writes(), [json!(["s", "b", "x"])]);
+        assert!(pane.redraw(QUESTION));
+    }
+
+    #[test]
+    fn a_kitty_release_from_the_input_field_does_not_claim_a_new_question() {
+        let hub = RexHub::test_offline(|_| {});
+        let (ctrl, _wire) = hub.rt.block_on(hub.test_requests());
+        let key = approval_pane(&hub, "stop-key-up", ctrl);
+        let pane = Pane { hub, key };
+        let mut writes = pane.hub.test_terminal_writes(&pane.key.host_key);
+        assert!(!pane.redraw(REST));
+        pane.block().lock().unwrap().terminal.vt_write(b"\x1b[>11u");
+        let press = || pane.hub.send_rex_key(&pane.key, crate::keymap::parse_send_key("ctrl+r").unwrap(), None).unwrap();
+        let held = press();
+        assert_eq!(writes()[0][2]["action"], "press");
+        assert!(pane.redraw(QUESTION));
+        held.finish(&pane.hub);
+        let up = writes();
+        assert_eq!(up.len(), 1);
+        assert_eq!(up[0][2]["action"], "release");
+        assert_eq!(up[0][2]["text"], "");
+        assert!(pane.redraw(QUESTION), "a key pressed earlier claimed the new question");
+        let fresh = press();
+        assert!(!pane.redraw(QUESTION), "a new press should leave the question to the person");
+        fresh.finish(&pane.hub);
+        assert!(!pane.redraw(QUESTION));
+    }
+
+    #[test]
+    fn typing_as_the_choices_appear_leaves_the_question_to_the_person() {
+        let pane = Pane::new("stop-before-choices");
+        let mut writes = pane.hub.test_terminal_writes(&pane.key.host_key);
+        assert!(!pane.redraw(PARTIAL));
+        pane.hub.write_input(&pane.key, b"x".to_vec(), None);
+        assert_eq!(writes(), [json!(["s", "b", "x"])]);
+        assert!(!pane.redraw(QUESTION), "the choices arrived after the person typed");
+    }
+
+    #[test]
+    fn a_different_box_after_a_redraw_is_not_proof_that_the_question_ended() {
+        let pane = Pane::new("stop-replaced");
+        pane.stop();
+        assert!(!pane.redraw(PARTIAL));
+        assert!(!pane.redraw(OTHER), "there was no return to the input field");
+    }
+}
+
+#[test]
+fn only_a_permitted_peer_can_pause_the_same_live_question() {
+    use crate::subagents::DesktopPolicy;
+
+    let hub = RexHub::test_offline(|_| {});
+    hub.rt.block_on(async {
+        for case in ["disabled", "child", "wrong-account", "false-identity", "unattached", "lost", "wrong-pane", "old-question", "old-process", "replaced", "revoked", "expired", "connected"] {
+            let (ctrl, mut wire) = hub.test_requests_at(Some(31)).await;
+            let key = approval_pane(&hub, &format!("approval-{case}"), ctrl.clone());
+            let block = {
+                let mut st = hub.state.lock().unwrap();
+                st.settings.host_policies.entry(key.host_key.clone()).or_default().allow_ui_remote_control = case != "disabled";
+                let session = serde_json::from_value(json!({
+                    "revision":1, "session_id":"s", "label":"Shared",
+                    "windows":[{"window_id":"w", "label":"First", "layers":[{"kind":"tiled","layer_id":"l",
+                    "blocks":[{"creator_name":"com.superlogical.terminal","block_id":"b"}]}]}]
+                }))
+                .unwrap();
+                st.hosts.get_mut(&key.host_key).unwrap().sessions.insert("s".into(), session);
+                st.blocks[&key].clone()
+            };
+            block.lock().unwrap().process = Some(demo_process("claude"));
+            hub.inner.agent_look(&key);
+            let (pid, question) = {
+                let g = block.lock().unwrap();
+                (g.agent_pid().unwrap(), g.watch.pending.as_ref().unwrap().key)
+            };
+            let client = |id: &str, uid: u32, pid: u32| {
+                json!({
+                    "client_id":id, "connection_state":"connected", "session_ids":["s"],
+                    "info":{"kind":"app","name":"Olo Rex","label":"Same desktop"},
+                    "principal":{"kind":"peer","transport":"unix","display":"Same user","uid":uid,"pid":pid}
+                })
+            };
+            let ours = client("fixture", 12, 800);
+            let mut theirs = client("second", if case == "wrong-account" { 13 } else { 12 }, 801);
+            let mut request = json!({
+                "call_id":case,"action":"olo.approval.input","session_id":"s","block_id":"b",
+                "requester":theirs, "args":{"question":format!("{question:016x}"),"pid":pid}
+            });
+            match case {
+                "wrong-pane" => request["block_id"] = json!("another"),
+                "old-question" => request["args"]["question"] = json!(format!("{:016x}", question ^ 1)),
+                "old-process" => request["args"]["pid"] = json!(pid + 1),
+                "unattached" => theirs["session_ids"] = json!(["other"]),
+                "lost" => theirs["connection_state"] = json!("reconnecting"),
+                "false-identity" => theirs["principal"]["pid"] = json!(802),
+                "expired" => request["timeout_ms"] = json!(100),
+                _ => {}
+            }
+            // Keep this fixture off the host's agents service.
+            let policy = (key.host_key.clone(), "b".into(), 801);
+            POLICIES_SAID.lock().unwrap().insert(policy.clone(), (Instant::now(), (case == "child").then_some(DesktopPolicy::None)));
+            let event = ControlEvent::parse("client_perform_requested", request);
+            hub.inner.handle_control_event(&key.host_key, &ctrl, &RexEndpoint::Unix(PathBuf::new()), 1, event).await;
+            let serve = async {
+                loop {
+                    let (call, reply) = wire.recv().await.unwrap();
+                    match call["method"].as_str() {
+                        Some("client.list") => {
+                            if case == "replaced" {
+                                block
+                                    .lock()
+                                    .unwrap()
+                                    .terminal
+                                    .vt_write("\x1b[2J\x1b[HClaude Code\r\n● Bash(pwd)\r\n Do you want to proceed with pwd?\r\n ❯ 1. Yes\r\n   2. No\r\n Esc to cancel\r\n".as_bytes());
+                                hub.inner.agent_look(&key);
+                            }
+                            if case == "revoked" {
+                                hub.state.lock().unwrap().settings.host_policies.get_mut(&key.host_key).unwrap().allow_ui_remote_control = false;
+                            }
+                            if case == "expired" {
+                                tokio::time::sleep(Duration::from_millis(150)).await;
+                            }
+                            reply.send(json!({"clients":[ours,theirs]})).unwrap();
+                            if case == "expired" {
+                                assert!(tokio::time::timeout(Duration::from_millis(100), wire.recv()).await.is_err());
+                                break;
+                            }
+                        }
+                        Some("client.reply") => {
+                            assert_eq!(call["payload"]["call_id"], case);
+                            reply.send(json!({})).unwrap();
+                            break;
+                        }
+                        _ => panic!("unexpected terminal action in {case}: {call}"),
+                    }
+                }
+            };
+            tokio::time::timeout(Duration::from_secs(3), serve).await.expect("peer request stalled");
+            let stopped = case == "connected";
+            assert_eq!(hub.help(&key).theirs, stopped.then_some(question), "{case}");
+            let g = block.lock().unwrap();
+            assert_eq!(g.watch.counting(Instant::now()).is_none(), stopped, "{case}");
+            assert_eq!(g.watch.approved, 0);
+            drop(g);
+            POLICIES_SAID.lock().unwrap().remove(&policy);
+            HELP.lock().unwrap().remove(&key);
+        }
+    });
+}
+
+async fn answer_screen(wire: &mut tokio::sync::mpsc::UnboundedReceiver<Exchange>, screen: String) {
+    let (request, answer) = wire.recv().await.unwrap();
+    assert_eq!(request["method"], "com.superlogical.terminal.format", "the live mark must be checked before Return");
+    assert_eq!(request["payload"]["session_id"], "s");
+    assert_eq!(request["payload"]["block_id"], "b");
+    answer.send(json!({"content":screen})).unwrap();
+}
+
+#[test]
+fn a_remote_choice_that_has_not_repainted_here_stops_approval() {
+    let hub = RexHub::test_offline(|_| {});
+    for reason in ["remote-mark", "typed-during-read", "old-choice-in-history", "incomplete-capture"] {
+        hub.rt.block_on(async {
+            let (ctrl, mut wire) = hub.test_requests().await;
+            let key = approval_pane(&hub, reason, ctrl.clone());
+            let block = hub.state.lock().unwrap().blocks[&key].clone();
+            hub.inner.agent_look(&key);
+            let (owner, screen) = {
+                let mut pane = block.lock().unwrap();
+                pane.watch.pending.as_mut().unwrap().due = Instant::now();
+                (pane.frame.owner, pane.agent_screen().1)
+            };
+            let task = async {
+                let send = hub.inner.agent_send(&key, &block, &ctrl, owner, None);
+                let server = async {
+                    let (request, answer) = wire.recv().await.unwrap();
+                    assert_eq!(request["method"], "com.superlogical.terminal.format", "{reason}");
+                    let reply = match reason {
+                        "remote-mark" => json!({"content":screen.replace("❯ 1.", "  1.").replace("  2.", "❯ 2.")}),
+                        "typed-during-read" => {
+                            hub.typed(&key);
+                            json!({"content":screen})
+                        }
+                        "old-choice-in-history" => json!({"content":format!("{screen}{}", "\n".repeat(10))}),
+                        "incomplete-capture" => json!({"content":screen, "total":screen.len() + 5, "eof":false}),
+                        _ => unreachable!(),
+                    };
+                    answer.send(reply).unwrap();
+                    if let Some((request, _)) = wire.recv().await {
+                        panic!("unexpected request for {reason}: {request}");
+                    }
+                };
+                tokio::select! { _ = send => (), _ = server => panic!("the private server closed") }
+            };
+            tokio::time::timeout(Duration::from_secs(3), task).await.expect("approval stalled");
+            assert!(hub.help(&key).theirs.is_some(), "{reason}");
+            assert_eq!(block.lock().unwrap().watch.approved, 0);
+            HELP.lock().unwrap().remove(&key);
+        });
+    }
+}
+
+#[test]
+fn a_tall_question_at_the_foot_of_a_sixty_row_pane_gets_its_countdown_and_answer() {
+    let hub = RexHub::test_offline(|_| {});
+    hub.rt.block_on(async {
+        let (ctrl, mut wire) = hub.test_requests().await;
+        let key = approval_pane(&hub, "wrapped-approval", ctrl.clone());
+        let block = hub.state.lock().unwrap().blocks[&key].clone();
+        {
+            let mut pane = block.lock().unwrap();
+            pane.terminal.resize(90, 60, 8, 16).unwrap();
+            pane.process = Some(demo_process("claude"));
+            let question = format!(
+                "\x1b[2J\x1b[23;1H Bash command\r\n   ls\r\n Do you want to proceed?\r\n ❯ 1. Yes\r\n   2. Yes, and don't ask again for:\r\n{}   3. No, and tell Claude what to do differently\r\n{}\r\n Esc to cancel · Tab to amend",
+                "     allow this line of the quoted script\r\n".repeat(16),
+                "     more lines of the quoted script\r\n".repeat(14)
+            );
+            pane.terminal.vt_write(question.as_bytes());
+        }
+        hub.inner.agent_look(&key);
+        let (owner, pid) = {
+            let mut pane = block.lock().unwrap();
+            let pending = pane.watch.pending.as_mut().expect("the question 35 rows above the footer");
+            assert_eq!(pending.question, "Do you want to proceed?");
+            pending.due = Instant::now();
+            (pane.frame.owner, pane.agent_pid())
+        };
+        let screen = block.lock().unwrap().agent_screen().1;
+        let server = async {
+            answer_screen(&mut wire, screen).await;
+            let (request, answer) = wire.recv().await.unwrap();
+            assert_eq!(request["method"], "com.superlogical.terminal.write");
+            assert_eq!(request["payload"], json!({"session_id":"s","block_id":"b","args":{"data":"\r"}}));
+            answer.send(json!({})).unwrap();
+        };
+        tokio::time::timeout(Duration::from_secs(3), async {
+            tokio::join!(hub.inner.agent_send(&key, &block, &ctrl, owner, pid), server)
+        }).await.expect("the question at the end of the countdown was never answered");
+        HELP.lock().unwrap().remove(&key);
+    });
+}
+
+#[test]
+fn keep_it_going_rechecks_the_same_agent_before_return() {
+    use crate::agent::Agent;
+
+    let hub = RexHub::test_offline(|_| {});
+    hub.rt.block_on(async {
+        let (ctrl, mut wire) = hub.test_requests().await;
+        let key = approval_pane(&hub, "delayed-continue", ctrl.clone());
+        let help = Help { keep_going: true, ..Help::default() };
+        HELP.lock().unwrap().insert(key.clone(), help.clone());
+        let block = hub.state.lock().unwrap().blocks[&key].clone();
+        let rule = "─".repeat(40);
+        let field = |text: &str| format!("{rule}\r\n❯ {text}\r\n{rule}\r\n  ? for shortcuts");
+        let says = going().says.trim().to_owned();
+        let draft = format!("  1 to review · 2 to send · 0 to dismiss\r\n{}", field(&says));
+        let chooser = "Do you want to proceed?\r\n ❯ 1. Yes\r\n   2. No\r\n Esc to cancel".to_owned();
+        let mut outcomes = Vec::new();
+        for next in [draft, chooser, field("my new draft"), format!("Which project?\r\n{}", field("")), field(""), field(&says)] {
+            let (owner, pid) = {
+                let mut pane = block.lock().unwrap();
+                pane.process = Some(demo_process("claude"));
+                pane.terminal.resize(90, 40, 8, 16).unwrap();
+                pane.terminal.vt_write(format!("\x1b[2J\x1b[H{}", field("")).as_bytes());
+                let past = Instant::now() - going().quiet - Duration::from_secs(1);
+                pane.watch = crate::agent::Watch::new(past);
+                pane.watch.looked(Some(Agent::Claude), &field(""), &help, auto_approve_after(), past);
+                (pane.frame.owner, pane.agent_pid())
+            };
+            let server = async {
+                let (request, answer) = wire.recv().await.unwrap();
+                assert_eq!(request["payload"]["args"]["data"], says);
+                block.lock().unwrap().terminal.vt_write(format!("\x1b[2J\x1b[H{next}").as_bytes());
+                answer.send(json!({})).unwrap();
+            };
+            tokio::time::timeout(Duration::from_secs(3), async { tokio::join!(hub.inner.agent_send(&key, &block, &ctrl, owner, pid), server) }).await.expect("the idle prompt never got its message");
+            let sent = tokio::time::timeout(Duration::from_millis(400), wire.recv()).await;
+            if let Ok(Some((request, answer))) = sent {
+                assert_eq!(request["payload"]["args"]["data"], "\r");
+                answer.send(json!({})).unwrap();
+                outcomes.push(true);
+            } else {
+                outcomes.push(false);
+            }
+        }
+        HELP.lock().unwrap().remove(&key);
+        assert_eq!(outcomes, [false, false, false, false, true, true]);
+    });
+}
+
+#[test]
+fn a_key_on_a_new_question_stops_approval_before_the_first_timer() {
+    let hub = RexHub::test_offline(|_| {});
+    hub.rt.block_on(async {
+        let (ctrl, _wire) = hub.test_requests().await;
+        let key = approval_pane(&hub, "first-draw", ctrl);
+        let mut writes = hub.test_terminal_writes(&key.host_key);
+        hub.send_rex_key(&key, crate::keymap::parse_send_key("escape").unwrap(), None);
+        hub.inner.agent_look(&key);
+        assert_eq!(writes().len(), 1);
+        assert!(hub.help(&key).theirs.is_some());
+        HELP.lock().unwrap().remove(&key);
+    });
+}
+
+#[test]
+fn a_paste_from_the_previous_connection_cannot_stop_the_current_countdown() {
+    let hub = RexHub::test_offline(|_| {});
+    hub.rt.block_on(async {
+        let (old, _old_wire) = hub.test_requests().await;
+        let (ctrl, _wire) = hub.test_requests().await;
+        let key = approval_pane(&hub, "old-paste", ctrl.clone());
+        let mut writes = hub.test_terminal_writes(&key.host_key);
+        hub.inner.agent_look(&key);
+        hub.write_input(&key, b"old".to_vec(), Some(&old));
+        assert!(writes().is_empty());
+        assert!(hub.help(&key).theirs.is_none());
+        hub.write_input(&key, b"current".to_vec(), Some(&ctrl));
+        assert_eq!(writes(), [json!(["s", "b", "current"])]);
+        assert!(hub.help(&key).theirs.is_some());
+        HELP.lock().unwrap().remove(&key);
+    });
+}
+
+#[test]
+fn a_click_can_cancel_an_approval_waiting_in_the_input_queue() {
+    let hub = RexHub::test_offline(|_| {});
+    hub.rt.block_on(async {
+        let (ctrl, mut wire) = hub.test_requests().await;
+        let key = approval_pane(&hub, "delayed-return", ctrl);
+        let (tx, mut input) = tokio::sync::mpsc::unbounded_channel();
+        let block = {
+            let mut state = hub.state.lock().unwrap();
+            state.hosts.get_mut(&key.host_key).unwrap().input_tx = Some(tx);
+            state.blocks[&key].clone()
+        };
+        hub.inner.agent_look(&key);
+        block.lock().unwrap().watch.pending.as_mut().expect("shown question").due = Instant::now();
+        // Hold the writer while the timer fires. A click before the answer
+        // goes out makes the choice the person's.
+        let owner = block.lock().unwrap().frame.owner;
+        hub.inner.agent_due(&key, &block, owner, None);
+        hub.send_pointer_press(&key, b"click".to_vec(), true);
+        let mut issued = Vec::new();
+        while let Ok(op) = input.try_recv() {
+            match op {
+                HostInputOp::Write { text, .. } => issued.push(text),
+                HostInputOp::Otalk(action) => tokio::select! {
+                    _ = action => {},
+                    _ = wire.recv() => panic!("approval sent after a click"),
+                    _ = tokio::time::sleep(Duration::from_secs(5)) => panic!("approval stayed queued"),
+                },
+                _ => panic!("unexpected input"),
+            }
+        }
+        assert_eq!(issued, ["click"]);
+        assert!(hub.help(&key).theirs.is_some());
+
+        // Replacing the command in a standing box cannot end the Stop.
+        let draw = |rows: &str| {
+            block.lock().unwrap().terminal.vt_write(format!("\x1b[2J\x1b[H{rows}").as_bytes());
+            hub.inner.agent_look(&key);
+        };
+        draw(stop_lifecycle::OTHER);
+        assert!(block.lock().unwrap().watch.counting(Instant::now()).is_none());
+
+        // After the agent returns to its field, the same command is a
+        // fresh question. Check the actual request and its destination.
+        draw(stop_lifecycle::REST);
+        draw(stop_lifecycle::OTHER);
+        assert!(block.lock().unwrap().watch.counting(Instant::now()).is_some());
+        block.lock().unwrap().watch.pending.as_mut().expect("new question").due = Instant::now();
+        hub.inner.agent_due(&key, &block, owner, None);
+        let HostInputOp::Otalk(action) = input.try_recv().unwrap() else { panic!("the approval skipped the queue") };
+        let screen = block.lock().unwrap().agent_screen().1;
+        let server = async {
+            answer_screen(&mut wire, screen).await;
+            let (request, answer) = wire.recv().await.unwrap();
+            assert_eq!(request["method"], "com.superlogical.terminal.write");
+            assert_eq!(request["payload"], json!({"session_id": "s", "block_id": "b", "args": {"data": "\r"}}));
+            answer.send(json!({})).unwrap();
+        };
+        tokio::time::timeout(Duration::from_secs(5), async { tokio::join!(action, server) }).await.expect("the new question got no answer");
+        HELP.lock().unwrap().remove(&key);
+    });
 }
 
 /// What a look at a pane's activity costs (`cargo test --release -p
@@ -3316,9 +3969,13 @@ fn the_guess_at_an_agent_is_made_once_for_many_chunks() {
     // Looked at with the pane quiet: done, and the next chunk asks anew.
     assert_eq!(b.guess_now(at_once), (false, true));
     assert!(b.guess_later());
-    // A screen that asks to be answered, in its last rows (where the
-    // guess looks): the guess changes, and says so, once.
-    b.terminal.vt_write(b"\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\nClaude Code\r\nDo you want to proceed? [y/n]");
+    // Reading history must leave the live question and its status intact.
+    b.terminal.vt_write(&b"old output\r\n".repeat(40));
+    b.terminal.vt_write(b"Claude Code\r\nDo you want to proceed? [y/n]");
+    let active = b.agent_screen();
+    b.terminal.scroll_delta(-20).unwrap();
+    assert_eq!(b.terminal.viewport_row_text(11), "old output");
+    assert_eq!(b.agent_screen(), active);
     assert_eq!(b.guess_now(at_once), (true, true));
     assert_eq!(b.agent_activity, AgentActivity::Blocked);
     assert_eq!(b.guess_now(at_once), (false, true));
@@ -3494,7 +4151,7 @@ fn round3_f12_f13_f32_host_screens_merge_preserves_probe_fields_and_older_helper
     use olo_rex_link::screen_wire::{HostScreen, HostScreenState, HostScreenStatus};
     use olo_screen_pane::rex_sock::RexScreen;
 
-    let initial_row = crate::host_screens::ScreenRow { name: "legacy-row".into(), title: Some("From Probe".into()), running: true, archived: false, size: (1280, 720), started: Some(100) };
+    let initial_row = crate::host_screens::ScreenRow { pid: None, name: "legacy-row".into(), title: Some("From Probe".into()), running: true, archived: false, size: (1280, 720), started: Some(100) };
     let base_probe = crate::host_screens::ScreensThere {
         helper: true,
         helper_follow: false,
@@ -3548,6 +4205,7 @@ fn round3_f12_f13_f32_host_screens_merge_preserves_probe_fields_and_older_helper
             sound: true,
             pid: Some(42),
             started: Some(500),
+            archive_directory: None,
             last_used: Some(900),
             actions: Some(3),
             controlled: false,
@@ -4186,7 +4844,7 @@ fn live_new_tab_placement_cwd_and_stale_dir_recovery() {
                 &sid,
                 None,
                 None,
-                Some(Box::new(move || {
+                Some(Box::new(move |_| {
                     let _ = created_tx.send(());
                 })),
             );
@@ -4231,7 +4889,7 @@ fn live_new_tab_placement_cwd_and_stale_dir_recovery() {
                 &sid,
                 Some(sub_dir.to_string_lossy().into_owned()),
                 None,
-                Some(Box::new(move || {
+                Some(Box::new(move |_| {
                     let _ = r1_tx.send(());
                 })),
             );
@@ -4240,7 +4898,7 @@ fn live_new_tab_placement_cwd_and_stale_dir_recovery() {
                 &sid,
                 Some(sub_dir.to_string_lossy().into_owned()),
                 None,
-                Some(Box::new(move || {
+                Some(Box::new(move |_| {
                     let _ = r2_tx.send(());
                 })),
             );
@@ -4263,7 +4921,7 @@ fn live_new_tab_placement_cwd_and_stale_dir_recovery() {
                 &sid,
                 Some(stale.to_string_lossy().into_owned()),
                 None,
-                Some(Box::new(move || {
+                Some(Box::new(move |_| {
                     let _ = stale_tx.send(());
                 })),
             );
@@ -4310,6 +4968,7 @@ fn test_inner_with_state(state: Arc<Mutex<HubState>>, rt: &tokio::runtime::Runti
         notify,
         spares: Mutex::new(HashMap::new()),
         stream_gen: std::sync::atomic::AtomicU64::new(0),
+        stream_network: tokio::sync::watch::channel(()).0,
         streams_left: Mutex::new(HashMap::new()),
         listeners: Mutex::new(HashMap::new()),
         shown_sessions: Mutex::new(HashMap::new()),
@@ -4667,7 +5326,7 @@ fn minded_subagent_dispatch_detach_race_apc_and_bridge_end_to_end() {
     let status = |state: &str, msg: &str| StatusUpdate::parse("program_status_changed", &json!({ "id": "agy", "record": { "state": state, "msg": msg } })).unwrap();
     let agent_frame = |entry: crate::subagents::NativeSubagent| {
         serde_json::to_string(&olo_rex_link::agents::wire::Frame::Agent {
-            agent: Box::new(olo_rex_link::agents::wire::AgentView { entry, state: olo_rex_link::agents::SubagentLiveState::Working, summary: None }),
+            agent: Box::new(olo_rex_link::agents::wire::AgentView { entry, state: olo_rex_link::agents::SubagentLiveState::Working, summary: None, codex_turn: false }),
         })
         .unwrap()
     };
@@ -4847,7 +5506,7 @@ fn minded_subagent_stale_blocked_snapshot_visibility_follower_and_timer_regressi
     let status = |state: &str, msg: &str| StatusUpdate::parse("program_status_changed", &json!({ "id": "agy", "record": { "state": state, "msg": msg } })).unwrap();
     let clear_status = || StatusUpdate::parse("program_status_removed", &json!({ "ids": ["agy"] })).unwrap();
     let frame_with_state = |entry: crate::subagents::NativeSubagent, live: olo_rex_link::agents::SubagentLiveState| {
-        serde_json::to_string(&olo_rex_link::agents::wire::Frame::Agent { agent: Box::new(olo_rex_link::agents::wire::AgentView { entry, state: live, summary: None }) }).unwrap()
+        serde_json::to_string(&olo_rex_link::agents::wire::Frame::Agent { agent: Box::new(olo_rex_link::agents::wire::AgentView { entry, state: live, summary: None, codex_turn: false }) }).unwrap()
     };
     let detach_frame = |id: &str| frame_with_state(mk_test_subagent(id, "win-lead", None, false, None, None, Some(id)), olo_rex_link::agents::SubagentLiveState::Working);
 
@@ -5017,8 +5676,9 @@ fn minded_subagent_stale_blocked_snapshot_visibility_follower_and_timer_regressi
                     entry: mk_test_subagent("m1", "win-lead", None, true, None, Some("minder"), Some("shared")),
                     state: olo_rex_link::agents::SubagentLiveState::Working,
                     summary: None,
+                    codex_turn: false,
                 },
-                olo_rex_link::agents::wire::AgentView { entry: same_entry, state: olo_rex_link::agents::SubagentLiveState::WaitingApproval, summary: None },
+                olo_rex_link::agents::wire::AgentView { entry: same_entry, state: olo_rex_link::agents::SubagentLiveState::WaitingApproval, summary: None, codex_turn: false },
             ],
         })
         .unwrap();
@@ -5030,6 +5690,205 @@ fn minded_subagent_stale_blocked_snapshot_visibility_follower_and_timer_regressi
         // Follower ends (current gen3) -> releases open approval immediately!
         assert!(inner.agents_follower_ended("local", gen3));
         assert_eq!(attention_events(&notices), vec![(Target::Pane(bk("s1", "blk-same")), "work · Agent blocked".to_owned(), "during reconnect".to_owned())]);
+    });
+}
+
+impl RexHub {
+    /// Seed the offline hub without starting the desktop bridge.
+    pub(crate) fn test_demo_workspace(&self) {
+        self.populate_demo_workspace();
+    }
+
+    /// Drive a single generation of the host's follow stream without
+    /// starting a helper. None represents the end of that stream.
+    pub(crate) fn test_agent_follower(&self, host: &'static str) -> impl Fn(Option<&str>) + '_ {
+        let generation = self.inner.invalidate_agents_follower(host, true);
+        move |line| {
+            let _entered = self.rt.enter();
+            if let Some(line) = line {
+                self.inner.agents_frame_for_gen(host, generation, line);
+            } else {
+                self.inner.agents_follower_ended(host, generation);
+            }
+        }
+    }
+}
+
+#[test]
+fn force_close_requires_a_complete_inventory_after_a_missing_window() {
+    let hub = RexHub::test_offline(|_| {});
+    hub.rt.block_on(async {
+        let (ctrl, mut wire) = hub.test_requests().await;
+        let mut host = HostRuntime::test_connected("local", HashMap::new());
+        host.is_local = true;
+        host.control = Some(ctrl);
+        let pin = {
+            let mut st = hub.state.lock().unwrap();
+            st.hosts.insert("local".into(), host);
+            st.agents_told.insert("local".into());
+            st.agents_snapshot.insert("local".into(), 1);
+            st.child_tab_close_pin("local").unwrap()
+        };
+        let error = |code: &str| json!({"$test_rpc_error":{"code":code,"status":404,"message":"service-id-private"}});
+        let present = json!({"session_id":"s", "windows":[{"window_id":"w","layers":[{"blocks":[{"block_id":"sibling"}]}]}]});
+        let gone = json!({"session_id":"s","windows":[]});
+        for (why, view, list, closed) in [
+            ("window_not_found", gone, Value::Null, true),
+            ("window_not_found", present, Value::Null, false),
+            ("window_not_found", json!({"session_id":"another","windows":[]}), Value::Null, false),
+            ("window_not_found", json!({"session_id":"s","windows":[],"active_window_id":"w"}), Value::Null, false),
+            ("window_not_found", json!({"session_id":"s"}), Value::Null, false),
+            ("session_not_found", error("session_not_found"), json!({"sessions":[]}), true),
+            ("session_not_found", error("session_not_found"), json!({"sessions":[{"session_id":"s"}]}), false),
+            ("session_not_found", error("session_not_found"), json!({"sessions":null}), false),
+            ("permission_denied", Value::Null, Value::Null, false),
+        ] {
+            let mut close = hub.close_child_window("local", "s", "w", pin.clone(), "Review".into(), crate::ui::Feedback::for_manage());
+            let (ask, answer) = tokio::time::timeout(Duration::from_secs(3), wire.recv()).await.unwrap().unwrap();
+            assert_eq!(ask["method"], "session.close_window");
+            answer.send(error(why)).unwrap();
+            let result = tokio::time::timeout(Duration::from_secs(3), async {
+                loop {
+                    tokio::select! {
+                        done = &mut close => break done.unwrap(),
+                        call = wire.recv() => {
+                            let (ask, answer) = call.unwrap();
+                            match ask["method"].as_str() {
+                                Some("session.view") if why != "permission_denied" => {
+                                    assert_eq!(ask["payload"]["session_id"], "s");
+                                    answer.send(view.clone()).unwrap();
+                                }
+                                Some("session.list") if !list.is_null() => answer.send(list.clone()).unwrap(),
+                                _ => panic!("unexpected request {ask}"),
+                            }
+                        }
+                    }
+                }
+            })
+            .await
+            .unwrap();
+            assert_eq!(result == CloseChildTab::Closed, closed, "{why} {view} {list}");
+            assert!(!format!("{result:?}").contains("service-id-private"));
+        }
+    });
+}
+
+#[test]
+fn an_activity_stop_cannot_follow_a_reconnected_local_host() {
+    use crate::ui::{ChildMenuRow, activity_child_menu};
+    use std::os::unix::fs::PermissionsExt as _;
+    let home = crate::test_dir::new("rex-stop-");
+    let test = "hub::tests::an_activity_stop_cannot_follow_a_reconnected_local_host";
+    if olo_kit::lint::own_program_with(test, |child| {
+        let helper = home.path().join("record-requests");
+        std::fs::write(
+            &helper,
+            r#"#!/bin/sh
+IFS= read -r line || exit 1
+printf '%s\n' "$line" >> "$HOME/requests"
+IFS= read -r reply < "$HOME/reply" || exit 1
+printf '%s\n' "$reply"
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o700)).unwrap();
+        child.env_clear().env("OLO_HEADLESS", "1").env(crate::activity_watch::LOCAL_HELPER_ENV, helper);
+        if let Some(path) = std::env::var_os("LD_LIBRARY_PATH") {
+            child.env("LD_LIBRARY_PATH", path);
+        }
+        for key in ["HOME", "TMPDIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR", "XDG_STATE_HOME"] {
+            child.env(key, home.path());
+        }
+    })
+    .is_some()
+    {
+        return;
+    }
+
+    let base = PathBuf::from(std::env::var_os("HOME").unwrap());
+    assert_eq!(crate::activity_watch::local_helper_path(), Some(base.join("record-requests")));
+    let hub = RexHub::test_offline(|_| {});
+    hub.rt.block_on(async {
+        let (old, _old_peer) = hub.test_requests().await;
+        let (replacement, _new_peer) = hub.test_requests().await;
+        let mut host = HostRuntime::test_connected("local", HashMap::new());
+        host.is_local = true;
+        host.screens_conn_id = 0;
+        host.server_socket = Some(base.join("unused.sock"));
+        host.control = Some(old);
+        let mut row = {
+            let mut st = hub.state.lock().unwrap();
+            st.hosts.insert("local".into(), host);
+            st.agents_told.insert("local".into());
+            st.agents_snapshot.insert("local".into(), 7);
+            ChildMenuRow {
+                bk: BlockKey { host_key: "local".into(), session_id: "s".into(), block_id: "b".into() },
+                window_id: "w".into(),
+                title: "Review".into(),
+                help: Default::default(),
+                minds: false,
+                tab: false,
+                close_pin: st.child_tab_close_pin("local"),
+            }
+        };
+        let stops = |row: &ChildMenuRow| {
+            let (menu, _) = activity_child_menu(&hub, row, false, false, None, true);
+            menu.items
+                .iter()
+                .filter_map(|item| match item {
+                    olo_kit::menu::MenuItem::Action(a) if matches!(a.command.to_string().as_str(), "sub.stop" | "sub.stop_tree") => Some(a.enabled),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(stops(&row), [true, true]);
+        let pin = row.close_pin.clone().unwrap();
+        // This runtime has one thread. Replacing the connection before the
+        // first await puts the reconnect after the click, before dispatch.
+        let one = hub.stop_subagent_pinned("local", pin.clone(), "s", "w", false, false, crate::ui::Feedback::for_manage());
+        let tree = hub.stop_subagent_pinned("local", pin.clone(), "s", "w", false, true, crate::ui::Feedback::for_manage());
+        let many = hub.stop_subagents_in_order_pinned("local", pin, "s", vec!["child".into(), "w".into()], crate::ui::Feedback::for_manage());
+        hub.state.lock().unwrap().hosts.get_mut("local").unwrap().control = Some(replacement);
+        for stop in [one, tree, many] {
+            tokio::time::timeout(Duration::from_secs(5), stop).await.unwrap().unwrap();
+        }
+        assert!(!base.join("requests").exists(), "a stale stop reached the replacement server");
+        assert_eq!(stops(&row), [false, false]);
+        row.close_pin = hub.state.lock().unwrap().child_tab_close_pin("local");
+        assert_eq!(stops(&row), [true, true]);
+        let pin = row.close_pin.unwrap();
+        let stop = |reply: Value| {
+            std::fs::write(base.join("reply"), format!("{reply}\n")).unwrap();
+            hub.stop_subagent_pinned("local", pin.clone(), "s", "w", false, true, crate::ui::Feedback::for_manage())
+        };
+        let complete = json!({"ok":true,"data":{"stopped":["agent"],"programs":[],"ended":true}});
+        assert_eq!(tokio::time::timeout(Duration::from_secs(5), stop(complete)).await.unwrap().unwrap(), olo_kit::words::tr("The tab closed."));
+        let request: Value = serde_json::from_str(&std::fs::read_to_string(base.join("requests")).unwrap()).unwrap();
+        assert_eq!(request["op"], "stop");
+        assert_eq!(request["obj"]["exact_window"], "w");
+        assert_eq!(request["obj"]["tree"], true);
+
+        let mut child = mk_test_subagent("agent", "parent", None, false, None, None, None);
+        child.session_id = "s".into();
+        child.window_id = "w".into();
+        child.block_id = "b".into();
+        hub.state.lock().unwrap().subagents.register(child);
+        for (reply, expected) in [
+            (json!({"ok":true}), "Olo Rex Client couldn’t confirm which tabs closed."),
+            (json!({"ok":true,"data":{"stopped":["agent"],"programs":[{"ended":false}],"ended":false}}), "A program from a closed tab is still running."),
+            (json!({"ok":false,"code":1,"data":{"stopped":["agent"],"failed":[{"id":"child"}],"programs":[],"ended":true}}), "Some tabs closed. Others stayed open."),
+            (json!({"ok":false,"code":1,"data":{"reason":"missing_record"}}), "The host has no record of this tab. You can still choose “Force Close Tab”."),
+            (
+                json!({"ok":false,"code":1,"stderr":"olo agent stop: the window is no longer available in this session\n"}),
+                "The host has no record of this tab. You can still choose “Force Close Tab”.",
+            ),
+            (json!({"ok":false,"code":69,"stderr":"olo agent stop: the window is no longer available in this session\n"}), "The host refused the stop request."),
+        ] {
+            assert_eq!(tokio::time::timeout(Duration::from_secs(5), stop(reply)).await.unwrap().unwrap(), olo_kit::words::tr(expected));
+        }
+        hub.state.lock().unwrap().subagents.entries.clear();
+        let missing = stop(json!({"ok":false,"code":1,"data":{"reason":"missing_record"}}));
+        assert_eq!(tokio::time::timeout(Duration::from_secs(5), missing).await.unwrap().unwrap(), olo_kit::words::tr("This tab is no longer available."));
     });
 }
 
@@ -5104,7 +5963,7 @@ fn the_offline_bridge_keeps_arguments_and_refusals_separate_from_ui_actions() {
     let mut tested = HashSet::new();
     let mut call = |id: &'static str, args: Value| {
         tested.insert(id);
-        hub.rt.block_on(hub.inner.handle_client_perform("Studio", id.to_owned(), Some(args), None, None, None, None))
+        hub.rt.block_on(hub.inner.handle_client_perform("Studio", None, id.to_owned(), Some(args), None, None, None, None))
     };
     for id in ["olo.op", "olo.screen", "olo.get", "olo.ls", "olo.send", "olo.sync", "olo.forward", "olo.run", "olo.open"] {
         let args = if id == "olo.open" { json!({"target":"fixture"}) } else { json!({"args":[]}) };
@@ -5113,6 +5972,43 @@ fn the_offline_bridge_keeps_arguments_and_refusals_separate_from_ui_actions() {
         assert_eq!(answer["data"]["code"], bridge::REFUSED, "{id} {answer}");
     }
     assert_eq!(call("olo.open", json!({"target":"file:///fixture"})), None);
+    // Only this isolated child substitutes a desktop opener. No request
+    // in this test can start a desktop app or contact a running Tracker.
+    let (launched, opened) = std::sync::mpsc::channel();
+    assert!(
+        bridge::TEST_OPEN
+            .set(Box::new(move |target| {
+                let olo_xdg::open::Target::Url(target) = target else { panic!("a URL reached the desktop as a filename") };
+                launched.send(target.to_owned()).unwrap();
+                if target == "rex://Studio/unavailable" { Err(std::io::Error::from(std::io::ErrorKind::NotFound)) } else { Ok(()) }
+            }))
+            .is_ok()
+    );
+    hub.state.lock().unwrap().settings.host_policies.insert("Studio".into(), crate::settings::HostBridgePolicy { allow_open_url: true, ..Default::default() });
+    for args in [
+        json!({}),
+        json!({"target":1}),
+        json!({"target":""}),
+        json!({"target":"notes.txt"}),
+        json!({"target":"rex:///bad"}),
+        json!({"target":"rex://Studio/bad%00name"}),
+        json!({"target":"rex://Studio/%ff"}),
+        json!({"target":"https://"}),
+    ] {
+        let answer = call("olo.open", args.clone()).unwrap();
+        assert_eq!(answer["ok"], false, "{args} opened: {answer}");
+    }
+    assert!(opened.try_recv().is_err());
+    for target in ["rex://local/home/user/a%20b", "rex://Studio/notes", "https://example.org/path?q=a%20b#one", "MAILTO:me@example.org", "rex://Studio/unavailable"] {
+        let answer = call("olo.open", json!({"target":target})).unwrap();
+        assert_eq!(answer["ok"], target != "rex://Studio/unavailable", "{target}: {answer}");
+        assert_eq!(opened.recv_timeout(std::time::Duration::from_secs(2)).unwrap(), target);
+    }
+    hub.state.lock().unwrap().settings.host_policies.remove("Studio");
+    for label in [".", ".."] {
+        let folder = host_here(label).unwrap();
+        assert!(folder.file_name().is_some() && folder.parent().unwrap().ends_with("Downloads/Rex"), "{folder:?}");
+    }
     assert_eq!(call("olo.clipboard.get", json!({})), None);
     assert_eq!(call("olo.clipboard.set", json!({"text":"fixture"})), None);
     for entry in keymap::bridge_catalog().into_iter().filter(|e| e.id.starts_with("olo.agent.")) {

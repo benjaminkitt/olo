@@ -60,9 +60,11 @@ pub fn built_in(cards: &[Card]) -> Option<Card> {
 }
 
 #[cfg(test)]
-mod tests {
-    use std::path::PathBuf;
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
 
+#[cfg(test)]
+mod tests {
     use super::*;
 
     fn write(root: &Path, path: &str, text: &str) {
@@ -75,21 +77,21 @@ mod tests {
     /// the built-in SoundWire one, the Studio Display's over USB.
     #[test]
     fn the_built_in_card_and_its_speakers() {
-        let root = PathBuf::from(format!("/var/tmp/olo-chime-cards-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        let scratch = test_dir::new("olo-chime-cards-");
+        let root = scratch.path();
         write(
-            &root,
+            root,
             "proc/asound/cards",
             " 0 [NVidia         ]: HDA-Intel - HDA NVidia\n                      HDA NVidia at 0xa8000000 irq 17\n 1 [sofsoundwire   ]: sof-soundwire - sof-soundwire\n                      LENOVO-21UECTO1WW-ThinkPadP1Gen9\n 2 [Display        ]: USB-Audio - Studio Display\n                      Apple Inc. Studio Display\n",
         );
-        write(&root, "proc/asound/card0/pcm3p/info", "card: 0\ndevice: 3\nid: HDMI 0\n");
-        write(&root, "proc/asound/card1/pcm0p/info", "card: 1\ndevice: 0\nid: Jack Out (*)\n");
-        write(&root, "proc/asound/card1/pcm2p/info", "card: 1\ndevice: 2\nid: Speaker (*)\n");
-        write(&root, "proc/asound/card1/pcm35p/info", "card: 1\ndevice: 35\nid: Deepbuffer Speaker (*)\n");
-        write(&root, "proc/asound/card1/pcm1c/info", "card: 1\ndevice: 1\nid: Jack In (*)\n");
-        write(&root, "proc/asound/card2/pcm0p/info", "card: 2\ndevice: 0\nid: USB Audio\n");
-        write(&root, "proc/asound/card2/usbid", "05ac:1114\n");
-        let all = cards(&root);
+        write(root, "proc/asound/card0/pcm3p/info", "card: 0\ndevice: 3\nid: HDMI 0\n");
+        write(root, "proc/asound/card1/pcm0p/info", "card: 1\ndevice: 0\nid: Jack Out (*)\n");
+        write(root, "proc/asound/card1/pcm2p/info", "card: 1\ndevice: 2\nid: Speaker (*)\n");
+        write(root, "proc/asound/card1/pcm35p/info", "card: 1\ndevice: 35\nid: Deepbuffer Speaker (*)\n");
+        write(root, "proc/asound/card1/pcm1c/info", "card: 1\ndevice: 1\nid: Jack In (*)\n");
+        write(root, "proc/asound/card2/pcm0p/info", "card: 2\ndevice: 0\nid: USB Audio\n");
+        write(root, "proc/asound/card2/usbid", "05ac:1114\n");
+        let all = cards(root);
         assert_eq!(all.len(), 3);
         let card = built_in(&all).expect("the built-in card");
         assert_eq!((card.index, card.id.as_str()), (1, "sofsoundwire"));
@@ -99,6 +101,5 @@ mod tests {
         assert_eq!(hda.speakers(), Some((0, "ALC3287 Analog".into())));
         // Only a USB card and HDMI: none.
         assert_eq!(built_in(&[all[0].clone(), all[2].clone()]), None);
-        let _ = std::fs::remove_dir_all(&root);
     }
 }

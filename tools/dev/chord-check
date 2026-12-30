@@ -6,9 +6,9 @@ session.
   chord-check [--release] [--keep]
 
 Dev builds (`tools/dev/dev-build -p app_server -p olo-palette -p olo-kache -p
-olo-weather`), or with --release the release ones. In a session of its
-own (a new name each run, a scratch home under $TMPDIR or /var/tmp, removed after;
---keep leaves both for a look), Kache and Weather with made-up data.
+olo-weather`), or with --release the release ones. Kache and Weather
+show made-up data on a private desktop under $TMPDIR or /var/tmp.
+--keep leaves the desktop running and prints the command to stop it.
 Keys are made-up key events (evdev codes), and after each step the
 group that's waiting (`{"type":"chord"}`), the windows and the layer
 windows are read back:
@@ -33,36 +33,24 @@ Exits 1 on a mismatch.
 import runpy
 import json
 import os
-import random
-import shutil
-import subprocess
 import sys
 import time
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-TSESSION = ["/usr/bin/python3", os.path.join(ROOT, "tools/dev/tsession")]
-NAME = f"chordc{random.randrange(10000)}"
-HOME = os.path.join(os.environ.get("TMPDIR", "/var/tmp"), f"olo-chord-check-{NAME}")
 BUILT = runpy.run_path(os.path.join(ROOT, "tools/dev/dev-build"))["bin_dir"]()
 PROFILE = "release" if "--release" in sys.argv else BUILT.name
 FAILED = []
 SETTLING_HANG_GUARD = 60
-TSESSION_HANG_GUARD = 90
+ts = runpy.run_path(os.path.join(ROOT, "tools/dev/tsession-paths"))["CheckDesktop"]("chord", PROFILE)
+
 
 CTRL, ALT, CMD, ESC = 29, 56, 125, 1
 MODS = [CTRL, ALT, CMD]
 KEY = {"z": 44, "x": 45, "v": 47, "b": 48, "h": 35, "f": 33, "w": 17, "a": 30, "k": 37, "2": 3, "1": 2}
 
 
-def ts(*args):
-    e = dict(os.environ, TSESSION_PROFILE=PROFILE)
-    for k in ("WAYLAND_DISPLAY", "OLO_SOCKET", "OLO_SESSION", "OLO_SESSION_PID"):
-        e.pop(k, None)
-    return subprocess.run(TSESSION + [str(a) for a in args], capture_output=True, text=True, env=e, timeout=TSESSION_HANG_GUARD).stdout
-
-
 def ipc(req):
-    out = ts("ipc", NAME, json.dumps(req))
+    out = ts("ipc", json.dumps(req))
     try:
         return json.loads(out[out.index("{"):])
     except ValueError:
@@ -153,11 +141,9 @@ def check(what, ok, got=None):
 
 
 def main():
-    os.makedirs(HOME, exist_ok=True)
-    try:
-        print(ts("start", NAME, "2560x1600", "--home", HOME, "--owner", os.getpid()).strip().splitlines()[-1])
+    with ts.running("2560x1600", keep="--keep" in sys.argv):
         for app, var in (("olo-kache", "OLO_KACHE_DEMO"), ("olo-weather", "OLO_WEATHER_DEMO")):
-            ts("run", NAME, f"{var}=1", str(BUILT.parent / PROFILE / app))
+            ts("run", f"{var}=1", str(BUILT.parent / PROFILE / app))
         until(lambda: len(wins()) >= 2, 30)
         ids = {w["app_id"]: i for i, w in wins().items()}
         if len(ids) < 2:
@@ -217,7 +203,7 @@ def main():
         check("B is back to its own size", restored == own, restored)
 
         # Let go of: Escape, a key that isn't the group's, the pointer, a wait.
-        for what, how in (("Escape", lambda: then(ESC)), ("a key that's none of its own", lambda: then(KEY["x"])), ("a press of the pointer", lambda: (ts("down", NAME, 2000, 1000), ts("up", NAME)))):
+        for what, how in (("Escape", lambda: then(ESC)), ("a key that's none of its own", lambda: then(KEY["x"])), ("a press of the pointer", lambda: (ts("down", 2000, 1000), ts("up")))):
             begin("z")
             was = waiting()
             how()
@@ -317,12 +303,6 @@ def main():
             check("and the new one zooms it vertically", until(lambda: win(w).get("zoomed_along") == "vertical"), win(w).get("zoomed_along"))
         else:
             check("the settings could be read", False, s)
-    finally:
-        if "--keep" not in sys.argv:
-            ts("stop", NAME)
-            shutil.rmtree(HOME, ignore_errors=True)
-        else:
-            print(f"kept: session {NAME}, home {HOME}")
     print(f"chord-check: {len(FAILED)} failed" if FAILED else "chord-check: all as it should be")
     return 1 if FAILED else 0
 

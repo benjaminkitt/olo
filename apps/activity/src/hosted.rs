@@ -137,7 +137,7 @@ impl HostedActivity {
                     Ok(helper) => hub.helper = Some(helper),
                     Err(error) => {
                         hub.heard(None);
-                        hub.alert(olo_kit::tr!("Full access couldn't be asked for. {}", error));
+                        hub.alert(olo_kit::tr!("Full access couldn’t be asked for. {}", error));
                     }
                 }
             }

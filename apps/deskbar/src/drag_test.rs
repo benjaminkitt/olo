@@ -113,6 +113,65 @@ fn by(at: Point<Pixels>, x: f32, y: f32) -> Point<Pixels> {
 }
 
 #[test]
+fn a_tray_meter_reports_the_whole_button_to_agents() {
+    use olo_protocol::deskbar::{Measure, Place, Widget};
+    for spot in [Spot::TopRight, Spot::Top] {
+        let bar = Bar::open(spot);
+        let mut cpu = Widget::new(1, Measure::Cpu { cores: false });
+        cpu.place = Place::Tray;
+        bar.model.read().live.widgets = vec![cpu];
+        bar.window.with(|cx| cx.refresh());
+        let nodes = drawn(&bar.window, |cx| agent::tree(cx).nodes);
+        let meter = nodes.iter().find(|n| n.role == "Meter" && n.clickable).expect("CPU meter");
+        let x = meter.x + meter.width / 2.;
+        let y = meter.y + meter.height / 2.;
+        let button = nodes.iter().find(|n| n.role == "Button" && n.x + n.width / 2. == x && n.y + n.height / 2. == y).expect("tray button");
+        assert_eq!((meter.x, meter.y, meter.width, meter.height), (button.x, button.y, button.width, button.height), "{spot:?}");
+    }
+}
+
+struct SlowFile {
+    path: PathBuf,
+    started: std::sync::mpsc::Sender<()>,
+    resume: std::sync::mpsc::Receiver<()>,
+}
+
+static SLOW_FILE: std::sync::Mutex<Option<SlowFile>> = std::sync::Mutex::new(None);
+
+pub(super) fn before_checking_program(path: &std::path::Path) {
+    let file = SLOW_FILE.lock().unwrap().take_if(|file| file.path == path);
+    if let Some(file) = file {
+        let _ = file.started.send(());
+        let _ = file.resume.recv_timeout(DRAWN_GUARD);
+    }
+}
+
+#[test]
+fn a_slow_program_lookup_leaves_the_bar_free_to_cancel_the_drag() {
+    let bar = Bar::open(Spot::TopRight);
+    let dir = test_dir::new("slow-program-");
+    let path = dir.path().join("beta");
+    std::fs::write(&path, b"").unwrap();
+    let entry = DesktopEntry { id: "test.beta".into(), name: "Beta".into(), exec: Some(format!("\"{}\"", path.display())), ..Default::default() };
+    bar.model.read().launchers.entries.insert(entry.id.clone(), Some(entry));
+    let (started, checking) = std::sync::mpsc::channel();
+    let (release, resume) = std::sync::mpsc::channel();
+    *SLOW_FILE.lock().unwrap() = Some(SlowFile { path, started, resume });
+    let off = by(bar.at("Beta"), -400., 0.);
+    bar.hold("Beta", &[off]);
+    checking.recv_timeout(DRAWN_GUARD).expect("the drag never looked up the program");
+    let (sent, cancelled) = std::sync::mpsc::channel();
+    bar.window.update(move |bar, cx| {
+        let _ = sent.send(bar.cancel_drag(cx) && !bar.model.read().windows.is_empty());
+    });
+    let result = cancelled.recv_timeout(Duration::from_secs(4));
+    let _ = release.send(());
+    assert!(result.expect("the program lookup blocked Deskbar"));
+    bar.release(off);
+    assert_eq!(bar.names(), ["Alpha", "Beta", "Gamma", "Delta"]);
+}
+
+#[test]
 fn an_application_dragged_along_its_list_takes_its_place_there() {
     let bar = Bar::open(Spot::TopRight);
     assert_eq!(bar.names(), ["Alpha", "Beta", "Gamma", "Delta"]);
@@ -360,11 +419,90 @@ fn a_tip_waiting_as_a_drag_begins_never_opens() {
     tip::set_delay(olo_protocol::TIP_DELAY_MS);
 }
 
+#[test]
+fn the_active_app_keeps_its_recessed_row_while_deskbar_has_the_drag() {
+    let bar = Bar::open(Spot::TopRight);
+    let row = f32::from(bar.at("Beta").y);
+    let background = || {
+        drawn(&bar.window, move |cx| {
+            olo_kit::review::drawn_fills(cx).into_iter().find(|fill| fill.rect.center().y == row && fill.rect.height() == ROW_H && fill.rect.width() >= WIDTH - 1.).map(|fill| fill.color)
+        })
+    };
+    let focused = |on| {
+        let mut model = bar.model.read();
+        let mut wins = model.windows.clone();
+        wins[1].focused = on;
+        model.set_windows(wins);
+    };
+    focused(true);
+    let active = background().expect("the focused app has a recessed row");
+    let to = by(bar.at("Gamma"), 0., 4.);
+    bar.hold("Alpha", &[to]);
+    focused(false);
+    assert_eq!(background(), Some(active));
+    bar.release(to);
+}
+
+#[test]
+fn german_tray_tips_describe_power_volume_and_the_standby_link() {
+    let home = crate::test_dir::new("tray-tips-");
+    if own_program_with(std::thread::current().name().unwrap(), |child| {
+        child.env_clear().env("HOME", home.path()).env("XDG_RUNTIME_DIR", home.path()).env("OLO_LANGUAGE", "de").env("OLO_DATA", concat!(env!("CARGO_MANIFEST_DIR"), "/../../data"));
+    })
+    .is_some()
+    {
+        return;
+    }
+    let bar = Bar::open(Spot::TopRight);
+    {
+        let mut desk = bar.model.read();
+        desk.status.battery = Some(status::Battery { percent: 73, plugged: true, charging: true });
+        desk.status.wifi = Some(status::Wifi { ssid: Some("Studio".into()), bars: 2 });
+        desk.status.wired = Some(status::Wired { speed: Some(1000) });
+        desk.status.primary = Some(olo_system::network::Kind::Ethernet);
+        desk.status.volume = Some(status::Volume { muted: false, level: 0.42 });
+        desk.status.notifications = Some(olo_protocol::NotificationState { quiet: true, unread: 2, ..Default::default() });
+    }
+    let labels = bar.named();
+    for text in ["73% · lädt", "Studio", "Ethernet ist in Gebrauch", "Lautstärke 42%", "2 ungelesen"] {
+        assert!(labels.iter().any(|(s, _)| s.contains(text)), "Missing {text} in {labels:?}");
+    }
+}
+
+#[test]
+fn the_bluetooth_tip_follows_the_connection_under_a_still_pointer() {
+    let bar = Bar::open(Spot::TopRight);
+    tip::set_delay(0);
+    let bluetooth = status::Bluetooth {
+        adapter: "/test".into(),
+        powered: true,
+        not_answering: false,
+        devices: vec![status::BluetoothDevice { path: "/test/music".into(), name: "Studio".into(), address: String::new(), connected: true, battery: None }],
+    };
+    bar.model.read().status.bluetooth = Some(bluetooth);
+    bar.move_to(bar.at("Bluetooth: Studio"), None);
+    let tip_width = || {
+        assert_eq!(bar.tip(Duration::ZERO).unwrap().to_string(), "tray:bluetooth");
+        let widths = olo_kit::ask_windows(DRAWN_GUARD, |cx| cx.window_title().is_empty().then(|| cx.viewport_size().width));
+        assert_eq!(widths.len(), 1);
+        widths[0]
+    };
+    let before = tip_width();
+    bar.model.read().status.bluetooth.as_mut().unwrap().devices[0].name = "Living room headphones".into();
+    bar.at("Bluetooth: Living room headphones");
+    assert!(tip_width() > before);
+    tip::set_delay(olo_protocol::TIP_DELAY_MS);
+}
+
 /// What an agent asks for through Deskbar's socket.
 #[test]
 fn place_app_moves_only_applications_that_are_listed() {
     let order = ["test.alpha", "pid:7", "test.beta"].map(str::to_owned).to_vec();
     let mut d = Deskbar::new(order, Spot::TopRight, glances::Glances::new(), home::Home::default(), sni::Host::none());
+    // The order survived an upgrade, but no app has reported a window yet.
+    assert!(!d.offers("place-app:test.beta:pid:7"));
+    let app = |id: &str| serde_json::from_value(serde_json::json!({"id": 1, "app_id": id, "title": id, "pid": 7, "workspace": 0, "minimized": false, "focused": false})).unwrap();
+    d.set_windows(vec![app("test.alpha"), app(""), app("test.beta")]);
     d.run_command("place-app:test.beta:pid:7");
     assert_eq!(d.order, ["test.alpha", "test.beta", "pid:7"]);
     d.run_command("place-app:pid:7:test.alpha");
@@ -373,10 +511,9 @@ fn place_app_moves_only_applications_that_are_listed() {
     assert_eq!(d.order, ["test.alpha", "test.beta", "pid:7"]);
     assert!(d.offers("place-app:pid:7:") && !d.offers("place-app:test.gone:test.beta"));
     // "a" before "b:c", or "a:b" before "c".
-    d.order = ["c", "b:c", "a:b", "a"].map(str::to_owned).to_vec();
+    d.set_windows(vec![app("c"), app("b:c"), app("a:b"), app("a")]);
     assert!(!d.offers("place-app:a:b:c") && d.offers("place-app:a:b:a"));
     // One that has quit keeps its place in the order for a while.
-    let app = |id: &str| serde_json::from_value(serde_json::json!({"id": 1, "app_id": id, "title": id, "workspace": 0, "minimized": false, "focused": false})).unwrap();
     d.set_windows(vec![app("test.alpha"), app("test.beta")]);
     d.set_windows(vec![app("test.alpha")]);
     assert!(d.order.contains(&"test.beta".to_owned()));

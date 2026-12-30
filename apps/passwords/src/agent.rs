@@ -235,7 +235,7 @@ mod tests {
                 created_at: now,
                 updated_at: now,
             };
-            data.entries.push(Entry { item, state: ItemState::Active, remote: None, dirty: false, rev: 0 });
+            data.entries.push(Entry { item, state: ItemState::Active, remote: None, dirty: false, rev: 0, added: None });
         }
         let listed = keys(&data);
         assert_eq!(listed.iter().map(|k| k.comment.as_str()).collect::<Vec<_>>(), ["GitHub", "Server"]);
@@ -271,6 +271,7 @@ mod tests {
             remote: None,
             dirty: false,
             rev: 0,
+            added: None,
         });
         let rsa_listed = keys(&rsa_data);
         let rsa_blob = B64.decode(&rsa_listed[0].key).unwrap();

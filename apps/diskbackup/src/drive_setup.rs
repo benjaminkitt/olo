@@ -96,7 +96,7 @@ impl View for DriveSetup {
                         self.status = (olo_kit::tr!("Backing up to Google Drive ({}), in the folder “{}”.", email, olo_diskbackup::drive::FOLDER), false);
                         self.done = Some(email);
                     }
-                    Err(e) => self.status = (olo_kit::tr!("Not set up: {}.", olo_kit::words::of_said(&e.to_string())), true),
+                    Err(e) => self.status = (olo_kit::tr!("Not set up: {}.", olo_diskbackup_ui::words::service_error(&e.to_string())), true),
                 }
             }
         }
@@ -148,7 +148,7 @@ impl View for DriveSetup {
         }
         let (text, error) = self.status.clone();
         if !text.is_empty() {
-            body = body.child(StringView::new(text).wrap(true).color(if error { style::c(p.failure) } else { style::disabled_text(&p) }));
+            body = body.child(StringView::new(text).wrap(true).color(if error { style::failure_ink(&p, p.panel_background) } else { style::disabled_text(&p) }));
         }
         body.child(buttons).into_element()
     }

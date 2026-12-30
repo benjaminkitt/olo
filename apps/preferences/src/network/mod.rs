@@ -229,25 +229,25 @@ fn link(proxy: olo_kit::Proxy) -> &'static Link {
                     };
                     let r = match req {
                         Request::EndAdmin => Ok(()),
-                        Request::VpnUp(p) => nm::vpn_up(&p).map_err(|e| (e, tr("The VPN couldn't be connected."))),
-                        Request::Deactivate(a) => nm::deactivate(&a).map_err(|e| (e, tr("It couldn't be disconnected."))),
-                        Request::Delete(p) => nm::delete_profile(&p).map_err(|e| (e, tr("The VPN couldn't be removed."))),
+                        Request::VpnUp(p) => nm::vpn_up(&p).map_err(|e| (e, tr("The VPN couldn’t be connected."))),
+                        Request::Deactivate(a) => nm::deactivate(&a).map_err(|e| (e, tr("It couldn’t be disconnected."))),
+                        Request::Delete(p) => nm::delete_profile(&p).map_err(|e| (e, tr("The VPN couldn’t be removed."))),
                         Request::ImportWireguard(path) => {
                             let name = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
                             done = Some(olo_kit::tr!("“{}” is imported.", name));
                             match std::fs::read_to_string(&path) {
                                 Ok(text) => nm::import_wireguard(&name, &text).map_err(|e| {
                                     said = Some(match &e {
-                                        olo_system::Error::Failure(why) => olo_kit::tr!("It isn't a WireGuard configuration: {}.", why),
-                                        _ => olo_kit::words::tr("The VPN couldn't be saved.").to_owned(),
+                                        olo_system::Error::Failure(why) => olo_kit::tr!("It isn’t a WireGuard configuration: {}.", why),
+                                        _ => olo_kit::words::tr("The VPN couldn’t be saved.").to_owned(),
                                     });
                                     (e, "")
                                 }),
-                                Err(e) => Err((olo_system::Error::Failure(e.to_string()), tr("The file couldn't be read."))),
+                                Err(e) => Err((olo_system::Error::Failure(e.to_string()), olo_kit::words::tr_keyed("The file couldn't be read.", "The file couldn’t be read."))),
                             }
                         }
-                        Request::StartHotspot { device, ssid, password } => nm::start_hotspot(&device, &ssid, &password).map_err(|e| (e, tr("The hotspot couldn't be started."))),
-                        Request::Connect(dev) => nm::connect(&dev).map_err(|e| (e, tr("The link couldn't be connected."))),
+                        Request::StartHotspot { device, ssid, password } => nm::start_hotspot(&device, &ssid, &password).map_err(|e| (e, tr("The hotspot couldn’t be started."))),
+                        Request::Connect(dev) => nm::connect(&dev).map_err(|e| (e, tr("The link couldn’t be connected."))),
                         Request::Addressing { device, profile, ipv4 } => {
                             // As this account, as NetworkManager lets it; else
                             // as root.
@@ -256,7 +256,7 @@ fn link(proxy: olo_kit::Proxy) -> &'static Link {
                                 Err(olo_system::Error::MethodError(name, ..)) if name.as_str().ends_with("PermissionDenied") => {
                                     ask(serde_json::json!({ "profile": { "profile": profile, "ipv4": ipv4, "device": device } }))
                                 }
-                                r => r.map_err(|e| (e, tr("The connection couldn't be changed."))),
+                                r => r.map_err(|e| (e, tr("The connection couldn’t be changed."))),
                             }
                         }
                         Request::Conf(c) => {
@@ -268,12 +268,12 @@ fn link(proxy: olo_kit::Proxy) -> &'static Link {
                             ask(serde_json::json!({ "hosts": { "text": text, "was": was } }))
                         }
                         Request::Shape { interface, shaping } => {
-                            done = Some(if shaping.is_on() { olo_kit::tr!("Shaping {}.", interface) } else { olo_kit::tr!("{} isn't shaped.", interface) });
+                            done = Some(if shaping.is_on() { olo_kit::tr!("Shaping {}.", interface) } else { olo_kit::tr!("{} isn’t shaped.", interface) });
                             ask(serde_json::json!({ "shape": { "interface": interface, "shaping": shaping } }))
                         }
-                        Request::Wireless(on) => nm::set_wireless_enabled(on).map_err(|e| (e, tr("Wi-Fi couldn't be turned on or off."))),
+                        Request::Wireless(on) => nm::set_wireless_enabled(on).map_err(|e| (e, tr("Wi-Fi couldn’t be turned on or off."))),
                         Request::Join(dev, net, mut pw) => {
-                            let r = nm::join(&dev, &net, pw.as_deref()).map_err(|e| (e, tr("The network couldn't be joined.")));
+                            let r = nm::join(&dev, &net, pw.as_deref()).map_err(|e| (e, tr("The network couldn’t be joined.")));
                             if let Some(pw) = pw.as_mut() {
                                 // SAFETY: zero bytes keep the string valid UTF-8.
                                 unsafe { pw.as_bytes_mut().fill(0) };
@@ -281,15 +281,15 @@ fn link(proxy: olo_kit::Proxy) -> &'static Link {
                             r
                         }
                         Request::JoinEnterprise(dev, net, mut e) => {
-                            let r = nm::join_enterprise(&dev, &net, &e).map_err(|e| (e, tr("The network couldn't be joined.")));
+                            let r = nm::join_enterprise(&dev, &net, &e).map_err(|e| (e, tr("The network couldn’t be joined.")));
                             for secret in [&mut e.password, &mut e.key_password] {
                                 // SAFETY: zero bytes keep the string valid UTF-8.
                                 unsafe { secret.as_bytes_mut().fill(0) };
                             }
                             r
                         }
-                        Request::Disconnect(dev) => nm::disconnect(&dev).map_err(|e| (e, tr("The network couldn't be left."))),
-                        Request::Forget(ssid) => nm::forget(&ssid).map_err(|e| (e, tr("The network couldn't be forgotten."))),
+                        Request::Disconnect(dev) => nm::disconnect(&dev).map_err(|e| (e, tr("The network couldn’t be left."))),
+                        Request::Forget(ssid) => nm::forget(&ssid).map_err(|e| (e, tr("The network couldn’t be forgotten."))),
                     };
                     let ok = r.is_ok();
                     let error = r.err().map(|(e, what)| {
@@ -577,7 +577,7 @@ pub fn ui(ui: &mut Ui, st: &mut State, section: Page) {
     };
     let status = match status {
         None => return ui.add(EmptyState::new("Looking for network devices…").icon("network-prefs")),
-        Some(Err(_)) => return ui.add(EmptyState::new("NetworkManager isn't running.").icon("network-prefs")),
+        Some(Err(_)) => return ui.add(EmptyState::new("NetworkManager isn’t running.").icon("network-prefs")),
         Some(Ok(s)) => s,
     };
     match section {
@@ -596,7 +596,7 @@ pub fn ui(ui: &mut Ui, st: &mut State, section: Page) {
     if busy {
         ui.note("Working…");
     } else if let Some(e) = error {
-        ui.label(e);
+        ui.problem_note(e);
     } else if let Some(d) = done {
         ui.note(d);
     }
@@ -607,7 +607,7 @@ pub fn ui(ui: &mut Ui, st: &mut State, section: Page) {
 fn wifi(ui: &mut Ui, st: &mut State, status: &Status, busy: bool) {
     let link = st.link;
     let Some(dev) = status.devices.iter().find(|d| d.kind == Kind::Wifi).cloned() else {
-        ui.note("There's no Wi-Fi adapter.");
+        ui.note("There’s no Wi-Fi adapter.");
         return;
     };
     let text = if !status.wireless_hardware {
@@ -624,7 +624,7 @@ fn wifi(ui: &mut Ui, st: &mut State, status: &Status, busy: bool) {
             olo_kit::tr!("Connected to “{}”", name)
         }
     } else if dev.state == 120 || (dev.state == 30 && dev.failure().is_some()) {
-        olo_kit::words::tr(dev.failure().unwrap_or("Couldn't connect")).to_owned()
+        olo_kit::words::tr(dev.failure().unwrap_or("Couldn’t connect")).to_owned()
     } else {
         olo_kit::words::tr(dev.state_text()).to_owned()
     };
@@ -768,7 +768,7 @@ fn hotspot(ui: &mut Ui, st: &mut State, status: &Status, extra: &Extra, busy: bo
     ui.settings_section("Hotspot", |ui| match &extra.hotspot {
         Some(h) => {
             let active = h.active.clone();
-            ui.add(div().flex().flex_row().items_center().gap(px(m::SPACING)).child(div().flex_1().child(StringView::new(olo_kit::tr!("Sharing this computer's connection as “{}”.", h.ssid)))).child(
+            ui.add(div().flex().flex_row().items_center().gap(px(m::SPACING)).child(div().flex_1().child(StringView::new(olo_kit::tr!("Sharing this computer’s connection as “{}”.", h.ssid)))).child(
                 Button::new("Stop").enabled(!busy).on_click(move |_, _| {
                     let _ = link.tx.send(Request::Deactivate(active.clone()));
                 }),
@@ -830,13 +830,12 @@ const SHEET_DIVIDER: f32 = 132.0;
 
 /// The sheet for joining `net` (one per network: an open one comes forward).
 fn open_sheet(link: &'static Link, device: String, net: Network) {
-    let title = format!("Join “{}”", net.ssid);
+    let title = olo_kit::tr!("Join “{}”", net.ssid);
     // (As tall as its rows: they come and go with the method chosen.)
     let options = WindowOptions { fixed: true, ..WindowOptions::new(title, SHEET_WIDTH, 200.0).dialog() };
     olo_kit::open_window(options, move |cx| {
         cx.activate_window();
-        let field = |cx: &mut Cx<EnterpriseForm>, hint: &str, password: bool| {
-            let hint = hint.to_owned();
+        let field = |cx: &mut Cx<EnterpriseForm>, hint: &'static str, password: bool| {
             let f = olo_kit::widgets::text_field(cx, |f| f.hint(hint).password(password));
             cx.subscribe(&f, |form: &mut EnterpriseForm, e: &TextFieldEvent, cx| match e {
                 TextFieldEvent::Entered => form.join(cx),
@@ -947,13 +946,13 @@ impl View for EnterpriseForm {
         col = col.child(StringView::new(olo_kit::tr!("“{}” is an enterprise network.", self.net.ssid)));
         let eaps: Vec<SharedString> = nm::Eap::ALL.iter().map(|e| SharedString::from(e.name())).collect();
         col = col.child(MenuField::new("ent-eap", eaps, self.eap).label("Security:").divider(SHEET_DIVIDER).on_change(set(cx, |f, i| f.eap = i)));
-        let file_row = |label: &str, path: Option<&std::path::Path>, which: u8, cx: &mut Cx<Self>| {
-            let name = path.and_then(|p| p.file_name()).map_or("None".into(), |n| n.to_string_lossy().into_owned());
+        let file_row = |label: &'static str, path: Option<&std::path::Path>, which: u8, cx: &mut Cx<Self>| {
+            let name = path.and_then(|p| p.file_name()).map_or_else(|| olo_kit::words::tr("None").to_owned(), |n| n.to_string_lossy().into_owned());
             div()
                 .flex()
                 .flex_row()
                 .items_center()
-                .child(div().w(px(SHEET_DIVIDER)).flex_shrink_0().child(StringView::new(label.to_owned())))
+                .child(div().w(px(SHEET_DIVIDER)).flex_shrink_0().child(StringView::new(label)))
                 .child(div().flex_1().child(StringView::new(name).dim(path.is_none())))
                 .child(Button::new("Choose…").on_click(cx.listener(move |f: &mut EnterpriseForm, _: &ClickEvent, cx| f.choose(which, cx))))
         };
@@ -970,7 +969,7 @@ impl View for EnterpriseForm {
             col = col.child(TextControl::new(cx, &self.password).label("Password:").divider(SHEET_DIVIDER));
         }
         col = col.child(TextControl::new(cx, &self.anonymous).label("Anonymous identity:").divider(SHEET_DIVIDER));
-        let cas: Vec<SharedString> = ["System certificates", "A certificate file", "Don't verify"].into_iter().map(SharedString::from).collect();
+        let cas: Vec<SharedString> = ["System certificates", "A certificate file", "Don’t verify"].into_iter().map(SharedString::from).collect();
         col = col.child(MenuField::new("ent-ca", cas, self.ca).label("CA certificate:").divider(SHEET_DIVIDER).on_change(set(cx, |f, i| f.ca = i)));
         if self.ca == 1 {
             col = col.child(file_row("", self.ca_file.as_deref(), 0, cx));
@@ -1084,6 +1083,108 @@ fn details(ui: &mut Ui, st: &mut State, status: &Status) {
 mod tests {
     use super::*;
     use olo_kit::lint::{HANG_GUARD, own_program_with};
+
+    /// A wired link and an empty hosts file. These tabs never submit the edits.
+    fn network_fields(section: &str) -> olo_kit::WindowHandle<PanelView> {
+        use crate::Panel;
+        static WIRED: OnceLock<Link> = OnceLock::new();
+        let link = WIRED.get_or_init(|| {
+            let mut status = fake_status();
+            let wired = &mut status.devices[0];
+            wired.kind = Kind::Ethernet;
+            wired.interface = "olo-test-no-adapter".into();
+            let mut extra = Extra { hosts: Some(Ok((Vec::new(), String::new()))), ..Extra::default() };
+            extra.ipv4.push((wired.path.clone(), Some("/fake/profile".into()), nm::Addressing::default()));
+            Link { shared: Arc::new(Mutex::new(Shared { status: Some(Ok(status)), extra, ..Shared::default() })), tx: channel().0 }
+        });
+        crate::set_for_tests(crate::lint::fresh_prefs());
+        let panel = Panel::Network;
+        let at = panel.sections().iter().position(|s| s.name == section).unwrap();
+        let (w, h) = panel.design();
+        let window = olo_kit::open_window(WindowOptions::new(panel.window_title(), w, h).fits_content(), move |cx| {
+            let mut v = PanelView::at(panel, at, olo_protocol::Settings::default(), cx);
+            state_of(&mut v).unwrap().link = link;
+            v
+        });
+        olo_kit::lint::settle(&window);
+        window
+    }
+
+    fn enter(window: &olo_kit::WindowHandle<PanelView>, field: &'static str, text: &'static str) {
+        crate::lint::click(window, "TextInput", field);
+        olo_kit::lint::drawn(window, move |cx| cx.headless_text_input(olo_kit::TextInputEvent::Insert(text.into())));
+        olo_kit::lint::settle(window);
+    }
+
+    fn check_fields(window: &olo_kit::WindowHandle<PanelView>, action: &'static str, problem: Option<&str>) {
+        let nodes = olo_kit::lint::nodes(window);
+        let button = nodes.iter().find(|n| n.role == "Button" && n.name.as_deref() == Some(tr(action))).unwrap();
+        assert_eq!(button.enabled, problem.is_none(), "{action}");
+        if let Some(problem) = problem {
+            let notes: Vec<_> = nodes.iter().filter(|n| n.role == "Label" && !n.offscreen).filter_map(|n| n.name.as_deref()).collect();
+            assert!(notes.contains(&problem), "{problem}: {notes:?}");
+        }
+    }
+
+    #[test]
+    fn network_validation_keeps_the_bad_dns_entry_beside_a_good_one() {
+        crate::test_language::in_locale("en", "UTC", &[("OLO_NM_BUS", "")], || {
+            let _lint = olo_kit::lint::Lint::new();
+            for (language, problem) in [("en", "“Île'O{}” isn’t an IPv4 address."), ("de", "„Île'O{}“ ist keine IPv4-Adresse.")] {
+                olo_kit::words::set(language);
+                let window = network_fields("Ethernet");
+                enter(&window, "DNS", "192.0.2.8");
+                check_fields(&window, "Apply", None);
+                olo_kit::lint::drawn(&window, |cx| cx.headless_text_input(olo_kit::TextInputEvent::Insert(", Île'O{}".into())));
+                olo_kit::lint::settle(&window);
+                check_fields(&window, "Apply", Some(problem));
+                window.close();
+            }
+        });
+    }
+
+    #[test]
+    fn network_validation_explains_host_and_shaping_errors_in_german() {
+        crate::test_language::in_locale("de", "UTC", &[("OLO_NM_BUS", "")], || {
+            let _lint = olo_kit::lint::Lint::new();
+            let window = network_fields("Hosts");
+            crate::lint::click(&window, "Button", "Add");
+            olo_kit::lint::drawn(&window, |cx| cx.headless_text_input(olo_kit::TextInputEvent::Insert("192.0.2.8".into())));
+            olo_kit::lint::settle(&window);
+            check_fields(&window, "Save", Some("192.0.2.8 hat keinen Namen."));
+            enter(&window, "Names", "München'O");
+            check_fields(&window, "Save", Some("„München'O“ ist kein gültiger Hostname."));
+            window.close();
+
+            let window = network_fields("Shaping");
+            enter(&window, "Received Jitter", "15");
+            check_fields(&window, "Turn On", Some("Der Jitter darf die Verzögerung nicht überschreiten."));
+            enter(&window, "Received Delay", "20");
+            check_fields(&window, "Turn On", None);
+            enter(&window, "Sent Bandwidth", "1.5");
+            check_fields(&window, "Turn On", Some("Geben Sie für die Bandbreite eine ganze Zahl ein."));
+            window.close();
+        });
+    }
+
+    #[test]
+    fn network_validation_shows_the_current_limits_in_german() {
+        crate::test_language::in_locale("de", "UTC", &[("OLO_NM_BUS", "")], || {
+            let _lint = olo_kit::lint::Lint::new();
+            let window = network_fields("Shaping");
+            window.update(|v, cx| {
+                let mut shared = state_of(v).unwrap().link.shared.lock().unwrap();
+                let down = shaping::Shape { loss: 2.0, ..Default::default() };
+                shared.extra.shaping.push(("olo-test-no-adapter".into(), Shaping { down: Some(down), up: None }));
+                cx.invalidate();
+            });
+            olo_kit::lint::settle(&window);
+            let nodes = olo_kit::lint::nodes(&window);
+            window.close();
+            let labels: Vec<_> = nodes.iter().filter(|n| n.role == "Label" && !n.offscreen).filter_map(|n| n.name.as_deref()).collect();
+            assert!(labels.contains(&"Gedrosselt. Empfang: 2 % Verlust. Senden: so schnell es geht."), "{labels:?}");
+        });
+    }
 
     /// A test run with an `OLO_NM_BUS` that names no bus still has the
     /// made-up networks: it never reads this computer's, nor has its Wi-Fi

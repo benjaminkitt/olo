@@ -37,8 +37,8 @@
 # shells that print a line now and then. Build olo-armada, olo-armadad and oa with
 # `tools/dev/dev-build -p olo-armada -p olo-armadad`. The lint looks in
 # ARMADA_BIN, then in the target and profile selected for tsession. Otherwise it looks
-# beside the `olo-armada` on PATH. The daemon and oa are the ones the app
-# carries for this machine where the build made them (crates/armadad-carried: static,
+# beside the `olo-armada` on PATH. The daemon doubles as oa when the app
+# carries it for this machine (crates/armadad-carried: static,
 # what a host is given; with this computer's own build the app offers "Daemon update
 # ready" in every picture, as it does for a host set up by an earlier release). What runs the app gives it
 # OLO_ARMADA_STATE_DIR and OLO_ARMADA_SOCK (tools/dev/ui-lint's "Armada" does): the
@@ -60,18 +60,14 @@
 # the same name, and fails an Armada window that shows the account's.)
 set -u
 export USER=dana LOGNAME=dana
-# (Where its sockets go. A socket's path has at most 107 bytes: the daemon's
-# (`armadad.sock`) and its agents' (RUNTIME/olo-armada/e/RUN/d.sock, the run's name 16
-# bytes: 37 past its runtime folder). Under HOME where both fit there (`.armada-lint` and
-# `.al-run`, as before). Else in a folder of its own named for HOME (`al-` and 8 hex of its
-# hash), holding the daemon's socket and being its runtime folder, in the first of
-# XDG_RUNTIME_DIR, TMPDIR and the account's /run/user/UID where they fit. An agent's own
-# TMPDIR and XDG_RUNTIME_DIR under Olo Agent Armada are 49 and 68 bytes, and ui-lint's
-# homes 33 more under its work folder: with that folder in an agent's TMPDIR, every seed
-# stopped at 128 bytes and its 29 Armada windows were each "not linted", 2026-12-10.
-# What it chose is said in `$state/sock` (the daemon's socket, for whatever runs the app)
-# and `$state/run` (the runtime folder, which `end` removes where it isn't under HOME).)
+# Reserve room for an agent's screen as well as its daemon socket. With
+# a 16-byte run name the screen's session needs 59 bytes after the runtime
+# folder. LC_ALL=C makes the shell count bytes even in a UTF-8 home path.
+# Use HOME/.armada-lint and HOME/.al-run if both paths fit. Otherwise
+# put the daemon socket in a shorter runtime folder named for HOME.
+# The seed records the socket in $state/sock and the folder in $state/run.
 socket_most=107
+screen_socket=/olo-armada/r/0123456789abcdef/olo-session-wayland-256.sock
 # A private lint must never fall back to sockets in the account's runtime
 # directory. Try the shorter private path if the run directory is too deep.
 if [ -n "${TSESSION_DIR:-}" ]; then
@@ -86,7 +82,7 @@ fi
 place_sockets() {
   runtime="$HOME/.al-run"
   OLO_ARMADA_SOCK="$HOME/.armada-lint/armadad.sock"
-  if [ $((${#runtime} + 37)) -le $socket_most ] && [ ${#OLO_ARMADA_SOCK} -le $socket_most ]; then
+  if [ $((${#runtime} + ${#screen_socket})) -le $socket_most ] && [ ${#OLO_ARMADA_SOCK} -le $socket_most ]; then
     return 0
   fi
   tag="al-$(printf '%s' "$HOME" | sha256sum | cut -c1-8)"
@@ -95,7 +91,7 @@ place_sockets() {
     case "$base" in /*) ;; *) continue ;; esac
     base=${base%/}
     [ -d "$base" ] && [ -w "$base" ] || continue
-    if [ $((${#base} + 1 + ${#tag} + 37)) -le $socket_most ]; then
+    if [ $((${#base} + 1 + ${#tag} + ${#screen_socket})) -le $socket_most ]; then
       runtime="$base/$tag"
       OLO_ARMADA_SOCK="$runtime/armadad.sock"
       return 0
@@ -103,28 +99,28 @@ place_sockets() {
   done
   return 1
 }
-# (Why none fits, in words: each place tried, and how long its agents' sockets would be.)
+# Show how many bytes the screen socket would need in each folder.
 no_place() {
-  said="under HOME $((${#HOME} + 7 + 37))"
+  said="under HOME $((${#HOME} + 8 + ${#screen_socket}))"
   for base in "$socket_run" "$socket_tmp" "$socket_account"; do
     case "$base" in /*) ;; *) continue ;; esac
     base=${base%/}
     if [ -d "$base" ] && [ -w "$base" ]; then
-      said="$said, in $base $((${#base} + 12 + 37))"
+      said="$said, in $base $((${#base} + 12 + ${#screen_socket}))"
     else
       said="$said, $base not a folder it can write"
     fi
   done
   shorter="HOME, TMPDIR or XDG_RUNTIME_DIR"
   if [ -n "${TSESSION_DIR:-}" ]; then shorter="HOME or TSESSION_DIR"; fi
-  echo "armada-lint: no folder keeps its sockets within $socket_most bytes (its agents' would be, $said): give it a shorter $shorter" >&2
+  echo "armada-lint: no folder keeps the screen socket within $socket_most bytes ($said). Use a shorter $shorter." >&2
 }
 if [ "${1:-}" = fits ]; then
-  if place_sockets; then
+  if LC_ALL=C place_sockets; then
     echo "$OLO_ARMADA_SOCK"
     exit 0
   fi
-  no_place
+  LC_ALL=C no_place
   exit 1
 fi
 # (Never in the account's own home, nor with none: the daemon's state, its runtime folder,
@@ -157,8 +153,8 @@ case "${bin##*/}" in
   *) daemon_dir=armadad ;;
 esac
 carried="$bin/../$daemon_dir/$(uname -m)-unknown-linux-musl/$(uname -m)-unknown-linux-musl/release"
-[ -x "$carried/olo-armadad" ] && [ -x "$carried/oa" ] && host="$carried"
 state="$HOME/.armada-lint"
+if [ "${1:-}" = end ] && [ -x "$state/host/oa" ]; then host="$state/host"; fi
 export OLO_ARMADA_STATE_DIR="$state"
 unset OLO_ARMADA_POOL_SOCK
 # When we launch the app ourselves, keep its local pool probe in the
@@ -170,7 +166,7 @@ fi
 if [ "${1:-}" = end ] && [ -s "$state/sock" ]; then
   OLO_ARMADA_SOCK=$(cat "$state/sock")
 else
-  place_sockets || OLO_ARMADA_SOCK="$state/armadad.sock"
+  LC_ALL=C place_sockets || OLO_ARMADA_SOCK="$state/armadad.sock"
 fi
 export OLO_ARMADA_SOCK
 if [ "${ARMADA_LINT_SEED:-full}" = screens ]; then
@@ -180,7 +176,7 @@ fi
 ended() {
   # (Run by hand with neither build path set, its oa is the one beside the PATH's olo-armada, which
   # an installed desktop may not have: said, not left silent with the jobs running.)
-  [ -x "$host/oa" ] || echo "armada-lint: no oa in $host: its jobs aren't cancelled (ARMADA_BIN names a build's folder)" >&2
+  [ -x "$host/oa" ] || echo "armada-lint: no oa in $host: its jobs aren't canceled (ARMADA_BIN names a build's folder)" >&2
   "$host/oa" stop website lead --tree >/dev/null 2>&1
   # (A daemon's jobs outlive it, as they're meant to: the seed's are cancelled, every one
   # `--running` names (running or waiting), by its id, never by the word for its state.
@@ -226,8 +222,8 @@ fi
 # (Deeper than 107 in all, the daemon starts no agent, and the seed went on with none,
 # saying so only in lines nobody read: a lint in /var/tmp/olo-builder-5/looks/work-in
 # looked at hosts whose agents had never started, 2026-12-09. Refused first, in words.)
-if ! place_sockets; then
-  no_place
+if ! LC_ALL=C place_sockets; then
+  LC_ALL=C no_place
   exit 1
 fi
 # (A runtime folder a seed before this one chose elsewhere goes with its state.)
@@ -238,6 +234,37 @@ esac
 rm -rf "$state" "$runtime"
 mkdir -p "$state" "$HOME/src/website/.armada-lint/bin"
 mkdir -m 700 "$runtime"
+# A previous build can leave both executables in the shared target.
+# Use the static daemon only if it matches what this app carries. The
+# same executable answers as oa, so the two always speak the same protocol.
+if [ -x "$carried/olo-armadad" ] && /usr/bin/python3 -I - "$bin" "$carried" "$state/host" <<'PY'
+import filecmp, mmap, os, sys
+from pathlib import Path
+
+profile, builds, host = map(Path, sys.argv[1:])
+daemon = (builds / "olo-armadad").resolve()
+app = profile / "olo-armada"
+deps = profile / "olo-armada.d"
+if not app.is_file() or not daemon.is_file() or not daemon.stat().st_size:
+    sys.exit(1)
+if deps.is_file():
+    suffix = "/out/olo-armadad-" + os.uname().machine
+    paths = [Path(p.replace("\0", " ")) for p in deps.read_text().replace("\\ ", "\0").split() if p.endswith(suffix)]
+    if len(paths) != 1 or not paths[0].is_file() or not filecmp.cmp(daemon, paths[0], shallow=False):
+        sys.exit(1)
+else:
+    # Jato can export the application without Cargo's dependency file.
+    with app.open("rb") as source, daemon.open("rb") as candidate:
+        with mmap.mmap(source.fileno(), 0, access=mmap.ACCESS_READ) as image, mmap.mmap(candidate.fileno(), 0, access=mmap.ACCESS_READ) as data:
+            if image.find(data) < 0:
+                sys.exit(1)
+host.mkdir(mode=0o700)
+(host / "olo-armadad").symlink_to(daemon)
+(host / "oa").symlink_to("olo-armadad")
+PY
+then
+  host="$state/host"
+fi
 printf '%s\n' "$OLO_ARMADA_SOCK" >"$state/sock"
 printf '%s\n' "$runtime" >"$state/run"
 # (A stand-in for each harness, first on its daemon's PATH, where a start looks for one:
@@ -418,11 +445,12 @@ if [ "${1:-}" = seed ] && [ -n "${ARMADA_LINT_FOLLOW:-}" ]; then
   # `end` within two minutes of the daemon's own time, as long again as it was held, two
   # minutes of that at most (measure).)
   setsid /usr/bin/python3 -I -c "$measure"'
-import select, subprocess
+import runpy, select, subprocess
 follow, daemon, lint = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3]
+pidfd_open = runpy.run_path(os.path.join(os.path.dirname(lint), "tsession-paths"))["pidfd_open"]
 def fd(pid):
     try:
-        return os.pidfd_open(pid)
+        return pidfd_open(pid)
     except ProcessLookupError:
         return None
 d = fd(daemon)

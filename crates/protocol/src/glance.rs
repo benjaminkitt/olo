@@ -82,9 +82,9 @@ pub const PROVIDERS: &[Provider] = &[
         kinds: &[Kind {
             id: "inbox",
             menu: "Notifications: Inbox",
-            about: "What's unread and what waits in apps, as cards to work through.",
+            about: "What’s unread and what waits in apps, as cards to work through.",
             options: &[
-                Opt { id: "source", label: "Show:", values: &[("both", "Everything"), ("attention", "What's waiting (red)"), ("messages", "News (blue)")] },
+                Opt { id: "source", label: "Show:", values: &[("both", "Everything"), ("attention", "What’s waiting (red)"), ("messages", "News (blue)")] },
                 Opt { id: "order", label: "Order:", values: &[("new", "Newest first"), ("old", "Oldest first")] },
                 Opt { id: "snooze", label: "Snooze for:", values: &[("15", "15 minutes"), ("5", "5 minutes"), ("60", "1 hour"), ("240", "4 hours")] },
                 Opt { id: "detail", label: "Text:", values: &[("full", "Title and preview"), ("title", "Title only")] },
@@ -98,7 +98,7 @@ pub const PROVIDERS: &[Provider] = &[
         arg: "--glance",
         icon: "weather",
         kinds: &[
-            Kind { id: "now", menu: "Weather: Now", about: "The sky and temperature now, and what's coming.", options: &[] },
+            Kind { id: "now", menu: "Weather: Now", about: "The sky and temperature now, and what’s coming.", options: &[] },
             Kind {
                 id: "hours",
                 menu: "Weather: Next Hours",
@@ -126,13 +126,13 @@ pub const PROVIDERS: &[Provider] = &[
             Kind {
                 id: "next",
                 menu: "Calendar: Next Event",
-                about: "What's next (or on now): when, what and where, and what comes after it.",
+                about: "What’s next (or on now): when, what and where, and what comes after it.",
                 options: &[Opt { id: "ahead", label: "Look ahead:", values: &[("7", "A week"), ("1", "Today and tomorrow"), ("30", "A month")] }],
             },
             Kind {
                 id: "day",
                 menu: "Calendar: The Day Ahead",
-                about: "What's still to come today, in order, each in its calendar's colour; then the days after.",
+                about: "What’s still to come today, in order, each in its calendar’s color; then the days after.",
                 options: &[Opt { id: "count", label: "Events:", values: &[("5", "5 events"), ("3", "3 events"), ("8", "8 events")] }],
             },
         ],
@@ -163,13 +163,13 @@ pub const PROVIDERS: &[Provider] = &[
             Kind {
                 id: "today",
                 menu: "To-Do: Today",
-                about: "How many are due today, and the first of them, the overdue first, each in its list's colour.",
+                about: "How many are due today, and the first of them, the overdue first, each in its list’s color.",
                 options: &[Opt { id: "count", label: "To-dos:", values: &[("5", "5 to-dos"), ("3", "3 to-dos"), ("8", "8 to-dos")] }],
             },
             Kind {
                 id: "upcoming",
                 menu: "To-Do: Upcoming",
-                about: "What's due after today, the soonest first, each by its day.",
+                about: "What’s due after today, the soonest first, each by its day.",
                 options: &[Opt { id: "count", label: "To-dos:", values: &[("5", "5 to-dos"), ("3", "3 to-dos"), ("8", "8 to-dos")] }],
             },
         ],
@@ -183,7 +183,7 @@ pub const PROVIDERS: &[Provider] = &[
         kinds: &[Kind {
             id: "status",
             menu: "Kache: Build Cache",
-            about: "The day's hit rate, the pool's slots in use, and the last hours' builds and hits.",
+            about: "The day’s hit rate, the pool’s slots in use, and the last hours' builds and hits.",
             options: &[Opt { id: "span", label: "Hours:", values: &[("6", "The last 6 hours"), ("12", "The last 12 hours")] }],
         }],
     },
@@ -253,8 +253,7 @@ pub struct Timeline {
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Entry {
-    /// From when (seconds since 1970; on a minute, as Deskbar's clock
-    /// ticks).
+    /// When this entry takes effect, in seconds since 1970.
     pub from: i64,
     pub glance: Glance,
 }

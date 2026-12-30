@@ -47,6 +47,14 @@ pub enum FillComplete {
 
 pub type ActionStamp = (u64, u64, u64, i64, i64);
 
+/// Return whether an incremental reader needs the whole log again. An
+/// in-place rewrite can leave both the inode and the byte count unchanged.
+pub fn action_log_replaced(previous: Option<&std::fs::Metadata>, current: &std::fs::Metadata) -> bool {
+    let Some(old) = previous else { return true };
+    let times = |m: &std::fs::Metadata| (m.mtime(), m.mtime_nsec(), m.ctime(), m.ctime_nsec());
+    old.dev() != current.dev() || old.ino() != current.ino() || current.len() < old.len() || (old.len() == current.len() && times(old) != times(current))
+}
+
 #[derive(Debug)]
 pub enum ClearError {
     NewerActivity,
@@ -72,6 +80,60 @@ fn directory_at(parent: BorrowedFd<'_>, name: &OsStr) -> rustix::io::Result<Owne
 /// Use the same lock as the recorder so Clear can tell if it has finished.
 pub fn lock_recorder(screen: BorrowedFd<'_>) -> io::Result<OwnedFd> {
     lock_file(screen, "recorder.lock", FlockOperation::NonBlockingLockExclusive)
+}
+
+/// What must still belong to the stopped screen after its recorder
+/// finishes. The recorder can add frames while holding its lock.
+#[derive(PartialEq, Eq)]
+pub struct StoppedHistory {
+    directory: FileIdentity,
+    settings: Option<ActionStamp>,
+    actions: Option<ActionStamp>,
+    generation: Option<ActionStamp>,
+    recorder: Option<ActionStamp>,
+}
+
+impl StoppedHistory {
+    fn read(screen: BorrowedFd<'_>) -> io::Result<Self> {
+        Ok(Self {
+            directory: file_identity(screen)?,
+            settings: file_stamp(screen, "screen.json")?,
+            actions: action_stamp(screen)?,
+            generation: file_stamp(screen, GENERATION)?,
+            recorder: file_stamp(screen, "recorder.lock")?,
+        })
+    }
+
+    pub fn unchanged(&self, current: BorrowedFd<'_>) -> io::Result<bool> {
+        Ok(*self == Self::read(current)?)
+    }
+}
+
+/// Stop can return while the recorder is closing its last segment.
+/// Only on contention, release the lifecycle locks and give it up to
+/// two seconds. The caller must then take the lifecycle locks again
+/// and check both the session and the history at its current name.
+pub fn lock_stopped_recorder(screen: BorrowedFd<'_>, deadline: Instant, release: impl FnOnce()) -> io::Result<(OwnedFd, Option<StoppedHistory>)> {
+    match lock_recorder(screen) {
+        Ok(lock) => return Ok((lock, None)),
+        Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
+        Err(error) => return Err(error),
+    }
+    let file = open_lock_file(screen, "recorder.lock")?;
+    let before = StoppedHistory::read(screen)?;
+    release();
+    let until = deadline.min(Instant::now() + Duration::from_secs(2));
+    let mut delay = Duration::from_millis(2);
+    loop {
+        match fs::flock(&file, FlockOperation::NonBlockingLockExclusive) {
+            Ok(()) => return Ok((file, Some(before))),
+            Err(Errno::AGAIN) if Instant::now() < until => {
+                std::thread::sleep(delay.min(until.saturating_duration_since(Instant::now())));
+                delay = (delay * 2).min(Duration::from_millis(32));
+            }
+            Err(error) => return Err(error.into()),
+        }
+    }
 }
 
 /// Serialize appends and replacements of the action log across processes.
@@ -145,6 +207,12 @@ pub fn action_object_text(line: &[u8]) -> io::Result<Option<&str>> {
     }
 }
 
+/// Older logs can contain a real action at zero. Confirmation requests
+/// reserve zero for an empty log, and current writers start at one.
+pub fn action_last_used(at: u64, ms: u64) -> u64 {
+    at.saturating_add(ms).max(1)
+}
+
 /// Recognize complete action objects and the timestamp fallback used by
 /// history readers. Reject malformed JSON before using its timestamp.
 pub fn action_timestamp_end(line: &[u8]) -> ActionTimestamp {
@@ -170,7 +238,7 @@ pub fn action_timestamp_end(line: &[u8]) -> ActionTimestamp {
     }
     if let Ok(action) = serde_json::from_str::<Action>(line) {
         let placeholder = action.kind == "oversized" && action.at == 0 && action.ms == 0 && action.args.is_empty() && action.result.is_none() && action.error.is_none();
-        return if placeholder { ActionTimestamp::Placeholder } else { ActionTimestamp::ActionEnd(action.at.saturating_add(action.ms)) };
+        return if placeholder { ActionTimestamp::Placeholder } else { ActionTimestamp::ActionEnd(action_last_used(action.at, action.ms)) };
     }
     #[derive(Deserialize)]
     struct Head {
@@ -181,7 +249,7 @@ pub fn action_timestamp_end(line: &[u8]) -> ActionTimestamp {
     }
     match serde_json::from_str::<Head>(line) {
         Ok(head) if head.kind == "oversized" => ActionTimestamp::Invalid,
-        Ok(head) => ActionTimestamp::HeaderEnd(head.at.saturating_add(head.ms)),
+        Ok(head) => ActionTimestamp::HeaderEnd(action_last_used(head.at, head.ms)),
         Err(_) => ActionTimestamp::Invalid,
     }
 }
@@ -545,14 +613,18 @@ pub fn queue_action(root: PathBuf, name: String, line: String) -> io::Result<Act
 }
 
 pub fn action_stamp(screen: BorrowedFd<'_>) -> io::Result<Option<ActionStamp>> {
-    let file = match fs::openat(screen, ACTIONS, OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC, Mode::empty()) {
+    file_stamp(screen, ACTIONS)
+}
+
+fn file_stamp(screen: BorrowedFd<'_>, name: &str) -> io::Result<Option<ActionStamp>> {
+    let file = match fs::openat(screen, name, OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC, Mode::empty()) {
         Ok(file) => File::from(file),
         Err(Errno::NOENT) => return Ok(None),
         Err(error) => return Err(error.into()),
     };
     let meta = file.metadata()?;
     if !meta.is_file() {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "actions.jsonl is not a regular file"));
+        return Err(io::Error::new(io::ErrorKind::InvalidData, format!("{name} is not a regular file")));
     }
     Ok(Some((meta.dev(), meta.ino(), meta.len(), meta.mtime(), meta.mtime_nsec())))
 }
@@ -901,6 +973,9 @@ mod tests {
             let file = File::open(&path).unwrap();
             assert_eq!(last_action_end_checked(&file, file.metadata().unwrap().len()).unwrap(), Some(150));
         }
+        std::fs::write(&path, br#"{"at":0,"kind":"click"}"#).unwrap();
+        let file = File::open(&path).unwrap();
+        assert_eq!(last_action_end_checked(&file, file.metadata().unwrap().len()).unwrap(), Some(1));
         std::fs::write(&path, format!("{valid}\n\x0c")).unwrap();
         let file = File::open(&path).unwrap();
         let len = file.metadata().unwrap().len();
@@ -1194,11 +1269,15 @@ mod tests {
         for name in ["frames-9.olof", "frames-0000000000000100.olof", "actions.jsonl"] {
             std::fs::write(path.join(name), b"erase").unwrap();
         }
+        let leftover = path.join(".clear-stage-123-4");
+        std::fs::create_dir(&leftover).unwrap();
+        std::fs::write(leftover.join("actions.jsonl"), b"an interrupted erase").unwrap();
         let directory = File::open(path).unwrap();
         let expected = action_stamp(directory.as_fd()).unwrap();
         clear(directory.as_fd(), expected, || {}, || Ok(())).unwrap();
         let preserved = kept.map(|name| std::fs::read(path.join(name)).ok());
         assert_eq!(preserved, kept.map(|_| Some(b"keep".to_vec())));
+        assert!(!leftover.exists());
         for name in ["frames-9.olof", "frames-0000000000000100.olof", "actions.jsonl"] {
             assert!(!path.join(name).exists());
         }

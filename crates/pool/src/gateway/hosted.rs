@@ -31,7 +31,7 @@ use std::{future::Future, sync::Arc, time::Duration};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::{Shared, reauth_locked, same_sign_in, taken_in};
+use super::{ChangeError, ResetConfirmation, Shared, reauth_locked, replaces_claim, same_sign_in, taken_in};
 use crate::model::{Account, Credential, Provider, next_login};
 
 /// An account as it goes from one pool to another (Sync from Desktop):
@@ -81,6 +81,23 @@ pub enum Took {
     Kept,
 }
 
+impl Synced {
+    /// Prefer the row named by the operator if it still belongs to
+    /// this account. Otherwise match by email or by the sign-in itself.
+    fn existing<'a>(&self, p: &'a super::Pool) -> Option<(&'a Account, Took)> {
+        let named = self
+            .for_id
+            .as_deref()
+            .and_then(|id| p.account(id))
+            .filter(|a| a.provider == self.provider && (a.email.is_none() || self.email.is_none() || same_account(a.provider, a.email.as_deref(), self.provider, self.email.as_deref())));
+        let row = named
+            .or_else(|| p.saved.accounts.iter().find(|a| same_account(a.provider, a.email.as_deref(), self.provider, self.email.as_deref())))
+            .or_else(|| p.saved.accounts.iter().find(|a| a.provider == self.provider && p.saved.credentials.get(&a.id).is_some_and(|c| same_sign_in(c, &self.credential))))?;
+        let usable = p.saved.credentials.get(&row.id).is_some_and(|c| c.refresh.is_some()) && row.signed_out.is_none() && row.kept_on.is_none();
+        Some((row, if usable && self.login <= row.login { Took::Kept } else { Took::Updated }))
+    }
+}
+
 /// One account of a sync, as the pool that took it has it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Taken {
@@ -96,6 +113,12 @@ pub struct Taken {
 /// two computers has two ids).
 pub fn same_account(provider: Provider, email: Option<&str>, other_provider: Provider, other_email: Option<&str>) -> bool {
     provider == other_provider && matches!((email, other_email), (Some(a), Some(b)) if !a.trim().is_empty() && a.trim().eq_ignore_ascii_case(b.trim()))
+}
+
+pub(super) struct SyncReturn {
+    receipt: String,
+    to: String,
+    login: i64,
 }
 
 impl Shared {
@@ -176,6 +199,10 @@ impl Shared {
     /// marked. One given to `to` before is given again as it is (a sync
     /// that never arrived, made again).
     pub async fn give(&self, ids: &[String], to: &str) -> Result<Vec<Synced>, String> {
+        self.give_for_sync(ids, to, None).await
+    }
+
+    pub(crate) async fn give_for_sync(&self, ids: &[String], to: &str, receipt: Option<&str>) -> Result<Vec<Synced>, String> {
         let to = to.trim();
         if to.is_empty() {
             return Err("No pool was named to give them to.".into());
@@ -183,11 +210,14 @@ impl Shared {
         let wanted: Vec<(String, Provider)> = {
             let p = self.pool.lock().unwrap();
             if !p.loaded {
-                return Err(p.error.clone().unwrap_or_else(|| "Token Manager’s accounts aren’t open yet.".into()));
+                if receipt.is_some() {
+                    return Err(/* words */ "Token Manager’s accounts aren’t open yet.".into());
+                }
+                return Err(p.error.clone().unwrap_or_else(|| /* words */ "Token Manager’s accounts aren’t open yet.".into()));
             }
             let mut wanted = Vec::new();
             for id in ids {
-                let a = p.account(id).filter(|a| a.provider.is_served()).ok_or_else(|| "One of those accounts isn’t in Token Manager any more.".to_owned())?;
+                let a = p.account(id).filter(|a| a.provider.is_served()).ok_or_else(|| /* words */ "One of those accounts isn’t in Token Manager any more.".to_owned())?;
                 if !wanted.iter().any(|(w, _)| w == id) {
                     wanted.push((a.id.clone(), a.provider));
                 }
@@ -214,31 +244,42 @@ impl Shared {
         for id in order {
             held.push(self.lock_for(id).lock_owned().await);
         }
+        let _edit = self.editing()?;
         let (given, before) = {
             let mut p = self.pool.lock().unwrap();
             let mut given = Vec::new();
             for (id, _) in &wanted {
-                let a = p.account(id).ok_or_else(|| "One of those accounts left Token Manager meanwhile.".to_owned())?;
+                let a = p.account(id).ok_or_else(|| /* words */ "One of those accounts left Token Manager meanwhile.".to_owned())?;
                 let name = a.name.clone();
                 if a.kept_on.as_deref().is_some_and(|k| k != to) {
-                    return Err(format!("{name}’s sign-in is kept on {}.", a.kept_on.as_deref().unwrap_or_default()));
+                    return Err(format!(/* words */ "{name}’s sign-in is kept on {}.", a.kept_on.as_deref().unwrap_or_default()));
                 }
                 if a.signed_out.is_some() {
-                    return Err(format!("{name} is signed out here: sign in to it first."));
+                    return Err(format!(/* words */ "{name} is signed out here: sign in to it first."));
                 }
                 if a.redeeming.is_some() {
-                    return Err(format!("A reset credit is being claimed for {name}. Try again in a minute."));
+                    return Err(format!(/* words */ "A reset credit is being claimed for {name}. Try again in a minute."));
                 }
                 if p.unsaved.contains_key(id) {
-                    return Err(format!("{name}’s sign-in isn’t saved here yet. Try again in a moment."));
+                    return Err(format!(/* words */ "{name}’s sign-in isn’t saved here yet. Try again in a moment."));
                 }
-                let c = p.saved.credentials.get(id).filter(|c| c.refresh.is_some()).ok_or_else(|| format!("{name} has no sign-in here that another pool could keep."))?;
+                let c = p.saved.credentials.get(id).filter(|c| c.refresh.is_some()).ok_or_else(|| format!(/* words */ "{name} has no sign-in here that another pool could keep."))?;
                 given.push(Synced { name, provider: a.provider, email: a.email.clone(), plan: a.plan.clone(), org: a.org.clone(), login: a.login, for_id: None, credential: c.clone() });
             }
             let mut before = Vec::new();
             for (id, _) in &wanted {
+                // Another attempt may have reached the recipient. Never
+                // allow its predecessor to take this sign-in back.
+                p.returns.remove(id);
                 if let Some(a) = p.account_mut(id) {
-                    before.push((id.clone(), a.kept_on.replace(to.to_owned())));
+                    let login = a.login;
+                    let previous = a.kept_on.replace(to.to_owned());
+                    if previous.is_none()
+                        && let Some(receipt) = receipt
+                    {
+                        p.returns.insert(id.clone(), SyncReturn { receipt: receipt.to_owned(), to: to.to_owned(), login });
+                    }
+                    before.push((id.clone(), previous, login));
                 }
             }
             (given, before)
@@ -247,14 +288,22 @@ impl Shared {
         if let Err(e) = super::blocking(|| self.keep(Duration::from_secs(10))) {
             {
                 let mut p = self.pool.lock().unwrap();
-                for (id, was) in before {
-                    if let Some(a) = p.account_mut(&id) {
+                for (id, was, login) in before {
+                    p.returns.remove(&id);
+                    if let Some(a) = p.account_mut(&id)
+                        && a.login == login
+                        && a.kept_on.as_deref() == Some(to)
+                    {
                         a.kept_on = was;
                     }
                 }
             }
             self.touch();
-            return Err(format!("That they were given couldn’t be saved here ({e}), so nothing was given."));
+            if receipt.is_some() {
+                // The saver reports the vault error on this host.
+                return Err(/* words */ "Token Manager gave nothing to sync.".into());
+            }
+            return Err(format!(/* words */ "That they were given couldn’t be saved here ({e}), so nothing was given."));
         }
         drop(held);
         drop(gates);
@@ -262,49 +311,106 @@ impl Shared {
         Ok(given)
     }
 
+    /// The destination declined the transfer. Release only the sign-ins
+    /// this transfer parked here. Importing a copy would also restore a
+    /// removed account or replace a newer sign-in.
+    pub(crate) fn return_sync(&self, receipt: &str) -> Result<(), String> {
+        let _edit = self.editing()?;
+        let _work;
+        {
+            let mut p = self.pool.lock().unwrap();
+            if !p.loaded {
+                return Err(/* words */ "Token Manager’s accounts aren’t open yet.".into());
+            }
+            let mut rows = Vec::new();
+            for (id, mark) in &p.returns {
+                if mark.receipt == receipt
+                    && let Some(a) = p.account(id)
+                    && a.login == mark.login
+                    && a.kept_on.as_ref() == Some(&mark.to)
+                {
+                    rows.push((id.clone(), a.provider));
+                }
+            }
+            if rows.is_empty() {
+                return Err("This transfer has ended or changed.".into());
+            }
+            _work = rows.iter().map(|(_, provider)| crate::ownership::admit(*provider)).collect::<Result<Vec<_>, _>>()?;
+            for (id, _) in rows {
+                p.returns.remove(&id);
+                p.account_mut(&id).expect("the same row under this lock").kept_on = None;
+            }
+        }
+        self.touch();
+        self.keep(Duration::from_secs(10))
+    }
+
     /// Accounts given to this pool taken in (Sync from Desktop, the
     /// taker's side), and what became of each: one it hasn't is added;
     /// one it has (the same provider and email, or the very sign-in) gets
     /// the sign-in given where its own is signed out, missing, or of a
     /// sign-in made before the one given (`Account::login`); one it has and
-    /// can use stays as it is. In the vault before it's answered: where
-    /// that can't be written, nothing is said taken, and what was added is
-    /// taken out again.
+    /// can use stays as it is. Only a successful save confirms the transfer.
+    /// After an uncertain reply the giver must leave the sign-ins here.
     pub fn take(self: &Arc<Self>, accounts: Vec<Synced>, from: &str) -> Result<Vec<Taken>, String> {
+        self.take_confirmed(accounts, from, None).map_err(|e| e.to_string())
+    }
+
+    pub(crate) fn take_confirmed(self: &Arc<Self>, accounts: Vec<Synced>, from: &str, confirmation: Option<&ResetConfirmation>) -> Result<Vec<Taken>, ChangeError> {
         let _work = accounts.iter().map(|a| crate::ownership::admit(a.provider)).collect::<Result<Vec<_>, _>>()?;
+        let _edit = self.editing()?;
         let mut taken = Vec::new();
         let mut added: Vec<String> = Vec::new();
         let mut signed_in: Vec<(String, super::Reauthed)> = Vec::new();
         {
             let mut p = self.pool.lock().unwrap();
             if !p.loaded {
-                return Err(p.error.clone().unwrap_or_else(|| "Token Manager’s accounts aren’t open yet.".into()));
+                return Err(ChangeError::Refused(/* words */ "Token Manager’s accounts aren’t open yet.".into()));
             }
             // (All of them looked at before any is taken: one that can't be
             // refuses the lot with nothing changed, as it says.)
-            for s in &accounts {
+            let plan_targets = accounts.len() > 1 || p.saved.accounts.iter().any(|a| a.redeeming.is_some());
+            let mut losing = None;
+            let mut writes = std::collections::HashMap::new();
+            let mut targets = Vec::new();
+            for (index, s) in accounts.iter().enumerate() {
                 if !s.provider.is_served() {
-                    return Err(format!("This Token Manager doesn’t serve {}.", s.provider.client()));
+                    return Err(format!(/* words */ "This Token Manager doesn’t serve {}.", s.provider.client()).into());
                 }
                 if s.credential.access.trim().is_empty() {
-                    return Err(format!("{} came with no sign-in.", s.name));
+                    return Err(format!(/* words */ "{} came with no sign-in.", s.name).into());
+                }
+                if !plan_targets {
+                    continue;
+                }
+                let target = s.existing(&p);
+                targets.push(target.map(|(row, action)| (row.id.clone(), action)));
+                let Some((row, Took::Updated)) = target else { continue };
+                let chosen = writes.entry(row.id.as_str()).or_insert(index);
+                if row.redeeming.is_some() {
+                    self.can_replace(&p, &row.id)?;
+                    if *chosen != index || (replaces_claim(&p, row, &s.credential, s.email.as_deref(), s.org.as_deref()) && losing.replace(row).is_some()) {
+                        return Err(ChangeError::Refused(/* words */ "Sync one account at a time when several have unanswered reset requests.".into()));
+                    }
+                }
+                // Several desktop rows can match one account here. Compare
+                // their original login times before installing any of them.
+                if *chosen != index {
+                    let older = if s.login > accounts[*chosen].login { std::mem::replace(chosen, index) } else { index };
+                    targets[older] = Some((row.id.clone(), Took::Kept));
                 }
             }
-            for s in accounts {
-                // (The row it was made for, where it is that row's account:
-                // of two rows with one email, the one asked for. Never a
-                // row of another account's: that one is found by its own
-                // email, or is new.)
-                let named = s
-                    .for_id
-                    .as_deref()
-                    .and_then(|id| p.account(id))
-                    .filter(|a| a.provider == s.provider && (a.email.is_none() || s.email.is_none() || same_account(a.provider, a.email.as_deref(), s.provider, s.email.as_deref())));
-                let existing = named
-                    .or_else(|| p.saved.accounts.iter().find(|a| same_account(a.provider, a.email.as_deref(), s.provider, s.email.as_deref())))
-                    .or_else(|| p.saved.accounts.iter().find(|a| a.provider == s.provider && p.saved.credentials.get(&a.id).is_some_and(|c| same_sign_in(c, &s.credential))))
-                    .map(|a| a.id.clone());
-                let Some(id) = existing else {
+            self.check_reset(&p, losing, confirmation, ("take", from, &accounts))?;
+            let discard = losing.map(|a| a.id.clone());
+            for (index, s) in accounts.into_iter().enumerate() {
+                // The first update in a batch can change a later email
+                // match. Use the same target that the user reviewed.
+                let existing = match targets.get(index) {
+                    None => s.existing(&p),
+                    Some(Some((id, action))) => p.account(id).map(|row| (row, *action)),
+                    Some(None) => s.existing(&p).filter(|(row, _)| added.contains(&row.id)),
+                };
+                let Some((row, action)) = existing else {
                     let id = crate::store::new_id();
                     let mut a = Account::new(id.clone(), s.name.clone(), s.provider);
                     (a.email, a.plan, a.org) = (s.email.clone(), s.plan.clone(), s.org.clone());
@@ -316,19 +422,18 @@ impl Shared {
                     taken.push(Taken { id, name: s.name, provider: s.provider, took: Took::Added });
                     continue;
                 };
-                let (name, usable, login) = {
-                    let a = p.account(&id).expect("found above");
-                    let has = p.saved.credentials.get(&id).is_some_and(|c| c.refresh.is_some());
-                    (a.name.clone(), has && a.signed_out.is_none() && a.kept_on.is_none(), a.login)
-                };
-                if usable && s.login <= login {
+                let (id, name) = (row.id.clone(), row.name.clone());
+                if action == Took::Kept {
                     taken.push(Taken { id, name, provider: s.provider, took: Took::Kept });
                     continue;
                 }
+                let refusal = (row.cooldown_until, row.cooldown_at);
                 taken_in(&mut p, &id);
                 let (email, plan, org, their_login) = (s.email.clone(), s.plan.clone(), s.org.clone(), s.login);
-                let Some(r) = reauth_locked(&mut p, &id, s.credential, |a| {
-                    if email.is_some() {
+                let replaced = discard.as_ref() == Some(&id);
+                let Some(r) = reauth_locked(&mut p, &id, s.credential, replaced, |a| {
+                    a.org = org;
+                    if email.is_some() || replaced {
                         a.email = email;
                     }
                     if plan.is_some() {
@@ -338,40 +443,32 @@ impl Shared {
                     continue;
                 };
                 if let Some(a) = p.account_mut(&id) {
+                    // Moving a sign-in does not refill the same account.
+                    // Keep the deadline here, before another request can
+                    // update it while the vault is being written.
+                    if !r.another {
+                        (a.cooldown_until, a.cooldown_at) = refusal;
+                    }
                     // (The sign-in's own number, where the giver knows it:
                     // the same one given again later is known for it.)
                     a.login = a.login.max(their_login);
-                    if a.org.is_none() {
-                        a.org = org;
-                    }
                 }
                 signed_in.push((id.clone(), r));
                 taken.push(Taken { id, name, provider: s.provider, took: Took::Updated });
             }
         }
-        self.touch();
-        if let Err(e) = self.keep(Duration::from_secs(10)) {
-            // (Not in the vault: none of it is said taken. What was added
-            // goes again; one updated keeps the sign-in given, which is
-            // the giver's to give again and no worse than what it had.)
-            {
-                let mut p = self.pool.lock().unwrap();
-                for id in &added {
-                    p.saved.accounts.retain(|a| &a.id != id);
-                    p.saved.credentials.remove(id);
-                    p.unsaved.remove(id);
-                }
-            }
-            self.touch();
-            return Err(format!("They couldn’t be saved here ({e}), so nothing was taken."));
-        }
-        for id in added {
-            self.sync_soon(Some(id));
-        }
         for (id, r) in signed_in {
             self.after_reauth(&id, r);
         }
+        self.touch();
+        let saved = self.keep(Duration::from_secs(10));
+        for id in added {
+            self.sync_soon(Some(id));
+        }
         self.capture(false);
+        // A later save can still commit every sign-in. Keep the vault
+        // gate for each revision and leave any newer login alone.
+        saved.map_err(|_| ChangeError::TransferUncertain)?;
         tracing::info!(
             "pool: {} account(s) given by {from}: {} added, {} updated, {} kept as they were",
             taken.len(),
@@ -433,7 +530,7 @@ impl Shared {
                 kept_elsewhere += 1;
                 // (A claim asked of its keeper, never answered: the
                 // keeper's own to make now.)
-                a.redeeming = None;
+                a.end_claim();
             }
         }
         kept_elsewhere

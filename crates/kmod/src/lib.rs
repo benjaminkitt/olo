@@ -82,7 +82,36 @@ impl Places {
     /// A module as installed for a kernel: with its other locally built
     /// modules.
     pub fn module(&self, module: &Module, release: &str) -> PathBuf {
-        self.kernels().join(release).join("extra/olo").join(format!("{}.ko", module.name))
+        self.installed_module(module.name, release)
+    }
+
+    fn installed_module(&self, name: &str, release: &str) -> PathBuf {
+        self.kernels().join(release).join("extra/olo").join(format!("{name}.ko"))
+    }
+
+    /// Olo installs uncompressed modules. Compare the running module's
+    /// source version with the NUL-terminated field in the installed one.
+    /// Some kernels omit this field, so a missing version says nothing.
+    pub fn source_changed(&self, name: &str, release: &str) -> Option<bool> {
+        use std::{io::Read as _, os::unix::fs::OpenOptionsExt as _};
+        let bytes = |path: PathBuf, limit: u64| {
+            let file = std::fs::File::options().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path).ok()?;
+            if !file.metadata().ok()?.is_file() {
+                return None;
+            }
+            let mut data = Vec::new();
+            (file.take(limit + 1).read_to_end(&mut data).ok()? as u64 <= limit).then_some(data)
+        };
+        let valid = |v: &[u8]| v.len() == 24 && v.iter().all(u8::is_ascii_hexdigit);
+        let running = bytes(self.root.join("sys/module").join(name).join("srcversion"), 128)?;
+        let running = running.trim_ascii();
+        if !valid(running) {
+            return None;
+        }
+        let installed = bytes(self.installed_module(name, release), 16 * 1024 * 1024)?;
+        let mut versions = installed.split_inclusive(|&b| b == 0).filter_map(|s| s.strip_suffix(&[0])?.strip_prefix(b"srcversion="));
+        let version = versions.next()?;
+        (valid(version) && versions.next().is_none()).then(|| !running.eq_ignore_ascii_case(version))
     }
 
     /// The kernel's own entry for a module that is loaded.

@@ -342,12 +342,16 @@ pub fn review(parts: &Parts, width: f32, height: f32, ppp: f32) -> Vec<Finding> 
     texts_over(parts, screen, &mut out);
     texts_over_controls(parts, &mut out);
     overflow(parts, ppp, &mut out);
-    crowded(parts, screen, ppp, &mut out);
+    // The track has its own role. Its arrows are buttons, including
+    // the two at the ends of a scrolling menu.
+    let (_, arrows) = crate::words::tr_together(["Scroll Up", "Scroll Down", "Scroll Left", "Scroll Right"]);
+    let bars: Vec<_> = parts.controls.iter().filter(|c| c.role == "ScrollBar" || (c.role == "Button" && arrows.contains(&c.name.as_str()))).map(Control::shown).collect();
+    crowded(parts, screen, ppp, &bars, &mut out);
     window_edges(parts, screen, &mut out);
     crowded_lines(parts, ppp, &mut out);
     control_edges(parts, ppp, &mut out);
     uneven_gaps(parts, ppp, &mut out);
-    after_commit(parts, &mut out);
+    after_commit(parts, &bars, &mut out);
     same_ids(parts, &mut out);
     label_columns(parts, &mut out);
     out.sort_by_key(|f| f.level);
@@ -365,7 +369,7 @@ fn label_columns(p: &Parts, out: &mut Vec<Finding>) {
     // two isn't a form, 2026-11-19.)
     let inside = |t: &Text| p.controls.iter().any(|o| o.rect.expand(0.5).contains_rect(t.rect));
     let fields: Vec<(&Control, &Text)> = showing(p)
-        .filter(|c| matches!(c.role.as_str(), "TextInput" | "ComboBox" | "SpinButton"))
+        .filter(|c| matches!(c.role.as_str(), "TextInput" | "PasswordInput" | "ComboBox" | "SpinButton"))
         .filter_map(|c| {
             // Its label: words on its row, ending before it starts.
             let label = p
@@ -752,7 +756,7 @@ fn items(p: &Parts) -> Vec<(Rect, String, bool, f32)> {
 /// row): what a word apart from the line's words isn't crowded.
 const LINE_LINK: f32 = crate::metrics::LABEL_ROW;
 
-fn crowded(p: &Parts, screen: Rect, ppp: f32, out: &mut Vec<Finding>) {
+fn crowded(p: &Parts, screen: Rect, ppp: f32, bars: &[Rect], out: &mut Vec<Finding>) {
     let all = items(p);
     let touching = SAME.max(1.0 / ppp);
     // (What scrolls passes its own scroll bar: a list's row at the foot
@@ -760,7 +764,6 @@ fn crowded(p: &Parts, screen: Rect, ppp: f32, out: &mut Vec<Finding>) {
     // isn't crowded with the bar. Something its scroller clips, beside a
     // bar's part outside the clip: OS Updates' list in a third of a
     // screen, 2026-11-19.)
-    let bars: Vec<Rect> = p.controls.iter().filter(|c| c.role == "ScrollBar" || (c.role == "Button" && SCROLL_ARROWS.contains(&c.name.as_str()))).map(|c| c.shown()).collect();
     let scrolls_past = |r: &Rect, bar: &Rect| bars.contains(bar) && p.controls.iter().any(|c| c.shown() == *r && !c.clip.expand(SAME).contains_rect(*bar));
     // (A view across the window, a document's or a list's, sets its own
     // insets: under a menu bar it's flush, as BeOS has it.)
@@ -1092,7 +1095,7 @@ fn section_of(p: &Parts, r: &Rect) -> Option<usize> {
 }
 
 /// The controls a row is made of ([`uneven_gaps`]).
-const ROW_ROLES: [&str; 6] = ["Button", "CheckBox", "RadioButton", "ComboBox", "PopUpButton", "TextInput"];
+const ROW_ROLES: [&str; 7] = ["Button", "CheckBox", "RadioButton", "ComboBox", "PopUpButton", "TextInput", "PasswordInput"];
 
 /// A row of controls one height (buttons along the bottom) spaced
 /// unevenly by a point or few.
@@ -1101,7 +1104,7 @@ fn uneven_gaps(p: &Parts, ppp: f32, out: &mut Vec<Finding>) {
     // Group them by their control bounds so a ring stays in its button row.
     let seen = |c: &Control| {
         let r = c.shown();
-        if !matches!(c.role.as_str(), "Button" | "TextInput") {
+        if !matches!(c.role.as_str(), "Button" | "TextInput" | "PasswordInput") {
             return r;
         }
         p.frames.iter().filter(|f| f.expand(SAME).contains_rect(r)).min_by(|a, b| a.area().total_cmp(&b.area())).map_or(r, |f| f.intersect(c.clip))
@@ -1110,7 +1113,7 @@ fn uneven_gaps(p: &Parts, ppp: f32, out: &mut Vec<Finding>) {
     let mut rows: Vec<(Rect, Vec<Rect>)> = Vec::new();
     for c in showing(p).filter(|c| ROW_ROLES.contains(&c.role.as_str())) {
         let painted = seen(c);
-        let bounds = if c.role == "TextInput" { painted } else { c.shown() };
+        let bounds = if matches!(c.role.as_str(), "TextInput" | "PasswordInput") { painted } else { c.shown() };
         match rows.iter_mut().find(|(first, _)| (first.min.y - bounds.min.y).abs() <= SAME && (first.height() - bounds.height()).abs() <= SAME) {
             Some((_, row)) => row.push(painted),
             None => rows.push((bounds, vec![painted])),
@@ -1149,17 +1152,14 @@ fn uneven_gaps(p: &Parts, ppp: f32, out: &mut Vec<Finding>) {
 
 /// What a commit row's buttons say: they act on what's above them.
 const COMMITS: [&str; 5] = ["Apply", "Revert", "Save", "Save Changes", "Done"];
-/// A scroll bar's arrows, as the kit names them to agents.
-const SCROLL_ARROWS: [&str; 4] = ["Scroll Up", "Scroll Down", "Scroll Left", "Scroll Right"];
 
 /// A commit row (Apply, Revert…) with something close under it. The row acts on what's above it and ends that group, so what
 /// follows is a new section, `metrics::SECTION` under it; closer, the
 /// row reads as the start of what follows (Preferences ▸ Power ▸ Graphics' Screen
 /// Recordings box was 15 pt under its Apply, as close as the rows above
 /// were to each other).
-fn after_commit(p: &Parts, out: &mut Vec<Finding>) {
+fn after_commit(p: &Parts, bars: &[Rect], out: &mut Vec<Finding>) {
     let all = items(p);
-    let bars: Vec<Rect> = p.controls.iter().filter(|c| c.role == "ScrollBar" || (c.role == "Button" && SCROLL_ARROWS.contains(&c.name.as_str()))).map(|c| c.shown()).collect();
     let mut rows: Vec<f32> = Vec::new();
     // (Enabled or not: a dimmed Apply ends its group all the same. Push
     // buttons, a commit row's: a toolbar's Save is an icon, not one.)
@@ -1573,7 +1573,7 @@ fn off_centre(p: &Parts, out: &mut Vec<Finding>) {
         let d = if all == r { middle } else { all.center().y } - band.center().y;
         if d.abs() > 1.0 {
             let way = if d > 0.0 { "low" } else { "high" };
-            let text = format!("{name} sits {:.0} px {way} in its {:.0}-px band: centre it", d.abs(), band.height());
+            let text = format!("{name} sits {:.0} px {way} in its {:.0}-px band: center it", d.abs(), band.height());
             push(out, finding(Level::Review, "off-centre", text, band));
         }
     }
@@ -1642,9 +1642,12 @@ fn uneven_rows(p: &Parts, ppp: f32, out: &mut Vec<Finding>) {
     texts.sort_by(|a, b| a.left.total_cmp(&b.left).then(a.baseline.total_cmp(&b.baseline)));
     // A column on one grid: a list's heading is a row apart from its
     // first row only when the list is scrolled to a whole row.
+    let same_column = |a: &Text, b: &Text| {
+        (a.left - b.left).abs() <= SAME && a.size == b.size && grid_of(p, &a.rect) == grid_of(p, &b.rect) && p.scrolls.iter().all(|s| s.contains(a.rect.center()) == s.contains(b.rect.center()))
+    };
     let mut columns: Vec<Vec<&Text>> = Vec::new();
     for t in texts {
-        match columns.iter_mut().find(|c| (c[0].left - t.left).abs() <= SAME && c[0].size == t.size && grid_of(p, &c[0].rect) == grid_of(p, &t.rect)) {
+        match columns.iter_mut().find(|c| same_column(c[0], t)) {
             Some(c) => c.push(t),
             None => columns.push(vec![t]),
         }

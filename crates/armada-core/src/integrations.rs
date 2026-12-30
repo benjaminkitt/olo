@@ -4,7 +4,11 @@ use super::{ArmadaEngine, StoredAgent};
 use crate::db::DbError;
 use crate::vault_store::{FieldUse, VaultAccess};
 use olo_armada_proto::{CallerContext, CliKind, ResponseData, integrations::*, new_id, now_ms};
-use std::{collections::BTreeMap, path::Path, sync::Mutex};
+use std::{
+    collections::BTreeMap,
+    path::Path,
+    sync::{Arc, Mutex, Weak},
+};
 use zeroize::Zeroizing;
 
 #[path = "mcp_launch.rs"]
@@ -23,10 +27,30 @@ type Reply = Result<ResponseData>;
 #[derive(Default)]
 pub(super) struct Changes {
     servers: Mutex<()>,
-    /// Held as skills change or are linked. Counts the folders made for links to them: a start
-    /// looks for one with this free, and looks again if one was made by the time it holds it.
-    pub(super) files: Mutex<u64>,
+    pub(super) files: Mutex<SkillFiles>,
     logins: login::Flows,
+}
+
+#[derive(Default)]
+pub(super) struct SkillFiles {
+    /// A start looks again if another made a folder while it was looking.
+    folders: u64,
+    /// An import or a start checks for changes after reading a remote folder.
+    revision: u64,
+    links: BTreeMap<(u64, u64), Weak<Mutex<()>>>,
+}
+
+impl SkillFiles {
+    /// Only starts writing the same directory need to wait for each other.
+    fn linking(&mut self, folder: (u64, u64)) -> Arc<Mutex<()>> {
+        if let Some(lock) = self.links.get(&folder).and_then(Weak::upgrade) {
+            return lock;
+        }
+        self.links.retain(|_, lock| lock.strong_count() != 0);
+        let lock = Arc::new(Mutex::new(()));
+        self.links.insert(folder, Arc::downgrade(&lock));
+        lock
+    }
 }
 
 fn error(why: &str) -> Error {

@@ -150,6 +150,9 @@ fn a_picture_sent_to_a_path_goes_there_and_nowhere_else() {
         let ran = screenshot(&["--silent", "--to", path.to_str().unwrap()]);
         assert!(ran.status.success(), "{name}: {}", String::from_utf8_lossy(&ran.stderr));
         assert_eq!(image::guess_format(&std::fs::read(&path).unwrap()).ok(), Some(format), "{name} holds what its name says");
+        if format == Png {
+            assert_eq!(olo_xdg::png_size(std::io::Cursor::new(std::fs::read(&path).unwrap())).unwrap().per_metre, Some((3780, 3780)));
+        }
         assert_eq!(mode(&path), 0o644, "{name}, a new file, has a new file's permissions");
         std::fs::remove_file(path).unwrap();
     }
@@ -168,6 +171,12 @@ fn a_picture_sent_to_a_path_goes_there_and_nowhere_else() {
     let ran = region(&part, &["key", "s", "1"]);
     assert_eq!((ran.status.success(), ran.stdout.is_empty()), (true, true), "a cancel says nothing: {ran:?}");
     assert!(std::fs::read(&part).unwrap() == taken, "a cancel leaves the file there alone");
+    session(&["scale", "s", "2"]);
+    let ran = region(&part, &["drag", "s", "100", "150", "300", "250"]);
+    assert!(ran.status.success(), "2× region: {ran:?}");
+    let size = olo_xdg::png_size(std::io::Cursor::new(std::fs::read(&part).unwrap())).unwrap();
+    assert_eq!((size.pixels, size.per_metre), ((400, 200), Some((7559, 7559))));
+    session(&["scale", "s", "1"]);
     std::fs::remove_file(part).unwrap();
 
     // Refused, with nothing written: a name that isn't a picture's, no

@@ -400,7 +400,7 @@ mod tests {
         std::fs::write(work.join("bad.json"), r#"{"groups":[{"title":"API","items":[{"state":"done"}]}]}"#).unwrap();
         let prints = "if [ -f bad ]; then cat bad.json; else cat good.json; fi";
         let source = SourceAsk::Set { command: vec!["sh".into(), "-c".into(), prints.into()], cwd: None, every_secs: 2, merge: false, always: false };
-        assert!(ask(&eng, &b1, Request::PinSource { tree_id: "site".into(), name: "work".into(), ask: source }).ok);
+        assert!(ask(&eng, &b1, Request::PinSource { expected_created_at: None, expected_set_at: None, tree_id: "site".into(), name: "work".into(), ask: source }).ok);
         let sam = UserIdentity { handle: "sam".into(), email: String::new(), display_name: "sam".into(), auth_level: AuthLevel::LocalPeer { uid: 0 } };
         let mut sams = Present::open(&eng, &sam, None, None);
         sams.says(at("site", PlaceTab::Pins, None));
@@ -518,7 +518,9 @@ mod tests {
         assert_eq!(wanting(&eng), 2);
 
         // (Waits and asks: once.)
-        assert!(ask(&eng, &b1, Request::PinAttention { tree_id: "site".into(), name: "db".into(), why: Some("Pick before the 3 pm call".into()) }).ok);
+        assert!(
+            ask(&eng, &b1, Request::PinAttention { expected_created_at: None, expected_ask_id: None, tree_id: "site".into(), name: "db".into(), why: Some("Pick before the 3 pm call".into()) }).ok
+        );
         assert_eq!(wanting(&eng), 2, "a pin that waits and asks counted twice");
         // (One answer of two set: it waits still. Both: it goes.)
         let one = json!({ "questions": [question("ci", Some("yes")), question("cd", None)] });
@@ -589,7 +591,8 @@ mod tests {
 
         // (`oa pin set … --attention`: the set's tell, in the ask's words. Once.)
         assert!(pin_set(&eng, &b1, "ci", Some("decision"), None, json!({ "questions": [question("ci", None)] })).ok);
-        let asked = ask(&eng, &b1, Request::PinAttention { tree_id: "site".into(), name: "ci".into(), why: Some("Pick before the 3 pm call".into()) });
+        let asked =
+            ask(&eng, &b1, Request::PinAttention { expected_created_at: None, expected_ask_id: None, tree_id: "site".into(), name: "ci".into(), why: Some("Pick before the 3 pm call".into()) });
         assert!(asked.ok, "{:?}", asked.error);
         assert_eq!(told().len(), 3, "the set and its ask told twice");
         let ci = pin("ci");
@@ -618,7 +621,17 @@ mod tests {
 
         // (Pressed, then answered by its agent: the first tell's item answered, by sam; the
         // second's, of the question still open, open.)
-        let press = Request::PinAction { tree_id: "site".into(), name: "db".into(), action: "choose:db:0".into(), values: json!({}), attached: None, grid: None, ticked: None };
+        let press = Request::PinAction {
+            owner_id: None,
+            expected_created_at: None,
+            tree_id: "site".into(),
+            name: "db".into(),
+            action: "choose:db:0".into(),
+            values: json!({}),
+            attached: None,
+            grid: None,
+            ticked: None,
+        };
         assert!(ask(&eng, &sam, press).ok);
         let answered = json!({ "questions": [question("db", Some("yes")), question("host", None)] });
         assert!(ask(&eng, &b1, Request::PinData { tree_id: "site".into(), name: "db".into(), data: answered, merge: false, look: false }).ok);
@@ -684,6 +697,5 @@ mod tests {
         eng.turn_clock(60_000);
         super::super::tests::until("f's held question told", 20, &|| told().len() == 5);
         assert_eq!(told()[4].payload["why"], "f?");
-        let _ = std::fs::remove_dir_all(dir);
     }
 }

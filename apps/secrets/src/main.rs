@@ -34,6 +34,9 @@
 //! `OLO_SECRETS_STORE` puts the store elsewhere.
 
 #[cfg(test)]
+#[path = "../tests/support/private_bus.rs"]
+mod private_bus;
+#[cfg(test)]
 #[path = "../../../tools/dev/test_dir.rs"]
 mod test_dir;
 
@@ -143,8 +146,8 @@ impl Drop for Asking {
 /// for the moment it takes to start, and what asks then waits for it
 /// (`activated.rs`). It was left on the old version and stopped 90 s
 /// later, the name free till it started again.
-fn become_new_version_when_upgraded() {
-    olo_kit_base::restore::on_upgrade(|| {
+fn become_new_version_when_upgraded(note: Arc<std::sync::Mutex<locked::Note>>) {
+    olo_kit_base::restore::on_upgrade(move || {
         let mut n = ASKING.0.lock().unwrap_or_else(|e| e.into_inner());
         if *n > 0 {
             olo_kit_base::restore::mark_waiting(true);
@@ -154,7 +157,14 @@ fn become_new_version_when_upgraded() {
         }
         tracing::info!("secrets: upgraded: becoming the new version");
         olo_kit_base::restore::mark_waiting(false);
+        // Only the connection that posted Unlock can withdraw it. Keep
+        // another notice from going up between withdrawal and exec.
+        let mut note = note.lock().unwrap_or_else(|e| e.into_inner());
+        let locked = note.close();
         let e = olo_kit_base::restore::exec_new_version();
+        if let Some(why) = locked {
+            note.show(&why);
+        }
         tracing::warn!("secrets: couldn't become the new version: {e}");
     });
 }
@@ -278,20 +288,22 @@ fn ask_password(why: Why, sealed: Option<&[u8]>) -> Result<(Zeroizing<[u8; 32]>,
 }
 
 fn ask_password_for(why: Why, sealed: Option<&[u8]>, open: &[u8; 32]) -> Result<(Zeroizing<[u8; 32]>, Zeroizing<String>), String> {
+    use olo_kit_base::en;
+
     let user = olo_system::auth::current_user().ok_or("who's logged in isn't known")?;
     let machine = olo_login_key::machine_id();
     let description = match why {
-        Why::Open { changed: true } => "Your login password has changed since they were last opened. Type the password you logged in with before.",
-        Why::Open { changed: false } => "Type your login password to open the secrets programs keep: their sign-ins, keys and Wi-Fi passwords.",
-        Why::New | Why::Seal => "Type your login password once, so your login opens the secrets programs keep from now on: their sign-ins, keys and Wi-Fi passwords.",
-        Why::Move => "Type your login password once to bring the secrets programs keep over from GNOME Keyring: their sign-ins, keys and Wi-Fi passwords. From then on your login opens them.",
+        Why::Open { changed: true } => en!("Your login password changed. Type your previous password to unlock the secrets programs keep."),
+        Why::Open { changed: false } => en!("Type your login password to unlock saved sign-ins, keys and Wi-Fi passwords."),
+        Why::New | Why::Seal => en!("Type your login password once. Olo will unlock saved sign-ins, keys and Wi-Fi passwords when you log in."),
+        Why::Move => en!("Type your login password to move saved sign-ins, keys and Wi-Fi passwords from GNOME Keyring. Olo will unlock them when you log in."),
     };
     let props = olo_system::keyring_prompt::Props {
-        title: "Programs’ Secrets".into(),
-        message: if why == Why::Seal { "Keep the secrets programs keep opening when you log in".into() } else { "Unlock the secrets programs keep".into() },
+        title: en!("Programs’ Secrets").into(),
+        message: if why == Why::Seal { en!("Unlock at login") } else { en!("Unlock programs’ secrets") }.into(),
         description: description.into(),
-        continue_label: "Unlock".into(),
-        cancel_label: "Not Now".into(),
+        continue_label: en!("Unlock").into(),
+        cancel_label: en!("Not Now").into(),
         ..Default::default()
     };
     let new = store::new_key();
@@ -300,7 +312,7 @@ fn ask_password_for(why: Why, sealed: Option<&[u8]>, open: &[u8; 32]) -> Result<
     let mut stuck: Option<String> = None;
     let _asking = Asking::new();
     let given = olo_system::keyring_prompt::ask_password(&props, |password| {
-        let wrong = "That isn’t your login password.";
+        let wrong = en!("Incorrect password");
         found = match why {
             Why::Open { .. } => sealed.and_then(|b| login_key::open(&olo_login_key::login_key(password.as_bytes(), uid(), &machine), b)),
             // (Checked by PAM: what seals the key must be the password the
@@ -641,10 +653,10 @@ fn main() -> std::process::ExitCode {
         eprintln!("olo-secrets: not in an Olo session (OLO_SECRETS_SERVE=1 answers anyway, for a test)");
         return std::process::ExitCode::SUCCESS;
     }
-    become_new_version_when_upgraded();
     let (tx, rx) = mpsc::channel();
     locked::serve(tx.clone());
-    let mut note = locked::Note::new(tx.clone());
+    let note = Arc::new(std::sync::Mutex::new(locked::Note::new(tx.clone())));
+    become_new_version_when_upgraded(note.clone());
     let mut serving: Option<Serving> = None;
     // When the person last said Not Now (a program's request doesn't
     // ask again for a while after).
@@ -670,7 +682,7 @@ fn main() -> std::process::ExitCode {
                     forget_the_gone(&s.conn, s.state.clone());
                     serving = Some(s);
                     not_now = None;
-                    note.close();
+                    let _ = note.lock().unwrap_or_else(|e| e.into_inner()).close();
                 }
                 Err(e) => {
                     tracing::warn!("secrets: not answering for the keyring: {e}");
@@ -691,7 +703,7 @@ fn main() -> std::process::ExitCode {
             // Unlock on the new notice asks again, even if the click
             // reaches us before Notify returns. Never drain it above.
             if let Some(why) = &status.error {
-                note.show(why);
+                note.lock().unwrap_or_else(|e| e.into_inner()).show(why);
             }
         }
         // (Before the answers: who has one may read it next.)

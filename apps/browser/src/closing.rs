@@ -39,7 +39,7 @@ impl DownloadCheck {
             let outcome = if let [id] = &*exit.approved {
                 match item(id).map(|d| d.status) {
                     Some(2) => words::tr("Download complete"),
-                    Some(3) => words::tr("Cancelled"),
+                    Some(3) => words::tr("Canceled"),
                     Some(_) => words::tr("Download failed"),
                     None => words::tr("Stopped"),
                 }
@@ -48,11 +48,11 @@ impl DownloadCheck {
             };
             return (words::count(exit.approved.len() as u64, "1 file", "{n} files"), Some(outcome));
         }
-        let mut text = format!("{} · {}", words::count(count, "1 file", "{n} files"), files::format_size(received));
-        if let Some(size) = total.filter(|&size| size > 0) {
-            text.push_str(&format!(" / {}", files::format_size(size)));
-        }
-        (text, None)
+        let size = match total.filter(|&size| size > 0) {
+            Some(total) => files::format_progress(received.min(total), total),
+            None => files::format_size(received),
+        };
+        (format!("{} · {size}", words::count(count, "1 file", "{n} files")), None)
     }
 }
 
@@ -99,13 +99,21 @@ impl Closing {
     }
 }
 
+#[derive(PartialEq)]
+enum Preflight {
+    Checking,
+    Hidden,
+    Showing,
+    Prompt,
+}
+
 pub struct Closing {
     pub exit: Option<Exit>,
     targets: Vec<Identity>,
     first: Identity,
     next: usize,
     request: u64,
-    showing: bool,
+    phase: Preflight,
     timeout: Option<TimerId>,
 }
 
@@ -178,7 +186,7 @@ impl Browser {
 
     fn start_close(&mut self, targets: Vec<Identity>, exit: Option<Exit>, cx: &mut Cx<Self>) {
         if self.prepare_close(cx) {
-            self.continue_close(Closing { exit, targets, first: self.tab().id, next: 0, request: 0, showing: false, timeout: None }, cx);
+            self.continue_close(Closing { exit, targets, first: self.tab().id, next: 0, request: 0, phase: Preflight::Checking, timeout: None }, cx);
         }
     }
 
@@ -193,7 +201,7 @@ impl Browser {
             match self.tabs[i].post(&self.profile, request, Action::CheckClose) {
                 Ok(()) => {
                     batch.request = request;
-                    batch.showing = false;
+                    batch.phase = Preflight::Checking;
                     self.closing = Some(batch);
                     self.time_close(cx);
                     return;
@@ -236,7 +244,7 @@ impl Browser {
         batch.timeout = Some(cx.after_do(crate::PAGE_TIMEOUT, move |v, cx| {
             if !matches!(v.prompt.as_ref().map(|p| &p.question), Some(Question::BeforeUnload(_)))
                 && let Some(batch) = v.take_close(request, cx)
-                && !batch.showing
+                && batch.phase != Preflight::Showing
                 && let Some(index) = v.tabs.iter().position(|tab| tab.id == batch.targets[batch.next])
             {
                 v.stalled_close(index, cx);
@@ -262,6 +270,29 @@ impl Browser {
         self.closing.as_ref().filter(|batch| batch.targets[batch.next] == self.tabs[i].id).map(|batch| batch.request)
     }
 
+    pub fn hidden_during_close(&mut self) {
+        let selected = self.tab().id;
+        if let Some(batch) = &mut self.closing
+            && batch.awaited() == Some(selected)
+            && batch.phase == Preflight::Checking
+        {
+            batch.phase = Preflight::Hidden;
+        }
+    }
+
+    pub fn before_unload(&mut self, answer: u64, cx: &mut Cx<Self>) {
+        let selected = self.tab().id;
+        if let Some(batch) = &mut self.closing
+            && batch.awaited() == Some(selected)
+        {
+            batch.phase = Preflight::Prompt;
+            if !self.shown {
+                cx.activate_window();
+            }
+        }
+        self.ask(Question::BeforeUnload(answer), cx);
+    }
+
     pub fn show_for_close(&mut self, i: usize, request: u64, cx: &mut Cx<Self>) {
         if self.checking_close(i) != Some(request) {
             return;
@@ -272,7 +303,7 @@ impl Browser {
         self.dismiss_prompt(cx);
         self.show_panel(None, cx);
         if !self.shown {
-            batch.showing = true;
+            batch.phase = Preflight::Showing;
             self.closing = Some(batch);
             self.time_close(cx);
             cx.activate_window();
@@ -290,7 +321,7 @@ impl Browser {
 
     pub fn resume_close(&mut self, cx: &mut Cx<Self>) {
         if let Some(batch) = &self.closing
-            && batch.showing
+            && batch.phase == Preflight::Showing
         {
             self.show_for_close(self.selected, batch.request, cx);
         }
@@ -301,7 +332,12 @@ impl Browser {
             && let Some(mut batch) = self.take_close(request, cx)
             && may_close
         {
-            batch.next += 1;
+            // LibWeb can skip the unsaved-work question if the document
+            // went out of sight during beforeunload. Check that tab again
+            // so the adapter can ask us to show it before we accept.
+            if batch.phase != Preflight::Hidden {
+                batch.next += 1;
+            }
             self.continue_close(batch, cx);
         }
     }
@@ -320,7 +356,7 @@ mod tests {
     }
 
     fn close(targets: &[&Tab], first: &Tab) -> Closing {
-        Closing { exit: None, targets: targets.iter().map(|tab| tab.id).collect(), first: first.id, next: 0, request: 0, showing: false, timeout: None }
+        Closing { exit: None, targets: targets.iter().map(|tab| tab.id).collect(), first: first.id, next: 0, request: 0, phase: Preflight::Checking, timeout: None }
     }
 
     /// Close Other Tabs keeps the fourth tab and asks the page of each of the others in

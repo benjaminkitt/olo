@@ -171,9 +171,6 @@ pub(super) fn windows(client: &mut Client) -> Result<Vec<WindowInfo>, String> {
 /// minimized first (and brought back after), so they aren't in it and
 /// the active window is the one behind them.
 pub fn take(settings: &Settings, hide: bool) -> Result<Shot, String> {
-    // (The notification of the picture before is not in this one:
-    // saved.rs.)
-    crate::saved::put_away();
     let mut client = Client::connect().map_err(|e| e.to_string())?;
     let me = std::process::id() as i32;
     let mine: Vec<u64> = if hide { windows(&mut client)?.iter().filter(|w| w.pid == Some(me) && !w.minimized).map(|w| w.id).collect() } else { Vec::new() };
@@ -186,8 +183,6 @@ pub fn take(settings: &Settings, hide: bool) -> Result<Shot, String> {
     }
     if settings.delay > 0 {
         std::thread::sleep(Duration::from_secs(settings.delay.min(60) as u64));
-        // (And one that came up while this waited.)
-        crate::saved::put_away();
     }
     let result = (|| {
         let window = if let Some(id) = settings.window_id {
@@ -210,6 +205,8 @@ pub fn take(settings: &Settings, hide: bool) -> Result<Shot, String> {
 }
 
 pub(super) fn request_image(client: &mut Client, settings: &Settings, window: Option<u64>, png: &Path) -> Result<(), String> {
+    // After any delay, through the compositor's reply.
+    let _hold = crate::saved::put_away();
     request(client, &Request::Screenshot { path: png.display().to_string(), output: None, window, border: settings.border, pointer: settings.pointer, format: Default::default(), as_shown: false })?;
     Ok(())
 }
@@ -307,7 +304,7 @@ fn write_part(shot: &Shot, place: &Place, format: Format, set: impl Fn(&File, Pe
     use std::os::unix::fs::PermissionsExt as _;
     let (part, file) = place.part()?;
     encode(&shot.image, || File::open(&shot.png), format, &file)?;
-    if let Some(mode) = place.mode_to_keep()? {
+    if let Some(mode) = place.mode_to_keep(&part)? {
         set(&file, Permissions::from_mode(mode)).map_err(|e| e.to_string())?;
     }
     file.sync_all().map_err(|e| e.to_string())?;
@@ -410,6 +407,45 @@ mod tests {
         assert!(saved.is_err(), "{saved:?}");
         assert_eq!((std::fs::read(&earlier).unwrap(), std::fs::metadata(&earlier).unwrap().permissions().mode() & 0o777), (b"someone's".to_vec(), 0o400));
         assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 1, "nothing else is left");
+    }
+
+    #[test]
+    fn a_picture_moved_during_save_stays_private() {
+        use std::io::Write as _;
+        use std::os::unix::{ffi::OsStrExt as _, fs::{OpenOptionsExt as _, PermissionsExt as _}};
+        use std::time::Instant;
+
+        let folder = crate::test_dir::new("olo-shot-moved-");
+        let dir = folder.path();
+        let earlier = dir.join("public.png");
+        std::fs::write(&earlier, b"earlier").unwrap();
+        std::fs::set_permissions(&earlier, Permissions::from_mode(0o644)).unwrap();
+        // Feed the source through a pipe so the move happens during the copy.
+        let png = dir.join("source.png");
+        let name = std::ffi::CString::new(png.as_os_str().as_bytes()).unwrap();
+        // SAFETY: name lives through the call and belongs to this test.
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+        let shot = Shot { png: png.clone(), image: Arc::new(image::RgbaImage::new(4, 3)) };
+        let to = earlier.clone();
+        let worker = std::thread::spawn(move || save(&shot, &to, Format::Png));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut writer = loop {
+            match File::options().write(true).custom_flags(libc::O_NONBLOCK).open(&png) {
+                Ok(writer) => break writer,
+                Err(e) => assert_eq!(e.raw_os_error(), Some(libc::ENXIO)),
+            }
+            assert!(!worker.is_finished() && Instant::now() < deadline, "Save never opened the picture");
+            std::thread::yield_now();
+        };
+        let part = std::fs::read_dir(dir).unwrap().flatten().find(|e| e.path().extension().is_some_and(|s| s == "part")).unwrap();
+        let moved = dir.join("moved.png");
+        std::fs::rename(part.path(), &moved).unwrap();
+        writer.write_all(b"private").unwrap();
+        drop(writer);
+        assert!(worker.join().unwrap().is_err());
+        assert_eq!(std::fs::read(earlier).unwrap(), b"earlier");
+        assert_eq!(std::fs::read(&moved).unwrap(), b"private");
+        assert_eq!(std::fs::metadata(moved).unwrap().permissions().mode() & 0o077, 0);
     }
 
     /// A name is given its format's ending, whatever letters it is in.

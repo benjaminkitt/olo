@@ -303,7 +303,7 @@ impl Edit {
             Choice::Band(fold) => Request::PinFold { tree_id, names: Vec::new(), fold: Some(*fold), ids: Vec::new(), mine: true, bands: vec![name()] },
             Choice::Width(wide) => Request::PinPlace { tree_id, name: name(), wide: Some(*wide) },
             Choice::Resolve(resolved) => Request::PinResolve { tree_id, name: name(), resolved: resolved.is_some() },
-            Choice::GotIt(_) => Request::PinAttention { tree_id, name: name(), why: None },
+            Choice::GotIt(id) => Request::PinAttention { tree_id, name: name(), why: None, expected_created_at: Some(self.targets[0].1), expected_ask_id: Some(id.clone()) },
         }
     }
 }
@@ -535,7 +535,11 @@ impl ArmadaApp {
         if targets.is_empty() {
             return;
         }
-        let Some(conn) = &self.conn else {
+        let confirmed = self.pins_confirmed();
+        let Some(conn) = self.conn.as_ref().filter(|_| confirmed) else {
+            if !confirmed && !matches!(choice, Choice::Fold { .. }) {
+                return;
+            }
             self.pins_pane.edits.reset(&mut self.pins);
             if matches!(choice, Choice::Fold { .. }) {
                 for pin in self.pins.iter_mut().filter(|p| selected(&p.name)) {
@@ -571,6 +575,12 @@ impl ArmadaApp {
                     return;
                 }
                 if let Some((pins, bands)) = &left.pins_told {
+                    // The local folds still belong to the pins the person
+                    // saw before leaving. Compare them on return even if
+                    // this reply already applies a replacement by name.
+                    if left.pin_folds.of.is_none() && (!left.pin_folds.sections.is_empty() || !left.pin_folds.opened.is_empty()) {
+                        left.pin_folds.of = Some(std::mem::take(&mut left.pins));
+                    }
                     // Keep checking for replacements. Only the first reply
                     // can know this push arrived after its request went out.
                     left.pins.clone_from(pins);

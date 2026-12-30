@@ -340,7 +340,16 @@ fn retire(engine: &File, releases: &File, versions: &File, digest: &str, receipt
 #[derive(Deserialize)]
 struct Manifest {
     format: u32,
+    #[serde(default)]
+    backends: Vec<Backend>,
     files: BTreeMap<String, Artifact>,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "id", rename_all = "lowercase")]
+enum Backend {
+    Ladybird,
+    Chromium,
 }
 
 #[derive(Deserialize)]
@@ -355,8 +364,22 @@ fn sha256(body: &[u8]) -> String {
 fn manifest(root: &File, digest: &str) -> io::Result<BTreeMap<String, Artifact>> {
     let body = contents(root, "Browser.json", 4 * 1024 * 1024)?;
     require(sha256(&body) == digest)?;
-    let Manifest { format, mut files } = serde_json::from_slice(&body)?;
-    require(format == 1 && files.len() <= 16384 && ["bin/olo-browser", "bin/olo-browser-engine", "libexec/ladybird-hub"].iter().all(|name| files.contains_key(*name)))?;
+    let Manifest { format, backends, mut files } = serde_json::from_slice(&body)?;
+    require(files.len() <= 16384 && files.contains_key("bin/olo-browser"))?;
+    // Match the workers in the inventory even if an interrupted cleanup
+    // already removed them from disk. Leave unfamiliar sets alone.
+    let (ladybird, chromium) = match (format, backends.as_slice()) {
+        (1, []) => (true, false),
+        (2, [Backend::Chromium]) => (false, true),
+        (2, [Backend::Ladybird, Backend::Chromium]) => (true, true),
+        _ => return Err(ErrorKind::InvalidData.into()),
+    };
+    for name in ["bin/olo-browser-engine", "libexec/ladybird-hub"] {
+        require(files.contains_key(name) == ladybird)?;
+    }
+    for name in ["lib/chromium/olo-browser-engine", "lib/chromium/olo-cef", "lib/chromium/libolo-chromium.so", "lib/chromium/libcef.so"] {
+        require(files.contains_key(name) == chromium)?;
+    }
     require(files.insert("Browser.json".into(), Artifact { size: body.len() as u64 }).is_none())?;
     require(files.insert("Browser.sig".into(), Artifact { size: 64 }).is_none())?;
     Ok(files)
@@ -442,16 +465,32 @@ mod tests {
     use crate::{place, place_files, place_prefix};
     use std::{fs, os::unix::fs::symlink, path::PathBuf};
 
-    // Two Olo versions can ship the same set. Only the engine label
-    // changes the inventory and thus its directory name.
+    // Two Olo versions can ship the same set. The receipt names the
+    // digest of the inventory, which is independent of the Olo version.
     fn release(home: &Path, version: &str, label: &str) -> (PathBuf, PathBuf) {
+        release_with_backends(home, version, label, &[])
+    }
+
+    fn release_with_backends(home: &Path, version: &str, label: &str, backends: &[&str]) -> (PathBuf, PathBuf) {
         let source = home.join(version);
         let engine = source.join(ENGINE);
+        let mut names = vec!["bin/olo-browser"];
+        if backends.is_empty() || backends.contains(&"ladybird") {
+            names.extend(["bin/olo-browser-engine", "libexec/ladybird-hub"]);
+        }
+        if backends.contains(&"chromium") {
+            names.extend(["lib/chromium/olo-browser-engine", "lib/chromium/olo-cef", "lib/chromium/libolo-chromium.so", "lib/chromium/libcef.so"]);
+        }
         let mut files = BTreeMap::new();
-        for name in ["bin/olo-browser", "bin/olo-browser-engine", "libexec/ladybird-hub"] {
+        for name in names {
             files.insert(name, serde_json::json!({"size": label.len(), "sha256": sha256(label.as_bytes()), "executable": true}));
         }
-        let body = serde_json::to_vec(&serde_json::json!({"format": 1, "files": files})).unwrap();
+        let mut manifest = serde_json::json!({"format": 1, "files": files});
+        if !backends.is_empty() {
+            manifest["format"] = 2.into();
+            manifest["backends"] = backends.iter().map(|id| serde_json::json!({"id": id, "version": label, "revision": label, "protocol": label})).collect();
+        }
+        let body = serde_json::to_vec(&manifest).unwrap();
         let digest = sha256(&body);
         let dir = engine.join("Versions").join(&digest);
         for name in files.keys() {
@@ -586,8 +625,8 @@ mod tests {
         let home = scratch.path();
         let prefix = home.join(".local");
         let (first, a) = release(home, "1", "early");
-        let (second, b) = release(home, "2", "middle");
-        let (third, c) = release(home, "3", "latest");
+        let (second, b) = release_with_backends(home, "2", "middle", &["ladybird", "chromium"]);
+        let (third, c) = release_with_backends(home, "3", "latest", &["chromium"]);
         let receipts = prefix.join(ENGINE).join("Releases");
         place(&first, home, &mut |_, _| {}).unwrap();
         fs::remove_file(prefix.join("share/olo/release.json")).unwrap();
@@ -626,6 +665,24 @@ mod tests {
         upgrade(&first);
         assert!(a.exists() && b.exists() && !c.exists());
         assert!(receipts.join("1").exists() && receipts.join("2").exists() && !receipts.join("3").exists());
+        upgrade(&third);
+        assert!(a.exists() && !b.exists() && c.join("lib/chromium/olo-browser-engine").exists());
+    }
+
+    #[test]
+    fn cleanup_preserves_a_set_with_an_unrecognized_backend() {
+        let scratch = crate::test_dir::new("upgrade-");
+        let home = scratch.path();
+        let (first, a) = release_with_backends(home, "1", "early", &["ladybird", "chromium", "other"]);
+        let (second, b) = release(home, "2", "middle");
+        let (third, _) = release_with_backends(home, "8", "latest", &["ladybird", "chromium"]);
+        let (fourth, _) = release(home, "9", "last");
+        for source in [&first, &second, &third, &fourth] {
+            place(source, home, &mut |_, _| {}).unwrap();
+        }
+        assert!(!b.exists());
+        assert!(home.join(".local").join(ENGINE).join("Releases/1").exists());
+        assert!(a.join("Browser.sig").exists() && a.join("lib/chromium/olo-cef").exists() && a.join("libexec/ladybird-hub").exists());
     }
 
     #[test]

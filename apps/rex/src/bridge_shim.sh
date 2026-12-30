@@ -11,17 +11,21 @@ me=${0##*/}
 here=${0%/*}
 
 # The host's own command of this name: the first on PATH past this folder.
-real() {
-	old_ifs=$IFS
-	IFS=:
-	for d in $PATH; do
-		[ "$d" = "$here" ] && continue
-		if [ -f "$d/$me" ] && [ -x "$d/$me" ]; then
-			IFS=$old_ifs
-			exec "$d/$me" "$@"
-		fi
+find_host_command() {
+	search_path=$PATH:
+	while [ -n "$search_path" ]; do
+		host_dir=${search_path%%:*}
+		search_path=${search_path#*:}
+		host_dir=${host_dir:-.}
+		host_command=$host_dir/$me
+		[ -f "$host_command" ] && [ -x "$host_command" ] || continue
+		[ "$host_command" -ef "$0" ] || return 0
 	done
-	IFS=$old_ifs
+	return 1
+}
+
+real() {
+	if find_host_command; then exec "$host_command" "$@"; fi
 	echo "$me: not on this host, and not done by the Olo desktop either" >&2
 	exit 127
 }
@@ -46,7 +50,7 @@ op_takes_input() {
 	op_w1=
 	op_w2=
 	op_template=no
-	op_dash=no
+	op_w3=
 	op_in=no
 	op_help=no
 	op_strict=no
@@ -101,8 +105,8 @@ op_takes_input() {
 			case $op_words in
 			1) op_w1=$op_a ;;
 			2) op_w2=$op_a ;;
+			3) op_w3=$op_a ;;
 			esac
-			[ "$op_a" = - ] && op_dash=yes
 			;;
 		esac
 	done
@@ -115,8 +119,15 @@ op_takes_input() {
 		fi
 		return 0
 	fi
-	[ "$op_dash" = yes ] && takes=yes
-	[ "$op_w1" = inject ] && [ "$op_in" = no ] && takes=yes
+	# A dash names an item in `get`. Only a leading create argument
+	# or a list of items to delete names standard input.
+	case "$op_w1:$op_w2" in
+	item:create) [ "$op_w3" = - ] && [ "$op_template" = no ] && takes=yes ;;
+	item:delete | item:rm | document:delete | document:rm)
+		[ "$op_words" -eq 3 ] && [ "$op_w3" = - ] && takes=yes
+		;;
+	inject:) [ "$op_words" -eq 1 ] && [ "$op_in" = no ] && takes=yes ;;
+	esac
 	return 0
 }
 
@@ -242,6 +253,29 @@ wl-paste)
 	real "$@"
 	;;
 op)
+	op_takes_input "$@"
+	# Olo's own op checks the local vaults before asking the desktop.
+	# Let it read the original pipe and keep its first answer, including
+	# a refusal. Only inspect the command this PATH would have run.
+	case $op_w1 in
+	run) real "$@" ;;
+	read | inject)
+		if find_host_command && [ -L "$host_command" ]; then
+			program=$(readlink -f -- "$host_command" 2>/dev/null) || program=
+			case $program in
+			*/olo-op)
+				# The installer links op beside olo-op. Rex's own
+				# shell also has a link in its private bin folder.
+				if [ "$host_dir/olo-op" -ef "$program" ] || [ "$host_dir" -ef "${XDG_STATE_HOME:-$HOME/.local/state}/olo/rex/bin" ]; then
+					# The binary uses its invocation name to enable local lookup.
+					exec "$host_command" "$@"
+				fi
+				;;
+			esac
+		fi
+		;;
+	esac
+
 	# What op is given on its input, where it reads any, is kept here
 	# first, so that whichever op takes it, the desktop's or, where the
 	# desktop can't be asked or may not do it (69), the host's own, gets
@@ -254,7 +288,6 @@ op)
 	# another run's; and the host's own op gets it as its input and no
 	# other descriptor. (Two code reviews, 2026-11-27: it was a file
 	# named by this shell's pid, then one removed by a trap.)
-	op_takes_input "$@"
 	if [ "$takes" = yes ] && [ -t 0 ]; then
 		# (Typed at a terminal: the host's own op reads it there. The
 		# desktop has none of this terminal to read, and was sent an

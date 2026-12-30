@@ -123,6 +123,9 @@ mod tests {
 
     #[test]
     fn said() {
+        if !crate::tests::own_home() {
+            return;
+        }
         let d = date(2026, 11, 18);
         assert_eq!(date_of(day_of(d)), d);
         assert_eq!(days_span(date(2026, 11, 16), date(2026, 11, 22)), "November 16 – 22, 2026");

@@ -40,6 +40,10 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#ifndef USE_VULKAN_DMABUF_IMAGES
+#    error "Olo Browser requires Vulkan DMA-BUF support. Run tools/browser/build-engine --check-deps on the native builder."
+#endif
+
 struct OloEngine {
     explicit OloEngine(OloLaunch const& launch)
         : options(launch)
@@ -74,6 +78,11 @@ struct Page {
     bool file_multiple { false };
     bool shown { true };
     bool bound { false };
+    // Hub sends the current document's state just before its commit.
+    // A child can receive both while Browser is still opening its tab.
+    bool committed_before_binding { false };
+    u64 unbound_document_space { 0 };
+    u64 unbound_document_serial { 0 };
     bool redisplay { false };
     u64 player_owner { 0 };
     bool closing { false };
@@ -101,8 +110,22 @@ private:
         data.set("type"sv, kind);
         if (view != 0) {
             auto page = m_pages.get(view);
-            if (!page.has_value() || !page.value()->bound)
+            if (!page.has_value())
                 return;
+            if (!page.value()->bound) {
+                auto& child = *page.value();
+                if (kind == "state"sv) {
+                    auto space = data.get_u64("document_space"sv).value_or(0);
+                    auto serial = data.get_u64("document_serial"sv).value_or(0);
+                    if (child.unbound_document_space != space || child.unbound_document_serial != serial)
+                        child.committed_before_binding = false;
+                    child.unbound_document_space = space;
+                    child.unbound_document_serial = serial;
+                } else if (kind == "view_top_level_navigation_commit"sv) {
+                    child.committed_before_binding = true;
+                }
+                return;
+            }
             data.set("id"sv, page.value()->identity);
             data.set("view"sv, view);
         }
@@ -200,14 +223,20 @@ void Connection::receive()
     }
 }
 
-#ifdef USE_VULKAN_DMABUF_IMAGES
 #include "PresentationGpu.inc"
-#endif
 
 }
 
 ErrorOr<int> OloEngine::drive()
 {
+    // The worker waits for Hub even on a software desktop. An inherited
+    // SIG_IGN would let the kernel reap Hub or the GPU lookup first.
+    struct sigaction waitable {};
+    waitable.sa_handler = SIG_DFL;
+    sigemptyset(&waitable.sa_mask);
+    if (sigaction(SIGCHLD, &waitable, nullptr) < 0)
+        return Error::from_errno(errno);
+
     WebView::platform_init(ByteString(options.bin));
     auto hub_paths = TRY(WebView::get_paths_for_helper_process("ladybird-hub"sv));
     auto const& path = hub_paths.first();
@@ -220,15 +249,16 @@ ErrorOr<int> OloEngine::drive()
     info.reports_scroll_momentum = true;
     info.supports_selection_clipboard = false;
     info.preferred_languages.append(TRY(String::from_utf8(StringView(options.language, strlen(options.language)))));
-    for (size_t i = 0; i < options.modifier_count; ++i)
-        info.presentation_drm_format_modifiers.append(options.modifiers[i]);
-#ifdef USE_VULKAN_DMABUF_IMAGES
     if (options.gpu_device && options.modifier_count) {
         info.presentation_gpu_device = presentation_gpu(options.gpu_device);
         if (!info.presentation_gpu_device.has_value())
-            warnln("Vulkan did not find the desktop's GPU ({}:{}), so Ladybird chooses one", major(options.gpu_device), minor(options.gpu_device));
+            warnln("Vulkan did not find the desktop's GPU ({}:{}), so Ladybird will use software rendering", major(options.gpu_device), minor(options.gpu_device));
     }
-#endif
+    bool gpu = info.presentation_gpu_device.has_value();
+    if (gpu) {
+        for (size_t i = 0; i < options.modifier_count; ++i)
+            info.presentation_drm_format_modifiers.append(options.modifiers[i]);
+    }
 
     IPC::MessageBuffer buffer;
     IPC::Encoder encoder { buffer };
@@ -241,7 +271,7 @@ ErrorOr<int> OloEngine::drive()
     args.append(ByteString::formatted("--web-content-memory-limit={}", options.memory_limit_mib));
     if (getenv("OLO_BROWSER_SYNTHETIC_INPUTS"))
         args.append("--synthetic-capture-inputs"sv);
-    if (!options.modifier_count)
+    if (!gpu)
         args.append("--force-cpu-painting"sv);
 
     auto sockets = TRY(Core::System::socketpair(AF_LOCAL, SOCK_STREAM | SOCK_CLOEXEC, 0));
@@ -306,11 +336,7 @@ extern "C" __attribute__((visibility("default"))) OloApi const* olo_browser_engi
 {
     static constexpr OloApi api {
         sizeof(OloApi), 1, OLO_LADYBIRD_REVISION, OLO_HUB_SHA256,
-#ifdef USE_VULKAN_DMABUF_IMAGES
         7,
-#else
-        5,
-#endif
         start_engine, run_engine, [](OloEngine* engine) { delete engine; }
     };
     return &api;

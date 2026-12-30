@@ -93,14 +93,18 @@ fn check_upgrade(mut app: Runtime) -> Result<()> {
     let view = app.render(840., 560.)?;
     check_position(&view);
     assert_eq!(cell(&view, 1, 2).props["state"], "error");
-    assert_eq!(cell(&view, 1, 2).text(), "Cancelled");
+    assert_eq!(cell(&view, 1, 2).text(), "Canceled");
     let state = app.state();
     assert_eq!(state["query"], " a10 ");
     assert_eq!(state["trips"][8][2], "On time");
     assert!(state.get("schedule").is_none());
-    for (query, count, train, status, state) in
-        [(" cAnCeLlEd ", 1, "A108", "Cancelled", "error"), ("+5 min", 13, "A309", "+5 min", "warning"), ("On time", 201, "A315", "On time", "normal"), ("boarding", 1, "A100", "Boarding", "normal")]
-    {
+    for (query, count, train, status, state) in [
+        (" cAnCeLeD ", 1, "A108", "Canceled", "error"),
+        (" cAnCeLlEd ", 1, "A108", "Canceled", "error"),
+        ("+5 min", 13, "A309", "+5 min", "warning"),
+        ("On time", 201, "A315", "On time", "normal"),
+        ("boarding", 1, "A100", "Boarding", "normal"),
+    ] {
         let view = filter(&mut app, query)?;
         assert_eq!(node(&view, "board").props["rows"], count);
         assert_eq!(cell(&view, 0, 4).text(), train);

@@ -226,6 +226,7 @@ pub fn simulated() -> Option<(DisplayColor, bool)> {
 /// display's gamut). Premultiplied ARGB8888, B, G, R, A in memory; run
 /// when the pointer's picture changes, not as it moves (a pointer is a
 /// few colours: each converted once).
+#[cfg(feature = "udev")]
 pub fn cursor_pixels(target: ColorTarget) -> smithay::backend::drm::compositor::CursorPixels {
     smithay::backend::drm::compositor::CursorPixels(std::sync::Arc::new(move |px: &mut [u8], stride: usize, width: usize, height: usize| {
         let mut seen: std::collections::HashMap<[u8; 4], [u8; 4]> = std::collections::HashMap::new();
@@ -423,6 +424,7 @@ mod tests {
     /// signal as the renderer encodes what it draws (white at SDR's white,
     /// not PQ's 10,000), its edges' alpha kept, nothing past the width
     /// touched.
+    #[cfg(feature = "udev")]
     #[test]
     fn the_pointers_pixels_in_the_displays_colours() {
         let Drawing::Hdr { signal, .. } = drawing_for(&oled(), true, &Applied { hdr: true, ..Applied::default() }) else { panic!("HDR") };
@@ -465,6 +467,7 @@ mod tests {
     /// The renderer's conversions on this computer's GPU, read back and
     /// compared with the CPU's (`gles::color::convert`): sRGB into P3,
     /// and HDR's two passes. Skipped without a render node.
+    #[cfg(feature = "udev")]
     #[test]
     #[ignore = "requires an explicitly selected hardware test GPU"]
     fn the_gpu_converts_as_the_cpu_does() {
@@ -554,6 +557,7 @@ mod tests {
     /// What converting costs the GPU, a 3200 × 2000 frame (the ThinkPad's
     /// panel) drawn whole: plain, into P3, and HDR's two passes
     /// (`cargo test --release -p app_server --lib color::tests::gpu_cost -- --ignored --nocapture`).
+    #[cfg(feature = "udev")]
     #[test]
     #[ignore]
     fn gpu_cost() {
@@ -607,6 +611,7 @@ mod tests {
         eprintln!("a whole 3200 × 2000 frame, GPU: plain {plain:.3} ms, into P3 {p3:.3} ms, HDR (blend + PQ) {hdr:.3} ms");
     }
 
+    #[cfg(feature = "udev")]
     fn half(h: u16) -> f64 {
         let (exp, frac) = (i32::from((h >> 10) & 0x1f), f64::from(h & 0x3ff));
         let v = match exp {

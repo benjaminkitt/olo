@@ -246,20 +246,14 @@ impl Tune {
             return None;
         }
         let head = OLO_HEAD;
-        Some(match self {
+        let script = match self {
             Tune::Sessions => format!(
-                "set -e\nf=/etc/ssh/sshd_config.d/00-olo.conf\n\
-                 grep -qiE '^[[:space:]]*Include[[:space:]].*sshd_config\\.d' /etc/ssh/sshd_config || {{ echo 'Rex: This host’s sshd_config reads no sshd_config.d folder.'; exit 1; }}\n\
+                "f=/etc/ssh/sshd_config.d/00-olo.conf\n\
+                 grep -qiE '^[[:space:]]*Include[[:space:]].*sshd_config\\.d' /etc/ssh/sshd_config || olo_fail 'This host’s sshd_config reads no sshd_config.d folder.'\n\
                  mkdir -p /etc/ssh/sshd_config.d\n\
-                 {ssh_keep}\n\
-                 olo_mine || {{ echo \"Rex: $f is there and isn’t Olo’s: it was left as it is.\"; exit 1; }}\n\
-                 olo_keep\n\
-                 printf '%s\\n' {} 'MaxSessions {SESSIONS}' > \"$f.new\" && mv -f \"$f.new\" \"$f\"\n\
-                 if ! sshd -t; then olo_back; echo 'Rex: The SSH server refused the setting; it was taken out again.'; exit 1; fi\n\
-                 olo_kept\n\
-                 systemctl reload sshd 2> /dev/null || systemctl reload ssh\n",
-                shell_word(head),
-                ssh_keep = SSH_KEEP.replace("@HEAD@", &shell_word(head))
+                 olo_change \"$f\" 'MaxSessions {SESSIONS}'\n\
+                 sshd -t || olo_fail 'The SSH server refused the setting.'\n\
+                 systemctl reload sshd 2> /dev/null || systemctl reload ssh\n"
             ),
             // (To start with (`s`), Olo's number alone, never what
             // something has: a container's root has a billion (Docker's
@@ -286,19 +280,16 @@ impl Tune {
                  (ulimit -Hn \"$h\") 2> /dev/null || h=$(ulimit -Hn)\n\
                  [ \"$s\" -gt \"$h\" ] && s=$h\n\
                  mkdir -p /etc/security/limits.d /etc/systemd/system.conf.d /etc/systemd/user.conf.d /etc/systemd/logind.conf.d\n\
-                 printf '%s\\n' {head} \"* soft nofile $s\" \"* hard nofile $h\" \"root soft nofile $s\" \"root hard nofile $h\" > /etc/security/limits.d/90-olo.conf\n\
-                 printf '%s\\n' {head} '[Manager]' \"DefaultLimitNOFILE=$s:$h\" 'DefaultTasksMax=infinity' > /etc/systemd/system.conf.d/90-olo.conf\n\
-                 printf '%s\\n' {head} '[Manager]' \"DefaultLimitNOFILE=$s:$h\" > /etc/systemd/user.conf.d/90-olo.conf\n\
-                 printf '%s\\n' {head} '[Login]' 'UserTasksMax=infinity' > /etc/systemd/logind.conf.d/90-olo.conf\n\
-                 systemctl daemon-reexec\n\
-                 if command -v su > /dev/null 2>&1 && ! su - root -c true > /dev/null 2>&1; then rm -f /etc/security/limits.d/90-olo.conf; echo 'Rex: A sign-in was refused with the new limits; they were taken out again.'; exit 1; fi\n",
-                head = shell_word(head)
+                 olo_change /etc/security/limits.d/90-olo.conf \"* soft nofile $s\" \"* hard nofile $h\" \"root soft nofile $s\" \"root hard nofile $h\"\n\
+                 olo_change /etc/systemd/system.conf.d/90-olo.conf '[Manager]' \"DefaultLimitNOFILE=$s:$h\" 'DefaultTasksMax=infinity'\n\
+                 olo_change /etc/systemd/user.conf.d/90-olo.conf '[Manager]' \"DefaultLimitNOFILE=$s:$h\"\n\
+                 olo_change /etc/systemd/logind.conf.d/90-olo.conf '[Login]' 'UserTasksMax=infinity'\n\
+                 if command -v su > /dev/null 2>&1 && ! su - root -c true > /dev/null 2>&1; then olo_fail 'The host refused a sign-in with the new limits.'; fi\n\
+                 systemctl daemon-reexec\n"
             ),
             Tune::TempFiles => {
                 let each = |f: &dyn Fn(&str) -> String, between: &str| TEMP_NAMES.iter().map(|n| f(n)).collect::<Vec<_>>().join(between);
                 TEMP_APPLY
-                    .replace("@SSHKEEP@", SSH_KEEP)
-                    .replace("@HEAD@", &shell_word(head))
                     .replace("@EXPORT@", &shell_word(&format!("export {}", each(&|n| format!("{n}={TEMP_DIR}"), " "))))
                     .replace("@SETENV@", &each(&|n| shell_word(&format!("setenv {n} {TEMP_DIR}")), " "))
                     .replace("@LINES@", &each(&|n| shell_word(&format!("{n}={TEMP_DIR}")), " "))
@@ -307,21 +298,14 @@ impl Tune {
                     .replace("@KEEP@", &shell_word(&format!("Defaults env_keep += \"{}\"", TEMP_NAMES.join(" "))))
                     .replace("@DIR@", TEMP_DIR)
             }
-            Tune::RexLimits => REX_APPLY
-                .replace("@HEAD@", &shell_word(head))
-                .replace(
-                    "@MODE@",
-                    match tuning.rex_limits.scope {
-                        RexScope::Shared => "shared",
-                        RexScope::User => "user",
-                    },
-                )
-                .replace("@USER@", &shell_word(tuning.rex_limits.user.as_deref().unwrap_or("")))
-                .replace("@WINDOWS@", &REX_WINDOWS.to_string())
-                .replace("@PANES@", &REX_PANES.to_string())
-                .replace("@SESSIONS@", &REX_SESSIONS.to_string())
-                .replace("@BLOCKS@", &REX_BLOCKS.to_string())
-                .replace("@SYS_DROPIN@", REX_SYSTEM_DROPIN),
+            Tune::RexLimits => {
+                let limits = &tuning.rex_limits;
+                let mode = match limits.scope {
+                    RexScope::Shared => "shared",
+                    RexScope::User => "user",
+                };
+                rex_apply_script(mode, limits.user.as_deref().unwrap_or(""), &limits.confirmed)
+            }
             Tune::Shell => SHELL_APPLY
                 .replace("@INSTALL@", &olo_host_setup::brush_install_script("Rex"))
                 .replace("@HEAD@", &shell_word(head))
@@ -370,25 +354,31 @@ impl Tune {
                     lines.push(format!("{} = {}", v.name, v.wanted));
                 }
                 let lines: Vec<String> = lines.iter().map(|l| shell_word(l)).collect();
-                format!("set -e\nmkdir -p /etc/sysctl.d\nprintf '%s\\n' {} {} > {file}\nsysctl -q -p {file}\n", shell_word(head), lines.join(" "))
+                format!("mkdir -p /etc/sysctl.d\nolo_change {file} {}\nsysctl -q -p {file}\n", lines.join(" "))
             }
-        })
+        };
+        Some(self.protect(script))
+    }
+
+    fn protect(self, script: String) -> String {
+        match self {
+            Self::Shell | Self::RexLimits => script,
+            _ => format!("{}\n{script}\nolo_commit\n", TWEAK_FILES.replace("@HEAD@", &shell_word(OLO_HEAD))),
+        }
     }
 
     /// The script that takes it back: Olo's files gone, the running
     /// system told what it had (a kernel setting, from what the file
     /// noted) or to read its settings again.
     pub fn undo(self) -> String {
-        match self {
-            // (Olo's own file only: one of the host's own at that name stays.)
-            Tune::Sessions => format!(
-                "f=/etc/ssh/sshd_config.d/00-olo.conf\n{}\nif olo_mine; then rm -f \"$f\"; systemctl reload sshd 2> /dev/null || systemctl reload ssh; else echo \"Rex: $f isn’t Olo’s: it was left as it is.\"; exit 1; fi\n",
-                SSH_KEEP.replace("@HEAD@", &shell_word(OLO_HEAD))
-            ),
-            Tune::Files => format!("rm -f {}\nsystemctl daemon-reexec\n", self.files().join(" ")),
+        let script = match self {
+            Tune::Sessions => "olo_change /etc/ssh/sshd_config.d/00-olo.conf\nsystemctl reload sshd 2> /dev/null || systemctl reload ssh\n".into(),
+            Tune::Files => format!("for f in {}; do olo_change \"$f\"; done\nsystemctl daemon-reexec\n", self.files().join(" ")),
             Tune::TempFiles => format!(
-                "ssh=0; [ -f /etc/ssh/sshd_config.d/00-olo-tmpdir.conf ] && ssh=1\nsys=0; [ -f /etc/systemd/system.conf.d/90-olo-tmpdir.conf ] && sys=1\nrm -f {}\n\
-                 [ $ssh = 1 ] && {{ systemctl reload sshd 2> /dev/null || systemctl reload ssh 2> /dev/null || true; }}\n[ $sys = 1 ] && {{ systemctl daemon-reexec 2> /dev/null || true; }}\ntrue\n",
+                "ssh=0; [ -f /etc/ssh/sshd_config.d/00-olo-tmpdir.conf ] && ssh=1\nsys=0; [ -f /etc/systemd/system.conf.d/90-olo-tmpdir.conf ] && sys=1\n\
+                 for f in {}; do olo_change \"$f\"; done\n\
+                 if [ $ssh = 1 ]; then systemctl reload sshd 2> /dev/null || systemctl reload ssh 2> /dev/null || true; fi\n\
+                 if [ $sys = 1 ]; then systemctl daemon-reexec 2> /dev/null || true; fi\n",
                 self.files().join(" ")
             ),
             Tune::RexLimits => REX_UNDO.replace("@HEAD@", &shell_word(OLO_HEAD)).replace("@SYS_DROPIN@", REX_SYSTEM_DROPIN),
@@ -397,9 +387,15 @@ impl Tune {
                 let file = self.files()[0];
                 // (A ratio's bytes put back to nothing gives the say
                 // back to the ratio, as the kernel has it.)
-                format!("[ -f {file} ] || exit 0\nsed -n 's/^# was: \\(.*\\) = \\([0-9][0-9]*\\)$/\\1=\\2/p' {file} | while read -r was; do sysctl -q -w \"$was\" || true; done\nrm -f {file}\n")
+                format!(
+                    "olo_change {file}\n\
+                     if [ -n \"$olo_dir\" ]; then\n\
+                       sed -n 's/^# was: \\(.*\\) = \\([0-9][0-9]*\\)$/\\1=\\2/p' \"$olo_dir/original\" | while read -r was; do sysctl -q -w \"$was\"; done\n\
+                     fi\n"
+                )
             }
-        }
+        };
+        self.protect(script)
     }
 }
 
@@ -419,20 +415,180 @@ pub const TEMP_ON_DISK: &str = "temporary files";
 /// their output: most of what agents on a host leave behind).
 pub const TEMP_NAMES: [&str; 5] = ["TMPDIR", "TMP", "TEMP", "TEMPDIR", "CLAUDE_CODE_TMPDIR"];
 
-/// How a tweak writes its file in the SSH server's folder (`$f`) without
-/// losing anything of the host's: `olo_mine` (nothing is there, or what is
-/// there is Olo's, by its first line); `olo_keep` (what is there kept under
-/// another name, the file itself, which the SSH server doesn't read);
-/// `olo_back` (the SSH server refused what was written: what was there
-/// before is back, or the new file gone where there was none); `olo_kept`
-/// (it took it: the kept one goes). The file was written over where it
-/// stood and deleted when `sshd -t` failed, for any reason: a file of the
-/// host's own at that name was lost, and so was Olo's own earlier setting.
-const SSH_KEEP: &str = r#"olo_old=""
-olo_mine() { { [ ! -e "$f" ] && [ ! -L "$f" ]; } || [ "$(head -n 1 "$f" 2> /dev/null)" = @HEAD@ ]; }
-olo_keep() { olo_old=""; if [ -e "$f" ]; then olo_old="$f.olo-was"; ln -f "$f" "$olo_old"; fi; }
-olo_back() { if [ -n "$olo_old" ]; then mv -f "$olo_old" "$f"; else rm -f "$f"; fi; olo_old=""; }
-olo_kept() { [ -z "$olo_old" ] || rm -f "$olo_old"; olo_old=""; }"#;
+/// The host runs one script per tweak. Keep each old file beside its
+/// destination until every change in that tweak has passed its checks.
+/// Each move goes into a private folder. A hard link publishes a file
+/// or restores it only if no other writer has claimed the destination.
+/// For a personal Rex service, its owner runs these same checks.
+macro_rules! tweak_files {
+    () => {
+        r#"set -e
+olo_head=@HEAD@
+olo_changes=""
+olo_dir=""
+olo_done=0
+olo_limits=0
+olo_backup=""
+olo_restored=1
+olo_fail() { printf 'Rex: %s\n' "$1"; exit 1; }
+olo_owned() {
+  [ -f "$1" ] && [ ! -L "$1" ] && [ "$(head -n 1 "$1")" = "$olo_head" ]
+}
+olo_same() {
+  [ -f "$1" ] && [ ! -L "$1" ] && [ "$1" -ef "$2" ] && cmp -s "$1" "$3"
+}
+# Take a name into a private folder on the same filesystem. A regular
+# destination means a directory that appeared at the last moment stays put.
+olo_take() {
+  ln -T -- "$1/blank" "$1/$2" && mv -f -- "$3" "$1/$2"
+}
+olo_back() {
+  if ln -T -- "$1" "$2" 2>/dev/null; then
+    rm -f -- "$1"
+  else
+    olo_restored=0
+    if [ -n "$olo_backup" ] && [ "$1" -ef "$olo_backup" ]; then
+      printf 'Rex: The previous settings couldn’t be put back: they are kept at %s (move that file to %s).\n' "$olo_backup" "$2"
+      olo_backup=""
+      rm -f -- "$1"
+    else
+      printf 'Rex: Could not restore %s. The saved file is at %s\n' "$2" "$1"
+    fi
+  fi
+}
+olo_release() {
+  od=$1
+  of=$(cat "$od/path")
+  if [ "$olo_done" = 0 ]; then
+    # Check the bytes as well as the inode. An editor can save in place.
+    if olo_same "$of" "$od/new" "$od/expected"; then
+      if olo_take "$od" retired "$of"; then
+        if olo_same "$od/retired" "$od/new" "$od/expected"; then
+          rm -f -- "$od/retired"
+        else
+          olo_back "$od/retired" "$of"
+        fi
+      else
+        olo_restored=0
+        printf 'Rex: Could not undo the change to %s.\n' "$of"
+      fi
+    elif [ -e "$od/new" ] && [ ! "$of" -ef "$od/seen" ] && { [ -e "$of" ] || [ -L "$of" ]; }; then
+      olo_restored=0
+      printf 'Rex: %s was changed by something else as this ran: it was left as it is.\n' "$of"
+    fi
+    if [ -L "$od/old" ] || { [ -e "$od/old" ] && [ ! "$od/old" -ef "$od/blank" ]; }; then
+      olo_back "$od/old" "$of"
+    fi
+  else
+    rm -f -- "$od/old"
+  fi
+  for name in old retired; do
+    if [ "$od/$name" -ef "$od/blank" ]; then rm -f -- "$od/$name"; fi
+  done
+  if [ -n "$olo_backup" ] && [ "$olo_backup" -ef "$od/seen" ]; then rm -f -- "$olo_backup"; fi
+  rm -f -- "$od/path" "$od/new" "$od/expected" "$od/seen" "$od/original" "$od/blank"
+  rmdir "$od" 2>/dev/null || true
+}
+olo_cleanup() {
+  trap '' HUP INT TERM
+  set +e
+  # Only Rex limits can have a user-supplied path. The other tweaks
+  # use fixed names under /etc, all without spaces.
+  if [ "$olo_limits" = 1 ]; then
+    if [ -n "$olo_dir" ]; then olo_release "$olo_dir"; fi
+  else
+    for od in $olo_changes; do olo_release "$od"; done
+  fi
+  olo_dir=""
+  olo_changes=""
+}
+olo_exit() {
+  rc=$?
+  trap - EXIT
+  olo_cleanup
+  exit "$rc"
+}
+trap olo_exit EXIT
+trap 'exit 1' HUP INT TERM
+olo_skip() {
+  olo_changes=${olo_changes#* }
+  olo_release "$olo_dir"
+}
+# With no contents, take the file away. Otherwise publish the checked
+# candidate without overwriting a file another writer may have saved.
+olo_change() {
+  olo_file=$1; shift
+  olo_dir=""
+  olo_present=0
+  if [ -e "$olo_file" ] || [ -L "$olo_file" ]; then
+    olo_present=1
+    olo_owned "$olo_file" || olo_fail "$olo_file isn’t Olo’s. Rex left it alone."
+  elif [ "$#" = 0 ]; then
+    return 0
+  fi
+  command -v cmp >/dev/null || olo_fail "Install cmp before changing the host’s settings."
+  olo_dir=$(mktemp -d "${olo_file%/*}/.olo-change.XXXXXXXX")
+  olo_changes="$olo_dir $olo_changes"
+  printf '%s\n' "$olo_file" > "$olo_dir/path"
+  : > "$olo_dir/blank"
+  if [ "$olo_present" = 1 ]; then
+    ln -T -- "$olo_file" "$olo_dir/seen"
+    olo_owned "$olo_dir/seen" || olo_fail "$olo_file changed during setup."
+    cat "$olo_dir/seen" > "$olo_dir/original"
+    if [ "$olo_limits" = 1 ]; then
+      # Keep the recovery name beside the service drop-in, even if
+      # the directory becomes read-only while systemd reloads.
+      backup=${olo_file%/*}/.${olo_file##*/}.${olo_dir##*.}
+      ln -T -- "$olo_dir/seen" "$backup"
+      olo_backup=$backup
+    fi
+  fi
+  if [ "$#" != 0 ]; then
+    printf '%s\n' "$olo_head" "$@" > "$olo_dir/expected"
+    cat "$olo_dir/expected" > "$olo_dir/new"
+    case "$olo_file" in
+      */sudoers.d/*)
+        chmod 0440 "$olo_dir/new"
+        if ! visudo -cf "$olo_dir/new" >/dev/null 2>&1; then
+          olo_skip
+          echo 'Rex: sudo rejected the temporary folder setting. Commands run with sudo still use /tmp.'
+          return 0
+        fi ;;
+    esac
+  fi
+  if [ -e "$olo_dir/seen" ]; then
+    olo_same "$olo_file" "$olo_dir/seen" "$olo_dir/original" || olo_fail "$olo_file changed during setup."
+    olo_take "$olo_dir" old "$olo_file"
+    olo_same "$olo_dir/old" "$olo_dir/seen" "$olo_dir/original" || olo_fail "$olo_file changed during setup."
+  fi
+  if [ -f "$olo_dir/new" ]; then
+    ln -T -- "$olo_dir/new" "$olo_file" || olo_fail "Could not install $olo_file. Check the file on the host."
+  fi
+}
+olo_check() {
+  od=$1
+  of=$(cat "$od/path")
+  if [ -e "$od/old" ]; then
+    olo_same "$od/old" "$od/seen" "$od/original" || olo_fail "$of was edited during setup."
+  fi
+  if [ -e "$od/new" ]; then
+    olo_same "$of" "$od/new" "$od/expected" || olo_fail "$of was edited during setup."
+  elif [ -e "$of" ] || [ -L "$of" ]; then
+    olo_fail "$of was replaced during setup."
+  fi
+}
+olo_commit() {
+  if [ "$olo_limits" = 1 ]; then
+    olo_check "$olo_dir"
+  else
+    for od in $olo_changes; do olo_check "$od"; done
+  fi
+  olo_done=1
+}
+"#
+    };
+}
+const TWEAK_FILES: &str = tweak_files!();
 
 /// [`Tune::TempFiles`] applied: a file of Olo's own for each way a
 /// program comes by its environment. A sign-in's shell (`profile.d`,
@@ -448,28 +604,46 @@ olo_kept() { [ -z "$olo_old" ] || rm -f "$olo_old"; olo_old=""; }"#;
 const TEMP_APPLY: &str = r#"set -e
 [ -d @DIR@ ] && [ -w @DIR@ ] || { echo 'Rex: This host has no @DIR@ to write to.'; exit 1; }
 mkdir -p /etc/profile.d /etc/environment.d /etc/systemd/system.conf.d
-printf '%s\n' @HEAD@ @EXPORT@ > /etc/profile.d/90-olo-tmpdir.sh
-printf '%s\n' @HEAD@ @SETENV@ > /etc/profile.d/90-olo-tmpdir.csh
-printf '%s\n' @HEAD@ @LINES@ > /etc/environment.d/90-olo-tmpdir.conf
-printf '%s\n' @HEAD@ '[Manager]' @DEFAULT@ > /etc/systemd/system.conf.d/90-olo-tmpdir.conf
-systemctl daemon-reexec 2> /dev/null || true
+olo_change /etc/profile.d/90-olo-tmpdir.sh @EXPORT@
+olo_change /etc/profile.d/90-olo-tmpdir.csh @SETENV@
+olo_change /etc/environment.d/90-olo-tmpdir.conf @LINES@
+olo_change /etc/systemd/system.conf.d/90-olo-tmpdir.conf '[Manager]' @DEFAULT@
 f=/etc/ssh/sshd_config.d/00-olo-tmpdir.conf
 if grep -qiE '^[[:space:]]*Include[[:space:]].*sshd_config\.d' /etc/ssh/sshd_config 2> /dev/null; then
   mkdir -p /etc/ssh/sshd_config.d
-  @SSHKEEP@
-  if olo_mine; then
-  olo_keep
-  printf '%s\n' @HEAD@ @SSH@ > "$f.new" && mv -f "$f.new" "$f"
-  if sshd -t 2> /dev/null; then olo_kept; systemctl reload sshd 2> /dev/null || systemctl reload ssh 2> /dev/null || true; else olo_back; echo 'Rex: The SSH server took no SetEnv: a command run over SSH with no sign-in keeps /tmp.'; fi
-  else echo "Rex: $f is there and isn’t Olo’s: it was left as it is, and a command run over SSH with no sign-in keeps /tmp."; fi
+  olo_change "$f" @SSH@
+  if sshd -t 2> /dev/null; then
+    systemctl reload sshd 2> /dev/null || systemctl reload ssh 2> /dev/null || true
+  else
+    olo_skip
+    echo 'Rex: The SSH server rejected SetEnv. Commands run without a sign-in still use /tmp.'
+  fi
 fi
-f=/etc/sudoers.d/90-olo-tmpdir
 if [ -d /etc/sudoers.d ] && grep -qE '^[#@]includedir[[:space:]]+/etc/sudoers\.d' /etc/sudoers 2> /dev/null && command -v visudo > /dev/null 2>&1; then
-  printf '%s\n' @HEAD@ @KEEP@ > "$f.new"
-  chmod 0440 "$f.new"
-  if visudo -cf "$f.new" > /dev/null 2>&1; then mv -f "$f.new" "$f"; else rm -f "$f.new"; echo 'Rex: sudo took no env_keep: what is run with sudo keeps /tmp.'; fi
+  olo_change /etc/sudoers.d/90-olo-tmpdir @KEEP@
 fi
+systemctl daemon-reexec 2> /dev/null || true
 "#;
+
+macro_rules! rex_capture_script {
+    () => {
+        r#"# Preserve the command's status across the pipe. The 256 KiB limit
+# includes neither the newline nor the status we append. Read a few
+# bytes past it so a prefix of an oversized reply can never pass.
+rex_capture() {
+  { "$@"; printf '\n%d\n' "$?"; } | head -c 262160 | LC_ALL=C awk '
+    {
+      bytes += length($0) + 1
+      if (bytes > 262147 || index($0, sprintf("%c", 0))) { bad = 1; exit }
+      if (NR > 1) print prev
+      prev = $0
+    }
+    END { if (bad || NR < 2 || prev !~ /^0$/) exit 1 }
+  '
+}
+"#
+    };
+}
 
 /// Shared inspection script embedded verbatim into both [`LOOK`] and
 /// [`REX_APPLY`] via `concat!`, guaranteeing that reading and applying
@@ -481,12 +655,16 @@ fi
 /// `${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/rex.service.d/90-olo-limits.conf`.
 macro_rules! rex_inspect_script {
     () => {
-        r#"scope=$1; olo_head=$2; sys_dropin=$3
+        concat!(
+            rex_capture_script!(),
+            r#"scope=$1; olo_head=$2; sys_dropin=$3
 rex_tm() {
-  if command -v timeout >/dev/null 2>&1; then timeout "$@"; else shift; "$@"; fi
+  timeout -k 1 "$@"
 }
 emit() {
-  printf '%s=%s\n' "$1" "$(printf '%s' "$2" | tr '\r\n' '  ' | cut -c1-12000)"
+  # Apply reads these records back. A shortened path or command would
+  # change a different file or launch a different server.
+  printf '%s=%s\n' "$1" "$2"
 }
 refuse() {
   emit status blocked
@@ -496,8 +674,7 @@ refuse() {
 check_regular_file() {
   _f=$1
   [ -f "$_f" ] && [ -r "$_f" ] || return 1
-  _sz=$(head -c 262145 "$_f" 2>/dev/null | wc -c)
-  [ "$_sz" -le 262144 ] 2>/dev/null
+  rex_capture rex_tm 5 cat "$_f" >/dev/null 2>&1
 }
 is_olo() {
   [ -f "$1" ] && [ ! -L "$1" ] || return 1
@@ -506,6 +683,7 @@ is_olo() {
 }
 if [ "$scope" = "user" ]; then
   _cfg="${XDG_CONFIG_HOME:-${HOME:-}/.config}"
+  while [ "$_cfg" != "/" ] && [ "${_cfg%/}" != "$_cfg" ]; do _cfg=${_cfg%/}; done
   case "$_cfg" in
     /*) ;;
     *) emit kept 0; emit running unknown; refuse "Could not determine your systemd user config directory." ;;
@@ -515,13 +693,16 @@ if [ "$scope" = "user" ]; then
   _dir="$_d2/rex.service.d"
   olo_file="$_dir/90-olo-limits.conf"
 else
-  _d1=""; _d2=""
+  _cfg=""; _d1=""; _d2=""
   _dir=${sys_dropin%/*}
   olo_file="$sys_dropin"
 fi
+if [ "${#olo_file}" -gt 4096 ] || [ "$olo_file" != "$(printf '%s' "$olo_file" | tr -d '\r\n')" ]; then
+  emit kept 0; emit running unknown; refuse "Olo can’t use this path for Rex’s limits."
+fi
 emit file "$olo_file"
 _bad_link=""; _bad_type=""
-for _p in "$_d1" "$_d2" "$_dir"; do
+for _p in "$_cfg" "$_d1" "$_d2" "$_dir"; do
   if [ -n "$_p" ]; then
     if [ -L "$_p" ]; then _bad_link="$_p"; break; fi
     if [ -e "$_p" ] && [ ! -d "$_p" ]; then _bad_type="$_p"; break; fi
@@ -536,10 +717,18 @@ if ! command -v awk >/dev/null 2>&1; then
   emit running unknown
   refuse "awk isn’t installed on this host."
 fi
+if ! command -v head >/dev/null 2>&1 || ! command -v wc >/dev/null 2>&1; then
+  emit running unknown
+  refuse "Olo needs head and wc to check the size of Rex’s settings."
+fi
+if ! timeout -k 1 2 sh -c : >/dev/null 2>&1; then
+  emit running unknown
+  refuse "Olo can’t check Rex’s service without a working timeout command."
+fi
 if [ "$scope" = "user" ]; then
-  show_out=$(rex_tm 10 systemctl --user show -p LoadState -p NeedDaemonReload -p User -p FragmentPath -p DropInPaths -p ExecStart -p ExecStartEx -p MainPID rex.service 2>/dev/null) || { emit running unknown; refuse "systemd couldn’t report how rex.service is configured."; }
+  show_out=$(rex_capture rex_tm 10 systemctl --user show -p LoadState -p NeedDaemonReload -p User -p FragmentPath -p DropInPaths -p ExecStart -p ExecStartEx -p MainPID -p RootDirectory -p RootImage rex.service 2>/dev/null) || { emit running unknown; refuse "systemd couldn’t report how rex.service is configured. The reply may be incomplete or too long."; }
 else
-  show_out=$(rex_tm 10 systemctl show -p LoadState -p NeedDaemonReload -p User -p FragmentPath -p DropInPaths -p ExecStart -p ExecStartEx -p MainPID rex.service 2>/dev/null) || { emit running unknown; refuse "systemd couldn’t report how rex.service is configured."; }
+  show_out=$(rex_capture rex_tm 10 systemctl show -p LoadState -p NeedDaemonReload -p User -p FragmentPath -p DropInPaths -p ExecStart -p ExecStartEx -p MainPID -p RootDirectory -p RootImage rex.service 2>/dev/null) || { emit running unknown; refuse "systemd couldn’t report how rex.service is configured. The reply may be incomplete or too long."; }
 fi
 get_prop() {
   printf '%s\n' "$show_out" | awk -v k="$1=" 'index($0, k) == 1 { print substr($0, length(k) + 1); exit }'
@@ -583,6 +772,11 @@ if [ "$need_reload" != "no" ]; then
 fi
 [ -z "$_bad_link" ] || refuse "$_bad_link is a symbolic link; refusing to write there."
 [ -z "$_bad_type" ] || refuse "$_bad_type isn’t a directory."
+case "$(get_prop RootDirectory)" in
+  ''|/) ;;
+  *) refuse "rex.service uses RootDirectory. Olo can’t check the Rex program inside it." ;;
+esac
+[ -z "$(get_prop RootImage)" ] || refuse "rex.service uses RootImage. Olo can’t check the Rex program inside it."
 if [ -e "$olo_file" ] || [ -L "$olo_file" ]; then
   [ "$has_olo" = "1" ] || refuse "$olo_file already exists and wasn’t written by Olo."
 fi
@@ -607,6 +801,12 @@ for d in $dropins; do
   if [ "$d" = "$olo_file" ] && [ "$has_olo" = "1" ]; then
     olo_in_dropins=1
     continue
+  fi
+  # systemd loads only one drop-in of each name, even if the two files
+  # change different settings.
+  if [ "${d##*/}" = "${olo_file##*/}" ]; then
+    set +f
+    refuse "Changing Rex limits would hide $d."
   fi
   check_regular_file "$d" || { set +f; refuse "A drop-in for rex.service ($d) couldn’t be read safely."; }
   if awk '
@@ -690,7 +890,10 @@ unit_res=$(awk '
       if (w[i] == "--" || w[i] !~ /^[A-Za-z0-9_.,@:\/=-]+$/) { print "ERR|has unsupported syntax in ExecStart"; exit 0 }
       out = out " " w[i]
       if (skip) { skip = 0; continue }
-      if (w[i] in vf) { skip = 1; continue }
+      if (w[i] in vf || w[i] ~ /^-v+[CS]$/) {
+        if (i == n) { print "ERR|has an option with no value"; exit 0 }
+        skip = 1; continue
+      }
       if (w[i] == "--max-windows" || w[i] == "--max-panes" || w[i] == "--max-sessions" || w[i] == "--max-blocks") {
         if (i == n || w[i + 1] !~ /^[0-9]+$/) { print "ERR|has a non-numeric Rex limit flag"; exit 0 }
         skip = 1
@@ -769,7 +972,10 @@ if [ "$has_olo" = "1" ]; then
         if (w[i] == "--" || w[i] !~ /^[A-Za-z0-9_.,@:\/=-]+$/) return ""
         out = out " " w[i]
         if (skip) { skip = 0; continue }
-        if (w[i] in vf) { skip = 1; continue }
+        if (w[i] in vf || w[i] ~ /^-v+[CS]$/) {
+          if (i == n) return ""
+          skip = 1; continue
+        }
         if (w[i] == "--max-windows" || w[i] == "--max-panes" || w[i] == "--max-sessions" || w[i] == "--max-blocks") {
           if (i == n || w[i + 1] !~ /^[0-9]+$/) return ""
           skip = 1
@@ -785,7 +991,7 @@ if [ "$has_olo" = "1" ]; then
       out = ""; skip = 0
       for (i = 1; i <= n; i++) {
         if (skip) { out = (out == "" ? w[i] : out " " w[i]); skip = 0; continue }
-        if (i>3 && (w[i] in vf)) { out = (out == "" ? w[i] : out " " w[i]); skip = 1; continue }
+        if (i>3 && (w[i] in vf || w[i] ~ /^-v+[CS]$/)) { out = (out == "" ? w[i] : out " " w[i]); skip = 1; continue }
         if (i>3 && (w[i] == "--max-windows" || w[i] == "--max-panes" || w[i] == "--max-sessions" || w[i] == "--max-blocks")) { i++; continue }
         if (i>3 && w[i] ~ /^--max-(windows|panes|sessions|blocks)=/) continue
         out = (out == "" ? w[i] : out " " w[i])
@@ -828,10 +1034,40 @@ if [ "$has_olo" = "1" ]; then
 else
   [ "$loaded_cmd" = "$unit_cmd" ] || refuse "systemd loaded a different command than $frag."
 fi
+# Match RexLimitValues::parse_plain_execstart before checking or installing the command.
+if [ "${#unit_cmd}" -gt 8192 ] || [ "${#loaded_cmd}" -gt 8192 ] || [ "${#olo_pkg}" -gt 8192 ]; then
+  refuse "The command in rex.service is too long for Olo to check."
+fi
+# systemctl joins arguments with spaces. The manager's typed ExecStart
+# keeps every argument separate, including any spaces inside a value.
+# Only plain words from the checked file can match the quoted fields.
+if [ "$scope" = user ]; then bus=--user; else bus=--system; fi
+command -v busctl >/dev/null 2>&1 || refuse "Olo needs busctl to check the arguments systemd will pass to Rex."
+typed=$(rex_capture rex_tm 5 busctl "$bus" --no-pager --auto-start=no get-property \
+  org.freedesktop.systemd1 /org/freedesktop/systemd1/unit/rex_2eservice org.freedesktop.systemd1.Service ExecStart 2>/dev/null) \
+  || refuse "Olo couldn’t read Rex’s argument list from systemd."
+expected=$unit_cmd
+if [ "$has_olo" = 1 ]; then expected=$olo_cmd; fi
+if ! printf '%s\n%s\n' "$expected" "$typed" | LC_ALL=C awk '
+  NR == 1 { n = split($0, arg, / /); next }
+  NR == 2 {
+    # One command, its path and argv, ignore-failure flag and seven status fields.
+    if ($1 != "a(sasbttttuii)" || $2 != "1" || NF != 12+n || $3 != "\"" arg[1] "\"" || ("n" $4) != ("n" n)) exit 1
+    for (i = 1; i <= n; i++) if ($(i+4) != "\"" arg[i] "\"") exit 1
+    if ($(n+5) != "false") exit 1
+    for (i = n+6; i <= n+10; i++) if ($i !~ /^[0-9]+$/) exit 1
+    for (i = n+11; i <= NF; i++) if ($i !~ /^-?[0-9]+$/) exit 1
+    ok = 1
+  }
+  END { if (NR != 2 || !ok) exit 1 }
+'; then
+  refuse "The arguments systemd will pass to Rex don’t match its service file."
+fi
+rex_help() { rex_tm 5 "$@" server run --help 2>&1; }
 if [ "$scope" = "user" ]; then
   [ "$(id -u)" != "0" ] || refuse "Can’t check Rex’s flags without running $bin as root."
   [ -x "$bin" ] || refuse "$bin isn’t executable."
-  help_out=$(rex_tm 5 "$bin" server run --help 2>&1 || true)
+  help_out=$(rex_capture rex_help "$bin") || refuse "Rex’s help didn’t finish or its reply was too long."
 elif [ "$(id -u)" = "0" ]; then
   probe_user=""
   if [ -n "$unit_user" ] && [ "$unit_user" != "root" ] && [ "$unit_user" != "0" ]; then
@@ -841,16 +1077,16 @@ elif [ "$(id -u)" = "0" ]; then
         _pu="$unit_user"
         case "$_pu" in
           *[!0-9]*) ;;
-          *) _pu=$(getent passwd "$_pu" 2>/dev/null | awk -F: 'NR==1 { print $1 }' 2>/dev/null || true) ;;
+          *) _pu=$(rex_tm 5 getent passwd "$_pu" 2>/dev/null | awk -F: 'NR==1 { print $1 }' 2>/dev/null || true) ;;
         esac
         if [ -n "$_pu" ]; then
-          _puid=$(id -u "$_pu" 2>/dev/null || true)
+          _puid=$(rex_tm 5 id -u "$_pu" 2>/dev/null || true)
           case "$_puid" in ''|*[!0-9]*|0) ;; *) probe_user="$_pu" ;; esac
         fi
         ;;
     esac
   else
-    _nuid=$(id -u nobody 2>/dev/null || true)
+    _nuid=$(rex_tm 5 id -u nobody 2>/dev/null || true)
     case "$_nuid" in ''|*[!0-9]*|0) ;; *) probe_user="nobody" ;; esac
   fi
   if [ -z "$probe_user" ] || ! command -v runuser >/dev/null 2>&1; then
@@ -863,10 +1099,10 @@ elif [ "$(id -u)" = "0" ]; then
       refuse "$bin isn’t executable as $probe_user."
     fi
   fi
-  help_out=$(rex_tm 5 runuser -u "$probe_user" -- "$bin" server run --help 2>&1 || true)
+  help_out=$(rex_capture rex_help runuser -u "$probe_user" -- "$bin") || refuse "Rex’s help didn’t finish or its reply was too long."
 else
   [ -x "$bin" ] || refuse "$bin isn’t executable."
-  help_out=$(rex_tm 5 "$bin" server run --help 2>&1 || true)
+  help_out=$(rex_capture rex_help "$bin") || refuse "Rex’s help didn’t finish or its reply was too long."
 fi
 for fl in --max-windows --max-panes --max-sessions --max-blocks; do
   case "$help_out" in
@@ -880,6 +1116,7 @@ emit loaded "$loaded_cmd"
 [ -n "$olo_pkg" ] && emit pkg "$olo_pkg"
 emit stale "$stale"
 "#
+        )
     };
 }
 
@@ -920,8 +1157,9 @@ rex_outer_exit() {
   fi
 }
 trap rex_outer_exit EXIT
+timeout -k 1 2 sh -c : >/dev/null 2>&1 || rex_fail "Olo can’t check Rex’s service without a working timeout command."
 rex_tm() {
-  if command -v timeout >/dev/null 2>&1; then timeout "$@"; else shift; "$@"; fi
+  timeout -k 1 "$@"
 }
 rex_me_uid=$(id -u 2>/dev/null || echo 0)
 rex_user="${OLO_REX_USER:-${SUDO_USER:-}}"
@@ -938,9 +1176,9 @@ if [ -n "$rex_user" ]; then
         rex_uid="$rex_me_uid"
         rex_home="${HOME:-}"
       else
-        rex_uid=$(id -u "$rex_user" 2>/dev/null || true)
+        rex_uid=$(rex_tm 5 id -u "$rex_user" 2>/dev/null || true)
         if command -v getent >/dev/null 2>&1; then
-          rex_home=$(getent passwd "$rex_user" 2>/dev/null | awk -F: 'NR==1 { print $6 }' 2>/dev/null || true)
+          rex_home=$(rex_tm 5 getent passwd "$rex_user" 2>/dev/null | awk -F: 'NR==1 { print $6 }' 2>/dev/null || true)
         fi
         if [ -z "$rex_home" ] && [ -r /etc/passwd ]; then
           rex_home=$(awk -F: -v u="$rex_user" '$1 == u { print $6; exit }' /etc/passwd 2>/dev/null || true)
@@ -969,14 +1207,14 @@ case "${OLO_REX_MODE:-}" in shared|user) active_mode="$OLO_REX_MODE" ;; esac
 if [ -z "$active_mode" ]; then
   if [ "$rex_me_uid" != "0" ]; then
     active_mode=user
-  elif systemctl is-active --quiet rex.service 2>/dev/null || systemctl is-active --quiet rex.socket 2>/dev/null; then
+  elif rex_tm 5 systemctl is-active --quiet rex.service 2>/dev/null || rex_tm 5 systemctl is-active --quiet rex.socket 2>/dev/null; then
     active_mode=shared
-  elif systemctl is-active --quiet rex-login-server.service 2>/dev/null || systemctl is-active --quiet rex-login-server.socket 2>/dev/null; then
+  elif rex_tm 5 systemctl is-active --quiet rex-login-server.service 2>/dev/null || rex_tm 5 systemctl is-active --quiet rex-login-server.socket 2>/dev/null; then
     active_mode=user
   elif [ -n "$rex_uid" ] && [ -n "$rex_home" ] && [ -S "/run/user/$rex_uid/bus" ] && command -v runuser >/dev/null 2>&1 \
        && { rex_run_user systemctl --user is-active --quiet rex.service 2>/dev/null || rex_run_user systemctl --user is-active --quiet rex.socket 2>/dev/null; }; then
     active_mode=user
-  elif systemctl is-enabled --quiet rex.service 2>/dev/null || systemctl is-enabled --quiet rex.socket 2>/dev/null; then
+  elif rex_tm 5 systemctl is-enabled --quiet rex.service 2>/dev/null || rex_tm 5 systemctl is-enabled --quiet rex.socket 2>/dev/null; then
     active_mode=shared
   else
     active_mode=user
@@ -991,58 +1229,24 @@ rex_apply_one=$(cat <<'__OLO_APPLY_ONE__'
 set -e
 umask 022
 scope=$1; OLO_HEAD=$2; SYS_DROPIN=$3; WW=$4; WP=$5; WS=$6; WB=$7; BUS_WHO=${8:-}
-rex_done=0; rex_said=0; tmp_file=""; st_file=""; prev_file=""; keep_prev=0; moved=0; had_prev=0
+"##,
+    tweak_files!(),
+    r##"olo_limits=1
+rex_done=0; rex_said=0
 rex_fail() {
   rex_said=1
   printf 'Rex: %s\n' "$1"
   exit 1
 }
-# What this run installed, taken out again: the previous file (the very
-# file, kept beside the target under another name before anything was
-# changed) back at its name, or the new one removed where there was none.
-# Only while the target is still what this run installed: a file saved
-# there by someone else since is left as it is. Where the previous file
-# can't be put back it is KEPT, and said where (it was deleted with the
-# backup while the message said "restored").
-restore_prev() {
-  [ "$moved" = "1" ] || return 0
-  moved=0
-  if [ ! "$target_file" -ef "$tmp_file" ]; then
-    printf 'Rex: %s\n' "$target_file was changed by something else as this ran: it was left as it is."
-    [ "$had_prev" = "1" ] && { keep_prev=1; printf 'Rex: %s\n' "The previous settings are kept at $prev_file."; }
-    return 1
-  fi
-  if [ "$had_prev" = "1" ]; then
-    if mv -f -- "$prev_file" "$target_file"; then
-      prev_file=""
-    else
-      keep_prev=1
-      printf 'Rex: %s\n' "The previous settings couldn’t be put back: they are kept at $prev_file (move that file to $target_file)."
-      return 1
-    fi
-  else
-    rm -f -- "$target_file" || return 1
-  fi
-  return 0
-}
 cleanup_one() {
-  # (Ended before it was done, by a signal or a time limit: put back.)
-  if [ "$rex_done" != "1" ] && [ "$moved" = "1" ]; then restore_prev || true; fi
-  [ -n "$tmp_file" ] && rm -f -- "$tmp_file" 2>/dev/null || true
-  [ -n "$st_file" ] && rm -f -- "$st_file" 2>/dev/null || true
-  [ -n "$prev_file" ] && [ "$keep_prev" != "1" ] && rm -f -- "$prev_file" 2>/dev/null || true
+  olo_cleanup
   if [ "$rex_done" != "1" ] && [ "$rex_said" != "1" ]; then
     printf '%s\n' 'Rex: Couldn’t apply Rex’s limits.'
   fi
 }
 trap cleanup_one EXIT
 rex_tm() {
-  if command -v timeout >/dev/null 2>&1; then timeout "$@"; else shift; "$@"; fi
-}
-rex_is_olo() {
-  [ -f "$1" ] && [ ! -L "$1" ] || return 1
-  IFS= read -r _h < "$1" 2>/dev/null || return 1
-  [ "$_h" = "$OLO_HEAD" ]
+  timeout -k 1 "$@"
 }
 if [ "$scope" = "user" ]; then
   if [ ! -S "${XDG_RUNTIME_DIR:-}/bus" ]; then
@@ -1077,13 +1281,22 @@ loaded_cmd=$(read_kv "$inspect_out" loaded)
 if [ "$st" != "ok" ] || [ -z "$target_file" ] || [ -z "$unit_cmd" ] || [ -z "$loaded_cmd" ]; then
   rex_fail "${why:-Olo can’t change rex.service on this host.}"
 fi
+# The check and the write share the same lock. Only the digest of the
+# approved commands goes into the script sent over SSH.
+confirmed=@CONFIRMED@
+[ -n "$confirmed" ] || rex_fail "Check this host’s Rex limits again before applying them."
+pkg_cmd=$(read_kv "$inspect_out" pkg)
+seen=$(printf '%s\n' "$target_file" "$unit_cmd" "$loaded_cmd" "$pkg_cmd" | rex_tm 5 sha256sum 2>/dev/null) \
+  || rex_fail "Couldn’t verify Rex’s limits with sha256sum on this host."
+[ "${seen%% *}" = "$confirmed" ] || rex_fail "Rex’s service changed. Check the limits again before applying them."
 new_cmd=$(printf '%s\n%s\n' "$unit_cmd" "$loaded_cmd" | awk -v ww="$WW" -v wp="$WP" -v ws="$WS" -v wb="$WB" '
   function dec_norm(s) { sub(/^0+/, "", s); return (s == "" ? "0" : s) }
   function dec_hi(a, b) {
     a = dec_norm(a); b = dec_norm(b)
     if (a == "0" || b == "0") return "0"
     if (length(a) != length(b)) return (length(a)>length(b) ? a : b)
-    return (a >= b ? a : b)
+    # Keep awk from rounding large limits to the same floating-point number.
+    return (("x" a) >= ("x" b) ? a : b)
   }
   function scan_limits(s, res,   w, n, i, skip, k, v) {
     res["w"] = "64"; res["p"] = "64"; res["s"] = "64"; res["b"] = "1024"
@@ -1091,7 +1304,7 @@ new_cmd=$(printf '%s\n%s\n' "$unit_cmd" "$loaded_cmd" | awk -v ww="$WW" -v wp="$
     skip = 0
     for (i = 4; i <= n; i++) {
       if (skip) { skip = 0; continue }
-      if (w[i] in vf) { skip = 1; continue }
+      if (w[i] in vf || w[i] ~ /^-v+[CS]$/) { skip = 1; continue }
       k = ""; v = ""
       if (w[i] == "--max-windows" && i < n) { k = "w"; v = w[++i] }
       else if (w[i] == "--max-panes" && i < n) { k = "p"; v = w[++i] }
@@ -1128,7 +1341,7 @@ new_cmd=$(printf '%s\n%s\n' "$unit_cmd" "$loaded_cmd" | awk -v ww="$WW" -v wp="$
     out = ""; skip = 0
     for (i = 1; i <= n; i++) {
       if (skip) { out = (out == "" ? w[i] : out " " w[i]); skip = 0; continue }
-      if (i>3 && (w[i] in vf)) { out = (out == "" ? w[i] : out " " w[i]); skip = 1; continue }
+      if (i>3 && (w[i] in vf || w[i] ~ /^-v+[CS]$/)) { out = (out == "" ? w[i] : out " " w[i]); skip = 1; continue }
       if (i>3 && (w[i] == "--max-windows" || w[i] == "--max-panes" || w[i] == "--max-sessions" || w[i] == "--max-blocks") && i < n) { i++; continue }
       if (i>3 && w[i] ~ /^--max-(windows|panes|sessions|blocks)=/) continue
       out = (out == "" ? w[i] : out " " w[i])
@@ -1137,29 +1350,19 @@ new_cmd=$(printf '%s\n%s\n' "$unit_cmd" "$loaded_cmd" | awk -v ww="$WW" -v wp="$
   }
 ') || rex_fail "Couldn’t build the new Rex command."
 [ -n "$new_cmd" ] || rex_fail "Couldn’t build the new Rex command."
+[ "${#new_cmd}" -le 8192 ] || rex_fail "The new command for rex.service is too long for Olo to check."
 target_dir=${target_file%/*}
 if [ "$scope" = "user" ]; then
   _d2=${target_dir%/*}
   _d1=${_d2%/*}
-  for _p in "$_d1" "$_d2" "$target_dir"; do
+  for _p in "${_d1%/*}" "$_d1" "$_d2" "$target_dir"; do
     [ ! -L "$_p" ] || rex_fail "$_p is a symbolic link; refusing to write there."
   done
 else
   [ ! -L "$target_dir" ] || rex_fail "$target_dir is a symbolic link; refusing to write there."
 fi
-# (Olo's previous file kept before anything changes: the file itself, by
-# another name beside it — no copy to make room for when it must go back,
-# its mode and times its own — and what is kept is what was looked at.)
-if rex_is_olo "$target_file"; then
-  prev_file=$(mktemp -u "$target_dir/.90-olo-limits.conf.XXXXXX") && ln -- "$target_file" "$prev_file" || { prev_file=""; rex_fail "Couldn’t keep the previous $target_file."; }
-  rex_is_olo "$prev_file" || rex_fail "$target_file changed as it was read; nothing was written."
-  had_prev=1
-fi
 mkdir -p -- "$target_dir" || rex_fail "Couldn’t create $target_dir."
 [ -d "$target_dir" ] && [ ! -L "$target_dir" ] || rex_fail "$target_dir isn’t a regular directory."
-tmp_file=$(mktemp "$target_dir/.90-olo-limits.conf.XXXXXX") || rex_fail "Couldn’t stage $target_file."
-printf '%s\n' "$OLO_HEAD" "# packaged: $unit_cmd" '[Service]' 'ExecStart=' "ExecStart=$new_cmd" > "$tmp_file" || rex_fail "Couldn’t write $target_file."
-chmod 0644 "$tmp_file" || rex_fail "Couldn’t set permissions on $target_file."
 verify_loaded() {
   _post=$(sh -c "$REX_INSPECT_SH" sh "$scope" "$OLO_HEAD" "$SYS_DROPIN" 2>/dev/null) || return 1
   _pst=$(read_kv "$_post" status)
@@ -1168,30 +1371,18 @@ verify_loaded() {
 }
 rollback() {
   _msg=$1
-  if [ "$moved" = "1" ]; then
-    # (Said as it went: "restored" only where it was.)
-    restore_prev || _msg=${_msg%; previous settings were restored.}.
-    if [ "$scope" = "user" ]; then
-      rex_tm 10 systemctl --user daemon-reload >/dev/null 2>&1 || true
-    else
-      rex_tm 10 systemctl daemon-reload >/dev/null 2>&1 || true
-    fi
+  olo_cleanup
+  trap 'exit 1' HUP INT TERM
+  [ "$olo_restored" = 1 ] || _msg=${_msg%; previous settings were restored.}.
+  if [ "$scope" = "user" ]; then
+    rex_tm 10 systemctl --user daemon-reload >/dev/null 2>&1 || true
+  else
+    rex_tm 10 systemctl daemon-reload >/dev/null 2>&1 || true
   fi
   rex_fail "$_msg"
 }
+olo_change "$target_file" "# packaged: $unit_cmd" '[Service]' 'ExecStart=' "ExecStart=$new_cmd"
 set +e
-# (`tmp_file` stays, another name of the file installed: by it the target
-# is known to be this run's own still, `restore_prev`.)
-if [ "$had_prev" = "1" ]; then
-  # Over Olo's own previous file, the one kept above, and no other.
-  [ "$target_file" -ef "$prev_file" ] || rollback "$target_file changed as this ran; nothing was written."
-  st_file=$(mktemp -u "$target_dir/.90-olo-limits.conf.XXXXXX") && ln -- "$tmp_file" "$st_file" && mv -f -- "$st_file" "$target_file" || rollback "Couldn’t install $target_file; previous settings were kept."
-  st_file=""
-else
-  # Where there was none: never over a file that came to be since.
-  ln -- "$tmp_file" "$target_file" || rollback "Couldn’t install $target_file: a file is there now that wasn’t, and was left as it is."
-fi
-moved=1
 if [ "$scope" = "user" ]; then
   rex_tm 10 systemctl --user daemon-reload || rollback "Couldn’t reload your systemd user manager; previous settings were restored."
   verify_loaded || rollback "Your systemd user manager didn’t load the expected command for rex.service; previous settings were restored."
@@ -1199,6 +1390,7 @@ else
   rex_tm 10 systemctl daemon-reload || rollback "systemd couldn’t reload its units; previous settings were restored."
   verify_loaded || rollback "systemd didn’t load the expected command for rex.service; previous settings were restored."
 fi
+olo_commit
 rex_done=1
 __OLO_APPLY_ONE__
 )
@@ -1237,7 +1429,8 @@ rex_done=1
 /// run directly as the account). Never removes foreign files, symlinks, or
 /// directories; reloads systemd (rolling back on reload error); never
 /// restarts any Rex server; emits `Rex: …` on every non-zero exit.
-const REX_UNDO: &str = r#"set -e
+const REX_UNDO: &str = concat!(
+    r#"set -e
 umask 022
 OLO_HEAD=@HEAD@
 SYS_DROPIN=@SYS_DROPIN@
@@ -1255,7 +1448,7 @@ rex_outer_exit() {
 }
 trap rex_outer_exit EXIT
 rex_tm() {
-  if command -v timeout >/dev/null 2>&1; then timeout "$@"; else shift; "$@"; fi
+  if command -v timeout >/dev/null 2>&1; then timeout -k 1 "$@"; else shift; "$@"; fi
 }
 rex_me_uid=$(id -u 2>/dev/null || echo 0)
 rex_user="${OLO_REX_USER:-${SUDO_USER:-}}"
@@ -1321,36 +1514,25 @@ rex_undo_one=$(cat <<'__OLO_UNDO_ONE__'
 set -e
 umask 022
 scope=$1; OLO_HEAD=$2; SYS_DROPIN=$3; BUS_WHO=${4:-}
-rex_done=0; rex_said=0; aside=""; keep_aside=0
+"#,
+    tweak_files!(),
+    rex_capture_script!(),
+    r#"olo_limits=1
+rex_done=0; rex_said=0
 rex_fail() {
   rex_said=1
   printf 'Rex: %s\n' "$1"
   exit 1
 }
-# Olo's file, taken away under another name beside its own (`aside`), back
-# at its name: never over a file that has the name since. Where it can't go
-# back it is kept, and said where.
-put_aside_back() {
-  [ -n "$aside" ] || return 0
-  if ln -- "$aside" "$target_file" 2>/dev/null; then
-    rm -f -- "$aside"; aside=""
-    return 0
-  fi
-  keep_aside=1
-  printf 'Rex: %s\n' "The previous settings couldn’t be put back: they are kept at $aside (move that file to $target_file)."
-  return 1
-}
 cleanup_undo() {
-  # (Ended before it was done, by a signal or a time limit: put back.)
-  if [ "$rex_done" != "1" ] && [ "$keep_aside" != "1" ]; then put_aside_back || true; fi
-  [ -n "$aside" ] && [ "$keep_aside" != "1" ] && rm -f -- "$aside" 2>/dev/null || true
+  olo_cleanup
   if [ "$rex_done" != "1" ] && [ "$rex_said" != "1" ]; then
     printf '%s\n' 'Rex: Couldn’t put Rex’s limits back.'
   fi
 }
 trap cleanup_undo EXIT
 rex_tm() {
-  if command -v timeout >/dev/null 2>&1; then timeout "$@"; else shift; "$@"; fi
+  if command -v timeout >/dev/null 2>&1; then timeout -k 1 "$@"; else shift; "$@"; fi
 }
 rex_is_olo() {
   [ -f "$1" ] && [ ! -L "$1" ] || return 1
@@ -1377,8 +1559,9 @@ else
   _ld="${XDG_RUNTIME_DIR:-}"
   _cfg="${XDG_CONFIG_HOME:-${HOME:-}/.config}"
   case "$_cfg" in /*) ;; *) rex_fail "Could not determine your systemd user config directory." ;; esac
+  while [ "$_cfg" != "/" ] && [ "${_cfg%/}" != "$_cfg" ]; do _cfg=${_cfg%/}; done
   _d1="$_cfg/systemd"; _d2="$_d1/user"; target_dir="$_d2/rex.service.d"
-  for _p in "$_d1" "$_d2" "$target_dir"; do
+  for _p in "$_cfg" "$_d1" "$_d2" "$target_dir"; do
     [ ! -L "$_p" ] || rex_fail "$_p is a symbolic link; nothing was removed."
   done
   target_file="$target_dir/90-olo-limits.conf"
@@ -1390,9 +1573,9 @@ exec 9>>"$_lf" || rex_fail "Couldn’t open lock file $_lf."
 flock -w 30 9 || rex_fail "Another Rex limits change is already running."
 undo_show() {
   if [ "$scope" = "user" ]; then
-    rex_tm 10 systemctl --user show -p LoadState -p DropInPaths -p ExecStart rex.service 2>/dev/null
+    rex_capture rex_tm 10 systemctl --user show -p LoadState -p DropInPaths -p ExecStart rex.service 2>/dev/null
   else
-    rex_tm 10 systemctl show -p LoadState -p DropInPaths -p ExecStart rex.service 2>/dev/null
+    rex_capture rex_tm 10 systemctl show -p LoadState -p DropInPaths -p ExecStart rex.service 2>/dev/null
   fi
 }
 undo_reload() {
@@ -1449,26 +1632,22 @@ if ! rex_is_olo "$target_file"; then
 fi
 rollback_undo() {
   _msg=$1
-  put_aside_back || _msg=${_msg%; previous settings were restored.}.
+  olo_cleanup
+  trap 'exit 1' HUP INT TERM
+  [ "$olo_restored" = 1 ] || _msg=${_msg%; previous settings were restored.}.
   undo_reload >/dev/null 2>&1 || true
   rex_fail "$_msg"
 }
+olo_change "$target_file"
+[ -n "$olo_dir" ] || rex_fail "$target_file changed as it was read."
 set +e
-# (Taken away by name, not removed: what was taken is then looked at, and
-# only Olo's own goes. A file saved in its place between the look above
-# and here is put back, never deleted.)
-_as=$(mktemp -u "$target_dir/.90-olo-limits.conf.XXXXXX") && mv -- "$target_file" "$_as" || rex_fail "Couldn’t remove $target_file."
-aside=$_as
-if ! rex_is_olo "$aside"; then
-  put_aside_back || true
-  rex_fail "$target_file changed as it was read; nothing was removed."
-fi
 if [ "$scope" = "user" ]; then
   undo_reload || rollback_undo "Couldn’t reload your systemd user manager; previous settings were restored."
 else
   undo_reload || rollback_undo "systemd couldn’t reload its units; previous settings were restored."
 fi
 check_after_undo ": left as it was." || rollback_undo "$undo_err"
+olo_commit
 rex_done=1
 __OLO_UNDO_ONE__
 )
@@ -1497,7 +1676,8 @@ else
   rex_run_checked rex_run_user sh -c "$rex_undo_one" sh user "$OLO_HEAD" "$SYS_DROPIN" "$_bus_who"
 fi
 rex_done=1
-"#;
+"#
+);
 
 pub use olo_host_setup::BRUSH;
 
@@ -1776,7 +1956,9 @@ impl RexLimitValues {
             if tok == "--" {
                 break;
             }
-            if REX_VALUE_FLAGS.contains(&tok) {
+            // In a cluster such as -vvC the next word still belongs to -C.
+            if REX_VALUE_FLAGS.contains(&tok) || tok.strip_prefix("-v").is_some_and(|rest| matches!(rest.trim_start_matches('v'), "C" | "S")) {
+                args.get(i + 1)?;
                 i += 2;
                 continue;
             }
@@ -1906,9 +2088,25 @@ pub struct RexLimits {
     /// Olo's drop-in recorded an older unit `ExecStart=` than the unit
     /// file currently ships.
     pub stale: bool,
-    /// When `stale`, the old and new unit `ExecStart=` lines.
+    /// Older host snapshots included the commands themselves.
     pub stale_was: Option<String>,
     pub stale_now: Option<String>,
+    /// Only the Rex process that checked the commands can apply them.
+    #[serde(skip)]
+    confirmed: String,
+}
+
+fn rex_apply_script(mode: &str, user: &str, confirmed: &str) -> String {
+    REX_APPLY
+        .replace("@HEAD@", &shell_word(OLO_HEAD))
+        .replace("@MODE@", mode)
+        .replace("@USER@", &shell_word(user))
+        .replace("@CONFIRMED@", &shell_word(confirmed))
+        .replace("@WINDOWS@", &REX_WINDOWS.to_string())
+        .replace("@PANES@", &REX_PANES.to_string())
+        .replace("@SESSIONS@", &REX_SESSIONS.to_string())
+        .replace("@BLOCKS@", &REX_BLOCKS.to_string())
+        .replace("@SYS_DROPIN@", REX_SYSTEM_DROPIN)
 }
 
 /// How a host's limits stand ([`LOOK`]'s answer, read).
@@ -1992,6 +2190,7 @@ impl Tuning {
         self.rex_limits.stale = false;
         self.rex_limits.stale_was = None;
         self.rex_limits.stale_now = None;
+        self.rex_limits.confirmed.clear();
         self.rex_limits.running = None;
         self.rex_limits.without_olo = None;
         if let Some(stands) = self.stands.iter_mut().find(|s| s.tune == Tune::RexLimits) {
@@ -2086,8 +2285,7 @@ impl Tuning {
         let mut rex_running: Option<RexLimitValues> = None;
         let mut blocked: Option<String> = None;
         let mut stale = false;
-        let mut stale_was: Option<String> = None;
-        let mut stale_now: Option<String> = None;
+        let mut confirmed = String::new();
 
         let kept_key = format!("kept.{scope_key}");
         let active_kept_opt = parse_bool_flag(&kept_key);
@@ -2123,10 +2321,10 @@ impl Tuning {
                     blocked = Some(why.to_owned());
                 }
                 Some("ok") => {
-                    let unit_str = rex_get(&unit_key);
-                    let loaded_str = rex_get(&loaded_key);
-                    let parsed_unit = unit_str.and_then(RexLimitValues::parse_plain_execstart);
-                    let parsed_loaded = loaded_str.and_then(RexLimitValues::parse_plain_execstart);
+                    let unit = rex_get(&unit_key).unwrap_or_default();
+                    let loaded = rex_get(&loaded_key).unwrap_or_default();
+                    let parsed_unit = RexLimitValues::parse_plain_execstart(unit);
+                    let parsed_loaded = RexLimitValues::parse_plain_execstart(loaded);
                     let parsed_stale = match rex_get(&stale_key) {
                         Some("0") | None => Some(false),
                         Some("1") => Some(true),
@@ -2136,10 +2334,9 @@ impl Tuning {
                         rex_configured = Some(l_lim);
                         rex_without_olo = Some(u_lim);
                         stale = st;
-                        if stale {
-                            stale_was = rex_get(&pkg_key).filter(|s| !s.is_empty()).map(str::to_owned);
-                            stale_now = unit_str.map(str::to_owned);
-                        }
+                        let file = rex_get(&format!("file.{scope_key}")).unwrap_or_default();
+                        let pkg = rex_get(&pkg_key).unwrap_or_default();
+                        confirmed = crate::carry::sha256(format!("{file}\n{unit}\n{loaded}\n{pkg}\n").as_bytes());
                     } else {
                         blocked = Some("Olo couldn’t read this host’s Rex service.".to_owned());
                         kept_sys = false;
@@ -2168,6 +2365,9 @@ impl Tuning {
                     .into_iter()
                     .map(|(name, wanted, at_most)| {
                         let now = if tune == Tune::RexLimits { rex_configured.and_then(|v| v.get(name)) } else { said(name) };
+                        // A refreshed service file keeps any higher limits in
+                        // the new unit. Show those increases before Apply.
+                        let wanted = if tune == Tune::RexLimits && stale { wanted.max(rex_without_olo.and_then(|v| v.get(name)).unwrap_or(0)) } else { wanted };
                         Value { name, now, wanted, at_most }
                     })
                     .collect(),
@@ -2203,7 +2403,20 @@ impl Tuning {
                 .map(|(name, shell)| (name.to_owned(), shell.trim().to_owned()))
                 .collect(),
             brush_users: output.lines().filter_map(|line| line.strip_prefix("brush user ")).map(|name| name.trim().to_owned()).filter(|name| !name.is_empty()).collect(),
-            rex_limits: RexLimits { scope, user: rex_user, blocked, running: rex_running, without_olo: rex_without_olo, kept_sys, kept_usr, file_usr, stale, stale_was, stale_now },
+            rex_limits: RexLimits {
+                scope,
+                user: rex_user,
+                blocked,
+                running: rex_running,
+                without_olo: rex_without_olo,
+                kept_sys,
+                kept_usr,
+                file_usr,
+                stale,
+                stale_was: None,
+                stale_now: None,
+                confirmed,
+            },
             kept_lines: output
                 .lines()
                 .filter_map(|line| line.strip_prefix("kept "))
@@ -2214,39 +2427,14 @@ impl Tuning {
     }
 }
 
-/// Asks a host, as root, how its limits stand: what [`Tuning::read`]
-/// reads. (The open files are those of this very command's shell: what
-/// a sign-in over SSH is given.) Embeds the exact same [`rex_inspect_script!`]
-/// as [`REX_APPLY`].
-pub const LOOK: &str = concat!(
-    r##"echo "ram $(awk '/^MemTotal:/ {print $2}' /proc/meminfo)"
-echo "MaxSessions $(sshd -T 2> /dev/null | awk 'tolower($1) == "maxsessions" {print $2}')"
-echo "open files $(ulimit -Hn)"
-echo "open files at start $(ulimit -Sn)"
-echo "DefaultLimitNOFILE $(systemctl show --property DefaultLimitNOFILE --value 2> /dev/null)"
-echo "DefaultLimitNOFILESoft $(systemctl show --property DefaultLimitNOFILESoft --value 2> /dev/null)"
-echo "DefaultTasksMax $(systemctl show --property DefaultTasksMax --value 2> /dev/null)"
-for k in vm.dirty_background_ratio vm.dirty_ratio fs.file-max fs.inotify.max_user_watches fs.inotify.max_user_instances fs.inotify.max_queued_events fs.aio-max-nr kernel.pid_max vm.max_map_count vm.dirty_background_bytes vm.dirty_bytes vm.dirty_expire_centisecs vm.swappiness vm.vfs_cache_pressure; do
-  echo "$k $(sysctl -n $k 2> /dev/null)"
-done
-env -i HOME=/root PATH=/usr/sbin:/usr/bin:/sbin:/bin sh -lc 'for n in TMPDIR TMP TEMP TEMPDIR CLAUDE_CODE_TMPDIR; do eval "v=\${$n:-}"; echo "temp $n $v"; done' 2> /dev/null
-t=$(env -i HOME=/root PATH=/usr/sbin:/usr/bin:/sbin:/bin sh -lc 'printf %s "${TMPDIR:-/tmp}"' 2> /dev/null); [ -d "$t" ] || t=/tmp
-case "$(stat -f -c %T "$t" 2> /dev/null)" in tmpfs | ramfs) echo "temporary files 0" ;; ?*) echo "temporary files 1" ;; esac
-[ -f /etc/profile.d/90-olo-tmpdir.sh ] && echo "kept tmpdir"
-b=/usr/local/bin/brush; d=$(useradd -D 2> /dev/null | sed -n 's/^SHELL=//p'); echo "default shell $d"
-[ -x "$b" ] && echo "brush there"
-if [ -x "$b" ] && [ "$d" = "$b" ]; then echo "brush 1"; else echo "brush 0"; fi
-min=$(awk '$1 == "UID_MIN" {print $2}' /etc/login.defs 2> /dev/null); max=$(awk '$1 == "UID_MAX" {print $2}' /etc/login.defs 2> /dev/null)
-awk -F: -v min="${min:-1000}" -v max="${max:-60000}" -v b="$b" '$3 >= min && $3 <= max && $7 != b && $7 ~ /\/(sh|bash|dash|ash|zsh|ksh|mksh|fish|csh|tcsh)$/ {print "account " $1 " " $7}' /etc/passwd 2> /dev/null
-awk -F: -v b="$b" '$7 == b {print "brush user " $1}' /etc/passwd 2> /dev/null
-[ -f /etc/olo-brush.was ] && { echo "kept shell"; sed -n 's/^default /was default /p; s/^user /was user /p' /etc/olo-brush.was; }
-[ -f /etc/ssh/sshd_config.d/00-olo.conf ] && echo "kept sessions"
-[ -f /etc/security/limits.d/90-olo.conf ] && echo "kept files"
-for g in kernel writeback memory; do [ -f /etc/sysctl.d/90-olo-$g.conf ] && { echo "kept $g"; sed "s/^/kept $g: /" /etc/sysctl.d/90-olo-$g.conf; }; done
-OLO_HEAD="# Olo's Rex put this here (the Host window, Tweaks). Put it back there, or delete this file."
+// The fixtures ask only about Rex, without reading accounts or running a login shell.
+macro_rules! rex_look_script {
+    () => {
+        concat!(
+            r##"OLO_HEAD="# Olo's Rex put this here (the Host window, Tweaks). Put it back there, or delete this file."
 SYS_DROPIN="/etc/systemd/system/rex.service.d/90-olo-limits.conf"
 rex_tm() {
-  if command -v timeout >/dev/null 2>&1; then timeout "$@"; else shift; "$@"; fi
+  timeout -k 1 "$@"
 }
 rex_me_uid=$(id -u 2>/dev/null || echo 0)
 rex_user="${OLO_REX_USER:-${SUDO_USER:-}}"
@@ -2263,9 +2451,9 @@ if [ -n "$rex_user" ]; then
         rex_uid="$rex_me_uid"
         rex_home="${HOME:-}"
       else
-        rex_uid=$(id -u "$rex_user" 2>/dev/null || true)
+        rex_uid=$(rex_tm 5 id -u "$rex_user" 2>/dev/null || true)
         if command -v getent >/dev/null 2>&1; then
-          rex_home=$(getent passwd "$rex_user" 2>/dev/null | awk -F: 'NR==1 { print $6 }' 2>/dev/null || true)
+          rex_home=$(rex_tm 5 getent passwd "$rex_user" 2>/dev/null | awk -F: 'NR==1 { print $6 }' 2>/dev/null || true)
         fi
         if [ -z "$rex_home" ] && [ -r /etc/passwd ]; then
           rex_home=$(awk -F: -v u="$rex_user" '$1 == u { print $6; exit }' /etc/passwd 2>/dev/null || true)
@@ -2280,10 +2468,10 @@ rex_run_user() {
   if [ "$rex_me_uid" != "0" ]; then
     _d="${XDG_RUNTIME_DIR:-/run/user/$rex_uid}"
     _b="${DBUS_SESSION_BUS_ADDRESS:-unix:path=$_d/bus}"
-    rex_tm 30 env "XDG_RUNTIME_DIR=$_d" "DBUS_SESSION_BUS_ADDRESS=$_b" "$@"
+    rex_tm 20 env "XDG_RUNTIME_DIR=$_d" "DBUS_SESSION_BUS_ADDRESS=$_b" "$@"
   else
     _d="/run/user/$rex_uid"
-    rex_tm 30 runuser -u "$rex_user" -- env -u XDG_CONFIG_HOME "HOME=$rex_home" "USER=$rex_user" "LOGNAME=$rex_user" "XDG_RUNTIME_DIR=$_d" "DBUS_SESSION_BUS_ADDRESS=unix:path=$_d/bus" "$@"
+    rex_tm 20 runuser -u "$rex_user" -- env -u XDG_CONFIG_HOME "HOME=$rex_home" "USER=$rex_user" "LOGNAME=$rex_user" "XDG_RUNTIME_DIR=$_d" "DBUS_SESSION_BUS_ADDRESS=unix:path=$_d/bus" "$@"
   fi
 }
 rex_mode=""
@@ -2293,14 +2481,14 @@ if [ -z "$rex_mode" ]; then
   if [ "$rex_me_uid" != "0" ]; then
     rex_mode=user
   elif command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
-    if systemctl is-active --quiet rex.service 2>/dev/null || systemctl is-active --quiet rex.socket 2>/dev/null; then
+    if rex_tm 5 systemctl is-active --quiet rex.service 2>/dev/null || rex_tm 5 systemctl is-active --quiet rex.socket 2>/dev/null; then
       rex_mode=shared
-    elif systemctl is-active --quiet rex-login-server.service 2>/dev/null || systemctl is-active --quiet rex-login-server.socket 2>/dev/null; then
+    elif rex_tm 5 systemctl is-active --quiet rex-login-server.service 2>/dev/null || rex_tm 5 systemctl is-active --quiet rex-login-server.socket 2>/dev/null; then
       rex_mode=user
     elif [ -n "$rex_uid" ] && [ -n "$rex_home" ] && [ -S "/run/user/$rex_uid/bus" ] && command -v runuser >/dev/null 2>&1 \
          && { rex_run_user systemctl --user is-active --quiet rex.service 2>/dev/null || rex_run_user systemctl --user is-active --quiet rex.socket 2>/dev/null; }; then
       rex_mode=user
-    elif systemctl is-enabled --quiet rex.service 2>/dev/null || systemctl is-enabled --quiet rex.socket 2>/dev/null; then
+    elif rex_tm 5 systemctl is-enabled --quiet rex.service 2>/dev/null || rex_tm 5 systemctl is-enabled --quiet rex.socket 2>/dev/null; then
       rex_mode=shared
     else
       rex_mode=user
@@ -2313,8 +2501,8 @@ printf 'rex.v1.mode=%s\n' "$rex_mode"
 [ -n "$rex_user" ] && printf 'rex.v1.user=%s\n' "$rex_user"
 rex_inspect_sh=$(cat <<'__OLO_INSPECT__'
 "##,
-    rex_inspect_script!(),
-    r##"__OLO_INSPECT__
+            rex_inspect_script!(),
+            r##"__OLO_INSPECT__
 )
 rex_emit_scope() {
   _sc=$1
@@ -2329,10 +2517,12 @@ rex_kept_user_sh=$(cat <<'__OLO_KEPT_USR__'
 olo_head=$1
 _cfg="${XDG_CONFIG_HOME:-${HOME:-}/.config}"
 case "$_cfg" in /*) ;; *) printf 'kept=0\n'; exit 0 ;; esac
+while [ "$_cfg" != "/" ] && [ "${_cfg%/}" != "$_cfg" ]; do _cfg=${_cfg%/}; done
 _d1="$_cfg/systemd"; _d2="$_d1/user"; _dir="$_d2/rex.service.d"
 _f="$_dir/90-olo-limits.conf"
+[ "${#_f}" -le 4096 ] && [ "$_f" = "$(printf '%s' "$_f" | tr -d '\r\n')" ] || { printf 'kept=0\n'; exit 0; }
 printf 'file=%s\n' "$_f"
-for _p in "$_d1" "$_d2" "$_dir"; do
+for _p in "$_cfg" "$_d1" "$_d2" "$_dir"; do
   if [ -L "$_p" ]; then printf 'kept=0\n'; exit 0; fi
 done
 if [ -f "$_f" ] && [ ! -L "$_f" ]; then
@@ -2366,7 +2556,14 @@ else
   else
     printf 'rex.v1.kept.system=0\n'
   fi
-  if [ "$rex_me_uid" != "0" ]; then
+  if ! timeout -k 1 2 sh -c : >/dev/null 2>&1; then
+    if [ "$rex_me_uid" != "0" ]; then
+      sh -c "$rex_kept_user_sh" sh "$OLO_HEAD" | rex_emit_scope user
+    else
+      printf 'rex.v1.kept.user=0\n'
+    fi
+    printf '%s\n' 'rex.v1.status.user=blocked' 'rex.v1.why.user=Olo can’t check Rex’s service without a working timeout command.'
+  elif [ "$rex_me_uid" != "0" ]; then
     _uo=$(rex_run_user sh -c 'if [ ! -S "${XDG_RUNTIME_DIR:-}/bus" ]; then sh -c "$1" sh "$2"; printf "status=blocked\nwhy=Your systemd user manager isn’t running.\n"; else sh -c "$3" sh user "$2" "$4"; fi' sh "$rex_kept_user_sh" "$OLO_HEAD" "$rex_inspect_sh" "$SYS_DROPIN" 2>/dev/null) \
       && printf '%s\n' "$_uo" | rex_emit_scope user \
       || printf '%s\n' 'rex.v1.kept.user=0' 'rex.v1.status.user=blocked' 'rex.v1.why.user=Couldn’t ask your systemd user manager.'
@@ -2385,11 +2582,153 @@ fi
 fi
 true
 "##
+        )
+    };
+}
+
+/// Asks a host, as root, how its limits stand: what [`Tuning::read`]
+/// reads. (The open files are those of this very command's shell: what
+/// a sign-in over SSH is given.) Embeds the exact same [`rex_inspect_script!`]
+/// as [`REX_APPLY`].
+pub const LOOK: &str = concat!(
+    r##"echo "ram $(awk '/^MemTotal:/ {print $2}' /proc/meminfo)"
+echo "MaxSessions $(sshd -T 2> /dev/null | awk 'tolower($1) == "maxsessions" {print $2}')"
+echo "open files $(ulimit -Hn)"
+echo "open files at start $(ulimit -Sn)"
+echo "DefaultLimitNOFILE $(systemctl show --property DefaultLimitNOFILE --value 2> /dev/null)"
+echo "DefaultLimitNOFILESoft $(systemctl show --property DefaultLimitNOFILESoft --value 2> /dev/null)"
+echo "DefaultTasksMax $(systemctl show --property DefaultTasksMax --value 2> /dev/null)"
+for k in vm.dirty_background_ratio vm.dirty_ratio fs.file-max fs.inotify.max_user_watches fs.inotify.max_user_instances fs.inotify.max_queued_events fs.aio-max-nr kernel.pid_max vm.max_map_count vm.dirty_background_bytes vm.dirty_bytes vm.dirty_expire_centisecs vm.swappiness vm.vfs_cache_pressure; do
+  echo "$k $(sysctl -n $k 2> /dev/null)"
+done
+env -i HOME=/root PATH=/usr/sbin:/usr/bin:/sbin:/bin sh -lc 'for n in TMPDIR TMP TEMP TEMPDIR CLAUDE_CODE_TMPDIR; do eval "v=\${$n:-}"; echo "temp $n $v"; done' 2> /dev/null
+t=$(env -i HOME=/root PATH=/usr/sbin:/usr/bin:/sbin:/bin sh -lc 'printf %s "${TMPDIR:-/tmp}"' 2> /dev/null); [ -d "$t" ] || t=/tmp
+case "$(stat -f -c %T "$t" 2> /dev/null)" in tmpfs | ramfs) echo "temporary files 0" ;; ?*) echo "temporary files 1" ;; esac
+[ -f /etc/profile.d/90-olo-tmpdir.sh ] && echo "kept tmpdir"
+b=/usr/local/bin/brush; d=$(useradd -D 2> /dev/null | sed -n 's/^SHELL=//p'); echo "default shell $d"
+[ -x "$b" ] && echo "brush there"
+if [ -x "$b" ] && [ "$d" = "$b" ]; then echo "brush 1"; else echo "brush 0"; fi
+min=$(awk '$1 == "UID_MIN" {print $2}' /etc/login.defs 2> /dev/null); max=$(awk '$1 == "UID_MAX" {print $2}' /etc/login.defs 2> /dev/null)
+awk -F: -v min="${min:-1000}" -v max="${max:-60000}" -v b="$b" '$3 >= min && $3 <= max && $7 != b && $7 ~ /\/(sh|bash|dash|ash|zsh|ksh|mksh|fish|csh|tcsh)$/ {print "account " $1 " " $7}' /etc/passwd 2> /dev/null
+awk -F: -v b="$b" '$7 == b {print "brush user " $1}' /etc/passwd 2> /dev/null
+[ -f /etc/olo-brush.was ] && { echo "kept shell"; sed -n 's/^default /was default /p; s/^user /was user /p' /etc/olo-brush.was; }
+[ -f /etc/ssh/sshd_config.d/00-olo.conf ] && echo "kept sessions"
+[ -f /etc/security/limits.d/90-olo.conf ] && echo "kept files"
+for g in kernel writeback memory; do [ -f /etc/sysctl.d/90-olo-$g.conf ] && { echo "kept $g"; sed "s/^/kept $g: /" /etc/sysctl.d/90-olo-$g.conf; }; done
+"##,
+    rex_look_script!()
 );
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Run the host's scripts against disposable files. The only programs
+    // that apply settings or check services here are shell functions.
+    struct TweakHost(tempfile::TempDir);
+
+    impl TweakHost {
+        fn new() -> Self {
+            let host = Self(crate::script_dir());
+            for tune in [Tune::Sessions, Tune::Files, Tune::Kernel, Tune::Writeback, Tune::Memory, Tune::TempFiles] {
+                for name in tune.files() {
+                    std::fs::create_dir_all(host.file(name).parent().unwrap()).unwrap();
+                }
+            }
+            std::fs::write(host.file("/etc/ssh/sshd_config"), "Include /etc/ssh/sshd_config.d/*.conf\n").unwrap();
+            std::fs::write(host.file("/etc/sudoers"), format!("@includedir {}\n", host.file("/etc/sudoers.d").display())).unwrap();
+            host
+        }
+
+        fn file(&self, name: &str) -> std::path::PathBuf {
+            self.0.path().join(name.trim_start_matches('/'))
+        }
+
+        fn run(&self, script: &str, checking: &str) -> (bool, String) {
+            let root = self.0.path();
+            let script = format!(
+                r#"check() {{ {checking}
+}}
+ulimit() {{ echo 1048576; }}
+su() {{ return 0; }}
+sshd() {{ return 0; }}
+visudo() {{ return 0; }}
+systemctl() {{ if [ "$1" = show ]; then echo 1048576; else check; fi; }}
+sysctl() {{ if [ "$1" = -n ]; then echo 1048576; else check "$@"; fi; }}
+{script}"#
+            )
+            .replace("-d /var/tmp", "-d .")
+            .replace("-w /var/tmp", "-w .")
+            .replace("/etc/", &format!("{}/etc/", root.display()));
+            let out = std::process::Command::new("/bin/sh").env_clear().env("PATH", "/usr/bin:/bin").current_dir(root).args(["-c", &script]).output().unwrap();
+            (out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr))
+        }
+    }
+
+    #[test]
+    fn host_tweaks_leave_the_hosts_files_alone_on_apply_and_put_back() {
+        let tuning = Tuning::read(AS_IT_COMES);
+        for tune in [Tune::Files, Tune::Kernel, Tune::Memory, Tune::Writeback, Tune::TempFiles] {
+            let host = TweakHost::new();
+            for name in tune.files() {
+                std::fs::write(host.file(name), "local setting\n").unwrap();
+            }
+            for script in [tune.apply(&tuning).unwrap(), tune.undo()] {
+                let (ok, said) = host.run(&script, "return 0");
+                for name in tune.files() {
+                    assert_eq!(std::fs::read_to_string(host.file(name)).as_deref().ok(), Some("local setting\n"), "{name}: {said}");
+                }
+                assert!(!ok, "{tune:?} reported success over a local setting");
+            }
+        }
+    }
+
+    #[test]
+    fn host_tweaks_restore_the_whole_previous_file_set_after_a_refusal() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+        let host = TweakHost::new();
+        let files = Tune::Files.files();
+        let older = format!("{OLO_HEAD}\n# older\n");
+        let file = host.file(files[0]);
+        std::fs::write(&file, &older).unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o640)).unwrap();
+        let before = std::fs::metadata(&file).unwrap();
+        for script in [Tune::Files.apply(&Tuning::read(AS_IT_COMES)).unwrap(), Tune::Files.undo()] {
+            let (ok, said) = host.run(&script, "return 1");
+            assert!(!ok, "{said}");
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), older);
+            let after = std::fs::metadata(&file).unwrap();
+            assert_eq!((after.ino(), after.mode()), (before.ino(), before.mode()));
+            assert!(files[1..].iter().all(|name| !host.file(name).exists()), "{said}");
+        }
+        let foreign = host.file(files[3]);
+        std::fs::write(&foreign, "mine").unwrap();
+        let (ok, said) = host.run(&Tune::Files.apply(&Tuning::read(AS_IT_COMES)).unwrap(), "return 0");
+        assert!(!ok, "{said}");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), older);
+        assert_eq!(std::fs::read_to_string(&foreign).unwrap(), "mine");
+    }
+
+    #[test]
+    fn host_tweaks_keep_concurrent_edits_and_report_the_saved_original() {
+        let tuning = Tuning::read(AS_IT_COMES);
+        let original = format!("{OLO_HEAD}\n# earlier\n");
+        let name = Tune::Memory.files()[0];
+        for edit in [format!("echo changed > {name}"), format!("echo changed > replacement; mv replacement {name}")] {
+            let host = TweakHost::new();
+            std::fs::write(host.file(name), &original).unwrap();
+            let (ok, said) = host.run(&Tune::Memory.apply(&tuning).unwrap(), &format!("{edit}; return 1"));
+            assert!(!ok, "{said}");
+            assert_eq!(std::fs::read_to_string(host.file(name)).unwrap(), "changed\n");
+            assert!(
+                said.split_whitespace()
+                    .map(|word| std::path::Path::new(word.trim_end_matches('.')))
+                    .any(|path| { path.starts_with(host.0.path()) && std::fs::read_to_string(path).ok().as_ref() == Some(&original) }),
+                "no recovery path for the previous settings in {said:?}"
+            );
+        }
+    }
 
     /// The SSH-session tweak never loses a file in the SSH server's folder:
     /// one of the host's own at Olo's name is refused and left, by Apply
@@ -2552,14 +2891,16 @@ mod tests {
                kept kernel: # was: fs.aio-max-nr = 65536\nkept kernel: fs.aio-max-nr = 1048576\n";
         let t = Tuning::read(&tuned);
         assert!(t.of(Tune::Kernel).kept && !t.of(Tune::Kernel).met());
-        let script = Tune::Kernel.apply(&t).unwrap();
-        assert!(
-            script.contains(&format!(
-                "{} '# was: fs.aio-max-nr = 65536' 'fs.aio-max-nr = 1048576' '# was: fs.inotify.max_user_watches = 524288' 'fs.inotify.max_user_watches = 2147483647' \
-                 '# was: fs.inotify.max_user_instances = 128' 'fs.inotify.max_user_instances = 2147483647' '# was: fs.inotify.max_queued_events = 16384' 'fs.inotify.max_queued_events = 1048576' > /etc/sysctl.d/90-olo-kernel.conf",
-                shell_word(OLO_HEAD)
-            )),
-            "{script}"
+        let host = TweakHost::new();
+        let (ok, said) = host.run(&Tune::Kernel.apply(&t).unwrap(), "return 0");
+        assert!(ok, "{said}");
+        let actual = std::fs::read_to_string(host.file(Tune::Kernel.files()[0])).unwrap();
+        assert_eq!(
+            actual,
+            format!(
+                "{OLO_HEAD}\n# was: fs.aio-max-nr = 65536\nfs.aio-max-nr = 1048576\n# was: fs.inotify.max_user_watches = 524288\nfs.inotify.max_user_watches = 2147483647\n\
+                 # was: fs.inotify.max_user_instances = 128\nfs.inotify.max_user_instances = 2147483647\n# was: fs.inotify.max_queued_events = 16384\nfs.inotify.max_queued_events = 1048576\n"
+            )
         );
     }
 
@@ -2621,17 +2962,15 @@ mod tests {
             assert!(parses(&tune.apply(&t).unwrap()), "{}", tune.apply(&t).unwrap());
             assert!(parses(&tune.undo()), "{}", tune.undo());
         }
-        // The file as `apply` writes it, by its own printf, read back as `undo` reads it.
-        let scratch = crate::script_dir();
-        let dir = scratch.path().to_owned();
-        let file = dir.join("90-olo-memory.conf");
-        let script = Tune::Memory.apply(&t).unwrap();
-        let printf = script.lines().find(|l| l.starts_with("printf")).unwrap().replace("/etc/sysctl.d/90-olo-memory.conf", file.to_str().unwrap());
-        assert!(std::process::Command::new("sh").args(["-c", &printf]).status().unwrap().success());
+        let host = TweakHost::new();
+        let (ok, said) = host.run(&Tune::Memory.apply(&t).unwrap(), "return 0");
+        assert!(ok, "{said}");
+        let file = host.file(Tune::Memory.files()[0]);
         let written = std::fs::read_to_string(&file).unwrap();
         assert_eq!(written.lines().skip(1).collect::<Vec<_>>(), ["# was: vm.swappiness = 60", "vm.swappiness = 10", "# was: vm.vfs_cache_pressure = 100", "vm.vfs_cache_pressure = 50"]);
-        let was = std::process::Command::new("sed").args(["-n", r"s/^# was: \(.*\) = \([0-9][0-9]*\)$/\1=\2/p"]).arg(&file).output().unwrap();
-        assert_eq!(String::from_utf8_lossy(&was.stdout), "vm.swappiness=60\nvm.vfs_cache_pressure=100\n");
+        let (ok, said) = host.run(&Tune::Memory.undo(), r#"echo "$3""#);
+        assert!(ok && !file.exists(), "{said}");
+        assert_eq!(said, "vm.swappiness=60\nvm.vfs_cache_pressure=100\n");
     }
 
     #[test]
@@ -2668,17 +3007,16 @@ mod tests {
         assert!(in_memory.short().contains(&Tune::TempFiles));
         let script = Tune::TempFiles.apply(&in_memory).unwrap();
         let all = "TMPDIR=/var/tmp TMP=/var/tmp TEMP=/var/tmp TEMPDIR=/var/tmp CLAUDE_CODE_TMPDIR=/var/tmp";
-        for must in [
-            format!("'export {all}' > /etc/profile.d/90-olo-tmpdir.sh"),
-            "'setenv TMPDIR /var/tmp' 'setenv TMP /var/tmp'".to_owned(),
-            "'TMPDIR=/var/tmp' 'TMP=/var/tmp' 'TEMP=/var/tmp' 'TEMPDIR=/var/tmp' 'CLAUDE_CODE_TMPDIR=/var/tmp' > /etc/environment.d/90-olo-tmpdir.conf".to_owned(),
-            format!("'[Manager]' 'DefaultEnvironment={all}' > /etc/systemd/system.conf.d/90-olo-tmpdir.conf"),
-            format!("'SetEnv {all}' > \"$f.new\" && mv -f \"$f.new\" \"$f\""),
-            "sshd -t".to_owned(),
-            "'Defaults env_keep += \"TMPDIR TMP TEMP TEMPDIR CLAUDE_CODE_TMPDIR\"' > \"$f.new\"".to_owned(),
-            "visudo -cf \"$f.new\"".to_owned(),
-        ] {
-            assert!(script.contains(&must), "{must}\n{script}");
+        let host = TweakHost::new();
+        let (ok, said) = host.run(&script, "return 0");
+        assert!(ok, "{said}");
+        let ssh = std::fs::read_to_string(host.file("/etc/ssh/sshd_config.d/00-olo-tmpdir.conf")).unwrap();
+        assert_eq!(ssh, format!("{OLO_HEAD}\nSetEnv {all}\n"));
+        let sudo = std::fs::read_to_string(host.file("/etc/sudoers.d/90-olo-tmpdir")).unwrap();
+        assert_eq!(sudo, format!("{OLO_HEAD}\nDefaults env_keep += \"TMPDIR TMP TEMP TEMPDIR CLAUDE_CODE_TMPDIR\"\n"));
+        assert!(host.run(&Tune::TempFiles.undo(), "return 0").0);
+        for name in Tune::TempFiles.files() {
+            assert!(!host.file(name).exists(), "{name}");
         }
         assert!(none_left(&script), "every name put in: {script}");
         // On disk already (its `/tmp` is a disk's, or it says where): nothing to do.
@@ -3042,18 +3380,41 @@ mod tests {
             .unwrap();
             std::fs::set_permissions(&ru_bin, std::fs::Permissions::from_mode(0o755)).unwrap();
 
-            // Stub systemctl: simulates LoadState, NeedDaemonReload, User, FragmentPath, DropInPaths,
+            // The two views of the same manager use a shared fixture.
+            // systemctl simulates LoadState, NeedDaemonReload, User, FragmentPath, DropInPaths,
             // ExecStart, ExecStartEx, MainPID, daemon-reload, and injectable failures.
             let sc_bin = root.join("bin/systemctl");
             let sc_script = format!(
                 r#"#!/bin/sh
 STATE="{root}/state"
 scope=sys
-if [ "$1" = "--user" ]; then scope=usr; shift; fi
-cmd=$1; shift
+property() {{
+  if [ -f "$STATE/$1" ]; then IFS= read -r "$2" < "$STATE/$1" || :; fi
+}}
+typed=0
+if [ "${{0##*/}}" = busctl ]; then
+  typed=1
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --user) scope=usr ;;
+      --system) scope=sys ;;
+      --no-pager|--auto-start=no) ;;
+      *) break ;;
+    esac
+    shift
+  done
+  [ "$*" = "get-property org.freedesktop.systemd1 /org/freedesktop/systemd1/unit/rex_2eservice org.freedesktop.systemd1.Service ExecStart" ] || exit 1
+  if [ "$scope" = usr ]; then [ "${{OLO_TEST_NONROOT:-0}}" = 1 ] || exit 1; fi
+  if [ -f "$STATE/${{scope}}_typed" ]; then exec cat "$STATE/${{scope}}_typed"; fi
+  cmd=show
+else
+  if [ "$1" = "--user" ]; then scope=usr; shift; fi
+  cmd=$1; shift
+fi
 if [ "$cmd" = "is-active" ] || [ "$cmd" = "is-enabled" ]; then
   if [ "$1" = "--quiet" ]; then shift; fi
-  mode=$(cat "$STATE/mode" 2>/dev/null || echo shared)
+  mode=shared
+  property mode mode
   if [ "$scope" = "sys" ] && [ "$mode" = "shared" ] && [ "$1" = "rex.service" ]; then exit 0; fi
   if [ "$scope" = "usr" ] && [ "$mode" = "user" ] && [ "$1" = "rex.service" ]; then exit 0; fi
   exit 1
@@ -3087,27 +3448,39 @@ if [ "$cmd" = "show" ]; then
   else
     frag_def="{root}/usr/lib/systemd/user/rex.service"
   fi
-  frag=$(cat "$STATE/${{scope}}_frag" 2>/dev/null || echo "$frag_def")
-  drops=$(cat "$STATE/${{scope}}_dropins" 2>/dev/null || true)
-  olo=$(cat "$STATE/${{scope}}_loaded_olo" 2>/dev/null || true)
+  frag=$frag_def drops= olo= need_reload=no unit_user=rex ls=loaded
+  property "${{scope}}_frag" frag
+  property "${{scope}}_dropins" drops
+  property "${{scope}}_loaded_olo" olo
+  property "${{scope}}_need_reload" need_reload
+  property "${{scope}}_user" unit_user
+  property "${{scope}}_load_state" ls
   if [ -n "$olo" ]; then drops="${{drops:+$drops }}$olo"; fi
-  need_reload=$(cat "$STATE/${{scope}}_need_reload" 2>/dev/null || echo no)
-  unit_user=$(cat "$STATE/${{scope}}_user" 2>/dev/null || echo rex)
+  if [ "$typed" = 0 ]; then printf 'LoadState=%s\nNeedDaemonReload=%s\nUser=%s\nFragmentPath=%s\nDropInPaths=%s\nMainPID=0\n' "$ls" "$need_reload" "$unit_user" "$frag" "$drops"; fi
+  for key in RootDirectory RootImage; do
+    case " $* " in
+      *" -p $key "*) value=; property "${{scope}}_$key" value; printf '%s=%s\n' "$key" "$value" ;;
+    esac
+  done
   if [ -f "$STATE/${{scope}}_raw_exec" ]; then
-    ls=$(cat "$STATE/${{scope}}_load_state" 2>/dev/null || echo loaded)
-    printf 'LoadState=%s\nNeedDaemonReload=%s\nUser=%s\nFragmentPath=%s\nDropInPaths=%s\nMainPID=0\n' "$ls" "$need_reload" "$unit_user" "$frag" "$drops"
     cat "$STATE/${{scope}}_raw_exec"
   else
     if [ -f "$STATE/${{scope}}_loaded_exec" ]; then
-      ex=$(cat "$STATE/${{scope}}_loaded_exec")
+      property "${{scope}}_loaded_exec" ex
     elif [ -f "$STATE/${{scope}}_exec" ]; then
-      ex=$(cat "$STATE/${{scope}}_exec")
+      property "${{scope}}_exec" ex
     else
       ex=$(awk '/^ExecStart=/ {{ v=substr($0,11); if (v!="") res=v }} END {{ print res }}' "$frag" 2>/dev/null)
     fi
-    ls=$(cat "$STATE/${{scope}}_load_state" 2>/dev/null || echo loaded)
-    printf 'LoadState=%s\nNeedDaemonReload=%s\nUser=%s\nFragmentPath=%s\nDropInPaths=%s\nMainPID=0\n' "$ls" "$need_reload" "$unit_user" "$frag" "$drops"
     if [ -n "$ex" ]; then
+      if [ "$typed" = 1 ]; then
+        printf '%s\n' "$ex" | awk '{{
+          printf "a(sasbttttuii) 1 \"%s\" %d", $1, NF
+          for (i=1; i<=NF; i++) printf " \"%s\"", $i
+          print " false 0 0 0 0 0 0 0"
+        }}'
+        exit 0
+      fi
       p=${{ex%% *}}
       printf 'ExecStart={{ path=%s ; argv[]=%s ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 }}\n' "$p" "$ex"
       printf 'ExecStartEx={{ path=%s ; argv[]=%s ; flags= ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 }}\n' "$p" "$ex"
@@ -3121,6 +3494,7 @@ exit 1
             );
             std::fs::write(&sc_bin, sc_script).unwrap();
             std::fs::set_permissions(&sc_bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+            std::fs::hard_link(&sc_bin, root.join("bin/busctl")).unwrap();
 
             let f = Self { root, _bus: bus, _scratch: scratch };
             let sys_cmd = format!("{}/usr/bin/rex server run --listen /run/rex/server.sock --state-dir /var/lib/rex --socket-mode 0660 --log-format text", f.root.display());
@@ -3138,6 +3512,9 @@ exit 1
         fn rewrite(&self, script: &str) -> String {
             let r = self.root.display().to_string();
             script
+                // A slow test machine can spend the entire help probe's
+                // five seconds starting the fixture programs.
+                .replace("timeout -k 1 \"$@\"", r#"t=75; case "$*" in *"server run --help") t=${OLO_TEST_HELP_SECONDS:-75};; esac; shift; timeout -k 1 "$t" "$@""#)
                 .replace(" /lib/systemd/", &format!(" {r}/lib/systemd/"))
                 .replace("|/lib/systemd/", &format!("|{r}/lib/systemd/"))
                 .replace("/usr/lib/systemd/", &format!("{r}/usr/lib/systemd/"))
@@ -3160,20 +3537,25 @@ exit 1
         }
 
         fn rex_apply_script(&self, mode: &str, user: &str) -> String {
-            REX_APPLY
-                .replace("@HEAD@", &shell_word(OLO_HEAD))
-                .replace("@MODE@", mode)
-                .replace("@USER@", &shell_word(user))
-                .replace("@WINDOWS@", &REX_WINDOWS.to_string())
-                .replace("@PANES@", &REX_PANES.to_string())
-                .replace("@SESSIONS@", &REX_SESSIONS.to_string())
-                .replace("@BLOCKS@", &REX_BLOCKS.to_string())
-                .replace("@SYS_DROPIN@", REX_SYSTEM_DROPIN)
+            let nonroot = if mode == "user" && user.is_empty() { "1" } else { "0" };
+            let checked = self.look_rex(&[("OLO_REX_MODE", mode), ("OLO_REX_USER", user), ("OLO_TEST_NONROOT", nonroot)]);
+            rex_apply_script(mode, user, &checked.rex_limits.confirmed)
         }
 
         fn look_rex(&self, envs: &[(&str, &str)]) -> Tuning {
-            let (_, stdout, _) = self.run_sh(LOOK, envs);
+            let (_, stdout, _) = self.run_sh(rex_look_script!(), envs);
             Tuning::read(&stdout)
+        }
+
+        fn path_without(&self, missing: &str) -> String {
+            let bin = self.root.join("bin");
+            for name in ["sh", "env", "test", "awk", "cat", "ln", "rm", "rmdir", "mkdir", "chmod", "mv", "cp", "tr", "cut", "head", "wc", "mktemp", "timeout", "flock", "cmp", "grep", "sha256sum"] {
+                if name != missing {
+                    let source = std::path::Path::new("/usr/bin").join(name);
+                    std::os::unix::fs::symlink(source, bin.join(name)).unwrap();
+                }
+            }
+            bin.to_str().unwrap().to_owned()
         }
 
         fn sys_dropin(&self) -> std::path::PathBuf {
@@ -3187,6 +3569,254 @@ exit 1
         fn etc_usr_dropin(&self) -> std::path::PathBuf {
             self.root.join("etc/systemd/user/rex.service.d/90-olo-limits.conf")
         }
+    }
+
+    #[test]
+    fn rex_server_limits_keep_an_in_place_edit_on_failed_reload() {
+        let f = RexFixture::new();
+        let (ok, out, err) = f.run_sh(&f.rex_apply_script("shared", "alice"), &[]);
+        assert!(ok, "{out}\n{err}");
+        let file = f.sys_dropin();
+        let original = std::fs::read_to_string(&file).unwrap();
+        f.write_state("sys_reload_does", &format!("rm -f -- \"$0\"; echo changed > '{}'", file.display()));
+        f.write_state("sys_reload_fail", "1");
+        let (ok, out, _) = f.run_sh(&f.rex_apply_script("shared", "alice"), &[]);
+        assert!(!ok, "{out}");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "changed\n");
+        assert!(
+            std::fs::read_dir(file.parent().unwrap()).unwrap().flatten().any(|p| { out.contains(p.path().to_str().unwrap()) && std::fs::read_to_string(p.path()).as_ref().ok() == Some(&original) }),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn rex_server_limits_never_restore_into_a_replacement_directory() {
+        let f = RexFixture::new();
+        let (ok, out, err) = f.run_sh(&f.rex_apply_script("shared", "alice"), &[]);
+        assert!(ok, "{out}\n{err}");
+        let file = f.sys_dropin();
+        let original = std::fs::read_to_string(&file).unwrap();
+        f.write_state("sys_reload_does", &format!("mkdir -p '{}'", file.display()));
+        f.write_state("sys_reload_fail", "1");
+        let (ok, out, _) = f.run_sh(&Tune::RexLimits.undo(), &[("OLO_REX_MODE", "shared")]);
+        assert!(!ok, "{out}");
+        assert!(std::fs::read_dir(&file).unwrap().next().is_none(), "{out}");
+        assert!(
+            std::fs::read_dir(file.parent().unwrap()).unwrap().flatten().any(|p| { out.contains(p.path().to_str().unwrap()) && std::fs::read_to_string(p.path()).as_ref().ok() == Some(&original) }),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn rex_server_limits_recover_when_interrupted_during_install() {
+        let f = RexFixture::new();
+        // The disposable writer receives TERM as soon as ln publishes
+        // its file, before the next shell command can run.
+        let script = f.rex_apply_script("shared", "alice").replace(
+            "scope=$1; OLO_HEAD=$2; SYS_DROPIN=$3; WW=",
+            r#"ln() {
+  command ln "$@" || return 1
+  for dest do :; done
+  if [ "$dest" = "$target_file" ]; then kill -TERM "$$"; fi
+}
+scope=$1; OLO_HEAD=$2; SYS_DROPIN=$3; WW="#,
+        );
+        let (ok, out, err) = f.run_sh(&script, &[]);
+        assert!(!ok && !f.sys_dropin().exists(), "{out}\n{err}");
+    }
+
+    #[test]
+    fn rex_server_limits_apply_only_the_confirmed_settings() {
+        for change in ["--log-format json", "--log-format text --max-windows 900"] {
+            let f = RexFixture::new();
+            let env = [("OLO_REX_MODE", "shared"), ("OLO_REX_USER", "alice")];
+            let confirmed = Tune::RexLimits.apply(&f.look_rex(&env)).unwrap();
+            let unit = f.root.join("usr/lib/systemd/system/rex.service");
+            let original = std::fs::read_to_string(&unit).unwrap();
+            std::fs::write(&unit, original.replace("--log-format text", change)).unwrap();
+            let (ok, out, err) = f.run_sh(&confirmed, &env);
+            assert!(!ok && !f.sys_dropin().exists() && !f.root.join("state/reloads").exists(), "Applied a different command after confirmation. {out}\n{err}");
+            let updated = Tune::RexLimits.apply(&f.look_rex(&env)).unwrap();
+            let (ok, out, err) = f.run_sh(&updated, &env);
+            assert!(ok && f.sys_dropin().is_file(), "Rejected a fresh confirmation. {out}\n{err}");
+        }
+    }
+
+    #[test]
+    fn rex_server_limits_need_a_fresh_check_to_apply_but_not_to_put_back() {
+        let f = RexFixture::new();
+        let env = [("OLO_REX_MODE", "shared"), ("OLO_REX_USER", "alice")];
+        let (ok, out, err) = f.run_sh(&Tune::RexLimits.apply(&f.look_rex(&env)).unwrap(), &env);
+        assert!(ok, "{out}\n{err}");
+        let prior = std::fs::read(f.sys_dropin()).unwrap();
+        let unit = f.root.join("usr/lib/systemd/system/rex.service");
+        let changed = std::fs::read_to_string(&unit).unwrap().replace("--log-format text", "--client private-example");
+        std::fs::write(unit, changed).unwrap();
+        let mut looked = f.look_rex(&env);
+        let checked = Tune::RexLimits.apply(&looked).unwrap();
+        let saved = serde_json::to_string(&looked.rex_limits).unwrap();
+        assert!(!saved.contains("private-example") && !checked.contains("private-example"));
+        looked.rex_limits = serde_json::from_str(&saved).unwrap();
+        let (ok, out, err) = f.run_sh(&Tune::RexLimits.apply(&looked).unwrap(), &env);
+        assert!(!ok && out.contains("Check") && !out.contains("private-example") && !err.contains("private-example"), "{out}\n{err}");
+        assert_eq!(std::fs::read(f.sys_dropin()).unwrap(), prior);
+
+        // A host without sha256sum can still remove the file Olo wrote.
+        let path = f.path_without("sha256sum");
+        let slim = [("OLO_REX_MODE", "shared"), ("PATH", path.as_str())];
+        let (ok, out, err) = f.run_sh(&checked, &slim);
+        assert!(!ok && out.contains("sha256sum") && !out.contains("private-example") && !err.contains("private-example"), "{out}\n{err}");
+        assert_eq!(std::fs::read(f.sys_dropin()).unwrap(), prior);
+        let (ok, out, err) = f.run_sh(&Tune::RexLimits.undo(), &slim);
+        assert!(ok && !f.sys_dropin().exists(), "{out}\n{err}");
+    }
+
+    #[test]
+    fn rex_server_limits_require_the_exact_loaded_arguments() {
+        for (mode, manager, key) in [("shared", "system", "sys"), ("user", "user", "usr")] {
+            let f = RexFixture::new();
+            let env = [("OLO_REX_MODE", mode), ("OLO_REX_USER", "alice")];
+            let bin = f.root.join("usr/bin/rex").display().to_string();
+            let unit = f.root.join(format!("usr/lib/systemd/{manager}/rex.service"));
+            std::fs::write(unit, format!("[Service]\nExecStart={bin} server run --client demo --max-windows 8192\n")).unwrap();
+            let checked = f.look_rex(&env);
+            assert_eq!(checked.of(Tune::RexLimits).values[0].now, Some(8192));
+            let apply = Tune::RexLimits.apply(&checked).unwrap();
+            // systemctl prints both argument lists alike, but the manager now
+            // passes the apparent window limit as part of the client name.
+            let reply = format!(r#"a(sasbttttuii) 1 "{bin}" 5 "{bin}" "server" "run" "--client" "demo --max-windows 8192" false 0 0 0 0 0 0 0"#);
+            f.write_state(&format!("{key}_typed"), &reply);
+            let looked = f.look_rex(&env);
+            let (ok, out, err) = f.run_sh(&apply, &env);
+            assert!(!ok && !f.sys_dropin().exists() && !f.usr_dropin().exists() && !f.root.join("state/reloads").exists(), "{mode}: {out}\n{err}");
+            assert!(looked.rex_limits.blocked.is_some() && !out.contains("demo --max-windows") && !err.contains("demo --max-windows"));
+        }
+    }
+
+    #[test]
+    fn rex_server_limits_can_be_put_back_without_a_typed_reply() {
+        let f = RexFixture::new();
+        let env = [("OLO_REX_MODE", "shared"), ("OLO_REX_USER", "alice")];
+        let (ok, out, err) = f.run_sh(&Tune::RexLimits.apply(&f.look_rex(&env)).unwrap(), &env);
+        assert!(ok, "{out}\n{err}");
+        let prior = std::fs::read(f.sys_dropin()).unwrap();
+        let unit = f.root.join("usr/lib/systemd/system/rex.service");
+        let changed = std::fs::read_to_string(&unit).unwrap().replace("--log-format text", "--log-format json");
+        std::fs::write(unit, changed).unwrap();
+        let apply = Tune::RexLimits.apply(&f.look_rex(&env)).unwrap();
+        let path = f.path_without("busctl");
+        std::fs::remove_file(f.root.join("bin/busctl")).unwrap();
+        let slim = [("OLO_REX_MODE", "shared"), ("PATH", path.as_str())];
+        let checked = f.look_rex(&slim);
+        let (ok, out, err) = f.run_sh(&apply, &slim);
+        assert!(!ok && checked.of(Tune::RexLimits).kept && checked.rex_limits.blocked.is_some(), "{out}\n{err}");
+        assert_eq!(std::fs::read(f.sys_dropin()).unwrap(), prior);
+        let (ok, out, err) = f.run_sh(&Tune::RexLimits.undo(), &slim);
+        assert!(ok && !f.sys_dropin().exists(), "{out}\n{err}");
+    }
+
+    #[test]
+    fn rex_server_limits_require_bounded_answers_on_the_host() {
+        for fault in ["usr/bin/rex", "bin/systemctl", "head", "wc", "timeout"] {
+            let f = RexFixture::new();
+            let apply = f.rex_apply_script("shared", "alice");
+            if fault.contains('/') {
+                // A complete, otherwise valid reply precedes the oversized tail.
+                let probe = f.root.join(fault);
+                let script = std::fs::read_to_string(&probe).unwrap();
+                std::fs::write(probe, format!("#!/bin/sh\n(\n{script}\n) || exit 1\nprintf '%300000s\\n' x\n")).unwrap();
+            }
+            let path = f.path_without(fault);
+            let env = [("OLO_REX_MODE", "shared"), ("PATH", path.as_str())];
+            let checked = f.look_rex(&env);
+            let (ok, out, err) = f.run_sh(&apply, &env);
+            assert!(checked.rex_limits.blocked.is_some() && !ok && !f.sys_dropin().exists() && !f.root.join("state/reloads").exists(), "{fault}: {out}\n{err}");
+        }
+    }
+
+    #[test]
+    fn rex_server_limits_stop_a_probe_that_ignores_termination() {
+        let f = RexFixture::new();
+        let apply = f.rex_apply_script("shared", "alice");
+        let probe = f.root.join("usr/bin/rex");
+        let script = std::fs::read_to_string(&probe).unwrap();
+        let state = f.root.join("state");
+        // The fixture exits on its own even if the host forgets to kill it.
+        std::fs::write(&probe, format!("#!/bin/sh\ntrap '' TERM\ncd '{}' || exit 1\n: > reached\n{script}\nsleep 2\n: > late\n", state.display())).unwrap();
+        let env = [("OLO_REX_MODE", "shared"), ("OLO_TEST_HELP_SECONDS", "0.5")];
+        let (ok, out, err) = f.run_sh(&apply, &env);
+        assert!(state.join("reached").exists(), "The help probe never started. {out}\n{err}");
+        assert!(!ok && !state.join("late").exists() && !f.sys_dropin().exists(), "The probe ran past its deadline. {out}\n{err}");
+    }
+
+    #[test]
+    fn rex_server_limits_preserve_a_clustered_options_value() {
+        let f = RexFixture::new();
+        let command = format!("{}/usr/bin/rex server run -vC --max-windows=8192", f.root.display());
+        std::fs::write(f.root.join("usr/lib/systemd/system/rex.service"), format!("[Service]\nExecStart={command}\n")).unwrap();
+        let env = [("OLO_REX_MODE", "shared"), ("OLO_REX_USER", "alice")];
+        let looked = f.look_rex(&env);
+        let (ok, out, err) = f.run_sh(&Tune::RexLimits.apply(&looked).unwrap(), &env);
+        assert!(ok, "{out}\n{err}");
+        let saved = std::fs::read_to_string(f.sys_dropin()).unwrap();
+        assert!(saved.contains(&format!("ExecStart={command} --max-windows 512 ")), "{saved}");
+        assert_eq!(looked.of(Tune::RexLimits).values[0].now, Some(REX_DEFAULT_WINDOWS));
+    }
+
+    #[test]
+    fn rex_server_limits_never_install_a_truncated_command() {
+        let f = RexFixture::new();
+        let command = format!("{}/usr/bin/rex server run --state-dir /{} --max-windows 8192", f.root.display(), "a".repeat(12000));
+        std::fs::write(f.root.join("usr/lib/systemd/system/rex.service"), format!("[Service]\nExecStart={command}\n")).unwrap();
+        let (ok, out, err) = f.run_sh(&f.rex_apply_script("shared", "alice"), &[]);
+        assert!(!ok && !f.sys_dropin().exists() && !f.root.join("state/reloads").exists(), "A shortened command reached systemd. {out}\n{err}");
+    }
+
+    #[test]
+    fn rex_server_limits_require_the_servers_own_binary() {
+        for property in ["RootDirectory", "RootImage"] {
+            let f = RexFixture::new();
+            f.write_state(&format!("sys_{property}"), "/other");
+            let looked = f.look_rex(&[("OLO_REX_MODE", "shared")]);
+            let (ok, out, err) = f.run_sh(&f.rex_apply_script("shared", "alice"), &[]);
+            assert!(looked.rex_limits.blocked.is_some() && !ok && !f.sys_dropin().exists(), "Checked the wrong binary with {property}. {out}\n{err}");
+        }
+    }
+
+    #[test]
+    fn rex_server_limits_leave_a_linked_config_folder_alone() {
+        let f = RexFixture::new();
+        let env = [("OLO_REX_MODE", "user"), ("OLO_REX_USER", "alice"), ("OLO_TEST_NONROOT", "1")];
+        let apply = f.rex_apply_script("user", "alice");
+        let (ok, out, err) = f.run_sh(&apply, &env);
+        assert!(ok, "{out}\n{err}");
+        let previous = std::fs::read(f.usr_dropin()).unwrap();
+        let config = f.root.join("home/alice/.config");
+        let other = f.root.join("state/other");
+        std::fs::rename(&config, &other).unwrap();
+        std::os::unix::fs::symlink(&other, &config).unwrap();
+        let looked = f.look_rex(&env);
+        let (applied, _, _) = f.run_sh(&apply, &env);
+        let (removed, _, _) = f.run_sh(&Tune::RexLimits.undo(), &env);
+        assert!(looked.rex_limits.blocked.is_some() && !applied && !removed, "Apply {applied}, Put Back {removed}");
+        assert_eq!(std::fs::read(f.usr_dropin()).unwrap(), previous);
+    }
+
+    #[test]
+    fn rex_server_limits_never_hide_a_vendor_drop_in() {
+        let f = RexFixture::new();
+        let env = [("OLO_REX_USER", "alice")];
+        let before = f.look_rex(&env);
+        let apply = Tune::RexLimits.apply(&before).unwrap();
+        let path = f.root.join("usr/lib/systemd/system/rex.service.d/90-olo-limits.conf");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "[Service]\nLimitNOFILE=8192\n").unwrap();
+        f.write_state("sys_dropins", path.to_str().unwrap());
+        let (ok, out, err) = f.run_sh(&apply, &env);
+        assert!(!ok && !f.sys_dropin().exists(), "Apply would hide the vendor setting: {out}\n{err}");
+        let after = f.look_rex(&env);
+        assert!(after.rex_limits.blocked.as_ref().is_some_and(|reason| reason.contains("90-olo-limits.conf")));
+        assert!(Tune::RexLimits.apply(&after).is_none());
     }
 
     /// Fixture-tree tests for `LOOK`, `REX_APPLY`, and `REX_UNDO`:
@@ -3220,16 +3850,16 @@ exit 1
             assert!(!f.usr_dropin().exists(), "shared apply must write ONLY the system file");
             assert!(!f.etc_usr_dropin().exists(), "must never write /etc/systemd/user");
 
-            // Stale refresh: package drops --max-windows and --max-blocks and adds --log-level info.
-            // Refreshing MUST keep 9007199254740993 and 0!
+            // The new packaged limit differs from the old one by one,
+            // below the precision of awk's floating-point comparison.
             let new_sys = format!("{}/usr/bin/rex server run --listen /run/rex/server.sock --log-level info", f.root.display());
-            std::fs::write(f.root.join("usr/lib/systemd/system/rex.service"), format!("[Service]\nExecStart={new_sys}\n")).unwrap();
+            std::fs::write(f.root.join("usr/lib/systemd/system/rex.service"), format!("[Service]\nExecStart={new_sys} --max-windows 9007199254740992\n")).unwrap();
             let stale = f.look_rex(&[("OLO_REX_USER", "alice")]);
             assert!(stale.rex_limits.stale && stale.of(Tune::RexLimits).met() && stale.short().contains(&Tune::RexLimits), "{:?}", stale.rex_limits);
             let (ok, out, err) = f.run_sh(&Tune::RexLimits.apply(&stale).unwrap(), &[("OLO_REX_USER", "alice")]);
             assert!(ok, "stale refresh failed: {out}\n{err}");
             let refreshed_txt = std::fs::read_to_string(f.sys_dropin()).unwrap();
-            assert!(refreshed_txt.contains(&format!("# packaged: {new_sys}")), "{refreshed_txt}");
+            assert!(refreshed_txt.contains(&format!("# packaged: {new_sys} --max-windows 9007199254740992")), "{refreshed_txt}");
             assert!(
                 refreshed_txt.contains(&format!("ExecStart={new_sys} --max-windows 9007199254740993 --max-panes 128 --max-sessions 128 --max-blocks 0")),
                 "stale refresh must keep configured limits: {refreshed_txt}"
@@ -3941,17 +4571,7 @@ exit 1
             assert!(ok, "LOOK failed: {stdout}\n{stderr}");
             Tuning::read(&stdout)
         };
-        let direct_apply = |mode: &str| {
-            REX_APPLY
-                .replace("@HEAD@", &shell_word(OLO_HEAD))
-                .replace("@MODE@", mode)
-                .replace("@USER@", "''")
-                .replace("@WINDOWS@", &REX_WINDOWS.to_string())
-                .replace("@PANES@", &REX_PANES.to_string())
-                .replace("@SESSIONS@", &REX_SESSIONS.to_string())
-                .replace("@BLOCKS@", &REX_BLOCKS.to_string())
-                .replace("@SYS_DROPIN@", REX_SYSTEM_DROPIN)
-        };
+        let direct_apply = |mode: &str| rex_apply_script(mode, "", &look(&format!("OLO_REX_MODE={mode}")).rex_limits.confirmed);
 
         // Start clean: packaged shared rex.service active.
         let (ok, out, err) = run("systemctl enable --now rex.service && systemctl is-active rex.service");

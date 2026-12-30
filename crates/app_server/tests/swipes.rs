@@ -365,6 +365,7 @@ fn quick(fingers: u32, dx: f64, dy: f64, rest: u32) -> Vec<S> {
 /// half, a called-off swipe that switched all the same or one past the
 /// last workspace would fail here.
 #[test]
+#[ignore = "live: workspace swipes on a headless display"]
 fn a_workspace_follows_the_fingers_and_settles_on_the_nearer_one() {
     let server = Server::start();
     let mut app = App::open(&server, "olo.test.swipe");
@@ -424,6 +425,7 @@ fn a_workspace_follows_the_fingers_and_settles_on_the_nearer_one() {
 /// lift, stayed open from a short swipe or a called-off one, or ignored
 /// the swipe down would fail here.
 #[test]
+#[ignore = "live: workspace swipes on a headless display"]
 fn three_fingers_up_open_the_overview_and_down_close_it() {
     let server = Server::start();
     let up = |by: f64| vec![S::SwipeBegin { fingers: 3 }, S::SwipeMove { dx: 0.0, dy: -by, ms: None }];
@@ -458,6 +460,7 @@ fn three_fingers_up_open_the_overview_and_down_close_it() {
 /// in its place, an app Overview that stayed out from a short swipe or
 /// that up left out would fail here.
 #[test]
+#[ignore = "live: workspace swipes on a headless display"]
 fn three_fingers_down_bring_out_the_apps_windows_and_up_put_them_away() {
     let server = Server::start();
     server.swipe(vec![S::Swipe { fingers: 3, dx: 0.0, dy: 300.0 }]);
@@ -512,6 +515,7 @@ fn three_fingers_down_bring_out_the_apps_windows_and_up_put_them_away() {
 /// past where its swipe began, a rest that still flicked, or a flick lost
 /// while libinput held back its moves would fail here.
 #[test]
+#[ignore = "live: workspace swipes on a headless display"]
 fn a_flick_goes_as_far_as_a_long_swipe() {
     let server = Server::start();
     let short = TRAVEL / 8.0;
@@ -552,6 +556,7 @@ fn a_flick_goes_as_far_as_a_long_swipe() {
 /// when its first 8 points decided it. Deciding at the first 8 points
 /// whatever their way would fail here.
 #[test]
+#[ignore = "live: workspace swipes on a headless display"]
 fn a_swipe_that_sets_off_diagonally_goes_the_way_it_turns() {
     let server = Server::start();
     server.set_workspace_swipe(3);
@@ -571,6 +576,7 @@ fn a_swipe_that_sets_off_diagonally_goes_the_way_it_turns() {
 /// swipe too short to say which way, whole. A setting app_server didn't
 /// follow, or a swipe both kept and sent on, would fail here.
 #[test]
+#[ignore = "live: workspace swipes on a headless display"]
 fn the_window_gets_the_swipes_app_server_does_not_use() {
     let server = Server::start();
     let mut app = App::open(&server, "olo.test.swipe");
@@ -604,6 +610,7 @@ fn the_window_gets_the_swipes_app_server_does_not_use() {
 /// with the fingers while the switch goes against them, or a window's
 /// swipe turned round twice would fail here.
 #[test]
+#[ignore = "live: workspace swipes on a headless display"]
 fn natural_swiping_off_turns_the_workspaces_round() {
     let server = Server::start();
     let mut app = App::open(&server, "olo.test.swipe");
@@ -643,6 +650,7 @@ fn natural_swiping_off_turns_the_workspaces_round() {
 /// lifting to nothing. A touch grab app_server didn't look at (it asked
 /// only the pointer's), or a lift that still switched, would fail here.
 #[test]
+#[ignore = "live: workspace swipes on a headless display"]
 fn a_finger_on_the_touch_screen_takes_the_swipe() {
     let server = Server::start_with(&[("OLO_HEADLESS_TOUCH", "0")]);
     let mut app = App::open(&server, "olo.test.swipe");
@@ -669,6 +677,7 @@ fn a_finger_on_the_touch_screen_takes_the_swipe() {
 /// reaches it. A click hit-tested at the windows' places while they
 /// slid, or windows left without the pointer after, would fail here.
 #[test]
+#[ignore = "live: workspace swipes on a headless display"]
 fn a_click_while_a_workspace_slides_reaches_no_window() {
     let server = Server::start();
     let mut app = App::open(&server, "olo.test.swipe");

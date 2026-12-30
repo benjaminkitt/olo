@@ -44,6 +44,9 @@ pub struct Event {
     /// opens Calendar on it.
     pub href: String,
     pub starts: String,
+    /// Distinguishes accounts that share the same CalDAV collection.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
     pub title: String,
     pub location: String,
     /// Its calendar's name, and the colour Calendar draws it in.
@@ -62,10 +65,21 @@ pub struct Event {
     pub reminds: Vec<i64>,
 }
 
+/// Older launchers supplied only the event URL and local start.
+pub fn show_args(href: &str, starts: &str, account: Option<&str>) -> Vec<String> {
+    let mut args = vec!["--show".to_owned(), href.to_owned(), starts.to_owned()];
+    if let Some(id) = account {
+        args.extend(["--account".to_owned(), id.to_owned()]);
+    }
+    args
+}
+
 impl Event {
     /// What opens Calendar on it.
     pub fn shows(&self) -> Vec<String> {
-        vec!["olo-calendar".to_owned(), "--show".to_owned(), self.href.clone(), self.starts.clone()]
+        let mut command = vec!["olo-calendar".to_owned()];
+        command.extend(show_args(&self.href, &self.starts, self.account.as_deref()));
+        command
     }
 }
 

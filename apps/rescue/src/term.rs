@@ -151,7 +151,7 @@ impl Session {
             }
             Err(e) => {
                 tracing::warn!("Rescue's shell: {e}");
-                (None, Some(format!("The shell didn't start: {e}")))
+                (None, Some(olo_kit::tr!("The shell didn’t start. {}", e)))
             }
         };
         Session { term, tx, pending, exited: Arc::default(), error }

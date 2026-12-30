@@ -47,12 +47,12 @@ fn clicks_land_inside_the_named_control_or_send_no_press() {
             let first = find::pick(find::matches(std::slice::from_ref(&t), &q), q.index);
             let result = resolve(&screen(), &q, first, true, |_| Ok(vec![page(t.nodes.clone())]));
             let events = match result {
-                Ok(f) => screens::click(f.center.0.into(), f.center.1.into(), screens::LEFT, 1),
+                Ok(f) => click_target(&f, screens::LEFT, 1),
                 Err(_) => vec![],
             };
             let point = match events.as_slice() {
                 [] => None,
-                [SyntheticEvent::Move { x, y }, SyntheticEvent::Button { pressed: true, .. }, SyntheticEvent::Button { pressed: false, .. }] => Some((*x as f32, *y as f32)),
+                [SyntheticEvent::Move { x, y }, SyntheticEvent::ButtonOn { window: 7, pressed: true, .. }, SyntheticEvent::ButtonOn { window: 7, pressed: false, .. }] => Some((*x as f32, *y as f32)),
                 _ => panic!("unexpected click"),
             };
             let hit = point.and_then(|(x, y)| t.nodes.iter().find(|n| !n.offscreen && x >= n.x && x < n.x + n.width && y >= n.y && y < n.y + n.height)).and_then(|n| n.name.as_deref());
@@ -139,12 +139,127 @@ fn an_index_selects_between_visible_duplicates_without_scrolling() {
 }
 
 #[test]
+fn the_visible_tree_gives_the_index_that_click_reaches_in_the_whole_window() {
+    let hidden = UiNode { offscreen: true, ..button(NAME, 210.) };
+    let t = page(vec![
+        button("Show the other 40", 140.),
+        button("SHOW THE OTHER 4", 920.),
+        UiNode { role: "Heading".into(), ..button(NAME, 160.) },
+        UiNode { width: 0., ..button(NAME, 180.) },
+        hidden.clone(),
+        hidden,
+        UiNode { value: Some(NAME.into()), role: "button".into(), ..button("Old", 900.) },
+        UiNode { value: Some(NAME.into()), ..button(NAME, 305.) },
+        button(NAME, 405.),
+    ]);
+    let filter = Filter { role: Some("Button".into()), visible_only: true, ..Default::default() };
+    let shown = outline(std::slice::from_ref(&t), &filter);
+    let indices: Vec<_> = shown.lines().filter(|l| l.contains(&format!("Button {NAME:?}"))).filter_map(|l| l.split_whitespace().find_map(|s| s.strip_prefix("index="))).collect();
+    assert_eq!(indices, ["2", "3"], "{shown}");
+    // The host sends coordinates relative to the window. Both outputs
+    // must use the same matches after the window is placed on screen.
+    let window: WindowInfo = serde_json::from_value(json!({
+        "id":7, "app_id":t.app_id, "title":t.title, "pid":91, "surface":42,
+        "workspace":0, "minimized":false, "focused":true, "kept":true, "content":VIEW
+    }))
+    .unwrap();
+    let mut host = commands::WindowTree { surface: Some(42), nodes: t.nodes.clone(), ..Default::default() };
+    for n in &mut host.nodes {
+        n.x -= VIEW.x as f32;
+        n.y -= VIEW.y as f32;
+    }
+    let mut placed = place_trees(&[window], &mut [(91, vec![host])], Some(7)).unwrap();
+    assert_eq!(outline(&placed, &filter), shown);
+    for (index, wanted) in indices.iter().zip([315., 415.]) {
+        let q = query(true, &["--window", "7", "--role", "Button", "--name", NAME, "--index", index]);
+        let first = find::pick(find::matches(&placed, &q), q.index);
+        let pressed = resolve(&screen(), &q, first, true, |_| panic!("the visible control should not require scrolling")).unwrap();
+        assert_eq!(pressed.center, (918., wanted));
+    }
+    let tree = json!(t.listed(&filter));
+    assert_eq!(json!(placed.remove(0).listed(&filter)), tree);
+    assert_eq!(tree["nodes"][1]["index"], 2);
+    assert_eq!(tree["nodes"][2]["index"], 3);
+
+    let single = |y| UiNode { name: None, ..button(NAME, y) };
+    let unnamed = || page(vec![button("Open", 900.), single(305.), UiNode { value: Some("Open".into()), ..single(405.) }]);
+    assert_eq!(json!(unnamed().listed(&Filter::default())), json!(unnamed()));
+    let tree = json!(unnamed().listed(&filter));
+    for (i, flags) in [["--role", "Button"].as_slice(), &["--role", "Button", "--name", "Open"]].into_iter().enumerate() {
+        let mut q = query(true, flags);
+        q.index = tree["nodes"][i]["index"].as_u64().unwrap() as usize;
+        let picked = find::pick(find::matches(&[unnamed()], &q), q.index).unwrap();
+        assert_eq!(picked.center, (918., 315. + i as f32 * 100.));
+    }
+}
+
+#[test]
 fn explicit_scroll_can_discover_the_exact_button() {
     let q = query(false, &["--name", NAME]);
     let target = UiNode { offscreen: true, ..button(NAME, 756.) };
     let first = find::pick(find::matches(&[page(vec![target])], &q), q.index);
     let result = resolve(&screen(), &q, first, false, |_| Ok(vec![page(vec![button("Show the other 40", 744.), button(NAME, 640.)])])).unwrap();
     assert_eq!(result.center, (918., 650.));
+}
+
+#[test]
+fn a_shadowed_menu_places_the_checked_item_at_its_visible_center() {
+    let content = Frame { x: 48, y: 40, width: 360, height: 616 };
+    let node = |id, parent, role: &str, name: &str, [x, y, width, height]: [f32; 4]| UiNode {
+        id,
+        parent,
+        role: role.into(),
+        name: (!name.is_empty()).then(|| name.into()),
+        x,
+        y,
+        width,
+        height,
+        enabled: true,
+        ..Default::default()
+    };
+    // GTK 4.22 and 4.24 report the same inner panel but different borders.
+    // These are Calculator's window-relative bounds and the Fixed row's
+    // screen position in the two pictures.
+    for (popup, menu, x, y) in
+        [(Frame { x: 156, y: 80, width: 231, height: 412 }, [103., 38., 277., 458.], 126., 264.), (Frame { x: 157, y: 80, width: 229, height: 410 }, [104., 38., 275., 456.], 127., 263.)]
+    {
+        let tree = commands::WindowTree {
+            title: "Calculator".into(),
+            width: 360,
+            height: 616,
+            nodes: vec![
+                node(1, None, "Window", "Calculator", [0., 0., 360., 616.]),
+                node(2, Some(1), "Button", "Main Menu", [199., 0., 34., 34.]),
+                node(3, Some(2), "Menu", "Main Menu", menu),
+                node(4, Some(3), "Group", "", [x, 71., 229., 398.]),
+                node(5, Some(4), "TabPanel", "", [x, 71., 229., 398.]),
+                node(6, Some(5), "MenuItem", "New Window", [x, 71., 217., 32.]),
+                UiNode { checked: Some(true), ..node(7, Some(5), "MenuItemRadio", "Fixed", [x, 220., 217., 32.]) },
+                node(8, Some(5), "MenuItem", "About Calculator", [x, 425., 217., 32.]),
+                node(9, Some(1), "Button", "Copy", [198., 213., 34., 34.]),
+            ],
+            ..Default::default()
+        };
+        let place = |popups: &[Frame]| {
+            let window: WindowInfo = serde_json::from_value(json!({
+                "id": 7, "title": "Calculator", "app_id": "calculator", "pid": 91, "workspace": 0,
+                "minimized": false, "focused": true, "content": content, "popups": popups
+            }))
+            .unwrap();
+            place_trees(&[window], &mut [(91, vec![tree.clone()])], Some(7)).unwrap()
+        };
+        let placed = place(&[popup]);
+        let q = query(false, &["--role", "MenuItemRadio", "--name", "Fixed"]);
+        let matched = find::matches(&placed, &q).remove(0);
+        assert_eq!(matched.center, (272., y));
+        assert_eq!(matched.view, popup);
+        assert!(!matched.under_popup);
+        let copy = find::matches(&placed, &query(false, &["--name", "Copy"])).remove(0);
+        assert_eq!((copy.center, copy.view, copy.under_popup), ((263., 270.), content, true));
+        let ambiguous = place(&[popup, popup]);
+        let untouched = find::matches(&ambiguous, &q).remove(0);
+        assert_eq!((untouched.view, untouched.center.1), (content, 276.));
+    }
 }
 
 #[test]

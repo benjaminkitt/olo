@@ -102,7 +102,7 @@ pub(crate) fn handle(op: Request, store: &Store) -> Result<Response> {
 pub(crate) fn copy(broker: &dyn Fn(Request) -> Result<Response>, path: &Path, replacing: Option<Identity>, upload: bool, stop: &AtomicBool, progress: impl Fn(u64, u64)) -> Result<Response> {
     let entry = Entry::open(path)?.context("The selected path no longer exists.")?;
     let check = || {
-        ensure!(!stop.load(Ordering::Relaxed), "Transfer cancelled.");
+        ensure!(!stop.load(Ordering::Relaxed), "Transfer canceled.");
         Ok::<_, anyhow::Error>(())
     };
     check()?;

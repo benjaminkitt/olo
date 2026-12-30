@@ -139,6 +139,7 @@ pub fn read(status: Option<u32>, output: &str) -> Option<ScreensThere> {
                 archived: state == "archived",
                 size: (s["width"].as_u64().unwrap_or(0) as u32, s["height"].as_u64().unwrap_or(0) as u32),
                 started: s["started"].as_u64(),
+                pid: s["pid"].as_i64().and_then(|pid| i32::try_from(pid).ok()).filter(|pid| state == "running" && *pid > 0),
             })
         })
         .collect();
@@ -359,6 +360,10 @@ mod tests {
   {"name": "attic", "width": 1440, "height": 900, "state": "archived", "title": null}
 ]"#;
         let there = read(Some(0), &format!("{status}\n{LISTED}\n{listed}\n")).unwrap();
+        // Preferences gets the same screen records as the Host window.
+        let rows = serde_json::to_value(&there.rows).unwrap();
+        assert_eq!(rows[0]["pid"], 4242);
+        assert!(rows[1].get("pid").is_none());
         assert_eq!(there.rows.iter().map(|r| (r.name.as_str(), r.running, r.archived)).collect::<Vec<_>>(), [("review", true, false), ("notes", false, false), ("attic", false, true)]);
         assert_eq!((there.running.clone(), there.rows[0].title.as_deref(), there.rows[0].size), (vec!["review".to_owned()], Some("Checkout flow"), (1440, 900)));
         assert_eq!((there.rows[0].said(), there.rows[1].said(), there.rows[2].said()), ("Running", "Stopped", "Archived"));

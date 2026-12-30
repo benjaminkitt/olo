@@ -601,10 +601,9 @@ impl Frame for PixmanFrame<'_, '_> {
                 .map(has_alpha)
                 .unwrap_or(true);
 
-            // A scaled XRGB edge must stay opaque under the fade. Sampling
-            // transparent black outside the buffer would expose a seam.
-            let faded_xrgb = !has_alpha && alpha < 1.0;
-            src_image.set_repeat(if faded_xrgb { Repeat::Pad } else { Repeat::None });
+            // A fade applies to the edge's own alpha, including on ARGB
+            // pages. Sampling transparent black past it exposes a seam.
+            src_image.set_repeat(if alpha < 1.0 { Repeat::Pad } else { Repeat::None });
 
             // A mask makes even an XRGB source translucent. Src would
             // discard the background under the masked pixels.

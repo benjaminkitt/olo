@@ -359,6 +359,20 @@ fn screen_log_labels(logs: &[ScreenLog]) -> Vec<(String, &PathBuf)> {
             if counts[&label] > 1 {
                 let relative = display_relative_log_path(&log.relative);
                 label.push_str(&format!(" ({relative})"));
+                // A file's own name can already include this suffix.
+                // Keep those names and number only the conflicting labels.
+                if counts.contains_key(&label) {
+                    let base = label;
+                    let mut number = 2;
+                    loop {
+                        label = format!("{base} · {number}");
+                        if !counts.contains_key(&label) {
+                            break;
+                        }
+                        number += 1;
+                    }
+                }
+                counts.insert(label.clone(), 1);
             }
             (label, &log.path)
         })
@@ -380,7 +394,7 @@ fn screen_logs_menu(logs: &[ScreenLog], source: Option<&std::path::Path>) -> Men
 fn screen_logs() -> Vec<ScreenLog> {
     #[cfg(test)]
     tests::hold_log_scan();
-    let dir = olo_xdg::legacy::runtime_file(&olo_xdg::runtime_dir(), "olo-screens");
+    let dir = olo_xdg::screens_runtime_dir(&olo_xdg::runtime_dir());
     screen_logs_in(&dir)
 }
 
@@ -523,8 +537,8 @@ fn rgba(h: Hsla) -> [u8; 4] {
 
 /// `text` highlighted in the palette's colours (highlight.rs), on `base`,
 /// what `query`'s words find marked.
-fn highlighted(text: &str, font: &Font, base: Hsla, p: &Palette, query: &search::Query) -> Vec<TextRun> {
-    highlighted_as(text, &highlight::spans(text), font, base, p, query)
+fn highlighted(text: &str, timestamp_len: usize, font: &Font, base: Hsla, p: &Palette, query: &search::Query) -> Vec<TextRun> {
+    highlighted_as(text, &highlight::after_timestamp(text, timestamp_len), font, base, p, query)
 }
 
 /// [`highlighted`] with `text`'s highlighting worked out already.
@@ -541,7 +555,7 @@ fn highlighted_as(text: &str, kinds: &[(Range<usize>, highlight::Kind)], font: &
         Kind::Str => c(p.success),
         Kind::Number => c(mix(p.failure, p.keyboard_navigation, 0.5)),
         Kind::Path => c(mix(p.success, p.keyboard_navigation, 0.5)),
-        Kind::Type => c(mix(p.failure, p.tab_focused, 0.5)),
+        Kind::Type => c(olo_theme::readable(mix(p.failure, p.tab_focused, 0.5), bg, 4.5)),
         Kind::Bad => c(p.failure),
     };
     let spans: Vec<(Range<usize>, Hsla)> = kinds.iter().map(|(r, k)| (r.clone(), color(*k))).collect();
@@ -560,6 +574,10 @@ fn message_text(l: &Line) -> SharedString {
 
 fn clock_key() -> (&'static str, bool) {
     (olo_kit::words::current().code, olo_kit::clock::twenty_four_hour())
+}
+
+fn level_label() -> &'static str {
+    olo_kit::words::tr_keyed("Log Level", "Level")
 }
 
 /// Line `line` (of level `level`) into the rows `view` (in order) or out
@@ -1099,19 +1117,19 @@ impl Logs {
         if self.detail_stale {
             return;
         }
-        let text = self
+        let (text, timestamp_len) = self
             .selected
             .and_then(|i| self.lines.get(i))
             .map(|l| {
-                let pid = if l.pid != 0 { format!(" (process {})", l.pid) } else { String::new() };
+                let program = if l.pid != 0 { olo_kit::tr!("{} ({})", l.program, olo_kit::tr!("Process {}", l.pid)) } else { l.program.to_string() };
                 let when = model::display_time(l.time, None);
-                format!("{when} · {}{pid} · {}\n\n{}", l.program, l.level.name(), l.message)
+                (format!("{when} · {program} · {}\n\n{}", olo_kit::words::tr(l.level.name()), l.message), when.len())
             })
             .unwrap_or_default();
         let p = theme::palette();
         let words = self.query.words.clone();
         self.detail.update(cx, |d, cx| {
-            let runs = (!text.is_empty()).then(|| highlighted(&text, &d.font(), c(p.document_text), &p, &words));
+            let runs = (!text.is_empty()).then(|| highlighted(&text, timestamp_len, &d.font(), c(p.document_text), &p, &words));
             d.set_text(text, runs, cx);
         });
     }
@@ -1306,13 +1324,11 @@ impl Logs {
         for (name, n) in names {
             program = program.value(name.to_string(), name.to_string(), Some(*n));
         }
-        // ("Level" and "Time" are English in every language: the catalogs' are a sound's
-        // level and a clock's time.)
-        let mut level = Facet::new("level", "Level").any(tr(LEVELS[1].1));
+        let mut level = Facet::new("level", level_label()).any(tr(LEVELS[1].1));
         for ((_, label), code) in LEVELS.iter().zip(LEVEL_CODES) {
             level = level.value(code, tr(label), None);
         }
-        let mut time = Facet::new("since", "Time").any(tr("Since Startup"));
+        let mut time = Facet::new("since", tr("Time")).any(tr("Since Startup"));
         for (since, label) in TIMES {
             time = time.value(since.code(), tr(label), None);
         }
@@ -1357,18 +1373,18 @@ impl Logs {
 
     /// What the bar under the list says: the counts, and how it's going.
     fn status(&self) -> String {
-        let n = self.view.len();
-        let mut status = format!("{n} {}", if n == 1 { "line" } else { "lines" });
+        use olo_kit::words::{grouped_count, tr};
+        let mut status = grouped_count(self.view.len() as u64, "1 line", "{n} lines");
         if self.warnings > 0 {
-            status += &format!(", {} {}", self.warnings, if self.warnings == 1 { "warning" } else { "warnings" });
+            status = olo_kit::tr!("{}, {}", status, grouped_count(self.warnings as u64, "1 warning", "{n} warnings"));
         }
         if self.errors > 0 {
-            status += &format!(", {} {}", self.errors, if self.errors == 1 { "error" } else { "errors" });
+            status = olo_kit::tr!("{}, {}", status, grouped_count(self.errors as u64, "1 error", "{n} errors"));
         }
         if !self.loaded && self.failed.is_none() {
-            status += if self.source.is_some() { " (reading…)" } else { " (reading the journal…)" };
+            status = olo_kit::tr!("{} ({})", status, if self.source.is_some() { tr("Reading…") } else { tr("Reading the journal…") });
         } else if self.filter.is_some() {
-            status += " (finding…)";
+            status = olo_kit::tr!("{} ({})", status, tr("Searching…"));
         }
         if self.before_context.is_some() {
             status = olo_kit::tr!("All lines around the selected one. {}", status);
@@ -1385,7 +1401,11 @@ impl Logs {
         // A live file can stay open past midnight without a filter change.
         let today = olo_kit::when::local_day(olo_kit::when::now());
         let format = clock_key();
-        let columns = vec![Column::new("Time", 194.0), Column::new("Program", 132.0), Column::new("Level", 70.0), Column::new("Message", MESSAGE_LEAST)];
+        let level_width = LEVELS.iter().map(|(level, _)| {
+            let text = olo_kit::words::tr(level.name());
+            f32::from(style::text_width(text, style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL))).ceil() + 2.0 * m::CELL_INSET + 1.0
+        }).fold(70.0, f32::max);
+        let columns = vec![Column::new("Time", 194.0), Column::new("Program", 132.0), Column::new(SharedString::new(level_label()), level_width).fits_title(), Column::new("Message", MESSAGE_LEAST)];
         let empty = match (self.loaded, &self.source) {
             (true, _) => "No lines match.",
             (false, None) => "Reading the journal…",
@@ -1398,7 +1418,7 @@ impl Logs {
             let text: SharedString = match cell.column {
                 0 => model::display_time(l.time, Some(today)).into(),
                 1 => SharedString::new(l.program.clone()),
-                2 => SharedString::new_static(l.level.name()),
+                2 => SharedString::new_static(olo_kit::words::tr(l.level.name())),
                 _ => message_text(l),
             };
             let p = theme::palette();
@@ -1456,9 +1476,10 @@ impl Logs {
 
 /// The window's title for what it reads.
 fn title_of(source: Option<&std::path::Path>) -> String {
+    let title = olo_kit::words::tr(TITLE);
     match source {
-        Some(path) => format!("{} — {TITLE}", path.file_name().map(olo_kit::files::display_basename).unwrap_or_default()),
-        None => TITLE.into(),
+        Some(path) => olo_kit::tr!("{} · {}", path.file_name().map(olo_kit::files::display_basename).unwrap_or_default(), title),
+        None => title.into(),
     }
 }
 
@@ -1588,7 +1609,11 @@ impl View for Logs {
 
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {
         let detail_shown = f32::from(cx.viewport_size().height) >= DETAIL_ROOM;
-        if self.detail_clock != clock_key() || (self.detail_stale && detail_shown) {
+        let clock = clock_key();
+        if self.detail_clock.0 != clock.0 {
+            cx.set_window_title(self.title());
+        }
+        if self.detail_clock != clock || (self.detail_stale && detail_shown) {
             self.show_detail(cx);
         }
         let bar = MenuBar::of(self, cx, |v, cx| v.menus(cx));
@@ -2182,7 +2207,11 @@ mod tests {
             let runtime = directory.path().join("olo-screens");
             let files = [
                 ("qa (logs/qa.log)", "logs/qa.log"),
-                ("qa (qa.log)", "qa.log"),
+                // Other log names can spell both the path suffix and
+                // the first number added to tell it apart.
+                ("qa (qa.log) · 3", "qa.log"),
+                ("qa (qa.log)", "logs/qa (qa.log).log"),
+                ("qa (qa.log) · 2", "logs/qa (qa.log) · 2.log"),
                 ("qa · chrome", "logs/programs/qa/chrome.log"),
                 ("qa · Recorder (logs/recorders/qa.log)", "logs/recorders/qa.log"),
                 ("qa · Recorder (logs/programs/qa/Recorder.log)", "logs/programs/qa/Recorder.log"),
@@ -2352,6 +2381,20 @@ mod tests {
     }
 
     #[test]
+    fn a_type_in_a_log_message_is_legible_on_the_page() {
+        let font = super::style::ui_font(super::FontWeight::NORMAL);
+        for look in olo_theme::looks::THEMES {
+            for mode in [olo_theme::ThemeMode::Light, olo_theme::ThemeMode::Dark] {
+                let p = olo_theme::looks::palette(look.id, mode);
+                let runs = super::highlighted("TemporaryFailure(5ms)", 0, &font, super::c(p.document_text), &p, &Default::default());
+                let ink = super::rgba(runs[0].color);
+                let ratio = olo_theme::contrast(ink, p.document_background);
+                assert!(ratio >= 4.5, "{} {mode:?} type name reads at {ratio:.2} to 1", look.id);
+            }
+        }
+    }
+
+    #[test]
     fn local_panels_logs_keep_milliseconds_on_short_and_long_days() {
         crate::test_language::in_zone("de", "America/New_York", || {
             // New York, March 8 and November 1, 2026. The last minute
@@ -2362,6 +2405,18 @@ mod tests {
             assert_eq!(stamp(1_773_030_600, 1_772_946_000), "9. März, 12:30:00.007 AM");
             olo_kit::words::set("ja");
             assert_eq!(stamp(1_793_595_540, 1_793_595_600), "11月1日 午後11:59:00.007");
+            let when = super::model::display_time(1_793_595_540_007_000, None);
+            let detail = format!("{when} · olo-pool · Info\n\n12ms");
+            // Starting the desktop theme here would also restore the
+            // process's startup language halfway through this test.
+            let p = super::Palette::light();
+            let base = super::c(p.document_text);
+            let font = super::style::ui_font(super::FontWeight::NORMAL);
+            let runs = super::highlighted(&detail, when.len(), &font, base, &p, &Default::default());
+            assert!(when.contains("午後11:59:00.007"));
+            assert_eq!(runs[0].len, when.len(), "the entire timestamp uses the number colour");
+            assert_ne!(runs[0].color, base);
+            assert_eq!(runs[0].color, runs.last().unwrap().color);
             olo_kit::clock::set_twenty_four_hour(true);
             assert_eq!(stamp(1_793_595_540, 1_793_595_600), "11月1日 23:59:00.007");
             assert_eq!(super::model::display_time(1_793_595_540_007_000, None), "2026年11月1日 23:59:00.007");
@@ -3387,24 +3442,34 @@ mod tests {
     /// its own for the settings Logs keeps.
     #[test]
     fn the_bar_reads_in_german() {
-        use std::time::{Duration, Instant};
+        use olo_kit::lint;
         let log = ("olo-pool.log", "2026-12-09T10:00:00Z  INFO olo: ready\n2026-12-09T10:00:01Z  WARN olo: an account paused\n");
         let Some(dir) = run_alone(log, &[("OLO_LANGUAGE", "de")]) else { return };
         let _lint = olo_kit::lint::Lint::new();
         assert_eq!(olo_kit::words::tr("Program"), "Programm", "not in German: no German catalog in Olo's data?");
         let log = dir.join("olo-pool.log");
-        let window = olo_kit::open_window(super::WindowOptions::new("Logs", 1100.0, 520.0), move |cx| super::Logs::new(super::Settings::default(), Some(log), cx));
-        // (The bar as an agent reads it: each filter's name, and what it says.)
-        let until = Instant::now() + Duration::from_secs(20);
-        let bar = loop {
-            let bar: Vec<(String, String)> = olo_kit::lint::nodes(&window).into_iter().filter(|n| n.role == "ComboBox").map(|n| (n.name.unwrap_or_default(), n.value.unwrap_or_default())).collect();
-            if bar.len() >= 3 || Instant::now() > until {
-                break bar;
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        };
-        for (name, says) in [("Programm", "Programm: Olo-Programme"), ("Level", "Level: Info und höher"), ("Time", "Time: Seit dem Start")] {
-            assert!(bar.iter().any(|(n, v)| n == name && v == says), "“{says}” isn't in the bar: {bar:?}");
+        let settings = super::Settings { search: "olo".into(), ..Default::default() };
+        let window = olo_kit::open_window(super::WindowOptions::new("Logs", 1100.0, 520.0), move |cx| super::Logs::new(settings, Some(log), cx));
+        lint::until_drawn(&window, "the two lines", |logs, _| logs.loaded && logs.filter.is_none());
+        let nodes = lint::nodes(&window);
+        for (name, says) in [("Programm", "Programm: Olo-Programme"), ("Stufe", "Stufe: Info und höher"), ("Zeit", "Zeit: Seit dem Start")] {
+            assert!(nodes.iter().any(|n| n.role == "ComboBox" && n.name.as_deref() == Some(name) && n.value.as_deref() == Some(says)), "missing “{says}”");
         }
+        assert!(nodes.iter().any(|n| n.role == "Button" && n.name.as_deref() == Some("Suche leeren")), "missing the search field’s clear button");
+        let clear = nodes.iter().find(|n| n.role == "Button" && n.name.as_deref() == Some("Leeren")).unwrap();
+        let needed = lint::drawn(&window, |_| {
+            f32::from(super::style::text_width("Leeren", super::style::PLAIN_SIZE, super::style::ui_font(super::FontWeight::NORMAL))) + 2.0 * super::m::TEXT_INSET
+        });
+        assert!(clear.width >= needed, "the filter bar has {} points for Leeren, which needs {needed}", clear.width);
+        assert!(nodes.iter().any(|n| n.name.as_deref() == Some("2 Zeilen, 1 Warnung")));
+        let (tx, rx) = std::sync::mpsc::channel();
+        window.update(move |logs, cx| {
+            logs.list.state_mut().select(1);
+            logs.selection_changed(cx);
+            let _ = tx.send((logs.title(), logs.detail.read(cx).text().to_owned()));
+        });
+        let (title, detail) = rx.recv_timeout(lint::DRAWN_GUARD).unwrap();
+        assert!(title.contains("olo-pool.log") && title.ends_with("Protokollanzeige"), "{title}");
+        assert!(detail.contains("Warnung") && detail.ends_with("an account paused"), "{detail}");
     }
 }

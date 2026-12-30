@@ -393,12 +393,21 @@ impl Writer {
 
     fn copy_beside(&self, dir: &File, name: &str, source: &str, expected: [u8; 32], kind: &'static str, unified: bool) -> Result<()> {
         let copy = format!("{name}.before-check");
-        let path = at(&self.root).join(source);
-        if present(&path)? {
-            if fingerprint(&self.root, source)? != expected {
+        let destination = at(dir).join(&copy);
+        // The owner can put the repair back and edit the file again
+        // before the next retry. Keep the original in the private folder
+        // until the entire save finishes. An older writer may already
+        // have moved its only copy into place.
+        if !present(&destination)? {
+            let bytes = read(&self.root, source)?;
+            if <[u8; 32]>::from(Sha256::digest(&*bytes)) != expected {
                 return Err(Stale);
             }
-            crate::store::rename_new(&path, &at(dir).join(&copy)).map_err(|_| Store)?;
+            match crate::store::write_private_new(&destination, &bytes) {
+                Ok(()) => {}
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(_) => return Err(Store),
+            }
         }
         if fingerprint(dir, &copy)? != expected {
             return Err(Stale);

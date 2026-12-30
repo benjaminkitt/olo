@@ -3,9 +3,8 @@
 
   agent-title-check
 
-Starts a headless session of its own ("agtitle", HOME a folder of its own
-under /var/tmp) with Terminal in it, Preferences ▸ Terminal's agent
-settings on, its tab in that HOME, and the tab title service
+The check opens Terminal in a headless session named "agtitle" with
+its own HOME and Terminal's agent settings on. It starts the tab title service
 (`olo-terminal --mcp-service`, title_service.rs) on a port of its own,
 from a copy of the build. Then sets the tab's title over HTTP the way
 each agent does:
@@ -28,16 +27,13 @@ each agent does:
 
 and checks the window's title each time.
 """
-import json, os, shutil, signal, subprocess, sys, time
+import json, os, runpy, shlex, shutil, signal, subprocess, sys, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 TARGET = os.path.abspath(os.environ.get("CARGO_TARGET_DIR", os.path.join(ROOT, "target")))
 TS = [sys.executable, os.path.join(ROOT, "tools/dev/tsession")]
 N = "agtitle"
-SCRATCH = f"/var/tmp/olo-agent-title-{os.getpid()}"
-HOME = os.path.join(SCRATCH, "home")
 BIN = os.path.join(TARGET, "release/olo-terminal")
-COPY = os.path.join(SCRATCH, "olo-terminal")
 # (Not the session's 17893.)
 PORT = 17993
 
@@ -120,7 +116,8 @@ def main():
         ok = False
         for _ in range(40):
             time.sleep(0.25)
-            snap_path = f"{os.environ.get('XDG_RUNTIME_DIR', f'/run/user/{os.getuid()}')}/olo-terminal-groups-{json.load(open(f'/var/tmp/olo-dev/{N}/env.json'))['WAYLAND_DISPLAY']}.json"
+            display = json.load(open(os.path.join(folders.desks, N, "env.json")))["WAYLAND_DISPLAY"]
+            snap_path = os.path.join(folders.runtime, f"olo-terminal-groups-{display}.json")
             if os.path.exists(snap_path) and any(t.get("cwd") == HOME for t in json.load(open(snap_path))["tabs"]):
                 ok = True
                 break
@@ -134,7 +131,7 @@ def main():
         # (Reparented away from this process tree, as under Codex's daemon:
         # else the tab found would be the one this runs in.)
         out = os.path.join(SCRATCH, "codex.txt")
-        subprocess.run(["bash", "-c", f"( cd {HOME} && exec {sys.executable} {client} {PORT} 'Review PR 412' > {out} 2>&1 & )"])
+        subprocess.run(["bash", "-c", f"( cd {shlex.quote(HOME)} && exec {shlex.quote(sys.executable)} {shlex.quote(client)} {PORT} 'Review PR 412' > {shlex.quote(out)} 2>&1 & )"])
         check(wait_title("Review PR 412", 8), "the tab titled for an agent outside it")
         print("     ", open(out).read().strip() if os.path.exists(out) else "")
 
@@ -159,14 +156,14 @@ def main():
         answer = os.path.join(SCRATCH, "server.json")
         # (Typed in the second window, which is in front: the server is its shell's child. For the first
         # window's session: the folder given is the first's.)
-        ts("type", N, f"{server} app-server {PORT} {answer} 'Port the importer' {HOME}")
+        ts("type", N, f"{shlex.quote(server)} app-server {PORT} {shlex.quote(answer)} 'Port the importer' {shlex.quote(HOME)}")
         ts("key", N, "28")
         ok = wait_title("Port the importer", 8)
         check(ok and any("Port the importer" in title_of(w) for w in first) and "Port the importer" not in title_of(second), "the title is on the tab in the folder given, not on the tab the server was started in")
         # And with no folder given: asked for, and no tab titled.
         if os.path.exists(answer):
             os.remove(answer)
-        ts("type", N, f"{server} app-server {PORT} {answer} 'Nobody said where'")
+        ts("type", N, f"{shlex.quote(server)} app-server {PORT} {shlex.quote(answer)} 'Nobody said where'")
         ts("key", N, "28")
         said = ""
         for _ in range(40):
@@ -185,7 +182,7 @@ def main():
         check(second not in {w["id"] for w in ipc({"type": "list_windows"}).get("windows", [])}, "the second window is closed again")
 
         print("Claude Code (under the tab's shell):")
-        ts("type", N, f"{sys.executable} {client} {PORT} 'Fix login redirect'")
+        ts("type", N, f"{shlex.quote(sys.executable)} {shlex.quote(client)} {PORT} 'Fix login redirect'")
         ts("key", N, "28")
         check(wait_title("Fix login redirect", 8), "the tab titled for an agent under its shell")
 
@@ -197,7 +194,7 @@ def main():
         time.sleep(0.5)
         exe = os.readlink(f"/proc/{service.pid}/exe")
         check(service.poll() is None and not exe.endswith("(deleted)"), f"the same process became the new file ({exe})")
-        ts("type", N, f"{sys.executable} {client} {PORT} 'Write the tests'")
+        ts("type", N, f"{shlex.quote(sys.executable)} {shlex.quote(client)} {PORT} 'Write the tests'")
         ts("key", N, "28")
         check(wait_title("Write the tests", 8), "titled again by the new version")
 
@@ -206,18 +203,21 @@ def main():
         service.wait()
         service = subprocess.Popen([COPY, "--mcp-service"], env=dict(os.environ, OLO_TERMINAL_MCP_PORT=str(PORT)), stdin=subprocess.DEVNULL)
         time.sleep(0.5)
-        ts("type", N, f"{sys.executable} {client} {PORT} 'Ship it'")
+        ts("type", N, f"{shlex.quote(sys.executable)} {shlex.quote(client)} {PORT} 'Ship it'")
         ts("key", N, "28")
         check(wait_title("Ship it", 8), "titled again by the service started again")
         service.kill()
         service.wait()
     finally:
         ts("stop", N)
-        shutil.rmtree(SCRATCH, ignore_errors=True)
     if failures:
         sys.exit(f"{len(failures)} failed")
     print("all as they should be")
 
 
 if __name__ == "__main__":
-    main()
+    with runpy.run_path(os.path.join(ROOT, "tools/dev/tsession-paths"))["check_folders"](N) as folders:
+        SCRATCH = folders.work
+        HOME = os.path.join(SCRATCH, "home")
+        COPY = os.path.join(SCRATCH, "olo-terminal")
+        main()

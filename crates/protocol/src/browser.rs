@@ -6,6 +6,27 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+pub enum Engine {
+    #[default]
+    Ask,
+    Ladybird,
+    Chromium,
+}
+
+impl Engine {
+    pub const ALL: [Self; 3] = [Self::Ask, Self::Ladybird, Self::Chromium];
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Ask => "Ask when Browser opens",
+            Self::Ladybird => "Ladybird",
+            Self::Chromium => "Chromium",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Search {
     #[default]
     DuckDuckGo,
@@ -62,6 +83,9 @@ pub struct Blocks {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct BrowserSettings {
+    /// Older clients omit the engine. The Defaults button tells Browser to ask again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine: Option<Engine>,
     pub search: Search,
     pub local_suggestions: bool,
     pub sleep: Sleep,
@@ -86,6 +110,7 @@ pub struct BrowserSettings {
 impl Default for BrowserSettings {
     fn default() -> Self {
         Self {
+            engine: Some(Engine::default()),
             search: Search::default(),
             local_suggestions: true,
             sleep: Sleep::default(),
@@ -105,7 +130,9 @@ impl Default for BrowserSettings {
 
 impl BrowserSettings {
     pub(crate) fn omitted() -> Self {
-        Self { omitted: OmittedFlag(true), ..Self::default() }
+        // A desktop predating Browser settings cannot save an engine
+        // choice. The server supplies Ask when it loads an old file.
+        Self { engine: None, omitted: OmittedFlag(true), ..Self::default() }
     }
 }
 

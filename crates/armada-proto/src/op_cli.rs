@@ -220,12 +220,12 @@ pub fn files_named(item: &ImportedOpItem) -> Result<(), FilesError> {
     let mut ids = std::collections::HashSet::new();
     for file in &item.files {
         if file.reference.is_empty() {
-            return refused(file, "the item lists no ID it can be read by");
+            return refused(file, /* words */ "the item lists no ID it can be read by");
         }
         // (Its ID is the last part. In whatever section the other is: for an attachment in
         // none, `op` looks in all of them.)
         if !ids.insert(file.reference.rsplit('/').next().map(str::to_lowercase)) {
-            return refused(file, "another attachment has the same ID");
+            return refused(file, /* words */ "another attachment has the same ID");
         }
     }
     Ok(())
@@ -263,7 +263,7 @@ pub fn read_files(item: &ImportedOpItem, stopped: &dyn Fn() -> bool) -> Result<O
         // (By the item's part of the attachment's reference.)
         let Some(now) = fetch_item(&first.reference, None, stopped).map_err(|why| not_read(first, why))? else { return Ok(None) };
         if let Some(gone) = item.files.iter().find(|file| !now.files.contains(file)) {
-            return Err(not_read(gone, OpError::Refused("the item changed while it was read".into())));
+            return Err(not_read(gone, OpError::Refused(/* words */ "the item changed while it was read".into())));
         }
         files_named(&now)?;
     }
@@ -411,8 +411,8 @@ fn read_file(file: &OpFile, stopped: &dyn Fn() -> bool) -> Result<Option<Zeroizi
     let more = printed.status.is_none();
     let content = printed.whole()?;
     match file.size {
-        Some(size) if more => Err(OpError::Refused(format!("more came than the {size} bytes the item lists"))),
-        Some(size) if size != content.len() as u64 => Err(OpError::Refused(format!("{} bytes came, and the item lists {size}", content.len()))),
+        Some(size) if more => Err(OpError::Refused(format!(/* words */ "more came than the {size} bytes the item lists"))),
+        Some(size) if size != content.len() as u64 => Err(OpError::Refused(format!(/* words */ "{} bytes came, and the item lists {size}", content.len()))),
         // (One whose size wasn't listed may be over what the Vault keeps, as its caller says.)
         _ => Ok(Some(content)),
     }
@@ -475,20 +475,28 @@ fn tags(item: &serde_json::Value) -> Vec<String> {
 
 /// List items available in the operator's local Olo Passwords or 1Password (`op item list --format json`).
 pub fn list_items(vault: Option<&str>) -> Result<Vec<crate::OpItemOverview>, OpError> {
-    let op = find_op_binary().ok_or(OpError::NotInstalled)?;
-    let mut cmd = op_command(op);
-    cmd.args(["item", "list", "--format", "json"]);
+    list_items_until(vault, &|| false).map(Option::unwrap_or_default)
+}
+
+/// Stop waiting for the password store when the import window closes.
+pub fn list_items_until(vault: Option<&str>, stopped: &dyn Fn() -> bool) -> Result<Option<Vec<crate::OpItemOverview>>, OpError> {
+    let mut args = vec!["item", "list", "--format", "json"];
     if let Some(v) = vault.filter(|s| !s.trim().is_empty()) {
-        cmd.args(["--vault", v]);
+        args.extend(["--vault", v]);
     }
-    let out = cmd.output().map_err(|e| OpError::CommandFailed(e.to_string()))?;
-    if !out.status.success() {
-        let err = String::from_utf8_lossy(&out.stderr).trim().to_owned();
-        return Err(OpError::CommandFailed(if err.is_empty() { format!("exit {}", out.status) } else { err }));
+    // The store lists metadata here. An overlong reply can still start
+    // with valid JSON, so reject it before parsing any part of the list.
+    const LIST_BYTES: usize = 64 << 20;
+    let Some(out) = printed(&args, 64 << 10, LIST_BYTES, stopped)? else { return Ok(None) };
+    if out.status.is_none() {
+        return Err(OpError::Refused(/* words */ "The item list exceeds 64 MB. Nothing was imported.".into()));
     }
-    let arr: Vec<serde_json::Value> = serde_json::from_slice(&out.stdout).map_err(|e| OpError::CommandFailed(e.to_string()))?;
+    let arr: Vec<serde_json::Value> = serde_json::from_slice(&out.whole()?).map_err(|e| OpError::CommandFailed(e.to_string()))?;
     let mut items = Vec::with_capacity(arr.len());
     for v in arr {
+        if stopped() {
+            return Ok(None);
+        }
         let id = v.get("id").and_then(|x| x.as_str()).unwrap_or("").to_owned();
         let title = v.get("title").and_then(|x| x.as_str()).unwrap_or("").to_owned();
         if id.is_empty() && title.is_empty() {
@@ -508,7 +516,7 @@ pub fn list_items(vault: Option<&str>) -> Result<Vec<crate::OpItemOverview>, OpE
             .map(ToOwned::to_owned);
         items.push(crate::OpItemOverview { tags: tags(&v), id, title, vault_name, category, username, url });
     }
-    Ok(items)
+    Ok(Some(items))
 }
 
 /// Fetch a full credential item from local Olo Passwords / 1Password via `op item get --format json`.

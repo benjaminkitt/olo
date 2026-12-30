@@ -5,8 +5,8 @@
 
 (TERMINAL: the program to try, target/release/olo-terminal if not said.)
 
-Starts a headless session of its own ("tmcopy", HOME a folder of its own
-under /var/tmp) with Terminal in it, and does what a person does:
+The check opens Terminal in a headless session named "tmcopy"
+with its own HOME. It then
 
   echoes a word, double-clicks it, presses ⌘C;
   runs `cat > FILE`, presses ⌘V, ends it: the file holds the word;
@@ -24,19 +24,17 @@ so Copy was still off. And whether ⌘ was held was read when the key was
 handled, not as it was when pressed: let go first (quick fingers, or a
 Terminal busy drawing), it wasn't ⌘C any more.
 """
-import json, os, shutil, subprocess, sys, time
+import json, os, runpy, shlex, subprocess, sys, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 TARGET = os.path.abspath(os.environ.get("CARGO_TARGET_DIR", os.path.join(ROOT, "target")))
 TS = [sys.executable, os.path.join(ROOT, "tools/dev/tsession")]
 N = "tmcopy"
-SCRATCH = f"/var/tmp/olo-terminal-copy-{os.getpid()}"
-HOME = os.path.join(SCRATCH, "home")
 BIN = sys.argv[1] if len(sys.argv) > 1 else os.path.join(TARGET, "release/olo-terminal")
 WORD = "copyme-123"
 BURST = "burst-456"
 # evdev's codes.
-ENTER, CTRL, CMD, C, D, L, V = "28", "29", "125", "46", "32", "38", "47"
+ENTER, CTRL, CMD, C, D, L, V, A = "28", "29", "125", "46", "32", "38", "47", "30"
 
 
 def ts(*a):
@@ -49,6 +47,10 @@ def ipc(r):
 
 def synth(*events):
     ipc({"type": "synthetic", "events": list(events)})
+
+
+def down(code, pressed):
+    return {"type": "key", "key": int(code), "pressed": pressed}
 
 
 def double_click(x, y):
@@ -92,7 +94,7 @@ def main():
 
     try:
         print(ts("start", N, "1600x1000", "--home", HOME).stdout.strip())
-        ts("run", N, "env", "SHELL=/bin/bash", BIN, "-w", HOME)
+        ts("run", N, "SHELL=/bin/bash", BIN, "-w", HOME)
         frame = None
         for _ in range(40):
             time.sleep(0.25)
@@ -105,7 +107,7 @@ def main():
             return
         time.sleep(1.5)
         ready = os.path.join(SCRATCH, "ready")
-        line(f"touch {ready}")
+        line(f"touch {shlex.quote(ready)}")
         check(wait_for(ready), "its shell takes what's typed")
 
         def copied(word, burst):
@@ -122,14 +124,13 @@ def main():
             double_click(at["x"] + 9 + 48, at["y"] + 116)
             time.sleep(0.5)
             if burst:
-                down = lambda k, pressed: {"type": "key", "key": int(k), "pressed": pressed}
                 synth(down(CMD, True), down(C, True), down(C, False), down(CMD, False))
                 time.sleep(0.1)
             else:
                 ts("key", N, CMD, C)
             time.sleep(0.5)
             out = os.path.join(SCRATCH, f"pasted-{word}")
-            line(f"cat > {out}")
+            line(f"cat > {shlex.quote(out)}")
             time.sleep(0.5)
             ts("key", N, CMD, V)
             time.sleep(0.6)
@@ -147,6 +148,27 @@ def main():
         got = copied(BURST, True)
         check(got == BURST, f"the file holds the word ({got!r})")
 
+        print("Select All with A held after releasing Command")
+        # Let cat record the whole line, including any stray Ctrl+A.
+        keys = os.path.join(SCRATCH, "held")
+        done = os.path.join(SCRATCH, "held-done")
+        line(f"cat > {shlex.quote(keys)} && touch {shlex.quote(done)}")
+        if not wait_for(keys):
+            raise AssertionError("cat didn't open its input log")
+        synth(down(CMD, True), down(A, True), down(CMD, False))
+        try:
+            time.sleep(1)
+        finally:
+            synth(down(A, False))
+        ts("key", N, A)
+        ts("key", N, CTRL, A)
+        ts("key", N, ENTER)
+        ts("key", N, CTRL, D)
+        if not wait_for(done):
+            raise AssertionError("cat didn't receive the end of the line")
+        with open(keys, "rb") as sent:
+            check(sent.read(128) == b"a\x01\n", "only the fresh A and Ctrl+A reached cat")
+
         print("⌘C with nothing selected:")
         # (A click in the empty part of the screen takes the selection
         # away: the word stays selected through what's typed after it.)
@@ -159,22 +181,24 @@ def main():
         after = os.path.join(SCRATCH, "after")
         # (`&&`: a shell that goes on with a list after its command is
         # interrupted, as brush does with `;`, leaves no mark either.)
-        line(f"sleep 30 && touch {after}.slept")
+        line(f"sleep 30 && touch {shlex.quote(after)}.slept")
         time.sleep(0.6)
         ts("key", N, CMD, C)
         time.sleep(0.4)
-        line(f"touch {after}")
+        line(f"touch {shlex.quote(after)}")
         check(wait_for(after, 4.0) and not os.path.exists(after + ".slept"), "the sleep was interrupted, as by Ctrl+C")
         # (A picture of how it ended, for whoever is finding out why.)
         if failures and os.environ.get("OLO_CHECK_SHOT"):
             ts("shot", N, os.environ["OLO_CHECK_SHOT"])
     finally:
         ts("stop", N)
-        shutil.rmtree(SCRATCH, ignore_errors=True)
     if failures:
         sys.exit(f"{len(failures)} failed")
     print("all as they should be")
 
 
 if __name__ == "__main__":
-    main()
+    with runpy.run_path(os.path.join(ROOT, "tools/dev/tsession-paths"))["check_folders"](N) as folders:
+        SCRATCH = folders.work
+        HOME = os.path.join(SCRATCH, "home")
+        main()

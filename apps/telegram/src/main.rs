@@ -33,7 +33,7 @@ use olo_kit::{
     search::{SearchEvent, SearchField, search_field},
     size,
     style::{self, Align, c},
-    theme, white,
+    theme,
     widgets::{BBox, Button, CheckBox, EmptyState, ScrollView, SidePane, StatusBar, StringView, TextField, TextFieldEvent, button_row, open_alert, text_field},
 };
 use olo_tg::{Backend, Chat, ChatId, ChatKind, Cmd, Contact, Doing, Event, Me, Media, Message, MsgId, Outgoing, Pending, Pic, Status};
@@ -42,6 +42,24 @@ use serde::{Deserialize, Serialize};
 const APP_ID: &str = "olo.telegram";
 /// Telegram's blue, for notifications.
 const ACCENT: [u8; 3] = [0x2A, 0xAB, 0xEE];
+
+fn chat_note(chat: &Chat, from: String, lines: &[String]) -> Note {
+    let mut note = Note::new(if chat.kind.many() { chat.title.clone() } else { from.clone() })
+        .body(lines.join("\n"))
+        .accent(ACCENT)
+        .style(olo_protocol::NoteStyle::Message)
+        .kind(NoteKind::Important)
+        .action("default", olo_kit::words::tr("Show"))
+        .reply(olo_kit::tr!("Reply to {}", chat.title));
+    if chat.kind.many() {
+        note = note.subtitle(from);
+    }
+    note
+}
+
+fn saved_note(to: &std::path::Path) -> Note {
+    Note::new(olo_kit::words::tr("Saved")).body(to.display().to_string()).accent(ACCENT)
+}
 
 /// What's kept over a reload or between runs.
 #[derive(Serialize, Deserialize, Default)]
@@ -73,7 +91,22 @@ struct Pasted(Draft, Result<attachments::Paste, attachments::PasteError>);
 /// The Deskbar clock's style (24-hour or not).
 struct Clock(bool);
 
+/// Preferences can reconnect while replies from the previous account are
+/// still in the window's queue.
+type Payload = Box<dyn std::any::Any + Send>;
+struct AccountReply(u64, Payload);
+
+fn account_proxy(login: u64) -> olo_kit::Proxy {
+    let proxy = olo_kit::proxy();
+    olo_kit::Proxy::new(move |reply| proxy.send(AccountReply(login, reply)))
+}
+
+fn account_messenger(cx: &Cx<Tg>, login: u64) -> olo_kit::Messenger<Payload> {
+    cx.messenger().map(move |reply| Box::new(AccountReply(login, reply)))
+}
+
 pub struct Tg {
+    login: u64,
     backend: Backend,
     store: store::Store,
     pics: pics::Pics,
@@ -88,6 +121,8 @@ pub struct Tg {
     view: list::View,
     found: list::Found,
     conv: Option<conv::Conv>,
+    /// A quote or search result whose page we still want.
+    pending_jump: Option<(ChatId, MsgId)>,
     /// The chat list beside the conversation: its width, or put away.
     side: SidePane,
     h24: bool,
@@ -97,7 +132,7 @@ pub struct Tg {
     note_chats: HashMap<NoteId, (ChatId, MsgId)>,
     /// A file panel or an alert up (one at a time).
     /// What a file panel that's open does with what it's given.
-    panel: Option<PanelDone>,
+    panel: Option<(olo_kit::WindowHandle<file_panel::PanelView>, PanelDone)>,
     alert: Option<LocalWindow<olo_kit::widgets::Alert>>,
     forward: Option<LocalWindow<Picker>>,
     contacts: Option<(LocalWindow<Picker>, Vec<Contact>)>,
@@ -301,6 +336,7 @@ impl Tg {
     }
 
     fn open_chat(&mut self, chat: ChatId, topic: Option<MsgId>, cx: &mut Cx<Self>) {
+        self.pending_jump = None;
         // A voice message being recorded is for the chat it was begun in.
         if self.voice.as_ref().is_some_and(|v| v.chat != chat || v.topic != topic) {
             self.voice_end(false, cx);
@@ -573,23 +609,55 @@ impl Tg {
         lines.push(m.summary());
         let keep = lines.len().saturating_sub(4);
         lines.drain(..keep);
-        let mut note = Note::new(if chat.kind.many() { chat.title.clone() } else { from.clone() })
-            .body(lines.join("\n"))
-            .accent(ACCENT)
-            .style(olo_protocol::NoteStyle::Message)
-            .kind(NoteKind::Important)
-            .action("default", "Show")
-            .reply(olo_kit::tr!("Reply to {}", chat.title));
-        if chat.kind.many() {
-            note = note.subtitle(from);
-        }
+        let note = chat_note(chat, from, lines);
         let shown = self.notes.show(*id, note);
         *id = Some(shown);
         self.note_chats.insert(shown, (m.chat, m.id));
     }
 
+    fn media_changed(&mut self, m: &Message) {
+        if self.pics.changed(m.chat, m.id, m.attachment) {
+            self.stop_media(m.chat, m.id);
+        }
+    }
+
+    fn stop_media(&mut self, chat: ChatId, id: MsgId) {
+        if self.player.as_ref().is_some_and(|p| (p.0, p.1) == (chat, id)) {
+            self.player = None;
+        }
+        if matches!(self.when_fetched, Some((Pic::File(c,i,_),_)) if (c,i)==(chat,id)) {
+            self.when_fetched = None;
+        }
+    }
+
     fn event(&mut self, e: Event, cx: &mut Cx<Self>) {
+        if let Event::Around { chat, id, .. } = &e {
+            // A newer choice may already have been on screen, so the
+            // backend won't have seen another request.
+            if self.pending_jump != Some((*chat, *id)) {
+                return;
+            }
+            self.pending_jump = None;
+        }
+        match &e {
+            Event::Edited(m) | Event::New(m) | Event::Sent { msg: m, .. } => self.media_changed(m),
+            Event::Messages { msgs, .. } | Event::Around { msgs, .. } => {
+                for m in msgs {
+                    self.media_changed(m);
+                }
+            }
+            Event::Deleted { chat, ids } => {
+                for (c, id) in self.pics.deleted(*chat, ids) {
+                    self.stop_media(c, id);
+                }
+            }
+            _ => {}
+        }
         match e {
+            Event::Status(Status::SignedOut) => {
+                self.leave_account(cx);
+                self.status = Status::SignedOut;
+            }
             Event::Status(s) => self.status = s,
             Event::Me(m) => self.me = Some(m),
             Event::Chats { chats, done, cached } => {
@@ -643,9 +711,11 @@ impl Tg {
                 self.store.sort();
             }
             Event::Folders(f) => self.store.folders = f,
+            Event::CachedMessages { chat, msgs } => self.store.fill(chat, msgs, None),
+            Event::HistoryEnded { chat, topic, older } => self.store.history_ended(chat, topic, older),
             Event::Messages { chat, topic, msgs, more, before } => self.store.page(chat, topic, msgs, more, before.is_none()),
             Event::Around { chat, id, msgs, more } => {
-                self.store.page(chat, None, msgs, more, false);
+                self.store.fill(chat, msgs, Some(more));
                 if let Some(c) = &mut self.conv
                     && c.chat == chat
                 {
@@ -653,10 +723,13 @@ impl Tg {
                 }
             }
             Event::New(m) => {
-                self.notify_new(&m);
-                self.store.message(m);
+                if !self.store.was_deleted(m.chat, m.id) {
+                    self.notify_new(&m);
+                    self.store.message(m);
+                }
             }
             Event::Sent { local, msg } => self.store.sent(local, Some(msg)),
+            Event::SendConfirmed { local } => self.store.confirmed(local),
             Event::SendFailed { local, why, .. } => {
                 self.store.sent(local, None);
                 self.banner.say(why, Duration::from_secs(8));
@@ -692,8 +765,8 @@ impl Tg {
                 self.store.topics.insert(chat, topics);
             }
             Event::Fetched { pic, path } => {
-                self.pics.fetched(pic.clone(), path.clone());
-                if let Some((want, play)) = self.when_fetched.clone()
+                if self.pics.fetched(pic.clone(), path.clone())
+                    && let Some((want, play)) = self.when_fetched.clone()
                     && want == pic
                 {
                     self.when_fetched = None;
@@ -705,17 +778,18 @@ impl Tg {
                 }
             }
             Event::Progress { pic: Some(pic), done, .. } => {
-                self.pics.progress.insert(pic, done);
+                if let Some(progress) = self.pics.progress.get_mut(&pic) {
+                    *progress = done;
+                }
             }
             Event::Progress { .. } => {}
             Event::FetchFailed { pic, why } => {
-                if matches!(pic, Pic::File(..)) {
+                if self.pics.fetch_failed(&pic) && matches!(pic, Pic::File(..)) {
                     self.banner.say(why, Duration::from_secs(8));
                 }
-                self.pics.fetch_failed(pic);
             }
             Event::Saved { to } => {
-                self.notes.show(None, Note::new("Saved").body(to.display().to_string()).accent(ACCENT));
+                self.notes.show(None, saved_note(&to));
             }
             Event::Results { query, chats, msgs } => self.found = list::Found { query, chats, msgs },
             Event::Contacts(list) => {
@@ -756,39 +830,94 @@ impl Tg {
         cx.invalidate();
     }
 
-    /// Talk to the account afresh (the old backend ends once dropped).
-    fn reconnect(&mut self, cx: &mut Cx<Self>) {
-        let proxy = olo_kit::proxy();
-        self.backend = Backend::start(move |e| proxy.send(e));
-        self.backend.send(Cmd::Chats);
+    fn leave_account(&mut self, cx: &mut Cx<Self>) {
+        self.login = self.login.wrapping_add(1);
+        self.draft_generation = self.draft_generation.wrapping_add(1);
+        if let Some((panel, _)) = self.panel.take() {
+            panel.close();
+        }
+        if let Some(w) = self.alert.take() {
+            w.close(cx);
+        }
+        if let Some(w) = self.forward.take() {
+            w.close(cx);
+        }
+        if let Some((w, _)) = self.contacts.take() {
+            w.close(cx);
+        }
+        if let Some((w, _)) = self.info.take() {
+            w.close(cx);
+        }
+        for (id, _) in self.note_chats.drain() {
+            self.notes.close(id);
+        }
+        self.chat_notes.clear();
+        self.voice_end(false, cx);
+        self.voice_to.clear();
+        self.voice_ended.clear();
+        self.player = None;
+        self.when_fetched = None;
+        self.sync = (0, 0, None);
+        self.pending_reactions.clear();
         self.store = store::Store::default();
         self.conv = None;
+        self.pending_jump = None;
         self.drafts.clear();
         self.thumbs.clear();
         self.kept.clear();
         self.me = None;
+        self.view = list::View::default();
+        self.found = list::Found::default();
+        self.list_rows.clear();
+        self.list_hover = None;
+        self.chosen.clear();
+        self.chosen_from = None;
+        self.banner.clear();
+        self.restored.chat = None;
+        self.searched.clear();
+        if let Some(timer) = self.searching.take() {
+            cx.cancel(timer);
+        }
+        self.search.update(cx, |s, cx| s.set_text("", cx));
+        self.field.update(cx, |f, cx| f.set_text("", cx));
+        self.set_title("Telegram".to_string(), cx);
+        let proxy = account_proxy(self.login);
+        self.pics = pics::Pics::new(proxy.clone());
+        self.stickers = stickers::Stickers::new(proxy);
+    }
+
+    fn reconnect(&mut self, cx: &mut Cx<Self>) {
+        self.leave_account(cx);
+        let proxy = account_proxy(self.login);
+        self.backend = Backend::start(move |e| proxy.send(e));
+        self.backend.send(Cmd::Chats);
         self.status = Status::Connecting;
-        self.pics = pics::Pics::new(olo_kit::proxy());
         cx.invalidate();
     }
 
     fn play(&mut self, pic: &Pic, path: &std::path::Path) {
-        let Pic::File(chat, id) = pic else { return };
+        let Pic::File(chat, id, _) = pic else { return };
         self.player = Some((*chat, *id, olo_preview::audio::Player::start(&olo_preview::input::Input::file(path))));
+    }
+
+    fn jump_to(&mut self, id: MsgId) {
+        let Some(c) = &mut self.conv else { return };
+        let chat = c.chat;
+        if self.store.threads.get(&(chat, None)).is_some_and(|t| t.msgs.contains_key(&id)) {
+            self.pending_jump = None;
+            c.jump = Some(id);
+        } else {
+            c.jump = None;
+            self.pending_jump = Some((chat, id));
+            self.backend.send(Cmd::Around { chat, id });
+        }
     }
 
     fn hit(&mut self, id: MsgId, hit: bubble::Hit, cx: &mut Cx<Self>) {
         let Some(c) = &mut self.conv else { return };
         let chat = c.chat;
         match hit {
-            bubble::Hit::Reply(r) => {
-                let have = self.store.threads.get(&(chat, None)).is_some_and(|t| t.msgs.contains_key(&r));
-                if have {
-                    c.jump = Some(r);
-                } else {
-                    self.backend.send(Cmd::Around { chat, id: r });
-                }
-            }
+            bubble::Hit::Reply(r) => self.jump_to(r),
             bubble::Hit::Reaction(e) => {
                 let topic = c.topic;
                 self.toggle_reaction(chat, topic, id, e);
@@ -828,7 +957,7 @@ impl Tg {
         let Some(m) = self.store.threads.get(&(chat, None)).and_then(|t| t.msgs.get(&id)).or_else(|| self.conv.as_ref().and_then(|c| self.store.threads.get(&(chat, c.topic))?.msgs.get(&id))) else {
             return;
         };
-        let pic = Pic::File(chat, id);
+        let pic = Pic::File(chat, id, m.attachment);
         let play = matches!(m.media, Some(Media::Voice { .. } | Media::Audio { .. }));
         match &m.media {
             Some(Media::Location { lat, lon, .. }) => return open_url(format!("https://www.openstreetmap.org/?mlat={lat}&mlon={lon}#map=16/{lat}/{lon}")),
@@ -918,7 +1047,7 @@ impl Tg {
                     FilePanel::save(dir, name),
                     move |tg, paths, _| {
                         if let Some(to) = paths.into_iter().next() {
-                            tg.backend.send(Cmd::SaveFile { chat, id, to });
+                            tg.backend.send(Cmd::SaveFile { chat, id, attachment: m.attachment, to });
                         }
                     },
                     cx,
@@ -937,7 +1066,7 @@ impl Tg {
             // An emoji from the picker, on its thread (it waits for the
             // person), back as `Picked::React`.
             "react-other" if m.can_react() => {
-                let to = cx.messenger();
+                let to = account_messenger(cx, self.login);
                 std::thread::spawn(move || {
                     if let Some(emoji) = olo_kit::pick_emoji() {
                         to.send(Box::new(Picked::React { chat, topic, id, emoji }));
@@ -1089,10 +1218,14 @@ impl Tg {
             w.close(cx);
         }
         let me = cx.view_ref();
+        let login = self.login;
         let cmds = std::cell::RefCell::new(cmds);
         self.alert = open_alert(cx, title, "warning", &message, &["Cancel", yes], move |choice, cx| {
             let (yes, cmds) = (*choice == Some(1), cmds.take());
             me.update(cx, move |tg, _| {
+                if tg.login != login {
+                    return;
+                }
                 tg.alert = None;
                 if yes {
                     for cmd in cmds {
@@ -1110,9 +1243,8 @@ impl Tg {
         if self.panel.is_some() {
             return;
         }
-        self.panel = Some(Box::new(done));
-        let me = cx.messenger();
-        file_panel::show(title, panel, move |a| {
+        let me = account_messenger(cx, self.login);
+        let window = file_panel::show(title, panel, move |a| {
             let paths = match a.result {
                 file_panel::PanelResult::Chosen(p) => vec![p],
                 file_panel::PanelResult::Several(ps) => ps,
@@ -1120,6 +1252,7 @@ impl Tg {
             };
             me.send(Box::new(Chosen(paths)));
         });
+        self.panel = Some((window, Box::new(done)));
     }
 
     fn draft(&self) -> Option<Draft> {
@@ -1180,7 +1313,7 @@ impl Tg {
         if let Some(w) = self.forward.take() {
             w.close(cx);
         }
-        self.forward = Picker::open(cx, Pick::Forward { from, ids });
+        self.forward = Picker::open(cx, self.login, Pick::Forward { from, ids });
         self.feed(cx);
     }
 
@@ -1190,7 +1323,7 @@ impl Tg {
             return;
         }
         self.backend.send(Cmd::Contacts);
-        self.contacts = Picker::open(cx, Pick::Contacts).map(|w| (w, Vec::new()));
+        self.contacts = Picker::open(cx, self.login, Pick::Contacts).map(|w| (w, Vec::new()));
         self.feed(cx);
     }
 
@@ -1199,7 +1332,7 @@ impl Tg {
             w.close(cx);
         }
         let title = self.store.chats.get(&chat).map_or_else(|| "Info".into(), |c| c.title.clone());
-        let main = cx.messenger();
+        let main = account_messenger(cx, self.login);
         let window = olo_kit::open_window_here(cx, WindowOptions::new(title, 300.0, 420.0).min_size(300.0, 360.0).child(), move |cx| {
             let focus = FocusHandle::new();
             focus.focus(cx);
@@ -1287,13 +1420,7 @@ impl Tg {
             list::Act::Open(id) => self.open_chat(id, None, cx),
             list::Act::OpenAt(chat, id) => {
                 self.open_chat(chat, None, cx);
-                if self.store.threads.get(&(chat, None)).is_some_and(|t| t.msgs.contains_key(&id)) {
-                    if let Some(c) = &mut self.conv {
-                        c.jump = Some(id);
-                    }
-                } else {
-                    self.backend.send(Cmd::Around { chat, id });
-                }
+                self.jump_to(id);
             }
             list::Act::Command(id, cmd) => self.chat_command(id, &cmd, cx),
         }
@@ -1536,6 +1663,11 @@ impl Tg {
     }
 
     fn told(&mut self, message: Box<dyn std::any::Any + Send>, cx: &mut Cx<Self>) {
+        let message = match message.downcast::<AccountReply>() {
+            Ok(reply) if reply.0 == self.login => reply.1,
+            Ok(_) => return,
+            Err(message) => message,
+        };
         let message = match message.downcast::<Event>() {
             Ok(e) => return self.event(*e, cx),
             Err(m) => m,
@@ -1567,7 +1699,7 @@ impl Tg {
         };
         let message = match message.downcast::<Chosen>() {
             Ok(chosen) => {
-                if let Some(done) = self.panel.take() {
+                if let Some((_, done)) = self.panel.take() {
                     done(self, chosen.0, cx);
                     cx.invalidate();
                 }
@@ -1867,22 +1999,15 @@ impl View for Tg {
                 if chat_shows && let (Some(text), Some(until)) = (self.banner.text().cloned(), self.banner.until()) {
                     self.wake_in(until.saturating_duration_since(Instant::now()), cx);
                     let b = Bounds { origin: point(right.origin.x + px(12.0), right.origin.y + px(conv::HEADER + 8.0)), size: size(right.size.width - px(24.0), px(30.0)) };
-                    let failure = c(p.failure).opacity(0.92);
+                    // Messages scroll behind the banner. Cover them so their
+                    // words cannot run through the notice.
+                    let failure = c(p.failure);
+                    let ink = c(olo_kit::palette::readable(p.ink_on(p.failure), p.failure, 4.5));
                     layer = layer.child(
                         canvas(move |g, _| {
                             let b = style::snap(g, b);
                             g.paint_quad(olo_kit::fill(b, failure).corner_radii(px(8.0)));
-                            style::label_fit(
-                                g,
-                                b.origin.x + px(12.0),
-                                b.center().y,
-                                Align::Left,
-                                text.clone(),
-                                style::PLAIN_SIZE,
-                                style::ui_font(FontWeight::NORMAL),
-                                white(),
-                                b.size.width - px(24.0),
-                            );
+                            style::label_fit(g, b.origin.x + px(12.0), b.center().y, Align::Left, text.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL), ink, b.size.width - px(24.0));
                             olo_kit::agent::record(g, olo_kit::agent::Node { role: "Alert", name: Some(text.clone().into()), bounds: b, ..Default::default() });
                         })
                         .absolute()
@@ -2018,6 +2143,163 @@ struct PickRow {
     pic: Option<std::sync::Arc<olo_kit::RenderImage>>,
 }
 
+#[cfg(test)]
+#[path = "../../../tools/dev/test_child.rs"]
+mod test_child;
+#[cfg(test)]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+#[cfg(test)]
+#[path = "../../../tools/dev/test_invocation.rs"]
+mod test_invocation;
+
+#[cfg(test)]
+#[path = "../../../tools/dev/test_language.rs"]
+mod test_language;
+
+#[test]
+fn telegram_banners_translate_actions_and_keep_the_chat_text_and_path() {
+    test_language::in_language("de", || {
+        let chat = Chat { title: "Open".into(), kind: ChatKind::Group, ..Chat::default() };
+        let note = chat_note(&chat, "O'Neil".into(), &["Saved".into(), "Friday".into()]);
+        assert_eq!(note.summary, "Open");
+        assert_eq!(note.body, "Saved\nFriday");
+        assert_eq!(note.reply.as_deref(), Some("Antwort an Open"));
+        assert_eq!(note.actions, [("default".to_owned(), "Zeigen".to_owned())]);
+        let saved = saved_note(std::path::Path::new("/Saved/O'Neil.txt"));
+        assert_eq!(saved.summary, "Gesichert");
+        assert_eq!(saved.body, "/Saved/O'Neil.txt");
+    });
+}
+
+#[test]
+fn a_late_jump_respects_the_last_chosen_message_and_chat() {
+    use olo_kit::lint;
+
+    let thread = std::thread::current();
+    let name = thread.name().unwrap();
+    let invocation = test_invocation::Invocation { marker: "OLO_TG_JUMP_TEST", test: name, args: &["--exact", name, "--nocapture"] };
+    if !invocation.is_child() {
+        let root = test_dir::new("olo-tg-jump-");
+        let dir = root.path();
+        let mut cmd = std::process::Command::new(std::env::current_exe().unwrap());
+        cmd.env_clear().current_dir(dir).env("HOME", dir).env("XDG_RUNTIME_DIR", dir).env("TMPDIR", dir);
+        cmd.env("DBUS_SESSION_BUS_ADDRESS", format!("unix:path={}/no-bus", dir.display())).env("OLO_TELEGRAM_DEMO", "1");
+        let mut child = invocation.prepare(&mut cmd).spawn().unwrap();
+        let status = test_child::wait(&mut child, Instant::now() + Duration::from_secs(30));
+        assert!(status.success() && dir.join("finished").is_file(), "{name} in the private folder: {status}");
+        return;
+    }
+    assert_eq!(std::env::var("OLO_TELEGRAM_DEMO").as_deref(), Ok("1"));
+    let _lint = lint::Lint::new();
+    let backend = Backend::start(drop);
+    let check = |expected: MsgId, choose: fn(&mut Tg, &mut Cx<Tg>)| {
+        let backend = backend.clone();
+        let window = olo_kit::open_window(WindowOptions::new("Telegram", 800.0, 380.0), move |cx| Tg::new(backend, Saved::default(), cx));
+        lint::drawn(&window, move |cx| {
+            cx.update_main_view(|tg: &mut Tg, cx| {
+                let row = |id| Message { chat: 7, id, text: format!("Message {id}"), ..Message::default() };
+                tg.store.put_chat(Chat { id: 7, title: "Alex".into(), ..Chat::default() });
+                tg.store.page(7, None, (101..=130).map(row).collect(), false, true);
+                tg.list_act(list::Act::OpenAt(7, 10), cx);
+                choose(tg, cx);
+                tg.event(Event::Around { chat: 7, id: 10, msgs: vec![row(10)], more: false }, cx);
+            })
+            .unwrap();
+        });
+        lint::until_drawn(&window, "the chat to finish scrolling", |tg, _| tg.conv.as_ref().is_some_and(|c| c.jump.is_none()));
+        let visible = lint::drawn(&window, |cx| olo_kit::agent::tree(cx).nodes.into_iter().filter(|n| n.role == "ListItem").filter_map(|n| n.name).collect::<Vec<_>>());
+        window.close();
+        let wanted = format!("Message {expected}");
+        assert!(visible.iter().any(|text| text == &wanted), "expected {wanted}, saw {visible:?}");
+    };
+    check(10, |_, _| {});
+    check(115, |tg, cx| tg.hit(130, bubble::Hit::Reply(115), cx));
+    check(116, |tg, cx| tg.list_act(list::Act::OpenAt(7, 116), cx));
+    check(130, |tg, cx| {
+        tg.list_act(list::Act::Open(8), cx);
+        tg.list_act(list::Act::Open(7), cx);
+    });
+    std::fs::write("finished", []).unwrap();
+}
+
+#[test]
+fn contact_names_line_up_with_initials_and_centre_beside_photos() {
+    use olo_kit::lint;
+    let _lint = lint::Lint::new();
+    let window = olo_kit::open_window(WindowOptions::new("Contacts", 360.0, 520.0), |cx: &mut Cx<Picker>| {
+        let tile = image::RgbaImage::from_pixel(68, 68, image::Rgba([30, 80, 155, 255]));
+        let photo = std::sync::Arc::new(olo_kit::RenderImage::new([image::Frame::new(tile)]));
+        let row = |id, name: &str, detail: &str, pic| PickRow { id, name: name.into(), detail: detail.into(), also: None, pic };
+        Picker {
+            main: cx.messenger().map(|_| ()),
+            pick: Pick::Contacts,
+            search: search_field(cx, "Search contacts"),
+            scroll: ScrollHandle::new(),
+            hover: None,
+            all: vec![row(1, "Ada Ito", "", None), row(2, "Sam", "", None), row(3, "Ben Ito", "", Some(photo)), row(4, "Mira Okafor", "online", None)],
+            loading: false,
+            shown: Vec::new(),
+            focus: FocusHandle::new(),
+        }
+    });
+    for scale in [1.0, 1.25, 1.5, 1.75, 2.0] {
+        lint::drawn(&window, move |cx| cx.set_headless_scale(scale));
+        lint::settle(&window);
+        let (lines, nodes) = lint::drawn(&window, |cx| (olo_kit::review::drawn_lines(cx), olo_kit::agent::tree(cx).nodes));
+        let line = |s: &str| lines.iter().find(|(label, ..)| label == s).unwrap_or_else(|| panic!("Missing {s} at {scale}×: {lines:?}"));
+        for (name, initials) in [("Ada Ito", "AI"), ("Sam", "S")] {
+            assert_eq!(line(name).1, line(initials).1, "{name} at {scale}×");
+        }
+        let centre = |name: &str| {
+            let row = nodes.iter().find(|n| n.role == "ListItem" && n.name.as_deref() == Some(name)).unwrap();
+            row.y + row.height / 2.0
+        };
+        let middle = |text: &str| line(text).1 - line(text).2 * style::CAP_HEIGHT / 2.0;
+        assert!(!lines.iter().any(|(text, ..)| text == "BI"), "the photo should replace the initials");
+        assert!((middle("Ben Ito") - centre("Ben Ito")).abs() * scale <= 1.01, "photo at {scale}×");
+        let both = (middle("Mira Okafor") + middle("online")) / 2.0;
+        assert!((both - centre("Mira Okafor")).abs() * scale <= 1.01, "two lines at {scale}×");
+    }
+    window.close();
+}
+
+#[test]
+fn scrolling_contacts_moves_the_highlight_to_the_row_under_the_pointer() {
+    use olo_kit::lint;
+
+    let _lint = lint::Lint::new();
+    let window = olo_kit::open_window(WindowOptions::new("Contacts", 360.0, 380.0), |cx: &mut Cx<Picker>| Picker {
+        main: cx.messenger().map(|_| ()),
+        pick: Pick::Contacts,
+        search: search_field(cx, "Search contacts"),
+        scroll: ScrollHandle::new(),
+        hover: None,
+        all: (0..20).map(|id| PickRow { id, name: format!("Contact {id}"), detail: String::new(), also: None, pic: None }).collect(),
+        loading: false,
+        shown: Vec::new(),
+        focus: FocusHandle::new(),
+    });
+    let row = |name: &'static str| lint::drawn(&window, move |cx| olo_kit::agent::tree(cx).nodes.into_iter().find(|n| n.role == "ListItem" && n.name.as_deref() == Some(name)).unwrap());
+    let before = row("Contact 2");
+    let at = point(px(before.x + before.width / 2.0), px(before.y + before.height / 2.0));
+    let highlighted = || {
+        lint::drawn(&window, move |cx| {
+            olo_kit::review::drawn_fills(cx).iter().any(|fill| {
+                let r = fill.rect;
+                (r.min.y - before.y).abs() <= 1. && (r.max.y - before.y - before.height).abs() <= 1. && r.width() >= before.width - 1.
+            })
+        })
+    };
+    lint::drawn(&window, move |cx| cx.headless_move(at, None, Default::default())).recv_timeout(Duration::from_secs(10)).unwrap();
+    assert!(highlighted());
+    lint::drawn(&window, move |cx| cx.headless_wheel(at, point(px(0.), px(before.height)))).recv_timeout(Duration::from_secs(10)).unwrap();
+    lint::settle(&window);
+    assert!((row("Contact 3").y - before.y).abs() <= 1.);
+    assert!(highlighted(), "the next contact is under the pointer but its row is dark");
+    window.close();
+}
+
 /// The Forward To and Contacts windows: a search and a list to pick
 /// from. A window of the main one's, on its looper: told the rows as
 /// they change (`Tg::feed`), telling it what's picked.
@@ -2036,14 +2318,14 @@ struct Picker {
 }
 
 impl Picker {
-    fn open(cx: &mut Cx<Tg>, pick: Pick) -> Option<LocalWindow<Picker>> {
+    fn open(cx: &mut Cx<Tg>, login: u64, pick: Pick) -> Option<LocalWindow<Picker>> {
         let forward = matches!(pick, Pick::Forward { .. });
         let (title, w, h) = if forward { ("Forward To", 360.0, 480.0) } else { ("Contacts", 360.0, 520.0) };
         let mut options = WindowOptions::new(title, w, h).min_size(300.0, 320.0);
         if forward {
             options = options.dialog();
         }
-        let main = cx.messenger();
+        let main = account_messenger(cx, login);
         olo_kit::open_window_here(cx, options, move |cx| {
             let search = search_field(cx, if forward { "Search chats" } else { "Search contacts" });
             cx.subscribe(&search, |p: &mut Picker, e: &SearchEvent, cx| {
@@ -2101,6 +2383,8 @@ impl View for Picker {
         let rows = canvas(move |g, b| {
             let p = theme::palette();
             let ink = c(p.list_item_text);
+            // The detail stays readable when the pointer lights its row.
+            let detail = style::secondary_on(&p, olo_kit::palette::mix(p.panel_background, p.list_item_text, 0.06));
             let dark = p.mode == olo_kit::palette::ThemeMode::Dark;
             let visible = g.content_mask().bounds;
             for (i, row) in shown.iter().enumerate() {
@@ -2116,14 +2400,17 @@ impl View for Picker {
                 }
                 let d = if forward { 30.0 } else { 34.0 };
                 let at = Bounds { origin: point(r.origin.x + px(if forward { 22.0 } else { 24.0 } - d / 2.0), r.center().y - px(d / 2.0)), size: size(px(d), px(d)) };
-                bubble::avatar(g, at, row.id, &row.name, row.pic.as_ref(), dark);
+                let baseline = olo_kit::person::picture_on_line(g, at, row.id, &row.name, row.pic.as_ref(), dark);
                 let x = at.right() + px(10.0);
                 let room = r.right() - x - px(m::SPACING);
-                if forward {
-                    style::label_fit(g, x, r.center().y, Align::Left, row.name.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL), ink, room);
-                } else {
-                    style::label_fit(g, x, r.center().y - px(7.5), Align::Left, row.name.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::BOLD), ink, room);
-                    style::label_fit(g, x, r.center().y + px(7.5), Align::Left, row.detail.clone(), style::DETAIL_SIZE, style::ui_font(FontWeight::NORMAL), style::disabled_text(&p), room);
+                let weight = if forward { FontWeight::NORMAL } else { FontWeight::BOLD };
+                let two_lines = !forward && !row.detail.is_empty();
+                let baseline = if two_lines { style::baseline_at(g, r.center().y - px(7.5), style::PLAIN_SIZE) } else { baseline };
+                style::label_on_baseline_fit(g, x, baseline, Align::Left, row.name.clone(), style::PLAIN_SIZE, style::ui_font(weight), ink, room);
+                if two_lines {
+                    // The initials sit halfway between the two lines.
+                    olo_kit::review::own_grid(g, at);
+                    style::label_fit(g, x, r.center().y + px(7.5), Align::Left, row.detail.clone(), style::DETAIL_SIZE, style::ui_font(FontWeight::NORMAL), detail, room);
                 }
                 olo_kit::agent::record(g, olo_kit::agent::Node { role: "ListItem", name: Some(row.name.clone().into()), bounds: r, enabled: true, clickable: true, ..Default::default() });
             }
@@ -2136,6 +2423,18 @@ impl View for Picker {
             .h(px(total as f32 * row_h))
             .child(rows)
             .moves_matter_at_edges()
+            .on_scroll_of(
+                &self.scroll,
+                cx.listener(|p: &mut Picker, _: &olo_kit::Point<Pixels>, cx| {
+                    if p.hover.is_some() {
+                        let row = p.row_at(f32::from(cx.mouse_position().y - cx.listener_bounds().origin.y));
+                        if p.hover != row {
+                            p.hover = row;
+                            cx.invalidate();
+                        }
+                    }
+                }),
+            )
             .on_mouse_move(cx.listener(|p: &mut Picker, e: &MouseMoveEvent, cx| {
                 let local_y = f32::from(e.position.y - cx.listener_bounds().origin.y);
                 let i = p.row_at(local_y);
@@ -2207,7 +2506,7 @@ impl View for Info {
             let t = style::label_fit(g, b.center().x, at.bottom() + px(20.0), Align::Center, title.clone(), 16.0, style::ui_font(FontWeight::BOLD), ink, width);
             olo_kit::agent::record(g, olo_kit::agent::Node::label(title.clone(), t));
             if !sub.is_empty() {
-                let s = style::label_fit(g, b.center().x, at.bottom() + px(40.0), Align::Center, sub.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL), style::disabled_text(&p), width);
+                let s = style::label_fit(g, b.center().x, at.bottom() + px(40.0), Align::Center, sub.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL), style::secondary_text(&p), width);
                 olo_kit::agent::record(g, olo_kit::agent::Node::label(sub.clone(), s));
             }
         })
@@ -2252,9 +2551,9 @@ impl View for Info {
 
 /// What a chat keeps beside the list: less, they show one at a time.
 const CHAT_LEAST: f32 = 320.0;
-/// The window's least: a third of the smallest screen, either way
-/// (CLAUDE.md, "Every tiling layout").
-const MIN_WIDTH: f32 = 400.0;
+/// A vertical third on a 2208-pixel screen at 2× leaves 363 points
+/// for the list or conversation and the window's 10-point frame.
+const MIN_WIDTH: f32 = 352.0;
 const MIN_HEIGHT: f32 = 220.0;
 
 fn main() {
@@ -2266,7 +2565,7 @@ fn main() {
     olo_kit::run(APP_ID, |app| {
         let proxy = olo_kit::proxy();
         instance::listen(APP_ID, proxy.clone());
-        let events = proxy.clone();
+        let events = account_proxy(0);
         let backend = Backend::start(move |e| events.send(e));
         backend.send(Cmd::Chats);
         let clock = proxy.clone();
@@ -2316,11 +2615,13 @@ impl Tg {
             TextFieldEvent::Changed => tg.typed(cx),
             TextFieldEvent::Typed(_) => {}
         });
+        let account = account_proxy(0);
         Tg {
+            login: 0,
             backend,
             store: store::Store::default(),
-            pics: pics::Pics::new(proxy.clone()),
-            stickers: stickers::Stickers::new(proxy.clone()),
+            pics: pics::Pics::new(account.clone()),
+            stickers: stickers::Stickers::new(account),
             status: Status::Connecting,
             sync: (0, 0, None),
             pending_reactions: HashMap::new(),
@@ -2330,6 +2631,7 @@ impl Tg {
             view: list::View { folder: restored.folder, ..list::View::default() },
             found: list::Found::default(),
             conv: None,
+            pending_jump: None,
             side: SidePane::new(list::WIDTH, list::MIN_WIDTH).restored(restored.list_width, restored.list_hidden),
             h24: false,
             notes: Notifier::new(proxy, "Telegram", "olo-telegram"),

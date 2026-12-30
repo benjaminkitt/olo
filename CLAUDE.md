@@ -188,12 +188,12 @@ are universal and non-negotiable:
   --no-scale` (this machine's two kinds of core made scaled counts
   double at random). See "Fast and light" in HACKING.md.
 - **Never block the UI.** Anything that can take more than a frame runs on a
-  worker thread, shows live progress, streams results and can be cancelled.
+  worker thread, shows live progress, streams results and can be canceled.
   See "The responsiveness rule" in HACKING.md.
 - **Pixel-perfect in light, dark and night modes at 1×, 1.5× and 2×.**
   Every time you check visuals, check all three scales
   (`tsession scale NAME 1`, `1.5`, `2`), not only 2×: it must look
-  perfect in every one. Colours from the palette, spacing from `metrics`,
+  perfect in every one. Colors from the palette, spacing from `metrics`,
   text via `style`. Change the scale while the app runs, since that finds
   caches made for another scale. Where drawing depends on the scale
   (icons, cached sizes, app_server's decorator), look at 1.25× and 1.75×
@@ -249,23 +249,23 @@ are universal and non-negotiable:
 - **Design checks before review.**
   Check every UI change before handing it to the lead.
 
-  - *Colour role purity:* Never reuse an identity colour (provider,
+  - *Color role purity:* Never reuse an identity color (provider,
     series, group) for unrelated semantic roles (status rings, quota
     bars, warnings). Neutral meters/progress bars use neutral slate
     (`#5E6E84` light / `#8C9DB3` dark); warning fills use true amber
     (`#E3A008`) paired with warning/error ink on the figure itself (never
-    bar colour alone); in-progress status text uses primary/secondary
+    bar color alone); in-progress status text uses primary/secondary
     ink (never green, which belongs to health dots); in-progress marks
     use a neutral ¾-arc spinner + left-anchored diagonal barber-pole bar
     (never a hollow "off" circle or full-width floating quota-bar block);
     small 14–16 pt list icons use neutral slate light/dark variants so
-    multi-colour icons never collide with status or provider colours.
+    multi-color icons never collide with status or provider colors.
   - *Stable section order, problems first inside, stated once:* Keep
     named sections in fixed canonical order (never swap whole sections
     when one item breaks); float problem rows to the top *within* their
     section (or in a flat list) so broken items surface immediately.
     State each error once on its row (`Name · Status` in error red,
-    secondary grey reason below, inline action button on the row); use
+    secondary gray reason below, inline action button on the row); use
     BeOS alert construction (32 pt `stop`/`warning` icon, bold title,
     clear consequence, right-aligned action buttons, neutral lifted dark
     panel fill with 1 pt accent border, never khaki or pink web strips)
@@ -289,7 +289,7 @@ are universal and non-negotiable:
     inside-well band culled by logical-point stride (`x_labels(…)`),
     auto-switch to a clean sparkline when plot height is too short, avoid
     muddy opaque fills, and put live counts right-aligned on the table
-    heading instead of decorative swatch sections. Centre empty states at
+    heading instead of decorative swatch sections. Center empty states at
     ~⅓ well height with a 48 pt icon, bold title, concise guidance,
     default primary footer button, and disabled inapplicable actions.
   - *Consistent footers & width-driven tiling:* Use the same button order
@@ -308,6 +308,11 @@ are universal and non-negotiable:
 - **Writing in Olo.** Apply the [humanizer skill](.claude/skills/humanizer/SKILL.md)
   in embedded mode. The lead checks the wording, prompts and translations
   as part of reviewing the change.
+  - Use American English spelling throughout Olo, including “Color”
+    in the interface. Translate the graphical interface. Keep commands,
+    options, help, command-line output and diagnostics in English in
+    every language. Preserve existing command names, file formats,
+    quotations, filenames and other user data.
   - The rule covers UI copy such as alerts and empty states, and every
     word catalog. It also covers code and doc comments, commit messages,
     pull request and issue comments, and item files. It applies to the
@@ -408,7 +413,7 @@ are universal and non-negotiable:
   formats, talk protocols and do the work in Rust, in process (any
   Rust/cargo crate is fine), so the whole desktop is one cohesive,
   consistent experience.
-- **Build on the shared kit.** If an app needs a widget or behaviour another
+- **Build on the shared kit.** If an app needs a widget or behavior another
   app could use, add it to `crates/kit` and document it in HACKING.md.
 - **GPUI is gone, for good.** Olo's kits (`crates/interface`,
   `crates/kit`) are its own. Never add GPUI back, as a dependency or as
@@ -453,7 +458,7 @@ are universal and non-negotiable:
   without the fix: it drives what the code is for (a window, a command,
   a protocol, a file on disk, an API others call) and checks what comes
   out. It is not written for a private helper's arguments, a pure
-  function only the code under test calls, a mock's own behaviour, a
+  function only the code under test calls, a mock's own behavior, a
   log line's wording, or a second test of what another already proves.
   A change that needs a seam to be testable gets the seam at a
   boundary that means something (a protocol, a file system, a clock),

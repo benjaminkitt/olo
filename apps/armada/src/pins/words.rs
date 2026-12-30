@@ -273,16 +273,32 @@ mod tests {
                 tabs += 1;
             }
         };
+        let opened_guide = || {
+            let until = std::time::Instant::now() + WAIT;
+            while !opened.exists() {
+                assert!(std::time::Instant::now() < until, "the browser never received the link");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            assert_eq!(std::fs::read_to_string(&opened).unwrap(), "https://example.org/guide");
+            std::fs::remove_file(&opened).unwrap();
+        };
         tab_to("the guide");
         ask(&window, |_, cx| cx.headless_key("enter")).recv_timeout(WAIT).expect("the display thread takes the key");
-        let until = std::time::Instant::now() + WAIT;
-        while !opened.exists() {
-            assert!(std::time::Instant::now() < until, "Return opened nothing");
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        assert_eq!(std::fs::read_to_string(&opened).unwrap(), "https://example.org/guide");
+        opened_guide();
 
-        tab_to("http://mirror.example.org/");
+        let mirror = "http://mirror.example.org/";
+        tab_to(mirror);
+        let guide = named(&nodes, "Link", "the guide")[0];
+        let click = |x| {
+            let at = point(px(x), px(guide.y + guide.height / 2.));
+            ask(&window, move |_, cx| cx.headless_click(at)).recv_timeout(WAIT).expect("the display took the press");
+            olo_kit::lint::settle(&window);
+            assert!(named(&olo_kit::lint::nodes(&window), "Link", mirror)[0].focused, "the click took the keyboard from the mirror");
+        };
+        click(guide.x - 10.); // Inside the word “Read”.
+        assert!(!opened.exists());
+        click(guide.x + guide.width / 2.);
+        opened_guide();
         ask(&window, |_, cx| cx.headless_key("enter")).recv_timeout(WAIT).expect("the display thread takes the key");
         let alert = |nodes: &Vec<UiNode>| nodes.iter().any(|n| n.name.as_deref() == Some("The link couldn’t be opened."));
         let until = std::time::Instant::now() + WAIT;

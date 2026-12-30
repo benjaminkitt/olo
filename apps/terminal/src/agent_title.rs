@@ -73,7 +73,7 @@ fn tool() -> Value {
 /// is in, where that is its own).
 fn find_tab(asker: &Asker, cwd: Option<&Path>) -> Option<TabInfo> {
     let snapshot = agent_context::read_all()?;
-    agent_context::tab_of(&snapshot, &asker.lineage, cwd.or(asker.own.as_deref()), asker.agent).cloned()
+    agent_context::tab_of(&snapshot, asker, cwd.or(asker.own.as_deref())).cloned()
 }
 
 /// Set the title of the tab of the agent that asks (`cwd`: the folder it
@@ -85,7 +85,7 @@ pub fn set_for(asker: &Asker, title: &str, cwd: Option<&Path>) -> Result<String,
     if asker.shared && cwd.is_none() {
         return Err("Say which folder you are working in (cwd): this agent's requests come through a server all its sessions share, so only the folder says which tab is yours.".into());
     }
-    let tab = find_tab(asker, cwd).ok_or("This session isn't in an Olo Terminal tab (or Terminal's setting for it is off).")?;
+    let tab = find_tab(asker, cwd).ok_or("Terminal couldn’t identify a single tab for this session. Check the folder and the tab title setting.")?;
     hand_over(&tab, title)?;
     Ok(if title.is_empty() { "The tab's title is its own again.".into() } else { format!("The tab is titled \u{201c}{title}\u{201d}.") })
 }
@@ -513,67 +513,71 @@ mod tests {
         }
     }
 
-    /// The server's loop on pipes, `script` writing to its input and its
-    /// upgrade signal: the replies, and how many had been written when it
-    /// became the new version (each time).
-    fn run(script: impl FnOnce(&mut std::fs::File, &mut std::fs::File) + Send + 'static) -> (Vec<Value>, Vec<usize>) {
+    #[derive(Debug, PartialEq)]
+    enum Event {
+        Replied,
+        Upgraded,
+    }
+
+    /// The client waits for the server to flush a reply or hand off to the new version.
+    fn run(script: impl FnOnce(&mut std::fs::File, &mut std::fs::File, &dyn Fn(Event)) + Send + 'static) -> Vec<Value> {
         use std::os::fd::AsRawFd as _;
         let ((input, mut feed), (signal, mut poke)) = (pipe(), pipe());
-        let writer = std::thread::spawn(move || script(&mut feed, &mut poke));
-        let mut out: Vec<u8> = Vec::new();
-        let replies = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let (send, events) = std::sync::mpsc::channel();
+        let writer = std::thread::spawn(move || {
+            script(&mut feed, &mut poke, &|event| {
+                assert_eq!(events.recv_timeout(std::time::Duration::from_secs(60)), Ok(event));
+            });
+        });
         let mut set = |_: &str, _: Option<&Path>| -> Result<String, String> { Ok("done".into()) };
-        let counted = std::rc::Rc::new(std::cell::Cell::new(0usize));
-        struct Counting<'a>(&'a mut Vec<u8>, std::rc::Rc<std::cell::Cell<usize>>);
-        impl Write for Counting<'_> {
+        struct Replies(Vec<u8>, std::sync::mpsc::Sender<Event>);
+        impl Write for Replies {
             fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
-                self.1.set(self.1.get() + b.iter().filter(|&&c| c == b'\n').count());
                 self.0.write(b)
             }
             fn flush(&mut self) -> std::io::Result<()> {
+                let _ = self.1.send(Event::Replied);
                 Ok(())
             }
         }
-        let execs = replies.clone();
-        let seen = counted.clone();
-        let _ = serve_on(input.as_raw_fd(), Some(signal.as_raw_fd()), &mut Counting(&mut out, counted), &mut set, &mut || execs.borrow_mut().push(seen.get()), &mut "");
+        let mut out = Replies(Vec::new(), send.clone());
+        let mut upgrades = 0;
+        let mut upgrade = || {
+            upgrades += 1;
+            let _ = send.send(Event::Upgraded);
+        };
+        let _ = serve_on(input.as_raw_fd(), Some(signal.as_raw_fd()), &mut out, &mut set, &mut upgrade, &mut "");
         writer.join().unwrap();
-        let got = String::from_utf8(out).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
-        (got, replies.take())
-    }
-
-    fn sleep() {
-        std::thread::sleep(std::time::Duration::from_millis(60));
+        assert_eq!(upgrades, 1);
+        String::from_utf8(out.0).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect()
     }
 
     #[test]
     fn an_upgrade_waits_for_a_message_half_read() {
-        let (replies, execs) = run(|feed, poke| {
+        let replies = run(|feed, poke, expect| {
             // The first message whole and half the second, and the upgrade.
             feed.write_all(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}\n{\"jsonrpc\":\"2.0\",\"id\":2,").unwrap();
+            expect(Event::Replied);
             poke.write_all(&[1]).unwrap();
-            sleep();
             feed.write_all(b"\"method\":\"tools/list\"}\n").unwrap();
-            sleep();
+            expect(Event::Replied);
+            expect(Event::Upgraded);
             feed.write_all(b"{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"ping\"}").unwrap();
         });
         assert_eq!(replies.iter().map(|r| r["id"].clone()).collect::<Vec<_>>(), [json!(1), json!(2), json!(3)]);
         assert_eq!(replies[1]["result"]["tools"][0]["name"], TOOL);
-        // Not with the second half-read: once it was answered.
-        assert_eq!(execs, [2]);
     }
 
     #[test]
     fn an_upgrade_while_waiting_goes_at_once() {
-        let (replies, execs) = run(|feed, poke| {
+        let replies = run(|feed, poke, expect| {
             feed.write_all(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n").unwrap();
-            sleep();
+            expect(Event::Replied);
             poke.write_all(&[1]).unwrap();
-            sleep();
+            expect(Event::Upgraded);
             feed.write_all(b"{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"}\n").unwrap();
         });
         assert_eq!(replies.len(), 2);
-        assert_eq!(execs, [1]);
     }
 
     #[test]

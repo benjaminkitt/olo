@@ -213,12 +213,35 @@ impl ArmadaEngine {
         if ag.lineage.started_with.as_ref().is_some_and(|start| start.codex_default_keys == Some(false) || start.entry_changed) {
             return Err("Armada couldn't verify the default Codex keys at startup or the entry changed. Answer in the agent's terminal.");
         }
-        let home = self.store_of(&ag.manifest).codex;
-        let account = crate::harness::CodexAccount::of(&home);
-        if matches!(account, crate::harness::CodexAccount::Unreadable(_)) {
-            return Err("Armada can't read Codex's settings. Answer in the agent's terminal, or fix the settings and restart the agent.");
+        self.current_codex_keys(ag)
+    }
+
+    pub(super) fn current_codex_keys(&self, ag: &StoredAgent) -> Result<(), &'static str> {
+        use crate::folder_brings::{By, Held};
+        use crate::harness::CodexAccount;
+        use std::path::Path;
+
+        const UNREADABLE: &str = "Armada can't read Codex's settings. Answer in the agent's terminal, or fix the settings and restart the agent.";
+        let m = &ag.manifest;
+        let home = self.store_of(m).codex;
+        let cwd = if m.cwd.is_empty() { self.home_dir.as_path() } else { Path::new(&m.cwd) };
+        // Use the run's relative name only when it still names the selected
+        // account. Adding the folder to that name can exceed PATH_MAX.
+        let given = m.env.get("CODEX_HOME").map(Path::new).filter(|given| given.is_relative() && cwd.join(given) == home);
+        let own = if given.is_some() || m.cwd.is_empty() { Some(Held::open(cwd).map_err(|_| UNREADABLE)?) } else { None };
+        let name = given.unwrap_or(&home);
+        let account = match &own {
+            Some(own) => CodexAccount::in_start(own, By::Run, name),
+            None => CodexAccount::of(name),
+        };
+        if matches!(account, CodexAccount::Unreadable(_)) {
+            return Err(UNREADABLE);
         }
-        if !crate::harness::codex_has_default_picker_keys(&ag.manifest, &home, Some(&account)) {
+        let default = match &own {
+            Some(own) => crate::harness::codex_picker_keys_in_start(m, name, &account, own),
+            None => crate::harness::codex_has_default_picker_keys(m, name, Some(&account)),
+        };
+        if !default {
             return Err("Armada can't verify the default Codex keys for this run. Answer in the agent's terminal.");
         }
         Ok(())

@@ -1,10 +1,24 @@
 use glow::HasContext as _;
+use std::{cell::RefCell, collections::HashSet, sync::mpsc};
 use wasm_bindgen::JsCast;
 
 pub struct PlatformContext {
     #[allow(unused)]
     webgl2: web_sys::WebGl2RenderingContext,
     glow: glow::Context,
+    retire: mpsc::Sender<glow::Fence>,
+    retired: mpsc::Receiver<glow::Fence>,
+    live: RefCell<HashSet<glow::Fence>>,
+}
+
+impl Drop for PlatformContext {
+    fn drop(&mut self) {
+        // The canvas can outlive this glow instance. Delete both the
+        // pending keys and any still held by a surviving SyncPoint.
+        for fence in self.live.get_mut().drain() {
+            unsafe { self.glow.delete_sync(fence) };
+        }
+    }
 }
 
 pub struct PlatformSurface {
@@ -47,6 +61,14 @@ impl super::Surface {
 }
 
 impl PlatformContext {
+    pub(super) fn fence(&self, raw: glow::Fence) -> super::Fence {
+        self.live.borrow_mut().insert(raw);
+        super::Fence {
+            raw,
+            retire: self.retire.clone(),
+        }
+    }
+
     pub(super) fn present(&self, frame: PlatformFrame) {
         unsafe {
             super::present_blit(&self.glow, frame.framebuf, frame.extent);
@@ -94,8 +116,15 @@ impl super::Context {
             driver_info: glow.get_parameter_string(glow::VERSION),
         };
 
+        let (retire, retired) = mpsc::channel();
         Ok(super::Context {
-            platform: PlatformContext { webgl2, glow },
+            platform: PlatformContext {
+                webgl2,
+                glow,
+                retire,
+                retired,
+                live: RefCell::default(),
+            },
             capabilities,
             toggles: super::Toggles::default(),
             limits,
@@ -150,9 +179,12 @@ impl super::Context {
         surface.platform.extent = config.size;
     }
 
-    /// Obtain a lock to the EGL context and get handle to the [`glow::Context`] that can be used to
-    /// do rendering.
+    /// Return the WebGL context after releasing the last frame's retired fences.
     pub(super) fn lock(&self) -> &glow::Context {
+        for fence in self.platform.retired.try_iter() {
+            self.platform.live.borrow_mut().remove(&fence);
+            unsafe { self.platform.glow.delete_sync(fence) };
+        }
         &self.platform.glow
     }
 }

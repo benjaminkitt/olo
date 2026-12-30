@@ -3,7 +3,10 @@
 //! session's watcher (notify.rs, by inotify on the folder), and listed
 //! for a terminal or an agent (`olo-doctor --crashes [--json]`).
 
-use std::path::{Path, PathBuf};
+use std::{
+    os::{fd::AsRawFd as _, unix::fs::OpenOptionsExt as _},
+    path::{Path, PathBuf},
+};
 
 use serde::Serialize;
 
@@ -35,12 +38,19 @@ fn number(v: &serde_json::Value, key: &str) -> u64 {
     v.get(key).and_then(|x| x.as_u64()).unwrap_or_default()
 }
 
-fn read(path: &Path) -> Option<Crash> {
+fn read(path: &Path, entry: &Path) -> Option<Crash> {
     let file = path.file_name()?.to_string_lossy().into_owned();
     if file.starts_with('.') || !file.ends_with(".json") {
         return None;
     }
-    let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()?;
+    // Pin the entry before testing its kind. Opening a pipe for data
+    // here could leave Doctor waiting for a writer.
+    let pinned = std::fs::File::options().read(true).custom_flags(libc::O_PATH | libc::O_NOFOLLOW).open(entry).ok()?;
+    if !pinned.metadata().ok()?.is_file() {
+        return None;
+    }
+    let input = std::fs::File::open(format!("/proc/self/fd/{}", pinned.as_raw_fd())).ok()?;
+    let v: serde_json::Value = serde_json::from_reader(std::io::BufReader::new(input)).ok()?;
     let kind = text(&v, "kind");
     let what = match (kind.as_str(), number(&v, "sent_by")) {
         ("signal", 0) => format!("{} at {}", text(&v, "signal"), text(&v, "address")),
@@ -64,7 +74,9 @@ fn read(path: &Path) -> Option<Crash> {
 
 /// The reports in `dir`, newest first.
 pub fn list_in(dir: &Path) -> Vec<Crash> {
-    let mut all: Vec<Crash> = std::fs::read_dir(dir).map(|r| r.flatten().filter_map(|e| read(&e.path())).collect()).unwrap_or_default();
+    let Some(folder) = olo_crash::open_report_dir(dir) else { return Vec::new() };
+    let entries = std::fs::read_dir(format!("/proc/self/fd/{}", folder.as_raw_fd()));
+    let mut all: Vec<Crash> = entries.into_iter().flatten().flatten().filter_map(|e| read(&dir.join(e.file_name()), &e.path())).collect();
     all.sort_by(|a, b| b.at_ms.cmp(&a.at_ms));
     all
 }
@@ -75,10 +87,14 @@ pub fn list() -> Vec<Crash> {
 
 /// What a person calls the program.
 pub fn name(program: &str) -> String {
+    known_name(program).map_or_else(|| program.to_owned(), str::to_owned)
+}
+
+fn known_name(program: &str) -> Option<&'static str> {
     if let Some((_, name, _)) = olo_xdg::apps::OUR_APPS.iter().find(|(p, _, _)| *p == program) {
-        return (*name).to_owned();
+        return Some(*name);
     }
-    match program {
+    Some(match program {
         "olo-app-server" => "Olo's window server",
         "olo-session" => "Olo's session",
         "olo-deskbar" => "Deskbar",
@@ -89,9 +105,21 @@ pub fn name(program: &str) -> String {
         "olo-termd" => "Terminal's shells",
         "olo-lock" => "the lock screen",
         "olo-rescue" => "Olo Rescue",
-        p => p,
+        _ => return None,
+    })
+}
+
+pub fn shown_name(program: &str) -> &str {
+    use olo_kit::words::tr;
+    match known_name(program) {
+        Some("Olo's window server") => tr("Olo’s window server"),
+        Some("Olo's session") => tr("Olo’s session"),
+        Some("Terminal's shells") => tr("Terminal’s shells"),
+        Some("the command palette") => tr("Command Palette"),
+        Some("the lock screen") => tr("Lock Screen"),
+        Some(name) => tr(name),
+        None => program,
     }
-    .to_owned()
 }
 
 /// The icon a crash is told with: the program's own when it has one.
@@ -101,12 +129,22 @@ pub fn icon(program: &str) -> &'static str {
 
 /// A crash in a line or two: what, and in which thread.
 pub fn summary(c: &Crash) -> String {
+    let (what, thread) = crash_line(c);
+    if let Some(thread) = thread { format!("{what} (in its {thread} thread)") } else { what }
+}
+
+pub fn shown_summary(c: &Crash) -> String {
+    let (what, thread) = crash_line(c);
+    if let Some(thread) = thread { olo_kit::tr!("{} (in its {} thread)", what, thread) } else { what }
+}
+
+fn crash_line(c: &Crash) -> (String, Option<&str>) {
     let what = c.what.lines().next().unwrap_or_default();
     let what: String = if what.chars().count() > 160 { what.chars().take(159).chain(['…']).collect() } else { what.to_owned() };
     // Its main thread: "main" in a panic's report, the program's own name
     // (as the kernel keeps it, 15 bytes at most) in a signal's.
     let main = c.thread.is_empty() || c.thread == "main" || (c.program.starts_with(&c.thread) && c.thread.len() >= c.program.len().min(15));
-    if main { what } else { format!("{what} (in its {} thread)", c.thread) }
+    (what, (!main).then_some(c.thread.as_str()))
 }
 
 /// Logs' search for a crash: the program's lines from a little before
@@ -170,6 +208,9 @@ mod tests {
         // Half written (the dot), and not a report: passed over.
         std::fs::write(dir.join(".olo-tracker-1-4000.json"), "{").unwrap();
         std::fs::write(dir.join("notes.txt"), "x").unwrap();
+        std::os::unix::fs::symlink("olo-viewer-9-2000.json", dir.join("link.json")).unwrap();
+        std::os::unix::fs::symlink(&dir, dir.join("alias")).unwrap();
+        assert!(list_in(&dir.join("alias")).is_empty());
         let mut all = list_in(&dir);
         assert_eq!(all.iter().map(|c| c.program.as_str()).collect::<Vec<_>>(), ["olo-app-server", "olo-styled-edit", "olo-viewer"], "newest first");
         assert_eq!(summary(&all[1]), "SIGSEGV, sent by process 42", "its main thread, by the program's name");

@@ -1,9 +1,11 @@
+mod bidi;
 mod font_fallbacks;
 mod font_features;
 mod line;
 mod line_layout;
 mod line_wrapper;
 
+pub use bidi::BidiLayout;
 pub use font_fallbacks::*;
 pub use font_features::*;
 pub use line::*;
@@ -1307,6 +1309,57 @@ pub(crate) fn font_name_with_fallbacks<'a>(name: &'a str, system: &'a str) -> &'
 #[cfg(all(test, target_os = "linux"))]
 mod olo_shaping_speed {
     use super::*;
+
+    #[test]
+    fn bidi_words_cross_font_boundaries_and_carets_follow_the_letters() {
+        let ts = WindowTextSystem::new(TextSystem::standalone());
+        let run = |len, family| TextRun { len, font: crate::font(family), color: crate::black(), background_color: None, underline: None, strikethrough: None, size: None };
+        for text in ["אב גד", "اب جد"] {
+            let line = ts.shape_line(text.into(), px(16.0), &[run(4, "Noto Sans"), run(1, "Noto Sans Mono"), run(4, "Noto Sans")], None);
+            let mut glyphs: Vec<_> = line.runs.iter().flat_map(|r| &r.glyphs).collect();
+            glyphs.sort_by(|a, b| a.position.x.0.total_cmp(&b.position.x.0));
+            assert_eq!(glyphs.iter().map(|g| g.index).collect::<Vec<_>>(), [7, 5, 4, 2, 0], "{text}");
+            assert_eq!(line.x_for_index(0), line.width);
+            assert_eq!(line.x_for_index(text.len()), px(0.0));
+            for at in text.char_indices().map(|(i, _)| i).chain([text.len()]) {
+                assert_eq!(line.closest_index_for_x(line.x_for_index(at)), at, "{text} at {at}");
+            }
+        }
+    }
+
+    #[test]
+    fn bidi_selection_skips_unselected_digits_and_wraps_in_reading_order() {
+        let ts = WindowTextSystem::new(TextSystem::standalone());
+        let shape = |text: &'static str, width, limit| {
+            let run = TextRun { len: text.len(), font: crate::font("Noto Sans"), color: crate::black(), background_color: None, underline: None, strikethrough: None, size: None };
+            ts.shape_text(text.into(), px(16.0), &[run], width, limit).unwrap().remove(0)
+        };
+        let rects = |line: &WrappedLine, bytes| line.range_rects(crate::point(px(0.), px(0.)), px(20.), crate::TextAlign::Left, None, bytes);
+        let line = shape("ab אב 12", None, None);
+        let selected = rects(&line, 1..7);
+        let digits = rects(&line, 8..10);
+        assert_eq!(selected.len(), 2, "{selected:?}");
+        assert!(selected.iter().all(|r| r.size.width > px(0.) && !r.contains(&digits[0].center())));
+        let room = shape("אב גד", None, None).width() + px(0.1);
+        let text = "אב גד הו";
+        let line = shape(text, Some(room), None);
+        let starts: Vec<_> = line.wrap_boundaries().iter().map(|b| line.runs()[b.run_ix].glyphs[b.glyph_ix].index).collect();
+        assert_eq!(starts, [10]);
+        for (start, y) in [(0, 0.0), (10, 20.0)] {
+            let first = rects(&line, start..start + 2)[0];
+            let second = rects(&line, start + 2..start + 4)[0];
+            assert!(first.left() > second.left() && first.top() == px(y), "{first:?}, {second:?}");
+            assert!(first.right() <= room, "{first:?} exceeds {room:?}");
+            let at = crate::point(first.right() - px(0.2), first.center().y);
+            assert_eq!(line.closest_index_for_position(at, px(20.0)), Ok(start));
+        }
+        let cut = shape(text, Some(room), Some(1));
+        let first = rects(&cut, 0..2)[0];
+        let hit = |x| cut.index_for_position(crate::point(x, first.center().y), px(20.0));
+        assert_eq!(hit(first.right() - px(0.2)), Ok(0));
+        assert_eq!(hit(px(0.2)), Err(text.len()), "the ellipsis is on the left");
+        assert!(rects(&cut, 10..text.len()).is_empty());
+    }
 
     /// Olo: plain ASCII shaped by words places every glyph where shaping
     /// the line whole does (a non-ASCII letter at the end makes it go

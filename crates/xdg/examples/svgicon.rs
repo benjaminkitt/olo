@@ -81,7 +81,7 @@ fn main() {
     let mut data = std::fs::read(input).expect("the drawing");
     if let Some(theme) = &theme {
         let Some(rules) = olo_xdg::themes::recolour(theme) else {
-            eprintln!("svgicon: theme {theme} has no colours of its own for the drawings");
+            eprintln!("svgicon: theme {theme} has no colors of its own for the drawings");
             std::process::exit(1);
         };
         let name = std::path::Path::new(input).file_stem().unwrap_or_default().to_string_lossy().into_owned();

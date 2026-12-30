@@ -1,7 +1,20 @@
 use crate::spawn;
-use anyhow::{Ok, Result, bail};
+use anyhow::{Context as _, Result, bail};
 use async_io::Async;
-use std::{env, path::Path, str::FromStr, sync::Arc};
+use std::{
+    env,
+    ffi::{OsStr, OsString},
+    fs::File,
+    io,
+    os::unix::{
+        ffi::{OsStrExt as _, OsStringExt as _},
+        fs::{FileTypeExt as _, MetadataExt as _, OpenOptionsExt as _},
+        net::{SocketAddr, UnixDatagram, UnixListener},
+    },
+    path::{Path, PathBuf},
+    str::FromStr,
+    sync::Arc,
+};
 use tracing::{debug, info, trace, warn};
 use zbus::{
     Address, AuthMechanism, Connection, Guid, OwnedGuid,
@@ -21,7 +34,8 @@ use crate::{
 #[derive(Debug)]
 pub struct Bus {
     inner: Inner,
-    listener: Listener,
+    listener: Async<UnixListener>,
+    file: Option<SocketFile>,
 }
 
 // All (cheaply) cloneable fields of `Bus` go here.
@@ -35,41 +49,26 @@ pub struct Inner {
     _self_conn: Connection,
 }
 
-#[derive(Debug)]
-enum Listener {
-    Unix(Async<std::os::unix::net::UnixListener>),
-}
-
 impl Bus {
     pub async fn for_address(address: Option<&str>) -> Result<Self> {
-        let mut address = match address {
-            Some(address) => Address::from_str(address)?,
-            None => Address::from_str(&default_address())?,
-        };
-        let guid: OwnedGuid = match address.guid() {
-            Some(guid) => guid.to_owned().into(),
-            None => {
-                let guid = Guid::generate();
-                address = address.set_guid(guid.clone())?;
+        Self::listen(address, false).await
+    }
 
-                guid.into()
-            }
-        };
-        let (listener, auth_mechanism) = match address.transport() {
-            Transport::Unix(unix) => {
-                // Resolve address specification into address that clients can use.
-                let addr = Self::unix_addr(unix)?;
-                address = Address::new(Transport::Unix(Unix::new(UnixSocket::File(addr.as_pathname().expect("Address created for UNIX socket should always have a path.").to_path_buf()))))
-                    .set_guid(guid.clone())?;
+    /// olo-session may have to restart its private bus after a crash.
+    pub async fn for_session(address: &str) -> Result<Self> {
+        Self::listen(Some(address), true).await
+    }
 
-                (Self::unix_stream(addr.clone()).await?, AuthMechanism::External)
-            }
-            _ => bail!("Unsupported address `{}` (Unix sockets only).", address),
-        };
+    async fn listen(address: Option<&str>, recover: bool) -> Result<Self> {
+        let (socket, guid) = Self::socket(address)?;
+        let (listener, socket, file) = Self::bind(socket, recover)?;
+        let address = Address::new(Transport::Unix(Unix::new(socket))).set_guid(guid.clone())?;
+        let auth_mechanism = AuthMechanism::External;
 
         let peers = Peers::new();
 
         let dbus = DBus::new(peers.clone(), guid.clone());
+        let dbus_at_root = DBus::new(peers.clone(), guid.clone());
         let monitoring = Monitoring::new(peers.clone());
 
         // Create a peer for ourselves.
@@ -80,6 +79,9 @@ impl Bus {
             .unique_name(fdo::BUS_NAME)?
             .name(fdo::BUS_NAME)?
             .serve_at(fdo::DBus::PATH, dbus)?
+            // Olo: dbus-daemon and dbus-broker take these calls at any path,
+            // and Flatpak's xdg-dbus-proxy makes its own at `/`.
+            .serve_at("/", dbus_at_root)?
             .serve_at(fdo::Monitoring::PATH, monitoring)?
             .build()
             .await?;
@@ -88,7 +90,7 @@ impl Bus {
         peers.add_us(peer_messages).await;
         trace!("Self-dial connection created.");
 
-        Ok(Self { listener, inner: Inner { address, peers, guid, next_id: 0, auth_mechanism, _self_conn: service_conn } })
+        Ok(Self { listener, file, inner: Inner { address, peers, guid, next_id: 0, auth_mechanism, _self_conn: service_conn } })
     }
 
     pub fn address(&self) -> &Address {
@@ -101,54 +103,71 @@ impl Bus {
         }
     }
 
-    // AsyncDrop would have been nice!
     pub async fn cleanup(self) -> Result<()> {
-        match self.inner.address.transport() {
-            Transport::Unix(unix) => match unix.path() {
-                UnixSocket::File(path) => std::fs::remove_file(path).map_err(Into::into),
-                _ => Ok(()),
-            },
-            _ => Ok(()),
+        if let Some(file) = self.file {
+            file.remove()?;
         }
+        Ok(())
     }
 
-    fn unix_addr(unix: &Unix) -> Result<std::os::unix::net::SocketAddr> {
-        use std::os::unix::net::SocketAddr;
+    fn socket(address: Option<&str>) -> Result<(UnixSocket, OwnedGuid)> {
+        let Some(address) = address else {
+            let runtime = env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(|| Path::new("/run/user").join(rustix::process::getuid().to_string()));
+            return Ok((UnixSocket::Dir(runtime), Guid::generate().into()));
+        };
+        let address = Address::from_str(address)?;
+        let Transport::Unix(unix) = address.transport() else {
+            bail!("Unsupported address `{address}` (Unix sockets only).");
+        };
+        let socket = match unix.path() {
+            UnixSocket::File(path) => UnixSocket::File(decode(path.as_os_str())?.into()),
+            UnixSocket::Dir(dir) | UnixSocket::TmpDir(dir) => UnixSocket::Dir(decode(dir.as_os_str())?.into()),
+            #[cfg(target_os = "linux")]
+            UnixSocket::Abstract(name) => UnixSocket::Abstract(decode(name)?),
+            _ => bail!("Unsupported Unix address."),
+        };
+        let guid = match address.guid() {
+            Some(guid) => guid.to_owned().into(),
+            None => Guid::generate().into(),
+        };
+        Ok((socket, guid))
+    }
 
-        Ok(match unix.path() {
+    fn bind(socket: UnixSocket, recover: bool) -> Result<(Async<UnixListener>, UnixSocket, Option<SocketFile>)> {
+        let recover = recover && matches!(&socket, UnixSocket::File(_));
+        let socket = match socket {
+            UnixSocket::Dir(dir) => UnixSocket::File(dir.join(format!("dbus-{}", fastrand::u32(1_000_000..u32::MAX)))),
+            other => other,
+        };
+        let (listener, file) = match &socket {
             #[cfg(target_os = "linux")]
             UnixSocket::Abstract(name) => {
                 use std::os::linux::net::SocketAddrExt;
-
-                let addr = SocketAddr::from_abstract_name(name.as_encoded_bytes())?;
-                info!("Listening on abstract UNIX socket `{}`.", name.to_string_lossy());
-
-                addr
+                let addr = SocketAddr::from_abstract_name(name.as_bytes())?;
+                (UnixListener::bind_addr(&addr)?, None)
             }
             UnixSocket::File(path) => {
-                let addr = SocketAddr::from_pathname(path)?;
-                info!("Listening on UNIX socket file `{}`.", path.to_string_lossy());
-
-                addr
+                let listener = match UnixListener::bind(path) {
+                    Err(e) if recover && e.kind() == io::ErrorKind::AddrInUse => {
+                        let old = SocketFile::open(path)?;
+                        let probe = UnixDatagram::unbound()?;
+                        probe.set_nonblocking(true)?;
+                        // Linux refuses a datagram connection to an active
+                        // stream with EPROTOTYPE, without queueing a client.
+                        if !probe.connect(path).is_err_and(|e| e.kind() == io::ErrorKind::ConnectionRefused) {
+                            return Err(e.into());
+                        }
+                        old.remove()?;
+                        UnixListener::bind(path)?
+                    }
+                    result => result?,
+                };
+                (listener, Some(SocketFile::open(path)?))
             }
-            UnixSocket::Dir(dir) | UnixSocket::TmpDir(dir) => {
-                let path = dir.join(format!("dbus-{}", fastrand::u32(1_000_000..u32::MAX)));
-                let addr = SocketAddr::from_pathname(&path)?;
-                info!("Listening on UNIX socket file `{}`.", path.to_string_lossy());
-
-                addr
-            }
-            _ => bail!("Unsupported address."),
-        })
-    }
-
-    async fn unix_stream(addr: std::os::unix::net::SocketAddr) -> Result<Listener> {
-        // TODO: Use tokio::net::UnixListener directly once it supports abstract sockets:
-        //
-        // https://github.com/tokio-rs/tokio/issues/4610
-
-        let std_listener = std::os::unix::net::UnixListener::bind_addr(&addr)?;
-        Async::new(std_listener).map(Listener::Unix).map_err(Into::into)
+            _ => bail!("Unsupported Unix address."),
+        };
+        info!("Listening at {socket}.");
+        Ok((Async::new(listener)?, socket, file))
     }
 
     async fn accept_next(&mut self) -> Result<()> {
@@ -166,12 +185,10 @@ impl Bus {
     }
 
     async fn accept(&mut self) -> Result<BoxedSplit> {
-        let stream = match &mut self.listener {
-            Listener::Unix(listener) => listener.accept().await.map(|(stream, _)| stream.into())?,
-        };
+        let (stream, _) = self.listener.accept().await?;
         debug!("Accepted connection on address `{}`", self.inner.address);
 
-        Ok(stream)
+        Ok(stream.into())
     }
 
     pub fn peers(&self) -> &Arc<Peers> {
@@ -193,8 +210,45 @@ impl Bus {
     }
 }
 
-fn default_address() -> String {
-    let runtime_dir = env::var("XDG_RUNTIME_DIR").as_ref().map(|s| Path::new(s).to_path_buf()).ok().unwrap_or_else(|| Path::new("/run").join("user").join(format!("{}", rustix::process::getuid())));
+// zbus 5.19 escapes Unix address values on output but leaves the escapes
+// in place on input. Decode only after splitting the address options.
+fn decode(value: &OsStr) -> Result<OsString> {
+    let mut bytes = value.as_bytes().iter().copied();
+    let mut raw = Vec::with_capacity(bytes.len());
+    while let Some(b) = bytes.next() {
+        if b == b'%' {
+            let mut hex = || bytes.next().and_then(|b| char::from(b).to_digit(16)).context("Invalid percent escape in Unix bus address");
+            raw.push((hex()? * 16 + hex()?) as u8);
+        } else {
+            raw.push(b);
+        }
+    }
+    Ok(OsString::from_vec(raw))
+}
 
-    format!("unix:dir={}", runtime_dir.display())
+#[derive(Debug)]
+struct SocketFile {
+    path: PathBuf,
+    // Pin the inode so a replacement cannot reuse its number.
+    pin: File,
+}
+
+impl SocketFile {
+    fn open(path: &Path) -> io::Result<Self> {
+        let pin = File::options().read(true).custom_flags(libc::O_PATH | libc::O_NOFOLLOW).open(path)?;
+        let meta = pin.metadata()?;
+        if !meta.file_type().is_socket() || meta.uid() != rustix::process::geteuid().as_raw() {
+            return Err(io::ErrorKind::AddrInUse.into());
+        }
+        Ok(Self { path: path.to_owned(), pin })
+    }
+
+    fn remove(self) -> io::Result<()> {
+        let original = self.pin.metadata()?;
+        match std::fs::symlink_metadata(&self.path) {
+            Ok(now) if (now.dev(), now.ino()) == (original.dev(), original.ino()) => std::fs::remove_file(self.path),
+            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        }
+    }
 }

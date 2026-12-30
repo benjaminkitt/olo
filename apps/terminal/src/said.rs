@@ -13,10 +13,10 @@
 //! on Fedora and most systems, at every prompt), each only of this
 //! computer and this user, the newer of the two its word.
 //!
-//! Only what the shell itself says: a report is kept only while the
-//! shell has the terminal (a program in front, a nested shell or ssh's
-//! far one, says where *it* is), so the shell's word stands while that
-//! program runs, and after. Only while its process stays where it was
+//! The foreground group rules out a program still in front. It can't
+//! identify the writer of queued output. Terminal checks a divergent
+//! hint against the shell executable before using it, including on
+//! replay. A hint lasts only while the process stays where it was
 //! when it first said where it is: one seen to have moved follows its
 //! `cd`, and from then on `/proc` is what's read, as before (a title set
 //! once and never again says nothing then); where `/proc` can't be read,
@@ -43,6 +43,13 @@ enum Source {
 /// What a shell has said of where it is.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Said {
+    /// A folder name can end in spaces that vte trims from the tab title.
+    /// The feeder keeps the original until vte delivers the title event.
+    pub(crate) raw_title: Option<String>,
+    /// VTE holds titles until a synchronized frame completes. OSC 7
+    /// goes straight to us, so some queued titles can already be stale.
+    queued_titles: usize,
+    superseded: usize,
     /// The folder it last said it's in, and how (OSC 7, or its title).
     word: Option<(PathBuf, Source)>,
     /// Where its process was when it first said where it is.
@@ -73,6 +80,16 @@ pub fn here() -> &'static Here {
 }
 
 impl Said {
+    pub fn title_queued(&mut self) {
+        self.queued_titles += 1;
+    }
+
+    pub fn titles_drained(&mut self) {
+        self.queued_titles = 0;
+        self.superseded = 0;
+        self.raw_title = None;
+    }
+
     /// It sent OSC 7 (`uri`, `file://HOST/PATH`), the shell having the
     /// terminal (`its`: else it's a program in front's, not kept): its
     /// folder, if of this computer. `cwd` is where its process is now.
@@ -91,8 +108,9 @@ impl Said {
             // to the folder it had left: Astra's review, 2026-11-28.)
             Some(None) => self.word = None,
             // (Another computer's, or not a report: nothing of ours.)
-            None => {}
+            None => return,
         }
+        self.superseded = self.queued_titles;
     }
 
     /// Its title changed (None: reset), the shell having the terminal
@@ -100,10 +118,16 @@ impl Said {
     /// `USER@HOST:DIR` (the newer word); one that says no folder ("make
     /// -j16") takes back only what a title said. `cwd` as for [`Self::osc7`].
     pub fn title(&mut self, title: Option<&str>, its: bool, here: &Here, cwd: Option<&Path>) {
+        self.queued_titles = self.queued_titles.saturating_sub(1);
+        if self.superseded > 0 {
+            self.superseded -= 1;
+            return;
+        }
         if !its {
             return;
         }
-        match title.and_then(|t| title_dir(t, here)) {
+        let folder = title.and_then(|shown| self.raw_title.as_deref().filter(|raw| raw.trim() == shown).and_then(|raw| title_dir(raw.trim_start(), here)).or_else(|| title_dir(shown, here)));
+        match folder {
             Some(dir) => {
                 self.word = Some((dir, Source::Title));
                 self.saw(cwd);

@@ -54,14 +54,51 @@ fn commands_in_a_backups_settings_outlive_the_running_desktop() {
     theirs.preferences("--export", &backup, &[]);
 
     let desktop = Desktop::start(&app_server, &ours);
+    // SetSettings answers when the desktop has the new settings. Its
+    // writer can still be replacing the backup's copy on disk.
+    let (changed, changes) = mpsc::channel();
+    let _watch = olo_kit::watch::watch([ours.settings()], move |_| {
+        let _ = changed.send(());
+    })
+    .expect("watch the private desktop's settings");
     let said = ours.preferences("--import", &backup, &[]);
     assert!(said.contains("imported 1 file,"), "{said}");
-    let settings: serde_json::Value = serde_json::from_slice(&std::fs::read(ours.settings()).unwrap()).unwrap();
+    assert_eq!(ours.running_commands(), ["Old one: touch /some/file: Ctrl+Alt+BracketLeft"]);
+    let settings = loop {
+        let settings: serde_json::Value = serde_json::from_slice(&std::fs::read(ours.settings()).unwrap()).unwrap();
+        if settings["keyboard"].get("commands").is_none() || changes.recv_timeout(deadline.saturating_duration_since(Instant::now())).is_err() {
+            break settings;
+        }
+    };
     assert_eq!((&settings["keyboard"]["layout"], settings["keyboard"].get("commands")), (&"de".into(), None), "app_server didn't write the backup's settings again");
     drop(desktop);
 
     // (Ö, which has the place of ; there, and is called [ on that keyboard.)
     assert_eq!(ours.commands(&app_server), ["Old one: touch /some/file: Ctrl+Alt+BracketLeft"]);
+}
+
+/// A backup can restore the command list on its own. The running
+/// desktop used to keep the old shortcuts until the next sign-in.
+#[test]
+#[ignore = "live: command shortcuts imported beside a running app_server, with app_server built"]
+fn importing_only_commands_updates_the_running_desktop() {
+    let Some(app_server) = app_server() else { return };
+    let deadline = Instant::now() + HANG;
+    let dir = test_dir::with_limit("pb.", 78);
+    let [theirs, ours] = ["theirs", "ours"].map(|name| Home::new(dir.path().join(name), deadline));
+    let list = ours.settings().with_file_name("commands.json");
+    let old = r#"[{"name":"Before","command":"true","keys":["Ctrl+Alt+F7"],"recorded_on":[]}]"#;
+    let restored = r#"[{"name":"After","command":"true","keys":["Ctrl+Alt+F9"],"recorded_on":[],"category":"book"}]"#;
+    std::fs::write(&list, old).unwrap();
+    std::fs::write(theirs.settings().with_file_name("commands.json"), restored).unwrap();
+    let backup = dir.path().join("commands.olo-backup");
+    theirs.preferences("--export", &backup, &[]);
+    let _desktop = Desktop::start(&app_server, &ours);
+    assert_eq!(ours.running_commands(), ["Before: true: Ctrl+Alt+F7"]);
+    ours.preferences("--import", &backup, &[]);
+    assert_eq!(ours.running_commands(), ["After: true: Ctrl+Alt+F9"]);
+    let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(list).unwrap()).unwrap();
+    assert_eq!(saved[0]["category"], "book");
 }
 
 /// Commands in the settings are no longer used once there is a
@@ -152,6 +189,10 @@ impl Home {
     /// program and keys.
     fn commands(&self, app_server: &Path) -> Vec<String> {
         let _desktop = Desktop::start(app_server, self);
+        self.running_commands()
+    }
+
+    fn running_commands(&self) -> Vec<String> {
         let client = Client::connect_to(&self.socket()).unwrap();
         let Reply::Commands { commands } = client.answers_within(self.1.saturating_duration_since(Instant::now())).request(&Request::Commands).unwrap() else { panic!("no commands") };
         commands.iter().map(|c| format!("{}: {}: {}", c.name, c.command, c.keys.join(", "))).collect()

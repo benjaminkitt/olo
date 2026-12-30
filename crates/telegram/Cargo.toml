@@ -23,3 +23,7 @@ grammers-tl-types = "0.11"
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "sync", "time", "fs"] }
 futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
 png = "0.18"
+sha2 = "0.11"
+
+[dev-dependencies]
+libc = "0.2"

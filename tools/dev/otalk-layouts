@@ -207,7 +207,7 @@ def captions(app, language):
         "fieldbook": ("Decrease {}", "Increase {}", "Calendar for {}"),
         "upkeep": ("Decrease {}", "Increase {}", "Calendar for {}", *SHORT_MONTHS, "{0} {1} {2}"),
         "calculator": ("Undo", "Redo", "Copy", "Paste"),
-        "screenshot": ("Record…", "New Screenshot", "Save", "Copy to Clipboard", "Cancelled",
+        "screenshot": ("Record…", "New Screenshot", "Save", "Copy to Clipboard", "Canceled",
                        "Copied to the clipboard", "Saved and copied to the clipboard"),
     }
     if app in native:
@@ -512,9 +512,15 @@ def track_errors(nodes, content, label, reading, *, full=False):
 
 def form_gap_errors(nodes, content):
     """Check the painted edge of each control beside a form scrollbar."""
-    # The kit reports the track and its optional arrow buttons separately.
-    parts = [n for n in nodes if n["role"] == "ScrollBar"
-             or (n["role"] == "Button" and n.get("name") in ("Scroll Up", "Scroll Down"))]
+    # The optional arrows are square buttons flush with the track.
+    # Their names follow the language of the window.
+    tracks = [n for n in nodes if n["role"] == "ScrollBar" and visible(n, content)]
+    def arrow(n):
+        return (n["role"] == "Button" and abs(n["width"] - n["height"]) < 1
+                and any(abs(n["x"] - t["x"]) < 1 and abs(n["width"] - t["width"]) < 1
+                        and (abs(n["y"] + n["height"] - t["y"]) < 1
+                             or abs(n["y"] - t["y"] - t["height"]) < 1) for t in tracks))
+    parts = tracks + [n for n in nodes if arrow(n)]
     # A wheel stop can leave a few pixels of the preceding row in
     # the tree. Check that row even when it is disabled.
     minimum = {"CheckBox": 23, "TextInput": 23, "ComboBox": 23, "Label": 14}
@@ -698,8 +704,8 @@ def screenshot_errors(nodes, content, text, state, opening=False):
         return next((n for n in nodes if n["role"] == role and n.get("name") == text(label)), None)
 
     problem = SHOT_NAMES[state][2] if state in SHOT_NAMES else None
-    if opening and not visible(named("Label", "Cancelled"), content):
-        yield "The cancelled capture should show its status in the desktop language."
+    if opening and not visible(named("Label", "Canceled"), content):
+        yield "The canceled capture should show its status in the desktop language."
     for name, enabled in (("Copy to Clipboard", not opening), ("Save", not opening and not problem)):
         button = named("Button", name)
         if not visible(button, content) or button["enabled"] != enabled or bool(button.get("clickable")) != enabled:

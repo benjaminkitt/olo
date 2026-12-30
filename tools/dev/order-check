@@ -5,8 +5,8 @@ their order, auto-tiled windows in their tiles.
   order-check
 
 Release builds (`jato dev build --release -p app_server -p olo-session -p
-olo-terminal -p olo-styled-edit`). In a headless session of its own (a
-new name each run, so no shells are left from another): an auto-tiled
+olo-terminal -p olo-styled-edit`). In a private headless session with
+its own copies of the programs, the check sets up an auto-tiled
 workspace with StyledEdit and three Terminal windows grouped, the last
 tab moved to the front; then an upgrade as the session does one when
 app_server is in it (`Session::upgrade`): the apps' binaries replaced,
@@ -17,21 +17,24 @@ window's tab place and tile before and after. Exits 1 on a mismatch.
 
 import json
 import os
-import random
+import runpy
 import shutil
+import signal
 import subprocess
 import sys
 import time
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-TARGET = os.path.abspath(os.environ.get("CARGO_TARGET_DIR", os.path.join(ROOT, "target")))
+TARGET = os.path.abspath(os.environ.get("TSESSION_TARGET") or os.environ.get("CARGO_TARGET_DIR") or os.path.join(ROOT, "target"))
 TSESSION = ["/usr/bin/python3", os.path.join(ROOT, "tools/dev/tsession")]
-NAME = f"orderc{random.randrange(10000)}"
+PATHS = runpy.run_path(os.path.join(ROOT, "tools/dev/tsession-paths"))
+NAME = "order"
 BINS = ["olo-terminal", "olo-styled-edit"]
 
 
 def ts(*args):
     env = dict(os.environ, TSESSION_PROFILE="release")
+    env.setdefault("OLO_DATA", os.path.join(ROOT, "data"))
     for k in ("WAYLAND_DISPLAY", "OLO_SOCKET", "OLO_SESSION", "OLO_SESSION_PID"):
         env.pop(k, None)
     return subprocess.run(TSESSION + list(args), capture_output=True, text=True, env=env)
@@ -51,61 +54,71 @@ def windows():
     return sorted((w["app_id"], w["title"][-4:], w.get("tab"), [round(x, 2) for x in (w.get("part") or [])]) for w in ws)
 
 
-def ours(display):
-    """This session's StyledEdit and Terminal processes."""
-    for pid in os.listdir("/proc"):
-        if not pid.isdigit():
-            continue
+def nudge(pids, display, programs):
+    """Ask only the windows still running this check's old copies."""
+    old = {os.path.realpath(path) + " (deleted)" for path in programs}
+    session = {os.fsencode(f"WAYLAND_DISPLAY={display}"), os.fsencode(f"XDG_RUNTIME_DIR={folders.runtime}")}
+    sent = 0
+    for pid in pids:
         try:
-            exe = os.readlink(f"/proc/{pid}/exe")
-            env = open(f"/proc/{pid}/environ", "rb").read().split(b"\0")
-        except OSError:
+            fd = PATHS["pidfd_open"](pid)
+            try:
+                if os.readlink(f"/proc/{pid}/exe") not in old:
+                    continue
+                with open(f"/proc/{pid}/environ", "rb") as f:
+                    if not session.issubset(f.read().split(b"\0")):
+                        continue
+                signal.pidfd_send_signal(fd, signal.SIGURG)
+                sent += 1
+            finally:
+                os.close(fd)
+        except (FileNotFoundError, ProcessLookupError):
             continue
-        if any(exe.endswith(b) or exe.endswith(b + " (deleted)") for b in BINS) and f"WAYLAND_DISPLAY={display}".encode() in env:
-            yield int(pid), exe
+    return sent
 
 
 def main():
     failures = []
+    os.mkdir(folders.work)
+    programs = {b: shutil.copy2(os.path.join(TARGET, "release", b), folders.work) for b in BINS}
     try:
         ts("start", NAME, "2560x1600", "--session", "--owner", str(os.getpid()))
         ipc({"type": "set_windowing_mode", "mode": "auto_tiling"})
-        ts("run", NAME, "olo-styled-edit")
+        ts("run", NAME, programs["olo-styled-edit"])
         time.sleep(1.5)
         for d in ("/usr", "/etc", "/var"):
-            ts("run", NAME, "olo-terminal", "--new-window", "-w", d)
+            ts("run", NAME, programs["olo-terminal"], "--new-window", "-w", d)
             time.sleep(1.5)
         time.sleep(2)
-        var = next(w["id"] for w in ipc({"type": "list_windows"})["windows"] if w["title"].endswith("/var"))
+        opened = ipc({"type": "list_windows"})["windows"]
+        pids = {w["pid"] for w in opened if w.get("pid")}
+        var = next(w["id"] for w in opened if w["title"].endswith("/var"))
         ipc({"type": "move_tab", "id": var, "index": 0})
         time.sleep(0.5)
         before = windows()
         display = next(l.split("WAYLAND_DISPLAY=")[1].split()[0].strip(";'\"") for l in ts("env", NAME).stdout.splitlines() if "WAYLAND_DISPLAY=" in l)
         # The upgrade: new binaries (the same, as new files), app_server
         # restarted, and what's still old asked after.
-        for b in BINS:
-            path = os.path.join(TARGET, "release", b)
-            subprocess.run(["cp", "--reflink=always", path, path + ".new"], check=True)
+        for path in programs.values():
+            shutil.copy2(path, path + ".new")
             os.replace(path + ".new", path)
         ts("reload", NAME)
         time.sleep(6)
-        stragglers = [pid for pid, exe in ours(display) if exe.endswith(" (deleted)")]
-        for pid in stragglers:
-            os.kill(pid, 23)  # SIGURG
+        asked = nudge(pids, display, programs.values())
         time.sleep(6)
         after = windows()
         print(f"  before: {before}\n  after:  {after}")
         ok = before == after
-        print(f"  {'ok ' if ok else 'BAD'} every window back in its tab's place and its tile ({len(stragglers)} asked again)")
+        print(f"  {'ok ' if ok else 'BAD'} every window back in its tab's place and its tile ({asked} asked again)")
         if not ok:
             failures.append("order")
     finally:
         ts("stop", NAME)
-        shutil.rmtree(os.path.join("/var/tmp/olo-dev", NAME), ignore_errors=True)
     if failures:
         sys.exit(1)
     print("windows come back as they were")
 
 
 if __name__ == "__main__":
-    main()
+    with PATHS["check_folders"](NAME) as folders:
+        main()

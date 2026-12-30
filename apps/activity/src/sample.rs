@@ -45,16 +45,13 @@ impl Unit {
         match self {
             Unit::Percent => style::percent(v, 1),
             Unit::Bytes => olo_kit::files::format_size(v.max(0.0) as u64),
-            // Under a kilobyte reads as part of one, not in bytes.
-            Unit::Rate if v <= 0.0 => "0 KB/s".into(),
-            Unit::Rate if v < 1024.0 => "<1 KB/s".into(),
-            Unit::Rate => format!("{}/s", olo_kit::files::format_size(v.max(0.0) as u64)),
+            Unit::Rate => olo_kit::files::format_rate(v),
             Unit::Count => style::fixed(v, 0),
-            Unit::PerSecond => format!("{}/s", style::fixed(v, 0)),
-            Unit::Watts => format!("{} W", style::fixed(v, 1)),
+            Unit::PerSecond => olo_kit::tr!("{}/s", style::fixed(v, 0)),
+            Unit::Watts => olo_kit::tr!("{} W", style::fixed(v, 1)),
             Unit::Celsius => format!("{} °C", style::fixed(v, 1)),
-            Unit::Rpm => format!("{} rpm", style::fixed(v, 0)),
-            Unit::Megahertz => format!("{} MHz", style::fixed(v, 0)),
+            Unit::Rpm => olo_kit::tr!("{} rpm", style::fixed(v, 0)),
+            Unit::Megahertz => olo_kit::tr!("{} MHz", style::fixed(v, 0)),
             Unit::Load => style::fixed(v, 2),
         }
     }
@@ -171,6 +168,29 @@ pub struct Gpu {
     /// Asleep (runtime-suspended): nothing is using it, and it isn't asked.
     #[serde(default)]
     pub asleep: bool,
+    /// The driver gave no readings and the card didn't report sleep.
+    #[serde(default)]
+    pub unavailable: bool,
+}
+
+impl Gpu {
+    /// Use one reading for the card and the eight series sent to the graphs.
+    fn nvidia(&mut self, device: &Path, bus: &str) -> [f64; 8] {
+        match crate::gpus::nvidia_now(device, bus) {
+            Some(n) => {
+                (self.memory_used, self.memory_limit) = (n.memory_used, n.memory_total);
+                [n.total(), n.busy, n.encode, n.decode, n.watts, n.celsius, n.mhz, n.memory_used as f64]
+            }
+            None if crate::gpus::asleep(device) => {
+                self.asleep = true;
+                [0.0, 0.0, 0.0, 0.0, 0.0, f64::NAN, 0.0, 0.0]
+            }
+            None => {
+                self.unavailable = true;
+                [f64::NAN; 8]
+            }
+        }
+    }
 }
 
 /// A cpufreq policy: cores that change frequency together (a cluster:
@@ -397,7 +417,7 @@ pub const TUNABLES: &[(&str, &str)] = &[
     ("vm.overcommit_memory", "Memory overcommit (0 guess, 1 always, 2 never)"),
     ("vm.page-cluster", "Pages read from swap at once (2ⁿ)"),
     ("vm.min_free_kbytes", "Memory kept free (KB)"),
-    ("kernel.sched_autogroup_enabled", "Group a session's tasks for fairness"),
+    ("kernel.sched_autogroup_enabled", "Group a session’s tasks for fairness"),
     ("kernel.pid_max", "The highest process ID"),
     ("kernel.threads-max", "The most threads at once"),
     ("fs.file-max", "The most open files at once"),
@@ -1103,7 +1123,7 @@ fn system(probe: &Probe, mi: &str, static_disks: &[Disk], disk_rates: &HashMap<S
     }
     for g in &probe.gpus {
         use crate::gpus::Kind;
-        let asleep = crate::gpus::asleep(&g.device);
+        let asleep = !matches!(g.kind, Kind::Nvidia { .. }) && crate::gpus::asleep(&g.device);
         let (mut used, mut limit, mut jobs) = (0, 0, 0);
         match &g.kind {
             Kind::Agx => {
@@ -1113,19 +1133,14 @@ fn system(probe: &Probe, mi: &str, static_disks: &[Disk], disk_rates: &HashMap<S
                 jobs = read(g.device.join("agx_stats")).lines().find_map(|l| l.strip_prefix("jobs ")).map_or(0, num);
             }
             Kind::Amd => (used, limit) = (num(&read(g.device.join("mem_info_vram_used"))), num(&read(g.device.join("mem_info_vram_total")))),
-            Kind::Nvidia { bus } => {
-                if let Some(n) = crate::gpus::nvidia_now(&g.device, bus) {
-                    (used, limit) = (n.memory_used, n.memory_total);
-                }
-            }
-            Kind::Xe { .. } => {}
+            Kind::Nvidia { .. } | Kind::Xe { .. } => {}
         }
         // (Asahi's GPU by the Mac's chip.)
         let name = match (&g.kind, apple_chip(&s.model)) {
             (Kind::Agx, Some(chip)) => olo_kit::tr!("Apple {} GPU", chip),
             _ => g.name.clone(),
         };
-        s.gpus.push(Gpu { prefix: g.prefix.clone(), name, driver: g.driver.clone(), memory_used: used, memory_limit: limit, jobs, asleep });
+        s.gpus.push(Gpu { prefix: g.prefix.clone(), name, driver: g.driver.clone(), memory_used: used, memory_limit: limit, jobs, asleep, unavailable: false });
     }
     s.cooling = cooling();
     s.tunables = TUNABLES.iter().map(|(k, _)| ((*k).to_owned(), read(sysctl_path(k)).trim().to_owned())).filter(|(_, v)| !v.is_empty()).collect();
@@ -1320,7 +1335,8 @@ pub fn start(control: Control, send_sources: impl FnOnce(Vec<Source>) + Send + '
                     values.push(rate(rx, was.map(|w| w.0)));
                     values.push(rate(tx, was.map(|w| w.1)));
                 }
-                for g in &probe.gpus {
+                let mut system = Box::new(system(&probe, &mi, &facts, &disk_rates, &links));
+                for (g, gpu) in probe.gpus.iter().zip(&mut system.gpus) {
                     use crate::gpus::Kind;
                     let x = &g.prefix;
                     match &g.kind {
@@ -1369,11 +1385,7 @@ pub fn start(control: Control, send_sources: impl FnOnce(Vec<Source>) + Send + '
                             }
                             values.push(render.map_or(f64::NAN, |gt| crate::gpus::xe_mhz(gt)));
                         }
-                        Kind::Nvidia { bus } => match crate::gpus::nvidia_now(&g.device, bus) {
-                            Some(n) => values.extend([n.total(), n.busy, n.encode, n.decode, n.watts, n.celsius, n.mhz, n.memory_used as f64]),
-                            // Asleep: nothing runs on it, and it draws next to nothing.
-                            None => values.extend([0.0, 0.0, 0.0, 0.0, 0.0, f64::NAN, 0.0, 0.0]),
-                        },
+                        Kind::Nvidia { bus } => values.extend(gpu.nvidia(&g.device, bus)),
                     }
                 }
                 for s in &probe.sensors {
@@ -1408,7 +1420,6 @@ pub fn start(control: Control, send_sources: impl FnOnce(Vec<Source>) + Send + '
                 if want_connections && connections.is_none() {
                     connections = processes.as_deref().map(self::connections);
                 }
-                let mut system = Box::new(system(&probe, &mi, &facts, &disk_rates, &links));
                 // Volumes every few seconds: they change rarely, and a
                 // slow disk can make statvfs wait.
                 if volumes_at.as_ref().is_none_or(|(t, _)| t.elapsed() > Duration::from_secs(5)) {
@@ -1484,6 +1495,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn nvidia_samples_distinguish_a_sleeping_card_from_a_failed_one() {
+        let device = crate::test_dir::new("activity-gpu-");
+        std::fs::create_dir(device.path().join("power")).unwrap();
+        let sample = |status| {
+            std::fs::write(device.path().join("power/runtime_status"), status).unwrap();
+            let mut sample = Sample::default();
+            let mut gpu = Gpu::default();
+            sample.values.extend(gpu.nvidia(device.path(), "00000000:ff:1f.7"));
+            sample.system.gpus.push(gpu);
+            serde_json::to_value(sample).unwrap()
+        };
+        let sleeping = sample("suspended\n");
+        assert_eq!(sleeping["system"]["gpus"][0]["asleep"], true);
+        assert_eq!(sleeping["system"]["gpus"][0]["unavailable"], false);
+        assert_eq!(sleeping["values"][0], 0.0);
+        let failed = sample("error\n");
+        assert_eq!(failed["system"]["gpus"][0]["asleep"], false);
+        assert_eq!(failed["system"]["gpus"][0]["unavailable"], true);
+        assert_eq!(failed["values"], serde_json::json!([null, null, null, null, null, null, null, null]));
+    }
+
+    #[test]
     fn cpu_lines_read() {
         let stat = "cpu  100 0 50 800 50 0 0 0 0 0\ncpu0 60 0 20 400 20 0 0 0 0 0\nintr 1\n";
         let lines = cpu_lines(stat);
@@ -1540,6 +1573,21 @@ mod tests {
         assert_eq!(apple_chip("Apple MacBook Pro (16-inch, M2 Max, 2023)").as_deref(), Some("M2 Max"));
         assert_eq!(apple_chip("Apple MacBook Air (M1, 2020)").as_deref(), Some("M1"));
         assert_eq!(apple_chip("LENOVO ThinkPad X1"), None);
+    }
+
+    #[test]
+    fn russian_rates_keep_the_smallest_values_and_promote_at_the_boundary() {
+        crate::test_language::in_language("ru", || {
+            assert_eq!(Unit::Rate.format(0.0), "0 КБ/с");
+            assert_eq!(Unit::Rate.format(0.5), "<1 КБ/с");
+            assert_eq!(Unit::Rate.format(300.0), "<1 КБ/с");
+            assert_eq!(Unit::Rate.format(1536.0), "1,5 КБ/с");
+            assert_eq!(Unit::Rate.format(1_048_064.0), "1,0 МБ/с");
+            assert_eq!(Unit::PerSecond.format(42.0), "42/с");
+            assert_eq!(Unit::Watts.format(12.5), "12,5 Вт");
+            assert_eq!(Unit::Megahertz.format(950.0), "950 МГц");
+            assert_eq!(Unit::Rpm.format(800.0), "800 об/мин");
+        });
     }
 
     #[test]

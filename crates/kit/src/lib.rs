@@ -32,6 +32,7 @@ pub mod chosen;
 pub mod code;
 pub mod copy;
 pub mod cut;
+pub mod diskbackup;
 pub mod dnd;
 pub mod due;
 pub mod editor;
@@ -96,8 +97,8 @@ pub mod words;
 
 pub use app::{
     FIRST_SHOW_WAIT, FirstShowHold, Frame, SMALLEST_SCREEN_HEIGHT, SMALLEST_SCREEN_WIDTH, WindowOptions, app_id, app_messenger, background_app, before_connecting, begin_move, display_height,
-    hold_first_show, log_to_stderr, message_handler, on_displays_changed, open_or_raise, open_window, open_window_here, proxy, raise, raise_app, run, screen_room, screen_room_across,
-    set_content_height, stay_resident, tab_step, take_launches_while,
+    hold_first_show, log_to_stderr, message_handler, on_displays_changed, open_or_raise, open_window, open_window_here, proxy, raise, raise_app, reset_frame_scroll, run, run_with_settings,
+    screen_room, screen_room_across, set_content_height, set_fitted_width, stay_resident, tab_step, take_launches_while,
 };
 pub use lock::{NOTE_ROW, PanelNote, REMOTE_LINE_GAP, REMOTE_LINE_HEIGHT, lock_session, monitor_mark, remote_line, unlock_session, watch_password_displays};
 pub use menu::{Menu, MenuBar, MenuItem};

@@ -368,19 +368,28 @@ impl BackgroundChange {
         }
         match PerformanceSettings::change_in(path, |s| self.make(&mut s.background)) {
             Ok(now) => (self.on && !(now.enabled && now.priorities)).then_some(Said::NotLowering),
-            Err(e) => {
-                tracing::warn!("activity: {}: {e}", path.display());
-                Some(Said::Unsaved)
-            }
+            Err(e) => Some(Said::Unsaved(save_error(path, &e))),
         }
+    }
+}
+
+/// The worker checks whether the settings themselves need repair. A
+/// concurrent change can also reject a save while leaving a valid file.
+pub(super) fn save_error(path: &std::path::Path, error: &std::io::Error) -> String {
+    use std::io::ErrorKind::InvalidData;
+    tracing::warn!("activity: {}: {error}", path.display());
+    if error.kind() == InvalidData && PerformanceSettings::read_from(path).is_err_and(|e| e.kind() == InvalidData) {
+        olo_kit::tr!("These settings can’t be read or changed. Repair or remove {}.", olo_xdg::display_path(path))
+    } else {
+        olo_kit::tr!("Couldn’t save the settings: {}", error)
     }
 }
 
 /// What is to be said, over the window it was chosen in, of a change to the
 /// Background list.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Said {
-    Unsaved,
+    Unsaved(String),
     /// Added, but background work isn't lowered now.
     NotLowering,
 }
@@ -389,7 +398,7 @@ impl Said {
     pub fn show(self, cx: &mut WindowCx) {
         let tr = olo_kit::words::tr;
         match self {
-            Said::Unsaved => crate::alert(tr("The change could not be saved."), cx),
+            Said::Unsaved(message) => crate::alert(&message, cx),
             Said::NotLowering => {
                 let message = tr("Added to the Background list, but Olo isn’t lowering background work now. Turn that on?");
                 open_alert(cx, "Activity Monitor", "info", message, &["Not Now", "Turn On"], |choice, _| {

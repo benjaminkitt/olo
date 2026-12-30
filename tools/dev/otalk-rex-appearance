@@ -404,7 +404,7 @@ def exercise_appearance(session, title, target, intent, *, check, wait_for, save
         check(not pending.done(), "The picker completed before a choice.")
         session.kit("key", 1)  # Escape dismisses this menu.
         refuse(lambda: pending.result(timeout=6), "No terminal theme was selected")
-    check(profile() == before, "Cancelling the picker changed a theme.")
+    check(profile() == before, "Canceling the picker changed a theme.")
     action("client.theme.change", name="BeOS Dark")
     selected_colors = [painted(w, (29, 32, 37)) for w in pair]
     action("client.theme.change", name="dracula-dark")

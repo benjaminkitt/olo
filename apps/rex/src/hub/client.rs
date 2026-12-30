@@ -8,6 +8,8 @@ use tokio::sync::oneshot;
 
 use crate::ui::{ProviderError, ProviderRun};
 
+mod approval;
+pub(crate) use approval::INPUT_NOTICE;
 #[cfg(test)]
 mod limits;
 mod scripts;
@@ -37,7 +39,7 @@ struct Pending {
 }
 
 impl Calls {
-    fn remember(&mut self, id: &str) -> bool {
+    pub(super) fn remember(&mut self, id: &str) -> bool {
         if self.pending.contains_key(id) || self.recent.iter().any(|seen| seen == id) {
             return false;
         }

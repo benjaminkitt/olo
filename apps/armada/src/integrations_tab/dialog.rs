@@ -63,10 +63,13 @@ impl ArmadaApp {
                 main.send(Msg::Integrations(if vault { Action::Vault(ticket) } else { Action::Changed(ticket) }));
             }),
         };
-        let title = title(task, target.skills);
-        let options = WindowOptions::new(title, 606.0, 1.0).dialog().child().fits_content();
+        let options = editor_options(task, target.skills);
         self.integrations.dialog = Some(open_window(options, move |cx| Editor::new(target, task, cx)));
     }
+}
+
+fn editor_options(task: Task, skills: bool) -> WindowOptions {
+    WindowOptions { fixed: matches!(task, Task::Add | Task::Edit), ..WindowOptions::new(title(task, skills), 606.0, 1.0).dialog().child() }
 }
 
 fn title(task: Task, skills: bool) -> &'static str {
@@ -536,7 +539,7 @@ impl View for Editor {
                 self.busy = false;
                 match result {
                     Ok(data) => self.show_preview(data, cx),
-                    Err(e) => self.error = Some(e),
+                    Err(e) => self.error = Some(olo_kit::words::of_said(&e)),
                 }
             }
             Event::Login(result) => {
@@ -559,11 +562,21 @@ impl View for Editor {
                             && let ResponseData::McpServers(data) = reply.as_ref()
                             && let Some(s) = data.managed.first()
                         {
-                            self.result = Some(format!("{} · {}", tr(status_label(&s.status)), test_result(s)));
+                            let mut result = format!("{} · {}", tr(status_label(&s.status)), test_result(s));
+                            if matches!(s.status, Status::Failed) {
+                                let hint = match &s.transport {
+                                    Transport::Http { .. } => tr("Armada couldn’t read the tool list. Check the server URL and sign-in settings."),
+                                    Transport::Stdio { .. } => tr("Armada couldn’t read the tool list. Check the command and arguments on the host."),
+                                };
+                                result.push('\n');
+                                result.push_str(hint);
+                            }
+                            self.result = Some(result);
                         } else {
                             cx.close_window();
                         }
                     }
+                    Err(e) if self.target.skills => self.error = Some(olo_kit::words::of_said(&e)),
                     Err(e) => self.error = Some(e),
                 }
             }
@@ -625,7 +638,7 @@ impl View for Editor {
             Event::Field(i) => {
                 let Some(b) = self.binding() else { return };
                 let item = self.for_project(b, &self.vault_tree).item_id;
-                let Some(field) = self.target.items.iter().find(|v| v.tree_id == self.vault_tree && v.item_id == item).and_then(|v| v.field_keys.get(i)) else { return };
+                let Some(field) = self.target.items.iter().find(|v| v.tree_id == self.vault_tree && v.item_id == item).and_then(|v| crate::distinct_vault_fields(v).nth(i)) else { return };
                 self.set_binding(item, field.clone());
             }
             Event::Vault => {
@@ -677,6 +690,14 @@ impl View for Editor {
         let target = &self.target;
         let scope = scope_name(target.scope, &target.project);
         let mut page = div().flex().flex_col().w_full().gap(px(m::SPACING)).p(px(m::WINDOW_INSET));
+        if self.task == Task::Add && !target.skills {
+            page = page.on_window_key_down(cx.listener(|_: &mut Self, e: &olo_kit::KeyDownEvent, cx| {
+                if e.keystroke.key == "escape" && !e.keystroke.modifiers.modified() && !e.is_held {
+                    cx.stop_propagation();
+                    cx.send(Event::Close);
+                }
+            }));
+        }
         let divider = divider_for(&["Name", "Scope", "Command", "URL", "Sign in with", "Header", "Variable", "Arguments", "Vault item", "Field", "Folder"]);
         if matches!(self.task, Task::Add | Task::Edit) && self.preview.is_none() && !self.busy {
             if self.task == Task::Add {
@@ -885,8 +906,8 @@ impl Editor {
                 if i.share.allows(chrono::Utc::now().timestamp_millis()) { title.into() } else { format!("{title} · {}", tr("Off")).into() }
             })
             .collect();
-        let keys = selected.map(|i| items[i].field_keys.as_slice()).unwrap_or_default();
-        let key = keys.iter().position(|key| key == &binding.field);
+        let keys = selected.map(|i| crate::distinct_vault_fields(items[i]).collect::<Vec<_>>()).unwrap_or_default();
+        let key = keys.iter().position(|&key| key == &binding.field);
         let missing = field_available(&self.target.items, &self.vault_tree, &binding).is_none();
         form = form
             .child(
@@ -898,7 +919,7 @@ impl Editor {
                     .on_change(cx.msg_with(|i: &usize| Event::Item(*i))),
             )
             .child(
-                MenuField::new("vault-field", keys.iter().cloned().map(Into::into).collect(), key.unwrap_or(usize::MAX))
+                MenuField::new("vault-field", keys.iter().copied().cloned().map(Into::into).collect(), key.unwrap_or(usize::MAX))
                     .label("Field")
                     .empty("Choose…")
                     .divider(divider)
@@ -939,6 +960,108 @@ mod tests {
             entry: None,
             items: vec![],
             on_done: Box::new(|_| {}),
+        }
+    }
+
+    #[test]
+    fn escape_cancels_add_mcp_server_without_applying_the_draft() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("mcp-cancel");
+        let (sent, done) = std::sync::mpsc::channel();
+        let mut add = target(dir.join("none.sock"), false);
+        add.on_done = Box::new(move |_| {
+            let _ = sent.send(());
+        });
+        let window = open_window(editor_options(Task::Add, false), move |cx| Editor::new(add, Task::Add, cx));
+        ask(&window, |d, cx| {
+            d.name.update(cx, |f, cx| f.set_text("Draft", cx));
+            d.name.focus(cx);
+            cx.invalidate();
+        });
+        olo_kit::lint::settle(&window);
+        ask(&window, |_, cx| cx.headless_key("escape")).recv_timeout(WAIT).unwrap();
+        assert_eq!(done.recv_timeout(std::time::Duration::from_secs(5)), Err(std::sync::mpsc::RecvTimeoutError::Disconnected), "Escape should close the draft");
+    }
+
+    #[test]
+    fn test_connection_explains_which_settings_to_check_for_a_failed_list() {
+        use olo_armada_proto::integrations::Servers;
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("mcp-result");
+        let http = tr("Armada couldn’t read the tool list. Check the server URL and sign-in settings.");
+        let stdio = tr("Armada couldn’t read the tool list. Check the command and arguments on the host.");
+        for (web, status, hint) in
+            [(true, Status::Failed, Some(http)), (false, Status::Failed, Some(stdio)), (true, Status::TimedOut, None), (false, Status::Unavailable, None), (true, Status::Ready { tools: 3 }, None)]
+        {
+            let server = Server {
+                name: "issues".into(),
+                id: "issues".into(),
+                scope: Scope::Project,
+                projects: vec![],
+                revision: "1".into(),
+                transport: if web {
+                    Transport::Http { url: "https://example.invalid/private".into(), auth: Auth::None }
+                } else {
+                    Transport::Stdio { command: "private-command".into(), args: vec![], env_bindings: Default::default() }
+                },
+                harnesses: vec![CliKind::Codex],
+                status,
+                tested_at: Some(1_734_567_890_000),
+                tested_project: None,
+            };
+            let mut check = target(dir.join("none.sock"), false);
+            check.entry = Some(Entry::Managed(server.clone()));
+            let window = open_window(editor_options(Task::Test, false), move |cx| Editor::new(check, Task::Test, cx));
+            let label = tr(status_label(&server.status));
+            let time = when::date_and_time(1_734_567_890, when::now(), when::twenty_four_hour());
+            let result = Servers { managed: vec![server], support: Default::default(), antigravity_read_only: vec![], affected_projects: vec![] };
+            ask(&window, move |d, cx| d.message(Event::Done(Ok(Arc::new(ResponseData::McpServers(result)))), cx));
+            olo_kit::lint::settle(&window);
+            let nodes = olo_kit::lint::nodes(&window);
+            let shown = nodes.iter().filter_map(|n| n.name.as_deref()).find(|s| s.contains(label) && s.contains(&time)).expect("status and last test time");
+            assert_eq!([http, stdio].into_iter().find(|h| shown.contains(*h)), hint, "{label}");
+            assert!(!shown.contains("private"));
+            window.close();
+        }
+    }
+
+    #[test]
+    fn the_integrations_editor_shrinks_again_when_the_project_rows_go() {
+        if !crate::projects::test_host::alone_in("de", "integrations_tab::dialog::tests::the_integrations_editor_shrinks_again_when_the_project_rows_go") {
+            return;
+        }
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("editor-size");
+        for (task, skills) in [(Task::Add, true), (Task::Add, false), (Task::Edit, false)] {
+            let mut target = target(dir.join("none.sock"), skills);
+            target.scope = Scope::Host;
+            target.projects = [("t", "Orchard"), ("n", "North"), ("w", "West")].map(|(id, name)| (id.into(), name.into())).into();
+            if task == Task::Edit {
+                target.entry = Some(Entry::Managed(Server {
+                    id: "issues".into(),
+                    name: "Issues".into(),
+                    scope: Scope::Host,
+                    projects: vec![],
+                    revision: "1".into(),
+                    transport: Transport::Http { url: "https://issues.example/mcp".into(), auth: Auth::OAuth },
+                    harnesses: vec![CliKind::Codex],
+                    status: Status::NeedsSignIn,
+                    tested_at: None,
+                    tested_project: None,
+                }));
+            }
+            let window = open_window(editor_options(task, skills), move |cx| Editor::new(target, task, cx));
+            let height = || {
+                olo_kit::lint::settle(&window);
+                ask(&window, |_, cx| f32::from(cx.viewport_size().height))
+            };
+            let short = height();
+            ask(&window, |editor, cx| editor.message(Event::Scope(0), cx));
+            let tall = height();
+            assert!(tall > short, "{} did not grow for the project rows", title(task, skills));
+            ask(&window, |editor, cx| editor.message(Event::Scope(1), cx));
+            assert_eq!(height(), short, "{} kept the height of the project list", title(task, skills));
+            window.close();
         }
     }
 
@@ -996,7 +1119,7 @@ mod tests {
         let asked = serve(&sock, |_| Ok(ResponseData::Ok));
         let mut target = target(sock, false);
         let mut item: VaultItemSummary = serde_json::from_value(serde_json::json!({
-            "tree_id":"t", "item_id":"issue-id", "title":"Issues", "category":"login", "field_keys":["key"],
+            "tree_id":"t", "item_id":"issue-id", "title":"Issues", "category":"login", "field_keys":["totp","totp","key"],
             "created_by":"dana","created_at":1,"updated_at":1
         }))
         .unwrap();
@@ -1008,6 +1131,11 @@ mod tests {
             editor.url.update(cx, |f, cx| f.set_text("https://issues.example/mcp", cx));
             editor.message(Event::Auth(2), cx);
             editor.message(Event::Item(0), cx);
+        });
+        let menu = crate::projects::test_host::open_field(&window, tr("Field")).expect("the Vault field menu");
+        assert_eq!(crate::projects::test_host::read_menu(&menu), ["✓ totp", "key"]);
+        assert!(crate::projects::test_host::choose(&window, "1"));
+        ask(&window, move |editor, cx| {
             item.share = VaultShare::Off;
             editor.message(Event::Items("t".into(), vec![item]), cx);
             editor.message(Event::Apply, cx);
@@ -1023,6 +1151,29 @@ mod tests {
             panic!("expected a project Vault binding")
         };
         assert_eq!((tree_id.as_str(), binding.item_id.as_str(), binding.field.as_str()), ("t", "issue-id", "key"));
+        window.close();
+    }
+
+    #[test]
+    fn the_skill_preview_shows_the_hosts_refusal_in_german() {
+        if !crate::projects::test_host::alone_in("de", "integrations_tab::dialog::tests::the_skill_preview_shows_the_hosts_refusal_in_german") {
+            return;
+        }
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("skill-error");
+        let sock = dir.join("d.sock");
+        const WHY: &str = "Choose a readable skill folder with SKILL.md and ordinary files, without links.";
+        let _host = serve(&sock, |_| Err(("integration".into(), WHY.into())));
+        let target = target(sock, true);
+        let window = open_window(WindowOptions::new("Import Skill", 606.0, 1.0).dialog().fits_content(), move |cx| Editor::new(target, Task::Add, cx));
+        ask(&window, |editor, cx| {
+            editor.name.update(cx, |f, cx| f.set_text("pear", cx));
+            editor.command.update(cx, |f, cx| f.set_text("/demo/pear", cx));
+            editor.message(Event::Preview, cx);
+        });
+        olo_kit::lint::until_drawn(&window, "the host’s refusal", |editor, _| editor.error.is_some());
+        assert_ne!(tr(WHY), WHY);
+        assert!(crate::projects::test_host::shows(&window, tr(WHY)), "the host’s English refusal reached the dialog");
         window.close();
     }
 
@@ -1098,7 +1249,7 @@ mod tests {
             let mut target = target(sock.clone(), false);
             target.unmanaged = unmanaged(&support);
             let window = open_window(WindowOptions::new("Add MCP Server", 606.0, 1.0).dialog().fits_content(), move |cx| Editor::new(target, Task::Add, cx));
-            ask(&window, |editor, cx| {
+            window.update(|editor, cx| {
                 editor.name.update(cx, |f, cx| f.set_text("issues", cx));
                 editor.url.update(cx, |f, cx| f.set_text("https://issues.example/mcp", cx));
                 editor.message(Event::Apply, cx);

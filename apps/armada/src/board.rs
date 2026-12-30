@@ -133,6 +133,9 @@ pub(super) fn move_label(section: BoardSection) -> &'static str {
 const BOARD_LINE_GAP: f32 = 4.0;
 /// The amber mark before what waits on the person ([`status_mark_el`]).
 const BOARD_MARK: f32 = 8.0;
+/// Leave the warning dot's space on every row so the section names line up.
+const SECTION_LEFT: f32 = m::CELL_INSET + 12.0;
+const SECTION_RIGHT: f32 = 4.0;
 /// The most the List's Owner column takes for its longest handle: past it a handle is cut
 /// (whole in the reader under the list, and to agents).
 const OWNER_MOST: f32 = 180.0;
@@ -151,6 +154,10 @@ enum BoardLineWord {
 /// their count, and the message bar is kept for them.
 pub(crate) fn reading_view(view: BoardView) -> bool {
     matches!(view, BoardView::List | BoardView::Board)
+}
+
+fn board_items(rows: usize) -> String {
+    olo_kit::words::count_keyed("{n} board items", rows as u64, "1 item", "{n} items")
 }
 
 /// The board's line of the parts given, each parted from the next by a dot.
@@ -310,8 +317,8 @@ impl ArmadaApp {
     }
 
     /// The board's entries as the list view has them: by section, the latest first in each.
-    fn board_rows(&self) -> Vec<&BoardEntry> {
-        let mut rows: Vec<&BoardEntry> = self.board.iter().collect();
+    fn board_rows(&self, include: impl Fn(&BoardEntry) -> bool) -> Vec<&BoardEntry> {
+        let mut rows: Vec<&BoardEntry> = self.board.iter().filter(|entry| include(entry)).collect();
         rows.sort_by_key(|e| (SECTIONS.iter().position(|s| *s == e.section).unwrap_or(SECTIONS.len()), std::cmp::Reverse(e.updated_at)));
         rows
     }
@@ -326,7 +333,11 @@ impl ArmadaApp {
 
     /// The selected entries, in the List's order (the Board's too, within a column).
     pub(crate) fn selected_board_items(&self) -> Vec<&BoardEntry> {
-        self.board_rows().into_iter().filter(|e| self.selected_board_entries.contains(&e.id)).collect()
+        if self.selected_board_entries.is_empty() {
+            return Vec::new();
+        }
+        let selected: std::collections::HashSet<_> = self.selected_board_entries.iter().collect();
+        self.board_rows(|entry| selected.contains(&entry.id))
     }
 
     /// Whether the window shows the selected entries: Status has its List or its Board up,
@@ -353,7 +364,11 @@ impl ArmadaApp {
     /// selected is what a message from Status's bar is said to be about.
     pub(crate) fn keep_board_selection(&mut self) {
         self.sync_board_orders();
-        let still = self.selected_board_entries.iter().filter(|id| self.board.iter().any(|e| &e.id == *id)).cloned().collect();
+        if self.selected_board_entries.is_empty() {
+            return;
+        }
+        let present: std::collections::HashSet<_> = self.board.iter().map(|e| &e.id).collect();
+        let still = self.selected_board_entries.iter().filter(|id| present.contains(*id)).cloned().collect();
         self.select_board_entries(still);
     }
 
@@ -362,7 +377,7 @@ impl ArmadaApp {
     /// else its lead (`not_here` naming the owner that isn't an agent of it, or is a
     /// command); none where there is no lead either.
     pub(crate) fn status_addressed(&self) -> StatusTo {
-        let host = self.connected_host_id.clone().unwrap_or_default();
+        let host = self.host_key();
         let tree = self.active_tree.clone().unwrap_or_default();
         let agent = |handle: &str| self.agents.iter().find(|a| a.tree_id == tree && a.handle == handle && a.cli != CliKind::Command && !a.lineage.read_only_fork);
         let view = self.board_pane.view;
@@ -405,14 +420,14 @@ impl ArmadaApp {
     /// stale indices after `self.board` mutates.
     fn sync_board_selection(&mut self) {
         self.sync_board_orders();
-        let selected = &self.selected_board_entries;
+        let selected: std::collections::HashSet<_> = self.selected_board_entries.iter().collect();
         let at_order = |model: &ListModel, order: &[usize]| {
-            order
-                .iter()
-                .enumerate()
-                .filter(|(_, idx)| self.board.get(**idx).is_some_and(|e| selected.contains(&e.id)))
-                .filter_map(|(i, _)| model.shown_row(i))
-                .collect::<std::collections::BTreeSet<usize>>()
+            if selected.is_empty() {
+                return std::collections::BTreeSet::new();
+            }
+            // Walk the sorted rows once. Looking up the shown row of each
+            // selected item scans the sort order again for every item.
+            (0..order.len()).filter(|&row| order.get(model.app_row(row)).is_some_and(|&i| selected.contains(&self.board[i].id))).collect::<std::collections::BTreeSet<usize>>()
         };
         let set = |model: &ListModel, rows: std::collections::BTreeSet<usize>| {
             let mut state = model.state_mut();
@@ -578,46 +593,6 @@ impl ArmadaApp {
         // Refresh still fits beside all five views in Russian at 684 points.
         let footer_width = page_w - views_width - back - 3.0 * m::SPACING;
         let one_row = avail_h < 200.0 && page_w >= 684.0 && footer_width >= WITH_REFRESH && reading_view(view);
-        if one_row {
-            head = head.child(div().w(px(m::SPACING)).flex_shrink_0()).child(div().flex_1().min_w_0().child(self.build_board_footer(cx, footer_width)));
-        } else {
-            head = head.child(div().flex_1().min_w_0());
-            // (The board in a line, in the room the views leave, the gaps either side of
-            // the room between them too: a part that doesn't fit gives way whole, never a
-            // word cut. The count of items goes first (the Items heading says it again),
-            // then what is blocked; what waits on the person stays to the last. Shown
-            // whatever the width, "· 1 blocked" ran past the window's edge in a vertical
-            // third.)
-            let room = page_w - views_width - 2.0 * m::SPACING - back;
-            // (How many items, where the items are: over the Jobs view "0 items" counted
-            // nothing it shows, and read as its own count.)
-            let items = reading_view(view).then(|| olo_kit::words::count(self.board.len() as u64, "1 item", "{n} items"));
-            let waits = (waiting > 0).then(|| olo_kit::words::count(waiting as u64, "1 decision for you", "{n} decisions for you"));
-            let stuck = (blocked > 0).then(|| olo_kit::words::count(blocked as u64, "1 blocked", "{n} blocked"));
-            let mut tries = vec![(items.clone(), waits.clone(), stuck.clone())];
-            if items.is_some() && (waits.is_some() || stuck.is_some()) {
-                tries.push((None, waits.clone(), stuck.clone()));
-            }
-            if waits.is_some() && stuck.is_some() {
-                tries.push((None, waits, None));
-            }
-            let fits = tries.into_iter().map(|(items, waits, stuck)| board_line_words(items, waits, stuck)).find(|words| board_line_width(words) <= room);
-            if let Some(words) = fits {
-                // (What waits on the person, in ink and with the amber mark: the most
-                // important words in the tab were small grey ones in its corner.)
-                let quiet = |text: String| div().flex_shrink_0().child(StringView::new(text).small(true).beside(style::PLAIN_SIZE).dim(true).height(m::LABEL_ROW));
-                let mut line = div().flex().flex_row().items_center().gap(px(BOARD_LINE_GAP)).flex_shrink_0();
-                for word in words {
-                    line = match word {
-                        BoardLineWord::Quiet(text) => line.child(quiet(text)),
-                        BoardLineWord::Waits(text) => line
-                            .child(status_mark_el(StatusMark::Warning, theme::palette().panel_background))
-                            .child(div().flex_shrink_0().child(StringView::new(text).small(true).beside(style::PLAIN_SIZE).height(m::LABEL_ROW))),
-                    };
-                }
-                head = head.child(line);
-            }
-        }
 
         // The message bar at the foot (a fifth of the tab at most); over it the footer of the
         // List and the Board; and between the head and them, the view, with the selected
@@ -650,6 +625,43 @@ impl ArmadaApp {
             _ => m::LABEL_ROW + m::TIGHT + olo_kit::widgets::list_height(3, m::LIST_ROW, true),
         };
         let (pane_h, body_h) = if reading { split_heights(&self.status_split, middle_h, rest) } else { (0.0, middle_h) };
+
+        if one_row {
+            head = head.child(div().w(px(m::SPACING)).flex_shrink_0()).child(div().flex_1().min_w_0().child(self.build_board_footer(cx, footer_width)));
+        } else {
+            head = head.child(div().flex_1().min_w_0());
+            // The Items heading carries the count when it fits. Leave
+            // room for pending decisions and blocked items beside the views.
+            let room = page_w - views_width - 2.0 * m::SPACING - back;
+            let counted = view == BoardView::List && over != Over::Instead && Self::table_headings(body_h, false).0;
+            let items = (reading && !counted).then(|| board_items(self.board.len()));
+            let waits = (waiting > 0).then(|| olo_kit::words::count(waiting as u64, "1 decision for you", "{n} decisions for you"));
+            let stuck = (blocked > 0).then(|| olo_kit::words::count(blocked as u64, "1 blocked", "{n} blocked"));
+            let mut tries = vec![(items.clone(), waits.clone(), stuck.clone())];
+            if items.is_some() && (waits.is_some() || stuck.is_some()) {
+                tries.push((None, waits.clone(), stuck.clone()));
+            }
+            if waits.is_some() && stuck.is_some() {
+                tries.push((None, waits, None));
+            }
+            let fits = tries.into_iter().map(|(items, waits, stuck)| board_line_words(items, waits, stuck)).find(|words| board_line_width(words) <= room);
+            if let Some(words) = fits {
+                // (What waits on the person, in ink and with the amber mark: the most
+                // important words in the tab were small grey ones in its corner.)
+                let quiet = |text: String| div().flex_shrink_0().child(StringView::new(text).small(true).beside(style::PLAIN_SIZE).dim(true).height(m::LABEL_ROW));
+                let mut line = div().flex().flex_row().items_center().gap(px(BOARD_LINE_GAP)).flex_shrink_0();
+                for word in words {
+                    line = match word {
+                        BoardLineWord::Quiet(text) => line.child(quiet(text)),
+                        BoardLineWord::Waits(text) => line
+                            .child(status_mark_el(StatusMark::Warning, theme::palette().panel_background))
+                            .child(div().flex_shrink_0().child(StringView::new(text).small(true).beside(style::PLAIN_SIZE).height(m::LABEL_ROW))),
+                    };
+                }
+                head = head.child(line);
+            }
+        }
+
         let body = match view {
             BoardView::List => self.build_board_list(cx, avail_w, body_h),
             BoardView::Board => self.build_board_columns(cx, avail_w),
@@ -834,19 +846,29 @@ impl ArmadaApp {
             let longest = owners.into_iter().map(|o| f32::from(style::text_width(o.to_owned(), style::PLAIN_SIZE, font.clone())).ceil() + 2.0 * m::CELL_INSET + 1.0).fold(least, f32::max);
             longest.min(OWNER_MOST).min((table_w - others - ITEM_KEEPS).max(least))
         };
-        // (Item has the rest.)
+        // Allow a pixel for the line at the column edge. In a narrow
+        // tile the Item and Owner columns still need their minimums.
+        let section = SECTIONS
+            .iter()
+            .map(|&s| f32::from(style::text_width(short_label(s), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL))).ceil() + SECTION_LEFT + SECTION_RIGHT + 1.0)
+            .fold(0.0, f32::max);
+        // Only the displayed column changes. The saved sort still uses “Item”.
+        let item_title = olo_kit::words::lookup("Board Item").map(SharedString::new).unwrap_or_else(|| "Item".into());
         let cols = if wide {
-            let owner = owner_w(84.0, 96.0 + 88.0);
+            let section = section.min(table_w - 122.0 - 84.0 - 88.0).max(96.0);
+            let owner = owner_w(84.0, section + 88.0);
             crate::fit_titles(
-                vec![Column::new("Item", (table_w - 184.0 - owner).max(122.0)), Column::new("Section", 96.0), Column::new("Owner", owner), Column::new("Updated", 88.0).right()],
+                vec![Column::new(item_title, (table_w - section - 88.0 - owner).max(122.0)), Column::new("Section", section), Column::new("Owner", owner), Column::new("Updated", 88.0).right()],
                 0,
                 122.0,
             )
         } else if table_w >= 300.0 {
-            let owner = owner_w(90.0, 90.0);
-            crate::fit_titles(vec![Column::new("Item", (table_w - 90.0 - owner).max(120.0)), Column::new("Section", 90.0), Column::new("Owner", owner)], 0, 120.0)
+            let section = section.min(table_w - 120.0 - 90.0).max(90.0);
+            let owner = owner_w(90.0, section);
+            crate::fit_titles(vec![Column::new(item_title, (table_w - section - owner).max(120.0)), Column::new("Section", section), Column::new("Owner", owner)], 0, 120.0)
         } else {
-            crate::fit_titles(vec![Column::new("Item", (table_w - 84.0).max(100.0)), Column::new("Section", 84.0)], 0, 100.0)
+            let section = section.min(table_w - 100.0).max(84.0);
+            crate::fit_titles(vec![Column::new(item_title, (table_w - section).max(100.0)), Column::new("Section", section)], 0, 100.0)
         };
         let n_cols = cols.len();
         let rows = self.board.len();
@@ -914,7 +936,7 @@ impl ArmadaApp {
             .h_full()
             .min_w_0()
             // ("Items": named "Board", it stood beside a view called Board.)
-            .children(headed.then(|| Self::table_heading("Items", olo_kit::words::count(rows as u64, "1 item", "{n} items"))))
+            .children(headed.then(|| Self::table_heading("Items", board_items(rows))))
             .child(div().flex_1().min_h_0().w_full().child(board));
         board_col.w_full().into_element()
     }
@@ -1109,44 +1131,21 @@ fn paint_section(cell: &mut Cell, g: &mut Painter, section: BoardSection, row_bg
     // "Decisions" in the list were two names for one thing.)
     let _ = long;
     let said = short_label(section);
-    match section {
+    let ink = match section {
         // (The amber mark, and the name in ordinary ink as the board's headings have
         // it: a section is a place, not a warning's words.)
         BoardSection::DecisionsForOwner | BoardSection::BlockedOn => {
             let dot_x = cell.bounds.left() + px(m::CELL_INSET + 4.0);
             paint_status_mark(g, point(dot_x, cell.bounds.center().y), 7.5, StatusMark::Warning, row_bg);
-            let left = dot_x + px(8.0);
-            style::label_fit(
-                g,
-                left,
-                cell.bounds.center().y,
-                style::Align::Left,
-                said,
-                style::PLAIN_SIZE,
-                style::ui_font(FontWeight::NORMAL),
-                cell.text_color,
-                (cell.bounds.right() - left - px(4.0)).max(px(0.0)),
-            );
-            cell.say(said);
+            cell.text_color
         }
-        _ => {
-            let quiet = if cell.selected { cell.text_color } else { style::secondary_text(p) };
-            // (In line with the marked ones' words.)
-            let left = cell.bounds.left() + px(m::CELL_INSET + 12.0);
-            style::label_fit(
-                g,
-                left,
-                cell.bounds.center().y,
-                style::Align::Left,
-                said,
-                style::PLAIN_SIZE,
-                style::ui_font(FontWeight::NORMAL),
-                quiet,
-                (cell.bounds.right() - left - px(4.0)).max(px(0.0)),
-            );
-            cell.say(said);
-        }
-    }
+        _ if cell.selected => cell.text_color,
+        _ => style::secondary_text(p),
+    };
+    let left = cell.bounds.left() + px(SECTION_LEFT);
+    let room = (cell.bounds.right() - left - px(SECTION_RIGHT)).max(px(0.0));
+    style::label_fit(g, left, cell.bounds.center().y, style::Align::Left, said, style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL), ink, room);
+    cell.say(said);
 }
 
 /// How long ago something was last changed, briefly, in the person's words (a job's
@@ -1192,6 +1191,39 @@ mod tests {
     }
 
     #[test]
+    fn german_board_counts_entries_in_the_heading_and_the_short_view() {
+        if !crate::projects::test_host::alone_in("de", "board::tests::german_board_counts_entries_in_the_heading_and_the_short_view") {
+            return;
+        }
+        let _lint = olo_kit::lint::Lint::new();
+        let window = crate::tree_rows::with_both_notices();
+        // A short, wide window puts the footer next to the views and
+        // drops the summary. In a narrow tile that space shows the count.
+        for (width, height, rows, count) in [(1254.0, 680.0, 2, "2 Einträge"), (640.0, 230.0, 1, "1 Eintrag")] {
+            ask(&window, move |app, cx| {
+                app.active_tree = Some("site".into());
+                app.tab = MainTab::Board;
+                app.board_pane.view = BoardView::List;
+                app.board = vec![entry("e1", BoardSection::Doing, "sam", "Check the proof", 2), entry("e2", BoardSection::Next, "sam", "Print the proof", 1)];
+                app.board.truncate(rows);
+                app.table_sorts.insert("board-list".into(), ("Item".into(), false));
+                cx.invalidate();
+            });
+            let (nodes, _) = crate::projects::test_host::drawn_sized(&window, width, height, |_| true);
+            let lines = olo_kit::lint::drawn(&window, olo_kit::review::drawn_lines);
+            if rows == 2 {
+                let y = |label: &str| lines.iter().find(|(text, ..)| text == label).unwrap().1;
+                assert!(y("Print the proof") < y("Check the proof"), "the saved Item sort no longer orders the board");
+                assert!(nodes.iter().any(|n| n.role == "ColumnHeader" && n.name.as_deref() == Some("Eintrag")), "{lines:?}");
+            }
+            assert_eq!(lines.iter().filter(|(text, ..)| text == count).count(), 1, "{count} at {height}: {lines:?}");
+            assert_eq!(lines.iter().any(|(text, ..)| text == "Einträge"), rows == 2);
+        }
+        assert_eq!(olo_kit::words::count(2, "1 item", "{n} items"), "2 Objekte");
+        window.close();
+    }
+
+    #[test]
     fn status_keeps_two_rows_above_the_message_under_both_notices() {
         let _lint = olo_kit::lint::Lint::new();
         let window = crate::tree_rows::with_both_notices();
@@ -1217,6 +1249,14 @@ mod tests {
             assert_eq!(nodes.iter().any(|n| n.name.as_deref() == Some("Items")), heading, "{height}");
             assert_eq!(nodes.iter().any(|n| n.role == "ColumnHeader" && n.name.as_deref() == Some("Item")), titles, "{height}");
         }
+        ask(&window, |app, cx| {
+            app.board.clear();
+            cx.invalidate();
+        });
+        crate::projects::test_host::drawn_sized(&window, 1060.0, 680.0, |_| true);
+        let lines = olo_kit::lint::drawn(&window, olo_kit::review::drawn_lines);
+        let empty = olo_kit::words::count(0, "1 item", "{n} items");
+        assert_eq!(lines.iter().filter(|(text, ..)| *text == empty).count(), 1, "the empty List should show its count once: {lines:?}");
         window.close();
     }
 
@@ -1241,6 +1281,7 @@ mod tests {
     /// size come back with the window. The tab's badge counts the decisions that wait.
     #[test]
     fn what_is_selected_goes_with_a_message_to_its_owner_or_the_lead() {
+        use crate::projects::test_host::calls_of;
         let _lint = olo_kit::lint::Lint::new();
         let dir = TestDir::new("status-bar-test");
         let sock = dir.join("d.sock");
@@ -1382,30 +1423,27 @@ mod tests {
             cx.invalidate();
         });
 
-        // Dismiss: several asked first, the count said, nothing taken until it is said.
+        // Wait for every call the command started before checking which
+        // entries the host was asked to remove. Typing notices can arrive too.
+        let removed = || {
+            asked
+                .try_iter()
+                .filter_map(|request| match request {
+                    Request::BoardRemove { entry_id, .. } => Some(entry_id),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
         select(&window, &[0, 2]);
-        ask(&window, |app, cx| app.message(Msg::DismissSelectedBoardEntries, cx));
+        calls_of(&window, |app, cx| app.message(Msg::DismissSelectedBoardEntries, cx));
         assert!(shows(&window, "Dismiss 2 items?"), "no question for two");
-        // (Other asks pass meanwhile: the person's typing is told, as any.)
-        let early: Vec<Request> = std::iter::from_fn(|| asked.recv_timeout(std::time::Duration::from_millis(300)).ok()).collect();
-        assert!(!early.iter().any(|r| matches!(r, Request::BoardRemove { .. })), "dismissed before the person said so");
-        ask(&window, |app, cx| app.message(Msg::ExecuteConfirm, cx));
-        let mut removed = Vec::new();
-        while removed.len() < 2 {
-            if let Request::BoardRemove { entry_id, .. } = asked.recv_timeout(WAIT).expect("both dismissed") {
-                removed.push(entry_id);
-            }
-        }
-        assert_eq!(removed, ["e1", "e3"]);
+        assert!(removed().is_empty(), "dismissed before the person said so");
+        calls_of(&window, |app, cx| app.message(Msg::ExecuteConfirm, cx));
+        assert_eq!(removed(), ["e1", "e3"]);
         // One: at once.
         select(&window, &[1]);
-        ask(&window, |app, cx| app.message(Msg::DismissSelectedBoardEntries, cx));
-        let one = loop {
-            if let Request::BoardRemove { entry_id, .. } = asked.recv_timeout(WAIT).expect("one dismissed at once") {
-                break entry_id;
-            }
-        };
-        assert_eq!(one, "e2");
+        calls_of(&window, |app, cx| app.message(Msg::DismissSelectedBoardEntries, cx));
+        assert_eq!(removed(), ["e2"]);
 
         // The draft and the pane's size come back with the window.
         write(&window, "Kept for later");
@@ -1467,6 +1505,22 @@ mod tests {
         window
     }
 
+    #[test]
+    fn the_status_list_shows_the_whole_german_section_name() {
+        if !crate::projects::test_host::alone_in("de", "board::tests::the_status_list_shows_the_whole_german_section_name") {
+            return;
+        }
+        let _lint = olo_kit::lint::Lint::new();
+        let window = status_window(&local_conn(crate::test_dir::nowhere()), 1060.);
+        for scale in [1., 1.25, 1.5, 1.75, 2.] {
+            window.with(move |cx| cx.set_headless_scale(scale));
+            olo_kit::lint::until_drawn(&window, "Status at the requested scale", move |_, cx| cx.scale_factor() == scale);
+            let lines = olo_kit::lint::drawn(&window, olo_kit::review::drawn_lines);
+            assert!(lines.iter().any(|(words, ..)| words == "Entscheidungen"), "{scale}×: {lines:?}");
+        }
+        window.close();
+    }
+
     /// The List's `rows` selected, as a press on them selects.
     fn select_rows(window: &WindowHandle<ArmadaApp>, rows: &'static [usize]) {
         ask(window, move |app, cx| {
@@ -1483,6 +1537,60 @@ mod tests {
             Some(ConfirmAction::DismissBoardEntries { ids }) => Some(ids.clone()),
             _ => None,
         }
+    }
+
+    #[test]
+    fn a_board_update_that_closes_a_question_leaves_the_keyboard_in_the_sidebar() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = TestDir::new("board-focus");
+        let window = status_window(&local_conn(dir.join("d.sock")), 1060.0);
+        select_rows(&window, &[0, 2]);
+        let kept = ask(&window, |app, cx| {
+            app.message(Msg::DismissSelectedBoardEntries, cx);
+            assert!(dismiss_asked(app).is_some());
+            app.agent_list.focus(cx);
+            assert!(app.agent_list.is_focused(cx));
+            board_news(app, three_entries().split_off(1), cx);
+            (dismiss_asked(app).is_none(), app.agent_list.is_focused(cx))
+        });
+        window.close();
+        assert_eq!(kept, (true, true));
+    }
+
+    #[test]
+    fn a_sidebar_covering_the_page_blocks_job_screen_and_vault_commands() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = TestDir::new("hidden-page-menus");
+        let window = status_window(&local_conn(dir.join("d.sock")), 407.0);
+        let offered = |window: &WindowHandle<ArmadaApp>| {
+            ask(window, |app, cx| {
+                app.tab = MainTab::Board;
+                app.board_pane.view = BoardView::Jobs;
+                let jobs = app.menus(cx).iter().any(|m| m.find_action("page.actions").is_some_and(|a| a.enabled));
+                app.tab = MainTab::Vault;
+                app.vault.storage = olo_armada_proto::VaultStorage::Unavailable;
+                let vault = app.menus(cx).iter().any(|m| m.find_action("vault.retry").is_some_and(|a| a.enabled));
+                app.tab = MainTab::Board;
+                (jobs, vault)
+            })
+        };
+        assert_eq!(offered(&window), (true, true));
+        ask(&window, |app, cx| {
+            app.message(Msg::ShowSidebar, cx);
+            assert!(app.side_pane.alone() && app.side_pane.showing());
+        });
+        let covered = offered(&window);
+        let accepted = ask(&window, |app, cx| {
+            // A menu opened before the sidebar covered its page.
+            app.tab = MainTab::Screens;
+            let accepted = app.command("screens.delete", cx);
+            app.tab = MainTab::Board;
+            app.message(Msg::SidePagePressed, cx);
+            accepted
+        });
+        assert_eq!((covered, accepted), ((false, false), false));
+        assert_eq!(offered(&window), (true, true));
+        window.close();
     }
 
     /// Dismiss, the Moves and Show Selected Items act only on items the window shows: on
@@ -1989,7 +2097,7 @@ mod tests {
             ];
             app.sync_board_orders();
             let cached_list: Vec<&str> = app.board_pane.list_order.iter().map(|&i| app.board[i].id.as_str()).collect();
-            let direct_list: Vec<&str> = app.board_rows().into_iter().map(|e| e.id.as_str()).collect();
+            let direct_list: Vec<&str> = app.board_rows(|_| true).into_iter().map(|e| e.id.as_str()).collect();
             assert_eq!(cached_list, direct_list);
             for (col, section) in SECTIONS.iter().copied().enumerate() {
                 let cached_col: Vec<&str> = app.board_pane.col_orders[col].iter().map(|&i| app.board[i].id.as_str()).collect();

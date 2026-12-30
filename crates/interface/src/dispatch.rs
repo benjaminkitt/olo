@@ -23,6 +23,9 @@ use crate::{
     window::WindowCore,
 };
 
+/// No clip at all, in points.
+const ANYWHERE: Bounds<Pixels> = Bounds { origin: Point { x: Pixels(-1.0e7), y: Pixels(-1.0e7) }, size: crate::Size { width: Pixels(2.0e7), height: Pixels(2.0e7) } };
+
 // Hit the center of the device pixel under the pointer. Reversing a
 // scroll can move an exact edge a fraction into the preceding row.
 // The event still carries the original coordinates.
@@ -48,11 +51,12 @@ impl WindowCore {
         if let Some(root) = self.root {
             let at = at.map(|v| hit_coordinate(v, self.gfx.scale_factor));
             let window = Bounds { origin: Point::default(), size: self.size };
-            // (What's raised is over the rest: gathered after it.)
-            let mut raised = Vec::new();
-            self.gather(root, at, window, &mut found, Some(&mut raised));
-            for (id, at) in raised {
-                self.gather(id, at, window, &mut found, None);
+            self.gather(root, at, window, &mut found, false);
+            // (What's raised is over the rest: gathered after it, and by
+            // itself, as it may lie past what cuts everything else there.)
+            for id in self.raised.iter().filter(|id| window.contains(&at) && self.is_shown(**id)) {
+                let shift = self.shift_at(*id);
+                self.gather(*id, crate::point(at.x - shift.x, at.y - shift.y), ANYWHERE, &mut found, true);
             }
         }
         // (Gathered in painting order: what's painted last is on top.)
@@ -63,15 +67,12 @@ impl WindowCore {
         found
     }
 
-    fn gather(&self, id: NodeId, at: Point<Pixels>, clip: Bounds<Pixels>, found: &mut Vec<NodeId>, mut raised: Option<&mut Vec<(NodeId, Point<Pixels>)>>) {
+    fn gather(&self, id: NodeId, at: Point<Pixels>, clip: Bounds<Pixels>, found: &mut Vec<NodeId>, raised: bool) {
         let Some(node) = self.nodes.get(id) else { return };
         if node.style.visibility == crate::Visibility::Hidden || !node.reach.contains(&at) {
             return;
         }
-        if node.inter.as_ref().is_some_and(|i| i.raised)
-            && let Some(raised) = raised.as_deref_mut()
-        {
-            raised.push((id, at));
+        if !raised && node.inter.as_ref().is_some_and(|i| i.raised) {
             return;
         }
         if under_pointer(&node.bounds, at)
@@ -97,12 +98,13 @@ impl WindowCore {
         let (at, inner) = match &node.scroll {
             Some(handle) => {
                 let shown = handle.drawn_offset(self.gfx.scale_factor);
-                (crate::point(at.x - shown.x, at.y - shown.y), Bounds { origin: crate::point(crate::px(-1.0e7), crate::px(-1.0e7)), size: crate::size(crate::px(2.0e7), crate::px(2.0e7)) })
+                (crate::point(at.x - shown.x, at.y - shown.y), ANYWHERE)
             }
             None => (at, inner),
         };
         for child in &node.children {
-            self.gather(*child, at, inner, found, raised.as_deref_mut());
+            // Nested raised elements get their own pass at their own offset.
+            self.gather(*child, at, inner, found, false);
         }
     }
 
@@ -135,6 +137,7 @@ impl WindowCore {
             }
             if style != node.style {
                 let subtree = style.text != node.style.text || style.opacity != node.style.opacity;
+                self.relayout |= style.visibility != node.style.visibility;
                 node.style = style;
                 let layout = node.layout;
                 let (rem, scale) = (self.gfx.rem_size, self.gfx.scale_factor);
@@ -179,6 +182,26 @@ impl WindowCore {
             }
         }
         path
+    }
+
+    /// A group such as one of several independent forms on a page can
+    /// keep Return with its own controls.
+    pub(crate) fn local_return(&self, id: NodeId) -> bool {
+        let mut at = Some(id);
+        while let Some(node) = at.and_then(|id| self.nodes.get(id)) {
+            if node.inter.as_ref().is_some_and(|i| i.return_to_focused_control) {
+                return true;
+            }
+            at = node.parent;
+        }
+        false
+    }
+
+    pub(crate) fn window_default_button(&self) -> Option<NodeId> {
+        self.window_listeners
+            .iter()
+            .copied()
+            .find(|id| self.nodes.get(*id).and_then(|n| n.inter.as_ref()).is_some_and(|i| i.default_key && !i.disabled) && self.is_attached(*id) && !self.local_return(*id))
     }
 
     /// The path from the window's root down to a node.
@@ -263,6 +286,9 @@ pub(crate) struct Guarding {
     /// That press was let go by. Kept apart from the guard: the next press
     /// of the same quick run goes with it wherever the hand has drifted to.
     let_by: bool,
+    /// A suppressed press still owns its release after the pointer
+    /// moves, leaves the window or passes over another control.
+    suppress_left_release: bool,
 }
 
 impl Guarding {
@@ -391,6 +417,7 @@ impl WindowCx<'_> {
             }
             PlatformInput::MouseExited(_) => self.pointer_left(),
             PlatformInput::KeyDown(event) => self.key_down(event),
+            PlatformInput::CancelPendingKey => self.cancel_pending_key(),
             PlatformInput::KeyUp(event) => {
                 self.core.modifiers = event.keystroke.modifiers;
                 if !self.captured(&event.keystroke, true) {
@@ -738,20 +765,19 @@ impl WindowCx<'_> {
         self.core.mouse = event.position;
         self.core.modifiers = event.modifiers;
         self.update_hover();
-        self.to_window_listeners(|i| &i.window_mouse_down, &event);
-        let hovered = self.core.hovered.clone();
-        // Come under a still pointer since a click there (`ClickGuard`): a
-        // guarded element under it takes the press for itself and does
-        // nothing with it, and nothing behind it gets it either (passed
-        // over, the press went on to a card or a row under the button:
-        // Neon's review, 2026-11-28).
+        // Check before the window's listeners. Even a press that never
+        // reached the button could dismiss a menu or cancel a shortcut.
         if event.button == MouseButton::Left && guarding(self.core.mouse_from, crate::display::display().headless) {
             let nodes = &self.core.nodes;
-            let guarded = hovered.iter().copied().filter(|id| nodes.get(*id).and_then(|n| n.inter.as_ref()).is_some_and(|i| i.guarded));
-            if self.core.guarding.pressed(guarded, event.position, event.click_count, Instant::now()) {
+            let guarded = self.core.hovered.iter().copied().filter(|id| nodes.get(*id).and_then(|n| n.inter.as_ref()).is_some_and(|i| i.guarded));
+            let suppress = self.core.guarding.pressed(guarded, event.position, event.click_count, Instant::now());
+            self.core.guarding.suppress_left_release = suppress;
+            if suppress {
                 return;
             }
         }
+        self.to_window_listeners(|i| &i.window_mouse_down, &event);
+        let hovered = self.core.hovered.clone();
         // What it went down on is held until it's let go: a click is
         // both on the same thing.
         let mut focus = None;
@@ -759,9 +785,10 @@ impl WindowCx<'_> {
         for id in &hovered {
             let Some(node) = self.core.nodes.get_mut(*id) else { continue };
             let Some(inter) = &node.inter else { continue };
-            // (What's in front decides: it keeps the keyboard where it
-            // is, or takes it.)
-            kept |= focus.is_none() && inter.keeps_focus;
+            // A button or check box takes the keyboard by Tab. A
+            // click on it mustn't give the keyboard to its container.
+            // Fields and lists also ask to take focus on a click.
+            kept |= focus.is_none() && (inter.keeps_focus || (inter.tab_stop && !inter.click_focus));
             if focus.is_none() && !kept && inter.click_focus {
                 focus = Some(*id);
             }
@@ -784,22 +811,25 @@ impl WindowCx<'_> {
         self.core.mouse = event.position;
         self.core.modifiers = event.modifiers;
         self.update_hover();
-        self.to_window_listeners(|i| &i.window_mouse_up, &event);
         let button = event.button;
-        // A release anywhere but over them, for those that asked.
-        let outside: Vec<Listener<MouseUpEvent>> = self
-            .core
-            .window_listeners
-            .iter()
-            .filter(|id| !self.core.hovered.contains(id))
-            .filter_map(|id| self.core.nodes.get(*id).and_then(|n| n.inter.as_ref()))
-            .flat_map(|i| i.mouse_up_out.iter().filter(|(b, _)| b.is_none_or(|b| b == button)).map(|(_, l)| l.clone()))
-            .collect();
-        for listener in outside {
-            listener(&event, self);
+        let suppressed = button == MouseButton::Left && self.core.mouse_from != 0 && std::mem::take(&mut self.core.guarding.suppress_left_release);
+        if !suppressed {
+            self.to_window_listeners(|i| &i.window_mouse_up, &event);
+            // A release anywhere but over them, for those that asked.
+            let outside: Vec<Listener<MouseUpEvent>> = self
+                .core
+                .window_listeners
+                .iter()
+                .filter(|id| !self.core.hovered.contains(id) && self.core.is_shown(**id))
+                .filter_map(|id| self.core.nodes.get(*id).and_then(|n| n.inter.as_ref()))
+                .flat_map(|i| i.mouse_up_out.iter().filter(|(b, _)| b.is_none_or(|b| b == button)).map(|(_, l)| l.clone()))
+                .collect();
+            for listener in outside {
+                listener(&event, self);
+            }
+            self.core.propagate = true;
+            self.to_hovered(|i| i.mouse_up.iter().filter(|(b, _)| b.is_none_or(|b| b == button)).map(|(_, l)| l.clone()).collect(), &event);
         }
-        self.core.propagate = true;
-        self.to_hovered(|i| i.mouse_up.iter().filter(|(b, _)| b.is_none_or(|b| b == button)).map(|(_, l)| l.clone()).collect(), &event);
         // Let go: what was held is no longer; pressed and released on
         // the same thing is a click.
         let held: Vec<(NodeId, MouseDownEvent)> = {
@@ -814,7 +844,7 @@ impl WindowCx<'_> {
                 node.pressed = false;
                 self.core.state_changed(id);
             }
-            if !self.core.hovered.contains(&id) || !self.core.propagate {
+            if suppressed || !self.core.hovered.contains(&id) || !self.core.propagate {
                 continue;
             }
             let listeners: SmallVec<[Listener<ClickEvent>; 1]> = self.core.nodes.get(id).and_then(|n| n.inter.as_ref()).map(|i| i.click.clone()).unwrap_or_default();
@@ -828,7 +858,7 @@ impl WindowCx<'_> {
         // (What a guarded element's next press is checked against: what's
         // under the pointer as this click is let go; for the person's
         // clicks, not the looper's own or a headless run's.)
-        if button == MouseButton::Left && guarding(self.core.mouse_from, crate::display::display().headless) {
+        if !suppressed && button == MouseButton::Left && guarding(self.core.mouse_from, crate::display::display().headless) {
             let under = self.core.hovered.clone();
             self.core.guarding.clicked(event.position, under, Instant::now());
         }
@@ -914,23 +944,19 @@ impl WindowCx<'_> {
                 return;
             }
         }
-        // Tab moves the keyboard on; Return clicks the window's default
-        // button.
+        // Tab moves the keyboard on. A group can keep Return local.
         let key = event.keystroke.key.as_str();
         let plain = !event.keystroke.modifiers.control && !event.keystroke.modifiers.alt && !event.keystroke.modifiers.platform;
         if key == "tab" && plain {
             self.focus_next(event.keystroke.modifiers.shift);
             return;
         } else if key == "enter" && !event.keystroke.modifiers.modified() {
-            let default = self
-                .core
-                .window_listeners
-                .iter()
-                .copied()
-                .find(|id| self.core.nodes.get(*id).and_then(|n| n.inter.as_ref()).is_some_and(|i| i.default_key && !i.disabled) && self.core.is_attached(*id));
-            if let Some(default) = default {
+            if let Some(focused) = self.core.focus.filter(|id| self.core.local_return(*id)) {
+                if !event.is_held && self.core.is_shown(focused) {
+                    self.keyboard_click(focused, KeyboardButton::Enter);
+                }
+            } else if let Some(default) = self.core.window_default_button() {
                 self.keyboard_click(default, KeyboardButton::Enter);
-                return;
             }
         }
     }
@@ -988,14 +1014,50 @@ impl WindowCx<'_> {
             (None, false) => 0,
             (None, true) => stops.len() - 1,
         };
-        self.focus_node(Some(stops[next]));
+        let id = stops[next];
+        self.focus_node(Some(id));
+        if self.core.focus == Some(id) {
+            self.reveal_tab_stop(id);
+        }
     }
 
-    /// Hands something to every node that hears the pointer wherever it
-    /// is in the window.
+    /// Start at the innermost scroller. Each outer one needs to show
+    /// only the part of the control visible through the inner one.
+    fn reveal_tab_stop(&mut self, id: NodeId) {
+        let Some(node) = self.core.nodes.get(id) else { return };
+        let (mut target, mut parent) = (node.bounds, node.parent);
+        while let Some(node) = parent.and_then(|id| self.core.nodes.get(id)) {
+            parent = node.parent;
+            let Some(handle) = node.scroll.clone() else { continue };
+            let view = node.bounds;
+            let at = handle.offset();
+            // Keep the nearest offset that shows both edges. When the
+            // control is larger, let its edges span the viewport.
+            let fit = |at: Pixels, start: Pixels, end: Pixels| at.clamp(start.min(end), start.max(end));
+            let x = fit(at.x, view.left() - target.left(), view.right() - target.right());
+            let y = fit(at.y, view.top() - target.top(), view.bottom() - target.bottom());
+            handle.set_offset(self, Point { x, y });
+            target.origin = target.origin + handle.drawn_offset(self.core.gfx.scale_factor);
+            target = target.intersect(&view);
+            if target.is_empty() {
+                break;
+            }
+        }
+    }
+
+    /// A pane can keep its listeners between visits. Only its visible
+    /// controls should hear the pointer elsewhere in the window.
     fn to_window_listeners<E>(&mut self, pick: impl Fn(&Interactivity) -> &SmallVec<[Listener<E>; 1]>, event: &E) {
-        let listeners: Vec<(NodeId, Listener<E>)> =
-            self.core.window_listeners.iter().filter_map(|id| Some((*id, self.core.nodes.get(*id)?.inter.as_ref()?))).flat_map(|(id, i)| pick(i).iter().cloned().map(move |l| (id, l))).collect();
+        let listeners: Vec<(NodeId, Listener<E>)> = self
+            .core
+            .window_listeners
+            .iter()
+            .filter_map(|id| {
+                let listeners = pick(self.core.nodes.get(*id)?.inter.as_ref()?);
+                (!listeners.is_empty() && self.core.is_shown(*id)).then_some((*id, listeners))
+            })
+            .flat_map(|(id, listeners)| listeners.iter().cloned().map(move |l| (id, l)))
+            .collect();
         for (id, listener) in listeners {
             self.core.current = Some(id);
             listener(event, self);
@@ -1028,6 +1090,8 @@ impl WindowCx<'_> {
         if to.is_some() {
             self.core.pending_focus_handle = None;
             self.core.pending_focus = None;
+            // An explicit focus request wins over a moved handle.
+            self.core.moved_focus = None;
         }
         if from == to {
             return;

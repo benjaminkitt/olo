@@ -2049,7 +2049,7 @@ fn bounded(max: i32) -> bool {
 }
 
 fn floating_kind(app_id: &str, title: &str) -> bool {
-    app_id.starts_with("xdg-desktop-portal") || app_id.ends_with(".portal") || super::pip::pip_title(title)
+    app_id.starts_with("xdg-desktop-portal") || app_id.ends_with(".portal") || super::pip::pip_title(app_id, title)
 }
 
 /// `r` grown to `min`, and moved only as far as it must to be in `area`.
@@ -2809,15 +2809,7 @@ impl<B: Backend + 'static> AnvilState<B> {
         }
         // Sync tab lock badge on every tile window (and its group mates).
         for w in &units {
-            let is_locked = locked_now.iter().any(|(id, _)| *id == w.id());
-            if w.decoration().locked != is_locked {
-                w.decoration().locked = is_locked;
-            }
-            for mate in self.groups.mates(w) {
-                if mate != *w && mate.decoration().locked != is_locked {
-                    mate.decoration().locked = is_locked;
-                }
-            }
+            self.set_slot_badge(w, locked_now.iter().any(|(id, _)| *id == w.id()));
         }
         for w in &units {
             let group = self.groups.place(w).map(|(n, _)| n);
@@ -3627,11 +3619,7 @@ impl<B: Backend + 'static> AnvilState<B> {
             for locks in self.auto.locked.values_mut() {
                 locks.retain(|(i, _)| *i != id);
             }
-            for m in self.groups.mates(w).iter().chain(std::iter::once(w)) {
-                if m.decoration().locked {
-                    m.decoration().locked = false;
-                }
-            }
+            self.set_slot_badge(w, false);
             let own = w.user_data().get::<PreZoom>().and_then(|p| *p.0.borrow());
             self.restore_frame(w);
             // Its own size not known (it opened in its tile, or came back
@@ -3842,6 +3830,15 @@ impl<B: Backend + 'static> AnvilState<B> {
         self.auto.trees.keys().filter_map(|k| self.pinned_main_of(k)).collect()
     }
 
+    /// A window leaving a layout no longer gets its badge from the next layout pass.
+    fn set_slot_badge(&self, w: &WindowElement, locked: bool) {
+        for m in self.groups.mates(w).iter().chain(std::iter::once(w)) {
+            if m.decoration().locked != locked {
+                m.decoration().locked = locked;
+            }
+        }
+    }
+
     /// The screen slot `w` is explicitly locked into in auto-tiling mode, if any.
     pub fn locked_slot_of(&self, w: &WindowElement) -> Option<Tile> {
         let key = self.tree_of(w)?;
@@ -4037,6 +4034,7 @@ impl<B: Backend + 'static> AnvilState<B> {
         self.bring_onto(w, output, place);
         self.auto.changed();
         self.auto_tick();
+        self.set_slot_badge(w, false);
     }
 
     /// `w` kept to no display (`confined`): placed on another by hand, a
@@ -4693,8 +4691,17 @@ impl<B: Backend + 'static> AnvilState<B> {
                 true
             }
             Some(Undo::Moved(w, (ws, name), trees)) => {
-                let (Some(home), Some(here)) = (self.space.outputs().find(|o| o.name() == name).cloned(), self.display_of(&w)) else { return false };
-                let now = (self.workspace_of(&w), here.name());
+                let Some(home) = self.space.outputs().find(|o| o.name() == name).cloned() else { return false };
+                // Before the app draws its tile, its new width at the old
+                // position can put its middle across the display boundary.
+                // Keep the display that took the tile for Redo.
+                let now = if let Some(key) = self.tree_of(&w) {
+                    key
+                } else {
+                    let Some(here) = self.display_of(&w) else { return false };
+                    let ws = if self.space.element_location(&w).is_some() { self.showing(&here) } else { self.workspace_of(&w) };
+                    (ws, here.name())
+                };
                 let trees = trees.into_iter().map(|t| self.auto_swap_tree(t)).collect();
                 // (Where it is, for Redo, before it moves to that display.)
                 let was = self.placed(std::slice::from_ref(&w));
@@ -4716,6 +4723,7 @@ impl<B: Backend + 'static> AnvilState<B> {
                     s.auto.undo = Some(Undo::Moved(w.clone(), now, trees));
                     s.auto.changed();
                     s.auto_tick();
+                    s.set_slot_badge(&w, s.locked_slot_of(&w).is_some());
                 });
                 info!("undid a move to another display's tiles");
                 true
@@ -4724,7 +4732,7 @@ impl<B: Backend + 'static> AnvilState<B> {
                 for o in self.space.outputs().filter(|o| outputs.contains(&o.name())).cloned().collect::<Vec<_>>() {
                     self.settings.tiling.set_mode(ws, &crate::desktop::display_key(&o), was);
                 }
-                self.auto.forget(ws, &outputs);
+                self.auto_forget(ws, &outputs);
                 self.settings_changed();
                 self.undo_arrangement();
                 self.show_indicator(crate::osd::Indicator::Mode(was));

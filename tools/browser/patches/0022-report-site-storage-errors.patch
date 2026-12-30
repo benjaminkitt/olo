@@ -1,0 +1,224 @@
+diff --git a/Libraries/LibWebView/FileSystemStore.cpp b/Libraries/LibWebView/FileSystemStore.cpp
+--- a/Libraries/LibWebView/FileSystemStore.cpp
++++ b/Libraries/LibWebView/FileSystemStore.cpp
+@@ -863,7 +863,7 @@
+     return usage;
+ }
+
+-void FileSystemStore::clear_storage_key(String const& storage_key)
++bool FileSystemStore::clear_storage_key(String const& storage_key)
+ {
+     Vector<u64> handle_ids;
+     for (auto const& [handle_id, handle] : m_handles) {
+@@ -873,20 +873,25 @@
+     for (auto handle_id : handle_ids)
+         release(handle_id, false);
+
+-    m_database->execute_statement(
++    // Keep the index on failure so a later clear can find every file that remains.
++    auto removed = m_database->try_execute_statement(
+         m_statements.files_of_storage_key,
+         [&](auto statement_id) -> ErrorOr<void> {
+-            (void)FileSystem::remove(file_path(m_database->result_column<i64>(statement_id, 0)), FileSystem::RecursionMode::Disallowed);
++            auto result = FileSystem::remove(file_path(m_database->result_column<i64>(statement_id, 0)), FileSystem::RecursionMode::Disallowed);
++            if (result.is_error() && (!result.error().is_errno() || result.error().code() != ENOENT))
++                return result.release_error();
+             return {};
+         },
+         storage_key);
+-    m_database->execute_statement(m_statements.remove_storage_key, {}, storage_key);
+-}
+-
+-HashMap<String, FileSystemStore::StorageKeySizes> FileSystemStore::sizes_of_storage_keys()
++    if (removed.is_error())
++        return false;
++    return !m_database->try_execute_statement(m_statements.remove_storage_key, {}, storage_key).is_error();
++}
++
++ErrorOr<HashMap<String, FileSystemStore::StorageKeySizes>> FileSystemStore::sizes_of_storage_keys()
+ {
+     HashMap<String, StorageKeySizes> sizes;
+-    m_database->execute_statement(
++    TRY(m_database->try_execute_statement(
+         m_statements.entries_of_all_storage_keys,
+         [&](auto statement_id) -> ErrorOr<void> {
+             auto& sizes_of_storage_key = sizes.ensure(m_database->result_column<String>(statement_id, 0));
+@@ -901,23 +906,32 @@
+             if (!sizes_of_storage_key.last_modified.has_value() || *sizes_of_storage_key.last_modified < modified)
+                 sizes_of_storage_key.last_modified = modified;
+             return {};
+-        });
++        }));
+     return sizes;
+ }
+
+-void FileSystemStore::remove_storage_keys_modified_since(UnixDateTime since, Function<bool(String const&)> const& matches)
+-{
++bool FileSystemStore::remove_storage_keys_modified_since(UnixDateTime since, Function<bool(String const&)> const& matches)
++{
++    auto keys = sizes_of_storage_keys();
++    if (keys.is_error())
++        return false;
++    bool cleared = true;
+     // NB: A storage key whose file system has no files in it holds nothing that tells when it was last written.
+-    for (auto const& [storage_key, sizes] : sizes_of_storage_keys()) {
+-        if ((!matches || matches(storage_key)) && (!sizes.last_modified.has_value() || *sizes.last_modified >= since))
+-            clear_storage_key(storage_key);
+-    }
++    for (auto const& [storage_key, sizes] : keys.value()) {
++        if (matches && !matches(storage_key))
++            continue;
++        if (sizes.last_modified.has_value() && *sizes.last_modified < since)
++            continue;
++        if (!clear_storage_key(storage_key))
++            cleared = false;
++    }
++    return cleared;
+ }
+
+ Requests::CacheSizes FileSystemStore::estimate_storage_size_modified_since(UnixDateTime since)
+ {
+     Requests::CacheSizes result;
+-    for (auto const& [storage_key, sizes] : sizes_of_storage_keys()) {
++    for (auto const& [storage_key, sizes] : MUST(sizes_of_storage_keys())) {
+         result.total += sizes.size;
+         if (!sizes.last_modified.has_value() || *sizes.last_modified >= since)
+             result.since_requested_time += sizes.size;
+diff --git a/Libraries/LibWebView/FileSystemStore.h b/Libraries/LibWebView/FileSystemStore.h
+--- a/Libraries/LibWebView/FileSystemStore.h
++++ b/Libraries/LibWebView/FileSystemStore.h
+@@ -55,10 +55,10 @@
+     // The bytes that the storage key is charged for its entries: those of the binary data of its file entries, and a
+     // cost for each entry and the bytes of its name, as the entries themselves take room.
+     u64 usage(String const& storage_key);
+-    void clear_storage_key(String const& storage_key);
++    bool clear_storage_key(String const& storage_key);
+
+     // Removes the file systems of the storage keys that have a file that was written since the time.
+-    void remove_storage_keys_modified_since(UnixDateTime since, Function<bool(String const&)> const& matches = {});
++    bool remove_storage_keys_modified_since(UnixDateTime since, Function<bool(String const&)> const& matches = {});
+     Requests::CacheSizes estimate_storage_size_modified_since(UnixDateTime since);
+
+ private:
+@@ -141,7 +141,7 @@
+         u64 size { 0 };
+         Optional<UnixDateTime> last_modified;
+     };
+-    HashMap<String, StorageKeySizes> sizes_of_storage_keys();
++    ErrorOr<HashMap<String, StorageKeySizes>> sizes_of_storage_keys();
+     Web::FileSystem::Response request_capacity(Owner, Web::FileSystem::Request const&);
+
+     // The file that the owner of the handle holds, which is the swap file if there is one.
+diff --git a/Libraries/LibWebView/IndexedDBRegistry.cpp b/Libraries/LibWebView/IndexedDBRegistry.cpp
+--- a/Libraries/LibWebView/IndexedDBRegistry.cpp
++++ b/Libraries/LibWebView/IndexedDBRegistry.cpp
+@@ -104,8 +104,14 @@
+ bool IndexedDBRegistry::clear_site_data_since(BrowsingSession& session, UnixDateTime since, Function<bool(String const&)> const& matches)
+ {
+     Vector<String> storage_keys;
+-    if (session.indexed_db_store)
+-        storage_keys = session.indexed_db_store->storage_keys_written_since(since);
++    if (session.indexed_db_store) {
++        auto result = session.indexed_db_store->storage_keys_written_since(since);
++        if (result.is_error()) {
++            warnln("Unable to list the storage keys of IndexedDB databases: {}", result.error());
++            return false;
++        }
++        storage_keys = result.release_value();
++    }
+
+     // NB: A session that no agent used IndexedDB in yet has no backend, and only rows from earlier runs.
+     Vector<String> kept;
+@@ -131,8 +137,8 @@
+     // Delete unloaded keys too, preserving failed deletions so persisted rows still match the backend.
+     if (session.indexed_db_store) {
+         for (auto const& storage_key : storage_keys) {
+-            if (!kept.contains_slow(storage_key))
+-                session.indexed_db_store->delete_storage_key(storage_key);
++            if (!kept.contains_slow(storage_key) && !session.indexed_db_store->delete_storage_key(storage_key))
++                kept.append(storage_key);
+         }
+     }
+     return kept.is_empty();
+diff --git a/Libraries/LibWebView/IndexedDBStore.cpp b/Libraries/LibWebView/IndexedDBStore.cpp
+--- a/Libraries/LibWebView/IndexedDBStore.cpp
++++ b/Libraries/LibWebView/IndexedDBStore.cpp
+@@ -211,18 +211,16 @@
+     return true;
+ }
+
+-Vector<String> IndexedDBStore::storage_keys_written_since(UnixDateTime since) const
++ErrorOr<Vector<String>> IndexedDBStore::storage_keys_written_since(UnixDateTime since) const
+ {
+     Vector<String> storage_keys;
+-    auto result = m_database->try_execute_statement(
++    TRY(m_database->try_execute_statement(
+         m_statements.select_storage_keys_written_since,
+         [&](auto statement_id) -> ErrorOr<void> {
+             storage_keys.append(m_database->result_column<String>(statement_id, 0));
+             return {};
+         },
+-        since.milliseconds_since_epoch());
+-    if (result.is_error())
+-        warnln("Unable to list the storage keys of IndexedDB databases: {}", result.error());
++        since.milliseconds_since_epoch()));
+     return storage_keys;
+ }
+
+diff --git a/Libraries/LibWebView/IndexedDBStore.h b/Libraries/LibWebView/IndexedDBStore.h
+--- a/Libraries/LibWebView/IndexedDBStore.h
++++ b/Libraries/LibWebView/IndexedDBStore.h
+@@ -43,7 +43,7 @@
+     virtual void delete_database() override;
+     virtual bool end_write(bool durable) override;
+
+-    Vector<String> storage_keys_written_since(UnixDateTime) const;
++    ErrorOr<Vector<String>> storage_keys_written_since(UnixDateTime) const;
+
+     bool delete_storage_key(StringView storage_key);
+
+diff --git a/Services/Hub/ConnectionFromUI.cpp b/Services/Hub/ConnectionFromUI.cpp
+--- a/Services/Hub/ConnectionFromUI.cpp
++++ b/Services/Hub/ConnectionFromUI.cpp
+@@ -1427,8 +1427,7 @@
+         return IterationDecision::Continue;
+     });
+     auto since = UnixDateTime::from_seconds_since_epoch(0);
+-    if (auto& store = session.file_system_store)
+-        store->remove_storage_keys_modified_since(since, matches);
++    auto files = session.file_system_store && session.file_system_store->remove_storage_keys_modified_since(since, matches);
+     auto databases = WebView::IndexedDBRegistry::the().clear_site_data_since(session, since, matches);
+
+     // An instance with no site can serve several sites. Never clear it for a single page.
+@@ -1438,7 +1437,7 @@
+         async_view_site_data_cleared(view_id, origin, false);
+         return;
+     }
+-    auto finish = [view_id, origin = move(origin), cleared = cookies && databases](bool cache_cleared) {
++    auto finish = [view_id, origin = move(origin), cleared = cookies && files && databases](bool cache_cleared) {
+         if (auto* ui = ConnectionFromUI::the())
+             ui->async_view_site_data_cleared(view_id, origin, cleared && cache_cleared);
+     };
+diff --git a/Tests/LibWebView/TestIndexedDBStore.cpp b/Tests/LibWebView/TestIndexedDBStore.cpp
+--- a/Tests/LibWebView/TestIndexedDBStore.cpp
++++ b/Tests/LibWebView/TestIndexedDBStore.cpp
+@@ -134,9 +134,9 @@
+     write_database(*store, "https://example.com"sv, "db"sv);
+     write_database(*store, "https://other.example"sv, "db"sv);
+
+-    auto storage_keys = store->storage_keys_written_since(before);
++    auto storage_keys = TRY_OR_FAIL(store->storage_keys_written_since(before));
+     EXPECT_EQ(storage_keys.size(), 2u);
+-    EXPECT(store->storage_keys_written_since(UnixDateTime::now() + AK::Duration::from_seconds(60)).is_empty());
++    EXPECT(TRY_OR_FAIL(store->storage_keys_written_since(UnixDateTime::now() + AK::Duration::from_seconds(60))).is_empty());
+
+     auto sizes = store->estimate_size_written_since(before);
+     EXPECT(sizes.total > 0);
+@@ -146,6 +146,6 @@
+     EXPECT_EQ(load(*store, "https://example.com"sv).database_names.size(), 0u);
+     EXPECT_EQ(load(*store, "https://example.com"sv).records.size(), 0u);
+     EXPECT_EQ(load(*store, "https://other.example"sv).records.size(), 3u);
+-    EXPECT_EQ(store->storage_keys_written_since(before), Vector<String> { "https://other.example"_string });
++    EXPECT_EQ(TRY_OR_FAIL(store->storage_keys_written_since(before)), Vector<String> { "https://other.example"_string });
+     EXPECT(store->estimate_size_written_since(before).total < sizes.total);
+ }

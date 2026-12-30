@@ -525,13 +525,13 @@ fn editor(ui: &mut Ui, w: &Widget, after: bool, sources: &Sources, mail: &[(Stri
                 |f| f.label("Room:").divider(DIVIDER).width(EDITOR_WIDTH),
                 move |s, v| change(id, move |w| w.size = v)(s),
             );
-            let mut hues: Vec<(Option<Hue>, &str)> = vec![(None, "The look's own")];
+            let mut hues: Vec<(Option<Hue>, &str)> = vec![(None, "The look’s own")];
             hues.extend(Hue::ALL.iter().map(|h| (Some(*h), h.name())));
-            ui.choose("widget-hue", &hues, &w.hue, |f| f.label("Colour:").divider(DIVIDER).width(EDITOR_WIDTH), move |s, v| change(id, move |w| w.hue = v)(s));
+            ui.choose("widget-hue", &hues, &w.hue, |f| f.label("Color:").divider(DIVIDER).width(EDITOR_WIDTH), move |s, v| change(id, move |w| w.hue = v)(s));
             ui.note(if w.place == Place::Tray {
                 "A divider shows among the widgets, not in the tray: choose where."
             } else {
-                "Named, it's a heading: its name at the left, the line going on from it."
+                "Named, it’s a heading: its name at the left, the line going on from it."
             });
             return;
         }
@@ -555,11 +555,11 @@ fn editor(ui: &mut Ui, w: &Widget, after: bool, sources: &Sources, mail: &[(Stri
             ui.check("Beside the widget before it", after && w.beside, move |s, v| change(id, move |w| w.beside = v)(s));
         });
         if in_tray {
-            ui.note("In the tray it's an icon's size; its name and value are in its tip.");
+            ui.note("In the tray it’s an icon’s size; its name and value are in its tip.");
         }
         if app {
             if !in_tray && matches!(&w.measure, Measure::App {app,..} if app == "weather") {
-                ui.note("Small: one line. Medium and Large: all it shows, Large's sky bigger.");
+                ui.note("Small: one line. Medium and Large: all it shows, Large’s sky bigger.");
             }
             return;
         }
@@ -573,9 +573,9 @@ fn editor(ui: &mut Ui, w: &Widget, after: bool, sources: &Sources, mail: &[(Stri
         // quota is, green to red: no colour of its own.)
         let by_use = w.look == Look::Heatmap && matches!(w.measure, Measure::Pool { .. });
         if !by_use {
-            ui.choose("widget-hue", &hues, &w.hue, |f| f.label("Colour:").divider(DIVIDER).width(EDITOR_WIDTH), move |s, v| change(id, move |w| w.hue = v)(s));
+            ui.choose("widget-hue", &hues, &w.hue, |f| f.label("Color:").divider(DIVIDER).width(EDITOR_WIDTH), move |s, v| change(id, move |w| w.hue = v)(s));
         } else {
-            ui.note("Coloured by use: green unused, red used up.");
+            ui.note("Colored by use: green unused, red used up.");
         }
     });
 }
@@ -816,7 +816,7 @@ fn pool_options(ui: &mut Ui, id: u32, provider: &str, chosen: &[String], view: P
         );
     }
     ui.choose("widget-pool-view", &PoolView::ALL.map(|v| (v, v.name())), &view, |f| f.label("Accounts:").divider(divider).width(EDITOR_WIDTH), move |s, v| set(id, move |_, _, view, _| *view = v)(s));
-    ui.check("Show what's used, not what's left", used, move |s, v| set(id, move |_, _, _, b| *b[0] = v)(s));
+    ui.check("Show what’s used, not what’s left", used, move |s, v| set(id, move |_, _, _, b| *b[0] = v)(s));
     ui.enabled_if(view == PoolView::Together, |ui| {
         ui.check("Count accounts turned off or signed out", count_off, move |s, v| set(id, move |_, _, _, b| *b[1] = v)(s));
     });
@@ -824,7 +824,7 @@ fn pool_options(ui: &mut Ui, id: u32, provider: &str, chosen: &[String], view: P
     ui.enabled_if(!by_use, |ui| {
         ui.check("Orange, then red, as it runs low", warn, move |s, v| set(id, move |_, _, _, b| *b[2] = v)(s));
     });
-    ui.check("Tell me when it runs out, and when it's back", notify, move |s, v| set(id, move |_, _, _, b| *b[3] = v)(s));
+    ui.check("Tell me when it runs out, and when it’s back", notify, move |s, v| set(id, move |_, _, _, b| *b[3] = v)(s));
     if sources.pool.is_empty() {
         ui.note("Token Manager isn’t running: its quotas are listed once it is.");
     }

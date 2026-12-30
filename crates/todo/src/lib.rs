@@ -27,5 +27,9 @@ pub mod quick;
 pub mod store;
 pub mod view;
 
+#[cfg(test)]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
 pub use item::{Attachment, Remind, Status, ToDo};
 pub use store::{Book, Item, List};

@@ -8,7 +8,7 @@ use olo_kit::{
     Child, Cx, IntoElement, ParentElement as _, Styled as _, WindowCx, div, metrics as m, px,
     widgets::{Button, CheckBox, Column, ColumnListView, ListModel, TextControl, TextField},
 };
-use olo_system::hosts::{Host, HostsFile};
+use olo_system::hosts::{Host, HostError, HostsFile};
 
 use super::{Extra, Request, State, check, field, state_of};
 use crate::{PanelView, form::Ui};
@@ -45,7 +45,7 @@ impl Edit {
 pub fn ui(ui: &mut Ui, st: &mut State, extra: &Extra, busy: bool) {
     let (applied, text) = match &extra.hosts {
         None => return ui.add(olo_kit::widgets::EmptyState::new("Reading /etc/hosts…").icon("network-prefs").detail("Local host names will appear here.")),
-        Some(Err(e)) => return ui.note(olo_kit::tr!("/etc/hosts can't be read: {}", e)),
+        Some(Err(e)) => return ui.note(olo_kit::tr!("/etc/hosts can’t be read: {}", e)),
         Some(Ok(h)) => h.clone(),
     };
     let e = &mut st.hosts;
@@ -134,9 +134,15 @@ pub fn ui(ui: &mut Ui, st: &mut State, extra: &Extra, busy: bool) {
     );
     ui.add(TextControl::new(ui.cx, &e.names).label("Names:").divider(divider));
     ui.add(TextControl::new(ui.cx, &e.comment).label("Comment:").divider(divider));
-    let invalid = hosts.iter().find_map(|h| h.check().err());
-    if let Some(why) = &invalid {
-        ui.label(format!("{why}."));
+    let invalid = hosts.iter().find_map(|h| h.validate().err());
+    if let Some(problem) = invalid {
+        ui.problem_note(match problem {
+            HostError::Address("") => olo_kit::words::tr("Enter an IP address.").to_owned(),
+            HostError::Address(address) => olo_kit::tr!("“{}” isn’t an IP address.", address),
+            HostError::MissingName(address) => olo_kit::tr!("{} has no name.", address),
+            HostError::Name(name) => olo_kit::tr!("“{}” isn’t a valid host name.", name),
+            HostError::Comment => olo_kit::words::tr("Keep the comment on one line.").to_owned(),
+        });
     }
     let changed = hosts != applied;
     let add = ui.on_click_view(move |v, cx| {

@@ -2,7 +2,7 @@
 """Open local pages every way a person can, and keep web pages away from them."""
 
 import argparse
-from contextlib import redirect_stdout
+from contextlib import ExitStack, redirect_stdout
 from http.server import BaseHTTPRequestHandler
 from io import StringIO
 import os
@@ -109,10 +109,54 @@ def loaded(desk, title):
 
 def stop_page(desk):
     """End the process of the only page this Browser shows."""
-    pages = [pid for pid in desk.sample(desk.window()["pid"])["tree"] if os.readlink(f"/proc/{pid}/exe").endswith("/ladybird-render")]
-    assert pages, "No page process under this Browser"
-    for pid in pages:
-        os.kill(int(pid), signal.SIGKILL)
+    package = Path(os.environ["OLO_BROWSER_ENGINE"]).resolve(strict=True)
+    root = desk.window()["pid"]
+
+    def renderer(pid):
+        proc = Path("/proc", str(pid))
+        try:
+            exe = (proc / "exe").readlink()
+            if exe == package / "libexec/ladybird-render":
+                return True
+            if exe != package / "lib/chromium/olo-cef":
+                return False
+            # After a zygote forks, Chromium writes its command line as
+            # one process title. Leave extension renderers running.
+            title, _, tail = (proc / "cmdline").read_bytes().partition(b"\0")
+            prefix = os.fsencode(exe) + b" "
+            args = title[len(prefix):].split() if title.startswith(prefix) else tail.split(b"\0")
+            return args[:1] == [b"--type=renderer"] and b"--extension-process" not in args
+        except (FileNotFoundError, ProcessLookupError):
+            return False
+
+    # Pin the renderers under this test window before checking their
+    # identity and ancestry again. Never signal a recycled process ID.
+    with ExitStack() as stack:
+        tree = desk.sample(root)["tree"]
+        if Path(f"/proc/{root}/exe").readlink() != package / "bin/olo-browser":
+            raise RuntimeError("The test desktop is running another Browser")
+        pages = {}
+        for pid in tree:
+            if pid != root and renderer(pid):
+                try:
+                    pages[pid] = os.pidfd_open(pid)
+                except ProcessLookupError:
+                    continue
+                stack.callback(os.close, pages[pid])
+        active = desk.sample(root)["tree"]
+        if active[root]["born"] != tree[root]["born"]:
+            raise RuntimeError("Browser changed while selecting its page")
+        stopped = 0
+        for pid, fd in pages.items():
+            if pid not in active or any(active[pid][key] != tree[pid][key] for key in ("parent", "born")) or not renderer(pid):
+                continue
+            try:
+                signal.pidfd_send_signal(fd, signal.SIGKILL)
+                stopped += 1
+            except ProcessLookupError:
+                continue
+        if not stopped:
+            raise RuntimeError("No page process under this Browser")
     until(lambda: showing(desk, "Browser could not open the page."))
 
 
@@ -160,12 +204,34 @@ def by_hand(desk, site, page, dest):
     reload(desk)
     desk.wait_title("Summit at noon")
     valley = home / "valley.html"
-    desk.navigate("~/valley.html")
-    desk.wait_title("Can’t reach " + valley.as_uri())
-    valley.write_text("<!doctype html><title>Valley</title><p>Third page")
-    reload(desk)
-    desk.wait_title("Valley")
-    print("Reload read a changed file and a file that was missing")
+    for file, suffix, enter in [(valley, "", False), (home / "North path.html", "?q=1#south", True),
+                                (home / "Field reports/Creek.htm", "#south", False)]:
+        desk.navigate("~/" + str(file.relative_to(home)) + suffix)
+        desk.wait_title(file.name)
+        folder = "~/" if file.parent == home else "~/" + str(file.parent.relative_to(home))
+        until(lambda: showing(desk, f"“{file.name}” could not be found") and desk.control("Open File…") and not desk.control("Stop"))
+        assert any(n["role"] == "Label" and n.get("name") == folder for n in desk.nodes()), folder
+        assert address(desk) == file.as_uri() + suffix
+        if enter:
+            desk.still(dest / "missing.png")
+        with file.open("x") as page_file:
+            page_file.write("""<!doctype html><p id="south">Third page</p>
+                <script>document.title='Valley'+location.search+location.hash</script>""")
+        if enter:
+            desk.key(28)
+        else:
+            reload(desk)
+        loaded(desk, "Valley" + suffix)
+        assert address(desk) == file.as_uri() + suffix
+    print("Reload and Return reopened missing files with their original queries and sections")
+
+    # ELOOP means the path was unusable. Only ENOENT warrants “not found”.
+    loop = home / "loop.html"
+    loop.symlink_to(loop.name)
+    desk.navigate("~/loop.html")
+    desk.wait_title(loop.name)
+    until(lambda: showing(desk, "Browser could not open the page.") and desk.control("Open File…"))
+    assert not showing(desk, "“loop.html” could not be found")
 
     desk.navigate("~/Field reports/ridge.html#south")
     desk.wait_title("Ridge#south")
@@ -195,6 +261,69 @@ def by_hand(desk, site, page, dest):
         desk.wait_title(title)
         assert address(desk) == shown
     print("Went back and forward between local pages and a website")
+
+
+def saved_local_pages(desk, site):
+    home = desk.directory / "home"
+    ridge = home / "Ridge #1?.HTML"
+    summit = home / "summit.html"
+    secret = home / "private.html"
+    ridge.write_text("<!doctype html><title>Ridge survey</title>")
+    summit.write_text("<!doctype html><title>Summit</title>")
+    secret.write_text(f"""<!doctype html><title>Private notes</title>
+        <script>new Image().src = "http://127.0.0.1:{site.server_port}/private-file"</script>""")
+
+    def links():
+        return {n["value"] for n in desk.nodes() if n["role"] == "Link" and n.get("value")}
+
+    desk.launch("--private", str(secret))
+    until(lambda: "/private-file" in Site.asked, 25)
+    cache["close"](desk)
+    assert not (home / ".local/share/olo/Browser/Library.sqlite").exists(), "Private created a library"
+
+    desk.launch(str(ridge))
+    loaded(desk, "Ridge survey")
+    assert address(desk) == ridge.as_uri()
+    until(lambda: desk.control("Add Bookmark"))
+    assert desk.ask(invoke="bookmark")["ok"]
+    until(lambda: any(n["role"] == "TextInput" and n.get("name") == "Response" for n in desk.nodes()))
+    desk.drawn()
+    add = next(n for n in reversed(desk.nodes()) if n["role"] == "Button" and n.get("name") == "Add Bookmark")
+    desk.point(round(add["x"] + add["width"] / 2), round(add["y"] + add["height"] / 2))
+    until(lambda: any(i["command"] == "page:" + ridge.as_uri() for i in desk.ask(menus=True)["entries"]))
+    desk.navigate("~/summit.html")
+    loaded(desk, "Summit")
+    cache["close"](desk)
+
+    # A new process gets its history and its saved window from disk.
+    summit.write_text("<!doctype html><title>Summit revised</title>")
+    desk.launch()
+    desk.button("Review Tabs…")
+    until(lambda: links() == {summit.as_uri()})
+    desk.button("Restore Windows")
+    loaded(desk, "Summit revised")
+    desk.button("Back")
+    loaded(desk, "Ridge survey")
+    assert address(desk) == ridge.as_uri()
+    desk.button("Forward")
+    loaded(desk, "Summit revised")
+    assert desk.ask(invoke="history")["ok"]
+    until(lambda: links() == {ridge.as_uri(), summit.as_uri()})
+    desk.button("Clear History…")
+    field = until(lambda: next((n for n in desk.nodes() if n["role"] == "ComboBox" and n.get("name") == "Site"), None))
+    desk.point(round(field["x"] + field["width"] - 16), round(field["y"] + field["height"] / 2))
+    desk.key(102)
+    desk.key(108)
+    desk.key(28)
+    until(lambda: desk.window() and any(n.get("value") == "On this computer" for n in desk.nodes()))
+    desk.button("Clear History")
+    until(lambda: not links())
+    assert desk.ask(invoke="bookmarks")["ok"]
+    until(lambda: links() == {ridge.as_uri()})
+    desk.button("Ridge survey")
+    loaded(desk, "Ridge survey")
+    assert address(desk) == ridge.as_uri()
+    print("Restored local pages, traversed their history and opened the bookmark after clearing local visits.")
 
 
 def by_a_site(desk, site, page):
@@ -310,6 +439,8 @@ def main():
         except Exception:
             desk.shot(args.destination / "failed.png")
             raise
+    with cache["origins"](1, Site) as (site,), helper["private"]("1600x1000") as desk:
+        saved_local_pages(desk, site)
 
 
 if __name__ == "__main__":

@@ -119,6 +119,112 @@ fn dragging_right_from_a_shortened_suffix_selects_text_to_the_right() {
 }
 
 #[test]
+fn bidi_field_inserts_at_the_clicked_end_of_the_text() {
+    use olo_interface::{MouseButton, point, px};
+
+    const TEXT: &str = "אב גד";
+    let _lint = crate::lint::Lint::new();
+    for (right, expected) in [(false, "אב גד!"), (true, "!אב גד")] {
+        let window = crate::open_window(crate::WindowOptions::new("Name", 241., 80.), |cx| Form { field: text_field(cx, |f| f.name("Name").with_text(TEXT)), changes: 0 });
+        let line = crate::lint::drawn(&window, crate::review::drawn_text).into_iter().find(|t| t.label == TEXT).unwrap();
+        let x = if right { line.rect.max.x - 0.5 } else { line.rect.min.x + 0.5 };
+        let at = point(px(x), px(line.rect.center().y));
+        let deadline = Instant::now() + crate::lint::DRAWN_GUARD;
+        for down in [true, false] {
+            on(&window, deadline, move |_, cx| cx.headless_button(at, MouseButton::Left, down)).recv_timeout(crate::lint::DRAWN_GUARD).unwrap();
+        }
+        on(&window, deadline, |_, cx| cx.headless_text_input(TextInputEvent::Insert("!".into())));
+        assert_eq!(on(&window, deadline, |form, cx| form.field.read(cx).text().to_owned()), expected);
+        window.close();
+    }
+}
+
+#[test]
+fn an_idle_password_field_stops_after_the_last_whole_dot() {
+    use crate::{FontWeight, lint, style};
+
+    let _lint = lint::Lint::new();
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let window = crate::open_window(crate::WindowOptions::new("Field", 256., 48.), |cx| Form {
+        field: text_field(cx, |f| f.name("Sample").password(true).secret(true).font(style::mono_font(FontWeight::NORMAL)).with_text("x".repeat(100))),
+        changes: 0,
+    });
+    on(&window, deadline, |form, cx| form.field.update(cx, |f, cx| f.select_all_text(cx)));
+    for scale in [1., 1.25, 1.5, 1.75, 2.] {
+        lint::drawn(&window, move |cx| cx.set_headless_scale(scale));
+        lint::until_drawn(&window, "the masked field's scale", move |_, cx| cx.scale_factor() == scale);
+        let field = lint::nodes(&window).into_iter().find(|n| n.role == "PasswordInput").unwrap();
+        assert!(field.value.is_none() && !field.focused);
+        let (selection, dot, cuts) = lint::drawn(&window, |cx| {
+            let width = style::text_width("•", style::PLAIN_SIZE, style::mono_font(FontWeight::NORMAL));
+            let fills = crate::review::drawn_fills(cx);
+            let ink = style::selection_behind(&crate::theme::palette(), false);
+            let selection = fills.into_iter().find(|fill| fill.color == [ink.h, ink.s, ink.l, ink.a]).unwrap();
+            (selection.rect, f32::from(width), cx.cut_texts())
+        });
+        let whole = (field.width / dot).floor() * dot;
+        assert!((selection.width() - whole).abs() <= 1. / scale, "{scale}× selected {} pt, whole dots take {whole} pt", selection.width());
+        assert!(cuts.is_empty());
+    }
+    on(&window, deadline, |form, cx| {
+        form.field.focus(cx);
+        form.field.update(cx, |f, cx| f.set_selection(100..100, cx));
+    });
+    on(&window, deadline, |_, cx| cx.headless_text_input(TextInputEvent::Insert("末".into())));
+    let edited = on(&window, deadline, |form, cx| form.field.read(cx).text().to_owned());
+    assert_eq!(edited, format!("{}末", "x".repeat(100)));
+    window.close();
+}
+
+#[test]
+fn the_caret_leaves_the_first_letter_of_an_empty_fields_hint_visible() {
+    use crate::{lint, review, style};
+
+    let _lint = lint::Lint::new();
+    let window = crate::open_window(crate::WindowOptions::new("Rename Tab", 180., 28.), |cx| Form { field: text_field(cx, |f| f.name("Name").hint("olo-rex")), changes: 0 });
+    let ink = style::c(crate::theme::palette().navigation_base);
+    on(&window, Instant::now() + lint::DRAWN_GUARD, |form, cx| form.field.focus(cx));
+    for scale in [1., 1.25, 1.5, 1.75, 2.] {
+        lint::drawn(&window, move |cx| cx.set_headless_scale(scale));
+        lint::until_drawn(&window, "the name field's scale", move |_, cx| cx.scale_factor() == scale);
+        on(&window, Instant::now() + lint::DRAWN_GUARD, |form, cx| form.field.update(cx, |f, cx| f.set_selection(0..0, cx)));
+        let painted = lint::drawn(&window, review::drawn_parts);
+        let hint = painted.texts.iter().find(|t| t.label == "olo-rex").expect("the unnamed tab shows its program");
+        let caret = painted.fills.iter().find(|f| f.color == [ink.h, ink.s, ink.l, ink.a]).expect("the name field has the keyboard");
+        assert!((hint.left * scale).round() > (caret.rect.right() * scale).round(), "caret on the hint at {scale}×");
+    }
+    window.close();
+}
+
+#[test]
+fn the_caret_fits_after_the_last_right_aligned_digit() {
+    use crate::{lint, style};
+
+    let _lint = lint::Lint::new();
+    let window = crate::open_window(crate::WindowOptions::new("Expression", 168., 28.), |cx| Form {
+        field: text_field(cx, |f| f.name("Expression").font_size(20.).align(super::Align::Right)),
+        changes: 0,
+    });
+    let deadline = Instant::now() + lint::DRAWN_GUARD;
+    on(&window, deadline, |form, cx| form.field.focus(cx));
+    for scale in [1., 1.25, 1.5, 1.75, 2.] {
+        lint::drawn(&window, move |cx| cx.set_headless_scale(scale));
+        lint::until_drawn(&window, "the expression's scale", move |_, cx| cx.scale_factor() == scale);
+        for text in ["", "41", "41 ", "402891234567890+3129"] {
+            on(&window, deadline, move |form, cx| form.field.update(cx, |f, cx| f.set_text(text.to_owned(), cx)));
+            let ink = style::c(crate::theme::palette().navigation_base);
+            let fills = lint::drawn(&window, crate::review::drawn_fills);
+            let field = lint::nodes(&window).into_iter().find(|n| n.role == "TextInput").unwrap();
+            let right = ((field.x + field.width) * scale).round();
+            let caret = fills.iter().find(|f| f.color == [ink.h, ink.s, ink.l, ink.a]).unwrap_or_else(|| panic!("missing caret after {text:?} at {scale}×"));
+            let columns = [caret.rect.left(), caret.rect.right()].map(|x| (x * scale).round());
+            assert_eq!(columns, [right - style::line_pixels(scale), right], "caret after {text:?} at {scale}×");
+        }
+    }
+    window.close();
+}
+
+#[test]
 fn centered_digits_place_the_caret_under_the_pointer() {
     use olo_interface::{MouseButton, point, px};
 
@@ -305,9 +411,9 @@ fn an_input_method_replaces_whole_letters_round_the_caret() {
 /// make the value longer than its limit allows, or break it over
 /// lines. What an input method composed and left is held to the same,
 /// where it was kept raw. In a field of one line, with control
-/// characters kept or not, each line break pasted or put in by an
-/// input method is one space, a CR LF too. Before, an input method's
-/// line break was dropped in such a field, and a CR LF was two spaces.
+/// characters kept or not, Paste drops line breaks at either end.
+/// Each break between words or put in by an input method becomes one
+/// space, even when it consists of CR and LF.
 #[test]
 fn a_field_without_control_characters_keeps_what_is_put_in_on_one_line() {
     const HANG_GUARD: Duration = Duration::from_secs(75);
@@ -331,16 +437,17 @@ fn a_field_without_control_characters_keeps_what_is_put_in_on_one_line() {
             Form { field, changes: 0 }
         });
         on(&window, deadline, |form, cx| form.field.focus(cx));
-        for line_end in ["\n", "\r", "\r\n"] {
+        for line_end in ["\n", "\r", "\r\n", "\u{2028}", "\u{2029}"] {
             for pasted in [true, false] {
-                let text = format!("North{line_end}West{line_end}");
+                let text = format!("{line_end} North{line_end}West {line_end}");
                 on(&window, deadline, |form, cx| form.field.update(cx, |f, cx| f.set_text(String::new(), cx)));
                 on(&window, deadline, move |form, cx| match pasted {
                     true => form.field.update(cx, |f, cx| f.insert(&text, cx)),
                     false => cx.headless_text_input(TextInputEvent::Insert(text)),
                 });
                 let got = on(&window, deadline, |form, cx| form.field.read(cx).text().to_owned());
-                assert_eq!(got, "North West ", "{line_end:?}, pasted: {pasted}, without control characters: {clean}");
+                let expected = if pasted { " North West " } else { "  North West  " };
+                assert_eq!(got, expected, "{line_end:?}, pasted: {pasted}, without control characters: {clean}");
             }
         }
         window.close();
@@ -482,9 +589,8 @@ fn a_shown_secret_stays_out_of_the_input_method_and_leaves_the_clipboard() {
     field.close();
 }
 
-/// While an input method composes, Undo and Redo do nothing and say
-/// so (`can_undo` and `can_redo` false, so a menu dims them): the
-/// input method ends its own composition. What it commits is an undo
+/// Undo cancels a composition and leaves earlier edits in place.
+/// Redo waits until it ends. What the input method commits is an undo
 /// step of its own, ended with an Unmark or put in without one,
 /// whatever was typed just before or after it. In a single-line
 /// field what it commits stays on one line. Before, Undo during a
@@ -493,7 +599,7 @@ fn a_shown_secret_stays_out_of_the_input_method_and_leaves_the_clipboard() {
 /// joined the letters typed beside it; and a committed line break
 /// went into a field of one line.
 #[test]
-fn undo_waits_for_a_composition_and_takes_what_it_commits_back_alone() {
+fn undo_cancels_a_composition_and_takes_what_it_commits_back_alone() {
     const HANG_GUARD: Duration = Duration::from_secs(75);
     let deadline = Instant::now() + HANG_GUARD;
     let _lint = crate::lint::Lint::new();
@@ -513,9 +619,10 @@ fn undo_waits_for_a_composition_and_takes_what_it_commits_back_alone() {
     let window = field();
     input(&window, TextInputEvent::Insert("x".into()));
     input(&window, TextInputEvent::Mark("に".into()));
-    undo(&window);
     on(&window, deadline, |form, cx| form.field.update(cx, |f, cx| f.redo_step(cx)));
-    assert_eq!(state(&window), ("xに".to_owned(), Some(1..4), false, false), "Undo or Redo changed a composition under way");
+    assert_eq!(state(&window), ("xに".to_owned(), Some(1..4), true, false), "Undo must be available while composing");
+    undo(&window);
+    assert_eq!(state(&window), ("x".to_owned(), None, true, false), "Undo left the composition or removed the preceding letter");
     input(&window, TextInputEvent::Mark("にほ".into()));
     input(&window, TextInputEvent::Unmark);
     assert_eq!(state(&window), ("xにほ".to_owned(), None, true, false));
@@ -574,6 +681,28 @@ fn what_an_input_method_composes_over_a_selection_undoes_in_one_step() {
             });
         });
     };
+    for cut in [true, false] {
+        two_selected(&window);
+        input(&window, TextInputEvent::Mark("に".into()));
+        on(&window, deadline, move |form, cx| {
+            form.field.update(cx, |f, cx| if cut { f.cut(cx) } else { f.insert("three", cx) });
+        });
+        let expected = if cut { "one " } else { "one three" };
+        assert_eq!(shown(&window).0, expected, "cut {cut}");
+        undo(&window);
+        assert_eq!(shown(&window), ("one two".to_owned(), 4..7), "cut {cut}");
+    }
+    two_selected(&window);
+    input(&window, TextInputEvent::Mark("日本".into()));
+    on(&window, deadline, |form, cx| {
+        form.field.update(cx, |f, cx| {
+            f.select_all_text(cx);
+            f.insert("three", cx);
+        });
+    });
+    assert_eq!(shown(&window), ("three".to_owned(), 5..5));
+    undo(&window);
+    assert_eq!(shown(&window), ("one two".to_owned(), 0..7));
     for unmarked in [true, false] {
         two_selected(&window);
         input(&window, TextInputEvent::Mark("に".into()));
@@ -587,11 +716,15 @@ fn what_an_input_method_composes_over_a_selection_undoes_in_one_step() {
         undo(&window);
         assert_eq!(shown(&window), ("one two".to_owned(), 4..7), "unmarked: {unmarked}");
     }
-    for taken_away in [TextInputEvent::Mark(String::new()), TextInputEvent::DeleteMarked] {
-        two_selected(&window);
-        input(&window, TextInputEvent::Mark("に".into()));
-        input(&window, taken_away);
-        assert_eq!(shown(&window), ("one two".to_owned(), 4..7));
+    for password in [false, true] {
+        on(&window, deadline, move |form, cx| form.field.update(cx, |f, cx| f.set_password(password, cx)));
+        for taken_away in [TextInputEvent::Mark(String::new()), TextInputEvent::DeleteMarked] {
+            two_selected(&window);
+            input(&window, TextInputEvent::Mark("に".into()));
+            input(&window, TextInputEvent::Mark("日本".into()));
+            input(&window, taken_away);
+            assert_eq!(shown(&window), ("one two".to_owned(), 4..7), "password field: {password}");
+        }
     }
     window.close();
 }

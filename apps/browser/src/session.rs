@@ -3,26 +3,27 @@
 //! writer. A private window has no handle to it.
 
 use olo_browser::profiles::{Folder, Id};
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet},
-    fs::DirBuilder,
-    os::unix::fs::DirBuilderExt,
+    fs::{DirBuilder, File, TryLockError},
+    os::unix::fs::{DirBuilderExt, OpenOptionsExt},
     path::Path,
     sync::{Arc, Condvar, Mutex, OnceLock},
     thread,
+    time::{Duration, Instant},
 };
 use url::Url;
 
 const MAX_TABS: usize = 512;
 const MAX_ENTRIES: usize = 32;
 const MAX_RECENT: usize = 256;
+const WRITE_WAIT: Duration = Duration::from_secs(2);
 
-/// A web address. Pages, notifications and saved data may name only
-/// these, so every address they supply goes through here. Typing words
-/// into the address field never sends them to a search provider. Search
-/// is a separate command.
+/// A web address. Pages and notifications may name only these.
+/// Saved tabs and library entries use `SavedUrl` instead. Only the address
+/// field can turn a person's words into a search.
 pub fn address(input: &str) -> Option<Url> {
     let input = input.trim();
     if input.is_empty() || input.len() > olo_browser_engine::MAX_ADDRESS || input.contains(['\\', '\n', '\r', '\t']) {
@@ -53,7 +54,7 @@ fn is_file_uri(input: &str) -> bool {
 fn is_local(input: &str) -> bool {
     let account = |user: &str| user.is_empty() || (user.starts_with(|c: char| c.is_alphabetic() || c == '_') && !user.contains(char::is_whitespace));
     let home = input.strip_prefix('~').is_some_and(|rest| rest.is_empty() || rest.split_once('/').is_some_and(|(user, _)| account(user)));
-    home || input.starts_with('/') || (is_file_uri(input) && input[5..].starts_with(|c: char| !c.is_whitespace()))
+    home || input.starts_with('/') || input.starts_with("./") || input.starts_with("../") || (is_file_uri(input) && input[5..].starts_with(|c: char| !c.is_whitespace()))
 }
 
 // A path copied from a shell or a document can keep its quotes.
@@ -68,6 +69,28 @@ fn unquoted(input: &str) -> &str {
 pub fn names_file(input: &str) -> bool {
     let input = unquoted(input);
     is_local(input.strip_prefix(['"', '\'']).unwrap_or(input))
+}
+
+/// After a failed address parse, keep unsupported schemes, malformed
+/// hosts and credentials local unless the person explicitly chooses Search.
+pub fn search_terms(input: &str) -> bool {
+    let input = unquoted(input);
+    if input.is_empty() || names_file(input) || input.contains(['\\', '\n', '\r', '\t']) {
+        return false;
+    }
+    let authority = input.split(['/', '?', '#']).next().unwrap_or_default();
+    if !authority.contains(char::is_whitespace) && (authority.starts_with('[') || authority.contains(['.', '@'])) {
+        return false;
+    }
+    // “file: address syntax” is a phrase. “about:settings” is an address.
+    if let Some((scheme, rest)) = input.split_once(':')
+        && scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+        && scheme.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
+        && (!rest.starts_with(char::is_whitespace) || rest.trim_start().starts_with('/'))
+    {
+        return false;
+    }
+    true
 }
 
 /// The files Browser opens as pages. Their names decide it, so a drag
@@ -142,6 +165,9 @@ pub fn launch_address(input: &str, cwd: Option<&Path>) -> Option<String> {
     if is_page(path) && (path.is_absolute() || !input.split('/').next()?.contains(':')) {
         return page_at(&if path.is_absolute() { path.to_owned() } else { cwd?.join(path) }).map(String::from);
     }
+    if names_file(input) {
+        return None;
+    }
     address(input).map(String::from)
 }
 
@@ -167,18 +193,28 @@ impl TryFrom<String> for SavedUrl {
 
 impl SavedUrl {
     pub fn new(input: &str) -> Option<Self> {
-        let url = address(input)?;
-        if url.as_str() != input || url.query().is_some() || url.fragment().is_some() || input.len() > 2048 {
+        if input.len() > 2048 {
             return None;
         }
-        for segment in url.path_segments()? {
-            if segment.len() > 64
+        let url = reopen(input)?;
+        if url.as_str() != input || url.query().is_some() || url.fragment().is_some() {
+            return None;
+        }
+        let sensitive = |segment: &str| {
+            segment.len() > 64
                 || segment.contains(['=', ';', '@'])
                 || (segment.len() > 24 && segment.chars().any(|c| c.is_ascii_digit()) && segment.chars().any(|c| c.is_ascii_alphabetic()))
                 || matches!(segment.to_ascii_lowercase().as_str(), "auth" | "oauth" | "oauth2" | "sso" | "token" | "verify" | "reset" | "invite" | "callback" | "activate")
-            {
+        };
+        if url.scheme() == "file" {
+            // Validate escapes and check the name as written. The digits
+            // in %20 and %23 belong to a space and a number sign.
+            let path = olo_xdg::open::file_uri_path(input)?;
+            if path.iter().any(|name| sensitive(&name.to_string_lossy())) {
                 return None;
             }
+        } else if url.path_segments()?.any(sensitive) {
+            return None;
         }
         Some(Self(url.into()))
     }
@@ -188,9 +224,16 @@ impl SavedUrl {
     }
 
     pub fn origin(&self) -> String {
+        if self.0.starts_with("file:") {
+            return LOCAL_HISTORY.to_owned();
+        }
         Url::parse(&self.0).expect("validated saved address").origin().ascii_serialization()
     }
 }
+
+/// Clear History groups local visits together. A file has no site
+/// origin for permissions, cookies or passwords.
+pub const LOCAL_HISTORY: &str = "file://";
 
 #[derive(Clone, Serialize, Deserialize, Debug)]
 pub struct Entry {
@@ -474,6 +517,37 @@ impl Store {
     }
 }
 
+/// Ask before joining the writers or after leaving them. Every copy holds
+/// SQLite's write transaction across the check and the change to the run
+/// record. Each writer keeps a shared lock until its final transaction.
+fn no_writers(file: &File) -> std::io::Result<bool> {
+    match file.try_lock() {
+        Ok(()) => {
+            file.unlock()?;
+            Ok(true)
+        }
+        Err(TryLockError::WouldBlock) => Ok(false),
+        Err(TryLockError::Error(error)) => Err(error),
+    }
+}
+
+// On a new database, switching to WAL upgrades a read lock. If another
+// opener has already reserved the writer slot, SQLite returns BUSY without
+// calling its busy handler. Wait for that slot in a fresh transaction,
+// then retry the mode change outside it, all within the usual write limit.
+fn enable_wal(db: &mut Connection) -> rusqlite::Result<()> {
+    let deadline = Instant::now() + WRITE_WAIT;
+    while let Err(error) = db.execute_batch("PRAGMA journal_mode=WAL;") {
+        if error.sqlite_error_code() != Some(rusqlite::ErrorCode::DatabaseBusy) || Instant::now() >= deadline {
+            return Err(error);
+        }
+        db.busy_timeout(deadline.saturating_duration_since(Instant::now()))?;
+        db.transaction_with_behavior(TransactionBehavior::Immediate)?.rollback()?;
+        db.busy_timeout(deadline.saturating_duration_since(Instant::now()))?;
+    }
+    db.busy_timeout(WRITE_WAIT)
+}
+
 fn run(root: &Path, queue: &Queue, mut notify: impl FnMut(Library)) -> Result<(), Box<dyn std::error::Error>> {
     let path = root.join("Library.sqlite");
     let mut initial = path.try_exists()?;
@@ -494,49 +568,64 @@ fn run(root: &Path, queue: &Queue, mut notify: impl FnMut(Library)) -> Result<()
     };
     DirBuilder::new().recursive(true).mode(0o700).create(root)?;
     let mut db = Connection::open(path)?;
-    db.busy_timeout(std::time::Duration::from_secs(2))?;
+    db.busy_timeout(WRITE_WAIT)?;
     let version: i64 = db.pragma_query_value(None, "user_version", |row| row.get(0))?;
     if version > 1 {
         return Err(olo_kit::words::tr("This library needs a newer version of Browser.").into());
     }
+    enable_wal(&mut db)?;
     db.execute_batch(
-        "PRAGMA journal_mode=WAL;
-         PRAGMA secure_delete=ON;
+        "PRAGMA secure_delete=ON;
          PRAGMA trusted_schema=OFF;
          PRAGMA cache_size=-4096;
          PRAGMA journal_size_limit=8388608;",
     )?;
     let size: i64 = db.pragma_query_value(None, "page_size", |row| row.get(0))?;
     db.pragma_update(None, "wal_autocheckpoint", (8 * 1024 * 1024 / size).max(1))?;
-    let setup = db.transaction()?;
+    // Lock a separate file. Closing a second descriptor for the database
+    // itself would release SQLite's process locks.
+    let flags = rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK | rustix::fs::OFlags::NOCTTY;
+    let writers = File::options().read(true).write(true).create(true).truncate(false).mode(0o600).custom_flags(flags.bits() as i32).open(root.join("Library.writers"))?;
+    if !writers.metadata()?.is_file() {
+        return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput).into());
+    }
+    let setup = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let first = no_writers(&writers)?;
+    writers.try_lock_shared()?;
     setup.execute_batch(
         "CREATE TABLE IF NOT EXISTS visits(url TEXT PRIMARY KEY, origin TEXT NOT NULL, title TEXT NOT NULL, visited INTEGER NOT NULL);
          CREATE INDEX IF NOT EXISTS by_time ON visits(visited DESC);
          CREATE TABLE IF NOT EXISTS usernames(origin TEXT NOT NULL, digest BLOB NOT NULL, learned INTEGER NOT NULL, PRIMARY KEY(origin,digest));
          CREATE TABLE IF NOT EXISTS marks(url TEXT PRIMARY KEY, title TEXT NOT NULL, folder TEXT NOT NULL);
          CREATE TABLE IF NOT EXISTS windows(id INTEGER PRIMARY KEY, state TEXT NOT NULL);
+         CREATE TABLE IF NOT EXISTS current_windows(id INTEGER PRIMARY KEY, held INTEGER NOT NULL);
          CREATE TABLE IF NOT EXISTS run(only_row INTEGER PRIMARY KEY CHECK(only_row=1), running INTEGER NOT NULL);
          PRAGMA user_version=1;",
     )?;
-    let mut interrupted = setup.query_row("SELECT running FROM run", [], |row| row.get(0)).optional()?.unwrap_or(false);
-    setup.execute("INSERT OR REPLACE INTO run VALUES(1,1)", [])?;
+    let mut interrupted = false;
+    let mut previous = Vec::new();
+    if first {
+        setup.execute("DELETE FROM current_windows", [])?;
+        interrupted = setup.query_row("SELECT running FROM run", [], |row| row.get(0)).optional()?.unwrap_or(false);
+        setup.execute("INSERT OR REPLACE INTO run VALUES(1,1)", [])?;
+        previous = setup
+            .prepare("SELECT state FROM windows ORDER BY id LIMIT 64")?
+            .query_map([], |row| row.get::<_, String>(0))?
+            .filter_map(Result::ok)
+            .filter_map(|text| serde_json::from_str::<Window>(&text).ok())
+            .filter(|w| w.valid() && !w.empty_start_page())
+            .collect();
+    }
     setup.commit()?;
-    let mut previous = db
-        .prepare("SELECT state FROM windows ORDER BY id LIMIT 64")?
-        .query_map([], |row| row.get::<_, String>(0))?
-        .filter_map(Result::ok)
-        .filter_map(|text| serde_json::from_str::<Window>(&text).ok())
-        .filter(|w| w.valid() && !w.empty_start_page())
-        .collect::<Vec<_>>();
+    let mut owned = HashMap::new();
     let mut replaced = false;
     loop {
         let refresh = initial || !pending.edits.is_empty();
-        let txn = db.transaction()?;
-        // The first saved window replaces the previous session in the
-        // same transaction. An unused Start Page keeps it on disk. The
-        // recovery menu can still restore other windows from memory.
+        let txn = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        // Whichever copy saves first replaces the previous session.
+        // Keep this run's windows even if their writer has already quit.
         if !replaced && (pending.windows.values().any(Option::is_some) || pending.edits.iter().any(|e| matches!(e, Edit::Resumed(_) | Edit::Dismiss))) {
-            txn.execute("DELETE FROM windows", [])?;
+            txn.execute("DELETE FROM windows WHERE id NOT IN (SELECT id FROM current_windows)", [])?;
             replaced = true;
         }
         for edit in pending.edits {
@@ -582,15 +671,38 @@ fn run(root: &Path, queue: &Queue, mut notify: impl FnMut(Library)) -> Result<()
             }
         }
         for (id, window) in pending.windows {
-            let id = i64::try_from(id)?;
-            if let Some(window) = window {
-                txn.execute("INSERT OR REPLACE INTO windows VALUES(?1,?2)", params![id, serde_json::to_string(&window)?])?;
+            if let Some(mut window) = window {
+                // A window ID can come back through an upgrade. If another
+                // live copy still owns it, give this window a fresh row.
+                let row = if let Some(&row) = owned.get(&id) {
+                    row
+                } else {
+                    let mut row = i64::try_from(id)?;
+                    if txn.execute("INSERT INTO current_windows VALUES(?1,1) ON CONFLICT(id) DO UPDATE SET held=1 WHERE held=0", [row])? == 0 {
+                        row = txn.query_row("INSERT INTO current_windows(held) VALUES(1) RETURNING id", [], |r| r.get(0))?;
+                    }
+                    owned.insert(id, row);
+                    row
+                };
+                window.window = row as u64;
+                txn.execute("INSERT OR REPLACE INTO windows VALUES(?1,?2)", params![row, serde_json::to_string(&window)?])?;
+            } else if let Some(row) = owned.remove(&id) {
+                txn.execute("DELETE FROM current_windows WHERE id=?1", [row])?;
+                txn.execute("DELETE FROM windows WHERE id=?1", [row])?;
             } else {
-                txn.execute("DELETE FROM windows WHERE id=?1", [id])?;
+                txn.execute("DELETE FROM windows WHERE id=?1 AND id NOT IN (SELECT id FROM current_windows WHERE held=1)", [i64::try_from(id)?])?;
             }
         }
         if pending.done {
-            txn.execute("UPDATE run SET running=0", [])?;
+            for row in owned.values() {
+                txn.execute("UPDATE current_windows SET held=0 WHERE id=?1", [row])?;
+            }
+            writers.unlock()?;
+            if no_writers(&writers)? {
+                // A writer that left a window held never reached its last
+                // checkpoint. Keep the crash notice for the next launch.
+                txn.execute("UPDATE run SET running=0 WHERE NOT EXISTS(SELECT 1 FROM current_windows WHERE held=1)", [])?;
+            }
         }
         txn.commit()?;
         if pending.done {
@@ -622,6 +734,10 @@ fn run(root: &Path, queue: &Queue, mut notify: impl FnMut(Library)) -> Result<()
         pending = queue.next();
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tools/dev/test_invocation.rs"]
+mod test_invocation;
 
 #[cfg(test)]
 mod tests {
@@ -694,6 +810,169 @@ mod tests {
     }
 
     #[test]
+    fn a_second_opener_during_library_creation_keeps_its_first_bookmark() {
+        use std::{sync::mpsc, time::Duration};
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        // A new SQLite file uses a rollback journal. Hold the writer slot
+        // that another Browser needs to switch this library to WAL.
+        let first = Connection::open(root.join("Library.sqlite")).unwrap();
+        first.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let queue = Queue::default();
+        queue.push(|pending| {
+            pending.edits.push(Edit::Bookmark { url: SavedUrl::new("https://example.org/ridge").unwrap(), title: "Ridge".into(), folder: Some(String::new()) });
+            pending.done = true;
+        });
+        let (started, start) = mpsc::sync_channel(0);
+        let (done, result) = mpsc::channel();
+        let folder = root.to_owned();
+        thread::spawn(move || {
+            started.send(()).unwrap();
+            let _ = done.send(run(&folder, &queue, |_| {}).map_err(|e| e.to_string()));
+        });
+        start.recv_timeout(olo_kit::lint::HANG_GUARD).unwrap();
+        let early = result.recv_timeout(Duration::from_millis(250));
+        first.execute_batch("COMMIT").unwrap();
+        early.or_else(|_| result.recv_timeout(olo_kit::lint::HANG_GUARD)).expect("waiting for the new library").unwrap();
+        let reopened = open(root, Pending { done: true, ..Pending::default() });
+        assert_eq!(reopened[0].bookmarks[0].url.as_str(), "https://example.org/ridge");
+    }
+
+    #[test]
+    fn a_second_browser_keeps_the_running_copys_windows_out_of_recovery() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let window = |id| {
+            let mut tab = Record::blank(id);
+            tab.set_history(vec![visit(&format!("https://example.org/{id}"), 0)], 0);
+            (id, Some(Window { window: id, selected: 0, tabs: vec![tab] }))
+        };
+        let first = Queue::default();
+        let mut next = None;
+        run(root, &first, |library| {
+            if library.recent.is_empty() {
+                first.push(|batch| {
+                    batch.windows.extend([window(1), window(2)]);
+                    batch.edits.push(Edit::Visit { url: SavedUrl::new("https://example.org/1").unwrap(), title: "Ridge".into() });
+                });
+                return;
+            }
+            // Both windows are on disk and the first writer is still running.
+            let second = open(root, Pending { windows: HashMap::from([window(3)]), done: true, ..Pending::default() });
+            next = Some((second[0].interrupted, second[0].previous.len()));
+            let db = Connection::open(root.join("Library.sqlite")).unwrap();
+            let running: bool = db.query_row("SELECT running FROM run", [], |row| row.get(0)).unwrap();
+            assert!(running, "a crash now would be mistaken for a clean exit");
+            first.finish();
+        })
+        .unwrap();
+        let again = open(root, Pending { done: true, ..Pending::default() });
+        let kept: Vec<_> = again[0].previous.iter().map(|w| w.window).collect();
+        assert_eq!((next, kept), (Some((false, 0)), vec![1, 2, 3]));
+        assert!(!again[0].interrupted);
+    }
+
+    #[test]
+    fn restoring_an_older_session_after_another_copy_saves_keeps_both_windows() {
+        use std::{sync::mpsc, time::Duration};
+        const GUARD: Duration = Duration::from_secs(15);
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        // The original version 1 tables, left by a Browser that stopped.
+        let db = Connection::open(root.join("Library.sqlite")).unwrap();
+        db.execute_batch(
+            r#"PRAGMA user_version=1;
+               CREATE TABLE windows(id INTEGER PRIMARY KEY, state TEXT NOT NULL);
+               CREATE TABLE run(only_row INTEGER PRIMARY KEY CHECK(only_row=1), running INTEGER NOT NULL);
+               INSERT INTO run VALUES(1,1);
+               INSERT INTO windows VALUES(1,'{"window":1,"selected":0,"tabs":[{"tab":8,"title":"North","pinned":true,"keep_awake":false,"zoom":1.0,"entries":[{"url":"https://example.org/north","x":0,"y":53}],"at":0}]}');"#,
+        ).unwrap();
+        drop(db);
+        let start = || {
+            let queue = Arc::new(Queue::default());
+            let store = Store(Arc::new(Owner { queue: queue.clone() }));
+            let (send, updates) = mpsc::channel();
+            let (end, ended) = mpsc::channel();
+            let path = root.to_owned();
+            thread::spawn(move || {
+                let result = run(&path, &queue, |library| {
+                    let _ = send.send(library);
+                });
+                let _ = end.send(result.map_err(|e| e.to_string()));
+            });
+            let initial = updates.recv_timeout(GUARD).expect("waiting for Browser to read the library");
+            (store, initial, updates, ended)
+        };
+        let (one, recovery, refreshed, first_done) = start();
+        assert!(recovery.interrupted);
+        assert_eq!(recovery.previous[0].tabs[0].entries[0].y, 53);
+        let (two, fresh, saved, second_done) = start();
+        assert!(!fresh.interrupted && fresh.previous.is_empty());
+        // The second copy saves first and uses the same window ID.
+        let mut tab = Record::blank(9);
+        tab.set_history(vec![visit("https://example.org/south", 0)], 0);
+        two.checkpoint(1, Some(Window { window: 1, selected: 0, tabs: vec![tab] }));
+        two.edit(Edit::Bookmark { url: SavedUrl::new("https://example.org/south").unwrap(), title: "South".into(), folder: Some(String::new()) });
+        saved.recv_timeout(GUARD).expect("waiting for the second copy to save");
+        one.edit(Edit::Resumed(1));
+        let restored = refreshed.recv_timeout(GUARD).expect("waiting for the first copy to restore");
+        assert!(restored.previous.is_empty());
+        assert_eq!(restored.bookmarks[0].title, "South");
+        drop(one);
+        drop(two);
+        for ended in [first_done, second_done] {
+            ended.recv_timeout(GUARD).expect("waiting for both copies to shut down").unwrap();
+        }
+        let previous = open(root, Pending { done: true, ..Pending::default() }).remove(0);
+        assert!(!previous.interrupted);
+        assert_eq!(previous.previous.len(), 2);
+        assert_ne!(previous.previous[0].window, previous.previous[1].window);
+        let mut pages: Vec<_> = previous.previous.iter().map(|window| window.tabs[0].address().unwrap()).collect();
+        pages.sort_unstable();
+        assert_eq!(pages, ["https://example.org/north", "https://example.org/south"]);
+    }
+
+    #[test]
+    fn a_clean_exit_does_not_hide_another_browsers_crash() {
+        use std::process::{Command, Stdio};
+        const TEST: &str = "session::tests::a_clean_exit_does_not_hide_another_browsers_crash";
+        let invocation = test_invocation::Invocation { marker: "OLO_BROWSER_TEST_WRITER", test: TEST, args: &["--exact", TEST, "--nocapture"] };
+        let queue = Queue::default();
+        if invocation.is_child() {
+            run(Path::new("."), &queue, |library| {
+                if !library.recent.is_empty() {
+                    // Exit after SQLite commits, before the writer can close the session.
+                    std::process::exit(42);
+                }
+                let page = "https://example.org/field";
+                let mut tab = Record::blank(9);
+                tab.set_history(vec![visit(page, 81)], 0);
+                queue.push(|pending| {
+                    pending.windows.insert(7, Some(Window { window: 7, selected: 0, tabs: vec![tab] }));
+                    pending.edits.push(Edit::Visit { url: SavedUrl::new(page).unwrap(), title: "Field".into() });
+                });
+            })
+            .unwrap();
+            panic!("the writer did not reach its checkpoint");
+        }
+        let root = tempfile::tempdir().unwrap();
+        open(root.path(), Pending { edits: vec![Edit::Dismiss], done: true, ..Pending::default() });
+        run(root.path(), &queue, |_| {
+            let mut cmd = Command::new(std::env::current_exe().unwrap());
+            invocation.prepare(cmd.env_clear()).current_dir(root.path()).env("HOME", root.path()).env("TMPDIR", root.path()).env("XDG_RUNTIME_DIR", root.path());
+            let child = cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+            let ended = olo_kit::lint::follow(child, olo_kit::lint::HANG_GUARD, |_| {}).unwrap();
+            assert_eq!(ended.status.code(), Some(42), "{ended:?}");
+            queue.finish();
+        })
+        .unwrap();
+        let recovered = open(root.path(), Pending { edits: vec![Edit::Resumed(7)], done: true, ..Pending::default() });
+        assert!(recovered[0].interrupted);
+        assert_eq!(recovered[0].previous[0].tabs[0].entries[0].y, 81);
+        assert!(!open(root.path(), Pending { done: true, ..Pending::default() })[0].interrupted);
+    }
+
+    #[test]
     fn a_new_session_replaces_older_windows_beyond_the_recovery_list() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
@@ -752,6 +1031,49 @@ mod tests {
     }
 
     #[test]
+    fn an_older_library_keeps_local_pages_in_tabs_history_and_bookmarks_after_restart() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        // A profile from before the reading preferences and writer table.
+        let db = Connection::open(root.join("Library.sqlite")).unwrap();
+        db.execute_batch(r#"CREATE TABLE windows(id INTEGER PRIMARY KEY, state TEXT NOT NULL);
+            INSERT INTO windows VALUES(1,'{"window":1,"selected":0,"tabs":[{"tab":7,"title":"Charts","pinned":true,"keep_awake":false,"zoom":1.25,"entries":[{"url":"https://example.org/charts","x":0,"y":9}],"at":0}]}');
+            PRAGMA user_version=1;"#).unwrap();
+        drop(db);
+        let quit = || Pending { done: true, ..Default::default() };
+        let mut window = open(root, quit())[0].previous[0].clone();
+        let old = "https://example.org/charts";
+        let page = "file:///srv/Field%20notes/Ridge%20%231%3F.html";
+        let next = "file:///srv/field.xhtml";
+        let tab = &mut window.tabs[0];
+        assert_eq!(tab.address(), Some(old));
+        let mut entries = vec![visit(old, 9), visit(page, 147)];
+        for refused in ["file://elsewhere/ridge.html", "file:///srv/%00.html", "file:///srv/bad%zz.html", "file:///srv/a.html?token=secret", "file:///srv/a.html#secret", "about:blank"] {
+            entries.push(visit(refused, 0));
+        }
+        entries.push(visit(next, 30));
+        tab.set_history(entries, 1);
+        assert_eq!(tab.address(), Some(page));
+        let url = tab.entries[tab.at].url.clone();
+        let edits = vec![
+            Edit::Visit { url: SavedUrl::new(old).unwrap(), title: "Charts".into() },
+            Edit::Visit { url: url.clone(), title: "Ridge".into() },
+            Edit::Bookmark { url: url.clone(), title: "Ridge".into(), folder: Some("Reports".into()) },
+        ];
+        open(root, Pending { windows: HashMap::from([(1, Some(window))]), edits, ..quit() });
+        let reopened = open(root, Pending { edits: vec![Edit::Forget { origin: Some(url.origin()), since: 0 }], ..quit() });
+        let tab = &reopened[0].previous[0].tabs[0];
+        assert!(tab.pinned && tab.zoom == 1.25);
+        assert_eq!(tab.address(), Some(page));
+        assert_eq!(tab.entries.iter().map(|e| (e.url.as_str(), e.y)).collect::<Vec<_>>(), [(old, 9), (page, 147), (next, 30)]);
+        assert!(reopened[0].recent.iter().any(|p| p.url == url));
+        let clean = open(root, quit());
+        assert_eq!(clean[0].recent.iter().map(|p| p.url.as_str()).collect::<Vec<_>>(), [old]);
+        assert_eq!(clean[0].bookmarks[0].url.as_str(), page);
+        assert_eq!(clean[0].bookmarks[0].folder, "Reports");
+    }
+
+    #[test]
     fn a_launch_keeps_the_place_in_a_local_page() {
         let opens = |input: &str| launch_address(input, Some(Path::new("/srv/reports")));
         for (input, address) in [
@@ -764,7 +1086,7 @@ mod tests {
         ] {
             assert_eq!(opens(input).as_deref(), Some(address), "{input}");
         }
-        for input in ["file://other-host/srv/ridge.html", "file:///srv/notes.txt", "file:///srv/bad%zz.html", "/srv/notes.txt"] {
+        for input in ["file://other-host/srv/ridge.html", "file:///srv/notes.txt", "file:///srv/bad%zz.html", "/srv/notes.txt", "./notes.txt", "../notes.txt"] {
             assert_eq!(opens(input), None, "{input}");
         }
     }

@@ -187,6 +187,29 @@ fn an_agent_knows_when_no_guide_can_take_a_letter() {
 }
 
 #[test]
+fn a_missing_workspace_refuses_the_move_and_leaves_the_window_on_its_display() {
+    isolated("input_handler::places_input_tests::a_missing_workspace_refuses_the_move_and_leaves_the_window_on_its_display", || {
+        let mut rig = Rig::start();
+        let _app = Window::framed(&mut rig, 0);
+        let w = rig.state.all_windows().pop().unwrap();
+        let id = w.id();
+        let Reply::Workspaces { count, .. } = request(&mut rig, Request::Workspaces) else { panic!("expected the workspace inventory") };
+        for message in [
+            Request::MoveToWorkspace { id, index: count, output: None },
+            Request::MoveToWorkspace { id, index: u32::MAX, output: Some("DSI-2".into()) },
+            Request::MoveWorkspace { output: "DSI-1".into(), index: 0, to: "DSI-2".into(), to_index: Some(count) },
+            Request::MoveWorkspace { output: "DSI-1".into(), index: count, to: "DSI-2".into(), to_index: Some(0) },
+        ] {
+            assert!(matches!(request(&mut rig, message), Reply::Error { .. }));
+            assert_eq!(rig.state.window_output(&w), Some(rig.panels[0].clone()));
+            assert_eq!(rig.state.workspace_of(&w), 0);
+        }
+        rig.request_ok(Request::MoveToWorkspace { id, index: count - 1, output: Some("DSI-2".into()) });
+        assert_eq!(rig.state.workspace_of(&w), count - 1);
+    });
+}
+
+#[test]
 fn a_letter_after_a_display_move_reaches_the_app_before_the_next_frame() {
     isolated("input_handler::places_input_tests::a_letter_after_a_display_move_reaches_the_app_before_the_next_frame", || {
         let mut rig = Rig::start();

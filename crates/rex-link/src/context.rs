@@ -189,32 +189,171 @@ fn put(home: &Path, env: &Env) -> (Vec<Line>, bool) {
         if !wanted || made.iter().any(|m| m.dir == dir) {
             continue;
         }
-        let path = home.join(dir);
-        // (There already, somebody's; or its parent isn't, and nothing goes
-        // in it. Made: its identity as it was made, at once, so one put in
-        // its place meanwhile is never said Olo's. Astra and Neon, round 2.)
-        if std::fs::create_dir(&path).is_ok()
-            && let Some((dev, ino)) = identity(&path)
-        {
-            made_now.push(Made { dir: dir.to_owned(), dev, ino });
+        if let Some(created) = make_folder(home, dir) {
+            made_now.push(created);
         }
     }
     let mut said = outcomes(olo_agent_context::install_all(home, env), "written");
-    said.0.push(skill_line(shared_skill(home, env, true)));
+    report_skill(&mut said, shared_skill(home, env, true));
     for m in made_now.iter().rev() {
-        let path = home.join(&m.dir);
-        // (Another in its place: somebody's, left as it is, and not said Olo's.)
-        if identity(&path) != Some((m.dev, m.ino)) {
-            continue;
+        if keep_after_cleanup(home, m, &mut said) {
+            made.push(m.clone());
         }
-        // (Given nothing: taken away again; only an empty one can be.)
-        if std::fs::remove_dir(&path).is_ok() {
-            continue;
-        }
-        made.push(m.clone());
     }
     said_made(home, canonical(made), &mut said);
     said
+}
+
+/// A home can itself be a link. Open each directory below it by name
+/// and leave linked skill folders to their owner. In particular the
+/// shared skills path may already point to Claude's copy.
+fn context_dir(home: &Path, relative: &Path, create: bool) -> std::io::Result<Option<std::os::fd::OwnedFd>> {
+    use rustix::fs::{self, Mode, OFlags};
+    use rustix::io::Errno;
+
+    let flags = OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC;
+    let mut dir = fs::open(home, flags, Mode::empty())?;
+    // The agents' own configuration directories can use links.
+    // Shared skills follow the session installer's stricter rule.
+    let flags = if relative.starts_with(".agents") { flags | OFlags::NOFOLLOW } else { flags };
+    for name in relative {
+        let open = || fs::openat(&dir, name, flags, Mode::empty());
+        dir = match open() {
+            Ok(dir) => dir,
+            Err(Errno::NOENT) if create => {
+                fs::mkdirat(&dir, name, Mode::from_raw_mode(0o777))?;
+                open()?
+            }
+            Err(Errno::NOENT | Errno::NOTDIR | Errno::LOOP) => return Ok(None),
+            Err(e) => return Err(e.into()),
+        };
+    }
+    Ok(Some(dir))
+}
+
+/// Record a folder only when this install created it. The identity
+/// comes from the same parent descriptor used for mkdir.
+fn make_folder(home: &Path, dir: &str) -> Option<Made> {
+    use rustix::fs::{self, AtFlags, FileType, Mode};
+
+    let path = Path::new(dir);
+    let parent = context_dir(home, path.parent()?, false).ok()??;
+    let name = path.file_name()?;
+    fs::mkdirat(&parent, name, Mode::from_raw_mode(0o777)).ok()?;
+    let created = fs::statat(&parent, name, AtFlags::SYMLINK_NOFOLLOW).ok()?;
+    (FileType::from_raw_mode(created.st_mode) == FileType::Directory).then(|| Made { dir: dir.to_owned(), dev: created.st_dev, ino: created.st_ino })
+}
+
+/// Keep the record only while the original folder still has this name.
+/// A folder made during an install gets the same check as one removed later.
+fn keep_after_cleanup(home: &Path, made: &Made, said: &mut (Vec<Line>, bool)) -> bool {
+    let path = home.join(&made.dir);
+    let ours = || identity(&path) == Some((made.dev, made.ino));
+    if !ours() {
+        return false;
+    }
+    match remove_empty(home, &path, (made.dev, made.ino)) {
+        Ok(keep) => keep && ours(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        Err(error) => {
+            said.1 = true;
+            said.0.push(("the folders Olo made".to_owned(), format!("failed: {error}"), path.display().to_string()));
+            ours()
+        }
+    }
+}
+
+/// A lookup followed by rmdir can remove a replacement. Pin the parent
+/// and the original directory, move the name aside without overwriting
+/// anything, then check what actually moved before removing it.
+/// Return true only if the record still belongs to this folder.
+fn remove_empty(home: &Path, path: &Path, expected: (u64, u64)) -> std::io::Result<bool> {
+    use rustix::fs::{self, AtFlags, Dir, Mode, OFlags};
+
+    let relative = path.parent().and_then(|parent| parent.strip_prefix(home).ok()).ok_or(std::io::ErrorKind::InvalidInput)?;
+    let Some(parent) = context_dir(home, relative, false)? else { return Ok(false) };
+    let name = path.file_name().ok_or(std::io::ErrorKind::InvalidInput)?;
+    let flags = OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let dir = HeldEntry::new(fs::openat(&parent, name, flags | OFlags::RDONLY, Mode::empty())?)?;
+    if (dir.stat.st_dev, dir.stat.st_ino) != expected {
+        return Ok(false);
+    }
+    // Leave a nonempty directory in place. A file added after this
+    // check still prevents rmdir and we put the folder back.
+    for entry in Dir::read_from(&dir.fd)? {
+        if !matches!(entry?.file_name().to_bytes(), b"." | b"..") {
+            return Ok(true);
+        }
+    }
+    Ok(!remove_held(&parent, path, &dir, AtFlags::REMOVEDIR, || Ok(true))?)
+}
+
+fn scratch_name() -> std::io::Result<String> {
+    use std::io::Read as _;
+
+    let mut bytes = [0; 16];
+    std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+    Ok(format!(".olo-agent-context-{:032x}", u128::from_ne_bytes(bytes)))
+}
+
+/// Keep the descriptor open so an inode cannot be reused mid-operation.
+/// Renaming a file changes ctime. Its length and modification time can
+/// still tell us that a writer changed it while we held it.
+struct HeldEntry {
+    fd: std::os::fd::OwnedFd,
+    stat: rustix::fs::Stat,
+}
+
+impl HeldEntry {
+    fn new(fd: std::os::fd::OwnedFd) -> std::io::Result<Self> {
+        Ok(Self { stat: rustix::fs::fstat(&fd)?, fd })
+    }
+
+    fn single_file(&self) -> bool {
+        use rustix::fs::FileType;
+        self.stat.st_nlink == 1 && FileType::from_raw_mode(self.stat.st_mode) == FileType::RegularFile
+    }
+
+    fn at(&self, parent: &std::os::fd::OwnedFd, name: &str) -> bool {
+        use rustix::fs::{AtFlags, FileType, statat};
+        let Ok(now) = statat(parent, name, AtFlags::SYMLINK_NOFOLLOW) else { return false };
+        let old = &self.stat;
+        (now.st_dev, now.st_ino) == (old.st_dev, old.st_ino)
+            && (FileType::from_raw_mode(old.st_mode) == FileType::Directory || now.st_nlink == 1 && (now.st_size, now.st_mtime, now.st_mtime_nsec) == (old.st_size, old.st_mtime, old.st_mtime_nsec))
+    }
+}
+
+/// Move the entry first, then check its identity and any stamp that
+/// authorizes removal. A different file must get its own name back.
+fn remove_held(parent: &std::os::fd::OwnedFd, path: &Path, held: &HeldEntry, flags: rustix::fs::AtFlags, can_remove: impl FnOnce() -> std::io::Result<bool>) -> std::io::Result<bool> {
+    use rustix::fs::{self, AtFlags, RenameFlags};
+    use std::io::Error;
+
+    let parent_path = path.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
+    let name = path.file_name().ok_or(std::io::ErrorKind::InvalidInput)?;
+    let scratch = scratch_name()?;
+    let stage = scratch.as_str();
+    #[cfg(test)]
+    if let Some(change) = tests::BEFORE_MOVE.take() {
+        change(path);
+    }
+    fs::renameat_with(parent, name, parent, stage, RenameFlags::NOREPLACE)?;
+    #[cfg(test)]
+    if let Some(change) = tests::AFTER_MOVE.take() {
+        change(path);
+    }
+    let allowed = if held.at(parent, stage) { can_remove() } else { Ok(false) };
+    let result = match allowed {
+        Ok(true) => match fs::unlinkat(parent, stage, flags) {
+            Ok(()) => return Ok(true),
+            Err(rustix::io::Errno::NOTEMPTY | rustix::io::Errno::EXIST) if flags.contains(AtFlags::REMOVEDIR) => Ok(false),
+            Err(e) => Err(e.into()),
+        },
+        other => other,
+    };
+    fs::renameat_with(parent, stage, parent, name, RenameFlags::NOREPLACE)
+        .map_err(|e| Error::other(format!("could not restore the original name ({e}). The entry remains at {}", parent_path.join(stage).display())))?;
+    result
 }
 
 /// [`keep_made`], its failure said with the rest where there is one.
@@ -231,7 +370,7 @@ fn said_made(home: &Path, made: Vec<Made>, said: &mut (Vec<Line>, bool)) {
 fn taken(home: &Path, env: &Env) -> (Vec<Line>, bool) {
     let had = made_held(home);
     let mut said = outcomes(olo_agent_context::remove_all(home, env), "removed");
-    said.0.push(skill_line(shared_skill(home, env, false)));
+    report_skill(&mut said, shared_skill(home, env, false));
     // (The record not had: the pieces taken away, which need none, and
     // every folder left as it is, the record too. Round 2.)
     let (_held, made) = match had {
@@ -248,14 +387,8 @@ fn taken(home: &Path, env: &Env) -> (Vec<Line>, bool) {
     // person's, and no longer said Olo's. Astra and Neon, round 1.)
     for dir in MAKES.iter().rev() {
         let Some(m) = made.iter().find(|m| m.dir == *dir) else { continue };
-        let path = home.join(dir);
-        if identity(&path) != Some((m.dev, m.ino)) {
-            continue;
-        }
-        match std::fs::remove_dir(&path) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(_) => kept.push(m.clone()),
+        if keep_after_cleanup(home, m, &mut said) {
+            kept.push(m.clone());
         }
     }
     said_made(home, canonical(kept), &mut said);
@@ -349,56 +482,174 @@ fn statuses(reports: Vec<olo_agent_context::HarnessReport<std::io::Result<Status
     (lines, failed)
 }
 
-fn skill_line((state, path): (String, PathBuf)) -> Line {
-    ("the bridge's skill for codex and agy".to_owned(), state, path.display().to_string())
+fn report_skill(said: &mut (Vec<Line>, bool), (state, path): (String, PathBuf)) {
+    said.1 |= state.starts_with("failed:");
+    said.0.push(("the bridge's skill for codex and agy".to_owned(), state, path.display().to_string()));
 }
 
-/// The bridge's skill where Codex and Antigravity look (`put`), or
-/// taken away from there (`!put`): what was done, and the file.
+/// The bridge copy has two installed names. A stamp does not give
+/// Olo ownership of other entries in the same folder.
 fn shared_skill(home: &Path, env: &Env, put: bool) -> (String, PathBuf) {
-    let dir = home.join(SHARED_SKILL_DIR);
-    let file = dir.join("SKILL.md");
-    let ours = dir.join(STAMP).exists();
-    if !put {
-        if !ours {
-            return ("not Olo's: left".to_owned(), file);
+    let file = home.join(SHARED_SKILL_DIR).join("SKILL.md");
+    let content = if put {
+        if !(Harness::Codex.is_present(home, env) || Harness::Antigravity.is_present(home, env)) {
+            return ("neither is on this machine".to_owned(), file);
         }
-        return match std::fs::remove_dir_all(&dir) {
-            Ok(()) => ("removed".to_owned(), file),
-            Err(e) => (format!("failed: {e}"), file),
+        let Ok(skill) = std::fs::read(home.join(SKILL)) else {
+            return ("the bridge's skill isn't on this host yet".to_owned(), file);
         };
-    }
-    if !(Harness::Codex.is_present(home, env) || Harness::Antigravity.is_present(home, env)) {
-        return ("neither is on this machine".to_owned(), file);
-    }
-    let Ok(skill) = std::fs::read(home.join(SKILL)) else {
-        return ("the bridge's skill isn't on this host yet".to_owned(), file);
+        Some(skill)
+    } else {
+        None
     };
-    if file.exists() && !ours {
-        return ("one that isn't Olo's is there: left".to_owned(), file);
-    }
-    if std::fs::read(&file).is_ok_and(|there| there == skill) {
-        return ("as it was".to_owned(), file);
-    }
-    let written = std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(dir.join(STAMP), b"")).and_then(|()| {
-        let tmp = dir.join(format!(".SKILL.md.olo-tmp.{}", std::process::id()));
-        std::fs::write(&tmp, &skill).and_then(|()| std::fs::rename(&tmp, &file))
-    });
-    match written {
-        Ok(()) => ("written".to_owned(), file),
+    match change_shared(home, content.as_deref()) {
+        Ok(state) => (state.to_owned(), file),
         Err(e) => (format!("failed: {e}"), file),
     }
+}
+
+/// Follow only real directories under the supplied home. The installer
+/// writes one regular stamp and one regular file, never links or a tree.
+fn change_shared(home: &Path, content: Option<&[u8]>) -> std::io::Result<&'static str> {
+    use rustix::fs::{self, AtFlags, Mode, OFlags, RenameFlags};
+    use rustix::io::Errno;
+    use std::fs::File;
+    use std::io::{Read as _, Write as _};
+
+    let left = if content.is_some() { "one that isn't Olo's is there: left" } else { "not Olo's: left" };
+    let Some(dir) = context_dir(home, Path::new(SHARED_SKILL_DIR), content.is_some())? else { return Ok(left) };
+    let held = |name: &str| match fs::openat(&dir, name, OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty()) {
+        Ok(fd) => HeldEntry::new(fd).map(Some),
+        Err(Errno::NOENT) => Ok(None),
+        Err(e) => Err(e.into()),
+    };
+    let stamp = held(STAMP)?;
+    let document = held("SKILL.md")?;
+    if stamp.as_ref().is_some_and(|m| !m.single_file()) || document.as_ref().is_some_and(|doc| stamp.is_none() || !doc.single_file()) {
+        return Ok(left);
+    }
+    let path = home.join(SHARED_SKILL_DIR);
+    let Some(content) = content else {
+        let Some(stamp) = stamp else { return Ok(left) };
+        let ours = match document {
+            Some(doc) => remove_held(&dir, &path.join("SKILL.md"), &doc, AtFlags::empty(), || Ok(stamp.at(&dir, STAMP)))?,
+            None => true,
+        };
+        // A replacement must not inherit our stamp on the next cleanup.
+        if !stamp.at(&dir, STAMP) || !remove_held(&dir, &path.join(STAMP), &stamp, AtFlags::empty(), || Ok(true))? || !ours {
+            return Ok(left);
+        }
+        let id = fs::fstat(&dir)?;
+        if identity(&path) == Some((id.st_dev, id.st_ino)) {
+            remove_empty(home, &path, (id.st_dev, id.st_ino))?;
+        }
+        return Ok("removed");
+    };
+    if document.is_some() {
+        let read = fs::openat(&dir, "SKILL.md", OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC, Mode::empty())?;
+        let mut existing = Vec::new();
+        File::from(read).take(content.len() as u64 + 1).read_to_end(&mut existing)?;
+        if existing == content {
+            return Ok("as it was");
+        }
+    }
+    // Never truncate an existing stamp or temporary file, even if
+    // another install created one during the checks above.
+    let create = |name: &str| fs::openat(&dir, name, OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::CLOEXEC, Mode::from_raw_mode(0o666));
+    let tmp = scratch_name()?;
+    let mut out = File::from(create(&tmp)?);
+    let wrote = out.write_all(content);
+    let new = HeldEntry::new(out.into())?;
+    let mut inserted = None;
+    let publish = (|| -> std::io::Result<bool> {
+        wrote?;
+        let marker: &HeldEntry = match &stamp {
+            Some(marker) => marker,
+            None => inserted.insert(HeldEntry::new(create(STAMP)?)?),
+        };
+        let put = || -> std::io::Result<bool> {
+            if !marker.at(&dir, STAMP) || !new.at(&dir, &tmp) {
+                return Ok(false);
+            }
+            match fs::renameat_with(&dir, &tmp, &dir, "SKILL.md", RenameFlags::NOREPLACE) {
+                Ok(()) => Ok(true),
+                Err(Errno::EXIST) => Ok(false),
+                Err(e) => Err(e.into()),
+            }
+        };
+        if let Some(old) = &document {
+            // Set the old file aside before offering the new one. If
+            // another file got there first, restore it and stop.
+            remove_held(&dir, &path.join("SKILL.md"), old, AtFlags::empty(), put)
+        } else {
+            #[cfg(test)]
+            if let Some(change) = tests::BEFORE_MOVE.take() {
+                change(&path.join("SKILL.md"));
+            }
+            put()
+        }
+    })();
+    if matches!(publish, Ok(true)) {
+        return Ok("written");
+    }
+    // A later edit owns its name. Roll back only our own unchanged
+    // temporary file and a stamp that no longer marks either copy.
+    if new.at(&dir, &tmp) {
+        remove_held(&dir, &path.join(&tmp), &new, AtFlags::empty(), || Ok(true))?;
+    }
+    if !new.at(&dir, "SKILL.md")
+        && document.as_ref().is_none_or(|old| !old.at(&dir, "SKILL.md"))
+        && let Some(marker) = inserted.as_ref().or(stamp.as_ref())
+        && marker.at(&dir, STAMP)
+    {
+        remove_held(&dir, &path.join(STAMP), marker, AtFlags::empty(), || Ok(true))?;
+    }
+    publish.map(|_| left)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn scratch(tag: &str) -> PathBuf {
-        let dir = PathBuf::from(format!("/var/tmp/olo-rex-link-context-test-{}-{tag}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+    thread_local! {
+        pub(super) static BEFORE_MOVE: std::cell::Cell<Option<fn(&Path)>> = const { std::cell::Cell::new(None) };
+        pub(super) static AFTER_MOVE: std::cell::Cell<Option<fn(&Path)>> = const { std::cell::Cell::new(None) };
+    }
+
+    #[test]
+    fn context_removal_keeps_a_folder_replaced_after_the_last_lookup() {
+        for occupied in [false, true] {
+            let (_fixture, home) = crate::scratch::new("made-replaced");
+            let path = home.join(".agents");
+            std::fs::create_dir(&path).unwrap();
+            let (dev, ino) = identity(&path).unwrap();
+            keep_made(&home, &[Made { dir: ".agents".to_owned(), dev, ino }]).unwrap();
+            let other = home.join("replacement");
+            std::fs::create_dir(&other).unwrap();
+            let replacement = identity(&other).unwrap();
+            BEFORE_MOVE.set(Some(|path| {
+                std::fs::rename(path, path.with_file_name("original")).unwrap();
+                std::fs::rename(path.with_file_name("replacement"), path).unwrap();
+            }));
+            if occupied {
+                std::fs::write(other.join("mine"), b"keep me").unwrap();
+                AFTER_MOVE.set(Some(|path| std::fs::create_dir(path).unwrap()));
+            }
+            let (lines, failed) = taken(&home, &Env::default());
+            assert_eq!(failed, occupied, "{lines:?}");
+            if occupied {
+                // A third, empty folder now owns the name. Both survive,
+                // and the report tells the person where to find the second.
+                let held = std::fs::read_dir(&home).unwrap().map(|entry| entry.unwrap().path()).find(|entry| identity(entry) == Some(replacement)).unwrap();
+                assert!(lines.iter().any(|(_, reason, _)| reason.contains(held.to_str().unwrap())), "{lines:?}");
+                assert_eq!(std::fs::read(held.join("mine")).unwrap(), b"keep me");
+                assert!(path.is_dir() && std::fs::read_dir(&path).unwrap().next().is_none());
+            } else {
+                assert_eq!(identity(&path), Some(replacement), "removed someone else's empty folder");
+            }
+            assert_eq!(identity(&home.join("original")), Some((dev, ino)));
+            assert!(made_here(&home).unwrap().is_empty());
+        }
     }
 
     /// The bridge's skill goes where Codex and Antigravity look only
@@ -407,7 +658,7 @@ mod tests {
     /// away only where it is Olo's.
     #[test]
     fn the_bridges_skill_is_put_where_the_others_look() {
-        let home = scratch("skill");
+        let (_fixture, home) = crate::scratch::new("skill");
         let env = Env::default();
         std::fs::create_dir_all(home.join(".claude/skills/olo-rex-bridge")).unwrap();
         std::fs::write(home.join(SKILL), "the skill, first\n").unwrap();
@@ -432,7 +683,160 @@ mod tests {
         assert_eq!(shared_skill(&home, &env, true).0, "one that isn't Olo's is there: left");
         assert_eq!(shared_skill(&home, &env, false).0, "not Olo's: left");
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "the person's own\n");
-        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn removing_the_shared_skill_keeps_files_olo_never_installed() {
+        let (_fixture, home) = crate::scratch::new("skill-files");
+        let env = Env::default();
+        std::fs::create_dir_all(home.join(".claude/skills/olo-rex-bridge")).unwrap();
+        std::fs::write(home.join(SKILL), b"the skill").unwrap();
+        std::fs::create_dir(home.join(".codex")).unwrap();
+        assert!(!put(&home, &env).1);
+        let skill = home.join(SHARED_SKILL_DIR);
+        std::fs::create_dir(skill.join("notes")).unwrap();
+        std::fs::write(skill.join("notes/example"), b"keep me").unwrap();
+        std::os::unix::fs::symlink("../other", skill.join("reference")).unwrap();
+        let (lines, failed) = taken(&home, &env);
+        assert!(!failed, "{lines:?}");
+        assert!(!skill.join("SKILL.md").exists() && !skill.join(STAMP).exists());
+        assert_eq!(std::fs::read(skill.join("notes/example")).unwrap(), b"keep me");
+        assert_eq!(std::fs::read_link(skill.join("reference")).unwrap(), Path::new("../other"));
+
+        // A replacement arriving during removal must remain the person's
+        // on a later cleanup too, even while our old stamp is still there.
+        assert!(!put(&home, &env).1);
+        BEFORE_MOVE.set(Some(|path| {
+            let other = path.with_file_name("mine");
+            std::fs::write(&other, b"my skill").unwrap();
+            std::fs::rename(other, path.with_file_name("SKILL.md")).unwrap();
+        }));
+        for _ in 0..2 {
+            let (lines, failed) = taken(&home, &env);
+            assert!(!failed, "{lines:?}");
+            assert_eq!(std::fs::read(skill.join("SKILL.md")).unwrap(), b"my skill");
+            assert!(!skill.join(STAMP).exists());
+        }
+    }
+
+    #[test]
+    fn context_setup_leaves_an_unrecognized_agents_link_alone() {
+        use std::os::unix::fs::symlink;
+
+        let (_fixture, base) = crate::scratch::new("linked-parent");
+        let home = base.join("home");
+        std::fs::create_dir(base.join("actual")).unwrap();
+        symlink("actual", &home).unwrap();
+        let env = Env::default();
+        std::fs::create_dir_all(home.join(".claude/skills/olo-rex-bridge")).unwrap();
+        std::fs::write(home.join(SKILL), b"the skill").unwrap();
+        std::fs::create_dir(home.join(".codex")).unwrap();
+        let other = home.join("unrelated");
+        std::fs::create_dir(&other).unwrap();
+        symlink(&other, home.join(".agents")).unwrap();
+        for action in [put, taken] {
+            let (lines, failed) = action(&home, &env);
+            assert!(std::fs::read_dir(&other).unwrap().next().is_none(), "{lines:?}");
+            assert_eq!(std::fs::read_link(home.join(".agents")).unwrap(), other);
+            assert!(made_here(&home).unwrap().is_empty());
+            assert!(!failed, "{lines:?}");
+        }
+        // A shared path can already point to Claude's installed copy.
+        std::fs::remove_file(home.join(".agents")).unwrap();
+        std::fs::create_dir(home.join(".agents")).unwrap();
+        let stamp = home.join(SKILL).with_file_name(STAMP);
+        std::fs::write(&stamp, b"installed").unwrap();
+        let link = home.join(".agents/skills");
+        symlink("../.claude/skills", &link).unwrap();
+        for action in [put, taken] {
+            let (lines, failed) = action(&home, &env);
+            assert!(!failed, "{lines:?}");
+            assert!(link.is_symlink());
+            assert_eq!(std::fs::read(home.join(SKILL)).unwrap(), b"the skill");
+            assert_eq!(std::fs::read(&stamp).unwrap(), b"installed");
+        }
+        // A linked home itself is supported.
+        std::fs::remove_file(&link).unwrap();
+        std::fs::remove_dir(home.join(".agents")).unwrap();
+        assert!(!put(&home, &env).1);
+        assert_eq!(std::fs::read(home.join(SHARED_SKILL_DIR).join("SKILL.md")).unwrap(), b"the skill");
+        assert!(!taken(&home, &env).1);
+        assert!(!home.join(".agents").exists());
+    }
+
+    #[test]
+    fn a_link_is_not_a_shared_skill_stamp() {
+        for symbolic in [true, false] {
+            let (_fixture, home) = crate::scratch::new("skill-stamp");
+            let env = Env::default();
+            std::fs::create_dir_all(home.join(".claude/skills/olo-rex-bridge")).unwrap();
+            std::fs::write(home.join(SKILL), b"new skill").unwrap();
+            std::fs::create_dir(home.join(".codex")).unwrap();
+            let dir = home.join(SHARED_SKILL_DIR);
+            std::fs::create_dir_all(&dir).unwrap();
+            let file = dir.join("SKILL.md");
+            let other = home.join("personal");
+            std::fs::write(&file, b"my skill").unwrap();
+            std::fs::write(&other, b"my notes").unwrap();
+            if symbolic {
+                std::os::unix::fs::symlink(&other, dir.join(STAMP)).unwrap();
+            } else {
+                std::fs::hard_link(&other, dir.join(STAMP)).unwrap();
+            }
+            put(&home, &env);
+            assert_eq!(std::fs::read(&other).unwrap(), b"my notes");
+            taken(&home, &env);
+            assert_eq!(std::fs::read(&file).unwrap(), b"my skill");
+            assert_eq!(std::fs::read(dir.join(STAMP)).unwrap(), b"my notes");
+        }
+    }
+
+    #[test]
+    fn installing_a_skill_does_not_replace_a_new_user_file() {
+        use std::os::unix::fs::MetadataExt as _;
+
+        for (update, late) in [(false, false), (true, false), (true, true)] {
+            let (_fixture, home) = crate::scratch::new("skill-publish");
+            let env = Env::default();
+            std::fs::create_dir_all(home.join(".claude/skills/olo-rex-bridge")).unwrap();
+            std::fs::create_dir(home.join(".codex")).unwrap();
+            let dir = home.join(SHARED_SKILL_DIR);
+            std::fs::create_dir_all(&dir).unwrap();
+            if update {
+                std::fs::write(home.join(SKILL), b"old skill").unwrap();
+                assert_eq!(shared_skill(&home, &env, true).0, "written");
+            }
+            std::fs::write(home.join(SKILL), b"new skill").unwrap();
+            let note = dir.join("mine");
+            std::fs::write(&note, b"my skill").unwrap();
+            if late {
+                // Another writer gets the now-free name and changes
+                // the old stamp in place before the update commits.
+                AFTER_MOVE.set(Some(|path| {
+                    std::fs::write(path, b"later skill").unwrap();
+                    std::fs::write(path.with_file_name(STAMP), b"later edit").unwrap();
+                }));
+            } else {
+                BEFORE_MOVE.set(Some(|path| {
+                    let alias = path.with_file_name("new");
+                    std::fs::hard_link(path.with_file_name("mine"), &alias).unwrap();
+                    std::fs::rename(alias, path).unwrap();
+                }));
+            }
+            let file = dir.join("SKILL.md");
+            let (state, _) = shared_skill(&home, &env, true);
+            if late {
+                assert_eq!(std::fs::read(&file).unwrap(), b"later skill");
+                assert_eq!(std::fs::read(dir.join(STAMP)).unwrap(), b"later edit");
+                let saved = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).find(|p| std::fs::read(p).unwrap() == b"old skill").unwrap();
+                assert!(state.contains(saved.to_str().unwrap()), "{state}");
+                continue;
+            }
+            assert_eq!(std::fs::metadata(&file).unwrap().ino(), std::fs::metadata(&note).unwrap().ino(), "update = {update}");
+            assert!(!dir.join(STAMP).exists());
+            shared_skill(&home, &env, false);
+            assert_eq!(std::fs::read(file).unwrap(), b"my skill");
+        }
     }
 
     /// The folders Olo made for its pieces go with them, where nothing
@@ -441,7 +845,7 @@ mod tests {
     /// `~/.gemini/config/rules` stayed, empty, once it was removed).
     #[test]
     fn what_olo_made_goes_with_it_and_nothing_else() {
-        let home = scratch("made");
+        let (_fixture, home) = crate::scratch::new("made");
         let env = Env::default();
         std::fs::create_dir_all(home.join(".claude/skills/olo-rex-bridge")).unwrap();
         std::fs::write(home.join(SKILL), "the skill\n").unwrap();
@@ -470,7 +874,13 @@ mod tests {
         assert!(home.join(".gemini/config/rules").is_dir() && !home.join(".gemini/config/rules/olo-rex.md").exists(), "theirs, emptied of Olo's alone");
         assert!(home.join(".agents/skills/mine.md").exists());
         assert_eq!(dirs(&home), [".agents", ".agents/skills"], "made by Olo still, and not empty");
-        let _ = std::fs::remove_dir_all(&home);
+        // A file can also arrive just after the folder looked empty.
+        std::fs::remove_file(home.join(".agents/skills/mine.md")).unwrap();
+        BEFORE_MOVE.set(Some(|path| std::fs::write(path.join("late.md"), b"mine").unwrap()));
+        let (lines, failed) = taken(&home, &env);
+        assert!(!failed, "{lines:?}");
+        assert_eq!(std::fs::read(home.join(".agents/skills/late.md")).unwrap(), b"mine");
+        assert_eq!(dirs(&home), [".agents", ".agents/skills"]);
     }
 
     /// What is said made is what Olo made, as it made it (round 1): a
@@ -481,7 +891,7 @@ mod tests {
     /// can't be written is said so.
     #[test]
     fn what_is_said_made_is_what_olo_made() {
-        let home = scratch("made-own");
+        let (_fixture, home) = crate::scratch::new("made-own");
         let env = Env::default();
         std::fs::create_dir_all(home.join(".claude/skills/olo-rex-bridge")).unwrap();
         std::fs::write(home.join(SKILL), "the skill\n").unwrap();
@@ -539,7 +949,6 @@ mod tests {
         if !failed {
             wrong.push("a record that couldn't be written, unsaid".to_owned());
         }
-        let _ = std::fs::remove_dir_all(&home);
         assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
@@ -548,7 +957,7 @@ mod tests {
     /// made `~/.agents` and `~/.agents/skills` and took them away again).
     #[test]
     fn a_host_with_claude_code_alone_is_given_no_folder() {
-        let home = scratch("claude-alone");
+        let (_fixture, home) = crate::scratch::new("claude-alone");
         let env = Env::default();
         std::fs::create_dir_all(home.join(".claude/skills/olo-rex-bridge")).unwrap();
         std::fs::write(home.join(SKILL), "the skill\n").unwrap();
@@ -559,49 +968,34 @@ mod tests {
         assert!(!failed, "{said:?}");
         assert_eq!(std::fs::metadata(&home).unwrap().modified().unwrap(), then, "something was made in the home, or taken away: {said:?}");
         assert!(!home.join(".agents").exists());
-        let _ = std::fs::remove_dir_all(&home);
     }
 
-    /// A folder put in the place of one Olo made, while Olo's pieces were
-    /// being put, is somebody else's: never said Olo's, and left by
-    /// `remove` (Astra and Neon, round 2: its identity was read after the
-    /// pieces were put, and the other's taken for Olo's). The other comes
-    /// while Codex's file is written: a link to a pipe, read and written
-    /// by the test.
+    /// Replace the folder after Olo creates it and before it records
+    /// ownership. Removing the helper must leave the replacement alone.
     #[test]
     fn a_folder_put_in_the_place_of_one_olo_made_is_not_said_olos() {
-        use std::io::{Read as _, Write as _};
-        let home = scratch("made-swapped");
+        let (_fixture, home) = crate::scratch::new("made-swapped");
         let env = Env::default();
         std::fs::create_dir_all(home.join(".claude/skills/olo-rex-bridge")).unwrap();
         std::fs::write(home.join(SKILL), "the skill\n").unwrap();
         std::fs::create_dir_all(home.join(".gemini")).unwrap();
         std::fs::create_dir_all(home.join(".codex")).unwrap();
-        let pipe = home.join("codex-agents.pipe");
-        let c = std::ffi::CString::new(pipe.as_os_str().as_encoded_bytes()).unwrap();
-        // SAFETY: a NUL-terminated path of the test's own scratch folder.
-        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
-        std::os::unix::fs::symlink(&pipe, home.join(".codex/AGENTS.md")).unwrap();
-        let at = home.clone();
-        let putting = std::thread::spawn(move || put(&at, &Env::default()));
-        // (Codex's file read: then, its folders made, another's in the place
-        // of `~/.agents`; then its file written, and the rest goes on.)
-        std::fs::OpenOptions::new().write(true).open(&pipe).unwrap().write_all(b"Mine.\n").unwrap();
-        std::fs::rename(home.join(".agents"), home.join(".agents-aside")).unwrap();
-        std::fs::create_dir(home.join(".agents")).unwrap();
-        let mut written = String::new();
-        std::fs::File::open(&pipe).unwrap().read_to_string(&mut written).unwrap();
-        let (said, failed) = putting.join().unwrap();
+        let agents = home.join(".codex/AGENTS.md");
+        std::fs::write(&agents, "Mine.\n").unwrap();
+        BEFORE_MOVE.set(Some(|skill| {
+            let folder = skill.ancestors().find(|p| p.ends_with(".agents")).unwrap();
+            std::fs::rename(folder, folder.with_file_name(".agents-aside")).unwrap();
+            std::fs::create_dir(folder).unwrap();
+        }));
+        let (said, failed) = put(&home, &env);
         assert!(!failed, "{said:?}");
-        assert!(written.starts_with("Mine.\n"), "{written:?}");
+        assert_eq!(std::fs::read_to_string(home.join(".agents-aside/skills/olo-rex-bridge/SKILL.md")).unwrap(), "the skill\n");
+        assert!(std::fs::read_to_string(&agents).unwrap().starts_with("Mine.\n"));
         let dirs = made_here(&home).unwrap().into_iter().map(|m| m.dir).collect::<Vec<_>>();
         assert_eq!(dirs, [".gemini/config", ".gemini/config/rules"], "the other's folder said Olo's");
-        // (Codex's file a plain one again, for `remove`.)
-        std::fs::remove_file(home.join(".codex/AGENTS.md")).unwrap();
         taken(&home, &env);
         assert!(home.join(".agents").is_dir(), "the other's folder taken away");
         assert!(!home.join(".gemini/config").exists(), "Olo's own goes");
-        let _ = std::fs::remove_dir_all(&home);
     }
 
     /// A record of what Olo made that can't be held or read is never gone
@@ -611,7 +1005,7 @@ mod tests {
     /// saying nothing, with success).
     #[test]
     fn a_record_that_cant_be_had_is_never_gone_on_without() {
-        let home = scratch("made-unheld");
+        let (_fixture, home) = crate::scratch::new("made-unheld");
         let env = Env::default();
         std::fs::create_dir_all(home.join(".claude/skills/olo-rex-bridge")).unwrap();
         std::fs::write(home.join(SKILL), "the skill\n").unwrap();
@@ -639,7 +1033,6 @@ mod tests {
         if home.join(".gemini/config/rules/olo-rex.md").exists() {
             wrong.push("remove with a record that can't be read left Olo's own rule".to_owned());
         }
-        let _ = std::fs::remove_dir_all(&home);
         assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
@@ -647,7 +1040,7 @@ mod tests {
     /// whether it is on the machine; and nothing written twice.
     #[test]
     fn the_command_says_each_agents_line() {
-        let home = scratch("lines");
+        let (_fixture, home) = crate::scratch::new("lines");
         std::fs::create_dir_all(home.join(".claude")).unwrap();
         let env = Env::default();
         let (lines, failed) = outcomes(olo_agent_context::install_all(&home, &env), "written");
@@ -659,6 +1052,5 @@ mod tests {
         let (there, _) = statuses(olo_agent_context::status_all(&home, &env));
         assert_eq!(there[0].1, "there");
         assert!(std::fs::read_to_string(home.join(".claude/CLAUDE.md")).unwrap().contains("olo open"));
-        let _ = std::fs::remove_dir_all(&home);
     }
 }

@@ -2,27 +2,32 @@
 //! copy.txt"), and the free one of a folder ([`crate::trash::unique`]:
 //! "New Folder 2").
 
-use std::path::{Path, PathBuf};
+use std::{
+    ffi::OsString,
+    os::unix::ffi::{OsStrExt as _, OsStringExt as _},
+    path::{Path, PathBuf},
+};
 
 use crate::trash::unique;
 
 /// Where a copy of `from` dropped into `dir` goes: its own name, or
 /// "name copy" when copying into the folder it is already in.
 pub fn copy_target(from: &Path, dir: &Path) -> PathBuf {
-    let name = from.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    if from.parent() == Some(dir) { unique(dir, copy_name(&name)) } else { unique(dir, &name) }
+    let name = from.file_name().unwrap_or_default();
+    if from.parent() == Some(dir) { unique(dir, OsString::from_vec(copy_bytes(name.as_bytes()))) } else { unique(dir, name) }
 }
 
 /// "notes copy.txt" for "notes.txt"; copying a copy gives "notes copy.txt"
 /// again (made unique as "notes copy 2.txt"), never "notes copy copy.txt".
 pub fn copy_name(name: &str) -> String {
-    let (stem, ext) = match name.rsplit_once('.') {
-        Some((s, e)) if !s.is_empty() => (s, format!(".{e}")),
-        _ => (name, String::new()),
-    };
-    let base = stem.trim_end_matches(|c: char| c.is_ascii_digit());
-    let base = base.strip_suffix(" copy ").or_else(|| stem.strip_suffix(" copy")).unwrap_or(stem);
-    format!("{base} copy{ext}")
+    String::from_utf8(copy_bytes(name.as_bytes())).expect("only ASCII suffixes change")
+}
+
+fn copy_bytes(name: &[u8]) -> Vec<u8> {
+    let (stem, ext) = crate::trash::split(name);
+    let base = &stem[..stem.iter().rposition(|b| !b.is_ascii_digit()).map_or(0, |i| i + 1)];
+    let base = base.strip_suffix(b" copy ").or_else(|| stem.strip_suffix(b" copy")).unwrap_or(stem);
+    [base, b" copy", ext].concat()
 }
 
 #[cfg(test)]

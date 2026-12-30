@@ -54,7 +54,8 @@ longer than the suite's own. (A server a test leaves running without
 waiting for it counts as others'.)
 
 For changes during development use `tools/dev/test-changed`. The release
-suite keeps its logs in /var/tmp.
+suite keeps its logs in /var/tmp. Each run gives the test programs a
+private scratch folder under TMPDIR on disk, defaulting to /var/tmp.
 """
 import hashlib
 import json
@@ -82,12 +83,45 @@ RUNNING = re.compile(r"^\s*Running (.+?) \((.+)\)\s*$")
 DOCTESTS = re.compile(r"^\s*Doc-tests (\S+)")
 TEST = re.compile(r"^test (.+?) \.\.\. (ok|FAILED|ignored)\b(?:, [^<]*)?(?: <([0-9.]+)s>)?")
 RESULT = re.compile(r"^test result: (\w+)\b(?:.*; finished in ([0-9.]+)s)?")
+TEST_COUNT = re.compile(r"^running \d+ tests?$")
 PROGRAM_FAILED = (re.compile(r"^error: test failed \((.+)\)\s*$"),
                   re.compile(r"^\s*process didn't exit successfully: `([^`\s]+)"))
 DOCTEST_FAILED = re.compile(r"^error: doctest failed, to rerun pass `-p (\S+) --doc`")
 HASHED = re.compile(r"-[0-9a-f]{16}$")
 COLOURS = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 PASSED = "test-budget: all test programs and doc tests passed\n"
+RETRIED = "test-budget: exact retries passed\n"
+FAILED = "test-budget: run failed\n"
+HEADER = "test-budget: output v1 profile="
+STDOUT = "\ntest-budget: standard output\n"
+
+def lines_of(text: str):
+    """Pair each Cargo announcement on stderr with one libtest result on
+    stdout. They can arrive in either order. A child reporting test results
+    on stderr must not count as another test of the parent program."""
+    if not text.startswith(HEADER):
+        yield from text.splitlines()
+        return
+    messages, _, output = text.partition(STDOUT)
+    reports = iter(output.splitlines())
+    for line in messages.splitlines():
+        if RUNNING.match(line) or DOCTESTS.match(line):
+            yield line
+            depth = 0
+            for row in reports:
+                # A failed test can print a child's entire libtest
+                # report before the parent prints its own result.
+                if TEST_COUNT.match(row):
+                    depth += 1
+                if depth <= 1:
+                    yield row
+                if RESULT.match(row):
+                    if depth <= 1:
+                        break
+                    depth -= 1
+        elif not TEST.match(line) and not RESULT.match(line):
+            yield line
+    yield from reports
 
 def judge(text: str):
     """A run's output read: its tests by (program, name) with (seconds, verdict); the
@@ -103,7 +137,7 @@ def judge(text: str):
                 return key
         names.setdefault(path, HASHED.sub("", Path(path).name))
         return path
-    for line in COLOURS.sub("", text).splitlines():
+    for line in lines_of(COLOURS.sub("", text)):
         if m := RUNNING.match(line):
             program = m.group(2)
             names[program] = f"{HASHED.sub('', Path(program).name)} ({m.group(1)})"
@@ -168,7 +202,9 @@ if "--read" in sys.argv:
     # A passing test can print a child's error on stderr. Trust the
     # live verdict for that case. Older logs lack a verdict, so an
     # unexplained error in one still fails the check.
-    if not said and last_error and not text.endswith(PASSED):
+    if not said and text.startswith(HEADER) and not text.endswith((PASSED, RETRIED)):
+        said.append("the run failed" if text.endswith(FAILED) else "the log has no final verdict")
+    elif not said and last_error and not text.endswith((PASSED, RETRIED)):
         said.append(f"no test or program in it is named failing, but it has an error line: {last_error[:200]}")
     if said:
         print("test-budget: " + "; ".join(said))
@@ -181,6 +217,7 @@ budget = 300
 keep = "--keep" in sys.argv
 runner = ["jato", "cargo", "test"] if shutil.which("jato") else ["cargo", "test"]
 profile = ["--release"] if "--release" in sys.argv else []
+heading = HEADER + ("release" if profile else "debug") + "\n"
 if "--seconds" in sys.argv:
     budget = int(option("--seconds"))
 build_only = "--build-only" in sys.argv
@@ -268,6 +305,27 @@ def private_log(suffix, mode, buffering=-1):
     return tempfile.NamedTemporaryFile(mode=mode, buffering=buffering, dir="/var/tmp",
                                        prefix=f"olo-test-budget-{os.getpid()}-", suffix=suffix, delete=False)
 
+def append_output(path, output):
+    # Keep the two streams intact. Cargo's diagnostics and the list of
+    # programs stay readable even while the test programs write to stdout.
+    output.flush()
+    with path.open("ab") as log:
+        log.write(STDOUT.encode())
+        # A descendant may still have stdout open. Take only the bytes
+        # present when the run ended, without moving its file position.
+        end = os.fstat(output.fileno()).st_size
+        offset = 0
+        while offset < end:
+            block = os.pread(output.fileno(), min(end - offset, 1024 * 1024), offset)
+            if not block:
+                break
+            log.write(block)
+            offset += len(block)
+
+def record_verdict(result):
+    with out.open("ab") as log:
+        log.write(b"\n" + result.encode())
+
 build_log = None
 before = load()
 cores = os.cpu_count() or 1
@@ -329,6 +387,8 @@ def prior_failures(path):
             sys.exit("test-budget: the failure log predates its build")
     except (OSError, ValueError) as error:
         sys.exit(f"test-budget: cannot check the previous run ({error})")
+    if text.startswith(HEADER) and (not text.startswith(heading) or not text.endswith(FAILED)):
+        sys.exit("test-budget: need a completed failure log in the same profile")
     head = previous.get("head")
     if (not head or previous.get("profile") != profile or previous.get("retry")
             or previous.get("changes") != hashlib.sha256(b"\0").hexdigest()
@@ -358,11 +418,14 @@ retry_programs, retry = prior_failures(Path(retry_log)) if retry_log is not None
 # that is minutes of compiling, and the goal is about the run.)
 if not run_only:
     built_at.unlink(missing_ok=True)
+    source = tree()
     build_began = time.monotonic()
-    with private_log(".build", "w") as log:
+    with private_log(".build", "wb", buffering=0) as log, tempfile.TemporaryFile(dir="/var/tmp") as output:
         build_log = Path(log.name)
+        log.write(heading.encode())
         built = subprocess.run([*runner, *profile, "--workspace", "--no-run"],
-                               cwd=repo, env=suite_env, stdout=log, stderr=subprocess.STDOUT)
+                               cwd=repo, env=suite_env, stdout=output, stderr=log)
+        append_output(build_log, output)
     build = time.monotonic() - build_began
     if built.returncode:
         print(f"test-budget: the test binaries don't build ({build:.1f} s; output {build_log})")
@@ -375,6 +438,9 @@ if not run_only:
     if retry and set(programs) != retry_programs:
         sys.exit("test-budget: the program selection changed since the full run")
     head, changes, files = tree()
+    if (head, changes, files) != source:
+        sys.exit(f"test-budget: the source changed during the build, so no test programs were recorded (output {build_log})")
+    del source
     made = {"head": head, "changes": changes, "seconds": round(build, 1), "profile": profile,
             "programs": {p: identity(p) for p in programs}, "files": files}
     if retry:
@@ -441,38 +507,70 @@ live_env = dict(suite_env, JATO_OBSERVE="compilers") if runner[0] == "jato" else
 # Cargo and its build scripts need the same HOME and cache as the build.
 # Give the test programs their own settings, accounts and socket directory.
 test_home = tempfile.TemporaryDirectory(prefix="olo-test-", dir="/var/tmp")
+scratch_root = Path(os.environ.get("TMPDIR") or "/var/tmp")
+if not scratch_root.is_absolute() or not scratch_root.is_dir() or scratch_root.resolve().is_relative_to("/tmp"):
+    scratch_root = Path("/var/tmp")
+test_scratch = tempfile.TemporaryDirectory(prefix="ot-", dir=scratch_root)
 runtime = Path(test_home.name) / "run"
 runtime.mkdir(mode=0o700)
 launch = ["/usr/bin/env", "-u", "XDG_CONFIG_HOME", "-u", "XDG_STATE_HOME",
           "-u", "XDG_CACHE_HOME", "-u", "XDG_DATA_HOME",
-          "HOME=" + test_home.name, "XDG_RUNTIME_DIR=" + str(runtime)]
+          "TMPDIR=" + test_scratch.name, "HOME=" + test_home.name, "XDG_RUNTIME_DIR=" + str(runtime)]
 config = 'target."cfg(unix)".runner=' + json.dumps(launch, separators=(",", ":"))
 output_log = private_log(".out", "wb", buffering=0)
 out = Path(output_log.name)
+output_log.write(heading.encode())
+test_output = tempfile.TemporaryFile(dir="/var/tmp")
 filters = ["--exact", *sorted({name for _, name in retry})] if retry else []
 run = subprocess.Popen(
     [*runner, *profile, "--workspace", "--no-fail-fast", "--config", config, "--", "-Z", "unstable-options", "--report-time", *filters],
-    cwd=repo, env=live_env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+    cwd=repo, env=live_env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
     start_new_session=True,
 )
 
-def watch() -> None:
-    testing = False
-    with output_log as log:
-        for line in iter(run.stdout.readline, b""):
-            log.write(line)
-            if testing:
-                continue
-            plain = ANSI.sub(b"", line).strip(b"\r\n")
-            if STARTED.match(plain):
-                testing = True
-            elif COMPILING.match(plain):
-                compiled.append(plain.decode(errors="replace").strip())
-                if run_only and len(compiled) == 1:
-                    threading.Thread(target=stop, args=(run.pid, run), daemon=True).start()
+writing = threading.Lock()
+testing = False
 
-reader = threading.Thread(target=watch, daemon=True)
-reader.start()
+def capture(stream, log):
+    # A test can leave a writer open after Cargo exits. Save what arrived
+    # even if a diagnostic ends without a newline. Only startup checks need
+    # complete lines.
+    pending = bytearray()
+    while block := stream.read1(64 * 1024):
+        with writing:
+            if output_log.closed:
+                return
+            log.write(block)
+        if testing:
+            continue
+        for piece in block.splitlines(keepends=True):
+            pending.extend(piece)
+            if piece.endswith(b"\n"):
+                yield pending
+                pending.clear()
+    if pending:
+        yield pending
+
+def watch(stream, log) -> None:
+    global testing
+    with stream:
+        for line in capture(stream, log):
+            with writing:
+                if output_log.closed:
+                    return
+                if testing:
+                    continue
+                plain = ANSI.sub(b"", line).strip(b"\r\n")
+                if STARTED.match(plain):
+                    testing = True
+                elif COMPILING.match(plain):
+                    compiled.append(plain.decode(errors="replace").strip())
+                    if run_only and len(compiled) == 1:
+                        threading.Thread(target=stop, args=(run.pid, run), daemon=True).start()
+
+readers = [threading.Thread(target=watch, args=pair, daemon=True) for pair in ((run.stderr, output_log), (run.stdout, test_output))]
+for reader in readers:
+    reader.start()
 try:
     run.wait(timeout=limit)
 except subprocess.TimeoutExpired:
@@ -480,13 +578,22 @@ except subprocess.TimeoutExpired:
     stop(run.pid, run)
 # (A process a test left running may hold the output open: what it said up to here is
 # written; the rest isn't waited for.)
-reader.join(timeout=10)
+finish_reading = time.monotonic() + 10
+for reader in readers:
+    reader.join(timeout=max(0, finish_reading - time.monotonic()))
+with writing:
+    output_log.close()
 test_home.cleanup()
+test_scratch.cleanup()
 wall = time.monotonic() - began
+with test_output:
+    append_output(out, test_output)
 if compiled and run_only:
+    record_verdict(FAILED)
     print(f"test-budget: the timed run built ({compiled[0]}), and it builds nothing: refused, after {wall:.1f} s, its tests' results not taken (output {out})")
     sys.exit(1)
 if stuck is not None:
+    record_verdict(FAILED)
     print(f"test-budget: the suite hadn't ended after {limit} s and was stopped (output {out}). Still running under it: " + (", ".join(stuck) or f"nothing but {runner[0]}") + ". A test that leaves a process running keeps the run open: it has to end what it starts.")
     sys.exit(1)
 changed = []
@@ -497,6 +604,7 @@ for program, was in made.get("programs", {}).items():
     except OSError:
         changed.append(program)
 if changed and run_only:
+    record_verdict(FAILED)
     print(f"test-budget: {len(changed)} test programs aren't the ones built after the timed run ({changed[0]}…): it builds nothing (output {out})")
     sys.exit(1)
 all_cores = (machine_busy() - busy_began) / max(wall, 0.001)
@@ -530,6 +638,7 @@ if compiled:
 if wall > budget:
     print(f"test-budget: {wall:.0f} s, over the goal of {budget} s by {wall - budget:.0f} s")
 if failing:
+    record_verdict(FAILED)
     if not retry:
         # A later package build can fail after the retry passes. Preserve
         # the full build's record alongside its log across further attempts.
@@ -544,8 +653,7 @@ if retry:
 else:
     print(f"test-budget: green, {wall:.0f} s; the goal is {budget} s")
 if keep:
-    with out.open("a") as log:
-        log.write("test-budget: exact retries passed\n" if retry else PASSED)
+    record_verdict(RETRIED if retry else PASSED)
 else:
     out.unlink(missing_ok=True)
     if build_log:

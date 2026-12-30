@@ -5,12 +5,11 @@
 
 use std::{
     collections::BTreeMap,
-    rc::Rc,
     sync::{
         Arc,
-        mpsc::{Receiver, channel},
+        mpsc::{Receiver, Sender, channel, sync_channel},
     },
-    time::{Duration, Instant, SystemTime},
+    time::{Duration, SystemTime},
 };
 
 use olo_kit::{
@@ -30,9 +29,10 @@ use crate::{
 const WIDTH: f32 = 550.0;
 const PAGE: f32 = crate::windows::page_width(WIDTH);
 
-/// What the watcher hands over: the settings and the apps known to have
-/// sent notifications.
-type Loaded = (NotificationSettings, Senders);
+enum Loaded {
+    Settings { saved: bool, result: std::io::Result<NotificationSettings> },
+    Apps(Senders),
+}
 
 #[derive(Default)]
 struct Senders {
@@ -46,12 +46,10 @@ pub struct State {
     opened: Option<NotificationSettings>,
     apps: Senders,
     rx: Receiver<Loaded>,
-    /// Our own last change: the watcher's echoes of older files are
-    /// ignored for a moment after it.
-    edited: Option<Instant>,
-    /// The settings and the history, followed as they change while the
-    /// panel is open (`olo_kit::watch`).
-    _watch: Option<olo_kit::watch::Watch>,
+    tx: Option<Sender<Loaded>>,
+    /// The last save returns the settings with all our choices applied.
+    pending: usize,
+    _watch: Vec<olo_kit::watch::Watch>,
     tab: usize,
     /// A frame is due as Do Not Disturb's minutes count down.
     ticking: bool,
@@ -66,19 +64,34 @@ impl State {
             drop(tx);
             let apps = ["Telegram", "Google Chrome", "Olo Passwords", "Microsoft Teams (work or school)", "Visual Studio Code - Insiders"];
             let apps = Senders { otalk_only: apps.into_iter().map(|name| (name.to_owned(), false)).collect() };
-            return State { telegram: false, opened: None, settings: Some(NotificationSettings::default()), apps, rx, edited: None, _watch: None, tab: 0, ticking: false };
+            return State { telegram: false, opened: None, settings: Some(NotificationSettings::default()), apps, rx, tx: None, pending: 0, _watch: Vec::new(), tab: 0, ticking: false };
         }
-        let proxy = olo_kit::proxy();
-        let read = Arc::new(move || {
-            // The settings, and the history (for apps new to it).
-            let _ = tx.send((NotificationSettings::load(), known_apps()));
-            proxy.send(Msg::Redraw);
+        let (settings, redraw) = (tx.clone(), olo_kit::proxy());
+        let watch = olo_kit::notify::settings::follow(move |result| {
+            let _ = settings.send(Loaded::Settings { saved: false, result });
+            redraw.send(Msg::Redraw);
         });
-        let now = read.clone();
-        std::thread::Builder::new().name("notifications-read".into()).spawn(move || now()).expect("thread");
+        // Only a change to History needs another scan of the senders.
+        // Keep one more scan due if History changes during the read.
         let history = olo_kit::state_dir().join("notifications").join("history.json");
-        let watch = olo_kit::watch::watch([NotificationSettings::path(), history], move |_| read());
-        State { telegram: false, opened: None, settings: None, apps: Senders::default(), rx, edited: None, _watch: watch, tab: 0, ticking: false }
+        let (wake, again) = sync_channel(1);
+        let apps_watch = olo_kit::watch::watch([history], move |_| {
+            let _ = wake.try_send(());
+        });
+        let (apps, redraw) = (tx.clone(), olo_kit::proxy());
+        std::thread::Builder::new()
+            .name("notifications-read".into())
+            .spawn(move || {
+                while apps.send(Loaded::Apps(known_apps())).is_ok() {
+                    redraw.send(Msg::Redraw);
+                    if again.recv().is_err() {
+                        break;
+                    }
+                }
+            })
+            .expect("thread");
+        let _watch = watch.into_iter().chain(apps_watch).collect();
+        State { telegram: false, opened: None, settings: None, apps: Senders::default(), rx, tx: Some(tx), pending: 0, _watch, tab: 0, ticking: false }
     }
 }
 
@@ -90,7 +103,7 @@ fn state_of(v: &mut PanelView) -> Option<&mut State> {
 }
 
 /// A change to the settings, saved (off the UI thread).
-fn change(v: &mut PanelView, f: impl FnOnce(&mut NotificationSettings)) {
+fn change(v: &mut PanelView, f: impl Fn(&mut NotificationSettings) + Send + 'static) {
     let Some(st) = state_of(v) else { return };
     let Some(s) = st.settings.as_mut() else { return };
     let before = s.clone();
@@ -98,32 +111,39 @@ fn change(v: &mut PanelView, f: impl FnOnce(&mut NotificationSettings)) {
     if *s == before {
         return;
     }
-    st.edited = Some(Instant::now());
-    let s = s.clone();
-    std::thread::spawn(move || {
-        if let Err(e) = s.save() {
-            tracing::warn!("notification settings: {e}");
-        }
+    let Some(tx) = st.tx.clone() else { return };
+    st.pending += 1;
+    let redraw = olo_kit::proxy();
+    olo_kit::notify::settings::edit(f, move |result| {
+        let result = result.or_else(|_| NotificationSettings::try_load());
+        let _ = tx.send(Loaded::Settings { saved: true, result });
+        redraw.send(Msg::Redraw);
     });
 }
 
 /// A control's change to the settings.
-fn set<T: Clone + 'static>(ui: &Ui, f: impl Fn(&mut NotificationSettings, T) + 'static) -> impl Fn(&T, &mut WindowCx) + 'static {
+fn set<T: Copy + Send + 'static>(ui: &Ui, f: impl Fn(&mut NotificationSettings, T) + Clone + Send + 'static) -> impl Fn(&T, &mut WindowCx) + 'static {
     ui.on_view(move |v, value: &T, cx| {
-        change(v, |s| f(s, value.clone()));
+        let (f, value) = (f.clone(), *value);
+        change(v, move |s| f(s, value));
         cx.notify();
     })
 }
 
-fn check(ui: &mut Ui, label: impl Into<SharedString>, on: bool, f: impl Fn(&mut NotificationSettings, bool) + 'static) {
+fn check(ui: &mut Ui, label: impl Into<SharedString>, on: bool, f: impl Fn(&mut NotificationSettings, bool) + Clone + Send + 'static) {
     let c = CheckBox::new(label, on).height(m::CONTROL_HEIGHT).enabled(ui.enabled()).on_toggle(set(ui, f));
     ui.add(c);
 }
 
 /// Apps that have sent notifications (from the history), by name.
 fn known_apps() -> Senders {
+    use std::os::unix::fs::OpenOptionsExt as _;
     let path = olo_kit::state_dir().join("notifications").join("history.json");
-    let v: serde_json::Value = std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    let Ok(file) = std::fs::File::options().read(true).custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW).open(path) else { return Senders::default() };
+    if !file.metadata().is_ok_and(|m| m.is_file()) {
+        return Senders::default();
+    }
+    let v: serde_json::Value = serde_json::from_reader(std::io::BufReader::new(file)).unwrap_or_default();
     Senders::from_history(&v)
 }
 
@@ -168,11 +188,24 @@ fn time_menu(ui: &mut Ui, id: &str, label: &str, clock: &ClockSettings, value: u
 }
 
 pub fn ui(ui: &mut Ui, st: &mut State) {
-    while let Ok((settings, apps)) = st.rx.try_recv() {
-        if st.edited.is_none_or(|t| t.elapsed() > Duration::from_millis(1500)) {
-            st.settings = Some(settings);
+    while let Ok(loaded) = st.rx.try_recv() {
+        match loaded {
+            Loaded::Apps(apps) => st.apps = apps,
+            Loaded::Settings { saved, result } => {
+                if saved {
+                    st.pending -= 1;
+                }
+                if st.pending == 0 {
+                    match result {
+                        Ok(settings) => st.settings = Some(settings),
+                        Err(e) => {
+                            tracing::warn!("cannot read notification settings: {e}");
+                            st.settings.get_or_insert_with(NotificationSettings::default);
+                        }
+                    }
+                }
+            }
         }
-        st.apps = apps;
     }
     let Some(s) = st.settings.clone() else {
         ui.note("Reading…");
@@ -254,7 +287,7 @@ fn telegram(ui: &mut Ui, st: &mut State, s: &NotificationSettings) {
         let (dnd, until, schedule, sharing) = (from.dnd, from.dnd_until, from.schedule, from.while_sharing);
         let changed = (s.dnd, s.dnd_until, s.schedule, s.while_sharing) != (dnd, until, schedule, sharing);
         Button::new(label).enabled(changed).on_click(ui.on_click_view(move |v, cx| {
-            change(v, |s| {
+            change(v, move |s| {
                 s.dnd = dnd;
                 s.dnd_until = until;
                 s.schedule = schedule;
@@ -268,7 +301,7 @@ fn telegram(ui: &mut Ui, st: &mut State, s: &NotificationSettings) {
 
 fn alerts(ui: &mut Ui, st: &mut State, s: &NotificationSettings) {
     quiet_hours(ui, st, s, "Do Not Disturb");
-    let divider = crate::form::divider_for(&["Show banners for:", "Bell count colour:", "Fade over:"]);
+    let divider = crate::form::divider_for(&["Show banners for:", "Bell count color:", "Fade over:"]);
     let banners = ui.collect(|ui| {
         // 0: never (errors still show).
         const BANNER_SECONDS: [u32; 6] = [3, 6, 10, 20, 30, 0];
@@ -292,10 +325,10 @@ fn alerts(ui: &mut Ui, st: &mut State, s: &NotificationSettings) {
         // The count on the tray's bell: the look's own blue (the colour
         // of unread, as the dots are), or a hue.
         let hues = olo_theme::Hue::ALL;
-        let names: Vec<SharedString> = std::iter::once("The look's own").chain(hues.iter().map(|h| h.name())).map(SharedString::from).collect();
+        let names: Vec<SharedString> = std::iter::once("The look’s own").chain(hues.iter().map(|h| h.name())).map(SharedString::from).collect();
         let at = s.badge.and_then(|b| hues.iter().position(|h| *h == b)).map_or(0, |i| i + 1);
         let on = set(ui, move |s, i: usize| s.badge = i.checked_sub(1).and_then(|i| hues.get(i).copied()));
-        ui.add(MenuField::new("bell-badge", names, at).label("Bell count colour:").divider(divider).width(PAGE).on_change(on));
+        ui.add(MenuField::new("bell-badge", names, at).label("Bell count color:").divider(divider).width(PAGE).on_change(on));
         // Unread dots belong to the desktop. Keep these two changes on
         // its undo stack. The other controls write notifications.json.
         const DOT_SECONDS: [u32; 7] = [1, 2, 3, 5, 10, 20, 30];
@@ -409,7 +442,7 @@ fn apps_ui(ui: &mut Ui, st: &State, s: &NotificationSettings) {
     let mut ids = Vec::new();
     if !visible.is_empty() {
         ids.push(String::new());
-        let apps = Rc::new(apps);
+        let apps = Arc::new(apps);
         for (k, label) in labels.iter().enumerate() {
             let on = apps.iter().filter(|app| columns(&s.app(app))[k]).count();
             let names = apps.clone();

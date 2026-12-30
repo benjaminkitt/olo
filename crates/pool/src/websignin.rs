@@ -82,6 +82,8 @@ pub struct Words {
     pub close: String,
     /// The heading when it didn't; why follows it.
     pub failed: String,
+    /// Only the browser page translates the reason. The caller gets the original.
+    pub reason: fn(&str) -> String,
     /// A page of a sign-in begun before this one (its state isn't ours).
     pub earlier: String,
 }
@@ -93,6 +95,7 @@ impl Default for Words {
             done: "Signed in".into(),
             close: "Token Manager has this sign-in now. You can close this tab.".into(),
             failed: "The sign-in wasn’t finished".into(),
+            reason: str::to_owned,
             earlier: "This page is from a sign-in that is no longer waited for. Close it, and begin again in Token Manager.".into(),
         }
     }
@@ -141,7 +144,7 @@ impl Flow {
             Provider::Claude => {
                 // (Any port: Claude's page comes back to whichever its
                 // client names, on `localhost`.)
-                let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).map_err(|e| format!("Couldn’t wait for the sign-in on this computer: {e}"))?;
+                let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).map_err(|e| format!(/* words */ "Couldn’t wait for the sign-in on this computer: {e}"))?;
                 let port = listener.local_addr().map_err(|e| e.to_string())?.port();
                 let redirect = format!("http://localhost:{port}/callback");
                 let mut url = format!(
@@ -167,7 +170,7 @@ impl Flow {
                 );
                 Ok(Flow { _work: work, provider: p, listener, url, verifier, state, redirect, path: "/auth/callback" })
             }
-            Provider::Antigravity => Err(format!("Token Manager doesn’t serve {}.", p.client())),
+            Provider::Antigravity => Err(format!(/* words */ "Token Manager doesn’t serve {}.", p.client())),
         }
     }
 
@@ -192,7 +195,7 @@ impl Flow {
             // Codex's in Terminal then takes its place.)
             if p == Provider::Codex && path == "/cancel" {
                 answer(&mut conn, 200, &page(words, false, &words.earlier, None));
-                return Err(Ended::Failed(format!("Another sign-in to {} began on this computer, and took this one’s place.", p.client())));
+                return Err(Ended::Failed(format!(/* words */ "Another sign-in to {} began on this computer, and took this one’s place.", p.client())));
             }
             if path != self.path {
                 answer(&mut conn, 404, "");
@@ -207,8 +210,8 @@ impl Flow {
             }
             if let Some(error) = asked("error") {
                 let said = asked("error_description").filter(|d| !d.trim().is_empty()).map_or_else(|| error.clone(), |d| format!("{error}: {d}"));
-                let why = if error == "access_denied" { format!("The sign-in to {} was declined in the browser.", p.client()) } else { format!("{}’s sign-in page said: {said}", p.client()) };
-                answer(&mut conn, 200, &page(words, false, &words.failed, Some(&why)));
+                let why = if error == "access_denied" { format!(/* words */ "The sign-in to {} was declined in the browser.", p.client()) } else { format!(/* words */ "{}’s sign-in page said: {said}", p.client()) };
+                answer(&mut conn, 200, &page(words, false, &words.failed, Some(&(words.reason)(&why))));
                 return Err(Ended::Failed(why));
             }
             let Some(code) = asked("code").filter(|c| !c.is_empty()) else {
@@ -219,7 +222,7 @@ impl Flow {
             let found = exchanged(p, up, &upstream::Code { code: &code, verifier: &self.verifier, redirect: &self.redirect, state: &self.state });
             match &found {
                 Ok(_) => answer(&mut conn, 200, &page(words, true, &words.done, Some(&words.close))),
-                Err(why) => answer(&mut conn, 200, &page(words, false, &words.failed, Some(why))),
+                Err(why) => answer(&mut conn, 200, &page(words, false, &words.failed, Some(&(words.reason)(why)))),
             }
             return found.map_err(Ended::Failed);
         }
@@ -234,7 +237,7 @@ impl Flow {
             }
             let left = until.saturating_duration_since(Instant::now());
             if left.is_zero() {
-                return Err(Ended::Failed("The sign-in timed out: nothing came back from the browser.".to_owned()));
+                return Err(Ended::Failed(/* words */ "The sign-in timed out: nothing came back from the browser.".to_owned()));
             }
             let mut fds = [libc::pollfd { fd: self.listener.as_raw_fd(), events: libc::POLLIN, revents: 0 }, libc::pollfd { fd: cancel.wake_fd().unwrap_or(-1), events: libc::POLLIN, revents: 0 }];
             // (A negative descriptor is one poll leaves alone: a cancel
@@ -244,7 +247,7 @@ impl Flow {
             // SAFETY: two descriptors of our own, in an array of two.
             let n = unsafe { libc::poll(fds.as_mut_ptr(), 2, ms.max(1)) };
             if n < 0 && std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
-                return Err(Ended::Failed(format!("Couldn’t wait for the sign-in: {}", std::io::Error::last_os_error())));
+                return Err(Ended::Failed(format!(/* words */ "Couldn’t wait for the sign-in: {}", std::io::Error::last_os_error())));
             }
             if n <= 0 || fds[0].revents & libc::POLLIN == 0 {
                 continue;
@@ -252,7 +255,7 @@ impl Flow {
             match self.listener.accept() {
                 Ok((conn, _)) => return Ok(conn),
                 Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted | std::io::ErrorKind::ConnectionAborted) => {}
-                Err(e) => return Err(Ended::Failed(format!("Couldn’t wait for the sign-in: {e}"))),
+                Err(e) => return Err(Ended::Failed(format!(/* words */ "Couldn’t wait for the sign-in: {e}"))),
             }
         }
     }
@@ -269,7 +272,7 @@ fn bind_codex(port: u16) -> Result<TcpListener, String> {
         Err(e) => e,
     };
     if first.kind() != std::io::ErrorKind::AddrInUse {
-        return Err(format!("Couldn’t wait for the sign-in on this computer: {first}"));
+        return Err(format!(/* words */ "Couldn’t wait for the sign-in on this computer: {first}"));
     }
     if let Ok(mut conn) = TcpStream::connect_timeout(&(Ipv4Addr::LOCALHOST, port).into(), Duration::from_millis(500)) {
         let _ = conn.set_write_timeout(Some(Duration::from_millis(500)));
@@ -284,7 +287,7 @@ fn bind_codex(port: u16) -> Result<TcpListener, String> {
         }
     }
     Err(format!(
-        "Codex’s sign-in comes back on port {port} of this computer, and another program has it. Close that program (a Codex sign-in left waiting in a terminal, most often), then sign in again."
+        /* words */ "Codex’s sign-in comes back on port {port} of this computer, and another program has it. Close that program (a Codex sign-in left waiting in a terminal, most often), then sign in again."
     ))
 }
 
@@ -374,18 +377,18 @@ fn page(words: &Words, ok: bool, heading: &str, more: Option<&str>) -> String {
 /// The page's code exchanged, and what the answer says of its account:
 /// the sign-in found, as one read from a client's file is.
 fn exchanged(p: Provider, up: &Upstreams, code: &upstream::Code<'_>) -> Result<Found, String> {
-    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| format!("Couldn’t finish the sign-in: {e}"))?;
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| format!(/* words */ "Couldn’t finish the sign-in: {e}"))?;
     olo_pqc::tls::install_default();
-    let client = reqwest::Client::builder().connect_timeout(Duration::from_secs(20)).build().map_err(|e| format!("Couldn’t finish the sign-in: {e}"))?;
+    let client = reqwest::Client::builder().connect_timeout(Duration::from_secs(20)).build().map_err(|e| format!(/* words */ "Couldn’t finish the sign-in: {e}"))?;
     runtime.block_on(async {
         let d = upstream::exchange(&client, up, p, code).await.map_err(|e| e.to_string())?;
         let text = |v: &Value| v.as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned);
-        let access = text(&d["access_token"]).ok_or_else(|| format!("{}’s sign-in came back with no token.", p.client()))?;
+        let access = text(&d["access_token"]).ok_or_else(|| format!(/* words */ "{}’s sign-in came back with no token.", p.client()))?;
         let refresh = text(&d["refresh_token"]);
         if refresh.is_none() {
             // (One the pool couldn't renew would be signed out within
             // hours, with nothing to say why.)
-            return Err(format!("{}’s sign-in came back with nothing to renew it by.", p.client()));
+            return Err(format!(/* words */ "{}’s sign-in came back with nothing to renew it by.", p.client()));
         }
         match p {
             Provider::Claude => {
@@ -422,7 +425,7 @@ fn exchanged(p: Provider, up: &Upstreams, code: &upstream::Code<'_>) -> Result<F
                     org: None,
                 })
             }
-            Provider::Antigravity => Err(format!("Token Manager doesn’t serve {}.", p.client())),
+            Provider::Antigravity => Err(format!(/* words */ "Token Manager doesn’t serve {}.", p.client())),
         }
     })
 }
@@ -477,7 +480,7 @@ impl ManualFlow {
                 );
                 Ok(ManualFlow { _work: work, provider: p, url, verifier, state, redirect })
             }
-            Provider::Antigravity => Err(format!("Token Manager doesn’t serve {}.", p.client())),
+            Provider::Antigravity => Err(format!(/* words */ "Token Manager doesn’t serve {}.", p.client())),
         }
     }
 
@@ -498,7 +501,7 @@ impl ManualFlow {
     pub fn parse_code(&self, input: &str) -> Result<String, String> {
         let raw = input.trim().trim_matches(|c| matches!(c, '<' | '>' | '"' | '\'')).trim();
         if raw.is_empty() {
-            return Err("Paste the authorization code or callback URL first.".into());
+            return Err(/* words */ "Paste the authorization code or callback URL first.".into());
         }
         let looks_like_url = raw.contains("://") || raw.starts_with('/') || raw.starts_with('?') || raw.starts_with("code=") || raw.starts_with("error=");
         if looks_like_url {
@@ -508,37 +511,37 @@ impl ManualFlow {
             if let Some(error) = asked("error").filter(|e| !e.trim().is_empty()) {
                 let said = asked("error_description").filter(|d| !d.trim().is_empty()).map_or_else(|| error.clone(), |d| format!("{error}: {d}"));
                 return Err(if error == "access_denied" {
-                    format!("The sign-in to {} was declined in the browser.", self.provider.client())
+                    format!(/* words */ "The sign-in to {} was declined in the browser.", self.provider.client())
                 } else {
-                    format!("{}’s sign-in page said: {said}", self.provider.client())
+                    format!(/* words */ "{}’s sign-in page said: {said}", self.provider.client())
                 });
             }
             if let Some(got_state) = asked("state").filter(|s| !s.trim().is_empty())
                 && got_state != self.state
             {
-                return Err("That callback URL is from a different sign-in link. Copy the link above and sign in from it.".into());
+                return Err(/* words */ "That callback URL is from a different sign-in link. Copy the link above and sign in from it.".into());
             }
             if let Some(code) = asked("code").map(|c| c.trim().to_owned()).filter(|c| !c.is_empty()) {
                 return Ok(code);
             }
-            return Err("Couldn’t find an authorization code in that URL. Paste the full callback address from your browser, or the code itself.".into());
+            return Err(/* words */ "Couldn’t find an authorization code in that URL. Paste the full callback address from your browser, or the code itself.".into());
         }
         if let Some((code_part, state_part)) = raw.split_once('#') {
             let code = code_part.trim();
             let got_state = state_part.trim();
             if !got_state.is_empty() && got_state != self.state {
-                return Err("That code is from a different sign-in link. Copy the link above and sign in from it.".into());
+                return Err(/* words */ "That code is from a different sign-in link. Copy the link above and sign in from it.".into());
             }
             if code.is_empty() {
-                return Err("That doesn’t contain an authorization code before ‘#’.".into());
+                return Err(/* words */ "That doesn’t contain an authorization code before ‘#’.".into());
             }
             if code.chars().any(char::is_whitespace) {
-                return Err("That doesn’t look like an authorization code or callback URL.".into());
+                return Err(/* words */ "That doesn’t look like an authorization code or callback URL.".into());
             }
             return Ok(code.to_owned());
         }
         if raw.chars().any(char::is_whitespace) {
-            return Err("That doesn’t look like an authorization code or callback URL.".into());
+            return Err(/* words */ "That doesn’t look like an authorization code or callback URL.".into());
         }
         Ok(raw.to_owned())
     }
@@ -575,6 +578,6 @@ pub fn sign_in_at(
     if cancel.cancelled() {
         return Err(Ended::Cancelled);
     }
-    open(flow.url()).map_err(|e| Ended::Failed(format!("The sign-in page couldn’t be opened in your browser: {e}")))?;
+    open(flow.url()).map_err(|e| Ended::Failed(format!(/* words */ "The sign-in page couldn’t be opened in your browser: {e}")))?;
     flow.finish(cancel, until, up, words)
 }

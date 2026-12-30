@@ -80,6 +80,7 @@ enum Request {
     Drain(stop::Event),
     Select(SelectionEvent),
     LoginFinished(Option<(Source, u64)>),
+    LoginReplied,
     Rollout,
     Rechoose(Box<Change>),
     Rolled(Result<()>),
@@ -479,7 +480,11 @@ fn serve(
                         engine.account_news(source.program, &olo_armada_proto::new_id(), AccountStep::LoginBlocked, words);
                         engine.account_view_changed();
                     }
-                } else if matches!(&roster, RosterState::Held(p) if p.change.settled())
+                }
+            }
+            Request::LoginReplied => {
+                if !frozen
+                    && matches!(&roster, RosterState::Held(p) if p.change.settled())
                     && let Some(tx) = notify.upgrade()
                 {
                     let _ = tx.send(Request::Select(SelectionEvent::Resume));
@@ -1453,6 +1458,12 @@ impl ArmadaEngine {
         }
     }
 
+    pub(in crate::engine) fn login_replied(&self, cli: CliKind) {
+        if let Some(worker) = self.meter_for(cli) {
+            let _ = worker.tx.send(Request::LoginReplied);
+        }
+    }
+
     fn meter_for(&self, cli: CliKind) -> Option<Arc<Worker>> {
         self.ownership.programs.get()?.by_program.lock().unwrap().get(&cli).cloned()
     }
@@ -2342,7 +2353,7 @@ mod worker_seen_tests {
         let dir = crate::engine::tests::short_test_dir("ap");
         let sockets = dir.join("run");
         std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700).create(&sockets).unwrap();
-        let engine = ArmadaEngine::open_in(dir.join("state"), dir.join("armadad.sock"), dir.join("home"), "ben".into(), sockets.clone()).unwrap();
+        let engine = ArmadaEngine::open_in(dir.join("state"), dir.join("armadad.sock"), dir.join("home"), "kim".into(), sockets.clone()).unwrap();
 
         let tid = engine.db.create_project("studio", "/", None).unwrap();
         let mut manifest = olo_armada_proto::AgentManifest::minimal(&tid, "kim", CliKind::Codex, "/");

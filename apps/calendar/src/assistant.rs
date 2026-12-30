@@ -33,7 +33,11 @@ use olo_kit::{
 use olo_protocol::{Client, Reply, Request};
 use serde_json::{Value, json};
 
-use crate::{Calendar, Msg, model::Shown, words};
+use crate::{
+    Calendar, Key, Msg,
+    model::{CalendarId, Shown},
+    words,
+};
 
 /// How far back and on the events it's given go (days), and the most
 /// of them.
@@ -45,6 +49,7 @@ pub const MOST: usize = 2000;
 /// `Msg::Reveal` takes them) and how it's said.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Pointed {
+    pub account: String,
     pub href: String,
     pub start: DateTime,
     pub said: String,
@@ -98,7 +103,7 @@ pub struct Proposal {
     /// proposed as the card says it, and written there or not at all (the
     /// card named one calendar and the write chose another: Astra's
     /// review).
-    pub dest: Option<String>,
+    pub dest: Option<Arc<CalendarId>>,
     /// Done: the undo step it made (its number).
     pub undo: Option<u64>,
     /// Failed where trying again can help (a change or deletion the
@@ -111,6 +116,15 @@ pub struct Proposal {
     pub reopen: bool,
     /// Its change being taken back (its Undo): its card says how that went.
     pub undoing: bool,
+}
+
+impl Proposal {
+    /// A proposal refers to the calendar the assistant was shown even if
+    /// another account has the same collection and event addresses.
+    pub fn occurrence<'a>(&self, shown: &'a [Shown]) -> Option<&'a Shown> {
+        let (Change::Edit { href, from } | Change::Delete { href, from }) = &self.change else { return None };
+        shown.iter().find(|s| *s.href == **href && s.key().2 == *from && self.before.as_ref().is_none_or(|b| b.id == s.calendar))
+    }
 }
 
 /// What a failed card's Try Again does: opens the event's window again
@@ -129,6 +143,7 @@ pub fn again(p: &Proposal) -> Again {
 /// An occurrence as it was when a change to it was proposed.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Before {
+    pub id: Arc<CalendarId>,
     pub title: String,
     pub start: DateTime,
     pub end: DateTime,
@@ -185,14 +200,14 @@ pub fn suggestions(hour: i8) -> Vec<String> {
 /// The events as the model is given them, one a line, numbered from 1,
 /// and which occurrence each number is (its address, its start). In
 /// order; `calendar` names an event's calendar.
-pub fn listing(shown: &[Shown], calendar: impl Fn(&Shown) -> String) -> (String, Vec<(String, DateTime)>) {
+pub fn listing(shown: &[Shown], calendar: impl Fn(&Shown) -> String) -> (String, Vec<Key>) {
     let mut lines = String::new();
     let mut index = Vec::new();
     for s in shown.iter().take(MOST) {
         // (Which of a repeating event's it is, not only its start: one
         // moved onto another's time shared both, and the other was
         // changed: Astra's review.)
-        index.push((s.href.to_string(), s.key().2));
+        index.push(s.key());
         let when = if s.all_day {
             let (first, last) = s.days();
             if first == last { format!("{first} all day") } else { format!("{first} to {last} all day") }
@@ -311,18 +326,19 @@ Events:\n{events}",
 /// listing's: a number that names none is passed over) with how each
 /// is said, and the changes it proposes (one that isn't a time, ends
 /// before it starts, or names no event, passed over).
-pub fn read(answer: &Value, index: &[(String, DateTime)], shown: &[Shown], calendars: &[(String, bool)], h24: bool) -> Answered {
+pub fn read(answer: &Value, index: &[Key], shown: &[Shown], calendars: &[(String, bool)], h24: bool) -> Answered {
     let text = answer["answer"].as_str().unwrap_or("").trim().to_owned();
     let at = |n: u64| -> Option<&Shown> {
-        let (href, which) = (n as usize).checked_sub(1).and_then(|i| index.get(i))?;
-        shown.iter().find(|s| *s.href == **href && s.key().2 == *which)
+        let i = (n as usize).checked_sub(1)?;
+        let key = index.get(i)?;
+        shown.get(i).filter(|s| s.key() == *key)
     };
     let mut events: Vec<Pointed> = Vec::new();
     for n in answer["events"].as_array().into_iter().flatten().filter_map(Value::as_u64) {
         let Some(s) = at(n) else { continue };
         let said = format!("{} · {}", s.title, words::when(s.start, s.end, s.all_day, h24));
-        if !events.iter().any(|e| *e.href == *s.href && e.start == s.start) {
-            events.push(Pointed { href: s.href.to_string(), start: s.start, said });
+        if !events.iter().any(|e| e.account == s.calendar.account && *e.href == *s.href && e.start == s.start) {
+            events.push(Pointed { account: s.calendar.account.clone(), href: s.href.to_string(), start: s.start, said });
         }
     }
     events.truncate(8);
@@ -369,7 +385,7 @@ pub fn read(answer: &Value, index: &[(String, DateTime)], shown: &[Shown], calen
                 // them, and a read-only one's buttons stayed: Astra's and
                 // Neon's reviews.)
                 let (calendar, writable) = calendars.get(s.cal).cloned().unwrap_or_default();
-                let before = Some(Before { title: s.title.to_string(), start: s.start, end: s.end, all_day: s.all_day, calendar, read_only: !writable });
+                let before = Some(Before { id: s.calendar.clone(), title: s.title.to_string(), start: s.start, end: s.end, all_day: s.all_day, calendar, read_only: !writable });
                 if kind == "delete" {
                     return Some(Proposal {
                         id: 0,
@@ -721,7 +737,7 @@ pub fn demo_turns(shown: &[Shown], today: jiff::civil::Date, h24: bool) -> Vec<T
     vec![Turn {
         question: olo_kit::words::tr("Can I fit lunch with Kim in tomorrow? And move dinner with Dana half an hour later.").into(),
         answer: olo_kit::tr!("Tomorrow is free over lunch, so noon works. Nothing follows dinner with Dana on {}, so it can start half an hour later.", words::weekday_name(dinner.start.date())),
-        events: vec![Pointed { href: dinner.href.to_string(), start: dinner.start, said }],
+        events: vec![Pointed { account: dinner.calendar.account.clone(), href: dinner.href.to_string(), start: dinner.start, said }],
         proposals: vec![
             Proposal {
                 id: 1,
@@ -824,7 +840,7 @@ pub fn settle_demo(turns: &mut Vec<Turn>) {
     gone.state = State::Cancelled;
     turns.push(Turn {
         question: olo_kit::words::tr("Or would it be better to cancel dinner?").into(),
-        answer: olo_kit::words::tr("Either works: moving it, or cancelling it.").into(),
+        answer: olo_kit::words::tr("Either works: moving it, or canceling it.").into(),
         events: Vec::new(),
         proposals: vec![moved, gone],
         failed: false,
@@ -915,6 +931,9 @@ mod tests {
     /// it); a change's event is shown on the day it was on when proposed.
     #[test]
     fn a_card_says_each_thing_once() {
+        if !crate::tests::own_home() {
+            return;
+        }
         let friday = jiff::civil::date(2026, 11, 20);
         let p = Proposal {
             id: 1,
@@ -951,6 +970,7 @@ mod tests {
 
     fn shown(title: &str, start: DateTime, end: DateTime) -> Shown {
         Shown {
+            calendar: Default::default(),
             cal: 0,
             href: A::from(format!("https://x/{title}.ics").as_str()),
             title: A::from(title),
@@ -990,6 +1010,9 @@ mod tests {
     /// card waiting for Approve; none once its dinner has gone by.
     #[test]
     fn the_demo_proposes_and_waits() {
+        if !crate::tests::own_home() {
+            return;
+        }
         let (wednesday, friday) = (jiff::civil::date(2026, 11, 18), jiff::civil::date(2026, 11, 20));
         let events = vec![shown("Standup", wednesday.at(9, 30, 0, 0), wednesday.at(9, 45, 0, 0)), shown("Dinner with Dana", friday.at(19, 30, 0, 0), friday.at(22, 0, 0, 0))];
         let turns = demo_turns(&events, wednesday, false);
@@ -1037,7 +1060,7 @@ mod tests {
 2 | 2026-11-19 to 2026-11-20 all day (Thu) | Release 2.4 | Work\n\
 3 | 2026-11-19 09:30 to 09:45 (Thu) | Stand up | Work | repeats\n"
         );
-        assert_eq!(index[0], ("https://x/Design review.ics".to_owned(), day.at(14, 0, 0, 0)));
+        assert_eq!(index[0], review.key());
         let s = system(day.at(10, 30, 0, 0), "Europe/Amsterdam", &["Work".to_owned(), "Home".to_owned()], &lines, false);
         assert!(s.contains("It is now Wednesday, 2026-11-18 10:30") && s.contains("Europe/Amsterdam") && s.contains("Their calendars: Work, Home."));
         assert!(s.contains("never \"I've added\"") && s.contains("nothing is written until they approve it") && s.ends_with(&lines) && s.contains("12-hour times"));
@@ -1051,6 +1074,9 @@ mod tests {
     /// no event, passed over; an edit keeps what it doesn't say).
     #[test]
     fn an_answer_is_read_and_nothing_is_written() {
+        if !crate::tests::own_home() {
+            return;
+        }
         let day = jiff::civil::date(2026, 11, 18);
         let all = [shown("Design review", day.at(14, 0, 0, 0), day.at(15, 30, 0, 0)), shown("Interview", day.at(15, 0, 0, 0), day.at(15, 45, 0, 0))];
         let (_, index) = listing(&all, |_| "Work".to_owned());

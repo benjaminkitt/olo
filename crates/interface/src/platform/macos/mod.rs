@@ -27,10 +27,9 @@ use winit::keyboard::{Key as WinitKey, NamedKey};
 use winit::window::{Window, WindowAttributes, WindowId as WinitWindowId};
 
 use crate::{
-    AnyWindowHandle, BladeContext, BladeRenderer, BladeSurfaceConfig, Bounds, ClipboardItem, CursorStyle, DevicePixels, DispatchEventResult, DisplayId, DragAction, KeyDownEvent, KeyUpEvent,
-    Keystroke, Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformAtlas, PlatformDisplay, PlatformInput, PlatformTextSystem, PlatformWindow,
-    Point, PromptButton, PromptLevel, RequestFrameOptions, Scene, ScrollDelta, ScrollWheelEvent, Size, TouchPhase, WindowAppearance, WindowControls, WindowDecorations, WindowId, WindowParams, point,
-    px, size,
+    BladeContext, BladeRenderer, BladeSurfaceConfig, Bounds, ClipboardItem, CursorStyle, DevicePixels, DispatchEventResult, DisplayId, DragAction, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers,
+    ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformAtlas, PlatformDisplay, PlatformInput, PlatformTextSystem, PlatformWindow, Point, PromptButton,
+    PromptLevel, RequestFrameOptions, Scene, ScrollDelta, ScrollWheelEvent, Size, TouchPhase, WindowAppearance, WindowControls, WindowDecorations, WindowId, WindowParams, point, px, size,
 };
 
 #[derive(Debug, Clone)]
@@ -75,16 +74,16 @@ fn detect_macos_appearance() -> WindowAppearance {
 
 pub(crate) fn guard_ui_thread(_priority: u32) {}
 pub(crate) fn util_floor() {}
-pub(crate) fn lock_session_on_display(_on: &mut crate::display::OnDisplay) -> Result<()> {
+pub(crate) fn lock_session_on_display(_handler: impl FnMut(crate::SessionLockEvent) + 'static) -> Result<()> {
     Err(anyhow::anyhow!("session lock is only available on Olo Desktop"))
 }
-pub(crate) fn unlock_session_on_display(_on: &mut crate::display::OnDisplay) {}
+pub(crate) fn unlock_session_on_display() {}
 
 pub trait LinuxClient {
     fn with_common<R>(&self, f: impl FnOnce(&mut LinuxCommon) -> R) -> R;
     fn displays(&self) -> Vec<Rc<dyn PlatformDisplay>>;
     fn display(&self, id: DisplayId) -> Option<Rc<dyn PlatformDisplay>>;
-    fn open_window(&self, handle: AnyWindowHandle, options: WindowParams) -> Result<Box<dyn PlatformWindow>>;
+    fn open_window(&self, handle: WindowId, options: WindowParams) -> Result<Box<dyn PlatformWindow>>;
     fn set_cursor_style(&self, style: CursorStyle);
     fn write_to_clipboard(&self, item: ClipboardItem);
     fn read_from_clipboard(&self) -> Option<ClipboardItem>;
@@ -152,7 +151,7 @@ struct LiveMacWindow {
 struct WindowCmd {
     title: String,
     bounds: Bounds<Pixels>,
-    reply: std::sync::mpsc::SyncSender<Result<(Arc<dyn Window>, BladeRenderer, f32)>>,
+    reply: std::sync::mpsc::SyncSender<Result<MacWindowHandle>>,
 }
 
 static PENDING_WINDOWS: OnceLock<olo_sync::Mutex<Vec<WindowCmd>>> = OnceLock::new();
@@ -305,21 +304,26 @@ impl MacAppRunner {
                 let _ = req.reply.send(Err(anyhow::anyhow!("Metal BladeContext unavailable")));
                 continue;
             };
-            let attrs = WindowAttributes::default().with_title(req.title).with_surface_size(LogicalSize::new(f32::from(req.bounds.size.width) as f64, f32::from(req.bounds.size.height) as f64));
+            let attrs =
+                WindowAttributes::default().with_title(req.title.clone()).with_surface_size(LogicalSize::new(f32::from(req.bounds.size.width) as f64, f32::from(req.bounds.size.height) as f64));
             match event_loop.create_window(attrs) {
                 Ok(win) => {
                     let win: Arc<dyn Window> = Arc::from(win);
                     let scale = win.scale_factor() as f32;
                     let phys = win.surface_size();
                     let cfg = BladeSurfaceConfig { size: blade_graphics::Extent { width: phys.width.max(1), height: phys.height.max(1), depth: 1 }, transparent: false };
-                    match BladeRenderer::new(blade, &*win, cfg) {
-                        Ok(renderer) => {
-                            let _ = req.reply.send(Ok((win, renderer, scale)));
-                        }
-                        Err(e) => {
-                            let _ = req.reply.send(Err(e));
-                        }
-                    }
+                    // The receiver can go away even after send succeeds.
+                    // Give the queued reply ownership of the renderer too.
+                    let made = BladeRenderer::new(blade, &win.as_ref(), cfg).map(|renderer| MacWindowHandle {
+                        window: win,
+                        atlas: renderer.sprite_atlas().clone(),
+                        renderer: RefCell::new(renderer),
+                        bounds: req.bounds,
+                        scale,
+                        title: req.title,
+                        active: true,
+                    });
+                    let _ = req.reply.send(made);
                 }
                 Err(e) => {
                     let _ = req.reply.send(Err(anyhow::anyhow!("create_window failed: {e}")));
@@ -406,6 +410,11 @@ impl MacClient {
             .ok();
     }
 
+    /// Commands already run on the event loop. macOS has no Wayland round trip to wait for.
+    pub(crate) fn after_input(&self, reply: std::sync::mpsc::Sender<()>) {
+        let _ = reply.send(());
+    }
+
     /// A group raised as one act is Olo's app_server's (olo-raise-group-v1):
     /// on macOS a window added to one is activated by itself
     /// (`PlatformWindow::raise_with`), and there is nothing to settle.
@@ -441,16 +450,15 @@ impl LinuxClient for MacClient {
         self.displays().into_iter().find(|d| d.id() == id)
     }
 
-    fn open_window(&self, _handle: AnyWindowHandle, options: WindowParams) -> Result<Box<dyn PlatformWindow>> {
+    fn open_window(&self, _handle: WindowId, options: WindowParams) -> Result<Box<dyn PlatformWindow>> {
         let title = options.titlebar.as_ref().and_then(|t| t.title.clone()).map(|s| s.to_string()).unwrap_or_else(|| "Olo Agent Armada".into());
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
-        pending_windows().lock().unwrap().push(WindowCmd { title: title.clone(), bounds: options.bounds, reply: tx });
+        pending_windows().lock().unwrap().push(WindowCmd { title, bounds: options.bounds, reply: tx });
         if let Some(proxy) = MAC_PROXY.get() {
             proxy.wake_up();
         }
-        let (window, renderer, scale) = rx.recv().map_err(|_| anyhow::anyhow!("macOS window creation channel closed"))??;
-        let atlas = renderer.sprite_atlas().clone();
-        Ok(Box::new(MacWindowHandle { window, renderer: RefCell::new(renderer), atlas, bounds: options.bounds, scale, title, active: true }))
+        let window = rx.recv().map_err(|_| anyhow::anyhow!("macOS window creation channel closed"))??;
+        Ok(Box::new(window))
     }
 
     fn set_cursor_style(&self, _style: CursorStyle) {}
@@ -497,6 +505,13 @@ struct MacWindowHandle {
     scale: f32,
     title: String,
     active: bool,
+}
+
+impl Drop for MacWindowHandle {
+    fn drop(&mut self) {
+        // As on Wayland, release the surface while its window is still alive.
+        self.renderer.get_mut().destroy();
+    }
 }
 
 impl HasWindowHandle for MacWindowHandle {

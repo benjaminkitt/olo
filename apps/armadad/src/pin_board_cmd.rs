@@ -355,9 +355,13 @@ pub fn board_option(args: &[String]) -> Option<&'static str> {
 /// `oa pin set`'s options of the board taken out of `args`: what is left, and what they ask
 /// (none where none was given).
 pub fn arrange_of(args: &[String]) -> Result<(Vec<String>, Option<PinArrange>), String> {
-    let mut rest = Vec::new();
+    // Keep the tree and pin names separate from the options. A misspelled
+    // option must stop the set before any part of the pin changes.
+    let (head, options) = args.split_at(args.len().min(4));
+    let mut rest = head.to_vec();
     let mut given: std::collections::BTreeMap<&str, String> = std::collections::BTreeMap::new();
-    let args = joined(args, &["--band"], VALUED.iter().chain(&BARE).chain(&SET));
+    let known = VALUED.iter().chain(&BARE).chain(&SET);
+    let args = joined(options, &["--band"], known.clone());
     let mut words = args.iter();
     while let Some(word) = words.next() {
         // (Each may be given with its value after `=`: `--hue=teal`.)
@@ -376,8 +380,14 @@ pub fn arrange_of(args: &[String]) -> Result<(Vec<String>, Option<PinArrange>), 
             if given.insert(flag, String::new()).is_some() {
                 return Err(format!("{flag} is given twice"));
             }
-        } else {
+        } else if SET.contains(&word.as_str()) {
             rest.push(word.clone());
+            if name != "--no-look" {
+                let value = words.next().filter(|v| !is_option(v, known.clone())).ok_or_else(|| format!("{name} wants a value after it"))?;
+                rest.push(value.clone());
+            }
+        } else {
+            return Err(format!("Unknown option {name:?} for oa pin set. Nothing was sent."));
         }
     }
     if given.is_empty() {

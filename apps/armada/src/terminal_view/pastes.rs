@@ -14,6 +14,8 @@ pub struct Ticket {
 
 enum Part {
     Waiting(Ticket, Instant),
+    /// The clipboard answered. The upload now has its own progress and Stop button.
+    Uploading(Ticket),
     Paste(String, Instant),
     Key(Vec<u8>, Option<PtyKey>, Instant),
     /// A wheel turn's arrows, and whether Shift was held as it turned.
@@ -23,7 +25,7 @@ enum Part {
 impl Part {
     fn cost(&self) -> usize {
         match self {
-            Self::Waiting(..) => 1,
+            Self::Waiting(..) | Self::Uploading(_) => 1,
             Self::Paste(s, _) => s.len().max(1),
             Self::Key(bytes, ..) => bytes.len(),
             Self::Arrows(lines, _) => lines.unsigned_abs() as usize * 3,
@@ -62,44 +64,77 @@ impl Pastes {
 }
 
 impl TerminalView {
-    pub(crate) fn expire_paste(&mut self) {
+    pub(crate) fn expire_paste(&mut self, cx: &mut Cx<Self>) {
         self.pastes.clear();
         if let Some(hold) = &mut self.held {
             hold.discard();
         }
+        self.show_notice(olo_kit::tr!("Paste canceled.").into(), cx);
     }
 
-    fn check_paste_time(&mut self) {
+    fn check_paste_time(&mut self, cx: &mut Cx<Self>) {
         if let Some(Part::Waiting(_, asked)) = self.pastes.queue.front()
             && self.redraw_now().saturating_duration_since(*asked) >= Duration::from_secs(2)
         {
-            self.expire_paste();
+            self.expire_paste(cx);
         }
     }
 
     /// The place of a paste asked for now. A job's terminal that nothing reads gives it none:
     /// kept till its next whole copy, the text went to a screen the person hadn't seen.
-    pub(crate) fn reserve_paste(&mut self) -> Ticket {
-        self.check_paste_time();
+    pub(crate) fn reserve_paste(&mut self, cx: &mut Cx<Self>) -> Ticket {
+        self.check_paste_time(cx);
         self.pastes.next += 1;
         let ticket = Ticket { visit: self.pastes.visit, number: self.pastes.next };
         if !self.unlocked_unread() && !self.pastes.push(Part::Waiting(ticket, self.redraw_now())) {
-            self.expire_paste();
+            self.expire_paste(cx);
         }
         ticket
     }
 
-    pub(crate) fn awaits_paste(&mut self, ticket: Ticket) -> bool {
-        self.check_paste_time();
+    pub(crate) fn awaits_paste(&mut self, ticket: Ticket, cx: &mut Cx<Self>) -> bool {
+        self.check_paste_time(cx);
         self.pastes.queue.iter().any(|part| matches!(part, Part::Waiting(id, _) if *id == ticket))
     }
 
+    pub(crate) fn uploading(&mut self, ticket: Ticket) {
+        if let Some(slot) = self.pastes.queue.iter_mut().find(|part| matches!(part, Part::Waiting(id, _) if *id == ticket)) {
+            *slot = Part::Uploading(ticket);
+        }
+    }
+
+    /// A Return behind an unsuccessful upload could run a line without the file.
+    /// Keep earlier input and leave a different terminal's queue alone.
+    pub(crate) fn cancel_upload(&mut self, ticket: Ticket) {
+        if let Some(at) = self.pastes.queue.iter().position(|part| matches!(part, Part::Uploading(id) if *id == ticket)) {
+            self.pastes.bytes -= self.pastes.queue.drain(at..).map(|p| p.cost()).sum::<usize>();
+        }
+    }
+
+    /// Never queue paths behind another paste, or type them into a later visit.
+    pub(crate) fn paste_paths(&mut self, ticket: Ticket, attached: bool, text: &str, complete: bool, cx: &mut Cx<Self>) -> bool {
+        if !matches!(self.pastes.queue.front(), Some(Part::Uploading(id)) if *id == ticket) || self.held.is_some() {
+            return false;
+        }
+        let to_bar = matches!(&self.lock, Lock::Locked(say) if say.redirect == Redirect::Bar);
+        if !(to_bar || attached && self.may_send(Sent::Typed)) {
+            return false;
+        }
+        self.pastes.queue.pop_front();
+        self.pastes.bytes -= 1;
+        if !complete {
+            self.pastes.clear();
+        }
+        self.message(TermMsg::Paste(text.to_owned()), cx);
+        self.send_ready(cx);
+        true
+    }
+
     pub(super) fn queue_key(&mut self, bytes: Vec<u8>, key: Option<PtyKey>, cx: &mut Cx<Self>) {
-        self.check_paste_time();
-        if !self.pastes.waiting() {
-            self.write_typed(bytes, key, cx);
-        } else if !self.pastes.push(Part::Key(bytes, key, self.redraw_now())) {
-            self.expire_paste();
+        self.check_paste_time(cx);
+        // A Return that discovers the timeout still belongs to the discarded line.
+        if self.pastes.waiting() && !self.pastes.push(Part::Key(bytes, key, self.redraw_now())) {
+            self.expire_paste(cx);
         }
     }
 
@@ -108,10 +143,10 @@ impl TerminalView {
             return;
         }
         if self.pastes.waiting() {
-            self.check_paste_time();
+            self.check_paste_time(cx);
             if self.pastes.waiting() {
                 if !self.pastes.push(Part::Arrows(lines, shift)) {
-                    self.expire_paste();
+                    self.expire_paste(cx);
                 }
                 return;
             }
@@ -127,7 +162,7 @@ impl TerminalView {
     }
 
     pub(crate) fn paste_answer(&mut self, ticket: Ticket, text: Option<String>, cx: &mut Cx<Self>) {
-        self.check_paste_time();
+        self.check_paste_time(cx);
         let Some(slot) = self.pastes.queue.iter_mut().find(|part| matches!(part, Part::Waiting(id, _) if *id == ticket)) else {
             return;
         };
@@ -135,9 +170,13 @@ impl TerminalView {
         *slot = Part::Paste(text.unwrap_or_default(), asked);
         self.pastes.bytes += slot.cost() - 1;
         if self.pastes.bytes > PASTE_QUEUE_BYTES {
-            return self.expire_paste();
+            return self.expire_paste(cx);
         }
-        while !matches!(self.pastes.queue.front(), None | Some(Part::Waiting(..))) {
+        self.send_ready(cx);
+    }
+
+    fn send_ready(&mut self, cx: &mut Cx<Self>) {
+        while !matches!(self.pastes.queue.front(), None | Some(Part::Waiting(..) | Part::Uploading(_))) {
             let part = self.pastes.queue.pop_front().unwrap();
             self.pastes.bytes -= part.cost();
             if let Some(hold) = &mut self.held {
@@ -148,7 +187,7 @@ impl TerminalView {
                 }
             }
             match part {
-                Part::Waiting(..) => unreachable!(),
+                Part::Waiting(..) | Part::Uploading(_) => unreachable!(),
                 Part::Paste(s, _) if s.is_empty() => {}
                 Part::Paste(s, _) => self.message(TermMsg::Paste(s), cx),
                 // (A wheel turn is a gesture on what was shown as it turned: its arrows go
@@ -169,6 +208,6 @@ impl TerminalView {
                 }
             }
         }
-        self.check_paste_time();
+        self.check_paste_time(cx);
     }
 }

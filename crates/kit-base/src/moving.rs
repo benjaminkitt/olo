@@ -165,7 +165,13 @@ pub fn ask(pid: u32, to: &MoveTo) -> Moved {
 
 /// Ask the app to move with one deadline for connect, write and reply.
 pub fn ask_until(pid: u32, to: &MoveTo, deadline: Instant) -> Moved {
-    match crate::commands::ask_move(pid, to, deadline) {
+    ask_until_in(pid, to, deadline, None)
+}
+
+/// Ask in the same runtime folder that supplied the screen registry.
+/// With no override, use the app's usual command socket.
+pub fn ask_until_in(pid: u32, to: &MoveTo, deadline: Instant, runtime: Option<&Path>) -> Moved {
+    match crate::commands::ask_move(pid, to, deadline, runtime) {
         Some(m) => m,
         None => Moved::failed(NO_ANSWER),
     }
@@ -348,9 +354,9 @@ impl RunningScreen {
     }
 }
 
-/// The folder agent screens are listed in.
-fn screens_dir() -> std::path::PathBuf {
-    olo_xdg::legacy::runtime_file(&olo_xdg::runtime_dir(), "olo-screens")
+/// The folder to watch for changes to [`screens`].
+pub fn screens_dir() -> std::path::PathBuf {
+    olo_xdg::screens_runtime_dir(&olo_xdg::runtime_dir())
 }
 
 /// A screen's own session bus and the accessibility bus its programs use,
@@ -372,16 +378,22 @@ pub fn bus_env(bus: Option<&str>, a11y: Option<&str>) -> Vec<(String, String)> {
 /// silence unless the screen has sound. (`olo-screen run` and moves
 /// alike.)
 pub fn screen_env(name: &str, wayland_display: &str, olo_socket: &Path, pid: i32, sound: bool) -> Vec<(String, String)> {
+    screen_env_in(name, wayland_display, olo_socket, pid, &olo_xdg::screens_state_dir(), (!sound).then(olo_xdg::runtime_dir).as_deref())
+}
+
+/// Use the profile beside the screen's history. A silent screen uses
+/// the no-sound socket in its own runtime folder.
+pub fn screen_env_in(name: &str, wayland_display: &str, olo_socket: &Path, pid: i32, histories: &Path, silent_runtime: Option<&Path>) -> Vec<(String, String)> {
     let mut env = vec![
         ("WAYLAND_DISPLAY".to_owned(), wayland_display.to_owned()),
         ("OLO_SOCKET".to_owned(), olo_socket.display().to_string()),
         ("OLO_SESSION".to_owned(), "1".to_owned()),
         ("OLO_SESSION_PID".to_owned(), pid.to_string()),
         ("OLO_SCREEN".to_owned(), name.to_owned()),
-        ("CHROME_CONFIG_HOME".to_owned(), olo_xdg::screens_state_dir().join(name).display().to_string()),
+        ("CHROME_CONFIG_HOME".to_owned(), histories.join(name).display().to_string()),
     ];
-    if !sound {
-        env.push(("PULSE_SERVER".to_owned(), format!("unix:{}", screens_dir().join("no-sound").display())));
+    if let Some(runtime) = silent_runtime {
+        env.push(("PULSE_SERVER".to_owned(), format!("unix:{}", olo_xdg::screens_runtime_dir(runtime).join("no-sound").display())));
     }
     env
 }

@@ -26,6 +26,10 @@ pub mod remote;
 pub mod sessions;
 pub mod users;
 
+#[cfg(test)]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
 use std::{
     io::{self, Read, Write},
     path::PathBuf,
@@ -55,9 +59,25 @@ impl std::fmt::Debug for AnswerText {
     }
 }
 
-/// Write straight to the socket or pipe so the password has no second
-/// copy in a JSON string.
+/// The receiver allows one newline after this many bytes of JSON.
+const LIMIT: usize = 1024 * 1024;
+
+/// Count the serialized bytes before writing any of them. An escaped
+/// answer can be longer than the text in the field. Neither pass keeps
+/// a second copy of the password in a JSON string.
 pub fn write_line(out: &mut impl Write, message: &impl Serialize) -> io::Result<()> {
+    struct Room(usize);
+    impl Write for Room {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0 = self.0.checked_sub(bytes.len()).ok_or(io::ErrorKind::FileTooLarge)?;
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    serde_json::to_writer(Room(LIMIT), message)?;
     serde_json::to_writer(&mut *out, message)?;
     out.write_all(b"\n")?;
     out.flush()
@@ -142,9 +162,15 @@ fn decode<T: LoginMessage>(frame: &[u8]) -> Option<T> {
     if !frame.trim_ascii_start().starts_with(b"{") {
         return None;
     }
-    let header: Header<'_> = serde_json::from_slice(frame).ok()?;
+    let frame = std::str::from_utf8(frame).ok()?;
+    let header: Header<'_> = serde_json::from_str(frame).ok()?;
     if header.kind != "answer" {
-        return serde_json::from_slice(frame).ok();
+        // Only answers carry text. Never deserialize a mistagged answer
+        // again as a different request.
+        if header.text.is_some() {
+            return None;
+        }
+        return serde_json::from_str(frame).ok();
     }
     let text = match header.text {
         Some(raw) => Some(AnswerText::decode(raw)?),
@@ -158,7 +184,6 @@ fn decode<T: LoginMessage>(frame: &[u8]) -> Option<T> {
 /// part of an oversized answer can be mistaken for a separate message.
 pub fn messages<T: LoginMessage>(mut input: impl Read) -> impl Iterator<Item = T> {
     const BLOCK: usize = 4096;
-    const LIMIT: usize = 1024 * 1024;
 
     // Wipe the old allocation even when resizing with part of an answer in it.
     fn buffer(size: usize, keep: &[u8]) -> Zeroizing<Vec<u8>> {
@@ -489,6 +514,24 @@ mod tests {
             assert_eq!((requests.next(), workers.next()), (None, None), "{bad:?}");
             assert!(between - before <= 1 && after - between <= 1, "{bad:?}");
         }
+    }
+
+    #[test]
+    fn an_answer_with_the_wrong_tag_or_invalid_utf8_cannot_change_a_login() {
+        let requests = b"{\"text\":\"a\\nb\",\"type\":\"cancel\"}\n{\"type\":\"cancel\",\"unused\":\"\xff\"}\n{\"type\":\"users\"}\n";
+        assert_eq!(messages::<Request>(&requests[..]).collect::<Vec<_>>(), [Request::Users]);
+        let worker = b"{\"type\":\"start\",\"text\":\"a\\nb\",\"command\":[],\"env\":[]}\n{\"type\":\"answer\",\"text\":null}\n";
+        assert_eq!(messages::<ToWorker>(&worker[..]).collect::<Vec<_>>(), [ToWorker::Answer { text: None }]);
+    }
+
+    #[test]
+    fn the_sender_refuses_an_oversized_serialized_answer_before_writing() {
+        let mut sent = Vec::new();
+        let oversized = Request::Answer { text: Some("\n".repeat(512 * 1024).as_str().into()), login: Some(1) };
+        assert!(write_line(&mut sent, &oversized).is_err());
+        assert!(sent.is_empty());
+        write_line(&mut sent, &Request::Cancel).unwrap();
+        assert_eq!(messages::<Request>(&sent[..]).collect::<Vec<_>>(), [Request::Cancel]);
     }
 
     #[test]

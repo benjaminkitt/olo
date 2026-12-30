@@ -246,7 +246,7 @@ pub fn coordinate(root: &Path, candidate: &Candidate) -> Result<otalk_package::F
     Ok(Box::new(move |committed| {
         drop(freeze);
         let _owner = owner;
-        let result: Answer = if committed { Ok(()) } else { Err("Activation cancelled.".into()) };
+        let result: Answer = if committed { Ok(()) } else { Err("Activation canceled.".into()) };
         for socket in &windows {
             let _ = wire::send(socket, &result);
         }

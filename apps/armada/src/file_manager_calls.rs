@@ -49,7 +49,7 @@ pub(crate) fn change(scope: &Scope, ask: impl FnOnce(u64) -> Ask, stop: &AtomicB
     let session = scope.session();
     // (Stopped while the stream was opened: nothing is asked.)
     if stop.load(Ordering::Acquire) {
-        return Ended::stopped(fo::Stopped { code: "stopped".into(), words: String::new() });
+        return Ended::stopped(fo::Stopped { code: "stopped".into(), words: String::new(), removal: None });
     }
     let session = match session {
         Ok(session) => session,
@@ -100,7 +100,7 @@ pub(crate) fn change(scope: &Scope, ask: impl FnOnce(u64) -> Ask, stop: &AtomicB
                 return Ended::Trashed { receipts: some_receipts, stopped };
             }
             Said::Renamed { path, ident, .. } => return Ended::Renamed { path, ident },
-            Said::Refused { code, words, .. } if code == "stopped" => return Ended::stopped(fo::Stopped { code, words }),
+            Said::Refused { code, words, .. } if code == "stopped" => return Ended::stopped(fo::Stopped { code, words, removal: None }),
             Said::Refused { code, words, .. } => return Ended::Refused(code, olo_kit_base::words::of_said(&words)),
             _ => {}
         }

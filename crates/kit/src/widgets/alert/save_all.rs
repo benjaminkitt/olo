@@ -42,10 +42,8 @@ use crate::{
 const WIDTH: f32 = 460.0;
 /// How wide a row's name is, beside where it goes.
 const NAME: f32 = 196.0;
-/// How many rows show before the list scrolls.
-const MOST_ROWS: usize = 8;
-/// The well's frame, each side.
-const WELL: f32 = 2.0;
+/// Room for eight single-line rows and the well's frame.
+const LIST_HEIGHT: f32 = 8.0 * m::LIST_ROW + 4.0;
 /// What stands before a new file's name in its row, in every language.
 const ARROW: &str = "→ {}";
 /// How long the saves may take before the window says they are under
@@ -69,6 +67,8 @@ pub enum Kind {
 pub enum Goes {
     /// To the file it has. Its row shows that file's folder.
     InPlace(PathBuf),
+    /// The same file and folder, with a warning before the save starts.
+    InPlaceWarning { path: PathBuf, reason: SharedString },
     /// To a new file in the app's folder for new documents. Its row
     /// shows the file's name after an arrow, and the folder sentence
     /// counts it.
@@ -87,7 +87,7 @@ impl Goes {
     /// The file it goes to, if it is a file.
     fn path(&self) -> Option<&Path> {
         match self {
-            Goes::InPlace(p) | Goes::NewFile(p) | Goes::Beside(p) => Some(p),
+            Goes::InPlace(p) | Goes::InPlaceWarning { path: p, .. } | Goes::NewFile(p) | Goes::Beside(p) => Some(p),
             Goes::To(_) => None,
         }
     }
@@ -360,13 +360,20 @@ pub struct FailureWords {
 }
 
 impl FailureWords {
+    /// The same explanation for a save outside Save All. `to` is the
+    /// destination, `at` the file or folder the operation failed on.
+    /// Call this on a worker. It can read folder names and mount information.
+    pub fn file_error(to: &Path, at: &Path, error: &io::Error) -> String {
+        Fault::of(at, error).said(to, at)
+    }
+
     /// The line under the row when the system said `error` of `at` (the
     /// file itself, or the folder a new file couldn't be made in). Reads
     /// the usual folders' names and the system's table of mounts: call it
     /// from a worker.
     pub fn io(&self, at: &Path, error: &io::Error) -> String {
         match &self.goes {
-            Some(goes) => Fault::of(at, error).said(goes, at),
+            Some(goes) => Self::file_error(goes, at, error),
             None => self.of_message(error),
         }
     }
@@ -391,7 +398,7 @@ impl FailureWords {
             io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => crate::tr!("There isn’t enough room on the disk for “{}”.", self.name),
             io::ErrorKind::PermissionDenied => crate::tr!("You don’t have permission to change “{}”.", self.name),
             io::ErrorKind::ReadOnlyFilesystem => crate::tr!("“{}” is on a read-only disk.", self.name),
-            _ => crate::tr!("It couldn’t be written ({}).", error),
+            _ => crate::tr!("It couldn’t be written ({}).", crate::files::system_reason(&error.to_string())),
         }
     }
 }
@@ -455,7 +462,7 @@ impl Fault {
             Fault::ReadOnly => crate::tr!("“{}” is on a read-only disk.", name(at)),
             Fault::NoFolder => crate::tr!("The folder “{}” can’t be found.", folder(at)),
             Fault::NotConnected(disk) => crate::tr!("“{0}” is on “{1}”, which isn’t connected.", folder(at), disk),
-            Fault::Other(words) => crate::tr!("It couldn’t be written ({}).", words),
+            Fault::Other(words) => crate::tr!("It couldn’t be written ({}).", crate::files::system_reason(words)),
         }
     }
 }
@@ -650,13 +657,13 @@ impl Asked {
         let each = alert_button_width(&buttons);
         let width = row_width(buttons.iter().map(|_| each)).max(WIDTH);
         // Mail's drafts and copies beside the original show no folder.
-        let usual = if ask.docs.iter().any(|d| matches!(d.goes, Goes::NewFile(_) | Goes::InPlace(_))) { save_folder::Usual::read() } else { save_folder::Usual::default() };
+        let usual = if ask.docs.iter().any(|d| matches!(d.goes, Goes::NewFile(_) | Goes::InPlace(_) | Goes::InPlaceWarning { .. })) { save_folder::Usual::read() } else { save_folder::Usual::default() };
         let words = asking_words(&ask, &usual);
         let goes = ask
             .docs
             .iter()
             .map(|doc| match &doc.goes {
-                Goes::InPlace(path) => usual.name(path.parent().unwrap_or(path)),
+                Goes::InPlace(path) | Goes::InPlaceWarning { path, .. } => usual.name(path.parent().unwrap_or(path)),
                 Goes::NewFile(path) | Goes::Beside(path) => fill(ARROW, &[&label(path)]),
                 Goes::To(words) => style::one_line(words).into_owned(),
             })
@@ -946,9 +953,19 @@ impl SaveAllQuestion {
                 .into_element()
         };
         let quiet = |text: String| StringView::new(text).height(m::LIST_ROW).cut(true).dim(true).unlabelled().into_element();
-        let failure = style::c(olo_theme::readable(p.failure, p.list_background, 4.5));
+        let failure = style::failure_ink(&p, p.list_background);
         match (self.stage, &row.fate) {
             (Stage::Asking | Stage::Saving(false), _) => match &row.doc.goes {
+                Goes::InPlaceWarning { reason, .. } => {
+                    let warning = style::one_line(reason).into_owned();
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .child(two(quiet(goes.to_owned()), format!("{goes}\n{warning}")))
+                        .child(div().w_full().pb(px(m::TIGHT - 2.0)).child(StringView::new(warning).wrap(true).color(failure).unlabelled()))
+                        .into_element()
+                }
                 Goes::NewFile(path) | Goes::Beside(path) => two(with_name(ARROW, &label(path), dim), goes.to_owned()),
                 Goes::InPlace(_) | Goes::To(_) => two(quiet(goes.to_owned()), goes.to_owned()),
             },
@@ -1179,23 +1196,11 @@ impl View for SaveAllQuestion {
             Stage::Failed => vec![button("OK", Choice::Ok, true, true)],
         };
 
-        // The list: a sunken well, a row a document; past `MOST_ROWS` it
-        // scrolls, in a scroll view's own frame.
-        let rows: Vec<Element> = self.shown().into_iter().map(|(r, goes)| self.row(r, goes)).collect();
-        let many = rows.len() > MOST_ROWS;
+        // A warning or a reason for a failed save can take several lines.
+        // Keep the buttons in view as the list grows.
+        let rows = self.shown().into_iter().map(|(r, goes)| self.row(r, goes));
         let inside = div().w_full().flex().flex_col().px(px(m::CELL_INSET)).children(rows);
-        let list = if many {
-            div().w_full().h(px(MOST_ROWS as f32 * m::LIST_ROW + 2.0 * WELL)).flex_shrink_0().child(ScrollView::new(&self.scroll).background(p.list_background).child(inside))
-        } else {
-            let well = canvas(|g, b| {
-                let p = theme::palette();
-                style::fill_rect(g, style::inset(g, b, WELL), style::c(p.list_background));
-                style::sunken(g, b, &p, false);
-            })
-            .absolute()
-            .inset_0();
-            div().relative().w_full().child(well).child(div().w_full().p(px(WELL)).child(inside))
-        };
+        let list = div().w_full().max_h(px(LIST_HEIGHT)).flex().flex_col().child(ScrollView::new(&self.scroll).grows().auto_hide(true).background(p.list_background).child(inside));
 
         let (question, explanation) = self.words();
         let said: Element = if explanation.is_empty() {
@@ -1214,6 +1219,7 @@ impl View for SaveAllQuestion {
         }
         div()
             .size_full()
+            .max_h(px(crate::screen_room()))
             .track_focus(&self.focus)
             // Escape takes the answer that changes nothing: Cancel, Stop,
             // or OK once it has said what failed.
@@ -1252,6 +1258,18 @@ mod tests {
     /// A wait before the window says it is saving that no test reaches:
     /// for what it shows while a save is held and hasn't said so yet.
     const NEVER_SHOWN: Duration = Duration::from_secs(3600);
+
+    #[test]
+    fn a_save_error_keeps_the_file_name_but_omits_the_system_number() {
+        let file = Path::new("/home/ada/Documents/Notes (os error 13)");
+        let denied = FailureWords::file_error(file, file, &io::Error::from_raw_os_error(libc::EACCES));
+        assert!(denied.contains("Notes (os error 13)"), "{denied}");
+        let error = io::Error::from_raw_os_error(libc::EMFILE);
+        let why = FailureWords::file_error(file, file, &error);
+        let reason = error.to_string();
+        let words = reason.strip_suffix(&format!(" (os error {})", libc::EMFILE)).unwrap();
+        assert_eq!(why, crate::tr!("It couldn’t be written ({}).", words));
+    }
 
     /// Whether `test` goes on in this program, its words English: the
     /// words it reads are. Under another `$OLO_LANGUAGE` it runs again as a
@@ -1570,6 +1588,43 @@ mod tests {
             "the third, never tried, is left out"
         );
         window.close();
+    }
+
+    #[test]
+    fn a_short_screen_keeps_ok_visible_beside_wrapped_save_failures() {
+        let mut scratch = None;
+        if lint::own_program_with(std::thread::current().name().unwrap(), |child| {
+            let home = scratch.insert(crate::test_dir::new("save-report-")).path();
+            child.env_clear().env("HOME", home).env("XDG_RUNTIME_DIR", home).env("OLO_LANGUAGE", "en").current_dir(home);
+        })
+        .is_some()
+        {
+            return;
+        }
+        let _lint = Lint::new();
+        lint::set_room_for_tests(Some(386.0));
+        let docs = (1..=8).map(|id| UnsavedDoc { id, name: format!("Draft {id}").into(), goes: Goes::To("Drafts".into()), bytes: None }).collect();
+        let (window, events) = ask_after(SaveAll { app: "Mail", kind: Kind::Messages, docs, folder: None, ..three() }, NEVER_SHOWN);
+        lint::on(&window, |cx| cx.set_headless_scale(2.0));
+        lint::until_drawn(&window, "the display scale", |_, cx| cx.scale_factor() == 2.0);
+        press(&window, "Save All");
+        for _ in 1..=8 {
+            save(&events).failed_as("The mail server could not store this draft because the account is out of space. Make room in the account and try again.");
+        }
+        assert!(matches!(done(&events), SaveAllAnswer::Failed { .. }));
+        let ok = |nodes: &[UiNode]| nodes.iter().find(|n| n.role == "Button" && n.name.as_deref() == Some("OK")).map(|n| (n.y, n.height));
+        let first = shown(&window);
+        let height = lint::drawn(&window, |cx| f32::from(cx.viewport_size().height));
+        assert!(ok(&first).is_some_and(|(y, h)| y >= 0.0 && y + h <= height), "OK is at {:?} in a {height} pt window", ok(&first));
+        let start = first.iter().find(|n| n.role == "Row" && n.name.as_deref() == Some("Draft 1")).unwrap();
+        let at = point(px(start.x + start.width / 2.0), px(start.y + start.height / 2.0));
+        queued(&window, move |cx| cx.headless_wheel(at, point(px(0.0), px(10_000.0))));
+        let last = shown(&window);
+        let end = last.iter().find(|n| n.role == "Row" && n.name.as_deref() == Some("Draft 8")).unwrap();
+        assert!(end.y >= 0.0 && end.y + end.height <= ok(&first).unwrap().0);
+        assert_eq!(ok(&last), ok(&first));
+        press(&window, "OK");
+        assert!(matches!(next(&events), SaveAllEvent::Closed));
     }
 
     /// The failure report opens at its top, where what failed is listed,

@@ -90,6 +90,10 @@ pub struct TargetSelector {
     pub tree_id: String,
     #[serde(default)]
     pub handles: Vec<String>,
+    /// A single recipient of [`Request::Send`], as the sender saw it.
+    /// Older clients select by handle alone. Older hosts ignore this ID.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
     #[serde(default)]
     pub tag: Option<String>,
     #[serde(default)]
@@ -1309,6 +1313,11 @@ pub enum Request {
     TempClean {
         days: u32,
     },
+    /// Host Setup supplies a default only when no choice exists.
+    /// An older daemon must reject it instead of replacing a choice.
+    TempCleanIfUnset {
+        days: u32,
+    },
     /// Resolve which logical agent owns a live harness session ID (replaces stale env vars).
     WhoAmI {
         harness_session_id: Option<String>,
@@ -2168,6 +2177,12 @@ pub enum Request {
         tree_id: String,
         name: String,
         ask: crate::pin_source::SourceAsk,
+        /// The menu or confirmation showed this pin and command. Earlier
+        /// clients and commands entered by name omit both checks.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected_created_at: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected_set_at: Option<i64>,
     },
     /// Files taken off pin `name` (by their keys, [`crate::PinFile::key`]): every one there,
     /// or none goes. By its owner, the project's lead or a person.
@@ -2327,6 +2342,11 @@ pub enum Request {
     PinAction {
         tree_id: String,
         name: String,
+        /// The owner and pin the sender saw. An older host ignores both.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        owner_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected_created_at: Option<i64>,
         action: String,
         #[serde(default)]
         values: serde_json::Value,
@@ -2372,6 +2392,11 @@ pub enum Request {
         name: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         why: Option<String>,
+        /// Got It answers the question that was on screen at the click.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected_created_at: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected_ask_id: Option<String>,
     },
 
     // --- Tree Status Board ---
@@ -3740,8 +3765,8 @@ mod pty_output_wire_tests {
             Request::Wait { tree_id: "t".into(), handles: vec!["a".into()], waits_for: Vec::new(), timeout_secs: 0, peek: false },
             Request::Wait { tree_id: "t".into(), handles: vec!["a".into()], waits_for: Vec::new(), timeout_secs: 300, peek: false },
             Request::Wait { tree_id: "t".into(), handles: vec!["a".into()], waits_for: Vec::new(), timeout_secs: 300, peek: true },
-            Request::PinSource { tree_id: "t".into(), name: "p".into(), ask: crate::pin_source::SourceAsk::Run },
-            Request::PinSource { tree_id: "t".into(), name: "p".into(), ask: crate::pin_source::SourceAsk::Pause },
+            Request::PinSource { expected_created_at: None, expected_set_at: None, tree_id: "t".into(), name: "p".into(), ask: crate::pin_source::SourceAsk::Run },
+            Request::PinSource { expected_created_at: None, expected_set_at: None, tree_id: "t".into(), name: "p".into(), ask: crate::pin_source::SourceAsk::Pause },
             Request::AgentHarnessChange {
                 tree_id: "t".into(),
                 handle: "a".into(),

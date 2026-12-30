@@ -1,6 +1,6 @@
 # Olo Desktop
 
-> A Linux desktop in the spirit of BeOS: a Wayland window server and 24 native apps written in Rust on one shared kit. No background polling, no wasted frames, and every window is exposed as a structured tree an agent can read and drive through `olo-screen`. Beta, for Fedora 44 and 45. MIT licence.
+> A Linux desktop in the spirit of BeOS: a Wayland window server and 24 native apps written in Rust on one shared kit. No background polling, no wasted frames, and every window is exposed as a structured tree an agent can read and drive through `olo-screen`. Beta, for Fedora 44 and 45. MIT license.
 
 ## This site
 
@@ -12,7 +12,7 @@
 - [README](https://github.com/benmyles/olo/blob/main/README.md): what Olo is, its apps, and how to install it
 - [The Olo Book](https://github.com/benmyles/olo/blob/main/docs/OLO-BOOK.md): how the kits work and how to build with them
 - [Hacking](https://github.com/benmyles/olo/blob/main/docs/HACKING.md): the layout, the kit, the look-and-feel rules, testing
-- [The brand](https://github.com/benmyles/olo/blob/main/docs/BRAND.md): the mark, the wordmark, the colours, Sora
+- [The brand](https://github.com/benmyles/olo/blob/main/docs/BRAND.md): the mark, the wordmark, the colors, Sora
 
 ## Install
 

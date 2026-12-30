@@ -1,24 +1,22 @@
 #!/usr/bin/python3
 """The helper Rex carries for this computer, out of a build's own output.
 
-  rex-carried-check [PROFILE-DIR]     (defaults to release/ under CARGO_TARGET_DIR or target/)
+  rex-carried-check [PROFILE-DIR] [--stage-host DIR]
+                                      (defaults to release/ under CARGO_TARGET_DIR or target/)
   rex-carried-check --helper FILE     (the current build's exact output)
 
-`crates/rex-link-carried/build.rs` writes each host's helper beside the app's build
-output (`build/olo-rex-*/out/olo-rex-link-<machine>`), and the app embeds
-that file's bytes: a release whose native helper failed to build embeds
-an empty one, and an installed Olo's own agents then never appear in
-Activity (BUG-29). This is what a release runs before it is published: the
-newest helper for this machine must be there, and must answer for agents —
-`agent --protocol` with the protocol it speaks, `agent` with its usage,
-never "built without agent support" (exit 126, what a helper built without
-the `agents` feature says).
+Cargo's dependency file names the helper Rex embeds. A release needs
+that helper to answer `agent --protocol` and `agent` or Olo's own agents
+won't appear in Activity (BUG-29). With --stage-host, keep both CPU
+builds of Rex's and Token Manager's helpers for tools/dev/host-upgrade
+before the release VM shuts down.
 
 It writes the bytes to a scratch file under /var/tmp (never /tmp, which is
 memory), runs it, and removes it. Nothing of the account's is read or
 written: both commands answer before the helper looks for a home or a
 server.
 """
+import argparse
 import os
 from pathlib import Path
 import shutil
@@ -32,19 +30,51 @@ machine = {"x86_64": "x86_64", "amd64": "x86_64", "aarch64": "aarch64", "arm64":
 if machine is None:
     sys.exit(f"rex-carried-check: this machine ({os.uname().machine}) isn't one Rex carries a helper for")
 
-if sys.argv[1:2] == ["--helper"]:
-    if len(sys.argv) != 3:
-        sys.exit("Give --helper the path to this build's helper.")
-    carried = Path(sys.argv[2]).resolve()
+def embedded(profile, program, name):
+    """Find the file Cargo included. A cached helper can have any timestamp."""
+    dependencies = profile / f"{program}.d"
+    filename = f"{name}-{machine}"
+    if dependencies.is_file():
+        words = dependencies.read_text().replace("\\ ", "\0").split()
+        found = {Path(word.replace("\0", " ")).resolve() for word in words if word.endswith("/out/" + filename)}
+    else:
+        # Older builds may have only one output and no dependency file.
+        found = {p.resolve() for p in profile.glob(f"build/{program}*/**/out/{filename}")}
+    if len(found) != 1:
+        return None
+    path, = found
+    return path if path.is_relative_to(profile / "build") and path.is_file() else None
+
+
+def stage(directory, source, package, name):
+    # The host derives the build ID from both files, even if one is empty.
+    files = [source.parent / f"{name}-{cpu}" for cpu in ("x86_64", "aarch64")]
+    if not all(f.is_file() and not f.is_symlink() for f in files):
+        print(f"rex-carried-check: incomplete {name} pair, leaving it off the host")
+        return
+    out = directory / "target/release/build" / package / "current/out"
+    out.mkdir(parents=True)
+    for f in files:
+        shutil.copyfile(f, out / f.name)
+
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("profile", nargs="?", type=Path)
+parser.add_argument("--helper", type=Path)
+parser.add_argument("--stage-host", type=Path)
+args = parser.parse_args()
+if args.helper:
+    if args.profile or args.stage_host:
+        parser.error("Give --helper only the path to this build's helper.")
+    carried = args.helper.resolve()
     if carried.name != f"olo-rex-link-{machine}" or not carried.is_file():
         sys.exit(f"Expected a built olo-rex-link-{machine} at {carried}")
     profile = carried.parent
 else:
-    profile = Path(sys.argv[1] if len(sys.argv) > 1 else target / "release").resolve()
-    found = sorted(profile.glob(f"build/olo-rex*/**/out/olo-rex-link-{machine}"), key=lambda p: p.stat().st_mtime)
-    if not found:
-        sys.exit(f"rex-carried-check: {profile} has no helper for {machine}: the build carried none (build it with its target installed: `rustup target add {machine}-unknown-linux-musl`)")
-    carried = found[-1]
+    profile = (args.profile or target / "release").resolve()
+    carried = embedded(profile, "olo-rex", "olo-rex-link")
+    if not carried:
+        sys.exit(f"rex-carried-check: cannot identify this build's helper for {machine} in {profile}")
 bytes_ = carried.stat().st_size
 if bytes_ == 0:
     sys.exit(f"rex-carried-check: {carried} is empty: Rex would carry no helper for {machine}")
@@ -66,6 +96,13 @@ try:
         sys.exit(f"rex-carried-check: {carried} was built without agents: an installed Olo's own agents would never appear in Activity")
     if "usage: olo agent" not in text:
         sys.exit(f"rex-carried-check: {carried} doesn't say what it is for: {text.strip()[:200]}")
+    if args.stage_host:
+        # Keep the layout older host-upgrade readers use, with one build
+        # per package so no previous run's helper can be selected.
+        stage(args.stage_host, carried, "olo-rex", "olo-rex-link")
+        pool = embedded(profile, "olo-pool", "olo-pool-host")
+        if pool:
+            stage(args.stage_host, pool, "olo-pool-ui", "olo-pool-host")
     print(f"PASS: Rex carries a helper for {machine} ({carried.relative_to(profile)}, {bytes_ // 1024} KiB) that answers for agents (protocol {said.splitlines()[0]})")
 finally:
     shutil.rmtree(scratch, ignore_errors=True)

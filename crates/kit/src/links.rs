@@ -280,12 +280,15 @@ fn address_in(text: &str, word: Range<usize>, policy: Policy) -> Option<Link> {
         let (digits, len) = international(rest).or_else(|| north_american(rest))?;
         return Some(link(0, 4 + len, Kind::Phone, format!("tel:{digits}")));
     }
-    if policy != Policy::WebOnly && strip_prefix_ci(core, "www.").is_some_and(|rest| rest.contains('.') && !rest.starts_with('.')) {
+    // “www.” can start a mailbox too. An @ in the path or query
+    // still belongs to the web link.
+    if policy != Policy::WebOnly && strip_prefix_ci(core, "www.").is_some_and(|rest| rest.contains('.') && !rest.starts_with('.')) && !w[..end].split(['/', '?', '#']).next()?.contains('@') {
         return Some(link(0, core.len(), Kind::Web, format!("https://{core}")));
     }
     // A mail address: its name's characters before the `@` (from where
     // they start), a domain after.
-    let at_sign = lead + core.find('@')?;
+    // The whole name can precede the first letter, as in _@example.org.
+    let at_sign = w[..end].find('@')?;
     let name_start = w[..at_sign].char_indices().rfind(|&(_, c)| !mailbox_char(c)).map_or(0, |(i, c)| i + c.len_utf8());
     let prefix = w[..name_start].trim_end_matches(['\'', '`', '*', '{', '|']);
     if prefix.chars().next_back().is_some_and(joins_mailbox) {
@@ -628,6 +631,11 @@ mod tests {
         let mut wrong = Vec::new();
         for policy in [Policy::Prose, Policy::WebAndMail] {
             for (text, expected) in [
+                ("_@example.org", Some("_@example.org")),
+                ("(_@example.org).", Some("_@example.org")),
+                ("_@www.example.org", Some("_@www.example.org")),
+                ("www.desk@example.org", Some("www.desk@example.org")),
+                ("<WWW.desk@example.org>", Some("WWW.desk@example.org")),
                 ("_desk@example.org", Some("_desk@example.org")),
                 ("o'hara@example.org", None),
                 ("a*b@example.org", None),
@@ -668,6 +676,10 @@ mod tests {
             }
         }
         assert!(wrong.is_empty(), "the bare mail scanner changed an address boundary: {wrong:?}");
+        for page in ["www.example.org/@desk", "www.example.org/?to=desk@example.org"] {
+            assert_eq!(found(page), [(page, format!("https://{page}"))]);
+        }
+        assert!(found("https://www.desk@example.org").is_empty());
     }
 
     #[test]

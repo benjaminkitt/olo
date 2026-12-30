@@ -793,6 +793,7 @@ impl ArmadaEngine {
             | Request::VaultUploadsDrop { .. }
             | Request::VaultRemoveMany { .. }
             | Request::TempClean { .. }
+            | Request::TempCleanIfUnset { .. }
             | Request::MessageHistory { .. }
             | Request::ProfileGet { .. }
             | Request::ProfileSave { .. }
@@ -844,32 +845,54 @@ impl ArmadaEngine {
         }
     }
 
+    /// Resolve the current readers and the original requesters once
+    /// for a Watch page. No lookup on a page without job events.
+    fn watched_jobs(&self, who: &Who, me: &StoredAgent, events: &mut [olo_armada_proto::ArmadaEvent]) {
+        use super::replies::MayRead;
+        use olo_armada_proto::EventKind;
+        let job = |kind| matches!(kind, EventKind::JobStarted | EventKind::JobAsking | EventKind::JobFinished);
+        let seqs: Vec<_> = events.iter().filter(|e| job(e.kind)).map(|e| e.seq).collect();
+        if seqs.is_empty() {
+            return;
+        }
+        let tree = &me.manifest.tree_id;
+        let readers = self.may_read(me);
+        let writers = if matches!(readers, Ok(MayRead::Of(_))) { self.db.activity_writers(tree, &seqs).ok() } else { None };
+        for e in events.iter_mut().filter(|e| job(e.kind)) {
+            let visible = match (&readers, &writers) {
+                (Ok(MayRead::All), _) => Some(true),
+                (Ok(MayRead::Of(ids)), Some(by)) => by.get(&e.seq).map(|id| ids.contains(id)),
+                _ => Some(false),
+            };
+            let visible = if e.tree_id == *tree { visible } else { Some(false) };
+            self.job_event_as_seen(who, e, visible);
+        }
+    }
+
     /// A job's event as `who` sees it: where it may not read the job ([`Self::may_read_job`]),
     /// its payload as `oa job show` gives it ([`crate::jobs::job_as_seen`]) and its line
     /// without its log's path (an older build's too: its payload is the job, or names it).
     /// One that says no job is said as no one's.
-    fn job_event_as_seen(&self, who: &Who, e: &mut olo_armada_proto::ArmadaEvent) {
+    fn job_event_as_seen(&self, who: &Who, e: &mut olo_armada_proto::ArmadaEvent, visible: Option<bool>) {
         use olo_armada_proto::{EventKind, JobRecord};
-        if !matches!(e.kind, EventKind::JobStarted | EventKind::JobFinished) {
-            return;
-        }
-        let job = serde_json::from_value::<JobRecord>(e.payload.clone())
-            .ok()
-            .or_else(|| e.payload.get("job_id").and_then(|v| v.as_str()).and_then(|id| self.db.get_job(id).ok().flatten()));
+        let job = serde_json::from_value::<JobRecord>(e.payload.clone()).ok().or_else(|| e.payload.get("job_id").and_then(|v| v.as_str()).and_then(|id| self.db.get_job(id).ok().flatten()));
         let Some(job) = job else {
             e.payload = serde_json::Value::Null;
             e.summary = "a job's event".into();
             return;
         };
-        if self.may_read_job(who, &job) {
+        if job.tree_id == e.tree_id && visible.unwrap_or_else(|| self.may_read_job(who, &job)) {
             return;
         }
         let seen = crate::jobs::job_as_seen(job, false);
-        e.summary = match (e.kind, seen.status) {
-            (EventKind::JobStarted, _) => format!("job `{}` started", seen.name),
-            (_, olo_armada_proto::JobStatus::Queued | olo_armada_proto::JobStatus::Running) => format!("job `{}` ended", seen.name),
-            _ => format!("job `{}` {}", seen.name, crate::jobs::how_it_ended(&seen)),
-        };
+        // The question and its dismissal name only the job and its status.
+        if e.kind != EventKind::JobAsking {
+            e.summary = match (e.kind, seen.status) {
+                (EventKind::JobStarted, _) => format!("job `{}` started", seen.name),
+                (_, olo_armada_proto::JobStatus::Queued | olo_armada_proto::JobStatus::Running) => format!("job `{}` ended", seen.name),
+                _ => format!("job `{}` {}", seen.name, crate::jobs::how_it_ended(&seen)),
+            };
+        }
         e.payload = serde_json::to_value(&seen).unwrap_or_default();
     }
 
@@ -960,8 +983,8 @@ impl ArmadaEngine {
             // both: a second for the same answer is never reached. A person in it is narrowed
             // for anyone, above.)
             ResponseData::Events { events, .. } => {
+                self.watched_jobs(who, me, events);
                 for event in events {
-                    self.job_event_as_seen(who, event);
                     self.unknown_screen_event_as_seen(me, event);
                     if let Some(map) = event.payload.as_object_mut() {
                         map.remove("by_known");

@@ -88,6 +88,8 @@ struct Segment {
 struct Listed {
     segments: VecDeque<Segment>,
     next: u64,
+    /// When the list changed and the first number it does not yet show.
+    published: Option<(Instant, u64)>,
     /// Nothing more comes, and the receiver has been told so.
     ended: bool,
     told: bool,
@@ -125,6 +127,25 @@ impl Listed {
         let duration = Duration::from_secs_f64(seconds);
         self.segments.push_back(Segment { number: self.next, duration, longest_list: Duration::ZERO, expires: None, bytes: Arc::new(bytes) });
         self.next += 1;
+        self.publish_at(now);
+        Ok(())
+    }
+
+    fn publish_at(&mut self, now: Instant) {
+        // RFC 8216 section 6.2.1. A new live list waits at least half
+        // the target duration. Capture timestamps can run ahead of
+        // publication when the encoder catches up. ENDLIST is final.
+        if let Some((last, next)) = self.published {
+            if next == self.next || (!self.ended && now.saturating_duration_since(last) < Duration::from_secs(LONGEST) / 2) {
+                return;
+            }
+        } else if self.segments.len() < FIRST && !self.ended {
+            return;
+        }
+        // Every completed segment must appear in at least one list,
+        // even when a burst spans more than the usual six entries.
+        let pending = self.next - self.published.map_or(0, |(_, next)| next);
+        self.published = Some((now, self.next));
 
         // RFC 8216 section 6.2.2. Removing the oldest entry must leave three
         // target durations. A reader of any earlier list still has time
@@ -134,7 +155,7 @@ impl Listed {
         for s in self.segments.iter().rev().take_while(|s| s.expires.is_none()) {
             span += s.duration;
             count += 1;
-            if count >= LISTED && span >= Duration::from_secs(3 * LONGEST) {
+            if count >= LISTED && count as u64 >= pending && span >= Duration::from_secs(3 * LONGEST) {
                 break;
             }
         }
@@ -145,11 +166,12 @@ impl Listed {
                 s.expires = Some(now + s.longest_list + s.duration);
             }
         }
-        Ok(())
     }
 
-    fn text(&self) -> String {
-        let listed = self.segments.iter().filter(|s| s.expires.is_none());
+    fn text_at(&mut self, now: Instant) -> String {
+        self.publish_at(now);
+        let next = self.published.map_or(0, |(_, next)| next);
+        let listed = self.segments.iter().filter(|s| s.expires.is_none() && s.number < next);
         let first = listed.clone().next().map_or(0, |s| s.number);
         let mut out = format!("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:{LONGEST}\n#EXT-X-MEDIA-SEQUENCE:{first}\n#EXT-X-INDEPENDENT-SEGMENTS\n");
         for s in listed {
@@ -199,10 +221,10 @@ impl Gives for Shared {
         if asked.method != "GET" && asked.method != "HEAD" {
             return plain(stream, "405 Method Not Allowed", "Allow: GET, HEAD\r\n");
         }
-        let listed = self.listed.lock().unwrap();
+        let mut listed = self.listed.lock().unwrap();
         let ends = listed.ended;
         let (kind, bytes) = if asked.name == LIST {
-            ("application/vnd.apple.mpegurl", Arc::new(listed.text().into_bytes()))
+            ("application/vnd.apple.mpegurl", Arc::new(listed.text_at(Instant::now()).into_bytes()))
         } else {
             let number = asked.name.strip_suffix(".ts").and_then(|n| n.parse::<u64>().ok());
             let Some(segment) = listed.segments.iter().find(|s| Some(s.number) == number) else {
@@ -775,6 +797,31 @@ mod tests {
     }
 
     #[test]
+    fn a_live_playlist_holds_early_segments_until_the_next_update() {
+        let mut listed = Listed::default();
+        let start = Instant::now();
+        let at = |millis| start + Duration::from_millis(millis);
+        for n in 1..=3 {
+            listed.add_at(1.0, vec![0], at(n * 1000)).unwrap();
+        }
+        let first = listed.text_at(at(3000));
+        assert!(first.ends_with("2.ts\n"));
+        listed.add_at(0.9, vec![1], at(3900)).unwrap();
+        assert_eq!(listed.text_at(at(3999)), first);
+        assert!(listed.text_at(at(4000)).ends_with("3.ts\n"));
+        // An encoder catching up can deliver another segment at once.
+        for _ in 4..11 {
+            listed.add_at(1.0, vec![2], at(4010)).unwrap();
+        }
+        assert!(!listed.text_at(at(4010)).contains("4.ts"));
+        let caught_up = listed.text_at(at(5000));
+        assert!(caught_up.contains("\n4.ts\n") && caught_up.ends_with("10.ts\n"));
+        listed.add_at(1.0, vec![3], at(5010)).unwrap();
+        listed.ended = true;
+        assert!(listed.text_at(at(5010)).ends_with("11.ts\n#EXT-X-ENDLIST\n"));
+    }
+
+    #[test]
     fn segments_expire_after_the_longest_list_that_included_them() {
         let start = Instant::now();
         let mut listed = Listed::default();
@@ -784,7 +831,7 @@ mod tests {
             let seconds = if n == 0 || n == 2 { 2.0 } else { 1.0 };
             listed.add_at(seconds, vec![0], start + Duration::from_secs(second)).unwrap();
         }
-        assert!(!listed.text().contains("\n0.ts\n"));
+        assert!(!listed.text_at(start + Duration::from_secs(18)).contains("\n0.ts\n"));
         assert_eq!(listed.segments.front().unwrap().number, 0);
         listed.add_at(1.0, vec![0], start + Duration::from_secs(19)).unwrap();
         assert!(listed.segments.front().unwrap().number > 0);
@@ -808,11 +855,11 @@ mod tests {
     fn a_segment_still_being_sent_counts_towards_the_storage_limit() {
         let mut listed = Listed::default();
         let now = Instant::now();
-        for _ in 0..=LISTED {
-            listed.add_at(1.0, vec![1], now).unwrap();
+        for n in 0..=LISTED {
+            listed.add_at(1.0, vec![1], now + Duration::from_secs(n as u64)).unwrap();
         }
         let reader = listed.segments[0].bytes.clone();
-        let later = now + Duration::from_secs(8);
+        let later = now + Duration::from_secs(LISTED as u64 + 8);
         listed.add_at(1.0, vec![2], later).unwrap();
         assert_eq!(listed.segments[0].number, 0);
         drop(reader);
@@ -823,10 +870,11 @@ mod tests {
     #[test]
     fn short_segments_keep_six_seconds_in_the_playlist() {
         let mut listed = Listed::default();
-        for _ in 0..10 {
-            listed.add_at(0.9, vec![0], Instant::now()).unwrap();
+        let start = Instant::now();
+        for n in 0..10 {
+            listed.add_at(0.9, vec![0], start + Duration::from_millis(900 * n)).unwrap();
         }
-        assert_eq!(listed.text().matches("#EXTINF:").count(), 7);
+        assert_eq!(listed.text_at(start + Duration::from_secs(10)).matches("#EXTINF:").count(), 7);
     }
 
     #[test]
@@ -848,7 +896,7 @@ mod tests {
         for second in 0..20 {
             listed.add_at(1.0, vec![0], start + Duration::from_secs(second)).unwrap();
         }
-        let text = listed.text();
+        let text = listed.text_at(start + Duration::from_secs(19));
         assert!(text.contains("#EXT-X-MEDIA-SEQUENCE:14\n") && text.contains("\n14.ts\n") && text.ends_with("\n19.ts\n") && !text.contains("\n13.ts\n"), "{text}");
         assert_eq!((listed.segments.len(), listed.segments[0].number), (13, 7));
     }

@@ -44,6 +44,7 @@
 pub(crate) use crate::procs::{Proc, all_procs, codex_home, home, proc_of, unhex};
 use std::collections::HashSet;
 use std::io::{self, Read, Write};
+use std::os::fd::{AsRawFd as _, FromRawFd as _, OwnedFd};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -852,6 +853,108 @@ fn take_keys(args: &[String]) -> i32 {
     }
 }
 
+/// Anchor the move's file operations in open folders. An intervening
+/// link on either side must never redirect a backup or its restoration.
+struct MoveFolder(std::fs::File);
+
+impl MoveFolder {
+    fn path(&self) -> PathBuf {
+        PathBuf::from(format!("/proc/self/fd/{}", self.0.as_raw_fd()))
+    }
+
+    fn below(&self, rel: &Path, create: bool) -> io::Result<Self> {
+        use std::os::unix::fs::DirBuilderExt as _;
+        let mut here = Self(self.0.try_clone()?);
+        for component in rel.components() {
+            let std::path::Component::Normal(name) = component else { return Err(io::Error::other("invalid move folder")) };
+            let path = here.path().join(name);
+            let open = || std::fs::OpenOptions::new().read(true).custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_PATH).open(&path);
+            here = Self(match open() {
+                Err(e) if create && e.kind() == io::ErrorKind::NotFound => {
+                    std::fs::DirBuilder::new().mode(0o700).create(&path)?;
+                    open()?
+                }
+                other => other?,
+            });
+        }
+        Ok(here)
+    }
+}
+
+/// Keep and Undo walk the same relative names, including any raw bytes.
+/// A repeated keep can reuse only the same original. Undo leaves any
+/// unrestored files in place for the next attempt.
+fn originals(home: &MoveFolder, farm: &MoveFolder, filter: Option<&olo_rex_sync::index::Filter>, count: &mut u64) -> io::Result<()> {
+    use std::os::unix::fs::MetadataExt as _;
+    let (source, dest) = if filter.is_some() { (home, farm) } else { (farm, home) };
+    let dev = home.0.metadata()?.dev();
+    let mut stack = vec![PathBuf::new()];
+    let mut emptied = Vec::new();
+    while let Some(rel) = stack.pop() {
+        let dir = source.below(&rel, false)?;
+        let mut target: Option<MoveFolder> = None;
+        for entry in std::fs::read_dir(dir.path())? {
+            let entry = entry?;
+            let name = entry.file_name();
+            let child = rel.join(&name);
+            if let Some(filter) = filter {
+                if kept(&child) || filter.is_excluded_bytes(child.as_os_str().as_encoded_bytes()) {
+                    continue;
+                }
+            } else if kept(&child) {
+                return Err(io::Error::other(format!("{} is protected", child.display())));
+            }
+            let from = entry.path();
+            let meta = std::fs::symlink_metadata(&from)?;
+            if meta.is_dir() {
+                if meta.dev() == dev {
+                    stack.push(child);
+                } else if filter.is_none() {
+                    return Err(io::Error::other(format!("{} is on another filesystem", child.display())));
+                }
+                continue;
+            }
+            if !meta.is_file() && !meta.is_symlink() {
+                if filter.is_some() {
+                    continue;
+                }
+                return Err(io::Error::other(format!("{} isn't a saved file", child.display())));
+            }
+            let folder = match &target {
+                Some(folder) => folder,
+                None => target.insert(dest.below(&rel, true)?),
+            };
+            let to = folder.path().join(name);
+            let same = |other: &std::fs::Metadata| (meta.dev(), meta.ino()) == (other.dev(), other.ino());
+            let result = if filter.is_some() {
+                let saved = if meta.is_file() { std::fs::hard_link(&from, &to) } else { std::os::unix::fs::symlink(std::fs::read_link(&from)?, &to) };
+                match saved {
+                    Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                        let other = std::fs::symlink_metadata(&to)?;
+                        if same(&other) || (meta.is_symlink() && other.is_symlink() && std::fs::read_link(&from)? == std::fs::read_link(&to)?) { Ok(()) } else { Err(e) }
+                    }
+                    other => other,
+                }
+            } else if std::fs::symlink_metadata(&to).is_ok_and(|other| same(&other)) {
+                // A rename of two hard links to the same file does nothing.
+                std::fs::remove_file(&from)
+            } else {
+                std::fs::rename(&from, &to)
+            };
+            result.map_err(|e| io::Error::other(format!("{}: {e}", child.display())))?;
+            *count += 1;
+        }
+        if filter.is_none() && !rel.as_os_str().is_empty() {
+            emptied.push(rel);
+        }
+    }
+    for rel in emptied.into_iter().rev() {
+        let parent = farm.below(rel.parent().unwrap(), false)?;
+        std::fs::remove_dir(parent.path().join(rel.file_name().unwrap()))?;
+    }
+    Ok(())
+}
+
 /// `move keep ID [--exclude PATTERN]…`: before the first copy, the
 /// destination's own files kept aside as they are, by a second name in the
 /// move's folder (`before/`: a hard link, no room taken; a symlink made
@@ -876,53 +979,32 @@ fn keep_own(args: &[String]) -> i32 {
             }
         }
     }
-    let home = home();
-    let moves = home.join(MOVES).join(id);
-    let farm = moves.join("before");
-    let done = moves.join("before.done");
-    if done.exists() {
-        println!("{}", std::fs::read_to_string(&done).unwrap_or_default().trim());
-        return 0;
-    }
-    use std::os::unix::fs::MetadataExt;
     let filter = olo_rex_sync::index::Filter { exclude, ..olo_rex_sync::index::Filter::default() };
-    let dev = std::fs::symlink_metadata(&home).map(|m| m.dev()).unwrap_or(0);
-    let (mut kept_files, mut failed) = (0u64, Vec::new());
-    let mut stack = vec![(home.clone(), String::new())];
-    while let Some((dir, rel)) = stack.pop() {
-        let Ok(rd) = std::fs::read_dir(&dir) else { continue };
-        for e in rd.filter_map(|e| e.ok()) {
-            let Some(name) = e.file_name().to_str().map(str::to_owned) else { continue };
-            let rel = if rel.is_empty() { name } else { format!("{rel}/{name}") };
-            if kept(Path::new(&rel)) {
-                continue;
-            }
-            let Ok(meta) = std::fs::symlink_metadata(e.path()) else { continue };
-            if meta.is_dir() {
-                if meta.dev() == dev && filter.allow_dir(&rel) {
-                    stack.push((e.path(), rel));
+    let mut kept_files = 0;
+    let result = (|| -> io::Result<()> {
+        let home = MoveFolder(std::fs::File::open(home())?);
+        let moves = home.below(&Path::new(MOVES).join(id), true)?;
+        std::fs::set_permissions(moves.path(), std::fs::Permissions::from_mode(0o700))?;
+        let done = moves.path().join("before.done");
+        match std::fs::read_to_string(&done) {
+            Ok(text) => {
+                let record: serde_json::Value = serde_json::from_str(&text)?;
+                kept_files = record["kept"].as_u64().ok_or_else(|| io::Error::other("the saved file count is missing"))?;
+                if kept_files != 0 {
+                    moves.below(Path::new("before"), false)?;
                 }
-                continue;
+                return Ok(());
             }
-            if !filter.matches_entry(&rel) || !(meta.is_file() || meta.file_type().is_symlink()) {
-                continue;
-            }
-            let to = farm.join(&rel);
-            let made = std::fs::create_dir_all(to.parent().unwrap_or(&farm))
-                .and_then(|()| if meta.is_file() { std::fs::hard_link(e.path(), &to) } else { std::os::unix::fs::symlink(std::fs::read_link(e.path())?, &to) });
-            match made {
-                Ok(()) => kept_files += 1,
-                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => kept_files += 1,
-                Err(e) => failed.push(format!("{rel}: {e}")),
-            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
         }
-    }
-    let said = serde_json::json!({"kept": kept_files, "failed": failed});
-    let _ = std::fs::set_permissions(&moves, std::fs::Permissions::from_mode(0o700));
-    if failed.is_empty() {
-        let _ = write_whole(&done, said.to_string().as_bytes(), 0o600);
-    }
-    println!("{said}");
+        let farm = moves.below(Path::new("before"), true)?;
+        originals(&home, &farm, Some(&filter), &mut kept_files)?;
+        let said = serde_json::json!({"kept": kept_files, "failed": []});
+        write_whole(&done, said.to_string().as_bytes(), 0o600)
+    })();
+    let failed: Vec<_> = result.err().map(|e| e.to_string()).into_iter().collect();
+    println!("{}", serde_json::json!({"kept": kept_files, "failed": failed}));
     if failed.is_empty() { 0 } else { 1 }
 }
 
@@ -937,39 +1019,39 @@ fn put_back(args: &[String]) -> i32 {
     if !named(id) {
         return 2;
     }
-    let home = home();
-    let farm = home.join(MOVES).join(id).join("before");
-    let (mut back, mut failed) = (0u64, Vec::new());
-    let mut stack = vec![(farm.clone(), String::new())];
-    while let Some((dir, rel)) = stack.pop() {
-        let Ok(rd) = std::fs::read_dir(&dir) else { continue };
-        for e in rd.filter_map(|e| e.ok()) {
-            let Some(name) = e.file_name().to_str().map(str::to_owned) else { continue };
-            let rel = if rel.is_empty() { name } else { format!("{rel}/{name}") };
-            let Ok(meta) = std::fs::symlink_metadata(e.path()) else { continue };
-            if meta.is_dir() {
-                stack.push((e.path(), rel));
-                continue;
+    let mut back = 0;
+    let result = (|| -> io::Result<()> {
+        let home = MoveFolder(std::fs::File::open(home())?);
+        let moves = match home.below(&Path::new(MOVES).join(id), false) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+            other => other?,
+        };
+        let done = moves.path().join("before.done");
+        match moves.below(Path::new("before"), false) {
+            Ok(farm) => {
+                originals(&home, &farm, None, &mut back)?;
+                std::fs::remove_dir(moves.path().join("before"))?;
             }
-            let to = home.join(&rel);
-            // (A folder the copy made where a file was: the file can't go
-            // back over it; said.)
-            let put = std::fs::create_dir_all(to.parent().unwrap_or(&home)).and_then(|()| {
-                if std::fs::symlink_metadata(&to).is_ok_and(|m| m.is_dir()) {
-                    return Err(io::Error::other("a folder is there now"));
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                // Older hosts created the folder only for a nonempty backup.
+                match std::fs::read_to_string(&done) {
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+                    Ok(record) => {
+                        if serde_json::from_str::<serde_json::Value>(&record)?["kept"] != 0 {
+                            return Err(e);
+                        }
+                    }
+                    Err(e) => return Err(e),
                 }
-                std::fs::rename(e.path(), &to)
-            });
-            match put {
-                Ok(()) => back += 1,
-                Err(e) => failed.push(format!("{rel}: {e}")),
             }
+            Err(e) => return Err(e),
         }
-    }
-    if failed.is_empty() {
-        let _ = std::fs::remove_dir_all(&farm);
-        let _ = std::fs::remove_file(home.join(MOVES).join(id).join("before.done"));
-    }
+        match std::fs::remove_file(&done) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+            other => other,
+        }
+    })();
+    let failed: Vec<_> = result.err().map(|e| e.to_string()).into_iter().collect();
     println!("{}", serde_json::json!({"back": back, "failed": failed}));
     if failed.is_empty() { 0 } else { 1 }
 }
@@ -1365,6 +1447,9 @@ fn reach(args: &[String]) -> i32 {
 enum PartKind {
     Home,
     Folder,
+    /// The home stream now includes this folder. Its list of files
+    /// sent in the first pass still needs checking for removals.
+    Cleanup,
     VarTmp,
 }
 
@@ -1412,54 +1497,93 @@ fn rsync_escape_pattern(rel: &str) -> String {
     out
 }
 
-/// What [`measure_tree`] found: each folder's files and bytes (of all
-/// under it), each folder's folders, which folders have only owner-writable
-/// non-symlink ancestors, and the whole's.
+/// A stream can preserve hard links only among the names it sends.
+/// Keep the first parent of each linked inode until we see its last name.
+#[derive(Default)]
+struct Links {
+    first: std::collections::HashMap<(u64, u64), (PathBuf, u64)>,
+    crossed: HashSet<PathBuf>,
+}
+
+impl Links {
+    fn note(&mut self, parent: &Path, meta: &std::fs::Metadata) {
+        use std::os::unix::fs::MetadataExt;
+        if meta.nlink() <= 1 {
+            return;
+        }
+        let key = (meta.dev(), meta.ino());
+        let Some((first, left)) = self.first.get_mut(&key) else {
+            self.first.insert(key, (parent.to_owned(), meta.nlink() - 1));
+            return;
+        };
+        // The common parent can still travel as a unit. Splitting off
+        // either branch below it would leave a name in another stream.
+        for (here, other) in [(first.as_path(), parent), (parent, first.as_path())] {
+            for dir in here.ancestors().take_while(|dir| !other.starts_with(dir)) {
+                self.crossed.insert(dir.to_owned());
+            }
+        }
+        *left -= 1;
+        if *left == 0 {
+            self.first.remove(&key);
+        }
+    }
+}
+
+/// The size and children of each folder and which folders can travel
+/// independently of the rest of the home.
 struct Tree {
     sizes: std::collections::HashMap<String, (u64, u64)>,
     children: std::collections::HashMap<String, Vec<String>>,
-    writable: HashSet<String>,
+    independent: HashSet<String>,
     files: u64,
     bytes: u64,
 }
 
-/// The home walked once, as the copy brings it (`filter`, one filesystem):
-/// what each folder holds (logical bytes `meta.len()`, matching rsync's
-/// progress counter).
-fn measure_tree(home: &Path, filter: &olo_rex_sync::index::Filter) -> Tree {
+/// Measure folder sizes on the first pass. On the final pass check
+/// only which folders can still travel independently.
+fn scan_home(home: &Path, filter: &olo_rex_sync::index::Filter, measure: bool) -> Tree {
     use std::os::unix::fs::MetadataExt;
     let dev = std::fs::symlink_metadata(home).map(|m| m.dev()).unwrap_or(0);
     let mut sizes: std::collections::HashMap<String, (u64, u64)> = std::collections::HashMap::new();
     let mut children: std::collections::HashMap<String, Vec<String>> = std::collections::HashMap::new();
     let mut writable = HashSet::new();
+    let mut links = Links::default();
     writable.insert(String::new());
     let (mut files, mut bytes) = (0u64, 0u64);
-    let mut stack = vec![(String::new(), true)];
+    let mut stack = vec![(PathBuf::new(), true)];
     while let Some((rel, parent_writable)) = stack.pop() {
-        let dir = if rel.is_empty() { home.to_path_buf() } else { home.join(&rel) };
-        let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+        let Ok(rd) = std::fs::read_dir(home.join(&rel)) else { continue };
         for e in rd.filter_map(|e| e.ok()) {
-            let Some(name) = e.file_name().to_str().map(str::to_owned) else { continue };
-            let child = if rel.is_empty() { name } else { format!("{rel}/{name}") };
+            let path = rel.join(e.file_name());
+            let child = path.to_string_lossy();
             let Ok(meta) = std::fs::symlink_metadata(e.path()) else { continue };
             if meta.is_dir() {
                 if meta.dev() == dev && filter.allow_dir(&child) {
-                    let is_w = parent_writable && (meta.permissions().mode() & 0o200 != 0);
+                    // Only UTF-8 paths can name a stream in parts.json.
+                    // Other names still count when checking hard links.
+                    let is_w = parent_writable && (meta.permissions().mode() & 0o200 != 0) && path.to_str().is_some();
                     if is_w {
-                        writable.insert(child.clone());
+                        writable.insert(child.to_string());
+                        if measure {
+                            children.entry(rel.to_string_lossy().into_owned()).or_default().push(child.into_owned());
+                        }
                     }
-                    children.entry(rel.clone()).or_default().push(child.clone());
-                    stack.push((child, is_w));
+                    stack.push((path, is_w));
                 }
                 continue;
             }
             if !filter.matches_entry(&child) {
                 continue;
             }
+            links.note(&rel, &meta);
+            if !measure {
+                continue;
+            }
             let size = if meta.is_file() { meta.len() } else { 0 };
             files += 1;
             bytes += size;
-            let mut at = child.as_str();
+            let mut at = child.as_ref();
             while let Some((up, _)) = at.rsplit_once('/') {
                 match sizes.get_mut(up) {
                     Some(s) => {
@@ -1474,7 +1598,12 @@ fn measure_tree(home: &Path, filter: &olo_rex_sync::index::Filter) -> Tree {
             }
         }
     }
-    Tree { sizes, children, writable, files, bytes }
+    for dir in links.crossed {
+        if let Some(name) = dir.to_str() {
+            writable.remove(name);
+        }
+    }
+    Tree { sizes, children, independent: writable, files, bytes }
 }
 
 /// The home split for sending in parallel: folders of it (by their paths
@@ -1484,8 +1613,8 @@ fn measure_tree(home: &Path, filter: &olo_rex_sync::index::Filter) -> Tree {
 /// `.local`), nor one under a read-only (`0555`) parent that a parallel
 /// stream couldn't `mkdir` under. Biggest first, at most `most`.
 fn split(tree: &Tree, each: u64, most: usize) -> Vec<(String, u64, u64)> {
-    let (sizes, children, writable) = (&tree.sizes, &tree.children, &tree.writable);
-    let may_be = |rel: &str| !kept(Path::new(rel)) && writable.contains(rel);
+    let (sizes, children) = (&tree.sizes, &tree.children);
+    let may_be = |rel: &str| !kept(Path::new(rel)) && tree.independent.contains(rel);
     let size_of = |rel: &str| sizes.get(rel).copied().unwrap_or_default();
     let mut parts: Vec<String> = children.get("").cloned().unwrap_or_default().into_iter().filter(|r| may_be(r)).collect();
     for _ in 0..2000 {
@@ -1511,6 +1640,8 @@ fn var_tmp_buckets_in(root: &Path, uid: u32, dir: &Path, pass: u32, each: u64) -
     let Ok(rd) = std::fs::read_dir(root) else { return Ok(Vec::new()) };
     let root_dev = std::fs::symlink_metadata(root).map(|m| m.dev()).unwrap_or(0);
     let mut items: Vec<(Vec<u8>, u64, u64)> = Vec::new();
+    let mut links = Links::default();
+    let mut complete = true;
     let until = Instant::now() + Duration::from_secs(30);
     for e in rd.filter_map(|e| e.ok()) {
         let name = e.file_name();
@@ -1527,6 +1658,7 @@ fn var_tmp_buckets_in(root: &Path, uid: u32, dir: &Path, pass: u32, each: u64) -
             let mut stack = vec![e.path()];
             while let Some(d) = stack.pop() {
                 if Instant::now() > until {
+                    complete = false;
                     break;
                 }
                 let Ok(sub) = std::fs::read_dir(&d) else { continue };
@@ -1537,6 +1669,7 @@ fn var_tmp_buckets_in(root: &Path, uid: u32, dir: &Path, pass: u32, each: u64) -
                             stack.push(f.path());
                         }
                     } else {
+                        links.note(Path::new(&name), &m);
                         files += 1;
                         if m.is_file() {
                             bytes += m.len();
@@ -1545,6 +1678,7 @@ fn var_tmp_buckets_in(root: &Path, uid: u32, dir: &Path, pass: u32, each: u64) -
                 }
             }
         } else {
+            links.note(Path::new(&name), &meta);
             files = 1;
             if meta.is_file() {
                 bytes = meta.len();
@@ -1555,13 +1689,15 @@ fn var_tmp_buckets_in(root: &Path, uid: u32, dir: &Path, pass: u32, each: u64) -
     if items.is_empty() {
         return Ok(Vec::new());
     }
-    // (Largest first so greedy bin-packing balances byte size across buckets.)
-    items.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.0.cmp(&b.0)));
+    // Keep linked entries in the first bucket. Balance the rest by size.
+    // If the walk ran out of time we cannot tell which names belong together.
+    let linked = |name: &[u8]| !complete || links.crossed.contains(Path::new(std::ffi::OsStr::from_bytes(name)));
+    items.sort_by(|a, b| linked(&b.0).cmp(&linked(&a.0)).then_with(|| b.2.cmp(&a.2)).then_with(|| a.0.cmp(&b.0)));
     let total_bytes: u64 = items.iter().map(|x| x.2).sum();
     let target_buckets = if each == 0 || total_bytes < each { 1 } else { ((total_bytes / each) as usize).clamp(2, 8) }.min(items.len());
     let mut buckets: Vec<(Vec<u8>, u64, u64)> = (0..target_buckets).map(|_| (Vec::new(), 0, 0)).collect();
     for (name, f, b) in items {
-        let idx = buckets.iter().enumerate().min_by_key(|(_, x)| (x.2, x.1)).map_or(0, |(i, _)| i);
+        let idx = if linked(&name) { 0 } else { buckets.iter().enumerate().min_by_key(|(_, x)| (x.2, x.1)).map_or(0, |(i, _)| i) };
         buckets[idx].0.extend_from_slice(&name);
         buckets[idx].0.push(0);
         buckets[idx].1 += f;
@@ -1655,13 +1791,10 @@ impl Streams {
     }
 }
 
-/// The parts a pass sends: the home's split, kept from its first pass in
-/// the move's folder (a later pass's, and a first pass's started again, are
-/// the same), the home's own session, and (when `--var-tmp`) 1..=8 balanced
-/// buckets of this account's entries in `/var/tmp`.
-fn parts_of(s: &Sending, sessions_most: usize) -> io::Result<Vec<Part>> {
+/// Resume the first pass with its saved split. After the source stops,
+/// recheck the split in case a process added a link across two streams.
+fn parts_of(s: &Sending, sessions_most: usize, home: PathBuf) -> io::Result<Vec<Part>> {
     let file = s.dir.join("parts.json");
-    let home = home();
     let mut base_exclude: Vec<String> = KEPT.iter().map(|k| format!("/{k}")).collect();
     for e in &s.exclude {
         if !base_exclude.contains(e) {
@@ -1675,14 +1808,18 @@ fn parts_of(s: &Sending, sessions_most: usize) -> io::Result<Vec<Part>> {
             serde_json::from_slice::<Vec<(String, u64, u64)>>(&b).ok().map(|v| (v, 0, 0))
         })
     });
+    let filter = olo_rex_sync::index::Filter { exclude: base_exclude.clone(), ..olo_rex_sync::index::Filter::default() };
+    let mut rechecked = None;
     let (split_parts, total_files, total_bytes, each_bytes) = match saved {
         Some((parts, tf, tb)) => {
+            if s.pass > 1 && !parts.is_empty() {
+                rechecked = Some(scan_home(&home, &filter, false).independent);
+            }
             let each = s.each.unwrap_or_else(|| (tb / (3 * sessions_most as u64).max(1)).max(1 << 30));
             (parts, tf, tb, each)
         }
         None => {
-            let filter = olo_rex_sync::index::Filter { exclude: base_exclude.clone(), ..olo_rex_sync::index::Filter::default() };
-            let tree = measure_tree(&home, &filter);
+            let tree = scan_home(&home, &filter, true);
             let each = s.each.unwrap_or_else(|| (tree.bytes / (3 * sessions_most as u64).max(1)).max(1 << 30));
             let parts = split(&tree, each, 64);
             let payload = (&parts, tree.files, tree.bytes);
@@ -1691,23 +1828,23 @@ fn parts_of(s: &Sending, sessions_most: usize) -> io::Result<Vec<Part>> {
         }
     };
     let here = |rel: &str| home.join(rel);
-    let folders: Vec<&(String, u64, u64)> = split_parts.iter().filter(|(rel, _, _)| std::fs::symlink_metadata(here(rel)).is_ok_and(|m| m.is_dir())).collect();
+    let folders: Vec<_> = split_parts.iter().filter(|(rel, _, _)| rechecked.as_ref().is_none_or(|dirs| dirs.contains(rel)) && std::fs::symlink_metadata(here(rel)).is_ok_and(|m| m.is_dir())).collect();
     let mut home_exclude = base_exclude.clone();
     home_exclude.extend(folders.iter().map(|(rel, _, _)| rsync_escape_pattern(rel)));
     let (in_parts_files, in_parts_bytes) = folders.iter().fold((0u64, 0u64), |(f, b), p| (f + p.1, b + p.2));
     let (home_files, home_bytes) = if s.pass == 1 && total_bytes > 0 { (total_files.saturating_sub(in_parts_files), total_bytes.saturating_sub(in_parts_bytes)) } else { (0, 0) };
     let mut parts = vec![Part { kind: PartKind::Home, here: home.clone(), there: s.there.clone(), exclude: home_exclude, files_from: None, key: "home".into(), files: home_files, bytes: home_bytes }];
     for (rel, files, bytes) in &split_parts {
-        let gone = !folders.iter().any(|p| &p.0 == rel);
+        let separate = folders.iter().any(|p| &p.0 == rel);
         parts.push(Part {
-            kind: PartKind::Folder,
+            kind: if separate { PartKind::Folder } else { PartKind::Cleanup },
             here: here(rel),
             there: format!("{}/{rel}", s.there.trim_end_matches('/')),
             exclude: excludes_under(&base_exclude, rel),
             files_from: None,
             key: key_of("p", rel),
-            files: if gone || s.pass > 1 { 0 } else { *files },
-            bytes: if gone || s.pass > 1 { 0 } else { *bytes },
+            files: if separate && s.pass == 1 { *files } else { 0 },
+            bytes: if separate && s.pass == 1 { *bytes } else { 0 },
         });
     }
     if s.var_tmp {
@@ -1810,7 +1947,7 @@ async fn copy(s: std::sync::Arc<Sending>, standing: Shared) -> Result<(), String
     standing.lock().unwrap_or_else(|e| e.into_inner()).phase = "splitting";
     let parts = {
         let s = s.clone();
-        tokio::task::spawn_blocking(move || parts_of(&s, most)).await.map_err(|e| e.to_string())?.map_err(|e| format!("the home's split: {e}"))?
+        tokio::task::spawn_blocking(move || parts_of(&s, most, home())).await.map_err(|e| e.to_string())?.map_err(|e| format!("the home's split: {e}"))?
     };
     {
         let mut st = standing.lock().unwrap_or_else(|e| e.into_inner());
@@ -2004,7 +2141,7 @@ async fn send_part(s: std::sync::Arc<Sending>, ssh: PathBuf, rsync: PathBuf, par
         }
         let here_is = std::fs::symlink_metadata(&part.here).is_ok_and(|m| m.is_dir());
         let mut res = PartResult::default();
-        if here_is {
+        if here_is && part.kind != PartKind::Cleanup {
             let exclude_file = if !part.exclude.is_empty() {
                 let p = s.dir.join(format!("exclude-{}", part.key));
                 let body: String = part.exclude.iter().flat_map(|e| [e.as_str(), "\n"]).collect();
@@ -2187,7 +2324,7 @@ async fn send_part(s: std::sync::Arc<Sending>, ssh: PathBuf, rsync: PathBuf, par
                 res.gone += forget_there(&s, &ssh, &part.there, &gone).await?;
             }
             if !here_is
-                && part.kind == PartKind::Folder
+                && matches!(part.kind, PartKind::Folder | PartKind::Cleanup)
                 && let Some(rel) = part.there.strip_prefix(&format!("{}/", s.there.trim_end_matches('/')))
             {
                 let mut list = rel.as_bytes().to_vec();
@@ -2596,50 +2733,119 @@ fn codex_daemon() -> Option<i32> {
     let v: serde_json::Value = serde_json::from_slice(&std::fs::read(codex_home().join("app-server-daemon/daemon.pid")).ok()?).ok()?;
     let pid = i32::try_from(v["pid"].as_i64()?).ok()?;
     let ticks = v["processIdentity"]["startTicks"].as_u64()?;
-    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    let start: u64 = stat.rsplit_once(')')?.1.split_whitespace().nth(19)?.parse().ok()?;
+    let start = crate::procs::proc_stat_of(pid)?.start_ticks;
     let cmdline = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
     (start == ticks && cmdline.split(|&b| b == 0).any(|w| w == b"app-server")).then_some(pid)
 }
 
-/// `move halt DIR`: the move's copy that runs from DIR ended (a move given
-/// up): by its pid file, once that process is seen to be that copy (its
-/// command line `move send` for DIR), signaling its whole process group
-/// (when detached via `setsid`) so child `rsync` and `ssh` processes stop
-/// with it.
+/// `move halt DIR` stops the copy named by DIR's pid file.
 fn halt(args: &[String]) -> i32 {
     let [dir] = args else {
         eprintln!("{USAGE}");
         return 2;
     };
     let dir = PathBuf::from(dir);
-    let Some(pid) = std::fs::read_to_string(dir.join("pid")).ok().and_then(|s| s.trim().parse::<i32>().ok()) else {
-        println!("{}", serde_json::json!({"halted": false}));
-        return 0;
+    let halted = match halt_copy(&dir) {
+        Ok(halted) => halted,
+        Err(e) => {
+            eprintln!("olo-rex-link move halt: {}: {e}", dir.display());
+            return 1;
+        }
     };
+    println!("{}", serde_json::json!({"halted": halted}));
+    0
+}
+
+fn halt_copy(dir: &Path) -> io::Result<bool> {
+    let Some(pid) = std::fs::read_to_string(dir.join("pid")).ok().and_then(|s| s.trim().parse::<i32>().ok()).filter(|&pid| pid > 0) else { return Ok(false) };
+    let Some(leader) = hold_copy_process(pid)? else { return Ok(false) };
     let ours = std::fs::read(format!("/proc/{pid}/cmdline")).is_ok_and(|c| {
         let words: Vec<&[u8]> = c.split(|&b| b == 0).collect();
         words.contains(&b"move".as_slice()) && words.contains(&b"send".as_slice()) && words.iter().any(|w| Path::new(std::ffi::OsStr::from_bytes_compat(w)) == dir)
     });
     if !ours {
-        println!("{}", serde_json::json!({"halted": false}));
-        return 0;
+        return Ok(false);
     }
-    // (When detached via `setsid`, `pid` is its own process group leader:
-    // `-pid` terminates the coordinator and every child `rsync`/`ssh`.)
-    // SAFETY: `getpgid` and `kill` on the verified move-send process.
-    let target = unsafe { if libc::getpgid(pid) == pid { -pid } else { pid } };
-    unsafe { libc::kill(target, libc::SIGTERM) };
+    // A detached copy has its own process group. Hold the workers
+    // before asking the coordinator to stop. A worker may outlive it.
+    let mut targets = vec![leader];
+    // SAFETY: getpgid only reads the process group.
+    let member = |id| unsafe { libc::getpgid(id) == pid };
+    if member(pid) {
+        for entry in std::fs::read_dir("/proc")? {
+            let Ok(id) = entry?.file_name().to_string_lossy().parse::<i32>() else { continue };
+            if id != pid
+                && member(id)
+                && let Some(worker) = hold_copy_process(id)?
+                && member(id)
+            {
+                targets.push(worker);
+            }
+        }
+    }
+    if copy_exited(&targets[0], Instant::now())? {
+        return Ok(false);
+    }
+    for target in &targets {
+        signal_copy(target, libc::SIGTERM)?;
+    }
     let until = Instant::now() + Duration::from_secs(5);
-    while Instant::now() < until && proc_of(pid).is_some_and(|p| p.state != 'Z') {
-        std::thread::sleep(Duration::from_millis(100));
+    let mut forced = Vec::new();
+    for target in &targets {
+        if !copy_exited(target, until)? {
+            signal_copy(target, libc::SIGKILL)?;
+            forced.push(target);
+        }
     }
-    if proc_of(pid).is_some_and(|p| p.state != 'Z') {
-        // SAFETY: as above.
-        unsafe { libc::kill(target, libc::SIGKILL) };
+    // Sending KILL can succeed while a worker is still doing I/O.
+    let until = Instant::now() + Duration::from_secs(1);
+    for target in forced {
+        if !copy_exited(target, until)? {
+            return Err(io::Error::new(io::ErrorKind::TimedOut, "a copy process is still running"));
+        }
     }
-    println!("{}", serde_json::json!({"halted": true}));
-    0
+    Ok(true)
+}
+
+fn hold_copy_process(pid: i32) -> io::Result<Option<OwnedFd>> {
+    // SAFETY: pidfd_open returns a new descriptor on success.
+    let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0u32) } as i32;
+    if fd < 0 {
+        let e = io::Error::last_os_error();
+        return if e.raw_os_error() == Some(libc::ESRCH) { Ok(None) } else { Err(e) };
+    }
+    // SAFETY: we own the successful call's descriptor.
+    Ok(Some(unsafe { OwnedFd::from_raw_fd(fd) }))
+}
+
+fn signal_copy(process: &OwnedFd, signal: i32) -> io::Result<()> {
+    // SAFETY: the pidfd stays open and a null pointer requests ordinary signal delivery.
+    if unsafe { libc::syscall(libc::SYS_pidfd_send_signal, process.as_raw_fd(), signal, std::ptr::null::<libc::siginfo_t>(), 0u32) } < 0 {
+        let e = io::Error::last_os_error();
+        if e.raw_os_error() != Some(libc::ESRCH) {
+            return Err(e);
+        }
+    }
+    Ok(())
+}
+
+fn copy_exited(process: &OwnedFd, until: Instant) -> io::Result<bool> {
+    let mut poll = libc::pollfd { fd: process.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+    loop {
+        let left = until.saturating_duration_since(Instant::now()).as_micros().div_ceil(1000);
+        // SAFETY: the poll array has one live descriptor. The deadline is at most five seconds away.
+        match unsafe { libc::poll(&mut poll, 1, left as i32) } {
+            0 => return Ok(false),
+            1 if poll.revents & (libc::POLLIN | libc::POLLHUP) != 0 => return Ok(true),
+            1 => return Err(io::Error::other("couldn't check whether a copy process exited")),
+            _ => {
+                let e = io::Error::last_os_error();
+                if e.kind() != io::ErrorKind::Interrupted || Instant::now() >= until {
+                    return Err(e);
+                }
+            }
+        }
+    }
 }
 
 /// `move codex-stop`: Codex's daemon asked to end, and ten seconds given
@@ -2783,15 +2989,7 @@ mod tests {
     /// lines alone, every key it held gone (found-8).
     #[test]
     fn add_keys_never_takes_keys_it_cant_read_as_none() {
-        struct Gone(PathBuf);
-        impl Drop for Gone {
-            fn drop(&mut self) {
-                let _ = std::fs::remove_dir_all(&self.0);
-            }
-        }
-        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
-        let top = PathBuf::from(format!("/var/tmp/olo-move-add-keys-{}-{nanos}", std::process::id()));
-        let _gone = Gone(top.clone());
+        let (_fixture, top) = crate::scratch::new("add-keys");
         let theirs = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDanasLaptop dana@laptop\nssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAISamsDesk sam@desk\n";
         let hex: String = theirs.bytes().map(|b| format!("{b:02x}")).collect();
         let args = ["m1".to_owned(), hex];
@@ -2917,7 +3115,8 @@ mod tests {
         }
         // (The home itself, by its real path; a folder under it a part of
         // the copy goes to, never one through `..`; `/var/tmp` only when allowed.)
-        let home = PathBuf::from(format!("/var/tmp/olo-rex-link-roots-{}", std::process::id()));
+        let (_fixture, root) = crate::scratch::new("roots");
+        let home = root.join("home");
         std::fs::create_dir_all(home.join("proj")).unwrap();
         let h = home.display().to_string();
         assert_eq!(writable_root(&h, &home, false), Some(Root::Home));
@@ -2932,17 +3131,15 @@ mod tests {
         assert_eq!(writable_root("/var/tmp", &home, false), None);
         assert_eq!(writable_root("/var/tmp/olo-move-test-none-such", &home, true), None);
         assert!(kept(Path::new(".ssh/authorized_keys")) && kept(Path::new(".ssh")) && kept(Path::new(".local/state/olo-rex/move/m1/key")) && !kept(Path::new(".ssh/config")));
-        let _ = std::fs::remove_dir_all(&home);
     }
 
     /// `forget` takes away what it is given, but never through a link, and
     /// opens a read-only folder a moment (its mode put back).
     #[test]
     fn forgetting_goes_through_no_link() {
-        let home = PathBuf::from(format!("/var/tmp/olo-rex-link-forget-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&home);
+        let (_fixture, root) = crate::scratch::new("forget");
+        let home = root.join("home");
         let outside = home.with_extension("outside");
-        let _ = std::fs::remove_dir_all(&outside);
         std::fs::create_dir_all(home.join("ro/sub")).unwrap();
         std::fs::create_dir_all(&outside).unwrap();
         std::fs::write(home.join("ro/sub/f"), "x").unwrap();
@@ -2957,8 +3154,6 @@ mod tests {
         assert!(remove_entry(&home.join("gone.txt")) && !home.join("gone.txt").exists());
         assert!(outside.join("victim").exists());
         std::fs::set_permissions(home.join("ro/sub"), std::fs::Permissions::from_mode(0o755)).unwrap();
-        let _ = std::fs::remove_dir_all(&home);
-        let _ = std::fs::remove_dir_all(&outside);
     }
 
     /// A key's kind and body are found after options whose quoted values
@@ -2987,8 +3182,8 @@ mod tests {
     /// session.
     #[test]
     fn the_home_is_split_by_size() {
-        let home = PathBuf::from(format!("/var/tmp/olo-rex-link-split-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&home);
+        let (_fixture, root) = crate::scratch::new("split");
+        let home = root.join("home");
         let file = |rel: &str, mb: usize| {
             let p = home.join(rel);
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
@@ -3000,14 +3195,57 @@ mod tests {
         file("mid/f", 300);
         file("small/f", 1);
         file(".local/share/x/f", 300);
-        let tree = measure_tree(&home, &olo_rex_sync::index::Filter::default());
+        let tree = scan_home(&home, &olo_rex_sync::index::Filter::default(), true);
         let parts = split(&tree, 300 << 20, 64);
         let names: Vec<&str> = parts.iter().map(|p| p.0.as_str()).collect();
         // (A share of 300 MB, and none smaller than 256 MB: `big` split in
         // two, `mid` whole; `small` the home's; nothing of `.local`.)
         assert_eq!(names, ["big/a", "big/b", "mid"], "{parts:?}");
         assert!(tree.bytes >= 1200 << 20);
-        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn a_move_keeps_hard_links_in_one_home_stream() {
+        let (_fixture, root) = crate::scratch::new("move-links");
+        let home = root.join("home");
+        for dir in ["project/a", "project/b", "other", "independent"] {
+            std::fs::create_dir_all(home.join(dir)).unwrap();
+            std::fs::write(home.join(dir).join("file"), [7; 80]).unwrap();
+        }
+        std::fs::hard_link(home.join("project/a/file"), home.join("project/b/shared")).unwrap();
+        std::fs::hard_link(home.join("other/file"), home.join("at-root")).unwrap();
+        let mut sending = Sending { dir: root, pass: 1, each: Some(100), ..Default::default() };
+        let parts = parts_of(&sending, 4, home.clone()).unwrap();
+        let stream = |parts: &[Part], file: &str| parts.iter().position(|p| p.kind == PartKind::Folder && home.join(file).starts_with(&p.here));
+        assert_eq!(stream(&parts, "project/a/file"), stream(&parts, "project/b/shared"), "{parts:?}");
+        assert_eq!(stream(&parts, "other/file"), stream(&parts, "at-root"), "{parts:?}");
+        assert_ne!(stream(&parts, "independent/file"), stream(&parts, "at-root"), "{parts:?}");
+
+        // A process can add a link before the move stops it. The saved
+        // split must still let the final pass preserve both names.
+        std::fs::hard_link(home.join("independent/file"), home.join("new-name")).unwrap();
+        sending.pass = 2;
+        let final_parts = parts_of(&sending, 4, home.clone()).unwrap();
+        assert_eq!(stream(&final_parts, "independent/file"), stream(&final_parts, "new-name"), "{final_parts:?}");
+        assert!(!final_parts[0].exclude.contains(&"/independent".to_owned()));
+    }
+
+    #[test]
+    fn a_move_keeps_hard_links_in_one_temporary_stream() {
+        use std::os::unix::fs::MetadataExt;
+
+        let (_fixture, root) = crate::scratch::new("move-tmp");
+        let tmp = root.join("tmp");
+        std::fs::create_dir_all(tmp.join("work")).unwrap();
+        std::fs::write(tmp.join("work/data"), [7; 80]).unwrap();
+        std::fs::hard_link(tmp.join("work/data"), tmp.join("also-here")).unwrap();
+        std::fs::write(tmp.join("independent"), [8; 80]).unwrap();
+        let uid = std::fs::metadata(&tmp).unwrap().uid();
+        let parts = var_tmp_buckets_in(&tmp, uid, &root, 1, 50).unwrap();
+        let lists: Vec<_> = parts.iter().map(|p| std::fs::read(p.files_from.as_ref().unwrap()).unwrap()).collect();
+        let stream = |name: &[u8]| lists.iter().position(|list| list.split(|&c| c == 0).any(|file| file == name)).unwrap();
+        assert_eq!(stream(b"work"), stream(b"also-here"));
+        assert_ne!(stream(b"work"), stream(b"independent"));
     }
 
     /// A folder under the home is a root a part may go to; never one on
@@ -3015,8 +3253,8 @@ mod tests {
     /// link.
     #[test]
     fn a_part_goes_only_where_nothing_kept_is() {
-        let home = PathBuf::from(format!("/var/tmp/olo-rex-link-part-root-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&home);
+        let (_fixture, root) = crate::scratch::new("part-root");
+        let home = root.join("home");
         std::fs::create_dir_all(home.join("src/olo")).unwrap();
         std::fs::create_dir_all(home.with_extension("elsewhere")).unwrap();
         std::os::unix::fs::symlink(home.with_extension("elsewhere"), home.join("link")).unwrap();
@@ -3027,8 +3265,6 @@ mod tests {
         for refused in [".ssh", ".local", ".local/share/olo", ".local/share/olo/rex-link", "link", "link/x"] {
             assert_eq!(writable_root(&format!("{h}/{refused}"), &home, false), None, "{refused}");
         }
-        let _ = std::fs::remove_dir_all(&home);
-        let _ = std::fs::remove_dir_all(home.with_extension("elsewhere"));
     }
 
     /// The streams go up while each step makes the copy faster, hold where
@@ -3071,8 +3307,7 @@ mod tests {
     /// with thousands of entries.
     #[test]
     fn a_later_pass_forgets_only_what_is_gone() {
-        let dir = PathBuf::from(format!("/var/tmp/olo-rex-link-gone-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let (_fixture, dir) = crate::scratch::new("rex-link-gone");
         let root = dir.join("root");
         std::fs::create_dir_all(root.join("a")).unwrap();
         std::fs::write(root.join("a/stay"), "x").unwrap();
@@ -3098,15 +3333,14 @@ mod tests {
         assert!((2..=8).contains(&parts.len()), "expected 2..=8 buckets, got {}", parts.len());
         let listed: usize = parts.iter().map(|p| std::fs::read(p.files_from.as_ref().unwrap()).unwrap().split(|&b| b == 0).filter(|s| !s.is_empty()).count()).sum();
         assert_eq!(listed, 2000);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The key is made once, in the move's folder, private to the account,
     /// and asked again gives the same; its public line is an ed25519 key's.
     #[test]
     fn a_moves_key_is_made_once() {
-        let dir = PathBuf::from(format!("/var/tmp/olo-rex-link-move-key-{}", std::process::id())).join("m1");
-        let _ = std::fs::remove_dir_all(&dir);
+        let (_fixture, root) = crate::scratch::new("move-key");
+        let dir = root.join("m1");
         assert_eq!(key(&[dir.display().to_string()]), 0);
         let public = std::fs::read_to_string(dir.join("key.pub")).unwrap();
         assert!(public.starts_with("ssh-ed25519 AAAA") && public.trim_end().ends_with(" olo-move-m1"), "{public}");
@@ -3118,7 +3352,6 @@ mod tests {
         assert_eq!(std::fs::read_to_string(dir.join("key.pub")).unwrap(), public, "made once");
         let parsed = PrivateKey::from_openssh(&private).unwrap();
         assert_eq!(format!("{}\n", parsed.public_key().to_openssh().unwrap()), public);
-        let _ = std::fs::remove_dir_all(dir.parent().unwrap());
     }
 
     /// What `send` is told: the destination by account, name and port
@@ -3157,7 +3390,7 @@ mod tests {
     /// their children), and ends Rex, agents, and stray background work.
     #[test]
     fn stopping_spares_its_own_line() {
-        let p = |pid, ppid, uid, comm: &str, state, user_manager| Proc { pid, ppid, uid, comm: comm.into(), state, user_manager };
+        let p = |pid, ppid, uid, comm: &str, state, user_manager| Proc { pid, ppid, start_ticks: 0, uid, comm: comm.into(), state, user_manager };
         let procs = vec![
             p(1, 0, 0, "systemd", 'S', false),
             p(500, 1, 0, "sshd", 'S', false),
@@ -3195,14 +3428,12 @@ mod tests {
         assert_eq!(listening(tcp, 1000), vec![8080], "its own, listening; not root's sshd, not a connection");
         let mi = "22 1 8:1 / / rw - ext4 /dev/sda1 rw\n40 22 0:40 / /home/f/remote rw - fuse.sshfs h: rw\n41 22 0:41 / /home/f/my\\040stuff rw - nfs x rw\n42 22 0:42 / /home/fx rw - tmpfs t rw\n";
         assert_eq!(mounts_under(mi, Path::new("/home/f")), ["/home/f/remote", "/home/f/my stuff"]);
-        let dir = PathBuf::from(format!("/var/tmp/olo-rex-link-move-units-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let (_fixture, dir) = crate::scratch::new("rex-link-move-units");
         std::fs::create_dir_all(dir.join("default.target.wants")).unwrap();
         for f in ["backup.service", "backup.timer", "notes.txt"] {
             std::fs::write(dir.join(f), "").unwrap();
         }
         std::os::unix::fs::symlink(dir.join("backup.timer"), dir.join("default.target.wants/backup.timer")).unwrap();
         assert_eq!(own_units(&dir), (vec!["backup.service".into(), "backup.timer".into()], vec!["backup.timer".into()]));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

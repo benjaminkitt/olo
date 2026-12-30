@@ -27,6 +27,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead as _, BufReader, Read as _};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use olo_armada_proto::files::{FileAnswer, FileAsk, MAX_FILES_HEADER};
@@ -73,6 +74,7 @@ pub(crate) struct Failure {
 }
 
 /// Where a picture's bytes are.
+#[derive(Clone)]
 enum Got {
     Fetching,
     Bytes(Arc<Vec<u8>>),
@@ -92,6 +94,7 @@ enum Making {
 }
 
 /// A picture at one size it is drawn at.
+#[derive(Clone)]
 struct Size {
     img: Option<Arc<RenderImage>>,
     making: Making,
@@ -100,6 +103,7 @@ struct Size {
 }
 
 /// A picture of the pins: its item, its bytes, and the sizes it is drawn at.
+#[derive(Clone)]
 struct Picture {
     item_id: String,
     got: Got,
@@ -136,9 +140,23 @@ pub(crate) enum Start {
     Rest,
 }
 
+/// Dropping a preview stops only its own reads. The tab may still be
+/// using the same host and project.
+struct Preview {
+    scale: f32,
+    stop: Arc<AtomicBool>,
+}
+
+impl Drop for Preview {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
 /// The pins' pictures, by their hash.
 pub(crate) struct PinPictures {
     pictures: HashMap<String, Picture>,
+    preview: Option<Preview>,
     /// The drawings of the pins so far: each size says the last it was drawn in.
     drawing: u64,
     /// Sizes to make, in turn, [`MAKING_AT_ONCE`] at once.
@@ -154,11 +172,42 @@ pub(crate) struct PinPictures {
 
 impl Default for PinPictures {
     fn default() -> Self {
-        PinPictures { pictures: HashMap::new(), drawing: 0, queue: VecDeque::new(), working: 0, link: 0, made_count: 0, rest: RESIZE_REST }
+        PinPictures { pictures: HashMap::new(), preview: None, drawing: 0, queue: VecDeque::new(), working: 0, link: 0, made_count: 0, rest: RESIZE_REST }
     }
 }
 
 impl PinPictures {
+    pub(crate) fn prepare(&mut self, scale: f32) {
+        self.preview = Some(Preview { scale, stop: Arc::default() });
+    }
+
+    pub(crate) fn scale(&self) -> f32 {
+        self.preview.as_ref().map_or_else(olo_kit::scale_factor, |p| p.scale)
+    }
+
+    pub(crate) fn preview_stop(&self) -> Option<Arc<AtomicBool>> {
+        self.preview.as_ref().map(|p| p.stop.clone())
+    }
+
+    pub(crate) fn fetching(&self) -> bool {
+        self.pictures.values().any(|p| matches!(p.got, Got::Fetching))
+    }
+
+    /// A preview has a fixed width. Drop sizes used only at the previous
+    /// width before starting another decode.
+    pub(crate) fn keep_drawn_sizes(&mut self) {
+        for picture in self.pictures.values_mut() {
+            picture.sizes.retain(|_, size| size.drawn == self.drawing);
+        }
+    }
+
+    /// The offscreen view shares the bytes and finished images by Arc.
+    /// No worker or cancellation state crosses between windows.
+    pub(crate) fn prepared(&self) -> Self {
+        debug_assert!(!self.waiting());
+        Self { pictures: self.pictures.clone(), ..Self::default() }
+    }
+
     /// The pins are drawn again: what each place asks for from now on is of this drawing.
     pub(crate) fn begin_drawing(&mut self) {
         self.drawing += 1;
@@ -189,7 +238,7 @@ impl PinPictures {
                 at.into_mut().drawn = drawing;
                 Start::Nothing
             }
-            std::collections::hash_map::Entry::Vacant(at) if none_made => {
+            std::collections::hash_map::Entry::Vacant(at) if none_made || self.preview.is_some() => {
                 at.insert(Size { img: None, making: Making::Queued, drawn: drawing });
                 self.queue.push_back((sha256.to_owned(), device));
                 Start::Nothing
@@ -345,10 +394,9 @@ impl PinPictures {
 struct SshPictureGuard(Arc<crate::transport::SshPictureGate>);
 
 impl SshPictureGuard {
-    fn acquire(gate: Arc<crate::transport::SshPictureGate>) -> Self {
+    fn acquire(gate: Arc<crate::transport::SshPictureGate>, stop: Option<&AtomicBool>) -> Option<Self> {
         const MAX_SSH_PICTURE_FETCHES: usize = 2;
-        gate.acquire_slot(MAX_SSH_PICTURE_FETCHES);
-        Self(gate)
+        gate.acquire_slot(MAX_SSH_PICTURE_FETCHES, stop).then(|| Self(gate))
     }
 }
 
@@ -358,18 +406,44 @@ impl Drop for SshPictureGuard {
     }
 }
 
+/// Check for a closed preview between reads, including while a host
+/// owes the header. The tab keeps its ordinary read timeout.
+struct PictureStream<'a> {
+    stream: std::os::unix::net::UnixStream,
+    stop: Option<&'a AtomicBool>,
+}
+
+impl std::io::Read for PictureStream<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        loop {
+            if self.stop.is_some_and(|s| s.load(Ordering::Relaxed)) {
+                return Err(std::io::Error::other("the preview ended"));
+            }
+            match self.stream.read(buf) {
+                Err(e) if self.stop.is_some() && matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => continue,
+                result => return result,
+            }
+        }
+    }
+}
+
 /// Item `item_id` of tree `tree_id`, fetched over `conn`: its bytes, checked against
 /// `sha256`; or why not, in words.
-pub(crate) fn fetch(conn: &ArmadaConn, tree_id: &str, item_id: &str, sha256: &str) -> Result<Vec<u8>, Failure> {
-    let _ssh_guard = conn.ssh_picture_gate().map(SshPictureGuard::acquire);
+pub(crate) fn fetch(conn: &ArmadaConn, tree_id: &str, item_id: &str, sha256: &str, stop: Option<&AtomicBool>) -> Result<Vec<u8>, Failure> {
     let link = |why: String| Failure { why, link: true };
     let refused = |why: String| Failure { why, link: false };
-    let (stream, quic_cancel) = conn.open_files_cancellable(FileAsk::Get { tree_id: tree_id.to_owned(), item_id: item_id.to_owned() }).map_err(link)?;
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(60)));
-    let mut reader = BufReader::with_capacity(64 * 1024, stream);
+    let _ssh_guard = match conn.ssh_picture_gate() {
+        Some(gate) => Some(SshPictureGuard::acquire(gate, stop).ok_or_else(|| link("the preview ended".into()))?),
+        None => None,
+    };
+    let ask = FileAsk::Get { tree_id: tree_id.to_owned(), item_id: item_id.to_owned() };
+    let (stream, quic_cancel) = conn.open_files_until(ask, stop.map(crate::transfers::Cancel::user)).map_err(link)?;
+    let mut reader = BufReader::with_capacity(64 * 1024, PictureStream { stream, stop });
     // Declared AFTER `reader` so early returns drop `quic_guard` first and reset the QUIC
     // stream before closing the local socketpair signals EOF.
     let mut quic_guard = crate::transport::CancelOnDrop::arm(quic_cancel);
+    let timeout = if stop.is_some() { crate::transfers::STOP_HEARD } else { Duration::from_secs(60) };
+    reader.get_ref().stream.set_read_timeout(Some(timeout)).map_err(|e| link(e.to_string()))?;
     let mut line = String::new();
     reader.by_ref().take(MAX_FILES_HEADER as u64).read_line(&mut line).map_err(|e| link(e.to_string()))?;
     if line.is_empty() {
@@ -439,7 +513,7 @@ pub(crate) const TALLEST: f32 = 480.0;
 
 /// (A word for its tip, for agents.)
 pub(crate) fn said_of(name: &str, width: u32, height: u32, size: u64, sha256: &str) -> SharedString {
-    SharedString::from(format!("{name} · {width} × {height} · {} · SHA-256 {sha256}", olo_armada_proto::files::size_said(size)))
+    SharedString::from(format!("{name} · {width} × {height} · {} · SHA-256 {sha256}", olo_kit_base::files::format_size(size)))
 }
 
 #[cfg(test)]
@@ -467,7 +541,7 @@ mod tests {
         for i in 0..2 {
             let ca = conn_a.clone();
             let sha_a = sha.clone();
-            stalled_a.push(std::thread::spawn(move || fetch(&ca, "site", &format!("item-{i}"), &sha_a)));
+            stalled_a.push(std::thread::spawn(move || fetch(&ca, "site", &format!("item-{i}"), &sha_a, None)));
         }
         ctrl_a.wait_until("two SSH picture fetches active on host A", HANG, |c| c.streams_opened.load(SeqCst) == 2);
 
@@ -475,16 +549,29 @@ mod tests {
         let gate_a = conn_a.ssh_picture_gate().expect("SSH connection has picture gate");
         let ca_third = conn_a.clone();
         let sha_third = sha.clone();
-        let third_a = std::thread::spawn(move || fetch(&ca_third, "site", "item-2", &sha_third));
+        let third_a = std::thread::spawn(move || fetch(&ca_third, "site", "item-2", &sha_third, None));
         assert!(gate_a.wait_for_waiters(1, HANG), "3rd fetch on host A must reach the 2-permit wait");
         assert_eq!(ctrl_a.streams_opened.load(SeqCst), 2, "3rd fetch on same SSH connection must wait on its 2-permit gate");
+
+        // A preview queued behind the tab can end without opening a
+        // third channel or interrupting either of the tab's reads.
+        let (done, ended) = std::sync::mpsc::channel();
+        let stop = Arc::new(AtomicBool::new(false));
+        let (preview, ca, wanted) = (stop.clone(), conn_a.clone(), sha.clone());
+        let worker = std::thread::spawn(move || {
+            let _ = done.send(fetch(&ca, "site", "preview", &wanted, Some(&preview)));
+        });
+        assert!(gate_a.wait_for_waiters(2, HANG), "the preview did not reach the SSH gate");
+        stop.store(true, SeqCst);
+        assert!(ended.recv_timeout(HANG).expect("the cancelled preview is still waiting behind the tab").is_err());
+        worker.join().unwrap();
 
         // An unrelated SSH host B must progress and finish while host A stays full at 2.
         let (b_tx, b_rx) = std::sync::mpsc::channel();
         let cb = conn_b.clone();
         let sha_b = sha.clone();
         let b_thread = std::thread::spawn(move || {
-            let _ = b_tx.send(fetch(&cb, "site", "b-item", &sha_b));
+            let _ = b_tx.send(fetch(&cb, "site", "b-item", &sha_b, None));
         });
         let b_res = b_rx.recv_timeout(HANG);
         assert_eq!(ctrl_a.streams_opened.load(SeqCst), 2, "host A must still hold the 3rd fetch while both A permits are active");

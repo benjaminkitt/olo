@@ -33,8 +33,12 @@
 //! a picture of it, as the person may want.
 
 use std::{
-    io::{Read as _, Write as _},
-    os::{fd::AsRawFd as _, unix::fs::OpenOptionsExt as _},
+    fs::{self, File},
+    io::{self, Read as _, Write as _},
+    os::{
+        fd::AsRawFd as _,
+        unix::fs::{OpenOptionsExt as _, PermissionsExt as _},
+    },
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -44,6 +48,10 @@ use olo_kit::{
     notify::{Note, NoteEvent, Notifier},
 };
 use olo_protocol::notifications::FileId;
+use olo_xdg::{
+    file::rename_new,
+    trash::{self, Moved, Receipt},
+};
 use serde::{Deserialize, Serialize};
 
 use crate::recording::Place;
@@ -63,8 +71,8 @@ const POSTER: u32 = 640;
 /// Posters of recordings no longer kept go once they're this old (the
 /// list keeps a month of what's cleared).
 const POSTERS_KEPT: Duration = Duration::from_secs(31 * 24 * 3600);
-/// Past this many saved files kept, those no longer there (or no longer
-/// that file) go: nothing could be done to them.
+/// Past this many saved files, drop receipts for files known to have
+/// been removed or replaced. Keep them while the drive is unavailable.
 const KEPT: usize = 1000;
 /// And past this many, the oldest: what's kept stays quick to read.
 const KEPT_MOST: usize = 20_000;
@@ -118,14 +126,14 @@ pub fn shown_here() -> bool {
     std::env::var_os("OLO_SCREEN").is_none() && !std::env::args_os().any(|a| a == "--for-app" || a == "--no-card" || a == "--no-notification")
 }
 
-/// Screenshot's banners off the screen, and this returns once they are
-/// (`AWAY_WITHIN` at most: nothing waits on them for ever): before a
-/// picture of the screen is taken. They stay in the list, unread, their
-/// actions as they were.
-pub fn put_away() {
-    if !olo_kit::notify::put_away(ENTRY, AWAY_WITHIN) {
+/// Keep Screenshot's banners off the screen until the frame arrives.
+/// The notes stay in the list with their actions and read state intact.
+pub fn put_away() -> Option<olo_kit::notify::CaptureHold> {
+    let hold = olo_kit::notify::begin_capture(ENTRY, AWAY_WITHIN);
+    if hold.is_none() {
         tracing::debug!("screenshot: its banners weren't seen to go before the picture");
     }
+    hold
 }
 
 /// A picture's MIME type by its name: what Copy offers it as.
@@ -178,11 +186,12 @@ fn dimensions_of(file: &std::sync::Arc<std::fs::File>) -> Option<(u32, u32)> {
 
 /// "4.2 MB".
 fn bytes(n: u64) -> String {
+    use olo_kit::files::{SizeUnit, byte_count};
     match n {
-        n if n >= 1 << 30 => format!("{:.1} GB", n as f64 / f64::from(1u32 << 30)),
-        n if n >= 1 << 20 => format!("{:.1} MB", n as f64 / f64::from(1u32 << 20)),
-        n if n >= 1 << 10 => format!("{} KB", n >> 10),
-        n => format!("{n} bytes"),
+        n if n >= 1 << 30 => SizeUnit::Gigabyte.format(n as f64 / f64::from(1u32 << 30), 1),
+        n if n >= 1 << 20 => SizeUnit::Megabyte.format(n as f64 / f64::from(1u32 << 20), 1),
+        n if n >= 1 << 10 => SizeUnit::Kilobyte.format((n >> 10) as f64, 0),
+        n => byte_count(n),
     }
 }
 
@@ -197,208 +206,173 @@ fn details((width, height): (u32, u32), size: u64) -> String {
     said.join(" · ")
 }
 
-/// Move `path` to the Trash (freedesktop's: Tracker restores it), into a
-/// place reserved for it alone (`reserve_slot`): renamed, never over
-/// anything; to another file system, copied into a file made new for it.
-pub(crate) fn to_trash(path: &Path) -> std::io::Result<PathBuf> {
-    let (target, info) = reserve_slot(path)?;
-    let moved = match rename_new(path, &target) {
-        Err(e) if e.raw_os_error() == Some(libc::EXDEV) => copy_then_remove(path, &target),
-        other => other,
-    };
-    if moved.is_err() {
-        let _ = std::fs::remove_file(&info);
+fn recording_problem(fallback: Option<&str>, stopped_early: bool) -> Option<String> {
+    let mut said = Vec::new();
+    if let Some(encoder) = fallback {
+        said.push(olo_kit::tr!("An encoder failed. Recording continued with {}.", encoder));
     }
-    moved.map(|()| target)
+    if stopped_early {
+        said.push(olo_kit::words::tr("The recording stopped early. The part recorded so far was saved.").to_owned());
+    }
+    (!said.is_empty()).then(|| said.join("\n"))
 }
 
-/// `from` renamed `to`, never over a file there (`RENAME_NOREPLACE`).
-fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
-    use std::os::unix::ffi::OsStrExt as _;
-    let c = |p: &Path| std::ffi::CString::new(p.as_os_str().as_bytes()).map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput));
-    let (from, to) = (c(from)?, c(to)?);
-    // SAFETY: two NUL-terminated paths that live across the call.
-    if unsafe { libc::renameat2(libc::AT_FDCWD, from.as_ptr(), libc::AT_FDCWD, to.as_ptr(), libc::RENAME_NOREPLACE) } == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) }
+/// An entry in a new private directory. Keep the directory open in case
+/// its parent moves. Never recursively remove it, even on an error. It
+/// might still hold the only copy of a recording.
+struct Stage {
+    dir: File,
+    entry: PathBuf,
 }
 
-/// Whether the entry at `path` is the file saved as `receipt` (a file of
-/// its own, not a link).
-fn is_saved(path: &Path, receipt: FileId) -> bool {
-    std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_file() && FileId::of_meta(&m) == receipt)
+impl Stage {
+    fn new(parent: &Path) -> io::Result<Self> {
+        let folder = tempfile::Builder::new().prefix(".olo-trash-").permissions(fs::Permissions::from_mode(0o700)).tempdir_in(parent)?;
+        let dir = File::options().read(true).custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW).open(folder.keep())?;
+        let entry = PathBuf::from(format!("/proc/self/fd/{}/item", dir.as_raw_fd()));
+        Ok(Self { dir, entry })
+    }
+
+    fn path(&self) -> PathBuf {
+        fs::read_link(self.entry.parent().unwrap()).unwrap_or_else(|_| self.entry.parent().unwrap().to_owned())
+    }
 }
 
-/// The file saved as `receipt` at `path` moved to the Trash, and nothing
-/// else, ever. Another file of its name is left where it is, untouched.
-/// The very file saved is moved aside first, under a short name nothing
-/// else has, looked at again there (a moment's swap is caught), and goes
-/// on to the Trash (`slot`: a place there and its record of where it
-/// was, reserved for this alone, `reserve_slot`): renamed, never over
-/// anything; copied only to another file system, into a file this makes
-/// new, the original kept until the copy is whole. Anything else is put
-/// back, never over a file that has come since: then beside it, under a
-/// name of its own, and said where. Only what this made is ever removed.
-fn trash_saved(path: &Path, receipt: FileId, slot: impl FnOnce(&Path) -> std::io::Result<(PathBuf, PathBuf)>) -> Result<PathBuf, String> {
-    let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else { return Err(format!("{} names no file", path.display())) };
-    let not_it = || format!("{} is not the file Screenshot saved there (another has its name now): left alone", path.display());
-    // (Another file of its name: not moved at all, not even for a moment.)
-    if !is_saved(path, receipt) {
-        return Err(not_it());
-    }
-    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-    let aside = dir.join(format!(".olo-trashing-{}-{}", std::process::id(), NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
-    rename_new(path, &aside).map_err(|e| format!("couldn't move {} to the Trash: {e}", path.display()))?;
-    let put_back = |why: String| match rename_new(&aside, path) {
-        Ok(()) => why,
-        // (Its name taken meanwhile: beside it, where it can be seen.)
-        Err(_) => match rename_new(&aside, &olo_xdg::trash::unique(dir, &name)) {
-            Ok(()) => format!("{why}; another file has its name now, so it's beside it under another"),
-            Err(e) => format!("{why}; what was there is at {} ({e})", aside.display()),
-        },
-    };
-    if !is_saved(&aside, receipt) {
-        return Err(put_back(not_it()));
-    }
-    let (target, info) = slot(path).map_err(|e| put_back(format!("couldn't move {} to the Trash: {e}", path.display())))?;
-    let moved = match rename_new(&aside, &target) {
-        Ok(()) => Ok(()),
-        // Another file system: copied into a file made new for it, the
-        // original kept until the copy is whole.
-        Err(e) if e.raw_os_error() == Some(libc::EXDEV) => copy_then_remove(&aside, &target),
-        // (A place taken after all: nothing of it is touched.)
-        Err(e) => Err(e),
-    };
-    match moved {
-        Ok(()) => Ok(target),
-        Err(e) => {
-            let _ = std::fs::remove_file(&info);
-            Err(put_back(format!("couldn't move {} to the Trash: {e}", path.display())))
+impl Drop for Stage {
+    fn drop(&mut self) {
+        let path = self.path();
+        if FileId::of_file(&self.dir).is_some_and(|id| FileId::of(&path) == Some(id)) {
+            let _ = fs::remove_dir(path);
         }
     }
 }
 
-/// `from` copied to `to`, a file made new for it (never one that's
-/// there), synced; on failure, what this made is removed.
-fn copy_new(from: &Path, to: &Path) -> std::io::Result<()> {
-    let mut source = std::fs::File::open(from)?;
-    let mut made = std::fs::OpenOptions::new().write(true).create_new(true).open(to)?;
-    // (Its permissions as they were: a recording kept private stays so.)
-    let copied = std::io::copy(&mut source, &mut made).and_then(|_| made.set_permissions(source.metadata()?.permissions())).and_then(|()| made.sync_all());
-    if copied.is_err() {
-        let _ = std::fs::remove_file(to);
-    }
-    copied
+fn changed(path: &Path) -> io::Error {
+    io::Error::other(format!("{} is not the file Screenshot saved there", path.display()))
 }
 
-/// `from` copied whole to `to` (`copy_new`), then `from` removed; if it
-/// can't be, the copy goes too (never a file in the Trash with no record,
-/// beside the original put back).
-fn copy_then_remove(from: &Path, to: &Path) -> std::io::Result<()> {
-    copy_new(from, to)?;
-    std::fs::remove_file(from).inspect_err(|_| {
-        let _ = std::fs::remove_file(to);
+/// Move the selected file out of the way before a long copy. Only the
+/// staged entry can be removed. A newer recording may already have the
+/// original name by the time the copy finishes.
+fn with_staged(path: &Path, id: FileId, publish: impl FnOnce(&Path, File) -> Result<File, Moved>) -> Result<File, Moved> {
+    let dir = path.parent().ok_or_else(|| changed(path))?;
+    let name = path.file_name().ok_or_else(|| changed(path))?;
+    let held = File::options().read(true).custom_flags(libc::O_PATH | libc::O_NOFOLLOW).open(path)?;
+    let md = held.metadata()?;
+    if !md.is_file() || FileId::of_meta(&md) != id {
+        return Err(changed(path).into());
+    }
+    let stage = Stage::new(dir)?;
+    rename_new(path, &stage.entry)?;
+    let result = if id.still_at(&stage.entry) { publish(&stage.entry, held) } else { Err(changed(path).into()) };
+    let error = match result {
+        Ok(file) => return Ok(file),
+        Err(error) => error,
+    };
+    // If publication failed or the entry changed between opening and
+    // staging, put it back without overwriting anything.
+    let restored = trash::move_into_free(dir, name, &stage.entry, |from, to| rename_new(from, to).map_err(Moved::Nowhere));
+    let why = match restored {
+        Ok(back) if back == path => return Err(error),
+        Ok(back) => format!("the original is at {}", back.display()),
+        Err(e) => format!("couldn't restore {} from {} ({e})", path.display(), stage.path().display()),
+    };
+    let explain = |e: io::Error| io::Error::other(format!("{e}. {why}"));
+    Err(match error {
+        Moved::There(e) => Moved::There(explain(e)),
+        Moved::Nowhere(e) => Moved::Nowhere(explain(e)),
     })
 }
 
-/// A place in the freedesktop Trash for `path`, and its record of where
-/// it was, reserved for this Delete alone: the record made new (`O_EXCL`,
-/// as the Trash's own specification asks), a taken name passed over for
-/// the next. Two Deletes of files of one name never share a place.
-fn reserve_slot(path: &Path) -> std::io::Result<(PathBuf, PathBuf)> {
-    reserve_slot_in(&olo_xdg::trash::trash_dir(), path)
-}
-
-/// [`reserve_slot`] in the Trash at `trash`.
-fn reserve_slot_in(trash: &Path, path: &Path) -> std::io::Result<(PathBuf, PathBuf)> {
-    use std::io::Write as _;
-    let files = trash.join("files");
-    let info = trash.join("info");
-    std::fs::create_dir_all(&files)?;
-    std::fs::create_dir_all(&info)?;
-    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let (stem, ext) = match name.rsplit_once('.') {
-        Some((s, e)) if !s.is_empty() => (s.to_owned(), format!(".{e}")),
-        _ => (name.clone(), String::new()),
+/// The copy stays private until all its contents and permissions are
+/// on disk. Once it has its final name the Trash record must stay, even
+/// if a later sync or removal fails.
+fn copy_across(staged: &Path, held: File, to: &Path) -> Result<File, Moved> {
+    let mut source = File::open(format!("/proc/self/fd/{}", held.as_raw_fd()))?;
+    let before = source.metadata()?;
+    let id = FileId::of_meta(&before);
+    let parent = to.parent().ok_or_else(|| changed(to))?;
+    let destination = File::open(parent)?;
+    let dir = PathBuf::from(format!("/proc/self/fd/{}", destination.as_raw_fd()));
+    let stage = Stage::new(&dir)?;
+    let mut copy = tempfile::NamedTempFile::new_in(stage.entry.parent().unwrap())?;
+    let bytes = io::copy(&mut source, &mut copy)?;
+    // A writer can still have the original open while the copy syncs.
+    let unchanged = || -> io::Result<()> {
+        let after = source.metadata()?;
+        if bytes != before.len() || bytes != after.len() || before.modified()? != after.modified()? || before.permissions() != after.permissions() || !id.still_at(staged) {
+            return Err(changed(staged));
+        }
+        Ok(())
     };
-    // (Its full path is in the record; its name in the Trash is cut short,
-    // on a character's edge, so that the record's own name, with
-    // ".trashinfo" and a number after it, fits a file name's 255 bytes.)
-    let stem = clamp_on_char(&stem, NAME_MAX.saturating_sub(ext.len() + ".trashinfo".len() + " 9999".len()));
-    let said = format!("[Trash Info]\nPath={}\nDeletionDate={}\n", trash_escape(&std::path::absolute(path)?), local_now());
-    for i in 1..10_000 {
-        let tname = if i == 1 { format!("{stem}{ext}") } else { format!("{stem} {i}{ext}") };
-        let target = files.join(&tname);
-        if std::fs::symlink_metadata(&target).is_ok() {
-            continue;
-        }
-        let record = info.join(format!("{tname}.trashinfo"));
-        match std::fs::OpenOptions::new().write(true).create_new(true).open(&record) {
-            Ok(mut f) => {
-                // (Not written, the disk full: said at once, nothing left;
-                // never taken for a name taken, nine thousand records made
-                // and removed before "no free place".)
-                if let Err(e) = f.write_all(said.as_bytes()) {
-                    let _ = std::fs::remove_file(&record);
-                    return Err(e);
-                }
-                // (Its place taken without a record meanwhile: let go of.)
-                if std::fs::symlink_metadata(&target).is_ok() {
-                    let _ = std::fs::remove_file(&record);
-                    continue;
-                }
-                return Ok((target, record));
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(e),
-        }
+    copy.as_file().set_permissions(fs::Permissions::from_mode(before.permissions().mode() & 0o777))?;
+    copy.as_file().sync_all()?;
+    unchanged()?;
+    let target = dir.join(to.file_name().ok_or_else(|| changed(to))?);
+    let published = copy.persist_noclobber(&target).map_err(|e| e.error)?;
+    destination.sync_all().map_err(Moved::There)?;
+    if !FileId::of_meta(&published.metadata().map_err(Moved::There)?).still_at(to) {
+        return Err(Moved::There(changed(to)));
     }
-    Err(std::io::Error::other("no free place in the Trash"))
+    unchanged().map_err(Moved::There)?;
+    fs::remove_file(staged).map_err(Moved::There)?;
+    Ok(published)
 }
 
-/// The longest file name (bytes).
-const NAME_MAX: usize = 255;
-
-/// `s` cut to `most` bytes at most, on a character's edge.
-fn clamp_on_char(s: &str, most: usize) -> &str {
-    if s.len() <= most {
-        return s;
+fn transfer(path: &Path, id: FileId, to: &Path) -> Result<File, Moved> {
+    // Undo can try several names. Skip a taken one before staging or
+    // copying a whole video. Publication still refuses a later arrival.
+    if fs::symlink_metadata(to).is_ok() {
+        return Err(io::Error::from_raw_os_error(libc::EEXIST).into());
     }
-    let mut end = most;
-    while !s.is_char_boundary(end) {
-        end -= 1;
-    }
-    &s[..end]
+    with_staged(path, id, |staged, held| match rename_new(staged, to) {
+        Ok(()) => Ok(held),
+        Err(e) if e.raw_os_error() == Some(libc::EXDEV) => copy_across(staged, held, to),
+        Err(e) => Err(e.into()),
+    })
 }
 
-/// A path as the Trash's records have it (URL-style escapes).
-fn trash_escape(p: &Path) -> String {
-    use std::os::unix::ffi::OsStrExt as _;
-    let mut out = String::new();
-    for &b in p.as_os_str().as_bytes() {
-        if b.is_ascii_alphanumeric() || b"/-_.~".contains(&b) {
-            out.push(b as char);
-        } else {
-            out.push_str(&format!("%{b:02X}"));
-        }
-    }
-    out
+pub(crate) fn rename_saved(path: &Path, id: FileId, to: &Path) -> io::Result<()> {
+    with_staged(path, id, |staged, held| {
+        rename_new(staged, to)?;
+        Ok(held)
+    })
+    .map(drop)
+    .map_err(io::Error::from)
 }
 
-/// Now, local, as the Trash's records have it (`2026-11-28T09:30:00`).
-fn local_now() -> String {
-    // SAFETY: localtime_r writes the zeroed `tm` it's given; `time` takes null.
-    let tm = unsafe {
-        let t = libc::time(std::ptr::null_mut());
-        let mut tm: libc::tm = std::mem::zeroed();
-        libc::localtime_r(&t, &mut tm);
-        tm
-    };
-    format!("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec)
+pub(crate) fn trash_saved(path: &Path, id: FileId, trash: &Path) -> io::Result<Receipt> {
+    if !id.still_at(path) {
+        return Err(changed(path));
+    }
+    trash::move_to_trash_recorded(trash, path, path, || Ok(()), |from, to| transfer(from, id, to))
+}
+
+/// Undo claims the exact recording and its Trash record. Redo needs the
+/// identity of the file that came back, which can change across disks.
+pub(crate) fn put_back(receipt: &Receipt) -> io::Result<(PathBuf, FileId)> {
+    let root = receipt.at.parent().and_then(Path::parent).ok_or_else(|| changed(&receipt.at))?;
+    let _held = trash::hold_folders(&File::open(root)?, trash::Folders::Stay, &mut || Ok(()))?;
+    let id = FileId::of(&receipt.at).ok_or_else(|| changed(&receipt.at))?;
+    let claim = receipt.claim()?.ok_or_else(|| changed(&receipt.at))?;
+    let origin = claim.origin();
+    let dir = origin.parent().ok_or_else(|| changed(origin))?;
+    let name = origin.file_name().ok_or_else(|| changed(origin))?;
+    fs::create_dir_all(dir)?;
+    let mut back = None;
+    let path = trash::move_into_free(dir, name, &receipt.at, |from, to| {
+        back = Some(transfer(from, id, to)?);
+        Ok(())
+    })?;
+    claim.done();
+    let id = back.as_ref().and_then(FileId::of_file).ok_or_else(|| changed(&path))?;
+    Ok((path, id))
 }
 
 /// The file saved as `receipt` at `path`, opened: a file of its own (not
 /// a link, a pipe or a device; never waited on) and the very one saved.
 /// What's read from it is that file's, whatever has its name since.
-fn open_saved(path: &Path, receipt: FileId) -> Result<std::fs::File, String> {
+pub(super) fn open_saved(path: &Path, receipt: FileId) -> Result<std::fs::File, String> {
     let file = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW).open(path).map_err(|e| format!("couldn't open {}: {e}", path.display()))?;
     let m = file.metadata().map_err(|e| format!("couldn't open {}: {e}", path.display()))?;
     if !m.file_type().is_file() || FileId::of_meta(&m) != receipt {
@@ -459,7 +433,8 @@ fn read_kept(at: &Path) -> std::io::Result<Vec<Kept>> {
 /// Keeps `path`, just saved by Screenshot as the file `id` (read from
 /// the file it wrote), as one of its own: what its notification's
 /// actions may act on ([`act`]), for as long as it's that file. Past
-/// `KEPT`, those no longer there go (past `KEPT_MOST`, the oldest).
+/// `KEPT`, drop confirmed deletions and replacements. Past `KEPT_MOST`,
+/// drop the oldest receipts.
 /// The receipt its actions carry; None if it couldn't be kept (its
 /// notification then offers nothing that couldn't be done).
 pub fn remember(path: &Path, id: FileId, kind: Kind) -> Option<FileId> {
@@ -478,7 +453,23 @@ fn remember_in((at, lock): &(PathBuf, PathBuf), path: &Path, id: FileId, kind: K
         kept.retain(|k| k.path != path || k.id != id);
         kept.push(Kept { path: path.to_owned(), id, kind });
         if kept.len() > KEPT {
-            kept.retain(|k| k.path == path && k.id == id || FileId::of(&k.path) == Some(k.id));
+            use std::os::unix::fs::MetadataExt as _;
+            let mut devices = std::collections::HashMap::new();
+            kept.retain(|k| {
+                if k.path == path && k.id == id {
+                    return true;
+                }
+                match std::fs::symlink_metadata(&k.path) {
+                    Ok(m) => m.dev() != k.id.0 || (m.is_file() && FileId::of_meta(&m) == k.id),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                        // An unplugged drive can leave an empty mount point.
+                        let Some(parent) = k.path.parent() else { return true };
+                        let dev = devices.entry(parent.to_owned()).or_insert_with(|| std::fs::metadata(parent).ok().map(|m| m.dev()));
+                        *dev != Some(k.id.0)
+                    }
+                    Err(_) => true,
+                }
+            });
         }
         if kept.len() > KEPT_MOST {
             kept.drain(..kept.len() - KEPT_MOST);
@@ -507,7 +498,7 @@ fn kept(at: &Path, path: &Path, receipt: FileId) -> Option<Kind> {
 /// file): its receipt and what it is.
 fn kept_now(at: &Path, path: &Path) -> Option<(FileId, Kind)> {
     // (Its own entry, never a link's target: as everything else that acts
-    // on a saved file looks at it, `is_saved`, `open_saved`.)
+    // on a saved file looks at it, `FileId::still_at`, `open_saved`.)
     let id = std::fs::symlink_metadata(path).ok().filter(|m| m.file_type().is_file()).map(|m| FileId::of_meta(&m))?;
     kept(at, path, id).map(|kind| (id, kind))
 }
@@ -528,22 +519,48 @@ fn poster_at(seconds: Option<f64>) -> f64 {
     seconds.map_or(1.0, |s| (s * 0.1).min(1.0))
 }
 
-/// A GIF's frame as it shows `at` seconds in (the last, if it's over
-/// by then), read from `file`.
+/// The Library reads the recording it opened, even after a rename.
+/// For a GIF, show the first frame even if its delay is zero.
+pub(super) fn library_frame(file: std::fs::File, path: &Path) -> (Option<f64>, Option<image::RgbaImage>) {
+    if gif_by_its_bytes(&file) {
+        return (None, gif_frame(file, 0.0));
+    }
+    let input = input_of(&std::sync::Arc::new(file), path);
+    let seconds = olo_preview::video::probe(&input).ok().and_then(|i| i.duration);
+    let at = seconds.map_or(0.0, |s| (s * 0.1).min(1.0));
+    let picture = olo_preview::video::picture_at(&input, at).ok().and_then(|b| image::RgbaImage::from_raw(b.size[0] as u32, b.size[1] as u32, b.rgba.clone()));
+    (seconds, picture)
+}
+
+/// Read through the requested moment, keeping the last frame we can
+/// afford. A GIF with zero delays can have any number of frames at 0.
 fn gif_frame(file: std::fs::File, at: f64) -> Option<image::RgbaImage> {
-    use image::AnimationDecoder as _;
+    use image::{AnimationDecoder as _, ImageDecoder as _};
     let file = std::io::BufReader::new(file);
-    let frames = image::codecs::gif::GifDecoder::new(file).ok()?.into_frames();
+    let mut decoder = image::codecs::gif::GifDecoder::new(file).ok()?;
+    let (w, h) = decoder.dimensions();
+    let pixels = u64::from(w) * u64::from(h);
+    if pixels == 0 || pixels > 16 * 1024 * 1024 || w.max(h) > 16384 {
+        return None;
+    }
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(16384);
+    limits.max_image_height = Some(16384);
+    limits.max_alloc = Some(192 * 1024 * 1024);
+    decoder.set_limits(limits).ok()?;
+    // Olo writes at most 50 frames a second. Cap both the number of
+    // frames and the total area composited to make one small preview.
+    let frames = (64 * 1024 * 1024 / pixels).min(64) as usize;
     let mut shown = None;
     let mut start = 0.0;
-    for frame in frames {
+    for frame in decoder.into_frames().take(frames) {
         let Ok(frame) = frame else { break };
-        if shown.is_some() && start > at {
-            break;
-        }
         let (n, d) = frame.delay().numer_denom_ms();
         start += f64::from(n) / f64::from(d.max(1)) / 1000.0;
         shown = Some(frame.into_buffer());
+        if start > at || at == 0.0 {
+            break;
+        }
     }
     shown
 }
@@ -637,7 +654,9 @@ impl Saved<'_> {
             None => self.details.clone(),
         };
         let mut note = Note::new(name).body(body);
-        if let Some(picture) = &self.picture {
+        if let Some(picture) = &self.picture
+            && picture.to_str().is_some()
+        {
             note = note.image(picture);
         }
         if let Some(s) = self.length {
@@ -645,15 +664,16 @@ impl Saved<'_> {
         }
         // (One not known to be Screenshot's: shown, never handed on, and
         // nothing offered to do to it.)
+        // A replacement character in an action would name a different file.
+        let Some(p) = self.path.to_str() else { return note.shown_only() };
         let Some(receipt) = self.receipt else { return note.file(self.path).shown_only() };
-        let p = self.path.to_string_lossy().into_owned();
-        let args = |action: &str| ["--saved".to_owned(), action.to_owned(), p.clone(), receipt.to_string()];
-        note = note.file_as(self.path, receipt).action("default", "Open").shows(args("open")).action("copy", "Copy").runs("copy", args("copy"));
+        let args = |action: &str| ["--saved".to_owned(), action.to_owned(), p.to_owned(), receipt.to_string()];
+        note = note.file_as(self.path, receipt).action("default", olo_kit::words::tr("Open")).shows(args("open")).action("copy", olo_kit::words::tr("Copy")).runs("copy", args("copy"));
         // (A video's, in Viewer's editor: a GIF opens there as a picture.)
         if self.kind == Kind::Recording {
-            note = note.action("edit", "Edit").runs("edit", args("edit"));
+            note = note.action("edit", olo_kit::words::tr("Edit")).runs("edit", args("edit"));
         }
-        note.action("show", "Show in Tracker").runs("show", args("show")).action("delete", "Delete").runs("delete", args("delete")).apart("delete")
+        note.action("show", olo_kit::words::tr("Show in Tracker")).runs("show", args("show")).action("delete", olo_kit::words::tr("Delete")).runs("delete", args("delete")).apart("delete")
     }
 }
 
@@ -711,22 +731,22 @@ pub fn prepare(path: &Path, identity: Identity, kind: Kind, made: Option<&crate:
         (Kind::Recording | Kind::Gif, Some(f)) => FileId::of_file(f).and_then(|id| poster(f, &path, kind, id, seconds)),
         (_, None) => None,
     };
-    let problem = made.and_then(|m| {
-        let mut said = Vec::new();
-        if m.encoder_note.is_some() {
-            said.push(format!("An encoder failed; finished on {}.", m.encoder));
-        }
-        if m.stopped_early.is_some() {
-            said.push("Stopped early: the encoder failed. What was recorded is kept.".to_owned());
-        }
-        (!said.is_empty()).then(|| said.join("\n"))
-    });
+    // A capture from a shortcut need not have opened a window.
+    olo_kit::words::choose();
+    let problem = made.and_then(|m| recording_problem(m.encoder_note.as_ref().map(|_| m.encoder.as_str()), m.stopped_early.is_some()));
     let length = seconds.filter(|_| kind.plays());
     let note = Saved { path: &path, kind, receipt, picture, details: details(dims, size), length, problem }.note();
     Some(Prepared { note, path, receipt })
 }
 
 impl Prepared {
+    pub fn on_output(mut self, output: Option<String>) -> Self {
+        if let Some(output) = output {
+            self.note = self.note.on_output(output);
+        }
+        self
+    }
+
     /// Sends it. Its actions come back here while this program runs,
     /// each done as it would be once it has gone: by Screenshot started
     /// again for it. Keep what's given for as long as the program runs,
@@ -741,14 +761,14 @@ impl Prepared {
                 again(if key == "default" { "open" } else { &key }, &path, receipt);
             }
         });
-        notes.show(None, note);
+        notes.show_after_capture(note);
         notes
     }
 }
 
 /// [`prepare`] and [`Prepared::send`], at once.
 pub fn tell(path: &Path, identity: Identity, kind: Kind, made: Option<&crate::recording::Made>) -> Option<Notifier> {
-    prepare(path, identity, kind, made).map(Prepared::send)
+    prepare(path, identity, kind, made).map(|p| p.on_output(made.and_then(|m| m.display.clone())).send())
 }
 
 /// Screenshot started again to do `action` to the file saved as
@@ -805,29 +825,45 @@ pub fn act_on(args: &[String]) -> i32 {
 /// while it's still that file: anything else is left alone, whoever
 /// asks.
 pub fn act(action: &str, path: &Path, receipt: FileId) -> Result<(), String> {
-    act_in(&record().0, action, path, receipt, reserve_slot)
+    act_in(&record().0, action, path, receipt, &trash::trash_dir(), |path| {
+        if !shown_here() {
+            return;
+        }
+        // The notification starts a separate process with no window to
+        // load the language for it.
+        olo_kit::words::start(&olo_kit::settings::current().map(|s| s.language).unwrap_or_default());
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let note = Note::new(olo_kit::style::one_line(&name).into_owned()).body(olo_kit::tr!("Screenshot can’t find the original file. It may have moved or changed."));
+        let notes = Notifier::with_events("Screenshot", ENTRY, |_| {});
+        notes.show_after_capture(note);
+        sent(Some(&notes));
+    })
 }
 
-fn act_in(at: &Path, action: &str, path: &Path, receipt: FileId, slot: impl FnOnce(&Path) -> std::io::Result<(PathBuf, PathBuf)>) -> Result<(), String> {
+fn act_in(at: &Path, action: &str, path: &Path, receipt: FileId, trash: &Path, unavailable: impl FnOnce(&Path)) -> Result<(), String> {
     let refused = || format!("{} is not a picture or a recording Screenshot saved (or not that one any more): left alone", path.display());
     if !path.is_absolute() {
         return Err(refused());
     }
     let Some(kind) = kept(at, path, receipt) else { return Err(refused()) };
-    // (Opened by its name below: whoever opens it, now; it's that file
-    // as they're asked.)
-    // (Its own entry, never through a link: Open, Show and Edit look at it as
-    // Copy and Delete do.)
-    let still = || if is_saved(path, receipt) { Ok(()) } else { Err(refused()) };
+    // Only a receipt we issued can put a file's name on the screen.
+    if !receipt.still_at(path) {
+        if matches!(action, "open" | "show" | "copy" | "delete") || (action == "edit" && kind == Kind::Recording) {
+            unavailable(path);
+        }
+        return Err(refused());
+    }
     match action {
-        "open" => still().and_then(|()| olo_xdg::open::open(&olo_xdg::open::Target::Path(path.to_owned())).map_err(|e| format!("couldn't open {}: {e}", path.display()))),
-        "show" => still().and_then(|()| olo_kit::tracker::open(path).map(|_| ()).map_err(|e| format!("couldn't show {} in Tracker: {e}", path.display()))),
-        "edit" if kind == Kind::Recording => still().and_then(|()| {
+        "open" => olo_xdg::open::open(&olo_xdg::open::Target::Path(path.to_owned())).map_err(|e| format!("couldn't open {}: {e}", path.display())),
+        "show" => olo_kit::tracker::open(path).map(|_| ()).map_err(|e| format!("couldn't show {} in Tracker: {e}", path.display())),
+        "edit" if kind == Kind::Recording => {
+            let Some(path_text) = path.to_str() else { return Err(refused()) };
             let viewer = olo_xdg::find_program("olo-viewer").ok_or("no Viewer to edit it in")?;
-            olo_xdg::open::spawn(&[viewer.into_os_string(), "--edit".into(), path.as_os_str().to_owned()]).map_err(|e| format!("couldn't open the editor: {e}"))
-        }),
+            // Older Viewers ignore extra -- options and still see exactly one file.
+            olo_xdg::open::spawn(&[viewer.into_os_string(), "--edit".into(), format!("--saved-recording={receipt}").into(), path_text.into()]).map_err(|e| format!("couldn't open the editor: {e}"))
+        }
         // (In the Trash, which Tracker restores from.)
-        "delete" => trash_saved(path, receipt, slot).map(|_| ()),
+        "delete" => trash_saved(path, receipt, trash).map(|_| ()).map_err(|e| format!("couldn’t move {} to the Trash ({e})", path.display())),
         // The file on the clipboard (as a file manager copies it), a
         // picture as the picture itself first (what a chat or an editor
         // pastes), read from the very file saved; held, with no window,
@@ -893,16 +929,8 @@ mod tests {
             (self.0.path().join("state").join("saved.jsonl"), self.0.path().join("state").join("saved.lock"))
         }
 
-        /// A trash of its own (a reserved Trash entry): a file for it and its record.
-        fn slot(&self) -> impl FnOnce(&Path) -> std::io::Result<(PathBuf, PathBuf)> + use<> {
-            let dir = self.0.path().join("trash");
-            move |p: &Path| {
-                std::fs::create_dir_all(&dir)?;
-                let name = p.file_name().unwrap().to_string_lossy().into_owned();
-                let info = dir.join(format!("{name}.trashinfo"));
-                std::fs::write(&info, format!("Path={}\n", p.display()))?;
-                Ok((dir.join(name), info))
-            }
+        fn trash(&self) -> PathBuf {
+            self.0.path().join("trash")
         }
 
         /// What's in the folder (but the test's own state and trash).
@@ -911,6 +939,35 @@ mod tests {
             v.sort();
             v
         }
+    }
+
+    #[test]
+    fn the_recording_banner_translates_its_actions_and_keeps_the_saved_file_commands() {
+        crate::test_language::in_language("de", || {
+            let path = Path::new("/Videos/O'Neil.mp4");
+            let note = Saved {
+                path,
+                kind: Kind::Recording,
+                receipt: Some(FileId(66305, 42, 7)),
+                picture: None,
+                details: details((1280, 800), 4_400_000),
+                length: Some(6.0),
+                problem: recording_problem(Some("Open"), true),
+            }
+            .note();
+            assert_eq!(note.summary, "O'Neil.mp4");
+            assert_eq!(
+                note.body,
+                "1280 × 800 · 4,2 MB\nEin Encoder ist ausgefallen. Die Aufnahme wurde mit Open fortgesetzt.\nDie Aufnahme endete vorzeitig. Der bisher aufgenommene Teil wurde gesichert."
+            );
+            let actions: Vec<_> = note.actions.iter().map(|(k, l)| (k.as_str(), l.as_str())).collect();
+            assert_eq!(actions, [("default", "Öffnen"), ("copy", "Kopieren"), ("edit", "Bearbeiten"), ("show", "In Tracker zeigen"), ("delete", "Löschen")]);
+            assert_eq!(note.shows, ["--saved", "open", "/Videos/O'Neil.mp4", "66305-42-7"]);
+            for action in ["copy", "edit", "show", "delete"] {
+                let args = &note.runs.iter().find(|(key, _)| key == action).unwrap().1;
+                assert_eq!(args.as_slice(), ["--saved", action, "/Videos/O'Neil.mp4", "66305-42-7"]);
+            }
+        });
     }
 
     #[test]
@@ -984,6 +1041,9 @@ mod tests {
         assert!(!gif.actions.iter().any(|(k, _)| k == "edit") && !gif.runs.iter().any(|(k, _)| k == "edit"));
         let named_gif = made(Path::new("/home/a/Videos/demo.gif"), Kind::Recording);
         assert!(named_gif.actions.iter().any(|(k, _)| k == "edit"));
+        use std::os::unix::ffi::OsStrExt as _;
+        let invalid = made(Path::new(std::ffi::OsStr::from_bytes(b"/home/a/Videos/demo\xff.mp4")), Kind::Recording);
+        assert!(invalid.actions.is_empty() && invalid.look.file.is_none(), "the lossy path names another possible recording");
     }
 
     /// Screenshot acts only on the very file a save made, while it's still that file: screenshot A deleted,
@@ -997,34 +1057,40 @@ mod tests {
         std::fs::write(&shot, b"one").unwrap();
         let a = FileId::of(&shot).unwrap();
         let other = s.0.path().join("notes.txt");
+        let unexpected = |_: &Path| panic!("unexpected warning");
         std::fs::write(&other, b"mine").unwrap();
         assert_eq!(kept(&rec.0, &shot, a), None, "nothing kept yet");
-        assert!(act_in(&rec.0, "delete", &shot, a, s.slot()).is_err() && shot.exists());
+        assert!(act_in(&rec.0, "delete", &shot, a, &s.trash(), unexpected).is_err() && shot.exists());
         remember_in(&rec, &shot, a, Kind::Picture).unwrap();
         assert_eq!(kept(&rec.0, &shot, a), Some(Kind::Picture));
         let theirs = FileId::of(&other).unwrap();
-        assert!(act_in(&rec.0, "delete", &other, theirs, s.slot()).is_err() && other.exists(), "never Screenshot's");
-        assert!(act_in(&rec.0, "delete", &shot, theirs, s.slot()).is_err() && shot.exists(), "a receipt for another file");
+        assert!(act_in(&rec.0, "delete", &other, theirs, &s.trash(), unexpected).is_err() && other.exists(), "never Screenshot's");
+        assert!(act_in(&rec.0, "delete", &shot, theirs, &s.trash(), unexpected).is_err() && shot.exists(), "a receipt for another file");
         // A deleted (to the Trash), and B saved under its name.
         std::fs::rename(&shot, s.0.path().join("trashed.png")).unwrap();
+        let mut warned = None;
+        assert!(act_in(&rec.0, "copy", &shot, a, &s.trash(), |p| warned = Some(p.to_owned())).is_err());
+        assert_eq!(warned.as_ref(), Some(&shot));
         std::fs::write(&shot, b"two").unwrap();
         let b = FileId::of(&shot).unwrap();
         assert_ne!(a, b);
         remember_in(&rec, &shot, b, Kind::Picture).unwrap();
         // A's Delete (and Copy, Open, Show) leave B alone…
         for action in ["delete", "copy", "open", "show"] {
-            let r = act_in(&rec.0, action, &shot, a, s.slot());
+            let mut warned = None;
+            let r = act_in(&rec.0, action, &shot, a, &s.trash(), |p| warned = Some(p.to_owned()));
             assert!(r.is_err(), "{action} with A's receipt: {r:?}");
+            assert_eq!(warned.as_ref(), Some(&shot), "{action} should explain why it failed");
         }
         assert_eq!(std::fs::read(&shot).unwrap(), b"two");
         assert_eq!(s.names(), ["notes.txt", "screenshot1.png", "trashed.png"], "nothing left aside");
         // …and B's own Delete takes B to the Trash.
-        act_in(&rec.0, "delete", &shot, b, s.slot()).unwrap();
-        assert!(!shot.exists() && std::fs::read(s.0.path().join("trash").join("screenshot1.png")).unwrap() == b"two");
+        act_in(&rec.0, "delete", &shot, b, &s.trash(), unexpected).unwrap();
+        assert!(!shot.exists() && std::fs::read(s.trash().join("files/screenshot1.png")).unwrap() == b"two");
         assert_eq!(s.names(), ["notes.txt", "trashed.png"]);
         // Not a whole path, or not something it does.
-        assert!(act_in(&rec.0, "delete", Path::new("screenshot1.png"), b, s.slot()).is_err());
-        assert!(act_in(&rec.0, "edit", &shot, b, s.slot()).is_err(), "a picture isn't edited as a video");
+        assert!(act_in(&rec.0, "delete", Path::new("screenshot1.png"), b, &s.trash(), unexpected).is_err());
+        assert!(act_in(&rec.0, "edit", &shot, b, &s.trash(), unexpected).is_err(), "a picture isn't edited as a video");
     }
 
     /// Whatever has the file's name as Delete comes to it: moved aside, found not to be the file saved, put
@@ -1044,8 +1110,8 @@ mod tests {
         };
         let before = ctime(&shot);
         std::thread::sleep(std::time::Duration::from_millis(20));
-        let e = trash_saved(&shot, saved, s.slot()).unwrap_err();
-        assert!(e.contains("not the file Screenshot saved"), "{e}");
+        let e = trash_saved(&shot, saved, &s.trash()).unwrap_err();
+        assert!(e.to_string().contains("not the file Screenshot saved"), "{e}");
         assert_eq!(std::fs::read(&shot).unwrap(), b"another");
         assert_eq!(ctime(&shot), before, "the newer file was moved, if only for a moment");
         assert_eq!(s.names(), ["elsewhere.png", "screenshot2.png"]);
@@ -1078,72 +1144,83 @@ mod tests {
         assert!(copied(&fifo, three, Kind::Picture).is_err(), "a pipe isn't waited on");
     }
 
-    /// Delete never takes a place in the Trash that's taken: the file saved goes back where it was, and what
-    /// was in that place is untouched (two Deletes of files of one name, each with the same place). A real
-    /// reservation never hands out a place twice, and passes over one taken.
+    /// Screenshot and Tracker can delete two files of one name at once.
+    /// Once restored, neither Undo can act on a later occupant of a slot.
     #[test]
     fn delete_never_takes_a_taken_place_in_the_trash() {
         let s = Scratch::new("taken");
-        let shot = s.0.path().join("screenshot5.png");
-        std::fs::write(&shot, b"mine").unwrap();
-        let mine = FileId::of(&shot).unwrap();
-        let trash = s.0.path().join("trash");
-        std::fs::create_dir_all(&trash).unwrap();
-        let taken = trash.join("screenshot5.png");
-        std::fs::write(&taken, b"theirs").unwrap();
-        let record = trash.join("screenshot5.png.trashinfo.mine");
-        let (t, r) = (taken.clone(), record.clone());
-        let e = trash_saved(&shot, mine, move |_: &Path| {
-            std::fs::write(&r, b"[Trash Info]\n")?;
-            Ok((t, r))
-        })
-        .unwrap_err();
-        assert!(e.contains("couldn't move"), "{e}");
-        assert_eq!(std::fs::read(&taken).unwrap(), b"theirs", "what was in the place was touched");
-        assert_eq!(std::fs::read(&shot).unwrap(), b"mine", "the file saved isn't back where it was");
-        assert!(!record.exists(), "its own record is let go of");
-        assert_eq!(s.names(), ["screenshot5.png"]);
-        // A reservation: each its own place and record; a place taken without a record passed over too.
-        let at = s.0.path().join("Trash");
-        let first = reserve_slot_in(&at, &shot).unwrap();
-        let second = reserve_slot_in(&at, &shot).unwrap();
-        assert_ne!(first, second);
-        assert_eq!(first.0.file_name().unwrap(), "screenshot5.png");
-        assert_eq!(second.0.file_name().unwrap(), "screenshot5 2.png");
-        std::fs::write(at.join("files").join("screenshot5 3.png"), b"x").unwrap();
-        let third = reserve_slot_in(&at, &shot).unwrap();
-        assert_eq!(third.0.file_name().unwrap(), "screenshot5 4.png");
-        let said = std::fs::read_to_string(&third.1).unwrap();
-        assert!(said.starts_with("[Trash Info]\nPath=/") && said.contains("screenshot5.png\nDeletionDate="), "{said}");
-        // A name near the longest a file system takes: its place's name cut short on a character's edge, so
-        // that its record's name fits too; the whole path in the record.
-        let long = s.0.path().join(format!("{}.png", "é".repeat(125)));
-        std::fs::write(&long, b"x").unwrap();
-        let (place, record) = reserve_slot_in(&at, &long).unwrap();
-        let record_name = record.file_name().unwrap().len();
-        assert!(record_name <= NAME_MAX, "{record_name} bytes");
-        assert!(place.file_name().unwrap().to_str().unwrap().ends_with("é.png"));
-        assert!(std::fs::read_to_string(&record).unwrap().contains(&trash_escape(&long)));
-        assert_eq!(clamp_on_char("aé", 2), "a");
-        // A copy across file systems whose original can't be removed: the copy goes too, nothing left in the
-        // Trash without a record.
-        let ro = s.0.path().join("ro");
-        std::fs::create_dir_all(&ro).unwrap();
-        let held = ro.join("held.png");
-        std::fs::write(&held, b"held").unwrap();
-        let mut perms = std::fs::metadata(&ro).unwrap().permissions();
-        std::os::unix::fs::PermissionsExt::set_mode(&mut perms, 0o500);
-        std::fs::set_permissions(&ro, perms).unwrap();
-        let copy = at.join("files").join("held.png");
-        let r = copy_then_remove(&held, &copy);
-        let mut back = std::fs::metadata(&ro).unwrap().permissions();
-        std::os::unix::fs::PermissionsExt::set_mode(&mut back, 0o700);
-        std::fs::set_permissions(&ro, back).unwrap();
-        // (As root, the folder's permissions stop nothing: then there's nothing to see here.)
-        if r.is_err() {
-            assert!(!copy.exists(), "a copy was left in the Trash with no record");
-            assert!(held.exists());
-        }
+        let other = s.0.path().join("other");
+        fs::create_dir(&other).unwrap();
+        let name = format!("{}.png", "é".repeat(125));
+        let shot = s.0.path().join(&name);
+        let sibling = other.join(&name);
+        fs::write(&shot, b"mine").unwrap();
+        fs::write(&sibling, b"theirs").unwrap();
+        let trash = s.trash();
+        let first = trash::move_to_trash_in(&trash, &sibling, &name, &sibling, || Ok(()), |from, to| rename_new(from, to).map_err(Moved::Nowhere)).unwrap();
+        let mine = trash_saved(&shot, FileId::of(&shot).unwrap(), &trash).unwrap();
+        assert_ne!(first, mine.at);
+        assert_eq!(fs::read(&first).unwrap(), b"theirs");
+        assert_eq!(fs::read(&mine.at).unwrap(), b"mine");
+        assert_eq!(put_back(&mine).unwrap().0, shot);
+        fs::write(&shot, b"new").unwrap();
+        let replacement = trash_saved(&shot, FileId::of(&shot).unwrap(), &trash).unwrap();
+        assert_eq!(replacement.at, mine.at);
+        assert!(put_back(&mine).is_err());
+        assert_eq!(fs::read(&replacement.at).unwrap(), b"new");
+        assert_eq!(trash::put_back(&first).unwrap(), sibling);
+    }
+
+    /// Exercise the cross-volume path with two private folders on one
+    /// disk. A new recording arrives while its predecessor is in transit.
+    #[test]
+    fn copying_to_the_trash_leaves_the_next_recording_and_its_permissions_alone() {
+        let s = Scratch::new("copy");
+        let recording = s.0.path().join("Screen Recording 1.mp4");
+        fs::write(&recording, b"first recording").unwrap();
+        fs::set_permissions(&recording, fs::Permissions::from_mode(0o600)).unwrap();
+        let id = FileId::of(&recording).unwrap();
+        let receipt = trash::move_to_trash_recorded(
+            &s.trash(),
+            &recording,
+            &recording,
+            || Ok(()),
+            |path, to| {
+                with_staged(path, id, |staged, file| {
+                    File::create_new(path).unwrap().write_all(b"second recording").unwrap();
+                    copy_across(staged, file, to)
+                })
+            },
+        )
+        .unwrap();
+        assert_eq!(fs::read(&receipt.at).unwrap(), b"first recording");
+        assert_eq!(fs::metadata(&receipt.at).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(fs::read(&recording).unwrap(), b"second recording");
+        let (restored, new_id) = put_back(&receipt).unwrap();
+        assert_ne!(restored, recording);
+        assert!(new_id.still_at(&restored));
+        assert_eq!(fs::read(&restored).unwrap(), b"first recording");
+        assert_eq!(fs::read(&recording).unwrap(), b"second recording");
+        assert_eq!(s.names().len(), 2);
+    }
+
+    #[test]
+    fn a_copy_that_loses_its_place_restores_the_original_without_replacing_a_newer_recording() {
+        let s = Scratch::new("copy-race");
+        let recording = s.0.path().join("Screen Recording.mp4");
+        let target = s.0.path().join("unrelated.mp4");
+        fs::write(&recording, b"first").unwrap();
+        fs::write(&target, b"unrelated").unwrap();
+        let id = FileId::of(&recording).unwrap();
+        let result = with_staged(&recording, id, |staged, file| {
+            File::create_new(&recording).unwrap().write_all(b"second").unwrap();
+            copy_across(staged, file, &target)
+        });
+        assert!(result.is_err());
+        assert_eq!(fs::read(&recording).unwrap(), b"second");
+        assert_eq!(fs::read(s.0.path().join("Screen Recording 2.mp4")).unwrap(), b"first");
+        assert_eq!(fs::read(&target).unwrap(), b"unrelated");
+        assert_eq!(s.names().len(), 3);
     }
 
     /// What's kept is read past a line that isn't one (cut short by a crash, or not text), and the next save
@@ -1169,13 +1246,19 @@ mod tests {
         assert!(written.ends_with('\n'));
         assert_eq!(kept_now(&rec.0, &two), Some((id2, Kind::Recording)));
         assert!(posters_kept(&rec.0).contains(&poster_name(id2)));
-        // Keep the two repaired rows and write rows 3 through 999 together.
-        // Saving at the limit must keep even missing files. The next save
-        // drops them, except for the file whose receipt it issued.
+        // The second file is gone. The third is on an unplugged drive.
         std::fs::remove_file(&two).unwrap();
-        let gone = |i: usize| Kept { path: s.0.path().join(format!("gone{i}.png")), id: FileId(1, i as u64, 0), kind: Kind::Picture };
-        let mut rows = written.into_bytes();
-        for i in 3..1000 {
+        let disk = s.0.path().join("disk");
+        let away = s.0.path().join("away");
+        std::fs::create_dir(&disk).unwrap();
+        let shot = disk.join("photo.png");
+        std::fs::write(&shot, b"photo").unwrap();
+        let receipt = FileId::of(&shot).unwrap();
+        remember_in(&rec, &shot, receipt, Kind::Picture).unwrap();
+        std::fs::rename(&disk, &away).unwrap();
+        let gone = |i: usize| Kept { path: s.0.path().join(format!("gone{i}.png")), id: FileId(id1.0, i as u64, 0), kind: Kind::Picture };
+        let mut rows = std::fs::read(&rec.0).unwrap();
+        for i in 4..1000 {
             serde_json::to_writer(&mut rows, &gone(i)).unwrap();
             rows.push(b'\n');
         }
@@ -1187,14 +1270,16 @@ mod tests {
         save_missing(1000);
         assert_eq!(read_kept(&rec.0).unwrap().len(), 1000);
         save_missing(1001);
-        assert_eq!(read_kept(&rec.0).unwrap().len(), 2);
+        assert_eq!(read_kept(&rec.0).unwrap().len(), 3);
+        std::fs::rename(&away, &disk).unwrap();
+        assert_eq!(kept_now(&rec.0, &shot), Some((receipt, Kind::Picture)));
         save_missing(1002);
         let last = s.0.path().join("last.png");
         std::fs::write(&last, b"3").unwrap();
         let id3 = FileId::of(&last).unwrap();
         remember_in(&rec, &last, id3, Kind::Picture).unwrap();
         let left: Vec<PathBuf> = read_kept(&rec.0).unwrap().into_iter().map(|k| k.path).collect();
-        assert_eq!(left, [one, gone(1001).path, gone(1002).path, last]);
+        assert_eq!(left, [one, shot, gone(1001).path, gone(1002).path, last]);
     }
 
     /// A GIF's picture is the frame that shows the moment asked for (a recording's first frames may be
@@ -1218,6 +1303,21 @@ mod tests {
         let video = s.0.path().join("rec.mp4");
         std::fs::write(&video, b"\0\0\0\x20ftypisom").unwrap();
         assert!(!gif_by_its_bytes(&std::fs::File::open(&video).unwrap()));
+        // Reaching a later colour here would mean reading all those
+        // frames, though the clock never advances.
+        {
+            let mut enc = image::codecs::gif::GifEncoder::new(std::fs::File::create(&path).unwrap());
+            for shade in std::iter::repeat_n(0, 100).chain([255]) {
+                let img = image::RgbaImage::from_pixel(2, 2, image::Rgba([shade, shade, shade, 255]));
+                enc.encode_frame(image::Frame::new(img)).unwrap();
+            }
+        }
+        assert_eq!(at(1.0), Some(0));
+        // A tiny frame can declare a much larger canvas.
+        let mut bytes = std::fs::read(&path).unwrap();
+        bytes[6..8].copy_from_slice(&u16::MAX.to_le_bytes());
+        std::fs::write(&path, bytes).unwrap();
+        assert!(at(1.0).is_none());
     }
 
     /// What a notification says of a file is read from the file opened once, never through a link and never

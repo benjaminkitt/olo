@@ -11,7 +11,7 @@
 
 use std::{
     collections::HashMap,
-    io::{BufReader, Read},
+    io::{BufRead, BufReader, Read, Seek},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, OnceLock},
 };
@@ -19,12 +19,39 @@ use std::{
 use olo_kit::RenderImage;
 use olo_xdg::file;
 
+/// Natural dimensions in points, before fitting to a page.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ImageSize(f32, f32);
+
+impl ImageSize {
+    fn new(pixels: (u32, u32), per_metre: Option<(u32, u32)>) -> Self {
+        let dpi = |ppm: u32| {
+            // PNG rounds to a whole pixel per metre. Recover whole DPI when
+            // the rounding error could otherwise change a half-point tie.
+            let n = ppm as f64 * 0.0254;
+            if (n - n.round()).abs() <= 0.0254 / 2.0 { n.round() as f32 } else { n as f32 }
+        };
+        let (x, y) = per_metre.map_or((96.0, 96.0), |(x, y)| (dpi(x), dpi(y)));
+        Self(pixels.0.max(1) as f32 * 72.0 / x, pixels.1.max(1) as f32 * 72.0 / y)
+    }
+}
+
+impl From<(u32, u32)> for ImageSize {
+    fn from(pixels: (u32, u32)) -> Self {
+        Self::new(pixels, None)
+    }
+}
+
+#[cfg(test)]
+#[path = "../../../tools/dev/test_invocation.rs"]
+mod test_invocation;
+
 /// A picture decoded on a worker (sent to the app).
-pub struct Loaded(pub PathBuf, pub Result<Arc<RenderImage>, String>);
+pub struct Loaded(pub PathBuf, pub Result<(Arc<RenderImage>, ImageSize), String>);
 
 enum Slot {
     Loading,
-    Ready(Arc<RenderImage>),
+    Ready(Arc<RenderImage>, ImageSize),
     Failed,
 }
 
@@ -40,35 +67,40 @@ pub struct Pictures {
     pasted: Pasted,
 }
 
-/// A pasted picture decoded whole, and its size in pixels as its file has
-/// it: None when it can't be read.
-pub type Decoded = Option<(Arc<RenderImage>, (u32, u32))>;
+/// A decoded picture and its natural size on paper.
+pub type Decoded = Option<(Arc<RenderImage>, ImageSize)>;
 
 /// The pictures pasted in a window, each decoded once, on the worker of
 /// the paste that first asks for it. A paste of the same picture while it
 /// decodes waits for that decode; one after it is given it. A held
-/// picture's name is its bytes' hash, so a path is one picture. One that
-/// couldn't be read isn't kept: the next paste reads its file again, which
-/// may be whole by then. What it keeps is what the window's slots keep to
-/// draw, for as long.
+/// picture's name is its bytes' hash, so a path is one picture. Only a
+/// picture that decoded and could be stored stays in this window's cache.
 #[derive(Clone, Default)]
 pub struct Pasted(Arc<Mutex<HashMap<PathBuf, Arc<OnceLock<Decoded>>>>>);
 
 impl Pasted {
-    /// The picture held at `path`, decoded (once, if it can be read). On a
-    /// worker.
-    pub fn decoded(&self, path: &Path) -> Decoded {
-        let once = self.0.lock().unwrap_or_else(|e| e.into_inner()).entry(path.to_owned()).or_default().clone();
-        let decoded = once.get_or_init(|| decode_sized(path).ok()).clone();
-        if decoded.is_none() {
+    /// Decode the offered bytes on the paste worker before writing them.
+    /// A second paste can reuse the pixels but still has to check the file.
+    pub fn hold(&self, data: &[u8]) -> std::io::Result<(PathBuf, Decoded)> {
+        let path = held_path(data);
+        let once = self.0.lock().unwrap_or_else(|e| e.into_inner()).entry(path.clone()).or_default().clone();
+        let decoded = once
+            .get_or_init(|| {
+                let (img, format) = olo_images::open_bytes(data, &path).ok()?;
+                let header = if format == "PNG" { olo_xdg::png_size(std::io::Cursor::new(data)) } else { None };
+                Some(render_picture(img, header))
+            })
+            .clone();
+        let stored = if decoded.is_some() { write_held(&path, data) } else { Ok(()) };
+        if decoded.is_none() || stored.is_err() {
             // (Its decode, and no later one: a paste that waited on it
             // takes out only what it waited on.)
             let mut pasted = self.0.lock().unwrap_or_else(|e| e.into_inner());
-            if pasted.get(path).is_some_and(|now| Arc::ptr_eq(now, &once)) {
-                pasted.remove(path);
+            if pasted.get(&path).is_some_and(|now| Arc::ptr_eq(now, &once)) {
+                pasted.remove(&path);
             }
         }
-        decoded
+        stored.map(|_| (path, decoded))
     }
 }
 
@@ -121,8 +153,13 @@ impl Pictures {
     /// `path`'s picture once it's loaded (its loading started the first
     /// time it's asked for; one on the web fetched first).
     pub fn image(&mut self, path: &Path) -> Option<Arc<RenderImage>> {
+        self.image_sized(path).map(|(image, _)| image)
+    }
+
+    /// Layout uses the original dimensions even when the drawing is a thumbnail.
+    pub fn image_sized(&mut self, path: &Path) -> Decoded {
         match self.slots.get(path) {
-            Some(Slot::Ready(t)) => Some(t.clone()),
+            Some(Slot::Ready(t, size)) => Some((t.clone(), *size)),
             Some(_) => None,
             None => {
                 self.slots.insert(path.to_owned(), Slot::Loading);
@@ -131,8 +168,8 @@ impl Pictures {
                     let url = self.web.get(&path).cloned();
                     std::thread::spawn(move || {
                         let r = match url {
-                            Some(url) if !path.exists() => fetch(&url, &path).and_then(|_| decode(&path)),
-                            _ => decode(&path),
+                            Some(url) if !path.exists() => fetch(&url, &path).and_then(|_| decode_sized(&path)),
+                            _ => decode_sized(&path),
                         };
                         send(Loaded(path, r));
                     });
@@ -151,7 +188,7 @@ impl Pictures {
     /// A worker's picture, kept.
     pub fn loaded(&mut self, l: Loaded) {
         let slot = match l.1 {
-            Ok(image) => Slot::Ready(image),
+            Ok((image, size)) => Slot::Ready(image, size),
             Err(_) => Slot::Failed,
         };
         self.slots.insert(l.0, slot);
@@ -199,49 +236,54 @@ fn fetch(url: &str, to: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn decode(path: &Path) -> Result<Arc<RenderImage>, String> {
-    decode_sized(path).map(|(image, _)| image)
+/// Decode the picture and read its density from the same file on a worker.
+pub fn decode_sized(path: &Path) -> Result<(Arc<RenderImage>, ImageSize), String> {
+    let mut file = olo_images::open_regular(path).map_err(|e| e.to_string())?;
+    let (img, format) = olo_images::open_file(&file, path)?;
+    let header = if format == "PNG" && file.rewind().is_ok() { olo_xdg::png_size(BufReader::new(file.take(MOST_LOCAL_BYTES))) } else { None };
+    Ok(render_picture(img, header))
 }
 
-/// The picture at `path` decoded whole, as it's drawn, and its size in
-/// pixels as its file has it. On a worker.
-pub fn decode_sized(path: &Path) -> Result<(Arc<RenderImage>, (u32, u32)), String> {
+fn render_picture(img: image::DynamicImage, header: Option<olo_xdg::PngSize>) -> (Arc<RenderImage>, ImageSize) {
     #[cfg(test)]
     tests::DECODED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let (img, _) = olo_images::open(path)?;
-    let px = (img.width(), img.height());
+    let pixels = (img.width(), img.height());
+    let mut size = ImageSize::from(pixels);
+    if let Some(header) = header {
+        // The decoder may have turned the picture to match its orientation.
+        size = ImageSize::new(pixels, header.per_metre.map(|(x, y)| if header.pixels == pixels { (x, y) } else { (y, x) }));
+    }
     let img = if img.width().max(img.height()) > MOST { img.thumbnail(MOST, MOST) } else { img };
     // (The kit's pictures are BGRA, alpha straight.)
     let mut bgra = img.to_rgba8();
     for p in bgra.pixels_mut() {
         p.0.swap(0, 2);
     }
-    Ok((Arc::new(RenderImage::new([image::Frame::new(bgra)])), px))
+    (Arc::new(RenderImage::new([image::Frame::new(bgra)])), size)
 }
 
-/// The points a picture `px` pixels big takes: its pixels at 96 to the
-/// inch (as Word and web pages take them), no wider than `room` points
-/// nor taller than `tall` (its shape kept).
-pub fn fit(px: (u32, u32), room: f32, tall: f32) -> (f32, f32) {
-    let (w, h) = (px.0.max(1) as f32 * 0.75, px.1.max(1) as f32 * 0.75);
+/// Fit the picture's size on paper into the available points. Use 96
+/// pixels per inch for pictures that give no physical dimensions.
+pub fn fit(size: ImageSize, room: f32, tall: f32) -> (f32, f32) {
+    let ImageSize(w, h) = size;
     let k = (room / w).min(tall / h).min(1.0);
     ((w * k).round().max(1.0), (h * k).round().max(1.0))
 }
 
-/// A picture file's size in pixels (from its header when the image crate
+/// A picture file's size in points (from its header when the image crate
 /// knows the format, else decoded), when it is a plain file: opened
 /// without waiting, so a pipe or a device put there in a picture's place
 /// holds up no worker (the Save panel's note, a save's, a read's). On a
 /// worker.
-pub fn pixels(path: &Path) -> Option<(u32, u32)> {
+pub fn natural_size(path: &Path) -> Option<ImageSize> {
     let mut file = file::open_regular(path).ok()?;
     let len = file.metadata().ok()?.len().min(MOST_LOCAL_BYTES);
-    let header = image::ImageReader::new(BufReader::new((&mut file).take(len))).with_guessed_format().ok().and_then(|r| r.into_dimensions().ok());
+    let header = header_size(BufReader::new((&mut file).take(len)));
     #[cfg(test)]
     tests::after_dimension_probe(path);
     header.or_else(|| {
         let data = file::read_bounded(file, MOST_LOCAL_BYTES).ok()?;
-        olo_images::open_bytes(&data, path).ok().map(|(i, _)| (i.width(), i.height()))
+        olo_images::open_bytes(&data, path).ok().map(|(i, _)| (i.width(), i.height()).into())
     })
 }
 
@@ -254,20 +296,27 @@ pub fn readable(path: &Path) -> Option<Vec<u8>> {
 }
 
 /// A picture a Markdown save can put in its folder, with its size in
-/// pixels: its bytes as `readable` gives them, of a size StyledEdit can
+/// points: its bytes as `readable` gives them, of a size StyledEdit can
 /// read. The Save panel's note and the save ask this one question of
 /// each picture, in the folder or not. On a worker.
-pub fn usable(path: &Path) -> Option<(Vec<u8>, (u32, u32))> {
+pub fn usable(path: &Path) -> Option<(Vec<u8>, ImageSize)> {
     let data = readable(path)?;
-    let px = size_of(&data, path)?;
-    Some((data, px))
+    let size = size_of(&data, path)?;
+    Some((data, size))
 }
 
-/// The size in pixels of the picture `data`, read from `path`: from its
+/// The size in points of the picture `data`, read from `path`: from its
 /// header when the image crate knows the format, else decoded.
-pub fn size_of(data: &[u8], path: &Path) -> Option<(u32, u32)> {
-    let header = image::ImageReader::new(std::io::Cursor::new(data)).with_guessed_format().ok().and_then(|r| r.into_dimensions().ok());
-    header.or_else(|| olo_images::open_bytes(data, path).ok().map(|(i, _)| (i.width(), i.height())))
+pub fn size_of(data: &[u8], path: &Path) -> Option<ImageSize> {
+    header_size(std::io::Cursor::new(data)).or_else(|| olo_images::open_bytes(data, path).ok().map(|(i, _)| (i.width(), i.height()).into()))
+}
+
+fn header_size(input: impl BufRead + Seek) -> Option<ImageSize> {
+    let reader = image::ImageReader::new(input).with_guessed_format().ok()?;
+    match reader.format() {
+        Some(image::ImageFormat::Png) => olo_xdg::png_size(reader.into_inner()).map(|size| ImageSize::new(size.pixels, size.per_metre)),
+        _ => reader.into_dimensions().ok().map(Into::into),
+    }
 }
 
 /// The bytes `path` goes into a Word, OpenDocument or RTF file or a web
@@ -468,21 +517,29 @@ pub fn kind(data: &[u8]) -> Option<&'static str> {
 /// another program may have changed it or cut it short since, and the
 /// document would show and save that.
 pub fn hold(data: &[u8]) -> std::io::Result<PathBuf> {
-    static WRITERS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let path = held_path(data);
+    write_held(&path, data)?;
+    Ok(path)
+}
+
+fn held_path(data: &[u8]) -> PathBuf {
     let ext = kind(data).unwrap_or("png");
-    let dir = holding();
-    std::fs::create_dir_all(&dir)?;
-    let path = dir.join(format!("{HELD}{}.{ext}", sha256_hex(data)));
-    if !holds(&path, data) {
+    holding().join(format!("{HELD}{}.{ext}", sha256_hex(data)))
+}
+
+fn write_held(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    static WRITERS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    std::fs::create_dir_all(path.parent().expect("the picture cache"))?;
+    if !holds(path, data) {
         let writer = WRITERS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let tmp = path.with_extension(format!("{ext}.{}-{writer}.saving", std::process::id()));
-        if let Err(e) = std::fs::write(&tmp, data).and_then(|_| std::fs::rename(&tmp, &path)) {
+        let tmp = path.with_added_extension(format!("{}-{writer}.saving", std::process::id()));
+        if let Err(e) = std::fs::write(&tmp, data).and_then(|_| std::fs::rename(&tmp, path)) {
             let _ = std::fs::remove_file(&tmp);
             tracing::warn!("holding a picture: {e}");
             return Err(e);
         }
     }
-    Ok(path)
+    Ok(())
 }
 
 /// A document read in whose pictures couldn't be kept in `holding`
@@ -506,12 +563,20 @@ pub fn hold_read(data: &[u8]) -> std::io::Result<PathBuf> {
     hold(data).map_err(|e| std::io::Error::other(NotStored(e)))
 }
 
-/// The folder a saved document's held pictures go in, beside it:
-/// "Report pictures" for "Report.txt".
-pub fn folder_for(doc: &Path) -> PathBuf {
-    let mut name = doc.file_stem().unwrap_or_else(|| std::ffi::OsStr::new("Document")).to_owned();
-    name.push(" pictures");
-    doc.with_file_name(name)
+/// Keep the file stem byte for byte. A translation must still produce
+/// one name in the document's folder.
+fn picture_name(template: &str, value: &std::ffi::OsStr, fallback: (&str, &str)) -> std::ffi::OsString {
+    let (before, after) =
+        template.split_once("{}").filter(|(_, after)| template != "{}" && !template.contains('/') && !template.contains(char::is_control) && !after.contains("{}")).unwrap_or(fallback);
+    let mut name = std::ffi::OsString::from(before);
+    name.push(value);
+    name.push(after);
+    name
+}
+
+fn folder_for(doc: &Path, template: &str) -> PathBuf {
+    let stem = doc.file_stem().unwrap_or_else(|| std::ffi::OsStr::new(olo_kit::words::tr("Document")));
+    doc.with_file_name(picture_name(template, stem, ("", " pictures")))
 }
 
 /// Whether a picture's file is one StyledEdit holds for a document,
@@ -535,7 +600,7 @@ fn in_text<'a>(text: &'a str, runs: &'a [crate::doc::Run]) -> impl Iterator<Item
 }
 
 /// A Markdown file's pictures, put in the folder beside it (“NAME
-/// pictures”, `folder`) as files a person can see: each picture's link,
+/// pictures”) as files a person can see: each picture's link,
 /// by its path in the document, relative to the document's folder, or
 /// None for one whose file can't be read (lost, as the Save panel's note
 /// said). In the order they are in `runs`, the top of the document down:
@@ -554,7 +619,9 @@ fn in_text<'a>(text: &'a str, runs: &'a [crate::doc::Run]) -> impl Iterator<Item
 ///
 /// Only the pictures whose characters are in `text` go there: a run an
 /// older build left with a picture's style and text alone holds none.
-pub fn into_folder(folder: &Path, text: &str, runs: &[crate::doc::Run]) -> std::io::Result<HashMap<PathBuf, Option<PathBuf>>> {
+pub fn into_folder(doc: &Path, text: &str, runs: &[crate::doc::Run]) -> std::io::Result<HashMap<PathBuf, Option<PathBuf>>> {
+    let (_, [folder_name, numbered]) = olo_kit::words::tr_together(["{} pictures", "Picture {}"]);
+    let folder = &folder_for(doc, folder_name);
     let mut links = HashMap::new();
     let real = std::fs::canonicalize(folder).ok();
     let shown = Path::new(folder.file_name().unwrap_or_default());
@@ -581,16 +648,22 @@ pub fn into_folder(folder: &Path, text: &str, runs: &[crate::doc::Run]) -> std::
             links.insert(pic.path.clone(), None);
             continue;
         };
-        let held = held(path);
-        let (stem, ext) = match (held, path.file_stem()) {
-            (false, Some(stem)) => (stem, path.extension()),
-            _ => (std::ffi::OsStr::new("Picture"), Some(std::ffi::OsStr::new(kind(&data).map_or("png", |k| if k == "jpeg" { "jpg" } else { k })))),
+        let stem = path.file_stem().filter(|_| !held(path));
+        let ext = match stem {
+            Some(_) => path.extension(),
+            None => Some(std::ffi::OsStr::new(kind(&data).map_or("png", |k| if k == "jpeg" { "jpg" } else { k }))),
         };
         let name = |n: u32| {
-            let mut name = stem.to_owned();
-            if held || n != 1 {
-                name.push(format!(" {n}"));
-            }
+            let mut name = match stem {
+                Some(stem) => {
+                    let mut name = stem.to_owned();
+                    if n != 1 {
+                        name.push(format!(" {n}"));
+                    }
+                    name
+                }
+                None => picture_name(numbered, std::ffi::OsStr::new(&n.to_string()), ("Picture ", "")),
+            };
             if let Some(ext) = ext {
                 name.push(".");
                 name.push(ext);
@@ -647,8 +720,9 @@ pub fn settle(runs: &[crate::doc::Run], doc: &Path) -> Vec<crate::doc::Run> {
         if abs.starts_with(&held)
             && let Some(name) = abs.file_name()
         {
-            let to = folder_for(doc).join(name);
-            if to.exists() || std::fs::create_dir_all(folder_for(doc)).and_then(|_| std::fs::copy(&abs, &to)).is_ok() {
+            let folder = folder_for(doc, "{} pictures");
+            let to = folder.join(name);
+            if to.exists() || std::fs::create_dir_all(folder).and_then(|_| std::fs::copy(&abs, &to)).is_ok() {
                 abs = to;
             }
         }
@@ -692,8 +766,8 @@ pub(crate) mod tests {
         std::os::unix::fs::symlink(&original, &alias).unwrap();
         std::fs::write(&replacement, drawing.replace("\"w\":512,\"h\":512", "\"w\":128,\"h\":96")).unwrap();
         DIMENSION_SWAP.replace(Some(replacement));
-        assert_eq!(pixels(&alias), Some((512, 512)));
-        assert_eq!(pixels(&alias), Some((128, 96)));
+        assert_eq!(natural_size(&alias), Some((512, 512).into()));
+        assert_eq!(natural_size(&alias), Some((128, 96).into()));
     }
 
     #[test]
@@ -711,9 +785,9 @@ pub(crate) mod tests {
     #[test]
     fn fitting() {
         // 96 to the inch, and kept within the room, its shape kept.
-        assert_eq!(fit((96, 48), 468.0, 600.0), (72.0, 36.0));
-        assert_eq!(fit((1248, 624), 468.0, 600.0), (468.0, 234.0));
-        assert_eq!(fit((100, 2000), 468.0, 600.0), (30.0, 600.0));
+        assert_eq!(fit((96, 48).into(), 468.0, 600.0), (72.0, 36.0));
+        assert_eq!(fit((1248, 624).into(), 468.0, 600.0), (468.0, 234.0));
+        assert_eq!(fit((100, 2000).into(), 468.0, 600.0), (30.0, 600.0));
     }
 
     /// `hold` keeps pictures in `holding()`, which is the account's cache unless
@@ -728,23 +802,21 @@ pub(crate) mod tests {
     }
 
     fn own_cache_with(test: &str, configure: impl FnOnce(&mut std::process::Command, &Path)) -> Option<tempfile::TempDir> {
-        const CHILD: &str = "OLO_TEST_OWN_CACHE";
-        if std::env::var(CHILD).as_deref() == Ok(test) {
+        let invocation = test_invocation::Invocation { marker: "OLO_TEST_OWN_CACHE", test, args: &["--exact", test, "--test-threads=1"] };
+        if invocation.is_child() {
             return None;
         }
         let dir = crate::test_dir::new("se-cache-");
         let mut command = std::process::Command::new(std::env::current_exe().unwrap());
-        command
-            .args(["--exact", test, "--test-threads=1"])
-            .env_clear()
-            .env("PATH", "/usr/bin:/bin")
-            .env("HOME", dir.path())
-            .env("XDG_CACHE_HOME", dir.path().join("cache"))
-            .env("TMPDIR", dir.path())
-            .env(CHILD, test);
+        command.env_clear().env("PATH", "/usr/bin:/bin").env("HOME", dir.path()).env("XDG_CACHE_HOME", dir.path().join("cache")).env("TMPDIR", dir.path());
+        command.env("XDG_RUNTIME_DIR", dir.path()).env("OLO_DATA", concat!(env!("CARGO_MANIFEST_DIR"), "/../../data"));
+        if let Some(language) = std::env::var_os("OLO_LANGUAGE") {
+            command.env("OLO_LANGUAGE", language);
+        }
         configure(&mut command, dir.path());
-        let (ran, log, _) = finish_child(command, test);
-        assert!(ran.success() && log.contains("1 passed"), "{test} in its own cache: {log}");
+        invocation.prepare(&mut command);
+        let (ran, log, errors) = finish_child(command, test);
+        assert!(ran.success() && log.contains("1 passed"), "{test} in its own cache: {log}\n{errors}");
         Some(dir)
     }
 
@@ -1016,7 +1088,7 @@ pub(crate) mod tests {
         std::fs::read_dir(dir.path().join("cache/olo/styled-edit/pictures")).map_or(0, |d| d.count())
     }
 
-    /// How many times a picture has been decoded (`decode_sized`).
+    /// How many times the workers decoded a picture for display.
     pub(crate) static DECODED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
     /// The same picture pasted twice at once (two windows, or a paste
@@ -1079,10 +1151,6 @@ pub(crate) mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    #[test]
-    fn folders_beside_documents() {
-        assert_eq!(folder_for(Path::new("/x/Report.txt")), Path::new("/x/Report pictures"));
-    }
 }
 
 #[cfg(test)]

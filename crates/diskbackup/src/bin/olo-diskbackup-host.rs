@@ -31,6 +31,7 @@ use olo_diskbackup::{
     exclude::Excludes,
     host::{self, Ask, ProbeStatus, RestoreEntry, RestoreProgress, VERSION, View, Where},
     keep, oauth, prune,
+    restore::{Destination, FolderId, RestoreMode},
 };
 use olo_protocol::diskbackup::{Check, Doing, Keep, Last, Priority, Settings, SnapshotInfo, Stage, State, Target, Tidied, Unfinished};
 use serde::{Deserialize, Serialize};
@@ -1381,7 +1382,15 @@ fn list_dir(shared: &Shared, limits: &Limits, snapshot_hex: &str, path: &str) ->
     read_entries(&|id| repo.tree(id).map(|t| t.nodes), &|p| olo_diskbackup::restore::find(&repo, &snap.tree, p))
 }
 
-fn start_restore(shared: Arc<Shared>, limits: Arc<Limits>, snapshot_hex: String, pairs: Vec<(String, String)>) -> Result<Value, String> {
+fn start_restore(
+    shared: Arc<Shared>,
+    limits: Arc<Limits>,
+    mode: RestoreMode,
+    snapshot_hex: String,
+    pairs: Vec<(String, String)>,
+    replace: Vec<String>,
+    destination: Destination,
+) -> Result<Value, String> {
     if pairs.is_empty() {
         return Err("nothing selected to restore".into());
     }
@@ -1401,7 +1410,14 @@ fn start_restore(shared: Arc<Shared>, limits: Arc<Limits>, snapshot_hex: String,
     shared.notify_watchers();
 
     let home = host::home_dir();
-    let resolved: Vec<(PathBuf, PathBuf)> = pairs.into_iter().map(|(from, to)| (host::expand(&from, &home), host::expand(&to, &home))).collect();
+    let replace: std::collections::HashSet<_> = replace.into_iter().collect();
+    let mut resolved: Vec<_> = pairs
+        .into_iter()
+        .map(|(from, to)| {
+            let how = if replace.contains(&to) { RestoreMode::Replace } else { mode };
+            (host::expand(&from, &home), host::expand(&to, &home), how)
+        })
+        .collect();
 
     let _ = std::thread::Builder::new().name("restore".into()).spawn(move || {
         let progress = Progress::default();
@@ -1437,8 +1453,9 @@ fn start_restore(shared: Arc<Shared>, limits: Arc<Limits>, snapshot_hex: String,
                 repo.write().map_err(|_| "stopped".to_string())?.refresh().map_err(|e| e.to_string())?;
                 let r = repo.read().map_err(|_| "stopped".to_string())?;
                 let (_, snap) = r.snapshots().map_err(|e| e.to_string())?.into_iter().find(|(id, _)| *id == snap_id).ok_or_else(|| "snapshot not found".to_string())?;
-                for (from, to) in &resolved {
-                    olo_diskbackup::restore(&r, &snap.tree, from, to, &cancel, &progress).map_err(|e| match e {
+                for (from, to, how) in &mut resolved {
+                    let result = how.restore_at(&r, &snap.tree, (from, to), destination, &cancel, &progress);
+                    result.map_err(|e| match e {
                         olo_diskbackup::Error::Cancelled => "Stopped: what was restored so far is there.".to_string(),
                         other => format!("Couldn’t restore: {other}."),
                     })?;
@@ -1447,8 +1464,8 @@ fn start_restore(shared: Arc<Shared>, limits: Arc<Limits>, snapshot_hex: String,
                 let n = progress.files.load(Relaxed);
                 let files = if n == 1 { "1 file".to_owned() } else { format!("{n} files") };
                 let place = match resolved.as_slice() {
-                    [(_, to)] => format!("as {}", to.display()),
-                    _ => format!("into {}", resolved.first().and_then(|(_, t)| t.parent()).map(|p| p.display().to_string()).unwrap_or_default()),
+                    [(_, to, _)] => format!("as {}", to.display()),
+                    _ => format!("into {}", resolved.first().and_then(|(_, t, _)| t.parent()).map(|p| p.display().to_string()).unwrap_or_default()),
                 };
                 let summary = format!("Restored {files} ({}), {place}.", olo_protocol::diskbackup::words::size(progress.bytes.load(Relaxed)));
                 Ok(summary.replace(&home.display().to_string(), "~"))
@@ -1686,12 +1703,29 @@ fn handle_ask(ask: Ask, shared: &Arc<Shared>, tx: &mpsc::Sender<Event>, limits: 
             Ok(json!({ "key_hex": key.to_hex() }))
         }
         Ask::ListDir { snapshot, path } => list_dir(shared, limits, &snapshot, &path),
-        Ask::CheckExists { paths } => {
+        Ask::CheckExists { paths, check_parent } => {
             let home = host::home_dir();
-            let existing: Vec<String> = paths.into_iter().filter(|p| host::expand(p, &home).symlink_metadata().is_ok()).collect();
-            Ok(json!({ "existing": existing }))
+            let mut result = json!({});
+            if check_parent && let Some(path) = paths.first() {
+                let parent = FolderId::parent_of(&host::expand(path, &home)).map_err(|e| format!("{path}: {e}"))?;
+                result["parent"] = json!(parent);
+            }
+            let mut existing = Vec::new();
+            for path in paths {
+                match host::expand(&path, &home).symlink_metadata() {
+                    Ok(_) => existing.push(path),
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                    Err(error) => return Err(format!("{path}: {error}")),
+                }
+            }
+            result["existing"] = json!(existing);
+            Ok(result)
         }
-        Ask::Restore { snapshot, pairs } => start_restore(shared.clone(), limits.clone(), snapshot, pairs),
+        Ask::Restore { snapshot, pairs, parent } => start_restore(shared.clone(), limits.clone(), RestoreMode::Replace, snapshot, pairs, Vec::new(), Destination { here: false, parent }),
+        Ask::RestoreBeside { snapshot, pairs, parent } => start_restore(shared.clone(), limits.clone(), RestoreMode::KeepBoth, snapshot, pairs, Vec::new(), Destination { here: false, parent }),
+        Ask::RestoreChecked { snapshot, pairs, replace, restore_here, parent } => {
+            start_restore(shared.clone(), limits.clone(), RestoreMode::New, snapshot, pairs, replace, Destination { here: restore_here, parent })
+        }
         Ask::StopRestore => {
             if let Ok(slot) = shared.restore_cancel.lock()
                 && let Some(c) = slot.as_ref()
@@ -1834,6 +1868,52 @@ fn keep_only_self() {
             }
         }
     }
+}
+
+#[cfg(test)]
+#[path = "../../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
+#[test]
+fn check_exists_distinguishes_missing_destinations_from_failed_lookups() {
+    let dir = test_dir::new("host-check-");
+    let path = |name: &str| dir.path().join(name).display().to_string();
+    let file = path("file");
+    fs::write(&file, b"already here").unwrap();
+    let link = path("dangling");
+    std::os::unix::fs::symlink("absent", &link).unwrap();
+
+    // Use the host's JSON handler on a private socket pair. There is
+    // no daemon, repository, transfer or restore worker.
+    let check = |request: Value| {
+        let (mut peer, host) = UnixStream::pair().unwrap();
+        for socket in [&peer, &host] {
+            socket.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+            socket.set_write_timeout(Some(Duration::from_secs(2))).unwrap();
+        }
+        let limits = Arc::new(Limits::new(None));
+        let shared = Shared::new(Settings::default(), State::default(), BTreeMap::new(), Vec::new(), limits.up.clone(), Arc::new(AtomicBool::new(false)));
+        let (tx, _) = mpsc::channel();
+        writeln!(peer, "{request}").unwrap();
+        handle_conn(host, shared, tx, limits);
+        serde_json::from_reader::<_, Value>(peer.take(16384)).unwrap()
+    };
+    assert!(check(json!({"do":"check_exists"}))["error"].is_string());
+    assert_eq!(check(json!({"do":"check_exists","paths":[path("missing")]})), json!({"existing":[]}));
+    assert_eq!(check(json!({"do":"check_exists","paths":[file,path("missing"),link]})), json!({"existing":[file,link]}));
+    {
+        use std::os::unix::fs::MetadataExt;
+        let md = std::fs::metadata(std::path::Path::new(&file).parent().unwrap()).unwrap();
+        let reply = check(json!({"do":"check_exists","paths":[file],"check_parent":true}));
+        assert_eq!(reply["parent"], json!({"device":md.dev(),"inode":md.ino()}));
+        assert_eq!(reply["existing"], json!([file]));
+    }
+    // A file in place of a parent directory produces ENOTDIR even
+    // when the test runs with elevated filesystem permissions.
+    let blocked = path("file/child");
+    let reply = check(json!({"do":"check_exists","paths":[file,blocked]}));
+    assert!(reply["error"].as_str().is_some_and(|why| why.contains(&blocked)) && reply.get("existing").is_none(), "incomplete destination check: {reply}");
+    assert_eq!(fs::read(file).unwrap(), b"already here");
 }
 
 #[cfg(test)]

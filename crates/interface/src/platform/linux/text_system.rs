@@ -241,6 +241,14 @@ fn fixed_width(font: &FontRef<'_>, location: &Location) -> bool {
     true
 }
 
+/// The file a face is in, and its place there.
+fn face_file(face: &fontdb::FaceInfo) -> Option<(&std::path::Path, u32)> {
+    match &face.source {
+        fontdb::Source::File(path) | fontdb::Source::SharedFile(path, _) => Some((path.as_path(), face.index)),
+        fontdb::Source::Binary(_) => None,
+    }
+}
+
 fn regular_key((i, face): &(usize, &fontdb::FaceInfo)) -> (usize, bool, u16) {
     (*i, face.style != fontdb::Style::Normal, face.weight.0.abs_diff(400))
 }
@@ -381,10 +389,16 @@ impl PlatformTextSystem for OloTextSystem {
 
     fn monospaced_font_styles(&self, family: &str) -> Result<crate::FontFamilyStyles> {
         self.preload_system_fonts();
-        let databases: Vec<_> = {
+        let read = || -> Vec<_> {
             let state = self.0.read();
             std::iter::once(state.own.clone()).chain(state.system.iter().cloned()).collect()
         };
+        let mut databases = read();
+        if !databases.iter().any(|db| db.faces().any(|face| face.families.iter().any(|(name, _)| name == family))) {
+            // It may have been installed since the system's fonts were read.
+            FontAccess(self.0.write()).add_new_system_faces();
+            databases = read();
+        }
         // A saved setting can name a family the picker would reject.
         // Inspect only that family, in the same order as find_style.
         let faces: Vec<_> = databases.iter().enumerate().flat_map(|(i, db)| db.faces().filter(|face| face.families.iter().any(|(name, _)| name == family)).map(move |face| (i, face))).collect();
@@ -667,6 +681,31 @@ impl FontAccess<'_> {
         }
     }
 
+    /// Reads the system's fonts again and adds the faces installed since.
+    /// Those already known keep their IDs, which `source_ids` goes by: a
+    /// new database would give the same IDs to other faces.
+    fn add_new_system_faces(&mut self) {
+        let found = RwLockWriteGuard::unlocked(&mut self.0, || {
+            let mut db = fontdb::Database::new();
+            db.load_system_fonts();
+            db
+        });
+        let mut system = self.system.clone().unwrap_or_default();
+        let known: FxHashSet<_> = system.faces().filter_map(face_file).collect();
+        let new: Vec<_> = found.faces().filter(|face| face_file(face).is_some_and(|file| !known.contains(&file))).cloned().collect();
+        if new.is_empty() {
+            return;
+        }
+        let db = Arc::make_mut(&mut system);
+        for face in new {
+            db.push_face_info(face);
+        }
+        self.system = Some(system);
+        // What was looked for and not found may be there now.
+        self.font_ids.clear();
+        self.last_resort.retain(|_, found| found.is_some());
+    }
+
     /// The best face of the first of `names` there is, Olo's own first.
     fn find(&mut self, names: &[&str], weight: f32, italic: bool) -> Option<usize> {
         for name in names {
@@ -834,6 +873,8 @@ impl FontAccess<'_> {
 
     /// (`keep`: its words are kept for the next line that has them.)
     fn layout_line(&mut self, text: &str, font_size: Pixels, font_runs: &[FontRun], keep: bool) -> LineLayout {
+        let directions = crate::BidiLayout::resolve(text);
+        let mut starts = Vec::new();
         let mut runs: Vec<ShapedRun> = Vec::new();
         let mut x = 0.0f32;
         let (mut ascent, mut descent) = (0.0f32, 0.0f32);
@@ -858,16 +899,18 @@ impl FontAccess<'_> {
                 };
                 let len = ch.len_utf8();
                 match pieces.last_mut() {
-                    Some(last) if last.2 == face => last.1 = i + len,
+                    Some(last) if last.2 == face && directions.as_ref().is_none_or(|d| d.levels[last.0] == d.levels[i]) => last.1 = i + len,
                     _ => pieces.push((i, i + len, face)),
                 }
             }
             for (from, to, face) in pieces {
-                x = self.shape(text, from, to, face, size, x, &mut runs, keep);
+                let bidi = directions.as_ref().map(|d| (d.levels[from].is_rtl(), &mut starts));
+                x = self.shape(text, from, to, face, size, x, &mut runs, keep, bidi);
             }
             start = end;
         }
-        LineLayout { font_size, width: px(x), ascent: px(ascent), descent: px(descent), runs, len: text.len(), painted: Default::default() }
+        let bidi = directions.map(|info| crate::BidiLayout::new(info, starts, px(x), &mut runs));
+        LineLayout { font_size, width: px(x), ascent: px(ascent), descent: px(descent), runs, bidi, len: text.len(), painted: Default::default() }
     }
 
     /// Shapes `text[from..to]` in `face` from `x`; returns where it ends.
@@ -876,7 +919,7 @@ impl FontAccess<'_> {
     /// such text), the rest as a whole. A word not to be kept (`keep`)
     /// is shaped each time.
     #[allow(clippy::too_many_arguments)]
-    fn shape(&mut self, text: &str, from: usize, to: usize, face: FontId, font_size: Pixels, mut x: f32, runs: &mut Vec<ShapedRun>, keep: bool) -> f32 {
+    fn shape(&mut self, text: &str, from: usize, to: usize, face: FontId, font_size: Pixels, mut x: f32, runs: &mut Vec<ShapedRun>, keep: bool, bidi: Option<(bool, &mut Vec<(usize, Pixels)>)>) -> f32 {
         let instance = &self.instances[face.0];
         let source = &self.sources[instance.source];
         let scale = font_size.0 / instance.units_per_em;
@@ -889,7 +932,19 @@ impl FontAccess<'_> {
             }
         };
         let part = &text[from..to];
-        if part.is_ascii() && !is_emoji {
+        if let Some((rtl, starts)) = bidi {
+            let direction = if rtl { harfrust::Direction::RightToLeft } else { harfrust::Direction::LeftToRight };
+            let mut glyphs = self.shape_units(part, face, Some(direction));
+            // Keep the shaped marks with their base. Wrapping and style
+            // changes still visit clusters in source order.
+            if rtl {
+                glyphs.sort_by_key(|g| g.cluster);
+            }
+            for cluster in glyphs.chunk_by(|a, b| a.cluster == b.cluster) {
+                starts.push((from + cluster[0].cluster as usize, px(x)));
+                place(&mut x, from, cluster);
+            }
+        } else if part.is_ascii() && !is_emoji {
             let bytes = part.as_bytes();
             let mut i = 0;
             while i < bytes.len() {
@@ -910,7 +965,7 @@ impl FontAccess<'_> {
                 match self.words.get(&key) {
                     Some((w, glyphs)) if &**w == word => place(&mut x, from + start, glyphs),
                     _ => {
-                        let glyphs = self.shape_units(word, face);
+                        let glyphs = self.shape_units(word, face, None);
                         place(&mut x, from + start, &glyphs);
                         if !keep {
                             continue;
@@ -923,7 +978,7 @@ impl FontAccess<'_> {
                 }
             }
         } else {
-            let glyphs = self.shape_units(part, face);
+            let glyphs = self.shape_units(part, face, None);
             place(&mut x, from, &glyphs);
         }
         match runs.last_mut() {
@@ -936,9 +991,12 @@ impl FontAccess<'_> {
     /// `text` shaped in `face` (harfrust, with the face's plan for its
     /// direction, script and language), in the face's units, each glyph's
     /// cluster from `text`'s start.
-    fn shape_units(&mut self, text: &str, face: FontId) -> Vec<WordGlyph> {
+    fn shape_units(&mut self, text: &str, face: FontId, direction: Option<harfrust::Direction>) -> Vec<WordGlyph> {
         let mut buffer = self.buffer.take().unwrap_or_default();
         buffer.push_str(text);
+        if let Some(direction) = direction {
+            buffer.set_direction(direction);
+        }
         buffer.guess_segment_properties();
         let key = (face.0, buffer.direction(), buffer.script(), buffer.language());
         let cached = self.plans.get(&key).cloned();
@@ -1129,9 +1187,7 @@ fn lcd_filter(samples: &[u8], width: usize, height: usize, layout: SubpixelLayou
 /// smoother text, without turning it bold. `OLO_TEXT_DARKEN` sets the
 /// amount at 12 points (0: none).
 fn darkening(points: f32) -> f32 {
-    static AT_12: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
-    let at_12 = *AT_12.get_or_init(|| std::env::var("OLO_TEXT_DARKEN").ok().and_then(|v| v.parse().ok()).unwrap_or(0.1));
-    at_12 * ((24.0 - points) / 12.0).clamp(0.0, 1.0)
+    olo_xdg::text_darkening(points)
 }
 
 /// A colour glyph (an emoji), unhinted, cropped to what it paints.

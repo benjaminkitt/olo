@@ -753,6 +753,9 @@ impl Doc {
         // Typing over a selection starts a step that what's typed next
         // joins, so one undo brings the selection back.
         let kind = match (removed.is_empty(), inserted.chars().count()) {
+            // A named edit such as Paste is a separate undo step even
+            // when it inserts one letter between two typed letters.
+            _ if self.naming.is_some() => EditKind::Other,
             (_, 1) if !inserted.contains(char::is_whitespace) => EditKind::Typing,
             (false, 0) if removed.len() <= 4 => EditKind::Deleting,
             _ => EditKind::Other,
@@ -784,8 +787,6 @@ impl Doc {
     /// the pending typing style, the style of what it replaces, or the
     /// style of the character before it.
     fn splice(&mut self, removed: Range<usize>, inserted: &str) {
-        // (Where its lines were, before they move.)
-        self.note_edit(&removed, inserted);
         let p = removed.start;
         let added = match &self.clip {
             Some((text, runs)) if text == inserted => runs.clone(),
@@ -802,6 +803,12 @@ impl Doc {
                 vec![Run { len: inserted.len(), style }]
             }
         };
+        self.splice_runs(removed, inserted, added);
+    }
+
+    fn splice_runs(&mut self, removed: Range<usize>, inserted: &str, added: Vec<Run>) {
+        self.note_edit(&removed, inserted);
+        let p = removed.start;
         let start = split_at(&mut self.runs, removed.start);
         let end = split_at(&mut self.runs, removed.end);
         self.runs.splice(start..end, added);
@@ -1072,20 +1079,46 @@ impl Doc {
     /// Put picture `pic` in place of bytes `range`: its character in the
     /// style around it, as one step to undo.
     pub fn insert_picture(&mut self, range: Range<usize>, pic: Picture, selection: Range<usize>) -> Change {
-        let mut style = self.style_at(range.start);
-        style.picture = Some(pic);
-        style.link = None;
-        let ch = PICTURE.to_string();
-        self.push_undo(range.clone(), ch.len(), selection, "Insert Picture", range.clone());
+        self.replace_selection(range, Some(pic), selection)
+    }
+
+    pub fn clear_selection(&mut self, selection: Range<usize>) -> Change {
+        self.replace_selection(selection.clone(), None, selection)
+    }
+
+    /// As in the editor, replacing a selection empties cells without
+    /// joining them. Keep each separator's formatting and link too.
+    fn replace_selection(&mut self, range: Range<usize>, picture: Option<Picture>, selection: Range<usize>) -> Change {
+        let mut text = String::new();
+        let mut runs = Vec::new();
+        let step = if let Some(pic) = picture {
+            let mut style = self.style_at(range.start);
+            style.picture = Some(pic);
+            style.link = None;
+            text.push(PICTURE);
+            runs.push(Run { len: PICTURE.len_utf8(), style });
+            "Insert Picture"
+        } else {
+            "Delete"
+        };
+        if self.paras[self.paras_in(range.clone())].iter().any(|para| para.row.is_some()) {
+            for (i, separator) in self.text[range.clone()].match_indices(['\t', '\n']) {
+                let mut style = self.style_at(range.start + i + 1);
+                style.picture = None;
+                text.push_str(separator);
+                runs.push(Run { len: 1, style });
+            }
+        }
+        if text == self.text[range.clone()] && !text.contains(PICTURE) {
+            return Change { removed: range.start..range.start, inserted: 0 };
+        }
+        self.push_undo(range.clone(), text.len(), selection, step, range.clone());
         self.last_edit = None;
-        let clip = self.clip.take();
-        self.typing = Some((range.start, style));
-        self.splice(range.clone(), &ch);
         self.typing = None;
-        self.clip = clip;
+        self.splice_runs(range.clone(), &text, runs);
         self.redo.clear();
         self.generation += 1;
-        Change { removed: range, inserted: ch.len() }
+        Change { removed: range, inserted: text.len() }
     }
 
     /// The pictures in bytes `range` (a paragraph): each one's character's
@@ -1287,13 +1320,21 @@ struct Formatting {
 
 fn formatting(file: &File) -> io::Result<Formatting> {
     use attributes::get;
+    // A malformed page or wrap setting shouldn't hide the document's
+    // styles. Keep reporting failures to read the file itself.
+    fn optional<T>(setting: io::Result<Option<T>>) -> io::Result<Option<T>> {
+        match setting {
+            Err(e) if matches!(e.kind(), io::ErrorKind::InvalidData | io::ErrorKind::UnexpectedEof) && e.raw_os_error().is_none() => Ok(None),
+            other => other,
+        }
+    }
     let names = attributes::names(file)?;
     Ok(Formatting {
         runs: get(file, &names, ATTR_STYLES)?,
         paras: get(file, &names, ATTR_PARAS)?,
         align: get(file, &names, ATTR_ALIGN)?.unwrap_or_default(),
-        wrap: get(file, &names, ATTR_WRAP)?,
-        page: get(file, &names, ATTR_PAGE)?,
+        wrap: optional(get(file, &names, ATTR_WRAP))?,
+        page: optional(get(file, &names, ATTR_PAGE))?,
     })
 }
 
@@ -1602,11 +1643,13 @@ pub fn save_text(
     wrap: bool,
     page: Option<&Page>,
     calls: &dyn crate::entry::Calls,
+    sealed: &mut Option<(PathBuf, Identity)>,
 ) -> Result<Written, crate::entry::Refused> {
     let replacing = replacing(entry, known)?;
     let mode = entry.mode()?;
     let mut draft = entry.draft(if mode.is_some() { 0o600 } else { 0o666 })?;
     let (kept, identity) = write_draft(&mut draft, text.as_bytes(), wrap, page, mode)?;
+    *sealed = Some((draft.path(), identity));
     match replacing {
         None => entry.put_new(draft, calls),
         Some(there) => entry.replace(draft, &there, calls),
@@ -1618,7 +1661,7 @@ pub fn save_text(
 pub fn save(path: &Path, text: &str, wrap: bool, page: Option<&Page>) -> Result<Written, crate::entry::Refused> {
     let entry = crate::entry::Entry::open(path)?.unwrap();
     let known = Identity::at(path)?.map(|id| (id, entry.path()));
-    save_text(&entry, known.as_ref(), text, wrap, page, &crate::entry::System)
+    save_text(&entry, known.as_ref(), text, wrap, page, &crate::entry::System, &mut None)
 }
 
 /// Read a file's identity as it was read (`Loaded::identity`).
@@ -2259,6 +2302,18 @@ mod tests {
         assert_eq!(loaded.align, Align::Center);
         assert!(loaded.page.is_none() && loaded.wrap && !loaded.styles_unreadable);
         assert_eq!(loaded.runs.unwrap(), [Run { len: 1, style: bold() }]);
+        // Optional settings can be truncated independently of the styles.
+        attributes::set_raw(&file, ATTR_PAGE, b"{").unwrap();
+        attributes::set_raw(&file, ATTR_WRAP, b"false").unwrap();
+        let loaded = load(&path).unwrap();
+        assert!(!loaded.wrap && loaded.page.is_none() && !loaded.styles_unreadable);
+        assert_eq!(loaded.runs.unwrap(), [Run { len: 1, style: bold() }]);
+        attributes::set_raw(&file, ATTR_PAGE, &serde_json::to_vec(&Page::default()).unwrap()).unwrap();
+        attributes::set_raw(&file, ATTR_WRAP, b"broken").unwrap();
+        let loaded = load(&path).unwrap();
+        assert!(loaded.wrap && loaded.page.is_some() && !loaded.styles_unreadable);
+        assert_eq!(loaded.align, Align::Center);
+        assert!(!styles_seen(&path).unwrap().unreadable);
     }
 
     fn kinds(d: &Doc) -> Vec<Kind> {

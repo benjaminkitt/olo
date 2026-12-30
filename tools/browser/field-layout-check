@@ -2,6 +2,7 @@
 """Check the page under Passwords tips, menus and bars as a live tile changes scale."""
 
 import argparse
+from colorsys import rgb_to_hsv
 from contextlib import redirect_stdout
 from http.server import ThreadingHTTPServer
 from io import StringIO
@@ -66,6 +67,7 @@ class Site(layout["Site"]):
 
 class Catalog(StreamRequestHandler):
     def handle(self):
+        self.connection.settimeout(10)
         request = json.loads(self.rfile.readline(32768))
         assert request.get("url") == self.server.origin
         if request["type"] == "logins":
@@ -83,9 +85,12 @@ class Catalog(StreamRequestHandler):
 
 def document(desk, site, scale):
     def ready():
-        if not site.measured or not desk.ask(tree=True):
+        # The next request can clear the measurement while the kit
+        # returns its tree. Keep one reply for this comparison.
+        measured = getattr(site, "measured", None)
+        if not measured or not desk.ask(tree=True):
             return
-        width, height, ratio = site.measured
+        width, height, ratio = measured
         page = next((n for n in desk.nodes() if n["role"] == "Document"), None)
         if page and abs(page["width"] - width) < 2 and abs(page["height"] - height) < 2 and abs(ratio - scale) < .01:
             return page
@@ -93,7 +98,17 @@ def document(desk, site, scale):
     return until(ready)
 
 
-def inspect(desk, page, scale, prefix):
+def page_colour(actual, colour, mode):
+    if mode == "light":
+        return actual == colour
+    # Ladybird raises the contrast of the blue outline and Chromium
+    # retains its original blue. Both dim the resulting color at night.
+    # Look for the same hue and enough chroma to exclude the gray border.
+    hue = rgb_to_hsv(*actual)[0]
+    return max(actual) - min(actual) >= 36 and abs(hue - rgb_to_hsv(*colour)[0]) * 360 < 8
+
+
+def inspect(desk, page, scale, prefix, mode):
     window = desk.window()
     with redirect_stdout(StringIO()) as output:
         desk.ts["review"](desk.name)
@@ -117,7 +132,7 @@ def inspect(desk, page, scale, prefix):
         top = round((origin["y"] - border["y"] + 6 + page["y"] + 7) * scale)
         with Image.open(path) as image:
             strip = image.crop((left - 30, top - 4, left + 34, top + 5))
-            return any(rgb == (25, 81, 126) and count > 32 for count, rgb in strip.convert("RGB").getcolors(1024))
+            return any(count > 32 and page_colour(rgb, (25, 81, 126), mode) for count, rgb in strip.convert("RGB").getcolors(1024))
 
     until(focused)
     desk.type_ascii("a")
@@ -131,7 +146,7 @@ STATUSES = {
 }
 
 
-def submit(desk, vault, page, path):
+def submit(desk, vault, page, path, mode, scale):
     vault.checked = False
     for y, text in [(23, "day@example.org"), (63, secrets.token_hex(8))]:
         desk.point(page["x"] + 95, page["y"] + y)
@@ -151,10 +166,26 @@ def submit(desk, vault, page, path):
         with redirect_stdout(StringIO()):
             desk.still(path)
         # The title and the save prompt can arrive before the first picture.
-        # Count the blue border of the heading under the prompt.
+        # Find the five-point stripe at the heading's left edge. Both
+        # engines recolor borders on dark pages, and the desktop's
+        # own controls can use a similar blue. Check the shape as well.
+        window = desk.window()
+        x = window["content"]["x"] - window["frame"]["x"] + 6 + page["x"] + 26
+        left, centre, right = [round((x + dx) * scale) for dx in (-5, 0, 5)]
+        streak = 0
         with Image.open(path) as image:
-            colors = image.crop((0, 0, 160, 660)).convert("RGB").getcolors(160 * 660)
-            return any(rgb == (18, 85, 134) and n >= 30 for n, rgb in colors)
+            for y in range(round(page["y"] * scale), min(image.height, round(350 * scale))):
+                ink = image.getpixel((centre, y))[:3]
+                paper = image.getpixel((left, y))[:3]
+                if ink != paper and image.getpixel((right, y))[:3] == paper and (
+                        page_colour(ink, (18, 85, 134), mode) or
+                        (mode != "light" and ink[2] - ink[0] >= 20 and 195 < rgb_to_hsv(*ink)[0] * 360 < 220)):
+                    streak += 1
+                    if streak >= round(18 * scale):
+                        return True
+                else:
+                    streak = 0
+        return False
 
     until(painted)
 
@@ -176,8 +207,7 @@ def exercise(desk, site, language, args):
         vault.origin = f"http://localhost:{site.server_port}"
         url = vault.origin + "/form"
         look(desk, language, args.themes[0], args.scales[0])
-        desk.launch(url, env={"OLO_KEYCHAIN_SOCKET": str(socket)})
-        desk.wait_title("Orion Field Notes")
+        accounts["launch"](desk, args.engine, url, "Orion Field Notes", {"OLO_KEYCHAIN_SOCKET": str(socket)})
         for mode in args.themes:
             for scale in args.scales:
                 look(desk, language, mode, scale)
@@ -186,12 +216,13 @@ def exercise(desk, site, language, args):
                     layout["arrange"](desk, layout["TILES"][name])
                     prefix = args.destination / f"{language}-{mode}-{scale:g}-{name}"
                     print("Checking", prefix.name, flush=True)
-                    inspect(desk, document(desk, site, scale), scale, prefix)
+                    inspect(desk, document(desk, site, scale), scale, prefix, mode)
                     for status in args.bars:
                         vault.status = STATUSES[status]
                         desk.navigate(vault.origin + "/login")
                         desk.wait_title("Orion account")
-                        submit(desk, vault, document(desk, site, scale), Path(f"{prefix}-{status}.png"))
+                        submit(desk, vault, document(desk, site, scale), Path(f"{prefix}-{status}.png"), mode, scale)
+                    site.measured = None
                     desk.navigate(url)
                     desk.wait_title("Orion Field Notes")
                     document(desk, site, scale)
@@ -200,6 +231,7 @@ def exercise(desk, site, language, args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("destination", type=Path)
+    accounts["add_engine"](parser)
     parser.add_argument("--screen", default="2560x1600")
     parser.add_argument("--languages", nargs="+", default=["en"])
     parser.add_argument("--scales", type=float, nargs="+", choices=layout["SCALES"], default=[1, 2])

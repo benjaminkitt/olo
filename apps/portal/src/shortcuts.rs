@@ -645,8 +645,11 @@ pub struct Dialog {
 }
 
 fn body(app: &str) -> String {
-    let who = if app.is_empty() { "An app".to_owned() } else { format!("“{app}”") };
-    format!("{who} would like these keys to work whatever you're using:")
+    if app.is_empty() {
+        olo_kit::words::tr("An app wants these shortcuts to work even when you’re using another app.").to_owned()
+    } else {
+        olo_kit::tr!("“{}” wants these shortcuts to work even when you’re using another app.", app)
+    }
 }
 
 fn height(ask: &Ask) -> f32 {
@@ -680,8 +683,8 @@ impl View for Dialog {
             .map(|(w, free)| {
                 let keys = match (&w.keys, free) {
                     (Some(k), true) => k.parse::<Chord>().map(|c| c.label_in(&profile)).unwrap_or_default(),
-                    (Some(_), false) => "Keys in use".to_owned(),
-                    (None, _) => "No keys".to_owned(),
+                    (Some(_), false) => olo_kit::words::tr("Keys in use").to_owned(),
+                    (None, _) => olo_kit::words::tr("No keys").to_owned(),
                 };
                 let what = if w.description.is_empty() { w.id.clone() } else { w.description.clone() };
                 (what, keys, w.keys.is_some() && *free)
@@ -703,13 +706,13 @@ impl View for Dialog {
                     style::label(g, b.right(), mid, Align::Right, keys.clone(), style::PLAIN_SIZE, font.clone(), style::disabled_text(&p));
                 }
                 let row = Bounds { origin: point(b.left(), top), size: size(b.size.width, px(m::LABEL_ROW)) };
-                olo_kit::agent::record(g, olo_kit::agent::Node::label(format!("{what}: {keys}"), row));
+                olo_kit::agent::record(g, olo_kit::agent::Node::label(olo_kit::tr!("{}: {}", what, keys), row));
             }
         })
         .paint_key(look)
         .w_full()
         .h(px(n as f32 * m::LABEL_ROW));
-        let no = Button::new("Don't Allow").on_click(cx.listener(|d: &mut Dialog, _: &ClickEvent, cx| d.finish(false, cx)));
+        let no = Button::new("Don’t Allow").on_click(cx.listener(|d: &mut Dialog, _: &ClickEvent, cx| d.finish(false, cx)));
         // (Return allows: the default button. Escape doesn't.)
         let yes = Button::new("Allow").default(true).on_click(cx.listener(|d: &mut Dialog, _: &ClickEvent, cx| d.finish(true, cx)));
         div()
@@ -733,6 +736,23 @@ impl View for Dialog {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shortcut_permission_translates_the_request_and_keeps_the_apps_descriptions() {
+        crate::test_language::in_language("de", || {
+            let mut lint = olo_kit::lint::Lint::new();
+            let options = WindowOptions::alert("Keyboard Shortcuts", WIDTH, 300.);
+            let shown = lint.trees(&options, |_| Dialog {
+                answer: Answer::new(async_channel::bounded(1).0, false),
+                app: "Studio".into(),
+                rows: vec![(Wanted { id: "a".into(), description: "Open".into(), keys: Some("Ctrl+O".into()) }, false), (Wanted { id: "b".into(), description: "Save".into(), keys: None }, false)],
+            });
+            let names: Vec<_> = shown[0].1.iter().filter_map(|n| n.name.as_deref()).collect();
+            assert!(names.contains(&"Tastenkürzel erlauben?"), "{names:?}");
+            assert!(names.iter().any(|name| name.contains("Studio") && name.contains("möchte")), "{names:?}");
+            assert!(names.contains(&"Open: Bereits belegt") && names.contains(&"Save: Keine Tasten"), "{names:?}");
+        });
+    }
 
     #[test]
     fn triggers() {

@@ -231,6 +231,7 @@ impl super::Context {
     /// Olo: for tests of what has a window's surface: one of no window,
     /// which never has an image (`Frame::is_lost`). The context must have
     /// been made to present (`ContextDesc::presentation`).
+    #[cfg(feature = "test-support")]
     #[doc(hidden)]
     pub fn surface_of_no_window(&self) -> super::Surface {
         let device = self.device.swapchain.clone().unwrap();
@@ -293,6 +294,11 @@ impl super::Context {
     }
 
     pub fn reconfigure_surface(&self, surface: &mut super::Surface, config: crate::SurfaceConfig) {
+        // A renderer without a window has no surface to query. Its
+        // frames stay lost until it gets a surface from a real window.
+        if surface.raw == vk::SurfaceKHR::null() {
+            return;
+        }
         let khr_surface = self.instance.surface.as_ref().unwrap();
 
         // Olo: a surface whose window or compositor is gone answers with

@@ -181,6 +181,42 @@ fn wins() -> MutexGuard<'static, Wins> {
 
 static TERMINAL: OnceLock<Mutex<Terminal>> = OnceLock::new();
 
+/// A key held after releasing Command can still arrive with Control set.
+/// Keep the menu's presses out of the terminal until the keys come up.
+#[derive(Default)]
+struct MenuPresses(HashMap<MenuKey, String>);
+
+// A program's release belongs to the tab that received the press.
+// Keep the key even when no release was requested, so a repeat can
+// never start typing in a tab that has just taken focus.
+#[derive(Default)]
+pub(super) struct HeldKeys(Vec<(MenuKey, Option<Vec<u8>>)>);
+
+impl HeldKeys {
+    fn release(&mut self, key: &MenuKey, session: &crate::session::Session) -> bool {
+        let Some(index) = self.0.iter().position(|(k, _)| k == key) else { return false };
+        view::release(session, self.0.swap_remove(index).1)
+    }
+
+    pub(super) fn leave(&mut self, session: &crate::session::Session) {
+        for (_, release) in self.0.drain(..) {
+            view::release(session, release);
+        }
+    }
+}
+
+#[derive(PartialEq, Eq, Hash)]
+enum MenuKey {
+    Code(u32),
+    Name(String),
+}
+
+impl MenuKey {
+    fn of(cx: &WindowCx, key: &olo_kit::Keystroke) -> Self {
+        cx.physical_keycode().map(Self::Code).unwrap_or_else(|| Self::Name(view::Key::of(key).name.to_owned()))
+    }
+}
+
 /// Terminal, locked: every window's state and what's done with it. (Not
 /// while it's held already, and held for nothing that waits. A window
 /// opened as Terminal starts waits here until it's made.)
@@ -236,7 +272,7 @@ pub struct Later {
 pub struct Timer(Arc<AtomicBool>);
 
 impl Timer {
-    /// One that has nothing to do.
+    #[cfg(test)]
     pub fn none() -> Timer {
         Timer(Arc::new(AtomicBool::new(true)))
     }
@@ -1449,7 +1485,7 @@ impl Terminal {
             }
             // Auto Approve waiting on a question: its countdown, in the
             // pane's corner, with Stop.
-            if let Some(p) = tab.auto_approve.as_ref().and_then(|a| a.pending.as_ref()).filter(|p| !p.stopped) {
+            if let Some(p) = tab.auto_approve.as_ref().and_then(|a| a.pending.as_ref()) {
                 let left = p.due.saturating_duration_since(std::time::Instant::now()).as_secs_f32().ceil() as u32;
                 root = root.child(auto_approve_box(screen, shell, left));
             }
@@ -1458,7 +1494,7 @@ impl Terminal {
     }
 
     /// A key pressed in a terminal window.
-    fn key_down(&mut self, id: WindowId, e: &KeyDownEvent, w: &mut WindowCx) {
+    pub(super) fn key_down(&mut self, id: WindowId, e: &KeyDownEvent, w: &mut WindowCx) {
         let k = &e.keystroke;
         // The command key (⌘, with a Mac's keys: the right Ctrl, as
         // app_server sends it; with others, Ctrl itself).
@@ -1472,13 +1508,45 @@ impl Terminal {
         // shell as Ctrl+C, interrupting what ran there and copying
         // nothing (half a second after a double-click, with every core
         // busy building).
-        if command {
+        let pressed = MenuKey::of(w, k);
+        if !e.is_held {
+            w.window_state::<MenuPresses>().0.remove(&pressed);
+            if let Some(Win::Term(t)) = self.windows.get_mut(&id) {
+                let tab = t.tab_mut();
+                tab.keys.release(&pressed, &tab.session);
+            }
+        } else if !w.window_state::<MenuPresses>().0.contains_key(&pressed) && !matches!(self.windows.get(&id), Some(Win::Term(t)) if t.tab().keys.0.iter().any(|(key, _)| key == &pressed)) {
+            w.stop_propagation();
+            return;
+        }
+        let shortcut = if command {
             if let Some(menus) = self.menus(id) {
                 menu::menus_beginning(w, menus);
             }
-            if menu::shortcut_command(w, k).is_some() {
-                return;
+            match menu::terminal_shortcut(w, k) {
+                Some(menu::TerminalShortcut::Command(command)) => Some(command),
+                Some(menu::TerminalShortcut::DisabledPair) => {
+                    w.capture_press(e);
+                    return;
+                }
+                None => None,
             }
+        } else {
+            None
+        };
+        if e.is_held
+            && let Some(action) = w.window_state::<MenuPresses>().0.get(&pressed)
+        {
+            // Bigger Text can repeat until it reaches its limit. A repeat
+            // cannot turn into a different command or a shell keystroke.
+            if shortcut.as_ref() != Some(action) {
+                w.stop_propagation();
+            }
+            return;
+        }
+        if let Some(action) = shortcut {
+            w.window_state::<MenuPresses>().0.insert(pressed, action);
+            return;
         }
         let Some(Win::Term(t)) = self.windows.get_mut(&id) else { return };
         // Ctrl+Tab and Ctrl+Page Up/Down go through the tabs, as in other
@@ -1498,18 +1566,13 @@ impl Terminal {
             key.shift = false;
         }
         let tab = t.tab_mut();
-        // (Typing is something happening: Keep It Going's quiet starts again.)
-        if let Some(k) = tab.keep_going.as_mut() {
-            k.since = std::time::Instant::now();
+        let before = tab.session.input_serial();
+        let press = view::key(&tab.session, key, e.is_held);
+        if !e.is_held {
+            tab.keys.0.push((pressed, press.release));
         }
-        // (And a question Auto Approve waits on is the person's now.)
-        let waiting = tab.auto_approve.as_ref().and_then(|a| a.pending.as_ref()).is_some_and(|p| !p.stopped).then_some(tab.session.id);
-        if let Some(shell) = waiting {
-            self.auto_approve_stop(&mut Cx, shell);
-        }
-        let Some(Win::Term(t)) = self.windows.get_mut(&id) else { return };
-        let tab = t.tab_mut();
-        if view::key(&tab.session, key, true, e.is_held) {
+        if press.handled {
+            tab.typed_here(&mut Cx, id, before);
             tab.mouse.cancel_link_press();
             let hovered = tab.mouse.clear_hover();
             w.stop_propagation();
@@ -1522,10 +1585,15 @@ impl Terminal {
         }
     }
 
-    fn key_up(&mut self, id: WindowId, e: &KeyUpEvent, w: &mut WindowCx) {
-        let Some(Win::Term(t)) = self.windows.get(&id) else { return };
-        let key = view::Key::of(&e.keystroke);
-        if view::key(&t.tab().session, key, false, false) {
+    pub(super) fn key_up(&mut self, id: WindowId, e: &KeyUpEvent, w: &mut WindowCx) {
+        let pressed = MenuKey::of(w, &e.keystroke);
+        if w.window_state::<MenuPresses>().0.remove(&pressed).is_some() {
+            w.stop_propagation();
+            return;
+        }
+        let Some(Win::Term(t)) = self.windows.get_mut(&id) else { return };
+        let tab = t.tab_mut();
+        if tab.keys.release(&pressed, &tab.session) {
             w.stop_propagation();
         }
     }
@@ -1534,16 +1602,9 @@ impl Terminal {
     pub(crate) fn typed_text(&mut self, cx: &mut Cx, id: WindowId, text: &str) {
         let Some(Win::Term(t)) = self.windows.get_mut(&id) else { return };
         let tab = t.tab_mut();
-        if let Some(k) = tab.keep_going.as_mut() {
-            k.since = std::time::Instant::now();
-        }
-        let waiting = tab.auto_approve.as_ref().and_then(|a| a.pending.as_ref()).is_some_and(|p| !p.stopped).then_some(tab.session.id);
-        if let Some(shell) = waiting {
-            self.auto_approve_stop(cx, shell);
-        }
-        let Some(Win::Term(t)) = self.windows.get_mut(&id) else { return };
-        let tab = t.tab_mut();
+        let before = tab.session.input_serial();
         view::text(&tab.session, text);
+        tab.typed_here(cx, id, before);
         tab.mouse.cancel_link_press();
         if tab.mouse.clear_hover() {
             cx.redraw_screens(id);
@@ -1675,9 +1736,13 @@ impl Terminal {
     pub(crate) fn paste(&mut self, _: &mut Cx, id: WindowId) {
         olo_kit::clipboard::paste_item(move |item| {
             let Some(text) = item.and_then(|c| c.text()) else { return };
-            let t = terminal();
-            if let Some(Win::Term(w)) = t.windows.get(&id) {
-                view::paste(&w.tab().session, &text);
+            let mut t = terminal();
+            if let Some(Win::Term(w)) = t.windows.get_mut(&id) {
+                let tab = w.tab_mut();
+                let before = tab.session.input_serial();
+                view::paste(&tab.session, &text);
+                tab.typed_here(&mut Cx, id, before);
+                t.remember_soon(&mut Cx);
                 Cx.redraw_screens(id);
             }
         });
@@ -1930,7 +1995,7 @@ impl Terminal {
             .child(check("Case-sensitive", case, |s, v| s.case = v))
             .child(check("Whole words only", words, |s, v| s.words = v))
             .child(check("Wrap-around search", wrap, |s, v| s.wrap = v))
-            .child(check("Search backwards", back, |s, v| s.backwards = v));
+            .child(check("Search backward", back, |s, v| s.backwards = v));
         let row = widgets::button_row()
             .child(Button::new("Cancel").on_click(on(move |t, _: &olo_kit::ClickEvent, _| t.find_done(&mut Cx, id, false))))
             .child(Button::new("Find").default(true).enabled(ready).on_click(on(move |t, _: &olo_kit::ClickEvent, _| t.find_done(&mut Cx, id, true))));

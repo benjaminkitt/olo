@@ -36,7 +36,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
-use olo_protocol::voice::{Mode, NODE, Settings, gain};
+use olo_protocol::voice::{Mode, NODE, Noise, Settings, gain};
 use olo_sync::Mutex;
 use olo_voice::{FRAME, RATE, SpeechLevel, Voice};
 use pipewire as pw;
@@ -135,13 +135,13 @@ pub struct Stats {
     /// What it delays the sound by in all: the processing's, and what the
     /// source holds for the quantum it runs at.
     pub latency_samples: AtomicU32,
+    pub noise_unavailable: AtomicBool,
     /// The graph's quantum, as the source last ran (samples; 0 not yet).
     pub quantum: AtomicU32,
-    /// How loud a voice comes in from the microphone, before the boost
-    /// (`SpeechLevel`), with which microphone it was: [`speech`]'s packing
-    /// (0 until one was heard). One word, so a level is never read with
-    /// another microphone's name.
-    pub speech: AtomicU64,
+    /// Only the two control threads read or change the microphone name.
+    /// The sound callback stores the level alone, in dB before the boost.
+    microphone: Mutex<String>,
+    speech: AtomicU32,
     /// Something records and the speakers' monitor is not linked, its time
     /// to link over (`LINK_GRACE`): echo is not being cancelled, whatever
     /// the settings ask for.
@@ -149,23 +149,19 @@ pub struct Stats {
 }
 
 impl Stats {
+    fn listening_to(&self, microphone: &str) {
+        let mut name = self.microphone.lock().unwrap();
+        self.speech.store(f32::NAN.to_bits(), Relaxed);
+        microphone.clone_into(&mut name);
+    }
+
     /// The voice's level (dB of full scale) heard from `microphone`, if
     /// one was.
     pub fn speech_db(&self, microphone: &str) -> Option<f32> {
-        let packed = self.speech.load(Relaxed);
-        (packed != 0 && (packed >> 32) as u32 == tag(microphone)).then(|| f32::from_bits(packed as u32))
+        let name = self.microphone.lock().unwrap();
+        let db = f32::from_bits(self.speech.load(Relaxed));
+        (name.as_str() == microphone && db.is_finite()).then_some(db)
     }
-}
-
-/// A microphone's name, shortened to a word (FNV-1a; never 0) for
-/// [`Stats::speech`].
-fn tag(microphone: &str) -> u32 {
-    microphone.bytes().fold(0x811c_9dc5u32, |h, b| (h ^ b as u32).wrapping_mul(0x0100_0193)) | 1
-}
-
-/// `db` heard from the microphone tagged `tag`, as [`Stats::speech`] keeps it.
-fn speech(tag: u32, db: f32) -> u64 {
-    (tag as u64) << 32 | db.to_bits() as u64
 }
 
 pub enum Message {
@@ -188,6 +184,7 @@ impl Engine {
     pub fn start(config: Config, notify: impl Fn(Notice) + Send + 'static) -> Engine {
         let (tx, rx) = pw::channel::channel();
         let stats = Arc::new(Stats::default());
+        stats.listening_to(&config.microphone);
         let s = stats.clone();
         let thread = std::thread::Builder::new()
             .name("pipewire".into())
@@ -236,14 +233,28 @@ struct Processing {
     hold: usize,
     /// The microphone's boost, as a gain (1: none).
     gain: f32,
-    /// How loud a voice comes in from it ([`Stats::speech`]), and its tag.
+    /// How loud a voice comes in from it ([`Stats::speech`]).
     speech: SpeechLevel,
-    tag: u32,
 }
 
 impl Processing {
     fn new(config: &Config) -> Result<Processing, String> {
-        let voice = Voice::new(Processing::chain(config))?;
+        Self::load(config, Voice::new)
+    }
+
+    fn load(config: &Config, load: impl FnOnce(Settings) -> Result<Voice, String>) -> Result<Processing, String> {
+        let settings = Self::chain(config);
+        let voice = match load(settings) {
+            Ok(voice) => voice,
+            Err(e) if settings.noise != Noise::Off => {
+                // Never feed the new microphone through filters that
+                // still hold the last one's sound. Keep the requested
+                // model in the configuration for the next attempt.
+                tracing::warn!("voice: noise suppression unavailable: {e}");
+                Voice::new(Settings { noise: Noise::Off, ..settings })?
+            }
+            Err(e) => return Err(e),
+        };
         Ok(Processing {
             voice,
             mic: Vec::with_capacity(4096),
@@ -254,8 +265,15 @@ impl Processing {
             hold: 0,
             gain: gain(config.boost_db),
             speech: SpeechLevel::default(),
-            tag: tag(&config.microphone),
         })
+    }
+
+    fn report(&self, config: &Config, stats: &Stats) -> bool {
+        let latency = self.latency();
+        let unavailable = config.settings.noise != Noise::Off && self.voice.settings().noise == Noise::Off;
+        let old = stats.latency_samples.swap(latency, Relaxed);
+        let was = stats.noise_unavailable.swap(unavailable, Relaxed);
+        old != latency || was != unavailable
     }
 
     fn reset(&mut self) {
@@ -303,7 +321,7 @@ impl Processing {
         if whole > 0
             && let Some(db) = self.speech.speech_db()
         {
-            stats.speech.store(speech(self.tag, db), Relaxed);
+            stats.speech.store(db.to_bits(), Relaxed);
         }
     }
 
@@ -408,25 +426,25 @@ impl Processing {
 /// A chain is made, and the old one dropped, while the lock is not held: a
 /// noise model takes a moment to load and to free, and the realtime
 /// callbacks wait on the lock.
-fn reconfigure(processing: &Mutex<Processing>, stats: &Stats, was: &Config, config: &Config) {
+fn reconfigure(processing: &Mutex<Processing>, stats: &Stats, was: &Config, config: &Config, load: impl FnOnce(Settings) -> Result<Voice, String>, changed: impl FnOnce()) -> Result<(), String> {
     let (same_microphone, same_speakers) = (was.microphone == config.microphone, was.speakers == config.speakers);
     let serves = same_microphone && same_speakers && processing.lock().unwrap().voice.retune(Processing::chain(config));
-    let new = if serves { None } else { Processing::new(config).map_err(|e| tracing::warn!("voice: {e}")).ok() };
-    let old = {
+    let new = if serves { None } else { Some(Processing::load(config, load)?) };
+    let (old, report) = {
         let mut p = processing.lock().unwrap();
         let old = new.map(|new| p.replace(new, same_microphone, same_speakers));
-        // (No chain could be made for another microphone: the one there is
-        // emptied of what it had queued, and hears the new one afresh.)
-        if old.is_none() && !same_microphone {
-            p.reset();
-            p.speech = SpeechLevel::default();
-            p.tag = tag(&config.microphone);
-        }
         p.gain = gain(config.boost_db);
-        stats.latency_samples.store(p.latency(), Relaxed);
-        old
+        (old, p.report(config, stats))
     };
     drop(old);
+    // The old capture has stopped and the new one has not opened yet.
+    if !same_microphone {
+        stats.listening_to(&config.microphone);
+    }
+    if report {
+        changed();
+    }
+    Ok(())
 }
 
 /// The quantum the source forces on the graph while something records
@@ -699,7 +717,7 @@ fn run(config: Config, rx: pw::channel::Receiver<Message>, stats: Arc<Stats>, ch
         .register();
 
     let processing = Arc::new(Mutex::new(Processing::new(&config)?));
-    stats.latency_samples.store(processing.lock().unwrap().latency(), Relaxed);
+    processing.lock().unwrap().report(&config, &stats);
     let trigger: Trigger = Arc::new(std::sync::atomic::AtomicPtr::new(std::ptr::null_mut()));
 
     let source = pw::stream::StreamRc::new(
@@ -734,6 +752,7 @@ fn run(config: Config, rx: pw::channel::Receiver<Message>, stats: Arc<Stats>, ch
     let current = Rc::new(RefCell::new((config.clone(), first)));
     let changed = Rc::new(changed);
     let echo_changed = changed.clone();
+    let processing_changed = changed.clone();
     // Recording or not: the captures (and so the microphone) on only while
     // something records from the source.
     let recording = Rc::new({
@@ -872,7 +891,7 @@ fn run(config: Config, rx: pw::channel::Receiver<Message>, stats: Arc<Stats>, ch
             Message::Quit => exit.set(Some(Ok(()))),
             Message::Reconfigure(config) => {
                 let mut cur = current.borrow_mut();
-                if cur.0 == *config {
+                if cur.0 == *config && !stats.noise_unavailable.load(Relaxed) {
                     return;
                 }
                 // A capture whose route changed goes first: its node and its
@@ -883,7 +902,10 @@ fn run(config: Config, rx: pw::channel::Receiver<Message>, stats: Arc<Stats>, ch
                 // the chain does with the setting is `reconfigure`'s.
                 let (wanted, same_latency) = (routes(&config), cur.0.latency() == config.latency());
                 cur.1.retain(|c| same_latency && wanted.iter().any(|(target, monitor)| *target == c.target && *monitor == c.monitor));
-                reconfigure(&processing, &stats, &cur.0, &config);
+                if let Err(e) = reconfigure(&processing, &stats, &cur.0, &config, Voice::new, || processing_changed()) {
+                    exit.set(Some(Err(e)));
+                    return;
+                }
                 open_missing(&mut cur.1, &factory, &config, stats.active.load(Relaxed));
                 factory.changed.set(true);
                 // Named after the microphone it listens to now, and at the
@@ -938,7 +960,7 @@ fn run(config: Config, rx: pw::channel::Receiver<Message>, stats: Arc<Stats>, ch
 
 #[cfg(test)]
 mod tests {
-    use olo_protocol::voice::{Model, Noise};
+    use olo_protocol::voice::Model;
 
     use super::*;
 
@@ -979,7 +1001,7 @@ mod tests {
             };
             let heard: Vec<f32> = (0..6).map(|_| cycle(0.3)).collect();
             assert!(heard[5] > 0.2, "echo {echo}: the desk microphone's tone comes through: {heard:?}");
-            reconfigure(&p, &stats, &was, &now);
+            reconfigure(&p, &stats, &was, &now, Voice::new, || {}).unwrap();
             let after: Vec<f32> = (0..6).map(|_| cycle(0.0)).collect();
             assert!(after.iter().all(|peak| *peak < 1e-4), "echo {echo}: the headset is silent, and the desk microphone's tone was still given: {after:?}");
             assert_eq!(stats.dropouts.load(Relaxed), 0);
@@ -1012,7 +1034,7 @@ mod tests {
             given.extend(out);
         };
         (0..4).for_each(|_| cycle(&mut given));
-        reconfigure(&p, &stats, &was, &now);
+        reconfigure(&p, &stats, &was, &now, Voice::new, || {}).unwrap();
         (0..4).for_each(|_| cycle(&mut given));
         // What was held back at the start, then the ramp with nothing
         // missing and nothing put in.
@@ -1039,6 +1061,70 @@ mod tests {
         Config { microphone: "desk".into(), label: String::new(), speakers: None, settings, boost_db: 0.0 }
     }
 
+    /// When idle the service only publishes a new status on a notification.
+    #[test]
+    fn an_idle_mode_change_reports_the_new_delay() {
+        let was = passing_through(Mode::Calls);
+        let now = passing_through(Mode::Recording);
+        let p = Mutex::new(Processing::new(&was).unwrap());
+        let stats = Stats::default();
+        let mut reported = None;
+        reconfigure(&p, &stats, &was, &now, Voice::new, || reported = Some(stats.latency_samples.load(Relaxed))).unwrap();
+        assert_eq!(reported, Some((4 * FRAME) as u32));
+    }
+
+    #[test]
+    fn a_failed_model_change_cannot_replay_the_previous_microphone() {
+        let mut was = passing_through(Mode::Calls);
+        was.settings.noise = Noise::Moderate;
+        was.settings.model = Model::DeepFilterNet3;
+        let mut now = was.clone();
+        now.microphone = "headset".into();
+        now.settings.model = Model::LowDelay;
+        let (p, stats, mut phase) = (Mutex::new(Processing::new(&was).unwrap()), Stats::default(), 0);
+        let mut tone = || {
+            for _ in 0..11 {
+                tone_cycle(&p, &stats, &mut phase, FRAME);
+            }
+            tone_cycle(&p, &stats, &mut phase, FRAME)
+        };
+        assert!(tone() > 1e-4, "the desk microphone's tone should be audible");
+        let load = |settings| Voice::with_model(settings, b"unreadable model");
+        let warnings = RefCell::new(Vec::new());
+        let report = || warnings.borrow_mut().push(stats.noise_unavailable.load(Relaxed));
+        reconfigure(&p, &stats, &was, &now, load, report).unwrap();
+        for _ in 0..5 {
+            let mut samples = [0.0; FRAME];
+            let mut processing = p.lock().unwrap();
+            processing.hear(&[0.0; FRAME], &stats);
+            processing.give(&mut samples, &stats);
+            assert!(samples.iter().all(|s| s.abs() < 1e-4), "the headset was silent");
+        }
+        assert!(tone() > 1e-4, "the headset should work without noise suppression");
+        reconfigure(&p, &stats, &now, &now, load, report).unwrap();
+        assert_eq!(*warnings.borrow(), [true]);
+        reconfigure(&p, &stats, &now, &now, Voice::new, report).unwrap();
+        assert_eq!(*warnings.borrow(), [true, false]);
+        assert_eq!(stats.latency_samples.load(Relaxed), FRAME as u32);
+    }
+
+    #[test]
+    fn a_voice_level_belongs_only_to_the_microphone_that_heard_it() {
+        // These two device names had the same shortened tag. The service
+        // can ask about the next one before the engine has switched.
+        let mut desk = passing_through(Mode::Calls);
+        desk.microphone = "alsa_input.usb-Mic-d023daff".into();
+        let headset = "alsa_input.usb-Mic-5592847b";
+        let (p, stats, mut phase) = (Mutex::new(Processing::new(&desk).unwrap()), Stats::default(), 0);
+        stats.listening_to(&desk.microphone);
+        p.lock().unwrap().hear(&[0.0; FRAME], &stats);
+        for _ in 0..220 {
+            tone_cycle(&p, &stats, &mut phase, FRAME);
+        }
+        assert!(stats.speech_db(&desk.microphone).is_some());
+        assert_eq!(stats.speech_db(headset), None);
+    }
+
     /// A recording turned into a call (the mode, in Preferences) while it
     /// ran gave silence from then on. A recording's cycles of 2048 samples
     /// leave some short of a frame, and the source held nothing back for
@@ -1049,7 +1135,7 @@ mod tests {
         let (p, stats, mut phase) = (Mutex::new(Processing::new(&was).unwrap()), Stats::default(), 0);
         let before: Vec<f32> = (0..6).map(|_| tone_cycle(&p, &stats, &mut phase, 2048)).collect();
         assert!(before[5] > 0.2, "the recording sounds: {before:?}");
-        reconfigure(&p, &stats, &was, &now);
+        reconfigure(&p, &stats, &was, &now, Voice::new, || {}).unwrap();
         let after: Vec<f32> = (0..20).map(|_| tone_cycle(&p, &stats, &mut phase, FRAME)).collect();
         assert!(after.iter().all(|peak| *peak > 0.2), "the call sounds at every cycle: {after:?}");
         assert_eq!(stats.dropouts.load(Relaxed), 0);

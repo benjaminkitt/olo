@@ -4,7 +4,1049 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 (images are stored with Git LFS; run `git lfs pull` after cloning).
 `tools/journal_html.py` builds the whole of it as one page to share.
 
+## 2026-12-30
+
+### Viewer explains why a PDF cannot open
+
+*02:28*
+
+The error stands out against the dark background. The rest of the window stays in place.
+
+![Viewer explains why a PDF cannot open](2026-12-30/022832-viewer-explains-why-a-pdf-cannot-open.png)
+
+### An unreadable PDF in dark mode
+
+*02:28*
+
+Viewer used the same dim text for the error as it did for a disabled control.
+
+![An unreadable PDF in dark mode](2026-12-30/022832-an-unreadable-pdf-in-dark-mode.png)
+
+### Calendar measures from the title
+
+*02:28*
+
+The title starts under the date. Its last letters stay clear of the right edge, even on the second row.
+
+![Calendar measures from the title](2026-12-30/022831-calendar-measures-from-the-title.png)
+
+### A title crossing into a new week
+
+*02:28*
+
+The second part of an event starts at the edge of the grid. The old fit calculation gave its title too much room.
+
+![A title crossing into a new week](2026-12-30/022831-a-title-crossing-into-a-new-week.png)
+
+### A visible cursor after the last digit
+
+*02:28*
+
+DeskCalc leaves space for the cursor inside the right edge of the number field.
+
+![A visible cursor after the last digit](2026-12-30/022831-a-visible-cursor-after-the-last-digit.png)
+
+### Before the cursor fix in DeskCalc
+
+*02:28*
+
+The field has focus, but the cursor after 41 falls outside the clip.
+
+![Before the cursor fix in DeskCalc](2026-12-30/022831-before-the-cursor-fix-in-deskcalc.png)
+
+### Armada waits for the network
+
+*02:28*
+
+Helm shows which host is waiting and leaves the progress indicator off until it can connect.
+
+![Armada waits for the network](2026-12-30/022831-armada-waits-for-the-network.png)
+
+### Viewer shows the assigned editing shortcuts
+
+*02:28*
+
+The movie editor lists the current keyboard profile’s shortcuts beside Add Mark, Delete Mark, Export and Done Editing.
+
+![Viewer shows the assigned editing shortcuts](2026-12-30/022831-viewer-shows-the-assigned-editing-shortcuts.png)
+
+### Keyboard keeps the checkbox outline
+
+*02:28*
+
+The disabled option keeps a continuous border and its label stays dim.
+
+![Keyboard keeps the checkbox outline](2026-12-30/022831-keyboard-keeps-the-checkbox-outline.png)
+
+### A faint disabled checkbox in Keyboard
+
+*02:28*
+
+With the Mac profile selected, the disabled Hyper key option nearly loses its border.
+
+![A faint disabled checkbox in Keyboard](2026-12-30/022830-a-faint-disabled-checkbox-in-keyboard.png)
+
+### To-Do reopens Invoice
+
+*02:28*
+
+The upgrade restores the selected file, its draft and its notes. Print keeps its own notes.
+
+![To-Do reopens Invoice](2026-12-30/022830-to-do-reopens-invoice.png)
+
+### Before upgrading To-Do
+
+*02:28*
+
+Invoice is selected in Home. It shares a task ID with Print, but each task has its own file.
+
+![Before upgrading To-Do](2026-12-30/022830-before-upgrading-to-do.png)
+
+### Reading Log Viewer on white
+
+*01:47*
+
+The highlighted type names in these sample messages reach a contrast ratio of 4.86 to 1. Warnings and errors keep their own colors.
+
+![Reading Log Viewer on white](2026-12-30/014710-reading-log-viewer-on-white.png)
+
+### A Telegram save error
+
+*01:47*
+
+The notice stays opaque while the conversation scrolls behind it. The example shows a test chat in Night Light.
+
+![A Telegram save error](2026-12-30/014710-a-telegram-save-error.png)
+
+### Correcting a repository folder
+
+*01:47*
+
+Rex refused the folder because another repository already uses it. Preferences keeps the address, folder and setup command ready to edit.
+
+![Correcting a repository folder](2026-12-30/014710-correcting-a-repository-folder.png)
+
+### Checking two recording previews
+
+*01:47*
+
+These test recordings have distinct green and blue frames. If a file changes while its preview is waiting, Recordings drops the old result.
+
+![Checking two recording previews](2026-12-30/014710-checking-two-recording-previews.png)
+
+### Olo Doctor in German
+
+*01:47*
+
+In a narrow tile, the recommendation and its buttons fit the card. The example uses simulated system findings.
+
+![Olo Doctor in German](2026-12-30/014709-olo-doctor-in-german.png)
+
+### Sorting a numeric column
+
+*01:47*
+
+In this Kit example, the CPU heading stays above the right-aligned percentages. The arrow moves to the left of the heading.
+
+![Sorting a numeric column](2026-12-30/014709-sorting-a-numeric-column.png)
+
+### A recurring task in French
+
+*01:47*
+
+To-Do explains why the due date can’t precede the start of this imported series. The date and note stay in the window.
+
+![A recurring task in French](2026-12-30/014709-a-recurring-task-in-french.png)
+
+### To-Do in a horizontal third
+
+*01:47*
+
+A board without sections keeps both ways to start in reach. Add a section or start with To Do and Doing.
+
+![To-Do in a horizontal third](2026-12-30/014709-to-do-in-a-horizontal-third.png)
+
+### An existing recording has that name
+
+*00:41*
+
+Screenshot keeps the proposed name in the field. The warning gives the full name, including the extension.
+
+![An existing recording has that name](2026-12-30/004128-an-existing-recording-has-that-name.png)
+
+### When Find has no match
+
+*00:41*
+
+StyledEdit keeps the search text selected and uses a darker red for the message below the options.
+
+![When Find has no match](2026-12-30/004128-when-find-has-no-match.png)
+
+### An invalid archive name
+
+*00:41*
+
+Tracker shows the warning on the light panel as soon as the name contains a slash.
+
+![An invalid archive name](2026-12-30/004128-an-invalid-archive-name.png)
+
+### Upgrade Fedora in a horizontal third
+
+*00:41*
+
+The update notice names the installed release. The last check sits beside the Prepare button, with room below both.
+
+![Upgrade Fedora in a horizontal third](2026-12-30/004128-upgrade-fedora-in-a-horizontal-third.png)
+
+### A Snooze tip inside Deskbar
+
+*00:41*
+
+The German Snooze tip wraps below the clock button. The number and its unit stay on one line.
+
+![A Snooze tip inside Deskbar](2026-12-30/004128-a-snooze-tip-inside-deskbar.png)
+
+### About Mail in German
+
+*00:41*
+
+The standard About dialog uses the app’s language for the version and the button that opens About Olo Desktop.
+
+![About Mail in German](2026-12-30/004128-about-mail-in-german.png)
+
+### A missing name in the hosts table
+
+*00:41*
+
+Network explains in Japanese why it cannot save the address. The address stays in the field for correction.
+
+![A missing name in the hosts table](2026-12-30/004127-a-missing-name-in-the-hosts-table.png)
+
+### The same theme name in two places
+
+*00:41*
+
+The Dutch Themes panel shows Classic in both the selected row and the description heading.
+
+![The same theme name in two places](2026-12-30/004127-the-same-theme-name-in-two-places.png)
+
+### Mail accounts before the first setup
+
+*00:41*
+
+The IMAP panel keeps Add Account and Check Again on the same line in French.
+
+![Mail accounts before the first setup](2026-12-30/004127-mail-accounts-before-the-first-setup.png)
+
+### Display controls in French
+
+*00:41*
+
+The display choices, sensor settings and graphics details fit on one Preferences panel. Identify lines up with the controls above it.
+
+![Display controls in French](2026-12-30/004127-display-controls-in-french.png)
+
 ## 2026-12-29
+
+### When Kache cannot save a setting
+
+*23:34*
+
+Kache shows the save error below its folder settings, above Restart.
+
+![When Kache cannot save a setting](2026-12-29/233450-when-kache-cannot-save-a-setting.png)
+
+### Calendar needs another sign-in
+
+*23:34*
+
+The red sign-in message stands out against the light toolbar.
+
+![Calendar needs another sign-in](2026-12-29/233449-calendar-needs-another-sign-in.png)
+
+### Screenshot in Japanese
+
+*23:34*
+
+Format names the file type. The capture options and the buttons use the same language.
+
+![Screenshot in Japanese](2026-12-29/233449-screenshot-in-japanese.png)
+
+### Rescue in German
+
+*23:34*
+
+The desktop buttons wrap within their column. Restart no longer covers the process list.
+
+![Rescue in German](2026-12-29/233449-rescue-in-german.png)
+
+### Reply All and Forward in narrow Mail
+
+*23:34*
+
+The buttons moved into the overflow menu. Their labels stayed in Japanese.
+
+![Reply All and Forward in narrow Mail](2026-12-29/233449-reply-all-and-forward-in-narrow-mail.png)
+
+### After moving a task out of Home
+
+*23:34*
+
+Print and Call are both in Work. Pressing Delete in Home after the move left Print alone.
+
+![After moving a task out of Home](2026-12-29/233449-after-moving-a-task-out-of-home.png)
+
+### Rex limits in German
+
+*23:34*
+
+The confirmation uses German digit grouping for the current and proposed limits. Flags and paths stay as they are on the host.
+
+![Rex limits in German](2026-12-29/233449-rex-limits-in-german.png)
+
+### Renaming an Agent Screen in a short tile
+
+*23:34*
+
+The title becomes an editable field. Choosing Rename again keeps the draft.
+
+![Renaming an Agent Screen in a short tile](2026-12-29/233449-renaming-an-agent-screen-in-a-short-tile.png)
+
+### A date error in Passwords
+
+*23:34*
+
+Passwords explains the date format in German and keeps the field name “Expires On” as entered.
+
+![A date error in Passwords](2026-12-29/233448-a-date-error-in-passwords.png)
+
+### The status line follows the desktop language
+
+*23:34*
+
+StyledEdit shows the Markdown mode in German. The selected words in the document stay in English.
+
+![The status line follows the desktop language](2026-12-29/233448-the-status-line-follows-the-desktop-language.png)
+
+### An Armada address in Tracker
+
+*23:34*
+
+Tracker explains how to open the address in Armada. A refused Cut stays on the clipboard.
+
+![An Armada address in Tracker](2026-12-29/233448-an-armada-address-in-tracker.png)
+
+### When Doctor cannot start a repair
+
+*23:34*
+
+This narrow German window says Olo could not start the administrator request and offers another try.
+
+![When Doctor cannot start a repair](2026-12-29/233448-when-doctor-cannot-start-a-repair.png)
+
+### Line numbers stay put in Quick Look
+
+*23:34*
+
+Find jumps to Twin Falls on a long line. The line numbers stay on the left as the text scrolls sideways.
+
+![Line numbers stay put in Quick Look](2026-12-29/233448-line-numbers-stay-put-in-quick-look.png)
+
+### Canceling a move between Rex accounts
+
+*23:34*
+
+Rex keeps the window open while it removes the unfinished copy. The files on the original host are still there.
+
+![Canceling a move between Rex accounts](2026-12-29/233448-canceling-a-move-between-rex-accounts.png)
+
+### A pause between touchpad reports
+
+*23:34*
+
+Activity Monitor shows when touchpad input goes quiet. The pointer above it is still sending reports.
+
+![A pause between touchpad reports](2026-12-29/233447-a-pause-between-touchpad-reports.png)
+
+### Each notification keeps its app icon
+
+*23:34*
+
+DeskCalc, Calendar and Mail still have their own icons after more notifications arrive.
+
+![Each notification keeps its app icon](2026-12-29/233447-each-notification-keeps-its-app-icon.png)
+
+### Rex Transcript in a narrow window
+
+*20:29*
+
+Find and the Transcript and Terminal buttons move below the title so you can still see Working at a width of 380 points.
+
+![Rex Transcript in a narrow window](2026-12-29/202914-rex-transcript-in-a-narrow-window.png)
+
+### Choosing a slot for a window
+
+*20:29*
+
+The tiling guide marks where you can lock the window. Leaving Auto clears the lock badge from its tab.
+
+![Choosing a slot for a window](2026-12-29/202914-choosing-a-slot-for-a-window.png)
+
+### Restarting kache in French
+
+*20:29*
+
+The status line below the test list confirms in French that kache is running again.
+
+![Restarting kache in French](2026-12-29/202914-restarting-kache-in-french.png)
+
+### Home in the Disk Usage chart
+
+*20:29*
+
+The chart uses “Privat” where “Benutzerordner” would crowd the center. The window title and agent tree keep the full name.
+
+![Home in the Disk Usage chart](2026-12-29/202914-home-in-the-disk-usage-chart.png)
+
+### Noise suppression resumes
+
+*20:29*
+
+On the German Voice tab, the warning gives way to the processing delay when the model starts working again.
+
+![Noise suppression resumes](2026-12-29/202914-noise-suppression-resumes.png)
+
+### Voice after a microphone change
+
+*20:29*
+
+Sound warns that noise suppression is unavailable. The call continues on the new microphone with the old audio cleared.
+
+![Voice after a microphone change](2026-12-29/202914-voice-after-a-microphone-change.png)
+
+### When Doctor cannot save an ignored finding
+
+*20:29*
+
+Doctor leaves the installation button in place and reports the unreadable file beside Ignore. Trying again cannot start the installation by mistake.
+
+![When Doctor cannot save an ignored finding](2026-12-29/202913-when-doctor-cannot-save-an-ignored-finding.png)
+
+### An ignored recommendation in Doctor
+
+*20:29*
+
+The German recommendation stays legible on the dark panel. You can restore the finding or install the fan service.
+
+![An ignored recommendation in Doctor](2026-12-29/202913-an-ignored-recommendation-in-doctor.png)
+
+### Critical and Problem labels in Doctor
+
+*20:29*
+
+Doctor uses white text on red for a critical finding and dark text on amber for a problem. Both labels fit above the repair options.
+
+![Critical and Problem labels in Doctor](2026-12-29/202913-critical-and-problem-labels-in-doctor.png)
+
+### Keyboard focus in a Rex tab group
+
+*20:29*
+
+Rex highlights Term Project when the tab has keyboard focus. The highlight changes when the keyboard moves into its terminal.
+
+![Keyboard focus in a Rex tab group](2026-12-29/202913-the-active-terminal-tab-in-a-group.png)
+
+### Browser confirms folder uploads
+
+*19:45*
+
+Chromium shows the folder name, receiving site and number of files. Upload Folder sends read-only copies. Return and Escape cancel.
+
+![Browser confirms folder uploads](2026-12-29/194527-browser-confirms-folder-uploads.png)
+
+### Ports in a background Rex pane
+
+*19:01*
+
+The port link in the lower right stays readable while the pane above it has the keyboard. The demo shows port 3000.
+
+![Ports in a background Rex pane](2026-12-29/190105-ports-in-a-background-rex-pane.png)
+
+### Clearing a Log Viewer search
+
+*19:01*
+
+The Clear link beside Time stays readable against the AmigaOS panel when the pointer is over it.
+
+![Clearing a Log Viewer search](2026-12-29/190105-clearing-a-log-viewer-search.png)
+
+### How Pi signs in
+
+*19:01*
+
+In Brazilian Portuguese, Pi’s endpoint settings fit the narrow Providers tab. The disabled Sign In button returns when the window is wider.
+
+![How Pi signs in](2026-12-29/190105-how-pi-signs-in.png)
+
+### A long project name on Agent Screens
+
+*19:01*
+
+The one-line heading leaves room for the instructions. Its tip and the control tree give the full project name.
+
+![A long project name on Agent Screens](2026-12-29/190105-a-long-project-name-on-agent-screens.png)
+
+### New Screen in a short tile
+
+*19:01*
+
+Armada keeps the name field and New Screen button below the instructions in a 346 × 230 tile. The host update still fits under the menu.
+
+![New Screen in a short tile](2026-12-29/190105-new-screen-in-a-short-tile.png)
+
+### A match under Quick Look’s Find bar
+
+*18:32*
+
+Jumping to line 45 leaves the first row fully visible. A wider character set can also bring the last match into view.
+
+![A match under Quick Look’s Find bar](2026-12-29/183256-a-match-under-quick-look-s-find-bar.png)
+
+### Dark text on a custom list selection
+
+*18:32*
+
+Tracker stays legible on the pale blue band. The other rows and the saved colors stay the same.
+
+![Dark text on a custom list selection](2026-12-29/183256-dark-text-on-a-custom-list-selection.png)
+
+### A file preview without a date
+
+*18:32*
+
+The error and the blue search key use text colors for their backgrounds. The file size stands alone when the server supplies no timestamp.
+
+![A file preview without a date](2026-12-29/183256-a-file-preview-without-a-date.png)
+
+### Terminal answer markers on light paper
+
+*18:16*
+
+PLUM and LIME have visible dots. The sample also checks text marked as hidden and a dot printed in the same explicit foreground and background color.
+
+![Terminal answer markers on light paper](2026-12-29/181631-terminal-answer-markers-on-light-paper.png)
+
+### Screenshot’s preview at 1.5×
+
+*18:16*
+
+The frame lines up with the controls below. The dimensions use the status text color and sit level with Save as.
+
+![Screenshot’s preview at 1.5×](2026-12-29/181631-screenshot-s-preview-at-1-5.png)
+
+### Whole dots in an idle password field
+
+*17:59*
+
+The long value in Masked ends on the same dot as the 35-dot reference. Editing still scrolls through the entire value.
+
+![Whole dots in an idle password field](2026-12-29/175906-whole-dots-in-an-idle-password-field.png)
+
+### After a Rex service update
+
+*17:59*
+
+The saved limits are out of date. You can apply them again or use Put Back to remove the override.
+
+![After a Rex service update](2026-12-29/175906-after-a-rex-service-update.png)
+
+### Replacing a sign-in with a reset pending
+
+*17:59*
+
+The question identifies the account and names the request that Replace would discard.
+
+![Replacing a sign-in with a reset pending](2026-12-29/175906-replacing-a-sign-in-with-a-reset-pending.png)
+
+### An unanswered reset before account removal
+
+*17:59*
+
+Token Manager explains what happens to the request. Cancel keeps both the account and the request.
+
+![An unanswered reset before account removal](2026-12-29/175906-an-unanswered-reset-before-account-removal.png)
+
+### Moving a fixed panel
+
+*17:43*
+
+Rex’s host panel keeps its own size when Place asks for a larger frame. The move finishes without another repaint.
+
+![Moving a fixed panel](2026-12-29/174319-moving-a-fixed-panel.png)
+
+### Counts in a filter menu
+
+*17:43*
+
+At 1.75×, the counts line up on the right. The menu has room for its last item.
+
+![Counts in a filter menu](2026-12-29/174319-counts-in-a-filter-menu.png)
+
+### Armada in a horizontal third
+
+*17:26*
+
+New Project and Hosts line up with Open Project. The project menu has room below the header.
+
+![Armada in a horizontal third](2026-12-29/172607-armada-in-a-horizontal-third.png)
+
+### A folder named ~ inside a home folder
+
+*17:26*
+
+Tracker shows the actual folder name in the tab and its path in the window. The file named note�.txt keeps its own address.
+
+![A folder named ~ inside a home folder](2026-12-29/172607-a-folder-named-inside-a-home-folder.png)
+
+### Adding an SSH key in German
+
+*17:26*
+
+The key lines up with the title. Passwords keeps the required field name and leaves the previous item unselected.
+
+![Adding an SSH key in German](2026-12-29/172607-adding-an-ssh-key-in-german.png)
+
+### A field with keyboard focus in Passwords
+
+*17:26*
+
+Tab reaches the username. Space copies it. Available attachments have their own keyboard stops.
+
+![A field with keyboard focus in Passwords](2026-12-29/172607-a-field-with-keyboard-focus-in-passwords.png)
+
+### Control on a German Agent Screen
+
+*16:50*
+
+The menu says “Steuerung”. The keyboard shortcut label for the Control key remains “Strg”.
+
+![Control on a German Agent Screen](2026-12-29/165026-control-on-a-german-agent-screen.png)
+
+### A new tab waiting for an image
+
+*16:50*
+
+Browser already shows the page address and lets you go back while the image loads.
+
+![A new tab waiting for an image](2026-12-29/165026-a-new-tab-waiting-for-an-image.png)
+
+### Read a page at night in Browser
+
+*16:37*
+
+The compositor dims the video, chart and canvas with the rest of the page. The yellow survey button keeps its dark lettering.
+
+![Read a page at night in Browser](2026-12-29/163745-read-a-page-at-night-in-browser.png)
+
+### A voice message at 1.5×
+
+*16:35*
+
+Telegram keeps the waveform inside the message, even in a narrow chat.
+
+![A voice message at 1.5×](2026-12-29/163558-a-voice-message-at-1-5.png)
+
+### When a stopped Agent Screen ran
+
+*16:35*
+
+The graph shows the screen’s last hour of use. The pointer marks three actions at 3:52 PM on December 27.
+
+![When a stopped Agent Screen ran](2026-12-29/163558-when-a-stopped-agent-screen-ran.png)
+
+### Opening a file during a reload
+
+*16:35*
+
+Terminal has finished restoring behind the Open panel. The panel still has the keyboard.
+
+![Opening a file during a reload](2026-12-29/163558-opening-a-file-during-a-reload.png)
+
+### Six and twelve hours of Kache builds
+
+*15:48*
+
+The twelve-hour widget uses two rows. Each count sits above its own bar, with the earliest hour at the top left. The hit rate and title share a baseline.
+
+![Six and twelve hours of Kache builds](2026-12-29/154822-six-and-twelve-hours-of-kache-builds.png)
+
+### Network limits in French
+
+*15:48*
+
+The Network panel labels incoming and outgoing traffic separately. Each row names the limit and its unit without a trailing separator.
+
+![Network limits in French](2026-12-29/154822-network-limits-in-french.png)
+
+### An empty project name in Armada
+
+*15:48*
+
+The German dialog keeps the name field in focus and explains why Armada needs a name. The folder field and both buttons stay visible.
+
+![An empty project name in Armada](2026-12-29/154822-an-empty-project-name-in-armada.png)
+
+### Delete two stopped Agent Screens
+
+*15:48*
+
+Armada shows the same selection count in the panel and the footer. Stop stays disabled because both screens have already stopped.
+
+![Delete two stopped Agent Screens](2026-12-29/154822-delete-two-stopped-agent-screens.png)
+
+### Switch engines in Browser Preferences
+
+*15:14*
+
+Choose an engine under General, then quit and reopen Browser. Each engine keeps its own cookies and site data.
+
+![Switch engines in Browser Preferences](2026-12-29/151400-switch-engines-in-browser-preferences.png)
+
+### Choose a browser engine
+
+*15:14*
+
+Browser waits for Olo to save Ladybird or Chromium before opening the requested page.
+
+![Choose a browser engine](2026-12-29/151400-choose-a-browser-engine.png)
+
+### The dialog shrinks when the list goes away
+
+*15:03*
+
+Choose Global and the dialog gives back the space the project rows used. Import Skill and Edit Server resize the same way.
+
+![The dialog shrinks when the list goes away](2026-12-29/150333-the-dialog-shrinks-when-the-list-goes-away.png)
+
+### Choose projects for an MCP server
+
+*15:03*
+
+The German Add MCP Server dialog makes room for the project list. Changing the scope keeps the URL and sign-in settings in view.
+
+![Choose projects for an MCP server](2026-12-29/150333-choose-projects-for-an-mcp-server.png)
+
+### Editing an end date clears the old warning
+
+*14:54*
+
+End Vault Share removes the previous warning as you type. Set checks the revised date before changing the share.
+
+![Editing an end date clears the old warning](2026-12-29/145406-editing-an-end-date-clears-the-old-warning.png)
+
+### Armada shows both MCP server errors
+
+*14:54*
+
+The project is unavailable and the host is busy. Each list has its own line above the table, so you can see why both failed.
+
+![Armada shows both MCP server errors](2026-12-29/145406-armada-shows-both-mcp-server-errors.png)
+
+### Activity reports a refused stop in its own window
+
+*14:36*
+
+The host has no record of this tab. The message wraps below the list in a 300-point Activity window and leaves the choice of Force Close with the person.
+
+![Activity reports a refused stop in its own window](2026-12-29/143637-activity-reports-a-refused-stop-in-its-own-windo.png)
+
+### Quick Look returns to the requested size
+
+*14:36*
+
+After the scale changed to 1.25×, Quick Look accepted the same size again. The matching 45 and the first visible line both fit.
+
+![Quick Look returns to the requested size](2026-12-29/143637-quick-look-returns-to-the-requested-size.png)
+
+### File Actions below a KWrite window
+
+*14:36*
+
+On an Agent Screen, choosing File Actions by name opened the submenu below a 400-point window. The same menu used to lose its bottom rows.
+
+![File Actions below a KWrite window](2026-12-29/143635-file-actions-below-a-kwrite-window.png)
+
+### DeskCalc remembers the sum on this screen
+
+*14:36*
+
+Atlas reopened with 17 + 6 and the basic keypad. Briar kept 24 + 3 with the keypad hidden. Neither screen replaced the desktop’s calculation.
+
+![DeskCalc remembers the sum on this screen](2026-12-29/143630-deskcalc-remembers-the-sum-on-this-screen.png)
+
+### Error text on AmigaOS panels and menus
+
+*13:51*
+
+The password message and the Failed status each use the colour of the surface beneath them to keep contrast at 4.5 to 1 or higher.
+
+![Error text on AmigaOS panels and menus](2026-12-29/135126-error-text-on-amigaos-panels-and-menus.png)
+
+### Show opens Calendar on its assigned workspace
+
+*13:51*
+
+A reminder’s activation token switched the private desktop to Workspace 3. A quiet launch left Workspace 1 in view.
+
+![Show opens Calendar on its assigned workspace](2026-12-29/135126-show-opens-calendar-on-its-assigned-workspace.png)
+
+### Terminal finds a newly installed font
+
+*13:51*
+
+This Terminal window picked up Bold after the test installed the font family. The fallback had shown the same sample in Regular.
+
+![Terminal finds a newly installed font](2026-12-29/135126-terminal-finds-a-newly-installed-font.png)
+
+### Search suggestions stay above the table
+
+*13:51*
+
+The list follows the search field as the Albums pane scrolls. Choosing Sequim selects the two photos from that place.
+
+![Search suggestions stay above the table](2026-12-29/135126-search-suggestions-stay-above-the-table.png)
+
+### Sent messages in Phone
+
+*11:32*
+
+Phone adjusts the bubble colour when a theme makes the text hard to read. The message and time both keep a contrast ratio of at least 4.5 to 1.
+
+![Sent messages in Phone](2026-12-29/113252-sent-messages-in-phone.png)
+
+### Telegram keeps sent text readable in One Dark
+
+*11:32*
+
+Saved Messages shows the file size and the time against the same blue background as the message. Changing the text colour redraws messages already on screen.
+
+![Telegram keeps sent text readable in One Dark](2026-12-29/113251-telegram-keeps-sent-text-readable-in-one-dark.png)
+
+### Inbox keeps the event in a narrow card
+
+*10:51*
+
+The smaller card shortens the project name so you can still see what happened. The next card gives the event a line of its own.
+
+![Inbox keeps the event in a narrow card](2026-12-29/105106-inbox-keeps-the-event-in-a-narrow-card.png)
+
+### Log Viewer follows the desktop language
+
+*10:51*
+
+The filters, warning count and Clear button use German. Each log line keeps the message the program wrote.
+
+![Log Viewer follows the desktop language](2026-12-29/105106-log-viewer-follows-the-desktop-language.png)
+
+### Deskbar tells two Home windows apart
+
+*10:51*
+
+The numbers stay with their windows as focus moves. The checkmark shows which window is active.
+
+![Deskbar tells two Home windows apart](2026-12-29/105105-deskbar-tells-two-home-windows-apart.png)
+
+### StyledEdit warns about a change before Save All
+
+*08:58*
+
+Another window replaced Notes.md. The warning appears under that file, and the other document still shows where it would be saved.
+
+![StyledEdit warns about a change before Save All](2026-12-29/085857-stylededit-warns-about-a-change-before-save-all.png)
+
+### Browser names the missing file and its folder
+
+*08:58*
+
+Reload keeps the query and fragment from the original address. Open File lets you choose a different file.
+
+![Browser names the missing file and its folder](2026-12-29/085857-browser-names-the-missing-file-and-its-folder.png)
+
+### Ignored processes on the Watchdog page
+
+*08:58*
+
+In the German Performance panel, the ignored list sits below the alert thresholds. An empty list explains how to add a process.
+
+![Ignored processes on the Watchdog page](2026-12-29/085857-ignored-processes-on-the-watchdog-page.png)
+
+### Calendar keeps the event and its calendar together
+
+*08:58*
+
+The narrow German Agenda shows the calendar at the right of each event. Events with matching IDs in other accounts keep their own reminders.
+
+![Calendar keeps the event and its calendar together](2026-12-29/085856-calendar-keeps-the-event-and-its-calendar-togeth.png)
+
+### Mail keeps replies with the chosen account
+
+*08:58*
+
+The thread and its account appear together. A reply starts above the quoted text, and switching accounts leaves the draft with its sender.
+
+![Mail keeps replies with the chosen account](2026-12-29/085856-mail-keeps-replies-with-the-chosen-account.png)
+
+### Viewer shows how much of a large table it can search
+
+*07:28*
+
+The file has 6,900 rows. Viewer says which 4,999 rows it displays and searches. A short table needs no notice.
+
+![Viewer shows how much of a large table it can search](2026-12-29/072851-viewer-shows-how-much-of-a-large-table-it-can-se.png)
+
+### Choosing a Chrome window for a link
+
+*07:28*
+
+The two window previews show the profile or tab title that Chrome reported. Either can be chosen by its letter.
+
+![Choosing a Chrome window for a link](2026-12-29/072851-choosing-a-chrome-window-for-a-link.png)
+
+### Backup lines up file counts at 1.5×
+
+*07:28*
+
+In the German export list, the part name, file count and protection status now share a baseline.
+
+![Backup lines up file counts at 1.5×](2026-12-29/072850-backup-lines-up-file-counts-at-1-5.png)
+
+### StyledEdit’s German header and footer panel
+
+*07:28*
+
+The six fields have separate names. The note below them explains how to insert a page number and a total page count.
+
+![StyledEdit’s German header and footer panel](2026-12-29/072850-stylededit-s-german-header-and-footer-panel.png)
+
+### StyledEdit checks the export extension
+
+*06:19*
+
+After an HTML export was given a Word filename, the panel proposed the matching extension and kept the name selected.
+
+![StyledEdit checks the export extension](2026-12-29/061909-stylededit-checks-the-export-extension.png)
+
+### StyledEdit explains why a document could not open
+
+*06:19*
+
+The alert names the file and explains in German why its contents do not match its Rich Text extension.
+
+![StyledEdit explains why a document could not open](2026-12-29/061909-stylededit-explains-why-a-document-could-not-ope.png)
+
+### Greeter checks the label against the desktop
+
+*06:19*
+
+The account name stays legible in the dark panel. The session label uses the blue desktop behind it.
+
+![Greeter checks the label against the desktop](2026-12-29/061909-greeter-checks-the-label-against-the-desktop.png)
+
+### Terminal Daemon reports one running shell
+
+*06:19*
+
+The German panel shows how long the daemon has been running and where the shell is open.
+
+![Terminal Daemon reports one running shell](2026-12-29/061909-terminal-daemon-reports-one-running-shell.png)
+
+### Agent Screens in a short German window
+
+*06:19*
+
+The command and the button fit together. The note below the command points to project screens in Armada.
+
+![Agent Screens in a short German window](2026-12-29/061909-agent-screens-in-a-short-german-window.png)
+
+### StyledEdit keeps the line and word counts together
+
+*05:34*
+
+The status bar drops whole items as this German window narrows.
+
+![StyledEdit keeps the line and word counts together](2026-12-29/053455-stylededit-keeps-the-line-and-word-counts-togeth.png)
+
+### Armada reports typing lost while connecting
+
+*05:34*
+
+The status line names the terminal that could not take the keystrokes.
+
+![Armada reports typing lost while connecting](2026-12-29/053455-armada-reports-typing-lost-while-connecting.png)
+
+### Agent Screens explains why setup paused
+
+*05:34*
+
+The window shows how many screens are running. At 346 × 230 points there’s still room for the whole setup button.
+
+![Agent Screens explains why setup paused](2026-12-29/053455-agent-screens-explains-why-setup-paused.png)
+
+### Olo Doctor explains both kernel suggestions in Japanese
+
+*05:13*
+
+The controller and BBRv3 suggestions use the language of the window, including their buttons.
+
+![Olo Doctor explains both kernel suggestions in Japanese](2026-12-29/051346-olo-doctor-explains-both-kernel-suggestions-in-j.png)
+
+### Browser keeps the address of a missing page
+
+*05:13*
+
+After North path.html appears on disk, Reload opens the page at #south with the original query.
+
+![Browser keeps the address of a missing page](2026-12-29/051346-browser-keeps-the-address-of-a-missing-page.png)
+
+### Each folder keeps its tab in reach
+
+*04:29*
+
+Tracker opened Gardens, Parks and Trails in one request with Group Windows off. Gardens came to the front and kept the keyboard.
+
+![Each folder keeps its tab in reach](2026-12-29/042939-each-folder-keeps-its-tab-in-reach.png)
+
+### Save keeps the buttons in reach on long paths
+
+*03:58*
+
+Scroll through the path to see where StyledEdit will keep the original file. Cancel and Replace stay in view.
+
+![Save keeps the buttons in reach on long paths](2026-12-29/035846-save-keeps-the-buttons-in-reach-on-long-paths.png)
+
+### Quick Look after changing scale
+
+*03:32*
+
+After a switch from 2× to 1×, Quick Look fits all 1,140 pixels of the picture above its controls.
+
+![Quick Look after changing scale](2026-12-29/033208-quick-look-after-changing-scale.png)
+
+### Bluetooth on an Agent Screen
+
+*03:32*
+
+The Bluetooth panel explains why this screen cannot control the computer’s adapter.
+
+![Bluetooth on an Agent Screen](2026-12-29/033207-bluetooth-on-an-agent-screen.png)
+
+### When the screenshot folder goes missing
+
+*03:32*
+
+Screenshot shows where the next file will go. It switches back to Shots when the drive returns.
+
+![When the screenshot folder goes missing](2026-12-29/033207-when-the-screenshot-folder-goes-missing.png)
 
 ### StyledEdit at 1.25×
 

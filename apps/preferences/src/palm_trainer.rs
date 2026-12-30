@@ -662,7 +662,7 @@ impl TrainerWindow {
     fn now(&self) -> String {
         let step = self.step;
         if self.done() {
-            return olo_kit::words::tr("That's all this step needs.").into();
+            return olo_kit::words::tr("That’s all this step needs.").into();
         }
         let lead = step.words().1.to_owned();
         let Some(zone) = step.rest() else { return lead };
@@ -1225,7 +1225,7 @@ impl TrainerWindow {
             let next = EXERCISES.get(self.step.exercise().unwrap_or(0) + 1);
             let detail = match next {
                 Some(n) => olo_kit::tr!("Press {} for the next: {}.", key, n.words().0),
-                None => olo_kit::tr!("That's all of them. Press {} to learn your hands.", key),
+                None => olo_kit::tr!("That’s all of them. Press {} to learn your hands.", key),
             };
             let banner = Banner::new(Tone::Success, "This step is done", detail).trailing(KeyHint::new(key, if next.is_some() { "Next step" } else { "Train" }));
             return slot.child(banner).into_element();
@@ -1240,7 +1240,7 @@ impl TrainerWindow {
         } else if self.live.lock().unwrap().axes.is_none() {
             (None, olo_kit::words::tr("Waiting for the touchpad…").into())
         } else if self.step.optional() {
-            (None, olo_kit::words::tr("If nothing shows on the touchpad, your shirt doesn't reach it: press Space to skip this.").into())
+            (None, olo_kit::words::tr("If nothing shows on the touchpad, your shirt doesn’t reach it: press Space to skip this.").into())
         } else {
             (None, String::new())
         };
@@ -1291,9 +1291,9 @@ impl TrainerWindow {
         let (good, title, text) = match &self.outcome {
             Some(Outcome::Kept(_)) if saved == Some(false) => (
                 false,
-                "Your palm model couldn't be saved",
+                "Your palm model couldn’t be saved",
                 olo_kit::tr!(
-                    "It learned from {} of your touches, but app_server didn't keep it: it's likely older than this Preferences. Upgrade Olo (the new build in Deskbar's tray), then train again.",
+                    "It learned from {} of your touches, but app_server didn’t keep it: it’s likely older than this Preferences. Upgrade Olo (the new build in Deskbar’s tray), then train again.",
                     gathered
                 ),
             ),
@@ -1301,7 +1301,7 @@ impl TrainerWindow {
                 true,
                 if saved == Some(true) { "Your palm model is saved, and in use" } else { "Your palm model is ready: saving…" },
                 olo_kit::tr!(
-                    "Trained on {} of your touches ({} palms, {} fingers). It's kept with your settings (and in backups); Preferences ▸ Touchpad & Mouse ▸ Touch shows it, and can turn it off or forget it.",
+                    "Trained on {} of your touches ({} palms, {} fingers). It’s kept with your settings (and in backups); Preferences ▸ Touchpad & Mouse ▸ Touch shows it, and can turn it off or forget it.",
                     gathered,
                     palms,
                     gathered - palms
@@ -1309,9 +1309,9 @@ impl TrainerWindow {
             ),
             Some(Outcome::Worse(r)) => (
                 false,
-                "The model wasn't good enough to keep",
+                "The model wasn’t good enough to keep",
                 olo_kit::tr!(
-                    "Trained on {} of your touches, it did worse than Olo's untrained model on the {} kept back to test it, so it wasn't saved and nothing changed. Train again, resting your hands as you really do.",
+                    "Trained on {} of your touches, it did worse than Olo’s untrained model on the {} kept back to test it, so it wasn’t saved and nothing changed. Train again, resting your hands as you really do.",
                     gathered,
                     r.contacts
                 ),
@@ -1324,10 +1324,10 @@ impl TrainerWindow {
         };
         // (As a finished step's: the outcome first, in a banner.)
         let short = match (&self.outcome, saved) {
-            (Some(Outcome::Kept(_)), Some(true)) => "It's in use now, in place of Olo's own.",
-            (Some(Outcome::Kept(_)), Some(false)) => "Olo's own model is still in use.",
+            (Some(Outcome::Kept(_)), Some(true)) => "It’s in use now, in place of Olo’s own.",
+            (Some(Outcome::Kept(_)), Some(false)) => "Olo’s own model is still in use.",
             (Some(Outcome::Kept(_)), None) => "Saving it with your settings…",
-            _ => "Nothing changed: Olo's own model is still in use.",
+            _ => "Nothing changed: Olo’s own model is still in use.",
         };
         let mut col = div().flex().flex_col().gap(px(m::SPACING * 2.0)).w_full();
         col = col.child(Banner::new(if good { Tone::Success } else { Tone::Failure }, title, short));
@@ -1364,7 +1364,7 @@ fn tally(name: &'static str, got: usize, want: usize) -> Element {
 
 /// How each model did on the touches kept back: a little table.
 fn results(r: &Report, kind: Kind) -> Element {
-    let pct = |v: f32| format!("{:.0}%", v * 100.0);
+    let pct = |v: f32| olo_kit_base::numbers::percent(f64::from(v * 100.0), 0);
     let row = |name: &str, caught: String, lost: String, bold: bool| {
         div()
             .flex()
@@ -1390,10 +1390,10 @@ fn results(r: &Report, kind: Kind) -> Element {
                 .height(style::line_row(style::LEAD_SIZE) + m::SPACING),
         )
         .child(heads)
-        .child(row("The new model", pct(r.palms_caught), pct(r.fingers_lost), true))
-        .child(row("Olo's own model", pct(r.baseline_palms_caught), pct(r.baseline_fingers_lost), false));
+        .child(row(olo_kit::words::tr("The new model"), pct(r.palms_caught), pct(r.fingers_lost), true))
+        .child(row(olo_kit::words::tr("Olo’s own model"), pct(r.baseline_palms_caught), pct(r.baseline_fingers_lost), false));
     // (A pad that says no size: size says nothing.)
-    if kind.sized() { table.child(row("Size alone", pct(r.size_rule_palms_caught), pct(r.size_rule_fingers_lost), false)) } else { table }.into_element()
+    if kind.sized() { table.child(row(olo_kit::words::tr("Size alone"), pct(r.size_rule_palms_caught), pct(r.size_rule_fingers_lost), false)) } else { table }.into_element()
 }
 
 /// Each screen in each of its states, for the layout lint
@@ -1551,7 +1551,7 @@ impl View for TrainerWindow {
             Step::Training => {
                 col = col.child(self.top(title.into(), lead.into()));
                 let fraction = *self.progress.lock().unwrap();
-                col = col.child(StatusBar::new(fraction).label(olo_kit::tr!("Refining Olo's model on {} touches…", self.samples.len())));
+                col = col.child(StatusBar::new(fraction).label(olo_kit::tr!("Refining Olo’s model on {} touches…", self.samples.len())));
             }
             Step::Summary => {
                 col = col.child(self.top(String::new(), String::new()));
@@ -1586,6 +1586,18 @@ impl View for TrainerWindow {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_training_summary_names_the_models_in_the_windows_language() {
+        crate::test_language::in_language("de", || {
+            let mut lint = olo_kit::lint::Lint::new();
+            let options = olo_kit::WindowOptions::new("Train for Your Palm", 1280.0, 800.0).fullscreen();
+            let nodes = lint.tree_after(&options, |cx| TrainerWindow::for_lint(Step::Summary, 1, cx), |_, _| {});
+            for label in ["Neues Modell", "Olos Modell", "Nur die Größe"] {
+                assert!(nodes.iter().any(|n| n.name.as_deref() == Some(label)), "{label}: {nodes:?}");
+            }
+        });
+    }
 
     fn touch(size: i32, held_ms: u32, travel: f32, x: f32) -> Touch {
         Touch { size, held_ms, travel, x, y: 0.4, pressed: 40, ..Default::default() }

@@ -301,9 +301,33 @@ pub struct HostBackupPage {
     pub note: Option<(String, bool)>,
 }
 
+/// A button acts on the page where it was drawn. Earlier clients
+/// sent only the action.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct PageAction<T, A> {
+    pub target: T,
+    pub action: A,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct RestoreTarget {
+    pub host: String,
+    pub snapshot: Option<String>,
+    pub dir: String,
+    pub question: Option<String>,
+}
+
 /// Pending confirmation when chosen files to restore already exist on the Rex host.
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct RestoreConfirm {
+    /// Rex gives each question its own identifier. Two questions may
+    /// list the same files, even on the same host and snapshot.
+    #[serde(default)]
+    pub question: String,
+    #[serde(default)]
+    pub restore_here: bool,
+    #[serde(default)]
+    pub parent: Option<olo_diskbackup::restore::FolderId>,
     pub snapshot_id: String,
     pub snapshot_time: i64,
     pub existing: Vec<String>,
@@ -326,6 +350,12 @@ pub struct HostBackupRestorePage {
     pub status: (String, bool),
     pub restoring: bool,
     pub confirm_replace: Option<RestoreConfirm>,
+}
+
+impl HostBackupRestorePage {
+    pub fn target(&self) -> RestoreTarget {
+        RestoreTarget { host: self.host_key.clone(), snapshot: self.selected_snapshot.clone(), dir: self.dir.clone(), question: self.confirm_replace.as_ref().map(|plan| plan.question.clone()) }
+    }
 }
 
 /// Actions sent from Preferences' Host Restore window to Olo Rex Client.
@@ -355,6 +385,8 @@ pub struct ScreenRow {
     /// epoch; a running one's).
     pub size: (u32, u32),
     pub started: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pid: Option<i32>,
 }
 
 impl ScreenRow {
@@ -676,6 +708,12 @@ pub struct Managed {
 }
 
 impl Managed {
+    /// A change running on the host has its own SSH channel. Its progress
+    /// and any failure still belong to that host after Rex disconnects.
+    pub fn shows_tweak_result(&self) -> bool {
+        matches!(self.stage, Stage::Working { .. }) || (self.server.is_some() && matches!(self.stage, Stage::Failed { .. }))
+    }
+
     /// Who runs root's work, as it is said to the person, once, over what
     /// is run ("Olo Rex Client runs this as {}:"): `root@HOST`, or root through the
     /// account's sudo ("root, with sudo as alice": "as alice with sudo"
@@ -774,6 +812,10 @@ pub struct HostPage {
     /// The machine's own settings (the Tweaks tab), as root last found
     /// them, where they have been asked for.
     pub tweaks: Option<Managed>,
+    /// A newer Rex can check the answer against the exact question that
+    /// Preferences drew. Older releases omit this and take a plain Go.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tweak_confirmation: Option<u64>,
     /// Live state for the Backups tab (settings, progress, snapshots, Drive
     /// quota, and connected Google accounts).
     #[serde(default)]

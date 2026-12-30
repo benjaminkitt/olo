@@ -278,6 +278,17 @@ pub enum Source {
     Workspace { output: Option<String>, index: u32 },
 }
 
+impl Source {
+    /// A window that was ambiguous before a reload cannot be matched
+    /// safely, even if only one such window has returned so far.
+    pub fn check_retry(&self) -> Result<(), String> {
+        if matches!(self, Source::Window { id: 0, app_id, title } if app_id.is_empty() && title.is_empty()) {
+            return Err("the shared window could not be identified. Choose the window again".into());
+        }
+        Ok(())
+    }
+}
+
 impl Capture {
     /// Capture `source` on the compositor at `WAYLAND_DISPLAY`, with the
     /// pointer drawn in if `cursor`.
@@ -294,11 +305,7 @@ impl Capture {
             c.asked = source.clone();
             return Ok(c);
         }
-        // A retry can't distinguish windows that shared a title before
-        // reload. Don't open a Wayland connection on every attempt.
-        if matches!(source, Source::Window { id: 0, app_id, title } if app_id.is_empty() && title.is_empty()) {
-            return Err("the shared window could not be identified".into());
-        }
+        source.check_retry()?;
         let conn = connect(display).map_err(|e| format!("can't reach app_server: {e}"))?;
         Self::on_connection(conn, source, cursor)
     }
@@ -1272,11 +1279,13 @@ mod tests {
     fn a_reload_never_shares_the_other_window_while_the_chosen_one_is_returning() {
         let (mut cap, _server) = capture();
         cap.state.toplevels = vec![draft(&cap, 1), draft(&cap, 2)];
+        assert!(cap.again().check_retry().is_err());
         let Source::Window { id, app_id, title } = cap.again() else { unreachable!() };
         let back = State { toplevels: vec![draft(&cap, 3)], ..Default::default() };
         assert!(back.window(id, &app_id, &title).is_none(), "only the other window has come back");
 
         cap.state.toplevels[1].title = "Revised".into();
+        cap.again().check_retry().unwrap();
         let Source::Window { id, app_id, title } = cap.again() else { unreachable!() };
         assert_eq!((id, app_id.as_str(), title.as_str()), (0, "notes", "Revised"));
     }

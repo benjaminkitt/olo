@@ -248,6 +248,50 @@ pub enum HostScreenState {
     Archived,
 }
 
+/// Identity of the stopped screen's directory in its host's file system.
+/// A directory replacement can leave an empty history looking unchanged.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ArchiveDirectory {
+    pub device: u64,
+    pub inode: u64,
+    pub changed: i64,
+    pub changed_ns: i64,
+}
+
+/// The folder and the last recorded activity seen in the same listing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ArchiveTarget {
+    pub directory: ArchiveDirectory,
+    pub last_used: Option<u64>,
+}
+
+impl ArchiveTarget {
+    pub fn observed(directory: Option<ArchiveDirectory>, last_used: Option<u64>, actions: Option<usize>) -> Option<Self> {
+        if last_used.is_none() && actions != Some(0) {
+            return None;
+        }
+        Some(Self { directory: directory?, last_used })
+    }
+
+    /// A legacy helper passes the first argument straight to olo-screen as
+    /// the name. Put the option first so a downgrade cannot drop the guard.
+    pub fn command(self, name: &str, archived: bool) -> Vec<String> {
+        vec![if archived { "archive" } else { "unarchive" }.into(), "--expected-archive".into(), serde_json::to_string(&self).expect("integer fields"), name.into()]
+    }
+
+    pub fn parse_command(args: &[String]) -> Result<(&str, bool, Self), String> {
+        if let [verb, flag, target, name] = args
+            && matches!(verb.as_str(), "archive" | "unarchive")
+            && flag == "--expected-archive"
+            && valid_screen_name(name)
+            && let Ok(target) = serde_json::from_str(target)
+        {
+            return Ok((name, verb == "archive", target));
+        }
+        Err("Archive needs a verified screen and its latest activity.".to_owned())
+    }
+}
+
 /// One screen on a host, as emitted by `olo-rex-link screen follow`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct HostScreen {
@@ -266,6 +310,9 @@ pub struct HostScreen {
     /// Seconds since the Unix epoch when started (running screens).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub started: Option<u64>,
+    /// Omitted for running screens and by helpers predating guarded Archive.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archive_directory: Option<ArchiveDirectory>,
     /// Milliseconds since the Unix epoch of the latest action (`at + ms`), if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_used: Option<u64>,
@@ -1516,11 +1563,29 @@ pub fn parse_export_args(args: &[String]) -> Result<ExportArgs, String> {
 pub struct ExpectedScreen {
     pub expected_started: Option<u64>,
     pub expected_last_used: Option<u64>,
+    /// The process shown at confirmation. Only Stop accepts this guard.
+    pub expected_pid: Option<i32>,
 }
 
 impl ExpectedScreen {
     pub fn is_guarded(self) -> bool {
-        self.expected_started.is_some() || self.expected_last_used.is_some()
+        self.expected_started.is_some() || self.expected_last_used.is_some() || self.expected_pid.is_some()
+    }
+
+    fn read_pid(&mut self, value: Option<&String>) -> Result<(), String> {
+        if self.expected_pid.is_some() {
+            return Err("duplicate --expected-pid".into());
+        }
+        let pid = value.filter(|s| s.bytes().all(|b| b.is_ascii_digit())).and_then(|s| s.parse::<i32>().ok()).filter(|pid| *pid > 0);
+        self.expected_pid = Some(pid.ok_or("--expected-pid needs a positive process number")?);
+        Ok(())
+    }
+
+    fn check_pid(&self, cmd: &str) -> Result<(), String> {
+        if self.expected_pid.is_some() && (cmd != "stop" || self.expected_started.is_none_or(|at| at == 0)) {
+            return Err("--expected-pid requires stop with --expected-started".into());
+        }
+        Ok(())
     }
 }
 
@@ -1530,10 +1595,10 @@ pub enum GuardedVerb {
     Stop,
     Delete,
     ClearHistory,
+    Archive { archived: bool, target: ArchiveTarget },
 }
 
-/// Parsed and validated guarded `screen` action (`stop`, `delete`, or
-/// `history NAME --clear` with `--expected-started` / `--expected-last-used`).
+/// A screen action checked against a listed launch or saved history.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GuardedAction {
     pub verb: GuardedVerb,
@@ -1548,13 +1613,17 @@ pub fn is_guard_like_arg(arg: &str) -> bool {
     arg.starts_with("--expected")
 }
 
-/// Parse `--expected-started SECONDS` and `--expected-last-used MILLIS` flags
+/// Parse the start time, last use and optional Stop process guards
 /// (at most once each, in any order), rejecting unknown or malformed flags.
 pub fn parse_expected_flags(flags: &[String]) -> Result<ExpectedScreen, String> {
     let mut out = ExpectedScreen::default();
     let mut i = 0usize;
     while i < flags.len() {
         match flags[i].as_str() {
+            "--expected-pid" => {
+                out.read_pid(flags.get(i + 1))?;
+                i += 2;
+            }
             "--expected-started" => {
                 if out.expected_started.is_some() {
                     return Err("duplicate --expected-started".into());
@@ -1597,6 +1666,7 @@ pub fn parse_guarded_action_args(args: &[String]) -> Result<GuardedAction, Strin
                 return Err(format!("invalid screen name {name:?}"));
             }
             let expected = parse_expected_flags(&args[2..])?;
+            expected.check_pid(cmd)?;
             let verb = if cmd == "stop" { GuardedVerb::Stop } else { GuardedVerb::Delete };
             Ok(GuardedAction { verb, name: name.clone(), expected })
         }
@@ -1687,6 +1757,11 @@ pub fn classify_lifecycle_cli_args(args: &[String]) -> Result<LifecycleCliAction
                         saw_quick = true;
                         i += 1;
                     }
+                    "--expected-pid" if cmd == "stop" => {
+                        expected.read_pid(args.get(i + 1))?;
+                        saw_guard = true;
+                        i += 2;
+                    }
                     "--expected-started" => {
                         if expected.expected_started.is_some() {
                             return Err("duplicate --expected-started".into());
@@ -1727,6 +1802,7 @@ pub fn classify_lifecycle_cli_args(args: &[String]) -> Result<LifecycleCliAction
                 if saw_quick {
                     return Err("unexpected option \"--quick\"".into());
                 }
+                expected.check_pid(cmd)?;
                 let verb = if cmd == "stop" { GuardedVerb::Stop } else { GuardedVerb::Delete };
                 Ok(LifecycleCliAction::Guarded(GuardedAction { verb, name, expected }))
             } else {
@@ -1996,6 +2072,7 @@ mod tests {
             sound: false,
             pid: Some(4242),
             started: Some(1_795_716_120),
+            archive_directory: None,
             last_used: Some(1_795_716_400_000),
             actions: Some(7),
             controlled: true,
@@ -2272,6 +2349,7 @@ mod tests {
             sound: false,
             pid: None,
             started: None,
+            archive_directory: None,
             last_used: Some(42_000),
             actions: Some(12),
             controlled: false,
@@ -2311,19 +2389,35 @@ mod tests {
         // Valid guarded CLI/SSH actions.
         assert_eq!(
             parse_guarded_action_args(&s(&["stop", "qa", "--expected-started", "100", "--expected-last-used", "200"])).unwrap(),
-            GuardedAction { verb: GuardedVerb::Stop, name: "qa".into(), expected: ExpectedScreen { expected_started: Some(100), expected_last_used: Some(200) } }
+            GuardedAction { verb: GuardedVerb::Stop, name: "qa".into(), expected: ExpectedScreen { expected_pid: None, expected_started: Some(100), expected_last_used: Some(200) } }
         );
         assert_eq!(
             parse_guarded_action_args(&s(&["delete", "qa", "--expected-last-used", "0"])).unwrap(),
-            GuardedAction { verb: GuardedVerb::Delete, name: "qa".into(), expected: ExpectedScreen { expected_started: None, expected_last_used: Some(0) } }
+            GuardedAction { verb: GuardedVerb::Delete, name: "qa".into(), expected: ExpectedScreen { expected_pid: None, expected_started: None, expected_last_used: Some(0) } }
         );
         assert_eq!(
             parse_guarded_action_args(&s(&["history", "qa", "--clear", "--expected-started", "0", "--expected-last-used", "555"])).unwrap(),
-            GuardedAction { verb: GuardedVerb::ClearHistory, name: "qa".into(), expected: ExpectedScreen { expected_started: Some(0), expected_last_used: Some(555) } }
+            GuardedAction { verb: GuardedVerb::ClearHistory, name: "qa".into(), expected: ExpectedScreen { expected_pid: None, expected_started: Some(0), expected_last_used: Some(555) } }
         );
         assert_eq!(parse_guarded_action_args(&s(&["history", "qa", "--expected-last-used", "555", "--clear"])).unwrap().verb, GuardedVerb::ClearHistory);
 
         // Invalid guarded CLI/SSH invocations (including Finding 16 malformed forms).
+        let stop = s(&["stop", "qa", "--expected-pid", "73", "--expected-started", "100"]);
+        let action = parse_guarded_action_args(&stop).unwrap();
+        assert_eq!(action.expected.expected_pid, Some(73));
+        assert_eq!(classify_lifecycle_cli_args(&stop).unwrap(), LifecycleCliAction::Guarded(action));
+        for bad in [
+            s(&["stop", "qa", "--expected-pid", "3"]),
+            s(&["stop", "qa", "--expected-started", "0", "--expected-pid", "3"]),
+            s(&["stop", "qa", "--expected-started", "1", "--expected-pid", "3", "--expected-pid", "4"]),
+            s(&["delete", "qa", "--expected-started", "1", "--expected-pid", "3"]),
+            s(&["history", "qa", "--clear", "--expected-started", "1", "--expected-pid", "3"]),
+        ]
+        .into_iter()
+        .chain(["0", "-1", "+3", "2147483648", ""].map(|pid| s(&["stop", "qa", "--expected-started", "1", "--expected-pid", pid])))
+        {
+            assert!(parse_guarded_action_args(&bad).is_err() && classify_lifecycle_cli_args(&bad).is_err(), "{bad:?}");
+        }
         for bad in [
             s(&["history", "qa", "--expected-last-used", "555"]),
             s(&["history", "qa", "--expected-started", "--clear", "0"]),

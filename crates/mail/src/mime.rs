@@ -802,7 +802,7 @@ pub struct Attachment {
     /// How big it is undone (base64's three bytes in four).
     pub size: usize,
     /// Where it is: its place among each multipart's parts, from the top.
-    pub part: Vec<u16>,
+    pub part: Vec<usize>,
     /// Meant to be shown in the message (an image its HTML names).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub inline: bool,
@@ -989,7 +989,7 @@ fn unflowed(text: &str, delsp: bool) -> String {
     out
 }
 
-fn walk_whole(headers: &Headers, body: &[u8], found: &mut Found, path: &mut Vec<u16>, depth: usize) {
+fn walk_whole(headers: &Headers, body: &[u8], found: &mut Found, path: &mut Vec<usize>, depth: usize) {
     let (kind, params) = value_and_params(headers.get(Header::ContentType).unwrap_or("text/plain"));
     let (disposition, dparams) = value_and_params(headers.get(Header::ContentDisposition).unwrap_or_default());
     if kind.starts_with("multipart/") {
@@ -999,7 +999,7 @@ fn walk_whole(headers: &Headers, body: &[u8], found: &mut Found, path: &mut Vec<
         }
         for (i, part) in multipart(body, boundary).into_iter().enumerate() {
             let (head, body) = split(part);
-            path.push(i as u16);
+            path.push(i);
             walk_whole(&Headers::parse(head), body, found, path, depth + 1);
             path.pop();
         }
@@ -1042,7 +1042,7 @@ fn walk_whole(headers: &Headers, body: &[u8], found: &mut Found, path: &mut Vec<
 
 /// Part `path` of the message in `raw` (as `Attachment::part` says it):
 /// its type and its bytes, undone. None: no such part.
-pub fn part(raw: &[u8], path: &[u16]) -> Option<(String, Vec<u8>)> {
+pub fn part(raw: &[u8], path: &[usize]) -> Option<(String, Vec<u8>)> {
     let (mut head, mut body) = split(raw);
     for &i in path {
         let headers = Headers::parse(head);
@@ -1052,7 +1052,7 @@ pub fn part(raw: &[u8], path: &[u16]) -> Option<(String, Vec<u8>)> {
         }
         let boundary = param(&params, "boundary")?;
         let parts = multipart(body, boundary);
-        (head, body) = split(parts.get(usize::from(i))?);
+        (head, body) = split(parts.get(i)?);
     }
     let headers = Headers::parse(head);
     let (kind, _) = value_and_params(headers.get(Header::ContentType).unwrap_or("text/plain"));
@@ -1124,6 +1124,53 @@ pub fn addresses(value: &str) -> Vec<Person> {
         .collect()
 }
 
+// Mailbox headers from a server can be incomplete. Before sending,
+// check that the address we extracted accounts for the whole entry.
+// A quoted display name or a comment can contain another '@'.
+fn one_recipient(piece: &str, address: &str) -> bool {
+    let (mut quoted, mut escaped, mut comment) = (false, false, 0usize);
+    let (mut angle, mut closed, mut at) = (false, false, false);
+    let mut typed = String::new();
+    for ch in piece.chars() {
+        if escaped {
+            escaped = false;
+        } else if ch == '\\' && (quoted || comment > 0) {
+            escaped = true;
+        } else if ch == '"' && comment == 0 {
+            quoted = !quoted;
+        } else if !quoted {
+            match ch {
+                '(' => {
+                    comment += 1;
+                    continue;
+                }
+                ')' if comment > 0 => {
+                    comment -= 1;
+                    continue;
+                }
+                _ if comment > 0 => continue,
+                _ if closed && !ch.is_whitespace() => return false,
+                '<' if !angle && !at => {
+                    typed.clear();
+                    angle = true;
+                    continue;
+                }
+                '>' if angle && at => {
+                    closed = true;
+                    continue;
+                }
+                '@' if !at => at = true,
+                '@' | '<' | '>' | ')' => return false,
+                _ => {}
+            }
+        }
+        if comment == 0 {
+            typed.push(ch);
+        }
+    }
+    at && !quoted && comment == 0 && angle == closed && typed.trim().eq_ignore_ascii_case(address)
+}
+
 /// The addresses typed in a field (To, Cc, Bcc), each one: Err names one
 /// that isn't an address ("bob@example.org, carol" sent to Bob alone,
 /// as if carol weren't there: Astra's review).
@@ -1132,7 +1179,7 @@ pub fn typed_addresses(value: &str) -> Result<Vec<Person>, String> {
     for piece in pieces(value) {
         let (name, address) = mailbox(&piece);
         let (local, domain) = address.rsplit_once('@').unwrap_or_default();
-        if local.is_empty() || domain.is_empty() || address.contains(char::is_whitespace) {
+        if local.is_empty() || domain.is_empty() || address.contains(char::is_whitespace) || !one_recipient(&piece, &address) {
             return Err(format!("“{piece}” isn’t an address"));
         }
         out.push(Person { name: squeeze(&decode_words(&name)), address });
@@ -1388,12 +1435,29 @@ mod tests {
         // Each piece typed an address, or Err naming the one that isn't
         // (a quoted name's comma isn't a piece's end).
         assert_eq!(typed_addresses("\"Doe, John\" <j@x.example>, bob@y.example").unwrap().len(), 2);
+        assert_eq!(typed_addresses("Friends: \"jo@home\" <jo@x.example>, sam@y.example (Sam);").unwrap().len(), 2);
+        for typed in
+            ["Ada <a@x.example> Bea <b@y.example>", "a@x.example <b@y.example>", "Ada <a@x.example> b@y.example", "a@x.example (Ada) b@y.example", "a@x.exampleb@y.example", "Ada <a@x.example> Bea"]
+        {
+            assert!(typed_addresses(typed).is_err(), "Mail would silently drop a recipient from {typed}");
+        }
         assert_eq!(typed_addresses("bob@y.example, carol").unwrap_err(), "“carol” isn’t an address");
         assert!(typed_addresses("").unwrap().is_empty());
         // A year past what a message has: no date, not a wrap or a panic.
         assert_eq!(date("Tue, 17 Nov 99999999999 13:45:02 +0000"), None);
         assert_eq!(date("Tue, 17 Nov 9223372036854775807 13:45:02 +0000"), None);
         assert!(date("Tue, 17 Nov 2026 13:45:02 +0000").is_some());
+    }
+
+    #[test]
+    fn the_last_attachment_in_a_large_message_has_its_own_bytes() {
+        let mut raw = String::from("Content-Type: multipart/mixed; boundary=part\r\n\r\n");
+        raw.push_str(&"--part\r\n\r\n".repeat(usize::from(u16::MAX) + 1));
+        raw.push_str("--part\r\nContent-Disposition: attachment; filename=last.txt\r\n\r\nlast file\r\n--part--\r\n");
+        let message = read(raw.as_bytes());
+        let last = message.attachments.last().unwrap();
+        assert_eq!(last.name, "last.txt");
+        assert_eq!(part(raw.as_bytes(), &last.part).unwrap().1, b"last file");
     }
 
     #[test]

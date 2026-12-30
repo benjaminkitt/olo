@@ -44,7 +44,7 @@ class Transfers(fixture["Site"]):
             self.send_header("Content-Length", "1048576")
             self.end_headers()
             self.wfile.write(bytes(65536))
-            self.server.resume.wait(15)
+            self.server.resume.wait(HANG_GUARD)
             return
         super().do_GET()
 
@@ -76,11 +76,31 @@ def downloads(desk):
     return set(folder.iterdir()) if folder.is_dir() else set()
 
 
+def chromium(desk):
+    return desk.ipc("get_settings")["settings"]["browser"]["engine"] == "chromium"
+
+
+def accept_save(desk, name=None, *, duplicate=False):
+    # Chromium lets the person choose a destination in Olo's Save panel.
+    panel = until(lambda: next((w for w in desk.windows() if w["title"] == "Save Download"
+                                and w["focused"] and desk.mapped(w)), None), 20)
+    desk.drawn(panel)
+    if name:
+        desk.key(125, 30)
+        desk.type_ascii(name)
+    if duplicate:
+        # The stem is selected. Move to its end to leave the extension intact.
+        desk.key(106)
+        desk.type_ascii(" (1)")
+    desk.key(28)
+    until(lambda: desk.window() and all(w["id"] != panel["id"] for w in desk.windows()))
+
+
 def new_download(desk, before):
     """Return the one file Downloads has gained since BEFORE, once no download is still being written."""
     def finished():
         files = downloads(desk)
-        done = len(files - before) == 1 and not any(f.name.endswith(".download") for f in files)
+        done = len(files - before) == 1 and not any(f.name.endswith(".download") or f.is_dir() for f in files)
         return next(iter(files - before)) if done else None
 
     return until(finished, HANG_GUARD)
@@ -96,12 +116,16 @@ def notice_keeps_its_action(desk, server):
         until(lambda: desk.window()["title"].startswith("Observation archive"), 30)
         until(lambda: desk.control("Reload"))
         desk.point(74, 235)
+        if chromium(desk):
+            accept_save(desk, "observations.svg")
         saved = new_download(desk, set())
         notice = until(lambda: next(iter(centre.notices()), None), HANG_GUARD)
         assert [key for key, _ in notice["actions"]] == ["reveal"], notice["actions"]
         # A private window is another profile. It keeps Browser open after the ordinary profile's
         # last window has closed. Nothing can read or press its page, so it opens on the file itself.
         desk.launch("--private", origin + "/download/chart.svg")
+        if chromium(desk):
+            accept_save(desk, "private.svg")
         until(lambda: len(desk.windows()) == 2 and all(map(desk.mapped, desk.windows())), HANG_GUARD)
         private = new_download(desk, {saved})
         assert desk.ipc("close", id=first["id"])["type"] == "ok"
@@ -135,13 +159,19 @@ def notice_from_a_plain_service(desk, server):
     until(lambda: desk.window()["title"].startswith("Observation archive"), 30)
     until(lambda: desk.control("Reload"))
     desk.point(74, 235)
+    if chromium(desk):
+        accept_save(desk, "chart.svg")
     chart = new_download(desk, set())
     desk.navigate(origin + "/download/chart.svg")
+    if chromium(desk):
+        accept_save(desk, "copy.svg")
     copy = new_download(desk, {chart})
     # Browser gives one notice at a time and keeps each notice's number when the service answers.
     # A third notice has come only after it kept the first two numbers, so it can place an action
     # sent for either from here on.
     desk.navigate(origin + "/download/chart.svg")
+    if chromium(desk):
+        accept_save(desk, "third.svg")
     new_download(desk, {chart, copy})
     until(lambda: len(notices.shown) == 3, HANG_GUARD)
     first, second, _ = notices.shown
@@ -171,14 +201,26 @@ def verify(file, size, version):
 
 
 def script_close(desk, server):
+    def running():
+        desk.button("Downloads")
+        until(lambda: desk.control("Pause") and any(n.get("name") == "observations.dat" for n in desk.nodes()))
+        assert not (folder / "observations.dat").exists()
+        desk.button("Close")
+        desk.acted()
+
+    cef = chromium(desk)
+    folder = desk.directory / "home/Downloads"
     server.resume.clear()
     try:
-        desk.launch(f"http://127.0.0.1:{server.server_port}/closing")
+        window = desk.launch(f"http://127.0.0.1:{server.server_port}/closing")
         desk.wait_title("Archive window")
         until(lambda: desk.control("Reload"))
         desk.point(110, 136)
-        folder = desk.directory / "home/Downloads"
-        until(lambda: any(f.stat().st_size for f in folder.glob("observations.dat*.download")), 6)
+        if cef:
+            accept_save(desk)
+            running()
+        else:
+            until(lambda: any(f.stat().st_size for f in folder.glob("observations.dat*.download")), 6)
         desk.point(110, 201)
 
         def warning():
@@ -186,14 +228,25 @@ def script_close(desk, server):
             return desk.window() and desk.control("Stop Downloads")
 
         until(warning, 5)
+        if cef:
+            # If Chromium already tore down the page, a warning can still
+            # arrive while the download disappears underneath it.
+            desk.button("Cancel")
+            until(lambda: not desk.control("Stop Downloads"))
+            running()
+            assert desk.ipc("close", id=window["id"])["type"] == "ok"
+            until(warning, 5)
         desk.button("Stop Downloads")
         until(lambda: not desk.windows(), 5)
+        if cef:
+            until(lambda: not downloads(desk), 5)
         print("The page needed confirmation to stop the last window's download.")
     finally:
         server.resume.set()
 
 
 def exercise(desk, server, dest, large):
+    cef = chromium(desk)
     if large:
         benchmark = runpy.run_path(HERE / "benchmark.py")
         engine = Path(os.environ["OLO_BROWSER_ENGINE"]).resolve(strict=True)
@@ -207,14 +260,17 @@ def exercise(desk, server, dest, large):
     assert not directory.stat().st_mode & 0o077
     until(lambda: desk.control("Reload"))
 
-    def click(which):
+    def click(which, *, duplicate=False):
         desk.point(74, 235 + 52 * which)
+        if cef:
+            accept_save(desk, duplicate=duplicate)
 
     def contains(text):
         return any(text in n.get("name", "") for n in desk.nodes())
 
     def partial(name):
-        for path in directory.glob(f"{name}*.download"):
+        pattern = f".olo-browser-*/{name}*.dat" if cef else f"{name}*.download"
+        for path in directory.glob(pattern):
             try:
                 if path.stat().st_size:
                     return path
@@ -230,13 +286,14 @@ def exercise(desk, server, dest, large):
         desk.button("Pause")
         until(lambda: desk.control("Resume"))
         mark = file.stat().st_size
-        assert os.getxattr(file, "user.olo.expected_size") == str(total).encode(), "Tracker has the wrong download size"
-        until(lambda: name in server.ended)
+        if not cef:
+            assert os.getxattr(file, "user.olo.expected_size") == str(total).encode(), "Tracker has the wrong download size"
+            until(lambda: name in server.ended)
         desk.still(dest / f"paused-{name}.png")
         desk.command("review")
         assert not (directory / f"{name}.dat").exists() and 0 < mark == file.stat().st_size < total
         if name == "survey" and not large:
-            # Both windows use the same Hub. Quit used to lose the file
+            # Both windows use the same profile. Quit used to lose the file
             # because each window left the warning to the other one.
             desk.key(125, 49)
             until(lambda: len(desk.windows()) == 2 and (desk.window() or {}).get("title") == "Browser")
@@ -260,7 +317,8 @@ def exercise(desk, server, dest, large):
         before = len(server.ranges)
         if name == "survey" and not large:
             # Finish the response while the decision is on screen.
-            server.resume.clear()
+            if not cef:
+                server.resume.clear()
             # The old document can still receive clicks while app_server
             # waits for the newly focused member of a group to draw.
             resume = until(lambda: desk.control("Resume"))
@@ -280,21 +338,25 @@ def exercise(desk, server, dest, large):
             until(press_resume)
         else:
             desk.button("Resume")
-        if not server.resume.is_set():
+        if name == "survey" and not large:
             try:
-                assert server.requested.wait(20), "Resume did not request the missing bytes"
+                if not cef:
+                    assert server.requested.wait(20), "Resume did not request the missing bytes"
                 desk.key(125, 16)
                 until(lambda: desk.control("Stop Downloads"))
             finally:
                 server.resume.set()
-        until(lambda: any(k == name and offset and offset.startswith(f"bytes={mark}-") and tag == f'"{name}-1"'
-                          for k, offset, tag in server.ranges[before:]), 20)
+        # Chromium can keep the response open while paused. Ladybird closes
+        # it and must request the remaining bytes with the original ETag.
+        if not cef:
+            until(lambda: any(k == name and offset and offset.startswith(f"bytes={mark}-") and tag == f'"{name}-1"'
+                              for k, offset, tag in server.ranges[before:]), 20)
         return mark
 
     original = Transfers.chart_name
     names = (original, Path(original).stem + " (1).svg")
     for count, filename in enumerate(names, 1):
-        click(0)
+        click(0, duplicate=count > 1)
         chart = directory / filename
         until(lambda: len(list(directory.glob("*.svg"))) >= count)
         assert chart.exists(), "The saved name did not preserve the stem and replace the direction override"
@@ -328,13 +390,17 @@ def exercise(desk, server, dest, large):
         target = directory / f"{name}.dat"
         click(i)
         file = until(lambda: partial(name))
-        assert not file.stat().st_mode & 0o177
+        if cef:
+            assert not file.parent.stat().st_mode & 0o077, "Chromium's temporary download folder is not private"
+        else:
+            assert not file.stat().st_mode & 0o177
         desk.button("Downloads")
         mark = pause_and_resume(name, file, SIZE)
         until(target.exists, 35)
         assert not file.exists()
         assert "user.olo.expected_size" not in os.listxattr(target), "The saved file is still marked as downloading"
-        verify(target, SIZE, i)
+        version = 2 if name == "revised" and (not cef or server.revised) else 1
+        verify(target, SIZE, version)
         if name == "survey" and not large:
             until(lambda: desk.control("Quit") and not desk.control("Stop Downloads"))
             assert any(n["role"] == "Alert" and "Download complete" in n.get("value", "") for n in desk.nodes())
@@ -343,20 +409,22 @@ def exercise(desk, server, dest, large):
             until(lambda: desk.control("Close"))
             assert len(desk.windows()) == 2
             print("The finished file stayed on disk. Cancel kept both windows open.")
-        print(f"{name} paused at {mark} bytes. The resumed file matches version {i}", flush=True)
+        print(f"{name} paused at {mark} bytes. The resumed file matches version {version}", flush=True)
         desk.button("Close")
 
-    click(1)
+    click(1, duplicate=True)
     temp = until(lambda: partial("survey"))
     desk.button("Downloads")
     desk.button("Cancel")
-    until(lambda: not temp.exists() and contains("Cancelled"))
+    until(lambda: not temp.exists() and contains("Canceled"))
     assert not (directory / "survey (1).dat").exists()
     desk.button("Close")
     click(4)
     desk.button("Downloads")
     until(lambda: contains("broken.dat") and not desk.control("Cancel"), 15)
     assert not partial("broken") and not (directory / "broken.dat").exists()
+    if cef:
+        until(lambda: not any(directory.glob(".olo-browser-*")))
     desk.still(dest / "interrupted-download.png")
     desk.command("review")
     print("Cancellation and connection loss left no partial or final file", flush=True)

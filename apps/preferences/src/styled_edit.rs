@@ -2,10 +2,7 @@
 
 use std::{
     path::{Path, PathBuf},
-    sync::{
-        Mutex,
-        atomic::{AtomicU64, Ordering},
-    },
+    sync::{Arc, Mutex, mpsc},
     time::{Duration, Instant},
 };
 
@@ -32,7 +29,8 @@ pub fn ui(ui: &mut Ui) {
         None => FolderMenu::reading(chosen.as_deref()),
     };
     let name = |dir: &Path| folders.as_ref().map_or_else(|| places::label(dir), |f| f.usual.name(dir));
-    let missing = chosen.as_deref().filter(|folder| there(folder) == Some(false)).map(name);
+    let usable = there(ui, chosen.as_deref());
+    let missing = chosen.as_deref().filter(|_| usable == Some(false)).map(name);
     let own_name = folders.as_ref().map_or_else(|| tr("Documents").to_owned(), |f| f.usual.name(&f.own));
     // (The page's Defaults puts the folder back. A Reset on its one box
     // would say the same thing twice.)
@@ -40,7 +38,7 @@ pub fn ui(ui: &mut Ui) {
         let label = "Save new documents in:";
         let divider = crate::form::divider_for(&[label]);
         // Edit ▸ Undo names the control, as it does for every labelled one.
-        let step = format!("“{}”", tr(label).trim_end_matches(':').trim());
+        let step = format!("“{}”", olo_kit::words::label_name(tr(label)));
         let own_folder = folders.as_ref().map(|f| f.own.clone()).unwrap_or_default();
         let (picks, at) = (menu.clone(), chosen.clone().unwrap_or_else(|| own_folder.clone()));
         let field = menu.field("save-folder").label(label).divider(divider).enabled(ui.enabled() && !menu.waiting()).on_change(move |index: &usize, _| match picks.picked(*index) {
@@ -96,85 +94,44 @@ struct Folders {
 }
 
 impl Folders {
-    fn read(_: &()) -> Folders {
+    fn read() -> Folders {
         Folders { usual: Usual::read(), own: save_folder::documents() }
     }
 }
 
-/// An answer read from the disk on a worker (a folder on a host that went
-/// away can take long to answer), about `about`.
-struct Kept<K, T> {
-    about: K,
-    /// The read the answer waits for, numbered as reads are started: an
-    /// answer to an older read about the same thing (A, then B, then A
-    /// again) is not kept.
-    asked: u64,
-    /// None: not known yet.
-    answer: Option<T>,
+// The menu can open before the first read. Hold on to the previous
+// contents during a refresh, including the folder used as a fallback.
+struct MenuRead {
+    folders: Option<Folders>,
     at: Instant,
-    looking: bool,
+    reading: bool,
 }
 
-type Cell<K, T> = Mutex<Option<Kept<K, T>>>;
+static FOLDERS: Mutex<Option<MenuRead>> = Mutex::new(None);
+#[cfg(test)]
+static CHECKED: Mutex<Option<(PathBuf, bool)>> = Mutex::new(None);
 
-/// The reads started so far ([`Kept::asked`]).
-static ASKED: AtomicU64 = AtomicU64::new(0);
-
-static FOLDERS: Cell<(), Folders> = Mutex::new(None);
-static THERE: Cell<PathBuf, bool> = Mutex::new(None);
-
-/// The answer about `about`, as far as it is known. It is read on a
-/// worker when there is none yet or it is older than [`LOOK_AGAIN`], and
-/// the page is drawn again when it changes. Nothing reads while the page
-/// isn't being drawn.
-fn kept<K, T>(cell: &'static Cell<K, T>, about: &K, read: fn(&K) -> T) -> Option<T>
-where
-    K: Clone + PartialEq + Send + 'static,
-    T: Clone + PartialEq + Send + 'static,
-{
-    let (answer, due) = due(cell, about);
-    if let Some(asked) = due {
-        let about = about.clone();
-        std::thread::spawn(move || {
-            if note(cell, asked, read(&about)) {
-                crate::prefs().redraw();
-            }
-        });
-    }
-    answer
-}
-
-/// The answer about `about`, as far as it is known, and the number of a
-/// read to start for it when one is due.
-fn due<K: Clone + PartialEq, T: Clone>(cell: &Cell<K, T>, about: &K) -> (Option<T>, Option<u64>) {
-    let mut kept = cell.lock().unwrap_or_else(|e| e.into_inner());
-    let known = kept.as_ref().filter(|k| k.about == *about);
-    let answer = known.and_then(|k| k.answer.clone());
-    if known.is_some_and(|k| k.looking || k.at.elapsed() < LOOK_AGAIN) {
-        return (answer, None);
-    }
-    let asked = ASKED.fetch_add(1, Ordering::Relaxed) + 1;
-    *kept = Some(Kept { about: about.clone(), asked, answer: answer.clone(), at: Instant::now(), looking: true });
-    (answer, Some(asked))
-}
-
-/// Keeps `answer` from read `asked`, if that is the read still waited
-/// for. Whether the answer is news.
-fn note<K, T: PartialEq>(cell: &Cell<K, T>, asked: u64, answer: T) -> bool {
-    let mut kept = cell.lock().unwrap_or_else(|e| e.into_inner());
-    match kept.as_mut().filter(|k| k.asked == asked) {
-        Some(k) => {
-            let news = k.answer.as_ref() != Some(&answer);
-            (k.answer, k.at, k.looking) = (Some(answer), Instant::now(), false);
-            news
-        }
-        None => false,
-    }
-}
-
-/// The folders, once read.
 fn folders() -> Option<Folders> {
-    kept(&FOLDERS, &(), Folders::read)
+    let mut stored = FOLDERS.lock().unwrap_or_else(|e| e.into_inner());
+    let folders = stored.as_ref().and_then(|stored| stored.folders.clone());
+    if stored.as_ref().is_some_and(|s| s.reading || s.at.elapsed() < LOOK_AGAIN) {
+        return folders;
+    }
+    let at = Instant::now();
+    *stored = Some(MenuRead { folders: folders.clone(), at, reading: true });
+    drop(stored);
+    std::thread::spawn(move || {
+        let folders = Folders::read();
+        let mut stored = FOLDERS.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(read) = stored.as_mut().filter(|s| s.at == at) else { return };
+        let changed = read.folders.as_ref() != Some(&folders);
+        *read = MenuRead { folders: Some(folders), at: Instant::now(), reading: false };
+        drop(stored);
+        if changed {
+            crate::prefs().redraw();
+        }
+    });
+    folders
 }
 
 /// Starts reading the folders as Preferences opens, so the page has them
@@ -183,24 +140,72 @@ pub fn look_ahead() {
     let _ = folders();
 }
 
-/// Whether `folder` can be saved to, as far as is known.
-fn there(folder: &Path) -> Option<bool> {
-    kept(&THERE, &folder.to_owned(), |folder| save_folder::usable(folder))
+/// The window owns the only lasting reference. Changing the choice or closing
+/// the window ends the watch. An old read can only answer for its own choice.
+struct Choice {
+    path: PathBuf,
+    usable: Mutex<Option<bool>>,
+    check: mpsc::SyncSender<()>,
+}
+
+fn there(ui: &mut Ui, folder: Option<&Path>) -> Option<bool> {
+    let panel = ui.cx.messenger();
+    let slot = ui.cx.window_state::<Option<Arc<Choice>>>();
+    if slot.as_ref().map(|c| c.path.as_path()) != folder {
+        *slot = folder.map(|path| {
+            let (check, changes) = mpsc::sync_channel(1);
+            #[cfg(not(test))]
+            let initial = None;
+            #[cfg(test)]
+            let initial = CHECKED.lock().unwrap_or_else(|e| e.into_inner()).as_ref().filter(|(p, _)| p == path).map(|(_, usable)| *usable);
+            let choice = Arc::new(Choice { path: path.to_owned(), usable: Mutex::new(initial), check });
+            let current = Arc::downgrade(&choice);
+            let path = choice.path.clone();
+            std::thread::spawn(move || {
+                // Moving a disk's folder can leave every folder inside it intact.
+                // Follow the components before looking up the complete path.
+                let dirs = path.ancestors().take_while(|p| p.parent().is_some()).map(Path::to_owned);
+                let target = path.clone();
+                let notify = current.clone();
+                let _watch = olo_kit::watch::watch_dir_entries(dirs, &[], move |paths| {
+                    if paths.contains(&target)
+                        && let Some(choice) = notify.upgrade()
+                    {
+                        let _ = choice.check.try_send(());
+                    }
+                });
+                loop {
+                    let usable = save_folder::usable(&path);
+                    let Some(choice) = current.upgrade() else { return };
+                    let before = choice.usable.lock().unwrap_or_else(|e| e.into_inner()).replace(usable);
+                    drop(choice);
+                    if before != Some(usable) && !panel.send(crate::PanelMsg::Redraw) {
+                        return;
+                    }
+                    if changes.recv().is_err() {
+                        return;
+                    }
+                }
+            });
+            choice
+        });
+    }
+    *slot.as_ref()?.usable.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// For the lint: reads the folders and looks at `folder` here and now,
 /// so the page is drawn with the answers.
 #[cfg(test)]
 pub(crate) fn look_now(folder: &Path) {
-    *FOLDERS.lock().unwrap_or_else(|e| e.into_inner()) = Some(Kept { about: (), asked: 0, answer: Some(Folders::read(&())), at: Instant::now(), looking: false });
-    *THERE.lock().unwrap_or_else(|e| e.into_inner()) = Some(Kept { about: folder.to_owned(), asked: 0, answer: Some(save_folder::usable(folder)), at: Instant::now(), looking: false });
+    *FOLDERS.lock().unwrap_or_else(|e| e.into_inner()) = Some(MenuRead { folders: Some(Folders::read()), at: Instant::now(), reading: false });
+    *CHECKED.lock().unwrap_or_else(|e| e.into_inner()) = Some((folder.to_owned(), save_folder::usable(folder)));
 }
 
 /// For the lint: leaves the folders unread for as long as the guard it
 /// gives is kept, so the page is drawn as it is while they are read.
 #[cfg(test)]
 pub(crate) fn hold_folders() -> Held {
-    *FOLDERS.lock().unwrap_or_else(|e| e.into_inner()) = Some(Kept { about: (), asked: 0, answer: None, at: Instant::now(), looking: true });
+    *FOLDERS.lock().unwrap_or_else(|e| e.into_inner()) = Some(MenuRead { folders: None, at: Instant::now(), reading: true });
     Held
 }
 
@@ -217,22 +222,100 @@ impl Drop for Held {
 }
 
 #[cfg(test)]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+    use olo_kit::{WindowOptions, lint};
+    use std::fs;
 
-    /// An answer to a read about a folder asked about again since (A,
-    /// then B, then A) is not kept: the newer read's is. Kept, a folder
-    /// found missing by the first read would stay marked missing.
+    fn in_private_home(language: &str) -> bool {
+        let mut scratch = None;
+        lint::own_program_with(std::thread::current().name().unwrap(), |child| {
+            let home = scratch.insert(test_dir::new("saving-folder-")).path();
+            child.env_clear().env("HOME", home).env("TMPDIR", home).env("XDG_RUNTIME_DIR", home).env("OLO_LANGUAGE", language).current_dir(home);
+            if let Some(package) = std::env::var_os("CARGO_MANIFEST_DIR") {
+                child.env("CARGO_MANIFEST_DIR", package);
+            }
+        })
+        .is_none()
+    }
+
     #[test]
-    fn a_late_answer_about_a_folder_asked_about_again_is_not_kept() {
-        static CELL: Cell<PathBuf, bool> = Mutex::new(None);
-        let (a, b) = (PathBuf::from("/media/ada/Scratch Disk"), PathBuf::from("/home/ada/Papers"));
-        let first = due(&CELL, &a).1.expect("a read of A");
-        due(&CELL, &b).1.expect("a read of B");
-        let again = due(&CELL, &a).1.expect("a read of A again");
-        assert!(!note(&CELL, first, false), "the first read's answer kept");
-        assert_eq!(due(&CELL, &a), (None, None), "still waiting for the newer read");
-        assert!(note(&CELL, again, true));
-        assert_eq!(due(&CELL, &a), (Some(true), None));
+    fn undo_names_the_save_folder_and_other_fields_without_their_colons() {
+        if !in_private_home("fr") {
+            return;
+        }
+        let _lint = lint::Lint::new();
+        fs::create_dir("Documents").unwrap();
+        look_now(&std::env::current_dir().unwrap());
+        let undo = |panel: crate::Panel, field| {
+            crate::set_for_tests(crate::lint::fresh_prefs());
+            let (w, h) = panel.design();
+            let window = olo_kit::open_window(WindowOptions::new(panel.window_title(), w, h).fits_content(), move |cx| crate::PanelView::new(panel, Settings::default(), cx));
+            lint::settle(&window);
+            crate::lint::click(&window, "ComboBox", field);
+            assert!(lint::drawn(&window, |cx| olo_kit::menu::choose_shown(cx, "1")), "{field}");
+            window.close();
+            crate::prefs().history.undo_label()
+        };
+        for (lang, folder, mode) in [("fr", "Enregistrer les nouveaux documents dans", "Mode par défaut"), ("zh-Hans", "新文档保存到", "默认模式")] {
+            olo_kit::words::set(lang);
+            let labels = [undo(crate::Panel::StyledEdit, folder), undo(crate::Panel::Windows, mode)];
+            assert_eq!(labels, [folder, mode].map(|name| olo_kit::tr!("Undo {}", format!("“{name}”"))));
+        }
+    }
+
+    #[test]
+    fn saving_follows_the_chosen_folder_while_the_pane_is_open() {
+        if !in_private_home("en") {
+            return;
+        }
+        let _lint = lint::Lint::new();
+        let home = std::env::current_dir().unwrap();
+        let disk = home.join("Disk");
+        let away = home.join("Away");
+        let folder = disk.join("Projects/Papers");
+        let mut settings = Settings::default();
+        assert!(save_folder::choose(&mut settings, ENTRY, Some(&folder)));
+        crate::set_for_tests(crate::Prefs { settings: Some(settings.clone()), ..crate::lint::fresh_prefs() });
+        let panel = crate::Panel::StyledEdit;
+        let at = panel.sections().iter().position(|s| s.name == "Saving").unwrap();
+        let (w, h) = panel.design();
+        let window = olo_kit::open_window(WindowOptions::new(panel.window_title(), w, h).fits_content(), move |cx| crate::PanelView::at(panel, at, settings, cx));
+        crate::prefs().windows.push(crate::Shown::Panel(panel, window.clone()));
+        window.messenger().send(crate::PanelMsg::Redraw);
+        let warning = |missing: Option<&'static str>| {
+            let what = if missing.is_some() { "the missing folder warning" } else { "the warning to clear" };
+            lint::until_drawn(&window, what, move |_, cx| {
+                let tree = olo_kit::agent::tree(cx);
+                let shown = tree.nodes.iter().filter_map(|n| n.name.as_deref()).find_map(|s| s.strip_prefix('“')?.split_once("” can’t be found"));
+                shown.map(|(name, _)| name) == missing
+            });
+        };
+        warning(Some("Papers"));
+        fs::create_dir_all(&folder).unwrap();
+        warning(None);
+        fs::rename(&disk, &away).unwrap();
+        warning(Some("Papers"));
+        fs::rename(&away, &disk).unwrap();
+        warning(None);
+        fs::remove_dir(&folder).unwrap();
+        warning(Some("Papers"));
+
+        let choose = |path: &Path| {
+            let mut prefs = crate::prefs();
+            assert!(save_folder::choose(prefs.settings.as_mut().unwrap(), ENTRY, Some(path)));
+            prefs.redraw();
+        };
+        choose(&home.join("Letters"));
+        warning(Some("Letters"));
+        choose(&folder);
+        warning(Some("Papers"));
+        fs::create_dir(&folder).unwrap();
+        warning(None);
+        window.close();
     }
 }

@@ -51,6 +51,8 @@ fn stub(sock: &std::path::Path, status: Status) -> mpsc::Receiver<String> {
                     });
                     RpcReply::ok(env.id, ResponseData::DaemonStatus(serde_json::from_value(status).unwrap()))
                 }
+                (Request::WhoAmI { .. }, _) => RpcReply::ok(env.id, ResponseData::WhoAmI { agent: None, is_fork: false, read_only: false }),
+                (Request::PinAttention { why: Some(_), .. }, _) => RpcReply::err(env.id, "pin_forbidden", "An agent can ask a person to look at the pin."),
                 (Request::PinComments { .. }, _) => RpcReply::ok(env.id, ResponseData::PinComments(new_for_dana())),
                 (Request::PinComment { tree_id, name, .. }, _) if tree_id == "full" && name == "plan" => RpcReply::err(env.id, "internal", "the disk is full"),
                 (Request::PinList { .. }, _) => RpcReply::ok(env.id, ResponseData::Pins(Vec::new())),
@@ -116,6 +118,9 @@ fn a_pins_place_goes_with_its_set_and_comments_are_read_as_far_as_printed() {
         let asked: Vec<Request> = heard.try_iter().map(|line| serde_json::from_str::<RpcEnvelope>(&line).unwrap().request).filter(|r| !matches!(r, Request::DaemonStatus)).collect();
         (answer, asked)
     };
+    let ((code, _, _), sent) = asked(PINS_BOARD, &["pin", "set", "t", "plan", "--title", "New", "--attention", "Review the plan"]);
+    assert_eq!(code, Some(1));
+    assert!(!sent.iter().any(|r| matches!(r, Request::PinSet { .. })), "the refused request changed the title");
     let set = ["pin", "set", "t", "plan", "--title", "New", "--band", "This Week", "--first"];
     let ((code, said, _), sent) = asked(PINS_BOARD - 1, &set);
     assert!(code == Some(1) && said.contains("older than bands") && sent.is_empty(), "{said}: {sent:?}");
@@ -131,7 +136,7 @@ fn a_pins_place_goes_with_its_set_and_comments_are_read_as_far_as_printed() {
         let want = PinArrange { band: Some("This Week".into()), at: Some(at), emphasis: Some("strong".into()), hue: Some("teal".into()), density: Some("compact".into()) };
         assert_eq!(**board, want, "{place}");
     }
-    for wrong in ["--first=yes", "--last=", "--by-date=no", "--hue=", "--before="] {
+    for wrong in ["--first=yes", "--last=", "--by-date=no", "--hue=", "--before=", "--frist", "--densiy=compact", "--attenton"] {
         let ((code, said, _), sent) = asked(PINS_BOARD, &["pin", "set", "t", "plan", "--title", "New", wrong]);
         assert!(code == Some(2) && said.contains(wrong.split('=').next().unwrap()) && sent.is_empty(), "{wrong}: {code:?} {said}: {sent:?}");
     }

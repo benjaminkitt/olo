@@ -89,9 +89,10 @@ fn replacement(kind: ItemFieldType, value: &str) -> Result<Option<String>, &'sta
     Ok(Some(value))
 }
 
-/// How the person knows a field: its label, else its id.
+/// A typed refusal names the field as the person sees it. Two labels
+/// may differ only in their capitalization.
 fn name(f: &ItemField) -> String {
-    if f.title.trim().is_empty() { f.id.clone() } else { f.title.trim().to_lowercase() }
+    if f.title.trim().is_empty() { f.id.clone() } else { f.title.trim().to_owned() }
 }
 
 /// Puts each value in the SDK's form; Err says, for the person, which
@@ -106,7 +107,10 @@ pub fn normalize(fields: &mut [ItemField]) -> Result<(), String> {
                 f.value = value;
             }
             Err(why) => {
-                bad.get_or_insert_with(|| format!("The {} {why}.", name(f)));
+                bad.get_or_insert_with(|| {
+                    let label = if f.title.trim().is_empty() { f.id.clone() } else { f.title.trim().to_lowercase() };
+                    format!("The {label} {why}.")
+                });
             }
         }
     }
@@ -133,23 +137,27 @@ pub fn address_text(a: &AddressFieldDetails) -> String {
 /// address with its details, and what the core works out itself
 /// (one-time codes, a key's fingerprint) left to it.
 pub fn for_core(fields: &[ItemField]) -> Vec<ItemField> {
-    let mut out: Vec<ItemField> = fields.to_vec();
-    let _ = normalize(&mut out);
-    out.retain(|f| match f.field_type {
-        ItemFieldType::MonthYear | ItemFieldType::Date => !f.value.is_empty(),
-        ItemFieldType::Address => !address_text(&address(f)).is_empty(),
-        _ => true,
-    });
-    for f in &mut out {
-        f.details = match f.field_type {
-            ItemFieldType::Address => {
-                let a = address(f);
-                f.value.zeroize();
-                f.value = address_text(&a);
-                Some(ItemFieldDetails::Address(Some(a)))
+    // Copy only what goes to the core. Cloning a whole field also
+    // copied its current one-time code and other unused details.
+    let mut out = Vec::with_capacity(fields.len());
+    for f in fields {
+        let (value, details) = if f.field_type == ItemFieldType::Address {
+            let mut parts = address(f);
+            let text = address_text(&parts);
+            if text.is_empty() {
+                parts.zeroize();
+                continue;
             }
-            _ => None,
+            (text, Some(ItemFieldDetails::Address(Some(parts))))
+        } else {
+            // Leave an invalid date for check to report by its field name.
+            let value = normalized(f.field_type, &f.value).unwrap_or_else(|_| f.value.clone());
+            if value.is_empty() && matches!(f.field_type, ItemFieldType::MonthYear | ItemFieldType::Date) {
+                continue;
+            }
+            (value, None)
         };
+        out.push(ItemField { id: f.id.clone(), title: f.title.clone(), section_id: f.section_id.clone(), field_type: f.field_type, value, details });
     }
     out
 }
@@ -206,10 +214,10 @@ impl Refused {
         match self {
             Refused::DuplicateFieldIds => "Two of its fields have the same id.".into(),
             Refused::DuplicateSectionIds => "Two of its sections have the same id.".into(),
-            Refused::MonthYear(n) => format!("The {n} isn’t a month and year, such as 08/2029."),
-            Refused::Date(n) => format!("The {n} isn’t a date, such as 2029-08-31."),
-            Refused::Year(n) => format!("The {n} is out of range: 1Password takes years from 1000 to 2999."),
-            Refused::Address(n) => format!("The {n} is missing its street, city, state, ZIP code and country."),
+            Refused::MonthYear(n) => format!("The {} isn’t a month and year, such as 08/2029.", n.to_lowercase()),
+            Refused::Date(n) => format!("The {} isn’t a date, such as 2029-08-31.", n.to_lowercase()),
+            Refused::Year(n) => format!("The {} is out of range: 1Password takes years from 1000 to 2999.", n.to_lowercase()),
+            Refused::Address(n) => format!("The {} is missing its street, city, state, ZIP code and country.", n.to_lowercase()),
             Refused::SshKeyOutsideSshKeyItem => "Only SSH key items can hold an SSH key.".into(),
             Refused::SshKeys => "An SSH key item holds one key.".into(),
             Refused::SshKeyId => "Its SSH key must be the field called “private key”.".into(),
@@ -355,6 +363,16 @@ mod tests {
     }
 
     #[test]
+    fn a_refusal_names_the_exact_field_and_keeps_the_english_diagnostic() {
+        let mut fields = [ItemField::new("a", "expires on", ItemFieldType::Date, "2029-08-31"), ItemField::new("b", "Expires On", ItemFieldType::Date, "tomorrow")];
+        let refusal = check(ItemCategory::Login, &fields, &[], &[], &[]).unwrap_err();
+        assert_eq!(refusal.to_string(), "invalid date format. must be YYYY-MM-DD");
+        assert_eq!(refusal.explain(), "The expires on isn’t a date, such as 2029-08-31.");
+        assert_eq!(normalize(&mut fields).unwrap_err(), refusal.explain());
+        assert_eq!(refusal, Refused::Date("Expires On".into()));
+    }
+
+    #[test]
     fn what_the_core_refuses() {
         let ok = |fields: Vec<ItemField>| check(ItemCategory::CreditCard, &fields, &[], &[], &[]);
         assert_eq!(ok(vec![field(ItemFieldType::MonthYear, "08/2029")]), Ok(()));
@@ -377,15 +395,28 @@ mod tests {
     fn sent_as_the_core_takes_them() {
         let mut street = field(ItemFieldType::Address, "1 Main St");
         street.id = "address".into();
+        let mut detailed = ItemField::new("office", "Office", ItemFieldType::Address, "obsolete").in_section("work");
+        detailed.details = Some(ItemFieldDetails::Address(Some(AddressFieldDetails { street: "2 Main St".into(), city: "Seattle".into(), ..Default::default() })));
+        let mut blank = ItemField::new("blank", "Empty address", ItemFieldType::Address, "obsolete");
+        blank.details = Some(ItemFieldDetails::Address(Some(AddressFieldDetails { street: "  ".into(), ..Default::default() })));
+        let mut otp = ItemField::new("otp", "Code", ItemFieldType::Totp, "fixture");
+        otp.details = Some(ItemFieldDetails::Otp(crate::OtpFieldDetails { code: Some("123456".into()), ..Default::default() }));
         let fields = vec![
             field(ItemFieldType::MonthYear, "202908"),
             ItemField::new("from", "valid from", ItemFieldType::MonthYear, ""),
             ItemField::new("born", "birth date", ItemFieldType::Date, "1990/4/12"),
             street,
+            detailed,
+            blank,
+            otp,
         ];
         let out = for_core(&fields);
-        assert_eq!(out.iter().map(|f| f.value.as_str()).collect::<Vec<_>>(), ["08/2029", "1990-04-12", "1 Main St"]);
+        assert_eq!(out.iter().map(|f| f.value.as_str()).collect::<Vec<_>>(), ["08/2029", "1990-04-12", "1 Main St", "2 Main St, Seattle", "fixture"]);
         assert_eq!(out[2].details, Some(ItemFieldDetails::Address(Some(AddressFieldDetails { street: "1 Main St".into(), ..Default::default() }))));
+        assert_eq!(out[3].details, fields[4].details);
+        assert_eq!(out[3].section_id.as_deref(), Some("work"));
+        assert!(out[4].details.is_none());
+        assert_eq!(fields[6].otp().unwrap().code.as_deref(), Some("123456"));
         assert_eq!(check(ItemCategory::Identity, &out, &[], &[], &[]), Ok(()));
     }
 }

@@ -56,6 +56,14 @@ impl Item {
         Arc::ptr_eq(&self.list, &other.list) && self.by == other.by && self.clip == other.clip && self.layer == other.layer
     }
 
+    // Combine the two whole-pixel moves before translating a fractional
+    // drawing. A distant row's offset can cancel its layer's scroll.
+    fn placement(&self, places: &[(Point<ScaledPixels>, Bounds<ScaledPixels>)]) -> (Point<ScaledPixels>, Bounds<ScaledPixels>) {
+        let (shift, layer_clip) = places.get(self.layer as usize).copied().unwrap_or(places[0]);
+        let clip = Bounds { origin: self.clip.origin + shift, size: self.clip.size }.intersect(&layer_clip);
+        (self.by + shift, clip)
+    }
+
     /// What shows of it, in its layer's coordinates.
     fn shown(&self) -> Bounds<ScaledPixels> {
         Bounds { origin: self.list.bounds.origin + self.by, size: self.list.bounds.size }.intersect(&self.clip)
@@ -91,6 +99,12 @@ pub(crate) struct Layer {
     /// The looper moved it (a view scrolled to, a scroll bar dragged)
     /// since it last said: otherwise the display thread's own stands.
     pub(crate) set: bool,
+    /// Something raised in what scrolls (`InteractiveElement::raised`): it
+    /// moves with its parent and scrolls nothing itself (its id is 0), and
+    /// `viewport`, the window, is where that is, whatever its parent shows.
+    pub(crate) raised: bool,
+    /// A raised descendant that moves with this layer. Zero if none.
+    pub(crate) raised_child: u32,
 }
 
 /// Where the wheel means something, in painting order (the last one
@@ -184,7 +198,7 @@ pub(crate) struct Commit {
     /// frame starts.
     pub(crate) animating: bool,
     /// Where other programs' pictures show (`Painter::place_external`).
-    pub(crate) externals: Vec<(u64, Bounds<Pixels>)>,
+    pub(crate) externals: Vec<crate::ExternalPlacement>,
     /// Where what scrolls itself was as it drew
     /// (`Painter::note_scroll`), for the frames' marks.
     pub(crate) noted: Vec<[f32; 4]>,
@@ -484,7 +498,7 @@ pub(crate) struct Stage {
     /// allocation a move).
     places: RefCell<Vec<(Point<ScaledPixels>, Bounds<ScaledPixels>)>>,
     /// Where the scrollers are, not yet taken by the looper.
-    scrolled: Latest<Vec<ScrollReport>>,
+    scrolled: RefCell<Option<Latest<Vec<ScrollReport>>>>,
     /// How app_server held the window, as the looper was last told.
     state: Cell<WindowState>,
     closed: Cell<bool>,
@@ -554,7 +568,7 @@ impl Stage {
             inside: RefCell::new(None),
             pointer,
             places: RefCell::default(),
-            scrolled: Latest::new(),
+            scrolled: RefCell::new(None),
             state: Cell::new(WindowState::default()),
             closed: Cell::new(false),
             pace,
@@ -795,7 +809,11 @@ impl Stage {
         let id = self.id;
         // (This thread heard the keys: as they are now is as they were
         // when this was made.)
-        let command = crate::platform::right_control_now();
+        // Command may already have been held when the window received
+        // keyboard focus. Use the compositor's matching press in that
+        // case. A repeat still follows the current modifier state.
+        let command = crate::platform::right_control_now()
+            || (keycode.is_some_and(|key| key.terminal_command.is_some()) && matches!(&input, PlatformInput::KeyDown(event) if !event.is_held && event.keystroke.modifiers.control));
         match input {
             PlatformInput::MouseMove(ref event) => {
                 // A move with no button held where none matters: kept
@@ -857,6 +875,9 @@ impl Stage {
             PlatformInput::MouseDown(_) | PlatformInput::MouseUp(_) | PlatformInput::FileDrop(FileDropEvent::Submit { .. } | FileDropEvent::Contents { .. } | FileDropEvent::Dropped(_))
         );
         if action {
+            // A queued press, release or drop must see the scroll position
+            // it arrived at. Later turns go in a new slot behind it.
+            self.scrolled.borrow_mut().take();
             self.pace.last_action.store(number, Ordering::Release);
         }
         if action || matches!(input, PlatformInput::ScrollWheel(_) | PlatformInput::Pinch(_)) {
@@ -884,7 +905,8 @@ impl Stage {
             for (i, layer) in commit.layers.iter().enumerate().skip(1) {
                 let Some(scroller) = showing.scrollers.get_mut(&layer.id) else { continue };
                 if scroller.elastic.scroll(&mut scroller.offset, Point::default(), event.kind, event.touch_phase) {
-                    moved = Some(moved.map_or(places[i].1, |m| m.union(&places[i].1)));
+                    let here = moves_in(&commit.layers, &places, i);
+                    moved = Some(moved.map_or(here, |m| m.union(&here)));
                 }
             }
         } else {
@@ -953,7 +975,7 @@ impl Stage {
                 }
                 whose = Wheel::Here;
                 if scroller.elastic.scroll(&mut scroller.offset, d, event.kind, event.touch_phase) {
-                    moved = Some(places[index as usize].1);
+                    moved = Some(moves_in(&commit.layers, &places, index as usize));
                 }
                 break;
             }
@@ -970,7 +992,7 @@ impl Stage {
     fn report(&self, scrollers: &FxHashMap<u64, Scroller>) {
         let report: Vec<ScrollReport> = scrollers.iter().map(|(id, s)| (*id, s.offset, s.shown_now(), s.epoch)).collect();
         let id = self.id;
-        self.scrolled.put(&self.link.looper, report, move |looper, report| crate::window::deliver(looper, id, WindowEvent::Scrolled(report)));
+        self.scrolled.borrow_mut().get_or_insert_with(Latest::new).put(&self.link.looper, report, move |looper, report| crate::window::deliver(looper, id, WindowEvent::Scrolled(report)));
     }
 
     /// Tells the looper how app_server holds the window, if that
@@ -1003,7 +1025,7 @@ impl Stage {
     }
 
     /// The looper's new commit: what it shows from now on.
-    pub(crate) fn commit(self: &Rc<Self>, commit: Commit) {
+    pub(crate) fn commit(self: &Rc<Self>, mut commit: Commit) {
         if self.closed.get() {
             return;
         }
@@ -1018,7 +1040,25 @@ impl Stage {
             let mut told = false;
             let mut row_wheel = false;
             let carry = showing.carry.take();
-            for (index, layer) in commit.layers.iter().enumerate().skip(1) {
+            let mut scrolling = 0;
+            for index in 1..commit.layers.len() {
+                // Parents precede their children. Record the window clip
+                // once here so each wheel tick can find it directly.
+                commit.layers[index].raised_child = 0;
+                let layer = &commit.layers[index];
+                if layer.raised {
+                    let mut parent = layer.parent;
+                    while parent != 0 {
+                        let ancestor = &mut commit.layers[parent as usize];
+                        if ancestor.raised_child != 0 {
+                            break;
+                        }
+                        ancestor.raised_child = index as u32;
+                        parent = ancestor.parent;
+                    }
+                    continue;
+                }
+                scrolling += 1;
                 row_wheel |= layer.rows.is_some();
                 if carry.is_some_and(|(id, _)| id == layer.id)
                     && !layer.set
@@ -1062,7 +1102,7 @@ impl Stage {
                     window.on_wheel_turn(if row_wheel { Some(Box::new(move |event, pass| weak.upgrade().is_some_and(|s| s.scroll(event, pass) == Wheel::Here))) } else { None });
                 });
             }
-            if showing.scrollers.len() + 1 > commit.layers.len() {
+            if showing.scrollers.len() > scrolling {
                 showing.scrollers.retain(|id, _| commit.layers.iter().any(|l| l.id == *id));
             }
             if told {
@@ -1230,7 +1270,7 @@ impl Stage {
                 // device pixel: the frames it's paced by are the ones
                 // drawn, and it's a handful at the end.)
                 if moving || device(shown, commit.scale) != device(scroller.shown, commit.scale) {
-                    moved.push(places[i].1);
+                    moved.push(moves_in(&commit.layers, &places, i));
                 }
                 told |= shown != scroller.shown;
                 scroller.shown = shown;
@@ -1450,6 +1490,10 @@ fn layer_places_into(layers: &[Layer], scrollers: &FxHashMap<u64, Scroller>, sca
         }
         // (A layer comes after the one it's in.)
         let (parent_shift, parent_clip) = places.get(layer.parent as usize).copied().unwrap_or((nowhere, EVERYTHING));
+        if layer.raised {
+            places.push((parent_shift, layer.viewport));
+            continue;
+        }
         let viewport = Bounds { origin: layer.viewport.origin + parent_shift, size: layer.viewport.size };
         let offset = scrollers.get(&layer.id).map(|s| device(s.shown, scale)).unwrap_or_default();
         places.push((parent_shift + offset, viewport.intersect(&parent_clip)));
@@ -1459,6 +1503,13 @@ fn layer_places_into(layers: &[Layer], scrollers: &FxHashMap<u64, Scroller>, sca
     }
 }
 
+/// A raised list can move beyond the scroller. Its window clip covers
+/// both the old and new position, even while the wheel is coasting.
+fn moves_in(layers: &[Layer], places: &[(Point<ScaledPixels>, Bounds<ScaledPixels>)], i: usize) -> Bounds<ScaledPixels> {
+    let over = layers[i].raised_child;
+    places[if over == 0 { i } else { over as usize }].1
+}
+
 /// Puts a frame together from what's committed: all of it, or only
 /// what shows in `parts` (each drawn under a scissor of its own): a
 /// drawing in none is left out, and one in some is cut to those (a text
@@ -1466,9 +1517,7 @@ fn layer_places_into(layers: &[Layer], scrollers: &FxHashMap<u64, Scroller>, sca
 fn assemble(commit: &Commit, scrollers: &FxHashMap<u64, Scroller>, scene: &mut Scene, parts: Option<&[Bounds<ScaledPixels>]>) {
     let places = layer_places(&commit.layers, scrollers, commit.scale);
     for item in &commit.items {
-        let (shift, layer_clip) = places.get(item.layer as usize).copied().unwrap_or(places[0]);
-        let by = item.by + shift;
-        let mut clip = Bounds { origin: item.clip.origin + shift, size: item.clip.size }.intersect(&layer_clip);
+        let (by, mut clip) = item.placement(&places);
         if let Some(parts) = parts {
             let reach = Bounds { origin: item.list.bounds.origin + by, size: item.list.bounds.size }.intersect(&clip);
             match parts.iter().filter(|p| !reach.intersect(p).is_empty()).copied().reduce(|a, b| a.union(&b)) {
@@ -1527,9 +1576,8 @@ fn damage(before: &Commit, now: &Commit, scrollers: &FxHashMap<u64, Scroller>, i
     // Part `r` of an item's drawing (where it was painted), where it
     // shows in the window.
     let place = |item: &Item, r: Bounds<ScaledPixels>| {
-        let (shift, clip) = places.get(item.layer as usize).copied().unwrap_or(places[0]);
-        let shown = Bounds { origin: r.origin + item.by, size: r.size }.intersect(&item.clip);
-        Bounds { origin: shown.origin + shift, size: shown.size }.intersect(&clip)
+        let (by, clip) = item.placement(&places);
+        Bounds { origin: r.origin + by, size: r.size }.intersect(&clip)
     };
     let mut add = |r: Bounds<ScaledPixels>| {
         if !r.is_empty() {
@@ -1596,9 +1644,54 @@ fn damage(before: &Commit, now: &Commit, scrollers: &FxHashMap<u64, Scroller>, i
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::{ContentMask, Hsla, Quad, Shadow, scene::Sector};
+
+    #[test]
+    fn a_later_scroll_cannot_change_the_rows_pressed_and_released() {
+        use std::{sync::mpsc, time::Duration};
+
+        use crate::{Cx, Element, InteractiveElement as _, MouseButton, ParentElement as _, ScrollHandle, Styled as _, View, WindowSpec, div};
+
+        const GUARD: Duration = Duration::from_secs(20);
+        struct Rows(ScrollHandle, mpsc::Sender<(bool, usize)>);
+        impl View for Rows {
+            type Message = ();
+
+            fn body(&mut self, _: &mut Cx<Self>) -> Element {
+                let rows = (0..8).map(|row| {
+                    let (press, release) = (self.1.clone(), self.1.clone());
+                    div()
+                        .w_full()
+                        .h(px(30.))
+                        .flex_shrink_0()
+                        .on_mouse_down(MouseButton::Left, move |_, _| press.send((true, row)).unwrap())
+                        .on_mouse_up(MouseButton::Left, move |_, _| release.send((false, row)).unwrap())
+                });
+                div().size_full().flex().flex_col().overflow_y_scroll().track_scroll(&self.0).children(rows)
+            }
+        }
+
+        crate::clock_tests::program();
+        let (tx, hits) = mpsc::channel();
+        let window = crate::open_window(WindowSpec::new("Rows", 120., 90.), move |_| Rows(ScrollHandle::new(), tx));
+        window.with(move |cx| {
+            cx.flush_then(move |cx| {
+                // Hold the looper until the display thread has seen all three turns.
+                let at = point(px(15.), px(15.));
+                let turn = point(px(0.), px(30.));
+                for down in [true, false] {
+                    cx.headless_wheel(at, turn).recv_timeout(GUARD).unwrap();
+                    cx.headless_button(at, MouseButton::Left, down).recv_timeout(GUARD).unwrap();
+                }
+                cx.headless_wheel(at, turn).recv_timeout(GUARD).unwrap();
+            });
+        });
+        let rows = [hits.recv_timeout(GUARD).unwrap(), hits.recv_timeout(GUARD).unwrap()];
+        window.close();
+        assert_eq!(rows, [(true, 1), (false, 2)]);
+    }
 
     fn rect(x: f32, y: f32, w: f32, h: f32) -> Bounds<ScaledPixels> {
         Bounds { origin: point(ScaledPixels(x), ScaledPixels(y)), size: size(ScaledPixels(w), ScaledPixels(h)) }
@@ -1636,6 +1729,16 @@ mod tests {
         }
     }
 
+    /// A window's list put together as a frame is, each scroller where
+    /// the looper has it.
+    pub(crate) fn frame(items: &[Item], layers: &[Layer], scale: f32) -> Scene {
+        let commit = Commit { scale, layers: layers.to_vec(), ..commit(items.to_vec()) };
+        let scrollers = layers.iter().map(|l| (l.id, Scroller { shown: l.at.0, ..Default::default() })).collect();
+        let mut scene = Scene::default();
+        assemble(&commit, &scrollers, &mut scene, None);
+        scene
+    }
+
     #[cfg(target_os = "linux")]
     mod wheel;
 
@@ -1652,7 +1755,10 @@ mod tests {
         let mut next = commit(vec![item(&parent)]);
         let place = Bounds { origin: point(px(12.), px(50.)), size: size(px(400.), px(300.)) };
         let moved = Bounds { origin: point(px(12.), px(98.)), ..place };
-        for pictures in [vec![(1, place)], vec![(2, place)], vec![(2, moved)], vec![]] {
+        let picture = crate::ExternalPlacement { key: 1, bounds: place, opacity: u32::MAX };
+        let next_page = crate::ExternalPlacement { key: 2, ..picture };
+        let dimmed = crate::ExternalPlacement { opacity: u32::MAX / 2, ..next_page };
+        for pictures in [vec![picture], vec![next_page], vec![dimmed], vec![next_page], vec![crate::ExternalPlacement { bounds: moved, ..next_page }], vec![]] {
             next.externals = pictures;
             assert!(showing.update_damage(&next));
             assert!(showing.dirty);
@@ -1664,7 +1770,7 @@ mod tests {
             assert!(!showing.update_damage(&next));
             assert!(!showing.dirty);
         }
-        next.externals.push((3, place));
+        next.externals.push(crate::ExternalPlacement { key: 3, ..picture });
         next.items[0] = item(&card(rect(8., 8., 80., 32.), 0.7));
         assert!(showing.update_damage(&next));
         assert_eq!(showing.damage, [rect(8., 8., 80., 32.)]);

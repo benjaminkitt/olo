@@ -492,6 +492,10 @@ struct Proxy {
     /// noted, so another version).
     #[serde(default)]
     binary: Option<(u64, i64, i64)>,
+    /// app_server has the public socket. The private upstream is still
+    /// open for programs served by older proxies.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    server_listens: bool,
     /// Older proxies still serving the programs they had (`renew_proxy`).
     #[serde(default)]
     retired: Vec<i32>,
@@ -567,7 +571,8 @@ struct Session {
     /// Services an upgrade removed. They still belong to this session
     /// until waitpid collects them, even across another upgrade.
     ending_services: Vec<i32>,
-    /// The proxy kept crashing: app_server takes the socket itself.
+    /// The proxy was disabled, failed to start or kept crashing.
+    /// app_server takes the public socket itself.
     no_proxy: bool,
     /// The session is starting: its first app_server shows Olo's
     /// start-up screen (`OLO_STARTING`; app_server's `veil.rs`).
@@ -827,6 +832,7 @@ impl Session {
             }
             None => services::Control::bind(&path),
         };
+        let server_listens = r.proxy.as_ref().is_some_and(|p| p.server_listens && p.child.pid == 0);
         let (proxy_binary, retired) = r.proxy.as_ref().map_or((None, Vec::new()), |p| (p.binary, p.retired.clone()));
         // SAFETY: as above.
         let proxy = r.proxy.map(|p| unsafe {
@@ -870,7 +876,7 @@ impl Session {
             proxy_binary,
             retired,
             ending_services: r.ending_services,
-            no_proxy: std::env::var_os("OLO_NO_WAYLAND_PROXY").is_some(),
+            no_proxy: server_listens || std::env::var_os("OLO_NO_WAYLAND_PROXY").is_some(),
             starting: false,
             greeter,
             control,
@@ -944,6 +950,13 @@ impl Session {
         if exe().file_name().is_some_and(|n| n == "tabula-session") {
             s.bridge();
         }
+        // Older sessions could leave app_server on its private sockets
+        // after failing to start the proxy. If the upgrade restored the
+        // proxy, it can take queued connections without disturbing apps.
+        if !r.reloading && !server_listens && s.proxy.as_ref().is_some_and(|p| p.2.pid == 0) {
+            s.start_proxy();
+            r.reloading = s.no_proxy;
+        }
         // The outgoing session may have nudged the apps before this
         // exec, without changing app_server. Reconcile the controls even
         // when that session already used its legacy offer.
@@ -995,8 +1008,12 @@ impl Session {
         argv.extend(self.backend.iter().cloned());
         self.start_proxy();
         let mut fds = vec![self.wayland.as_raw_fd(), self.ipc.as_raw_fd()];
-        if let Some((direct, proxied, _)) = &self.proxy {
-            fds[0] = direct.as_raw_fd();
+        if let Some((direct, proxied, child)) = &self.proxy {
+            if child.pid > 0 {
+                fds[0] = direct.as_raw_fd();
+            }
+            // Older proxies still need their upstream when app_server
+            // takes new connections itself.
             fds.push(proxied.as_raw_fd());
         }
         let mut env: Vec<(&str, OsString)> = vec![("OLO_WAYLAND_FD", fds[0].to_string().into()), ("OLO_IPC_FD", fds[1].to_string().into())];
@@ -1102,12 +1119,7 @@ impl Session {
     /// Put olo-wlproxy on the session's socket, if it isn't there.
     fn start_proxy(&mut self) {
         if self.no_proxy {
-            if let Some((_, _, child)) = self.proxy.take()
-                && child.pid > 0
-            {
-                // SAFETY: signalling our own child.
-                unsafe { libc::kill(child.pid, libc::SIGTERM) };
-            }
+            self.use_public_socket();
             return;
         }
         if self.proxy.is_none() {
@@ -1127,17 +1139,52 @@ impl Session {
                 }
             }
         }
-        let upstream = self.proxied_path();
-        let fd = self.wayland.as_raw_fd();
-        let Some((_, _, child)) = &mut self.proxy else { return };
-        if child.pid > 0 {
+        if self.proxy.as_ref().is_some_and(|p| p.2.pid > 0) {
             return;
         }
-        set_cloexec(fd, false);
-        child.pid = spawn(&child.argv, &[("OLO_WAYLAND_FD", fd.to_string().into()), ("OLO_WAYLAND_UPSTREAM", upstream.into_os_string())]).unwrap_or(0);
-        set_cloexec(fd, true);
+        let Some(pid) = self.spawn_proxy_on(&self.wayland) else {
+            log("olo-wlproxy could not start; app_server takes the public socket");
+            self.no_proxy = true;
+            self.use_public_socket();
+            return;
+        };
+        if let Some((_, _, child)) = &mut self.proxy {
+            child.pid = pid;
+        }
         self.proxy_binary = proxy_binary();
-        log(format!("olo-wlproxy started (pid {})", child.pid));
+        log(format!("olo-wlproxy started (pid {pid})"));
+    }
+
+    fn spawn_proxy_on(&self, listener: &UnixListener) -> Option<i32> {
+        let (_, _, child) = self.proxy.as_ref()?;
+        let fd = listener.as_raw_fd();
+        let upstream = self.proxied_path();
+        set_cloexec(fd, false);
+        let pid = spawn(&child.argv, &[("OLO_WAYLAND_FD", fd.to_string().into()), ("OLO_WAYLAND_UPSTREAM", upstream.into_os_string())]);
+        set_cloexec(fd, true);
+        pid
+    }
+
+    fn use_public_socket(&mut self) {
+        let Some((_, _, child)) = &mut self.proxy else { return };
+        if child.pid > 0 {
+            // SAFETY: signalling our own child.
+            unsafe { libc::kill(child.pid, libc::SIGTERM) };
+            child.pid = 0;
+        }
+        self.proxy_binary = None;
+        if self.retired.is_empty() {
+            self.proxy = None;
+        }
+        // Olo apps try the private socket first. Never leave them queued
+        // there when only a retired proxy still needs its upstream.
+        let direct = self.direct_path();
+        let proxied = self.proxied_path();
+        for (path, id) in &self.files {
+            if (*path == direct || (self.proxy.is_none() && *path == proxied)) && id.is_some() && identity(path) == *id {
+                let _ = std::fs::remove_file(path);
+            }
+        }
     }
 
     /// Renew the proxy if its program was upgraded since it started.
@@ -1158,7 +1205,7 @@ impl Session {
         let path = self.wayland_path();
         let fresh = path.with_extension("new");
         let _ = std::fs::remove_file(&fresh);
-        let listener = match UnixListener::bind(&fresh).and_then(|l| std::fs::rename(&fresh, &path).map(|()| l)) {
+        let listener = match UnixListener::bind(&fresh) {
             Ok(l) => l,
             Err(e) => {
                 log(format!("{why}, but its new socket couldn't be made ({e}); keeping the old proxy"));
@@ -1166,23 +1213,36 @@ impl Session {
                 return;
             }
         };
+        // Check that the replacement can actually start before switching
+        // the public name or asking the old proxy to stop accepting.
+        let Some(pid) = self.spawn_proxy_on(&listener) else {
+            log(format!("{why}, but the new proxy couldn't start; keeping the old proxy"));
+            let _ = std::fs::remove_file(&fresh);
+            return;
+        };
+        if let Err(e) = std::fs::rename(&fresh, &path) {
+            log(format!("{why}, but its new socket couldn't be installed ({e}); keeping the old proxy"));
+            let _ = end_children(&[pid], Duration::ZERO, KILLED_WAIT);
+            let _ = std::fs::remove_file(&fresh);
+            return;
+        }
         self.wayland = listener;
-        self.hand_over_proxy(why);
+        self.hand_over_proxy(why, pid);
+        self.proxy_binary = proxy_binary();
         self.own_files();
     }
 
-    /// Start a new proxy on the session's socket (`self.wayland`, made
-    /// again), retiring the running one.
-    fn hand_over_proxy(&mut self, why: &str) {
+    /// Retire the previous listener. When repairing a missing socket
+    /// during a reload, start_server will start the next proxy.
+    fn hand_over_proxy(&mut self, why: &str, next: i32) {
         let Some((_, _, child)) = &mut self.proxy else { return };
-        let old = std::mem::replace(&mut child.pid, 0);
+        let old = std::mem::replace(&mut child.pid, next);
         if old > 0 {
             // SAFETY: signalling our own child (ignored by one too old to know it).
             unsafe { libc::kill(old, libc::SIGWINCH) };
             self.retired.push(old);
+            log(format!("{why}: the old olo-wlproxy (pid {old}) keeps the programs it has"));
         }
-        log(format!("{why}: a new olo-wlproxy takes new programs; the old one (pid {old}) keeps those it has"));
-        self.start_proxy();
     }
 
     fn run(mut self) -> ! {
@@ -1469,7 +1529,7 @@ impl Session {
     /// the build tree (tests, development) never follows a build.
     fn follow_install(&mut self) {
         let Some(w) = self.upgrades.as_ref().filter(|_| !self.real) else { return };
-        let server = self.server.pid > 0 && std::fs::read_link(format!("/proc/{}/exe", self.server.pid)).is_ok_and(|exe| w.replaced_here(&exe));
+        let server = self.server.pid > 0 && w.replaced_here(self.server.pid).is_some();
         let me = own_binary().is_some() && own_binary() != self.binary;
         let proxy = self.proxy.as_ref().is_some_and(|p| p.2.pid > 0) && proxy_binary().is_some() && proxy_binary() != self.proxy_binary;
         if !server && !me && !proxy {
@@ -1501,9 +1561,13 @@ impl Session {
     /// upgrade: asked to end (SIGTERM) at the first look, killed at the
     /// second if they're still there.
     fn sweep_leftovers(&mut self, stage: u8, skip: &[i32]) {
+        let runtime = runtime_dir();
         if stage == 0 {
             self.leftovers.clear();
-            for (pid, started, why) in upgrade::leftovers(&runtime_dir(), skip) {
+            for (pid, started, why) in upgrade::leftovers(&runtime, skip) {
+                if upgrade::leftover(&runtime, pid).is_none_or(|(now, _)| now != started) {
+                    continue;
+                }
                 log(format!("left from a session that has gone: {why}; asking it to end"));
                 // SAFETY: SIGTERM to our own program.
                 unsafe { libc::kill(pid, libc::SIGTERM) };
@@ -1511,7 +1575,7 @@ impl Session {
             }
         } else {
             for (pid, started) in std::mem::take(&mut self.leftovers) {
-                if upgrade::start_time(pid) == Some(started) {
+                if !skip.contains(&pid) && upgrade::leftover(&runtime, pid).is_some_and(|(now, _)| now == started) {
                     log(format!("pid {pid}, left from a session that has gone, didn't end; killing it"));
                     // SAFETY: SIGKILL to our own program, the same process.
                     unsafe { libc::kill(pid, libc::SIGKILL) };
@@ -1561,7 +1625,7 @@ impl Session {
             }
         }
         let Some(w) = &self.upgrades else { return };
-        let mut stale = w.stale(&skip, &self.display);
+        let mut stale = w.stale(&skip, &self.wayland_path());
         // An agent screen's own bus stays as it is until the screen
         // restarts: it can't become the new version in place, and a new one
         // cuts off every program on the screen (Chrome and every GTK
@@ -1579,7 +1643,9 @@ impl Session {
         // new version (olo_kit_base::restore::mark_waiting: Token Manager
         // streaming an answer) is left to it.
         stale.retain(|(pid, name)| {
-            let waits = runtime_dir().join("olo-upgrade-waits").join(pid.to_string()).exists();
+            let path = runtime_dir().join("olo-upgrade-waits").join(pid.to_string());
+            // Leave the program running if we cannot check its marker.
+            let waits = !matches!(olo_kit_base::restore::UpgradeMarker::modified(&path), Ok(None));
             if waits && stage == 1 {
                 log(format!("{name} (pid {pid}) is still the old version; left to finish what it has under way"));
             }
@@ -1589,7 +1655,7 @@ impl Session {
             if stage == 0 {
                 log("every program is the new version");
             }
-            self.stale_check = None;
+            self.stale_check = (stage == 0 && !self.leftovers.is_empty()).then_some((since, 1));
             return;
         }
         for (pid, name) in stale {
@@ -1663,7 +1729,7 @@ impl Session {
                     self.wayland = l;
                     mended = true;
                     // The proxy listens on the socket that went.
-                    self.hand_over_proxy("the Wayland socket was made again");
+                    self.hand_over_proxy("the Wayland socket was made again", 0);
                 }
                 Err(e) => log(format!("could not make {} again: {e}", wayland.display())),
             }
@@ -1786,6 +1852,7 @@ impl Session {
             proxied_fd: proxied.as_raw_fd(),
             child: child.clone(),
             binary: self.proxy_binary,
+            server_listens: self.no_proxy && child.pid == 0,
             retired: self.retired.clone(),
         });
         if let Some(p) = &proxy {
@@ -1922,6 +1989,9 @@ impl Session {
                 log(format!("olo-wlproxy exited ({}); other programs lost their windows", describe(status)));
                 if note_crash(c, Instant::now()) {
                     self.start_proxy();
+                    if self.no_proxy {
+                        self.reload();
+                    }
                 } else {
                     log("olo-wlproxy keeps exiting; app_server takes the socket itself from now on");
                     self.no_proxy = true;
@@ -2499,6 +2569,9 @@ mod test_dir;
 
 #[cfg(test)]
 mod children_tests;
+
+#[cfg(test)]
+mod proxy_tests;
 
 #[cfg(test)]
 /// Starts `c`, a program just copied: another test forking while the

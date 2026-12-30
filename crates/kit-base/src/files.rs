@@ -10,6 +10,20 @@ pub fn display_basename(name: &OsStr) -> String {
     if shown.contains(['\r', '\n']) { shown.replace("\r\n", " ").replace(['\r', '\n'], " ") } else { shown.into_owned() }
 }
 
+/// Drop the system number at the end of an error before putting the
+/// reason into a translated sentence. The same words in a file name
+/// inside the message stay as they are.
+pub fn system_reason(message: &str) -> &str {
+    if let Some((words, number)) = message.strip_suffix(')').and_then(|s| s.rsplit_once(" (os error "))
+        && !words.is_empty()
+        && number.parse::<i32>().is_ok()
+    {
+        words
+    } else {
+        message
+    }
+}
+
 /// Where a save puts a file: a draft written beside its name, then put
 /// under it by one of the roads the module describes.
 pub mod entry;
@@ -381,23 +395,45 @@ pub fn entry(path: &Path) -> std::io::Result<Entry> {
     }
 }
 
+/// The unit on a size in a window. The source decides how many bytes
+/// it means. Files count 1024 bytes per KB, Kache counts 1000.
+#[derive(Clone, Copy)]
+pub enum SizeUnit {
+    Kilobyte,
+    Megabyte,
+    Gigabyte,
+    Terabyte,
+}
+
+impl SizeUnit {
+    /// A figure and its unit, both in the window's language.
+    pub fn format(self, amount: f64, places: usize) -> String {
+        let figure = crate::numbers::fixed(amount, places);
+        match self {
+            Self::Kilobyte => crate::tr!("{} KB", figure),
+            Self::Megabyte => crate::tr!("{} MB", figure),
+            Self::Gigabyte => crate::tr!("{} GB", figure),
+            Self::Terabyte => crate::tr!("{} TB", figure),
+        }
+    }
+}
+
 /// Both figures in a transfer use the total's unit, even when the
 /// first is too small to reach it on its own.
 pub fn format_progress(done: u64, total: u64) -> String {
     let Some((scale, unit)) = size_unit(total) else {
         return crate::tr!("{} of {}", crate::numbers::integer(done), byte_count(total));
     };
-    let figure = |n: u64| {
-        let v = n as f64 / scale as f64;
-        crate::numbers::fixed(v, usize::from(v < 10.0))
-    };
-    crate::tr!("{} of {}", figure(done), format!("{} {unit}", figure(total)))
+    let done = done as f64 / scale as f64;
+    let total = total as f64 / scale as f64;
+    crate::tr!("{} of {}", crate::numbers::fixed(done, usize::from(done < 10.0)), unit.format(total, usize::from(total < 10.0)))
 }
 
-fn size_unit(n: u64) -> Option<(u64, &'static str)> {
+fn size_unit(n: u64) -> Option<(u64, SizeUnit)> {
+    use SizeUnit::*;
     // At 1023.5 of the smaller unit the displayed count rounds to
     // 1024. Promote it then. Bytes are exact, so keep all 1023 of them.
-    [(1 << 40, "TB"), (1 << 30, "GB"), (1 << 20, "MB"), (1 << 10, "KB")].into_iter().find(|&(scale, _)| n >= scale - scale / 2048)
+    [(1 << 40, Terabyte), (1 << 30, Gigabyte), (1 << 20, Megabyte), (1 << 10, Kilobyte)].into_iter().find(|&(scale, _)| n >= scale - scale / 2048)
 }
 
 /// An exact size, even when shown alongside a rounded one in Get Info.
@@ -408,7 +444,13 @@ pub fn byte_count(n: u64) -> String {
 pub fn format_size(n: u64) -> String {
     let Some((scale, unit)) = size_unit(n) else { return byte_count(n) };
     let v = n as f64 / scale as f64;
-    format!("{} {unit}", crate::numbers::fixed(v, usize::from(v < 100.0)))
+    unit.format(v, usize::from(v < 100.0))
+}
+
+/// A transfer rate in bytes per second. A small positive sample reads
+/// as less than a kilobyte even when it is a fraction of one byte.
+pub fn format_rate(bytes_per_second: f64) -> String {
+    if bytes_per_second < 1024.0 { crate::tr!("{} KB/s", if bytes_per_second > 0.0 { "<1" } else { "0" }) } else { crate::tr!("{}/s", format_size(bytes_per_second as u64)) }
 }
 
 /// Include this in a cached row that shows a file date. The clock
@@ -452,6 +494,12 @@ mod tests {
                 assert_eq!([0, 1, 2, 5].map(format_size), [zero, one, two, five]);
             }
             assert_eq!(format_progress(1, 2), "1 / 2バイト");
+            crate::words::set("fr");
+            assert_eq!(format_size(1_048_064), "1,0 Mo");
+            assert_eq!(format_progress(1 << 29, 1 << 30), "0,5 sur 1,0 Go");
+            crate::words::set("ru");
+            assert_eq!(format_size(1 << 40), "1,0 ТБ");
+            assert_eq!(format_progress(1536, 10240), "1,5 из 10 КБ");
             crate::words::set("en");
             assert_eq!(format_size(1023), "1,023 bytes");
             assert_eq!(format_size(1_048_063), "1,023 KB");

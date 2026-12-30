@@ -34,10 +34,14 @@
 
 use std::path::{Path, PathBuf};
 
+use olo_kit::en;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    checks::{Finding, Fine, Fix, Report, Severity, Undo},
+    checks::{
+        Detail::{Data, List, Phrase, Swap},
+        Finding, Fine, Fix, Join, Report, Severity, Undo,
+    },
     fix::Step,
 };
 
@@ -63,17 +67,24 @@ pub fn scan() -> Report {
 /// on (`olo_xdg::terminal_welcome_path`; olo-termd looks as each shell
 /// opens), so installing it writes the file and undoing it removes it.
 fn terminal_welcome(r: &mut Report, path: PathBuf) {
-    let title = "A welcome in Terminal";
+    let title = en!("A welcome in Terminal");
     if path.is_file() {
-        r.fine.push(Fine { title: title.into(), detail: "A new shell opens with Olo's ring in colour, what this computer is and how it's doing, and a haiku.".into() });
-        r.undo.push(Undo { id: "undo:terminal-welcome".into(), title: title.into(), fix: Fix { label: "Remove Welcome".into(), root: false, steps: vec![Step::RemoveFile { path }] } });
+        r.fine.push(Fine { title: title.into(), detail: en!("A new shell opens with Olo's ring in color, what this computer is and how it's doing, and a haiku.").into() });
+        r.undo.push(Undo { id: "undo:terminal-welcome".into(), title: title.into(), fix: Fix { label: en!("Remove Welcome").into(), root: false, steps: vec![Step::RemoveFile { path }] } });
     } else {
+        r.keep_detail(
+            "terminal-welcome",
+            Phrase(
+                en!("Show the Olo ring, system, CPU, memory, disk and battery information, and a haiku in each new shell. Only Terminal shows the welcome. Your shell files stay unchanged."),
+                vec![],
+            ),
+        );
         r.findings.push(Finding {
             id: "terminal-welcome".into(),
             severity: Severity::Suggestion,
             title: title.into(),
-            detail: "Open each new shell with Olo's ring in colour, a summary of this computer (its system, processor, memory, disk, battery) and a haiku. Only in Olo's Terminal; nothing is added to your shell's files.".into(),
-            fix: Some(Fix { label: "Install Welcome".into(), root: false, steps: vec![Step::WriteFile { path, content: "Olo Terminal's welcome is on while this file is here.\n".into(), mode: 0o644 }] }),
+            detail: "Open each new shell with Olo's ring in color, a summary of this computer (its system, processor, memory, disk, battery) and a haiku. Only in Olo's Terminal; nothing is added to your shell's files.".into(),
+            fix: Some(Fix { label: en!("Install Welcome").into(), root: false, steps: vec![Step::WriteFile { path, content: "Olo Terminal's welcome is on while this file is here.\n".into(), mode: 0o644 }] }),
         });
     }
 }
@@ -101,15 +112,26 @@ fn kept_builds(r: &mut Report, home: &Path, running: Option<&Path>) {
         }
         let label = field("Name=").unwrap_or(&name);
         // (A number and its unit kept on one line.)
-        let size = olo_system::dnf::size_words(tree_size(&path)).replace(' ', "\u{a0}");
+        let bytes = tree_size(&path);
+        let size = olo_system::dnf::size_words(bytes).replace(' ', "\u{a0}");
+        let title = format!("Remove “{label}” from the login screen");
+        let id = format!("kept-build:{name}");
+        r.keep_detail(&title, Phrase(en!("Remove “{}” from the login screen"), vec![Data(label.into())]));
+        r.keep_detail(
+            &id,
+            Phrase(
+                en!("This fallback build from {} uses GPUI. Removing the build frees {} and removes its login entry ({})."),
+                vec![Data(made.into()), Swap(bytes), Data(format!("~/.local/olo-kept/{name}"))],
+            ),
+        );
         r.findings.push(Finding {
-            id: format!("kept-build:{name}"),
+            id,
             severity: Severity::Suggestion,
-            title: format!("Remove “{label}” from the login screen"),
+            title,
             detail: format!(
                 "A build of Olo kept to fall back to, made on {made}, before Olo's own kits: it runs GPUI, which Olo no longer uses. Removing it takes it off the login screen and frees {size} (~/.local/olo-kept/{name})."
             ),
-            fix: Some(Fix { label: "Remove It".into(), root: true, steps: vec![Step::RemoveKeptBuild { home: home.to_owned(), name }] }),
+            fix: Some(Fix { label: en!("Remove It").into(), root: true, steps: vec![Step::RemoveKeptBuild { home: home.to_owned(), name }] }),
         });
     }
 }
@@ -129,9 +151,11 @@ fn tree_size(path: &Path) -> u64 {
 /// brush is the login shell: so said, with its undo (`previous` again).
 pub(crate) fn applied_brush(r: &mut Report, user: String, previous: PathBuf) {
     let name = previous.file_name().map_or_else(|| previous.display().to_string(), |n| n.to_string_lossy().into_owned());
-    let title = "brush is your login shell".to_owned();
-    r.fine.push(Fine { title: title.clone(), detail: "New shells, Terminal's too, are brush. bash scripts run as before.".into() });
-    r.undo.push(Undo { id: format!("undo:{BRUSH_ID}"), title, fix: Fix { label: format!("Use {name} Again"), root: true, steps: vec![Step::SetLoginShell { user, shell: previous }] } });
+    let title = en!("brush is your login shell").to_owned();
+    r.fine.push(Fine { title: title.clone(), detail: en!("New shells, Terminal's too, are brush. bash scripts run as before.").into() });
+    let id = format!("undo:{BRUSH_ID}");
+    let label = r.describe(&id, Phrase(en!("Use {} Again"), vec![Data(name)]));
+    r.undo.push(Undo { id, title, fix: Fix { label, root: true, steps: vec![Step::SetLoginShell { user, shell: previous }] } });
 }
 
 /// Before `id` is applied: what it changes is kept, to be put back.
@@ -200,17 +224,26 @@ fn brush(r: &mut Report) {
     }
     let detail =
         "brush (github.com/reubeno/brush) is a shell compatible with bash, written in Rust as Olo is. New shells, Terminal's too, use it; bash scripts run as before, and it's undone with a button.";
+    let offer =
+        Phrase(en!("brush (github.com/reubeno/brush) is a bash-compatible shell written in Rust. New shells use brush. Existing bash scripts still run. You can switch back in Olo Doctor."), vec![]);
     let Some(ours) = ours else {
+        r.keep_detail(BRUSH_ID, List(Join::Sentences, vec![offer, Phrase(en!("The next Olo upgrade includes brush."), vec![])]));
         r.findings.push(Finding {
             id: BRUSH_ID.into(),
             severity: Severity::Suggestion,
-            title: "Use brush as your shell".into(),
+            title: en!("Use brush as your shell").into(),
             detail: format!("{detail} (Olo's build of brush comes with its next upgrade.)"),
             fix: None,
         });
         return;
     };
-    let (title, label) = if shell == brush { ("Update brush", "Update brush") } else { ("Use brush as your shell", "Use brush") };
+    let (title, label) = if shell == brush {
+        r.keep_detail(BRUSH_ID, Phrase(en!("Olo can update the older copy of brush in /usr/local/bin to the installed version."), vec![]));
+        (en!("Update brush"), en!("Update brush"))
+    } else {
+        r.keep_detail(BRUSH_ID, offer);
+        (en!("Use brush as your shell"), en!("Use brush"))
+    };
     let mut steps = vec![Step::CopyFile { from: ours, to: brush.to_path_buf(), mode: 0o755 }, Step::AddShell { path: brush.to_path_buf() }, Step::TryShell { path: brush.to_path_buf() }];
     if shell != brush {
         steps.push(Step::SetLoginShell { user, shell: brush.to_path_buf() });
@@ -225,6 +258,7 @@ struct Tool {
     name: &'static str,
     program: &'static str,
     what: &'static str,
+    description: &'static str,
     from: From,
 }
 
@@ -239,12 +273,27 @@ enum From {
 fn tool_list() -> Vec<Tool> {
     let (short, long) = if std::env::consts::ARCH == "aarch64" { ("arm64", "aarch64") } else { ("x64", "x86_64") };
     vec![
-        Tool { id: "tool:just", name: "just", program: "just", what: "runs a project's commands from its justfile (“just test”, “just deploy”).", from: From::Package("just") },
-        Tool { id: "tool:uv", name: "uv", program: "uv", what: "installs Python and its packages, fast, each project's apart.", from: From::Package("uv") },
+        Tool {
+            id: "tool:just",
+            name: "just",
+            program: "just",
+            description: en!("just runs commands from a project’s justfile, such as “just test” and “just deploy”."),
+            what: "runs a project's commands from its justfile (“just test”, “just deploy”).",
+            from: From::Package("just"),
+        },
+        Tool {
+            id: "tool:uv",
+            name: "uv",
+            program: "uv",
+            description: en!("uv installs Python and keeps each project’s packages separate."),
+            what: "installs Python and its packages, fast, each project's apart.",
+            from: From::Package("uv"),
+        },
         Tool {
             id: "tool:mise",
             name: "mise",
             program: "mise",
+            description: en!("When you enter a project, mise selects the versions of tools such as Node.js, Python and Go that the project requests."),
             what: "gives each project the versions of its tools it asks for (node, python, go and the rest), as it's entered.",
             from: From::Release(crate::releases::Release { repo: "jdx/mise".into(), asset: format!("mise-{{tag}}-linux-{short}"), sums: "SHASUMS256.txt".into(), member: None }),
         },
@@ -252,6 +301,7 @@ fn tool_list() -> Vec<Tool> {
             id: "tool:worktrunk",
             name: "worktrunk",
             program: "wt",
+            description: en!("worktrunk creates, switches and cleans up Git worktrees. “wt switch -c feature” creates a worktree for the feature branch."),
             what: "makes, switches between and cleans up git worktrees (“wt switch -c feature”), one per branch, as Terminal's New Worktree does.",
             from: From::Release(crate::releases::Release {
                 repo: "max-sixty/worktrunk".into(),
@@ -283,9 +333,20 @@ fn tools(r: &mut Report) {
                 Ok(rest) => format!("~/{}", rest.display()),
                 Err(_) => d.display().to_string(),
             });
-            r.fine.push(Fine { title: format!("{} is installed", t.name), detail: format!("{} {} It's in {}.", t.name, t.what, dir.unwrap_or_default()) });
+            let dir = dir.unwrap_or_default();
+            let title = format!("{} is installed", t.name);
+            let location = Phrase(en!("The program is in {}."), vec![Data(dir.clone())]);
+            r.keep_detail(&title, List(Join::Sentences, vec![Phrase(t.description, vec![]), location]));
+            r.fine.push(Fine { title, detail: format!("{} {} It's in {}.", t.name, t.what, dir) });
             continue;
         }
+        let source = match &t.from {
+            From::Package(_) => Phrase(en!("Olo installs it from the system repositories."), vec![]),
+            From::Release(release) => {
+                Phrase(en!("Olo checks the download from {} against the published checksum and installs it in ~/.local/bin."), vec![Data(format!("github.com/{}", release.repo))])
+            }
+        };
+        r.keep_detail(t.id, List(Join::Sentences, vec![Phrase(t.description, vec![]), source]));
         let (root, steps, whence) = match t.from {
             From::Package(name) => (true, vec![Step::InstallPackages { names: vec![name.into()] }], "from the system's repositories".to_owned()),
             From::Release(release) => {
@@ -359,11 +420,13 @@ fn worktrunk_place(r: &mut Report) {
     let doc = read_worktrunk_config();
     let now = worktree_path(&doc);
     let path = worktrunk_config_path();
-    let title = "Worktrunk makes worktrees where Terminal does".to_owned();
+    let title = en!("Worktrunk makes worktrees where Terminal does").to_owned();
+    let panel = crate::checks::Detail::Menu(&["Preferences", "Terminal"]);
     if now.as_deref() == Some(want.as_str()) {
         let before = saved().previous_worktree_path;
         let content = with_worktree_path(doc, before.as_deref());
-        let label = if before.is_some() { "Put Worktrunk's Place Back" } else { "Use Worktrunk's Own Place" };
+        let label = if before.is_some() { en!("Put Worktrunk's Place Back") } else { en!("Use Worktrunk's Own Place") };
+        r.keep_detail(&title, Phrase(en!("Terminal and “wt switch” both create worktrees in {} ({})."), vec![Data(format!("{place}/<repository>/<branch>")), panel]));
         r.fine.push(Fine { title: title.clone(), detail: format!("In {place}/<repository>/<branch>, as Preferences ▸ Terminal has it: Terminal and “wt switch” make them in one place.") });
         r.undo.push(Undo { id: format!("undo:{WORKTRUNK_PLACE_ID}"), title, fix: Fix { label: label.into(), root: false, steps: vec![Step::WriteFile { path, content, mode: 0o644 }] } });
         return;
@@ -372,19 +435,57 @@ fn worktrunk_place(r: &mut Report) {
         Some(t) => format!("in {t}"),
         None => "beside each repository (its own place)".into(),
     };
+    let current = match now {
+        Some(path) => Phrase(en!("Worktrunk currently creates worktrees in {}."), vec![Data(path)]),
+        None => Phrase(en!("Worktrunk currently creates worktrees beside each repository."), vec![]),
+    };
+    let proposed = Phrase(en!("Olo can set Worktrunk to use the folder from {} ({}). Other Worktrunk settings stay unchanged."), vec![panel, Data(format!("{place}/<repository>/<name>"))]);
+    r.keep_detail(WORKTRUNK_PLACE_ID, List(Join::Sentences, vec![current, proposed]));
     let content = with_worktree_path(doc, Some(&want));
     r.findings.push(Finding {
         id: WORKTRUNK_PLACE_ID.into(),
         severity: Severity::Suggestion,
-        title: "Make worktrunk's worktrees where Terminal does".into(),
+        title: en!("Make worktrunk's worktrees where Terminal does").into(),
         detail: format!("worktrunk makes them {where_now}; Terminal's New Worktree… in {place}/<repository>/<name> (Preferences ▸ Terminal). Worktrunk is set to make them in Terminal's place, the rest of its settings left as they are."),
-        fix: Some(Fix { label: "Use Terminal's Place".into(), root: false, steps: vec![Step::WriteFile { path, content, mode: 0o644 }] }),
+        fix: Some(Fix { label: en!("Use Terminal's Place").into(), root: false, steps: vec![Step::WriteFile { path, content, mode: 0o644 }] }),
     });
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_terminal_and_login_suggestions_keep_user_labels_and_files() {
+        crate::test_language::in_language("de", || {
+            let scratch = crate::test_dir::new("doctor-suggestion-language-");
+            let home = scratch.path();
+            let kept = home.join(crate::fix::KEPT_BUILDS).join("Pat's-archive");
+            std::fs::create_dir_all(&kept).unwrap();
+            std::fs::write(kept.join("olo-kept.desktop"), "[Desktop Entry]\nName=Pat's Desktop\nComment=A build of Olo kept to fall back to (cc785d65 of 2026-11-09)\n").unwrap();
+            let welcome = home.join("welcome");
+            let mut r = Report::default();
+            kept_builds(&mut r, home, None);
+            terminal_welcome(&mut r, welcome.clone());
+            let english = serde_json::to_value(&r).unwrap();
+            let de = crate::app::shown(&r, "de");
+            for text in ["Pat's Desktop", "~/.local/olo-kept/Pat's-archive", "Anmeldebildschirm entfernen", "Begrüßung einrichten"] {
+                assert!(de.contains(text), "missing {text} in {de}");
+            }
+            assert_eq!(serde_json::to_value(&r).unwrap(), english);
+            std::fs::write(&welcome, "welcome").unwrap();
+            let mut r = Report::default();
+            terminal_welcome(&mut r, welcome);
+            applied_brush(&mut r, "pat".into(), "/bin/Pat's-shell".into());
+            let de = crate::app::shown(&r, "de");
+            for text in ["Begrüßung entfernen", "Anmeldeshell", "Pat's-shell"] {
+                assert!(de.contains(text), "missing {text} in {de}");
+            }
+            let en = crate::app::shown(&r, "en");
+            assert!(en.contains("Use Pat's-shell Again"), "{en}");
+            assert_eq!(r.action("undo:brush-shell").unwrap().label, "Use Pat's-shell Again");
+        });
+    }
 
     /// Kept builds from before the kits are suggested for removal; one
     /// made after, the one running and what isn't a kept build aren't.
@@ -428,6 +529,35 @@ mod tests {
         let doc: toml_edit::DocumentMut = set.parse().unwrap();
         assert_eq!(worktree_path(&doc).as_deref(), Some("~/worktrees/{{ repo }}/{{ branch | sanitize }}"));
         assert!(!with_worktree_path(doc, None).contains("worktree-path"));
+    }
+
+    #[test]
+    fn tool_suggestions_translate_actions_and_keep_commands_and_worktree_paths() {
+        let sandbox = crate::test_dir::new("doctor-tools-language-");
+        let root = sandbox.path().to_str().unwrap();
+        let socket = sandbox.path().join("absent.sock");
+        let vars = [("HOME", root), ("PATH", root), ("XDG_CONFIG_HOME", root), ("XDG_STATE_HOME", root), ("OLO_SOCKET", socket.to_str().unwrap())];
+        crate::test_language::in_locale("de", "UTC", &vars, || {
+            let mut r = Report::default();
+            tools(&mut r);
+            assert_eq!(r.find("tool:worktrunk").unwrap().fix.as_ref().unwrap().label, "Install worktrunk");
+            let english = serde_json::to_value(&r).unwrap();
+            let de = crate::app::shown(&r, "de");
+            for text in ["just test", "uv installieren", "mise installieren", "github.com/jdx/mise", "worktrunk installieren", "wt switch -c feature"] {
+                assert!(de.contains(text), "missing {text} in {de}");
+            }
+            assert_eq!(serde_json::to_value(&r).unwrap(), english);
+            let file = worktrunk_config_path();
+            let config = "worktree-path = \"~/Sam's trees/{{ branch }}\"\n";
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(&file, config).unwrap();
+            std::fs::write(home().join("wt"), "fixture").unwrap();
+            let mut r = Report::default();
+            worktrunk_place(&mut r);
+            let de = crate::app::shown(&r, "de");
+            assert!(de.contains("~/Sam's trees/{{ branch }}") && de.contains("Terminal-Ordner verwenden"), "{de}");
+            assert_eq!(std::fs::read_to_string(file).unwrap(), config);
+        });
     }
 
     #[test]

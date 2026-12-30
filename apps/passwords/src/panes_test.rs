@@ -9,6 +9,85 @@ use crate::test_app::{button, click, click_everywhere, drawn, everywhere, hold, 
 
 type Main = WindowHandle<view::MainView>;
 
+#[test]
+fn back_and_forward_keep_each_vaults_own_selection() {
+    let Some(_main) = start(std::thread::current().name().unwrap(), [1000, 600]) else { return };
+    let work = item("Tickets", ItemCategory::Login, vec![]);
+    let mut home = item("Maps", ItemCategory::Login, vec![]);
+    home.vault_id = "home".into();
+    hold(&[work.clone(), home.clone()]);
+    let mut a = app();
+    a.set_source(Source::Vault(work.vault_id.clone()));
+    a.set_source(Source::Vault(home.vault_id.clone()));
+    let visit = |a: &mut Passwords| (a.source.clone(), a.selected.clone());
+    a.command("back");
+    assert_eq!(visit(&mut a), (Source::Vault(work.vault_id), Some(work.id)));
+    a.command("forward");
+    assert_eq!(visit(&mut a), (Source::Vault(home.vault_id), Some(home.id)));
+}
+
+#[test]
+fn back_and_forward_follow_a_renamed_vault_without_losing_the_search() {
+    let Some(_main) = start_own(std::thread::current().name().unwrap(), [1000, 600]) else { return };
+    let work = VaultOverview { id: "local-work".into(), title: "Work".into(), ..app().vaults[0].clone() };
+    let mut login = item("Travel", ItemCategory::Login, vec![]);
+    login.vault_id = work.id.clone();
+    hold(std::slice::from_ref(&login));
+    let mut a = app();
+    a.vaults.push(work.clone());
+    a.set_source(Source::Vault(work.id.clone()));
+    a.set_search("travel".into(), true);
+    a.set_source(Source::All);
+    a.set_search(String::new(), true);
+    let saved = VaultOverview { id: "shared-work".into(), ..work.clone() };
+    let vaults = vec![a.vaults[0].clone(), saved.clone()];
+    a.apply_reply(Reply::Vaults { vaults, accounts: HashMap::new(), renamed: HashMap::from([(work.id, saved.id.clone())]) });
+    drop(a);
+    login.vault_id = saved.id.clone();
+    hold(&[login]);
+    let mut a = app();
+    a.command("back");
+    assert_eq!(a.source, Source::Vault(saved.id));
+    assert_eq!(a.search, "travel");
+    a.command("forward");
+    assert_eq!(a.source, Source::All);
+    assert_eq!(a.search, "");
+}
+
+#[test]
+fn back_and_forward_follow_a_renamed_item_when_its_old_id_is_reused() {
+    let Some(_main) = start(std::thread::current().name().unwrap(), [1000, 600]) else { return };
+    let login = |title: &str| item(title, ItemCategory::Login, vec![]);
+    let first = login("Mail");
+    let middle = login("Calendar");
+    let saved = login("Tickets");
+    let mut local = saved.clone();
+    local.id = "local-ticket".into();
+    let mut other = login("Other vault");
+    other.vault_id = "another".into();
+    other.id = local.id.clone();
+
+    // Tickets was visited under both IDs. The adjacent visits will
+    // become identical, and another visit is ahead of the cursor.
+    hold(&[saved.clone(), first.clone()]);
+    app().select(Some(first.id.clone()));
+    app().select(Some(saved.id.clone()));
+    hold(&[first.clone(), local.clone(), middle.clone()]);
+    app().select(Some(local.id.clone()));
+    app().select(Some(middle.id.clone()));
+    app().select(Some(local.id.clone()));
+    app().command("back");
+    app().apply_reply(Reply::Renamed { old: local.id.clone(), new: saved.id.clone() });
+    hold(&[middle, first, saved, other]);
+    let visits = ["back", "back", "forward", "forward", "forward"].map(|command| {
+        let mut a = app();
+        a.command(command);
+        a.selected_overviews().remove(0).title
+    });
+    assert_eq!(visits, ["Tickets", "Mail", "Tickets", "Calendar", "Tickets"]);
+    assert!(!app().can_go(1));
+}
+
 /// Typed where the keyboard is, and drawn.
 fn type_in(main: &Main, text: &'static str) {
     drawn(main, move |cx| cx.headless_text_input(TextInputEvent::Insert(text.into())));
@@ -95,6 +174,106 @@ fn login(title: &str) -> onepassword::Item {
 /// The row of the item titled `title`.
 fn row(main: &Main, title: &'static str) -> UiNode {
     node(main, "the item's row", move |n: &UiNode| n.role == "Row" && n.name.as_deref().is_some_and(|n| n.starts_with(title)))
+}
+
+/// Give the keyboard to the item list and tab past Edit.
+fn into_detail(main: &Main) {
+    click(main, &row(main, "Sample"));
+    press(main, "tab");
+    assert!(nodes(main, named("Button", "Edit")).iter().any(|n| n.focused), "Tab from the list missed Edit");
+    press(main, "tab");
+}
+
+#[test]
+fn tab_reaches_each_field_and_space_copies_the_focused_value() {
+    const NAME: &str = "panes_test::tab_reaches_each_field_and_space_copies_the_focused_value";
+    let Some(main) = start_own(NAME, [1000, 700]) else { return };
+    let mut sample = login("Sample");
+    sample.fields.push(ItemField::new("password", "password", ItemFieldType::Concealed, "made-up"));
+    hold(&[sample]);
+    into_detail(&main);
+    for (name, expected) in [("username", "sam"), ("password", "made-up")] {
+        let field = node(&main, name, named("Label", name));
+        assert!(field.focused && !field.offscreen, "Tab missed {name}");
+        if name == "password" {
+            assert_eq!(field.value.as_deref(), Some(agent::MASKED));
+        }
+        press(&main, "space");
+        let (sent, got) = std::sync::mpsc::channel();
+        olo_kit::clipboard::paste_item(move |item| sent.send(item.and_then(|i| i.text())).unwrap());
+        assert_eq!(got.recv_timeout(lint::DRAWN_GUARD).unwrap().as_deref(), Some(expected), "Space on {name}");
+        press(&main, "tab");
+    }
+}
+
+/// Cancel posts a click to the panel's own looper. Wait for the panel to
+/// close before checking which control got the keyboard back.
+fn cancel_save_panel() {
+    click_everywhere(named("Button", "Cancel"));
+    let deadline = std::time::Instant::now() + lint::DRAWN_GUARD;
+    loop {
+        let closed = everywhere(named("TextInput", "Save as")).is_empty();
+        assert!(std::time::Instant::now() < deadline, "the Save panel did not close after Cancel");
+        if closed {
+            return;
+        }
+    }
+}
+
+#[test]
+fn tab_skips_unavailable_files_and_cancel_returns_to_the_attachment() {
+    const NAME: &str = "panes_test::tab_skips_unavailable_files_and_cancel_returns_to_the_attachment";
+    let Some(main) = start_own(NAME, [1000, 700]) else { return };
+    let mut sample = item("Sample", ItemCategory::SecureNote, vec![]);
+    for id in ["waiting", "ready"] {
+        let attributes = onepassword::FileAttributes { id: id.into(), name: format!("{id}.txt"), size: 7 };
+        sample.files.push(onepassword::ItemFile { attributes, ..Default::default() });
+    }
+    app().index.entry(sample.id.clone()).or_default().kept_files.insert("ready".to_owned());
+    hold(&[sample]);
+    into_detail(&main);
+    let ready = || node(&main, "the copy on this computer", named("Label", "ready.txt"));
+    assert!(ready().focused, "Tab missed the available attachment");
+    press(&main, "enter");
+    let names = everywhere(named("TextInput", "Save as"));
+    assert_eq!(names.len(), 1, "Return should open one Save panel");
+    assert_eq!(names[0].value.as_deref(), Some("ready.txt"));
+    cancel_save_panel();
+    assert!(ready().focused, "closing Save took the keyboard away from the file");
+}
+
+#[test]
+fn new_item_leaves_no_old_row_marked_until_cancel() {
+    const NAME: &str = "panes_test::new_item_leaves_no_old_row_marked_until_cancel";
+    let Some(main) = start_own(NAME, [1000, 700]) else { return };
+    hold(&[login("Sample"), login("Zebra")]);
+    click(&main, &row(&main, "Zebra"));
+    assert_eq!(row(&main, "Zebra").selected, Some(true));
+    app().command(&format!("new:{}", ItemCategory::Login.as_str()));
+    until_editing(&main);
+    assert_eq!(row(&main, "Zebra").selected, Some(false), "Zebra still looks like the item being edited");
+    press(&main, "escape");
+    node(&main, "the previous item", named("Heading", "Zebra"));
+    assert_eq!(row(&main, "Zebra").selected, Some(true));
+}
+
+/// The store rejects any other title for the built-in private key.
+#[test]
+fn tab_from_the_title_edits_the_key_and_only_custom_labels_can_be_typed() {
+    const NAME: &str = "panes_test::tab_from_the_title_edits_the_key_and_only_custom_labels_can_be_typed";
+    let Some(main) = start_own(NAME, [1000, 700]) else { return };
+    app().command(&format!("new:{}", ItemCategory::SshKey.as_str()));
+    until_editing(&main);
+    type_in(&main, "Test machine");
+    press(&main, "tab");
+    assert!(node(&main, "the private key", named("PasswordInput", "SSH Key")).focused, "Tab reached a label that Save refuses to change");
+    assert!(nodes(&main, named("TextInput", "Label")).is_empty());
+    click(&main, &node(&main, "remove the key", named("Button", "−")));
+    assert!(nodes(&main, named("PasswordInput", "SSH Key")).is_empty());
+    app().add_edit_field(ItemFieldType::Text, None);
+    assert!(node(&main, "a new field’s label", named("TextInput", "Label")).focused);
+    type_in(&main, "Computer");
+    assert_eq!(node(&main, "the custom label", named("TextInput", "Label")).value.as_deref(), Some("Computer"));
 }
 
 /// (Faults: the item already selected, pressed or opened with Return after
@@ -426,18 +605,26 @@ fn the_buttons_under_a_secret_fit_their_labels_and_end_with_its_field() {
         };
         let drawn_at = |show: &'static str| {
             let labels: Vec<&'static str> = buttons.iter().map(|&b| if b == "Show" { show } else { b }).collect();
-            let all = nodes(&main, |n| matches!(n.role.as_str(), "Button" | "TextInput"));
+            let all = nodes(&main, |n| matches!(n.role.as_str(), "Button" | "TextInput" | "PasswordInput"));
             let of = |name: &'static str| all.iter().find(|n| n.role == "Button" && n.name.as_deref() == Some(olo_kit::words::tr(name))).cloned().unwrap_or_else(|| panic!("no {name}"));
             let remove = of("−");
-            let mut line: Vec<f32> = all.iter().filter(|n| n.role == "TextInput" && (n.y - remove.y).abs() < 12.0).map(|n| n.x).collect();
-            line.sort_by(f32::total_cmp);
-            // (A field's text starts as far in from its edge as the label's
-            // does from the form's, which Add Field… starts at.)
+            // The value is the last input, whether its label is fixed or editable.
+            let value = all.iter().filter(|n| matches!(n.role.as_str(), "TextInput" | "PasswordInput") && (n.y - remove.y).abs() < 12.0).map(|n| n.x).max_by(f32::total_cmp).unwrap();
             let form = of("Add Field…").x;
-            let edges = (form, line[1] - (line[0] - form), remove.x + remove.width);
+            let edges = (form, value - m::TEXT_INSET, remove.x + remove.width);
             (edges, labels.iter().map(|&b| (b, of(b))).collect::<Vec<_>>())
         };
         let ((form, value_x, end), at) = drawn_at("Show");
+        if *category == ItemCategory::SshKey {
+            let title = node(&main, "the title", named("TextInput", "Title"));
+            if title.x != value_x + m::TEXT_INSET {
+                wrong.push(format!("{language}, {width} wide: the key and title fields start in different columns"));
+            }
+        }
+        let hint = olo_kit::words::tr(category.label());
+        if !drawn(&main, move |cx| olo_kit::review::drawn_text(cx).iter().any(|t| t.label == hint)) {
+            wrong.push(format!("{language}, {width} wide: the blank title is missing the {hint:?} hint"));
+        }
         let mut found: Vec<Vec<&UiNode>> = Vec::new();
         for (_, n) in &at {
             match found.last_mut() {

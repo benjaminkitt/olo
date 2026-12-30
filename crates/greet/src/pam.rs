@@ -20,6 +20,7 @@ const PAM_SUCCESS: c_int = 0;
 const PAM_BUF_ERR: c_int = 5;
 const PAM_AUTH_ERR: c_int = 7;
 const PAM_MAXTRIES: c_int = 11;
+const PAM_NEW_AUTHTOK_REQD: c_int = 12;
 const PAM_CONV_ERR: c_int = 19;
 const PAM_PROMPT_ECHO_OFF: c_int = 1;
 const PAM_PROMPT_ECHO_ON: c_int = 2;
@@ -28,6 +29,7 @@ const PAM_TEXT_INFO: c_int = 4;
 const PAM_ESTABLISH_CRED: c_int = 0x0002;
 const PAM_DELETE_CRED: c_int = 0x0004;
 const PAM_REINITIALIZE_CRED: c_int = 0x0008;
+const PAM_CHANGE_EXPIRED_AUTHTOK: c_int = 0x0020;
 const PAM_TTY: c_int = 3;
 const PAM_RHOST: c_int = 4;
 const PAM_XDISPLAY: c_int = 11;
@@ -80,6 +82,7 @@ struct Lib {
     start_confdir: Option<StartConfdirFn>,
     authenticate: HandleFn,
     acct_mgmt: HandleFn,
+    chauthtok: Option<HandleFn>,
     setcred: HandleFn,
     open_session: HandleFn,
     close_session: HandleFn,
@@ -102,6 +105,7 @@ impl Lib {
                 start_confdir: get(b"pam_start_confdir\0").ok().map(|p| std::mem::transmute::<*const c_void, StartConfdirFn>(p)),
                 authenticate: std::mem::transmute::<*const c_void, HandleFn>(get(b"pam_authenticate\0")?),
                 acct_mgmt: std::mem::transmute::<*const c_void, HandleFn>(get(b"pam_acct_mgmt\0")?),
+                chauthtok: get(b"pam_chauthtok\0").ok().map(|p| std::mem::transmute::<*const c_void, HandleFn>(p)),
                 setcred: std::mem::transmute::<*const c_void, HandleFn>(get(b"pam_setcred\0")?),
                 open_session: std::mem::transmute::<*const c_void, HandleFn>(get(b"pam_open_session\0")?),
                 close_session: std::mem::transmute::<*const c_void, HandleFn>(get(b"pam_close_session\0")?),
@@ -252,9 +256,14 @@ impl Pam {
         Err(if p.is_null() { format!("PAM error {r}") } else { unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned() })
     }
 
-    /// Ask whoever is logging in (the conversation), and whether their
-    /// account may log in now.
+    /// Check the answers and the account without changing a password.
     pub fn authenticate(&mut self) -> Result<(), String> {
+        self.authenticate_with_password_change(|| false)
+    }
+
+    /// If the account is valid but its password has expired, let PAM
+    /// change it while the person is still there to answer.
+    pub fn authenticate_with_password_change(&mut self, can_answer: impl FnOnce() -> bool) -> Result<(), String> {
         self.hidden_answered.set(false);
         // SAFETY: our handle.
         let r = unsafe { (self.lib.authenticate)(self.handle, 0) };
@@ -264,6 +273,14 @@ impl Pam {
         // about an account and not the answers: never a wrong answer.)
         // SAFETY: as above.
         let r = unsafe { (self.lib.acct_mgmt)(self.handle, 0) };
+        if r == PAM_NEW_AUTHTOK_REQD
+            && can_answer()
+            && let Some(change) = self.lib.chauthtok
+        {
+            // SAFETY: PAM keeps the same handle and conversation for the change.
+            let changed = unsafe { change(self.handle, PAM_CHANGE_EXPIRED_AUTHTOK) };
+            return self.check(changed);
+        }
         self.check(r)
     }
 
@@ -371,7 +388,7 @@ impl Drop for Pam {
 
 #[cfg(test)]
 mod tests {
-    use std::{cell::RefCell, path::PathBuf, rc::Rc};
+    use std::{cell::RefCell, rc::Rc};
 
     use super::*;
 
@@ -386,14 +403,14 @@ mod tests {
     /// and its environment read.
     #[test]
     fn a_conversation_through_private_services() {
-        let dir = PathBuf::from(format!("/var/tmp/olo-greet-pam-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let scratch = crate::test_dir::new("olo-greet-pam-");
+        let dir = scratch.path();
         let script = dir.join("check.sh");
         std::fs::write(&script, "#!/bin/sh\nread -r p\n[ \"$p\" = \"open sesame\" ]\n").unwrap();
         std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
         std::fs::write(
             dir.join("login"),
-            format!("auth required pam_exec.so type=auth expose_authtok quiet {}\nauth required pam_permit.so\naccount required pam_permit.so\nsession required pam_permit.so\n", script.display()),
+            format!("auth required pam_exec.so type=auth expose_authtok quiet [{}]\nauth required pam_permit.so\naccount required pam_permit.so\nsession required pam_permit.so\n", script.to_string_lossy().replace(']', r"\]")),
         )
         .unwrap();
         std::fs::write(dir.join("deny"), "auth required pam_deny.so\naccount required pam_permit.so\n").unwrap();
@@ -410,7 +427,7 @@ mod tests {
         };
         let user = me();
         // The right password: in, a session opened.
-        let mut p = Pam::start("login", &user, Some(&dir), with(Some("open sesame"), asked.clone())).unwrap();
+        let mut p = Pam::start("login", &user, Some(dir), with(Some("open sesame"), asked.clone())).unwrap();
         p.putenv("XDG_SESSION_TYPE", "wayland").unwrap();
         assert_eq!(p.authenticate(), Ok(()));
         assert!(asked.borrow().iter().any(|(k, _)| *k == PromptKind::Secret), "{:?}", asked.borrow());
@@ -418,12 +435,11 @@ mod tests {
         assert!(p.env().contains(&("XDG_SESSION_TYPE".into(), "wayland".into())));
         drop(p);
         // A wrong one, a refusing service, and giving up: not in.
-        let mut p = Pam::start("login", &user, Some(&dir), with(Some("open sesame!"), asked.clone())).unwrap();
+        let mut p = Pam::start("login", &user, Some(dir), with(Some("open sesame!"), asked.clone())).unwrap();
         assert!(p.authenticate().is_err());
-        let mut p = Pam::start("deny", &user, Some(&dir), with(Some("anything"), asked.clone())).unwrap();
+        let mut p = Pam::start("deny", &user, Some(dir), with(Some("anything"), asked.clone())).unwrap();
         assert!(p.authenticate().is_err());
-        let mut p = Pam::start("login", &user, Some(&dir), with(None, asked.clone())).unwrap();
+        let mut p = Pam::start("login", &user, Some(dir), with(None, asked.clone())).unwrap();
         assert!(p.authenticate().is_err());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }

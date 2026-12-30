@@ -1,0 +1,12 @@
+diff --git a/Libraries/LibWebView/CanonicalNavigable.cpp b/Libraries/LibWebView/CanonicalNavigable.cpp
+--- a/Libraries/LibWebView/CanonicalNavigable.cpp
++++ b/Libraries/LibWebView/CanonicalNavigable.cpp
+@@ -254,6 +254,8 @@ void CanonicalNavigable::begin_navigation(Web::HTML::PreparedNavigationDescriptor
+     // NB: A lost document is not there to navigate to a fragment of: it is loaded again instead.
++    // A failed navigation also has no such document. Its history entry still names the requested URL.
+     auto host = active_document().host();
+     if (host
++        && active_document().creation_url() != URL::about_error()
+         && navigation.document_resource.has<Empty>()
+         && url.equals(active_session_history_entry()->url, URL::ExcludeFragment::Yes)
+         && url.fragment().has_value()) {

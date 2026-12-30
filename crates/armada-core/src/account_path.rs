@@ -31,7 +31,7 @@ pub fn account_bin_dirs(home: &Path) -> Vec<PathBuf> {
 }
 
 pub(crate) fn find(home: &Path, name: &str) -> Option<PathBuf> {
-    let lookup = |dirs: &[PathBuf], tool: &str| dirs.iter().map(|dir| dir.join(tool)).find(|p| p.is_file());
+    let lookup = |dirs: &[PathBuf], tool: &str| dirs.iter().filter(|dir| dir.to_str().is_some()).map(|dir| dir.join(tool)).find(|p| p.is_file());
     let dirs = directories(home, None, false);
     let found = lookup(&dirs, name);
     if found.is_none() || (name == "pi" && lookup(&dirs, "node").is_none()) {
@@ -42,16 +42,24 @@ pub(crate) fn find(home: &Path, name: &str) -> Option<PathBuf> {
 
 /// Private sign-ins pass the installed path here even when they execute a verified open file.
 pub(crate) fn path(home: &Path, program: Option<&Path>, screens: Option<PathBuf>) -> String {
+    launch_path(home, program, screens).0
+}
+
+/// Keep the text form for commands that take strings. If a folder
+/// cannot be named there, give the process the full Unix path.
+pub(crate) fn launch_path(home: &Path, program: Option<&Path>, screens: Option<PathBuf>) -> (String, Option<std::ffi::OsString>) {
     let mut dirs = directories(home, program, false);
     if let Some(last) = screens.filter(|p| usable(p)) {
         dirs.retain(|dir| dir != &last);
         dirs.push(last);
     }
-    dirs.iter().filter_map(|d| d.to_str()).collect::<Vec<_>>().join(":")
+    let text: Vec<_> = dirs.iter().filter_map(|d| d.to_str()).collect();
+    let native = (text.len() != dirs.len()).then(|| env::join_paths(&dirs).expect("usable paths contain no separator"));
+    (text.join(":"), native)
 }
 
 fn usable(dir: &Path) -> bool {
-    dir.is_absolute() && dir.to_str().is_some_and(|d| !d.contains(':'))
+    dir.is_absolute() && !dir.as_os_str().as_encoded_bytes().contains(&b':')
 }
 
 fn directories(home: &Path, program: Option<&Path>, missed: bool) -> Vec<PathBuf> {

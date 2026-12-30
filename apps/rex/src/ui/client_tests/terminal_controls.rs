@@ -314,6 +314,33 @@ fn scroll_to_bottom_clears_a_partial_row_even_if_the_terminal_is_already_live() 
 }
 
 #[test]
+fn a_narrow_transcript_keeps_its_title_and_status_clear_of_find() {
+    let Some(desk) = Desk::open("terminal_controls::a_narrow_transcript_keeps_its_title_and_status_clear_of_find") else { return };
+    select_copy_test_pane(&desk);
+    let key = drawn(&desk.window, |cx| cx.update_main_view(|v: &mut RexWindow, _| v.focused_block_key().unwrap()).unwrap());
+    const TITLE: &str = "Inventory and orders from the northern warehouse";
+    crate::activity_watch::open_pane_transcript(&desk.hub, &key, TITLE.into());
+    for width in [660., 421., 420., 419., 380., 330.] {
+        let size = olo_kit::size(px(width), px(490.));
+        drawn(&desk.window, move |cx| cx.resize_window(size));
+        olo_kit::lint::until_drawn(&desk.window, "the transcript at the requested width", move |_, cx| !cx.resize_pending() && cx.viewport_size() == size);
+        let nodes = olo_kit::lint::nodes(&desk.window);
+        let mut seen = Vec::new();
+        for name in ["Back", TITLE, "Working", "Find", "Transcript", "Terminal"] {
+            let n = nodes.iter().find(|n| n.name.as_deref() == Some(name)).unwrap_or_else(|| panic!("missing {name} at {width}"));
+            let rect = Bounds { origin: point(px(n.x), px(n.y)), size: olo_kit::size(px(n.width), px(n.height)) };
+            assert!(!rect.is_empty() && rect.left() >= px(0.) && rect.right() <= size.width, "{name} at {width}: {rect:?}");
+            for (other, bounds) in &seen {
+                assert!(rect.intersect(bounds).is_empty(), "{name} covers {other} at {width}");
+            }
+            seen.push((name, rect));
+        }
+    }
+    desk.click("Terminal");
+    olo_kit::lint::until_drawn(&desk.window, "the original terminal", |_, cx| cx.agent_nodes().iter().any(|n| n.role == "Terminal"));
+}
+
+#[test]
 fn find_and_page_commands_act_on_the_visible_transcript_and_leave_the_terminal_alone() {
     use olo_rex_client::activity::{BodySegment, Speaker, TranscriptEntry};
     let Some((desk, block)) = shell("find_and_page_commands_act_on_the_visible_transcript_and_leave_the_terminal_alone") else { return };
@@ -420,6 +447,78 @@ fn cell(desk: &Desk, col: u16, row: u16) -> Point<Pixels> {
 fn left(desk: &Desk, at: Point<Pixels>, down: bool, clicks: usize) {
     drawn(&desk.window, move |cx| cx.headless_clicks(at, MouseButton::Left, down, Default::default(), clicks)).recv_timeout(WAIT).unwrap();
     drawn(&desk.window, |_| ());
+}
+
+fn tiled_demo(test: &str) -> Option<(Desk, Arc<Mutex<BlockRuntime>>)> {
+    let desk = Desk::open_sized(&format!("terminal_controls::{test}"), 1254., 686.)?;
+    desk.hub.test_demo_workspace();
+    let key = BlockKey { host_key: "local".into(), session_id: "demo-main".into(), block_id: "demo-shell".into() };
+    let block = {
+        let mut state = desk.hub.state.lock().unwrap();
+        state.host_order.insert(0, "local".into());
+        state.settings.sidebar_mode = SidebarMode::Sessions;
+        let host = state.hosts.get_mut("local").unwrap();
+        host.control = None;
+        host.sessions.get_mut("demo-main").unwrap().windows[0].focused_block_id = Some(key.block_id.clone());
+        state.blocks[&key].clone()
+    };
+    drawn(&desk.window, move |cx| {
+        cx.set_headless_scale(2.);
+        cx.update_main_view(|v: &mut RexWindow, cx| v.message(WinMsg::SelectSession(key.host_key, key.session_id), cx)).unwrap();
+    });
+    olo_kit::lint::until_drawn(&desk.window, "the demo's node pane", |_, cx| cx.scale_factor() == 2. && cx.agent_nodes().iter().any(|n| n.role == "Terminal" && n.focused));
+    Some((desk, block))
+}
+
+// Workspace content in a horizontal third on the 2208 and 2560 pixel displays at 2×.
+fn tile_demo(desk: &Desk, width: f32) {
+    let size = olo_kit::size(px(width), px(226.));
+    drawn(&desk.window, move |cx| cx.resize_window(size));
+    olo_kit::lint::until_drawn(&desk.window, "the lower third", move |_, cx| !cx.resize_pending() && cx.viewport_size() == size);
+    redraw(desk);
+}
+
+#[test]
+fn the_bottom_third_keeps_the_node_address_above_the_cursor() {
+    let Some((desk, block)) = tiled_demo("the_bottom_third_keeps_the_node_address_above_the_cursor") else { return };
+    let ordinary = drawn(&desk.window, |cx| {
+        let settings = the_hub().state.lock().unwrap().settings.clone();
+        let metrics = Metrics::from_settings(cx.scale_factor(), &settings);
+        let pane = cx.agent_nodes().into_iter().find(|n| n.role == "Terminal" && n.focused).unwrap();
+        metrics.grid_size(pane.bounds.size.width.into(), pane.bounds.size.height.into(), metrics.padding)
+    });
+    assert_eq!(block.lock().unwrap().terminal.size(), ordinary);
+    for width in [1078., 1254.] {
+        tile_demo(&desk, width);
+        {
+            let pane = block.lock().unwrap();
+            assert_eq!(pane.terminal.size().1, 2, "node pane at {width} points");
+            assert_eq!(pane.terminal.viewport_row_text(0).trim_end(), "Listening: http://localhost:3000");
+            assert_eq!(pane.terminal.active_cursor(), Some((0, 1)));
+        }
+        let at = cell(&desk, 3, 0);
+        for down in [true, false] {
+            left(&desk, at, down, 2);
+        }
+        assert!(block.lock().unwrap().terminal.selection_text().unwrap().unwrap().starts_with("Listening"));
+    }
+}
+
+#[test]
+fn a_horizontal_third_shows_the_whole_first_remote_session() {
+    let Some((desk, _)) = tiled_demo("a_horizontal_third_shows_the_whole_first_remote_session") else { return };
+    for width in [1078., 1254.] {
+        tile_demo(&desk, width);
+        let (local, remote) = drawn(&desk.window, |cx| {
+            let rows = cx.agent_nodes();
+            let height = |name: &str| {
+                let row = rows.iter().find(|r| r.role == "ListItem" && r.name.as_ref().is_some_and(|s| s.as_ref() == name)).unwrap();
+                row.clip.map_or(row.bounds, |clip| row.bounds.intersect(&clip)).size.height
+            };
+            (height("main"), height("api-prod"))
+        });
+        assert_eq!(remote, local, "the remote session was clipped at the footer");
+    }
 }
 
 #[test]
@@ -1285,7 +1384,13 @@ fn history_revisits_a_demo_screen_and_close_returns_to_the_original_terminal() {
         })
     };
     let id = screen.clone();
-    drawn(&desk.window, move |cx| cx.update_main_view(|v: &mut RexWindow, cx| v.open_screen(id, Some(olo_screen_pane::Tab::History), false, ScreenOpenExpectation::default(), cx)).unwrap());
+    drawn(&desk.window, move |cx| {
+        cx.update_main_view(|v: &mut RexWindow, cx| {
+            v.local_action("activity.filter.type:codex", cx);
+            v.open_screen(id, Some(olo_screen_pane::Tab::History), false, ScreenOpenExpectation::default(), cx);
+        })
+        .unwrap()
+    });
     redraw(&desk);
     assert_eq!(active(), Some(screen.clone()));
     desk.run("client.close");
@@ -1300,6 +1405,7 @@ fn history_revisits_a_demo_screen_and_close_returns_to_the_original_terminal() {
     assert_eq!(next["block_id"], key.block_id);
     redraw(&desk);
     assert_eq!(active(), None);
+    assert_eq!(drawn(&desk.window, |cx| cx.update_main_view(|v: &mut RexWindow, _| v.activity_type_filter.clone()).unwrap()), ActivityTypeFilter::Codex);
     assert!(Arc::ptr_eq(&desk.hub.state.lock().unwrap().blocks[&key], &block));
 }
 

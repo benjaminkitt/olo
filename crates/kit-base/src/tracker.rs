@@ -79,23 +79,31 @@ impl RexPath {
             Some(i) => (&rest[..i], &rest[i..]),
             None => (rest, "/"),
         };
-        let host = percent_decode(host_enc);
+        let host = percent_decode(host_enc)?;
         if host.is_empty() {
             return None;
         }
-        let decoded_tail = percent_decode(tail);
+        let decoded_tail = percent_decode(tail)?;
         let path = normalize_remote_path(&decoded_tail);
         Some(Self { host, path, scheme })
     }
 
-    /// Construct a `rex://local/…` URI for an absolute local path on this desktop.
-    pub fn local(path: &Path) -> Self {
-        Self::new(LOCAL_HOST, path.to_string_lossy().as_ref())
+    /// A desktop path that a `rex://local/…` URI can name exactly.
+    /// The URI requires UTF-8 and reserves the first `~` for the home folder.
+    pub fn local(path: &Path) -> Option<Self> {
+        let local = Self::new(LOCAL_HOST, path.to_str()?);
+        (local.path.starts_with('/') && local.path != "/~" && !local.path.starts_with("/~/")).then_some(local)
     }
 
     /// True if this URI refers to this local desktop (`rex://local/…`).
     pub fn is_local(&self) -> bool {
         self.scheme == RemoteScheme::Rex && self.host.eq_ignore_ascii_case(LOCAL_HOST)
+    }
+
+    /// Rex resolves the exact label or id first. Two hosts can differ
+    /// only in case, so a transfer must keep both the service and spelling.
+    pub fn same_host(&self, other: &Self) -> bool {
+        self.scheme == other.scheme && self.host == other.host
     }
 
     /// Resolve a `rex://local/…` URI to its local filesystem path on this desktop.
@@ -175,9 +183,9 @@ impl RexPath {
     }
 
     /// Parent directory on the same host, or `None` at `"/"`, `"~"`, or
-    /// an unresolved home-relative parent (`"~/.."`, `"~/../.."`).
+    /// a parent the host has yet to resolve (`"~/.."`, `"/desk/.."`).
     pub fn parent(&self) -> Option<Self> {
-        if self.path == "/" || self.path == "~" || self.path == "~/.." || self.path.ends_with("/..") {
+        if self.path == "/" || self.path == "~" || self.path.ends_with("/..") {
             return None;
         }
         let trimmed = self.path.trim_end_matches('/');
@@ -214,46 +222,31 @@ impl RexPath {
 
     /// Window tab title (e.g. `"olo — dev-box"`, or `"dev-box"` at root).
     pub fn window_title(&self) -> String {
-        let leaf = self.file_name();
-        if leaf == "/" || leaf == "~" { self.host.clone() } else { format!("{leaf} — {}", self.host) }
+        if matches!(self.path.as_str(), "/" | "~") { self.host.clone() } else { format!("{} — {}", self.file_name(), self.host) }
     }
 }
 
 fn normalize_remote_path(raw: &str) -> String {
-    // Preserve leading `/~` or `/~/...` as `~` / `~/...` so the host expands `$HOME`.
-    if raw == "/~" || raw == "/~/" {
-        return "~".into();
-    }
-    if let Some(rest) = raw.strip_prefix("/~/") {
-        let mut parts: Vec<&str> = Vec::new();
-        for seg in rest.split('/') {
-            match seg {
-                "" | "." => {}
-                ".." => {
-                    // Preserve unmatched leading `..` above `~` until the
-                    // remote host expands `$HOME` (matching `fs_op.rs`).
-                    if parts.last().is_some_and(|&p| p != "..") {
-                        parts.pop();
-                    } else {
-                        parts.push("..");
-                    }
-                }
-                s => parts.push(s),
-            }
+    // Only a leading parent at / is redundant. The host must follow any
+    // link before stepping to its parent and apply its own home boundary.
+    let mut path = String::with_capacity(raw.len());
+    let rest = if raw == "/~" || raw.starts_with("/~/") {
+        path.push('~');
+        &raw[2..]
+    } else {
+        raw
+    };
+    for part in rest.split('/') {
+        if matches!(part, "" | ".") || (part == ".." && path.is_empty()) {
+            continue;
         }
-        return if parts.is_empty() { "~".into() } else { format!("~/{}", parts.join("/")) };
+        path.push('/');
+        path.push_str(part);
     }
-    let mut parts: Vec<&str> = Vec::new();
-    for seg in raw.split('/') {
-        match seg {
-            "" | "." => {}
-            ".." => {
-                parts.pop();
-            }
-            s => parts.push(s),
-        }
+    if path.is_empty() {
+        path.push('/');
     }
-    if parts.is_empty() { "/".into() } else { format!("/{}", parts.join("/")) }
+    path
 }
 
 fn percent_encode_host(host: &str) -> String {
@@ -280,7 +273,7 @@ fn percent_encode_path(path: &str) -> String {
     out
 }
 
-fn percent_decode(s: &str) -> String {
+fn percent_decode(s: &str) -> Option<String> {
     let bytes = s.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
@@ -297,7 +290,22 @@ fn percent_decode(s: &str) -> String {
         out.push(bytes[i]);
         i += 1;
     }
-    String::from_utf8_lossy(&out).into_owned()
+    // A replacement character could name a different file on the host.
+    String::from_utf8(out).ok()
+}
+
+/// On a file link from a live pane, Rex asks Tracker to use this
+/// connection for the initial lookup and listing. The ordinary host
+/// name follows it, for the window, its history and bookmarks.
+pub fn reveal_host(service: u128, instance: u64, connection: u64, key: &str) -> String {
+    format!("id:reveal:{service:032x}{instance:016x}{connection:016x}:id:{key}")
+}
+
+/// The saved name of a transient reveal. Only Rex can confirm that
+/// the original connection still stands.
+pub fn reveal_name(host: &str) -> Option<&str> {
+    let (stamp, name) = host.strip_prefix("id:reveal:")?.split_once(':')?;
+    (stamp.len() == 64 && stamp.bytes().all(|b| b.is_ascii_hexdigit()) && name.starts_with("id:") && name.len() > 3).then_some(name)
 }
 
 /// Where Olo Rex listens for Tracker's remote filesystem requests (one per
@@ -317,7 +325,9 @@ pub fn rex_files_socket() -> PathBuf {
 /// window, a file selected in its folder's, on the workspace showing (one
 /// there, else a new one). Tracker starts if it isn't running.
 pub fn open(path: &Path) -> io::Result<()> {
-    open_uri(&path.display().to_string())
+    // A replacement character could select a different file.
+    let target = path.to_str().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, crate::words::tr("Tracker needs file names in UTF-8.")))?;
+    open_uri(target)
 }
 
 /// Show a local path or `rex://HOST/PATH` URI in Tracker.
@@ -395,6 +405,12 @@ pub fn trash(paths: &[PathBuf]) -> io::Result<Delivery> {
     send_trash(&args)
 }
 
+/// Agent Screens share the desktop's Trash so the person can recover
+/// files. A confirmation on that screen could be answered by the agent.
+pub fn can_empty_trash() -> bool {
+    std::env::var_os("OLO_SCREEN").is_none()
+}
+
 /// Ask before emptying the Trash, even if Tracker has to start first.
 /// Like [`trash`], this belongs on a worker.
 pub fn empty_trash() -> io::Result<Delivery> {
@@ -414,7 +430,12 @@ pub enum TrashRequest {
 
 fn parse_trash(args: &[String]) -> io::Result<TrashRequest> {
     match args {
-        [only] if only == "--empty-trash" => Ok(TrashRequest::Empty),
+        [only] if only == "--empty-trash" => {
+            if !can_empty_trash() {
+                return Err(io::Error::new(io::ErrorKind::PermissionDenied, "Only the desktop can empty the Trash. Agent Screens share it."));
+            }
+            Ok(TrashRequest::Empty)
+        }
         [first, rest @ ..] if first == "--trash" && !rest.is_empty() => {
             let mut paths = Vec::with_capacity(rest.len());
             for arg in rest {
@@ -595,7 +616,7 @@ mod tests {
 
         let up = p.parent().unwrap();
         assert_eq!(up.to_uri(), "rex://dev-box/home/dev/src");
-        assert_eq!(up.join("../notes/a.md").to_uri(), "rex://dev-box/home/dev/notes/a.md");
+        assert_eq!(up.join("../notes/a.md").to_uri(), "rex://dev-box/home/dev/src/../notes/a.md");
 
         let root = RexPath::parse("rex://dev-box").unwrap();
         assert_eq!(root.path, "/");
@@ -615,7 +636,7 @@ mod tests {
         assert!(!var_tmp.is_local());
         assert_eq!(var_tmp.local_path(), None);
 
-        let local = RexPath::local(Path::new("/home/alice/Pictures/my shot 1.png"));
+        let local = RexPath::local(Path::new("/home/alice/Pictures/my shot 1.png")).unwrap();
         assert!(local.is_local());
         assert_eq!(local.to_uri(), "rex://local/home/alice/Pictures/my%20shot%201.png");
         let parsed_local = RexPath::parse(&local.to_uri()).unwrap();
@@ -634,10 +655,13 @@ mod tests {
         assert_eq!(above_home.parent().unwrap().parent(), None);
 
         let home_only = RexPath::new("dev-box", "~");
+        assert_eq!(home_only.window_title(), "dev-box");
+        assert_eq!(home_only.join("~").window_title(), "~ — dev-box");
+        assert_eq!(RexPath::new("dev-box", "/home/kim/~").window_title(), "~ — dev-box");
         assert_eq!(home_only.join("..").path, "~/..");
         assert_eq!(home_only.join("../shared").path, "~/../shared");
-        assert_eq!(home_only.join("work/../notes").path, "~/notes");
-        assert_eq!(home_only.join("work/../../other").path, "~/../other");
+        assert_eq!(home_only.join("work/../notes").path, "~/work/../notes");
+        assert_eq!(home_only.join("work/../../other").path, "~/work/../../other");
         assert_eq!(RexPath::new("dev-box", "~/../../etc").path, "~/../../etc");
     }
 
@@ -691,14 +715,35 @@ mod tests {
     }
 
     #[test]
+    fn a_remote_address_cannot_turn_invalid_bytes_into_another_filename() {
+        for scheme in ["rex", "armada"] {
+            assert!(RexPath::parse_remote(&format!("{scheme}://dev/note%FF.txt")).is_none());
+            assert!(RexPath::parse_remote(&format!("{scheme}://dev%FF/note.txt")).is_none());
+            let literal = RexPath::parse_remote(&format!("{scheme}://dev/note%EF%BF%BD.txt")).unwrap();
+            assert_eq!(literal.file_name(), "note\u{fffd}.txt");
+        }
+    }
+
+    #[test]
     fn a_home_relative_parent_above_home_waits_for_the_host() {
         let shared = RexPath::new("dev-box", "~/../shared");
         assert_eq!(shared.path, "~/../shared");
         assert_eq!(shared.to_uri(), "rex://dev-box/~/../shared");
         assert_eq!(shared.join("team ").path, "~/../shared/team ");
         assert_eq!(shared.join("team ").parent(), Some(shared.clone()));
-        // A `..` that has a name to take stays inside home.
-        assert_eq!(RexPath::new("dev-box", "~/work/../../shared").path, "~/../shared");
-        assert_eq!(RexPath::parse("rex://dev-box/~/work/../../shared").unwrap(), shared);
+        // Only the Rex host knows whether work links to another folder.
+        let via_work = RexPath::new("dev-box", "work/../../shared");
+        assert_eq!(via_work.path, "~/work/../../shared");
+        assert_eq!(RexPath::parse("rex://dev-box/~/work/%2E%2E/../shared").unwrap(), via_work);
+        assert_eq!(RexPath::parse(&via_work.to_uri()), Some(via_work));
+        assert_eq!(RexPath::parse("rex://dev-box/../../shared").unwrap().path, "/shared");
+    }
+
+    #[test]
+    fn armada_keeps_parent_steps_for_the_hosts_home_check() {
+        let armada = RexPath::parse_remote("armada://dev-box/~/work/../shared").unwrap();
+        assert_eq!(armada.path, "~/work/../shared");
+        assert_eq!(armada.join("../notes").to_uri(), "armada://dev-box/~/work/../shared/../notes");
+        assert_eq!(RexPath::new("dev-box", "work/../../shared").with_scheme(RemoteScheme::Armada).path, "~/work/../../shared");
     }
 }

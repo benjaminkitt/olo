@@ -23,6 +23,8 @@ fn content(handle: &ScrollHandle) -> Commit {
         axes: (false, true),
         at: (Point::default(), 0),
         set: false,
+        raised: false,
+        raised_child: 0,
         rows: handle.0.rows.borrow().clone(),
     };
     next.layers.push(Layer { id: 0, rows: None, ..layer.clone() });
@@ -42,6 +44,42 @@ fn wheel(stage: &Stage, points: f32) {
 
 fn offset(stage: &Stage, handle: &ScrollHandle) -> f32 {
     -stage.showing.borrow().scrollers[&handle.id()].offset.y.0
+}
+
+#[test]
+fn a_partial_redraw_reaches_every_row_of_a_scrolled_quad() {
+    let handle = ScrollHandle::new();
+    let mut before = content(&handle);
+    let mut now = content(&handle);
+    let mut scrollers = FxHashMap::default();
+    for frame in [&mut before, &mut now] {
+        frame.layers[1].max.height = px(9_000_000.);
+        frame.layers[1].at.0.y = px(-9_000_000.);
+    }
+    scrollers.insert(handle.id(), Scroller { shown: now.layers[1].at.0, ..Default::default() });
+
+    // A new mark on a distant row scrolls back into view at y = 0.375.
+    let mut scene = Scene::recording();
+    scene.insert_primitive(Quad {
+        bounds: rect(0., 0.375, 4., 1.375),
+        content_mask: ContentMask { bounds: rect(0., 0., 4., 4.) },
+        background: crate::hsla(0., 0., 1., 1.).into(),
+        ..Default::default()
+    });
+    let list = Arc::new(Recording { bounds: scene.extent(), scene });
+    now.items.push(Item { list, by: point(ScaledPixels(0.), ScaledPixels(9_000_000.)), clip: rect(0., 9_000_000., 4., 4.), layer: 1 });
+    let mut parts = Vec::new();
+    damage(&before, &now, &scrollers, &mut parts);
+    let painted = |parts: Option<&[Bounds<ScaledPixels>]>| {
+        let mut scene = Scene::default();
+        assemble(&now, &scrollers, &mut scene, parts);
+        [0.5, 1.5, 2.5].map(|y| {
+            let pixel = point(ScaledPixels(0.5), ScaledPixels(y));
+            scene.quads.iter().any(|q| q.bounds.contains(&pixel) && q.content_mask.bounds.contains(&pixel))
+        })
+    };
+    assert_eq!(painted(None), [true, true, false]);
+    assert_eq!(painted(Some(&parts)), painted(None), "a row went stale with damage {parts:?}");
 }
 
 #[test]
@@ -299,4 +337,24 @@ fn a_half_turn_then_one_and_a_half_keep_measured_rows_aligned() {
     assert_eq!(offset(&stage, &handle), 168.);
     report_turn(&stage, i32::MIN);
     assert_eq!(offset(&stage, &handle), 0.);
+}
+
+/// What is raised in a scroller moves with it on the display thread, so
+/// the wheel draws the window again past the scroller's own edge.
+#[test]
+fn what_is_raised_past_a_scrollers_edge_is_drawn_again_as_it_scrolls() {
+    let (_owner, stage) = surface();
+    let handle = ScrollHandle::new();
+    let mut next = content(&handle);
+    let window = rect(0., 0., 200., 300.);
+    next.layers.push(Layer { id: 0, rows: None, parent: 1, viewport: window, raised: true, ..next.layers[1].clone() });
+    stage.commit(next);
+    {
+        let mut drawn = stage.showing.borrow_mut();
+        drawn.dirty = false;
+        drawn.damage.clear();
+    }
+    wheel(&stage, 48.);
+    let drawn = stage.showing.borrow().damage.iter().copied().reduce(|a, b| a.union(&b));
+    assert_eq!(drawn, Some(window));
 }

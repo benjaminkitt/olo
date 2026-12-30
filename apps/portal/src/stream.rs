@@ -22,7 +22,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use pipewire as pw;
@@ -70,6 +70,12 @@ pub enum Cursor {
 /// `cursor` says. `lost` is called if the share ends by itself, not
 /// stopped (app_server never came back).
 pub fn run(source: Source, cursor: Cursor, lost: impl FnOnce() + Send + 'static) -> Result<Share, String> {
+    run_when_ready(source, cursor, Arc::new(AtomicBool::new(true)), lost)
+}
+
+/// Publish the PipeWire node immediately, but keep its first buffer
+/// private until Notifications has acknowledged the share.
+pub fn run_when_ready(source: Source, cursor: Cursor, ready: Arc<AtomicBool>, lost: impl FnOnce() + Send + 'static) -> Result<Share, String> {
     let stop = Arc::new(AtomicBool::new(false));
     let (tx, rx) = mpsc::channel::<Result<(u32, (u32, u32)), String>>();
     {
@@ -77,7 +83,7 @@ pub fn run(source: Source, cursor: Cursor, lost: impl FnOnce() + Send + 'static)
         std::thread::Builder::new()
             .name("portal-stream".into())
             .spawn(move || {
-                let ended = stream(source, cursor, stop.clone(), &tx);
+                let ended = stream(source, cursor, stop.clone(), ready, &tx);
                 if let Err(e) = &ended {
                     tracing::warn!("portal: the share ended: {e}");
                     let _ = tx.send(Err(e.clone()));
@@ -118,8 +124,9 @@ struct Shared {
     capture: Capture,
     /// The size the stream was offered.
     size: (u32, u32),
-    /// A frame came that the stream hasn't had (in memory).
-    fresh: bool,
+    /// A frame in memory is waiting for a PipeWire buffer. This is
+    /// when to ask PipeWire to take it again.
+    pending: Option<Instant>,
     streaming: bool,
     /// A frame has been asked of the capture's session (so a reader that
     /// comes now has missed its first: `Capture::anew`).
@@ -152,9 +159,8 @@ struct Shared {
     /// one (off the screen) was.
     cursor_sent: u64,
     cursor_gone_sent: bool,
-    /// When a buffer last went with only the cursor (they go no more
-    /// often than frames may).
-    cursor_at: std::time::Instant,
+    /// The last picture or cursor update sent to the current reader.
+    sent_at: Option<Instant>,
 }
 
 /// How long after the capture ends to wait for app_server going too.
@@ -185,10 +191,24 @@ fn offer(stream: &pw::stream::Stream, (w, h): (u32, u32), modifiers: Option<&[u6
 /// A capture of `source` again, once app_server is back: tried every
 /// quarter second for half a minute (or until the share stops).
 fn reconnect(source: &Source, cursor: Cursor, stop: &AtomicBool) -> Option<Capture> {
+    retry_capture(source, stop, || std::thread::sleep(Duration::from_millis(250)), || open(source, cursor))
+}
+
+fn retry_capture(source: &Source, stop: &AtomicBool, mut wait: impl FnMut(), mut open: impl FnMut() -> Result<Capture, String>) -> Option<Capture> {
+    if let Err(why) = source.check_retry() {
+        tracing::warn!("portal: {why}");
+        return None;
+    }
     let until = std::time::Instant::now() + Duration::from_secs(30);
-    while std::time::Instant::now() < until && !stop.load(Ordering::Relaxed) {
-        std::thread::sleep(Duration::from_millis(250));
-        match open(source, cursor) {
+    while std::time::Instant::now() < until {
+        if stop.load(Ordering::Relaxed) {
+            return None;
+        }
+        wait();
+        if stop.load(Ordering::Relaxed) {
+            return None;
+        }
+        match open() {
             Ok(c) => {
                 tracing::info!("portal: sharing {} again", c.name());
                 return Some(c);
@@ -196,7 +216,7 @@ fn reconnect(source: &Source, cursor: Cursor, stop: &AtomicBool) -> Option<Captu
             Err(e) => tracing::debug!("portal: not yet: {e}"),
         }
     }
-    tracing::warn!("portal: app_server didn't come back; the share of {source:?} ends");
+    tracing::warn!("portal: the shared source did not return after the reload");
     None
 }
 
@@ -417,20 +437,23 @@ fn header_meta() -> Option<Vec<u8>> {
     serialize(&Value::Object(object))
 }
 
-/// Stamp buffer `b`'s header, if it has one, with now (the monotonic
-/// clock, as PipeWire's) and its frame number, so apps know when each
-/// frame was taken and that it is a new one.
+/// Set the payload size on every use. A cursor-only update can borrow
+/// a picture's buffer, including a dmabuf with several planes. Stamp
+/// its header, if present, with the monotonic time and frame number.
 ///
 /// # Safety
 /// `b` is one of the stream's buffers, dequeued.
-unsafe fn stamp(b: *mut pw::sys::pw_buffer, seq: u64) {
+unsafe fn stamp(b: *mut pw::sys::pw_buffer, seq: u64, pixels: bool) {
     use pw::spa::sys;
     let mut now = libc::timespec { tv_sec: 0, tv_nsec: 0 };
-    // SAFETY: plain clock_gettime into our own timespec; the buffer's
-    // metas are PipeWire's, `n_metas` of them, each `size` bytes.
+    // SAFETY: fill_buffer sets up one chunk per plane with the full
+    // plane size in maxsize. PipeWire owns the chunks and metadata.
     unsafe {
         libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut now);
         let buffer = (*b).buffer;
+        for d in std::slice::from_raw_parts((*buffer).datas, (*buffer).n_datas as usize) {
+            (*d.chunk).size = if pixels { d.maxsize } else { 0 };
+        }
         if (*buffer).metas.is_null() {
             return;
         }
@@ -518,7 +541,7 @@ fn fill_buffer(sh: &mut Shared, b: *mut pw::sys::pw_buffer) -> Result<(), String
     Ok(())
 }
 
-fn stream(source: Source, cursor: Cursor, stop: Arc<AtomicBool>, tx: &mpsc::Sender<Result<(u32, (u32, u32)), String>>) -> Result<(), String> {
+fn stream(source: Source, cursor: Cursor, stop: Arc<AtomicBool>, ready: Arc<AtomicBool>, tx: &mpsc::Sender<Result<(u32, (u32, u32)), String>>) -> Result<(), String> {
     let mut capture = open(&source, cursor)?;
     let cursor_meta = capture.cursor().is_some();
     let size = capture.size().ok_or("app_server gave no size")?;
@@ -542,7 +565,7 @@ fn stream(source: Source, cursor: Cursor, stop: Arc<AtomicBool>, tx: &mpsc::Send
     let shared = Rc::new(RefCell::new(Shared {
         capture,
         size,
-        fresh: false,
+        pending: None,
         streaming: false,
         begun: false,
         every: Duration::from_millis(16),
@@ -558,7 +581,7 @@ fn stream(source: Source, cursor: Cursor, stop: Arc<AtomicBool>, tx: &mpsc::Send
         cursor_meta,
         cursor_sent: 0,
         cursor_gone_sent: false,
-        cursor_at: std::time::Instant::now(),
+        sent_at: None,
     }));
     let told = std::cell::Cell::new(false);
     let tx = tx.clone();
@@ -575,6 +598,11 @@ fn stream(source: Source, cursor: Cursor, stop: Arc<AtomicBool>, tx: &mpsc::Send
                     let mut sh = shared.borrow_mut();
                     let came = streaming && !sh.streaming;
                     sh.streaming = streaming;
+                    if came {
+                        sh.sent_at = None;
+                        sh.cursor_sent = 0;
+                        sh.cursor_gone_sent = false;
+                    }
                     // A reader that comes once frames have gone (an app's
                     // preview, then its share; one that stopped and came
                     // back) has seen none of them, and the next would wait
@@ -590,7 +618,7 @@ fn stream(source: Source, cursor: Cursor, stop: Arc<AtomicBool>, tx: &mpsc::Send
                             sh.size = *n;
                         }
                     }
-                    (sh.fresh, resized)
+                    (sh.pending.is_some(), resized)
                 };
                 if let Some((size, modifiers)) = resized {
                     offer(s, size, modifiers.as_deref());
@@ -641,6 +669,7 @@ fn stream(source: Source, cursor: Cursor, stop: Arc<AtomicBool>, tx: &mpsc::Send
                                     sh.told = Some(Some(modifier));
                                 }
                                 sh.dma = Some(modifier);
+                                sh.pending = None;
                                 Ok(buffers(w, h, Some(bo.plane_count())))
                             }
                             Err(e) => {
@@ -700,12 +729,13 @@ fn stream(source: Source, cursor: Cursor, stop: Arc<AtomicBool>, tx: &mpsc::Send
             move |s, _| {
                 let mut shared = shared.borrow_mut();
                 // (Dmabufs go to the stream as they're filled.)
-                if shared.dma.is_some() || !std::mem::take(&mut shared.fresh) {
+                if !shared.streaming || shared.pending.is_none() {
                     return;
                 }
                 // (A frame of another size than the stream's, while it is
                 // offered anew, isn't given.)
                 if shared.capture.frame_size() != Some(shared.size) {
+                    shared.pending = None;
                     return;
                 }
                 // SAFETY: the stream's own buffer, given back below.
@@ -713,32 +743,25 @@ fn stream(source: Source, cursor: Cursor, stop: Arc<AtomicBool>, tx: &mpsc::Send
                 if b.is_null() {
                     return;
                 }
-                let (w, h) = shared.size;
-                let stride = w as usize * 4;
+                shared.pending = None;
+                let stride = shared.size.0 as usize * 4;
                 // SAFETY: a dequeued buffer's first data, its memory (mapped
                 // by `fill_buffer`) `maxsize` bytes, and its chunk.
                 unsafe {
                     let d = &mut *(*(*b).buffer).datas;
                     let copied = (!d.data.is_null()).then(|| shared.capture.copy_into(std::slice::from_raw_parts_mut(d.data.cast::<u8>(), d.maxsize as usize), stride));
-                    let chunk = &mut *d.chunk;
-                    match copied {
-                        Some(Ok(())) => {
-                            chunk.offset = 0;
-                            chunk.stride = stride as i32;
-                            chunk.size = (stride * h as usize) as u32;
-                        }
-                        other => {
-                            if let Some(Err(e)) = other {
-                                tracing::warn!("portal: {e}");
-                            }
-                            chunk.size = 0;
-                        }
+                    if let Some(Err(e)) = &copied {
+                        tracing::warn!("portal: {e}");
                     }
+                    (*d.chunk).offset = 0;
+                    (*d.chunk).stride = stride as i32;
                     shared.seq += 1;
-                    stamp(b, shared.seq);
+                    stamp(b, shared.seq, matches!(copied, Some(Ok(()))));
                     if shared.cursor_meta {
                         put_cursor(b, &mut shared);
                     }
+                    shared.sent_at = Some(Instant::now());
+                    drop(shared);
                     s.queue_raw_buffer(b);
                 }
             }
@@ -777,27 +800,46 @@ fn stream(source: Source, cursor: Cursor, stop: Arc<AtomicBool>, tx: &mpsc::Send
                 }
                 return;
             }
-            // The pointer moved (or changed) with nothing else: a buffer
-            // with only it, no more often than frames may come.
-            if sh.cursor_meta && !sh.lost && sh.stopped_at.is_none() && sh.streaming && !sh.fresh && sh.capture.cursor_changed() && sh.cursor_at.elapsed() >= sh.every {
-                // SAFETY: the stream's own buffer, given back at once.
-                let b = unsafe { stream_of().dequeue_raw_buffer() };
-                if !b.is_null() {
-                    sh.cursor_at = std::time::Instant::now();
-                    sh.seq += 1;
-                    let seq = sh.seq;
-                    // SAFETY: dequeued above; its first data's chunk.
-                    unsafe {
-                        let d = &mut *(*(*b).buffer).datas;
-                        let chunk = &mut *d.chunk;
-                        chunk.size = 0;
-                        stamp(b, seq);
-                        put_cursor(b, &mut sh);
-                        stream_of().queue_raw_buffer(b);
+            if !sh.begun && !ready.load(Ordering::Acquire) {
+                return;
+            }
+            if sh.lost || sh.stopped_at.is_some() || !sh.streaming {
+                return;
+            }
+            // If the reader held all the buffers, the last picture may
+            // still be waiting even after the desktop has stopped changing.
+            if let Some(retry) = sh.pending {
+                let now = Instant::now();
+                if now >= retry {
+                    sh.pending = Some(now + sh.every);
+                    drop(sh);
+                    let _ = stream_of().trigger_process();
+                }
+                return;
+            }
+            // A window drag changes the picture and the pointer together.
+            // Give the picture the next buffer. Only send the pointer on
+            // its own if a frame request has waited a whole interval.
+            if sh.capture.waiting() {
+                if sh.cursor_meta && sh.capture.cursor_changed() && sh.asked.elapsed() >= sh.every && sh.sent_at.is_some_and(|t| t.elapsed() >= sh.every) {
+                    // SAFETY: the stream's own buffer, given back at once.
+                    let b = unsafe { stream_of().dequeue_raw_buffer() };
+                    if !b.is_null() {
+                        sh.sent_at = Some(Instant::now());
+                        sh.seq += 1;
+                        // SAFETY: dequeued above, returned after both writes.
+                        unsafe {
+                            stamp(b, sh.seq, false);
+                            put_cursor(b, &mut sh);
+                            drop(sh);
+                            stream_of().queue_raw_buffer(b);
+                        }
+                        let _ = stream_of().trigger_process();
                     }
                 }
+                return;
             }
-            if sh.lost || sh.stopped_at.is_some() || !sh.streaming || sh.fresh || sh.capture.waiting() || sh.asked.elapsed() < sh.every.saturating_sub(Duration::from_millis(2)) {
+            if sh.asked.elapsed() < sh.every.saturating_sub(Duration::from_millis(2)) {
                 return;
             }
             let asked = if sh.dma.is_some() {
@@ -852,22 +894,25 @@ fn stream(source: Source, cursor: Cursor, stop: Arc<AtomicBool>, tx: &mpsc::Send
                         let mut sh = shared.borrow_mut();
                         if sh.dma.is_some() {
                             // Filled: to the app as it is.
-                            if let Some(b) = sh.filling.take() {
-                                sh.seq += 1;
-                                let seq = sh.seq;
-                                // SAFETY: dequeued from this stream, not given back yet.
-                                unsafe {
-                                    stamp(b, seq);
-                                    if sh.cursor_meta {
-                                        put_cursor(b, &mut sh);
-                                    }
+                            let Some(b) = sh.filling.take() else { return };
+                            sh.seq += 1;
+                            sh.sent_at = Some(Instant::now());
+                            // SAFETY: dequeued from this stream, not given back yet.
+                            unsafe {
+                                stamp(b, sh.seq, true);
+                                if sh.cursor_meta {
+                                    put_cursor(b, &mut sh);
                                 }
-                                drop(sh);
-                                // SAFETY: as above.
-                                unsafe { stream_of().queue_raw_buffer(b) };
                             }
+                            drop(sh);
+                            // SAFETY: as above.
+                            unsafe { stream_of().queue_raw_buffer(b) };
                         } else {
-                            sh.fresh = true;
+                            // A reader taking slightly longer than one
+                            // interval can free a slot before the next
+                            // capture. Try once between frames, then at
+                            // the agreed rate while the queue stays full.
+                            sh.pending = Some(Instant::now() + sh.every / 2);
                             drop(sh);
                         }
                         // (With no borrow held: this may process at once.)
@@ -909,8 +954,11 @@ fn stream(source: Source, cursor: Cursor, stop: Arc<AtomicBool>, tx: &mpsc::Send
         let new = capture.size();
         fd = capture.fd().ok();
         let mut sh = shared.borrow_mut();
+        sh.pending = None;
+        sh.sent_at = None;
         // (A new capture follows the cursor anew: its picture is sent again.)
         sh.cursor_sent = 0;
+        sh.cursor_gone_sent = false;
         // The stream's dmabufs, known to the new connection.
         for slot in &mut sh.slots {
             if let Kind::Dma { bo, wl, .. } = &mut slot.kind {
@@ -937,6 +985,74 @@ fn stream(source: Source, cursor: Cursor, stop: Arc<AtomicBool>, tx: &mpsc::Send
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reload_cannot_recover_a_window_that_needs_a_new_choice() {
+        let source = Source::Window { id: 0, app_id: String::new(), title: String::new() };
+        let stop = AtomicBool::new(false);
+        let capture = retry_capture(&source, &stop, || panic!("waited for an ambiguous window"), || panic!("opened an ambiguous window"));
+        assert!(capture.is_none());
+    }
+
+    #[test]
+    fn a_unique_window_is_retried_after_a_temporary_capture_failure() {
+        let source = Source::Window { id: 0, app_id: "notes".into(), title: "Draft".into() };
+        let stop = AtomicBool::new(false);
+        let (mut waits, mut attempted) = (0, 0);
+        let capture = retry_capture(
+            &source,
+            &stop,
+            || waits += 1,
+            || {
+                attempted += 1;
+                if attempted == 2 {
+                    stop.store(true, Ordering::Relaxed);
+                }
+                assert!(attempted <= 2);
+                Err("display is restarting".into())
+            },
+        );
+        assert!(capture.is_none());
+        assert_eq!((waits, attempted), (2, 2));
+    }
+
+    #[test]
+    fn stop_during_a_reload_prevents_another_capture_request() {
+        let source = Source::Window { id: 0, app_id: "notes".into(), title: "Draft".into() };
+        let stop = AtomicBool::new(false);
+        let capture = retry_capture(&source, &stop, || stop.store(true, Ordering::Relaxed), || panic!("opened a capture after Stop"));
+        assert!(stop.load(Ordering::Relaxed));
+        assert!(capture.is_none());
+    }
+
+    #[test]
+    fn a_dmabuf_reused_after_a_cursor_update_carries_the_next_picture() {
+        use pw::spa::sys;
+        // A two-plane allocation returned after a cursor-only update.
+        // Neither the allocation nor its strides change on reuse.
+        let mut first = sys::spa_chunk { offset: 0, size: 2560 * 400, stride: 2560, flags: 0 };
+        let mut second = sys::spa_chunk { offset: 8192, size: 320 * 400, stride: 320, flags: 0 };
+        let plane = |chunk: &mut sys::spa_chunk| sys::spa_data {
+            type_: sys::SPA_DATA_DmaBuf,
+            flags: sys::SPA_DATA_FLAG_READABLE,
+            fd: -1,
+            mapoffset: 0,
+            maxsize: chunk.stride as u32 * 400,
+            data: std::ptr::null_mut(),
+            chunk,
+        };
+        let mut planes = [plane(&mut first), plane(&mut second)];
+        let mut spa = sys::spa_buffer { n_metas: 0, n_datas: 2, metas: std::ptr::null_mut(), datas: planes.as_mut_ptr() };
+        // SAFETY: Only the buffer pointer in the zeroed PipeWire wrapper
+        // is used. Both planes and their chunks live through the call.
+        let mut buffer: pw::sys::pw_buffer = unsafe { std::mem::zeroed() };
+        buffer.buffer = &mut spa;
+        unsafe { stamp(&mut buffer, 6, false) };
+        assert_eq!((first.size, second.size), (0, 0));
+        unsafe { stamp(&mut buffer, 7, true) };
+        assert_eq!((first.size, second.size), (2560 * 400, 320 * 400));
+        assert_eq!((first.stride, second.stride, second.offset), (2560, 320, 8192));
+    }
 
     #[test]
     fn offers_dmabufs_then_memory() {

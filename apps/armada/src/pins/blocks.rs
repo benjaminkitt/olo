@@ -559,7 +559,7 @@ impl PinsPane {
             let mut asks = std::mem::take(&mut self.asks);
             let stands = Stands { before: at - 1 - held_blocks, depth, path: &self.path, cell: self.row.is_some() };
             let pressed = |row: &[&Value]| self.row_block_press(pin, row.iter().copied()).filter(|_| !self.in_row_block).map(|(_, stands, words)| stands && words.is_some());
-            asks.add_folded(block, data, stands, &|section, cell| self.has_folded(pin, section, cell), &pressed);
+            asks.controls.add_folded(block, data, stands, &|section, cell| self.has_folded(pin, section, cell), &pressed, &|path| asks.narrow.contains(path));
             self.asks = asks;
             self.left = left.unwrap_or(self.left);
             return col.into_element();
@@ -1153,16 +1153,7 @@ mod tests {
     /// pressed.)
     #[test]
     fn a_kinds_own_words_are_the_persons_language_and_its_data_never_is() {
-        const CASE: &str = "OLO_ARMADA_TEST_KIND_WORDS_IN_GERMAN";
-        if std::env::var_os(CASE).is_none() {
-            let out = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", "pins::blocks::tests::a_kinds_own_words_are_the_persons_language_and_its_data_never_is", "--nocapture", "--test-threads", "1"])
-                .env(CASE, "1")
-                .env("OLO_LANGUAGE", "de")
-                .output()
-                .unwrap();
-            let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-            assert!(out.status.success() && said.contains("1 passed"), "in German: {said}");
+        if !crate::projects::test_host::alone_in("de", "pins::blocks::tests::a_kinds_own_words_are_the_persons_language_and_its_data_never_is") {
             return;
         }
         let _lint = olo_kit::lint::Lint::new();

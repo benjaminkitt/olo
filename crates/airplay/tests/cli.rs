@@ -7,19 +7,151 @@ use std::{
     io::{BufRead as _, BufReader, Read as _},
     process::{Command, Stdio},
     sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use olo_airplay::{cast, pairing::fake, play};
 
 mod desk;
+#[path = "../../../tools/dev/test_child.rs"]
+mod test_child;
 #[path = "../../../tools/dev/test_dir.rs"]
 mod test_dir;
+#[path = "../../../tools/dev/test_invocation.rs"]
+mod test_invocation;
 
 /// Most fixtures pass the film's path in an array of UTF-8 strings.
 fn own_dir() -> tempfile::TempDir {
     let dir = test_dir::new("olo-airplay-cli-");
     if dir.path().to_str().is_some() { dir } else { test_dir::create("/var/tmp".as_ref(), "olo-airplay-cli-", 6) }
+}
+
+#[test]
+fn playing_status_leaves_a_link_and_the_last_good_record_alone() {
+    use olo_protocol::airplay::{Playing, path_of};
+    use std::os::unix::{ffi::OsStringExt as _, fs::symlink};
+    let thread = std::thread::current();
+    let test = thread.name().unwrap();
+    let invocation = test_invocation::Invocation { marker: "OLO_TEST_PLAYING_STATUS", test, args: &["--exact", test, "--nocapture"] };
+    if !invocation.is_child() {
+        let dir = own_dir();
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command.env_clear().current_dir(dir.path()).env("OLO_AIRPLAY_DIR", dir.path());
+        let mut child = invocation.prepare(&mut command).spawn().unwrap();
+        assert!(test_child::wait(&mut child, Instant::now() + Duration::from_secs(5)).success());
+        assert!(dir.path().join("checked").exists());
+        return;
+    }
+    let pid = std::process::id();
+    let path = path_of(pid);
+    assert_eq!(path.parent().unwrap(), std::env::current_dir().unwrap());
+    let mut play: Playing = serde_json::from_value(serde_json::json!({"pid":pid, "receiver":"Room", "title":"Film", "state":"playing", "started":1})).unwrap();
+    std::fs::write("notes", b"kept").unwrap();
+    symlink("notes", path.with_extension("new")).unwrap();
+    play.write().unwrap();
+    assert_eq!(std::fs::read("notes").unwrap(), b"kept");
+    std::fs::remove_file(path.with_extension("new")).unwrap();
+    let fifo = std::ffi::CString::new(path.with_extension("new").as_os_str().as_encoded_bytes()).unwrap();
+    // SAFETY: the terminated path belongs to this test's private folder.
+    assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+    play.state = "paused".into();
+    play.write().unwrap();
+    let good = std::fs::read(&path).unwrap();
+    assert_eq!(serde_json::from_slice::<Playing>(&good).unwrap(), play);
+    play.path = Some(std::ffi::OsString::from_vec(vec![0xff]).into());
+    assert!(play.write().is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), good);
+    olo_protocol::airplay::unpublish(pid, play.started + 1);
+    assert!(path.exists());
+    olo_protocol::airplay::unpublish(pid, play.started);
+    assert!(!path.exists());
+    std::fs::write("checked", []).unwrap();
+}
+
+#[test]
+fn playing_status_failure_does_not_leave_an_unlisted_film_playing() {
+    let dir = own_dir();
+    let blocked = dir.path().join("status");
+    std::fs::write(&blocked, b"kept").unwrap();
+    let tv = Arc::new(Mutex::new(cast::fake::Tv { film: Duration::from_secs(1), ..Default::default() }));
+    let address = format!("cast:{}", cast::fake::serve(tv.clone()));
+    let mut play = command(dir.path(), "")
+        .env("OLO_AIRPLAY_DIR", &blocked)
+        .args(["play", "Room", "https://example.invalid/film.mp4", "--at", &address, "--json"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    test_child::wait(&mut play, Instant::now() + Duration::from_secs(12));
+    let output = play.wait_with_output().unwrap();
+    assert!(!output.status.success(), "{output:?}");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(!stdout.contains("\"state\":\"playing\"") && stdout.contains("\"state\":\"failed\""), "{stdout}");
+    assert!(tv.lock().unwrap().asked.iter().any(|a| a.starts_with("STOP ")));
+    assert_eq!(std::fs::read(blocked).unwrap(), b"kept");
+}
+
+#[test]
+fn playing_status_failure_also_reports_a_refused_stop() {
+    let dir = own_dir();
+    let (tv, address, film) = older_film(dir.path());
+    tv.lock().unwrap().refuse = Some("/stop");
+    let blocked = dir.path().join("status");
+    std::fs::write(&blocked, b"kept").unwrap();
+    let mut play =
+        command(dir.path(), "").env("OLO_AIRPLAY_DIR", blocked).args(["play", "Den"]).arg(film).args(["--at", &address, "--json"]).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    test_child::wait(&mut play, Instant::now() + Duration::from_secs(12));
+    let output = play.wait_with_output().unwrap();
+    assert!(!output.status.success(), "{output:?}");
+    let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(result["state"], "failed");
+    let why = result["why"].as_str().unwrap();
+    assert!(why.contains("status") && why.contains("stop") && why.contains("500"), "{why}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains(why));
+}
+
+#[test]
+fn playing_status_failure_ends_a_live_show_before_claiming_it_paused() {
+    let dir = test_dir::with_limit("ap-status-", 107 - "/display".len());
+    let state = dir.path();
+    let socket = state.join("display");
+    let _desk = desk::Desk::at(&socket, 130);
+    let at = format!("cast:{}", cast::fake::serve(Arc::new(Mutex::new(cast::fake::Tv::default()))));
+    let folder = state.join("status");
+    let mut show = command(state, "")
+        .env("WAYLAND_DISPLAY", &socket)
+        .env("OLO_AIRPLAY_DIR", &folder)
+        .args(["show", "Room", "--at", &at, "--encoder", "cpu", "--no-sound", "--json"])
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut lines = BufReader::new(show.stdout.take().unwrap()).lines();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for line in lines.by_ref() {
+            if tx.send(line.unwrap()).is_err() {
+                break;
+            }
+        }
+    });
+    let until = Instant::now() + Duration::from_secs(20);
+    let next = || rx.recv_timeout(until.saturating_duration_since(Instant::now())).unwrap_or_default();
+    let first = next();
+    let mut last = String::new();
+    if first.contains("\"state\":\"showing\"") {
+        std::fs::rename(&folder, state.join("prior")).unwrap();
+        std::fs::write(&folder, b"kept").unwrap();
+        // SAFETY: the command is our child and has not been reaped.
+        assert_eq!(unsafe { libc::kill(show.id() as i32, libc::SIGUSR1) }, 0);
+        last = next();
+    }
+    if !last.contains("\"state\":\"failed\"") {
+        // Stop an older program that went on after the write failed.
+        unsafe { libc::kill(show.id() as i32, libc::SIGTERM) };
+    }
+    let status = test_child::wait(&mut show, until);
+    assert!(!status.success() && last.contains("\"state\":\"failed\""), "{first}\n{last}");
+    assert_eq!(std::fs::read(folder).unwrap(), b"kept");
 }
 
 /// The command, with its pairings and its plays said in folders of the
@@ -66,6 +198,28 @@ fn played_through(state: &std::path::Path, receivers: &str, args: &[&str], film:
         }
     }
     (child.wait().unwrap().success(), said + &String::from_utf8_lossy(&errors.join().unwrap()))
+}
+
+#[test]
+fn a_typed_unpair_cannot_guess_between_saved_receivers_with_the_same_id() {
+    let dir = own_dir();
+    let state = dir.path();
+    let folder = state.join("olo/airplay");
+    std::fs::create_dir_all(&folder).unwrap();
+    let file = folder.join("pairings.json");
+    let cast = serde_json::json!({"device_id":"abc123","name":"Studio","credentials":"","speaks":"cast"});
+    for other in [serde_json::json!({"device_id":"ABC123","name":"Den","credentials":"aa:bb:cc:dd"}), serde_json::json!({"device_id":"ABC123","name":"Den","credentials":"","speaks":"cast"})] {
+        let both = serde_json::json!([cast, other]).to_string();
+        std::fs::write(&file, &both).unwrap();
+        let (ok, said) = run(state, &["unpair", "AbC123"]);
+        assert!(!ok, "{said}");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), both);
+        assert!(run(state, &["unpair", "Den"]).0);
+        let left: Vec<olo_protocol::airplay::Written> = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].name, "Studio");
+        assert!(run(state, &["unpair", "ABC123"]).0);
+    }
 }
 
 #[test]

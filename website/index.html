@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en-GB">
+<html lang="en-US">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -264,10 +264,10 @@
     <div class="feature-text">
       <h3>Olo Agent Armada</h3>
       <p>Run persistent multi-user trees of Claude Code, Codex (including GPT 6.3 Astra), Antigravity, and Pi on local or remote Linux hosts over post-quantum CNSA&nbsp;2.0 QUIC. Every resume verifies the live conversation ID before sending a prompt, and <code>/fork</code> opens read-only until you click Adopt Tree.</p>
-<pre class="code"><span class="ln"><span class="p">$</span> oa tree up website --stagger-ms 2000</span>
-<span class="ln"><span class="p">$</span> oa watch website --role lead</span>
+<pre class="code"><span class="ln"><span class="p">$</span> oa tree up website <span class="nb">--stagger-ms 2000</span></span>
+<span class="ln"><span class="p">$</span> oa watch website <span class="nb">--role lead</span></span>
 <span class="ln"><span class="p">$</span> oa pool status</span>
-<span class="ln"><span class="p">$</span> oa screen start qa-desktop --assign qa</span></pre>
+<span class="ln"><span class="p">$</span> oa screen start <span class="nb">qa-desktop</span> <span class="nb">--assign qa</span></span></pre>
       <p>Read <a href="armada/">more about Olo Agent Armada</a>, or download the standalone Linux Wayland <a href="https://github.com/benmyles/olo/releases/latest/download/Olo-Agent-Armada-x86_64.AppImage">AppImage</a>.</p>
     </div>
   </div>
@@ -283,8 +283,8 @@
       <h3>Agent Screens</h3>
       <p>Give each agent a 120&nbsp;Hz desktop with its own session bus and Chrome profile. Watch it live, scrub through recorded history, export an MP4, or press <kbd>⌘K</kbd> to take over input and hand it back when you're&nbsp;done.</p>
 <pre class="code"><span class="ln"><span class="p">$</span> olo-screen start</span>
-<span class="ln"><span class="p">$</span> olo-screen run agent olo-styled-edit</span>
-<span class="ln"><span class="p">$</span> olo-screen click agent --name Save</span></pre>
+<span class="ln"><span class="p">$</span> olo-screen run agent <span class="nb">olo-styled-edit</span></span>
+<span class="ln"><span class="p">$</span> olo-screen click agent <span class="nb">--name Save</span></span></pre>
     </div>
   </div>
 
@@ -383,8 +383,8 @@
         <li><button type="button" data-app="phone" data-w="840" data-h="479" data-shot="a conversation in Messages" aria-haspopup="dialog" data-about="Your iPhone or Android phone over Bluetooth, nothing installed on it: messages, contacts, calls and music."><img src="assets/icons/phone.svg" alt="" width="48" height="48" loading="lazy"><span>Phone</span></button><div class="app-more" hidden><p>Implements native Bluetooth profiles (MAP, PBAP, ANCS, and HFP) with no companion app required.</p><p>Verification codes from SMS or email are offered straight to the tab waiting for them.</p></div></li>
         <li><button type="button" data-app="telegram" data-w="840" data-h="479" data-shot="a group chat with a poll" aria-haspopup="dialog" data-about="A Telegram client written in Rust: folders, forums, voice notes, stickers and replies from a notification."><img src="assets/icons/telegram.svg" alt="" width="48" height="48" loading="lazy"><span>Telegram</span></button><div class="app-more" hidden><p>Implements Telegram's MTProto protocol in pure Rust.</p><p>Separates unknown senders, keeps an outbox that survives restarts, and supports Ogg Opus voice notes plus Lottie and WebM stickers.</p></div></li>
         <li><button type="button" data-app="weather" data-w="840" data-h="479" data-shot="a place's forecast, and its assistant's questions" aria-haspopup="dialog" data-about="Forty-four forecast layers, timelines down to the cloud base, and an assistant that marks the hours that suit you."><img src="assets/icons/weather.svg" alt="" width="48" height="48" loading="lazy"><span>Weather</span></button><div class="app-more" hidden><p>Forecasts from tomorrow.io, hour by hour.</p><p>Ask the assistant when to go for a run, and its answer is marked on the charts; forecasts can pin to Deskbar too.</p></div></li>
-        <li><button type="button" data-app="screenshot" data-w="590" data-h="312" data-shot="its window, ready to take the screen" aria-haspopup="dialog" data-about="The screen, a window or a region, a colour picker, and recordings in H.264 or AV1 that take only changed frames."><img src="assets/icons/screenshot.svg" alt="" width="48" height="48" loading="lazy"><span>Screenshot</span></button><div class="app-more" hidden><p>Records MP4 video using hardware GPU encoding (falling back to CPU when unavailable) and saves captures to your clipboard or a chosen folder.</p></div></li>
-        <li><button type="button" data-app="activity" data-w="880" data-h="499" data-shot="its Processes, a build at work" aria-haspopup="dialog" data-about="Processes, the supervisor, every engine of every GPU, sensors, fans and battery, with graphs you can click back through."><img src="assets/icons/activity.svg" alt="" width="48" height="48" loading="lazy"><span>Activity Monitor</span></button><div class="app-more" hidden><p>Monitor CPU, memory and zram, disks, network, displays, inputs, and kernel tunables.</p><p>The built-in Supervisor deprioritises heavy builds and indexers to keep the desktop responsive and alerts you when a process spins or leaks memory.</p><p>Inspect any process: its threads, files, memory and limits.</p></div></li>
+        <li><button type="button" data-app="screenshot" data-w="590" data-h="312" data-shot="its window, ready to take the screen" aria-haspopup="dialog" data-about="The screen, a window or a region, a color picker, and recordings in H.264 or AV1 that take only changed frames."><img src="assets/icons/screenshot.svg" alt="" width="48" height="48" loading="lazy"><span>Screenshot</span></button><div class="app-more" hidden><p>Records MP4 video using hardware GPU encoding (falling back to CPU when unavailable) and saves captures to your clipboard or a chosen folder.</p></div></li>
+        <li><button type="button" data-app="activity" data-w="880" data-h="499" data-shot="its Processes, a build at work" aria-haspopup="dialog" data-about="Processes, the supervisor, every engine of every GPU, sensors, fans and battery, with graphs you can click back through."><img src="assets/icons/activity.svg" alt="" width="48" height="48" loading="lazy"><span>Activity Monitor</span></button><div class="app-more" hidden><p>Monitor CPU, memory and zram, disks, network, displays, inputs, and kernel tunables.</p><p>The built-in Supervisor deprioritizes heavy builds and indexers to keep the desktop responsive and alerts you when a process spins or leaks memory.</p><p>Inspect any process: its threads, files, memory and limits.</p></div></li>
         <li><button type="button" data-app="doctor" data-w="840" data-h="479" data-shot="its findings, each with its fix" aria-haspopup="dialog" data-about="System health checks ranked by severity, with one-click fixes."><img src="assets/icons/doctor.svg" alt="" width="48" height="48" loading="lazy"><span>Olo Doctor</span></button><div class="app-more" hidden><p>Checks drivers, disks, backups, and services across your machine.</p><p>Click Ignore on any finding you want to leave as is.</p></div></li>
         <li><button type="button" data-app="updates" data-w="840" data-h="479" data-shot="updates waiting, with their advisories" aria-haspopup="dialog" data-about="Fedora's updates through DNF5, with advisories and changelogs, offline updates, Undo and version upgrades."><img src="assets/icons/software-update.svg" alt="" width="48" height="48" loading="lazy"><span>OS Updates</span></button><div class="app-more" hidden><p>Talks directly to the DNF5 daemon instead of wrapping the <code>dnf</code> CLI.</p><p>Shows CVE security advisories, supports Copr and RPM Fusion repositories, and lets you undo full transactions.</p></div></li>
         <li><button type="button" data-app="logs" data-w="840" data-h="479" data-shot="the journal, a GPU reset among its lines" aria-haspopup="dialog" data-about="The systemd journal and agents' screens' logs, live, with a query language and Show in Context."><img src="assets/icons/logs.svg" alt="" width="48" height="48" loading="lazy"><span>Log Viewer</span></button><div class="app-more" hidden><p>Reads and tails systemd journal files directly.</p><p>Syntax highlighting makes log lines easy to scan, and Show in Context jumps from a filtered match to the surrounding entries.</p></div></li>
@@ -397,7 +397,7 @@
       <p class="tracker-status" id="tracker-status" aria-live="polite"><span class="ts-count">24 items</span><span class="ts-about" id="ts-about"><span class="hover-only">Point at an app to read what it does; open it for more, and a picture.</span><span class="touch-only">Tap an app to read what it does.</span></span></p>
     </div>
   </div>
-  <p class="apps-also">Also includes 29 <b>Preferences</b> panels (every setting searchable from the command palette) and <b>Notifications</b> with an inbox and snooze. Google Chrome and Slack run natively on Wayland, and GTK, Qt, and Electron apps follow Olo's colour&nbsp;scheme.</p>
+  <p class="apps-also">Also includes 29 <b>Preferences</b> panels (every setting searchable from the command palette) and <b>Notifications</b> with an inbox and snooze. Google Chrome and Slack run natively on Wayland, and GTK, Qt, and Electron apps follow Olo's color&nbsp;scheme.</p>
 </div></div>
 </section>
 
@@ -405,8 +405,8 @@
 <section class="sec" id="looks" aria-labelledby="looks-h" data-viewmenu="looks">
 <div class="win"><span class="tab win-tab"><span class="tab-box" aria-hidden="true"></span>Looks<span class="tab-zoom" aria-hidden="true"></span></span><div class="win-body">
   <div class="sec-head">
-    <h2 id="looks-h">Five classic looks,<br class="wide"> twenty&#8209;three colour&nbsp;schemes.</h2>
-    <p class="sec-lead">Each look brings its own window frames, icons and wallpaper; each scheme recolours them, in light, dark and night. Everything renders pixel-exact at 1×, 1.25×, 1.5×, 1.75×, and 2× without bitmap&nbsp;resampling.</p>
+    <h2 id="looks-h">Five classic looks,<br class="wide"> twenty&#8209;three color&nbsp;schemes.</h2>
+    <p class="sec-lead">Each look brings its own window frames, icons and wallpaper; each scheme recolors them, in light, dark and night. Everything renders pixel-exact at 1×, 1.25×, 1.5×, 1.75×, and 2× without bitmap&nbsp;resampling.</p>
   </div>
   <div class="looks grid3">
     <div class="looks-pick view" role="radiogroup" aria-label="Look">
@@ -431,8 +431,8 @@
         <img class="only-dark" data-look="amigaos" src="assets/img/look-amigaos-dark-1to1-1x.webp" srcset="assets/img/look-amigaos-dark-1to1-1x.webp 1x, assets/img/look-amigaos-dark-1to1-2x.webp 2x" width="688" height="303" alt="The AmigaOS look: Workbench 3's flat frames and sixteen-pen icons" loading="lazy" decoding="async">
         <img class="only-light" data-look="aqua" src="assets/img/look-aqua-1to1-1x.webp" srcset="assets/img/look-aqua-1to1-1x.webp 1x, assets/img/look-aqua-1to1-2x.webp 2x" width="688" height="303" alt="The Aqua look: early Mac OS X's blue gel" loading="lazy" decoding="async">
         <img class="only-dark" data-look="aqua" src="assets/img/look-aqua-dark-1to1-1x.webp" srcset="assets/img/look-aqua-dark-1to1-1x.webp 1x, assets/img/look-aqua-dark-1to1-2x.webp 2x" width="688" height="303" alt="The Aqua look: early Mac OS X's blue gel" loading="lazy" decoding="async">
-        <img class="only-light" data-look="tokyo-night" src="assets/img/look-tokyo-night-1to1-1x.webp" srcset="assets/img/look-tokyo-night-1to1-1x.webp 1x, assets/img/look-tokyo-night-1to1-2x.webp 2x" width="688" height="303" alt="The Tokyo Night colour scheme, with its city wallpaper" loading="lazy" decoding="async">
-        <img class="only-dark" data-look="tokyo-night" src="assets/img/look-tokyo-night-dark-1to1-1x.webp" srcset="assets/img/look-tokyo-night-dark-1to1-1x.webp 1x, assets/img/look-tokyo-night-dark-1to1-2x.webp 2x" width="688" height="303" alt="The Tokyo Night colour scheme, with its city wallpaper" loading="lazy" decoding="async">
+        <img class="only-light" data-look="tokyo-night" src="assets/img/look-tokyo-night-1to1-1x.webp" srcset="assets/img/look-tokyo-night-1to1-1x.webp 1x, assets/img/look-tokyo-night-1to1-2x.webp 2x" width="688" height="303" alt="The Tokyo Night color scheme, with its city wallpaper" loading="lazy" decoding="async">
+        <img class="only-dark" data-look="tokyo-night" src="assets/img/look-tokyo-night-dark-1to1-1x.webp" srcset="assets/img/look-tokyo-night-dark-1to1-1x.webp 1x, assets/img/look-tokyo-night-dark-1to1-2x.webp 2x" width="688" height="303" alt="The Tokyo Night color scheme, with its city wallpaper" loading="lazy" decoding="async">
       </div>
     </div>
   </div>
@@ -440,9 +440,9 @@
     <div class="looks-pick iconset-pick view" role="radiogroup" aria-label="Icon set">
       <p class="pick-head" aria-hidden="true">Icon set</p>
       <label><input type="radio" name="iconset" value="classic" data-about="After BeOS: glossy, bright and friendly." checked><span class="lk lk-set"><b>Classic</b><small>glossy, bright and friendly</small></span></label>
-      <label><input type="radio" name="iconset" value="platinum" data-about="After Mac OS 9: black outlines, lilac greys."><span class="lk lk-set"><b>Platinum</b><small>black outlines, lilac greys</small></span></label>
-      <label><input type="radio" name="iconset" value="beos" data-about="BeOS R5's 8-bit palette with flat faces and black outlines."><span class="lk lk-set"><b>BeOS</b><small>R5's 8-bit colours</small></span></label>
-      <label><input type="radio" name="iconset" value="amiga" data-about="Amiga Workbench style: flat faces in a 16-colour palette with black outlines."><span class="lk lk-set"><b>AmigaOS</b><small>a screen's sixteen pens</small></span></label>
+      <label><input type="radio" name="iconset" value="platinum" data-about="After Mac OS 9: black outlines, lilac grays."><span class="lk lk-set"><b>Platinum</b><small>black outlines, lilac grays</small></span></label>
+      <label><input type="radio" name="iconset" value="beos" data-about="BeOS R5's 8-bit palette with flat faces and black outlines."><span class="lk lk-set"><b>BeOS</b><small>R5's 8-bit colors</small></span></label>
+      <label><input type="radio" name="iconset" value="amiga" data-about="Amiga Workbench style: flat faces in a 16-color palette with black outlines."><span class="lk lk-set"><b>AmigaOS</b><small>a screen's sixteen pens</small></span></label>
       <label><input type="radio" name="iconset" value="aqua" data-about="After Mac OS X's Aqua: shinier and bluer, with soft outlines."><span class="lk lk-set"><b>Aqua</b><small>shinier and bluer</small></span></label>
       <label><input type="radio" name="iconset" value="flat" data-about="Flat, front-facing icons with solid fills and no outlines; works with any look."><span class="lk lk-set"><b>Flat</b><small>plain faces, for any look</small></span></label>
     </div>
@@ -488,9 +488,9 @@
     <div class="term install-cmd span2">
       <p class="term-label" aria-hidden="true">Terminal, on Fedora</p>
       <button type="button" class="copy" data-copy="install-cmd">Copy</button>
-<pre class="term-body" id="install-cmd"><span class="ln"><span class="p" aria-hidden="true">$ </span>curl -LO \</span>
-<span class="ln cont">    https://github.com/<wbr>benmyles/<wbr>olo/<wbr>releases/<wbr>latest/<wbr>download/<wbr><span class="nb">olo-installer-x86_64</span></span>
-<span class="ln"><span class="p" aria-hidden="true">$ </span>chmod +x <span class="nb">olo-installer-x86_64</span> &amp;&amp; <span class="nb">./olo-installer-x86_64</span></span></pre>
+<pre class="term-body" id="install-cmd"><span class="ln"><span class="p" aria-hidden="true">$ </span>curl -fLO \</span>
+<span class="ln cont">    https://github.com/<wbr>benmyles/<wbr>olo/<wbr>releases/<wbr>latest/<wbr>download/<wbr><span class="nb">olo-installer-x86_64</span> &amp;&amp;</span>
+<span class="ln cont">    chmod +x <span class="nb">olo-installer-x86_64</span> &amp;&amp; <span class="nb">./olo-installer-x86_64</span></span></pre>
     </div>
   </div>
 
@@ -518,7 +518,7 @@
     </div>
     <figure class="install-pic span2">
       <div class="shot blue" style="--w: 621px; --h: 415px">
-        <img src="assets/img/installer-1to1-1x.webp" srcset="assets/img/installer-1to1-1x.webp 1x, assets/img/installer-1to1-2x.webp 2x" width="621" height="415" alt="Olo's Installer: its licence, where to install from and onto, and Begin" loading="lazy" decoding="async">
+        <img src="assets/img/installer-1to1-1x.webp" srcset="assets/img/installer-1to1-1x.webp 1x, assets/img/installer-1to1-2x.webp 2x" width="621" height="415" alt="Olo's Installer: its license, where to install from and onto, and Begin" loading="lazy" decoding="async">
       </div>
       <figcaption>The Installer fills the screen in BeOS's blue, as BeOS's own&nbsp;did.</figcaption>
     </figure>
@@ -651,7 +651,7 @@
     </div>
   </div>
   <div class="about-text view">
-    <p>Olo includes third-party open-source components under their own licences: Smithay, the Noto and Sora fonts, Haiku's cursors, a renderer forked from Zed's GPUI, and the Rust crates listed in the repository. Previously named Tabula until October&nbsp;2026.</p>
+    <p>Olo includes third-party open-source components under their own licenses: Smithay, the Noto and Sora fonts, Haiku's cursors, a renderer forked from Zed's GPUI, and the Rust crates listed in the repository. Previously named Tabula until October&nbsp;2026.</p>
     <p class="foot-weight" id="foot-weight">Page weight is measured in your browser as assets load; nothing runs at rest except the Deskbar clock once a minute.</p>
   </div>
   <nav class="about-links" aria-label="More">

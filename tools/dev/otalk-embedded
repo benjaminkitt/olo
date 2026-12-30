@@ -1090,7 +1090,7 @@ def sandbox(scratch, out, args):
     for name in ("python3", "env", "bash", "sh", "false", "sleep") + (() if args.desktop_menus else ("rex",)):
         path = Path("/usr/bin") / name
         cmd += ["--ro-bind", path.resolve(), path]
-    for name in ("otalk-embedded", "otalk-rex", "otalk", "tsession", "tsession-paths"):
+    for name in ("otalk-embedded", "otalk-rex", "otalk", "tsession", "tsession-paths", "dev-build"):
         cmd += ["--ro-bind", ROOT / "tools/dev" / name, "/src/tools/dev/" + name]
     if not args.fixture_only:
         directory = rex.DEV["PROGRAM"].parent

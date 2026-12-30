@@ -40,6 +40,8 @@ void Connection::state_changed(u64 view, Hub::ViewState const& state)
     data.set("forward"sv, state.can_navigate_forward);
     data.set("crashed"sv, state.crash_overlay_active);
     data.set("error_document"sv, state.error_document);
+    if (state.missing_local_file)
+        data.set("missing_local_file"sv, true);
     if (state.certificate_origin.has_value() && state.certificate_reason.has_value()) {
         JsonObject certificate;
         certificate.set("origin"sv, *state.certificate_origin);
@@ -506,7 +508,17 @@ ErrorOr<void> Connection::dispatch(JsonObject const& command, Vector<IPC::File> 
         if (page.shown)
             async_active_view_changed(view);
         async_view_set_has_system_focus(view, page.shown);
-        state_changed(view, view_description(view));
+        auto state = view_description(view);
+        state_changed(view, state);
+        // Browser already recovers a finished child from the snapshot.
+        // A loading one needs the commit, after its address, exactly once.
+        if (related.has_value() && related->view && state.is_loading && !state.crash_overlay_active && state.document_serial) {
+            auto child = m_pages.get(view);
+            if (child.has_value() && child.value()->committed_before_binding
+                && child.value()->unbound_document_space == state.document_space && child.value()->unbound_document_serial == state.document_serial
+                && state.url.serialize() != "about:blank"sv)
+                send_event("view_top_level_navigation_commit"sv, view);
+        }
     } else {
         if (!view) {
             // The window may have closed before create_view returned.

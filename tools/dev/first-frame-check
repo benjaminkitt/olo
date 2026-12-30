@@ -5,7 +5,7 @@
 
 Starts a headless session of its own ("first-frame", at 2×) and in it
 the app (Disk Usage unless --app) twice, each time with a state folder
-of its own under /var/tmp, so neither remembers a size: first as it
+of its own, so neither remembers a size: first as it
 is, for the size it gives its window; then through a relay that holds
 its window's first frame (its first wl_surface.attach of a buffer) for
 --hold seconds (1.5 unless), the screens going to 1× while it's held.
@@ -19,12 +19,11 @@ which changes the scale as soon as an app answers it, once reviewed
 Disk Usage at its least, its hub's words outside the hub's box at every
 look (found by the olo-debug-help investigator, with this relay).
 """
-import argparse, json, os, shutil, subprocess, sys, time
+import argparse, json, os, runpy, subprocess, sys, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 TARGET = os.path.abspath(os.environ.get("CARGO_TARGET_DIR", os.path.join(ROOT, "target")))
 N = "first-frame"
-SCRATCH = f"/var/tmp/olo-first-frame-check-{os.getpid()}"
 ENV = dict(os.environ, TSESSION_PROFILE="release")
 # Never the person's display.
 ENV.pop("WAYLAND_DISPLAY", None)
@@ -172,8 +171,7 @@ def main():
     os.makedirs(os.path.join(SCRATCH, "home"), exist_ok=True)
     relay = os.path.join(SCRATCH, "relay.py")
     open(relay, "w").write(RELAY)
-    ts("stop", N)
-    r = ts("start", N, "--scale", "2", "--home", os.path.join(SCRATCH, "home"), "--owner", str(os.getpid()))
+    r = ts("start", N, "--scale", "2", "--home", os.path.join(SCRATCH, "home"), "--owner", "none" if a.keep else str(os.getpid()))
     if r.returncode:
         sys.exit(f"first-frame-check: the session didn't start: {r.stderr.strip()[-300:]}")
     ok = False
@@ -204,9 +202,11 @@ def main():
     finally:
         if not a.keep:
             ts("stop", N)
-            shutil.rmtree(SCRATCH, ignore_errors=True)
     sys.exit(0 if ok else 1)
 
 
 if __name__ == "__main__":
-    main()
+    with runpy.run_path(os.path.join(ROOT, "tools/dev/tsession-paths"))["check_folders"](N, keep="--keep" in sys.argv[1:]) as folders:
+        SCRATCH = folders.work
+        ENV.update(TSESSION_DIR=os.environ["TSESSION_DIR"], XDG_RUNTIME_DIR=folders.runtime)
+        main()

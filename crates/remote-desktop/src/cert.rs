@@ -5,8 +5,6 @@
 //! checked its fingerprint isn't asked again.
 
 use std::{
-    io::Write as _,
-    os::unix::fs::OpenOptionsExt as _,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -37,17 +35,25 @@ fn files(dir: &Path) -> (PathBuf, PathBuf) {
 /// there and can't be read or isn't a certificate or a key.
 pub fn load_or_make(dir: &Path) -> Result<Identity, String> {
     let (cert_path, key_path) = files(dir);
-    let read = |path: &Path| match std::fs::read_to_string(path) {
-        Ok(text) => Ok(Some(zeroize::Zeroizing::new(text))),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(format!("{}: {e}", path.display())),
+    let read = |path: &Path| olo_system::remote_desktop::read_identity_file(path).map_err(|e| format!("{}: {e}", path.display()));
+    let certificate = |pem: &str| CertificateDer::from_pem_slice(pem.as_bytes()).map_err(|e| format!("the certificate can't be read: {e}"));
+    let private_key = |pem: &str| rcgen::KeyPair::from_pem(pem).map_err(|e| format!("the certificate's key can't be read: {e}"));
+    let (cert, key) = match (read(&cert_path)?, read(&key_path)?) {
+        (Some(c), Some(k)) => (certificate(&c)?, private_key(&k)?),
+        (c, k) => {
+            // Repair replaces both files. Check the surviving one
+            // before making a new pair.
+            if let Some(c) = c {
+                let cert = certificate(&c)?;
+                rustls::server::ParsedCertificate::try_from(&cert).map_err(|e| format!("the certificate can't be read: {e}"))?;
+            }
+            if let Some(k) = k {
+                private_key(&k)?;
+            }
+            let (c, k) = make(dir, &cert_path, &key_path)?;
+            (certificate(&c)?, private_key(&k)?)
+        }
     };
-    let (cert_pem, key_pem) = match (read(&cert_path)?, read(&key_path)?) {
-        (Some(c), Some(k)) => (c.to_string(), k),
-        _ => make(dir, &cert_path, &key_path)?,
-    };
-    let cert = CertificateDer::from_pem_slice(cert_pem.as_bytes()).map_err(|e| format!("the certificate can't be read: {e}"))?;
-    let key = rcgen::KeyPair::from_pem(&key_pem).map_err(|e| format!("the certificate's key can't be read: {e}"))?;
     let public_key = key.public_key_raw().to_vec();
     let der = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key.serialize_der()));
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
@@ -86,14 +92,110 @@ fn make(dir: &Path, cert_path: &Path, key_path: &Path) -> Result<(String, zeroiz
     params.distinguished_name.push(rcgen::DnType::CommonName, name);
     let cert = params.self_signed(&key).map_err(|e| e.to_string())?;
     let key_pem = zeroize::Zeroizing::new(key.serialize_pem());
-    let write = |path: &Path, text: &str, mode: u32| -> std::io::Result<()> {
-        let tmp = path.with_extension("pem.new");
-        let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(mode).open(&tmp)?;
-        f.write_all(text.as_bytes())?;
-        f.sync_all()?;
-        std::fs::rename(tmp, path)
-    };
-    write(key_path, &key_pem, 0o600).map_err(|e| format!("{}: {e}", key_path.display()))?;
-    write(cert_path, &cert.pem(), 0o644).map_err(|e| format!("{}: {e}", cert_path.display()))?;
-    Ok((cert.pem(), key_pem))
+    let cert_pem = cert.pem();
+    for (path, text, mode) in [(key_path, key_pem.as_str(), 0o600), (cert_path, cert_pem.as_str(), 0o644)] {
+        olo_kit_base::store::write_synced(path, text.as_bytes(), mode).map_err(|e| format!("{}: {e}", path.display()))?;
+    }
+    Ok((cert_pem, key_pem))
+}
+
+#[cfg(test)]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn identity_pipes_never_delay_startup_or_trigger_repair() {
+        use std::{os::unix::fs::FileTypeExt as _, sync::mpsc, time::Duration};
+
+        for (kept, missing) in [("cert.pem", "key.pem"), ("key.pem", "cert.pem")] {
+            let dir = test_dir::new("remote-pipe-");
+            let root = dir.path().to_owned();
+            let path = root.join(kept);
+            let name = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).unwrap();
+            // SAFETY: The path is NUL-terminated and belongs to this test.
+            assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+            // Leave a writer connected without sending anything. Dropping
+            // it releases even a reader that mistakenly opened the pipe.
+            let held = std::fs::File::options().read(true).write(true).open(&path).unwrap();
+            let (send, reply) = mpsc::channel();
+            let worker = std::thread::spawn(move || {
+                let _ = send.send(load_or_make(&root).is_err());
+            });
+            let refused = reply.recv_timeout(Duration::from_secs(3));
+            drop(held);
+            assert!(refused.expect("Remote Desktop waited on an identity pipe"));
+            worker.join().unwrap();
+            assert!(path.symlink_metadata().unwrap().file_type().is_fifo());
+            assert!(!dir.path().join(missing).try_exists().unwrap());
+        }
+    }
+
+    #[test]
+    fn a_missing_partner_does_not_replace_a_damaged_certificate_or_key() {
+        let dir = test_dir::new("remote-identity-");
+        let mut changed = Vec::new();
+        for (kept, missing, pem) in
+            [("cert.pem", "key.pem", "-----BEGIN CERTIFICATE-----\nAAEC\n-----END CERTIFICATE-----\n"), ("key.pem", "cert.pem", "-----BEGIN PRIVATE KEY-----\nAAEC\n-----END PRIVATE KEY-----\n")]
+        {
+            let root = dir.path().join(missing);
+            std::fs::create_dir(&root).unwrap();
+            std::fs::write(root.join(kept), pem).unwrap();
+            if load_or_make(&root).is_ok() || std::fs::read(root.join(kept)).unwrap() != pem.as_bytes() || root.join(missing).exists() {
+                changed.push(kept);
+            }
+        }
+        assert!(changed.is_empty(), "Remote Desktop replaced or accepted damaged files {changed:?}");
+    }
+
+    #[test]
+    fn a_link_to_a_missing_identity_file_is_left_for_its_owner() {
+        let dir = test_dir::new("remote-linked-");
+        let expected = load_or_make(dir.path()).unwrap().fingerprint;
+        let mut replaced = Vec::new();
+        for missing in [None, Some("cert.pem"), Some("key.pem")] {
+            let links = test_dir::new("remote-links-");
+            for name in ["cert.pem", "key.pem"] {
+                let target = if missing == Some(name) { "absent" } else { name };
+                std::os::unix::fs::symlink(dir.path().join(target), links.path().join(name)).unwrap();
+            }
+            let result = load_or_make(links.path());
+            if let Some(name) = missing {
+                if result.is_ok() || !links.path().join(name).is_symlink() || std::fs::read_link(links.path().join(name)).unwrap() != dir.path().join("absent") {
+                    replaced.push(name);
+                }
+            } else {
+                assert_eq!(result.unwrap().fingerprint, expected);
+            }
+            assert!(!dir.path().join("absent").exists());
+        }
+        assert!(replaced.is_empty(), "Remote Desktop replaced or accepted dangling links {replaced:?}");
+    }
+
+    #[test]
+    fn a_valid_pair_is_kept_and_either_missing_file_can_be_repaired() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let dir = test_dir::new("remote-repair-");
+        // A previous write stopped before the rename. Its file may have
+        // acquired different permissions during a restore.
+        let interrupted = dir.path().join("key.pem.new");
+        std::fs::write(&interrupted, b"interrupted").unwrap();
+        std::fs::set_permissions(&interrupted, std::fs::Permissions::from_mode(0o644)).unwrap();
+        for missing in [None, Some("cert.pem"), Some("key.pem")] {
+            if let Some(name) = missing {
+                std::fs::remove_file(dir.path().join(name)).unwrap();
+            }
+            let identity = load_or_make(dir.path()).unwrap();
+            let mode = std::fs::metadata(dir.path().join("key.pem")).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600, "a fresh private key inherited mode {mode:o}");
+            let again = load_or_make(dir.path()).unwrap();
+            assert_eq!(identity.fingerprint, again.fingerprint);
+            assert_eq!(identity.public_key, again.public_key);
+        }
+        assert!(std::fs::read(&interrupted).is_ok_and(|bytes| bytes == b"interrupted"));
+    }
 }

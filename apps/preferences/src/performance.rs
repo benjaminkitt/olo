@@ -36,7 +36,7 @@ use std::{
 };
 
 use olo_kit::{
-    Child, Cx, ParentElement as _, SharedString, Styled as _, WindowCx, div, metrics as m, px, style, theme,
+    Child, Cx, ParentElement as _, SharedString, Styled as _, WindowCx, div, metrics as m, px, style,
     widgets::{Button, CheckBox, MenuField, RadioButton, Slider, StringView, TabView, TextControl, TextField, TextFieldEvent, open_alert},
 };
 use olo_protocol::performance::{PerformanceSettings, Thresholds};
@@ -622,11 +622,11 @@ fn set_kernel(shared: Arc<Mutex<Kernel>>, proxy: olo_kit::Proxy, setting: Settin
 
 /// A size in words ("16 MB", "1 GB", "14.3 GB").
 fn size(bytes: u64) -> String {
+    use olo_kit::files::SizeUnit;
     match bytes {
-        b if b >= 1 << 30 && b % (1 << 30) == 0 => format!("{} GB", b >> 30),
-        b if b >= 1 << 30 => format!("{:.1} GB", b as f64 / (1u64 << 30) as f64),
-        b if b >= 1 << 20 => format!("{:.0} MB", b as f64 / (1u64 << 20) as f64),
-        b => format!("{:.0} KB", b as f64 / 1024.0),
+        b if b >= 1 << 30 => SizeUnit::Gigabyte.format(b as f64 / (1u64 << 30) as f64, usize::from(b % (1 << 30) != 0)),
+        b if b >= 1 << 20 => SizeUnit::Megabyte.format(b as f64 / (1u64 << 20) as f64, 0),
+        b => SizeUnit::Kilobyte.format(b as f64 / 1024.0, 0),
     }
 }
 
@@ -979,7 +979,6 @@ fn preemption_words(mode: &str) -> String {
 fn kernel_tab(ui: &mut Ui, shared: &Arc<Mutex<Kernel>>, scheduled_by: Option<&str>, disks_only: bool) {
     let k = shared.lock().unwrap().clone();
     let Some(state) = k.state else { return ui.note("Reading…") };
-    let p = theme::palette();
     let busy = k.applying.is_some();
     ui.note("Changes affect the whole computer and require administrator approval.");
     let mut boxes = kernel_boxes(&state, scheduled_by);
@@ -1031,7 +1030,7 @@ fn kernel_tab(ui: &mut Ui, shared: &Arc<Mutex<Kernel>>, scheduled_by: Option<&st
     }
     match (&k.applying, &k.said) {
         (Some(_), _) => ui.note("Setting it: an administrator’s password is asked…"),
-        (None, Some(Err(why))) => ui.add(StringView::new(olo_kit::tr!("Not changed. {}", why)).wrap(true).color(style::c(p.failure))),
+        (None, Some(Err(why))) => ui.add(StringView::new(olo_kit::tr!("Not changed. {}", why)).wrap(true).color(crate::form::problem_ink())),
         (None, Some(Ok(text))) => ui.note(text.clone()),
         _ => {}
     }
@@ -1092,7 +1091,7 @@ fn scheduler_tab(ui: &mut Ui, shared: &Arc<Mutex<Scheduler>>) {
         ui.note("LAVD favors short waits but may slow the desktop during heavy builds.");
         match (&sch.applying, &sch.said) {
             (Some(_), _) => ui.note("Setting it: an administrator’s password is asked…"),
-            (None, Some(Err(why))) => ui.add(StringView::new(olo_kit::tr!("Not changed. {}", why)).wrap(true).color(style::c(theme::palette().failure))),
+            (None, Some(Err(why))) => ui.add(StringView::new(olo_kit::tr!("Not changed. {}", why)).wrap(true).color(crate::form::problem_ink())),
             _ => ui.note(olo_kit::words::of_said(&state.now())),
         }
         ui.note("Changes affect the whole computer and require administrator approval.");
@@ -1165,7 +1164,7 @@ fn kept_core_box(ui: &mut Ui, shared: &Arc<Mutex<Scheduler>>) {
         }
         match (&sch.keeping, &sch.keep_said) {
             (true, _) => ui.note("Setting it: an administrator’s password is asked…"),
-            (false, Some(Err(why))) => ui.add(StringView::new(olo_kit::tr!("Not changed. {}", why)).wrap(true).color(style::c(theme::palette().failure))),
+            (false, Some(Err(why))) => ui.add(StringView::new(olo_kit::tr!("Not changed. {}", why)).wrap(true).color(crate::form::problem_ink())),
             _ => {}
         }
     });
@@ -1368,7 +1367,7 @@ fn unreadable(ui: &mut Ui) {
             }
         });
     });
-    let said = StringView::new(text).color(style::c(theme::palette().failure)).size(style::DETAIL_SIZE).wrap(true);
+    let said = StringView::new(text).color(crate::form::problem_ink()).size(style::DETAIL_SIZE).wrap(true);
     ui.add(div().flex().flex_row().items_center().gap(px(m::SPACING)).child(div().flex_1().min_w_0().child(said)).child(show));
 }
 
@@ -1453,30 +1452,7 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
                         });
                     });
                 });
-                ui.settings_section("Never Warned About", |ui| {
-                    if s.ignored.is_empty() {
-                        return ui.note("None. An alert’s Ignore This Process adds one here.");
-                    }
-                    let at = s.ignored.iter().position(|name| Some(name) == st.ignored.as_ref()).unwrap_or(0);
-                    let ignored = s.ignored.clone();
-                    let name = ignored[at].clone();
-                    let names = ignored.iter().cloned().map(SharedString::from).collect();
-                    let select = ui.on_view(move |v, i: &usize, cx| {
-                        if let Some(st) = state_of(v) {
-                            st.ignored = ignored.get(*i).cloned();
-                        }
-                        cx.notify();
-                    });
-                    let remove = set(ui, move |s, _: ()| s.ignored.retain(|n| n != &name));
-                    ui.add(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .gap(px(m::SPACING))
-                            .child(div().flex_1().min_w_0().child(MenuField::new("ignored", names, at).name("Never Warned About").on_change(select)))
-                            .child(Button::new("Remove").enabled(ui.enabled()).on_click(move |_, cx| remove(&(), cx))),
-                    );
-                });
+                ui.apart_last(m::SECTION, m::SPACING);
                 return;
             }
             ui.settings_section("Watchdog", |ui| {
@@ -1484,7 +1460,7 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
                 check(ui, "Ask what to do about urgent ones", s.alerts, |s, v| s.alerts = v);
                 ui.note("Each is judged from several signals together; a finding says how sure it is and why.");
                 let th = &s.thresholds;
-                let minutes = |v: f32| format!("{} min", style::fixed(f64::from(v), usize::from(v.fract() != 0.0)));
+                let minutes = |v: f32| olo_kit::tr!("{} min", style::fixed(f64::from(v), usize::from(v.fract() != 0.0)));
                 let choose = ui.on_view(|v, i: &usize, cx| {
                     if let Some(st) = state_of(v) {
                         st.condition = *i;
@@ -1498,12 +1474,12 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
                         slider(ui, ("Busy at least", th.spin_cpu, 50.0..=400.0, 5.0, olo_kit::tr!("{}% of a core", format!("{:.0}", th.spin_cpu)), |t, v| t.spin_cpu = v));
                         slider(ui, ("For", th.spin_minutes, 0.5..=30.0, 0.5, minutes(th.spin_minutes), |t, v| t.spin_minutes = v));
                         slider(ui, ("Waits less than", th.spin_switches, 0.0..=50.0, 0.5, olo_kit::tr!("{} a second", style::decimal(f64::from(th.spin_switches))), |t, v| t.spin_switches = v));
-                        slider(ui, ("And I/O under", th.spin_io_kb, 0.0..=256.0, 1.0, olo_kit::tr!("{} KB/s", format!("{:.0}", th.spin_io_kb)), |t, v| t.spin_io_kb = v));
+                        slider(ui, ("And I/O under", th.spin_io_kb, 0.0..=256.0, 1.0, olo_kit::tr!("{} KB/s", style::fixed(f64::from(th.spin_io_kb), 0)), |t, v| t.spin_io_kb = v));
                     }
                     1 => {
                         slider(ui, ("Growing for", th.leak_minutes, 5.0..=240.0, 5.0, minutes(th.leak_minutes), |t, v| t.leak_minutes = v));
                         slider(ui, ("At least", th.leak_rate_mb, 0.5..=50.0, 0.5, olo_kit::tr!("{} MB/min", style::decimal(f64::from(th.leak_rate_mb))), |t, v| t.leak_rate_mb = v));
-                        slider(ui, ("By at least", th.leak_growth_mb, 50.0..=4000.0, 50.0, format!("{} MB", style::fixed(f64::from(th.leak_growth_mb), 0)), |t, v| t.leak_growth_mb = v));
+                        slider(ui, ("By at least", th.leak_growth_mb, 50.0..=4000.0, 50.0, olo_kit::files::SizeUnit::Megabyte.format(f64::from(th.leak_growth_mb), 0), |t, v| t.leak_growth_mb = v));
                         slider(ui, ("Steadily (fit)", th.leak_fit, 0.5..=0.99, 0.01, format!("R² {}", style::fixed(f64::from(th.leak_fit), 2)), |t, v| t.leak_fit = v));
                     }
                     2 => {
@@ -1523,6 +1499,31 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
                 let enabled = ui.enabled();
                 ui.add(Button::new("Reset Thresholds").enabled(changed && enabled).on_click(move |_, cx| reset(&(), cx)));
             });
+            ui.settings_section("Never Warned About", |ui| {
+                if s.ignored.is_empty() {
+                    return ui.note("None. An alert’s Ignore This Process adds one here.");
+                }
+                let at = s.ignored.iter().position(|name| Some(name) == st.ignored.as_ref()).unwrap_or(0);
+                let ignored = s.ignored.clone();
+                let name = ignored[at].clone();
+                let names = ignored.iter().cloned().map(SharedString::from).collect();
+                let select = ui.on_view(move |v, i: &usize, cx| {
+                    if let Some(st) = state_of(v) {
+                        st.ignored = ignored.get(*i).cloned();
+                    }
+                    cx.notify();
+                });
+                let remove = set(ui, move |s, _: ()| s.ignored.retain(|n| n != &name));
+                ui.add(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .gap(px(m::SPACING))
+                        .child(div().flex_1().min_w_0().child(MenuField::new("ignored", names, at).name("Never Warned About").on_change(select)))
+                        .child(Button::new("Remove").enabled(ui.enabled()).on_click(move |_, cx| remove(&(), cx))),
+                );
+            });
+            ui.apart_last(m::SECTION, m::SPACING);
         });
     });
     let pick = ui.on_view(|v, i: &usize, cx| {
@@ -1594,6 +1595,37 @@ fn scheduler_names_the_running_version_and_the_reserved_core_action_in_german() 
 }
 
 #[test]
+fn the_watchdog_lists_ignored_processes_below_its_thresholds() {
+    use olo_kit::{WindowOptions, lint::Lint};
+
+    let mut lint = Lint::new();
+    let panel = panel::Panel::Performance;
+    let (w, h) = panel.design();
+    let options = WindowOptions::new(panel.window_title(), w, h).fits_content();
+    crate::set_for_tests(crate::Prefs { settings: Some(Default::default()), ..crate::lint::fresh_prefs() });
+    for (tab, next) in [("Watchdog", "Never Warned About"), ("Supervisor", "Priorities")] {
+        let nodes = lint.tree_after(
+            &options,
+            move |cx| PanelView::new(panel, Default::default(), cx),
+            move |v, cx| {
+                let st = state_of(v).unwrap();
+                show_tab(st, tab);
+                st.file.settings.as_mut().unwrap().ignored = vec!["reader".into()];
+                cx.notify();
+            },
+        );
+        let group = |title| nodes.iter().find(|n| n.role == "Group" && n.name.as_deref() == Some(olo_kit::words::tr(title)));
+        assert_eq!(group("Never Warned About").is_some(), tab == "Watchdog", "{tab}");
+        let (first, last) = (group(tab).unwrap(), group(next).unwrap());
+        let gap = last.y - (first.y + first.height);
+        assert!(gap >= m::SECTION - 1.0, "{tab} has only {gap} points before {next}");
+        if tab == "Watchdog" {
+            assert!(nodes.iter().any(|n| n.role == "ComboBox" && n.value.as_deref() == Some("reader") && n.y >= last.y));
+        }
+    }
+}
+
+#[test]
 fn watchdog_shows_a_decimal_only_for_half_minutes() {
     use olo_kit::{WindowOptions, lint::Lint};
 
@@ -1603,7 +1635,8 @@ fn watchdog_shows_a_decimal_only_for_half_minutes() {
         let (w, h) = panel.design();
         let options = WindowOptions::new(panel.window_title(), w, h).fits_content();
         crate::set_for_tests(crate::Prefs { settings: Some(Default::default()), ..crate::lint::fresh_prefs() });
-        for (condition, expected) in [("Stuck in a loop", "3 min"), ("Leaking memory", "30 min"), ("Leaving zombies", "2,5 min")] {
+        for (language, condition, expected) in [("de", "Stuck in a loop", "3 min"), ("de", "Leaking memory", "30 min"), ("de", "Leaving zombies", "2,5 min"), ("ru", "Leaking memory", "300 МБ")] {
+            olo_kit::words::set(language);
             let nodes = lint.tree_after(
                 &options,
                 move |cx| PanelView::new(panel, Default::default(), cx),
@@ -1615,8 +1648,11 @@ fn watchdog_shows_a_decimal_only_for_half_minutes() {
                     cx.notify();
                 },
             );
-            let shown = nodes.iter().filter(|n| n.role == "Slider").filter_map(|n| n.value.as_deref()).find(|v| v.ends_with(" min"));
-            assert_eq!(shown, Some(expected));
+            let shown: Vec<_> = nodes.iter().filter(|n| n.role == "Slider").filter_map(|n| n.value.as_deref()).collect();
+            assert!(shown.contains(&expected), "{shown:?}");
+            if language == "ru" {
+                assert!(shown.contains(&"30 мин") && shown.contains(&"2,0 МБ/мин"), "{shown:?}");
+            }
         }
     });
 }

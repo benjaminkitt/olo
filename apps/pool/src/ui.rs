@@ -37,7 +37,7 @@ use olo_token_pool::{
     activity::{Activity, Direct, DirectUse},
     clients,
     codex_daemon::{self, Followed},
-    gateway::{Pool, Shared, SignedInAs},
+    gateway::{ChangeError, Pool, ResetConfirmation, Shared, SignedInAs},
     import::{self, Found},
     model::{Account, Outcome, Provider, Window as QuotaWindow, now},
     running::{Process, Running},
@@ -114,6 +114,8 @@ pub enum Msg {
     RecordAside(Result<Option<std::path::PathBuf>, String>),
     /// A sign-in read ([`Read`]).
     SignedIn(Read),
+    ReplaceConfirmed(Box<Read>, ResetConfirmation),
+    RemovalConfirmed(ResetConfirmation),
     /// What became of a sign-in taken into the pool, its worker's
     /// ([`Taken`]).
     Taken(Taken),
@@ -129,6 +131,7 @@ pub enum Msg {
     /// `olo-pool --restart` over the pool's socket): a copy of this app
     /// takes over while this one finishes ([`hand_over`]).
     Restart,
+    RestartFailed,
     /// The pool turned on or off, as it was written (`clients::set_off`).
     PowerSet(bool, Result<(), String>),
     /// Codex's own service restarted (its process), or why not.
@@ -307,13 +310,19 @@ impl Ops {
         target.is_none_or(|t| self.latest.get(t) == Some(&op))
     }
 
+    /// Add Account may first find this row by email. Ask about its reset
+    /// only if no newer sign-in has already taken precedence.
+    fn may_take(&self, op: u64, id: &str) -> bool {
+        self.latest.get(id).is_none_or(|&latest| latest <= op)
+    }
+
     /// Whether sign-in `op` is taken in as account `id`'s, the account it
     /// turned out to be (its target, the one with its email, or a new
     /// one): only if no sign-in for that account began, or was taken,
     /// after it, and then it's that account's latest. Asked as it's
     /// written (`Shared::take_sign_in`, under the pool's lock).
     fn take(&mut self, op: u64, id: &str) -> bool {
-        if self.latest.get(id).is_some_and(|&later| later > op) {
+        if !self.may_take(op, id) {
             return false;
         }
         self.latest.insert(id.to_owned(), op);
@@ -414,6 +423,44 @@ fn let_go(open: &Arc<Open>, read: Read) {
         let (open, op) = (open.clone(), read.op);
         std::thread::spawn(move || open.let_go(op, &dir));
     }
+}
+
+#[derive(Default)]
+struct ResetQuestion(Option<olo_kit::LocalWindow<widgets::Alert>>);
+
+// Closing either window or failing to open the alert also releases any
+// private sign-in folder and lets a sync return the sign-in to its owner.
+struct Decision<F: FnOnce(bool)>(Option<F>);
+
+impl<F: FnOnce(bool)> Drop for Decision<F> {
+    fn drop(&mut self) {
+        if let Some(answer) = self.0.take() {
+            answer(false);
+        }
+    }
+}
+
+pub(crate) fn ask_about_reset<V: View>(window: &WindowHandle<V>, shared: &Shared, id: &str, remove: bool, answer: impl FnOnce(bool) + Send + 'static) {
+    let decision = RefCell::new(Decision(Some(answer)));
+    let Some(name) = shared.pool.lock().unwrap().account(id).map(|a| a.name.clone()) else { return };
+    window.with(move |cx| {
+        let prior = cx.window_state::<ResetQuestion>().0;
+        if prior.is_some_and(|w| w.is_open(cx)) {
+            return;
+        }
+        let (question, action) = if remove {
+            (olo_kit::tr!("Remove “{}” and discard its unanswered reset request?", name), "Remove")
+        } else {
+            (olo_kit::tr!("Replace the sign-in for “{}” and discard its unanswered reset request?", name), "Replace")
+        };
+        let effect = olo_kit::words::tr("Token Manager can no longer check whether the provider used a reset credit.");
+        let alert = widgets::open_alert(cx, "Token Manager", "warning", &format!("{question}\n\n{effect}"), &["Cancel", action], move |choice, _| {
+            if let Some(answer) = decision.borrow_mut().0.take() {
+                answer(*choice == Some(1));
+            }
+        });
+        cx.window_state::<ResetQuestion>().0 = alert;
+    });
 }
 
 /// A sign-in read, for the account `target` (else a new one).
@@ -859,7 +906,7 @@ pub struct Waited {
 
 /// What the demo says when asked to sign in: its accounts are made up, and
 /// nothing of the person's (their keyring, Terminal) is touched.
-const DEMO_SIGN_IN: &str = "The demo’s accounts are made up: nothing is signed in.";
+const DEMO_SIGN_IN: &str = "You can’t sign in with the sample accounts in this preview.";
 
 /// What a pool's window is told by whoever acts for it: what its footer
 /// says, the clients' switches, and how the pool's service stands.
@@ -898,7 +945,11 @@ impl Told {
     /// What the footer says of a sign-in that couldn't be taken in, and
     /// its whole for the alert, numbered on from the last.
     pub fn failed(&mut self, whole: String) {
-        self.note = Some((failed_short(&whole), true).into());
+        self.failed_shown(failed_short(&whole), olo_kit::words::of_said(&whole));
+    }
+
+    pub(crate) fn failed_shown(&mut self, short: String, whole: String) {
+        self.note = Some((short, true).into());
         let n = self.import_failed.as_ref().map_or(1, |(n, _)| n + 1);
         self.import_failed = Some((n, whole));
     }
@@ -914,20 +965,20 @@ impl Told {
 /// What the footer says of a sign-in that couldn't be taken in, short
 /// enough never to be cut beside the buttons (its whole in a stop alert:
 /// `Told::import_failed`).
-fn failed_short(why: &str) -> String {
+pub(crate) fn failed_short(why: &str) -> String {
     let low = why.to_ascii_lowercase();
     if low.contains("keyring") && (low.contains("locked") || low.contains("shut")) {
-        "Keyring locked — nothing imported.".into()
+        olo_kit::words::tr("The keyring is locked. Nothing was imported.").into()
     } else if low.contains("api key") {
-        "An API key, not a subscription — nothing imported.".into()
+        olo_kit::words::tr("An API key can’t be imported as a subscription.").into()
     } else if low.contains("declined") {
-        "The sign-in was declined — nothing imported.".into()
+        olo_kit::words::tr("The sign-in was declined. Nothing was imported.").into()
     } else if low.contains("timed out") {
-        "The sign-in timed out — nothing imported.".into()
+        olo_kit::words::tr("The sign-in timed out. Nothing was imported.").into()
     } else if low.contains("ended in terminal") {
-        "The sign-in ended — nothing imported.".into()
+        olo_kit::words::tr("The sign-in ended. Nothing was imported.").into()
     } else {
-        "The sign-in couldn’t be imported.".into()
+        olo_kit::words::tr("The sign-in couldn’t be imported.").into()
     }
 }
 
@@ -1448,7 +1499,7 @@ impl Hub {
     fn import_local(&mut self, p: Provider, target: Option<String>) {
         // (The demo touches nothing of the person's: no keyring asked.)
         if demo_enabled() {
-            return self.set_note(Some((DEMO_SIGN_IN.to_owned(), false).into()));
+            return self.set_note(Some((olo_kit::words::tr(DEMO_SIGN_IN).to_owned(), false).into()));
         }
         // (Its number as it's asked: one begun after, for its account, is
         // the one taken, whichever is read first; Astra's review, #31. None
@@ -1472,7 +1523,7 @@ impl Hub {
     fn sign_in_separately(&mut self, p: Provider, target: Option<String>) {
         // (The demo touches nothing of the person's: no page opened.)
         if demo_enabled() {
-            return self.set_note(Some((DEMO_SIGN_IN.to_owned(), false).into()));
+            return self.set_note(Some((olo_kit::words::tr(DEMO_SIGN_IN).to_owned(), false).into()));
         }
         if let Some(w) = self.waiting.take() {
             w.cancel.cancel();
@@ -1628,9 +1679,13 @@ impl Hub {
     /// was taken since. Said only once it's in the vault: a separate one's
     /// own copy (its directory) goes then, and not before.
     fn adopt(&mut self, read: Read) {
-        let Read { found, target, op, separate, browser, .. } = read;
-        let Ok(found) = found else { return };
-        let dir = separate.map(|(_, dir)| dir).filter(|d| !d.as_os_str().is_empty());
+        self.adopt_confirmed(read, None);
+    }
+
+    fn adopt_confirmed(&mut self, read: Read, confirmation: Option<ResetConfirmation>) {
+        let Ok(found) = read.found.clone() else { return };
+        let (target, op, browser) = (read.target.clone(), read.op, read.browser);
+        let dir = read.separate.as_ref().map(|(_, dir)| dir.clone()).filter(|d| !d.as_os_str().is_empty());
         let quit_agy = dir.is_some() && found.provider == Provider::Antigravity;
         // (Made in the browser for one account's row, as another account:
         // taken as the account it is (its own row, or a new one), never
@@ -1644,6 +1699,7 @@ impl Hub {
         });
         let aimed = if instead_of.is_some() { None } else { target.clone() };
         let (shared, proxy, ops, open) = (self.shared.clone(), self.proxy.clone(), self.ops.clone(), self.open.clone());
+        let window = self.win.clone();
         let job = move || {
             let superseding = open.clone();
             // (Out of play, on every way it ends: `Open::let_go`.)
@@ -1660,7 +1716,7 @@ impl Hub {
             a.plan = found.plan;
             a.org = found.org;
             a.separate = dir.is_some() || browser;
-            let (id, name, again) = match shared.take_sign_in(aimed.as_deref(), a, found.credential, said, |id| ops.lock().unwrap().take(op, id)) {
+            let (id, name, again) = match shared.take_sign_in_confirmed(aimed.as_deref(), a, found.credential, said, confirmation.as_ref(), |id| ops.lock().unwrap().take(op, id)) {
                 Ok(Some(taken)) => {
                     // (A separate sign-in for the same account begun before
                     // this one, still in play: superseded, and ended, never
@@ -1671,9 +1727,22 @@ impl Hub {
                 }
                 // (A newer sign-in for its account is its: nothing said.)
                 Ok(None) => return discard(&dir),
+                Err(ChangeError::Confirm(ask)) if confirmation.is_none() && window.is_some() => {
+                    let id = ask.account.clone();
+                    if !ops.lock().unwrap().may_take(op, &id) {
+                        return discard(&dir);
+                    }
+                    return ask_about_reset(&window.unwrap(), &shared, &id, false, move |yes| {
+                        if yes {
+                            proxy.send(Msg::ReplaceConfirmed(Box::new(read), ask));
+                        } else {
+                            let_go(&superseding, read);
+                        }
+                    });
+                }
                 Err(e) => {
                     discard(&dir);
-                    return proxy.send(Msg::Taken(Taken { op, target, outcome: Err(e) }));
+                    return proxy.send(Msg::Taken(Taken { op, target, outcome: Err(e.to_string()) }));
                 }
             };
             // Into the vault before its own copy goes, on a thread of its
@@ -1699,6 +1768,7 @@ impl Hub {
     /// one goes through again (Astra's review, 2026-11-28: it was the
     /// gateway's error, "Gateway Stopped", and stayed).
     fn said_save(&mut self, error: Option<String>) {
+        let error = error.map(|why| olo_kit::words::of_said(&why));
         if error == self.save_said {
             return;
         }
@@ -1742,6 +1812,22 @@ impl Hub {
                 }
             }
         });
+    }
+
+    fn remove_account(&mut self, id: &str, confirmation: Option<&ResetConfirmation>) {
+        let name = self.shared.snapshot().account(id).map(|a| a.name.clone()).unwrap_or_default();
+        match self.shared.remove_confirmed(id, confirmation) {
+            Ok(()) => self.set_note(Some((olo_kit::tr!("{} left Token Manager.", name).to_string(), false).into())),
+            Err(ChangeError::Confirm(ask)) if confirmation.is_none() && self.win.is_some() => {
+                let proxy = self.proxy.clone();
+                ask_about_reset(self.win.as_ref().unwrap(), &self.shared, id, true, move |yes| {
+                    if yes {
+                        proxy.send(Msg::RemovalConfirmed(ask));
+                    }
+                });
+            }
+            Err(e) => self.set_note(Some((olo_kit::words::of_said(&e.to_string()), true).into())),
+        }
     }
 
     /// What the window asked for ([`Act`]), done to this computer's pool.
@@ -1803,11 +1889,7 @@ impl Hub {
                     self.set_note(Some((olo_kit::words::of_said(&why), true).into()));
                 }
             }
-            Act::Remove(id) => {
-                let name = self.shared.snapshot().account(&id).map(|a| a.name.clone()).unwrap_or_default();
-                let done = self.shared.remove(&id).map(|()| olo_kit::tr!("{} left Token Manager.", name).to_string());
-                self.set_note(Some(done.map_or_else(|e| (e, true), |m| (m, false)).into()));
-            }
+            Act::Remove(id) => self.remove_account(&id, None),
             Act::Enable(id, on) => {
                 if let Err(why) = self.shared.set_enabled(&id, on) {
                     self.set_note(Some((olo_kit::words::of_said(&why), true).into()));
@@ -2000,7 +2082,7 @@ impl Hub {
                 self.set_note(Some(
                     match r {
                         Ok(()) => (client_switched(prov, on, restarted), false),
-                        Err(e) => (e, true),
+                        Err(e) => (olo_kit::words::of_said(&e), true),
                     }
                     .into(),
                 ));
@@ -2010,7 +2092,11 @@ impl Hub {
                 self.set_note(Some(
                     match r {
                         Ok(m) => (m, false),
-                        Err(e) => (e, true),
+                        Err(e) if e == "This account's Claude organization isn't known: sign in again." => (
+                            olo_kit::words::tr_keyed("This account's Claude organization isn't known: sign in again.", "This account’s Claude organization isn’t known: sign in again.").to_owned(),
+                            true,
+                        ),
+                        Err(e) => (olo_kit::words::of_said(&e), true),
                     }
                     .into(),
                 ));
@@ -2057,20 +2143,27 @@ impl Hub {
                     let_go(&self.open, read);
                 } else if let Err(e) = &read.found {
                     // (Short in the footer, whole in its alert, once.)
-                    let e = e.clone();
-                    self.set_note(Some((failed_short(&e), true).into()));
+                    self.set_note(Some((failed_short(e), true).into()));
                     let n = self.import_failed.as_ref().map_or(1, |(n, _)| n + 1);
-                    self.import_failed = Some((n, e));
+                    self.import_failed = Some((n, olo_kit::words::of_said(e)));
                 } else {
                     // (In play, read, until it's in the vault: `Open::read`.)
                     self.take_in(read);
+                }
+            }
+            Msg::RemovalConfirmed(ask) => self.remove_account(&ask.account, Some(&ask)),
+            Msg::ReplaceConfirmed(read, ask) => {
+                if self.ops.lock().unwrap().current(read.op, read.target.as_deref()) {
+                    self.adopt_confirmed(*read, Some(ask));
+                } else {
+                    let_go(&self.open, *read);
                 }
             }
             Msg::Taken(Taken { op, target, outcome }) => {
                 // (What came of one whose account was signed in again since
                 // isn't said over the newer one's.)
                 match outcome {
-                    Err(e) if self.ops.lock().unwrap().current(op, target.as_deref()) => self.set_note(Some((e, true).into())),
+                    Err(e) if self.ops.lock().unwrap().current(op, target.as_deref()) => self.set_note(Some((olo_kit::words::of_said(&e), true).into())),
                     Err(_) => {}
                     Ok(k) => {
                         let latest = self.ops.lock().unwrap().latest_for(op, &k.id);
@@ -2088,7 +2181,8 @@ impl Hub {
                                     // to be kept until it is. (Chosen once:
                                     // each try that fails again leaves the
                                     // list where the person has it.)
-                                    let why = e.trim_end_matches('.');
+                                    let shown = olo_kit::words::of_said(e);
+                                    let why = shown.trim_end_matches(['.', '。', '।']);
                                     self.set_note(Some((olo_kit::tr!("Token Manager couldn’t save {} ({}). It will try again in 30 seconds.", k.name, why), true).into()));
                                     if self.joined.as_ref().is_none_or(|(id, _)| *id != k.id) {
                                         let n = self.joined.as_ref().map_or(1, |(_, n)| n + 1);
@@ -2113,11 +2207,19 @@ impl Hub {
                 // (Said while the copy starts; it takes the window with it.
                 // Where it couldn't start, this one serves on, and says so.)
                 self.restarting = true;
-                self.tell();
-                if hand_over(&self.shared, &self.open, &self.proxy) != Handover::Started {
-                    self.restarting = false;
-                    self.set_note(Some((said::still_running().to_owned(), true).into()));
+                let (shared, open, proxy) = (self.shared.clone(), self.open.clone(), self.proxy.clone());
+                let started = std::thread::Builder::new().name("pool-restart".into()).spawn(move || {
+                    if hand_over(&shared, &open, &proxy) != Handover::Started {
+                        proxy.send(Msg::RestartFailed);
+                    }
+                });
+                if started.is_err() {
+                    self.proxy.send(Msg::RestartFailed);
                 }
+            }
+            Msg::RestartFailed => {
+                self.restarting = false;
+                self.set_note(Some((said::still_running().to_owned(), true).into()));
             }
             Msg::PowerSet(on, done) => match done {
                 Ok(()) => {
@@ -2133,7 +2235,7 @@ impl Hub {
                 self.restarting_codex = false;
                 self.codex_note = Some(match r {
                     Ok(pid) => (olo_kit::tr!("Restarted Codex service (pid {}).", pid).to_string(), false),
-                    Err(e) => (e, true),
+                    Err(e) => (olo_kit::words::of_said(&e), true),
                 });
             }
             Msg::WaitEnded(token) => {
@@ -2167,7 +2269,7 @@ impl Hub {
 
 /// A host's service as the demo shows it, for pictures of what only a
 /// host's window says (`OLO_POOL_DEMO_SERVICE=stopped|none|outdated|
-/// unreachable|update|installing`, with `OLO_POOL_DEMO_HOST`).
+/// unreachable|update|logout|installing`, with `OLO_POOL_DEMO_HOST`).
 fn demo_service() -> Option<Service> {
     if !demo_enabled() {
         return None;
@@ -2180,6 +2282,7 @@ fn demo_service() -> Option<Service> {
         "outdated" => Service { stands: Stands::Outdated, ..running },
         "unreachable" => Service { stands: Stands::Unreachable, detail: Some("ssh: connect to host build port 22: Connection timed out".into()), ..Service::default() },
         "update" => Service { update: true, ..running },
+        "logout" => Service { detail: Some(crate::remote::logout_notice("sam")), ..running },
         "installing" => Service { stands: Stands::NotInstalled, doing: Some(olo_kit::words::tr("Installing…").to_string()), ..Service::default() },
         _ => return None,
     })
@@ -2397,7 +2500,7 @@ impl LegendLine<'_> {
             let suffix = if with_tokens { self.tokens.as_str() } else { "" };
             item = item.child(part(&format!("{requests}{suffix}"), ink));
         } else {
-            let mut counts = div().flex().flex_row().items_center().child(part(requests, ink)).child(part(&self.failed, style::c(p.failure)));
+            let mut counts = div().flex().flex_row().items_center().child(part(requests, ink)).child(part(&self.failed, style::failure_ink(p, p.panel_background)));
             if with_tokens && !self.tokens.is_empty() {
                 counts = counts.child(part(&self.tokens, ink));
             }
@@ -5295,12 +5398,13 @@ impl PoolWindow {
             .items_center()
             .gap(px(5.0))
             .child(div().w(px(13.0)).flex_shrink_0().flex().justify_center().child(mark))
-            .child(StringView::new(state).bold(true).color(if bad { style::c(p.failure) } else { style::c(p.panel_text) }).height(DETAIL_ROW));
+            .child(StringView::new(state).bold(true).color(if bad { style::failure_ink(p, p.panel_background) } else { style::c(p.panel_text) }).height(DETAIL_ROW));
         if let Some(brief) = brief {
             state_row = state_row.child(StringView::new("·").color(sec).height(DETAIL_ROW)).child(div().flex_1().min_w_0().child(StringView::new(brief).color(sec).cut(true).height(DETAIL_ROW)));
         }
         let mut stands_block = div().w_full().flex().flex_col().gap(px(2.0)).child(state_row);
-        if let Some(detail) = detail {
+        let logout = service.detail.as_ref().filter(|_| runs && service.doing.is_none() && pool.error.is_none());
+        for detail in logout.cloned().into_iter().chain(detail) {
             stands_block = stands_block.child(div().w_full().max_w(px(MEASURE)).pl(px(INDENT)).child(StringView::new(detail).size(style::SMALL_SIZE).color(sec).wrap(true)));
         }
         let heading = match &self.of.host {
@@ -5342,7 +5446,7 @@ impl PoolWindow {
             let claude_count = match (running.is_some(), claude_procs.len()) {
                 (false, _) => String::new(),
                 (true, 0) => olo_kit::words::tr("Idle").to_string(),
-                (true, n) => olo_kit::tr!("{} running", n).to_string(),
+                (true, n) => olo_kit::words::count(n as u64, "1 running", "{n} running"),
             };
             let codex_count = match daemon {
                 None if running.is_none() => String::new(),
@@ -5352,7 +5456,7 @@ impl PoolWindow {
                 // look, 2026-11-28, #8.)
                 Some(d) => match d.connections.pool + d.connections.direct {
                     0 => olo_kit::words::tr("No sessions").to_string(),
-                    n => olo_kit::tr!("{} running", n).to_string(),
+                    n => olo_kit::words::count(n as u64, "1 running", "{n} running"),
                 },
             };
             let row = |check: CheckBox, said: String, ink: Hsla| {
@@ -5376,7 +5480,7 @@ impl PoolWindow {
                 // one under the other pushed the footer out of it.)
                 .child({
                     let both = div().w_full().flex();
-                    let codex = row(switch(Provider::Codex, codex_on), codex_count, if needs_restart { style::c(p.failure) } else { sec });
+                    let codex = row(switch(Provider::Codex, codex_on), codex_count, if needs_restart { style::failure_ink(p, p.panel_background) } else { sec });
                     if compact_h {
                         // (The second after the first, with the rest of
                         // the row for what it says: not at the window's
@@ -5401,7 +5505,7 @@ impl PoolWindow {
                         .flex_row()
                         .items_center()
                         .gap(px(m::SPACING))
-                        .child(div().flex_1().min_w_0().child(StringView::new(why).size(style::SMALL_SIZE).color(style::c(p.failure)).wrap(true)))
+                        .child(div().flex_1().min_w_0().child(StringView::new(why).size(style::SMALL_SIZE).color(style::failure_ink(p, p.panel_background)).wrap(true)))
                         .child(
                             Button::new(if self.told.restarting_codex { "Restarting…" } else { "Restart Codex" })
                                 .id("pool-restart-codex")
@@ -5411,8 +5515,13 @@ impl PoolWindow {
                 );
             }
             if let Some((msg, err)) = &self.told.codex_note {
-                clients = clients
-                    .child(div().w_full().max_w(px(MEASURE)).pl(px(INDENT)).child(StringView::new(msg.clone()).size(style::SMALL_SIZE).color(if *err { style::c(p.failure) } else { sec }).wrap(true)));
+                clients = clients.child(
+                    div()
+                        .w_full()
+                        .max_w(px(MEASURE))
+                        .pl(px(INDENT))
+                        .child(StringView::new(msg.clone()).size(style::SMALL_SIZE).color(if *err { style::failure_ink(p, p.panel_background) } else { sec }).wrap(true)),
+                );
             }
             top = top.child(div().w_full().pt(px(if compact_h { 2.0 } else { 6.0 })).child(clients));
         }
@@ -5459,7 +5568,7 @@ impl PoolWindow {
         }
         let count = match (running.is_some(), sessions.len()) {
             (false, _) | (true, 0) => String::new(),
-            (true, n) => olo_kit::tr!("{} running", n).to_string(),
+            (true, n) => olo_kit::words::count(n as u64, "1 running", "{n} running"),
         };
         let mut list = div().w_full().flex().flex_col();
         if sessions.is_empty() {
@@ -5809,9 +5918,19 @@ pub fn start(app: &mut AppCx, hub: Hub, service: bool) {
     // are for the new version too.)
     let thaw = flags.clone();
     let failed = shared.clone();
+    let before_exec = shared.clone();
+    let held = Arc::new(std::sync::Mutex::new(None));
+    let resume = held.clone();
     olo_kit::on_upgrade_check(
-        |file| olo_token_pool::replacement::check(file, olo_token_pool::replacement::ACCOUNT_DESKTOP),
+        move |file| {
+            let lock = olo_token_pool::replacement::check(file, olo_token_pool::replacement::ACCOUNT_DESKTOP)?;
+            // The kit can still try exec after a separate copy failed
+            // to start. A claim in progress defers this attempt too.
+            *held.lock().unwrap() = Some(save_for_copy(&before_exec, Duration::ZERO)?);
+            Ok(lock)
+        },
         move || {
+            resume.lock().unwrap().take();
             thaw.thaw();
             failed.drain.end();
         },
@@ -5983,6 +6102,31 @@ fn hand_over(shared: &Arc<Shared>, open: &Arc<Open>, proxy: &Proxy) -> Handover 
     if !shared.drain.for_a_copy(&mut cmd) {
         return Handover::InPlace;
     }
+    hand_over_when_saved(shared, Duration::from_secs(120), |held| start_copy(shared, open, proxy, exe, cmd, held))
+}
+
+struct SavedForCopy {
+    _writers: olo_token_pool::gateway::LastSave,
+    _claims: Vec<tokio::sync::OwnedMutexGuard<()>>,
+}
+
+fn save_for_copy(shared: &Arc<Shared>, within: Duration) -> std::io::Result<SavedForCopy> {
+    let claims = shared.claims_closed(within).ok_or_else(|| std::io::Error::other("a reset claim is still under way"))?;
+    let writers = shared.last_save(store::LOCK_WAIT.saturating_add(Duration::from_secs(5))).map_err(std::io::Error::other)?;
+    Ok(SavedForCopy { _writers: writers, _claims: claims })
+}
+
+fn hand_over_when_saved(shared: &Arc<Shared>, within: Duration, start: impl FnOnce(SavedForCopy) -> Handover) -> Handover {
+    match save_for_copy(shared, within) {
+        Ok(held) => start(held),
+        Err(e) => {
+            tracing::warn!("keeping the running pool: {e}");
+            Handover::Refused
+        }
+    }
+}
+
+fn start_copy(shared: &Arc<Shared>, open: &Arc<Open>, proxy: &Proxy, exe: olo_token_pool::replacement::Program, mut cmd: std::process::Command, held: SavedForCopy) -> Handover {
     let finishing = shared.drain.finishing();
     match &finishing {
         Some(fd) => {
@@ -5995,11 +6139,6 @@ fn hand_over(shared: &Arc<Shared>, open: &Arc<Open>, proxy: &Proxy) -> Handover 
         }
     };
     olo_kit::instance::close();
-    let claims = shared.claims_closed(Duration::from_secs(120));
-    if claims.is_none() {
-        tracing::warn!("pool: a reset claim is still under way after two minutes; handing over beside it");
-    }
-    shared.flush();
     // (The windows' state, and the separate sign-ins in play as of now,
     // after the claims' wait, held so until the copy has them: none begun,
     // none let go meanwhile. The copy follows each on, `Hub::resume`.)
@@ -6025,6 +6164,7 @@ fn hand_over(shared: &Arc<Shared>, open: &Arc<Open>, proxy: &Proxy) -> Handover 
         Err(e) => {
             open.thaw();
             shared.drain.finished();
+            drop(held);
             tracing::warn!("pool: couldn’t start the new version beside this one ({e}); upgrading the old way");
             olo_kit::instance::listen(crate::APP_ID, proxy.clone());
             return Handover::InPlace;
@@ -6032,6 +6172,7 @@ fn hand_over(shared: &Arc<Shared>, open: &Arc<Open>, proxy: &Proxy) -> Handover 
     };
     tracing::info!(pid = child.id(), "pool: the new version takes every new request; finishing what this one has");
     shared.drain.retire();
+    drop(held);
     // (Each sign-in in play the copy's now, once it says it took them, its
     // wait here stopped as it is; one it didn't take ended here.)
     if let Some((r, w)) = took {
@@ -6039,7 +6180,6 @@ fn hand_over(shared: &Arc<Shared>, open: &Arc<Open>, proxy: &Proxy) -> Handover 
         said_on(&r, TOOK_WITHIN);
     }
     let ending = open.handed_over(&hand_over_id);
-    drop(claims);
     proxy.send(Msg::HandedOver);
     proxy.send(Msg::CloseWindows);
     let weak = Arc::downgrade(shared);
@@ -6118,6 +6258,167 @@ mod tests {
     fn a_hub(proxy: Proxy) -> Hub {
         let shared = Shared::new(olo_token_pool::store::Saved::default(), None, olo_token_pool::upstream::Upstreams::fake("http://127.0.0.1:9"), || {});
         Hub::new(shared, 0, proxy)
+    }
+
+    fn wait_for_reset(window: &WindowHandle<PoolWindow>) {
+        olo_kit::lint::until_drawn(window, "the reset warning", |_, cx| {
+            let shown = cx.window_state::<ResetQuestion>().0;
+            shown.is_some_and(|w| w.is_open(cx))
+        });
+    }
+
+    fn with_reset_window(check: impl FnOnce(&mut Hub, &Messages, &dyn Fn(&'static str))) {
+        use olo_kit::lint;
+        let mut home = None;
+        if lint::own_program_with(std::thread::current().name().unwrap(), |child| {
+            let dir = home.insert(crate::test_dir::new("reset-question-")).path();
+            child.env_clear().env("HOME", dir).env("TMPDIR", dir).env("XDG_RUNTIME_DIR", dir);
+        })
+        .is_some()
+        {
+            return;
+        }
+        let _lint = lint::Lint::new();
+        let (proxy, answers) = listening();
+        let mut hub = a_hub(proxy);
+        let mut account = Account::new("acc-work".into(), "Work".into(), Provider::Claude);
+        account.redeeming = Some(("credit".into(), "request".into()));
+        account.email = Some("work@example.invalid".into());
+        account.org = Some("original".into());
+        hub.shared.pool.lock().unwrap().saved.accounts.push(account);
+        let shared = hub.shared.clone();
+        let window =
+            olo_kit::open_window(WindowOptions::new("Token Manager", 840.0, 610.0), move |cx| PoolWindow::new(shared, Of { host: None, act: Rc::new(|_| {}) }, Told::default(), Tab::Accounts, cx));
+        hub.win = Some(window.clone());
+        let answer = |key: &'static str| {
+            wait_for_reset(&window);
+            let alert = lint::drawn(&window, |cx| {
+                let shown = cx.window_state::<ResetQuestion>().0.expect("the reset warning");
+                shown.handle(cx)
+            });
+            lint::settle(&alert);
+            let nodes = lint::nodes(&alert);
+            let text = nodes.iter().filter_map(|n| n.name.as_deref()).collect::<Vec<_>>().join(" ");
+            assert!(text.contains("Work") && text.contains("reset"), "{text}");
+            if key == "close" {
+                alert.close();
+            } else {
+                lint::drawn(&alert, move |cx| cx.headless_key(key)).recv_timeout(lint::DRAWN_GUARD).unwrap();
+            }
+            lint::until_drawn(&window, "the answer to the reset warning", |_, cx| {
+                let shown = cx.window_state::<ResetQuestion>().0;
+                shown.is_none_or(|w| !w.is_open(cx))
+            });
+        };
+        check(&mut hub, &answers, &answer);
+        window.close();
+    }
+
+    #[test]
+    fn removing_an_account_waits_for_a_decision_about_its_unanswered_reset() {
+        use olo_kit::lint;
+        with_reset_window(|hub, answers, answer| {
+            let request = ("credit".to_owned(), "request".to_owned());
+            hub.act(Act::Remove("acc-work".into()));
+            assert_eq!(hub.shared.snapshot().account("acc-work").and_then(|a| a.redeeming.clone()), Some(request.clone()));
+            answer("escape");
+            assert!(answers.try_recv().is_err());
+            assert_eq!(hub.shared.snapshot().account("acc-work").unwrap().redeeming, Some(request));
+
+            hub.act(Act::Remove("acc-work".into()));
+            let later = ("credit".to_owned(), "second".to_owned());
+            hub.shared.pool.lock().unwrap().saved.accounts[0].redeeming = Some(later.clone());
+            answer("enter");
+            hub.handle(answers.recv_timeout(lint::DRAWN_GUARD).unwrap());
+            assert_eq!(hub.shared.snapshot().account("acc-work").unwrap().redeeming, Some(later));
+
+            hub.act(Act::Remove("acc-work".into()));
+            answer("enter");
+            hub.handle(answers.recv_timeout(lint::DRAWN_GUARD).unwrap());
+            assert!(hub.shared.snapshot().account("acc-work").is_none());
+        });
+    }
+
+    #[test]
+    fn signing_in_again_keeps_the_unanswered_reset_until_the_person_confirms() {
+        use olo_kit::lint;
+        with_reset_window(|hub, answers, answer| {
+            let sign_in = |hub: &mut Hub, target: Option<&str>| {
+                let op = hub.ops.lock().unwrap().begin(target);
+                let credential = olo_token_pool::model::Credential { access: "new".into(), refresh: None, expires_at: None, account_id: None };
+                let found = Found { provider: Provider::Claude, credential, email: Some("work@example.invalid".into()), org: Some("replacement".into()), plan: None };
+                hub.take_in(Read { found: Ok(found), target: target.map(str::to_owned), op, separate: None, unlocked: false, resumed: false, browser: true });
+            };
+            let check = |hub: &Hub, org: &str, pending| {
+                let pool = hub.shared.snapshot();
+                assert_eq!(pool.saved.accounts.len(), 1);
+                let account = pool.account("acc-work").unwrap();
+                assert_eq!(account.org.as_deref(), Some(org));
+                assert_eq!(account.redeeming.is_some(), pending);
+            };
+            sign_in(hub, Some("acc-work"));
+            answer("close");
+            assert!(answers.try_recv().is_err());
+            check(hub, "original", true);
+
+            // A newer sign-in started while the first question was open.
+            sign_in(hub, Some("acc-work"));
+            wait_for_reset(hub.win.as_ref().unwrap());
+            hub.ops.lock().unwrap().begin(Some("acc-work"));
+            answer("enter");
+            hub.handle(answers.recv_timeout(lint::DRAWN_GUARD).unwrap());
+            check(hub, "original", true);
+
+            // Add Account can find that same row by email.
+            sign_in(hub, None);
+            answer("enter");
+            hub.handle(answers.recv_timeout(lint::DRAWN_GUARD).unwrap());
+            hub.handle(answers.recv_timeout(lint::DRAWN_GUARD).unwrap());
+            check(hub, "replacement", false);
+        });
+    }
+
+    #[test]
+    fn desktop_handover_defers_an_upgrade_during_a_claim() {
+        let shared = a_hub(listening().0).shared.clone();
+        let _claim = shared.claims_closed(Duration::ZERO).unwrap();
+        let reply = hand_over_when_saved(&shared, Duration::ZERO, |_| panic!("a copy started during a reset claim"));
+        assert!(matches!(reply, Handover::Refused));
+        assert!(!shared.drain.retired());
+    }
+
+    #[test]
+    fn desktop_handover_keeps_unsaved_accounts_here_until_the_vault_recovers() {
+        use olo_token_pool::{
+            store::{Saved, Store},
+            upstream::Upstreams,
+        };
+        let dir = Scratch::new("pool-save");
+        let folder = dir.0.path().join("vault");
+        std::fs::write(&folder, b"blocked").unwrap();
+        let store = || Store::with_key(folder.join("pool.vault"), [7; 32]);
+        let shared = Shared::new(Saved::default(), Some(store()), Upstreams::fake("http://127.0.0.1:9"), || {});
+        shared.set_never_credits(true);
+        let reply = hand_over_when_saved(&shared, Duration::from_secs(75), |_| panic!("a copy started without the account settings"));
+        assert!(matches!(reply, Handover::Refused));
+        assert!(!shared.drain.retired());
+        std::fs::remove_file(&folder).unwrap();
+        shared.keep(Duration::from_secs(75)).unwrap();
+        assert!(store().read().unwrap().never_credits);
+    }
+
+    #[test]
+    fn desktop_handover_holds_writes_until_the_copy_starts() {
+        let shared = a_hub(listening().0).shared.clone();
+        let within = Duration::from_secs(75);
+        let reply = hand_over_when_saved(&shared, within, |_held| {
+            assert!(shared.claims_closed(Duration::ZERO).is_none());
+            assert!(shared.keep(within).is_err(), "a write passed the last save");
+            Handover::InPlace
+        });
+        assert!(matches!(reply, Handover::InPlace));
+        shared.keep(within).unwrap();
+        assert!(shared.claims_closed(within).is_some());
     }
 
     fn carried(dir: &std::path::Path, target: &str, read: bool) -> Carried {
@@ -6836,6 +7137,26 @@ mod tests {
         assert_eq!(plain.name_len, 0);
     }
 
+    #[test]
+    fn the_service_tab_counts_each_running_client_and_the_sessions_in_german() {
+        crate::test_language::in_language("de", || {
+            let _lint = olo_kit::lint::Lint::new();
+            let shared = Shared::new(olo_token_pool::store::Saved::default(), None, olo_token_pool::upstream::Upstreams::fake("http://127.0.0.1:9"), || {});
+            let window = olo_kit::open_window(WindowOptions::new("Token Manager", 780., 720.), move |cx| {
+                let of = Of { host: Some("Studio".into()), act: Rc::new(|_| {}) };
+                let told = Told { clients: Some([true, true]), service: Service { stands: Stands::Running, ..Default::default() }, ..Default::default() };
+                let mut view = PoolWindow::new(shared, of, told, Tab::Service, cx);
+                let mut running = demo_data().running;
+                running.daemon.as_mut().unwrap().connections.pool = 1;
+                view.message(WinMsg::FoundRunning(Box::new(running)), cx);
+                view
+            });
+            let lines = olo_kit::lint::drawn(&window, olo_kit::review::drawn_lines);
+            window.close();
+            assert_eq!(lines.iter().filter(|(text, _, _)| text == "1 läuft").count(), 3, "{lines:?}");
+        });
+    }
+
     /// The footer's notes come from the catalogue: a sign-in's with the
     /// account's name kept in place, and a client's switch as one sentence
     /// of the language (they were English in every language; the code
@@ -6846,6 +7167,68 @@ mod tests {
             let n = Note::signed_in("Pat", false, false);
             assert_eq!((n.text.as_str(), n.name_at, n.name_len), ("Pat ist Token Manager beigetreten.", 0, 3));
             assert_eq!(client_switched(Provider::Codex, true, Some(true)), "Codex nutzt jetzt den Token Manager (Dienst neu gestartet).");
+        });
+    }
+
+    #[test]
+    fn a_missing_sign_in_account_is_explained_in_the_windows_language() {
+        use olo_token_pool::{
+            host::{Ask, answer},
+            model::Credential,
+        };
+        in_every_language(|language| {
+            let (proxy, _messages) = listening();
+            let mut hub = a_hub(proxy);
+            let target = Some("gone".to_owned());
+            let op = hub.ops.lock().unwrap().begin(target.as_deref());
+            let account = Account::new("candidate".into(), "Work".into(), Provider::Codex);
+            let credential = Credential { access: "unused".into(), refresh: None, expires_at: None, account_id: None };
+            let why = hub.shared.take_sign_in(target.as_deref(), account, credential, SignedInAs::default(), |_| true).unwrap_err();
+            assert_eq!(why, "That account left Token Manager while its sign-in was read.");
+            hub.handle(Box::new(Msg::Taken(Taken { op, target, outcome: Err(why.clone()) })));
+            let note = hub.note.as_ref().unwrap();
+            assert!(note.error);
+            assert_eq!(note.text == why, language == "en", "local sign-in in {language}");
+
+            let response = answer(&hub.shared, Ask::SignIn { id: "gone".into() });
+            let why = response["error"].as_str().unwrap();
+            assert_eq!(why, "That account isn’t in Token Manager any more.");
+            let mut told = Told::default();
+            told.failed(why.to_owned());
+            assert_eq!(told.import_failed.unwrap().1 == why, language == "en", "host sign-in alert in {language}");
+            assert_eq!(told.note.unwrap().text == "The sign-in couldn’t be imported.", language == "en", "sign-in summary in {language}");
+        });
+    }
+
+    #[test]
+    fn claim_failures_use_the_windows_language_and_keep_host_names_and_diagnostics() {
+        in_every_language(|language| {
+            let (proxy, _messages) = listening();
+            let mut hub = a_hub(proxy);
+            let mut account = Account::new("id".into(), "Work".into(), Provider::Claude);
+            let keeper = "Open / Work 02";
+            account.kept_on = Some(keeper.into());
+            hub.shared.pool.lock().unwrap().saved.accounts = vec![account];
+            let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
+            let why = rt.block_on(hub.shared.redeem("id")).unwrap_err();
+            assert_eq!(why, format!("Its sign-in is kept on {keeper}’s Token Manager, which claims its resets."));
+            hub.handle(Box::new(Msg::Done(Err(why.clone()))));
+            let note = &hub.note.as_ref().unwrap().text;
+            assert_eq!(note == &why, language == "en", "claim in {language}");
+            assert!(note.contains(keeper), "{language}: {note}");
+            hub.handle(Box::new(Msg::Done(Err("This account's Claude organization isn't known: sign in again.".into()))));
+            let shown = &hub.note.as_ref().unwrap().text;
+            assert_eq!(shown == "This account’s Claude organization isn’t known: sign in again.", language == "en", "{language}: {shown}");
+            let diagnostic = "HTTP 503 (X-test-id 2345)";
+            hub.handle(Box::new(Msg::Done(Err(diagnostic.to_owned()))));
+            assert_eq!(hub.note.as_ref().unwrap().text, diagnostic);
+            let refused = olo_token_pool::ownership::Hold::Managed.message("Codex");
+            hub.handle(Box::new(Msg::CodexRestarted(Err(refused.clone()))));
+            let (notice, failed) = hub.codex_note.as_ref().unwrap();
+            assert!(*failed && notice.contains("Codex"));
+            assert_eq!(notice == &refused, language == "en", "restart in {language}");
+            hub.handle(Box::new(Msg::CodexRestarted(Err(diagnostic.to_owned()))));
+            assert_eq!(hub.codex_note.as_ref().unwrap().0, diagnostic);
         });
     }
 

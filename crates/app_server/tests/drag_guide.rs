@@ -340,9 +340,15 @@ fn the_chrome_choice_survives_older_clients_and_reports_a_failed_save() {
     assert!(!get().chrome.use_installed, "an explicit reset must still choose Olo's copy");
 
     let config = server.guard.dir.join("h/.config/olo/app_server.json");
-    let saved = std::fs::read(&config).unwrap();
-    assert!(!serde_json::from_slice::<olo_protocol::Settings>(&saved).unwrap().chrome.use_installed);
-    std::fs::create_dir(config.with_extension("json.tmp")).unwrap();
+    // SetSettings queues its write. Wait for the reset before simulating
+    // an interrupted edit that the next save must leave alone.
+    let mut saved = wait_until(&server, &mut [], "Chrome reset on disk", |_| {
+        let bytes = std::fs::read(&config).unwrap();
+        let settings: olo_protocol::Settings = serde_json::from_slice(&bytes).unwrap();
+        (!settings.chrome.use_installed && settings.workspace_count == 6).then_some(bytes)
+    });
+    saved.truncate(saved.len() / 2);
+    std::fs::write(&config, &saved).unwrap();
     assert!(matches!(server.request(&Request::SetChromeChoice { use_installed: true }), Reply::Error { .. }));
     assert!(!get().chrome.use_installed, "an unsuccessful save must leave the current choice in place");
     assert_eq!(std::fs::read(&config).unwrap(), saved);

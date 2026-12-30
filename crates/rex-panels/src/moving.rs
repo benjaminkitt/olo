@@ -55,7 +55,14 @@ pub enum Stage {
     Done { said: Vec<String> },
     /// It didn't go: in a few words, and why; `stopped`: the source was
     /// stopped (Go Back starts it again).
-    Failed { what: String, why: String, stopped: bool },
+    Failed {
+        what: String,
+        why: String,
+        stopped: bool,
+        /// Try Again continues an interrupted Undo Move.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        undoing: bool,
+    },
     /// Going back: the source started again.
     GoingBack,
     /// Gone back: the source as it was.
@@ -85,5 +92,9 @@ pub struct Move {
     pub source_label: String,
     pub dest: Option<String>,
     pub dest_label: String,
+    /// Undo is returning the destination's files during the first
+    /// copy. The source is still running.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub canceling_copy: bool,
     pub stage: Stage,
 }

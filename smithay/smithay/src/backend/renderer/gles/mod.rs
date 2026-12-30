@@ -1753,23 +1753,32 @@ impl ExportMem for GlesRenderer {
         region: Rectangle<i32, BufferCoord>,
         fourcc: Fourcc,
     ) -> Result<Self::TextureMapping, Self::Error> {
-        let mut pbo = 0;
+        // Olo: free the mappings dropped since the last read-back. A GPU
+        // whose windows are only shown by another GPU never finishes a
+        // frame of its own, which is when they are freed otherwise. Every
+        // read-back's buffer stayed mapped until memory ran out.
+        self.cleanup()?;
         let target = self.bind_texture(texture)?;
         target.0.make_current(&self.gl, &self.egl)?;
 
         let (_, format, layout) = fourcc_to_gl_formats(fourcc).ok_or(GlesError::UnknownPixelFormat)?;
         let bpp = gl_bpp(format, layout).expect("We check the format before") / 8;
 
+        let size = (region.size.w * region.size.h * bpp as i32) as isize;
+        // Olo: the last read-back's buffer, if it's this size (its storage
+        // as it is).
+        let reused = self.gles_cleanup().take_spare(size);
+        let mut pbo = reused.unwrap_or(0);
         let err = unsafe {
             self.gl.GetError(); // clear errors
-            self.gl.GenBuffers(1, &mut pbo);
+            if reused.is_none() {
+                self.gl.GenBuffers(1, &mut pbo);
+            }
             self.gl.BindBuffer(ffi::PIXEL_PACK_BUFFER, pbo);
-            self.gl.BufferData(
-                ffi::PIXEL_PACK_BUFFER,
-                (region.size.w * region.size.h * bpp as i32) as isize,
-                ptr::null(),
-                ffi::STREAM_DRAW,
-            );
+            if reused.is_none() {
+                self.gl
+                    .BufferData(ffi::PIXEL_PACK_BUFFER, size, ptr::null(), ffi::STREAM_DRAW);
+            }
             self.gl.ReadBuffer(ffi::COLOR_ATTACHMENT0);
             self.gl.ReadPixels(
                 region.loc.x,
@@ -1792,7 +1801,7 @@ impl ExportMem for GlesRenderer {
                 layout,
                 has_alpha: texture.0.has_alpha,
                 size: region.size,
-                bytes: (region.size.w * region.size.h * bpp as i32) as isize,
+                bytes: size,
                 mapping: AtomicPtr::new(ptr::null_mut()),
                 destruction_callback_sender: self.gles_cleanup().sender.clone(),
             }),
@@ -2941,10 +2950,14 @@ impl GlesFrame<'_, '_> {
         if damage.is_empty() {
             return Ok(());
         }
-        // (Into the target's colours, as textures are.)
-        let color = match &self.renderer.color_target {
-            Some(t) => Color32F::from(color::convert(color.components(), &color::ColorSource::SRGB, t)),
-            None => color,
+        // Single-pixel buffers carry the same color description as textures.
+        let color = match (self.texture_color, self.renderer.color_target.as_ref()) {
+            (None, None) => color,
+            (source, target) => Color32F::from(color::convert(
+                color.components(),
+                &source.unwrap_or(color::ColorSource::SRGB),
+                target.unwrap_or(&color::ColorTarget::SRGB),
+            )),
         };
 
         let mut mat = Mat3::IDENTITY;
@@ -4004,6 +4017,19 @@ mod context_activation_tests {
     use super::*;
     use crate::backend::egl::EGLDisplay;
 
+    // Mesa writes a disk cache even for software EGL. Disable it before
+    // the test runner starts any threads or opens the first display.
+    #[cfg(target_os = "linux")]
+    #[used]
+    #[unsafe(link_section = ".init_array")]
+    static NO_SHADER_CACHE: extern "C" fn() = {
+        extern "C" fn disable() {
+            // SAFETY: startup is single-threaded and setenv copies both C strings.
+            unsafe { libc::setenv(c"MESA_SHADER_CACHE_DISABLE".as_ptr(), c"true".as_ptr(), 1) };
+        }
+        disable
+    };
+
     // Prefer software rendering so the tests can run without a GPU: Mesa offers a software
     // device even on a machine with no DRM node.
     fn test_renderer() -> GlesRenderer {
@@ -4052,5 +4078,54 @@ mod context_activation_tests {
 
         unsafe { renderer.egl_context().make_current().unwrap() };
         assert_eq!(unsafe { renderer.gl.IsTexture(texture_id) }, ffi::FALSE);
+    }
+
+    /// A window drawn by one GPU and shown by another is read back every
+    /// frame, and nothing else may ever be drawn on the GPU it's read from.
+    #[test]
+    fn copy_texture_does_not_gather_a_buffer_for_every_read_back() {
+        let mut renderer = test_renderer();
+        let size = Size::from((2, 2));
+        let whole = Rectangle::from_size(size);
+        // One consumer still holds a picture while another copies and
+        // resizes its window. The held mapping must keep its own bytes.
+        let original = [81u8; 16];
+        let texture = renderer
+            .import_memory(&original, Fourcc::Abgr8888, size, false)
+            .unwrap();
+        let held = renderer.copy_texture(&texture, whole, Fourcc::Abgr8888).unwrap();
+        let first = renderer.map_texture(&held).unwrap();
+        assert_eq!(first, &original[..]);
+
+        let mut buffers = std::collections::HashSet::new();
+        for n in 0..12u8 {
+            let picture = [n; 16];
+            let texture = renderer
+                .import_memory(&picture, Fourcc::Abgr8888, size, false)
+                .unwrap();
+            let mapping = renderer.copy_texture(&texture, whole, Fourcc::Abgr8888).unwrap();
+            assert_eq!(renderer.map_texture(&mapping).unwrap(), &picture[..]);
+            buffers.insert(mapping.pbo);
+        }
+
+        unsafe { renderer.egl_context().make_current().unwrap() };
+        let kept = buffers
+            .iter()
+            .filter(|&&pbo| unsafe { renderer.gl.IsBuffer(pbo) } == ffi::TRUE)
+            .count();
+        assert!(kept <= 2, "{kept} read-back buffers kept after 12 read-backs");
+        // The second shape has the same byte count as the first.
+        for (w, h) in [(3, 2), (1, 6)] {
+            let size = Size::from((w, h));
+            let picture = std::array::from_fn::<_, 24, _>(|i| i as u8 + w as u8);
+            let texture = renderer
+                .import_memory(&picture, Fourcc::Abgr8888, size, false)
+                .unwrap();
+            let mapping = renderer
+                .copy_texture(&texture, Rectangle::from_size(size), Fourcc::Abgr8888)
+                .unwrap();
+            assert_eq!(renderer.map_texture(&mapping).unwrap(), &picture[..]);
+        }
+        assert_eq!(first, &original[..]);
     }
 }

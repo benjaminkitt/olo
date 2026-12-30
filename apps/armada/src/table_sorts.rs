@@ -204,15 +204,17 @@ const IN_LANGUAGE: &str = "OLO_ARMADA_TEST_TITLES_IN_LANGUAGE";
 /// pool's "Req/hr" read "Req…" and a pin's "Points", 56 points wide, "Poi…": request 99.)
 #[test]
 fn ui_lint_each_tables_titles_stand_whole_sorted_by_them() {
-    if let Ok(code) = std::env::var(IN_LANGUAGE) {
-        return titles_whole_in(&code);
+    const TEST: &str = "table_sorts::ui_lint_each_tables_titles_stand_whole_sorted_by_them";
+    let invocation = crate::test_invocation::Invocation { marker: "OLO_ARMADA_TEST_TITLES_PARENT", test: TEST, args: &["--exact", TEST, "--nocapture", "--test-threads=1"] };
+    if invocation.is_child() {
+        return titles_whole_in(&std::env::var(IN_LANGUAGE).unwrap());
     }
     let me = std::env::current_exe().expect("the test's own program");
     let failed: Vec<String> = olo_kit::words::LANGUAGES
         .iter()
         .filter_map(|language| {
-            let run = std::process::Command::new(&me)
-                .args(["--exact", "table_sorts::ui_lint_each_tables_titles_stand_whole_sorted_by_them", "--nocapture", "--test-threads=1"])
+            let run = invocation
+                .prepare(&mut std::process::Command::new(&me))
                 .env(IN_LANGUAGE, language.code)
                 // (Else the kit takes the settings' language as a window opens.)
                 .env("OLO_LANGUAGE", language.code)
@@ -283,7 +285,7 @@ fn ui_lint_a_pin_gone_takes_its_tables_sort_with_it() {
     click(&window, middle(&title));
     let kept = || {
         let saved: SavedWindowState = serde_json::from_str(&ask(&window, |app, cx| app.save_state(cx)).unwrap()).unwrap();
-        saved.table_sorts.into_keys().filter(|id| id.starts_with("pin/")).collect::<Vec<_>>()
+        saved.table_sorts.into_keys().filter(|id| id.starts_with("pin/")).map(|id| id.split('\0').next().unwrap().to_owned()).collect::<Vec<_>>()
     };
     assert_eq!(kept(), ["pin/t/loads/table-1", "pin/u/loads/table-1"], "sorted, beside another project's");
     // (Each as the host's pins come: drawn again after, as `PinsUpdated` has them.)
@@ -293,10 +295,37 @@ fn ui_lint_a_pin_gone_takes_its_tables_sort_with_it() {
             cx.invalidate();
         })
     };
+    ask(&window, |app, cx| {
+        app.pins_replaced(Vec::new(), cx);
+        cx.invalidate();
+    });
+    came(vec![loads()]);
+    assert_eq!(kept(), ["pin/t/loads/table-1", "pin/u/loads/table-1"], "a refused listing dropped the current table's sort");
     came(Vec::new());
     assert_eq!(kept(), ["pin/u/loads/table-1"], "the pin gone, its sort gone; the other project's kept");
     came(vec![loads()]);
     let (names, _, way) = shown(&window, load);
     assert_eq!((names, way), (vec!["web-10".to_owned(), "web-9".into(), "db".into()], None), "a new pin of its name, as its agent gave it");
+    let (title, _) = rows(&nodes(&window), load);
+    click(&window, middle(&title));
+    let mut changed = loads();
+    changed.updated_at += 1;
+    came(vec![changed.clone()]);
+    assert_eq!(shown(&window, load).2.as_deref(), Some("ascending"), "an ordinary update dropped the sort");
+    changed.created_at = changed.updated_at;
+    came(vec![changed]);
+    assert_eq!(shown(&window, load).2, None, "one listing replaced the pin but kept its sort");
+    window.close();
+
+    // Before pins carried their creation time in the saved sort, the
+    // table was identified by project, pin name and position alone.
+    let mut older = SavedWindowState::default();
+    older.table_sorts.insert("pin/t/loads/table-1".into(), ("Load".into(), false));
+    let window = open(Some(older), 1200.0);
+    ask(&window, |app, cx| {
+        app.tab = MainTab::Pins;
+        cx.invalidate();
+    });
+    assert_eq!(shown(&window, load).2.as_deref(), Some("descending"));
     window.close();
 }

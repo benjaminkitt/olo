@@ -52,6 +52,10 @@ pub struct Kept {
 }
 
 impl Kept {
+    fn bytes(&self) -> usize {
+        std::mem::size_of::<Self>() + self.raw.len() + fields_size(&self.flags)
+    }
+
     fn id(&self) -> String {
         crate::mime::read(self.raw.as_bytes()).id
     }
@@ -111,16 +115,23 @@ impl Boxes {
         self.boxes.iter().position(|b| b.role(flag))
     }
 
+    fn all_mail_copy(&self, i: usize) -> Option<usize> {
+        if !self.gmail || self.boxes[i].role("\\Trash") || self.boxes[i].role("\\Junk") {
+            return None;
+        }
+        self.of_role("\\All").filter(|&all| all != i)
+    }
+
+    fn added_bytes(&self, i: usize, raw: &str, flags: &[String]) -> usize {
+        let bytes = std::mem::size_of::<Kept>() + raw.len() + fields_size(flags);
+        if self.all_mail_copy(i).is_some() { bytes.saturating_mul(2) } else { bytes }
+    }
+
     /// A message put in mailbox `i`: in a Gmail account, in All Mail too
     /// (where it isn't, by its Message-ID). Its UID there.
     fn put(&mut self, i: usize, at: u64, raw: &str, flags: Vec<String>) -> u32 {
         let uid = self.boxes[i].add(at, raw, flags.clone());
-        if self.gmail
-            && let Some(all) = self.of_role("\\All")
-            && all != i
-            && !self.boxes[i].role("\\Trash")
-            && !self.boxes[i].role("\\Junk")
-        {
+        if let Some(all) = self.all_mail_copy(i) {
             let id = crate::mime::read(raw.as_bytes()).id;
             if id.is_empty() || !self.boxes[all].messages.iter().any(|m| m.id() == id) {
                 self.boxes[all].add(at, raw, flags);
@@ -131,11 +142,13 @@ impl Boxes {
 }
 
 struct State {
+    kept_limit: usize,
+    smtp_bytes: usize,
     /// The mailboxes of any sign-in that has no account of its own.
     any: Boxes,
     accounts: HashMap<String, Boxes>,
-    logins: Vec<String>,
-    said: Vec<String>,
+    logins: Transcript,
+    said: Transcript,
     /// It lists with what each mailbox has (LIST-STATUS).
     list_status: bool,
     ignore_count: bool,
@@ -151,6 +164,13 @@ struct State {
 }
 
 impl State {
+    /// Count the shared inbox too. A connection without a named account
+    /// delivers there, while the SMTP log also holds its own copies.
+    fn room(&self) -> usize {
+        let kept = self.accounts.values().chain(std::iter::once(&self.any)).flat_map(|a| &a.boxes).flat_map(|b| &b.messages).map(Kept::bytes);
+        self.kept_limit.saturating_sub(kept.fold(self.smtp_bytes, usize::saturating_add))
+    }
+
     fn boxes(&mut self, user: &str) -> &mut Boxes {
         match self.accounts.get_mut(&user.to_ascii_lowercase()) {
             Some(b) => b,
@@ -229,10 +249,12 @@ impl Server {
             any.boxes[0].add(at, &raw, Vec::new());
         }
         let state = Arc::new(Mutex::new(State {
+            kept_limit: MOST_KEPT,
+            smtp_bytes: 0,
             any,
             accounts: HashMap::new(),
-            logins: Vec::new(),
-            said: Vec::new(),
+            logins: Transcript::default(),
+            said: Transcript::default(),
             list_status: true,
             ignore_count: false,
             moves: true,
@@ -352,13 +374,13 @@ impl Server {
 
     /// Each sign-in: "ADDRESS PASSWORD".
     pub fn logins(&self) -> Vec<String> {
-        self.lock().logins.clone()
+        self.lock().logins.lines()
     }
 
     /// Each command asked, without its tag (a LOGIN's address and
     /// password left out).
     pub fn said(&self) -> Vec<String> {
-        self.lock().said.clone()
+        self.lock().said.lines()
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
@@ -606,7 +628,7 @@ fn serve(stream: TcpStream, state: &Mutex<State>, bell: &Bell) {
                 let _ = w.write_all(b"+ eyJzdGF0dXMiOiI0MDAifQ==\r\n");
                 let _ = w.flush();
                 let mut empty = String::new();
-                let _ = reader.read_line(&mut empty);
+                let _ = std::io::Read::by_ref(&mut reader).take(MOST_COMMAND).read_line(&mut empty);
                 format!("{tag} NO [AUTHENTICATIONFAILED] Invalid credentials (Failure)\r\n")
             }
         } else if let Some(rest) = cmd.strip_prefix("APPEND ") {
@@ -616,8 +638,7 @@ fn serve(stream: TcpStream, state: &Mutex<State>, bell: &Bell) {
             let size: usize = after.rsplit_once('{').and_then(|(_, n)| n.trim_end_matches('}').trim_end_matches('+').parse().ok()).unwrap_or(0);
             // (Too big for a message, or for what it keeps: refused before
             // anything's made of the size said.)
-            let held: usize = lock().accounts.values().flat_map(|a| &a.boxes).flat_map(|b| &b.messages).map(|m| m.raw.len()).sum();
-            if size > crate::MOST_LITERAL || held.saturating_add(size) > MOST_KEPT {
+            if size > crate::MOST_LITERAL || size > lock().room() {
                 let _ = say(&mut w, &format!("{tag} NO [TOOBIG] too big\r\n"));
                 return;
             }
@@ -629,11 +650,15 @@ fn serve(stream: TcpStream, state: &Mutex<State>, bell: &Bell) {
                 return;
             }
             let mut end = String::new();
-            let _ = reader.read_line(&mut end);
+            let _ = std::io::Read::by_ref(&mut reader).take(MOST_COMMAND).read_line(&mut end);
             let raw = String::from_utf8_lossy(&bytes).into_owned();
             let mut st = lock();
+            // Another connection could have used the remaining space
+            // while this one supplied the literal.
+            let room = st.room();
             let b = st.boxes(&user);
             match b.find(&name) {
+                Some(i) if b.added_bytes(i, &raw, &flags) > room => format!("{tag} NO [TOOBIG] too big\r\n"),
                 Some(i) => {
                     let uid = b.put(i, ago(0), &raw, flags);
                     format!("{tag} OK [APPENDUID {} {uid}] appended\r\n", b.boxes[i].validity)
@@ -645,6 +670,7 @@ fn serve(stream: TcpStream, state: &Mutex<State>, bell: &Bell) {
             let mut st = lock();
             let ignore_count = st.ignore_count;
             let (list_status, moves, st_uidplus, id, before) = (st.list_status, st.moves, st.uidplus, st.id, st.greeting_caps());
+            let copy_room = if upper.starts_with("UID COPY ") { st.room() } else { usize::MAX };
             let b = st.boxes(&user);
             let current = c.current.min(b.boxes.len() - 1);
             let count = b.boxes[current].messages.len() as u32;
@@ -828,7 +854,7 @@ fn serve(stream: TcpStream, state: &Mutex<State>, bell: &Bell) {
                 } else {
                     let (s, _) = rest.split_once(' ').unwrap_or((rest, ""));
                     let (to, _) = unquote(&cmd[cmd.len() - rest.len() + s.len()..]);
-                    transfer(b, current, s, &to, moving, &tag)
+                    transfer(b, current, s, &to, moving, &tag, copy_room)
                 }
             } else if upper == "EXPUNGE" || upper.starts_with("UID EXPUNGE ") {
                 let only = upper.strip_prefix("UID EXPUNGE ").map(|s| s.to_owned());
@@ -860,7 +886,7 @@ fn serve(stream: TcpStream, state: &Mutex<State>, bell: &Bell) {
                 let (gone, done) = std::thread::scope(|scope| {
                     let helper = scope.spawn(|| {
                         let mut line = String::new();
-                        let r = reader.read_line(&mut line);
+                        let r = std::io::Read::by_ref(&mut reader).take(MOST_COMMAND).read_line(&mut line);
                         finished.store(true, std::sync::atomic::Ordering::SeqCst);
                         bell.ring();
                         r.ok().filter(|n| *n > 0).map(|_| line)
@@ -1055,7 +1081,7 @@ fn apply(flags: &mut Vec<String>, how: &str, given: &[String]) {
 /// A COPY or MOVE of messages `s` of mailbox `current` to `to`, as the
 /// account keeps mail (Gmail's: archived to All Mail, it's there
 /// already; to the trash, it leaves All Mail too): what's answered.
-fn transfer(b: &mut Boxes, current: usize, s: &str, to: &str, moving: bool, tag: &str) -> String {
+fn transfer(b: &mut Boxes, current: usize, s: &str, to: &str, moving: bool, tag: &str, room: usize) -> String {
     let Some(dest) = b.find(to) else { return format!("{tag} NO [TRYCREATE] no such mailbox\r\n") };
     let uids: Vec<u32> = b.boxes[current].messages.iter().map(|m| m.uid).collect();
     let chosen = uid_set(s, &uids);
@@ -1063,7 +1089,11 @@ fn transfer(b: &mut Boxes, current: usize, s: &str, to: &str, moving: bool, tag:
         return format!("{tag} OK nothing to do\r\n");
     }
     let mut pairs: Vec<(u32, u32)> = Vec::new();
-    let going: Vec<Kept> = b.boxes[current].messages.iter().filter(|m| chosen.contains(&m.uid)).cloned().collect();
+    let selected = b.boxes[current].messages.iter().filter(|m| chosen.contains(&m.uid));
+    if !moving && selected.clone().map(Kept::bytes).fold(0, usize::saturating_add) > room {
+        return format!("{tag} NO [OVERQUOTA] no room for a copy\r\n");
+    }
+    let going: Vec<Kept> = selected.cloned().collect();
     let to_trash = b.boxes[dest].role("\\Trash");
     let gmail = b.gmail;
     for m in &going {
@@ -1120,6 +1150,33 @@ fn transfer(b: &mut Boxes, current: usize, s: &str, to: &str, moving: bool, tag:
 const MOST_COMMAND: u64 = 1 << 20;
 const MOST_KEPT: usize = 512 << 20;
 
+/// A demo can run all day. Keep the latest commands within the same
+/// byte limit as one incoming command.
+#[derive(Default)]
+struct Transcript {
+    lines: std::collections::VecDeque<String>,
+    bytes: usize,
+}
+
+impl Transcript {
+    fn push(&mut self, line: String) {
+        self.bytes += line.capacity() + std::mem::size_of::<String>();
+        self.lines.push_back(line);
+        while self.bytes > MOST_COMMAND as usize {
+            let Some(old) = self.lines.pop_front() else { break };
+            self.bytes -= old.capacity() + std::mem::size_of::<String>();
+        }
+    }
+
+    fn lines(&self) -> Vec<String> {
+        self.lines.iter().cloned().collect()
+    }
+}
+
+fn fields_size(fields: &[String]) -> usize {
+    std::mem::size_of_val(fields) + fields.iter().map(String::len).sum::<usize>()
+}
+
 /// A message as the SMTP stand-in took it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Sent {
@@ -1129,6 +1186,12 @@ pub struct Sent {
     pub to: Vec<String>,
     /// Its bytes, dots undone.
     pub data: String,
+}
+
+impl Sent {
+    fn bytes(&self) -> usize {
+        std::mem::size_of::<Self>() + self.user.len() + self.from.len() + fields_size(&self.to) + self.data.len()
+    }
 }
 
 struct SmtpState {
@@ -1146,7 +1209,64 @@ struct SmtpState {
     /// way), for any account of the IMAP stand-in's.
     files_sent: bool,
     /// Each command, a password's words left out.
-    said: Vec<String>,
+    said: Transcript,
+}
+
+impl SmtpState {
+    /// Reserve the whole delivery before the first mailbox changes.
+    /// The receipt, each inbox, All Mail and Sent all keep message bytes.
+    fn accept(&mut self, sent: Sent) -> bool {
+        let mut state = self.imap.as_ref().map(Server::lock);
+        let mut needed = sent.bytes();
+        let mut targets = Vec::new();
+        let mut room = if let Some(st) = state.as_ref() {
+            for to in &sent.to {
+                let address = to.to_ascii_lowercase();
+                if let Some(account) = st.accounts.get(&address) {
+                    needed = needed.saturating_add(account.added_bytes(0, &sent.data, &[]));
+                    targets.push((address, 0, Vec::new()));
+                }
+            }
+            let from = sent.from.to_ascii_lowercase();
+            if let Some(account) = st.accounts.get(&from)
+                && (account.gmail || self.files_sent)
+                && let Some(i) = account.of_role("\\Sent")
+            {
+                let flags = vec!["\\Seen".to_owned()];
+                needed = needed.saturating_add(account.added_bytes(i, &sent.data, &flags));
+                targets.push((from, i, flags));
+            }
+            st.room()
+        } else {
+            MOST_KEPT.saturating_sub(self.sent.iter().map(Sent::bytes).sum::<usize>())
+        };
+        // As before, keep at most the last hundred submissions. A large
+        // one can displace several older entries, never a mailbox copy.
+        let mut discard = 0;
+        for old in &self.sent {
+            if self.sent.len() - discard < 100 && room >= needed {
+                break;
+            }
+            room = room.saturating_add(old.bytes());
+            discard += 1;
+        }
+        if room < needed {
+            return false;
+        }
+        let retired = self.sent.drain(..discard).map(|m| m.bytes()).sum::<usize>();
+        if let Some(st) = state.as_mut() {
+            st.smtp_bytes = st.smtp_bytes.saturating_sub(retired) + sent.bytes();
+            for (address, i, flags) in targets {
+                st.boxes(&address).put(i, ago(0), &sent.data, flags);
+            }
+        }
+        self.sent.push(sent);
+        drop(state);
+        if let Some(imap) = self.imap.as_ref() {
+            imap.ring();
+        }
+        true
+    }
 }
 
 /// The SMTP stand-in.
@@ -1165,7 +1285,8 @@ impl Smtp {
     pub fn start_with(imap: Option<Server>) -> Smtp {
         let listener = TcpListener::bind("127.0.0.1:0").expect("a loopback port");
         let address = listener.local_addr().expect("its address").to_string();
-        let state = Arc::new(Mutex::new(SmtpState { sent: Vec::new(), imap, auth: "PLAIN XOAUTH2".into(), size: None, starttls: false, inject: false, files_sent: false, said: Vec::new() }));
+        let state =
+            Arc::new(Mutex::new(SmtpState { sent: Vec::new(), imap, auth: "PLAIN XOAUTH2".into(), size: None, starttls: false, inject: false, files_sent: false, said: Transcript::default() }));
         let st = state.clone();
         std::thread::spawn(move || {
             for stream in listener.incoming().map_while(Result::ok) {
@@ -1210,7 +1331,7 @@ impl Smtp {
 
     /// Each command it was given (AUTH's words left out).
     pub fn said(&self) -> Vec<String> {
-        self.lock().said.clone()
+        self.lock().said.lines()
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, SmtpState> {
@@ -1227,6 +1348,7 @@ fn serve_smtp(stream: TcpStream, state: &Mutex<SmtpState>) {
         return;
     }
     let (mut user, mut from, mut to): (Option<String>, String, Vec<String>) = (None, String::new(), Vec::new());
+    let mut recipient_bytes = 0;
     let b64 = |s: &str| base64::engine::general_purpose::STANDARD.decode(s.trim()).ok().and_then(|b| String::from_utf8(b).ok()).unwrap_or_default();
     let mut line = String::new();
     loop {
@@ -1296,7 +1418,7 @@ fn serve_smtp(stream: TcpStream, state: &Mutex<SmtpState>) {
             } else {
                 let _ = say(&mut w, "334 eyJzdGF0dXMiOiI0MDAifQ==");
                 let mut empty = String::new();
-                let _ = reader.read_line(&mut empty);
+                let _ = std::io::Read::by_ref(&mut reader).take(MOST_COMMAND).read_line(&mut empty);
                 say(&mut w, "535 5.7.8 Invalid credentials")
             }
         } else if upper.starts_with("MAIL FROM:") {
@@ -1310,11 +1432,19 @@ fn serve_smtp(stream: TcpStream, state: &Mutex<SmtpState>) {
             } else {
                 from = l[10..].split_whitespace().next().unwrap_or_default().trim_matches(['<', '>']).to_owned();
                 to.clear();
+                recipient_bytes = 0;
                 say(&mut w, "250 2.1.0 OK")
             }
         } else if upper.starts_with("RCPT TO:") {
-            to.push(l[8..].trim().trim_matches(['<', '>']).to_owned());
-            say(&mut w, "250 2.1.5 OK")
+            let recipient = l[8..].trim().trim_matches(['<', '>']);
+            let bytes = recipient.len() + std::mem::size_of::<String>();
+            if recipient_bytes + bytes > MOST_COMMAND as usize {
+                say(&mut w, "452 4.5.3 Too many recipients")
+            } else {
+                to.push(recipient.to_owned());
+                recipient_bytes += bytes;
+                say(&mut w, "250 2.1.5 OK")
+            }
         } else if upper == "DATA" {
             if !say(&mut w, "354 Go ahead") {
                 return;
@@ -1335,38 +1465,15 @@ fn serve_smtp(stream: TcpStream, state: &Mutex<SmtpState>) {
                     return;
                 }
             }
-            let sent = Sent { user: user.clone().unwrap_or_default(), from: from.clone(), to: to.clone(), data: data.clone() };
-            let (imap, files_sent) = {
-                let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
-                st.sent.push(sent);
-                // (The last hundred kept: every one, for ever, grew the
-                // process that runs it.)
-                if st.sent.len() > 100 {
-                    st.sent.remove(0);
-                }
-                (st.imap.clone(), st.files_sent)
-            };
-            // Delivered to the stand-in's own accounts; a Gmail one's own
-            // copy in its Sent Mail (as Gmail keeps one).
-            if let Some(imap) = imap {
-                {
-                    let mut st = imap.lock();
-                    for r in &to {
-                        if let Some(b) = st.accounts.get_mut(&r.to_ascii_lowercase()) {
-                            b.put(0, ago(0), &data, Vec::new());
-                        }
-                    }
-                    if let Some(b) = st.accounts.get_mut(&from.to_ascii_lowercase())
-                        && (b.gmail || files_sent)
-                        && let Some(i) = b.of_role("\\Sent")
-                    {
-                        b.put(i, ago(0), &data, vec!["\\Seen".into()]);
-                    }
-                }
-                imap.ring();
-            }
-            say(&mut w, "250 2.0.0 OK queued")
+            let sent = Sent { user: user.clone().unwrap_or_default(), from: std::mem::take(&mut from), to: std::mem::take(&mut to), data };
+            recipient_bytes = 0;
+            if state.lock().unwrap_or_else(|e| e.into_inner()).accept(sent) { say(&mut w, "250 2.0.0 OK queued") } else { say(&mut w, "552 5.2.2 No room for this message") }
         } else if upper == "RSET" || upper == "NOOP" {
+            if upper == "RSET" {
+                from.clear();
+                to.clear();
+                recipient_bytes = 0;
+            }
             say(&mut w, "250 OK")
         } else if upper == "QUIT" {
             let _ = say(&mut w, "221 2.0.0 Bye");
@@ -1405,6 +1512,31 @@ pub fn scripted(greeting: &str, answer: impl Fn(&str) -> String + Send + 'static
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_demo_counts_each_delivery_before_accepting_a_message() {
+        let account = crate::Account { provider: crate::Provider::Fastmail, address: "kim@example.org".into() };
+        let auth = crate::Auth::Password(super::PASSWORD.into());
+        let raw = format!("Subject: Notice\r\n\r\n{}\r\n", "a".repeat(4096));
+        let imap = super::Server::start(vec![(super::ago(60), raw.clone())]);
+        imap.lock().kept_limit = raw.len() + 512;
+        let mut s = crate::Session::open_at(&crate::Server::Plain(imap.address()), &account, auth.clone()).unwrap();
+        let full = s.append("INBOX", &[], raw.as_bytes());
+
+        let imap = super::Server::start(vec![]);
+        let recipient = "jo@example.org";
+        imap.account(recipient, true);
+        imap.mailbox_of(recipient, "All", "\\All");
+        imap.lock().kept_limit = 2 * raw.len() + 512;
+        let smtp = super::Smtp::start_with(Some(imap.clone()));
+        let server = crate::smtp::Submission::Plain(smtp.address());
+        let delivered = crate::smtp::send_at(&server, &account, &auth, &account.address, &[recipient.into()], raw.as_bytes());
+        assert!(full.is_err() && delivered.is_err(), "the demo accepted too much mail: {full:?} {delivered:?}");
+        assert!(smtp.sent().is_empty() && imap.messages_of(recipient, "INBOX").is_empty() && imap.messages_of(recipient, "All").is_empty());
+        imap.lock().kept_limit = 4 * raw.len();
+        crate::smtp::send_at(&server, &account, &auth, &account.address, &[recipient.into()], raw.as_bytes()).unwrap();
+        assert_eq!((smtp.sent().len(), imap.messages_of(recipient, "INBOX").len(), imap.messages_of(recipient, "All").len()), (1, 1, 1));
+    }
+
     #[test]
     fn dates_and_sets() {
         assert_eq!(super::internal_date(1_794_923_102), "17-Nov-2026 13:45:02 +0000");

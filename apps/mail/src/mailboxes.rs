@@ -22,7 +22,7 @@ use crate::{Mail, Msg};
 
 /// A row's height, and an account's name's (taller: a little room over
 /// it, from the rows before).
-const ROW: f32 = 24.0;
+pub(super) const ROW: f32 = 24.0;
 const HEADING: f32 = 28.0;
 
 /// A row: a place (its words, its count), or an account's name (its id,

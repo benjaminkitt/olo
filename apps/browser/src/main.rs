@@ -4,6 +4,7 @@
 mod about;
 mod accessibility;
 mod capture;
+mod choice;
 mod closing;
 mod commands;
 mod downloads;
@@ -28,6 +29,7 @@ mod prompt;
 mod semantics;
 mod session;
 mod share;
+mod shortcuts;
 mod spelling;
 mod tabs;
 mod tasks;
@@ -76,12 +78,19 @@ fn next_id() -> u64 {
 }
 
 enum Open {
-    New(Vec<String>, Option<olo_browser_engine::Verification>),
+    New { urls: Vec<String>, check: Option<olo_browser_engine::Verification>, refused_file: bool },
     Restore(Window),
     Moved(Box<Tab>),
 }
 
+impl Open {
+    fn pages(urls: Vec<String>) -> Self {
+        Self::New { urls, check: None, refused_file: false }
+    }
+}
+
 enum AppEvent {
+    Chosen(olo_browser_engine::Backend),
     Preferences,
     Theme(Option<u64>, bool),
     StopCapture(Option<u64>),
@@ -102,6 +111,7 @@ fn app(event: AppEvent) {
 }
 
 struct Application {
+    choosing: Option<choice::Pending>,
     videos: media::Scheduler,
     watch: Arc<watchdog::Watch>,
     profiles: BTreeMap<(Id, bool), Weak<Profile>>,
@@ -150,8 +160,15 @@ impl Application {
     fn message(&mut self, message: Box<dyn std::any::Any + Send>) {
         let message = match message.downcast::<launch::Forwarded>() {
             Ok(request) => {
-                if !olo_kit::is_quitting() && self.windows.values().any(|w| w.is_open()) && request.0.take() {
-                    self.start(request.1);
+                if !olo_kit::is_quitting() {
+                    if let Some(pending) = &mut self.choosing {
+                        if pending.window.is_open() && request.0.take() {
+                            pending.starts.push(request.1);
+                            olo_kit::raise(Some(&pending.window));
+                        }
+                    } else if self.windows.values().any(|w| w.is_open()) && request.0.take() {
+                        self.start(request.1);
+                    }
                 }
                 return;
             }
@@ -159,6 +176,18 @@ impl Application {
         };
         let Ok(event) = message.downcast::<AppEvent>() else { return };
         match *event {
+            AppEvent::Chosen(backend) => {
+                let Some(pending) = self.choosing.take() else { return };
+                if !pending.window.is_open() || olo_kit::is_quitting() {
+                    return;
+                }
+                preferences::override_backend(backend);
+                preferences::listen(pending.launches);
+                for start in pending.starts {
+                    self.start(start);
+                }
+                pending.window.close();
+            }
             AppEvent::Preferences => {
                 for handle in self.windows.values() {
                     handle.messenger().send(Msg::Preferences);
@@ -203,7 +232,7 @@ impl Application {
             }
             AppEvent::Private(folder) => {
                 let profile = self.profile(folder, true);
-                self.open(profile, Open::New(Vec::new(), None));
+                self.open(profile, Open::pages(Vec::new()));
             }
             AppEvent::Tasks(profile) => {
                 if let Some(manager) = self.managers.get(&profile.number).filter(|m| m.is_open()) {
@@ -268,10 +297,12 @@ enum Msg {
     DocumentReply(Identity, Box<semantics::Part>),
     Snapshot(u64, Option<Arc<semantics::Snapshot>>),
     Print(u64, Box<printing::Update>),
-    FilePanel(Identity, u64, Box<olo_kit::file_panel::FilePanel>),
-    ChosenFiles(Identity, u64, Vec<std::path::PathBuf>),
-    PreparingFiles(Identity, u64, u8),
-    Upload(Identity, u64, std::io::Result<Action>),
+    FilePanel(u64, Box<olo_kit::file_panel::FilePanel>),
+    ChosenFiles(u64, Vec<std::path::PathBuf>),
+    ScannedFiles(u64, std::io::Result<upload::Selection>),
+    PreparingFiles(u64, u8),
+    Upload(u64, std::io::Result<Action>),
+    ConfirmFolder(u64, bool),
     StopCapture(Option<u64>),
     Passwords(u64, passwords::Reply),
     Passkey(u64, Option<Box<olo_keychain::Response>>),
@@ -351,6 +382,7 @@ struct Browser {
 
 impl Browser {
     fn new(id: u64, profile: Arc<Profile>, open: Open, cx: &mut Cx<Self>) -> Self {
+        let refused_file = matches!(&open, Open::New { refused_file: true, .. });
         let (mut tabs, selected) = match open {
             Open::Restore(window) => {
                 if let Some(store) = &profile.store {
@@ -370,7 +402,7 @@ impl Browser {
                 tab.visible_frame = false;
                 (vec![*tab], 0)
             }
-            Open::New(urls, mut check) => {
+            Open::New { urls, mut check, .. } => {
                 let mut tabs = Vec::new();
                 for url in urls.into_iter().take(512) {
                     let mut tab = Tab::blank(profile.number, id);
@@ -424,10 +456,7 @@ impl Browser {
             TextFieldEvent::Changed => {
                 v.suggestion = 0;
                 v.editing = true;
-                // A path has no Search button for an earlier status to name.
-                if session::names_file(v.address.read(cx).text()) {
-                    v.status.clear();
-                }
+                v.status.clear();
                 v.show_panel(Some(Panel::Suggestions), cx);
             }
             TextFieldEvent::Entered => v.enter(cx),
@@ -475,7 +504,7 @@ impl Browser {
             suggestion: 0,
             scroll: Default::default(),
             failure_scroll: Default::default(),
-            status: String::new(),
+            status: if refused_file { tr("Browser opens only HTML files from this computer.").to_owned() } else { String::new() },
             site_alert: None,
             checking: None,
             library,
@@ -588,7 +617,7 @@ impl Browser {
     }
 
     fn showing_page(&self) -> bool {
-        self.shown && self.panel.is_none() && self.prompt.is_none() && !self.tab().start_page() && self.tab().error.is_none() && self.tab().state.certificate_error.is_none() && !self.tab().hung
+        self.shown && self.panel.is_none() && self.prompt.is_none() && !self.tab().start_page() && !self.tab().shows_failure() && self.tab().state.certificate_error.is_none()
     }
 
     fn show_panel(&mut self, panel: Option<Panel>, cx: &mut Cx<Self>) {
@@ -776,8 +805,9 @@ impl View for Browser {
             Msg::InspectorReload(id, run, view, session) => {
                 if let Some(tab) = self.tabs.iter().find(|tab| tab.id == id && tab.on(run) && tab.view == view && tab.inspector.as_ref().is_some_and(|inspector| inspector.session == session))
                     && tab.can_reload_live()
+                    && let Some(action) = tab.reload_command(false)
                 {
-                    let _ = tab.post(&self.profile, next_id(), Action::Reload { bypass: false });
+                    let _ = tab.post(&self.profile, next_id(), action);
                 }
             }
             Msg::InspectorClosed(session) => {
@@ -789,13 +819,18 @@ impl View for Browser {
             Msg::DocumentReply(id, part) => self.document_reply(id, *part, cx),
             Msg::Snapshot(request, snapshot) => self.tree_ready(request, snapshot, cx),
             Msg::Print(id, update) => self.print_update(id, *update, cx),
-            Msg::FilePanel(tab, request, panel) => self.show_files(tab, request, *panel, cx),
-            Msg::ChosenFiles(tab, request, paths) => self.files(tab, request, paths, cx),
-            Msg::PreparingFiles(tab, request, percent) => self.upload_progress(tab, request, percent, cx),
-            Msg::Upload(tab, request, result) => self.upload_ready(tab, request, result, cx),
+            Msg::FilePanel(id, panel) => self.show_files(id, *panel, cx),
+            Msg::ChosenFiles(id, paths) => self.files(id, paths, cx),
+            Msg::ScannedFiles(id, files) => self.scanned_files(id, files, cx),
+            Msg::PreparingFiles(id, percent) => self.upload_progress(id, percent, cx),
+            Msg::Upload(id, result) => self.upload_ready(id, result, cx),
+            Msg::ConfirmFolder(id, share) => self.confirm_folder(id, share, cx),
             Msg::Accessibility(session, event) => self.reader_event(session, event, cx),
             Msg::Preferences => self.preferences_changed(cx),
             Msg::Theme(first) => {
+                if first && self.panel == Some(Panel::Engine) && self.engine_check.is_none() {
+                    self.about_engine(cx);
+                }
                 if first
                     && !self.tab().requested
                     && let Some(viewport) = self.page.viewport
@@ -805,7 +840,12 @@ impl View for Browser {
                 cx.invalidate();
             }
             Msg::VideoBudget => cx.invalidate(),
-            Msg::StopCapture(target) => self.stop_capture(target, cx),
+            Msg::StopCapture(target) => {
+                if target.is_none() {
+                    self.cancel_upload(cx);
+                }
+                self.stop_capture(target, cx);
+            }
             Msg::Display(id, generation, ticket, choice) => self.display_choice(id, generation, ticket, Some(choice), cx),
             Msg::Passwords(id, reply) => self.password_reply(id, reply, cx),
             Msg::LoginChecked(id, decision) => self.login_checked(id, decision, cx),
@@ -892,7 +932,13 @@ impl View for Browser {
                 if let Some(inspector) = &self.tab().inspector {
                     inspector.presented();
                 }
-                self.tab_mut().visible_frame = true;
+                // The first imported frame settles which path this tab
+                // actually took, including a fallback after GPU startup.
+                if !self.tab().visible_frame || self.tab().last_frame != Some(presentation.memory) {
+                    self.tab_mut().last_frame = Some(presentation.memory);
+                    self.tab_mut().visible_frame = true;
+                    cx.invalidate();
+                }
                 #[cfg(any(debug_assertions, feature = "development"))]
                 if let Some(ticket) = presentation.ticket {
                     ticket.mark("ready");
@@ -905,7 +951,7 @@ impl View for Browser {
                 }
                 self.clear_surface(cx);
                 if memory == ExternalMemory::DmaBuf {
-                    self.tab_mut().bitmap = true;
+                    self.tab_mut().last_frame = None;
                     self.action(Action::Fallback, cx);
                 } else {
                     let tab = self.tab_mut();
@@ -922,7 +968,6 @@ impl View for Browser {
             }
             Msg::Ready => {
                 self.checking = None;
-                self.tab_mut().bitmap = !self.profile.gpu.load(Ordering::Acquire);
                 cx.invalidate();
             }
             Msg::Lost(run, error) => {
@@ -994,7 +1039,6 @@ impl View for Browser {
         self.reader_after_draw(cx);
         if active {
             self.profile.activate(self.id);
-            self.return_to_field(cx);
         } else {
             self.cancel_input(cx);
             if self.tab().login.in_field_menu() {
@@ -1003,6 +1047,10 @@ impl View for Browser {
             self.blur_passwords(cx);
         }
         self.action(Action::Focus { focused: active && self.page.focus.is_focused(cx) }, cx);
+        if active {
+            self.return_to_field(cx);
+            self.show_folder_confirmation(cx);
+        }
         self.sync_protection(cx);
     }
 
@@ -1011,7 +1059,7 @@ impl View for Browser {
         self.sync_protection(cx);
         if !shown {
             self.exit_fullscreen(None, cx);
-            self.cancel_close(cx);
+            self.hidden_during_close();
             self.cancel_upload(cx);
             self.end_passwords(cx);
             self.cancel_input(cx);
@@ -1078,23 +1126,26 @@ fn run() -> std::io::Result<()> {
     // a launch URL that belonged to one of them.
     olo_kit::omit_args_on_restart();
     let _version = profile::pin_engine();
+    let ask = choice::needed(&home)?;
     // Check the package while the kit sets up the first window. A blank
     // Start Page reads no engine files. A named profile acquires its
     // format marker under the engine worker's lease.
-    if let [start] = starts.as_mut_slice()
-        && let Open::New(urls, check) = &mut start.open
+    if !ask
+        && let [start] = starts.as_mut_slice()
+        && let Open::New { urls, check, .. } = &mut start.open
         && !urls.is_empty()
         && let Ok(root) = profile::engine_directory()
     {
         let prepare = !start.private && start.folder.id == Id::original();
-        *check = olo_browser_engine::Verification::begin(root, prepare.then(|| start.folder.root.join("Profile"))).ok();
+        let profile = preferences::chosen_backend().filter(|_| prepare).map(|backend| start.folder.engine_profile(backend));
+        *check = olo_browser_engine::Verification::begin(root, profile).ok();
     }
     olo_kit::run(APP, move |cx| {
-        launch::listen(home);
-        preferences::listen();
+        let launches = launch::listen(home);
         capture::watch_lock();
         olo_kit::on_upgrade(launch::collect);
         let mut application = Application {
+            choosing: None,
             videos: media::Scheduler::default(),
             watch: Arc::default(),
             profiles: BTreeMap::new(),
@@ -1104,8 +1155,13 @@ fn run() -> std::io::Result<()> {
             windows: BTreeMap::new(),
             managers: BTreeMap::new(),
         };
-        for start in starts {
-            application.start(start);
+        if ask {
+            application.choosing = Some(choice::Pending::open(starts, launches));
+        } else {
+            preferences::listen(launches);
+            for start in starts {
+                application.start(start);
+            }
         }
         olo_kit::message_handler(cx, move |message, _| application.message(message));
     });

@@ -53,6 +53,8 @@ pub enum AttachFor {
 pub struct PinSlot {
     pub of: PinOf,
     pub block: String,
+    /// Another agent can take this handle while the file panel is open.
+    pub agent_id: String,
 }
 
 /// A file attached: its name, its size when it was attached (or why it has none), and
@@ -113,7 +115,7 @@ impl Attached {
     /// Its size as the row says it.
     pub fn size_said(&self) -> String {
         match self.size {
-            Ok(size) => olo_armada_proto::files::size_said(size),
+            Ok(size) => olo_kit_base::files::format_size(size),
             Err(Unsized::Folder) => olo_kit::words::tr("a folder").to_owned(),
             Err(Unsized::NotAFile) => olo_kit::words::tr("not a file").to_owned(),
             Err(Unsized::Unreadable) => olo_kit::words::tr("can’t be read").to_owned(),
@@ -412,5 +414,54 @@ impl ArmadaApp {
                 cx.invalidate();
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn three_short_attachment_names_fit_at_fractional_scales() {
+        let language = crate::projects::test_host::alone_in_each(&["de"], "attachments::tests::three_short_attachment_names_fit_at_fractional_scales");
+        struct Files([Attached; 3]);
+        impl View for Files {
+            type Message = ();
+
+            fn body(&mut self, _: &mut Cx<Self>) -> Element {
+                let mut column = div().size_full().flex().flex_col().gap(px(m::TIGHT));
+                for left in 0..4 {
+                    let row = attached_row(&self.0, 636., &format!("files-{left}"), |_| |_, _| {});
+                    column = column.child(div().pl(px(left as f32)).child(row));
+                }
+                column.into_element()
+            }
+        }
+        let _lint = olo_kit::lint::Lint::new();
+        let names = ["readme.txt", "cover.png", "release.pdf"];
+        let sizes = [1, 1536, 4];
+        let dir = crate::test_dir::TestDir::new("attached-files");
+        let files = std::array::from_fn(|i| {
+            let name = names[i];
+            let path = dir.join(name);
+            std::fs::File::create(&path).unwrap().set_len(sizes[i]).unwrap();
+            Attached::file(path)
+        });
+        let window = open_window(WindowOptions::new("Attachments", 640., 196.), move |_| Files(files));
+        let amounts = sizes.map(|size| format!("({})", olo_kit_base::files::format_size(size)));
+        if language.as_deref() == Some("de") {
+            assert_eq!(amounts, ["(1 Byte)", "(1,5 KB)", "(4 Byte)"]);
+        }
+        let mut missing = Vec::new();
+        for scale in [1., 1.25, 1.5, 1.75, 2.] {
+            window.with(move |cx| cx.set_headless_scale(scale));
+            olo_kit::lint::until_drawn(&window, "attachment scale", move |_, cx| cx.scale_factor() == scale);
+            let lines = olo_kit::lint::drawn(&window, olo_kit::review::drawn_lines);
+            if names.into_iter().chain(amounts.iter().map(String::as_str)).any(|text| lines.iter().filter(|(line, ..)| line == text).count() != 4) {
+                missing.push((scale, lines));
+            }
+        }
+        window.close();
+        assert!(missing.is_empty(), "{missing:?}");
     }
 }

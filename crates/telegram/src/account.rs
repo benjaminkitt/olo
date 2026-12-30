@@ -135,12 +135,7 @@ pub fn signed_in() -> Result<Option<crate::model::Me>, String> {
 
 /// Forget the session and everything cached for it.
 pub fn forget_session() -> Result<(), String> {
-    delete(SESSION)?;
-    let d = dir();
-    if d.exists() {
-        std::fs::remove_dir_all(&d).map_err(|e| e.to_string())?;
-    }
-    Ok(())
+    Store::fresh().forget()
 }
 
 #[derive(Debug)]
@@ -159,6 +154,9 @@ impl std::error::Error for Poisoned {}
 /// now and then (`save`).
 pub struct Store {
     data: Mutex<SessionData>,
+    /// The cache folder this login opened. Hold it until the last
+    /// worker finishes, so its inode cannot be reused at the same path.
+    folder: Mutex<Option<std::fs::File>>,
     /// The secrets changed since they were saved.
     secret_dirty: AtomicBool,
     /// The cached part changed since it was saved.
@@ -169,11 +167,51 @@ pub struct Store {
 impl Store {
     /// A session with nothing in it (for signing in).
     pub fn fresh() -> Arc<Store> {
-        Arc::new(Store { data: Mutex::new(SessionData::default()), secret_dirty: AtomicBool::new(false), cache_dirty: AtomicBool::new(false), me: Mutex::new(None) })
+        Arc::new(Store { data: Mutex::new(SessionData::default()), folder: Mutex::new(None), secret_dirty: AtomicBool::new(false), cache_dirty: AtomicBool::new(false), me: Mutex::new(None) })
+    }
+
+    /// Serialize a cache read or publication with sign-out, including
+    /// sign-out in Preferences. Reopen for each lock. A cloned file
+    /// descriptor would share the lock with the saved folder handle.
+    pub(crate) fn hold_cache(&self) -> Result<std::fs::File, String> {
+        use std::os::unix::fs::MetadataExt;
+        use std::time::{Duration, Instant};
+        let same = |a: &std::fs::Metadata, b: &std::fs::Metadata| a.dev() == b.dev() && a.ino() == b.ino();
+        let folder = {
+            let mut pin = self.folder.lock().unwrap();
+            if pin.is_none() {
+                *pin = Some(std::fs::File::open(private_dir().map_err(|e| e.to_string())?).map_err(|e| e.to_string())?);
+            }
+            pin.as_ref().unwrap().metadata().map_err(|e| e.to_string())?
+        };
+        let file = std::fs::File::open(dir()).map_err(|e| e.to_string())?;
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            match file.try_lock() {
+                Ok(()) => break,
+                Err(std::fs::TryLockError::WouldBlock) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
+                Err(e) => return Err(e.to_string()),
+            }
+        }
+        if !same(&folder, &file.metadata().map_err(|e| e.to_string())?) || !same(&folder, &std::fs::metadata(dir()).map_err(|e| e.to_string())?) {
+            return Err("Telegram’s cache folder changed.".into());
+        }
+        Ok(file)
+    }
+
+    pub(crate) fn forget(&self) -> Result<(), String> {
+        let _held = self.hold_cache()?;
+        delete(SESSION)?;
+        std::fs::remove_dir_all(dir()).map_err(|e| e.to_string())
     }
 
     /// The kept session, if someone is signed in.
     pub fn load() -> Result<Option<Arc<Store>>, String> {
+        if !dir().try_exists().map_err(|e| e.to_string())? && lookup(SESSION)?.is_none() {
+            return Ok(None);
+        }
+        let session = Self::fresh();
+        let _held = session.hold_cache()?;
         let Some(bytes) = lookup(SESSION)? else { return Ok(None) };
         let secret: Secret = serde_json::from_slice(&bytes).map_err(|e| format!("the kept session couldn’t be read ({e})"))?;
         let cached: Cached = std::fs::read(dir().join("session.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
@@ -183,7 +221,9 @@ impl Store {
         }
         data.peer_infos = cached.peers.into_iter().map(|p| (p.id(), p)).collect::<HashMap<_, _>>();
         data.updates_state = cached.updates;
-        Ok(Some(Arc::new(Store { data: Mutex::new(data), secret_dirty: AtomicBool::new(false), cache_dirty: AtomicBool::new(false), me: Mutex::new(secret.me) })))
+        *session.data().map_err(|e| e.to_string())? = data;
+        *session.me.lock().unwrap() = secret.me;
+        Ok(Some(session))
     }
 
     fn data(&self) -> Result<MutexGuard<'_, SessionData>, Poisoned> {
@@ -203,23 +243,40 @@ impl Store {
         self.me.lock().unwrap().clone()
     }
 
-    /// Save what changed: the secrets to the keyring (`always`: even if
-    /// they didn't, as after signing in), the rest to disk.
+    /// Save changed secrets to the keyring and the rest to disk.
+    /// Signing in requests both writes, even on a clean session.
     pub fn save(&self, always: bool) -> Result<(), String> {
-        if always || self.secret_dirty.swap(false, Ordering::Relaxed) {
+        fn save_part(dirty: &AtomicBool, write: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+            // Claim this change before taking the snapshot. An edit during
+            // the write sets the flag again, even when this save succeeds.
+            if !dirty.swap(false, Ordering::Relaxed) {
+                return Ok(());
+            }
+            write().inspect_err(|_| dirty.store(true, Ordering::Relaxed))
+        }
+
+        if always {
+            // The first write can fail before we reach the second.
+            self.secret_dirty.store(true, Ordering::Relaxed);
+            self.cache_dirty.store(true, Ordering::Relaxed);
+        } else if !self.secret_dirty.load(Ordering::Relaxed) && !self.cache_dirty.load(Ordering::Relaxed) {
+            return Ok(());
+        }
+        let _held = self.hold_cache()?;
+        save_part(&self.secret_dirty, || {
             let data = self.data().map_err(|e| e.to_string())?;
             let secret = Secret { home_dc: data.home_dc, dc_options: data.dc_options.values().cloned().collect(), me: self.me() };
             drop(data);
-            store(olo_system::secrets::TELEGRAM_SESSION.label, SESSION, &serde_json::to_vec(&secret).unwrap_or_default())?;
-        }
-        if always || self.cache_dirty.swap(false, Ordering::Relaxed) {
+            let bytes = serde_json::to_vec(&secret).map_err(|e| e.to_string())?;
+            store(olo_system::secrets::TELEGRAM_SESSION.label, SESSION, &bytes)
+        })?;
+        save_part(&self.cache_dirty, || {
             let data = self.data().map_err(|e| e.to_string())?;
             let cached = Cached { peers: data.peer_infos.values().cloned().collect(), updates: data.updates_state.clone() };
             drop(data);
-            let d = private_dir().map_err(|e| e.to_string())?;
-            private_write(&d.join("session.json"), &serde_json::to_vec(&cached).unwrap_or_default()).map_err(|e| e.to_string())?;
-        }
-        Ok(())
+            let bytes = serde_json::to_vec(&cached).map_err(|e| e.to_string())?;
+            private_write(&dir().join("session.json"), &bytes).map_err(|e| e.to_string())
+        })
     }
 
     /// Whether the account itself is among the peers kept (grammers needs
@@ -318,17 +375,111 @@ impl Session for Store {
 }
 
 #[cfg(test)]
+#[path = "../../../tools/dev/test_child.rs"]
+mod test_child;
+#[cfg(test)]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+#[cfg(test)]
+#[path = "../../../tools/dev/test_invocation.rs"]
+mod test_invocation;
+
+/// Keep account tests on the file backend, even if the parent process
+/// has a session bus or its own Telegram settings.
+#[cfg(test)]
+pub(crate) fn in_private_account(run: impl FnOnce(PathBuf)) {
+    let thread = std::thread::current();
+    let name = thread.name().unwrap();
+    let invocation = test_invocation::Invocation { marker: "OLO_TG_PRIVATE_TEST", test: name, args: &["--exact", name, "--nocapture"] };
+    if invocation.is_child() {
+        let root = std::env::current_dir().unwrap();
+        assert!(root.file_name().unwrap().as_encoded_bytes().starts_with(b"olo-tg-account-"));
+        assert_eq!(secrets_dir(), Some(root.join("secrets")));
+        assert_eq!(dir(), root.join("cache"));
+        run(root.clone());
+        std::fs::write(root.join("finished"), []).unwrap();
+        return;
+    }
+    let scratch = test_dir::new("olo-tg-account-");
+    let dir = scratch.path();
+    let mut cmd = std::process::Command::new(std::env::current_exe().unwrap());
+    cmd.env_clear().current_dir(dir).env("HOME", dir).env("OLO_TELEGRAM_SECRETS", dir.join("secrets")).env("OLO_TELEGRAM_CACHE", dir.join("cache"));
+    cmd.env("OLO_TELEGRAM_DEMO", "1");
+    let mut child = invocation.prepare(&mut cmd).spawn().unwrap();
+    let status = test_child::wait(&mut child, std::time::Instant::now() + std::time::Duration::from_secs(30));
+    assert!(status.success() && dir.join("finished").is_file(), "{name} in the private folder: {status}");
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
+    fn periodic_save_retries_a_failed_session_write() {
+        in_private_account(|root| {
+            let store = Store::fresh();
+            store.set_me(crate::model::Me { id: 7, ..Default::default() });
+            let secrets = root.join("secrets");
+            std::fs::write(&secrets, b"not a directory").unwrap();
+            assert!(store.save(false).is_err());
+            std::fs::remove_file(secrets).unwrap();
+            store.save(false).unwrap();
+            assert_eq!(signed_in().unwrap().map(|me| me.id), Some(7));
+        });
+    }
+
+    #[test]
+    fn periodic_save_retries_the_update_position_without_rewriting_the_session() {
+        in_private_account(|root| {
+            let store = Store::fresh();
+            store.set_me(crate::model::Me { id: 7, ..Default::default() });
+            let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
+            rt.block_on(store.set_update_state(UpdateState::Primary { pts: 1, date: 42, seq: 1 })).unwrap();
+            let cache = root.join("cache/session.json");
+            std::fs::create_dir_all(&cache).unwrap();
+            assert!(store.save(false).is_err());
+            assert_eq!(signed_in().unwrap().unwrap().id, 7);
+            std::fs::remove_dir(cache).unwrap();
+            // The session write succeeded. Only the cache needs another try.
+            let session = root.join("secrets/session");
+            let saved = std::fs::File::open(&session).unwrap();
+            store.save(false).unwrap();
+            use std::os::unix::fs::MetadataExt;
+            assert_eq!(std::fs::metadata(session).unwrap().ino(), saved.metadata().unwrap().ino());
+            assert_eq!(Store::load().unwrap().unwrap().updates_date(), 42);
+        });
+    }
+
+    #[test]
+    fn periodic_save_retries_both_files_after_a_forced_save_fails_early() {
+        in_private_account(|root| {
+            let store = Store::fresh();
+            store.set_me(crate::model::Me { id: 7, ..Default::default() });
+            let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
+            rt.block_on(store.set_update_state(UpdateState::Primary { pts: 1, date: 42, seq: 1 })).unwrap();
+            store.save(false).unwrap();
+            let loaded = Store::load().unwrap().unwrap();
+            // Neither part has changed in memory. A forced save must
+            // restore both missing files even if the first attempt fails.
+            let session = root.join("secrets/session");
+            std::fs::remove_file(&session).unwrap();
+            std::fs::remove_file(root.join("cache/session.json")).unwrap();
+            std::fs::create_dir(&session).unwrap();
+            assert!(loaded.save(true).is_err());
+            std::fs::remove_dir(session).unwrap();
+            loaded.save(false).unwrap();
+            let restored = Store::load().unwrap().expect("the session was never retried");
+            assert_eq!(restored.me().unwrap().id, 7);
+            assert_eq!(restored.updates_date(), 42);
+        });
+    }
+
+    #[test]
     fn sessions_round_trip_through_files() {
-        let dir = std::env::temp_dir().join(format!("olo-tg-account-{}", std::process::id()));
-        // SAFETY: this test alone sets these, before any thread reads them.
-        unsafe {
-            std::env::set_var("OLO_TELEGRAM_SECRETS", dir.join("secrets"));
-            std::env::set_var("OLO_TELEGRAM_CACHE", dir.join("cache"));
-        }
+        in_private_account(session_files);
+    }
+
+    fn session_files(dir: PathBuf) {
         assert_eq!(api().unwrap(), None);
         save_api(&Api { id: 12345, hash: "abc".into() }).unwrap();
         assert_eq!(api().unwrap(), Some(Api { id: 12345, hash: "abc".into() }));
@@ -357,8 +508,24 @@ mod tests {
         rt.block_on(back.cache_peer(PeerInfo::User { id: 78, auth: None, bot: Some(false), is_self: Some(false) })).unwrap();
         assert!(back.knows_self());
         assert_eq!(rt.block_on(back.peer(PeerId::self_user())).unwrap().map(|p| p.id()), PeerId::user(77));
+        // A failed write is still pending when Preferences signs out.
+        let cache = dir.join("cache/session.json");
+        std::fs::remove_file(&cache).unwrap();
+        std::fs::create_dir(cache).unwrap();
+        assert!(back.save(false).is_err());
         forget_session().unwrap();
         assert!(Store::load().unwrap().is_none() && !dir.join("cache").exists());
-        std::fs::remove_dir_all(&dir).unwrap();
+
+        // The app's periodic save may still be queued when Preferences
+        // signs out. It must not put the old account back.
+        assert!(back.save(false).is_err());
+        assert!(!dir.join("cache").exists(), "a late save recreated the signed-out account's cache");
+        let other = Store::fresh();
+        other.set_me(crate::model::Me { id: 2, name: "Lee".into(), ..Default::default() });
+        other.save(true).unwrap();
+        assert!(back.save(false).is_err());
+        assert!(back.save(true).is_err());
+        assert_eq!(signed_in().unwrap().unwrap().name, "Lee");
+        assert!(!Store::load().unwrap().unwrap().knows_self(), "the old peers crossed into a new login");
     }
 }

@@ -68,7 +68,8 @@ impl DBus {
         // 2. The `Hello` response to arrive before the `NameAcquired` signal.
         let unique_name = peer.unique_name().clone();
         let (response, listener) = ResponseDispatchNotifier::new(unique_name.clone());
-        let ctxt = emitter.to_owned();
+        // (The bus's signals come from its own path, wherever it was called.)
+        let ctxt = SignalEmitter::new(emitter.connection(), Self::PATH)?.to_owned();
         spawn(async move {
             listener.await;
             let owner = UniqueName::from(unique_name);

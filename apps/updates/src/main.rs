@@ -429,7 +429,7 @@ impl OsUpdates {
         let (text, failed) = status_words(self.note.as_ref(), self.error.as_deref(), self.read(), self.section, || self.checked_words());
         let p = theme::palette();
         let mut s = StringView::new(text).cut(true);
-        s = if failed { s.color(style::c(p.failure)) } else { s.dim(true) };
+        s = if failed { s.color(style::failure_ink(&p, p.panel_background)) } else { s.dim(true) };
         div().flex().items_center().h(px(m::CONTROL_HEIGHT)).min_w_0().child(s).into_element()
     }
 
@@ -443,7 +443,7 @@ impl OsUpdates {
     /// Restart the computer (what waits for the next start is done then).
     pub fn restart(&mut self, cx: &mut Cx<Self>) {
         if !(dnf::real() && arch::real() && olo_system::env::at_the_computer()) {
-            self.say("This isn't the session at the computer, so the computer isn't restarted.", true);
+            self.say("This isn’t the session at the computer, so the computer isn’t restarted.", true);
             cx.invalidate();
             return;
         }

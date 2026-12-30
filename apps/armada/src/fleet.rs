@@ -747,7 +747,7 @@ impl ArmadaApp {
                     // (Each end its own sentence, in the person's language.)
                     let how = match ev.payload.get("status").and_then(|s| s.as_str()) {
                         Some("succeeded") => olo_kit::tr!("Job {} passed", name),
-                        Some("cancelled") => olo_kit::tr!("Job {} was cancelled", name),
+                        Some("cancelled") => olo_kit::tr!("Job {} was canceled", name),
                         _ => match ev.payload.get("exit_code").and_then(|c| c.as_i64()) {
                             Some(code) => olo_kit::tr!("Job {} failed (exit {})", name, code),
                             None => olo_kit::tr!("Job {} failed", name),
@@ -1083,30 +1083,24 @@ impl ArmadaApp {
         // own astern of it; siblings abreast, a lane each.
         let ships: Vec<&AgentView> = self.agents.iter().filter(|a| a.role.as_deref() != Some(TERMINAL_ROLE)).collect();
         let launches: Vec<&AgentView> = self.agents.iter().filter(|a| a.role.as_deref() == Some(TERMINAL_ROLE)).collect();
-        let is_root = |a: &AgentView| a.parent_handle.as_ref().is_none_or(|p| !ships.iter().any(|s| &s.handle == p));
-        let mut slots: Vec<(usize, f32, &AgentView)> = Vec::new();
+        let mut tree = crate::sidebar_filter::TreeLinks::new(&ships, |a| (&a.handle, a.parent_handle.as_ref()), |a, b| olo_kit_base::files::natural_cmp(&a.handle, &b.handle));
+        // The lead goes first. Other roots keep their natural order.
+        tree.roots.sort_by_key(|&i| ships[i].role.as_deref() != Some("lead"));
+        let mut slots = Vec::with_capacity(ships.len());
         let mut next_lane = 0.0f32;
-        fn place<'a>(agent: &'a AgentView, depth: usize, ships: &[&'a AgentView], next_lane: &mut f32, slots: &mut Vec<(usize, f32, &'a AgentView)>) -> f32 {
-            let mut children: Vec<&AgentView> = ships.iter().copied().filter(|s| s.parent_handle.as_deref() == Some(agent.handle.as_str()) && s.handle != agent.handle).collect();
-            // (In natural order, as the sidebar beside it: w2 before w10.)
-            children.sort_by(|a, b| olo_kit_base::files::natural_cmp(&a.handle, &b.handle));
-            // (No deeper than the tree could be: a loop of parents ends here.)
-            let lane = if children.is_empty() || depth > ships.len() {
-                let lane = *next_lane;
-                *next_lane += 1.0;
-                lane
-            } else {
-                let lanes: Vec<f32> = children.iter().map(|c| place(c, depth + 1, ships, next_lane, slots)).collect();
-                (lanes[0] + lanes[lanes.len() - 1]) / 2.0
+        let mut centres = vec![0.0f32; ships.len()];
+        for (i, depth) in tree.post_order() {
+            let children = &tree.children[i];
+            let lane = match (children.first(), children.last()) {
+                (Some(&first), Some(&last)) => (centres[first] + centres[last]) / 2.0,
+                _ => {
+                    let lane = next_lane;
+                    next_lane += 1.0;
+                    lane
+                }
             };
-            slots.push((depth, lane, agent));
-            lane
-        }
-        let mut roots: Vec<&AgentView> = ships.iter().copied().filter(|a| is_root(a)).collect();
-        // (The lead first, then by name in natural order: w2 before w10.)
-        roots.sort_by(|a, b| (a.role.as_deref() != Some("lead")).cmp(&(b.role.as_deref() != Some("lead"))).then_with(|| olo_kit_base::files::natural_cmp(&a.handle, &b.handle)));
-        for root in roots {
-            place(root, 0, &ships, &mut next_lane, &mut slots);
+            centres[i] = lane;
+            slots.push((depth, lane, ships[i]));
         }
         let gens = slots.iter().map(|(depth, _, _)| depth + 1).max().unwrap_or(0) as f32;
         let lanes = slots.iter().map(|(_, lane, _)| lane + 1.0).fold(0.0f32, f32::max);

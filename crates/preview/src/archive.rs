@@ -49,8 +49,14 @@ pub fn folder(path: &Path, cancel: &Arc<AtomicBool>) -> Result<Body, String> {
         }
     }
     sort(&mut items);
-    let note = format!("Folder, {total} item{}", if total == 1 { "" } else { "s" });
-    Ok(Body::Listing { items, note })
+    Ok(Body::Listing { items, note: folder_note(total) })
+}
+
+/// The footer counts every visible item, including those past the
+/// preview limit, in a local folder or on a host.
+pub fn folder_note(total: usize) -> String {
+    let count = olo_kit_base::words::grouped_count(total as u64, "1 item", "{n} items");
+    format!("{}, {count}", fs::Kind::Folder.display_name())
 }
 
 fn sort(items: &mut [Item]) {

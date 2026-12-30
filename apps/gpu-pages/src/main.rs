@@ -433,9 +433,13 @@ fn entry(places: &Places) -> std::path::PathBuf {
 }
 
 #[cfg(test)]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
+#[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::{Path, PathBuf};
+    use std::path::Path;
 
     /// The first build the module was checked on (`QUALIFIED`'s).
     const K: &str = "7.3.4-300.fc45.x86_64";
@@ -446,15 +450,14 @@ mod tests {
 
     /// A computer in a folder, removed when the test is over: one
     /// device on xe, and the kernel build the module was checked on.
-    struct Tree(Places);
+    struct Tree(Places, tempfile::TempDir);
 
     impl Tree {
         fn new(name: &str) -> Tree {
-            let root = PathBuf::from(format!("/var/tmp/olo-gpu-pages-test-{}-{name}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&root);
-            let tree = Tree(Places { root });
-            std::fs::create_dir_all(tree.0.root.join("dev")).unwrap();
-            std::fs::create_dir_all(tree.0.root.join("sys/kernel/livepatch")).unwrap();
+            let scratch = test_dir::new(&format!("olo-gpu-pages-{name}-"));
+            let tree = Tree(Places { root: scratch.path().to_owned() }, scratch);
+            std::fs::create_dir_all(tree.1.path().join("dev")).unwrap();
+            std::fs::create_dir_all(tree.1.path().join("sys/kernel/livepatch")).unwrap();
             tree.put("proc/sys/kernel/random/uuid", b"fixture-owner");
             tree.put("sys/bus/pci/drivers/xe/0000:00:02.0/boot_vga", b"1\n");
             tree.put("sys/bus/pci/drivers/xe/bind", b"");
@@ -476,12 +479,6 @@ mod tests {
             std::fs::create_dir_all(&dir).unwrap();
             std::fs::write(dir.join("Makefile"), "").unwrap();
             std::fs::write(self.0.kernels().join(release).join("vmlinuz"), "").unwrap();
-        }
-    }
-
-    impl Drop for Tree {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0.root);
         }
     }
 

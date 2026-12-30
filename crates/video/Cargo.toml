@@ -13,6 +13,8 @@ sound = ["dep:olo-system"]
 [dependencies]
 olo-system = { workspace = true, optional = true }
 openh264 = "0.9"
+# Set the encoder's diagnostic level before OpenH264 initializes it.
+openh264-sys2 = { version = "0.9", default-features = false }
 # Full-range BT.709 for RDP's H.264 (MS-RDPEGFX 3.3.8.3.1), which
 # OpenH264's own conversion (limited BT.601) can't make; SIMD.
 yuv = "0.8.23"

@@ -93,15 +93,15 @@ DAEMON & IDENTITY:
 
 PROJECTS (every agent and terminal is in one; `oa` calls a project a tree, and TREE is its id):
   oa project list                                The host's projects: name, id, agents running, lead,
-                                                 accent colour (where one has one), folder.
+                                                 accent color (where one has one), folder.
                                                  To an agent its own; to a lead every one, with the lead
                                                  it may write to (oa tell TREE/LEAD), never another's folder
-  oa project create NAME --folder DIR [--make-folder] [--accent COLOUR]
+  oa project create NAME --folder DIR [--make-folder] [--accent COLOR]
                                                  Make a project (a person's alone): its id is made from
                                                  its name; --make-folder makes a folder that isn't there
   oa project rename TREE NAME                    Rename a project
   oa project folder TREE DIR [--make-folder]     Give a project another folder (what runs stays where it is)
-  oa project accent TREE COLOUR|none             Set or clear a project's accent colour (teal, purple, pink or none)
+  oa project accent TREE COLOR|none             Set or clear a project's accent color (teal, purple, pink or none)
 
 PERSISTENT AGENT TREE (a project by its manifest):
   The project's named lead can rename it, change its folder and apply its
@@ -251,6 +251,7 @@ INBOX, MESSAGING & APPROVALS:
                                                  it, and may answer one message more than once
   oa thread ID                                   A message with everything linked to it, in order
   oa inbox TREE HANDLE [--pinned]                List agent durable inbox (--pinned: its reminders)
+  oa inbox TREE HANDLE --id ITEM_ID              Show the sender, delivery status and full message
   oa inbox unpin TREE HANDLE ITEM_ID             Remove a reminder (as oa reminder rm)
   oa reminder list TREE HANDLE                   An agent's reminders: given to it again, under the
                                                  line of who set each, each time it compacts
@@ -321,7 +322,7 @@ SLOTS, LOCKS AND JOBS (the skill says when to use which, with a worked line for 
                                                  where it failed and its log's last 4 KB say a model
                                                  provider had no room (503, overloaded)
   oa job wait JOB_ID... [--timeout S]            Exits with the job's code: 124 still running when the
-                                                 time is up, 125 cancelled, 1 couldn't start
+                                                 time is up, 125 canceled, 1 couldn't start
   oa job show JOB_ID | oa job cancel JOB_ID
   oa job rerun JOB_ID                            A person's: the job run again as it was asked (an
                                                  agent's in its sandbox, still its), once it has
@@ -482,16 +483,18 @@ FILES BOTH WAYS (send a file to the person; a file the person pasted):
         A file the person pasted or dropped into your terminal is in your own folder, read-only,
         its path typed at your prompt (…/agents/ID/files/NAME): read it there, copy it to change it;
         it goes once older than the tree's retention_days, so copy what you need longer than that
-  oa file pasted TREE HANDLE [--rm NAME… | --all]
-                                                 A person's: what was pasted into an agent (name,
-        size, when), and removing it (the folder holds 4 GB)
+  oa file pasted TREE HANDLE [--rm [--] NAME… | --all]
+        List or remove files pasted into an agent’s folder (people only, 4 GB).
+        For names that start with --, put -- after --rm, as in --rm -- --draft
 
 REMOTE TOKEN MANAGER & AGENT SCREENS:
   oa pool status                                 Show accounts, quota and usage (people only)
   oa pool enable ID | oa pool disable ID | oa pool rm ID
   oa screen list [--tree TREE] | oa screen start NAME [--width W] [--height H] [--assign HANDLE] [-- CMD...]
         a real Olo screen on this host (Agent Screens, set up from the app); started by an
-        agent it is that agent's. Drive it with olo-screen (look, tree, click, type, run: olo-screen --help).
+        agent it is that agent's. See olo-screen --help for look, tree, click, type and run.
+        If setup came after this agent started, olo-screen may be missing from PATH.
+        Its usual location is ~/.local/share/olo/desktop/bin/olo-screen.
         The list shows screens you may act on. A person can limit it to one project with --tree.
 {SCREEN_STOP}
   oa screen assign NAME [HANDLE]
@@ -616,6 +619,12 @@ fn verb_help(args: &[String]) -> Option<String> {
     (!usage.is_empty()).then(|| format!("Usage\n{usage}"))
 }
 
+/// The RPC commands take text. Report the position of an invalid
+/// argument without printing a message or credential it might hold.
+pub fn text_arguments(args: impl Iterator<Item = std::ffi::OsString>) -> Option<Vec<String>> {
+    args.enumerate().map(|(i, word)| word.into_string().map_err(|_| eprintln!("error: argument {} must be UTF-8", i + 1)).ok()).collect()
+}
+
 pub fn run_from_args(args: Vec<String>) -> i32 {
     if let [verb, socket, revision] = args.as_slice()
         && verb == "mcp-pipe"
@@ -727,8 +736,10 @@ pub fn run_from_args(args: Vec<String>) -> i32 {
         let rest: Vec<String> = args[2..].iter().filter(|a| *a != "--json").cloned().collect();
         return crate::pin_file_cmd::run(&rest, json);
     }
-    // An MCP server can take its own --json after the separator.
-    let options = if args[0] == "mcp" { before_flags(&args).0.len() } else { args.len() };
+    // After the separator, --json can be a pasted filename or an MCP server's option.
+    let mut command = args.iter().map(String::as_str).filter(|arg| *arg != "--json");
+    let pasted = command.next() == Some("file") && command.next() == Some("pasted");
+    let options = if args[0] == "mcp" || pasted { before_flags(&args).0.len() } else { args.len() };
     let json_out = args[..options].iter().any(|a| a == "--json");
     let clean: Vec<String> = args.into_iter().enumerate().filter_map(|(i, a)| (i >= options || a != "--json").then_some(a)).collect();
     if clean.is_empty() {
@@ -804,7 +815,7 @@ pub fn run_from_args(args: Vec<String>) -> i32 {
 
     // (`--allow-sudo` of `oa agent add`, `lead launch` and `assist`, before ARMADA-HOST-15
     // (2026-12-08): taken, and said to do nothing.)
-    if clean[0] != "daemon" && clean.iter().any(|w| w == "--allow-sudo") {
+    if clean[0] != "daemon" && !pasted && clean.iter().any(|w| w == "--allow-sudo") {
         eprintln!("note: --allow-sudo does nothing now: an agent may use sudo as the host account may");
     }
     let guarded_fill = clean[0] == "screen" && matches!(clean.get(1).map(String::as_str), Some("fill" | "paste-secret"));
@@ -845,7 +856,7 @@ pub fn run_from_args(args: Vec<String>) -> i32 {
     // and the daemon refuses them in its words. A press's files, the same, put for the
     // pin's owner by the block each is for: `pin_cmd::put_for_press`.)
     let (req, put, put_in) = match req {
-        Request::Send { selector, text, envelope, pin, place, about, files, reply_to } if !files.is_empty() => {
+        Request::Send { mut selector, text, envelope, pin, place, about, files, reply_to } if !files.is_empty() => {
             let as_agent = std::env::var(ENV_AGENT).is_ok_and(|a| !a.is_empty());
             let handle = selector.handles.first().cloned().unwrap_or_default();
             let (names, put_in) = if as_agent {
@@ -863,13 +874,14 @@ pub fn run_from_args(args: Vec<String>) -> i32 {
                     }
                 }
             };
+            selector.agent_id.clone_from(&put_in);
             let put = if as_agent { Vec::new() } else { names.clone() };
             ((Request::Send { selector, text, envelope, pin, place, about, files: names, reply_to }), put, put_in)
         }
-        Request::PinAction { tree_id, name, action, values, attached: Some(asked), grid, ticked } => match crate::pin_cmd::put_for_press(&sock, caller.user.as_ref(), &tree_id, &name, asked) {
-            Ok((put, put_in)) => {
+        Request::PinAction { tree_id, name, action, values, attached: Some(asked), grid, ticked, .. } => match crate::pin_cmd::put_for_press(&sock, caller.user.as_ref(), &tree_id, &name, asked) {
+            Ok((put, put_in, created_at)) => {
                 let names = put.files.values().flatten().cloned().collect();
-                (Request::PinAction { tree_id, name, action, values, attached: Some(put), grid, ticked }, names, put_in)
+                (Request::PinAction { tree_id, name, owner_id: put_in.clone(), expected_created_at: Some(created_at), action, values, attached: Some(put), grid, ticked }, names, put_in)
             }
             Err(e) => {
                 eprintln!("error: {e}");
@@ -1041,7 +1053,7 @@ fn project_lines(data: Option<ResponseData>) -> Vec<String> {
     };
     if let Some(t) = made.as_ref().and_then(|id| trees.iter().find(|t| &t.tree_id == id)) {
         return vec![match &t.accent {
-            Some(colour) => format!("project “{}”: its id, for oa, is {}; its folder {}; its accent colour {colour}", t.name, t.tree_id, t.root_cwd),
+            Some(colour) => format!("project “{}”: its id, for oa, is {}; its folder {}; its accent color {colour}", t.name, t.tree_id, t.root_cwd),
             None => format!("project “{}”: its id, for oa, is {}; its folder {}", t.name, t.tree_id, t.root_cwd),
         }];
     }
@@ -1313,7 +1325,7 @@ fn send_with_files(sock: &Path, env: &RpcEnvelope, put: Vec<String>, put_in: Opt
                 return Ok(olo_armada_proto::RpcReply::err(env.id, "host_too_old", olo_armada_proto::ports::UPDATE));
             }
         } else if asks_accent && !host.project_accents {
-            return Ok(olo_armada_proto::RpcReply::err(env.id, "host_too_old", "This host’s Armada is older than accent colours. Update Olo Agent Armada on the host and try again."));
+            return Ok(olo_armada_proto::RpcReply::err(env.id, "host_too_old", "This host’s Armada is older than accent colors. Update Olo Agent Armada on the host and try again."));
         }
         if needs_update && host.wire < olo_armada_proto::ASTRA_EFFORTS_WIRE {
             return Ok(olo_armada_proto::RpcReply::err(
@@ -1984,9 +1996,10 @@ pub(crate) fn parse_request(args: &[String]) -> Result<Request, String> {
         Some("temp") => match a(1) {
             None => Ok(Request::TempUsage),
             Some("clean") => {
-                let given = options_of(&args[2..], &["--days"], &[])?;
+                let given = options_of(&args[2..], &["--days"], &["--if-unset"])?;
                 let days = given.get("--days").ok_or("usage: oa temp clean --days N (0 keeps everything)")?;
-                Ok(Request::TempClean { days: days.parse().map_err(|_| format!("--days needs a whole number of days, not `{days}`"))? })
+                let days = days.parse().map_err(|_| format!("--days needs a whole number of days, not `{days}`"))?;
+                Ok(if given.contains_key("--if-unset") { Request::TempCleanIfUnset { days } } else { Request::TempClean { days } })
             }
             _ => Err("usage: oa temp, or oa temp clean --days N".into()),
         },
@@ -2009,7 +2022,7 @@ pub(crate) fn parse_request(args: &[String]) -> Result<Request, String> {
             _ => Err("usage: oa daemon start|status|hold|unhold|scrollback|setup-host".into()),
         },
         Some("project") => {
-            const USAGE: &str = "usage: oa project list | create NAME --folder DIR [--make-folder] [--accent COLOUR] | rename TREE NAME | folder TREE DIR [--make-folder] | accent TREE COLOUR|none";
+            const USAGE: &str = "usage: oa project list | create NAME --folder DIR [--make-folder] [--accent COLOR] | rename TREE NAME | folder TREE DIR [--make-folder] | accent TREE COLOR|none";
             let named = |i: usize| a(i).filter(|w| !w.starts_with("--")).map(str::to_owned).ok_or(USAGE);
             // (The words after a command's own, read in order: each option of `takes` once,
             // with its value where it takes one. Anything else is refused here, before
@@ -2031,9 +2044,9 @@ pub(crate) fn parse_request(args: &[String]) -> Result<Request, String> {
                 }
                 let accent = match accents.as_slice() {
                     [] => None,
-                    _ if accents.contains(&None) => return Err("--accent takes a colour: teal, purple, pink or none".to_owned()),
+                    _ if accents.contains(&None) => return Err("--accent takes a color: teal, purple, pink or none".to_owned()),
                     [Some(one)] => Some((*one).to_owned()),
-                    many => return Err(format!("--accent was given more than once ({}). Give one colour.", many.iter().flatten().map(|g| format!("`{g}`")).collect::<Vec<_>>().join(" and "))),
+                    many => return Err(format!("--accent was given more than once ({}). Give one color.", many.iter().flatten().map(|g| format!("`{g}`")).collect::<Vec<_>>().join(" and "))),
                 };
                 Ok((folder, make_folder, accent))
             };
@@ -2177,11 +2190,11 @@ pub(crate) fn parse_request(args: &[String]) -> Result<Request, String> {
         }
         Some("status-note") => Ok(Request::AgentSetStatusNote { tree_id: a(1).ok_or("missing TREE")?.into(), handle: a(2).ok_or("missing HANDLE")?.into(), note: a(3).map(str::to_owned) }),
         Some("session") if a(1) == Some("use") => {
-            let fresh = args.iter().any(|x| x == "--fresh");
-            let chosen = a(4).filter(|w| !w.starts_with("--")).map(str::to_owned);
-            if fresh == chosen.is_some() {
-                return Err("give the conversation's ID, or --fresh for none: one of them".into());
-            }
+            let chosen = match args.get(4..) {
+                Some([id]) if id == "--fresh" => None,
+                Some([id]) if !id.is_empty() && !id.starts_with("--") => Some(id.clone()),
+                _ => return Err("give one conversation ID or --fresh".into()),
+            };
             Ok(Request::SessionUse { tree_id: a(2).ok_or("missing TREE")?.into(), handle: a(3).ok_or("missing HANDLE")?.into(), conversation_id: chosen, conversation_cli: None })
         }
         Some("session") if a(1) == Some("list") => Ok(Request::SessionList { tree_id: a(2).ok_or("missing TREE")?.into(), handle: a(3).ok_or("missing HANDLE")?.into() }),
@@ -2456,17 +2469,16 @@ pub(crate) fn parse_request(args: &[String]) -> Result<Request, String> {
                 Some("rm") if args.len() > 3 => Ok(Request::DeliveryRemove { tree_id, item_ids: args[3..].to_vec() }),
                 Some("pasted") => {
                     let handle = a(3).filter(|h| !h.starts_with("--")).map(str::to_owned).ok_or("missing HANDLE")?;
-                    let all = args.iter().any(|x| x == "--all");
-                    let names: Vec<String> = args.iter().skip_while(|x| *x != "--rm").skip(1).take_while(|x| !x.starts_with("--")).cloned().collect();
-                    let rm = args.iter().any(|x| x == "--rm");
-                    match (rm, all) {
-                        (false, false) => Ok(Request::PastedList { tree_id, handle }),
-                        (true, false) if !names.is_empty() => Ok(Request::PastedRemove { tree_id, handle, agent_id: None, names, all: false }),
-                        (false, true) => Ok(Request::PastedRemove { tree_id, handle, agent_id: None, names: Vec::new(), all: true }),
-                        _ => Err("usage: oa file pasted TREE HANDLE [--rm NAME… | --all]".into()),
-                    }
+                    let (names, all) = match &args[4..] {
+                        [] => return Ok(Request::PastedList { tree_id, handle }),
+                        [all] if all == "--all" => (Vec::new(), true),
+                        [rm, sep, names @ ..] if rm == "--rm" && sep == "--" && !names.is_empty() => (names.to_vec(), false),
+                        [rm, names @ ..] if rm == "--rm" && !names.is_empty() && names.iter().all(|name| !name.starts_with("--")) => (names.to_vec(), false),
+                        _ => return Err("usage: oa file pasted TREE HANDLE [--rm [--] NAME… | --all]".into()),
+                    };
+                    Ok(Request::PastedRemove { tree_id, handle, agent_id: None, names, all })
                 }
-                _ => Err("usage: oa file send PATH… [--note TEXT] | oa file list TREE | oa file rm TREE ITEM… | oa file pasted TREE HANDLE [--rm NAME… | --all]".into()),
+                _ => Err("usage: oa file send PATH… [--note TEXT] | oa file list TREE | oa file rm TREE ITEM… | oa file pasted TREE HANDLE [--rm [--] NAME… | --all]".into()),
             }
         }
         Some("activity") => {
@@ -2659,6 +2671,8 @@ pub(crate) fn parse_request(args: &[String]) -> Result<Request, String> {
                 Some("press") => Ok(Request::PinAction {
                     tree_id: tree_id()?,
                     name: name()?,
+                    owner_id: None,
+                    expected_created_at: None,
                     action: a(4).filter(|a| !a.starts_with("--")).ok_or("missing ACTION (what the button says it does)")?.to_owned(),
                     values: json("fields", flag_val(args, "--fields"))?.unwrap_or_default(),
                     // (Local paths by block, "" where none is named: put in the owner's folder
@@ -2701,6 +2715,8 @@ pub(crate) fn parse_request(args: &[String]) -> Result<Request, String> {
                 Some("attention") => Ok(Request::PinAttention {
                     tree_id: tree_id()?,
                     name: name()?,
+                    expected_created_at: None,
+                    expected_ask_id: None,
                     why: match a(4).ok_or("missing WHY (why the person should look now, in a line), or off")? {
                         "off" => None,
                         why => Some(why.to_owned()),
@@ -4060,7 +4076,7 @@ fn vault_options(verb: &str, flags: &[String]) -> Result<VaultOptions, String> {
                 options.key_use = Some(match value()?.as_str() {
                     "inactive" => VaultKeyUse::Inactive,
                     "ssh" => VaultKeyUse::Ssh,
-                    name => VaultKeyUse::Signing(release_role(name)?),
+                    name => VaultKeyUse::Signing(release_role(name).map_err(|_| "For --use, choose inactive, ssh, crx, ed25519 or ml-dsa-87.")?),
                 });
             }
             "--private" if verb != "edit" => options.sharing = Some(VaultSharing::Off),
@@ -4236,7 +4252,6 @@ fn parse_on_off(raw: &str) -> Option<bool> {
 }
 
 fn run_interactive_provider_login(cli: CliKind) -> i32 {
-    use std::io::{self, Write};
     let sock = match crate::server::client_socket_path() {
         Ok(sock) => sock,
         Err(why) => {
@@ -4251,147 +4266,201 @@ fn run_interactive_provider_login(cli: CliKind) -> i32 {
         pid: Some(std::process::id()),
         ..Default::default()
     };
-    let rpc = |id: u64, request: Request| unix_rpc(&sock, &RpcEnvelope { id, caller: caller.clone(), request });
-
-    let sess = match rpc(1, Request::ProviderLoginStart { cli }) {
-        Ok(r) if r.ok => match r.data {
-            Some(ResponseData::AgyLoginSession(s)) => s,
-            _ => {
-                eprintln!("error: unexpected response from olo-armadad");
-                return 1;
-            }
-        },
-        Ok(r) => {
-            eprintln!("error: {}", r.error.unwrap_or_else(|| "failed to start sign-in".into()));
-            return 1;
-        }
+    let _interrupt = match LoginInterrupt::install() {
+        Ok(guard) => guard,
         Err(e) => {
-            eprintln!("error: {e}");
+            eprintln!("error: cannot handle Ctrl-C during sign-in: {e}");
             return 1;
         }
     };
-
-    let mut seq = 1u64;
-    // (On until the daemon has the link, and for Codex its device code too, or the sign-in
-    // has ended.)
-    let starting = |s: &AgyLoginSession| s.error.is_none() && (s.state == AgyLoginState::Starting || (cli == CliKind::Codex && s.state == AgyLoginState::AwaitingCode && s.device_code.is_none()));
-    let sess = match follow_login(&rpc, &mut seq, sess, starting, LOGIN_ASK_EVERY) {
-        Ok(sess) => sess,
-        Err(e) => {
-            eprintln!("error: {e}");
-            return 1;
-        }
-    };
-    // (A sign-in that has already ended, or has an error, asks nothing more of the person.)
-    if matches!(sess.state, AgyLoginState::Completed | AgyLoginState::Failed | AgyLoginState::Cancelled) || sess.error.is_some() {
-        return signed_in(cli, sess);
-    }
-
-    let Some(ref url) = sess.auth_url else {
-        eprintln!("error: {}", sess.error.unwrap_or_else(|| "did not receive OAuth URL".into()));
-        return 1;
-    };
-
-    println!("\nOpen this URL in your browser to sign in to {}:\n\n  {url}\n", cli.as_str());
-    if let Some(ref dc) = sess.device_code {
-        println!("Enter this one-time code in your browser:  {dc}\nWaiting for approval…");
-        let approving = |s: &AgyLoginSession| !matches!(s.state, AgyLoginState::Completed | AgyLoginState::Failed | AgyLoginState::Cancelled) && s.error.is_none();
-        return match follow_login(&rpc, &mut seq, sess, approving, Duration::from_secs(1)) {
-            Ok(s) => signed_in(cli, s),
-            Err(e) => {
-                eprintln!("error: {e}");
-                1
-            }
-        };
-    }
-
-    print!("Paste the authorization code and press Enter (empty to cancel): ");
-    let _ = io::stdout().flush();
-    let mut code = String::new();
-    seq += 1;
-    if io::stdin().read_line(&mut code).is_err() || code.trim().is_empty() {
-        // (The provider can finish while the prompt waits, so the cancel's answer says how the
-        // sign-in ended. Only a cancelled one left the account as it was.)
-        return match rpc(seq, Request::AgyLoginCancel { login_id: sess.login_id }) {
-            Ok(r) if r.ok => match r.data {
-                Some(ResponseData::AgyLoginSession(s)) if s.state == AgyLoginState::Cancelled => {
-                    println!("Cancelled. Existing account unchanged.");
-                    1
-                }
-                Some(ResponseData::AgyLoginSession(s)) => signed_in(cli, s),
-                _ => {
-                    eprintln!("error: unexpected response from olo-armadad");
-                    1
-                }
-            },
-            Ok(r) => {
-                eprintln!("error: {}", r.error.unwrap_or_else(|| "unexpected response from olo-armadad".into()));
-                1
-            }
-            Err(e) => {
-                eprintln!("error: {e}");
-                1
-            }
-        };
-    }
-
-    match rpc(seq, Request::AgyLoginSubmitCode { login_id: sess.login_id.clone(), code: code.trim().to_owned() }) {
-        Ok(r) if r.ok => {
-            if let Some(ResponseData::AgyLoginSession(s)) = r.data {
-                // (Exchanging: on until the daemon has installed the sign-in or it has ended.)
-                return match follow_login(&rpc, &mut seq, s, |s| s.state == AgyLoginState::Exchanging && s.error.is_none(), LOGIN_ASK_EVERY) {
-                    Ok(s) => signed_in(cli, s),
-                    Err(e) => {
-                        eprintln!("error: {e}");
-                        1
-                    }
-                };
-            }
-            1
-        }
-        Ok(r) => {
-            eprintln!("error: {}", r.error.unwrap_or_else(|| "code submission failed".into()));
-            1
-        }
-        Err(e) => {
-            eprintln!("error: {e}");
-            1
-        }
-    }
-}
-
-/// How often `oa agy login` and `oa provider login` ask the daemon how a sign-in stands
-/// while they wait.
-const LOGIN_ASK_EVERY: Duration = Duration::from_millis(500);
-
-/// Asks the daemon how sign-in `sess` stands every `every` while `keep_on` holds, and gives
-/// its last answer. It keeps no count of its own: the daemon ends a sign-in it has waited on
-/// for ten minutes.
-fn follow_login(
-    rpc: &impl Fn(u64, Request) -> Result<RpcReply, String>,
-    seq: &mut u64,
-    mut sess: AgyLoginSession,
-    keep_on: impl Fn(&AgyLoginSession) -> bool,
-    every: Duration,
-) -> Result<AgyLoginSession, String> {
-    while keep_on(&sess) {
-        std::thread::sleep(every);
-        *seq += 1;
-        let reply = rpc(*seq, Request::AgyLoginPoll { login_id: sess.login_id.clone() })?;
+    let mut id = 0;
+    let mut ask = |request| {
+        id += 1;
+        let reply = unix_rpc(&sock, &RpcEnvelope { id, caller: caller.clone(), request })?;
         match reply.data {
-            Some(ResponseData::AgyLoginSession(next)) if reply.ok => sess = next,
-            _ => return Err(reply.error.unwrap_or_else(|| "unexpected response from olo-armadad".into())),
+            Some(ResponseData::AgyLoginSession(s)) if reply.ok => Ok(s),
+            _ => Err(reply.error.unwrap_or_else(|| "unexpected response from olo-armadad".into())),
         }
+    };
+    let session = match ask(Request::ProviderLoginStart { cli }) {
+        Ok(session) => session,
+        Err(e) => {
+            eprintln!("error: {e}");
+            return 1;
+        }
+    };
+
+    let login_id = session.login_id.clone();
+    let reason = match follow_login(cli, session, &mut ask) {
+        Ok(Some(done)) => return signed_in(done),
+        Ok(None) => None,
+        Err(why) => Some(why),
+    };
+    // A local refusal or Ctrl-C must not leave a sign-in running on the host.
+    // The browser might already have finished, so ask how it ended.
+    match ask(Request::AgyLoginCancel { login_id: login_id.clone() }) {
+        Ok(s) if s.login_id == login_id && matches!(s.state, AgyLoginState::Completed | AgyLoginState::Failed) => return signed_in(s),
+        Ok(s) if s.login_id == login_id && s.state == AgyLoginState::Cancelled => {
+            println!("Canceled. Existing account unchanged.");
+        }
+        Ok(_) => eprintln!("error: the host didn’t confirm cancellation. Check the account in Providers."),
+        Err(e) => eprintln!("error: {e}"),
     }
-    Ok(sess)
+    if let Some(why) = reason {
+        eprintln!("error: {why}");
+    }
+    1
 }
 
-/// What `oa agy login` and `oa provider login` say of a sign-in that has ended, and their
-/// exit code.
-fn signed_in(cli: CliKind, s: AgyLoginSession) -> i32 {
+// Only the interactive login command installs this handler. The signal sets a
+// flag, leaving the RPC and all output to the ordinary command thread.
+static LOGIN_INTERRUPTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+struct LoginInterrupt(libc::sigaction);
+
+impl LoginInterrupt {
+    fn install() -> std::io::Result<Self> {
+        extern "C" fn interrupt(_: libc::c_int) {
+            LOGIN_INTERRUPTED.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        LOGIN_INTERRUPTED.store(false, std::sync::atomic::Ordering::Relaxed);
+        // SAFETY: both structures live through sigaction, and the handler only
+        // stores one lock-free flag. Restart I/O so an in-flight Start returns its ID.
+        unsafe {
+            let mut action: libc::sigaction = std::mem::zeroed();
+            action.sa_sigaction = interrupt as *const () as libc::sighandler_t;
+            action.sa_flags = libc::SA_RESTART;
+            libc::sigemptyset(&mut action.sa_mask);
+            let mut previous = std::mem::zeroed();
+            if libc::sigaction(libc::SIGINT, &action, &mut previous) == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(Self(previous))
+        }
+    }
+
+    fn requested() -> bool {
+        LOGIN_INTERRUPTED.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
+impl Drop for LoginInterrupt {
+    fn drop(&mut self) {
+        // SAFETY: restore the disposition sigaction supplied to install.
+        unsafe {
+            libc::sigaction(libc::SIGINT, &self.0, std::ptr::null_mut());
+        }
+    }
+}
+
+/// Follow one sign-in until the host ends it. None means the person wants
+/// to cancel. Both cancellation and errors go through the host before exit.
+fn follow_login(cli: CliKind, mut session: AgyLoginSession, ask: &mut impl FnMut(Request) -> Result<AgyLoginSession, String>) -> Result<Option<AgyLoginSession>, String> {
+    use std::io::{self, Write};
+    let mut shown = false;
+    let mut submitted = false;
+    let mut input = zeroize::Zeroizing::new(Vec::new());
+    loop {
+        if matches!(session.state, AgyLoginState::Completed | AgyLoginState::Failed | AgyLoginState::Cancelled) {
+            return Ok(Some(session));
+        }
+        if LoginInterrupt::requested() {
+            return Ok(None);
+        }
+        if let Some(why) = session.error.take() {
+            return Err(why);
+        }
+
+        let login_id = session.login_id.clone();
+        let awaiting = session.state == AgyLoginState::AwaitingCode && (cli != CliKind::Codex || session.device_code.is_some());
+        let mut request = Request::AgyLoginPoll { login_id: login_id.clone() };
+        if awaiting {
+            if submitted {
+                return Err("The provider didn’t accept that code. Start a new sign-in.".into());
+            }
+            if !shown {
+                let url = session.auth_url.as_deref().ok_or("the host didn’t send a sign-in link")?;
+                println!("\nOpen this URL in your browser to sign in to {}:\n\n  {url}\n", cli.as_str());
+                if let Some(dc) = &session.device_code {
+                    println!("Enter this one-time code in your browser:  {dc}\nWaiting for approval…");
+                } else {
+                    print!("Paste the authorization code and press Enter (empty to cancel): ");
+                    io::stdout().flush().map_err(|e| e.to_string())?;
+                }
+                shown = true;
+            }
+        }
+        if awaiting && session.device_code.is_none() {
+            if let Some(code) = read_login_code(&mut input)? {
+                if code.is_empty() {
+                    return Ok(None);
+                }
+                request = Request::AgyLoginSubmitCode { login_id, code };
+                submitted = true;
+            }
+        } else {
+            std::thread::sleep(if awaiting { Duration::from_secs(1) } else { Duration::from_millis(500) });
+        }
+        if LoginInterrupt::requested() {
+            return Ok(None);
+        }
+        let next = ask(request)?;
+        if next.login_id != session.login_id {
+            return Err("the host answered for a different sign-in".into());
+        }
+        session = next;
+    }
+}
+
+/// A partial code can wait for the next poll. Even while the prompt is
+/// open the browser can complete sign-in without a code.
+fn read_login_code(input: &mut Vec<u8>) -> Result<Option<String>, String> {
+    use std::io;
+    let mut stdin = libc::pollfd { fd: libc::STDIN_FILENO, events: libc::POLLIN, revents: 0 };
+    // SAFETY: poll receives a single writable descriptor entry.
+    let ready = unsafe { libc::poll(&mut stdin, 1, 1000) };
+    if ready == 0 || LoginInterrupt::requested() {
+        return Ok(None);
+    }
+    if ready < 0 {
+        return Err(io::Error::last_os_error().to_string());
+    }
+    // The provider terminal accepts 4,095 code bytes plus Enter. Allow a
+    // CRLF from the caller, but never submit a prefix of a longer line.
+    let mut bytes = zeroize::Zeroizing::new([0u8; 4097]);
+    // SAFETY: read receives the full writable buffer and oa owns stdin.
+    let n = unsafe { libc::read(stdin.fd, bytes.as_mut_ptr().cast(), bytes.len()) };
+    if n < 0 {
+        return Err(io::Error::last_os_error().to_string());
+    }
+    let part = &bytes[..n as usize];
+    let end = part.iter().position(|&b| b == b'\n');
+    input.extend_from_slice(&part[..end.unwrap_or(part.len())]);
+    let invalid = "Paste only the authorization code on one line, up to 4,095 bytes.";
+    if input.len() > 4096 {
+        return Err(invalid.into());
+    }
+    if n != 0 && end.is_none() {
+        return Ok(None);
+    }
+    let code = std::str::from_utf8(input).map_err(|_| invalid)?.trim();
+    if code.len() > 4095 || code.chars().any(char::is_control) {
+        return Err(invalid.into());
+    }
+    Ok(Some(code.to_owned()))
+}
+
+fn signed_in(s: AgyLoginSession) -> i32 {
     if s.state == AgyLoginState::Completed {
-        println!("Signed in as {} (live {} agents restarting with verified resume).", s.email.as_deref().unwrap_or("authenticated"), cli.as_str());
-        // (Signed in all the same: a later step failed, and the person has something to do.)
+        match s.email {
+            Some(email) => println!("Signed in as {email}."),
+            None => println!("Signed in."),
+        }
+        match s.restarting_agents {
+            Some(0) => println!("No agents are scheduled to restart."),
+            Some(1) => println!("1 agent is scheduled to restart."),
+            Some(n) => println!("{n} agents are scheduled to restart."),
+            None => {}
+        }
         if let Some(warning) = s.warning {
             eprintln!("warning: {warning}");
         }
@@ -4493,6 +4562,19 @@ mod tests {
     }
 
     #[test]
+    fn vault_edit_lists_every_key_use_without_offering_ssh_for_release_signing() {
+        let edit = |key_use: &str| parse(&["vault", "edit", "web", "key", "--use", key_use]);
+        let why = edit("other").unwrap_err();
+        for key_use in ["inactive", "ssh", "crx", "ed25519", "ml-dsa-87"] {
+            assert!(edit(key_use).is_ok() && why.contains(key_use), "{key_use}: {why}");
+        }
+        for key_use in ["inactive", "ssh"] {
+            let why = parse(&["vault", "reserve", "web", "key", key_use]).unwrap_err();
+            assert!(!why.contains(key_use), "{why}");
+        }
+    }
+
+    #[test]
     fn vault_share_accepts_minutes_hours_days_and_off_and_refuses_ambiguous_deadlines() {
         let parse = |options: &str| {
             let args: Vec<_> = format!("vault share web one two {options}").split_whitespace().map(str::to_owned).collect();
@@ -4590,6 +4672,18 @@ mod tests {
 
     fn parse(words: &[&str]) -> Result<Request, String> {
         parse_request(&words.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn session_use_sends_only_one_unambiguous_choice() {
+        let choose = |tail: &[&str]| parse(&[&["session", "use", "site", "b-1"], tail].concat());
+        for (arg, selected) in [("abc-123", Some("abc-123")), ("--fresh", None)] {
+            let Ok(Request::SessionUse { tree_id, handle, conversation_id, conversation_cli: None }) = choose(&[arg]) else { panic!("{arg}") };
+            assert_eq!((tree_id.as_str(), handle.as_str(), conversation_id.as_deref()), ("site", "b-1", selected));
+        }
+        for invalid in [&["--fresh", "abc-123"][..], &["abc-123", "--fresh"], &["--fresh", "--fresh"], &["--freh", "--fresh"], &["abc", "def"], &["abc", "--typo"], &[""], &[]] {
+            assert!(choose(invalid).is_err(), "accepted {invalid:?}");
+        }
     }
 
     #[test]
@@ -4919,16 +5013,16 @@ mod tests {
             let (answer, asked) = ask(false, request);
             assert_eq!(
                 (answer.error_code.as_deref(), answer.error.as_deref()),
-                (Some("host_too_old"), Some("This host’s Armada is older than accent colours. Update Olo Agent Armada on the host and try again."))
+                (Some("host_too_old"), Some("This host’s Armada is older than accent colors. Update Olo Agent Armada on the host and try again."))
             );
             assert!(matches!(asked[..], [Request::DaemonStatus]), "sent to an older host: {asked:?}");
         }
         let (_, asked) = ask(false, manifest(Some("None")));
         assert!(matches!(&asked[..], [Request::TreeCreate { manifest }] if manifest.accent.as_deref() == Some("None")), "a manifest's none, held back: {asked:?}");
         let (_, asked) = ask(false, manifest(None));
-        assert!(matches!(&asked[..], [Request::TreeCreate { manifest }] if manifest.accent.is_none()), "a manifest with no colour, held back: {asked:?}");
+        assert!(matches!(&asked[..], [Request::TreeCreate { manifest }] if manifest.accent.is_none()), "a manifest with no color, held back: {asked:?}");
         let (_, asked) = ask(false, line("project create Shop --folder /srv/shop --make-folder"));
-        assert!(matches!(&asked[..], [Request::ProjectCreate { make_folder: true, accent: None, .. }]), "a project with no colour, held back: {asked:?}");
+        assert!(matches!(&asked[..], [Request::ProjectCreate { make_folder: true, accent: None, .. }]), "a project with no color, held back: {asked:?}");
         let (_, asked) = ask(true, line("project accent shop teal"));
         assert!(
             matches!(&asked[..], [Request::DaemonStatus, Request::ProjectEdit { tree_id, name: None, root_cwd: None, accent: Some(accent), .. }] if tree_id == "shop" && accent == "teal"),
@@ -4960,9 +5054,9 @@ mod tests {
             assert!(parse(line).is_err(), "{line} was taken");
         }
         for (line, said) in [
-            ("project create Shop --folder /srv/shop --make-folder --accent", "--accent takes a colour: teal, purple, pink or none"),
-            ("project create Shop --accent --folder /srv/shop", "--accent takes a colour: teal, purple, pink or none"),
-            ("project create Shop --folder /srv/shop --accent teal --accent mauve", "--accent was given more than once (`teal` and `mauve`). Give one colour."),
+            ("project create Shop --folder /srv/shop --make-folder --accent", "--accent takes a color: teal, purple, pink or none"),
+            ("project create Shop --accent --folder /srv/shop", "--accent takes a color: teal, purple, pink or none"),
+            ("project create Shop --folder /srv/shop --accent teal --accent mauve", "--accent was given more than once (`teal` and `mauve`). Give one color."),
         ] {
             assert_eq!(parse(line).err().as_deref(), Some(said), "{line}");
         }
@@ -4998,7 +5092,7 @@ mod tests {
             ]
         );
         let changed = |id: &str| project_lines(Some(ResponseData::Project { tree_id: id.into(), trees: coloured.clone() }));
-        assert_eq!(changed("shop"), ["project “Shop”: its id, for oa, is shop; its folder /srv/shop; its accent colour teal"]);
+        assert_eq!(changed("shop"), ["project “Shop”: its id, for oa, is shop; its folder /srv/shop; its accent color teal"]);
         assert_eq!(changed("docs-site"), ["project “Docs”: its id, for oa, is docs-site; its folder /srv/docs-site"]);
     }
 
@@ -5076,7 +5170,17 @@ mod tests {
         let press = RpcEnvelope {
             id: 1,
             caller: CallerContext::default(),
-            request: Request::PinAction { tree_id: "site".into(), name: "bug".into(), action: "send".into(), values: serde_json::Value::Null, attached: Some(attached), grid: None, ticked: None },
+            request: Request::PinAction {
+                owner_id: None,
+                expected_created_at: None,
+                tree_id: "site".into(),
+                name: "bug".into(),
+                action: "send".into(),
+                values: serde_json::Value::Null,
+                attached: Some(attached),
+                grid: None,
+                ticked: None,
+            },
         };
         let asked = serve(vec![Some(r#"{"id":1,"ok":false,"error":"no","error_code":"pin_owner_changed"}"#), Some(r#"{"id":2,"ok":true}"#)]);
         assert!(!send_with_files(&sock, &press, vec!["shot.png".into()], Some("id-b-2")).unwrap().ok);

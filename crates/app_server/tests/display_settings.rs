@@ -226,13 +226,16 @@ fn a_burst_of_sizes_does_not_keep_every_picture() {
 fn battery_saver_caps_the_viewers_size_and_gives_its_rate_back() {
     use olo_protocol::power_mode::Mode::{Balanced, PowerSaver};
 
-    let server = Server::with_screens("1600x900", &[("OLO_HEADLESS_RESIZE", "1"), ("OLO_INTERNAL_OUTPUT", "HEADLESS-1")]);
-    let at = |refresh| Some(Mode { width: 1371, height: 823, refresh });
-    server.ask(resize(1371, 823, 120_000));
-    server.ask(Request::SetPowerMode { mode: PowerSaver });
-    assert_eq!(screen(&server).current_mode, at(60_000));
-    server.ask(Request::SetPowerMode { mode: Balanced });
-    assert_eq!(screen(&server).current_mode, at(120_000));
+    let server = Server::with_screens("1600x900", &[("OLO_HEADLESS_RESIZE", "1"), ("OLO_INTERNAL_OUTPUT", "HEADLESS-1"), ("MALLOC_ARENA_MAX", "1")]);
+    let at = |refresh| Some(Mode { width: 3071, height: 2047, refresh });
+    server.ask(resize(3071, 2047, 120_000));
+    // A refresh change needs no second copy of the 24 MiB target.
+    server.with_memory_limit(12, || {
+        server.ask(Request::SetPowerMode { mode: PowerSaver });
+        assert_eq!(screen(&server).current_mode, at(60_000));
+        server.ask(Request::SetPowerMode { mode: Balanced });
+        assert_eq!(screen(&server).current_mode, at(120_000));
+    });
 }
 
 /// A viewer can ask for the new picture in the same IPC batch as the

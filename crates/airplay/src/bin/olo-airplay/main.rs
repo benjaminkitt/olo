@@ -121,7 +121,7 @@ fn main() -> ExitCode {
         Some("list") => list(&args[1..]),
         Some("pair") => pair(&args[1..]),
         Some("check") => check(&args[1..]),
-        Some("play") => play(&args[1..], film.as_deref()),
+        Some("play") => play(&args[1..], film.as_deref(), tell),
         Some("show") => show::show(&args[1..], tell),
         Some("playing") => playing(&args[1..]),
         Some("stop") => tell_plays(&args[1..], libc::SIGTERM),
@@ -214,6 +214,9 @@ fn kept_here() -> Result<Vec<Kept>, String> {
 
 /// More than one kept here that `which` could be.
 fn which_one(which: &str, many: &[Kept]) -> String {
+    if many.iter().all(|k| k.device_id.eq_ignore_ascii_case(which)) {
+        return "more than one saved receiver has that ID. Use a unique receiver name".into();
+    }
     let ids: Vec<String> = many.iter().map(|k| legible(&airplay::key_of(k.speaks, &k.device_id, &k.name))).collect();
     format!("more than one receiver kept here is called {which}: say which by its id, {}", ids.join(" or "))
 }
@@ -225,7 +228,9 @@ fn unpair(which: &str) -> Result<(), String> {
         [one] => one,
         many => return Err(which_one(which, many)),
     };
-    kept::forget(one.speaks, &one.device_id, &one.name).map_err(|e| format!("the pairings couldn't be written: {e}"))?;
+    if !kept::forget_selected(which, one).map_err(|e| format!("the pairings couldn't be written: {e}"))? {
+        return Err("the saved pairings changed. Check them with olo-airplay paired and try again".into());
+    }
     match one.speaks {
         Speaks::Cast => println!("Forgotten here."),
         Speaks::AirPlay => println!("Forgotten here. {} keeps its side until this computer is removed there.", one.name),
@@ -682,9 +687,23 @@ impl From<String> for PlayError {
     }
 }
 
-fn play(args: &[String], film: Option<&Path>) -> Result<(), String> {
+/// Only the file name belongs in a failure notification. A web address
+/// may include credentials before the host and a ticket after the path.
+fn film_notice(tell: impl FnOnce(&str, &str, &str), receiver: &str, source: &str, why: &str) {
+    if let Some((scheme, address)) = source.split_once("://")
+        && (scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http"))
+    {
+        let location = address.split(['?', '#']).next().unwrap_or_default();
+        let name = location.split_once('/').and_then(|(_, path)| path.rsplit('/').next()).filter(|s| !s.trim().is_empty()).unwrap_or("the film");
+        tell(receiver, name, &why.replace(source, name));
+    } else {
+        tell(receiver, source.rsplit('/').next().unwrap_or(source), why);
+    }
+}
+
+fn play(args: &[String], film: Option<&Path>, mut tell: impl FnMut(&str, &str, &str)) -> Result<(), String> {
     let notify = flag(args, "--notify");
-    let why = match play_asked(args, film) {
+    let why = match play_asked(args, film, &mut tell) {
         Ok(()) => return Ok(()),
         Err(PlayError::Stop { receiver, why }) => {
             if notify {
@@ -698,14 +717,14 @@ fn play(args: &[String], film: Option<&Path>) -> Result<(), String> {
     // from being asked for at all.)
     if notify {
         let words = words_in(args);
-        let what = words.last().map_or("it", |w| w.rsplit('/').next().unwrap_or(w));
         let receiver = option(args, "--on").map(|on| called(&kept::all(), on));
-        tell(receiver.as_deref().unwrap_or("The receiver"), what, &why);
+        let what = if receiver.is_some() && !words.is_empty() { words.join(" ") } else { words.last().copied().unwrap_or("it").to_owned() };
+        film_notice(tell, receiver.as_deref().unwrap_or("The receiver"), &what, &why);
     }
     Err(why)
 }
 
-fn play_asked(args: &[String], film: Option<&Path>) -> Result<(), PlayError> {
+fn play_asked(args: &[String], film: Option<&Path>, tell: impl FnOnce(&str, &str, &str)) -> Result<(), PlayError> {
     let (json, trace, notify) = (flag(args, "--json"), flag(args, "--trace"), flag(args, "--notify"));
     let from = match option(args, "--from") {
         Some(text) => seconds_of(text).ok_or_else(|| format!("{text} isn't a time (seconds, or 1:02:03)"))?,
@@ -778,12 +797,12 @@ fn play_asked(args: &[String], film: Option<&Path>) -> Result<(), PlayError> {
         What::Address(_) => None,
     };
     let mut written: Option<Playing> = None;
-    let mut publish = |now: &Now| {
+    let mut publish = |now: &Now| -> Result<(), String> {
         let state = match now.state {
             State::Loading => "loading",
             State::Playing => "playing",
             State::Paused => "paused",
-            State::Ended | State::Left | State::Failed => return,
+            State::Ended | State::Left | State::Failed => return Ok(()),
         };
         let new = Playing {
             pid,
@@ -799,6 +818,7 @@ fn play_asked(args: &[String], film: Option<&Path>) -> Result<(), PlayError> {
             as_of: airplay::now_ms(),
             started,
             live: false,
+            source: None,
         };
         let same = written.as_ref().is_some_and(|old| {
             let near = match (old.position_now(), new.position) {
@@ -808,9 +828,10 @@ fn play_asked(args: &[String], film: Option<&Path>) -> Result<(), PlayError> {
             (&old.state, old.duration, old.rate) == (&new.state, new.duration, new.rate) && near
         });
         if !same {
-            let _ = new.write();
+            new.write().map_err(|e| format!("couldn't publish playback status: {e}"))?;
             written = Some(new);
         }
+        Ok(())
     };
     let said = |now: &Now| {
         if json {
@@ -846,33 +867,41 @@ fn play_asked(args: &[String], film: Option<&Path>) -> Result<(), PlayError> {
     // after "Playing on …", which stopped a release's tests on a busy
     // machine, 2026-12-02.)
     let mut now = play.now();
-    publish(&now);
-    said(&now);
-    while !now.state.over() && !play.interrupted() {
-        let next = play.next(&now, None);
-        publish(&next);
-        // (Said when what it is doing changes, not each time it says where it is.)
-        if next.state != now.state {
-            said(&next);
-        }
-        now = next;
+    let mut previous = None;
+    let failed = report_playback(
+        &mut now,
+        |now| {
+            publish(now)?;
+            if previous != Some(now.state) {
+                said(now);
+                previous = Some(now.state);
+            }
+            Ok(now.state)
+        },
+        |seen| play.next(seen, None),
+    )
+    .err();
+    // Keep a listed play controllable until the receiver is told to stop.
+    let stop = play.finish().err().filter(|_| !now.state.over());
+    if written.is_some() {
+        airplay::unpublish(pid, started);
     }
-    let _ = std::fs::remove_file(airplay::path_of(pid));
-    if let Err(error) = play.finish()
-        && !now.state.over()
-    {
-        let why = error.to_string();
+    let failure = match (failed, stop.as_ref().map(ToString::to_string)) {
+        (Some(why), Some(e)) => Some(format!("{why}. {e}")),
+        (write, end) => write.or(end),
+    };
+    if let Some(why) = failure {
         now.position = now.position_now();
         now.state = State::Failed;
         now.rate = 0.0;
         now.why = Some(why.clone());
         said(&now);
-        return Err(PlayError::Stop { receiver: name, why });
+        return Err(if stop.is_some() { PlayError::Stop { receiver: name, why } } else { PlayError::Playback(why) });
     }
     // (Left before it had played a moment of it: it didn't play, as far
     // as the person who asked can tell.)
     if notify && now.state == State::Left && now.position_now().unwrap_or(0.0) < from + 2.0 {
-        tell(&name, &title, now.why.as_deref().unwrap_or("the receiver went on to something else"));
+        film_notice(tell, &name, &title, now.why.as_deref().unwrap_or("the receiver went on to something else"));
     }
     if !now.state.over() {
         if json {
@@ -885,6 +914,19 @@ fn play_asked(args: &[String], film: Option<&Path>) -> Result<(), PlayError> {
         State::Failed => Err(now.why.unwrap_or_else(|| "it didn't play".into()).into()),
         _ => Ok(()),
     }
+}
+
+// Play::next with no timeout returns the same report only on an
+// interrupt. It can still have learned the result before Ctrl-C.
+fn report_playback<T: PartialEq>(now: &mut T, mut publish: impl FnMut(&T) -> Result<State, String>, mut next: impl FnMut(&T) -> T) -> Result<(), String> {
+    while !publish(now)?.over() {
+        let changed = next(now);
+        if *now == changed {
+            break;
+        }
+        *now = changed;
+    }
+    Ok(())
 }
 
 /// How a play goes, in a line: "A film.mp4 on Front Room: playing, 2:03 of 1:32:10".
@@ -912,7 +954,7 @@ fn playing(args: &[String]) -> Result<(), String> {
 }
 
 /// Stop, pause or go on with the plays on a receiver (on every one, for
-/// no name): each play is a process of this program, told by a signal.
+/// no name). Each play has a process of its own.
 fn tell_plays(args: &[String], signal: i32) -> Result<(), String> {
     // (With no name and no --pid it's all of them. So what could be meant
     // to say which is an error where it says nothing here: `--on Den`, a
@@ -934,9 +976,21 @@ fn tell_plays(args: &[String], signal: i32) -> Result<(), String> {
     if plays.is_empty() {
         return Err(name.map_or_else(|| "nothing is playing".to_owned(), |name| format!("nothing is playing on {name}")));
     }
+    let mut failure = None;
     for p in plays {
         // (Only a play: never whatever has its number by now.)
-        if airplay::alive(p.pid) && unsafe { libc::kill(p.pid as i32, signal) } == 0 {
+        if !airplay::alive(p.pid) {
+            continue;
+        }
+        let sent = match show::order(&p, signal) {
+            Ok(true) => true,
+            Ok(false) => unsafe { libc::kill(p.pid as i32, signal) == 0 },
+            Err(e) => {
+                failure = Some(format!("couldn't control the live show on {}: {e}", p.receiver));
+                continue;
+            }
+        };
+        if sent {
             let done = match signal {
                 libc::SIGUSR1 => "Paused",
                 libc::SIGUSR2 => "Going on with",
@@ -945,12 +999,68 @@ fn tell_plays(args: &[String], signal: i32) -> Result<(), String> {
             println!("{done} {} on {}.", p.title, p.receiver);
         }
     }
-    Ok(())
+    failure.map_or(Ok(()), Err)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_film_report_received_before_ctrl_c_still_reaches_the_caller() {
+        for terminal in [State::Failed, State::Left, State::Ended] {
+            let mut current = State::Playing;
+            let mut published = Vec::new();
+            // While the first status was being printed, the receiver
+            // finished its report and then the person pressed Ctrl-C.
+            report_playback(
+                &mut current,
+                |state| {
+                    published.push(*state);
+                    Ok(*state)
+                },
+                |_| terminal,
+            )
+            .unwrap();
+            assert_eq!(published, [State::Playing, terminal]);
+            assert_eq!(current, terminal);
+        }
+        // Ctrl-C with no new report must not print Playing again.
+        let mut current = State::Playing;
+        let mut reports = Vec::new();
+        report_playback(
+            &mut current,
+            |s| {
+                reports.push(*s);
+                Ok(*s)
+            },
+            |s| *s,
+        )
+        .unwrap();
+        assert_eq!(reports, [State::Playing]);
+    }
+
+    #[test]
+    fn failed_web_play_keeps_credentials_and_tickets_out_of_notifications() {
+        // A rejected start time fails before discovery or playback.
+        for (source, expected) in [
+            ("https://viewer:private@example.invalid/Film.mp4?token=ticket#part", "Film.mp4"),
+            ("http://viewer:private@example.invalid?next=/ticket#part", "the film"),
+            ("https://example.invalid/?next=/ticket", "the film"),
+            ("Clips/Film?#1.mp4", "Film?#1.mp4"),
+        ] {
+            let mut notices = Vec::new();
+            let args = ["Room", source, "--from", "not-a-time", "--notify"].map(String::from);
+            assert!(
+                play(&args, None, |receiver, title, why| {
+                    notices.push(title.to_owned());
+                    assert!(![receiver, why].iter().any(|text| text.contains("private") || text.contains("ticket") || text.contains("#part")));
+                })
+                .is_err()
+            );
+            assert_eq!(notices, [expected]);
+        }
+    }
 
     #[test]
     fn a_play_in_a_line() {
@@ -968,6 +1078,7 @@ mod tests {
             as_of: 1,
             started: 0,
             live: false,
+            source: None,
         };
         assert_eq!(in_a_line(&p), "A film.mp4 on Front Room: paused, 2:03 of 1:32:10");
         p.duration = None;

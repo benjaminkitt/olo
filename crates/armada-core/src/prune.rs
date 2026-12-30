@@ -116,7 +116,7 @@ impl ArmadaEngine {
                 within: false,
             });
         }
-        goes.extend(self.sources_in_prune(tree_id, handle));
+        goes.extend(self.sources_in_prune(tree_id, handle).map_err(|e| e.refusal())?);
         goes.extend(files::pin_files::in_prune(self, tree_id, handle));
         let mut stays = vec![
             format!(/* words */ "its working folder, {}, and all in it", self.said_path(Path::new(&agent.manifest.cwd))),
@@ -176,6 +176,8 @@ impl ArmadaEngine {
         // (Its record and its ended jobs' in one transaction, which reads its jobs again under
         // its lock: one saved for it since the look refuses the prune, nothing removed. From
         // here on, whatever the database says, its files go and the audit says so.)
+        let writing = self.pin_writes.lock().unwrap_or_else(|e| e.into_inner());
+        let sources = self.source_count(tree_id, handle).map_err(dbe)?;
         let jobs = match self.db.prune_agent_and_ended_jobs(tree_id, handle).map_err(dbe)? {
             Ok(ended) => ended,
             Err(open) => {
@@ -183,12 +185,15 @@ impl ArmadaEngine {
                 return Err((code.to_owned(), why));
             }
         };
+        self.sources_end_owner(tree_id, handle);
+        drop(writing);
+        if sources > 0 {
+            let _ = self.pins_told(tree_id);
+        }
         self.endpoints.retire(tree_id, handle);
         self.clear_live_resources_any(tree_id, handle);
         self.clear_codex_filter_episode(tree_id, handle);
         self.forget_keep_going(tree_id, handle);
-        // (Its pins' runs under way ended, and their sources taken off its pins, which stay.)
-        let sources = self.sources_end_owner(tree_id, handle);
         // (The files on its pins gone, put there for the person by it: the pins stay.)
         let pin_files = files::pin_files::owner_pruned(self, tree_id, handle);
         // (Its record gone and its sources ended: every app showing it is told, where its
@@ -204,7 +209,7 @@ impl ArmadaEngine {
         // where something is there: a log is a file, never a tree.)
         let own = agent_id.as_ref().map(|id| self.state_dir.join(AGENTS).join(id));
         let old_logs = self.state_dir.join(OLD_JOB_LOGS);
-        for log in jobs.iter().filter_map(|j| j.output_path.as_deref().map(Path::new)) {
+        for log in jobs.iter().filter_map(crate::jobs::log_file_of) {
             let named = log.is_absolute() && log.components().all(|c| matches!(c, Component::RootDir | Component::Normal(_)));
             if named && own.as_ref().is_some_and(|own| log.starts_with(own)) {
                 continue;
@@ -446,6 +451,33 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&linked).unwrap(), "linked\n");
         assert!(eng.db.jobs_of("website", "w").unwrap().is_empty(), "their records are gone");
         assert!(eng.db.get_agent("website", "w").is_err(), "its record is gone");
+    }
+
+    #[test]
+    fn a_prune_removes_read_only_test_folders_without_changing_a_links_target() {
+        use std::os::unix::fs::{PermissionsExt as _, symlink};
+        let (eng, dir) = test_engine();
+        let id = two(&eng, &eng.home_dir);
+        let temp = eng.temp.agent_folder(&id).unwrap();
+        let inside = temp.join("fixtures");
+        let outside = dir.join("keep");
+        for path in [&inside, &outside] {
+            std::fs::create_dir(path).unwrap();
+            std::fs::write(path.join("notes"), "keep me").unwrap();
+        }
+        symlink(&outside, inside.join("other")).unwrap();
+        let mode = |path: &Path, bits| std::fs::set_permissions(path, std::fs::Permissions::from_mode(bits)).unwrap();
+        mode(&inside, 0o500);
+        mode(&outside, 0o500);
+        let reply = ask(&eng, &CallerContext::operator(), Request::AgentPrune { tree_id: "website".into(), handle: "w".into(), agent_id: Some(id) });
+        let kept = std::fs::metadata(&outside).unwrap().permissions().mode() & 0o777;
+        mode(&outside, 0o700);
+        if inside.is_dir() {
+            mode(&inside, 0o700);
+        }
+        assert!(reply.ok && !temp.exists(), "{:?}", reply.error);
+        assert_eq!(kept, 0o500);
+        assert_eq!(std::fs::read_to_string(outside.join("notes")).unwrap(), "keep me");
     }
 
     #[test]

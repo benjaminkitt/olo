@@ -111,8 +111,9 @@ fn marks_width(n: usize) -> f32 {
 /// done, once it's among what's done (not while it's struck through a
 /// moment where it was: its card would grow a line and shrink again);
 /// else when it's due (red: overdue).
-fn foot(v: &ToDoApp, t: &olo_todo::ToDo) -> Option<(String, bool)> {
-    let settled = !t.open() && !v.lingering.contains_key(&t.uid);
+fn foot(v: &ToDoApp, item: &olo_todo::Item) -> Option<(String, bool)> {
+    let t = &item.todo;
+    let settled = !t.open() && !v.lingering.contains_key(&item.file);
     match (t.done_at.filter(|_| settled), &t.due) {
         (Some(at), _) => Some((olo_kit::tr!("Done {}", words::in_words(at.to_zoned(v.zone.clone()).date(), v.now.date())), false)),
         (None, Some(due)) => Some((words::due(due, &v.now, v.h24), t.open() && overdue(due, &v.now))),
@@ -130,12 +131,13 @@ struct Laid {
     under: bool,
 }
 
-fn lay(v: &ToDoApp, t: &olo_todo::ToDo, lane: f32) -> Laid {
+fn lay(v: &ToDoApp, item: &olo_todo::Item, lane: f32) -> Laid {
+    let t = &item.todo;
     let font = style::ui_font(FontWeight::NORMAL);
     let room = title_room(lane);
     let lines = wrap(&t.title, style::PLAIN_SIZE, &font, room);
     let marks = marks_of(t).len();
-    if foot(v, t).is_some() {
+    if foot(v, item).is_some() {
         return Laid { lines, under: true };
     }
     if marks == 0 {
@@ -146,8 +148,8 @@ fn lay(v: &ToDoApp, t: &olo_todo::ToDo, lane: f32) -> Laid {
 }
 
 /// How tall a to-do's card is in a lane `lane` wide.
-pub fn card_height(v: &ToDoApp, t: &olo_todo::ToDo, lane: f32) -> f32 {
-    let laid = lay(v, t, lane);
+pub fn card_height(v: &ToDoApp, item: &olo_todo::Item, lane: f32) -> f32 {
+    let laid = lay(v, item, lane);
     PAD + laid.lines.len() as f32 * LINE + if laid.under { LINE } else { 0.0 } + PAD
 }
 
@@ -241,7 +243,7 @@ fn lane_layout(v: &ToDoApp, k: usize, lane: f32) -> LaneLayout {
         .1
         .iter()
         .map(|&i| {
-            let h = v.book.items.get(i).map_or(2.0 * PAD + LINE, |item| card_height(v, &item.todo, lane));
+            let h = v.book.items.get(i).map_or(2.0 * PAD + LINE, |item| card_height(v, item, lane));
             let at = (top, h);
             top += h + CARD_GAP;
             at
@@ -270,7 +272,7 @@ fn card_tops(v: &ToDoApp, k: usize, lane: f32) -> Vec<(f32, f32)> {
 
 /// The lane a point is over, and the place among its cards it would
 /// drop at (not counting `dragged`, where it's that lane's).
-fn target(v: &ToDoApp, at: olo_kit::Point<Pixels>, dragged: &str) -> Option<(usize, usize)> {
+fn target(v: &ToDoApp, at: olo_kit::Point<Pixels>, dragged: &crate::TaskId) -> Option<(usize, usize)> {
     let g = geo(v);
     if v.columns.is_empty() {
         return None;
@@ -283,7 +285,7 @@ fn target(v: &ToDoApp, at: olo_kit::Point<Pixels>, dragged: &str) -> Option<(usi
     let tops = card_tops(v, k, g.lane);
     let mut slot = 0;
     for (n, &i) in items.iter().enumerate() {
-        if v.book.items.get(i).is_some_and(|it| it.todo.uid == dragged) {
+        if v.book.items.get(i).is_some_and(|it| dragged.matches(it)) {
             continue;
         }
         let (top, h) = tops.get(n).copied().unwrap_or((0.0, 0.0));
@@ -334,17 +336,17 @@ fn press(v: &mut ToDoApp, e: &MouseDownEvent, cx: &mut Cx<ToDoApp>) {
         v.select(None, cx);
         return;
     };
-    let Some(uid) = v.columns[k].1.get(i).and_then(|&n| v.book.items.get(n)).map(|it| it.todo.uid.clone()) else { return };
+    let Some(task) = v.columns[k].1.get(i).and_then(|&n| v.book.items.get(n)).map(crate::TaskId::of) else { return };
     if on_check {
-        v.check(&uid, cx);
+        v.check(&task, cx);
         return;
     }
-    v.select(Some(uid.clone()), cx);
+    v.select(Some(task.clone()), cx);
     if e.click_count >= 2 {
         v.details_pane.show_pane();
         v.title.focus(cx);
     } else {
-        v.drag = Some(Drag { uid, from: e.position, at: None, to: None });
+        v.drag = Some(Drag { task, from: e.position, at: None, to: None });
     }
     cx.invalidate();
 }
@@ -358,18 +360,20 @@ fn moved(v: &mut ToDoApp, e: &MouseMoveEvent, cx: &mut Cx<ToDoApp>) {
     if drag.at.is_none() && (f32::from(d.x).powi(2) + f32::from(d.y).powi(2)).sqrt() < DRAG {
         return;
     }
-    let to = target(v, e.position, &drag.uid).map(|(k, slot)| (v.columns[k].0.clone(), slot));
+    let to = target(v, e.position, &drag.task).map(|(k, slot)| (v.columns[k].0.clone(), slot));
     v.drag = Some(Drag { at: Some(e.position), to, ..drag });
     cx.invalidate();
 }
 
 fn release(v: &mut ToDoApp, _: &MouseUpEvent, cx: &mut Cx<ToDoApp>) {
     let Some(drag) = v.drag.take() else { return };
-    if let (Some(_), Some((lane, slot)), Place::List(id)) = (drag.at, drag.to, v.place.clone()) {
+    if let (Some(_), Some((lane, slot)), Place::List(id)) = (drag.at, drag.to, &v.place)
+        && *id == drag.task.list
+    {
         cx.send(match lane {
-            Lane::Section(section) => Msg::Drop(drag.uid, id, section, slot),
+            Lane::Section(section) => Msg::Drop(drag.task, section, slot),
             // (On the lane of what's done: it's done.)
-            Lane::Done => Msg::DropDone(drag.uid),
+            Lane::Done => Msg::DropDone(drag.task),
         });
     }
     cx.invalidate();
@@ -396,11 +400,10 @@ fn paint_card(v: &ToDoApp, g: &mut Painter, b: Bounds<Pixels>, n: usize, ghost: 
     let Some(item) = v.book.items.get(n) else { return };
     let p = theme::palette();
     let t = &item.todo;
-    let uid = t.uid.as_str();
-    let dragged = v.drag.as_ref().is_some_and(|d| d.uid == uid && d.at.is_some()) && !ghost;
+    let dragged = v.drag.as_ref().is_some_and(|d| d.task.matches(item) && d.at.is_some()) && !ghost;
     // (What's being dragged stays where it was, faint, its place held:
     // its copy under the pointer is the card now.)
-    let selected = v.selected.as_deref() == Some(uid) && !ghost && !dragged;
+    let selected = v.chosen(item) && !ghost && !dragged;
     let done = !t.open();
     let b = style::snap(g, b);
     let (lane_ground, card) = grounds(&p);
@@ -444,7 +447,7 @@ fn paint_card(v: &ToDoApp, g: &mut Painter, b: Bounds<Pixels>, n: usize, ghost: 
     };
     let left = check.right() + px(8.0);
     let room = b.right() - px(PAD) - left;
-    let laid = lay(v, t, v.lane.get());
+    let laid = lay(v, item, v.lane.get());
     for (i, line) in laid.lines.iter().enumerate() {
         let shown = style::label_fit(g, left, b.top() + px(PAD + LINE * (i as f32 + 0.5)), style::Align::Left, line.clone(), style::PLAIN_SIZE, plain.clone(), ink, room);
         // (Done: struck through, every line of it.)
@@ -459,7 +462,7 @@ fn paint_card(v: &ToDoApp, g: &mut Painter, b: Bounds<Pixels>, n: usize, ghost: 
     // or with none its title's last, or a line of their own where they
     // don't fit after it.
     let base = b.top() + px(PAD + (laid.lines.len() as f32 + 0.5) * LINE);
-    if let Some((text, late)) = foot(v, t) {
+    if let Some((text, late)) = foot(v, item) {
         let colour = if late && !selected { style::c(p.hue_text(olo_theme::Hue::Red)) } else { quiet };
         let right = b.right() - px(PAD + marks_width(shown.len()) + if shown.is_empty() { 0.0 } else { 8.0 });
         style::label_fit(g, left, base, style::Align::Left, text, style::DETAIL_SIZE, plain.clone(), colour, (right - left).max(px(0.0)));
@@ -495,19 +498,18 @@ fn paint_card(v: &ToDoApp, g: &mut Painter, b: Bounds<Pixels>, n: usize, ghost: 
 fn card_key(v: &ToDoApp, n: usize) -> u64 {
     let Some(item) = v.book.items.get(n) else { return 0 };
     let t = &item.todo;
-    let uid = t.uid.as_str();
     style::key((
         &t.title,
         t.open(),
-        v.lingering.contains_key(uid),
+        v.lingering.contains_key(&item.file),
         t.due.as_ref().map(|d| words::due(d, &v.now, v.h24)),
         t.due.as_ref().is_some_and(|d| overdue(d, &v.now)),
         t.remind.is_some(),
         t.attachments.len(),
         t.notes.is_empty(),
         v.hue_of(&item.list),
-        v.selected.as_deref() == Some(uid),
-        v.drag.as_ref().is_some_and(|d| d.uid == uid && d.at.is_some()),
+        v.chosen(item),
+        v.drag.as_ref().is_some_and(|d| d.task.matches(item) && d.at.is_some()),
         v.lane.get().to_bits(),
     ))
 }
@@ -705,11 +707,11 @@ fn lane(v: &mut ToDoApp, k: usize, lane_w: f32, height: f32, cx: &mut Cx<ToDoApp
             .top(px(origin)),
         );
     }
-    if let Some(Drag { uid, at: Some(_), to: Some((to, slot)), .. }) = &v.drag
+    if let Some(Drag { task, at: Some(_), to: Some((to, slot)), .. }) = &v.drag
         && *to == which
     {
         // (Before the `slot`th of the others: above that card, or under the last.)
-        let dragged = items.iter().position(|&n| v.book.items.get(n).is_some_and(|it| it.todo.uid == *uid));
+        let dragged = items.iter().position(|&n| v.book.items.get(n).is_some_and(|it| task.matches(it)));
         let others: Vec<(f32, f32)> = laid.cards.iter().enumerate().filter(|(i, _)| Some(*i) != dragged).map(|(_, (top, h))| (top + origin, *h)).collect();
         let y = match others.get(*slot) {
             // (What's done has its own order: at its top.)
@@ -751,13 +753,23 @@ fn lane(v: &mut ToDoApp, k: usize, lane_w: f32, height: f32, cx: &mut Cx<ToDoApp
         .into_element()
 }
 
-/// The board: every lane. A list of no sections yet has one lane, and
-/// beside it a way to its first sections.
+/// A list with no sections shows how to add them beside its lanes,
+/// including the Done lane when that is visible.
 pub fn view(v: &mut ToDoApp, width: f32, height: f32, cx: &mut Cx<ToDoApp>) -> Element {
     let Place::List(id) = v.place.clone() else { return div().into_element() };
     let n = v.columns.len();
-    let starter = v.book.list(&id).is_some_and(|l| l.sections.is_empty());
-    let lane_w = if starter { lane_width(3, width) } else { lane_width(n, width) };
+    let starter = v.book.list(&id).is_some_and(|l| l.sections.is_empty()).then(|| {
+        let wide = olo_kit::widgets::button_width("Start with To Do and Doing", false).max(olo_kit::widgets::button_width("Add a Section…", false));
+        let least = (wide + 2.0 * m::SPACING).max(180.0);
+        // Share the width with the instructions, leaving room for both
+        // translated buttons before resorting to horizontal scrolling.
+        let lane = lane_width(n + 1, width).min(lane_width(n, width - least - GAP));
+        let room = (width - n as f32 * (lane + GAP)).clamp(least, least.max(300.0));
+        (lane, wide, room)
+    });
+    let lane_w = starter.map_or_else(|| lane_width(n, width), |(lane, _, _)| lane);
+    let beside = starter.map_or(0.0, |(_, _, room)| GAP + room);
+    let overflows = n as f32 * lane_w + n.saturating_sub(1) as f32 * GAP + beside > width + 0.5;
     v.lane.set(lane_w);
     // (Words typed for a new to-do and kept, through a reload or from
     // the list: their card is the first lane's.)
@@ -772,24 +784,30 @@ pub fn view(v: &mut ToDoApp, width: f32, height: f32, cx: &mut Cx<ToDoApp>) -> E
     for k in 0..n {
         row = row.child(lane(v, k, lane_w, height, cx));
     }
-    // (A list with no sections: what a board is made of, and three to
-    // start with, beside its one lane.)
-    if starter {
+    if let Some((_, wide, room)) = starter {
+        const HELP: &str = "A board’s lanes are the list’s sections, one for each stage of the work, and last what’s done. Drag to-dos between them.";
+        let help = StringView::new(HELP).dim(true).wrap(true);
+        let height = height - if overflows { olo_kit::widgets::scroll::SCROLL_BAR } else { 0.0 };
+        let buttons = 2.0 * m::CONTROL_HEIGHT + m::SPACING;
+        let top = (HEAD + m::SPACING).min((height - buttons).max(0.0));
+        let lines = help.lines_at(room - 2.0 * m::SPACING - 1.0);
+        let explain = top + lines as f32 * style::line_row(style::PLAIN_SIZE) + m::SPACING + buttons <= height;
         let (start_id, add_id) = (id.clone(), id.clone());
-        let wide = olo_kit::widgets::button_width("Start with To Do and Doing", false).max(olo_kit::widgets::button_width("Add a Section…", false));
+        let mut start = Button::new("Start with To Do and Doing").id("starter").min_width(wide);
+        if !explain {
+            start = start.tip(HELP).agent_value(olo_kit::words::tr(HELP));
+        }
         row = row.child(
             div()
-                .w(px((width - lane_w - GAP).clamp(180.0, 300.0)))
+                .w(px(room))
                 .flex_shrink_0()
-                .pt(px(HEAD + m::SPACING))
+                .pt(px(top))
                 .px(px(m::SPACING))
                 .flex()
                 .flex_col()
                 .gap(px(m::SPACING))
-                .child(StringView::new("A board's lanes are the list's sections, one for each stage of the work, and last what's done. Drag to-dos between them.").dim(true).wrap(true))
-                .child(div().flex().child(
-                    Button::new("Start with To Do and Doing").id("starter").min_width(wide).on_click(cx.listener(move |_: &mut ToDoApp, _: &ClickEvent, cx| cx.send(Msg::Starter(start_id.clone())))),
-                ))
+                .children(explain.then_some(help))
+                .child(div().flex().child(start.on_click(cx.listener(move |_: &mut ToDoApp, _: &ClickEvent, cx| cx.send(Msg::Starter(start_id.clone()))))))
                 .child(
                     div().flex().child(
                         Button::new("Add a Section…")
@@ -800,15 +818,13 @@ pub fn view(v: &mut ToDoApp, width: f32, height: f32, cx: &mut Cx<ToDoApp>) -> E
                 ),
         );
     }
-    let beside = if starter { GAP + (width - lane_w - GAP).clamp(180.0, 300.0) } else { 0.0 };
-    let overflows = n as f32 * lane_w + n.saturating_sub(1) as f32 * GAP + beside > width + 0.5;
     // The card being dragged, under the pointer.
-    let ghost = v.drag.as_ref().and_then(|d| d.at.map(|at| (d.uid.clone(), at, d.from))).and_then(|(uid, at, from)| {
+    let ghost = v.drag.as_ref().and_then(|d| d.at.map(|at| (&d.task, at, d.from))).and_then(|(task, at, from)| {
         let g = geo(v);
         let (k, i, _) = card_at(v, from)?;
         let which = v.columns.get(k)?.0.clone();
         let n = *v.columns.get(k)?.1.get(i)?;
-        if v.book.items.get(n)?.todo.uid != uid {
+        if !task.matches(v.book.items.get(n)?) {
             return None;
         }
         let (top, h) = card_tops(v, k, lane_w).get(i).copied()?;

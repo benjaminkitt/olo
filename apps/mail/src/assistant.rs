@@ -197,9 +197,25 @@ pub struct Given {
     pub book: Arc<Book>,
     pub place: Place,
     /// The conversation open: its key, and its messages' words read so far.
-    pub open: Option<(String, Vec<String>)>,
+    pub open: Option<(String, String)>,
     pub now: i64,
     pub h24: bool,
+}
+
+/// Take the same prefix sent to the model without cloning a whole
+/// conversation on the window thread.
+pub fn open_text<'a>(messages: impl Iterator<Item = &'a str>) -> String {
+    let mut text = String::new();
+    for (i, message) in messages.enumerate() {
+        for part in [if i == 0 { "" } else { "\n---\n" }, message] {
+            let end = part.floor_char_boundary(OPEN_MOST - text.len());
+            text.push_str(&part[..end]);
+            if end < part.len() || text.len() == OPEN_MOST {
+                return text;
+            }
+        }
+    }
+    text
 }
 
 /// The questions offered before any is asked.
@@ -207,11 +223,11 @@ pub fn suggestions() -> Vec<String> {
     [
         "What needs my attention today?",
         "Summarize this conversation",
-        "What's unread, in short?",
-        "Who's waiting for a reply from me?",
+        "What’s unread, in short?",
+        "Who’s waiting for a reply from me?",
         "Find my flight booking",
         "Draft a reply to this",
-        "Archive what's been dealt with",
+        "Archive what’s been dealt with",
         "Snooze the newsletters until the weekend",
     ]
     .into_iter()
@@ -246,7 +262,8 @@ pub fn listing(book: &Book) -> (String, Vec<String>) {
         index.push(t.key.clone());
         let when = words::zoned(t.latest).map(|z| z.strftime("%Y-%m-%d %H:%M (%a)").to_string()).unwrap_or_default();
         let who: Vec<String> = book.people(t).iter().map(|p| if p.name.is_empty() || p.name == "me" { p.address.clone() } else { format!("{} <{}>", p.name, p.address) }).collect();
-        let mut more = vec![olo_kit::words::count(t.letters.len() as u64, "1 message", "{n} messages")];
+        // The model reads the English listing. The reader counts messages in the desktop language.
+        let mut more = vec![if t.letters.len() == 1 { "1 message".to_owned() } else { format!("{} messages", t.letters.len()) }];
         if t.unread > 0 {
             more.push(format!("{} unread", t.unread));
         }
@@ -454,18 +471,7 @@ pub fn ask(n: u64, question: String, given: Given, history: Vec<olo_ai::Turn>, c
     let _ = std::thread::Builder::new().name("mail-ask".into()).spawn(move || {
         let done = |r: Result<Answered, String>| send(Asked::Done(n, r));
         let (list, index) = listing(&given.book);
-        let open = given.open.as_ref().and_then(|(key, texts)| {
-            let n = index.iter().position(|k| k == key)? + 1;
-            let mut text = texts.join("\n---\n");
-            if text.len() > OPEN_MOST {
-                let mut at = OPEN_MOST;
-                while !text.is_char_boundary(at) {
-                    at -= 1;
-                }
-                text.truncate(at);
-            }
-            Some((n, text))
-        });
+        let open = given.open.and_then(|(key, text)| Some((index.iter().position(|k| k == &key)? + 1, text)));
         let system = system(&given.book, &given.place, &list, open, given.now, given.h24);
         let settings = match Client::connect().map_err(|e| e.to_string()).and_then(|mut c| c.request(&Request::GetSettings).map_err(|e| e.to_string())) {
             Ok(Reply::Settings { settings }) => settings,
@@ -575,7 +581,7 @@ pub fn demo_turns(book: &Book) -> Vec<Turn> {
         threads,
         proposals: vec![
             Proposal { id: 1, thread: book.threads[review].key.clone(), kind: Kind::Reply(Box::new(reply)), said, about: card_about(book, review, book.now, false), state: State::Waiting, undo: None, retry: false, origin: origin(book, review) },
-            Proposal { id: 2, thread: book.threads[order].key.clone(), kind: Kind::Archive, said: "Archive “Your order has shipped”".into(), about: card_about(book, order, book.now, false), state: State::Waiting, undo: None, retry: false, origin: origin(book, order) },
+            Proposal { id: 2, thread: book.threads[order].key.clone(), kind: Kind::Archive, said: olo_kit::tr!("Archive “{}”", book.threads[order].subject), about: card_about(book, order, book.now, false), state: State::Waiting, undo: None, retry: false, origin: origin(book, order) },
         ],
         failed: false,
     }]
@@ -666,10 +672,10 @@ fn card(p: &Proposal, wrap: f32, can_undo: bool, now: i64, h24: bool, cx: &mut C
             // (From, on a line; to whom by name, on the next; their
             // addresses under: what's approved, never a name broken over
             // two lines: Opus's look.)
-            inner = inner.child(line(olo_kit::tr!("From {}", r.from_named)));
+            inner = inner.child(line(format!("{} {}", olo_kit::words::tr_keyed("Mail From:", "From:"), r.from_named)));
             let names = |people: &[Person]| people.iter().map(|x| if x.name.is_empty() { x.address.clone() } else { x.name.clone() }).collect::<Vec<_>>().join(", ");
             let addresses = |people: &[Person]| people.iter().filter(|x| !x.name.is_empty()).map(|x| x.address.clone()).collect::<Vec<_>>().join(", ");
-            inner = inner.child(line(olo_kit::tr!("To {}", names(&r.to))));
+            inner = inner.child(line(olo_kit::tr!("To: {}", names(&r.to))));
             if !addresses(&r.to).is_empty() {
                 inner = inner.child(StringView::new(addresses(&r.to)).dim(true).small(true).wrap(true).line(CARD_LINE - 4.0));
             }

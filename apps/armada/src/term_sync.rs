@@ -70,9 +70,8 @@ impl Decode {
     }
 }
 
-/// The most of what is pushed of a terminal that is kept while its snapshot is asked for.
-/// Past it the oldest go; where what went was after the snapshot, the snapshot is asked
-/// for again once it is answered (never before: one at a time).
+/// Keep the first change and the newest changes while the snapshot is in flight.
+/// If the snapshot leaves a gap, request another after showing the contiguous part.
 pub const KEPT_MOST: usize = 8 << 20;
 
 /// Where the copy of a run stands that is gone from its host: past any change that still
@@ -172,6 +171,8 @@ pub struct TermSync {
     /// Changes with no base yet. A copy in step never needs a replay buffer.
     kept: VecDeque<(String, u64, Change)>,
     kept_bytes: usize,
+    /// These changes predate the request, including the gap that prompted it.
+    before_ask: usize,
     /// A new base must cover the changes we can no longer replay.
     let_go: Option<(String, u64)>,
     /// The last attach was refused (its program in the middle of a sequence): asked again
@@ -260,6 +261,7 @@ impl TermSync {
         self.asks += 1;
         self.asked = Some(self.asks);
         self.pushed_while_asking = false;
+        self.before_ask = self.kept.len();
         Some(self.asks)
     }
 
@@ -369,9 +371,10 @@ impl TermSync {
                 self.unnumbered = None;
                 self.refused = false;
                 out.push(Do::Load { bytes, numbered: true });
-                // (What was let go of after the snapshot's last change is missing from it.)
+                // Even when later output overflowed the buffer, we can
+                // still show every change up to the first missing number.
                 let mut through = self.let_go.take().filter(|(p, _)| p == &pty_id).map_or(seq, |(_, q)| q.max(seq));
-                let mut whole = through == seq;
+                let mut whole = true;
                 let had_pushes = !self.kept.is_empty();
                 let mut at = seq;
                 for (p, q, change) in std::mem::take(&mut self.kept) {
@@ -387,6 +390,9 @@ impl TermSync {
                     out.push(Do::Apply(change));
                 }
                 self.kept_bytes = 0;
+                // An oversized final change may have left no later
+                // number in the buffer to reveal the gap.
+                whole &= at == through;
                 // An answer asked for before the gap can be older than the
                 // screen, which must never go back.
                 let newer = whole || self.screen.as_ref() != Some(&pty_id) || at > self.reached;
@@ -500,9 +506,13 @@ impl TermSync {
     fn keep(&mut self, pty_id: &str, seq: u64, change: Change) {
         self.kept_bytes += change.cost(pty_id);
         self.kept.push_back((pty_id.to_owned(), seq, change));
-        while self.kept_bytes > KEPT_MOST
-            && let Some((p, q, gone)) = self.kept.pop_front()
-        {
+        while self.kept_bytes > KEPT_MOST {
+            // An early snapshot can use the first change. A late one
+            // can cover the gap and use the tail. Drop an oversized
+            // change even when it arrived alone.
+            let keep_first = self.before_ask == 0 && self.kept.len() > 1 && self.kept.front().is_some_and(|(p, ..)| p == pty_id);
+            let (p, q, gone) = self.kept.remove(usize::from(keep_first)).unwrap();
+            self.before_ask = self.before_ask.saturating_sub(1);
             self.kept_bytes -= gone.cost(&p);
             if self.let_go.as_ref().is_none_or(|(old, at)| *old != p || *at < q) {
                 self.let_go = Some((p, q));
@@ -513,6 +523,7 @@ impl TermSync {
     fn clear_kept(&mut self) {
         self.kept.clear();
         self.kept_bytes = 0;
+        self.before_ask = 0;
         self.let_go = None;
     }
 }
@@ -602,7 +613,7 @@ mod tests {
         let mib = vec![b'.'; 1 << 20];
         let one_missing = vec![(12, out(b"!"))];
         let more_than_kept = (11..=20).map(|seq| (seq, Change::Out(mib.clone()))).collect::<Vec<_>>();
-        for (pushed, last) in [(one_missing, 12), (more_than_kept, 20)] {
+        for (pushed, last, starts_at_snapshot) in [(one_missing, 12, false), (more_than_kept, 20, true)] {
             let mut s = TermSync::default();
             s.show(Some(("t".into(), "a".into())));
             let n = s.ask().expect("the first ask");
@@ -610,8 +621,9 @@ mod tests {
                 assert!(s.pushed(Some("p1"), Some(seq), change).is_empty());
             }
             let answered = s.answered(n, snapshot(10), true);
-            let [Do::Load { .. }, Do::Attach(retry)] = answered[..] else { panic!("an ended run's answer with changes missing up to {last} wasn't shown, or not asked for again: {answered:?}") };
-            assert!(s.answered(retry, snapshot(10), true).is_empty(), "the same answer again was loaded again, or asked for without end");
+            let [Do::Load { .. }, changes @ .., Do::Attach(retry)] = &answered[..] else { panic!("missing the refresh after change {last}") };
+            assert_eq!(!changes.is_empty(), starts_at_snapshot);
+            assert!(s.answered(*retry, snapshot(10), true).is_empty(), "the same answer again was loaded again, or asked for without end");
             assert_eq!(s.attached_pty(), None);
             let n = s.ask().expect("shown again");
             assert_eq!(s.answered(n, snapshot(last), true), [load()], "the whole last screen");
@@ -654,18 +666,28 @@ mod tests {
         const { assert!(MEANWHILE * WRITE > KEPT_MOST) };
         let mut s = TermSync::default();
         s.show(Some(("t".into(), "a".into())));
-        let mut ask = s.ask().expect("the first ask");
-        let mut written = 0;
+        let first = s.ask().unwrap();
+        s.answered(first, snapshot(1), false);
+        // The gap that prompts the refresh is already in the new snapshot.
+        let [Do::Attach(mut ask)] = s.pushed(Some("p1"), Some(3), out(b"gap"))[..] else { panic!("no refresh") };
+        let mut written = 3u64;
         let screen = |seq: u64| Answer::Snapshot { pty_id: "p1".into(), seq: Some(seq), bytes: seq.to_string().into_bytes() };
         for _ in 0..5 {
             let holds = written;
             for _ in 0..MEANWHILE {
                 written += 1;
-                assert!(s.pushed(Some("p1"), Some(written), out(&[b'.'; WRITE])).is_empty(), "written with no screen, or asked for again while one is asked");
+                let mut bytes = vec![b'.'; WRITE];
+                bytes[..8].copy_from_slice(&written.to_le_bytes());
+                assert!(s.pushed(Some("p1"), Some(written), Change::Out(bytes)).is_empty(), "written with no screen, or asked for again while one is asked");
             }
             let done = s.answered(ask, screen(holds), false);
-            let [Do::Load { bytes, numbered: true }, Do::Attach(next)] = &done[..] else { panic!("the screen up to change {holds} came and wasn't shown: {} steps", done.len()) };
+            let [Do::Load { bytes, numbered: true }, changes @ .., Do::Attach(next)] = &done[..] else { panic!("the screen up to change {holds} came and wasn't shown: {} steps", done.len()) };
             assert_eq!(*bytes, holds.to_string().into_bytes());
+            assert!(!changes.is_empty(), "the first change after the snapshot was lost");
+            for (i, change) in changes.iter().enumerate() {
+                let Do::Apply(Change::Out(bytes)) = change else { panic!("expected output") };
+                assert_eq!(&bytes[..8], &(holds + i as u64 + 1).to_le_bytes(), "output crossed a gap");
+            }
             assert_eq!(s.attached_pty(), None, "typed into with changes missing");
             ask = *next;
         }

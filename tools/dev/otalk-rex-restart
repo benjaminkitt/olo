@@ -234,7 +234,7 @@ def exercise(session, title, sample, invoke, intent, *, check, wait_for, save_re
                     pending.result(timeout=10)
                 except RuntimeError as exc:
                     error = json.loads(str(exc).split(" failed. ", 1)[1])
-                    check(error.get("ok") is False and error.get("error") == "The request was cancelled.",
+                    check(error.get("ok") is False and error.get("error") == "The request was canceled.",
                           "Expected an explicit cancellation.")
                 else:
                     raise RuntimeError("Cancel accepted the restart.")

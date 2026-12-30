@@ -37,7 +37,7 @@ const encode = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes)));
 const decode = bytes => Uint8Array.from(atob(bytes), c => c.charCodeAt(0));
 let current;
 function report(text) { document.title = id("result").textContent = text; }
-async function request(mode) {
+async function request(mode, started) {
   const ctl = new AbortController();
   current?.abort();
   current = ctl;
@@ -64,6 +64,7 @@ async function request(mode) {
     if (mode === "conditional") options.mediation = "conditional";
     report(mode === "conditional" ? "Focus account field" : "Waiting for approval");
     const pending = create ? navigator.credentials.create(options) : navigator.credentials.get(options);
+    started?.();
     if (mode === "cancel") setTimeout(()=>ctl.abort(),800);
     const key = await pending;
     const response = key.response;

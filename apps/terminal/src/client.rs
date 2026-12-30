@@ -212,6 +212,11 @@ impl Link {
         self.0.shells.lock().unwrap()[&id].tx.send(Chunk::Output(text.as_bytes().to_vec())).unwrap();
     }
 
+    #[cfg(test)]
+    pub(crate) fn test_attached(&self, id: u64, pid: i32, pty: OwnedFd, replay: Vec<u8>) {
+        self.0.shells.lock().unwrap()[&id].tx.send(Chunk::Attached { pid, pty: Some(pty), replay }).unwrap();
+    }
+
     fn send(&self, f: Frame) {
         let _ = self.0.out.lock().unwrap().send(Out::Frame(f));
     }
@@ -230,9 +235,12 @@ impl Link {
         self.0.shells.lock().unwrap().insert(id, Entry { tx, grid });
     }
 
-    pub fn spawn(&self, id: u64, tx: mpsc::Sender<Chunk>, spawn: wire::Spawn) {
+    pub fn spawn(&self, id: u64, tx: mpsc::Sender<Chunk>, spawn: wire::Spawn, directory: Option<OwnedFd>) {
         self.register(id, tx, spawn.grid);
-        self.send(Frame::json(wire::SPAWN, id, &spawn));
+        // Older daemons consume the frame's descriptor and use the JSON cwd.
+        let mut frame = Frame::json(wire::SPAWN, id, &spawn);
+        frame.fd = directory;
+        self.send(frame);
     }
 
     /// Hand olo-termd a shell we ran ourselves (before there was one).
@@ -413,27 +421,36 @@ impl Link {
 
 // ---- looking after olo-termd (Terminal ▸ Terminal Daemon…) -------------
 
+/// The panel can start a missing daemon. If the daemon stopped answering,
+/// only Start Over is available.
+pub enum DaemonError {
+    NotRunning,
+    NotResponding,
+    Contact(io::Error),
+    Start(io::Error),
+}
+
 /// A short connection of our own, to ask or tell olo-termd something
 /// (not the shared one: this mustn't look like a Terminal attaching).
-fn ask(kind: u8) -> Result<UnixStream, String> {
-    let s = UnixStream::connect(wire::socket_path()).map_err(|_| "Not running.".to_owned())?;
+fn ask(kind: u8) -> Result<UnixStream, DaemonError> {
+    let s = UnixStream::connect(wire::socket_path()).map_err(|_| DaemonError::NotRunning)?;
     let limit = Some(Duration::from_secs(2));
     let _ = s.set_read_timeout(limit);
     let _ = s.set_write_timeout(limit);
-    wire::write(&s, &Frame::new(kind, 0, Vec::new())).map_err(|_| "Not responding.".to_owned())?;
+    wire::write(&s, &Frame::new(kind, 0, Vec::new())).map_err(|_| DaemonError::NotResponding)?;
     Ok(s)
 }
 
 /// How olo-termd is. (Blocks for up to a couple of seconds: call it
 /// off the UI thread.)
-pub fn status() -> Result<wire::Status, String> {
+pub fn status() -> Result<wire::Status, DaemonError> {
     let s = ask(wire::STATUS)?;
-    let mut reader = wire::Reader::new(s.try_clone().map_err(|e| e.to_string())?);
+    let mut reader = wire::Reader::new(s.try_clone().map_err(DaemonError::Contact)?);
     let status = loop {
         match reader.next() {
-            Ok(Some(f)) if f.kind == wire::REPORT => break f.parse::<wire::Status>().ok_or("Not responding.")?,
+            Ok(Some(f)) if f.kind == wire::REPORT => break f.parse::<wire::Status>().ok_or(DaemonError::NotResponding)?,
             Ok(Some(_)) => continue,
-            _ => return Err("Not responding.".into()),
+            _ => return Err(DaemonError::NotResponding),
         }
     };
     let _ = wire::write(&s, &Frame::new(wire::BYE, 0, Vec::new()));
@@ -441,29 +458,31 @@ pub fn status() -> Result<wire::Status, String> {
 }
 
 /// Have olo-termd re-execute itself; the shells carry on.
-pub fn restart() -> Result<(), String> {
+pub fn restart() -> Result<(), DaemonError> {
     let s = ask(wire::RESTART)?;
     let _ = wire::write(&s, &Frame::new(wire::BYE, 0, Vec::new()));
     Ok(())
 }
 
 /// Start olo-termd if it isn't running.
-pub fn start() -> Result<(), String> {
-    dial(Duration::from_secs(5)).map(drop).map_err(|e| format!("Couldn't start it: {e}."))
+pub fn start() -> Result<(), DaemonError> {
+    dial(Duration::from_secs(5)).map(drop).map_err(DaemonError::Start)
 }
 
 /// End olo-termd, however it is (and with it, the shells). Its pid
 /// is in its lock file (or, from its last status, `known`).
 /// Forget the shells olo-termd kept (when it was stopped to start over).
 pub fn forget_kept() {
-    if let Ok(dir) = std::fs::read_dir(wire::kept_dir()) {
+    if let Some(path) = wire::kept_dir()
+        && let Ok(dir) = std::fs::read_dir(path)
+    {
         for e in dir.flatten().filter(|e| e.file_name().to_string_lossy().starts_with("shell-")) {
             let _ = std::fs::remove_file(e.path());
         }
     }
 }
 
-pub fn stop(known: Option<i32>) -> Result<(), String> {
+pub fn stop(known: Option<i32>) -> Result<(), DaemonError> {
     // (`tabula-termd` if it started before the rename and hasn't upgraded.)
     let ours = |pid: &i32| std::fs::read_to_string(format!("/proc/{pid}/comm")).is_ok_and(|c| matches!(c.trim(), "olo-termd" | "tabula-termd"));
     let Some(pid) = std::fs::read_to_string(wire::lock_path()).ok().and_then(|p| p.trim().parse::<i32>().ok()).filter(ours).or(known.filter(ours)) else {

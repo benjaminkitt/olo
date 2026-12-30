@@ -99,10 +99,11 @@ def interrupt(desk, root, role):
 class Family:
     """Hold references to the original children and any replacements."""
 
-    def __init__(self, desk, root, stack):
+    def __init__(self, desk, root, stack, *, engine="ladybird"):
         self.desk = desk
         self.root = root
         self.stack = stack
+        self.engine = engine
         self.handles = {}
         self.record()
 
@@ -119,7 +120,9 @@ class Family:
                     self.handles[key] = (handle, entry["name"])
             except (FileNotFoundError, ProcessLookupError):
                 continue
-        if not {"olo-browser-eng", "ladybird-render", "ladybird-hub"}.issubset(
+        # Chromium hosts the browser process inside its worker. The
+        # installed check verifies that worker's executable and adapter.
+        if self.engine == "ladybird" and not {"olo-browser-eng", "ladybird-render", "ladybird-hub"}.issubset(
                 name for _, name in self.handles.values()):
             raise RuntimeError("The page did not start the service family")
 

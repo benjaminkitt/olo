@@ -36,6 +36,7 @@ impl Browser {
             return;
         }
         let owner_view = self.tab().view;
+        let origin = self.tab().origin();
         let profile = self.profile.clone();
         let id = Identity { window: next_id(), ..owner };
         let (width, height) = player_size(width, height);
@@ -49,6 +50,7 @@ impl Browser {
                 run,
                 owner,
                 owner_view,
+                origin,
                 id,
                 view,
                 bound: false,
@@ -86,6 +88,7 @@ impl Browser {
 }
 
 struct Player {
+    origin: String,
     profile: Arc<Profile>,
     // The engine run that plays the video.
     run: u64,
@@ -151,6 +154,7 @@ impl View for Player {
 
     fn message(&mut self, message: Msg, cx: &mut Cx<Self>) {
         match message {
+            Msg::Theme(_) => cx.invalidate(),
             Msg::Geometry(_, viewport) => self.resize(viewport, cx),
             Msg::Event(_, event) if event.id == Some(self.id) && event.view == self.view => match event.change {
                 Change::PipSize { width, height } => {
@@ -232,6 +236,7 @@ impl View for Player {
         }
         let target = cx.messenger();
         let hz = cx.display_refresh_hz().unwrap_or(60.);
+        let opacity = crate::preferences::page_opacity(&self.profile, &self.origin);
         let video = cx.canvas(move |v, g, place| {
             if place.size.width < px(1.) || place.size.height < px(1.) {
                 return;
@@ -244,8 +249,8 @@ impl View for Player {
             if v.measured.replace(Some((viewport, hz))) != Some((viewport, hz)) {
                 target.send(Msg::Geometry(v.id.tab, viewport));
             }
-            style::fill_rect(g, bounds, style::c(theme::palette().document_background));
-            g.place_external(v.surface, place);
+            style::fill_rect(g, bounds, if opacity < 1. { olo_kit::rgb(0).into() } else { style::c(theme::palette().document_background) });
+            g.place_external_with_opacity(v.surface, place, opacity);
         });
         let content = div()
             .min_h_0()

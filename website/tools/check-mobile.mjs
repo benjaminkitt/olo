@@ -7,7 +7,7 @@
 // the page is in, a background one decoding), every control in a finger's
 // reach on a touch screen, and no error or failed request: in light, dark
 // and night, at each size, and in each state (Deskbar by itself and by its
-// button, its foot in reach; every menu, over its neighbours and fitted
+// button, its foot in reach; every menu, over its neighbors and fitted
 // again when the screen turns; every look and icon set, each icon its own;
 // Two Readers' tree; each of the plate's notes tapped, its own balloon;
 // every app's Get Info, the app tapped; Agent view; every page the guide
@@ -358,7 +358,7 @@ const TURNING = "document.querySelector('#manual .page.is-turning, #manual .page
 const PICTURES_IN = "[...document.images].filter(i => i.getClientRects().length && (i.getAttribute('src') || i.getAttribute('srcset'))).every(i => i.complete)";
 // Within a finger's reach on a touch screen: a tap on a control's middle,
 // D points above it and below it, and just inside each of its edges (those
-// it shares with a neighbour too), brought to the middle of the screen (a
+// it shares with a neighbor too), brought to the middle of the screen (a
 // tap is on the screen: one by its top edge is tapped there), lands on it,
 // its own reach or what is in it, and on nothing over it.
 const REACH = `((controls) => {
@@ -664,11 +664,11 @@ async function job(size, theme) {
       if (!(await until(state(size.w < 1240), 2000))) p.push("Deskbar not back to itself at the top");
     });
     // Every window's every menu, opened by a tap on its title: on the screen;
-    // over its neighbours (a tap on its first command under a later title,
+    // over its neighbors (a tap on its first command under a later title,
     // whose reach hangs into it on a touch screen, is the command's); its
     // commands in a finger's reach on a touch screen; and fitted on the
     // screen again when the screen turns (or the window narrows) with it open.
-    await run("every window's every menu: on the screen, over its neighbours, its commands in reach, fitted again when the screen turns", async (p) => {
+    await run("every window's every menu: on the screen, over its neighbors, its commands in reach, fitted again when the screen turns", async (p) => {
       const n = await ev("document.querySelectorAll('.sec .menu-title').length");
       for (let i = 0; i < n; i++) {
         await tap(".sec .menu-title", i);
@@ -749,6 +749,8 @@ async function job(size, theme) {
         // Each its own icon: the strip at 1024 x 64, each icon 64 points further along it; and the set chosen on its window too.
         for (const x of await ev(`(() => { const bad = [], said = document.querySelector('#iconset').dataset.set; if (said !== '${v}') bad.push('its window says ' + said + ' (data-set, for an engine without :has())');
           [...document.querySelectorAll('.iconset-icons i')].forEach((i, n) => { const cs = getComputedStyle(i), name = i.parentElement.textContent.trim();
+            const label = i.nextElementSibling;
+            if (label.scrollWidth > label.clientWidth) bad.push(name + ' is cut off under its icon');
             if (cs.backgroundSize !== '1024px 64px') bad.push(name + ' from a strip ' + cs.backgroundSize);
             if (parseFloat(cs.backgroundPositionX) !== -64 * n) bad.push(name + ' at ' + cs.backgroundPositionX + ' along its strip, not ' + (-64 * n) + 'px');
             if (parseFloat(cs.backgroundPositionY) !== 0) bad.push(name + ' ' + cs.backgroundPositionY + ' down its strip, not at its top'); });
@@ -764,7 +766,7 @@ async function job(size, theme) {
       p.push(...await audit("Two Readers, What It Reads"));
       await tap("[data-xray=person]");
       // Each of the plate's numbers tapped on its middle: the balloon says its
-      // own note's words (never a neighbour's), and goes at a second tap.
+      // own note's words (never a neighbor's), and goes at a second tap.
       const notes = await ev("document.querySelectorAll('.note').length");
       for (let i = 0; i < notes; i++) {
         const [num, want] = await ev(`(n => [n.textContent.trim(), document.querySelector(n.getAttribute('href')).textContent.trim()])(document.querySelectorAll('.note')[${i}])`);
@@ -785,12 +787,17 @@ async function job(size, theme) {
         await ev("Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: (t) => { window.__copied = t; return Promise.resolve(); } } })");
         await tap(".install-cmd .copy");
         const c = await ev("[window.__copied, document.querySelector('.install-cmd .copy').textContent]");
-        const want = "curl -LO \\\n    https://github.com/benmyles/olo/releases/latest/download/olo-installer-x86_64\nchmod +x olo-installer-x86_64 && ./olo-installer-x86_64";
+        const want = "curl -fLO \\\n    https://github.com/benmyles/olo/releases/latest/download/olo-installer-x86_64 &&\n    chmod +x olo-installer-x86_64 && ./olo-installer-x86_64";
         if (c[0] !== want) p.push(`Install's Copy copied ${JSON.stringify(c[0])}, not the commands whole`);
         if (c[1] !== "Copied") p.push(`Install's Copy said “${c[1]}” after a tap, not “Copied”`);
       }
       await ev("document.querySelector('details.more').open = true; document.querySelector('details.more').scrollIntoView({ block: 'center', behavior: 'instant' })"); await sleep(80);
       p.push(...await audit("Install, Build it from source"));
+      // A listing can scroll inside a frame that fits the page.
+      const clipped = await ev(`[...document.querySelectorAll('.code, .install-cmd .term-body')]
+        .filter(e => e.scrollWidth > e.clientWidth)
+        .map(e => e.innerText.split('\\n')[0] + ' needs ' + e.scrollWidth + ' points in ' + e.clientWidth)`);
+      p.push(...clipped);
       await ev("document.querySelector('details.more').open = false");
     });
     if (size.mobile) await run("every control within a finger's reach (44 points, or its look's own size and a reach round it)", async (p) => {
@@ -869,6 +876,12 @@ async function job(size, theme) {
         last = shown.join("–");
         await until(PICTURES_IN, 6000);
         p.push(...await audit(`the guide's page${shown.length > 1 ? "s" : ""} ${last}`));
+        p.push(...await ev(`[...document.querySelectorAll('#manual .book[data-fit="fixed"] .page:not([hidden])')].flatMap(page => {
+          const foot = page.querySelector('.pg-folio'), end = page.querySelector('.pg-body').lastElementChild;
+          if (!foot || !end) return [];
+          const over = end.getBoundingClientRect().bottom - foot.getBoundingClientRect().top;
+          return over > 0.5 ? ['Page ' + page.dataset.page + ' runs ' + Math.ceil(over) + ' points into its footer'] : [];
+        })`));
       }
       const unmet = Array.from({ length: pages }, (_, k) => k + 1).filter((k) => !met.has(k));
       if (unmet.length) p.push(`the guide's pages never shown: ${unmet.join(", ")} of its ${pages}`);

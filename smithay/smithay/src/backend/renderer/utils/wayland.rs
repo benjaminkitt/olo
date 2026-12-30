@@ -233,17 +233,11 @@ impl RendererSurfaceState {
                 let opaque_regions = region_attributes
                     .rects
                     .iter()
-                    .map(|(kind, rect)| {
-                        let dest_size = surface_view.dst;
-
-                        let rect_constrained_loc = rect.loc.constrain(Rectangle::from_size(dest_size));
-                        let rect_clamped_size = rect
-                            .size
-                            .clamp((0, 0), (dest_size.to_point() - rect_constrained_loc).to_size());
-
-                        let rect = Rectangle::new(rect_constrained_loc, rect_clamped_size);
-
-                        (kind, rect)
+                    .filter_map(|(kind, rect)| {
+                        // Moving a negative origin to zero would also move
+                        // the far edge over pixels the client left clear.
+                        let clipped = rect.intersection(Rectangle::from_size(surface_view.dst))?;
+                        Some((kind, clipped))
                     })
                     .fold(
                         std::mem::take(&mut self.opaque_regions),

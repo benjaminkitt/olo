@@ -6,6 +6,7 @@ import base64
 import hashlib
 import hmac
 from http.server import ThreadingHTTPServer
+from importlib.util import find_spec
 import json
 from pathlib import Path
 import runpy
@@ -14,17 +15,48 @@ import threading
 import time
 from urllib.parse import parse_qs
 
-import cbor2
-from cryptography.exceptions import InvalidSignature
-from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import ec
-
-
 HERE = Path(__file__).resolve().parent
 helpers = runpy.run_path(HERE / "desktop.py")
 until = helpers["until"]
 fixture = runpy.run_path(HERE / "fixture-site")
 SAMPLE_OTP = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
+
+# Abort a competing request while the original suggestion is pending,
+# then repeat while Sign In awaits approval. Neither should disappear.
+PREEMPT = b"""<script>
+const previous = new AbortController();
+const late = location.pathname === "/late-abort";
+const step = late ? "late-" : "conditional-";
+function suggest(controller, tag) {
+    const publicKey = {challenge: crypto.getRandomValues(new Uint8Array(32)), rpId: "localhost"};
+    navigator.credentials.get({mediation:"conditional", publicKey, signal:controller.signal}).then(
+        () => fetch("/step/" + tag + "returned"),
+        error => fetch("/step/" + tag + error.name));
+}
+function abortExtra() {
+    const extra = new AbortController();
+    suggest(extra, "extra-" + step);
+    extra.abort();
+}
+id("conditional").onclick = async () => {
+    if (await PublicKeyCredential.isConditionalMediationAvailable() !== true)
+        return report("Conditional sign-in unavailable");
+    suggest(previous, step);
+    if (!late) abortExtra();
+    report("Focus account field");
+};
+id("sign").onmousedown = event => event.preventDefault();
+id("sign").onclick = () => {
+    if (document.activeElement !== document.querySelector("input"))
+        return report("Account field lost focus");
+    request("sign", () => {
+        if (late) {
+            previous.abort();
+            abortExtra();
+        }
+    });
+};
+</script>"""
 
 
 def encode(data):
@@ -67,8 +99,9 @@ class Accounts(fixture["Site"]):
                   field.addEventListener(event, () => fetch("/step/" + field.name + "-" + event), {once:true});
               </script>"""
             return self.send((HERE / f"fixtures/{page}.html").read_bytes() + events)
-        if self.path == "/passkeys":
-            return self.send((HERE / "fixtures/passkeys.html").read_bytes())
+        if self.path in ("/passkeys", "/preempt", "/late-abort"):
+            page = (HERE / "fixtures/passkeys.html").read_bytes()
+            return self.send(page if self.path == "/passkeys" else page + PREEMPT)
         if self.path in ("/challenge?sign", "/challenge?register"):
             challenge = secrets.token_bytes(32)
             self.server.challenge = (challenge, self.path.endswith("register"))
@@ -95,9 +128,12 @@ class Accounts(fixture["Site"]):
             return self.send_error(400)
         body = self.rfile.read(size)
         if self.path == "/verify":
+            from cbor2 import CBORDecodeError
+            from cryptography.exceptions import InvalidSignature
+
             try:
                 answer = self.verify(json.loads(body))
-            except (KeyError, TypeError, IndexError, ValueError, InvalidSignature, cbor2.CBORDecodeError):
+            except (KeyError, TypeError, IndexError, ValueError, InvalidSignature, CBORDecodeError):
                 answer = "Verification failed"
             return self.send(answer.encode(), "text/plain")
         if self.path in ("/enrol", "/update", "/known", "/replace", "/script"):
@@ -132,6 +168,10 @@ class Accounts(fixture["Site"]):
         self.send(f"<!doctype html><title>{title}</title><h1>{title}</h1>".encode())
 
     def verify(self, body):
+        import cbor2
+        from cryptography.hazmat.primitives import hashes, serialization
+        from cryptography.hazmat.primitives.asymmetric import ec
+
         issued, self.server.challenge = self.server.challenge, None
         check(issued is not None)
         challenge, create = issued
@@ -171,58 +211,78 @@ def passwords_window(desk):
     return next((w for w in desk.ipc("list_windows")["windows"] if w["app_id"] == "olo.passwords" and w["focused"] and desk.mapped(w)), None)
 
 
+def vault_node(desk, window, role, name):
+    trees = desk.measure["ask"](window["pid"], dict(tree=True))
+    return next((n for tree in trees for n in tree["nodes"] if n.get("name") == name
+                 and n["role"] == role and n["enabled"] and n["width"] > 0 and n["height"] > 0), None)
+
+
+def centre(bounds, node):
+    return (round(bounds["x"] + node["x"] + node["width"] / 2),
+            round(bounds["y"] + node["y"] + node["height"] / 2))
+
+
 def vault_button(desk, name, press=True):
     window = passwords_window(desk)
     if not window:
         return None
-    trees = desk.measure["ask"](window["pid"], dict(tree=True))
-    n = next((n for tree in trees for n in tree["nodes"] if n.get("name") == name and n["role"] == "Button" and n["enabled"]), None)
+    n = vault_node(desk, window, "Button", name)
     if n and press:
+        if n["y"] < 0 or n["y"] + n["height"] > window["content"]["height"]:
+            return None
         desk.drawn(window)
-        bounds = window["content"]
-        desk.click(bounds["x"] + int(n["x"] + n["width"]/2), bounds["y"] + int(n["y"] + n["height"]/2))
+        desk.click(*centre(window["content"], n))
     return n
 
 
 def setup(desk, url, env, *, night_user="lee"):
     assert not (desk.directory / "passwords.key").exists()
-    desk.command("run", *(f"{k}={v}" for k, v in env.items()), "olo-passwords")
+    # Keep the setup panel's account lookup on this desktop too.
+    desk.command("run", *(f"{k}={v}" for k, v in env.items()),
+                 f"OLO_1PASSWORD_SOCKET={desk.directory / 'unused.sock'}",
+                 f"OLO_1PASSWORD_DATA={desk.directory / 'unused'}", "olo-passwords")
     label = "Keep Only on This Computer"
     until(lambda: vault_button(desk, label, False), 40)
     until(lambda: vault_button(desk, label))
 
     def popup():
-        return any(w.get("popups") for w in desk.ipc("list_windows")["windows"] if w["app_id"] == "olo.passwords")
+        return next((p for w in desk.ipc("list_windows")["windows"] if w["app_id"] == "olo.passwords"
+                     for p in w.get("popups", []) if p["width"] and p["height"]), None)
+
+    def choose(button, item):
+        window = until(lambda: passwords_window(desk))
+        until(lambda: vault_button(desk, button), 25)
+        menu = until(popup)
+        row = until(lambda: vault_node(desk, window, "MenuItem", item))
+        desk.click(*centre(menu, row))
+        until(lambda: not popup() and passwords_window(desk))
+
+    def fill(role, name, text):
+        window = until(lambda: passwords_window(desk))
+        field = until(lambda: vault_node(desk, window, role, name))
+        if not field.get("focused"):
+            desk.drawn(window)
+            desk.click(*centre(window["content"], field))
+        # Adding a secret field rebuilds the form. Wait for the new
+        # PasswordInput to take focus before sending any keystrokes.
+        until(lambda: (vault_node(desk, window, role, name) or {}).get("focused"))
+        desk.drawn(window)
+        if name == "Title":
+            desk.key(125, 30)
+        desk.type_ascii(text)
 
     for shift, account in (("day", "dana"), ("night", night_user)):
-        until(lambda: vault_button(desk, "New Item", False), 25)
-        desk.key(125, 49)  # New Item > Login
-        until(lambda: vault_button(desk, "Add Website", False))
-        bounds = desk.drawn(passwords_window(desk))["content"]
-        click = lambda x, y: desk.click(bounds["x"] + x, bounds["y"] + y)
-        click(716, 103)
-        desk.key(125, 30)
-        desk.type_ascii(f"Observatory {shift.title()} Shift")
-        click(760, 143)
-        desk.type_ascii(account + "@example.org")
-        click(763, 181)
-        desk.type_ascii("fixture-" + shift)
-        click(712, 334)
-        desk.type_ascii(url)
+        choose("New Item", "Login")
+        fill("TextInput", "Title", f"Observatory {shift.title()} Shift")
+        fill("TextInput", "Text", account + "@example.org")
+        fill("PasswordInput", "Password", "fixture-" + shift)
+        fill("TextInput", "Website", url)
         if shift == "day":
-            until(lambda: vault_button(desk, "Add Field…"))
-            until(popup)
-            click(630, 374)
-            until(lambda: not popup())
-            window = until(lambda: passwords_window(desk))
-            # The editor rebuilds its form after the menu closes. Sending
-            # keys to the old field can drop the start of the test string.
-            until(lambda: any(n["role"] == "TextInput" and n.get("focused") and n["y"] < 300
-                              for tree in desk.measure["ask"](window["pid"], dict(tree=True))
-                              for n in tree["nodes"]))
-            desk.drawn(window)
-            desk.type_ascii(SAMPLE_OTP)
-        desk.ts["move"](desk.name, bounds["x"] + 733, bounds["y"] + 430)
+            choose("Add Field…", "One-Time Password")
+            fill("PasswordInput", "One-Time Password", SAMPLE_OTP)
+        window = desk.drawn(passwords_window(desk))
+        website = until(lambda: vault_node(desk, window, "TextInput", "Website"))
+        desk.ts["move"](desk.name, *centre(window["content"], website))
         desk.command("wheel", 9)
         until(lambda: vault_button(desk, "Add"))
         until(lambda: vault_button(desk, "Edit", False), 30)
@@ -230,7 +290,22 @@ def setup(desk, url, env, *, night_user="lee"):
 
 
 def title(desk, expected, timeout=20):
-    until(lambda: (desk.window() or {}).get("title", "").startswith(expected + " ·"), timeout)
+    try:
+        until(lambda: (desk.window() or {}).get("title", "").startswith(expected + " ·"), timeout)
+    except TimeoutError:
+        raise TimeoutError(f"Browser did not reach {expected!r} on the test site") from None
+
+
+def add_engine(parser):
+    parser.add_argument("--engine", choices=("ladybird", "chromium"), help="Select and verify the Browser engine")
+
+
+def launch(desk, engine, url, expected, env):
+    options = ["--engine", engine] if engine else []
+    window = desk.launch(*options, url, env=env)
+    title(desk, expected, 45)
+    if engine:
+        runpy.run_path(HERE / "backend-check")["check_worker"](desk, window["pid"], engine)
 
 
 def protected(desk):
@@ -273,11 +348,13 @@ def login_menu(desk, path, x, y):
     window = desk.window()
     box = window["content"]
     desk.click(box["x"] + x, box["y"] + y, right=True)
-    top = until(lambda: not desk.window() and next((r for r in popups(desk) if r["height"] > 120), None), 5)
-    assert not desk.window(), "The right-click menu didn't take the keyboard"
+    # app_server keeps the parent active while its menu takes the keys.
+    # Escape must then close exactly one level at a time.
+    top = until(lambda: next((r for r in popups(desk) if r["height"] > 120), None), 5)
+    assert (desk.window() or {}).get("id") == window["id"], "The menu deactivated Browser"
     protected(desk)
     desk.ts["move"](desk.name, top["x"] + 92, top["y"] + 35)
-    accounts = until(lambda: next((p for p in popups(desk) if p["x"] > top["x"]), None), 5)
+    accounts = until(lambda: next((p for p in popups(desk) if p != top and p["width"]), None), 5)
     desk.ts["move"](desk.name, accounts["x"] + 68, accounts["y"] + 14)
     until(lambda: len(popups(desk)) == 3, 5)
     protected(desk)
@@ -332,11 +409,10 @@ def credentials(desk, url, dest, server):
     assert not any(value in log for value in ("fixture-revised", "fixture-other"))
 
 
-def exercise(desk, url, dest, server):
+def exercise(desk, url, dest, server, engine):
     env = {"OLO_KEYCHAIN_SOCKET": str(desk.directory / "test.sock")}
     setup(desk, url, env)
-    window = desk.launch(url + "/sign-in", env=env)
-    title(desk, "Sign in", 35)
+    launch(desk, engine, url + "/sign-in", "Sign in", env)
     until(lambda: desk.control("Reload"))
 
     # A suggestion stays anchored without taking the keyboard. The
@@ -363,10 +439,13 @@ def exercise(desk, url, dest, server):
     title(desk, "Keys", 20)
     until(lambda: desk.control("Reload"))
     desk.still(dest / "passkey-site.png")
-    def approval(trigger, submit, prompt):
+    def approval(trigger, submit, prompt, cancelled=None):
         desk.point(trigger, 281)
         title(desk, "Waiting for approval")
         desk.wait_prompt(dest / f"{prompt}.png", 441)
+        if cancelled:
+            # The discarded promises must settle before Sign In completes.
+            until(lambda: {cancelled + "AbortError", "extra-" + cancelled + "AbortError"} <= server.events)
         desk.point(submit, 441)
         ask = until(lambda: passwords_window(desk))
         # The real Passwords approval hides its surface from automation.
@@ -393,14 +472,31 @@ def exercise(desk, url, dest, server):
     desk.point(696, 441)
     title(desk, "InvalidStateError")
     print("Wrong RP, cancellation and an excluded passkey were rejected", flush=True)
-    desk.point(117, 391)
-    title(desk, "Focus account field")
-    assert desk.ask(tree=True)
-    desk.point(187, 335)
-    until(lambda: not desk.ask(tree=True))
-    take(desk, suggestion(desk, dest / "conditional.png"))
+
+    def offer(path=None):
+        desk.point(117, 391)
+        title(desk, "Focus account field")
+        assert not popups(desk), "A passkey appeared before the field had focus"
+        if engine != "chromium":
+            assert desk.ask(tree=True)
+        desk.point(187, 335)
+        # Two passwords alone can arrive before the passkey.
+        return suggestion(desk, path, 3)
+
+    take(desk, offer(dest / "conditional.png"))
     title(desk, "Signature verified")
     print("A single focus offered the matching passkey and the new signature verified", flush=True)
+    if engine == "chromium":
+        for route, prefix, shot in (("/preempt", "conditional-", "explicit-after-conditional"),
+                                    ("/late-abort", "late-", "explicit-after-abort")):
+            desk.navigate(url + route)
+            title(desk, "Keys")
+            until(lambda: desk.control("Reload"))
+            offer()
+            assert not any(event.startswith(prefix) for event in server.events)
+            approval(236, 713, shot, prefix)
+            title(desk, "Signature verified", 25)
+        print("Sign In supplied a verified signature even when the site aborted the older request", flush=True)
     desk.navigate(url + "/field-change")
     title(desk, "Change field")
     until(lambda: desk.control("Reload"))
@@ -414,14 +510,23 @@ def exercise(desk, url, dest, server):
     until(lambda: not popups(desk))
     desk.key(28)
     title(desk, "Focus moved")
-    print("Changing the focused field cancelled the account picker", flush=True)
+    print("Changing the focused field canceled the account picker", flush=True)
     desk.navigate(url + "/account-frame")
     title(desk, "Different origin")
     until(lambda: desk.control("Reload"))
     server.events.clear()
     desk.point(257, 360)
     until(lambda: "member-focus" in server.events)
-    assert not desk.control("Passwords…")
+    # Chromium protects the whole window while the email field has focus.
+    # A readable toolbar must not offer Passwords for the embedded site.
+    trees = desk.ask(tree=True)
+    if trees:
+        assert len(trees) == 1
+        assert not any(n.get("name") == "Passwords…" and n.get("enabled") for n in trees[0]["nodes"])
+    else:
+        protected(desk)
+    assert not popups(desk), "The cross-origin frame opened an account picker"
+    assert not any(event.endswith("-input") for event in server.events), "Browser filled a cross-origin field"
     print("The cross-origin frame could not request the embedding site's accounts", flush=True)
     credentials(desk, url, dest, server)
 
@@ -432,7 +537,14 @@ def main():
     parser.add_argument("--serve", type=Path)
     parser.add_argument("--credentials-only", action="store_true")
     parser.add_argument("--port", type=int, default=0)
+    add_engine(parser)
     args = parser.parse_args()
+    if args.serve and args.engine:
+        parser.error("--serve runs the fixture site without launching Browser")
+    if args.serve or not args.credentials_only:
+        for module in ("cbor2", "cryptography"):
+            if find_spec(module) is None:
+                parser.error(f"Passkey verification needs the Python package {module}")
     dest = args.destination
     dest.mkdir(parents=True, exist_ok=True)
     with ThreadingHTTPServer(("127.0.0.1", args.port), Accounts) as server:
@@ -456,18 +568,14 @@ def main():
                     if args.credentials_only:
                         env = {"OLO_KEYCHAIN_SOCKET": str(desk.directory / "test.sock")}
                         setup(desk, url, env)
-                        desk.launch(url + "/night", env=env)
-                        title(desk, "Night watch", 35)
+                        launch(desk, args.engine, url + "/night", "Night watch", env)
                         credentials(desk, url, dest, server)
                     else:
-                        exercise(desk, url, dest, server)
+                        exercise(desk, url, dest, server, args.engine)
                 except Exception:
                     # A failure can involve a code or PIN. Keep the scratch
                     # window private and report only its test stage.
                     print("Focused app", [w["app_id"] for w in desk.ipc("list_windows")["windows"] if w["focused"]])
-                    if window := passwords_window(desk):
-                        print("Available actions", [n.get("name") for w in desk.measure["ask"](window["pid"], dict(tree=True)) for n in w["nodes"]
-                                                   if n["role"] == "Button" and n["enabled"]])
                     raise
         finally:
             server.shutdown()

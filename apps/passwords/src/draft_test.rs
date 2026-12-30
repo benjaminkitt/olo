@@ -96,7 +96,7 @@ impl Held {
     fn refuses(&self) {
         let mut a = app();
         for (_, job) in self.asked.try_iter() {
-            if let Job::Put { editor: Some(editor), .. } | Job::Create { editor: Some(editor), .. } = job {
+            if let Job::Put { editor: Some(editor), .. } | Job::Create { editor: Some((editor, _)), .. } = job {
                 a.apply_reply(Reply::NotSaved { editor, message: "The disk is full.".into() });
             }
         }
@@ -180,6 +180,103 @@ fn stored(a: &Passwords, id: &str) -> (String, String) {
     (item.field("password").unwrap().value.clone(), item.notes.clone())
 }
 
+#[test]
+fn a_german_window_names_the_fields_that_could_not_be_copied() {
+    let Some(main) = start_own(std::thread::current().name().unwrap(), [1000, 700]) else { return };
+    let id = new_login(&main, "Login", "first");
+    olo_kit::words::set("de");
+    clipboard::headless_refuse(true);
+    let failures = ["username", "password", "reference", "website"].map(|kind| {
+        {
+            let mut a = app();
+            a.status.clear();
+            if kind == "website" {
+                a.copy_field(&id, "url:https://sample.example");
+            } else {
+                a.command(&format!("copy:{kind}"));
+            }
+        }
+        until(&main, "the refused copy", |a| !status(a).is_empty());
+        status(&app())
+    });
+    clipboard::headless_refuse(false);
+    assert_eq!(failures, ["Benutzername", "Passwort", "Referenz", "Website"].map(|noun| format!("„{noun}“ konnte nicht kopiert werden: eine andere App wurde verwendet.")));
+}
+
+#[test]
+fn a_german_window_explains_a_refused_save_and_names_an_untitled_login() {
+    let Some(main) = start_own(std::thread::current().name().unwrap(), [1000, 750]) else { return };
+    olo_kit::words::set("de");
+    let (tags, date) = {
+        let mut a = app();
+        a.command("new:Login");
+        draft(&mut a, |e| e.tags = "Café".into());
+        a.save_editor();
+        let tags = a.editor.as_ref().unwrap().error.clone().unwrap();
+        a.add_edit_field(ItemFieldType::Date, None);
+        draft(&mut a, |e| {
+            e.tags = "Work".into();
+            let date = e.fields.iter_mut().find(|f| f.kind == ItemFieldType::Date).unwrap();
+            date.label = "Expires On".into();
+            date.value = "tomorrow".into();
+        });
+        a.save_editor();
+        let date = a.editor.as_ref().unwrap().error.clone().unwrap();
+        draft(&mut a, |e| e.fields.iter_mut().find(|f| f.kind == ItemFieldType::Date).unwrap().value = "2029-08-31".into());
+        a.save_editor();
+        (tags, date)
+    };
+    until(&main, "the login saved", |a| a.editor.is_none() && a.items.len() == 1 && a.details.contains_key(&a.items[0].id));
+    let a = app();
+    let saved = &a.details[&a.items[0].id];
+    assert_eq!(saved.tags, ["Work"]);
+    assert!(saved.fields.iter().any(|f| f.title == "Expires On" && f.value == "2029-08-31"));
+    assert_eq!(
+        [tags.as_str(), date.as_str(), &saved.title],
+        ["1Password erlaubt in Schlagwörtern keine Akzente oder Emoji.", "Geben Sie für „Expires On“ ein Datum ein, zum Beispiel 2029-08-31.", "Anmeldung (ohne Titel)",]
+    );
+    let id = saved.id.clone();
+    drop(a);
+
+    // Once saved, the title belongs to the login. Changing the
+    // language and saving another field must keep the original title.
+    olo_kit::words::set("en");
+    {
+        let mut a = app();
+        edit(&mut a, &id, |e| e.notes = "Later".into());
+        a.save_editor();
+    }
+    until(&main, "the note saved in English", |a| a.editor.is_none());
+    let a = app();
+    assert_eq!(a.details[&id].notes, "Later");
+    assert_eq!(a.details[&id].title, "Anmeldung (ohne Titel)");
+}
+
+#[test]
+fn saving_and_sync_results_use_the_language_of_the_window() {
+    const NAME: &str = "draft_test::saving_and_sync_results_use_the_language_of_the_window";
+    let Some(main) = start_own(NAME, [1000, 700]) else { return };
+    let id = new_login(&main, "bank", "first");
+    let held = Held::new();
+    olo_kit::words::set("de");
+    {
+        let mut a = app();
+        edit(&mut a, &id, |e| e.notes = "kept".into());
+        a.save_editor();
+    }
+    assert_eq!(status(&app()), "Wird gesichert …");
+    held.go_on(&main, "it saved", |a| a.editor.is_none());
+    assert_eq!(status(&app()), "„bank“ gesichert.");
+    let problems = vec![sync::Problem::error("work", None, "offline")];
+    {
+        let mut a = app();
+        a.apply_reply(Reply::Sync(SyncState::Done { at: chrono::Utc::now(), received: 0, sent: 0, problems, pending: 2 }));
+        a.changed();
+    }
+    let result = said(&main, "Synchronisiert · gerade eben · 2 zu senden · 1 Problem");
+    assert_eq!(result.len(), 1, "the status bar didn't say when it synced and what failed");
+}
+
 /// (Fault: Save wrote the item as it was when its editor opened over what a
 /// browser, `op` or a sync had saved in it since, and so did Undo after it:
 /// a password changed on a site was lost.)
@@ -233,7 +330,7 @@ fn a_value_changed_on_both_sides_is_asked_about_before_either_is_lost() {
     until(&main, "that it isn't saved", |a| status(a) == "Not saved: choose which “password” to keep.");
     node(&main, "the password's question", named("Button", "Keep Mine"));
     assert_eq!(stored(&app(), &id).0, "theirs-1", "Save wrote over the browser's password");
-    node(&main, "the keyboard in the password's field", |n| n.role == "TextInput" && n.name.as_deref() == Some("Password") && n.focused);
+    node(&main, "the keyboard in the password's field", |n| n.role == "PasswordInput" && n.name.as_deref() == Some("Password") && n.focused);
     // Agents read bullets for the one saved, shown or not.
     let bullets = format!("Changed elsewhere to “{}”.", olo_kit::agent::MASKED);
     for shown in [false, true] {
@@ -769,6 +866,54 @@ fn a_later_save_is_made_or_asked_about_whatever_is_saved_before_it() {
     assert_eq!(stored(&app(), &id), ("fourth".into(), "four".into()), "what was put back and saved again is the one from elsewhere");
 }
 
+#[test]
+fn logout_asks_about_a_sealed_draft_without_revealing_it_and_respects_cancellation() {
+    use olo_kit::{SessionEnd, SessionEndAnswer::*, SessionEndEvent};
+
+    const NAME: &str = "draft_test::logout_asks_about_a_sealed_draft_without_revealing_it_and_respects_cancellation";
+    let Some(main) = start_under_password(NAME, [1000, 700]) else { return };
+    let id = new_login(&main, "private title", "original");
+    let (tx, replies) = mpsc::channel();
+    app().logout.replies = Some(tx);
+    let answer = |serial, reply| assert_eq!(replies.recv_timeout(lint::DRAWN_GUARD).unwrap(), (serial, reply));
+    let end = |serial, why| app().session_event(SessionEndEvent::Ending { serial, why });
+    let cancel = |serial| app().session_event(SessionEndEvent::Cancelled { serial });
+
+    end(10, SessionEnd::LogOut);
+    answer(10, Agreed);
+    edit(&mut app(), &id, |e| set_password(e, "edited"));
+    answer(10, Withdrew);
+    cancel(10);
+    app().close_store(false);
+    end(11, SessionEnd::LogOut);
+    answer(11, Asking);
+    let words = everywhere(|_| true);
+    assert!(words.iter().any(|n| n.name.as_deref() == Some("Keep Editing")));
+    assert!(!words.iter().flat_map(|n| [&n.name, &n.value]).flatten().any(|s| s.contains("private title") || s.contains("edited")));
+    click_everywhere(named("Button", "Keep Editing"));
+    answer(11, Refused);
+    cancel(11);
+
+    // Another program can cancel after Passwords and its last check
+    // both agreed. The encrypted edit must still be there on unlock.
+    end(12, SessionEnd::Restart);
+    answer(12, Asking);
+    click_everywhere(named("Button", "Discard"));
+    answer(12, Agreed);
+    end(12, SessionEnd::Restart);
+    answer(12, Agreed);
+    cancel(12);
+    unlock(&mut app());
+    until(&main, "the draft after a cancelled restart", |a| a.editor.is_some() && !a.loading);
+    assert_eq!(draft_password(app().editor.as_ref().unwrap()), "edited");
+    end(13, SessionEnd::ShutDown);
+    answer(13, Asking);
+    cancel(13);
+    until(&main, "the question to close", |a| !a.logout.pending());
+    assert!(everywhere(named("Button", "Keep Editing")).is_empty());
+    assert_eq!(draft_password(app().editor.as_ref().unwrap()), "edited");
+}
+
 /// (Faults: Passwords locked with a Save on its way, and what Save was pressed
 /// on after it was neither saved nor in the draft that came back; a value put
 /// back since was gone too, and a new item was there to be added again.)
@@ -1225,6 +1370,418 @@ fn a_password_or_key_made_for_a_field_goes_only_into_one_that_takes_it() {
     assert!(node(&main, "Save", named("Button", "Save")).enabled);
 }
 
+fn merged_logins() -> Option<(Main, Item)> {
+    let main = start_own(std::thread::current().name().unwrap(), [1000, 700])?;
+    let primary = new_login(&main, "tickets", "one");
+    let old = new_login(&main, "travel", "two");
+    let first = app().details[&primary].clone();
+    let second = app().details[&old].clone();
+    let plan = crate::merge::plan_merge(&first, std::slice::from_ref(&second), &first.vault_id, "Combined");
+    let tag = Some(store::Tag { purpose: olo_kit::undo::Purpose::Do, name: "Merge".into(), before: None });
+    app().store.send(Job::MergeItems { merged: Box::new(plan.merged), targets: vec![undo::Target::from(&first), undo::Target::from(&second)], delete_others: false, tag });
+    until(&main, "the merge", |a| a.history.next_undo().is_some_and(|s| s.name == "Merge"));
+    Some((main, second))
+}
+
+#[test]
+fn undo_of_a_merge_checks_the_last_item_before_changing_the_first() {
+    let Some((main, second)) = merged_logins() else { return };
+    app().store.send(Job::Delete { target: undo::Target::from(&second), tag: None });
+    until(&main, "the secondary item deleted", |a| a.items.len() == 1);
+    app().command("undo");
+    // The next refresh reads back what the store actually kept.
+    app().store.send(Job::SyncDone(Ok(sync::Report { received: 3, ..Default::default() })));
+    until(&main, "the index after Undo", |a| matches!(&a.sync, Some(SyncState::Done { received: 3, .. })));
+    assert_eq!(app().items[0].title, "Combined");
+    assert!(!app().history.can_redo());
+}
+
+#[test]
+fn undo_of_a_merge_leaves_another_vaults_reused_item_id_alone() {
+    undo_after_sync(false);
+}
+
+#[test]
+fn undo_of_a_merge_queued_behind_sync_leaves_the_other_vault_alone() {
+    undo_after_sync(true);
+}
+
+// The other account has its own item under an ID that sync has reassigned.
+fn sync_reusing(mut current: Item, state: ItemState, title: &str) -> Job {
+    let old = current.id.clone();
+    let other = VaultOverview { id: "other".into(), ..app().vaults[0].clone() };
+    let mut unrelated = item(title, ItemCategory::Login, vec![]);
+    unrelated.id = old.clone();
+    unrelated.vault_id = other.id.clone();
+    current.id = "synced-travel".into();
+    let changes = vec![
+        vault::Change::Vaults { account: "another".into(), vaults: vec![other], home: false },
+        vault::Change::Pushed { local_id: old, rev: 0, item: Box::new(current), state },
+        vault::Change::Fetched { item: Box::new(unrelated), state },
+    ];
+    Job::SyncDone(Ok(sync::Report { changes, ..Default::default() }))
+}
+
+fn undo_after_sync(queued: bool) {
+    let Some((main, second)) = merged_logins() else { return };
+    let sync = sync_reusing(second, ItemState::Archived, "Unrelated");
+    let mut a = app();
+    a.store.send(sync);
+    if queued {
+        // Keep the app lock until Undo is queued, before it can receive Renamed.
+        a.command("undo");
+        drop(a);
+    } else {
+        drop(a);
+        until(&main, "the archived items in both vaults", |a| a.items.iter().filter(|i| i.state == ItemState::Archived).count() == 2);
+        app().command("undo");
+    }
+    until(&main, "the merge undone", |a| a.history.can_redo());
+    let archived = || app().items.iter().filter(|i| i.state == ItemState::Archived).map(|i| i.title.clone()).collect::<Vec<_>>();
+    assert_eq!(archived(), ["Unrelated"]);
+    app().command("redo");
+    until(&main, "the merge redone", |a| !a.history.can_redo() && a.items.iter().any(|i| i.title == "Combined"));
+    let mut again = archived();
+    again.sort();
+    assert_eq!(again, ["Unrelated", "travel"]);
+}
+
+#[test]
+fn reused_id_is_not_deleted_by_undo_of_a_new_item() {
+    let Some(main) = start_own(std::thread::current().name().unwrap(), [1000, 700]) else { return };
+    app().command("new:Login");
+    draft(&mut app(), |e| e.title = "travel".into());
+    app().save_editor();
+    until(&main, "the new login saved", |a| a.editor.is_none() && a.history.can_undo());
+    let current = app().details.values().find(|i| i.title == "travel").unwrap().clone();
+    let sync = sync_reusing(current, ItemState::Active, "Unrelated");
+    let mut a = app();
+    a.store.send(sync);
+    a.command("undo");
+    drop(a);
+    until(&main, "the new login removed", |a| a.history.can_redo());
+    assert_eq!(app().items[0].title, "Unrelated");
+}
+
+#[test]
+fn reused_id_is_not_edited_by_undo_of_a_save() {
+    let Some(main) = start_own(std::thread::current().name().unwrap(), [1000, 700]) else { return };
+    let old = new_login(&main, "travel", "one");
+    edit(&mut app(), &old, |e| e.title = "Tickets".into());
+    app().save_editor();
+    until(&main, "the new title saved", |a| a.editor.is_none());
+    let current = app().details[&old].clone();
+    let sync = sync_reusing(current, ItemState::Active, "Tickets");
+    let mut a = app();
+    a.store.send(sync);
+    a.command("undo");
+    drop(a);
+    until(&main, "the title undone", |a| a.history.can_redo());
+    assert_eq!(app().overview(&old).unwrap().title, "Tickets");
+    assert_eq!(app().overview("synced-travel").unwrap().title, "travel");
+}
+
+#[test]
+fn reused_id_does_not_receive_an_edit_waiting_for_sync() {
+    let Some(main) = start_own(std::thread::current().name().unwrap(), [1000, 700]) else { return };
+    let old = new_login(&main, "travel", "one");
+    let current = app().details[&old].clone();
+    let sync = sync_reusing(current, ItemState::Active, "travel");
+    let mut a = app();
+    edit(&mut a, &old, |e| e.title = "Tickets".into());
+    a.store.send(sync);
+    a.save_editor();
+    drop(a);
+    until(&main, "the edit saved", |a| a.editor.is_none());
+    assert_eq!(app().overview(&old).unwrap().title, "travel");
+    assert_eq!(app().overview("synced-travel").unwrap().title, "Tickets");
+}
+
+#[test]
+fn deleting_several_items_explains_which_selection_can_be_undone_in_german() {
+    let Some(main) = start_own(std::thread::current().name().unwrap(), [1000, 700]) else { return };
+    let one = new_login(&main, "Open", "one");
+    let two = new_login(&main, "Save", "two");
+    olo_kit::words::set("de");
+    let menu = app().item_menu(&[one.clone(), two.clone()]).unwrap();
+    for (command, label) in [("merge", "2 Objekte zusammenführen …"), ("delete", "2 Objekte löschen …")] {
+        assert!(menu.items.iter().any(|item| matches!(item, MenuItem::Action(a) if a.command == command && a.label == label)), "{label}");
+    }
+    for attached in [false, true] {
+        {
+            let mut a = app();
+            a.select_many(vec![one.clone(), two.clone()], None);
+            a.index.entry(two.clone()).or_default().files = attached;
+            a.confirm_delete();
+        }
+        let text = everywhere(|_| true).into_iter().flat_map(|n| [n.name, n.value]).flatten().collect::<Vec<_>>().join(" ").replace('\u{a0}', " ");
+        if attached {
+            assert!(text.contains("2 Objekte endgültig löschen?") && text.contains("Sie können diesen Löschvorgang nicht widerrufen."), "{text}");
+        } else {
+            assert!(text.contains("2 Objekte löschen?") && text.contains("Bearbeiten ▸ Widerrufen"), "{text}");
+        }
+        click_everywhere(named("Button", "Abbrechen"));
+        assert_eq!(app().items.len(), 2);
+    }
+}
+
+#[test]
+fn the_reset_warning_explains_what_stays_in_the_account_in_german() {
+    let Some(_main) = start_own(std::thread::current().name().unwrap(), [1000, 700]) else { return };
+    olo_kit::words::set("de");
+    app().confirm_reset();
+    let nodes = everywhere(|_| true);
+    let text = nodes.iter().flat_map(|n| [&n.name, &n.value]).flatten().map(String::as_str).collect::<Vec<_>>().join(" ");
+    assert!(text.contains("In 1Password ändert sich nichts.") && text.contains("Das lässt sich nicht widerrufen."), "{text}");
+    assert!(nodes.iter().any(|n| n.role == "Button" && n.name.as_deref() == Some("Löschen und neu beginnen")));
+    click_everywhere(named("Button", "Abbrechen"));
+}
+
+#[test]
+fn reused_id_is_not_deleted_by_an_earlier_confirmation() {
+    let Some(main) = start_own(std::thread::current().name().unwrap(), [1000, 700]) else { return };
+    let old = new_login(&main, "travel", "one");
+    let current = app().details[&old].clone();
+    let sync = sync_reusing(current, ItemState::Active, "Unrelated");
+    app().select(Some(old));
+    app().confirm_delete();
+    app().store.send(sync);
+    until(&main, "both accounts in the list", |a| a.items.len() == 2);
+    click_everywhere(named("Button", "Delete"));
+    until(&main, "the confirmed deletion", |a| a.items.len() == 1);
+    assert_eq!(app().items[0].title, "Unrelated");
+}
+
+#[test]
+fn reused_id_keeps_an_open_draft_with_its_first_upload_after_the_server_sets_creation_time() {
+    let Some(main) = start_own(std::thread::current().name().unwrap(), [1000, 700]) else { return };
+    let old = new_login(&main, "travel", "one");
+    let mut current = app().details[&old].clone();
+    edit(&mut app(), &old, |e| e.title = "Tickets".into());
+    current.created_at -= chrono::Duration::seconds(1);
+    let created = current.created_at;
+    let Job::SyncDone(Ok(mut report)) = sync_reusing(current, ItemState::Active, "Unrelated") else { unreachable!() };
+    // The first item reached the server at its first revision. No
+    // later edit has reached the store yet.
+    for change in &mut report.changes {
+        if let vault::Change::Pushed { rev, .. } = change {
+            *rev = 1;
+        }
+    }
+    app().store.send(Job::SyncDone(Ok(report)));
+    until(&main, "the uploaded item in the editor", move |a| {
+        a.overview("synced-travel").is_some_and(|o| o.created_at == created) && a.editor.as_ref().and_then(|e| e.item_id()) == Some("synced-travel")
+    });
+    app().save_editor();
+    app().store.send(Job::SyncDone(Ok(sync::Report { received: 3, ..Default::default() })));
+    until(&main, "the index after Save", |a| matches!(&a.sync, Some(SyncState::Done { received: 3, .. })));
+    assert_eq!(app().overview(&old).unwrap().title, "Unrelated");
+    assert_eq!(app().overview("synced-travel").unwrap().title, "Tickets");
+    assert!(app().editor.is_none());
+}
+
+#[test]
+fn archiving_moving_and_undoing_translate_the_selection_and_keep_the_vault_name() {
+    let Some(main) = start_own(std::thread::current().name().unwrap(), [1000, 700]) else { return };
+    new_login(&main, "Save", "one");
+    new_login(&main, "Edit", "two");
+    app().store.send(Job::CreateVault { title: "Open".into(), description: String::new() });
+    until(&main, "the destination vault", |a| matches!(&a.source, Source::Vault(id) if a.vault_title(id) == "Open"));
+    let dest = app().vaults.iter().find(|v| v.title == "Open").unwrap().id.clone();
+    olo_kit::words::set("de");
+    let select = |source| {
+        let mut a = app();
+        a.set_source(source);
+        let ids = a.visible().iter().map(|i| i.id.clone()).collect();
+        a.select_many(ids, None);
+        a.status.clear();
+    };
+    select(Source::All);
+    app().archive_selected();
+    until(&main, "the archive notice", |a| !status(a).is_empty());
+    assert_eq!(status(&app()), "2 Objekte ins Archiv verschoben.");
+    assert_eq!(app().history.undo_label(), "2 Objekte archivieren widerrufen");
+    select(Source::Archive);
+    app().unarchive_selected();
+    until(&main, "the restore notice", |a| !status(a).is_empty());
+    assert_eq!(status(&app()), "2 Objekte aus dem Archiv wiederhergestellt.");
+    select(Source::All);
+    app().move_selected_to(&dest);
+    until(&main, "the move notice", |a| !status(a).is_empty());
+    assert_eq!(status(&app()), "2 Objekte nach „Open“ verschoben.");
+    app().command("undo");
+    until(&main, "the move undone", |a| a.history.can_redo());
+    assert_eq!(status(&app()), "»2 Objekte nach „Open“ verschieben« wurde widerrufen.");
+    assert_eq!(app().history.redo_label(), "2 Objekte nach „Open“ verschieben wiederholen");
+}
+
+#[test]
+fn reused_id_is_not_archived_by_an_earlier_selection() {
+    let Some(main) = start_own(std::thread::current().name().unwrap(), [1000, 700]) else { return };
+    let old = new_login(&main, "travel", "one");
+    let current = app().details[&old].clone();
+    let sync = sync_reusing(current, ItemState::Active, "Unrelated");
+    let mut a = app();
+    a.select(Some(old.clone()));
+    a.store.send(sync);
+    a.archive_selected();
+    drop(a);
+    until(&main, "one item archived", |a| a.items.iter().any(|i| i.state == ItemState::Archived));
+    assert_eq!(app().overview(&old).unwrap().state, ItemState::Active);
+    assert_eq!(app().overview("synced-travel").unwrap().state, ItemState::Archived);
+}
+
+#[test]
+fn reused_id_is_not_restored_by_an_earlier_selection() {
+    let Some(main) = start_own(std::thread::current().name().unwrap(), [1000, 700]) else { return };
+    let old = new_login(&main, "travel", "one");
+    let current = app().details[&old].clone();
+    app().archive_selected();
+    until(&main, "the login archived", |a| a.items.iter().any(|i| i.state == ItemState::Archived));
+    let sync = sync_reusing(current, ItemState::Archived, "Unrelated");
+    let mut a = app();
+    a.set_source(Source::Archive);
+    a.select(Some(old));
+    a.store.send(sync);
+    a.unarchive_selected();
+    drop(a);
+    until(&main, "one item restored", |a| a.items.len() == 2 && a.items.iter().any(|i| i.state == ItemState::Active));
+    assert_eq!(app().items.iter().find(|i| i.state == ItemState::Active).unwrap().title, "travel");
+}
+
+#[test]
+fn reused_id_is_not_moved_by_an_earlier_selection() {
+    let Some(main) = start_own(std::thread::current().name().unwrap(), [1000, 700]) else { return };
+    let old = new_login(&main, "travel", "one");
+    let current = app().details[&old].clone();
+    app().store.send(Job::CreateVault { title: "Work".into(), description: String::new() });
+    until(&main, "the destination vault", |a| a.vaults.len() == 2);
+    let sync = sync_reusing(current, ItemState::Active, "Unrelated");
+    let mut a = app();
+    let work = a.vaults.iter().find(|v| v.title == "Work").unwrap().id.clone();
+    a.select(Some(old));
+    a.store.send(sync);
+    a.move_selected_to(&work);
+    drop(a);
+    let dest = work.clone();
+    until(&main, "one item in Work", move |a| a.items.iter().any(|i| i.vault_id == dest));
+    assert_eq!(app().items.iter().find(|i| i.vault_id == work).unwrap().title, "travel");
+}
+
+fn open_merge(one: String, two: String) {
+    let dialog = {
+        let mut a = app();
+        a.select_many(vec![one, two], None);
+        a.open_merge();
+        a.merge_window.clone().unwrap()
+    };
+    assert!(node(&dialog, "the merge preview", named("Button", "Merge 2 Items")).enabled);
+}
+
+#[test]
+fn reused_id_is_not_archived_by_an_earlier_merge() {
+    merge_after_sync(true);
+}
+
+#[test]
+fn reused_id_in_an_open_merge_cannot_replace_the_chosen_login() {
+    merge_after_sync(false);
+}
+
+fn merge_after_sync(queued: bool) {
+    let Some(main) = start_own(std::thread::current().name().unwrap(), [1000, 700]) else { return };
+    let old = new_login(&main, "travel", "one");
+    let primary = new_login(&main, "tickets", "two");
+    let current = app().details[&old].clone();
+    let sync = sync_reusing(current, ItemState::Active, "Unrelated");
+    open_merge(old.clone(), primary);
+    if queued {
+        let held = Held::new();
+        app().store.send(sync);
+        click_everywhere(named("Button", "Merge 2 Items"));
+        until(&main, "the merge submitted", |a| status(a) == "Merging…");
+        held.let_go();
+    } else {
+        app().store.send(sync);
+        app().store.send(Job::GetMany(vec![("other".into(), old.clone())]));
+        until(&main, "the replacement login read", |a| a.details.values().any(|i| i.title == "Unrelated"));
+        click_everywhere(named("Button", "Merge 2 Items"));
+    }
+    until(&main, "one item archived", |a| a.items.iter().any(|i| i.state == ItemState::Archived));
+    assert_eq!(app().overview(&old).unwrap().state, ItemState::Active);
+    assert_eq!(app().overview("synced-travel").unwrap().state, ItemState::Archived);
+}
+
+#[test]
+fn a_merge_with_a_replaced_login_stops_waiting_for_its_details() {
+    let Some(main) = start_own(std::thread::current().name().unwrap(), [1000, 700]) else { return };
+    let vault = |id: &str| VaultOverview { id: id.into(), ..app().vaults[0].clone() };
+    let fetched = |vault: &str, id: &str, title: &str| {
+        let item = Item { id: id.into(), vault_id: vault.into(), ..item(title, ItemCategory::Login, vec![]) };
+        vault::Change::Fetched { item: Box::new(item), state: ItemState::Active }
+    };
+    let changes = vec![
+        vault::Change::Vaults { account: "one".into(), vaults: vec![vault("own")], home: true },
+        vault::Change::Vaults { account: "two".into(), vaults: vec![vault("other")], home: false },
+        fetched("own", "old", "Travel"),
+        fetched("own", "kept", "Tickets"),
+    ];
+    app().store.send(Job::SyncDone(Ok(sync::Report { changes, ..Default::default() })));
+    app().store.send(Job::GetMany(vec![("own".into(), "old".into()), ("own".into(), "kept".into())]));
+    until(&main, "both original logins", |a| a.details.len() == 2);
+    open_merge("kept".into(), "old".into());
+    let dialog = app().merge_window.clone().unwrap();
+    olo_kit::words::set("de");
+    // Only the primary item is selected for reading. The old ID now
+    // belongs to a different vault whose details have never been read.
+    let changes = vec![vault::Change::Gone { id: "old".into() }, fetched("other", "old", "Unrelated")];
+    app().store.send(Job::SyncDone(Ok(sync::Report { changes, ..Default::default() })));
+    until(&main, "the replacement login listed", |a| a.overview("old").is_some_and(|o| o.vault_id == "other") && !a.details.contains_key("old"));
+    node(&dialog, "Merge disabled", |n| named("Button", "2 Objekte zusammenführen")(n) && !n.enabled);
+    let labels: Vec<_> = nodes(&dialog, |_| true).into_iter().filter_map(|n| n.name).collect();
+    assert!(labels.iter().any(|s| s.contains("wählen Sie die Objekte erneut aus")), "{labels:?}");
+}
+
+#[test]
+fn a_merge_translates_the_count_and_keeps_the_resulting_title() {
+    let Some(main) = start_own(std::thread::current().name().unwrap(), [1000, 700]) else { return };
+    let one = new_login(&main, "Open", "one");
+    let two = new_login(&main, "Save", "two");
+    olo_kit::words::set("de");
+    {
+        let mut a = app();
+        a.select_many(vec![one, two], None);
+        a.command("merge");
+    }
+    click_everywhere(named("Button", "2 Objekte zusammenführen"));
+    until(&main, "the merge in Edit", |a| a.history.undo_label().contains("zusammenführen"));
+    let a = app();
+    let title = &a.items.iter().find(|i| i.state == ItemState::Active).unwrap().title;
+    assert!(matches!(title.as_str(), "Open" | "Save"));
+    assert_eq!(status(&a), format!("2 Objekte zu „{title}“ zusammengeführt."));
+}
+
+#[test]
+fn a_merge_keeps_its_destination_when_sync_reorders_the_vaults() {
+    let Some(main) = start_own(std::thread::current().name().unwrap(), [1000, 700]) else { return };
+    let one = new_login(&main, "travel", "one");
+    let two = new_login(&main, "tickets", "two");
+    let own = app().vaults[0].id.clone();
+    app().store.send(Job::CreateVault { title: "Shared".into(), description: String::new() });
+    until(&main, "another vault", |a| a.vaults.len() == 2);
+    open_merge(one, two);
+    {
+        let mut a = app();
+        let (mut vaults, accounts) = (a.vaults.clone(), a.vault_accounts.clone());
+        vaults.reverse();
+        a.apply_reply(Reply::Vaults { vaults, accounts, renamed: HashMap::new() });
+        a.changed();
+    }
+    click_everywhere(named("Button", "Merge 2 Items"));
+    until(&main, "the merge", |a| a.items.iter().any(|i| i.state == ItemState::Archived));
+    assert_eq!(app().items.iter().find(|i| i.state == ItemState::Active).unwrap().vault_id, own);
+}
+
 /// (Faults: Undo of a Save put back what had been cleared or taken out of
 /// the item since; after one that moved the item, it said the item wasn't
 /// there.)
@@ -1276,6 +1833,64 @@ fn undo_of_a_save_brings_back_nothing_taken_out_since() {
     until(&main, "the item moved", move |a| a.editor.is_none() && vault_of(a).as_deref() == Some("two"));
     app().command("undo");
     until(&main, "the item moved back", move |a| vault_of(a).as_deref() == Some("one"));
+}
+
+#[test]
+fn retrying_add_after_a_lost_reply_keeps_the_first_id() {
+    retry_after_lost_reply(false);
+}
+
+#[test]
+fn retrying_add_after_a_lost_reply_and_a_sync_does_not_recreate_the_login() {
+    retry_after_lost_reply(true);
+}
+
+fn retry_after_lost_reply(sync: bool) {
+    let Some(main) = start_under_password(std::thread::current().name().unwrap(), [1000, 700]) else { return };
+    app().command("new:Login");
+    draft(&mut app(), |e| e.title = "travel".into());
+    // The worker commits the Add, but the window misses that answer
+    // and hears only that the save could not be confirmed.
+    let held = Held::new();
+    app().save_editor();
+    let (generation, add) = held.asked.try_iter().find(|(_, j)| matches!(j, Job::Create { .. })).unwrap();
+    held.worker.send((generation + 1, add)).unwrap();
+    held.let_go();
+    {
+        let mut a = app();
+        let editor = a.editor.as_ref().unwrap().number;
+        a.apply_reply(Reply::NotSaved { editor, message: "Save unconfirmed".into() });
+        a.store.send(Job::SyncDone(Ok(sync::Report::default())));
+    }
+    until(&main, "the installed login", |a| a.items.len() == 1);
+    let first = app().items[0].clone();
+    if sync {
+        let mut current = item("travel", ItemCategory::Login, vec![]);
+        current.id = first.id.clone();
+        current.vault_id = first.vault_id.clone();
+        let moved = sync_reusing(current, ItemState::Active, "Unrelated");
+        app().store.send(moved);
+        until(&main, "the sync that reused the first ID", |a| a.items.len() == 2);
+    }
+    draft(&mut app(), |e| e.notes = "second".into());
+    {
+        let mut a = app();
+        a.do_lock();
+        unlock(&mut a);
+    }
+    until(&main, "the draft restored", |a| a.conn == Conn::Ready && !a.loading && a.editor.is_some());
+    app().save_editor();
+    until(&main, "the answer to the retried Add", |a| a.editor.as_ref().is_none_or(|e| e.saving.is_none()));
+    let a = app();
+    assert_eq!(a.items.iter().filter(|i| i.title == "travel").count(), 1, "Add created a second login");
+    if sync {
+        assert_eq!(a.overview(&first.id).unwrap().title, "Unrelated");
+        assert_eq!(a.overview("synced-travel").unwrap().title, "travel");
+        assert!(a.editor.as_ref().is_some_and(|e| e.notes == "second"), "the refused draft was lost");
+    } else {
+        assert!(a.editor.is_none());
+        assert_eq!(a.details[&first.id].notes, "second");
+    }
 }
 
 /// (Fault: what couldn't be written stayed in the store: Save pressed again
@@ -1646,7 +2261,7 @@ fn a_draft_stays_when_its_item_is_archived_and_is_saved_there() {
     {
         let mut a = app();
         edit(&mut a, &id, |e| e.notes = "typed".into());
-        a.store.send(Job::ArchiveItems { ids: vec![id.clone()], tag: None });
+        a.store.send(Job::ArchiveItems { targets: vec![undo::Target::from(a.overview(&id).unwrap())], tag: None });
     }
     let archived = |a: &Passwords, id: &str| a.overview(id).is_some_and(|o| o.state == ItemState::Archived);
     let of = id.clone();
@@ -1680,7 +2295,8 @@ fn a_secret_shown_in_one_item_stays_hidden_in_the_next() {
     let two = new_login(&main, "two", "second");
     assert!(hidden("two"), "the login a browser saved is shown");
     show();
-    app().store.send(Job::DeleteItems { ids: vec![two], tag: None });
+    let target = undo::Target::from(app().overview(&two).unwrap());
+    app().store.send(Job::DeleteItems { targets: vec![target], tag: None });
     assert!(hidden("one"), "the item selected in place of one deleted is shown");
 }
 

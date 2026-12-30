@@ -194,10 +194,10 @@ impl Action {
             }
             Action::Sysctl { name, value } => {
                 if !crate::sample::TUNABLES.iter().any(|(n, _)| n == name) {
-                    return Err(Refusal { message: olo_kit::tr!("Activity Monitor doesn't change {}.", name), needs_access: false });
+                    return Err(Refusal { message: olo_kit::tr!("Activity Monitor doesn’t change {}.", name), needs_access: false });
                 }
                 if value.contains(['\n', '\0']) {
-                    return Err(Refusal { message: olo_kit::words::tr("That isn't a value.").into(), needs_access: false });
+                    return Err(Refusal { message: olo_kit::words::tr("That isn’t a value.").into(), needs_access: false });
                 }
                 std::fs::write(crate::sample::sysctl_path(name), value.trim()).map_err(|e| refusal(&what, &e))?;
             }
@@ -205,7 +205,7 @@ impl Action {
                 let dir = format!("/sys/devices/system/cpu/cpufreq/policy{policy}");
                 let offered = std::fs::read_to_string(format!("{dir}/scaling_available_governors")).unwrap_or_default();
                 if !offered.split_whitespace().any(|g| g == governor) {
-                    return Err(Refusal { message: olo_kit::tr!("The CPU doesn't offer “{}”.", governor), needs_access: false });
+                    return Err(Refusal { message: olo_kit::tr!("The CPU doesn’t offer “{}”.", governor), needs_access: false });
                 }
                 std::fs::write(format!("{dir}/scaling_governor"), governor).map_err(|e| refusal(&what, &e))?;
             }

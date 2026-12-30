@@ -248,6 +248,71 @@ fn the_watch_waits_for_the_start_to_save() {
 }
 
 #[test]
+fn the_last_terminal_exit_is_reported_after_one_interrupted_read() {
+    let (eng, dir) = test_engine();
+    let _stop = StopFixture(&eng);
+    with_fake_claude(&eng, &dir, "exec cat", Default::default(), vec![]);
+    assert!(start(&eng, BUILDER).ok);
+    let live = hold_look(&eng);
+    ends_by_itself(&eng);
+    let exited = next_look(&eng, live);
+    // Fail SQLite's first read by the watcher of the ended terminal.
+    // There is no other agent to wake the monitor.
+    let (interrupted, read) = std::sync::mpsc::channel();
+    let mut interrupt = Some(interrupted);
+    eng.db.with_conn(|c| {
+        c.progress_handler(
+            1,
+            Some(move || {
+                if std::thread::current().name() == Some("armada-watch")
+                    && let Some(tx) = interrupt.take()
+                {
+                    let _ = tx.send(());
+                    return true;
+                }
+                false
+            }),
+        )
+        .unwrap()
+    });
+    drop(exited);
+    read.recv_timeout(REACHED_WITHIN).expect("the watcher read the ended terminal's agent");
+    eng.db.with_conn(|c| c.progress_handler(0, None::<fn() -> bool>).unwrap());
+    until("the watcher settled after the last exit", 60, &|| eng.monitor_at_rest.load(Ordering::Relaxed));
+    assert!(matches!(state_of(&eng), AgentState::Exited { .. }), "the last exit was lost on a failed read");
+    assert_eq!(events_of(&eng, EventKind::AgentExited).len(), 1);
+}
+
+#[test]
+fn an_effort_change_cannot_type_into_a_replacement_terminal() {
+    let (eng, dir) = test_engine();
+    let _stop = StopFixture(&eng);
+    with_fake_claude(&eng, &dir, "exec cat", Default::default(), vec![]);
+    assert!(start(&eng, BUILDER).ok);
+    let original = eng.ptys.get("site", BUILDER).unwrap();
+    let before = eng.db.get_agent("site", BUILDER).unwrap().manifest.effort;
+    let other = eng.clone();
+    BEFORE_ASSIST.with(|cell| {
+        *cell.borrow_mut() = Some(Box::new(move || {
+            stop(&other, BUILDER);
+            assert!(start(&other, BUILDER).ok);
+        }));
+    });
+    let answer = operator(&eng, Request::VerbSetEffort { tree_id: "site".into(), handle: BUILDER.into(), effort: Effort::High });
+    let replacement = eng.ptys.get("site", BUILDER).unwrap();
+    assert_ne!(original.pty_id, replacement.pty_id);
+    replacement.write_input(b"new terminal\r".to_vec()).unwrap();
+    until("the replacement echoed input", 60, &|| replacement.active_bottom_text(20).contains("new terminal"));
+    assert!(!replacement.active_bottom_text(20).contains("/effort"), "the replacement got the earlier request");
+    assert_eq!(answer.error_code.as_deref(), Some("agent_changed"));
+    assert_eq!(eng.db.get_agent("site", BUILDER).unwrap().manifest.effort, before);
+    let fresh = operator(&eng, Request::VerbSetEffort { tree_id: "site".into(), handle: BUILDER.into(), effort: Effort::High });
+    assert!(fresh.ok, "{fresh:?}");
+    until("the current terminal received the fresh effort request", 60, &|| replacement.active_bottom_text(20).contains("/effort high"));
+    assert_eq!(eng.db.get_agent("site", BUILDER).unwrap().manifest.effort, Some(Effort::High));
+}
+
+#[test]
 fn a_saved_exit_never_names_the_replacement_terminal() {
     let (eng, dir) = test_engine();
     let _stop = StopFixture(&eng);
@@ -437,6 +502,109 @@ fn a_codex_turn_between_idle_looks_survives_a_refused_save() {
 }
 
 #[test]
+fn a_held_approval_write_does_not_stop_the_monitor_heartbeat() {
+    monitor_during_approval_write(true);
+}
+
+#[test]
+fn a_held_approval_write_does_not_keep_an_idle_monitor_awake() {
+    monitor_during_approval_write(false);
+}
+
+fn monitor_during_approval_write(active: bool) {
+    let (eng, dir) = test_engine();
+    let _stop = StopFixture(&eng);
+    let policy = olo_armada_proto::AgentPolicy { auto_approve: true, auto_approve_after_secs: 0, ..Default::default() };
+    let work = with_fake_claude(&eng, &dir, SHOWS, policy, vec![]);
+    until("the monitor to rest", 30, &|| eng.monitor_at_rest.load(Ordering::Relaxed));
+    if active {
+        show(&work, 0, CLAUDE_IDLE);
+        assert!(start(&eng, BUILDER).ok);
+        until("Claude prompt", 30, &|| state_of(&eng) == AgentState::Idle);
+    }
+    for command in ["pwd", "ls"] {
+        let ask = serde_json::json!({"hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"command":command}});
+        assert!(hook(&eng, ask).is_some());
+    }
+    assert_eq!(events_of(&eng, EventKind::ApprovalResolved).len(), 1);
+    let moved = eng.db.with_conn(|_| {
+        // Hold the writer across the batch, as during a stalled commit.
+        // With no live terminal the monitor should flush even a fresh batch.
+        if active {
+            let mut windows = eng.auto_allowed.lock().unwrap();
+            let window = windows.get_mut(&key()).unwrap();
+            window.since = window.since.checked_sub(hooks::ALLOWED_WINDOW).unwrap();
+            wake_monitor(&eng);
+        } else {
+            eng.ptys.wake_watchers();
+        }
+        let by = Instant::now() + Duration::from_secs(5);
+        let mut consumed = None;
+        while Instant::now() < by {
+            if !eng.auto_allowed.lock().unwrap().contains_key(&key()) {
+                let tick = eng.monitor_heartbeat_ms.load(Ordering::Relaxed);
+                if active && tick != *consumed.get_or_insert(tick) || !active && eng.monitor_at_rest.load(Ordering::Relaxed) {
+                    return true;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        false
+    });
+    assert!(moved, "the monitor stalled behind the approval writer (live agent: {active})");
+    until("the deferred approval", 30, &|| events_of(&eng, EventKind::ApprovalResolved).len() >= 2);
+    let events = events_of(&eng, EventKind::ApprovalResolved);
+    assert_eq!(events.len(), 2);
+    assert!(events[0].summary.contains("pwd") && events[1].summary.contains("ls"));
+}
+
+#[test]
+fn watching_a_second_agent_continues_while_a_codex_record_is_held() {
+    let (eng, dir) = test_engine();
+    let _stop = StopFixture(&eng);
+    let (_, record) = codex_at_its_prompt(&eng, &dir);
+    let other = dir.join("other");
+    std::fs::create_dir(&other).unwrap();
+    neighbour(&eng, CliKind::Codex, &other);
+    show(&other, 0, CODEX_AT_REST);
+    assert!(start(&eng, "fork-one").ok);
+    let state = || eng.db.get_agent("site", "fork-one").unwrap().state;
+    until("the second agent's prompt", 30, &|| state() == AgentState::Idle);
+    // Pause b-1 at the transcript read. Only the other terminal redraws.
+    eng.record_hold.hold(key());
+    let held = Release(&eng.record_hold);
+    tell(&record, &a_turn("one", "First answer."));
+    assert!(eng.record_hold.reached(30));
+    show(&other, 1, CODEX_WORKING);
+    eng.look_hold.hold(("site".into(), "fork-one".into()));
+    let looking = Release(&eng.look_hold);
+    assert!(eng.look_hold.reached(10), "the blocked read held up another terminal");
+    drop(looking);
+    until("the second agent can work during a blocked read", 30, &|| state() == AgentState::Working);
+    drop(held);
+    until("the original agent's answer", 30, &|| words_told(&eng) == ["First answer."]);
+}
+
+#[test]
+fn stopping_codex_returns_an_unsubmitted_handover_to_the_queue() {
+    let (eng, dir) = test_engine();
+    let _stop = StopFixture(&eng);
+    let _ = codex_at_its_prompt(&eng, &dir);
+    let held = hold_look(&eng);
+    let handover = queue_handover(&eng, "site", BUILDER);
+    let claimed = eng.db.take_kept("site", BUILDER, olo_armada_proto::DeliveryRoad::Typed, |_| true).unwrap();
+    assert_eq!(claimed.len(), 1);
+    let session = eng.ptys.get("site", BUILDER).unwrap();
+    let agent = eng.db.get_agent("site", BUILDER).unwrap();
+    let draft = crate::engine::deliver::CodexSubmission::Draft { ids: vec![handover.clone()], field: [1; 32], input: [2; 32], supervised: false, rules: false };
+    eng.take_up_submissions([(session.pty_id.clone(), (agent.agent_id, session.run, draft))].into());
+    assert!(eng.codex_submissions().contains_key(&session.pty_id));
+    stop(&eng, BUILDER);
+    drop(held);
+    assert_eq!(waiting_handover(&eng), Some(handover));
+}
+
+#[test]
 fn a_codex_answer_from_working_survives_a_refused_save() {
     let (eng, dir) = test_engine();
     let _stop = StopFixture(&eng);
@@ -455,6 +623,72 @@ fn a_codex_correction_survives_a_refused_save() {
     let _stop = StopFixture(&eng);
     let (record, seq) = codex_screen_answer(&eng, &dir);
     retry_answer(&eng, || tell(&record, &a_turn("t1", "Late answer.")[1..]), "Late answer.", Some(seq));
+}
+
+#[test]
+fn an_antigravity_first_answer_excludes_the_account_prompt_and_mode_notice() {
+    let (eng, dir) = test_engine();
+    let _stop = StopFixture(&eng);
+    let work = with_fake_claude(&eng, &dir, SHOWS, Default::default(), vec![]);
+    eng.agy_auth.override_cli(CliKind::Antigravity, dir.join("fake-claude"));
+    eng.db.update_agent("site", BUILDER, |agent| agent.manifest.cli = CliKind::Antigravity).unwrap();
+    show(&work, 0, AGY_AT_REST);
+    let started = start(&eng, BUILDER);
+    assert!(started.ok, "{started:?}");
+    until("Antigravity prompt", 60, &|| state_of(&eng) == AgentState::Idle);
+    show(&work, 1, AGY_WORKING);
+    until("first turn", 60, &|| state_of(&eng) == AgentState::Working);
+    let answered = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../agent-screen/tests/fixtures/agy-1.5.26-auto-notice-at-prompt.txt")).unwrap();
+    show(&work, 2, &answered);
+    until("first idle event with an answer", 60, &|| !words_told(&eng).is_empty());
+    assert_eq!(words_told(&eng), ["ok"]);
+    let Some(ResponseData::Last(last)) = operator(&eng, Request::Last { tree_id: "site".into(), handle: BUILDER.into() }).data else { panic!("oa last did not answer") };
+    assert_eq!((last.words_from.as_deref(), last.words.as_deref()), (Some("screen"), Some("ok")));
+
+    show(&work, 3, AGY_WORKING);
+    until("next turn", 60, &|| state_of(&eng) == AgentState::Working);
+    let prompt = AGY_AT_REST.replace("\n>\n", "\n> An unsent draft\n");
+    show(&work, 4, &format!("● First line.\n> A quoted line.\n\nLast line.\n{prompt}"));
+    until("next answer", 60, &|| words_told(&eng).len() > 1);
+    assert_eq!(words_told(&eng), ["ok", "● First line.\n> A quoted line.\nLast line."]);
+}
+
+#[test]
+fn antigravitys_first_short_turn_can_begin_after_the_startup_checks() {
+    for later in [false, true] {
+        let (eng, dir) = test_engine();
+        let _stop = StopFixture(&eng);
+        let work = with_fake_claude(&eng, &dir, &draws_and_holds(), Default::default(), vec![]);
+        eng.agy_auth.override_cli(CliKind::Antigravity, dir.join("fake-claude"));
+        let agent = eng.db.update_agent("site", BUILDER, |a| a.manifest.cli = CliKind::Antigravity).unwrap();
+        let store = eng.store_of(&agent.manifest);
+        show(&work, 0, AGY_AT_REST);
+        let started = start(&eng, BUILDER);
+        assert!(started.ok, "{started:?}");
+        until("first prompt", 60, &|| state_of(&eng) == AgentState::Idle);
+        let key = ("site".to_owned(), BUILDER.to_owned());
+        eng.look_hold.hold(key.clone());
+        let held = Release(&eng.look_hold);
+        assert!(eng.look_hold.reached(60));
+        if later {
+            eng.with_run(&key, |marks| marks.since = marks.since.checked_sub(CONVERSATION_LOOKED_FOR_AT_START).unwrap());
+        }
+        let terminal = eng.ptys.get("site", BUILDER).unwrap();
+        terminal.write_human_input(b"Go\r".to_vec()).unwrap();
+        until("first prompt received", 60, &|| std::fs::read(work.join("keys")).is_ok_and(|keys| keys.ends_with(b"Go\r")));
+        agy_record(&eng, &dir, &work, REPORTED, false);
+        let log = store.agy_log(REPORTED);
+        std::fs::create_dir_all(log.parent().unwrap()).unwrap();
+        std::fs::write(&log, "").unwrap();
+        append_answer(&log);
+        holds(&work, &store.agy().join("presence").join(format!("{REPORTED}.lock")));
+        show(&work, 1, &format!("> Go\n\n  Done.\n\n{AGY_AT_REST}"));
+        until("reply at the prompt", 60, &|| visible(&eng, "Done."));
+        looked(&eng, held);
+        looked_at(&eng);
+        let read = eng.db.get_agent("site", BUILDER).unwrap();
+        assert_eq!((read.lineage.conversation_id.as_deref(), words_told(&eng)), (Some(REPORTED), vec!["Done.".to_owned()]), "after startup: {later}");
+    }
 }
 
 #[test]
@@ -537,6 +771,41 @@ fn pi_with_a_record(eng: &Arc<ArmadaEngine>, dir: &Path) -> (PathBuf, PathBuf) {
     std::fs::write(&path, format!("{session}\n")).unwrap();
     current(eng, RECORDED);
     (work, path)
+}
+
+#[test]
+fn a_message_cannot_answer_pis_project_trust_question() {
+    let (eng, dir) = test_engine();
+    let _stop = StopFixture(&eng);
+    let (work, _) = pi_with_a_record(&eng, &dir);
+    assert!(start(&eng, BUILDER).ok);
+    let held = hold_look(&eng);
+    // The stand-in only records input. Pi 1.10.0 starts with Trust selected.
+    let rule = "────────────────────────────────────────";
+    let menu = format!(
+        "{rule}\n\n Trust project folder?\n /case/project\n\n This allows pi to load .pi settings and resources, install missing project packages, and execute project extensions.\n\n \
+         → Trust\n   Trust parent folder (/case)\n   Trust (this session only)\n   Do not trust\n   Do not trust (this session only)\n\n ↑↓ navigate  enter select  escape/ctrl+c cancel\n\n{rule}"
+    );
+    show(&work, 0, &format!("\x1b[999;1H{menu}"));
+    until("Pi's trust choices", 60, &|| visible(&eng, "escape/ctrl+c cancel"));
+    // A person's message can arrive before the watcher sees the new menu.
+    let receipt = send_to(&eng, BUILDER, "Check the price.");
+    assert_eq!(receipt.kept_because, Some(olo_armada_proto::KeptBecause::PersonsDialog), "{receipt:?}");
+    let held = next_look(&eng, held);
+    let AgentState::WaitingQuestion(q) = state_of(&eng) else { panic!("Pi's question was missed: {:?}", state_of(&eng)) };
+    assert!(q.dialog.is_some() && q.options.is_empty());
+    let typed = ask(&eng, &agent_caller(&eng, "site", "lead"), Request::SendKey { tree_id: "site".into(), handle: BUILDER.into(), key: "enter".into() });
+    assert_eq!(typed.error_code.as_deref(), Some("persons_dialog"));
+    let pasted = operator(&eng, Request::AnswerQuestion { tree_id: "site".into(), handle: BUILDER.into(), question_id: q.question_id, answer: "No".into() });
+    assert_eq!(pasted.error_code.as_deref(), Some("persons_dialog"));
+    show(&work, 1, "");
+    until("Pi redrawing", 60, &|| !visible(&eng, "Trust"));
+    let held = next_look(&eng, held);
+    assert!(std::fs::read(work.join("keys")).unwrap().is_empty());
+    // A copy above the real editor must not hold the message.
+    show(&work, 2, &format!("\x1b[999;1H{menu}\n{rule}\n\n{rule}\n/case/project\n0.0%/64k (auto)   olo-probe"));
+    drop(held);
+    until("kept message reaches Pi", 60, &|| std::fs::read_to_string(work.join("keys")).unwrap().contains("Check the price."));
 }
 
 #[test]
@@ -1151,6 +1420,334 @@ mod queued_restore {
         use std::io::Write as _;
         let mut file = std::fs::OpenOptions::new().append(true).open(path).unwrap();
         writeln!(file, "{entry}").unwrap();
+    }
+
+    #[test]
+    fn a_pi_answer_between_two_idle_looks_is_delivered_once() {
+        let (eng, dir) = test_engine();
+        let _stop = StopFixture(&eng);
+        let (work, path) = pi_prompt(&eng, &dir);
+        let held = hold_look(&eng);
+        let (steps, events) = turn_counts(&eng);
+        person_input(&eng, 1, b"Review this.\r", vec![]);
+        append(&path, serde_json::json!({"type":"message", "id":"a1", "message":{"role":"user", "content":"Review this."}}));
+        append(
+            &path,
+            serde_json::json!({"type":"message", "id":"a2", "parentId":"a1", "message":{
+                "role":"assistant", "stopReason":"stop", "content":[{"type":"text","text":"The complete answer."}]
+            }}),
+        );
+        show(&work, 1, "\x1b[999;1HThe complete answer.\r\n> ");
+        until("Pi back at its prompt", 60, &|| visible(&eng, "The complete answer.") && visible(&eng, ">"));
+        refuse_saves(&eng);
+        let held = next_look(&eng, held);
+        assert_eq!(turn_counts(&eng), (steps, events));
+        allow_saves(eng.db.path());
+        let _done = next_look(&eng, next_look(&eng, next_look(&eng, held)));
+        assert_eq!(turn_counts(&eng), (steps + 1, events + 1));
+        assert_eq!(words_told(&eng), ["The complete answer."]);
+    }
+
+    #[test]
+    fn pi_does_not_count_a_late_transcript_as_another_turn() {
+        let (eng, dir) = test_engine();
+        let _stop = StopFixture(&eng);
+        let (work, path) = pi_prompt(&eng, &dir);
+        let held = hold_look(&eng);
+        let (steps, events) = turn_counts(&eng);
+        person_input(&eng, 1, b"Review this.\r", vec![]);
+        show(&work, 1, "\x1b[999;1HWorking…");
+        until("Pi at work", 60, &|| visible(&eng, "Working"));
+        let held = next_look(&eng, held);
+        assert_eq!(state_of(&eng), AgentState::Working);
+        // The model change proves Pi resumed the session. Both messages
+        // are still in its write buffer when it draws the answer.
+        append(&path, serde_json::json!({"type":"model_change","modelId":"private-test"}));
+        show(&work, 2, "\x1b[999;1HPreview.\r\n> ");
+        until("Pi prompt after its reply", 60, &|| visible(&eng, "Preview.") && visible(&eng, ">"));
+        let held = next_look(&eng, held);
+        assert_eq!(state_of(&eng), AgentState::Idle);
+        assert_eq!(turn_counts(&eng), (steps + 1, events));
+        append(&path, serde_json::json!({"type":"message","message":{"role":"user","content":"Review this."}}));
+        append(&path, serde_json::json!({"type":"message","message":{"role":"assistant","stopReason":"stop","content":"The whole reply."}}));
+        let _done = next_look(&eng, next_look(&eng, held));
+        assert_eq!(turn_counts(&eng), (steps + 1, events + 1));
+        assert_eq!(words_told(&eng), ["The whole reply."]);
+    }
+
+    #[test]
+    fn pi_retries_a_refused_idle_event_without_recounting_the_saved_step() {
+        let (eng, dir) = test_engine();
+        let _stop = StopFixture(&eng);
+        let (_, path) = pi_prompt(&eng, &dir);
+        let held = hold_look(&eng);
+        let (steps, events) = turn_counts(&eng);
+        let sql = refuse_second_event(&eng);
+        append(&path, serde_json::json!({"type":"message","message":{"role":"user","content":"Review this."}}));
+        append(&path, serde_json::json!({"type":"message","message":{"role":"assistant","stopReason":"stop","content":"Second answer."}}));
+        let held = next_look(&eng, held);
+        assert_eq!(turn_counts(&eng), (steps + 1, events));
+        sql.execute_batch("DROP TRIGGER refuse_second").unwrap();
+        let _done = next_look(&eng, next_look(&eng, held));
+        assert_eq!(turn_counts(&eng), (steps + 1, events + 1));
+        assert_eq!(words_told(&eng), ["Second answer."]);
+    }
+
+    #[test]
+    fn pi_never_uses_an_answer_from_another_folder_at_the_sessions_path() {
+        let (eng, dir) = test_engine();
+        let _stop = StopFixture(&eng);
+        let (work, path) = pi_prompt(&eng, &dir);
+        let held = hold_look(&eng);
+        show(&work, 1, "\x1b[999;1HWorking…");
+        until("Pi at work", 60, &|| visible(&eng, "Working"));
+        let held = next_look(&eng, held);
+        assert_eq!(state_of(&eng), AgentState::Working);
+        let foreign = dir.join("elsewhere.jsonl");
+        let header = serde_json::json!({"type":"session","id":RECORDED,"cwd":dir.to_string_lossy()});
+        std::fs::write(&foreign, format!("{header}\n")).unwrap();
+        append(&foreign, serde_json::json!({"type":"message","message":{"role":"user","content":"A different project."}}));
+        append(&foreign, serde_json::json!({"type":"message","message":{"role":"assistant","stopReason":"stop","content":"Private answer."}}));
+        std::fs::rename(foreign, &path).unwrap();
+        show(&work, 2, "\x1b[999;1HBack at the prompt.\r\n> ");
+        until("our Pi at its prompt", 60, &|| visible(&eng, "Back at the prompt.") && visible(&eng, ">"));
+        finish_screen_turn(&eng, held);
+        assert_ne!(eng.db.get_agent("site", BUILDER).unwrap().last_message.as_deref(), Some("Private answer."));
+        assert!(words_told(&eng).iter().all(|words| !words.contains("Private answer.")));
+    }
+
+    #[test]
+    fn pi_keeps_a_tool_call_and_its_retry_open_until_the_final_answer() {
+        let (eng, dir) = test_engine();
+        let _stop = StopFixture(&eng);
+        let (_, path) = pi_prompt(&eng, &dir);
+        let mut held = hold_look(&eng);
+        let (steps, events) = turn_counts(&eng);
+        let row = |message: serde_json::Value| append(&path, serde_json::json!({"type":"message","message":message}));
+        row(serde_json::json!({"role":"user","content":"Review this."}));
+        row(serde_json::json!({"role":"assistant","stopReason":"toolUse","content":[{"type":"text","text":"Checking."},{"type":"toolCall","name":"read"}]}));
+        held = next_look(&eng, held);
+        assert_eq!(state_of(&eng), AgentState::Working);
+        row(serde_json::json!({"role":"toolResult","content":"Read."}));
+        row(serde_json::json!({"role":"user","content":"Check this too."}));
+        row(serde_json::json!({"role":"assistant","stopReason":"error","errorMessage":"Temporarily unavailable.","content":[]}));
+        held = next_look(&eng, held);
+        assert_eq!(state_of(&eng), AgentState::Working);
+        assert_eq!(turn_counts(&eng), (steps, events));
+        row(serde_json::json!({"role":"assistant","stopReason":"stop","content":"Both checked."}));
+        held = next_look(&eng, held);
+        assert_eq!(turn_counts(&eng), (steps + 1, events + 1));
+        assert_eq!(words_told(&eng), ["Both checked."]);
+        row(serde_json::json!({"role":"user","content":"Finish silently."}));
+        row(serde_json::json!({"role":"assistant","stopReason":"stop","content":[]}));
+        let _done = next_look(&eng, next_look(&eng, held));
+        assert_eq!(turn_counts(&eng), (steps + 2, events + 2));
+        assert!(events_of(&eng, EventKind::AgentIdle).last().unwrap().last_message.is_none());
+        assert!(eng.db.get_agent("site", BUILDER).unwrap().last_message.is_none());
+    }
+
+    #[test]
+    fn pi_finishes_a_tool_call_and_retries_a_refused_reply_across_handoff() {
+        use std::os::unix::ffi::OsStrExt as _;
+        let (eng, dir) = test_engine();
+        let _stop = StopFixture(&eng);
+        let (work, original) = pi_with_a_record(&eng, &dir);
+        // Pi can keep a session under a working folder whose Unix
+        // name cannot be written directly in the JSON handoff.
+        let folder = original.parent().unwrap().join(std::ffi::OsStr::from_bytes(b"pi-\xff"));
+        std::fs::create_dir(&folder).unwrap();
+        let path = folder.join(original.file_name().unwrap());
+        std::fs::rename(original, &path).unwrap();
+        show(&work, 0, "\x1b[999;1H> ");
+        assert!(start(&eng, BUILDER).ok);
+        until("Pi prompt", 60, &|| state_of(&eng) == AgentState::Idle);
+        eng.hold_clock();
+        let held = hold_look(&eng);
+        let (steps, events) = turn_counts(&eng);
+        let handoff = || {
+            let pty = eng.ptys.get("site", BUILDER).unwrap();
+            let entry = serde_json::from_value(serde_json::json!({
+                "tree_id":"site","handle":BUILDER,"pty_id":pty.pty_id,
+                "pid":pty.pid,"cols":80,"rows":24,"master_fd":-1
+            }))
+            .unwrap();
+            let wire = serde_json::to_vec(&eng.open_turns()).unwrap();
+            let (codex, agy, pi) = serde_json::from_slice(&wire).unwrap();
+            // Make a new reader from the handed-over plan alone.
+            eng.runs.lock().unwrap().remove(&key());
+            eng.take_up_turns(&[entry], codex, agy, pi);
+        };
+        append(&path, serde_json::json!({"type":"message","message":{"role":"user","content":"Review this."}}));
+        append(&path, serde_json::json!({"type":"message","message":{"role":"assistant","stopReason":"toolUse","content":"Reading."}}));
+        let held = next_look(&eng, held);
+        handoff();
+        let held = next_look(&eng, held);
+        assert_eq!(state_of(&eng), AgentState::Working);
+        append(&path, serde_json::json!({"type":"message","message":{"role":"assistant","stopReason":"stop","content":"First answer."}}));
+        refuse_saves(&eng);
+        let held = next_look(&eng, held);
+        allow_saves(eng.db.path());
+        assert_eq!(turn_counts(&eng), (steps, events));
+        handoff();
+        append(&path, serde_json::json!({"type":"message","message":{"role":"user","content":"Review this too."}}));
+        append(&path, serde_json::json!({"type":"message","message":{"role":"assistant","stopReason":"stop","content":"Second answer."}}));
+        let _done = next_look(&eng, next_look(&eng, next_look(&eng, held)));
+        assert_eq!(turn_counts(&eng), (steps + 2, events + 2));
+        assert_eq!(words_told(&eng), ["First answer.", "Second answer."]);
+    }
+
+    #[test]
+    fn pi_reads_the_first_turn_of_a_new_session_from_the_start() {
+        let (eng, dir) = test_engine();
+        let _stop = StopFixture(&eng);
+        let (work, _) = pi_with_a_record(&eng, &dir);
+        eng.db
+            .update_agent("site", BUILDER, |a| {
+                a.lineage.conversation_id = None;
+                a.lineage.conversation_cli = None;
+            })
+            .unwrap();
+        let (steps, events) = turn_counts(&eng);
+        assert!(start(&eng, BUILDER).ok);
+        // On a slow start the watcher sees a blank terminal before Pi
+        // draws its first prompt. No one has asked a question yet.
+        let held = next_look(&eng, hold_look(&eng));
+        assert_eq!(state_of(&eng), AgentState::Starting);
+        show(&work, 0, "\x1b[999;1H> ");
+        until("fresh Pi prompt", 60, &|| visible(&eng, ">"));
+        let held = next_look(&eng, held);
+        assert_eq!(state_of(&eng), AgentState::Idle);
+        // The prompt announces Idle. Only an answer adds a step.
+        assert_eq!(turn_counts(&eng), (steps, events + 1));
+        assert!(words_told(&eng).is_empty());
+        eng.hold_clock();
+        let lineage = eng.db.get_agent("site", BUILDER).unwrap().lineage;
+        assert!(lineage.fresh_unconfirmed);
+        let id = lineage.conversation_id.unwrap();
+        let file = dir.join("pi-records").join(format!("2026-12-23_{id}.jsonl"));
+        let session = serde_json::json!({"type":"session","id":id,"cwd":work});
+        std::fs::write(&file, format!("{session}\n")).unwrap();
+        append(&file, serde_json::json!({"type":"message","message":{"role":"user","content":"First request."}}));
+        append(&file, serde_json::json!({"type":"message","message":{"role":"assistant","stopReason":"stop","content":"First answer."}}));
+        show(&work, 1, "\x1b[999;1HFirst answer.\r\n> ");
+        until("Pi's first answer", 60, &|| {
+            let screen = eng.ptys.get("site", BUILDER).unwrap().active_bottom_text(32);
+            screen.contains("First answer.") && screen.trim_end().ends_with('>')
+        });
+        let _done = next_look(&eng, next_look(&eng, held));
+        assert_eq!(turn_counts(&eng), (steps + 1, events + 2));
+        assert_eq!(words_told(&eng), ["First answer."]);
+        assert!(!eng.db.get_agent("site", BUILDER).unwrap().lineage.fresh_unconfirmed);
+    }
+
+    #[test]
+    fn pi_restore_with_a_local_command_does_not_claim_a_turn() {
+        let (eng, dir) = test_engine();
+        let _stop = StopFixture(&eng);
+        let (work, _) = pi_prompt(&eng, &dir);
+        let held = hold_look(&eng);
+        let before = turn_counts(&eng);
+        pause_at_prompt(&eng);
+        eng.tree_restore(&CallerContext::operator(), target(), Default::default(), None, Some("/help".into())).unwrap();
+        until("Pi received /help", 60, &|| std::fs::read_to_string(work.join("keys")).unwrap_or_default().contains("/help"));
+        let _done = next_look(&eng, next_look(&eng, held));
+        assert_eq!(turn_counts(&eng), before);
+        assert_eq!(state_of(&eng), AgentState::Idle);
+        assert!(eng.pending_stage2_verify.lock().unwrap().contains_key(&key()));
+    }
+
+    #[test]
+    fn pi_exit_does_not_tell_the_others_an_unsent_draft() {
+        let (eng, dir) = test_engine();
+        let _stop = StopFixture(&eng);
+        let (work, _) = pi_prompt(&eng, &dir);
+        let held = hold_look(&eng);
+        show(&work, 1, "────────────────────────────────────────\r\nprivate draft\r\n────────────────────────────────────────\r\n~/site\r\n4%/100k");
+        until("Pi draft editor", 60, &|| visible(&eng, "private draft") && visible(&eng, "4%/100k"));
+        ends_by_itself(&eng);
+        drop(held);
+        until("Pi exit announced", 60, &|| !events_of(&eng, EventKind::AgentExited).is_empty());
+        assert!(events_of(&eng, EventKind::AgentExited)[0].last_message.is_none());
+        assert!(eng.db.get_agent("site", BUILDER).unwrap().last_message.is_none());
+    }
+
+    #[test]
+    fn a_second_restore_before_the_first_look_keeps_the_reply_in_between() {
+        let (eng, dir) = test_engine();
+        let _stop = StopFixture(&eng);
+        let work = claude_at_rest(&eng, &dir);
+        let held = hold_look(&eng);
+        let (steps, events) = turn_counts(&eng);
+        let path = crate::harness::claude_transcript(&eng.home_dir, &work.to_string_lossy(), RECORDED);
+        pause_at_prompt(&eng);
+        restore_with_a_draft(&eng);
+        claude_prompt(&eng);
+        append(&path, serde_json::json!({"type":"user","message":{"role":"user","content":"Review this."}}));
+        append(&path, claude_answer("Between pauses."));
+        show(&work, 1, &CLAUDE_IDLE.replace("Done.", "Between pauses."));
+        until("the answer between pauses", 60, &|| visible(&eng, "Between pauses.") && visible(&eng, "shortcuts"));
+        pause_at_prompt(&eng);
+        restore_with_a_draft(&eng);
+        let _done = next_look(&eng, next_look(&eng, next_look(&eng, held)));
+        assert_eq!(turn_counts(&eng), (steps + 1, events + 1));
+        assert_eq!(words_told(&eng), ["Between pauses."]);
+    }
+
+    fn repeated_bare_restore(replies: &[&str]) {
+        let (eng, dir) = test_engine();
+        let _stop = StopFixture(&eng);
+        let work = with_fake_claude(&eng, &dir, SHOWS, Default::default(), vec!["--bare".into()]);
+        claude_record(&eng, &work, RECORDED);
+        current(&eng, RECORDED);
+        show(&work, 0, CLAUDE_IDLE);
+        assert!(start(&eng, BUILDER).ok);
+        until("bare Claude at its prompt", 60, &|| state_of(&eng) == AgentState::Idle);
+        eng.hold_clock();
+        let mut held = hold_look(&eng);
+        let (steps, events) = turn_counts(&eng);
+        let path = crate::harness::claude_transcript(&eng.home_dir, &work.to_string_lossy(), RECORDED);
+        // Claude can update the session before it writes the user's
+        // prompt. This proves it resumed the right conversation.
+        append(&path, serde_json::json!({"type":"file-history-snapshot","messageId":"before-prompt","snapshot":{}}));
+        for (i, _) in replies.iter().enumerate() {
+            person_input(&eng, i as u64 + 1, format!("Request {i}.\r").as_bytes(), vec![]);
+            show(&work, 2 * i + 1, THINKING);
+            until("Claude working", 60, &|| visible(&eng, "Thinking"));
+            held = next_look(&eng, held);
+            let preview = format!("Preview {i}.");
+            show(&work, 2 * i + 2, &CLAUDE_IDLE.replace("Done.", &preview));
+            until("Claude answered on screen", 60, &|| visible(&eng, &preview) && visible(&eng, "shortcuts"));
+            held = next_look(&eng, held);
+            assert_eq!(state_of(&eng), AgentState::Idle);
+            assert_eq!(turn_counts(&eng), (steps + i as u64 + 1, events));
+            pause_at_prompt(&eng);
+            restore_with_a_draft(&eng);
+            held = next_look(&eng, held);
+            assert_eq!(turn_counts(&eng), (steps + i as u64 + 1, events));
+        }
+        if replies.len() == 1 {
+            pause_at_prompt(&eng);
+            restore_with_a_draft(&eng);
+        }
+        for (i, answer) in replies.iter().enumerate() {
+            append(&path, serde_json::json!({"type":"user","message":{"role":"user","content":format!("Request {i}.")}}));
+            append(&path, claude_answer(answer));
+        }
+        for _ in 0..4 {
+            held = next_look(&eng, held);
+        }
+        assert_eq!(turn_counts(&eng), (steps + replies.len() as u64, events + replies.len()));
+        assert_eq!(words_told(&eng), replies);
+    }
+
+    #[test]
+    fn bare_claude_counts_one_late_prompt_once_across_two_restores() {
+        repeated_bare_restore(&["First answer."]);
+    }
+
+    #[test]
+    fn bare_claude_counts_two_late_prompts_once_each_across_two_restores() {
+        repeated_bare_restore(&["First answer.", "Second answer."]);
     }
 
     fn unfinished_row(path: &Path, entry: serde_json::Value) -> std::fs::File {
@@ -2067,6 +2664,8 @@ mod queued_restore {
         Working,
         Retry,
         Late,
+        Image,
+        ToolImage,
     }
 
     fn working_before_pause(next: NextTurn) {
@@ -2088,7 +2687,13 @@ mod queued_restore {
             }
             append(&record, serde_json::json!({"type":"user","message":{"role":"user","content":"Start here."}}));
         }
-        if !matches!(next, NextTurn::Late) {
+        if matches!(next, NextTurn::ToolImage) {
+            append(
+                &record,
+                serde_json::json!({"type":"assistant","message":{"role":"assistant","stop_reason":"tool_use",
+                "content":[{"type":"text","text":"Inspecting the picture."},{"type":"tool_use","id":"read","name":"Read","input":{}}]}}),
+            );
+        } else if !matches!(next, NextTurn::Late) {
             append(&record, claude_answer("First answer."));
         }
         show(&work, 2, &CLAUDE_IDLE.replace("Done.", "answer."));
@@ -2103,7 +2708,14 @@ mod queued_restore {
             assert_eq!(turn_counts(&eng), (steps + 1, events + 1));
             assert_eq!(words_told(&eng), ["First answer."]);
         } else {
-            claude_prompt(&eng);
+            let image = serde_json::json!({"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw0KGgo="}});
+            if matches!(next, NextTurn::ToolImage) {
+                append(&record, serde_json::json!({"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"read","content":[image]}]}}));
+                append(&record, claude_answer("First answer."));
+            }
+            if !matches!(next, NextTurn::Image) {
+                claude_prompt(&eng);
+            }
             let mut frame = 3;
             if matches!(next, NextTurn::Working | NextTurn::Late) {
                 show(&work, frame, THINKING);
@@ -2119,7 +2731,8 @@ mod queued_restore {
                 assert_eq!(turn_counts(&eng).1, events);
                 append(&record, claude_answer("First answer."));
             }
-            append(&record, serde_json::json!({"type":"user","message":{"role":"user","content":"Review this."}}));
+            let content = if matches!(next, NextTurn::Image) { serde_json::json!([image]) } else { serde_json::json!("Review this.") };
+            append(&record, serde_json::json!({"type":"user","message":{"role":"user","content":content}}));
             append(&record, claude_answer("Second answer."));
             if matches!(next, NextTurn::Retry) {
                 refuse_saves(&eng);
@@ -2144,6 +2757,16 @@ mod queued_restore {
     #[test]
     fn a_fast_second_turn_keeps_the_turn_finished_during_pause() {
         working_before_pause(NextTurn::Finished);
+    }
+
+    #[test]
+    fn a_claude_image_prompt_after_restore_keeps_both_answers() {
+        working_before_pause(NextTurn::Image);
+    }
+
+    #[test]
+    fn a_claude_image_from_a_tool_started_before_restore_stays_with_its_request() {
+        working_before_pause(NextTurn::ToolImage);
     }
 
     #[test]
@@ -2975,16 +3598,186 @@ mod queued_restore {
         restore_with_a_draft(&eng);
         let scraped = after_scrape(&eng, held);
         stop(&eng, BUILDER);
+        // A replacement can now be read before its predecessor finishes.
+        // Hold its own first look while the old one is still in flight.
+        eng.look_hold.hold(key());
+        let replacement = Release(&eng.look_hold);
         assert!(start(&eng, BUILDER).ok);
         let new = eng.ptys.get("site", BUILDER).unwrap();
         assert_ne!(old.pty_id, new.pty_id);
+        assert!(eng.look_hold.reached(10), "the old terminal blocked its replacement");
         pi_answer(&eng, &work, &path);
-        eng.look_hold.hold(key());
-        let _next = Release(&eng.look_hold);
         drop(scraped);
-        assert!(eng.look_hold.reached(60));
         assert_eq!(turn_counts(&eng), before);
+        let _next = next_look(&eng, replacement);
+        // The new terminal announced its own prompt. It did not finish
+        // the old terminal's pending turn.
+        assert_eq!(turn_counts(&eng), (before.0, before.1 + 1));
         assert_eq!(eng.pending_stage2_verify.lock().unwrap()[&key()].pty_id, new.pty_id);
+    }
+
+    fn give_all(eng: &Arc<ArmadaEngine>) {
+        let said = hook(eng, serde_json::json!({ "hook_event_name": "PostToolUse", "tool_name": "Bash" }));
+        assert!(said.is_some(), "expected pending inbox item for hook delivery");
+        eng.request_answered(true);
+    }
+
+    fn send_from_sam(eng: &Arc<ArmadaEngine>, text: &str) -> String {
+        let req = Request::Send {
+            selector: TargetSelector { tree_id: "site".into(), handles: vec![BUILDER.into()], ..Default::default() },
+            text: text.into(),
+            envelope: sam(),
+            pin: false,
+            place: None,
+            about: None,
+            files: Vec::new(),
+            reply_to: None,
+        };
+        let reply = ask(eng, &person("sam"), req);
+        assert!(reply.ok, "{:?}", reply.error);
+        let Some(ResponseData::Receipts(receipts)) = reply.data else { panic!("no receipts") };
+        receipts[0].msg_id.clone()
+    }
+
+    fn thread_bodies(eng: &Arc<ArmadaEngine>, thread: &str) -> Vec<(String, bool)> {
+        let reply = ask(eng, &person("sam"), Request::AgentMessages { tree_id: "site".into(), handle: BUILDER.into(), before: None, limit: 50 });
+        assert!(reply.ok, "{:?}", reply.error);
+        let Some(ResponseData::AgentMessages(page)) = reply.data else { panic!("no messages") };
+        page.messages.into_iter().filter(|m| m.thread == thread).map(|m| (m.text, m.last_words)).collect()
+    }
+
+    #[derive(Clone, Copy)]
+    enum Boundary {
+        Input,
+        Working,
+        Exit,
+    }
+
+    fn retire_codex_preview(boundary: Boundary) {
+        let (eng, dir) = test_engine();
+        let _stop = StopFixture(&eng);
+        let (work, _record) = codex_at_its_prompt(&eng, &dir);
+        eng.hold_clock();
+        show(&work, 1, CODEX_WORKING);
+        until("Codex working", 60, &|| state_of(&eng) == AgentState::Working);
+        let held = hold_look(&eng);
+        let give = || {
+            let road = olo_armada_proto::DeliveryRoad::Typed;
+            let items = eng.db.take_kept("site", BUILDER, road, |_| true).unwrap();
+            assert!(!items.is_empty());
+            eng.given("site", BUILDER, road, &items);
+        };
+        eng.persons_key(&eng.ptys.get("site", BUILDER).unwrap());
+        let message = send_from_sam(&eng, "Check the build.");
+        give();
+        let mut agent = eng.db.get_agent("site", BUILDER).unwrap();
+        agent.state = AgentState::Idle;
+        eng.tell_turn_end(&agent, &eng.turn_end(&agent));
+        give();
+
+        show(&work, 2, &format!("• On screen.\r\n{CODEX_AT_REST}"));
+        until("Codex answer visible", 60, &|| visible(&eng, "On screen.") && visible(&eng, "Ask Codex"));
+        let held = next_look(&eng, held);
+        eng.turn_clock(TURN_WORDS_WAIT.as_millis() as i64);
+        let held = next_look(&eng, held);
+        let event = events_of(&eng, EventKind::AgentIdle).pop().unwrap();
+        let shown = thread_bodies(&eng, &message);
+        assert_eq!(shown, [("Check the build.".to_owned(), false), ("On screen.".to_owned(), true)]);
+        match boundary {
+            Boundary::Input => person_input(&eng, 1, b"Next question.\r", vec![]),
+            Boundary::Working => {
+                show(&work, 3, CODEX_WORKING);
+                until("Codex working again", 60, &|| visible(&eng, "Working"));
+            }
+            Boundary::Exit => ends_by_itself(&eng),
+        }
+        let _next = if matches!(boundary, Boundary::Exit) {
+            drop(held);
+            until("Codex exit", 60, &|| !events_of(&eng, EventKind::AgentExited).is_empty());
+            None
+        } else {
+            Some(next_look(&eng, held))
+        };
+        // A correction for the abandoned screen must no longer be
+        // able to change the person's thread.
+        agent.last_message = Some("A later answer.".to_owned());
+        eng.last_words_came(&agent, event.seq);
+        assert_eq!(thread_bodies(&eng, &message), shown);
+    }
+
+    #[test]
+    fn a_codex_preview_retires_on_new_input() {
+        retire_codex_preview(Boundary::Input);
+    }
+
+    #[test]
+    fn a_codex_preview_retires_when_work_resumes() {
+        retire_codex_preview(Boundary::Working);
+    }
+
+    #[test]
+    fn a_codex_preview_retires_on_exit() {
+        retire_codex_preview(Boundary::Exit);
+    }
+
+    fn owed_build_answer(eng: &Arc<ArmadaEngine>) -> String {
+        eng.db.update_agent("site", BUILDER, |a| a.state = AgentState::Working).unwrap();
+        let message = send_from_sam(eng, "Check the build.");
+        give_all(eng);
+        let mut at_rest = eng.db.get_agent("site", BUILDER).unwrap();
+        (at_rest.state, at_rest.last_message) = (AgentState::Idle, Some("Noted.".into()));
+        eng.tell_turn_end(&at_rest, &eng.turn_end(&at_rest));
+        give_all(eng);
+        message
+    }
+
+    fn answer_during_pause(flushed: bool) {
+        let (eng, dir) = test_engine();
+        let _stop = StopFixture(&eng);
+        let work = claude_at_rest(&eng, &dir);
+        let held = hold_look(&eng);
+        let message = owed_build_answer(&eng);
+        let (steps, events) = turn_counts(&eng);
+        let record = crate::harness::claude_transcript(&eng.home_dir, &work.to_string_lossy(), RECORDED);
+        append(&record, serde_json::json!({"type":"user","message":{"role":"user","content":"Check the build."}}));
+        if flushed {
+            append(&record, claude_answer("The build passed."));
+        }
+        eng.record_hold.hold(key());
+        let reading = Release(&eng.record_hold);
+        drop(held);
+        assert!(eng.record_hold.reached(60));
+        pause_at_prompt(&eng);
+        eng.look_hold.hold(key());
+        let held = Release(&eng.look_hold);
+        drop(reading);
+        assert!(eng.look_hold.reached(60));
+        assert_eq!(state_of(&eng), AgentState::Paused { acked: true });
+        assert_eq!(turn_counts(&eng), (steps + 1, events));
+        restore_with_a_draft(&eng);
+        if flushed {
+            // The next request has no connection to Sam's message.
+            claude_prompt(&eng);
+            append(&record, serde_json::json!({"type":"user","message":{"role":"user","content":"Review this."}}));
+            append(&record, claude_answer("Review complete."));
+        } else {
+            append(&record, claude_answer("The build passed."));
+        }
+        let _done = next_look(&eng, next_look(&eng, held));
+        assert_eq!(turn_counts(&eng), (steps + 1 + u64::from(flushed), events + 1));
+        let latest = if flushed { "Review complete." } else { "The build passed." };
+        assert_eq!(words_told(&eng).last().map(String::as_str), Some(latest));
+        assert_eq!(thread_bodies(&eng, &message), [("Check the build.".to_owned(), false), ("The build passed.".to_owned(), true)]);
+    }
+
+    #[test]
+    fn a_pause_before_the_first_save_keeps_the_reply_owed_when_the_turn_ended() {
+        answer_during_pause(false);
+    }
+
+    #[test]
+    fn an_answer_flushed_before_pause_keeps_the_next_reply_out_of_its_thread() {
+        answer_during_pause(true);
     }
 
     /// Overlapping Claude corrections after Restore update only the stand-in created by their own
@@ -2992,49 +3785,19 @@ mod queued_restore {
     /// turn 1's late correction must never overwrite turn 2's stand-in.
     #[test]
     fn overlapping_claude_corrections_update_only_their_own_thread() {
-        let give_all = |eng: &Arc<ArmadaEngine>| {
-            let said = hook(eng, serde_json::json!({ "hook_event_name": "PostToolUse", "tool_name": "Bash" }));
-            assert!(said.is_some(), "expected pending inbox item for hook delivery");
-            eng.request_answered(true);
-        };
-        let send_from_sam = |eng: &Arc<ArmadaEngine>, text: &str| -> String {
-            let req = Request::Send {
-                selector: TargetSelector { tree_id: "site".into(), handles: vec![BUILDER.into()], ..Default::default() },
-                text: text.into(),
-                envelope: sam(),
-                pin: false,
-                place: None,
-                about: None,
-                files: Vec::new(),
-                reply_to: None,
-            };
-            let reply = ask(eng, &person("sam"), req);
-            assert!(reply.ok, "{:?}", reply.error);
-            let Some(ResponseData::Receipts(receipts)) = reply.data else { panic!("no receipts") };
-            receipts[0].msg_id.clone()
-        };
-        let thread_bodies = |eng: &Arc<ArmadaEngine>, thread: &str| -> Vec<(String, bool)> {
-            let reply = ask(eng, &person("sam"), Request::AgentMessages { tree_id: "site".into(), handle: BUILDER.into(), before: None, limit: 50 });
-            assert!(reply.ok, "{:?}", reply.error);
-            let Some(ResponseData::AgentMessages(page)) = reply.data else { panic!("no messages") };
-            page.messages.into_iter().filter(|m| m.thread == thread).map(|m| (m.text, m.last_words)).collect()
-        };
-
-        // Case A: turn 1 already owes a stand-in, turn 2's preview falls due before turn 1's final
-        // arrives; turn 1's correction must still replace turn 1's preview in its thread.
-        {
+        // The first turn already owes a reply. A second message may
+        // need its own preview while the first correction is pending.
+        for overlap in [false, true] {
             let (eng, dir) = test_engine();
             let _stop = StopFixture(&eng);
             let work = claude_at_rest(&eng, &dir);
             let held = hold_look(&eng);
-            eng.db.update_agent("site", BUILDER, |a| a.state = AgentState::Working).unwrap();
-            let m1 = send_from_sam(&eng, "Check the build.");
-            give_all(&eng);
-            let mut at_rest = eng.db.get_agent("site", BUILDER).unwrap();
-            (at_rest.state, at_rest.last_message) = (AgentState::Idle, Some("Noted.".into()));
-            eng.tell_turn_end(&at_rest, &eng.turn_end(&at_rest));
-            give_all(&eng);
-
+            let m1 = owed_build_answer(&eng);
+            let m2 = overlap.then(|| {
+                let message = send_from_sam(&eng, "Review this.");
+                give_all(&eng);
+                message
+            });
             let (steps, events) = turn_counts(&eng);
             eng.db.update_agent("site", BUILDER, |a| a.state = AgentState::Working).unwrap();
             let mut held = next_look(&eng, held);
@@ -3046,6 +3809,9 @@ mod queued_restore {
             assert!(preview1.contains("Done."), "unexpected preview1: {preview1:?}");
             assert_eq!(thread_bodies(&eng, &m1), [("Check the build.".to_owned(), false), (preview1, true)]);
 
+            if overlap {
+                give_all(&eng);
+            }
             pause_at_prompt(&eng);
             let record = crate::harness::claude_transcript(&eng.home_dir, &work.to_string_lossy(), RECORDED);
             restore_with_a_draft(&eng);
@@ -3065,6 +3831,10 @@ mod queued_restore {
             assert_eq!(turn_counts(&eng), (steps + 2, events + 2), "after second preview due");
             let seq2 = events_of(&eng, EventKind::AgentIdle).last().unwrap().seq;
             assert_ne!(seq1, seq2);
+            let second_preview = m2.as_ref().map(|id| thread_bodies(&eng, id));
+            if let Some(second) = &second_preview {
+                assert!(matches!(second.as_slice(), [_, (text, true)] if text.contains("Second on screen.")), "{second:?}");
+            }
 
             append(&record, serde_json::json!({"type":"user","message":{"role":"user","content":"Check the build."}}));
             append(&record, claude_answer("First answer."));
@@ -3073,12 +3843,16 @@ mod queued_restore {
             assert_eq!(ends.last().unwrap().payload["corrects"], seq1);
             assert_eq!(thread_bodies(&eng, &m1), [("Check the build.".to_owned(), false), ("First answer.".to_owned(), true)]);
 
+            assert_eq!(m2.as_ref().map(|id| thread_bodies(&eng, id)), second_preview);
             append(&record, serde_json::json!({"type":"user","message":{"role":"user","content":"Review this."}}));
             append(&record, claude_answer("Second answer."));
             let _done = next_look(&eng, held);
             let ends = events_of(&eng, EventKind::AgentIdle);
             assert_eq!(ends.last().unwrap().payload["corrects"], seq2);
             assert_eq!(thread_bodies(&eng, &m1), [("Check the build.".to_owned(), false), ("First answer.".to_owned(), true)]);
+            if let Some(id) = m2 {
+                assert_eq!(thread_bodies(&eng, &id), [("Review this.".to_owned(), false), ("Second answer.".to_owned(), true)]);
+            }
             assert_eq!(resume_receipt(&eng), None);
             let id = eng.db.get_agent("site", BUILDER).unwrap().agent_id;
             assert!(!eng.stood_in.lock().unwrap().contains_key(&id));
@@ -3444,10 +4218,14 @@ fn a_paused_mismatch_waits_for_restore() {
     assert!(eng.pending_stage2_verify.lock().unwrap().contains_key(&key()));
     eng.persons_key(&eng.ptys.get("site", BUILDER).unwrap());
     eng.tree_restore(&caller, target(), Default::default(), None, None).unwrap();
-    let _done = next_look(&eng, held);
+    let resumed = next_look(&eng, held);
     assert!(eng.person_typing(eng.with_run(&key(), |m| m.person_typed_at)));
     let after = state_of(&eng);
     assert!(matches!(after, AgentState::ResumeMismatch { .. }), "{after:?}");
+    show(&work, 2, THINKING);
+    until("working screen after the mismatch", 30, &|| visible(&eng, "Thinking"));
+    let _done = next_look(&eng, resumed);
+    assert_eq!(state_of(&eng), after);
     assert_eq!(events_of(&eng, EventKind::ResumeMismatch).len(), 1);
     assert!(!eng.pending_stage2_verify.lock().unwrap().contains_key(&key()));
     assert_eq!(steps(), before + 1);

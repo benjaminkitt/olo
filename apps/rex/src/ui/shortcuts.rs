@@ -131,7 +131,14 @@ impl RexWindow {
             return false;
         }
         menu::menus_beginning(cx, self.build_menu_bar());
-        let Some(active) = menu::shortcut_command(cx, key) else { return false };
+        let active = match menu::terminal_shortcut(cx, key) {
+            Some(menu::TerminalShortcut::Command(command)) => command,
+            Some(menu::TerminalShortcut::DisabledPair) => {
+                cx.stop_propagation();
+                return true;
+            }
+            None => return false,
+        };
         if let Some(expected) = control {
             // Quick Look ties its command to the current pane and selection.
             let assigned = active == expected || self.build_menu_bar().iter().find_map(|m| m.find_action(&active)).is_some_and(|a| a.keyed_as == Some(expected));
@@ -246,18 +253,20 @@ impl RexWindow {
 
     pub(super) fn release_configured_key(&mut self, e: &olo_kit::KeyUpEvent, cx: &mut olo_kit::Cx<Self>) {
         let physical = cx.physical_keycode();
+        let terminal = self.terminal_key_up(e, cx);
         let consumed = app().keymap.release(&e.keystroke, physical);
         let held = &mut cx.window_state::<Held>().0;
         if let Some(index) = held.iter().position(|h| h.matches(&e.keystroke.key, physical)) {
             let forward = held.swap_remove(index);
             forward.send(forward.release.clone());
             cx.stop_propagation();
-        } else if consumed {
+        } else if consumed || terminal {
             cx.stop_propagation();
         }
     }
 
     pub(super) fn cancel_keys(&self, cx: &mut olo_kit::Cx<Self>) {
+        new_tab::leave(cx);
         app().keymap.clear_pending();
         for forward in cx.window_state::<Held>().0.drain(..) {
             forward.send(forward.release.clone());

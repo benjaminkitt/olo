@@ -472,8 +472,12 @@ impl Looper {
 
     /// Stops a timer (one that already ran once is gone already).
     pub fn cancel(&mut self, timer: TimerId) {
-        // (Its place in the heap is passed over when it comes up.)
-        self.timer_fns.remove(&timer.0);
+        // A short live timer can keep cancelled long waits behind it
+        // for hours. Leave small queues alone and reclaim a batch only
+        // when at least half the entries can go.
+        if self.timer_fns.remove(&timer.0).is_some() && self.timers.len() > 64 && self.timer_fns.len() <= self.timers.len() / 2 {
+            self.timers.retain(|timer| self.timer_fns.contains_key(&timer.id));
+        }
         if let Some((running, cancelled)) = self.running_timer.as_mut()
             && *running == timer.0
         {
@@ -543,6 +547,7 @@ impl Looper {
     /// Takes messages until told to quit.
     pub fn run(&mut self) {
         CURRENT.with(|c| c.set(Some(thread::current().id())));
+        crate::pool::listen(&self.handle);
         self.last_idle = Instant::now();
         while !self.quit {
             if !self.turn(true) {
@@ -637,6 +642,35 @@ impl Looper {
 impl Drop for Looper {
     fn drop(&mut self) {
         self.handle.fire_end();
+    }
+}
+
+#[cfg(test)]
+mod timer_tests {
+    use super::*;
+
+    #[test]
+    fn cancelling_later_deadlines_releases_their_payloads_and_reuses_space() {
+        let mut looper = Looper::new("timers");
+        // A live timer comes before every long deadline the view replaces.
+        let first = looper.after(Duration::from_secs(60), |_| panic!("unexpected timeout"));
+        let owner = Arc::new(());
+        let mut reschedule = || {
+            for _ in 0..1024 {
+                let payload = owner.clone();
+                let later = looper.after(Duration::from_secs(900), move |_| drop(payload));
+                looper.cancel(later);
+                looper.run_until_dry();
+            }
+            assert_eq!(Arc::strong_count(&owner), 1);
+            looper.timers.capacity()
+        };
+        let reserved = reschedule();
+        assert_eq!(reschedule(), reserved, "replacing the same wait keeps growing the timer queue");
+        looper.cancel(first);
+        looper.after(Duration::ZERO, |l| l.set_state(42_u32));
+        looper.run_until_dry();
+        assert_eq!(looper.state::<u32>(), Some(&42));
     }
 }
 

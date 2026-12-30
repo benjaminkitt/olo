@@ -86,6 +86,9 @@ struct State {
     /// A number for each setting of a source: a run of one set again or taken off since is
     /// let go, and what it printed thrown away.
     sets: u64,
+    /// A command can be replaced twice in one millisecond, even with
+    /// Stop Updating in between. Every setting needs a distinct stamp.
+    last_set_at: i64,
 }
 
 struct Known {
@@ -235,6 +238,7 @@ impl ArmadaEngine {
             let mut st = self.sources_lock();
             for pin in pins {
                 let Some(source) = pin.source.clone() else { continue };
+                st.last_set_at = st.last_set_at.max(source.set_at);
                 st.sets += 1;
                 let set = st.sets;
                 st.known.insert(
@@ -600,7 +604,15 @@ impl ArmadaEngine {
     /// Request `PinSource`: a pin's source set (by its owner alone), paused, resumed, run
     /// now or taken off (by its owner, the project's lead or a person). Refused, in words,
     /// where the project is none, as a job is.
-    pub(super) fn pin_source_request(&self, caller: &CallerContext, tree_id: String, name: String, ask: SourceAsk) -> Result<ResponseData, (String, String)> {
+    pub(super) fn pin_source_request(
+        &self,
+        caller: &CallerContext,
+        tree_id: String,
+        name: String,
+        ask: SourceAsk,
+        expected_created_at: Option<i64>,
+        expected_set_at: Option<i64>,
+    ) -> Result<ResponseData, (String, String)> {
         let dbe = |e: crate::db::DbError| e.refusal();
         if matches!(self.db.get_tree(&tree_id), Err(crate::db::DbError::NotFound(_))) {
             return Err(super::projects::no_project_for(&tree_id, "a pin's source runs in a project, as every job does"));
@@ -608,6 +620,12 @@ impl ArmadaEngine {
         let asking = self.resolve_caller_agent(caller)?;
         let key = (tree_id.clone(), name.clone());
         let no_pin = || ("no_such_pin".to_owned(), format!("project `{tree_id}` has no pin `{name}`"));
+        let check = |pin: &PinInfo| {
+            if expected_created_at.is_some_and(|at| at != pin.created_at) || expected_set_at.is_some_and(|at| pin.source.as_ref().is_none_or(|s| s.set_at != at)) {
+                return Err(("pin_changed".to_owned(), "The pin’s command changed. Check the new command before trying again.".to_owned()));
+            }
+            Ok(())
+        };
         match ask {
             SourceAsk::Set { command, cwd, every_secs, merge, always } => {
                 let actor = self.actor_of(caller, asking.as_ref());
@@ -658,7 +676,13 @@ impl ArmadaEngine {
                     // (A pause stands through a new command: it is lifted only by whoever made
                     // it or one above, `--resume`; the answer says it is paused.)
                     let paused_by = pin.source.as_ref().and_then(|s| s.paused_by.clone());
-                    let source = PinSource { command, cwd, every_secs, merge, always, paused_by, set_at: now_ms(), set_by: agent.manifest.handle.clone() };
+                    check(&pin)?;
+                    let set_at = {
+                        let mut st = self.sources_lock();
+                        st.last_set_at = now_ms().max(st.last_set_at.saturating_add(1));
+                        st.last_set_at
+                    };
+                    let source = PinSource { command, cwd, every_secs, merge, always, paused_by, set_at, set_by: agent.manifest.handle.clone() };
                     pin.source = Some(source.clone());
                     pin.source_state = None;
                     self.db.save_pin(&pin).map_err(dbe)?;
@@ -711,6 +735,7 @@ impl ArmadaEngine {
                     self.pin_writable(&tree_id, &name)?;
                     let mut pin = self.db.get_pin(&tree_id, &name).map_err(dbe)?.ok_or_else(no_pin)?;
                     self.may_work_source(&pin, asking.as_ref())?;
+                    check(&pin)?;
                     let Some(source) = pin.source.as_mut() else {
                         return Err(no_source(&tree_id, &name));
                     };
@@ -767,8 +792,10 @@ impl ArmadaEngine {
                 Ok(ResponseData::Pins(self.sources_as_they_are(pins)))
             }
             SourceAsk::Run => {
+                let writing = self.pin_writes.lock().unwrap_or_else(|e| e.into_inner());
                 let pin = self.db.get_pin(&tree_id, &name).map_err(dbe)?.ok_or_else(no_pin)?;
                 self.may_work_source(&pin, asking.as_ref())?;
+                check(&pin)?;
                 let Some(source) = &pin.source else {
                     return Err(no_source(&tree_id, &name));
                 };
@@ -779,7 +806,7 @@ impl ArmadaEngine {
                         return Err(paused_above(&name, by, rank, "run it"));
                     }
                 }
-                self.run_now_and_wait(&key)?;
+                self.run_now_and_wait(&key, writing)?;
                 Ok(ResponseData::Pins(self.sources_as_they_are(self.counted_pins(&tree_id).map_err(|e| e.refusal_once_kept())?)))
             }
             SourceAsk::Unknown => Err(("invalid_request".into(), "a pin's source is set, paused, resumed, run or taken off: this daemon knows no other ask of it (update it)".into())),
@@ -836,10 +863,13 @@ impl ArmadaEngine {
 
     /// Pin `key`'s source run now (a run under way waited for instead), and its end waited
     /// for, at most its deadline and its grace.
-    fn run_now_and_wait(&self, key: &Key) -> Result<(), (String, String)> {
+    fn run_now_and_wait(&self, key: &Key, writing: olo_sync::MutexGuard<'_, ()>) -> Result<(), (String, String)> {
         let me = self.self_weak.lock().unwrap_or_else(|e| e.into_inner()).upgrade().ok_or_else(|| ("source_error".to_owned(), "the daemon is ending".to_owned()))?;
         let now = self.clock_ms();
         let mut st = self.sources_lock();
+        // Hold the pin until the command we checked is protected by the
+        // source lock. Release both before starting it or waiting for it.
+        drop(writing);
         let Some(owner) = st.known.get(key).map(|k| k.owner.clone()) else {
             return Err(no_source(&key.0, &key.1));
         };
@@ -955,12 +985,9 @@ impl ArmadaEngine {
         false
     }
 
-    /// Agent `handle` of `tree` removed: its sources' runs under way ended and waited for
-    /// (each given [`GRACE`], then killed, and waited for again), and its sources taken off
-    /// its pins, which stay as they are (an agent given its handle later never runs them).
-    /// How many pins it took them off.
-    pub(super) fn sources_end_owner(&self, tree: &str, handle: &str) -> usize {
-        let _writing = self.pin_writes.lock().unwrap_or_else(|e| e.into_inner());
+    /// Pruning detached the sources in the transaction that removed their
+    /// owner. Stop any running commands while the caller holds `pin_writes`.
+    pub(super) fn sources_end_owner(&self, tree: &str, handle: &str) {
         let running: Vec<libc::pid_t> = {
             let mut st = self.sources_lock();
             let keys: Vec<Key> = st.known.iter().filter(|(key, k)| key.0 == tree && k.owner == handle).map(|(key, _)| key.clone()).collect();
@@ -989,27 +1016,19 @@ impl ArmadaEngine {
             }
             gone_within();
         }
-        let mut taken = 0;
-        for mut pin in self.db.list_pins(tree).unwrap_or_default().into_iter().filter(|p| p.source.as_ref().is_some_and(|s| s.set_by == handle)) {
-            pin.source = None;
-            pin.source_state = None;
-            if self.db.save_pin(&pin).is_ok() {
-                taken += 1;
-            }
-        }
-        if taken > 0 {
-            let _ = self.pins_told(tree);
-        }
-        taken
+    }
+
+    pub(super) fn source_count(&self, tree: &str, handle: &str) -> Result<usize, crate::db::DbError> {
+        Ok(self.db.list_pins(tree)?.iter().filter(|p| p.source.as_ref().is_some_and(|s| s.set_by == handle)).count())
     }
 
     /// What a prune of `handle` of `tree` says of its pins' sources: a line where it has any.
-    pub(super) fn sources_in_prune(&self, tree: &str, handle: &str) -> Option<olo_armada_proto::PrunePart> {
-        let n = self.db.list_pins(tree).unwrap_or_default().iter().filter(|p| p.source.as_ref().is_some_and(|s| s.set_by == handle)).count();
-        (n > 0).then(|| olo_armada_proto::PrunePart {
+    pub(super) fn sources_in_prune(&self, tree: &str, handle: &str) -> Result<Option<olo_armada_proto::PrunePart>, crate::db::DbError> {
+        let n = self.source_count(tree, handle)?;
+        Ok((n > 0).then(|| olo_armada_proto::PrunePart {
             what: if n == 1 { /* words */ "1 of its pins stops updating itself: its source goes (the pin stays, as it is)".into() } else { format!(/* words */ "{n} of its pins stop updating themselves: their sources go (the pins stay, as they are)") },
             ..Default::default()
-        })
+        }))
     }
 
     /// The pin whose source's run process `pid` is below, where it is one: what it may not
@@ -1267,7 +1286,7 @@ mod tests {
     }
 
     fn source(eng: &Arc<ArmadaEngine>, caller: &CallerContext, name: &str, ask_: SourceAsk) -> RpcReply {
-        ask(eng, caller, Request::PinSource { tree_id: "site".into(), name: name.into(), ask: ask_ })
+        ask(eng, caller, Request::PinSource { expected_created_at: None, expected_set_at: None, tree_id: "site".into(), name: name.into(), ask: ask_ })
     }
 
     fn set(every_secs: u32, command: &[&str]) -> SourceAsk {
@@ -1472,6 +1491,40 @@ mod tests {
         assert_eq!(starts(), 2);
     }
 
+    #[test]
+    fn replacing_a_source_rejects_a_late_update_or_stop_on_the_same_pin() {
+        let (eng, dir) = test_engine();
+        site(&eng, &dir.join("work"));
+        let owner = agent_caller(&eng, "site", "b-1");
+        let ana = person("ana");
+        pin_made(&eng, &owner, "ci", serde_json::json!({}));
+        assert!(source(&eng, &owner, "ci", set(30, &["echo", "{\"n\":1}"])).ok);
+        let previous = kept(&eng, "ci");
+        let for_pin = |pin: &PinInfo, op: SourceAsk| {
+            let request = serde_json::from_value(serde_json::json!({
+                "method":"pin_source", "params": {
+                    "tree_id":"site", "name":"ci", "ask":op,
+                    "expected_created_at":pin.created_at,
+                    "expected_set_at":pin.source.as_ref().unwrap().set_at,
+                }
+            }))
+            .unwrap();
+            ask(&eng, &ana, request)
+        };
+        assert!(source(&eng, &owner, "ci", set(30, &["echo", "{\"n\":2}"])).ok);
+        let current = kept(&eng, "ci");
+        assert_eq!(previous.created_at, current.created_at);
+        for op in [SourceAsk::Run, SourceAsk::Pause, SourceAsk::Off] {
+            assert_eq!(for_pin(&previous, op.clone()).error_code.as_deref(), Some("pin_changed"), "{op:?} reached the replacement");
+        }
+        assert_eq!(kept(&eng, "ci").source, current.source);
+        assert_eq!(for_pin(&PinInfo { created_at: current.created_at - 1, ..current.clone() }, SourceAsk::Off).error_code.as_deref(), Some("pin_changed"));
+        assert!(for_pin(&current, SourceAsk::Run).ok);
+        assert_eq!(kept(&eng, "ci").data, serde_json::json!({"n":2}));
+        assert!(for_pin(&current, SourceAsk::Off).ok);
+        assert!(kept(&eng, "ci").source.is_none());
+    }
+
     /// Who may do what: its owner alone sets a source; its lead and a person pause,
     /// resume, run and take it off and can't set it; another agent, a read-only fork, can't
     /// touch it; a person's terminal's pin has none; a project that isn't there is said.
@@ -1485,7 +1538,7 @@ mod tests {
         pin_made(&eng, &term, "shell", serde_json::json!({}));
         let code = |reply: RpcReply| if reply.ok { "ok".to_owned() } else { reply.error_code.unwrap_or_default() };
         let prints = ["echo", "{}"];
-        let nowhere = ask(&eng, &ana, Request::PinSource { tree_id: "nowhere".into(), name: "ci".into(), ask: SourceAsk::Run });
+        let nowhere = ask(&eng, &ana, Request::PinSource { expected_created_at: None, expected_set_at: None, tree_id: "nowhere".into(), name: "ci".into(), ask: SourceAsk::Run });
         assert_eq!(code(nowhere), "no_project");
         for (who, caller) in [("b-2", &b2), ("the lead", &lead), ("a person", &ana)] {
             assert_eq!(code(source(&eng, caller, "ci", set(5, &prints))), "pin_forbidden", "{who} set b-1's source");
@@ -1615,7 +1668,7 @@ mod tests {
         let stopped = eng.stop_account_sources("site", "b-1");
         let result = (ended(a), ended(b));
         view.close();
-        eng.sources_end_owner("site", "b-2");
+        assert!(ask(&eng, &person("ana"), Request::AgentPrune { tree_id: "site".into(), handle: "b-2".into(), agent_id: None }).ok);
         assert!(stopped);
         assert_eq!(result, (true, false));
         assert!(kept(&eng, "b-1").source.is_some());

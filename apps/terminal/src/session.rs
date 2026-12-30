@@ -3,6 +3,7 @@
 //! window needs to know.
 
 use std::{
+    os::fd::OwnedFd,
     path::PathBuf,
     sync::{
         Arc, OnceLock,
@@ -48,6 +49,45 @@ pub enum TermEvent {
 
 /// An event from shell `.0` (its id: tabs move between windows).
 pub struct Message(pub u64, pub TermEvent);
+
+/// The shell can attach after its tab gets the keyboard. Match changes
+/// by tab so a late focus loss from another window can't clear this one.
+enum TabChange {
+    Focused,
+    Left,
+    Attached,
+}
+
+type TabEvent = (std::sync::Weak<io::Shared>, TabChange);
+static SELECTION: OnceLock<mpsc::Sender<TabEvent>> = OnceLock::new();
+
+pub(crate) fn report_selection() {
+    let (tx, rx) = mpsc::channel::<TabEvent>();
+    let worker = std::thread::Builder::new().name("terminal selection".into()).spawn(move || {
+        let mut current = std::sync::Weak::<io::Shared>::new();
+        for (tab, change) in rx {
+            match change {
+                TabChange::Focused => current = tab,
+                _ if !current.ptr_eq(&tab) => continue,
+                TabChange::Left => current = std::sync::Weak::new(),
+                TabChange::Attached => {}
+            }
+            let shell = current.upgrade().and_then(|tab| tab.shell());
+            if let Err(e) = olo_protocol::performance::TerminalTab::publish(shell) {
+                tracing::warn!("Terminal couldn't report its selected shell to Supervisor: {e}");
+            }
+        }
+    });
+    if worker.is_ok() {
+        let _ = SELECTION.set(tx);
+    }
+}
+
+fn selected(tab: &Arc<io::Shared>, change: TabChange) {
+    if let Some(tx) = SELECTION.get() {
+        let _ = tx.send((Arc::downgrade(tab), change));
+    }
+}
 
 /// Terminal looks at the tabs' titles again soon (`retitle_soon`): a
 /// shell printing needn't ask (12 times a second for an agent's spinner,
@@ -178,6 +218,8 @@ pub enum Start {
         command: Option<Vec<String>>,
         cwd: Option<PathBuf>,
     },
+    /// The foreground folder's name ends in the marker for an unlinked directory.
+    Pinned(OwnedFd),
     /// A new shell in place of `from`, gone with the session it ran in:
     /// what it showed first (olo-termd kept it).
     Restore {
@@ -204,6 +246,9 @@ pub struct Session {
     pub id: u64,
     pub term: Arc<FairMutex<Term<Listener>>>,
     link: Link,
+    /// User input only. A focus report or a reply from the emulator
+    /// must not cancel Keep It Going’s pending Return.
+    input_serial: AtomicU64,
     pending: Arc<AtomicBool>,
     /// The window drawing it, as its screens were last drawn (its id
     /// and one; 0: none): its output tells that window itself, not
@@ -220,6 +265,8 @@ pub struct Session {
     /// Working directory requested when spawning/restoring this shell, kept as
     /// a fallback until `olo-termd` attaches and supplies a live PID/PTY.
     spawn_cwd: Option<PathBuf>,
+    /// A second Cmd+T can arrive before the new shell has a PID.
+    spawn_dir: std::sync::Weak<OwnedFd>,
 }
 
 /// A new size for the screen, made on a worker: a new width reflows the
@@ -346,7 +393,7 @@ impl Session {
     /// later: output, or `Exited`.
     pub fn start(proxy: Proxy, link: &Link, size: Size, cell: (u16, u16), scheme: crate::colors::Scheme, start: Start) -> Session {
         let id = match &start {
-            Start::Spawn { .. } | Start::Restore { .. } | Start::Adopt { .. } => link.new_id(),
+            Start::Spawn { .. } | Start::Pinned(_) | Start::Restore { .. } | Start::Adopt { .. } => link.new_id(),
             Start::Attach { id, .. } => *id,
         };
         let shared = Arc::new(io::Shared::new(cell, size, scheme));
@@ -384,10 +431,15 @@ impl Session {
             move |code| proxy.send(Message(id, TermEvent::Exited(code)))
         };
         let (tx, rx) = mpsc::channel();
-        spawn_feeder(rx, Source { term: term.clone(), shared: shared.clone(), reflow: reflow.clone() }, wake, writer, exited);
+        let pinned = match &start {
+            Start::Pinned(fd) => fd.try_clone().ok().map(Arc::new),
+            _ => None,
+        };
+        let spawn_dir = pinned.as_ref().map(Arc::downgrade).unwrap_or_default();
+        spawn_feeder(rx, Source { term: term.clone(), shared: shared.clone(), reflow: reflow.clone() }, wake, writer, exited, pinned);
         let spawn_cwd = match &start {
             Start::Spawn { cwd, .. } | Start::Restore { cwd, .. } | Start::Attach { cwd, .. } => cwd.clone(),
-            Start::Adopt { .. } => None,
+            Start::Pinned(_) | Start::Adopt { .. } => None,
         };
         if let Start::Attach { pid: Some(pid), .. } = &start
             && *pid > 0
@@ -395,8 +447,9 @@ impl Session {
             shared.pid.store(*pid, Ordering::Relaxed);
         }
         match start {
-            Start::Spawn { command, cwd } => link.spawn(id, tx, wire::Spawn { command, cwd, grid: grid(size, cell), restore: None }),
-            Start::Restore { cwd, from } => link.spawn(id, tx, wire::Spawn { command: None, cwd, grid: grid(size, cell), restore: Some(from) }),
+            Start::Spawn { command, cwd } => link.spawn(id, tx, wire::Spawn { command, cwd, grid: grid(size, cell), restore: None }, None),
+            Start::Pinned(dir) => link.spawn(id, tx, wire::Spawn { command: None, cwd: None, grid: grid(size, cell), restore: None }, Some(dir)),
+            Start::Restore { cwd, from } => link.spawn(id, tx, wire::Spawn { command: None, cwd, grid: grid(size, cell), restore: Some(from) }, None),
             Start::Attach { id, .. } => link.attach(id, tx, grid(size, cell)),
             Start::Adopt { pty, pid, title, replay } => {
                 link.adopt(id, tx, wire::Adopt { pid, grid: grid(size, cell), title, replay }, pty);
@@ -408,7 +461,7 @@ impl Session {
                 });
             }
         }
-        Session { id, term, link: link.clone(), pending, drawn_in, proxy, reflow, shared, size, cell, title: None, exited: None, spawn_cwd }
+        Session { id, term, link: link.clone(), input_serial: AtomicU64::new(0), pending, drawn_in, proxy, reflow, shared, size, cell, title: None, exited: None, spawn_cwd, spawn_dir }
     }
 
     /// What drawing the screen takes, to keep in a frame's paint.
@@ -437,7 +490,12 @@ impl Session {
     /// Typing goes to the live screen: drop the selection and stop
     /// looking at the scrollback.
     pub fn typed(&self) {
+        self.input_serial.fetch_add(1, Ordering::Relaxed);
         self.edit_grid(GridEdit::Typed);
+    }
+
+    pub fn input_serial(&self) -> u64 {
+        self.input_serial.load(Ordering::Relaxed)
     }
 
     pub fn scroll(&self, scroll: Scroll) {
@@ -463,6 +521,7 @@ impl Session {
     }
 
     pub fn report_focus(&self, focused: bool) {
+        selected(&self.shared, if focused { TabChange::Focused } else { TabChange::Left });
         self.edit_grid(GridEdit::Focus(focused));
         if self.input_mode().contains(TermMode::FOCUS_IN_OUT) {
             self.write(if focused { b"\x1b[I".to_vec() } else { b"\x1b[O".to_vec() });
@@ -605,13 +664,8 @@ impl Session {
         }
     }
 
-    /// The shell's working directory (used for layout persistence and Undo
-    /// Close Tab): where it last said it is, where its process doesn't
-    /// follow it (`said`: its word stands while a program of its runs,
-    /// an editor during a save), else its `/proc/{shell}/cwd`, falling
-    /// back to the requested spawn directory only until `olo-termd`
-    /// attaches and supplies a live shell PID. No foreground probe: it's
-    /// the shell's own.
+    /// The shell's directory for the saved layout and Undo Close Tab.
+    /// Only an unattached tab falls back to its requested directory.
     pub fn cwd(&self) -> Option<PathBuf> {
         let shell = self.shared.shell().filter(|&p| p > 0);
         // (Its process's folder read once, for both: a window of shells
@@ -619,7 +673,8 @@ impl Session {
         // layout.)
         let now = shell.and_then(|_| self.shared.shell_cwd());
         // (Only a folder that can be handed on and kept: `representable`.)
-        self.said_cwd(now.as_deref()).or_else(|| resolve_shell_cwd(shell, self.exited.is_some(), self.spawn_cwd.as_deref(), |_| now.clone())).filter(|p| crate::said::representable(p))
+        let reported = self.exited.is_none().then(|| reported_cwd(&self.shared, now.as_deref(), external_brush)).flatten();
+        reported.or_else(|| resolve_shell_cwd(shell, self.exited.is_some(), self.spawn_cwd.as_deref(), |_| now.clone())).filter(|p| crate::said::representable(p))
     }
 
     /// The tab's active working directory (where Cmd+T and Cmd+N open):
@@ -630,17 +685,32 @@ impl Session {
     /// requested spawn directory while waiting for `olo-termd` to
     /// attach). Never calls `stat(2)` on user mounts.
     pub fn foreground_cwd(&self) -> Option<PathBuf> {
-        Self::active_cwd(&self.shared, self.shared.foreground(), self.exited.is_some(), self.spawn_cwd.as_deref())
+        Self::active_cwd(&self.shared, self.shared.foreground(), self.exited.is_some(), self.spawn_cwd.as_deref(), external_brush)
     }
 
-    fn active_cwd(shared: &io::Shared, fg: Option<libc::pid_t>, exited: bool, spawn: Option<&std::path::Path>) -> Option<PathBuf> {
+    pub fn new_shell_here(&self) -> Start {
+        if let Some(dir) = self.spawn_dir.upgrade().and_then(|d| d.try_clone().ok()) {
+            return Start::Pinned(dir);
+        }
+        let fg = self.shared.foreground();
+        let cwd = Self::active_cwd(&self.shared, fg, self.exited.is_some(), self.spawn_cwd.as_deref(), external_brush);
+        if self.exited.is_none()
+            && (cwd.is_none() || fg != self.shared.shell())
+            && let Some(dir) = fg.and_then(|pid| self.shared.pin_ambiguous_cwd(pid))
+        {
+            return Start::Pinned(dir);
+        }
+        Start::Spawn { command: None, cwd }
+    }
+
+    fn active_cwd(shared: &io::Shared, fg: Option<libc::pid_t>, exited: bool, spawn: Option<&std::path::Path>, external: fn(&io::Shared) -> bool) -> Option<PathBuf> {
         let shell = shared.shell();
         // (Read once each: the shell's folder is wanted by both.)
         let now = shell.and_then(|_| shared.shell_cwd());
         if !exited
             && shell.is_some()
             && fg == shell
-            && let Some(dir) = shared.said.lock().unwrap().followed(now.as_deref())
+            && let Some(dir) = reported_cwd(shared, now.as_deref(), external)
         {
             return Some(dir);
         }
@@ -649,10 +719,10 @@ impl Session {
 
     /// Resolve a bare path away from the window and emulator loopers.
     pub(crate) fn resolve_link(&self, lookup: PathLookup) {
-        self.resolve_link_with(lookup, io::Shared::foreground);
+        self.resolve_link_with(lookup, io::Shared::foreground, external_brush);
     }
 
-    pub(crate) fn resolve_link_with(&self, lookup: PathLookup, foreground: fn(&io::Shared) -> Option<libc::pid_t>) {
+    pub(crate) fn resolve_link_with(&self, lookup: PathLookup, foreground: fn(&io::Shared) -> Option<libc::pid_t>, external: fn(&io::Shared) -> bool) {
         let shared = self.shared.clone();
         let spawn_cwd = self.spawn_cwd.clone();
         let exited = self.exited.is_some();
@@ -662,28 +732,13 @@ impl Session {
         if std::thread::Builder::new()
             .name("terminal link".into())
             .spawn(move || {
-                let cwd = || Self::active_cwd(&shared, foreground(&shared), exited, spawn_cwd.as_deref());
+                let cwd = || Self::active_cwd(&shared, foreground(&shared), exited, spawn_cwd.as_deref(), external);
                 proxy.send(Message(id, TermEvent::LinkResolved(lookup.resolve(cwd, std::path::Path::exists))));
             })
             .is_err()
         {
             self.proxy.send(Message(id, TermEvent::LinkResolved(unavailable)));
         }
-    }
-
-    /// Where the shell says it is (`said::Said`), where that's to be
-    /// followed: its process read (`now`) where it was when it first said,
-    /// never seen elsewhere. Only the shell's own word is kept, so it
-    /// stands while a program of its runs (the shell can't move then).
-    fn said_cwd(&self, now: Option<&std::path::Path>) -> Option<PathBuf> {
-        if self.exited.is_some() {
-            return None;
-        }
-        let mut said = self.shared.said.lock().unwrap();
-        if !said.has_word() {
-            return None;
-        }
-        said.followed(now)
     }
 
     /// The foreground program's name, when it isn't the shell.
@@ -729,6 +784,7 @@ impl Source {
 
 impl Drop for Session {
     fn drop(&mut self) {
+        selected(&self.shared, TabChange::Left);
         // The shell stays with olo-termd unless `hang_up` said otherwise.
         self.link.forget(self.id);
     }
@@ -736,7 +792,7 @@ impl Drop for Session {
 
 /// Feed what olo-termd sends for one shell into its emulator, until
 /// the shell has gone.
-fn spawn_feeder(rx: mpsc::Receiver<Chunk>, source: Source, wake: impl Fn() + Send + 'static, reply: Writer, exited: impl FnOnce(Option<i32>) + Send + 'static) {
+fn spawn_feeder(rx: mpsc::Receiver<Chunk>, source: Source, wake: impl Fn() + Send + 'static, reply: Writer, exited: impl FnOnce(Option<i32>) + Send + 'static, mut pinned: Option<Arc<OwnedFd>>) {
     std::thread::Builder::new()
         .name("shell output".into())
         .spawn(move || {
@@ -746,6 +802,7 @@ fn spawn_feeder(rx: mpsc::Receiver<Chunk>, source: Source, wake: impl Fn() + Sen
             let term = &source.term;
             let shared = source.shared.as_ref();
             let mut feeder = io::Feeder::default();
+            let mut brush = BrushCheck::default();
             let code = loop {
                 let chunk = match feeder.deadline() {
                     Some(d) => match rx.recv_timeout(d.saturating_duration_since(std::time::Instant::now())) {
@@ -754,12 +811,13 @@ fn spawn_feeder(rx: mpsc::Receiver<Chunk>, source: Source, wake: impl Fn() + Sen
                             {
                                 let mut term = term.lock();
                                 source.drain_grid_edits(&mut term);
-                                feeder.flush(&mut term);
+                                feeder.flush(&mut term, shared);
                                 shared.publish_mode(*term.mode());
                                 shared.link_generation.fetch_add(1, Ordering::Relaxed);
                             }
                             // (What was held is on the screen only now:
                             // what reads it looks again.)
+                            brush.finish(shared);
                             printed();
                             wake();
                             continue;
@@ -773,8 +831,12 @@ fn spawn_feeder(rx: mpsc::Receiver<Chunk>, source: Source, wake: impl Fn() + Sen
                 };
                 match chunk {
                     Chunk::Attached { pid, pty, replay } => {
+                        brush = BrushCheck::default();
+                        *shared.external_brush.lock().unwrap() = None;
                         shared.pid.store(pid, Ordering::Relaxed);
+                        selected(&source.shared, TabChange::Attached);
                         *shared.pty.lock().unwrap() = pty;
+                        drop(pinned.take());
                         *shared.images.lock().unwrap() = Default::default();
                         // (What it says of where it is, said again by
                         // the replay's title and its next prompt.)
@@ -788,6 +850,7 @@ fn spawn_feeder(rx: mpsc::Receiver<Chunk>, source: Source, wake: impl Fn() + Sen
                             shared.publish_mode(*term.mode());
                             shared.link_generation.fetch_add(1, Ordering::Relaxed);
                         }
+                        brush.finish(shared);
                         printed();
                         wake();
                     }
@@ -804,6 +867,7 @@ fn spawn_feeder(rx: mpsc::Receiver<Chunk>, source: Source, wake: impl Fn() + Sen
                         if !out.is_empty() {
                             reply.send(out);
                         }
+                        brush.finish(shared);
                         printed();
                         if draw {
                             wake();
@@ -813,9 +877,80 @@ fn spawn_feeder(rx: mpsc::Receiver<Chunk>, source: Source, wake: impl Fn() + Sen
                     Chunk::Detached => break None,
                 }
             };
+            // The window can still ask where to open another tab or
+            // record a folder for Undo. Another process can own this
+            // number as soon as the old shell has been reaped.
+            shared.pid.store(0, Ordering::Relaxed);
+            *shared.pty.lock().unwrap() = None;
             exited(code);
         })
         .expect("shell output thread");
+}
+
+/// Doctor can install olo-brush as brush. Read the shell's own image
+/// once per executable, only for a report at odds with its directory.
+#[derive(Default)]
+struct BrushCheck {
+    image: Option<(libc::pid_t, u64, u64)>,
+    external: bool,
+}
+
+impl BrushCheck {
+    fn finish(&mut self, shared: &io::Shared) {
+        if !shared.check_brush.load(Ordering::Acquire) {
+            return;
+        }
+        let checked = self.identify(shared);
+        *shared.external_brush.lock().unwrap() = checked;
+        shared.check_brush.store(false, Ordering::Release);
+    }
+
+    fn identify(&mut self, shared: &io::Shared) -> Option<(libc::pid_t, PathBuf)> {
+        use std::{io::Read, os::unix::fs::MetadataExt};
+        let cwd = shared.shell_cwd()?;
+        if shared.said.lock().unwrap().followed(Some(&cwd))? == cwd {
+            return None;
+        }
+        let pid = shared.shell()?;
+        let link = format!("/proc/{pid}/exe");
+        let path = std::fs::read_link(&link).ok()?;
+        let name = path.file_name()?;
+        if name != "brush" && name != "brush (deleted)" {
+            return None;
+        }
+        const LIMIT: u64 = 64 << 20;
+        let program = std::fs::File::open(&link).ok()?;
+        let meta = program.metadata().ok()?;
+        if !meta.is_file() || meta.len() > LIMIT {
+            return None;
+        }
+        let image = (pid, meta.dev(), meta.ino());
+        if self.image != Some(image) {
+            self.external = !olo_complete::protocol::asks_for_hints_in(program.take(LIMIT)).ok()?;
+            self.image = Some(image);
+        }
+        let now = std::fs::metadata(&link).ok()?;
+        (self.external && shared.shell() == Some(pid) && image == (pid, now.dev(), now.ino()) && std::fs::read_link(link).ok()? == path).then_some((pid, path))
+    }
+}
+
+fn external_brush(shared: &io::Shared) -> bool {
+    !shared.check_brush.load(Ordering::Acquire)
+        && shared.external_brush.lock().unwrap().as_ref().is_some_and(|(pid, path)| shared.shell() == Some(*pid) && std::fs::read_link(format!("/proc/{pid}/exe")).is_ok_and(|now| now == *path))
+}
+
+/// A background job can print a folder, exit and leave its output in
+/// the PTY. Only external brush needs a report that differs from its
+/// process directory. Olo's own brush changes directory at the prompt.
+fn reported_cwd(shared: &io::Shared, now: Option<&std::path::Path>, external: fn(&io::Shared) -> bool) -> Option<PathBuf> {
+    let dir = {
+        let mut said = shared.said.lock().unwrap();
+        if !said.has_word() {
+            return None;
+        }
+        said.followed(now)?
+    };
+    (Some(dir.as_path()) == now || external(shared)).then_some(dir)
 }
 
 fn is_live_proc_cwd(path: &std::path::Path) -> bool {
@@ -868,26 +1003,39 @@ mod tests {
     use super::*;
     use alacritty_terminal::grid::Dimensions;
 
-    fn session_with_history(after_wakeup: impl Fn() + Send + Sync + 'static) -> (Session, Link, mpsc::Receiver<()>) {
+    const WAKE_GUARD: Duration = Duration::from_secs(60);
+    type Wakeups = mpsc::Receiver<mpsc::Sender<()>>;
+
+    // A second wakeup is coalesced until the first has been handled. Let
+    // the test process that first frame before the feeder can flush.
+    fn on_wakeup(session: &Session, drawn: &Wakeups, handle: impl FnOnce()) {
+        let resume = drawn.recv_timeout(WAKE_GUARD).expect("the terminal did not wake");
+        session.woke();
+        handle();
+        resume.send(()).unwrap();
+    }
+
+    fn session_with_history() -> (Session, Link, Wakeups) {
         let (wake, drawn) = mpsc::channel();
         let proxy = Proxy::new(move |message| {
             if matches!(message.downcast::<Message>().as_deref(), Ok(Message(_, TermEvent::Wakeup))) {
-                after_wakeup();
-                let _ = wake.send(());
+                let (resume, wait) = mpsc::channel();
+                if wake.send(resume).is_ok() {
+                    wait.recv_timeout(WAKE_GUARD).expect("the test did not finish handling a wakeup");
+                }
             }
         });
         let link = Link::test_offline();
         let session = Session::start(proxy, &link, Size { cols: 80, rows: 2 }, (8, 16), crate::colors::Scheme::light(), Start::Spawn { command: None, cwd: None });
         link.test_output(session.id, "one\r\ntwo\r\nthree");
-        drawn.recv_timeout(Duration::from_secs(5)).unwrap();
-        session.woke();
+        on_wakeup(&session, &drawn, || {});
         assert_eq!(session.term.lock().grid().history_size(), 1);
         (session, link, drawn)
     }
 
     #[test]
     fn scrollbar_scroll_runs_after_an_older_deferred_keyboard_scroll() {
-        let (session, _, _) = session_with_history(|| {});
+        let (session, _, _) = session_with_history();
         // The looper can acquire the grid after a resize is reserved
         // but before the worker acquires it.
         session.reflow.busy.store(true, Ordering::Release);
@@ -905,7 +1053,7 @@ mod tests {
             selection::{Selection, SelectionType},
         };
 
-        let (session, _, _) = session_with_history(|| {});
+        let (session, _, _) = session_with_history();
         let mut selection = Selection::new(SelectionType::Simple, Point::new(Line(0), Column(0)), Side::Left);
         selection.update(Point::new(Line(0), Column(2)), Side::Right);
         session.term.lock().selection = Some(selection.clone());
@@ -921,36 +1069,182 @@ mod tests {
 
     #[test]
     fn terminal_fix1_shell_output_observes_deferred_keyboard_edits() {
-        let (session, link, drawn) = session_with_history(|| {});
+        let (session, link, drawn) = session_with_history();
         session.reflow.busy.store(true, Ordering::Release);
         session.scroll(Scroll::Top);
         link.test_output(session.id, "\x1b[?1049h\x1b[?1049l");
-        drawn.recv_timeout(Duration::from_secs(5)).unwrap();
+        on_wakeup(&session, &drawn, || {});
         let term = session.term.lock();
         assert_eq!(term.grid().display_offset(), 1, "alternate screen ran ahead of the earlier keyboard scroll");
     }
 
     #[test]
     fn terminal_fix1_synchronized_output_flush_observes_deferred_keyboard_edits() {
-        let pending = Arc::new(olo_sync::Mutex::new(None::<Arc<Reflow>>));
-        let (session, link, drawn) = session_with_history({
-            let pending = pending.clone();
-            move || {
-                if let Some(reflow) = pending.lock().unwrap().take() {
-                    reflow.work.lock().unwrap().edits.push(GridEdit::Scroll(Scroll::Top));
-                }
-            }
-        });
+        let (session, link, drawn) = session_with_history();
         session.reflow.busy.store(true, Ordering::Release);
-        *pending.lock().unwrap() = Some(session.reflow.clone());
         // The visible prefix wakes the test after the feeder buffered the
         // alternate-screen switch. Its timeout flushes the switch later.
         link.test_output(session.id, "!\x1b[?2026h\x1b[?1049h\x1b[?1049l");
-        drawn.recv_timeout(Duration::from_secs(5)).unwrap();
-        session.woke();
-        drawn.recv_timeout(Duration::from_secs(5)).unwrap();
+        on_wakeup(&session, &drawn, || session.scroll(Scroll::Top));
+        on_wakeup(&session, &drawn, || {});
         let term = session.term.lock();
         assert_eq!(term.grid().display_offset(), 1, "synchronized output ran ahead of the earlier keyboard scroll");
+    }
+
+    #[test]
+    fn a_finished_background_job_cannot_choose_the_next_tabs_folder() {
+        check_shell_folder(FixtureShell::Ordinary);
+    }
+
+    #[test]
+    fn a_copy_of_olo_brush_ignores_a_background_folder_before_its_first_cd() {
+        // Another test forking during the copy can inherit a writable
+        // descriptor and prevent Linux from executing the new image.
+        if olo_kit::lint::own_program(std::thread::current().name().unwrap()).is_some() {
+            return;
+        }
+        check_shell_folder(FixtureShell::ExternalBrush);
+        check_shell_folder(FixtureShell::OloBrush);
+    }
+
+    enum FixtureShell {
+        Ordinary,
+        ExternalBrush,
+        OloBrush,
+    }
+
+    fn check_shell_folder(shell: FixtureShell) {
+        use std::{
+            fs::File,
+            io::{Read, Write},
+            os::fd::AsRawFd,
+            path::Path,
+        };
+
+        struct Reap(libc::pid_t);
+        impl Drop for Reap {
+            fn drop(&mut self) {
+                // SAFETY: only the child we started, never reaped elsewhere.
+                unsafe {
+                    libc::kill(self.0, libc::SIGKILL);
+                    libc::waitpid(self.0, std::ptr::null_mut(), 0);
+                }
+            }
+        }
+
+        let root = crate::test_dir::create(Path::new("/var/tmp"), "terminal-writer-", 8);
+        std::fs::create_dir(root.path().join("job")).unwrap();
+        let mut program = PathBuf::from("/bin/sh");
+        if !matches!(shell, FixtureShell::Ordinary) {
+            // Doctor installs Olo's shell under the same name as external brush.
+            let copy = root.path().join("brush");
+            std::fs::copy(&program, &copy).unwrap();
+            if matches!(shell, FixtureShell::OloBrush) {
+                File::options().append(true).open(&copy).unwrap().write_all(olo_complete::protocol::HINTER_MARK).unwrap();
+            }
+            program = copy;
+        }
+        let (script, expected) = if matches!(shell, FixtureShell::ExternalBrush) {
+            // Its own prompt reports the new folder without changing the process directory.
+            (r#"printf '\033]7;file://%s/job\007!' "$PWD"; read -r line"#, root.path().join("job"))
+        } else {
+            (r#"(cd job && printf '\033]7;file://%s\007' "$PWD") & wait; printf '!'; read -r line"#, root.path().to_owned())
+        };
+        let command = [program.to_str().unwrap().to_owned(), "-c".to_owned(), script.to_owned()];
+        let size = WindowSize { num_cols: 80, num_lines: 24, cell_width: 8, cell_height: 16 };
+        let env = [("HOME".into(), root.path().to_str().unwrap().to_owned())];
+        let launch = || {
+            let pty = crate::pty::Pty::spawn(Some(&command), Some(root.path()), None, size, &env).unwrap();
+            let child = Reap(pty.pid);
+            let mut master = File::from(pty.master);
+            let mut output = Vec::new();
+            // The parent prints ! after reaping the writer. Delay feeding
+            // the emulator until the writer has gone and the parent is idle.
+            let deadline = Instant::now() + WAKE_GUARD;
+            while !output.ends_with(b"\x07!") {
+                let left = deadline.saturating_duration_since(Instant::now()).as_millis() as i32;
+                let mut fd = libc::pollfd { fd: master.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+                // SAFETY: the PTY master stays open for this call.
+                assert_eq!(unsafe { libc::poll(&mut fd, 1, left) }, 1, "the test shell did not finish the job");
+                let mut buf = [0; 256];
+                let n = master.read(&mut buf).unwrap_or_else(|error| {
+                    // SAFETY: Inspect only our child's status. Reap still owns the wait.
+                    let status = unsafe {
+                        let mut info: libc::siginfo_t = std::mem::zeroed();
+                        libc::waitid(libc::P_PID, pty.pid as _, &mut info, libc::WEXITED | libc::WNOWAIT | libc::WNOHANG);
+                        info.si_status()
+                    };
+                    panic!("{} failed before its first prompt ({error}, child status {status})", program.display());
+                });
+                assert!(n > 0 && output.len() + n <= 4096);
+                output.extend_from_slice(&buf[..n]);
+            }
+            (child, master, output)
+        };
+        let (child, master, output) = launch();
+        let start = Start::Attach { id: 1, pid: Some(child.0), cwd: None };
+        let link = Link::test_offline();
+        let (wake, drawn) = mpsc::channel();
+        let proxy = Proxy::new(move |message| {
+            if matches!(message.downcast::<Message>().as_deref(), Ok(Message(_, TermEvent::Wakeup))) {
+                let _ = wake.send(());
+            }
+        });
+        let session = Session::start(proxy, &link, Size { cols: 80, rows: 24 }, (8, 16), crate::colors::Scheme::light(), start);
+        *session.shared.pty.lock().unwrap() = Some(master.try_clone().unwrap().into());
+        assert!(session.shared.shell_in_front());
+        link.test_output(session.id, std::str::from_utf8(&output).unwrap());
+        drawn.recv_timeout(WAKE_GUARD).expect("the folder report reached the terminal");
+        let Start::Spawn { cwd, .. } = session.new_shell_here() else { panic!("expected a new shell") };
+        assert_eq!(cwd.as_deref(), Some(expected.as_path()), "{}", program.display());
+        assert_eq!(session.cwd(), cwd);
+
+        // A replay has to identify its own shell too. Replace an external
+        // brush at the same path with the copy Doctor would have installed.
+        if matches!(shell, FixtureShell::ExternalBrush) {
+            session.woke();
+            link.test_attached(session.id, child.0, master.into(), output.clone());
+            drawn.recv_timeout(WAKE_GUARD).expect("external brush replay");
+            assert_eq!(session.cwd(), cwd);
+            session.woke();
+            std::fs::remove_file(&program).unwrap();
+            std::fs::copy("/bin/sh", &program).unwrap();
+            File::options().append(true).open(&program).unwrap().write_all(olo_complete::protocol::HINTER_MARK).unwrap();
+            // Pty::spawn returns at fork. Wait for the replacement image
+            // to run before replaying the previous folder.
+            let (replacement, master, _) = launch();
+            link.test_attached(session.id, replacement.0, master.into(), output);
+            drawn.recv_timeout(WAKE_GUARD).expect("Olo brush replay");
+            assert_eq!(session.cwd().as_deref(), Some(root.path()));
+            assert_eq!(session.foreground_cwd().as_deref(), Some(root.path()));
+        }
+    }
+
+    #[test]
+    fn closing_a_shell_cannot_save_a_reused_process_directory_for_undo() {
+        let (closed, notice) = mpsc::channel();
+        let proxy = olo_kit_base::Proxy::new(move |message| {
+            if let Ok(event) = message.downcast::<Message>()
+                && let TermEvent::Exited(code) = event.1
+            {
+                let _ = closed.send(code);
+            }
+        });
+        let link = Link::test_offline();
+        // Keep the number valid even after the shell goes away, as it
+        // would be if another program got the same PID.
+        let attach = Start::Attach { id: 17, pid: Some(std::process::id() as libc::pid_t), cwd: None };
+        let mut session = Session::start(proxy, &link, Size { cols: 80, rows: 4 }, (8, 16), crate::colors::Scheme::light(), attach);
+        assert_eq!(session.cwd(), Some(std::env::current_dir().unwrap()));
+        link.forget(session.id);
+        let status = notice.recv_timeout(WAKE_GUARD).expect("no shell exit");
+        // The window may still be handling a New Tab when it hears
+        // about the exit. Then it asks for the old folder for Undo.
+        let next = session.new_shell_here();
+        session.exited = Some(status);
+        assert!(session.cwd().is_none());
+        assert!(session.foreground_cwd().is_none());
+        assert!(matches!(next, Start::Spawn { cwd: None, .. }));
     }
 
     #[test]

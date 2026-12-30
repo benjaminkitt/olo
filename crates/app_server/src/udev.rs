@@ -44,11 +44,12 @@ use smithay::{
         input::InputEvent,
         libinput::LibinputInputBackend,
         renderer::{
-            DebugFlags, ImportAll, ImportDma, ImportMem, ImportMemWl, Renderer,
+            DebugFlags, ExportMem, ImportAll, ImportDma, ImportMem, ImportMemWl, Renderer,
             damage::Error as OutputDamageTrackerError,
             element::{AsRenderElements, Element, Kind, RenderElement, RenderElementStates, memory::MemoryRenderBuffer},
             gles::{Capability, GlesRenderer},
             multigpu::{GpuManager, MultiRenderer, gbm::GbmGlesBackend},
+            sync::SyncPoint,
         },
         session::{
             Event as SessionEvent, Session,
@@ -64,7 +65,7 @@ use smithay::{
     output::{Mode as WlMode, Output, OutputModeSource, PhysicalProperties},
     reexports::{
         calloop::{
-            EventLoop, RegistrationToken,
+            EventLoop, LoopHandle, RegistrationToken,
             timer::{TimeoutAction, Timer},
         },
         drm::{
@@ -78,7 +79,7 @@ use smithay::{
     },
     utils::{DeviceFd, IsAlive, Logical, Monotonic, Point, Scale, Time},
     wayland::{
-        dmabuf::{DmabufFeedbackBuilder, DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier},
+        dmabuf::{DmabufFeedback, DmabufFeedbackBuilder, DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier},
         drm_lease::{DrmLease, DrmLeaseBuilder, DrmLeaseHandler, DrmLeaseRequest, DrmLeaseState, LeaseRejected},
         drm_syncobj::{DrmSyncobjHandler, DrmSyncobjState, supports_syncobj_eventfd},
         presentation::Refresh,
@@ -106,6 +107,22 @@ const SUPPORTED_FORMATS_8BIT_ONLY: &[Fourcc] = &[Fourcc::Abgr8888, Fourcc::Argb8
 
 type UdevRenderer<'a> = MultiRenderer<'a, 'a, GbmGlesBackend<GlesRenderer, DrmDeviceFd>, GbmGlesBackend<GlesRenderer, DrmDeviceFd>>;
 
+type FallbackFrames<'a> = DrmOutputRenderElements<UdevRenderer<'a>, OutputRenderElements<UdevRenderer<'a>, WindowRenderElement<UdevRenderer<'a>>>>;
+
+// If a mode needs more bandwidth, Smithay can retry on every output
+// on this card. A commit on a cleared output would turn it back on.
+fn fallback_frames<'a, 'o>(sleeping: bool, off: &std::collections::HashSet<String>, screens: impl IntoIterator<Item = (crtc::Handle, &'o Output)>) -> FallbackFrames<'a> {
+    let mut frames = FallbackFrames::default();
+    if sleeping || !off.is_empty() {
+        for (crtc, output) in screens {
+            if sleeping || off.contains(&output.name()) {
+                frames.skip_output(crtc);
+            }
+        }
+    }
+    frames
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct UdevOutputId {
     device_id: DrmNode,
@@ -115,12 +132,13 @@ struct UdevOutputId {
 pub struct UdevData {
     pub session: LibSeatSession,
     dh: DisplayHandle,
-    dmabuf_state: Option<(DmabufState, DmabufGlobal)>,
+    dmabuf_state: (DmabufState, Option<DmabufGlobal>),
     /// Clients' new buffers, checked off the loop (`dmabuf_check`).
     dmabuf_checks: Option<crate::dmabuf_check::Checks>,
     syncobj_state: Option<DrmSyncobjState>,
     primary_gpu: DrmNode,
     gpus: GpuManager<GbmGlesBackend<GlesRenderer, DrmDeviceFd>>,
+    readbacks: Vec<(DrmNode, ShotBatch<DrmMapping>)>,
     backends: HashMap<DrmNode, BackendData>,
     pointer_element: PointerElement,
     #[cfg(feature = "debug")]
@@ -236,7 +254,7 @@ impl UdevData {
 
 impl DmabufHandler for AnvilState<UdevData> {
     fn dmabuf_state(&mut self) -> &mut DmabufState {
-        &mut self.backend_data.dmabuf_state.as_mut().unwrap().0
+        &mut self.backend_data.dmabuf_state.0
     }
 
     fn dmabuf_imported(&mut self, _global: &DmabufGlobal, dmabuf: Dmabuf, notifier: ImportNotifier) {
@@ -256,7 +274,11 @@ impl AnvilState<UdevData> {
     /// Import a checked buffer, tell the client whether it is good, and let
     /// its commits waiting for that through.
     fn dmabuf_checked(&mut self, dmabuf: Dmabuf, notifier: ImportNotifier, ok: bool, gate: Option<crate::dmabuf_check::Gate>) {
-        let imported = ok && self.backend_data.gpus.single_renderer(&self.backend_data.primary_gpu).and_then(|mut renderer| renderer.import_dmabuf(&dmabuf, None)).is_ok();
+        // The worker checks the primary GPU alone. Smithay's MultiRenderer
+        // can import another GPU's layout on that GPU and copy from it.
+        let gpus = &mut self.backend_data.gpus;
+        let can_import = ok || gpus.devices().is_ok_and(|mut devices| devices.nth(1).is_some());
+        let imported = can_import && gpus.single_renderer(&self.backend_data.primary_gpu).and_then(|mut renderer| renderer.import_dmabuf(&dmabuf, None)).is_ok();
         if let Some(checks) = &self.backend_data.dmabuf_checks {
             checks.bound();
         }
@@ -991,13 +1013,11 @@ impl Backend for UdevData {
         let primary = self.primary_gpu;
         let device = self.backends.get_mut(&id.device_id).ok_or("its GPU is gone")?;
         let render_node = device.render_node.unwrap_or(primary);
+        let frames = fallback_frames(self.displays_off, &self.outputs_off, device.surfaces.iter().map(|(&id, surface)| (id, &surface.output)));
         let surface = device.surfaces.get_mut(&id.crtc).ok_or("its CRTC is gone")?;
         let drm_mode = surface.drm_modes.find(mode).ok_or("the display doesn't offer that mode")?;
         let mut renderer = self.gpus.single_renderer(&render_node).map_err(|e| e.to_string())?;
-        surface
-            .drm_output
-            .use_mode::<_, OutputRenderElements<UdevRenderer<'_>, WindowRenderElement<UdevRenderer<'_>>>>(drm_mode, &mut renderer, &DrmOutputRenderElements::default())
-            .map_err(|e| e.to_string())?;
+        surface.drm_output.use_mode(drm_mode, &mut renderer, &frames).map_err(|e| e.to_string())?;
         surface.drm_modes.committed(output, mode);
         info!(output = output.name(), ?mode, "mode changed");
         Ok(())
@@ -1174,7 +1194,7 @@ fn set_ctm(backend: &BackendData, crtc: crtc::Handle, gains: [f64; 3], flags: At
         match fd.create_property_blob(&crate::night::ctm(gains)) {
             Ok(property::Value::Blob(b)) => b,
             Ok(_) => return,
-            Err(e) => return warn!(?e, "couldn't make a colour matrix for night light"),
+            Err(e) => return warn!(?e, "couldn't make a color matrix for night light"),
         }
     };
     let mut req = AtomicModeReq::new();
@@ -1195,7 +1215,7 @@ fn set_ctm(backend: &BackendData, crtc: crtc::Handle, gains: [f64; 3], flags: At
                 state.pending = Some(gains);
             } else {
                 state.pending = None;
-                warn!(?e, "this display can't take a colour matrix; night light is off");
+                warn!(?e, "this display can't take a color matrix; night light is off");
             }
         }
     }
@@ -1534,6 +1554,131 @@ where
     Ok(state)
 }
 
+/// A screenshot keeps the mapping from the GPU that copied its pixels.
+/// The renderer is borrowed only while starting or finishing a batch.
+struct ShotBatch<M> {
+    context: smithay::backend::renderer::ErasedContextId,
+    shots: Vec<crate::screenshot::Pending<M>>,
+    fence: SyncPoint,
+    watch: std::rc::Rc<std::cell::Cell<Option<RegistrationToken>>>,
+    deadline: Instant,
+}
+
+impl<M> ShotBatch<M> {
+    fn new<S: 'static, R: ExportMem<TextureMapping = M>>(handle: &LoopHandle<'static, S>, renderer: &R, shots: Vec<crate::screenshot::Pending<M>>, fence: SyncPoint) -> Self
+    where
+        R::TextureId: 'static,
+    {
+        let watch = watch_fence(handle, &fence);
+        Self { context: renderer.context_id().erased(), shots, fence, watch, deadline: Instant::now() + Duration::from_secs(10) }
+    }
+
+    fn timeout(&self, idle: Duration) -> Duration {
+        let left = self.deadline.saturating_duration_since(Instant::now());
+        // As for screen sharing, check only a fence without a usable fd.
+        idle.min(if self.watch.get().is_some() { left } else { left.min(Duration::from_millis(8)) })
+    }
+
+    fn ready(&self) -> bool {
+        (self.watch.get().is_none() && self.fence.is_reached()) || Instant::now() >= self.deadline
+    }
+
+    fn failed<S: 'static>(self, handle: &LoopHandle<'static, S>, ipc: &mut crate::ipc::IpcState, why: &str) {
+        if let Some(token) = self.watch.take() {
+            handle.remove(token);
+        }
+        for shot in self.shots {
+            shot.failed(ipc, why);
+        }
+    }
+
+    fn finish<S: 'static, R: ExportMem<TextureMapping = M>>(self, handle: &LoopHandle<'static, S>, ipc: &mut crate::ipc::IpcState, renderer: Option<&mut R>)
+    where
+        R::TextureId: 'static,
+        R::Error: std::fmt::Display,
+    {
+        if !self.fence.is_reached() {
+            return self.failed(handle, ipc, "the GPU did not finish the screenshot");
+        }
+        // A replacement can have the same DRM node and different GL objects.
+        let Some(renderer) = renderer.filter(|r| r.context_id().erased() == self.context) else {
+            return self.failed(handle, ipc, "the display's renderer changed before the screenshot was ready");
+        };
+        if let Some(token) = self.watch.take() {
+            handle.remove(token);
+        }
+        for shot in self.shots {
+            crate::screenshot::finish(ipc, renderer, shot);
+        }
+    }
+}
+
+fn shot_fence(renderer: &mut GlesRenderer) -> Option<SyncPoint> {
+    if !renderer.capabilities().contains(&Capability::ExportFence) {
+        return None;
+    }
+    let display = renderer.egl_context().display().clone();
+    renderer
+        .with_context(|gl| {
+            let fence = egl::fence::EGLFence::create(&display).ok()?;
+            // SAFETY: with_context made this renderer current. Flush the
+            // pixel copies and their fence before exporting it.
+            unsafe { gl.Flush() };
+            Some(SyncPoint::from(fence))
+        })
+        .ok()
+        .flatten()
+}
+
+type DrmMapping = <UdevRenderer<'static> as ExportMem>::TextureMapping;
+
+fn submit_shots(
+    handle: &LoopHandle<'static, AnvilState<UdevData>>,
+    readbacks: &mut Vec<(DrmNode, ShotBatch<DrmMapping>)>,
+    ipc: &mut crate::ipc::IpcState,
+    node: DrmNode,
+    renderer: &mut UdevRenderer<'_>,
+    shots: Vec<crate::screenshot::Pending<DrmMapping>>,
+) {
+    if shots.is_empty() {
+        return;
+    }
+    if let Some(fence) = shot_fence(renderer.as_mut()) {
+        readbacks.push((node, ShotBatch::new(handle, renderer, shots, fence)));
+    } else {
+        // Older EGL drivers without sync objects still need to map here.
+        for shot in shots {
+            crate::screenshot::finish(ipc, renderer, shot);
+        }
+    }
+}
+
+fn finish_shots(state: &mut AnvilState<UdevData>) {
+    let UdevData { readbacks, gpus, .. } = &mut state.backend_data;
+    for (node, batch) in readbacks.extract_if(.., |(_, batch)| batch.ready()) {
+        let start = Instant::now();
+        let mut renderer = gpus.single_renderer(&node).ok();
+        batch.finish(&state.handle, &mut state.ipc, renderer.as_mut());
+        state.timings.phase("screenshot readback", start);
+    }
+}
+
+fn watch_fence<S: 'static>(handle: &LoopHandle<'static, S>, fence: &SyncPoint) -> std::rc::Rc<std::cell::Cell<Option<RegistrationToken>>> {
+    use smithay::reexports::calloop::{Interest, Mode, PostAction, generic::Generic};
+
+    let watch = std::rc::Rc::new(std::cell::Cell::new(None));
+    if let Some(fd) = fence.export() {
+        let token = watch.clone();
+        let source = Generic::new(fd, Interest::READ, Mode::OneShot);
+        let registered = handle.insert_source(source, move |_, _, _| {
+            token.set(None);
+            Ok(PostAction::Remove)
+        });
+        watch.set(registered.ok());
+    }
+    watch
+}
+
 /// A capture can be the last work on a resting display. The physical
 /// displays and REMOTE-1 share this loop, even when one goes away.
 #[derive(Default)]
@@ -1559,8 +1704,6 @@ impl CaptureFences {
     /// Finish before the desktop tick retires ended shares and the loop
     /// flushes clients. A fence never needs a repaint.
     pub(crate) fn after_dispatch<B: Backend + 'static>(&mut self, state: &mut AnvilState<B>) {
-        use smithay::reexports::calloop::{Interest, Mode, PostAction, generic::Generic};
-
         if !state.captures.drawn_changed && !self.needs_check() {
             return;
         }
@@ -1568,17 +1711,7 @@ impl CaptureFences {
             if self.watches.iter().any(|w| w.frame == *frame) {
                 continue;
             }
-            let watch = CaptureWatch { frame: frame.clone(), token: Default::default() };
-            if let Some(fd) = sync.export() {
-                let token = watch.token.clone();
-                let source = Generic::new(fd, Interest::READ, Mode::OneShot);
-                let registered = state.handle.insert_source(source, move |_, _, _| {
-                    token.set(None);
-                    Ok(PostAction::Remove)
-                });
-                watch.token.set(registered.ok());
-            }
-            self.watches.push(watch);
+            self.watches.push(CaptureWatch { frame: frame.clone(), token: watch_fence(&state.handle, sync) });
         }
         if self.needs_check() {
             state.captures.finish();
@@ -1603,7 +1736,13 @@ pub fn run_udev(running: std::sync::Arc<std::sync::atomic::AtomicBool>) -> ExitC
     // timings and the record of dropped frames (frames.rs).
     let _ = smithay::backend::renderer::PHASE_HOOK.set(crate::render::add_part);
     let mut event_loop = EventLoop::try_new().unwrap();
-    let display = Display::new().unwrap();
+    let display = match Display::new() {
+        Ok(display) => display,
+        Err(err) => {
+            error!(?err, "Could not start the Wayland display");
+            return ExitCode::FAILURE;
+        }
+    };
     let mut display_handle = display.handle();
 
     /*
@@ -1654,12 +1793,13 @@ pub fn run_udev(running: std::sync::Arc<std::sync::atomic::AtomicBool>) -> ExitC
             let (thread_senders, thread_receivers) = (Some((events, requests)), Some((events_in, requests_in)));
             let data = UdevData {
                 dh: display_handle.clone(),
-                dmabuf_state: None,
+                dmabuf_state: (DmabufState::new(), None),
                 dmabuf_checks: None,
                 syncobj_state: None,
                 session,
                 primary_gpu,
                 gpus,
+                readbacks: Vec::new(),
                 backends: HashMap::new(),
                 pointer_element: PointerElement::default(),
                 #[cfg(feature = "debug")]
@@ -1878,48 +2018,49 @@ pub fn run_udev(running: std::sync::Arc<std::sync::atomic::AtomicBool>) -> ExitC
             // Screen captures draw into dmabufs of what the primary GPU renders.
             state.captures.dma = crate::capture::dma_constraints(primary_gpu, AsRef::<GlesRenderer>::as_ref(&renderer).egl_context().dmabuf_render_formats());
 
-            // init dmabuf support with format list from our primary gpu
-            let dmabuf_formats = renderer.dmabuf_formats();
-            let default_feedback = DmabufFeedbackBuilder::new(primary_gpu.dev_id(), dmabuf_formats).build().unwrap();
-            let mut dmabuf_state = DmabufState::new();
-            let global = dmabuf_state.create_global_with_default_feedback::<AnvilState<UdevData>>(&drm_display_handle, &default_feedback);
-            state.backend_data.dmabuf_state = Some((dmabuf_state, global));
-            let egl_display = AsRef::<GlesRenderer>::as_ref(&renderer).egl_context().display().clone();
-            let (checked, answers) = smithay::reexports::calloop::channel::channel();
-            let node = primary_gpu.dev_path_with_type(smithay::backend::drm::NodeType::Render).or_else(|| primary_gpu.dev_path());
-            state.backend_data.dmabuf_checks = Some(crate::dmabuf_check::Checks::new(egl_display, node, checked));
-            let _ = state.handle.insert_source(answers, |event, _, state: &mut AnvilState<UdevData>| {
-                use crate::dmabuf_check::Answer;
-                match event {
-                    smithay::reexports::calloop::channel::Event::Msg(Answer::Checked { id, ok }) => {
-                        if let Some((dmabuf, notifier, gate)) = state.backend_data.dmabuf_checks.as_mut().and_then(|c| c.finish(id)) {
-                            state.dmabuf_checked(dmabuf, notifier, ok, Some(gate));
+            if let Some(default_feedback) = primary_feedback(primary_gpu.dev_id(), renderer.dmabuf_formats()).and_then(build_feedback) {
+                let (dmabuf_state, global) = &mut state.backend_data.dmabuf_state;
+                *global = Some(dmabuf_state.create_global_with_default_feedback::<AnvilState<UdevData>>(&drm_display_handle, &default_feedback));
+                let egl_display = AsRef::<GlesRenderer>::as_ref(&renderer).egl_context().display().clone();
+                let (checked, answers) = smithay::reexports::calloop::channel::channel();
+                let node = primary_gpu.dev_path_with_type(smithay::backend::drm::NodeType::Render).or_else(|| primary_gpu.dev_path());
+                let registered = state.handle.insert_source(answers, |event, _, state: &mut AnvilState<UdevData>| {
+                    use crate::dmabuf_check::Answer;
+                    match event {
+                        smithay::reexports::calloop::channel::Event::Msg(Answer::Checked { id, ok }) => {
+                            if let Some((dmabuf, notifier, gate)) = state.backend_data.dmabuf_checks.as_mut().and_then(|c| c.finish(id)) {
+                                state.dmabuf_checked(dmabuf, notifier, ok, Some(gate));
+                            }
                         }
-                    }
-                    smithay::reexports::calloop::channel::Event::Msg(Answer::Bind) => {
-                        let data = &mut state.backend_data;
-                        if let Some(checks) = &data.dmabuf_checks {
-                            let (gpus, primary) = (&mut data.gpus, data.primary_gpu);
-                            checks.bind_renderer(|| {
-                                if let Ok(mut renderer) = gpus.single_renderer(&primary) {
-                                    let _ = smithay::backend::renderer::Renderer::cleanup_texture_cache(&mut renderer);
-                                    let _ = AsMut::<GlesRenderer>::as_mut(&mut renderer).with_context(|gl| unsafe { gl.Finish() });
-                                }
-                            });
+                        smithay::reexports::calloop::channel::Event::Msg(Answer::Bind) => {
+                            let data = &mut state.backend_data;
+                            if let Some(checks) = &data.dmabuf_checks {
+                                let (gpus, primary) = (&mut data.gpus, data.primary_gpu);
+                                checks.bind_renderer(|| {
+                                    if let Ok(mut renderer) = gpus.single_renderer(&primary) {
+                                        let _ = smithay::backend::renderer::Renderer::cleanup_texture_cache(&mut renderer);
+                                        let _ = AsMut::<GlesRenderer>::as_mut(&mut renderer).with_context(|gl| unsafe { gl.Finish() });
+                                    }
+                                });
+                            }
                         }
+                        smithay::reexports::calloop::channel::Event::Closed => {}
                     }
-                    smithay::reexports::calloop::channel::Event::Closed => {}
+                });
+                match registered {
+                    Ok(_) => state.backend_data.dmabuf_checks = Some(crate::dmabuf_check::Checks::new(egl_display, node, checked)),
+                    Err(err) => warn!("Couldn't register the dma-buf check worker: {err}"),
                 }
-            });
+            }
 
             let gpus = &mut state.backend_data.gpus;
-            state.backend_data.backends.iter_mut().for_each(|(node, backend_data)| {
+            state.backend_data.backends.values_mut().for_each(|backend_data| {
                 // Update the per drm surface dmabuf feedback
                 backend_data.surfaces.values_mut().for_each(|surface_data| {
                     surface_data.dmabuf_feedback = surface_data
                         .dmabuf_feedback
                         .take()
-                        .or_else(|| surface_data.drm_output.with_compositor(|compositor| get_surface_dmabuf_feedback(primary_gpu, surface_data.render_node, *node, gpus, compositor.surface())));
+                        .or_else(|| surface_data.drm_output.with_compositor(|compositor| get_surface_dmabuf_feedback(primary_gpu, surface_data.render_node, gpus, compositor.surface())));
                 });
             });
 
@@ -1992,7 +2133,8 @@ pub fn run_udev(running: std::sync::Arc<std::sync::atomic::AtomicBool>) -> ExitC
     while state.running.load(Ordering::SeqCst) {
         // A capture shortens the usual timeout only while the GPU has
         // work outstanding without a pollable fence.
-        let result = event_loop.dispatch(Some(fences.timeout(state.loop_timeout())), &mut state);
+        let timeout = state.backend_data.readbacks.iter().fold(fences.timeout(state.loop_timeout()), |idle, (_, batch)| batch.timeout(idle));
+        let result = event_loop.dispatch(Some(timeout), &mut state);
         if let Err(err) = result {
             if state.running.swap(false, Ordering::SeqCst) {
                 error!(%err, "the desktop event loop failed");
@@ -2003,6 +2145,7 @@ pub fn run_udev(running: std::sync::Arc<std::sync::atomic::AtomicBool>) -> ExitC
             state.space.refresh();
             state.popups.cleanup();
             state.timings.phase("space refresh", start);
+            finish_shots(&mut state);
             let t = Instant::now();
             fences.after_dispatch(&mut state);
             state.tick();
@@ -2332,6 +2475,38 @@ impl Unidentified {
     }
 }
 
+type MonitorFields = (Option<String>, Option<String>, Option<String>);
+
+// Use the same names at hotplug and when the EDID comes late. A missing
+// serial number doesn't replace the driver's make with the raw PNP id.
+fn monitor_identity(drm: Option<MonitorFields>, sysfs: impl FnOnce() -> Option<olo_system::edid::Edid>) -> Option<(String, String, String)> {
+    if let Some((Some(make), Some(model), Some(serial))) = drm {
+        return Some((make, model, serial));
+    }
+    let edid = sysfs();
+    if drm.is_none() && edid.is_none() {
+        return None;
+    }
+    let (mut make, mut model, mut serial) = drm.unwrap_or_default();
+    if let Some(edid) = edid {
+        make = make.or(Some(edid.maker));
+        model = model.or(edid.model);
+        serial = serial.or(edid.serial);
+    }
+    let unknown = || "Unknown".to_owned();
+    Some((make.unwrap_or_else(unknown), model.unwrap_or_else(unknown), serial.unwrap_or_else(unknown)))
+}
+
+// Several display controllers can use one GPU. Smithay registers that
+// render node once, so the last controller to leave releases it.
+fn release_renderer<N: Eq>(removed: Option<N>, remaining: impl Iterator<Item = Option<N>>, unregister: impl FnOnce(&N)) {
+    if let Some(node) = removed
+        && !remaining.flatten().any(|other| other == node)
+    {
+        unregister(&node);
+    }
+}
+
 struct BackendData {
     pending_outputs: PendingOutputs,
     surfaces: HashMap<crtc::Handle, SurfaceData>,
@@ -2341,7 +2516,7 @@ struct BackendData {
     drm_output_manager: DrmOutputManager<GbmAllocator<DrmDeviceFd>, GbmFramebufferExporter<DrmDeviceFd>, Presented, DrmDeviceFd>,
     drm_scanner: DrmScanner,
     render_node: Option<DrmNode>,
-    /// It renders in software (a test seat's vkms): its displays aren't
+    /// It renders in software (a virtual display or vkms). Its displays aren't
     /// screens a person sees (`Backend::output_local`).
     software: bool,
     /// The highest priority the GPU's driver gives this compositor's work
@@ -2382,6 +2557,10 @@ const LOOKS_AFTER_LEAVING: [Duration; 4] = [Duration::from_millis(1500), Duratio
 const IDENTIFY_WAIT: Duration = Duration::from_secs(3);
 const IDENTIFY_INTERVAL: Duration = Duration::from_millis(100);
 
+fn next_identity_probe(elapsed: Duration) -> Option<Duration> {
+    (elapsed < IDENTIFY_WAIT).then(|| IDENTIFY_INTERVAL.min(IDENTIFY_WAIT - elapsed))
+}
+
 #[derive(Debug, thiserror::Error)]
 enum DeviceAddError {
     #[error("Failed to open device using libseat: {0}")]
@@ -2400,10 +2579,20 @@ enum DeviceAddError {
     PrimaryGpuMissing,
 }
 
+// Wayland requires a nonempty main tranche. Use the same rule for the
+// global and for each output.
+fn primary_feedback(device: libc::dev_t, formats: FormatSet) -> Option<DmabufFeedbackBuilder> {
+    formats.iter().next()?;
+    Some(DmabufFeedbackBuilder::new(device, formats))
+}
+
+fn build_feedback(builder: DmabufFeedbackBuilder) -> Option<DmabufFeedback> {
+    builder.build().inspect_err(|err| warn!("Couldn't create the dma-buf format table: {err}")).ok()
+}
+
 fn get_surface_dmabuf_feedback(
     primary_gpu: DrmNode,
     render_node: Option<DrmNode>,
-    scanout_node: DrmNode,
     gpus: &mut GpuManager<GbmGlesBackend<GlesRenderer, DrmDeviceFd>>,
     surface: &DrmSurface,
 ) -> Option<SurfaceDmabufFeedback> {
@@ -2416,8 +2605,7 @@ fn get_surface_dmabuf_feedback(
         None
     };
     let planes = Planes {
-        device: surface.device_fd().dev_id().unwrap(),
-        node: scanout_node.dev_id(),
+        device: surface.device_fd().dev_id().inspect_err(|err| warn!("Couldn't identify the scanout device: {err}")).ok()?,
         formats: surface.plane_info().formats.iter().copied().chain(surface.planes().overlay.iter().flat_map(|p| p.formats.iter().copied())).collect(),
     };
     surface_dmabuf_feedback(primary_gpu.dev_id(), primary_formats, composer, planes)
@@ -2435,7 +2623,6 @@ struct Composer {
 /// A display's planes, for what its windows are offered.
 struct Planes {
     device: libc::dev_t,
-    node: libc::dev_t,
     formats: FormatSet,
 }
 
@@ -2443,8 +2630,7 @@ struct Planes {
 /// first: while they're composed, and when one could go on a plane. `None`
 /// where the primary GPU takes no buffers: a list has to have its layouts.
 fn surface_dmabuf_feedback(primary_gpu: libc::dev_t, primary_formats: FormatSet, composer: Option<Composer>, planes: Planes) -> Option<SurfaceDmabufFeedback> {
-    primary_formats.iter().next()?;
-    let builder = DmabufFeedbackBuilder::new(primary_gpu, primary_formats.clone());
+    let builder = primary_feedback(primary_gpu, primary_formats.clone())?;
 
     // A display on a GPU apps don't draw with, whose driver reads a
     // linear buffer only where its rows are a length it takes (NVIDIA's):
@@ -2460,12 +2646,20 @@ fn surface_dmabuf_feedback(primary_gpu: libc::dev_t, primary_formats: FormatSet,
         && composer.device != primary_gpu
         && composer.linear_rows > 1
     {
-        let feedback = builder.build().unwrap();
+        let feedback = build_feedback(builder)?;
         return Some(SurfaceDmabufFeedback { render_feedback: feedback.clone(), scanout_feedback: feedback });
     }
 
     let (render_device, render_formats) = composer.map(|c| (c.device, c.formats)).unzip();
-    let render_formats = render_formats.unwrap_or_default();
+    // Smithay rejects a FourCC outside the global's list before it
+    // tries any GPU. Other layouts of those same formats are valid.
+    let render_formats = match render_formats {
+        Some(formats) if render_device != Some(primary_gpu) => {
+            let codes = primary_formats.iter().map(|format| format.code).collect::<std::collections::HashSet<_>>();
+            formats.iter().filter(|format| codes.contains(&format.code)).copied().collect::<FormatSet>()
+        }
+        formats => formats.unwrap_or_default(),
+    };
     let all_render_formats = primary_formats.iter().chain(render_formats.iter()).copied().collect::<FormatSet>();
 
     // We limit the scan-out tranche to formats we can also render from
@@ -2473,24 +2667,21 @@ fn surface_dmabuf_feedback(primary_gpu: libc::dev_t, primary_formats: FormatSet,
     // the supplied buffer can not be scanned out directly
     let planes_formats = planes.formats.intersection(&all_render_formats).copied().collect::<FormatSet>();
 
-    let render_feedback = if let Some(render_device) = render_device {
-        builder.clone().add_preference_tranche(render_device, zwp_linux_dmabuf_feedback_v1::TrancheFlags::Sampling, render_formats.clone(), 3u32..=6).build().unwrap()
-    } else {
-        builder.clone().build().unwrap()
-    };
-
-    let scanout_feedback = builder
-        .add_preference_tranche(planes.device, zwp_linux_dmabuf_feedback_v1::TrancheFlags::Scanout, planes_formats, 4u32..=6)
-        .add_preference_tranche(planes.node, zwp_linux_dmabuf_feedback_v1::TrancheFlags::Sampling, render_formats, 4u32..=6)
-        .build()
-        .unwrap();
+    let mut render = builder.clone();
+    let mut scanout = builder.add_preference_tranche(planes.device, zwp_linux_dmabuf_feedback_v1::TrancheFlags::Scanout, planes_formats, 4u32..=6);
+    if let Some(device) = render_device {
+        render = render.add_preference_tranche(device, zwp_linux_dmabuf_feedback_v1::TrancheFlags::Sampling, render_formats.clone(), 3u32..=6);
+        scanout = scanout.add_preference_tranche(device, zwp_linux_dmabuf_feedback_v1::TrancheFlags::Sampling, render_formats, 4u32..=6);
+    }
+    let render_feedback = build_feedback(render)?;
+    let scanout_feedback = build_feedback(scanout)?;
 
     Some(SurfaceDmabufFeedback { render_feedback, scanout_feedback })
 }
 
 #[derive(Default)]
 struct OutputSetup {
-    /// Desktop connectors whose setup started without publishing an output.
+    /// Connectors waiting for a CRTC or for a mode the driver accepts.
     awaiting_retry: std::collections::HashSet<connector::Handle>,
 }
 
@@ -2511,8 +2702,8 @@ impl OutputSetup {
     // connected. Keep the original deadline, then let a mode change
     // restart setup as it would after a rejected mode.
     fn probe_failed(&mut self, waits: &mut HashMap<connector::Handle, Instant>, handle: connector::Handle, elapsed: Duration) -> TimeoutAction {
-        if elapsed < IDENTIFY_WAIT {
-            return TimeoutAction::ToDuration(IDENTIFY_INTERVAL.min(IDENTIFY_WAIT - elapsed));
+        if let Some(delay) = next_identity_probe(elapsed) {
+            return TimeoutAction::ToDuration(delay);
         }
         waits.remove(&handle);
         self.awaiting_retry.insert(handle);
@@ -2529,6 +2720,10 @@ impl OutputSetup {
 
     fn scan_action(&mut self, change: ConnectorChange, connector: connector::Handle, crtc: Option<crtc::Handle>, modes: &[DrmMode]) -> Option<ConnectorAction> {
         match change {
+            ConnectorChange::Connected if crtc.is_none() => {
+                self.awaiting_retry.insert(connector);
+                None
+            }
             ConnectorChange::Connected => crtc.map(ConnectorAction::Connect),
             ConnectorChange::Disconnected => {
                 self.forget(connector);
@@ -2800,6 +2995,24 @@ fn prepare_output(
     Some((output, selected, native))
 }
 
+// The driver may reject a fallback mode before the EDID arrives. Only
+// an accepted mode gets to set the scale for a new monitor.
+fn initialize_at_scale<T, E>(
+    output: &Output,
+    settings: &mut olo_protocol::Settings,
+    rescue: Option<&mut crate::rescue::Rescue>,
+    keep: bool,
+    key: &str,
+    fitted: Option<f64>,
+    initialize: impl FnOnce() -> Result<T, E>,
+) -> Result<(T, bool), E> {
+    let initialized = initialize()?;
+    let changed = crate::desktop::settle_scale(settings, rescue, keep, key, &output.name(), fitted);
+    let scale = settings.display.scale_for(key, &output.name());
+    output.change_current_state(None, None, Some(smithay::output::Scale::Fractional(scale)), None);
+    Ok((initialized, changed))
+}
+
 /// The window layout and Wayland clients can both start using the
 /// output as soon as we publish it. Wait for the driver to accept it.
 fn initialize_and_publish<B: Backend + 'static, T, E>(
@@ -2878,10 +3091,15 @@ impl AnvilState<UdevData> {
             let egl_device = EGLDevice::device_for_display(&display).map_err(DeviceAddError::AddNode)?;
             software = egl_device.is_software();
 
-            // (A test app_server's virtual display renders in software:
-            // vkms has no GPU, and the person's isn't on its seat.)
-            if egl_device.is_software() && test_seat().is_none() {
-                return Err(DeviceAddError::NoRenderNode);
+            // A virtual machine can have a connected KMS display but no
+            // render node. In that case choose_primary_gpu selected the
+            // card itself. Let Mesa draw there, as it does on a vkms seat.
+            // A display-only adapter beside a GPU still uses that GPU.
+            if software && test_seat().is_none() {
+                if node != self.backend_data.primary_gpu || node.ty() != NodeType::Primary || node.dev_path_with_type(NodeType::Render).is_some() {
+                    return Err(DeviceAddError::NoRenderNode);
+                }
+                info!(%node, "No render node for the primary display. Using software EGL");
             }
 
             let render_node = egl_device.try_get_render_node().ok().flatten().unwrap_or(node);
@@ -2969,9 +3187,8 @@ impl AnvilState<UdevData> {
         let drm = device.drm_output_manager.device();
         let shown = |name: &str| device.surfaces.values().map(|s| &s.output).find(|o| o.name() == name).cloned();
         let told = device.unidentified.told(shown, |handle, output| {
-            let who = display_info::for_connector(drm, handle)
-                .and_then(|i| Some((i.make()?, i.model()?, i.serial()?)))
-                .or_else(|| output.user_data().get::<crate::power::DrmConnector>()?.edid().map(|e| (e.maker, e.model.unwrap_or_default(), e.serial.unwrap_or_default())))?;
+            let info = display_info::for_connector(drm, handle).map(|i| (i.make(), i.model(), i.serial()));
+            let who = monitor_identity(info, || output.user_data().get::<crate::power::DrmConnector>()?.edid())?;
             // (The modes listed now. Those it was set up with may be the
             // kernel's own, for a monitor without an EDID.)
             Some((who, handle, drm.get_connector(handle, false).ok().map(|c| c.modes().to_vec())))
@@ -3098,13 +3315,16 @@ impl AnvilState<UdevData> {
         // after the wait but its connector lists that monitor's modes
         // (`seen_monitors`).
         let mut recalled = None;
-        let told = display_info.is_some() || edid.is_some();
+        let identity = monitor_identity(display_info.map(|i| (i.make(), i.model(), i.serial())), || edid);
+        let told = identity.is_some();
         if !told && !internal {
             let since = *device.identifying.entry(connector.handle()).or_insert_with(Instant::now);
-            if since.elapsed() < IDENTIFY_WAIT {
+            if let Some(delay) = next_identity_probe(since.elapsed()) {
                 let handle = connector.handle();
-                let _ = self.handle.insert_source(Timer::from_duration(IDENTIFY_INTERVAL), move |_, _, data| data.identify_again(node, handle, crtc, since));
-                return None;
+                match self.handle.insert_source(Timer::from_duration(delay), move |_, _, data| data.identify_again(node, handle, crtc, since)) {
+                    Ok(_) => return None,
+                    Err(err) => warn!(connector = output_name, "Couldn't schedule another EDID check: {err}"),
+                }
             }
             // Leases use bare connector names, which can also belong to
             // desktop monitors on other cards.
@@ -3124,14 +3344,9 @@ impl AnvilState<UdevData> {
         let drm_device = device.drm_output_manager.device();
         device.identifying.remove(&connector.handle());
 
-        let make = display_info.as_ref().and_then(|info| info.make()).or_else(|| edid.as_ref().map(|e| e.maker.clone())).unwrap_or_else(|| "Unknown".into());
-
-        let model = display_info.as_ref().and_then(|info| info.model()).or_else(|| edid.as_ref().and_then(|e| e.model.clone())).unwrap_or_else(|| "Unknown".into());
-
-        let serial_number = display_info.as_ref().and_then(|info| info.serial()).or_else(|| edid.as_ref().and_then(|e| e.serial.clone())).unwrap_or_else(|| "Unknown".into());
         // (No EDID: the monitor last seen on the connector, if it lists that
         // monitor's modes.)
-        let (make, model, serial_number) = recalled.clone().unwrap_or((make, model, serial_number));
+        let (make, model, serial_number) = recalled.clone().or(identity).unwrap_or_else(|| ("Unknown".into(), "Unknown".into(), "Unknown".into()));
 
         if non_desktop {
             info!("Connector {} is non-desktop, setting up for leasing", output_name);
@@ -3154,24 +3369,16 @@ impl AnvilState<UdevData> {
                 return None;
             };
             let hdr_capable = crate::color::hdr_capable(&display_color, internal, takes_hdr);
-            info!(output = output.name(), gamut = ?display_color.gamut(), peak = ?display_color.peak_nits, hdr_capable, "colours");
+            info!(output = output.name(), gamut = ?display_color.gamut(), peak = ?display_color.peak_nits, hdr_capable, "colors");
             let hdr_needs_boot = internal && takes_hdr && !hdr_capable && crate::color::panel_hdr(&display_color) && !display_color.pq;
             crate::color::init_waiting(&output, display_color, hdr_capable, hdr_needs_boot);
             // Right of the others until the saved arrangement is applied.
             let x = self.space.outputs().filter_map(|o| self.space.output_geometry(o)).map(|g| g.loc.x + g.size.w).max().unwrap_or(0);
             let position = (x, 0).into();
 
-            // A display Olo hasn't used before: the scale for its size (a
-            // 14" 1080p panel: 1.25×), kept in its settings
-            // (`AnvilState::settle_scale`). The GPU's device is held here,
-            // so the settings are saved and told once the loop is idle.
             let fitted = olo_protocol::fitted_scale((native.size.w, native.size.h), (phys_w as i32, phys_h as i32));
-            if crate::desktop::settle_scale(&mut self.settings, self.rescue.as_mut(), self.keeps_displays, &key, &output.name(), fitted) {
-                self.handle.insert_idle(|state| state.settings_changed());
-            }
-            let scale = self.settings.display.scale_for(&key, &output.name());
             let transform = crate::desktop::rotation_transform(self.settings.display.rotation_for(&key, &output.name()));
-            output.change_current_state(None, Some(transform), Some(smithay::output::Scale::Fractional(scale)), Some(position));
+            output.change_current_state(None, Some(transform), None, Some(position));
 
             output.user_data().insert_if_missing(|| UdevOutputId { crtc, device_id: node });
             output.user_data().insert_if_missing(|| port);
@@ -3244,19 +3451,14 @@ impl AnvilState<UdevData> {
             }
 
             let render_node = device.render_node.unwrap_or(self.backend_data.primary_gpu);
-            let mut renderer = self.backend_data.gpus.single_renderer(&render_node).unwrap();
+            let mut renderer = self.backend_data.gpus.single_renderer(&render_node).inspect_err(|err| warn!("Couldn't initialize a renderer on {render_node}: {err}")).ok()?;
             let initialized = initialize_and_publish::<UdevData, _, _>(&mut device.output_setup, handle, &self.display_handle, &mut self.space, &output, || {
-                device.drm_output_manager.lock().initialize_output::<_, OutputRenderElements<UdevRenderer<'_>, WindowRenderElement<UdevRenderer<'_>>>>(
-                    crtc,
-                    drm_mode,
-                    &[handle],
-                    &output,
-                    Some(planes),
-                    &mut renderer,
-                    &DrmOutputRenderElements::default(),
-                )
+                let frames = fallback_frames(self.backend_data.displays_off, &self.backend_data.outputs_off, device.surfaces.iter().map(|(&id, surface)| (id, &surface.output)));
+                initialize_at_scale(&output, &mut self.settings, self.rescue.as_mut(), self.keeps_displays, &key, fitted, || {
+                    device.drm_output_manager.lock().initialize_output(crtc, drm_mode, &[handle], &output, Some(planes), &mut renderer, &frames)
+                })
             });
-            let drm_output = match initialized {
+            let (drm_output, scale_changed) = match initialized {
                 Ok(drm_output) => drm_output,
                 Err(err) => {
                     warn!("Failed to initialize drm output: {}", err);
@@ -3264,12 +3466,15 @@ impl AnvilState<UdevData> {
                 }
             };
 
+            if scale_changed {
+                self.handle.insert_idle(|state| state.settings_changed());
+            }
             let disable_direct_scanout = std::env::var("ANVIL_DISABLE_DIRECT_SCANOUT").is_ok();
 
             let dmabuf_feedback = drm_output.with_compositor(|compositor| {
                 compositor.set_debug_flags(self.backend_data.debug_flags);
 
-                get_surface_dmabuf_feedback(self.backend_data.primary_gpu, device.render_node, node, &mut self.backend_data.gpus, compositor.surface())
+                get_surface_dmabuf_feedback(self.backend_data.primary_gpu, device.render_node, &mut self.backend_data.gpus, compositor.surface())
             });
 
             let surface = SurfaceData {
@@ -3328,10 +3533,10 @@ impl AnvilState<UdevData> {
             // Its colours as set, and its connector's HDR signal as they
             // say (one left on by an app_server before is cleared).
             if let Err(e) = self.apply_color(&shown) {
-                warn!(output = shown.name(), %e, "colours");
+                warn!(output = shown.name(), %e, "colors");
             }
             if let Err(e) = self.backend_data.color_changed(&shown) {
-                warn!(output = shown.name(), %e, "colours");
+                warn!(output = shown.name(), %e, "colors");
             }
 
             // kick-off rendering, then warm it if night light is on
@@ -3383,10 +3588,8 @@ impl AnvilState<UdevData> {
         let Some(device) = self.backend_data.backends.get_mut(&node) else { return };
         let render_node = device.render_node.unwrap_or(self.backend_data.primary_gpu);
         let mut renderer = self.backend_data.gpus.single_renderer(&render_node).unwrap();
-        let _ = device
-            .drm_output_manager
-            .lock()
-            .try_to_restore_modifiers::<_, OutputRenderElements<UdevRenderer<'_>, WindowRenderElement<UdevRenderer<'_>>>>(&mut renderer, &DrmOutputRenderElements::default());
+        let frames = fallback_frames(self.backend_data.displays_off, &self.backend_data.outputs_off, device.surfaces.iter().map(|(&id, surface)| (id, &surface.output)));
+        let _ = device.drm_output_manager.lock().try_to_restore_modifiers(&mut renderer, &frames);
     }
 
     fn connector_disconnected(&mut self, node: DrmNode, connector: connector::Info, crtc: crtc::Handle) {
@@ -3612,9 +3815,13 @@ impl AnvilState<UdevData> {
                 leasing_global.disable_global::<AnvilState<UdevData>>();
             }
 
-            if let Some(render_node) = backend_data.render_node {
-                self.backend_data.gpus.as_mut().remove_node(&render_node);
-            }
+            let UdevData { backends, gpus, readbacks, .. } = &mut self.backend_data;
+            release_renderer(backend_data.render_node, backends.values().map(|device| device.render_node), |render| {
+                for (_, batch) in readbacks.extract_if(.., |(node, _)| *node == *render) {
+                    batch.failed(&self.handle, &mut self.ipc, "the display's GPU went away");
+                }
+                gpus.as_mut().remove_node(render);
+            });
 
             self.handle.remove(backend_data.registration_token);
             if let Some(timer) = backend_data.unidentified.timer.take() {
@@ -3916,18 +4123,15 @@ impl AnvilState<UdevData> {
         // (`single_renderer` has the others; HACKING, "A window drawn by
         // one GPU, shown by another").
         let primary_gpu = self.backend_data.primary_gpu;
-        let mut renderer = match surface.render_node {
-            Some(own) => self.backend_data.gpus.single_renderer(&own),
-            None => self.backend_data.gpus.single_renderer(&primary_gpu),
-        }
-        .unwrap();
+        let render_node = surface.render_node.unwrap_or(primary_gpu);
+        let mut renderer = self.backend_data.gpus.single_renderer(&render_node).unwrap();
 
         let locked = self.lock.locked();
         let shots_from = std::time::Instant::now();
-        let shots = display_shots(&mut self.ipc, &surface.output, &output, &self.backend_data.outputs_off, |ipc, shot, target, scene| {
+        let mut pending = Vec::new();
+        let shots = display_shots(&mut self.ipc, &surface.output, &output, &self.backend_data.outputs_off, |_, shot, target, scene| {
             let overlays = if locked { crate::lock::elements(&self.lock, &mut renderer, scene) } else { Vec::new() };
-            crate::screenshot::take::<_, smithay::backend::renderer::gles::GlesTexture>(
-                ipc,
+            pending.push(crate::screenshot::start::<_, smithay::backend::renderer::gles::GlesTexture>(
                 shot,
                 &mut renderer,
                 target,
@@ -3937,9 +4141,10 @@ impl AnvilState<UdevData> {
                 desktop_color,
                 locked,
                 (self.pointer.current_location(), crate::cursor::pictured(&crate::saver::shown_cursor(&self.saver, &self.cursor_status))),
-            );
+            ));
         });
         if shots > 0 {
+            submit_shots(&self.handle, &mut self.backend_data.readbacks, &mut self.ipc, render_node, &mut renderer, pending);
             self.timings.phase("screenshot", shots_from);
         }
         crate::render::let_go_of_kept_target();
@@ -4781,6 +4986,109 @@ mod tests {
             unsafe { GlesRenderer::new(EGLContext::new(&display).unwrap()) }.unwrap()
         }
 
+        #[test]
+        #[ignore = "live: a private desktop with a software EGL device"]
+        fn a_drm_screenshot_waits_for_its_own_renderers_pixels() {
+            use super::super::{ShotBatch, shot_fence};
+            use crate::{
+                screenshot,
+                test_panels::{isolated_with_env, ready},
+            };
+            use olo_protocol::Reply;
+            use smithay::backend::renderer::{
+                Color32F,
+                gles::GlesTexture,
+                sync::{Fence, Interrupted, SyncPoint},
+            };
+            use std::{
+                io::{BufRead, BufReader, Write},
+                os::{
+                    fd::{AsRawFd, OwnedFd},
+                    unix::net::UnixStream,
+                },
+                time::Duration,
+            };
+
+            // Delay notification of a real software fence, as a DRM
+            // render node does while the display thread carries on.
+            #[derive(Debug)]
+            struct Held(UnixStream, SyncPoint);
+            impl Fence for Held {
+                fn is_signaled(&self) -> bool {
+                    ready(self.0.as_raw_fd(), 0) && self.1.is_reached()
+                }
+                fn wait(&self) -> Result<(), Interrupted> {
+                    panic!("a screenshot must not wait on the display thread")
+                }
+                fn is_exportable(&self) -> bool {
+                    true
+                }
+                fn export(&self) -> Option<OwnedFd> {
+                    Some(self.0.try_clone().unwrap().into())
+                }
+            }
+
+            let software = [("GALLIUM_DRIVER", "llvmpipe"), ("LP_NUM_THREADS", "2"), ("MESA_SHADER_CACHE_DISABLE", "true")];
+            isolated_with_env("udev::tests::mirror::a_drm_screenshot_waits_for_its_own_renderers_pixels", &software, || {
+                let mut rig = Rig::start();
+                let mut gpu = renderer();
+                let panel = rig.panels[0].clone();
+                configure(&panel, (64, 48), 1.0);
+                let folder = std::path::PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR").unwrap());
+                let start = |rig: &Rig, gpu: &mut GlesRenderer, name: &str, clear| {
+                    let (conn, peer) = crate::ipc::Conn::test_pair();
+                    let mut shot = screenshot::Shot::screen(folder.join(name));
+                    shot.conn = Some(conn);
+                    let pending = screenshot::start::<_, GlesTexture>(shot, gpu, &panel, &rig.state.space, Vec::new(), None, clear, false, ((0., 0.).into(), None));
+                    (pending, peer)
+                };
+                let answer = |rig: &mut Rig, peer: UnixStream| {
+                    rig.until("the screenshot never answered", |_| ready(peer.as_raw_fd(), 0));
+                    let mut line = String::new();
+                    BufReader::new(peer).read_line(&mut line).unwrap();
+                    serde_json::from_str::<Reply>(&line).unwrap()
+                };
+                let red = Color32F::new(1., 0., 0., 1.);
+                let blue = Color32F::new(0., 0., 1., 1.);
+                let (first, one) = start(&rig, &mut gpu, "one.png", red);
+                let (second, two) = start(&rig, &mut gpu, "two.png", blue);
+                let (gate, mut signal) = UnixStream::pair().unwrap();
+                let sync = Held(gate, shot_fence(&mut gpu).expect("software EGL fence"));
+                let batch = ShotBatch::new(&rig.state.handle, &gpu, vec![first, second], sync.into());
+                rig.step();
+                assert!(!batch.ready() && !ready(one.as_raw_fd(), 0) && !ready(two.as_raw_fd(), 0));
+                assert!(batch.timeout(Duration::from_secs(1)) > Duration::from_millis(16));
+                signal.write_all(&[1]).unwrap();
+                assert!(!batch.ready(), "a pollable fence waits for the event loop");
+                rig.until("the screenshot fence never woke the loop", |_| batch.ready());
+                batch.finish(&rig.state.handle, &mut rig.state.ipc, Some(&mut gpu));
+                for (name, peer, pixel) in [("one.png", one, [255, 0, 0, 255]), ("two.png", two, [0, 0, 255, 255])] {
+                    assert_eq!(answer(&mut rig, peer), Reply::Ok);
+                    let pixels = image::open(folder.join(name)).unwrap().to_rgba8();
+                    assert_eq!(pixels.dimensions(), (64, 48));
+                    assert_eq!(pixels.get_pixel(32, 24).0, pixel);
+                }
+
+                let (lost, peer) = start(&rig, &mut gpu, "gone.png", red);
+                let (gate, signal) = UnixStream::pair().unwrap();
+                let sync = Held(gate, shot_fence(&mut gpu).unwrap());
+                ShotBatch::new(&rig.state.handle, &gpu, vec![lost], sync.into()).failed(&rig.state.handle, &mut rig.state.ipc, "GPU removed");
+                assert!(matches!(answer(&mut rig, peer), Reply::Error { .. }));
+                assert!(ready(signal.as_raw_fd(), 0), "the removed GPU left a fence watch");
+                assert!(!folder.join("gone.png").exists());
+
+                let (old, peer) = start(&rig, &mut gpu, "replaced.png", blue);
+                let fence = shot_fence(&mut gpu).unwrap();
+                let batch = ShotBatch::new(&rig.state.handle, &gpu, vec![old], fence);
+                rig.until("the last software fence never finished", |_| batch.ready());
+                crate::render::let_go_of_kept_target();
+                let mut replacement = renderer();
+                batch.finish(&rig.state.handle, &mut rig.state.ipc, Some(&mut replacement));
+                assert!(matches!(answer(&mut rig, peer), Reply::Error { .. }));
+                assert!(!folder.join("replaced.png").exists());
+            });
+        }
+
         fn configure(output: &Output, size: (i32, i32), scale: f64) {
             output.change_current_state(Some(WlMode { size: size.into(), refresh: 60_000 }), Some(Transform::Normal), Some(Scale::Fractional(scale)), None);
         }
@@ -5028,6 +5336,15 @@ mod tests {
             sizes.sort_unstable();
             assert_eq!(sizes, [(640, 480), (640, 480), (640, 480), (1280, 800)]);
             assert!(rig.state.ipc.pending_screenshots.is_empty());
+
+            // With the last mirror dark, no frame can serve either request.
+            assert!(rig.state.set_output_on(mirror, false));
+            for output in [source, mirror] {
+                let mut shot = crate::screenshot::Shot::screen(std::env::temp_dir().join("dark.png"));
+                shot.output = Some(output.name());
+                assert!(rig.state.request_screenshot(shot).is_err());
+            }
+            assert!(rig.state.ipc.pending_screenshots.is_empty());
         });
     }
 
@@ -5205,6 +5522,79 @@ mod tests {
             assert!(info(&rig).modes.contains(&configured_mode(native.into()).mode.unwrap()));
             modes.committed(&output, active.into());
             assert!(rig.state.configure_output("DP-2", configured_mode(native.into())).is_err());
+        });
+    }
+
+    #[test]
+    fn a_bandwidth_retry_leaves_switched_off_displays_dark() {
+        use crate::test_panels::{Rig, isolated};
+        isolated("udev::tests::a_bandwidth_retry_leaves_switched_off_displays_dark", || {
+            let mut rig = Rig::start();
+            let hdmi = rig.attach_sized("HDMI-A-1", 1920, 1080);
+            let [panel, monitor] = [1, 2].map(|id| smithay::reexports::drm::control::from_u32(id).unwrap());
+            let screens = [(panel, &rig.panels[0]), (monitor, &hdmi)];
+            let off = std::collections::HashSet::from([hdmi.name()]);
+            let retry = super::fallback_frames(false, &off, screens);
+            assert!(retry.frame_for(panel).is_some());
+            assert!(retry.frame_for(monitor).is_none(), "an empty black frame turns a powered-off display back on");
+            let asleep = super::fallback_frames(true, &off, screens);
+            assert!(asleep.frame_for(panel).is_none() && asleep.frame_for(monitor).is_none());
+            let awake = super::fallback_frames(false, &Default::default(), screens);
+            assert!(awake.frame_for(panel).is_some() && awake.frame_for(monitor).is_some());
+        });
+    }
+
+    #[test]
+    fn a_monitor_without_a_serial_has_the_same_name_after_a_late_edid() {
+        use crate::test_panels::{Rig, isolated};
+        isolated("udev::tests::a_monitor_without_a_serial_has_the_same_name_after_a_late_edid", || {
+            let mut rig = Rig::start();
+            let output = rig.attach_sized("DP-1", 1920, 1080);
+            let drm = (Some("PNP(AOC)".into()), Some("Panel".into()), None);
+            let sysfs = || Some(olo_system::edid::Edid { maker: "AOC".into(), model: Some("Panel".into()), serial: None });
+            let (make, model, serial) = super::monitor_identity(Some(drm), sysfs).unwrap();
+            rig.state.display_identified(&output, make, model, serial);
+            assert_eq!(crate::desktop::display_identity(&output), ("PNP(AOC)".into(), "Panel".into(), "Unknown".into()));
+            assert_eq!(crate::desktop::display_key(&output), "DP-1");
+        });
+    }
+
+    #[test]
+    fn a_display_waiting_for_a_crtc_can_use_the_one_its_sibling_frees() {
+        let connector = smithay::reexports::drm::control::from_u32(1).unwrap();
+        let crtc = smithay::reexports::drm::control::from_u32(2).unwrap();
+        let mut setup = super::OutputSetup::default();
+        let modes = test_modes();
+        assert_eq!(setup.scan_action(ConnectorChange::Connected, connector, None, &modes), None);
+        assert_eq!(setup.scan_action(ConnectorChange::ModesChanged, connector, Some(crtc), &modes), Some(ConnectorAction::Connect(crtc)));
+    }
+
+    #[test]
+    fn a_rejected_fallback_mode_cannot_set_a_new_monitors_scale() {
+        use crate::test_panels::{Rig, TestBackend, isolated};
+        isolated("udev::tests::a_rejected_fallback_mode_cannot_set_a_new_monitors_scale", || {
+            let mut rig = Rig::start();
+            let mut settings = olo_protocol::Settings::default();
+            let mut setup = super::OutputSetup::default();
+            let connector = smithay::reexports::drm::control::from_u32(1).unwrap();
+            let [fallback, native] = test_modes();
+            let name = "HDMI-A-1";
+            let mut physical = rig.panels[0].physical_properties();
+            physical.size = (309, 174).into();
+            for (mode, outcome) in [(fallback, Err("mode rejected")), (native, Ok(()))] {
+                let (output, _, preferred) = super::prepare_output(&mut setup, connector, name.into(), physical.clone(), &[mode], None, None).unwrap();
+                let fitted = olo_protocol::fitted_scale(preferred.size.into(), physical.size.into());
+                let result = super::initialize_and_publish::<TestBackend, _, _>(&mut setup, connector, &rig.state.display_handle, &mut rig.state.space, &output, || {
+                    super::initialize_at_scale(&output, &mut settings, None, false, name, fitted, || outcome)
+                });
+                assert_eq!(result.map(|(ready, _)| ready), outcome);
+                if outcome.is_err() {
+                    assert!(settings.display.config(name, name).is_none());
+                } else {
+                    assert_eq!(settings.display.scale_for(name, name), 1.25);
+                    assert_eq!(output.current_scale().fractional_scale(), 1.25);
+                }
+            }
         });
     }
 
@@ -6040,18 +6430,35 @@ mod tests {
         formats(&[(Fourcc::Argb8888, &own), (Fourcc::Xrgb8888, &own), (Fourcc::Abgr2101010, &own), (Fourcc::Rgb565, &own)])
     }
 
+    #[test]
+    fn unplugging_a_card_keeps_its_siblings_render_node_available() {
+        use super::{FormatSet, HashMap, Planes};
+        let dock = libc::makedev(226, 2);
+        let mut cards = HashMap::from([(dock, NVIDIA), (NVIDIA_CARD, NVIDIA)]);
+        let mut registered = HashMap::from([(INTEL, intel_formats()), (NVIDIA, nvidia_formats())]);
+        for card in [dock, NVIDIA_CARD] {
+            let removed = cards.remove(&card);
+            super::release_renderer(removed, cards.values().copied().map(Some), |render| {
+                registered.remove(render);
+            });
+            if let Some(&render) = cards.get(&NVIDIA_CARD) {
+                let layouts = registered.get(&render).expect("the remaining controller needs this GPU for its next frame");
+                let composer = super::Composer { device: render, formats: layouts.clone(), linear_rows: 1 };
+                let planes = Planes { device: NVIDIA_CARD, formats: FormatSet::default() };
+                let feedback = super::surface_dmabuf_feedback(INTEL, registered[&INTEL].clone(), Some(composer), planes).unwrap();
+                assert_eq!(heard(&feedback.render_feedback, 6).tranches[0].device, NVIDIA);
+            }
+        }
+        assert!(!registered.contains_key(&NVIDIA));
+        assert!(registered.contains_key(&INTEL));
+    }
+
     /// What the windows on a display of NVIDIA's are offered, its planes
     /// taking only NVIDIA's own layouts.
     fn on_nvidias_display(linear_rows: u32) -> super::SurfaceDmabufFeedback {
         use super::{Composer, Fourcc, Modifier, Planes};
         let planes = formats(&[(Fourcc::Argb8888, &[Modifier::Nvidia_16bx2_block_four_gob]), (Fourcc::Xrgb8888, &[Modifier::Nvidia_16bx2_block_four_gob])]);
-        super::surface_dmabuf_feedback(
-            INTEL,
-            intel_formats(),
-            Some(Composer { device: NVIDIA, formats: nvidia_formats(), linear_rows }),
-            Planes { device: NVIDIA_CARD, node: NVIDIA_CARD, formats: planes },
-        )
-        .unwrap()
+        super::surface_dmabuf_feedback(INTEL, intel_formats(), Some(Composer { device: NVIDIA, formats: nvidia_formats(), linear_rows }), Planes { device: NVIDIA_CARD, formats: planes }).unwrap()
     }
 
     /// Apps draw with Intel's GPU and the display is on NVIDIA's: they're
@@ -6100,7 +6507,20 @@ mod tests {
         let tranche = |device, flags: TrancheFlags, of: super::FormatSet| (device, flags.bits(), of.iter().filter(|f| f.code == Fourcc::Argb8888).copied().collect::<Vec<_>>());
         let intel = tranche(INTEL, TrancheFlags::Sampling, intel_formats());
         assert_eq!(offered(&render_feedback), [tranche(NVIDIA, TrancheFlags::Sampling, nvidia_formats()), intel.clone()]);
-        assert_eq!(offered(&scanout_feedback), [tranche(NVIDIA_CARD, TrancheFlags::Scanout, tiled), tranche(NVIDIA_CARD, TrancheFlags::Sampling, nvidia_formats()), intel]);
+        assert_eq!(offered(&scanout_feedback), [tranche(NVIDIA_CARD, TrancheFlags::Scanout, tiled), tranche(NVIDIA, TrancheFlags::Sampling, nvidia_formats()), intel]);
+    }
+
+    #[test]
+    fn a_secondary_gpu_only_offers_fourccs_the_global_accepts() {
+        let feedback = on_nvidias_display(1);
+        let global = intel_formats();
+        for list in [&feedback.render_feedback, &feedback.scanout_feedback] {
+            for tranche in heard(list, 6).tranches {
+                for format in tranche.formats {
+                    assert!(global.iter().any(|f| f.code == format.code), "advertised {format:?} would disconnect its client");
+                }
+            }
+        }
     }
 
     /// Nor does the primary GPU's own display change, however long its
@@ -6108,7 +6528,7 @@ mod tests {
     #[test]
     fn the_primary_gpus_own_display_offers_its_planes_first() {
         use super::{Composer, Fourcc, Modifier, Planes};
-        let planes = Planes { device: NVIDIA_CARD, node: NVIDIA_CARD, formats: formats(&[(Fourcc::Xrgb8888, &[Modifier::Nvidia_16bx2_block_four_gob, Modifier::Linear])]) };
+        let planes = Planes { device: NVIDIA_CARD, formats: formats(&[(Fourcc::Xrgb8888, &[Modifier::Nvidia_16bx2_block_four_gob, Modifier::Linear])]) };
         let composer = Composer { device: NVIDIA, formats: nvidia_formats(), linear_rows: 32 };
         let feedback = super::surface_dmabuf_feedback(NVIDIA, nvidia_formats(), Some(composer), planes).unwrap();
         let scanout = heard(&feedback.scanout_feedback, 6).tranches;
@@ -6123,7 +6543,7 @@ mod tests {
         use super::{Composer, FormatSet, Planes};
         for linear_rows in [1, 32] {
             let composer = Composer { device: NVIDIA, formats: nvidia_formats(), linear_rows };
-            let planes = Planes { device: NVIDIA_CARD, node: NVIDIA_CARD, formats: nvidia_formats() };
+            let planes = Planes { device: NVIDIA_CARD, formats: nvidia_formats() };
             assert!(super::surface_dmabuf_feedback(INTEL, FormatSet::default(), Some(composer), planes).is_none(), "rows of {linear_rows}");
         }
     }
@@ -6198,7 +6618,7 @@ mod tests {
             },
             |_, &mut (), _| {},
             |state| {
-                let feedback = super::DmabufFeedbackBuilder::new(0, vec![]).build().unwrap();
+                let feedback = super::primary_feedback(INTEL, intel_formats()).and_then(super::build_feedback).unwrap();
                 let mut dmabuf_state = super::DmabufState::new();
                 let global = dmabuf_state.create_global_with_default_feedback::<DmabufTestServer>(&state.display_handle, &feedback);
                 state.dmabuf_state = Some((dmabuf_state, global));

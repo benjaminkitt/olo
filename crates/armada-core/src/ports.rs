@@ -280,18 +280,22 @@ mod tests {
     use std::{
         io::{BufRead, Read},
         net::TcpListener,
-        sync::Arc,
+        sync::{Arc, mpsc},
     };
 
     const HANG_GUARD: Duration = Duration::from_secs(75);
 
-    fn connect(engine: &Arc<ArmadaEngine>, header: String) -> UnixStream {
+    fn connect(engine: &Arc<ArmadaEngine>, header: String) -> (UnixStream, mpsc::Receiver<()>) {
         let (mut app, daemon) = UnixStream::pair().unwrap();
         app.set_read_timeout(Some(HANG_GUARD)).unwrap();
         let eng = engine.clone();
-        std::thread::spawn(move || crate::endpoints::serve_rpc(&eng, daemon, Principal::Operator, true));
+        let (left, done) = mpsc::channel();
+        std::thread::spawn(move || {
+            crate::endpoints::serve_rpc(&eng, daemon, Principal::Operator, true);
+            let _ = left.send(());
+        });
         writeln!(app, "{header}").unwrap();
-        app
+        (app, done)
     }
 
     fn snapshot(app: &mut BufReader<UnixStream>) -> (String, Vec<Forward>) {
@@ -332,14 +336,21 @@ mod tests {
         assert!(!ask(&eng, &lead, create(first)).ok, "offline");
         let join = |version| {
             let p = Presenting { user: sam.user.clone(), ports: Support { version, ssh: Some(2222), bridge: Some(3000) }, ..Default::default() };
-            BufReader::new(connect(&eng, format!("PRESENT {}", serde_json::to_string(&p).unwrap())))
+            let (app, done) = connect(&eng, format!("PRESENT {}", serde_json::to_string(&p).unwrap()));
+            (BufReader::new(app), done)
         };
-        let mut older = join(0);
+        // The daemon removes the app's ports when it sees EOF. A replacement
+        // that arrives earlier would share the same person's forwards.
+        let leave = |app: BufReader<UnixStream>, done: mpsc::Receiver<()>| {
+            drop(app);
+            done.recv_timeout(HANG_GUARD).expect("the daemon did not finish serving the old app");
+        };
+        let (mut older, done) = join(0);
         let mut line = String::new();
         older.read_line(&mut line).unwrap();
         assert!(ask(&eng, &lead, create(first)).error.unwrap().contains("Update"));
-        drop(older);
-        let mut app = join(VERSION);
+        leave(older, done);
+        let (mut app, done) = join(VERSION);
         let (ticket, rows) = snapshot(&mut app);
         assert!(rows.is_empty());
         let not_lead = agent_caller(&eng, "site", "b-1");
@@ -365,7 +376,7 @@ mod tests {
         let f = change(&mut app, &lead, create(first), Some(local.local_addr().unwrap().port()));
         let open = |ticket: &str, f: &Forward, version| {
             let header = Open { version, user: sam.user.clone().unwrap(), ticket: ticket.into(), id: f.id.clone(), revision: f.revision };
-            connect(&eng, format!("PORT {}", serde_json::to_string(&header).unwrap()))
+            connect(&eng, format!("PORT {}", serde_json::to_string(&header).unwrap())).0
         };
         let mut why = String::new();
         let registered = local.local_addr().unwrap().port();
@@ -397,8 +408,8 @@ mod tests {
         assert_eq!(stream.read(&mut [0]).unwrap(), 0);
         assert_eq!(peer.read(&mut [0]).unwrap(), 0);
         assert_eq!(open(&ticket, &f, VERSION).read(&mut [0]).unwrap(), 0);
-        drop(app);
-        let mut app = join(VERSION);
+        leave(app, done);
+        let (mut app, done) = join(VERSION);
         let (new_ticket, rows) = snapshot(&mut app);
         assert_eq!(rows, std::slice::from_ref(&edited));
         let bound = FromApp::Bound { id: edited.id.clone(), revision: edited.revision, local: Some(registered) };
@@ -425,5 +436,6 @@ mod tests {
         }
         assert!(rows[..2].iter().all(|i| i.person.as_deref() == Some("sam")), "Activity must name the person who used Ports");
         assert!(rows[2..].iter().all(|i| i.by.as_deref() == Some("lead")), "Activity must name the lead who used oa port");
+        leave(app, done);
     }
 }

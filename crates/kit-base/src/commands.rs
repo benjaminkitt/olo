@@ -98,6 +98,10 @@ pub struct UiNode {
     pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub value: Option<String>,
+    /// The detail shown beside a menu item. Older clients read it in
+    /// `value` when the item has no named swatch or window emoji.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
     /// Where it is in the window's content, in logical pixels.
     pub x: f32,
     pub y: f32,
@@ -315,6 +319,9 @@ pub enum Ask {
     /// window's command for the first: Astra's review, 2026-11-28).
     MenusWindow(u32),
     InvokeWindow(InvokeIn),
+    /// True asks for the whole tree. False allows a program to send
+    /// only its window metadata and focused control. Older apps return
+    /// the whole tree in either case.
     Tree(bool),
     TreeAfterInput(bool),
     WindowPicture(u32),
@@ -461,7 +468,11 @@ pub(crate) const MOVE_REQUEST_LIMIT: Duration = Duration::from_secs(4).saturatin
 
 fn socket_path(pid: u32) -> PathBuf {
     let rt = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    rt.join(format!("olo-menus-{pid}.sock"))
+    socket_path_in(&rt, pid)
+}
+
+fn socket_path_in(runtime: &std::path::Path, pid: u32) -> PathBuf {
+    runtime.join(format!("olo-menus-{pid}.sock"))
 }
 
 /// The socket's owner: removes it when the app ends.
@@ -708,6 +719,12 @@ pub struct Served {
 /// ends, or the [`Serving`] it returns is stopped; the socket is left for
 /// the next sweep.
 pub fn serve(pid: u32, served: Served) -> std::io::Result<Serving> {
+    serve_with_focus(pid, served, None)
+}
+
+/// An application can answer a focus request without constructing
+/// a whole page. Keep every window for title and size matching.
+pub fn serve_with_focus(pid: u32, served: Served, focused: Option<Box<dyn Fn() -> Vec<WindowTree> + Send>>) -> std::io::Result<Serving> {
     let path = socket_path(pid);
     let _ = std::fs::remove_file(&path);
     let listener = UnixListener::bind(&path)?;
@@ -742,7 +759,8 @@ pub fn serve(pid: u32, served: Served) -> std::io::Result<Serving> {
                 Ok(Ask::Move(_)) => serde_json::to_string(&crate::moving::Moved::failed(crate::moving::NOT_KIT)),
                 Ok(Ask::Path(_)) => serde_json::to_string(&serde_json::json!({ "path": null })),
                 Ok(Ask::About(_)) => serde_json::to_string(&serde_json::json!({ "about": null })),
-                Ok(Ask::Tree(_) | Ask::Hints(_)) => serde_json::to_string(&(served.trees)()),
+                Ok(Ask::Tree(false)) => serde_json::to_string(&focused.as_ref().unwrap_or(&served.trees)()),
+                Ok(Ask::Tree(true) | Ask::Hints(_)) => serde_json::to_string(&(served.trees)()),
                 Ok(Ask::TreeAfterInput(_)) => Ok(r#"{"error":"app does not support an after-input tree"}"#.into()),
                 Ok(Ask::WindowPicture(_)) => Ok(r#"{"ready":false}"#.into()),
                 Ok(Ask::FieldLabels(_)) => Ok("null".into()),
@@ -874,6 +892,12 @@ pub fn tree(pid: u32) -> Option<Vec<WindowTree>> {
     serde_json::from_str(&ask(pid, &Ask::Tree(true))?).ok()
 }
 
+/// Read the same windows as [`tree`], allowing a shorter reply
+/// containing only the focused control in each window.
+pub fn focus_tree(pid: u32) -> Option<Vec<WindowTree>> {
+    serde_json::from_str(&ask(pid, &Ask::Tree(false))?).ok()
+}
+
 /// The labels and focus of one exact kit surface's editable fields.
 pub fn field_labels(pid: u32, surface: u32) -> Option<Vec<FieldLabel>> {
     serde_json::from_str(&ask(pid, &Ask::FieldLabels(surface))?).ok().flatten()
@@ -901,7 +925,7 @@ pub fn about(pid: u32, surface: u32) -> Option<String> {
 }
 
 /// Ask the Kit app to move within both the caller's deadline and the Move allowance.
-pub(crate) fn ask_move(pid: u32, to: &crate::moving::MoveTo, deadline: Instant) -> Option<crate::moving::Moved> {
+pub(crate) fn ask_move(pid: u32, to: &crate::moving::MoveTo, deadline: Instant, runtime: Option<&std::path::Path>) -> Option<crate::moving::Moved> {
     let now = Instant::now();
     if now >= deadline {
         return None;
@@ -909,7 +933,8 @@ pub(crate) fn ask_move(pid: u32, to: &crate::moving::MoveTo, deadline: Instant) 
     let deadline = deadline.min(now + MOVE_REQUEST_LIMIT);
     let mut line = serde_json::to_vec(&Ask::Move(to.clone())).ok()?;
     line.push(b'\n');
-    let mut stream = olo_protocol::UnixDeadlineStream::connect_until(&socket_path(pid), deadline).ok()?;
+    let socket = runtime.map_or_else(|| socket_path(pid), |root| socket_path_in(root, pid));
+    let mut stream = olo_protocol::UnixDeadlineStream::connect_until(&socket, deadline).ok()?;
     stream.write_all(&line).ok()?;
     let mut reader = BufReader::new(stream);
     let mut answer = String::new();
@@ -925,20 +950,14 @@ pub fn review(pid: u32) -> Option<Vec<WindowReview>> {
     serde_json::from_str(&ask(pid, &Ask::Review(true))?).ok()
 }
 
-#[cfg(all(test, target_os = "linux"))]
-#[path = "../../../tools/dev/test_child.rs"]
-mod test_child;
-#[cfg(test)]
-#[path = "../../../tools/dev/test_invocation.rs"]
-mod test_invocation;
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_invocation;
     use std::process::{Child, Command, Stdio};
 
     #[cfg(target_os = "linux")]
-    use super::test_child::wait;
+    use crate::test_child::wait;
 
     #[cfg(not(target_os = "linux"))]
     fn wait(app: &mut Child, deadline: Instant) -> std::process::ExitStatus {
@@ -1097,6 +1116,7 @@ mod tests {
         let pid = 4_100_000_000 + std::process::id() % 100_000;
         let served = || Served { app_id: "test".into(), trees: Box::new(Vec::new), menus: Box::new(Vec::new), invoke: Box::new(|_| false) };
         let first = serve(pid, served()).expect("served");
+        assert!(focus_tree(pid).unwrap().is_empty());
         assert!(answered(pid));
         assert_eq!(ask(pid, &Ask::Tree(true)).as_deref().map(str::trim), Some("[]"));
         first.stop();
@@ -1107,7 +1127,9 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         // Taken again: answered again.
-        let second = serve(pid, served()).expect("served again");
+        let focused = || vec![WindowTree { title: "Inbox".into(), active: true, ..Default::default() }];
+        let second = serve_with_focus(pid, served(), Some(Box::new(focused))).expect("served again");
+        assert_eq!(focus_tree(pid).unwrap()[0].title, "Inbox");
         assert_eq!(ask(pid, &Ask::Tree(true)).as_deref().map(str::trim), Some("[]"));
         second.stop();
         let _ = std::fs::remove_file(socket_path(pid));

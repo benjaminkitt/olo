@@ -2,6 +2,9 @@
 //! sync`), spoken to over its input and output as the app speaks to it
 //! over SSH: a folder sent to it and taken from it, its options, and the
 //! index it keeps so a second session costs next to nothing.
+#[path = "support/scratch.rs"]
+mod scratch;
+
 use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -29,11 +32,14 @@ impl Write for Pipes {
     }
 }
 
-fn scratch(name: &str) -> PathBuf {
-    let dir = PathBuf::from(format!("/var/tmp/olo-rex-link-sync-{}-{name}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    dir
+fn folders<const N: usize>(names: [&str; N]) -> (tempfile::TempDir, [PathBuf; N]) {
+    let (fixture, root) = scratch::new("sync");
+    let folders = names.map(|name| {
+        let path = root.join(name);
+        fs::create_dir(&path).unwrap();
+        path
+    });
+    (fixture, folders)
 }
 
 fn helper(args: &[&str], cache: &Path) -> (Child, Pipes) {
@@ -61,7 +67,7 @@ fn tree(root: &Path) -> Vec<(String, Vec<u8>)> {
 
 #[test]
 fn a_folder_goes_to_the_helper_and_comes_from_it() {
-    let (src, dst, back, cache) = (scratch("src"), scratch("dst"), scratch("back"), scratch("cache"));
+    let (_fixture, [src, dst, back, cache]) = folders(["src", "dst", "back", "cache"]);
     fs::create_dir_all(src.join("dist/bin")).unwrap();
     fs::write(src.join("dist/bin/tool"), vec![7u8; 300_000]).unwrap();
     fs::write(src.join("dist/notes.txt"), b"built\n".repeat(1000)).unwrap();
@@ -100,9 +106,6 @@ fn a_folder_goes_to_the_helper_and_comes_from_it() {
     assert_eq!(mirrored.removed, 1, "{mirrored:?}");
     assert!(!dst.join("extra").exists());
 
-    for d in [src, dst, back, cache] {
-        fs::remove_dir_all(d).unwrap();
-    }
 }
 
 /// A folder named by a relative path is under the home (`$HOME`), not
@@ -110,7 +113,7 @@ fn a_folder_goes_to_the_helper_and_comes_from_it() {
 /// system keeps it, which isn't always `$HOME` (the rig's far host).
 #[test]
 fn a_relative_folder_is_under_the_home() {
-    let (src, home, elsewhere, cache) = (scratch("rel-src"), scratch("rel-home"), scratch("rel-elsewhere"), scratch("rel-cache"));
+    let (_fixture, [src, home, elsewhere, cache]) = folders(["rel-src", "rel-home", "rel-elsewhere", "rel-cache"]);
     fs::write(src.join("a.txt"), b"here").unwrap();
     let mut child = Command::new(env!("CARGO_BIN_EXE_olo-rex-link"))
         .args(["sync", "receive", "inside/it"])
@@ -126,16 +129,13 @@ fn a_relative_folder_is_under_the_home() {
     assert!(child.wait().unwrap().success());
     assert_eq!(fs::read(home.join("inside/it/a.txt")).unwrap(), b"here");
     assert!(!elsewhere.join("inside").exists());
-    for d in [src, home, elsewhere, cache] {
-        fs::remove_dir_all(d).unwrap();
-    }
 }
 
 /// A file sent by its own path: its folder, and it alone, by its name
 /// exactly (a `*` in it is itself, not a pattern taking its neighbour).
 #[test]
 fn a_single_file_is_sent_by_its_path() {
-    let (src, dst, cache) = (scratch("one-src"), scratch("one-dst"), scratch("one-cache"));
+    let (_fixture, [src, dst, cache]) = folders(["one-src", "one-dst", "one-cache"]);
     fs::write(src.join("a*b.txt"), b"this one").unwrap();
     fs::write(src.join("axb.txt"), b"not this").unwrap();
     fs::create_dir_all(src.join("sub")).unwrap();
@@ -145,9 +145,6 @@ fn a_single_file_is_sent_by_its_path() {
     assert!(child.wait().unwrap().success());
     assert!(got.errors.is_empty(), "{:?}", got.errors);
     assert_eq!(tree(&dst), vec![("a*b.txt".to_owned(), b"this one".to_vec())]);
-    for d in [src, dst, cache] {
-        fs::remove_dir_all(d).unwrap();
-    }
 }
 
 /// The watch: "watching", then "changed" once a change settles (a file
@@ -158,7 +155,7 @@ fn a_single_file_is_sent_by_its_path() {
 fn a_folder_watched_says_when_it_changed() {
     use std::io::BufRead;
     use std::time::{Duration, Instant};
-    let (root, cache) = (scratch("watch-root"), scratch("watch-cache"));
+    let (_fixture, [root, cache]) = folders(["watch-root", "watch-cache"]);
     let mut child = Command::new(env!("CARGO_BIN_EXE_olo-rex-link"))
         .args(["sync", "watch", root.to_str().unwrap(), "--settle", "150"])
         .env("XDG_CACHE_HOME", &cache)
@@ -197,7 +194,7 @@ fn a_folder_watched_says_when_it_changed() {
     assert_eq!(next(3000).as_deref(), Some("gone"));
     assert!(!child.wait().unwrap().success());
     // Its input closed: it ends.
-    let watched = scratch("watch-again");
+    let (_again, watched) = scratch::new("watch-again");
     let mut again = Command::new(env!("CARGO_BIN_EXE_olo-rex-link")).args(["sync", "watch", watched.to_str().unwrap()]).stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
     drop(again.stdin.take());
     let ended = Instant::now();
@@ -205,16 +202,13 @@ fn a_folder_watched_says_when_it_changed() {
         assert!(ended.elapsed() < Duration::from_secs(3), "went on after its input closed");
         std::thread::sleep(Duration::from_millis(20));
     }
-    for d in [cache, watched] {
-        fs::remove_dir_all(d).unwrap();
-    }
 }
 
 /// `index`, `mutate`, `send --only` / `--only-file`, and `watch --shallow`:
 /// the pieces two-way sync builds on.
 #[test]
 fn index_mutate_and_only_work_together() {
-    let (src, dst, cache) = (scratch("tw-src"), scratch("tw-dst"), scratch("tw-cache"));
+    let (_fixture, [src, dst, cache]) = folders(["tw-src", "tw-dst", "tw-cache"]);
     fs::create_dir_all(src.join("sub")).unwrap();
     fs::write(src.join("a.txt"), b"alpha").unwrap();
     fs::write(src.join("sub/b.txt"), b"beta").unwrap();
@@ -253,29 +247,25 @@ fn index_mutate_and_only_work_together() {
     assert!(!only_file.exists(), "--only-file should be unlinked");
     assert_eq!(tree(&dst), vec![("a.conflict-host-20261125-100000.txt".to_owned(), b"alpha".to_vec()), ("sub/b.txt".to_owned(), b"beta".to_vec())]);
 
-    for d in [src, dst, cache] {
-        fs::remove_dir_all(d).unwrap();
-    }
 }
 
 /// A mistake in what it is asked is said, never a session begun.
 #[test]
 fn what_it_isnt_asked_right_it_says() {
-    let cache = scratch("usage");
+    let (_fixture, cache) = scratch::new("usage");
     for args in [vec!["receive"], vec!["copy", "x"], vec!["receive", "x", "--bogus"]] {
         let out = Command::new(env!("CARGO_BIN_EXE_olo-rex-link")).arg("sync").args(&args).env("XDG_CACHE_HOME", &cache).stdin(Stdio::null()).output().unwrap();
         assert_eq!(out.status.code(), Some(2), "{args:?}");
         assert!(out.stdout.is_empty(), "{args:?}: the session's output holds nothing else");
         assert!(String::from_utf8_lossy(&out.stderr).contains("usage:"), "{args:?}");
     }
-    fs::remove_dir_all(cache).unwrap();
 }
 
 /// `olo-rex-link fs`: list, stat, mkdir (--unique), rename (--unique), copy,
 /// write (--unique), read, and remove (with root/$HOME protection).
 #[test]
 fn fs_subcommands_round_trip() {
-    let dir = scratch("fs-ops");
+    let (_fixture, dir) = scratch::new("fs-ops");
     let run = |args: &[&str]| Command::new(env!("CARGO_BIN_EXE_olo-rex-link")).arg("fs").args(args).output().unwrap();
     let json = |args: &[&str]| -> serde_json::Value {
         let out = run(args);
@@ -326,7 +316,50 @@ fn fs_subcommands_round_trip() {
     let root_rm = run(&["remove", "/"]);
     assert!(!root_rm.status.success());
 
-    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn fs_follows_a_directory_link_before_stepping_to_its_parent() {
+    let (_fixture, dir) = scratch::new("fs-link-parent");
+    let home = dir.join("home");
+    fs::create_dir_all(home.join("inbox")).unwrap();
+    std::os::unix::fs::symlink(home.join("inbox"), dir.join("desk")).unwrap();
+    fs::write(home.join("note"), b"from the host folder").unwrap();
+    fs::write(dir.join("note"), b"another folder").unwrap();
+    let run = |op: &str, path: &Path| Command::new(env!("CARGO_BIN_EXE_olo-rex-link")).env_clear().env("HOME", &home).current_dir(&dir).arg("fs").arg(op).arg(path).output().unwrap();
+    let parent = dir.join("desk/..");
+    let read = run("read", &parent.join("note"));
+    assert!(read.status.success(), "{}", String::from_utf8_lossy(&read.stderr));
+    assert_eq!(read.stdout, fs::read(parent.join("note")).unwrap());
+    let missing = run("read", &dir.join("missing/../note"));
+    assert!(!missing.status.success() && missing.stdout.is_empty());
+    // As in an ordinary folder listing, the final entry remains
+    // the link even when the terminal supplied a trailing slash.
+    let link = run("stat", &dir.join("desk/"));
+    assert!(link.status.success());
+    let metadata: serde_json::Value = serde_json::from_slice(&link.stdout).unwrap();
+    assert_eq!(metadata["entry"]["is_link"], true);
+    assert!(!run("remove", &parent).status.success());
+    assert_eq!(fs::read(home.join("note")).unwrap(), b"from the host folder");
+}
+
+#[test]
+fn fs_lists_a_literal_replacement_character_without_aliasing_another_file() {
+    use std::os::unix::ffi::OsStrExt;
+    let (_fixture, dir) = scratch::new("fs-byte-names");
+    let real = "note\u{fffd}.txt";
+    fs::write(dir.join(real), b"only this one").unwrap();
+    fs::write(dir.join(std::ffi::OsStr::from_bytes(b"note\xff.txt")), b"other").unwrap();
+    fs::write(dir.join("Notes.txt"), b"plain").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_olo-rex-link")).env_clear().env("HOME", &dir).current_dir(&dir).args(["fs", "list", "~"]).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
+    let reply: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let entries = reply["entries"].as_array().unwrap();
+    assert!(entries.iter().any(|e| e["name"] == "Notes.txt"));
+    let names = entries.iter().filter(|e| e["name"] == real).collect::<Vec<_>>();
+    assert_eq!(names.len(), 1, "{entries:?}");
+    assert_eq!(names[0]["size"], 13);
+    assert_eq!(reply["omitted_names"], 1);
 }
 
 /// A save that is cut short on its way (its time run out, the link
@@ -337,9 +370,7 @@ fn fs_subcommands_round_trip() {
 #[test]
 fn a_file_cut_short_on_its_way_is_not_put_in_place() {
     use std::io::Write;
-    let dir = std::path::PathBuf::from(format!("/var/tmp/olo-rex-link-cut-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let (_fixture, dir) = scratch::new("cut");
     let file = dir.join("notes.txt");
     std::fs::write(&file, "the whole of it").unwrap();
     let write = |came: &[u8], len: &str| {
@@ -395,5 +426,4 @@ fn a_file_cut_short_on_its_way_is_not_put_in_place() {
     });
     let distinct: std::collections::HashSet<String> = outs.iter().map(|v| v["path"].as_str().unwrap().to_owned()).collect();
     assert_eq!(distinct.len(), 6, "concurrent --unique writes collided: {outs:?}");
-    std::fs::remove_dir_all(dir).unwrap();
 }

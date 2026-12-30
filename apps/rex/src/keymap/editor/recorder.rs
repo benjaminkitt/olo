@@ -302,7 +302,7 @@ impl Editor {
         self.recorder.cancel();
         self.pending = None;
         match tool {
-            Tool::Record if recording => self.status = "Recording cancelled.".into(),
+            Tool::Record if recording => self.status = "Recording canceled.".into(),
             Tool::Record | Tool::Append => {
                 let append = tool == Tool::Append;
                 let draft = self.shortcut.read(cx).text().to_owned();
@@ -403,7 +403,7 @@ impl Editor {
             }
             Capture::Refused(reason) => self.status = reason.explanation().into(),
             Capture::Cancel => {
-                self.status = "Recording cancelled.".into();
+                self.status = "Recording canceled.".into();
                 self.recorder.cancel();
             }
             Capture::Clear => {
@@ -444,7 +444,7 @@ impl Editor {
 
     pub(super) fn stop_recording(&mut self, cx: &mut Cx<Self>) {
         if self.recorder.record.take().is_some() {
-            self.status = "Recording cancelled.".into();
+            self.status = "Recording canceled.".into();
             cx.invalidate();
         }
     }

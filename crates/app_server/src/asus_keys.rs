@@ -52,7 +52,7 @@ const DISPLAY_KEY_GAP_US: std::ops::RangeInclusive<u64> = 500..=1_500;
 pub enum Route {
     /// Not the row's: as any key.
     Pass,
-    /// First press or last release of an Alt or Super key, already mapped.
+    /// First press or last release of a modifier or Hyper key, already mapped.
     Modifier(u32),
     /// Taken (a release of a key acted on).
     Swallow,
@@ -110,13 +110,13 @@ impl Keyboards {
     }
 
     /// Remote Desktop takes over the seat and may receive F7's releases.
-    /// Keep the keyboards registered and forget the modifiers and F7.
+    /// A late P release still belongs to F7 until this keyboard presses
+    /// P again, even when another keyboard is holding P by then.
     pub(crate) fn forget_modifiers(&mut self) {
         self.modifiers.clear();
         for held in self.held.values_mut() {
             held.super_down = None;
             held.taken_super = false;
-            held.taken_p = false;
         }
     }
 
@@ -148,10 +148,11 @@ impl Keyboards {
         (!self.owns(sent)).then_some(sent)
     }
 
-    /// Remember Alt and Super as sent on press, even before the first
-    /// ASUS keyboard arrives. The swap setting can change before release.
+    /// Count the keyboards holding each modifier, including the keys
+    /// that can act as Hyper. Keep Alt and Super as sent on press, even
+    /// if the swap setting changes before release.
     pub fn route(&mut self, device: impl FnOnce() -> String, key: u32, pressed: bool, micros: u64, display_key: bool, as_sent: impl FnOnce(u32) -> u32) -> Route {
-        if matches!(key, 56 | 100 | 125 | 126) {
+        if olo_protocol::shortcuts::MODIFIER_KEYS.contains(&key) || olo_protocol::shortcuts::HyperKey::Menu.code() == Some(key) {
             let device = device();
             if key == KEY_LEFTMETA
                 && let Some(held) = self.held.get_mut(&device)
@@ -277,9 +278,12 @@ mod tests {
             let mut k = px13();
             assert_eq!(typed(&mut k, &f7, |key| key).1, ["display"]);
             k.forget_modifiers();
+            let external = |pressed| [("event26", KEY_P, pressed, 3000)];
+            assert_eq!(typed(&mut k, &external(true), |key| key).0, [(KEY_P, true)]);
             if !released_remotely {
-                assert_eq!(typed(&mut k, &[("event5", KEY_P, false, 3000)], |key| key).0, [(KEY_P, false)]);
+                assert!(typed(&mut k, &[("event5", KEY_P, false, 3100)], |key| key).0.is_empty(), "the firmware released another keyboard's P");
             }
+            assert_eq!(typed(&mut k, &external(false), |key| key).0, [(KEY_P, false)]);
             assert_eq!(typed(&mut k, &p, |key| key).0, [(KEY_P, true), (KEY_P, false)]);
         }
     }

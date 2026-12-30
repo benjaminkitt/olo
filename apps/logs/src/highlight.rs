@@ -49,6 +49,12 @@ const BAD: &[&str] = &[
 
 /// The spans of `text` and what each is; they cover it in order.
 pub fn spans(text: &str) -> Vec<(Range<usize>, Kind)> {
+    after_timestamp(text, 0)
+}
+
+/// The detail pane supplies the timestamp, including any AM or PM
+/// marker joined to the hour. Keep it together in every language.
+pub fn after_timestamp(text: &str, timestamp_len: usize) -> Vec<(Range<usize>, Kind)> {
     let b = text.as_bytes();
     let mut out: Vec<(Range<usize>, Kind)> = Vec::new();
     let push = |out: &mut Vec<(Range<usize>, Kind)>, r: Range<usize>, k: Kind| {
@@ -60,9 +66,11 @@ pub fn spans(text: &str) -> Vec<(Range<usize>, Kind)> {
             _ => out.push((r, k)),
         }
     };
-    let mut i = 0;
+    let mut i = timestamp_len;
     // A tracing target: `word::word…:` then a space, at the very start.
-    if let Some(end) = target_end(text) {
+    if i > 0 {
+        push(&mut out, 0..i, Kind::Number);
+    } else if let Some(end) = target_end(text) {
         push(&mut out, 0..end, Kind::Target);
         i = end;
     }

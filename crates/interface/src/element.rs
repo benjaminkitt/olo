@@ -364,7 +364,9 @@ pub struct Interactivity {
     /// Return clicks it from anywhere in its window, when nothing that
     /// has the keyboard takes Return (a default button).
     pub(crate) default_key: bool,
+    pub(crate) return_to_focused_control: bool,
     pub(crate) agent: Option<AgentSpec>,
+    pub(crate) field_label: Option<SharedString>,
 }
 
 impl Interactivity {
@@ -989,8 +991,9 @@ pub trait InteractiveElement: Sized {
     /// Drawn over everything else in the window, wherever it is in the
     /// tree, cut by nothing but the window, and first under the pointer:
     /// a list that drops from a field over what's below it (a search's
-    /// suggestions). Laid out where it is as anything else. With
-    /// [`Self::occlude`] nothing under it gets the pointer.
+    /// suggestions). Laid out where it is as anything else, and moved with
+    /// what it's in as that scrolls. With [`Self::occlude`] nothing under
+    /// it gets the pointer.
     fn raised(mut self) -> Self {
         self.interactivity().raised = true;
         self
@@ -1149,6 +1152,14 @@ pub trait InteractiveElement: Sized {
         self
     }
 
+    /// Within this group Return presses the focused control if it takes
+    /// clicks. Fields and other controls still get to handle the key first.
+    /// A default button in the group never answers for the whole window.
+    fn return_to_focused_control(mut self) -> Self {
+        self.interactivity().return_to_focused_control = true;
+        self
+    }
+
     /// It can't be used now: it takes nothing.
     fn disabled(mut self, disabled: bool) -> Self {
         self.interactivity().disabled = disabled;
@@ -1168,6 +1179,13 @@ pub trait InteractiveElement: Sized {
         let agent = self.interactivity().agent.get_or_insert_with(Default::default);
         agent.role = role;
         agent.name = Some(name.into());
+        self
+    }
+
+    /// The name for the first text field inside this element if the field
+    /// has no name of its own. A label can change while the field stays.
+    fn agent_field_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.interactivity().field_label = Some(label.into());
         self
     }
 

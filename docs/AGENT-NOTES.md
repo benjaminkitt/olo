@@ -67,6 +67,16 @@ describe the incidents in which they were used.
   whose `profile.test` is true. `tools/dev/stay-home` runs each test
   binary in an empty home by default. Pass `--populated` for a seeded home.
 
+- **Keep the screenshot tools' Python paths local to the test.**
+  On ben-pc, exporting `PYTHONPATH` and `LD_LIBRARY_PATH` for Pillow
+  before `jato dev test` changed the inputs of the compiler and the
+  C build scripts. Set them in the test runner or on the Python
+  command that takes the picture. Python's `-I` ignores `PYTHONPATH`.
+  On the interrupted run Jato 0.23.3 reported a nonempty directory
+  while restoring the previous build. With the compiler environment
+  back in place, Jato recovered the previous build on the next run.
+  The Tracker reveal test passed and the caches stayed intact.
+
 - **On NixOS, run `ui-lint` with Python that has Pillow.**
   `/usr/bin/python3` may not exist. Invoke `python3 tools/dev/ui-lint`;
   the lint starts `tsession` with that same interpreter.
@@ -135,10 +145,34 @@ describe the incidents in which they were used.
   click in one place within half a second if the control there has changed
   (`guards_clicks`). Stop becomes Reload in the same place, so the click
   can do nothing. Use `desk.ask(invoke="reload")`.
+- **Check Browser's GPU support before staging.** A private SDK that
+  drops `noarch` drops Fedora's Vulkan headers. CMake can finish with
+  DMA-BUF images disabled. Check the native cache and the packaged
+  adapter, then run [the presentation test](BROWSER.md#check-which-gpu-paints-a-page)
+  on a render node. A running GPU process alone says nothing about the
+  frame the desktop received.
+- **Test a canvas on the first load of a new GPU profile.** Hub can
+  answer its UI while probing the GPU. A script's first canvas draws
+  then arrive before its compositor exists and are lost. The Hub patch
+  dispatches the existing probe before taking requests. Reloading or
+  testing a profile that has saved SystemFacts can hide the bug.
+- **A Chromium DevTools reply can arrive during the call.** Install the
+  observer before making the request. Sleep Tab matches an early reply
+  on the next UI turn. Passwords enables Page events before creating
+  its isolated world. On navigation, returning focus from Address can
+  wake the *previous* field. Hold lookups until the new page commits.
+- **Keep Chromium's temporary socket path short.** Chromium adds
+  `org.chromium.Chromium.XXXXXX/SingletonSocket` to `TMPDIR`. Even
+  under a short test desktop path, a private profile can push that past
+  the Linux socket limit and abort the worker before Ready. Browser
+  starts it in its temporary directory and sets `TMPDIR` to
+  `/proc/self/cwd`. [backend-check](../tools/browser/backend-check)
+  waits for a request from the private page because its title stays
+  “Browser (Private)” and the window has no control tree.
 - **Keep the Browser window with the engine you staged.** A rebuild
   can replace `olo-browser` in the dev build while a long check is running.
   Browser compares its own executable to the signed manifest before
-  starting Hub. [The desktop driver](../tools/browser/desktop.py) starts
+  starting a worker. [The desktop driver](../tools/browser/desktop.py) starts
   `bin/olo-browser` from the set named by `OLO_BROWSER_ENGINE` and
   keeps the test desktop in its own directory under `TMPDIR`. Keep that
   set until the last test using it exits.
@@ -2082,17 +2116,10 @@ build and check that each picture shows its intended window.
 
 ### Historical Jato diagnostics (2026-12-01 to 2026-12-22)
 
-These notes record the earlier `jato diag` and analyzer behavior. For
-current checks use `jato dev check -p PKG` and include `--all-targets`
-for tests and examples.
-
-Between edits `jato diag --errors-only FILE` is the quick check, but its
-compiler-made findings (the ones with an error code from rustc, as
-against rust-analyzer's own) are those of the last check the daemon ran,
-with that run's line numbers: after a run of edits it named two errors
-at lines that no longer held that code, twice over. Where its lines
-don't match the file, it is stale: `jato dev check -p PKG` is the answer
-that counts, once, when the editing is done.
+Jato 0.23 removed `jato diag`. Use `jato dev check -p PKG` and
+include `--all-targets` for tests and examples. The earlier daemon
+could report errors with line numbers from before an edit. The notes
+below describe that older command.
 
 **A test module needs `--all-targets`** (`jato diag --all-targets
 FILE…`, 2026-12-08): without it a `#[cfg(test)]` module, or a file of
@@ -9134,6 +9161,15 @@ a retained drawing without repainting it.
   every terminal on a VM, and the app showed nothing (a terminal whose
   shell ended was taken away; one that fails as it starts is now kept,
   saying why). `armada-pty`'s `mount_point()` follows links first.
+- **SSH to an Armada test guest under Jato (2026-12-29).** The
+  guest can finish booting while the readiness check keeps waiting.
+  Jato maps the caller's UID in a user namespace. On Fedora, OpenSSH
+  then sees the owner of the system config includes as nobody and
+  refuses to start. `tools/dev/armada-vm` uses `-F /dev/null` for
+  its private SSH and SCP commands, with the test key and no agent.
+  Direct QEMU guests still require the host key from their seed.
+  Test the login with `unshare --user --map-current-user --mount --
+  tools/dev/armada-vm ssh NAME hostname`.
 - **Armada's live tests on real hosts (2026-12-06).** `tools/dev/armada-vm`
   boots Fedora 44 and Debian 13 cloud images under QEMU, run directly
   where one is installed (or named by `OLO_QEMU`), else in a podman
@@ -9245,17 +9281,20 @@ a retained drawing without repainting it.
   and B's handed-over test use it. A test of the service behind the door
   (a socket pair into `serve_rpc` or `agent_keys::serve`, or
   `eng.handle` with an agent's principal) needs none.
-- **A host "on a release" is set up as that release set it up, not with
-  this build's plan on its daemon (2026-12-08, ARMADA-HOST-15 B).** The
-  update test once ran this build's whole plan carrying a release's
-  daemon: its `~/tmp` step asked that release's `oa` for `temp`, and the
-  test stopped in its first half, from every release, before anything it
-  tests (seen only in a machine: it is `#[ignore]`d and needs
-  `OLO_ARMADA_RELEASED_DAEMON`). Before adding a step that runs `oa` or
-  asks the daemon something new, see `set_up_as_released` in
-  `host_setup.rs`'s tests: what no release had is left out there by
-  name, and what releases had that this build hasn't is done there as
-  they did it.
+- **Armada upgrade tests need the installed CLI's commands
+  (2026-12-29, ARMADA-HOST-15 B).** Later releases refuse to start
+  an agent without a project. Earlier releases created a tree with
+  their first agent and had no `oa temp clean`. Both reported version
+  0.1.0. When Set Up adds a step that uses a new command, check
+  `set_up_as_released` in `apps/armada/src/host_setup.rs`. It reads
+  `oa --help` on the guest before choosing the remaining steps.
+  The CLI commands and the run format changed at different times.
+  Keep the check of `sandbox_version` independent of the CLI.
+  Before v2026.12.07 a QUIC bridge could keep the guest's only
+  forwarded UDP port after its SSH session ended. In a v2026.12.05.5
+  guest, Set Up's bridge held it for another 28 seconds. The
+  command-line check waits for that process to exit before checking
+  a second QUIC connection and the SSH fallback.
 - **Machines from an agent's session (2026-12-08, ARMADA-HOST-9).** An
   agent's sandbox can't run podman (`no_new_privs` takes `newuidmap`'s
   capability; its user namespace maps the account alone) and has no
@@ -10197,6 +10236,35 @@ with `TMPDIR` there. A rename between two subvolumes fails with `EXDEV`,
 so a test that uses this computer's Trash needs `XDG_DATA_HOME` in the
 same one. Emptied, it is removed with `rmdir`.
 
+### Separating file operations from syncs (2026-12-29)
+
+Two smaller tests used fresh Fedora 44 Btrfs guests with four CPUs,
+3 GiB of RAM, normal disk flushes and four writers. In the first,
+the writers stayed on the main subvolume. We moved the test folder.
+The times below are milliseconds for each loaded run. In each pair,
+we ran the main subvolume first, then reversed that order for the
+second pair.
+
+| Operation | Main subvolume | Separate subvolume |
+| --- | --- | --- |
+| Create and remove 1,000 empty files | 27, 28 | 21, 22 |
+| Sync 16 files and their directories | 649, 691 | 1,072, 1,005 |
+| Armada’s small and large upload test | 536, 533 | 636, 655 |
+
+The upload test was `upload_waits_for_other_programs_writes_only_when_it_is_large`.
+In separate traces it made 84 `fsync` and two `syncfs` calls. A
+subvolume shares the filesystem, so `syncfs` still waits for writes
+elsewhere on that filesystem.
+
+In the second guest, the upload stayed in the main subvolume. Moving
+the writers to a separate subvolume increased the two upload times
+from 408 and 450 ms to 540 and 584 ms for repeated 4 KiB replacements.
+With 32 KiB objects and 256-byte indexes the times went from 525 and
+448 ms to 749 and 690 ms. The writers generated files. The test ran
+neither Git nor Zig and did not reproduce the load of 300 above. Use
+the December 22 result for the busy host’s scratch directories. These
+guest results give no reason to move worktrees or caches by default.
+
 ## A held Btrfs folder lists what it had when it was opened (2026-12-24)
 
 On Btrfs a folder's descriptor lists the names it had as it was opened. A
@@ -10312,3 +10380,43 @@ For launchers that need built binaries to survive subsequent dev
 commands, use `jato dev build --export-executables DIR -p PKG` (without
 `--message-format`) or `tools/dev/dev-build`, or follow the
 [cache guidance](HACKING.md#keeping-dev-builds-warm).
+
+In a mixed build with `-p olo-airplay`, check the first line from
+`tools/dev/dev-build`. AirPlay requires `show`, which its default
+features already enable. Treating that binary as optional used to
+send the whole selection through `--message-format=json`. Jato
+reported “build paths changed” for unrelated dependencies. With
+the default feature list taken into account, the same 15 packages
+exported 18 programs in a single build.
+
+### Check the video track when changing Chromium
+
+Chromium 158 can play an MP4's AAC track to completion without showing
+a single HEVC picture. In Browser, run `tools/browser/codec-check` with
+`--engine chromium --h264 --hevc --aac` and a new picture directory.
+It checks pixels at the end and after two seeks. Ladybird's separate
+libavcodec cannot supply a missing decoder to CEF.
+
+Dawn in the Chromium source archive runs its own Go compiler. A GOROOT
+from the login shell paired that compiler with the host's Go tools and
+stopped source generation. Keep the host GOROOT out of the SDK build.
+
+Run the same codec check with `TSESSION_GPU=1`. On NVIDIA, Chromium
+selected an XB30 shared buffer for software-decoded Main 10 frames.
+The page and its canvas showed black even though the video reported
+the right dimensions, time and frame count. Sending the original I010
+planes to Chromium's texture uploader kept GPU presentation working.
+
+### Reusing Ladybird's build helpers
+
+On the second build of the same Ladybird pin in a different directory,
+a cached Rust helper looked for the IPC generator in the first checkout.
+The build now reads `LADYBIRD_SOURCE_DIR` when the helper runs. Test a
+pin change with a second source directory and the same build cache.
+
+Chromium checks the paths of read-only upload copies. If `TMPDIR` is
+under `/run` or the user's cache, a site calling `showOpenFilePicker()`
+can get an abort after the user clicks Open. The normal worker now
+uses a private temporary folder on disk. `tools/browser/handles-check`
+exercises this with a cache directory and checks that declining a
+folder leaves no copies of the files behind.

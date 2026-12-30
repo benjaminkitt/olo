@@ -240,6 +240,139 @@ pub(super) fn checkpoint(point: &str, path: &Path) -> std::io::Result<()> {
     if corrupt { fs::write(path, b"incomplete") } else { Err(std::io::Error::other("interrupted")) }
 }
 
+#[test]
+fn retrying_add_after_two_publications_follows_the_chosen_vault() {
+    use crate::{edit::Editor, store::Job};
+
+    let dir = crate::test_dir::TestDir::new("add-again");
+    let file = dir.join("passwords.vault");
+    let key = verified_key();
+    let mut v = Vault::verified(file.clone(), &key, None).unwrap();
+    let first = v.vaults()[0].id.clone();
+    let second = v.create_vault("Trips", "").unwrap().id;
+    let mut editor = Editor::new_item(onepassword::ItemCategory::Login, first.clone(), None);
+    editor.change(|e| e.title = "Tickets".into());
+    let request = |e: &mut Editor| {
+        assert!(e.press_save());
+        let Some(Job::Create { params, editor: Some((_, creation)), .. }) = e.save_job(None) else { panic!("expected Add") };
+        (params, creation)
+    };
+    let mut draft = None;
+    for vault in [&first, &second] {
+        editor.change(|e| e.vault_id.clone_from(vault));
+        let (params, creation) = request(&mut editor);
+        if vault == &second {
+            // The lock can seal the draft before the worker writes the item.
+            draft = draft::Draft::seal(&v, 1, &editor);
+        }
+        STOP.set(Some(("Published", false)));
+        assert!(v.add(&params, Some(&creation)).is_err());
+        assert!(v.unwritten() && v.recover(false).unwrap());
+        editor.end_save();
+        assert_eq!(v.items(vault).len(), 1);
+    }
+    let installed = v.items(&second)[0].id.clone();
+    // A different Add cannot take away this editor's receipt.
+    let other = ItemCreateParams::new(onepassword::ItemCategory::Login, &first, "Maps");
+    v.add(&other, Some(&Creation::new(&first))).unwrap();
+    drop(v);
+    let mut v = Vault::verified(file, &key, None).unwrap();
+    let mut editor = draft.unwrap().restore(&v, 2).unwrap();
+    editor.change(|e| e.notes = "final".into());
+    let (params, creation) = request(&mut editor);
+    let saved = v.add(&params, Some(&creation)).unwrap();
+    assert_eq!(saved.id, installed);
+    assert_eq!(saved.notes, "final");
+    assert_eq!(v.items(&first).len(), 1);
+    assert_eq!(v.items(&first)[0].title, "Maps");
+    assert_eq!(v.items(&second).len(), 1);
+
+    // A move through the list is a separate change, even when it
+    // brings the item back to the draft's original vault.
+    v.move_items(std::slice::from_ref(&installed), &first, false).unwrap();
+    v.entry_mut(&installed).unwrap().item.updated_at = saved.created_at;
+    assert!(v.add(&params, Some(&creation)).is_err());
+    assert_eq!(v.get(&first, &installed).unwrap().vault_id, first);
+}
+
+#[test]
+fn retrying_add_cannot_replace_an_edit_in_the_same_clock_tick() {
+    let dir = crate::test_dir::TestDir::new("add-tick");
+    let file = dir.join("passwords.vault");
+    let key = verified_key();
+    let mut v = Vault::verified(file.clone(), &key, None).unwrap();
+    let vault = v.vaults()[0].id.clone();
+    let login = ItemCreateParams::new(onepassword::ItemCategory::Login, &vault, "Tickets");
+    let creation = Creation::new(&vault);
+    let mut installed = v.add(&login, Some(&creation)).unwrap();
+    installed.notes = "later edit".into();
+    v.put(&installed).unwrap();
+    // Reproduce a clock that returned the same instant for both writes.
+    v.entry_mut(&installed.id).unwrap().item.updated_at = installed.created_at;
+    v.save().unwrap();
+    assert!(v.add(&login, Some(&creation)).is_err(), "Add overwrote an edit made in the same clock tick");
+    drop(v);
+    let reopened = Vault::verified(file, &key, None).unwrap();
+    assert_eq!(reopened.get(&vault, &installed.id).unwrap().notes, "later edit");
+}
+
+#[test]
+fn retrying_add_after_an_upload_loses_its_directory_sync_keeps_one_login() {
+    let dir = crate::test_dir::TestDir::new("add-upload");
+    let file = dir.join("passwords.vault");
+    let key = verified_key();
+    let mut v = Vault::verified(file.clone(), &key, None).unwrap();
+    let mut vault = v.vaults().remove(0);
+    vault.id = "work".into();
+    v.apply(vec![Change::Vaults { account: "sam".into(), vaults: vec![vault.clone()], home: true }]).unwrap();
+    let login = ItemCreateParams::new(onepassword::ItemCategory::Login, &vault.id, "Maps");
+    let creation = Creation::new(&vault.id);
+    let mut item = v.add(&login, Some(&creation)).unwrap();
+    let local_id = std::mem::replace(&mut item.id, "uploaded".into());
+    let changes = vec![Change::Pushed { local_id, rev: v.data.entries[0].rev, item: Box::new(item), state: ItemState::Active }];
+    v.prepare_send().unwrap().unwrap().write(&changes).unwrap();
+
+    // The file now has the uploaded ID. The window saw neither the
+    // first Add reply nor confirmation of the upload.
+    STOP.set(Some(("Published", false)));
+    assert!(v.apply(changes).is_err());
+    assert!(v.unwritten() && v.recover(false).unwrap());
+    assert_eq!(v.items(&vault.id)[0].id, "uploaded");
+    assert!(v.add(&login, Some(&creation)).is_err(), "Add restored the old ID beside the uploaded login");
+    drop(v);
+    let v = Vault::verified(file, &key, None).unwrap();
+    assert_eq!(v.items(&vault.id).len(), 1);
+}
+
+#[test]
+fn retrying_add_after_publication_preserves_the_login_and_any_later_edit() {
+    let dir = crate::test_dir::TestDir::new("add-sync");
+    let file = dir.join("passwords.vault");
+    let key = verified_key();
+    let mut v = Vault::verified(file.clone(), &key, None).unwrap();
+    let vault = v.vaults()[0].id.clone();
+    let mut login = ItemCreateParams::new(onepassword::ItemCategory::Login, &vault, "Travel");
+    let creation = Creation::new(&vault);
+
+    // Interrupt the save after rename, at the directory sync.
+    STOP.set(Some(("Published", false)));
+    assert!(v.add(&login, Some(&creation)).is_err());
+    assert!(v.unwritten() && v.recover(false).unwrap());
+    let first = v.items(&vault).pop().unwrap();
+    login.notes = Some("retry".into());
+    let mut saved = v.add(&login, Some(&creation)).unwrap();
+    assert_eq!(saved.id, first.id);
+    assert_eq!(saved.notes, "retry");
+
+    saved.notes = "later edit".into();
+    v.put(&saved).unwrap();
+    assert!(v.add(&login, Some(&creation)).is_err());
+    drop(v);
+    let reopened = Vault::verified(file, &key, None).unwrap();
+    assert_eq!(reopened.items(&vault).len(), 1);
+    assert_eq!(reopened.get(&vault, &first.id).unwrap().notes, "later edit");
+}
+
 fn interruptions(dir: &Path, state: &Mutex<State>, _: &Connection) {
     let blob = verified_key();
     let before = ["Decoded", "Marked", "Attachment", "FilesReady", "Written", "Verified"];

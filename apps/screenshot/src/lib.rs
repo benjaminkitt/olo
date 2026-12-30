@@ -58,7 +58,8 @@ use olo_kit::{
     metrics as m, point, px,
     save_folder::{self, FolderMenu, Picked},
     size, style, theme,
-    widgets::{Button, CheckBox, MenuField, StringView, TextControl, TextField, TextFieldEvent, button_width, open_alert, separator, text_field},
+    widgets::{Button, CheckBox, MenuField, StringView, TextControl, TextField, TextFieldEvent, button_width, divider_for, open_alert, separator, text_field},
+    words::tr,
 };
 use serde::{Deserialize, Serialize};
 
@@ -68,6 +69,8 @@ const APP_ID: &str = "olo.screenshot";
 const WIDTH: f32 = 580.0;
 /// The preview's share of the window, beside the form.
 const PREVIEW_W: f32 = 240.0;
+/// The caption can move up by the leading above its text.
+const CAPTION_ROOM: f32 = (m::LABEL_ROW - style::PLAIN_SIZE) / 2.0;
 /// The preview's height over the form, in a window too narrow for the
 /// two side by side: as wide as the window at the picture's shape, so
 /// tall at least and at most.
@@ -75,8 +78,6 @@ const PREVIEW_OVER_LEAST: f32 = 120.0;
 /// A screen's shape, before a picture's taken (16 by 10).
 const DEFAULT_ASPECT: f32 = 1.6;
 const PREVIEW_OVER_MOST: f32 = 260.0;
-/// Labels' column in the form.
-const DIVIDER: f32 = 66.0;
 /// The least room the form takes beside the preview (its fields a
 /// popup's longest choice wide): narrower, the preview goes over it.
 const FORM_LEAST: f32 = 214.0;
@@ -94,8 +95,10 @@ enum Msg {
     /// Saved: where, and the file written (its notification's receipt).
     Saved(Result<(PathBuf, olo_protocol::notifications::FileId), String>),
     Copied(Result<Vec<u8>, String>),
-    /// The first free name in a folder.
-    Named(PathBuf, String),
+    /// The chosen folder went away or came back.
+    FolderChanged,
+    /// The choice checked, the folder in use and its first free name.
+    Named(Option<PathBuf>, PathBuf, String),
     /// A recording asked for from the window started (it goes on by
     /// itself: we're done), or why not.
     Recording(Result<(), String>),
@@ -221,7 +224,7 @@ impl RecordOptions {
                     .item("Record Active Window", "window")
                     .item("Record Region…", "region")
                     .separator()
-                    .item("Record the Computer's Sound", "sound-computer")
+                    .item("Record the Computer’s Sound", "sound-computer")
                     .checked(computer)
                     .enabled(!r.gif)
                     .item("Record the Microphone", "sound-microphone")
@@ -271,6 +274,10 @@ impl RecordOptions {
 
 struct Screenshot {
     settings: Settings,
+    /// Save always uses the folder shown in the menu. A worker checks
+    /// whether the chosen folder is there and finds free names.
+    folder: PathBuf,
+    check_folder: std::sync::mpsc::Sender<Settings>,
     shot: Option<Shot>,
     /// Counts the pictures taken, so a late preview of an old one is
     /// dropped.
@@ -404,8 +411,14 @@ fn button_widths() -> [f32; 4] {
 /// apart: room for Save's ring. (Laid out for `WIDTH` whatever its
 /// width, a third of the smallest screen had Save and the form's fields
 /// past the window's edge: QA, 2026-11-28.)
-fn layout(width: f32, aspect: f32, widths: [f32; 4]) -> Layout {
-    let over_h = ((width - 2.0 * m::WINDOW_INSET) / aspect.max(0.1)).clamp(PREVIEW_OVER_LEAST, PREVIEW_OVER_MOST).round();
+fn layout(width: f32, aspect: f32, widths: [f32; 4], scale: f32) -> Layout {
+    // The aspect belongs to the image inside the two lines of the
+    // bevel. Allow a whole pixel for its last row before fitting the
+    // form below it.
+    let border = 4.0 * style::line_pixels(scale);
+    let inner_w = ((width - 2.0 * m::WINDOW_INSET) * scale).round() - border;
+    let outer_h = (inner_w / aspect.max(0.1)).ceil() + border;
+    let over_h = (outer_h / scale).ceil().clamp(PREVIEW_OVER_LEAST, PREVIEW_OVER_MOST);
     layout_over(width, over_h, widths)
 }
 
@@ -448,8 +461,8 @@ fn layout_over(width: f32, over_h: f32, widths: [f32; 4]) -> Layout {
 /// then, its preview at its least. (Laid out narrower whenever the wider
 /// was taller, a height the narrower then fitted showed no bar and 14
 /// points empty at its right: Neon's review, 2026-11-28.)
-fn layout_held(width: f32, height: f32, aspect: f32, widths: [f32; 4]) -> Layout {
-    let l = layout(width, aspect, widths);
+fn layout_held(width: f32, height: f32, aspect: f32, widths: [f32; 4], scale: f32) -> Layout {
+    let l = layout(width, aspect, widths, scale);
     if l.height <= height + 0.5 {
         return l;
     }
@@ -538,8 +551,64 @@ fn form_rows(top: f32) -> [(f32, f32); 8] {
 }
 
 impl Screenshot {
+    fn folder_worker(cx: &Cx<Self>) -> std::sync::mpsc::Sender<Settings> {
+        let to = cx.messenger();
+        let (check, requests) = std::sync::mpsc::channel::<Settings>();
+        std::thread::spawn(move || {
+            let mut watching = None;
+            let mut _watch = None;
+            while let Ok(mut settings) = requests.recv() {
+                while let Ok(new) = requests.try_recv() {
+                    settings = new;
+                }
+                if settings.folder != watching {
+                    watching = settings.folder.clone();
+                    _watch = watching.as_ref().and_then(|path| {
+                        let changed = to.clone();
+                        // Moving an ancestor leaves the chosen directory
+                        // and its own watch intact. Follow each component
+                        // so the kit can recheck the path after a move.
+                        let dirs = path.ancestors().take_while(|p| p.parent().is_some()).map(Path::to_owned);
+                        let chosen = path.clone();
+                        olo_kit::watch::watch_dir_entries(dirs, &[], move |paths| {
+                            if paths.contains(&chosen) {
+                                changed.send(Msg::FolderChanged);
+                            }
+                        })
+                    });
+                }
+                let folder = settings.folder();
+                let name = capture::next_name(&folder);
+                if !to.send(Msg::Named(settings.folder, folder, name)) {
+                    break;
+                }
+            }
+        });
+        check
+    }
+
+    fn recording_settings(cx: &Cx<Self>) -> std::sync::mpsc::Sender<olo_protocol::ScreenRecordingSettings> {
+        // What Record…'s ticks show, read off the window's looper.
+        let to = cx.messenger();
+        let (save_recording, updates) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let options = olo_kit::settings::current().map(|s| s.screen_recording).unwrap_or_default();
+            to.send(Msg::Recordings(options, Encoders::read()));
+            while let Ok(mut options) = updates.recv() {
+                while let Ok(new) = updates.try_recv() {
+                    options = new;
+                }
+                if let Ok(mut c) = olo_protocol::Client::connect() {
+                    let _ = c.request(&olo_protocol::Request::SetRecordingOptions { options });
+                }
+            }
+        });
+        save_recording
+    }
+
     /// The window, showing the first picture taken (or saying why not).
-    fn new(settings: Settings, first: Result<Shot, String>, name: Option<String>, usual: save_folder::Usual, cx: &mut Cx<Self>) -> Self {
+    fn new(first: First, save_recording: std::sync::mpsc::Sender<olo_protocol::ScreenRecordingSettings>, cx: &mut Cx<Self>) -> Self {
+        let First { settings, folder, shot, name, usual } = first;
         let name = text_field(cx, |f| f.name("Name").with_text(name.unwrap_or_default()));
         let delay = text_field(cx, |f| f.name("Delay").with_text(settings.delay.to_string()));
         cx.subscribe(&name, |s: &mut Screenshot, e: &TextFieldEvent, cx| match e {
@@ -562,25 +631,12 @@ impl Screenshot {
                 }
             }
         });
-        // What Record…'s ticks show, read off the window's looper.
-        let to = cx.messenger();
-        let (save_recording, updates) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            let options = olo_kit::settings::current().map(|s| s.screen_recording).unwrap_or_default();
-            to.send(Msg::Recordings(options, Encoders::read()));
-            while let Ok(mut options) = updates.recv() {
-                while let Ok(new) = updates.try_recv() {
-                    options = new;
-                }
-                if let Ok(mut c) = olo_protocol::Client::connect() {
-                    let _ = c.request(&olo_protocol::Request::SetRecordingOptions { options });
-                }
-            }
-        });
         // (Shown, or said, once the window is up.)
-        cx.send(Msg::Taken(first));
+        cx.send(Msg::Taken(shot));
         Screenshot {
             settings,
+            folder,
+            check_folder: Self::folder_worker(cx),
             shot: None,
             taken: 0,
             preview: None,
@@ -616,16 +672,8 @@ impl Screenshot {
         cx.invalidate();
     }
 
-    /// Find the next free name in the folder, off the window's looper.
-    fn propose_name(&self, cx: &mut Cx<Self>) {
-        let folder = self.settings.folder();
-        cx.work(
-            move || {
-                let name = capture::next_name(&folder);
-                (folder, name)
-            },
-            |(folder, name)| Msg::Named(folder, name),
-        );
+    fn propose_name(&self) {
+        let _ = self.check_folder.send(self.settings.clone());
     }
 
     fn record_command(&mut self, command: &str, cx: &mut Cx<Self>) {
@@ -675,7 +723,7 @@ impl Screenshot {
         let (encoder, codec) = (self.options.recordings.encoder.clone(), self.options.recordings.codec.clone());
         cx.work(
             move || {
-                let failed = |why: String| format!("Couldn't start recording.\n\n{why}");
+                let failed = |why: String| format!("{}\n\n{why}", tr("Couldn’t start the recorder."));
                 // (It may have begun since the menu was opened, from an agent
                 // or by the shortcut. The recorder would refuse too, but only
                 // to its standard error, with our window gone.)
@@ -722,10 +770,22 @@ impl Screenshot {
             return;
         }
         let Some(shot) = self.shot.clone() else { return };
-        let path = self.settings.folder().join(capture::file_name(&self.name_text(cx), self.settings.format));
+        let folder = self.folder.clone();
+        let name = self.name_text(cx);
+        let proposed = name == self.proposed;
         let format = self.settings.format;
         self.busy = Some(Busy::Saving);
-        cx.work(move || capture::save(&shot, &path, format), Msg::Saved);
+        cx.work(
+            move || {
+                if proposed {
+                    // Another save can take a proposed name before we get here.
+                    capture::save_new(&shot, &folder, format)
+                } else {
+                    capture::save(&shot, &folder.join(capture::file_name(&name, format)), format)
+                }
+            },
+            Msg::Saved,
+        );
         cx.invalidate();
     }
 
@@ -738,17 +798,13 @@ impl Screenshot {
 
     fn settings_changed(&mut self, cx: &mut Cx<Self>) {
         self.settings.store();
-        // Keep a proposed name current; a typed one stays.
-        if self.name_text(cx) == self.proposed {
-            self.propose_name(cx);
-        }
         cx.invalidate();
     }
 
     fn choose_folder(&mut self, cx: &mut Cx<Self>) {
         // (The panel answers on its own looper: it tells this window.)
         let to = cx.messenger();
-        file_panel::show("Choose a Folder", FilePanel::folder(self.settings.folder()), move |a| {
+        file_panel::show("Choose a Folder", FilePanel::folder(self.folder.clone()), move |a| {
             if let PanelResult::Chosen(dir) = a.result {
                 to.send(Msg::Folder(dir));
             }
@@ -777,12 +833,11 @@ impl Screenshot {
         let k = (iw / w).min(ih / h);
         let (mut pw, mut ph) = ((w * k).round().max(1.0), (h * k).round().max(1.0));
         let top = dev(f32::from(area.top())) + edge;
-        // Its caption a few points under the middle of a row of the form
-        // beside it: the picture a little smaller, so the caption is level
-        // with that row (`body` lines it up with one just below).
+        // Use the space above the caption first. Only shrink the picture
+        // if the caption needs more room to line up with a form row.
         let caption = (top + ph + edge) / scale + m::TIGHT + m::LABEL_ROW / 2.0;
         if l.beside
-            && let Some(r) = l.rows.iter().map(|(t, h)| t + h / 2.0).find(|r| (caption - m::LABEL_ROW / 2.0..caption).contains(r))
+            && let Some(r) = l.rows.iter().map(|(t, h)| t + h / 2.0).find(|r| (caption - m::LABEL_ROW / 2.0..caption - CAPTION_ROOM).contains(r))
         {
             ph = (ph - ((caption - r) * scale).ceil()).max(1.0);
             pw = (w * ph / h).round().max(1.0);
@@ -823,16 +878,13 @@ impl View for Screenshot {
         match msg {
             Msg::Taken(r) => {
                 self.busy = None;
+                self.propose_name();
                 match r {
                     Ok(shot) => {
                         self.shot = Some(shot);
                         self.taken += 1;
-                        let name = self.name_text(cx);
-                        if name.is_empty() || name == self.proposed {
-                            self.propose_name(cx);
-                        }
                     }
-                    Err(e) => self.show_error(format!("Couldn't take a screenshot.\n\n{e}"), cx),
+                    Err(e) => self.show_error(format!("{}\n\n{e}", tr("Couldn’t take a screenshot.")), cx),
                 }
             }
             Msg::Preview(taken, size, image) => {
@@ -843,9 +895,14 @@ impl View for Screenshot {
                     self.preview = Some((taken, size, image));
                 }
             }
-            Msg::Named(folder, name) => {
+            Msg::FolderChanged => self.propose_name(),
+            Msg::Named(choice, folder, name) => {
+                if choice != self.settings.folder {
+                    return;
+                }
+                self.folder = folder;
                 let typed = self.name_text(cx);
-                if folder == self.settings.folder() && (typed.is_empty() || typed == self.proposed) {
+                if typed.is_empty() || typed == self.proposed {
                     let shown = name.clone();
                     self.name.update(cx, |f, cx| f.set_text(shown, cx));
                     self.proposed = name;
@@ -881,7 +938,7 @@ impl View for Screenshot {
                             olo_kit::quit();
                         });
                     }
-                    Err(e) => self.show_error(format!("Couldn't save the screenshot.\n\n{e}"), cx),
+                    Err(e) => self.show_error(format!("{}\n\n{e}", tr("Couldn’t save the screenshot.")), cx),
                 }
             }
             Msg::Copied(r) => {
@@ -891,7 +948,7 @@ impl View for Screenshot {
                         clipboard::write(ClipboardItem::from_entries(vec![ClipboardEntry::Image(Image::from_bytes(ImageFormat::Png, png))]));
                         self.note = "Copied to the clipboard".into();
                     }
-                    Err(e) => self.show_error(format!("Couldn't copy the screenshot.\n\n{e}"), cx),
+                    Err(e) => self.show_error(format!("{}\n\n{e}", tr("Couldn’t copy the screenshot.")), cx),
                 }
             }
             Msg::Recording(Ok(())) => {
@@ -907,8 +964,10 @@ impl View for Screenshot {
                 self.options.encoders = encoders;
             }
             Msg::Folder(dir) => {
+                self.folder = dir.clone();
                 self.settings.folder = Some(dir);
                 self.settings_changed(cx);
+                self.propose_name();
             }
             Msg::RecordMenu(at) => {
                 let chosen = cx.msg_with(|command: &str| Msg::Record(command.to_owned()));
@@ -942,7 +1001,7 @@ impl View for Screenshot {
         let (vw, vh) = (f32::from(vs.width), f32::from(vs.height));
         let held = cx.held_state().held();
         let (aspect, widths) = (self.aspect(), button_widths());
-        let l = if held { layout_held(vw, vh, aspect, widths) } else { layout(unheld_width(vw), aspect, widths) };
+        let l = if held { layout_held(vw, vh, aspect, widths, scale) } else { layout(unheld_width(vw), aspect, widths, scale) };
         let extra = vh - l.height;
         let l = if held { l.pinned(extra) } else { l };
         self.want_preview(scale, &l, cx);
@@ -952,24 +1011,23 @@ impl View for Screenshot {
         // The preview, framed at the picture's shape, its size under it.
         let (frame, _) = self.frame(scale, &l);
         let preview = self.shown_preview();
-        let caption = match (self.busy, &self.shot) {
-            (Some(Busy::Taking), _) => "Taking a screenshot…".to_owned(),
-            (Some(Busy::Saving), _) => "Saving…".to_owned(),
-            (Some(Busy::Copying), _) => "Copying…".to_owned(),
-            (None, _) if !self.note.is_empty() => self.note.clone(),
-            (None, Some(s)) => format!("{} × {} pixels", s.image.width(), s.image.height()),
-            (None, None) => String::new(),
+        let missing = self.settings.folder.as_ref().filter(|d| **d != self.folder && self.busy.is_none());
+        let caption = match (self.busy, missing, &self.shot) {
+            (Some(Busy::Taking), _, _) => tr("Taking a screenshot…").to_owned(),
+            (Some(Busy::Saving), _, _) => tr("Saving…").to_owned(),
+            (Some(Busy::Copying), _, _) => tr("Copying…").to_owned(),
+            (None, Some(dir), _) => olo_kit::tr!("The folder “{}” can’t be found.", self.usual.name(dir)),
+            (None, None, _) if !self.note.is_empty() => self.note.clone(),
+            (None, None, Some(s)) => olo_kit::tr!("{} × {} pixels", s.image.width(), s.image.height()),
+            (None, None, None) => String::new(),
         };
-        // Almost level with a row of the form, it's lined up with it (a
-        // little further from the picture); else it's on a grid of its
-        // own, level with the form only at some shapes.
+        // Line the caption up with a nearby row of the form.
         let caption_y = f32::from(frame.bottom()) + m::TIGHT + m::LABEL_ROW / 2.0;
-        let caption_y = rows.iter().map(|(top, h)| top + h / 2.0).find(|r| l.beside && (0.0..=m::LABEL_ROW / 2.0).contains(&(r - caption_y))).unwrap_or(caption_y);
+        let caption_y = rows.iter().map(|(top, h)| top + h / 2.0).find(|r| l.beside && (-CAPTION_ROOM..=m::LABEL_ROW / 2.0).contains(&(r - caption_y))).unwrap_or(caption_y);
         let area = l.area;
         let look = style::key((
             self.taken,
             self.preview.as_ref().map(|(of, size, _)| (*of, *size)),
-            &caption,
             f32::from(frame.origin.x).to_bits(),
             f32::from(frame.size.width).to_bits(),
             f32::from(frame.size.height).to_bits(),
@@ -981,14 +1039,16 @@ impl View for Screenshot {
                 let _ = g.paint_image(inner, Corners::default(), image.clone(), 0, false);
             }
             style::sunken(g, frame, &p, false);
-            let font = style::ui_font(FontWeight::NORMAL);
-            style::label(g, area.center().x, px(caption_y), style::Align::Center, caption.clone(), style::PLAIN_SIZE, font, style::disabled_text(&p));
         })
         .paint_key(look)
         .absolute()
         .left(px(0.0))
         .top(px(0.0))
         .size_full();
+        let p = theme::palette();
+        let ink = if missing.is_some() { style::warning_text(&p) } else { style::secondary_text(&p) };
+        let caption =
+            at(f32::from(area.left()), caption_y - m::LABEL_ROW / 2.0, f32::from(area.size.width)).child(StringView::new(caption).cut_words(true).centred(true).height(m::LABEL_ROW).color(ink));
 
         // The form.
         let check = |label: &'static str, on: bool, enabled: bool, set: fn(&mut Settings, bool)| {
@@ -1001,9 +1061,9 @@ impl View for Screenshot {
         let fi = Format::ALL.iter().position(|f| *f == self.settings.format).unwrap_or(0);
         // The chosen folder first if it isn't a usual one, then Choose a
         // Folder….
-        let current = self.settings.folder();
-        let folders = FolderMenu::new(Some(&current), &current, &self.usual, save_folder::PICTURE_FOLDERS);
+        let folders = FolderMenu::new(Some(&self.folder), &self.folder, &self.usual, save_folder::PICTURE_FOLDERS);
         let (fx, fw) = (l.form_x, l.form_w);
+        let divider = divider_for(&["Delay:", "Name:", "Format:", "Save in:"]);
         let form = div()
             .child(at(fx, rows[0].0, fw).child(check("Capture active window", self.settings.window, true, |s, v| s.window = v)))
             .child(at(fx, rows[1].0, fw).child(check("Include window border", self.settings.border, self.settings.window, |s, v| s.border = v)))
@@ -1013,21 +1073,18 @@ impl View for Screenshot {
                     .flex()
                     .items_center()
                     .gap(px(m::LABEL_GAP))
-                    .child(TextControl::new(cx, &self.delay).label("Delay:").divider(DIVIDER).width(DIVIDER + 44.0))
+                    .child(TextControl::new(cx, &self.delay).label("Delay:").divider(divider).width(divider + 44.0))
                     .child(StringView::new("seconds")),
             )
             .child(at(fx, rows[4].0, fw).child(separator()))
-            .child(at(fx, rows[5].0, fw).child(TextControl::new(cx, &self.name).label("Name:").divider(DIVIDER).width(fw)))
-            .child(at(fx, rows[6].0, fw).child(MenuField::new("format", labels, fi).label("Save as:").divider(DIVIDER).width(fw).on_change(cx.listener(|s: &mut Screenshot, i: &usize, cx| {
+            .child(at(fx, rows[5].0, fw).child(TextControl::new(cx, &self.name).label("Name:").divider(divider).width(fw)))
+            .child(at(fx, rows[6].0, fw).child(MenuField::new("format", labels, fi).label("Format:").divider(divider).width(fw).on_change(cx.listener(|s: &mut Screenshot, i: &usize, cx| {
                 s.settings.format = Format::ALL[*i];
                 s.settings_changed(cx);
             }))))
-            .child(at(fx, rows[7].0, fw).child(folders.field("folder").label("Save in:").divider(DIVIDER).width(fw).on_change(cx.listener(move |s: &mut Screenshot, i: &usize, cx| {
+            .child(at(fx, rows[7].0, fw).child(folders.field("folder").label("Save in:").divider(divider).width(fw).on_change(cx.listener(move |s: &mut Screenshot, i: &usize, cx| {
                 match folders.picked(*i) {
-                    Picked::Folder(f) => {
-                        s.settings.folder = Some(f);
-                        s.settings_changed(cx);
-                    }
+                    Picked::Folder(f) => cx.send(Msg::Folder(f)),
                     Picked::Choose => s.choose_folder(cx),
                 }
             }))));
@@ -1050,14 +1107,23 @@ impl View for Screenshot {
             // (Return saves: Save is the default button.)
             .child(at(save.0, save.1, save.2).child(Button::new("Save").default(true).min_width(save.2).enabled(can_save).on_click(cx.listener(|s: &mut Screenshot, _: &ClickEvent, cx| s.save(cx)))));
 
-        div().w_full().h(px(l.height)).relative().child(picture).child(form).child(buttons)
+        div().w_full().h(px(l.height)).relative().child(picture).child(caption).child(form).child(buttons)
     }
 }
 
-/// What the app's looper is told: the first picture (the window opens
-/// with it), and launches.
-enum AppMsg {
-    First(Result<Shot, String>, Option<String>, save_folder::Usual),
+/// The capture worker reads the window's settings and folders too.
+struct First {
+    settings: Settings,
+    folder: PathBuf,
+    shot: Result<Shot, String>,
+    name: Option<String>,
+    usual: save_folder::Usual,
+}
+
+impl First {
+    fn new(settings: Settings, shot: Result<Shot, String>, name: Option<String>) -> Self {
+        Self { folder: settings.folder(), settings, shot, name, usual: save_folder::Usual::read() }
+    }
 }
 
 /// ⌘⇧3 and friends: one picture, saved, no window.
@@ -1078,9 +1144,9 @@ fn silent(window: bool, window_id: Option<olo_protocol::WindowId>, to: Option<(&
     });
     match result {
         Ok((path, _)) if to.is_some() => written(&path),
-        Ok((path, id)) => saved(&path, id),
+        Ok((path, id)) => saved(&path, id, None),
         Err(e) => {
-            eprintln!("olo-screenshot: {e}");
+            recording::warn(e);
             std::process::ExitCode::FAILURE
         }
     }
@@ -1101,7 +1167,7 @@ fn destination(args: &[String]) -> Result<Option<(PathBuf, Format)>, String> {
 
 /// Written where `--to` said: print the path, and do nothing more.
 fn written(path: &Path) -> std::process::ExitCode {
-    println!("{}", path.display());
+    recording::tell_out(path.display());
     std::process::ExitCode::SUCCESS
 }
 
@@ -1115,13 +1181,13 @@ fn written(path: &Path) -> std::process::ExitCode {
 /// back here while this holds it (saved.rs), and sent before this ends.
 /// What it says is made first (the file `id` kept as Screenshot's, read
 /// for its size): the clipboard, ready, only sends it.
-fn saved(path: &Path, id: olo_protocol::notifications::FileId) -> std::process::ExitCode {
+fn saved(path: &Path, id: olo_protocol::notifications::FileId, output: Option<String>) -> std::process::ExitCode {
     let said = path.display().to_string();
-    println!("{said}");
+    recording::tell_out(said);
     if std::env::args_os().any(|a| a == "--for-app") {
         return std::process::ExitCode::SUCCESS;
     }
-    let mut prepared = saved::prepare(path, saved::Identity::Written(id), saved::Kind::Picture, None);
+    let mut prepared = saved::prepare(path, saved::Identity::Written(id), saved::Kind::Picture, None).map(|p| p.on_output(output));
     let mut notes = None;
     let mut tell = || {
         if let Some(p) = prepared.take() {
@@ -1129,7 +1195,7 @@ fn saved(path: &Path, id: olo_protocol::notifications::FileId) -> std::process::
         }
     };
     if let Err(e) = held_clipboard::hold_then(saved::just_saved(path, id), &mut tell) {
-        eprintln!("olo-screenshot: couldn't copy the screenshot: {e}");
+        recording::warn(format_args!("couldn't copy the screenshot: {e}"));
     }
     // (No clipboard to hold: told all the same.)
     tell();
@@ -1159,7 +1225,7 @@ pub fn run() -> std::process::ExitCode {
     let args = match std::env::args_os().skip(1).map(std::ffi::OsString::into_string).collect::<Result<Vec<String>, _>>() {
         Ok(args) => args,
         Err(word) => {
-            eprintln!("olo-screenshot: {word:?} isn't UTF-8, and only UTF-8 can be read here: nothing was done");
+            recording::warn(format_args!("{word:?} isn't UTF-8, and only UTF-8 can be read here: nothing was done"));
             return std::process::ExitCode::from(2);
         }
     };
@@ -1176,7 +1242,7 @@ pub fn run() -> std::process::ExitCode {
     let command = match args::command(&args) {
         Ok(command) => command,
         Err(e) => {
-            eprintln!("olo-screenshot: {e}");
+            recording::warn(e);
             return std::process::ExitCode::from(2);
         }
     };
@@ -1199,7 +1265,7 @@ pub fn run() -> std::process::ExitCode {
         Some("--trim") => std::process::exit(recording::trim(&args)),
         Some("--controls") => return controls::run(&args),
         Some("--saved") => {
-            eprintln!("olo-screenshot: --saved comes first, with what to do, the file's path and its receipt");
+            recording::warn("--saved comes first, with what to do, the file's path and its receipt");
             return std::process::ExitCode::from(2);
         }
         Some("--after") => return after(&args),
@@ -1211,12 +1277,12 @@ pub fn run() -> std::process::ExitCode {
         Some("--pick-color") => {
             return match region::pick_color() {
                 Ok(Some([r, g, b])) => {
-                    println!("{r} {g} {b}");
+                    recording::tell_out(format_args!("{r} {g} {b}"));
                     std::process::ExitCode::SUCCESS
                 }
                 Ok(None) => std::process::ExitCode::SUCCESS,
                 Err(e) => {
-                    eprintln!("olo-screenshot: {e}");
+                    recording::warn(e);
                     std::process::ExitCode::FAILURE
                 }
             };
@@ -1226,7 +1292,7 @@ pub fn run() -> std::process::ExitCode {
     let to = match destination(&args) {
         Ok(to) => to,
         Err(e) => {
-            eprintln!("olo-screenshot: {e}");
+            recording::warn(e);
             return std::process::ExitCode::FAILURE;
         }
     };
@@ -1234,10 +1300,10 @@ pub fn run() -> std::process::ExitCode {
     if command == Some("--region") {
         return match region::run(to) {
             Ok(Some((path, _, _))) if to.is_some() => written(&path),
-            Ok(Some((path, id, _))) => saved(&path, id),
+            Ok(Some((path, id, output))) => saved(&path, id, output),
             Ok(None) => std::process::ExitCode::SUCCESS,
             Err(e) => {
-                eprintln!("olo-screenshot: {e}");
+                recording::warn(e);
                 std::process::ExitCode::FAILURE
             }
         };
@@ -1249,7 +1315,7 @@ pub fn run() -> std::process::ExitCode {
         return silent(args::has(&args, "--window"), id, to);
     }
     if to.is_some() {
-        eprintln!("olo-screenshot: --to goes with --silent or --region");
+        recording::warn("--to goes with --silent or --region");
         return std::process::ExitCode::FAILURE;
     }
     if instance::forward(APP_ID, &args) {
@@ -1267,28 +1333,28 @@ pub fn run() -> std::process::ExitCode {
         olo_kit::background_app();
         let restored = olo_kit::restored_state().and_then(|s| serde_json::from_str::<Saved>(&s).ok());
         std::thread::spawn(move || {
+            let settings = Settings::load();
             let (shot, name) = match restored {
                 // The picture shown before an in-place reload.
                 Some(Saved { png: Some(png), name }) if png.is_file() => {
                     let r = image::open(&png).map_err(|e| e.to_string()).map(|img| Shot { png, image: Arc::new(img.into_rgba8()) });
                     (r, Some(name))
                 }
-                _ => (capture::take(&Settings::load(), false), None),
+                _ => (capture::take(&settings, false), None),
             };
             // (The usual folders, for its Save In menu, read here: the
             // window's looper never looks at the disk for them.)
-            proxy.send(AppMsg::First(shot, name, save_folder::Usual::read()));
+            proxy.send(First::new(settings, shot, name));
         });
         let mut window: Option<WindowHandle<Screenshot>> = None;
         olo_kit::message_handler(app, move |message, _| {
             // Launched again: the window comes forward.
             if message.is::<Launch>() {
                 olo_kit::raise(window.as_ref());
-            } else if let Ok(first) = message.downcast::<AppMsg>() {
-                let AppMsg::First(shot, name, usual) = *first;
-                let mut options = WindowOptions::new("Screenshot", WIDTH, layout(WIDTH, DEFAULT_ASPECT, button_widths()).height).fits_content();
+            } else if let Ok(first) = message.downcast::<First>() {
+                let mut options = WindowOptions::new("Screenshot", WIDTH, layout(WIDTH, DEFAULT_ASPECT, button_widths(), 1.0).height).fits_content();
                 options.fixed = true;
-                window = Some(olo_kit::open_window(options, move |cx| Screenshot::new(Settings::load(), shot, name, usual, cx)));
+                window = Some(olo_kit::open_window(options, move |cx| Screenshot::new(*first, Screenshot::recording_settings(cx), cx)));
             }
         });
     });
@@ -1311,6 +1377,111 @@ fn sound_parts(sound: &str) -> (bool, bool) {
 mod tests {
     use super::*;
 
+    fn private_window(language: &str) -> bool {
+        let mut scratch = None;
+        olo_kit::lint::own_program_with(std::thread::current().name().unwrap(), |child| {
+            let home = scratch.insert(crate::test_dir::new("screenshot-folder.")).path();
+            child.env_clear().env("HOME", home).env("TMPDIR", home).env("XDG_RUNTIME_DIR", home).env("OLO_LANGUAGE", language).env("OLO_DATA", concat!(env!("CARGO_MANIFEST_DIR"), "/../../data"));
+        })
+        .is_none()
+    }
+
+    #[test]
+    fn the_preview_aligns_with_the_buttons_when_its_caption_meets_a_form_row() {
+        use olo_kit::lint::{Lint, drawn, until_drawn};
+        if !private_window("en") {
+            return;
+        }
+        let _lint = Lint::new();
+        let mut missed = Vec::new();
+        let mut windows = Vec::new();
+        for width in [WIDTH, 349.0] {
+            // The 2208 × 1600 display's aspect puts the caption just
+            // below Format. The picture itself can fill the column.
+            let shot = Shot { png: capture::home().join("synthetic.png"), image: Arc::new(image::RgbaImage::new(690, 500)) };
+            let first = First::new(Settings::default(), Ok(shot), None);
+            let mut options = WindowOptions::new("Screenshot", width, 400.0);
+            options.fixed = true;
+            let window = olo_kit::open_window(options, move |cx| Screenshot::new(first, std::sync::mpsc::channel().0, cx));
+            for scale in [2., 1.75, 1.5, 1.25, 1.] {
+                drawn(&window, move |cx| cx.set_headless_scale(scale));
+                until_drawn(&window, "the preview at the new scale", move |view, cx| cx.scale_factor() == scale && view.preview.is_some());
+                let (actual, expected) = drawn(&window, move |cx| {
+                    let pixel = |x: f32| (x * scale).round() as i32;
+                    // Only the preview's bevel starts at the inset. A
+                    // window scrollbar begins at the top of the frame.
+                    let sides =
+                        olo_kit::review::drawn_fills(cx).into_iter().map(|f| f.rect).filter(|r| (m::WINDOW_INSET..m::WINDOW_INSET + 4.).contains(&r.min.y) && r.height() > 100. && r.width() <= 1.1);
+                    let edges = sides.fold((i32::MAX, 0), |(left, right), r| (left.min(pixel(r.min.x)), right.max(pixel(r.max.x))));
+                    let right = if width == WIDTH { m::WINDOW_INSET + PREVIEW_W } else { f32::from(cx.viewport_size().width) - m::WINDOW_INSET };
+                    (edges, (pixel(m::WINDOW_INSET), pixel(right)))
+                });
+                if actual != expected {
+                    missed.push((width, scale, actual, expected));
+                }
+            }
+            // Closing a Screenshot window quits its program.
+            windows.push(window);
+        }
+        for window in windows {
+            window.close();
+        }
+        assert!(missed.is_empty(), "(width, scale, painted edges, column edges) {missed:?}");
+    }
+
+    #[test]
+    fn the_image_format_has_its_own_label_in_japanese() {
+        if !private_window("ja") {
+            return;
+        }
+        let _lint = olo_kit::lint::Lint::new();
+        let settings = Settings { format: Format::Jpeg, ..Settings::default() };
+        let shot = Shot { png: capture::home().join("synthetic.png"), image: Arc::new(image::RgbaImage::new(64, 48)) };
+        let first = First::new(settings, Ok(shot), Some("Sunrise".into()));
+        let window = olo_kit::open_window(WindowOptions::new("Screenshot", WIDTH, 400.0), move |cx| Screenshot::new(first, std::sync::mpsc::channel().0, cx));
+        let fields = olo_kit::lint::drawn(&window, |cx| olo_kit::agent::tree(cx).nodes.into_iter().filter(|n| n.role == "ComboBox").map(|n| (n.name, n.value)).collect::<Vec<_>>());
+        window.close();
+        assert!(fields.iter().any(|(name, _)| name.as_deref() == Some("保存先")), "{fields:?}");
+        assert!(fields.iter().any(|(name, value)| name.as_deref() == Some("形式") && value.as_deref() == Some("JPEG画像")), "{fields:?}");
+    }
+
+    #[test]
+    fn save_folder_follows_the_choice_when_it_disappears_and_returns() {
+        use olo_kit::lint::{Lint, until_drawn};
+        if !private_window("en") {
+            return;
+        }
+        let _lint = Lint::new();
+        let home = capture::home();
+        let disk = home.join("disk");
+        let folder = disk.join("Pictures/Shots");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("screenshot1.png"), b"taken").unwrap();
+        let settings = Settings { folder: Some(folder.clone()), ..Settings::default() };
+        let shot = Shot { png: home.join("synthetic.png"), image: Arc::new(image::RgbaImage::new(64, 48)) };
+        let first = First::new(settings, Ok(shot), None);
+        let window = olo_kit::open_window(WindowOptions::new("Screenshot", WIDTH, 400.0), move |cx| Screenshot::new(first, std::sync::mpsc::channel().0, cx));
+        let shown = |name: &'static str, folder: &'static str| {
+            until_drawn(&window, folder, move |v, cx| {
+                let tree = olo_kit::agent::tree(cx);
+                let warning = tree.nodes.iter().any(|n| n.name.as_deref() == Some("The folder “Shots” can’t be found."));
+                v.name_text(cx) == name && warning == (folder == "Home") && tree.nodes.iter().any(|n| n.role == "ComboBox" && n.value.as_deref() == Some(folder))
+            });
+        };
+        shown("screenshot2", "Shots");
+        let away = home.join("away");
+        std::fs::rename(&disk, &away).unwrap();
+        shown("screenshot1", "Home");
+        std::fs::rename(away, &disk).unwrap();
+        shown("screenshot2", "Shots");
+        std::fs::remove_dir_all(&disk).unwrap();
+        shown("screenshot1", "Home");
+        window.update(|v, cx| v.name.update(cx, |f, cx| f.set_text("Sunrise".to_owned(), cx)));
+        std::fs::create_dir_all(folder).unwrap();
+        shown("Sunrise", "Shots");
+        window.close();
+    }
+
     /// Held by tiling: its whole width where its preview can give way
     /// (349 × 565, a 16:10 picture: no bar and no 14 points empty);
     /// beside the bar only where even its least preview is too tall.
@@ -1318,13 +1489,13 @@ mod tests {
     /// without the bar's width.
     #[test]
     fn held_or_scrolled_its_width_is_what_shows() {
-        let l = layout_held(349.0, 565.0, 1.6, ENGLISH);
+        let l = layout_held(349.0, 565.0, 1.6, ENGLISH, 1.0);
         assert_eq!(l.width, 349.0, "no phantom gutter");
         assert!(l.height <= 565.5, "it fits: no scroll bar");
         assert!(f32::from(l.area.size.height) >= PREVIEW_OVER_LEAST);
-        let tall = layout_held(349.0, 760.0, 1.6, ENGLISH);
-        assert_eq!((tall.width, tall.height), (layout(349.0, 1.6, ENGLISH).width, layout(349.0, 1.6, ENGLISH).height), "room to spare: as it is");
-        let short = layout_held(349.0, 300.0, 1.6, ENGLISH);
+        let tall = layout_held(349.0, 760.0, 1.6, ENGLISH, 1.0);
+        assert_eq!((tall.width, tall.height), (layout(349.0, 1.6, ENGLISH, 1.0).width, layout(349.0, 1.6, ENGLISH, 1.0).height), "room to spare: as it is");
+        let short = layout_held(349.0, 300.0, 1.6, ENGLISH, 1.0);
         assert_eq!(short.width, 349.0 - olo_kit::widgets::SCROLL_BAR, "scrolled: beside the bar");
         assert!(short.height > 300.0);
         assert_eq!(unheld_width(WIDTH), WIDTH);
@@ -1364,7 +1535,7 @@ mod tests {
     /// box's top level with the preview's, the buttons on one row.
     #[test]
     fn its_own_width_is_as_it_was() {
-        let l = layout(WIDTH, DEFAULT_ASPECT, ENGLISH);
+        let l = layout(WIDTH, DEFAULT_ASPECT, ENGLISH, 1.0);
         assert!(l.beside && l.button_rows == 1);
         assert_eq!((f32::from(l.area.origin.x), f32::from(l.area.origin.y), f32::from(l.area.size.width), f32::from(l.area.size.height)), (16.0, 16.0, 240.0, 204.0));
         assert_eq!(l.rows[0].0 + (m::MARK_ROW - m::MARK_SIZE) / 2.0, f32::from(l.area.origin.y), "the check box level with the preview");
@@ -1386,7 +1557,7 @@ mod tests {
         let mut one_row = 0;
         for widths in [ENGLISH, LONG] {
             for width in [WIDTH, 590.0, 530.0, 500.0, 478.0] {
-                let l = layout(width, 1.38, widths);
+                let l = layout(width, 1.38, widths, 1.0);
                 if l.button_rows != 1 {
                     continue;
                 }
@@ -1405,7 +1576,7 @@ mod tests {
         let inset = m::WINDOW_INSET;
         for widths in [ENGLISH, LONG] {
             for width in [WIDTH, 530.0, 500.0, 478.0, 420.0, 349.0, 335.0, 317.0, 304.0] {
-                let l = layout(width, 1.38, widths);
+                let l = layout(width, 1.38, widths, 1.0);
                 assert!(l.form_x >= inset && l.form_x + l.form_w <= width - inset + 0.01, "{width}: the form");
                 assert!(l.form_w >= FORM_LEAST.min(width - 2.0 * inset), "{width}: the form's room");
                 assert!(f32::from(l.area.right()) <= width - inset, "{width}: the preview");
@@ -1428,13 +1599,13 @@ mod tests {
                 assert_eq!(l.height, l.last_row + m::CONTROL_HEIGHT + inset);
             }
         }
-        let third = layout(349.0, 1.38, ENGLISH);
+        let third = layout(349.0, 1.38, ENGLISH, 1.0);
         assert!(!third.beside && third.button_rows == 2, "a third: the preview over the form, two rows of buttons");
         assert_eq!(f32::from(third.area.size.width), 317.0, "the preview as wide as the window");
-        assert_eq!(layout(349.0, 1.38, LONG).button_rows, 4, "longer words: one a row");
-        assert!(layout(530.0, 1.38, ENGLISH).beside && layout(530.0, 1.38, ENGLISH).button_rows == 1, "a quarter: as wide");
+        assert_eq!(layout(349.0, 1.38, LONG, 1.0).button_rows, 4, "longer words: one a row");
+        assert!(layout(530.0, 1.38, ENGLISH, 1.0).beside && layout(530.0, 1.38, ENGLISH, 1.0).button_rows == 1, "a quarter: as wide");
         // Held taller (tiling): the buttons at the foot, a window's inset over it.
-        let pinned = layout(349.0, 1.38, ENGLISH).pinned(200.0);
+        let pinned = layout(349.0, 1.38, ENGLISH, 1.0).pinned(200.0);
         assert_eq!(pinned.last_row - third.last_row, 200.0);
         assert_eq!(pinned.height, third.height + 200.0);
     }

@@ -440,7 +440,7 @@ mod tests {
         let feed_images = |t: &mut Term<VoidListener>, sh: &crate::io::Shared, bytes: &[u8]| {
             let mut f = crate::io::Feeder::default();
             f.feed(t, sh, bytes, &mut Vec::new());
-            f.flush(t);
+            f.flush(t, sh);
         };
         // A 20×40 image (2×2 cells), with the program's id 7.
         let rgba: Vec<u8> = (0..20 * 40 * 4).map(|i| (i % 251) as u8).collect();

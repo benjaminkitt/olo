@@ -96,24 +96,15 @@ pub struct Request {
     /// Users who may authenticate: the user's own name first when allowed.
     pub users: Vec<String>,
     unlock: Option<Unlock>,
-    reply: Option<async_channel::Sender<bool>>,
+    reply: async_channel::Sender<bool>,
 }
 
 impl Request {
-    /// Answer polkitd: `true` once the helper reported success (polkitd
-    /// then has the result from the helper itself), `false` to cancel.
-    pub fn finish(mut self, authenticated: bool) {
-        if let Some(r) = self.reply.take() {
-            let _ = r.try_send(authenticated);
-        }
-    }
-}
-
-impl Drop for Request {
-    fn drop(&mut self) {
-        if let Some(r) = self.reply.take() {
-            let _ = r.try_send(false);
-        }
+    /// Answer with true after the helper succeeds or false when the
+    /// person cancels. Dropping the request without an answer also
+    /// stops authentication, but says nothing about who stopped it.
+    pub fn finish(self, authenticated: bool) {
+        let _ = self.reply.try_send(authenticated);
     }
 }
 
@@ -152,14 +143,20 @@ impl AgentObject {
         // SAFETY: getuid has no preconditions.
         let uid = unsafe { libc::getuid() };
         let unlock = session_unlock(self.session, &action_id, uid, &identities).then(|| Unlock { sender: sender.clone(), bus: conn.clone() });
+        let power = if self.session { crate::power::Dismissal::for_prompt(&action_id, &details) } else { None };
         let (tx, rx) = async_channel::bounded(1);
         let mut details: Vec<(String, String)> = details.into_iter().collect();
         details.sort();
         let users = users(&identities.iter().filter_map(|(kind, d)| identity(kind, d)).collect::<Vec<_>>());
-        (self.on)(Event::Begin(Request { action_id, message, icon_name, details, cookie, users, unlock, reply: Some(tx) }));
+        (self.on)(Event::Begin(Request { action_id, message, icon_name, details, cookie, users, unlock, reply: tx }));
         match rx.recv().await {
             Ok(true) => Ok(()),
-            _ => Err(AgentError::Cancelled("Authentication was cancelled".into())),
+            answer => {
+                if let (Ok(false), Some(power)) = (answer, power) {
+                    power.dismissed();
+                }
+                Err(AgentError::Cancelled("Authentication was canceled".into()))
+            }
         }
     }
 
@@ -562,7 +559,7 @@ async fn open_helper<'a>(programs: impl IntoIterator<Item = &'a Path>, socket: &
     Ok(Transport::Socket(stream))
 }
 
-fn check_peer(stream: &UnixStream, expected_uid: libc::uid_t) -> io::Result<()> {
+pub(crate) fn check_peer(stream: &UnixStream, expected_uid: libc::uid_t) -> io::Result<i32> {
     let mut peer = libc::ucred { pid: 0, uid: 0, gid: 0 };
     let mut size = size_of::<libc::ucred>() as libc::socklen_t;
     // SAFETY: the fd stays open here, and both output pointers have the sizes supplied to getsockopt.
@@ -573,7 +570,7 @@ fn check_peer(stream: &UnixStream, expected_uid: libc::uid_t) -> io::Result<()> 
     if size as usize != size_of::<libc::ucred>() || peer.uid != expected_uid {
         return Err(io::Error::new(io::ErrorKind::PermissionDenied, "unexpected polkit helper peer"));
     }
-    Ok(())
+    Ok(peer.pid)
 }
 
 fn program_helper(path: &Path, user: &str) -> io::Result<Transport> {

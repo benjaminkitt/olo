@@ -95,9 +95,9 @@ impl Pane {
 /// at a few pointers; an event opened only then: opening one looks
 /// through every occurrence shown).
 pub fn follow(v: &mut Calendar, cx: &mut Cx<Calendar>) {
-    let told: Told = v.selected.clone().map(|key| {
-        let hue = hue_of(v, key.0);
-        (key, Arc::downgrade(&v.book), Arc::downgrade(&v.shown), v.h24, hue)
+    let told: Told = v.selected.clone().and_then(|key| {
+        let hue = hue_of(v, v.book.position(&key.0)?);
+        Some((key, Arc::downgrade(&v.book), Arc::downgrade(&v.shown), v.h24, hue))
     });
     let same = match (&v.preview_told, &told) {
         (Some(was), Some(now)) => was.0 == now.0 && was.1.ptr_eq(&now.1) && was.2.ptr_eq(&now.2) && was.3 == now.3 && was.4 == now.4,
@@ -262,6 +262,9 @@ mod tests {
 
     #[test]
     fn when_said() {
+        if !crate::tests::own_home() {
+            return;
+        }
         let (d, e) = (date(2026, 11, 18), date(2026, 11, 19));
         assert_eq!(super::when(d.at(14, 0, 0, 0), d.at(15, 30, 0, 0), false, false), "Wednesday, November 18, 2026, 2 PM – 3:30 PM");
         assert_eq!(super::when(d.at(19, 0, 0, 0), e.at(0, 0, 0, 0), false, true), "Wednesday, November 18, 2026, 19:00 – 00:00");

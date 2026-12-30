@@ -218,7 +218,7 @@ Every window carries a yellow tab when active, rolls up on double-click, stacks 
   <source media="(prefers-color-scheme: dark)" srcset="docs/readme/themes-dark.webp">
   <img src="docs/readme/themes-light.webp" alt="Preferences Themes">
 </picture><br>
-<sub><b>28 Themes and 6 Icon Sets</b>: Switch live between Classic, Platinum, BeOS, AmigaOS, Aqua, and 23 colour schemes.</sub>
+<sub><b>28 Themes and 6 Icon Sets</b>: Switch live between Classic, Platinum, BeOS, AmigaOS, Aqua, and 23 color schemes.</sub>
 </td>
 <td width="50%" align="center" valign="top">
 <picture>
@@ -281,7 +281,7 @@ Every app shares the same Rust widget kit, keyboard profiles, light, dark, and n
   <source media="(prefers-color-scheme: dark)" srcset="website/assets/img/app-terminal-dark-2x.webp">
   <img src="website/assets/img/app-terminal-light-2x.webp" alt="Terminal">
 </picture><br>
-<sub><b>Terminal</b>: Coloured tab groups, git worktrees, and live agent tab titles.</sub>
+<sub><b>Terminal</b>: Colored tab groups, git worktrees, and live agent tab titles.</sub>
 </td>
 <td width="33%" align="center" valign="top">
 <picture>
@@ -358,8 +358,8 @@ The interactive [User’s Guide to Olo](https://olo-desktop.com/assets/manual.ht
 Olo requires **Fedora Workstation 44+** or **Arch Linux / CachyOS** on `x86_64`, **9 GiB free** in your home folder, a **3D-capable GPU**, and a regular user account (do not run as `root`). Olo installs beside GNOME or SDDM without replacing them, and upgrades in place from Deskbar’s tray.
 
 ```sh
-curl -LO https://github.com/benmyles/olo/releases/latest/download/olo-installer-x86_64
-chmod +x olo-installer-x86_64 && ./olo-installer-x86_64
+curl -fLO https://github.com/benmyles/olo/releases/latest/download/olo-installer-x86_64 &&
+    chmod +x olo-installer-x86_64 && ./olo-installer-x86_64
 ```
 
 Pass `--console` on minimal or headless installs, or `--login-screen` and `--boot-splash` to add Olo’s login screen and Plymouth theme. Log out and choose **Olo Desktop** at the login screen to start.

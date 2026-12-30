@@ -436,7 +436,7 @@ impl View for KeyDialog {
             }
         }
         if !self.note.is_empty() {
-            let ink = if self.wrong { style::c(p.failure) } else { style::disabled_text(&p) };
+            let ink = if self.wrong { style::failure_ink(&p, p.panel_background) } else { style::disabled_text(&p) };
             col = col.child(div().pl(px(DIVIDER)).child(StringView::new(self.note.clone()).color(ink).wrap(true)));
         }
         let bw = button_width("Cancel", false).max(button_width("Save", false));

@@ -22,6 +22,9 @@ impl Session {
     fn running(pid: u32) -> Result<(Session, String)> {
         let stat = std::fs::read(format!("/proc/{pid}/stat"))?;
         let stat = String::from_utf8_lossy(&stat);
+        if stat.rsplit_once(')').is_some_and(|(_, after)| matches!(after.split_whitespace().next(), Some("Z" | "X" | "x"))) {
+            return Err(ErrorKind::NotFound.into());
+        }
         // (`PID (NAME) STATE ...`, and the name may have brackets and spaces:
         // proc_pid_stat(5).)
         let said = || {
@@ -49,6 +52,16 @@ impl Session {
             Ok((now, name)) => now != self || name != "olo-session",
             Err(e) => e.kind() == ErrorKind::NotFound || e.raw_os_error() == Some(libc::ESRCH),
         }
+    }
+}
+
+/// The same process identity that owns a bus service. A missing PID
+/// has ended. Other errors leave its ownership undecided.
+pub(crate) fn process(pid: u32) -> Result<Option<(u64, String)>> {
+    match Session::running(pid) {
+        Ok((session, name)) => Ok(Some((session.started, name))),
+        Err(e) if e.kind() == ErrorKind::NotFound || e.raw_os_error() == Some(libc::ESRCH) => Ok(None),
+        Err(e) => Err(e),
     }
 }
 

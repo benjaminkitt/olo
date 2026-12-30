@@ -423,8 +423,9 @@ fn days(f: &Forecast, place: &Place, units: &Units, t: i64, n: usize, local: &im
         Some(hl) => format!("{} · {hl}", model::describe_said(today)),
         None => model::describe_said(today).to_owned(),
     };
-    let said: Vec<String> = spans.iter().map(|s| format!("{} {} to {}", s.label, s.low_text, s.high_text)).collect();
-    let tip = format!("{}: {value} now. {detail}. {}.", place.title(), said.join("; "));
+    let said: Vec<String> = spans.iter().map(|s| olo_kit::tr!("{} {} to {}", s.label, s.low_text, s.high_text)).collect();
+    let forecast = if said.is_empty() { String::new() } else { olo_kit::tr!("{}.", said.join("; ")) };
+    let tip = olo_kit::tr!("{}: {}. {}. {}", place.title(), olo_kit::tr!("{} now", value), detail, forecast).trim_end().to_owned();
     let body = (!spans.is_empty()).then_some(Body::Spans { spans, min: if min.is_finite() { min } else { 0.0 }, max: if max.is_finite() { max } else { 1.0 } });
     Glance { icon: Some(model::icon(s.code(), f.is_night(t)).into()), value, title: place.title().to_owned(), detail, note: None, body, tip, ..Glance::default() }
 }
@@ -447,6 +448,8 @@ mod tests {
             let range = format!("最高{}、最低{}", spans[0].high_text, spans[0].low_text);
             assert!(today.detail.contains(&range), "{}", today.detail);
             assert!(today.tip.contains(&range), "{}", today.tip);
+            assert!(today.tip.contains(&format!("現在{}", today.value)), "{}", today.tip);
+            assert!(today.tip.contains(&format!("{} から {} まで", spans[0].low_text, spans[0].high_text)), "{}", today.tip);
         });
     }
 

@@ -11,7 +11,7 @@ use olo_kit::{
 };
 use olo_system::{
     network::{Kind, Status},
-    shaping::{PRESETS, Shape, Shaping},
+    shaping::{PRESETS, Shape, ShapeError, Shaping},
 };
 
 use super::{Extra, Request, State, state_of};
@@ -35,16 +35,25 @@ impl Way {
 
     fn shape(&self, cx: &WindowCx) -> Result<Option<Shape>, String> {
         let text = |i: usize| self.0[i].read(cx).text().trim().to_owned();
-        let whole = |i: usize, what: &str| -> Result<u64, String> {
+        let whole = |i: usize, problem: &'static str| -> Result<u64, String> {
             let t = text(i);
-            if t.is_empty() { Ok(0) } else { t.parse::<u64>().map_err(|_| olo_kit::tr!("The {} is a whole number.", what)) }
+            if t.is_empty() { Ok(0) } else { t.parse::<u64>().map_err(|_| olo_kit::words::tr(problem).to_owned()) }
         };
         let loss = match text(3) {
             t if t.is_empty() => 0.0,
             t => t.trim_end_matches('%').trim().parse::<f32>().map_err(|_| olo_kit::words::tr("The loss is a number, in percent.").to_owned())?,
         };
-        let s = Shape { rate_kbit: whole(0, "bandwidth")?, delay_ms: whole(1, "delay")?.min(u32::MAX as u64) as u32, jitter_ms: whole(2, "jitter")?.min(u32::MAX as u64) as u32, loss };
-        s.check().map_err(|e| format!("{}{}.", e[..1].to_uppercase(), &e[1..]))?;
+        let s = Shape {
+            rate_kbit: whole(0, "Enter a whole number for bandwidth.")?,
+            delay_ms: whole(1, "Enter a whole number for delay.")?.min(u32::MAX as u64) as u32,
+            jitter_ms: whole(2, "Enter a whole number for jitter.")?.min(u32::MAX as u64) as u32,
+            loss,
+        };
+        s.validate().map_err(|problem| match problem {
+            ShapeError::Loss => olo_kit::words::tr("Loss must be between 0% and 100%."),
+            ShapeError::Delay => olo_kit::words::tr("Delay and jitter can’t exceed one minute."),
+            ShapeError::Jitter => olo_kit::words::tr("Jitter can’t exceed the delay."),
+        })?;
         Ok((!s.is_nothing()).then_some(s))
     }
 
@@ -92,7 +101,7 @@ fn way_text(s: &Shape) -> String {
         parts.push(if s.jitter_ms > 0 { format!("{} ± {} ms", s.delay_ms, s.jitter_ms) } else { format!("{} ms", s.delay_ms) });
     }
     if s.loss > 0.0 {
-        parts.push(format!("{}% lost", s.loss));
+        parts.push(olo_kit::tr!("{}% lost", s.loss));
     }
     parts.join(", ")
 }
@@ -123,7 +132,7 @@ pub fn ui(ui: &mut Ui, st: &mut State, status: &Status, extra: &Extra, busy: boo
         (None, None) => olo_kit::words::tr("Not shaped: as fast as it goes.").to_owned(),
         (d, u) => {
             let way = |s: Option<Shape>| s.map(|s| way_text(&s)).unwrap_or_else(|| olo_kit::words::tr("as it goes").into());
-            format!("Shaped. Received: {}. Sent: {}.", way(d), way(u))
+            olo_kit::tr!("Shaped. Received: {}. Sent: {}.", way(d), way(u))
         }
     };
     ui.add(super::labelled(DIVIDER, "Now:", StringView::new(state)));
@@ -142,7 +151,7 @@ pub fn ui(ui: &mut Ui, st: &mut State, status: &Status, extra: &Extra, busy: boo
         cx.notify();
     });
     ui.add(MenuField::new("shaping-preset", presets, like).label("Like:").divider(DIVIDER).on_change(fill));
-    let labels: Vec<_> = LABELS.iter().zip(["kbit/s", "ms", "ms", "%"]).map(|(label, unit)| format!("{} ({unit})", olo_kit::words::tr(label).trim_end_matches(':'))).collect();
+    let labels: Vec<_> = LABELS.iter().zip(["kbit/s", "ms", "ms", "%"]).map(|(label, unit)| format!("{} ({unit})", olo_kit::words::label_name(olo_kit::words::tr(label)))).collect();
     let divider = crate::form::divider_for(&labels.iter().map(String::as_str).collect::<Vec<_>>());
     let row = || div().flex().flex_row().items_center().gap(px(m::SPACING * 2.0));
     let column = || div().flex_1().min_w_0();
@@ -156,7 +165,7 @@ pub fn ui(ui: &mut Ui, st: &mut State, status: &Status, extra: &Extra, busy: boo
         );
     }
     if let Err(why) = &edited {
-        ui.label(why.clone());
+        ui.problem_note(why.clone());
     }
     let changed = edited.as_ref().is_ok_and(|s| *s != now);
     let off_iface = iface.clone();
@@ -186,4 +195,31 @@ pub fn ui(ui: &mut Ui, st: &mut State, status: &Status, extra: &Extra, busy: boo
             .child(Button::new(label).default(changed).enabled(changed && edited.as_ref().is_ok_and(|s| s.is_on()) && !busy).on_click(apply))
             .into_element(),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{Panel, PanelView};
+    use olo_kit::{WindowOptions, lint};
+    use olo_protocol::Settings;
+
+    #[test]
+    fn shaping_labels_put_the_unit_next_to_the_translated_name() {
+        crate::test_language::in_locale("fr", "UTC", &[("OLO_NM_BUS", "")], || {
+            let _lint = lint::Lint::new();
+            let panel = Panel::Network;
+            let at = panel.sections().iter().position(|s| s.name == "Shaping").unwrap();
+            let (w, h) = panel.design();
+            for (language, label) in [("fr", "Bande passante (kbit/s)"), ("zh-Hans", "带宽 (kbit/s)")] {
+                olo_kit::words::set(language);
+                crate::set_for_tests(crate::lint::fresh_prefs());
+                let window = olo_kit::open_window(WindowOptions::new(panel.window_title(), w, h).fits_content(), move |cx| PanelView::at(panel, at, Settings::default(), cx));
+                lint::settle(&window);
+                let nodes = lint::nodes(&window);
+                window.close();
+                let labels: Vec<_> = nodes.iter().filter(|n| n.role == "Label" && !n.offscreen).filter_map(|n| n.name.as_deref()).collect();
+                assert!(labels.contains(&label), "{language}: {labels:?}");
+            }
+        });
+    }
 }

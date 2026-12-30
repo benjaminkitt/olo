@@ -4,6 +4,9 @@
 //! token goes to the helper's input and its word comes from its
 //! output, as over an SSH channel.
 
+#[path = "support/scratch.rs"]
+mod scratch;
+
 use std::process::Stdio;
 use std::time::Duration;
 
@@ -189,9 +192,7 @@ async fn a_link_dialled_again_has_a_wait_of_its_own() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_lost_links_child_ends_while_another_link_keeps_the_helper() {
     let token = new_token().unwrap();
-    let dir = std::path::PathBuf::from(format!("/var/tmp/olo-quic-lost-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let (_fixture, dir) = scratch::new("quic-lost");
     let pid_file = dir.join("pid");
     let script = format!("echo $$ > {}; exec sleep 300", pid_file.display());
     let mut h = helper_with(&token, &["sh", "-c", &script], &[]).await;
@@ -221,7 +222,6 @@ async fn a_lost_links_child_ends_while_another_link_keeps_the_helper() {
     kept.close_now();
     drop(h.input.take());
     let _ = tokio::time::timeout(Duration::from_secs(15), h.child.wait()).await;
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// An app that never makes its link ends the helper at the first deadline,
@@ -246,9 +246,7 @@ async fn a_strangers_link_keeps_no_helper_past_its_first_deadline() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_dialled_child_ends_with_the_helper() {
     let token = new_token().unwrap();
-    let dir = std::path::PathBuf::from(format!("/var/tmp/olo-quic-child-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let (_fixture, dir) = scratch::new("quic-child");
     let pid_file = dir.join("pid");
     let script = format!("echo $$ > {}; exec sleep 300", pid_file.display());
     let mut h = helper_with(&token, &["sh", "-c", &script], &[("OLO_REX_QUIC_LINGER_MS", "200".into())]).await;
@@ -275,7 +273,6 @@ async fn a_dialled_child_ends_with_the_helper() {
         assert!(std::time::Instant::now() < gone_by, "the dialled child (pid {pid}) outlived its helper");
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// QUIC `SCREEN` stream (`quic_wire::SCREEN = 3`): dispatches `olo-rex-link screen follow`
@@ -286,8 +283,7 @@ async fn screen_stream_dispatches_over_quic() {
     use olo_rex_link::{quic_wire as wire, screen_wire};
     use std::sync::Arc;
 
-    let scratch = std::path::PathBuf::from(format!("/var/tmp/olo-rex-link-quic-screen-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&scratch);
+    let (_fixture, scratch) = scratch::new("quic-screen");
     std::fs::create_dir_all(scratch.join("home")).unwrap();
     std::fs::create_dir_all(scratch.join("run")).unwrap();
     std::fs::create_dir_all(scratch.join("state")).unwrap();
@@ -323,8 +319,7 @@ async fn screen_stream_dispatches_over_quic() {
             _: &[u8],
             _: rustls::pki_types::UnixTime,
         ) -> Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
-            use sha2::Digest as _;
-            let got: String = sha2::Sha256::digest(end.as_ref()).iter().map(|b| format!("{b:02x}")).collect();
+            let got = olo_pqc::tls::sha256_hex(end.as_ref());
             if got == self.0 { Ok(rustls::client::danger::ServerCertVerified::assertion()) } else { Err(rustls::Error::General("wrong cert".into())) }
         }
         fn verify_tls12_signature(
@@ -426,7 +421,6 @@ async fn screen_stream_dispatches_over_quic() {
     drop(input);
     let status = tokio::time::timeout(Duration::from_secs(10), child.wait()).await.expect("quic parent helper timed out").unwrap();
     assert!(status.success(), "quic parent helper exited with {status}");
-    let _ = std::fs::remove_dir_all(&scratch);
 }
 
 /// Findings 7, 20, 21: unlinking the running helper binary never breaks QUIC
@@ -439,8 +433,7 @@ async fn review_7_20_21_quic_unlinked_binary_admission_limits_and_teardown() {
     use olo_rex_link::{quic_wire as wire, screen_wire};
     use std::sync::Arc;
 
-    let scratch = std::path::PathBuf::from(format!("/var/tmp/olo-rex-link-quic-rev-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&scratch);
+    let (_fixture, scratch) = scratch::new("quic-rev");
     std::fs::create_dir_all(scratch.join("home")).unwrap();
     std::fs::create_dir_all(scratch.join("run")).unwrap();
     std::fs::create_dir_all(scratch.join("state")).unwrap();
@@ -484,8 +477,7 @@ async fn review_7_20_21_quic_unlinked_binary_admission_limits_and_teardown() {
             _: &[u8],
             _: rustls::pki_types::UnixTime,
         ) -> Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
-            use sha2::Digest as _;
-            let got: String = sha2::Sha256::digest(end.as_ref()).iter().map(|b| format!("{b:02x}")).collect();
+            let got = olo_pqc::tls::sha256_hex(end.as_ref());
             if got == self.0 { Ok(rustls::client::danger::ServerCertVerified::assertion()) } else { Err(rustls::Error::General("wrong cert".into())) }
         }
         fn verify_tls12_signature(
@@ -574,7 +566,6 @@ async fn review_7_20_21_quic_unlinked_binary_admission_limits_and_teardown() {
     drop(input);
     let status = tokio::time::timeout(Duration::from_secs(10), child.wait()).await.expect("quic parent timed out").unwrap();
     assert!(status.success(), "quic parent exited with {status}");
-    let _ = std::fs::remove_dir_all(&scratch);
 }
 
 /// Finding 24: `olo-rex-link quic` must reject an oversized token line (>256 bytes)
@@ -662,8 +653,7 @@ async fn round3_req4_quic_dispatch_refuses_expected_options_and_mutations() {
     use olo_rex_link::quic_wire as wire;
     use std::sync::Arc;
 
-    let scratch = std::path::PathBuf::from(format!("/var/tmp/olo-rex-link-quic-r3-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&scratch);
+    let (_fixture, scratch) = scratch::new("quic-r3");
     let sdir = scratch.join("state/olo/screens/qa");
     std::fs::create_dir_all(scratch.join("home")).unwrap();
     std::fs::create_dir_all(scratch.join("run")).unwrap();
@@ -701,8 +691,7 @@ async fn round3_req4_quic_dispatch_refuses_expected_options_and_mutations() {
             _: &[u8],
             _: rustls::pki_types::UnixTime,
         ) -> Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
-            use sha2::Digest as _;
-            let got: String = sha2::Sha256::digest(end.as_ref()).iter().map(|b| format!("{b:02x}")).collect();
+            let got = olo_pqc::tls::sha256_hex(end.as_ref());
             if got == self.0 { Ok(rustls::client::danger::ServerCertVerified::assertion()) } else { Err(rustls::Error::General("wrong cert".into())) }
         }
         fn verify_tls12_signature(
@@ -786,5 +775,4 @@ async fn round3_req4_quic_dispatch_refuses_expected_options_and_mutations() {
     drop(input);
     let status = tokio::time::timeout(Duration::from_secs(10), child.wait()).await.unwrap().unwrap();
     assert!(status.success());
-    let _ = std::fs::remove_dir_all(&scratch);
 }

@@ -75,6 +75,15 @@ pub(super) struct Saved {
     other_mode: Option<Place>,
 }
 
+impl Saved {
+    /// Every recorded visit to this host ID must agree with the destination
+    /// of a draft that predates address keys.
+    pub(super) fn agrees_with_host(&self, host: &HostEntry, account: &str) -> bool {
+        self.version == 1 && self.at < self.places.len() && self.places.len() <= olo_kit::history::MOST
+            && self.places.iter().chain(self.other_mode.iter()).filter(|p| p.to.host == host.id).all(|p| p.to.matches(host, account))
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Navigation {
     pub(super) fallback: olo_kit::FocusHandle,
@@ -166,6 +175,19 @@ impl Navigation {
         Some(Saved { version: 1, places: places.to_vec(), at, other_mode: self.other_mode.clone() })
     }
 
+    /// Older comment drafts named a pin without saying when it was made.
+    /// Recover the date only if the saved visits agree on that exact pin.
+    pub(super) fn pin_creation(&self, host: &str, tree: &str, name: &str) -> Option<i64> {
+        let (id, address) = host.split_once('\n')?;
+        let mut pins = self.visits.as_ref()?.places().0.iter().chain(self.other_mode.iter()).filter_map(|place| {
+            let to = &place.to;
+            let (pin, made) = to.pin.as_ref()?;
+            (to.host == id && to.address == address && to.tree.as_deref() == Some(tree) && pin == name).then_some((&to.account, &to.socket, *made))
+        });
+        let first = pins.next()?;
+        pins.all(|other| other == first).then_some(first.2)
+    }
+
     pub(super) fn mark_pin(&mut self, pin: Option<&olo_armada_proto::PinInfo>) {
         self.pin = pin.map(|p| (p.name.clone(), p.created_at));
     }
@@ -195,6 +217,12 @@ impl Destination {
         self.agent.as_ref().is_none_or(|id| agents.iter().any(|a| a.agent_id == *id && Some(&a.tree_id) == self.tree.as_ref()))
             && self.pin.as_ref().is_none_or(|(name, made)| pins.iter().any(|p| p.name == *name && p.created_at == *made && Some(&p.tree_id) == self.tree.as_ref()))
     }
+}
+
+enum Visit {
+    Draw,
+    Leaving,
+    BackOrForward,
 }
 
 impl ArmadaApp {
@@ -350,9 +378,14 @@ impl ArmadaApp {
     // A redraw can complete a visit begun by a click, an arrival or a
     // connection. Keep scroll and filter changes on the current entry.
     pub(super) fn note_place(&mut self, cx: &Cx<Self>, leaving: bool) {
+        self.record_place(cx, if leaving { Visit::Leaving } else { Visit::Draw });
+    }
+
+    fn record_place(&mut self, cx: &Cx<Self>, when: Visit) {
         if self.settings_unread.is_some() || self.navigation.restoring || self.navigation.installing.is_some() {
             return;
         }
+        let leaving = !matches!(when, Visit::Draw);
         if self.helm.active {
             self.remember_helm(cx, leaving);
             return;
@@ -362,9 +395,10 @@ impl ArmadaApp {
         }
         let Some(to) = self.remember_destination(leaving) else { return };
         let same = self.navigation.visits.as_ref().is_some_and(|v| v.here().to == to);
-        // A command can change the selected agent and then select its
-        // tab. Only the completed view belongs in history.
-        if leaving && !same && self.navigation.visits.is_some() {
+        // A command can select an agent and then its tab. Skip that
+        // intermediate view. Back and Forward start a new command, so
+        // the preceding choice is complete even before its first draw.
+        if matches!(when, Visit::Leaving) && !same && self.navigation.visits.is_some() {
             return;
         }
         let place = self.here(to, cx);
@@ -412,7 +446,7 @@ impl ArmadaApp {
     }
 
     pub(super) fn can_go(&self, by: isize) -> bool {
-        !self.navigation_blocked() && self.navigation.visits.as_ref().is_some_and(|v| v.can_step(by, |p| self.available(p)))
+        !self.navigation_blocked() && self.navigation.visits.as_ref().is_some_and(|v| self.back_to_screen_list(by) || v.can_step(by, |p| self.available(p)))
     }
 
     pub(super) fn last_project_label(&self) -> Option<String> {
@@ -426,6 +460,9 @@ impl ArmadaApp {
     pub(super) fn arrows(&self, cx: &Cx<Self>) -> Element {
         let arrow = |by, label: &'static str| {
             let next = self.navigation.visits.as_ref().and_then(|h| {
+                if self.back_to_screen_list(by) {
+                    return Some(h.here());
+                }
                 let (places, at) = h.places();
                 if by < 0 { places[..at].iter().rev().find(|p| self.available(p)) } else { places[at + 1..].iter().find(|p| self.available(p)) }
             });
@@ -472,7 +509,17 @@ impl ArmadaApp {
         if self.navigation_blocked() {
             return;
         }
-        self.note_place(cx, true);
+        if self.back_to_screen_list(by) {
+            self.navigation.cancel_visit();
+            self.screens_message(crate::screens_tab::ScreensMsg::ShowList, cx);
+            if self.side_pages && self.side_pane.showing() {
+                olo_kit::widgets::sidebar::focus(cx, shell::PAGES);
+            } else {
+                self.give_tab_keyboard(cx);
+            }
+            return;
+        }
+        self.record_place(cx, Visit::BackOrForward);
         self.navigation.pending = None;
         let Some(h) = self.navigation.visits.clone() else { return };
         self.try_step(h, by, cx);
@@ -670,7 +717,7 @@ impl ArmadaApp {
         // (Told as the project was read: applied as they were read, a pin removed was back,
         // and what was written for it with it.)
         if let (Some(snap), Some((pins, bands))) = (&mut loaded.project, pending.pins.take()) {
-            (snap.pins, snap.pin_bands, snap.pins_failed) = (pins, bands, false);
+            (snap.pins, snap.pin_bands, snap.pins_failed, snap.busy.pin_bands) = (pins, bands, false, false);
         }
         let p = pending.visits.here();
         let d = &p.to;
@@ -800,7 +847,12 @@ impl ArmadaApp {
         self.sidebar_query = p.search.clone();
         self.sidebar_search.update(cx, |s, cx| s.set_text(p.search, cx));
         self.sidebar_show_stopped = p.stopped;
-        self.navigation.anchor = p.anchor;
+        // A tile opens the agent without a saved scroll position. On Back
+        // and Forward, prefer the row the person left at the top.
+        self.navigation.anchor = match p.anchor {
+            None if p.source.is_some() && d.tab == MainTab::Agent => d.agent.clone(),
+            anchor => anchor,
+        };
         self.selected_agent = self.agents.iter().find(|a| Some(&a.agent_id) == d.agent.as_ref()).map(|a| a.handle.clone());
         match (p.folds, self.selected_agent.clone()) {
             (Some(folds), _) => {
@@ -863,6 +915,62 @@ impl ArmadaApp {
         }
         cx.invalidate();
     }
+}
+
+#[cfg(test)]
+#[test]
+fn opening_an_agent_from_helm_reveals_its_row_once() {
+    use crate::projects::test_host::{ask, project};
+    let _lint = olo_kit::lint::Lint::new();
+    let (window, _asked, _dir) = crate::tree_rows::app_on_a_host(1060., 680.);
+    ask(&window, |app, cx| {
+        app.trees = vec![project("t", "Site", 60)];
+        app.agents = (0..60).map(|i| crate::tree_rows::agent(&format!("agent-{i:02}"), AgentState::Idle)).collect();
+        app.choose_agent("agent-00".into());
+        cx.invalidate();
+    });
+    olo_kit::lint::settle(&window);
+    ask(&window, |app, cx| {
+        let mut visit = app.here(
+            Destination {
+                host: "host".into(),
+                address: String::new(),
+                socket: None,
+                account: "dana".into(),
+                tree: Some("t".into()),
+                agent: Some("agent-59".into()),
+                tab: MainTab::Agent,
+                status: None,
+                pin: None,
+                job: None,
+                activity: None,
+            },
+            cx,
+        );
+        visit.source = Some(helm::Key { host: "host".into(), tree: "t".into(), link: helm::Link::Project(visit.to.agent.clone()) });
+        visit.anchor = None;
+        visit.folds = None;
+        visit.focus = Focus::Page;
+        app.restore_visit(visit, None, None, cx);
+    });
+    let visible = || {
+        olo_kit::lint::settle(&window);
+        ask(&window, |app, _| {
+            let list = app.agent_list.rows_bounds();
+            let row = app.agent_list.state().single().expect("no row selected");
+            assert_eq!(app.side_rows[row].key.as_agent(), Some("agent-59"));
+            let bounds = app.agent_list.row_bounds(row);
+            bounds.top() >= list.top() && bounds.bottom() <= list.bottom()
+        })
+    };
+    assert!(visible(), "the selected agent is below the visible tree");
+    ask(&window, |app, cx| {
+        app.agent_list.scroll().set_offset(cx, point(px(0.), px(0.)));
+        app.agents[0].status_note = Some("Working".into());
+        cx.invalidate();
+    });
+    assert!(!visible(), "a later redraw scrolled the tree back to the selected agent");
+    window.close();
 }
 
 #[cfg(test)]

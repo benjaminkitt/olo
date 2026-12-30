@@ -31,6 +31,13 @@ pub enum Tab {
 
 const TABS: [(Tab, &str); 4] = [(Tab::SignIn, "Sign In"), (Tab::ScreenLock, "Screen Lock"), (Tab::Manager, "Password Manager"), (Tab::Codes, "Codes & Secrets")];
 
+/// Keep all four tab names visible in the window language.
+pub fn window_width() -> u32 {
+    let tabs = olo_kit::widgets::tabs_width(&TABS.map(|(_, label)| label));
+    let width = tabs + 2.0 * m::WINDOW_INSET;
+    ((width / 2.0).ceil() * 2.0).max(612.0) as u32
+}
+
 impl Tab {
     pub fn name(self) -> &'static str {
         TABS[self as usize].1

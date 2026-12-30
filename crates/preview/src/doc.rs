@@ -564,7 +564,9 @@ pub fn rich(doc: olo_richtext::Document) -> Vec<Block> {
                 let url = b.link.clone().filter(|_| b.link == s.link);
                 out.push(Span { text: " ".into(), link: url.is_some(), url, ..Default::default() });
             }
-            out.push(Span { text: s.text.clone(), bold: s.bold, italic: s.italic, code: s.monospace, strike: s.strike, link: s.link.is_some(), url: s.link.clone() });
+            // Show tabs as four spaces, as the plain text preview does.
+            let text = s.text.replace('\t', "    ");
+            out.push(Span { text, bold: s.bold, italic: s.italic, code: s.monospace, strike: s.strike, link: s.link.is_some(), url: s.link.clone() });
             before = Some(s);
         }
         out
@@ -619,7 +621,9 @@ pub fn rich(doc: olo_richtext::Document) -> Vec<Block> {
         let text = spans(&p.spans);
         if let Some(l) = p.list {
             let level = (l.level as usize).min(8);
-            counts[level] += 1;
+            if l.numbered {
+                counts[level] += 1;
+            }
             counts[level + 1..].iter_mut().for_each(|c| *c = 0);
             let marker = if l.numbered { format!("{}.", counts[level]) } else { "•".into() };
             blocks.push(Block::Item(level as u8, marker, text));
@@ -761,10 +765,17 @@ pub fn table(path: &Path, ext: &str) -> Result<Update, String> {
             }
         }
         // (Its header, if it has one, isn't a row.)
-        let total = total - usize::from(super::table::looks_like_header(&rows));
-        let note = format!("{} table, {total} row{}", if ext == "tsv" { "TSV" } else { "CSV" }, if total == 1 { "" } else { "s" });
+        let header = usize::from(super::table::looks_like_header(&rows));
+        let count = olo_kit_base::words::grouped_count((total - header) as u64, "1 row", "{n} rows");
+        let limited = rows.len() < total;
+        let note = if limited {
+            let shown = olo_kit_base::numbers::integer((rows.len() - header) as u64);
+            olo_kit_base::tr!("Only the first {} of {} are shown and searched.", shown, count)
+        } else {
+            olo_kit_base::tr!("{} table, {}", if ext == "tsv" { "TSV" } else { "CSV" }, count)
+        };
         let name = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
-        return Ok(Update::Body(Body::Table { sheets: vec![(name, std::sync::Arc::new(rows))], note }));
+        return Ok(Update::Body(Body::Table { sheets: vec![(name, std::sync::Arc::new(rows))], limited, note }));
     }
     use calamine::{Data, Reader};
     let mut wb = workbook(path, file).map_err(|e| format!("This spreadsheet can't be read ({e})."))?;
@@ -792,7 +803,7 @@ pub fn table(path: &Path, ext: &str) -> Result<Update, String> {
         "ods" => "OpenDocument spreadsheet",
         _ => "Excel spreadsheet",
     };
-    Ok(Update::Body(Body::Table { sheets, note: format!("{kind}, {n} sheet{}", if n == 1 { "" } else { "s" }) }))
+    Ok(Update::Body(Body::Table { sheets, limited: false, note: format!("{kind}, {n} sheet{}", if n == 1 { "" } else { "s" }) }))
 }
 
 /// Follow Calamine's extension rules and try its usual formats for an unknown suffix.
@@ -849,9 +860,20 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("latin.csv");
         std::fs::write(&path, b"a,b\n\xe9t\xe9,c\nd,e\n").unwrap();
-        let Update::Body(Body::Table { sheets, note }) = table(&path, "csv").unwrap() else { panic!("expected a table") };
+        let Update::Body(Body::Table { sheets, note, .. }) = table(&path, "csv").unwrap() else { panic!("expected a table") };
         assert_eq!(sheets[0].1.as_slice(), [["a", "b"], ["\u{FFFD}t\u{FFFD}", "c"], ["d", "e"]]);
         assert_eq!(note, "CSV table, 3 rows");
+    }
+
+    #[test]
+    fn a_long_csv_says_how_many_rows_can_be_searched() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("totals.csv");
+        let csv = format!("Name,Count\n{}Last,2\n", "First,1\n".repeat(MAX_ROWS - 1));
+        std::fs::write(&path, csv).unwrap();
+        let Update::Body(Body::Table { sheets, note, limited: true }) = table(&path, "csv").unwrap() else { panic!("expected a limited table") };
+        assert_eq!(sheets[0].1.len(), MAX_ROWS);
+        assert_eq!(note, "Only the first 4,999 of 5,000 rows are shown and searched.");
     }
 
     #[test]
@@ -950,6 +972,7 @@ mod tests {
                 para(rt::Kind::Body, ""),
                 item(true, 0, "one"),
                 item(true, 1, "one.one"),
+                item(false, 0, "aside"),
                 item(true, 0, "two"),
                 para(rt::Kind::Quote, "Quoted"),
                 para(rt::Kind::Code, "let a = 1;"),
@@ -971,11 +994,21 @@ mod tests {
         // (The empty paragraph is spacing.)
         assert!(matches!(&b[2], Block::Item(0, m, s) if m == "1." && plain(s) == "one"));
         assert!(matches!(&b[3], Block::Item(1, m, _) if m == "1."));
-        assert!(matches!(&b[4], Block::Item(0, m, _) if m == "2."));
-        assert!(matches!(&b[5], Block::QuoteStart(None)));
-        assert!(matches!(&b[7], Block::QuoteEnd));
-        assert!(matches!(&b[8], Block::Code { lines, .. } if lines.len() == 2));
-        assert!(matches!(&b[9], Block::Table { rows, .. } if rows.len() == 2 && plain(&rows[1][1]) == "2"));
+        assert!(matches!(&b[4], Block::Item(0, m, _) if m == "•"));
+        assert!(matches!(&b[5], Block::Item(0, m, _) if m == "2."));
+        assert!(matches!(&b[6], Block::QuoteStart(None)));
+        assert!(matches!(&b[8], Block::QuoteEnd));
+        assert!(matches!(&b[9], Block::Code { lines, .. } if lines.len() == 2));
+        assert!(matches!(&b[10], Block::Table { rows, .. } if rows.len() == 2 && plain(&rows[1][1]) == "2"));
+    }
+
+    #[test]
+    fn a_rich_text_tab_leaves_space_before_the_formatted_word() {
+        let doc = olo_richtext::read_rtf(br"{\rtf1\ansi Price\tab {\b Total}}").unwrap();
+        let b = rich(doc);
+        let Block::Para(text) = &b[0] else { panic!("the paragraph is missing") };
+        assert_eq!(plain(text), "Price    Total");
+        assert!(text.last().is_some_and(|s| s.bold && s.text == "Total"));
     }
 
     /// A picture in a Word, OpenDocument or Rich Text document's text

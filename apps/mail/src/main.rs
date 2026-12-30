@@ -373,7 +373,7 @@ pub enum Msg {
     UndoProposal(u64),
     Retry(u64),
     /// Each account in the book carries the reach read with its messages.
-    Loaded(u64, Vec<Account>, Arc<Book>, Vec<Snooze>, Vec<Draft>),
+    Loaded(u64, Vec<Account>, Arc<Book>, Vec<Snooze>, Vec<Draft>, Vec<Unkept>, bool),
     Arrivals(String, Option<String>, Vec<Note>),
     /// What's kept changed (another process, a sync of ours).
     Kept,
@@ -414,7 +414,7 @@ pub enum Msg {
     /// The composer's: a message sent (the letter it answered, if any:
     /// marked answered in its own account; what filing it still needs,
     /// and why), or a draft saved or let go.
-    Sent(Option<String>, Option<(composer::Filing, String)>),
+    Sent(Option<olo_mail::store::OnServer>, Option<(composer::Filing, String)>),
     Drafted,
     /// A composer closed (its draft's id, and its number among the
     /// composers this window opened).
@@ -478,9 +478,19 @@ pub struct Asking {
     pub model: String,
 }
 
-/// A snooze to write, as the snooze thread is given it: its job, the
-/// snooze, whether it's put on (or taken off), and whom to tell.
-type SnoozeWrite = (u64, Snooze, bool, Messenger<Msg>);
+enum LocalChange {
+    Snooze(Snooze),
+    Draft(Box<Draft>),
+}
+
+type LocalWrite = (u64, LocalChange, bool, Messenger<Msg>);
+
+#[derive(Clone)]
+pub struct Unkept {
+    draft: Draft,
+    base: Option<u64>,
+    error: Arc<olo_mail::store::DraftError>,
+}
 
 /// Changes shown locally while the server is still working on them.
 /// A replacement account can reuse every message key in the old one.
@@ -556,9 +566,9 @@ pub struct Mail {
     pub standing: HashMap<String, Standing>,
     jobs: u64,
     pending: Vec<Pending>,
-    /// The thread that writes snoozes in turn (made the first time), and
-    /// the jobs that let go of or put back a draft's record.
-    snooze_tx: Option<std::sync::mpsc::Sender<SnoozeWrite>>,
+    /// A single worker writes local changes in the order Mail accepted
+    /// them, so Undo always follows the change it reverses.
+    local_tx: Option<std::sync::mpsc::Sender<LocalWrite>>,
     draft_jobs: std::collections::HashSet<u64>,
     /// Where letters with no Message-ID went (their keys: the mailbox,
     /// its UIDVALIDITY, their UID there, as the move's answer said): what
@@ -583,9 +593,10 @@ pub struct Mail {
     /// being sent): Mail runs on with no window.
     closing: bool,
     restore_composers: Vec<String>,
-    /// Drafts carried across an upgrade that couldn't be kept here (why):
-    /// their composers opened from these.
-    carried: Vec<(Draft, String)>,
+    /// The first load saves edited drafts carried across an upgrade.
+    carried: Vec<Draft>,
+    bases: HashMap<String, Option<u64>>,
+    restoring: Option<composer::Held>,
     /// Approved replies being sent (their cards): Mail quits once each has
     /// been told of.
     replying: std::collections::HashSet<u64>,
@@ -664,6 +675,9 @@ struct Carried {
     /// (written by the old one on its way out, a full disk lost the only
     /// copy, and a slow one ran past the upgrade's wait: Astra's review).
     drafts: Vec<Draft>,
+    /// Each open draft's last revision on disk. Older versions sent
+    /// only the new revision and its contents.
+    bases: HashMap<String, Option<u64>>,
     /// No window was open: the new process opens none either (a window
     /// the person closed doesn't come back with an upgrade), and `main`
     /// is what the next one opens with.
@@ -685,6 +699,9 @@ fn carried(states: Vec<String>) -> Option<String> {
         let v = serde_json::from_str::<serde_json::Value>(&s).ok();
         match v.as_ref().and_then(|v| v.get("composer").and_then(|id| id.as_str()).map(str::to_owned)) {
             Some(id) => {
+                if let Some(base) = v.as_ref().and_then(|v| v.get("base")) {
+                    c.bases.insert(id.clone(), base.as_u64());
+                }
                 if let Some(d) = v.and_then(|v| v.get("draft").cloned()).and_then(|d| serde_json::from_value::<Draft>(d).ok()) {
                     c.drafts.push(d);
                 }
@@ -759,6 +776,7 @@ impl Mail {
             .and_then(|s| serde_json::from_str::<Carried>(&s).ok().filter(|c| c.main.is_some() || !c.composers.is_empty()).or(Some(Carried { main: Some(s), ..Carried::default() })));
         let restore_composers = carried.as_ref().map(|c| c.composers.clone()).unwrap_or_default();
         let carried_drafts = carried.as_ref().map(|c| c.drafts.clone()).unwrap_or_default();
+        let bases = carried.as_ref().map(|c| c.bases.clone()).unwrap_or_default();
         if let Some(saved) = carried.and_then(|c| c.main).and_then(|s| serde_json::from_str::<Saved>(&s).ok()) {
             settings.place = saved.place;
             selected = saved.selected;
@@ -798,18 +816,6 @@ impl Mail {
         if !finding.is_empty() {
             let text = finding.clone();
             search.update(cx, |f, cx| f.set_text(text, cx));
-        }
-        let kept_drafts = store.drafts();
-        let mut carried = Vec::new();
-        for d in carried_drafts {
-            if kept_drafts.iter().find(|k| k.id == d.id).is_none_or(|k| k.rev <= d.rev)
-                && let Err(e) = store.save_draft(&d)
-            {
-                // (Not kept (a full disk): its composer opened from this,
-                // never from what's kept, an older revision or none: Astra's
-                // and Neon's reviews.)
-                carried.push((d, e.to_string()));
-            }
         }
         let place = settings.place.clone();
         let list_width = settings.list_width;
@@ -856,7 +862,7 @@ impl Mail {
             standing: HashMap::new(),
             jobs: 0,
             pending: Vec::new(),
-            snooze_tx: None,
+            local_tx: None,
             draft_jobs: std::collections::HashSet::new(),
             moved_to: HashMap::new(),
             found: None,
@@ -867,7 +873,9 @@ impl Mail {
             leaving: false,
             closing: false,
             restore_composers,
-            carried,
+            carried: carried_drafts,
+            bases,
+            restoring: None,
             replying: Default::default(),
             holding: HashMap::new(),
             session_agreed: None,
@@ -909,18 +917,45 @@ impl Mail {
         self.loads += 1;
         let n = self.loads;
         let store = self.store.clone();
+        let carried = std::mem::take(&mut self.carried);
+        let bases = std::mem::take(&mut self.bases);
+        if !carried.is_empty() {
+            self.restoring = Some(composer::Held::new(&composer::SAVING));
+        }
         let t = now();
         cx.work(
             move || {
+                let mut unkept = Vec::new();
+                if !carried.is_empty() {
+                    // Earlier versions sent the contents of every open
+                    // draft, with a fresh timestamp and revision. If the
+                    // text differs we can't tell which copy was edited.
+                    let legacy = carried.iter().any(|draft| !bases.contains_key(&draft.id));
+                    let known = if legacy { store.drafts() } else { Vec::new() };
+                    for draft in carried {
+                        if !bases.contains_key(&draft.id)
+                            && let Some(on_disk) = known.iter().find(|d| d.id == draft.id)
+                        {
+                            let saved = Draft { rev: draft.rev, saved: draft.saved, ..on_disk.clone() };
+                            if saved == draft {
+                                continue;
+                            }
+                        }
+                        let base = bases.get(&draft.id).copied().flatten();
+                        if let Err(e) = store.save_draft_at(&draft, base) {
+                            unkept.push(Unkept { draft, base, error: Arc::new(e) });
+                        }
+                    }
+                }
                 let accounts = accounts();
                 let mut kept = store.load(&accounts);
                 let snoozed = store.snoozed();
                 let drafts = store.drafts();
                 olo_mail::store::add_local_drafts(&mut kept, &drafts);
                 let book = Arc::new(Book::new(kept, &snoozed, t));
-                (accounts, book, snoozed, drafts)
+                (accounts, book, snoozed, drafts, unkept, service::running(&store))
             },
-            move |(accounts, book, snoozed, drafts)| Msg::Loaded(n, accounts, book, snoozed, drafts),
+            move |(accounts, book, snoozed, drafts, unkept, served)| Msg::Loaded(n, accounts, book, snoozed, drafts, unkept, served),
         );
     }
 
@@ -983,7 +1018,6 @@ impl Mail {
     }
 
     fn connect(&mut self, cx: &mut Cx<Self>) {
-        self.served = service::running(&self.store);
         if self.served {
             // (The service keeps them in step: two watches of one
             // account were two syncs of everything.)
@@ -1211,7 +1245,7 @@ impl Mail {
         let Some(copy) = l.copies.iter().find(|c| c.uid > 0) else {
             // (A draft kept only here: its words from its record, made a
             // message on a worker.)
-            if let Some(d) = self.drafts.iter().find(|d| d.id == l.s.id && a.account.is(&d.account)).cloned() {
+            if let Some(d) = self.local_draft(l).cloned() {
                 let from = a.account.address.clone();
                 self.reading.asked.insert(key.to_owned());
                 let rev = local_revision(&d);
@@ -1293,32 +1327,35 @@ impl Mail {
                     }
                 }
             }
-            // (Gmail's labels the letters had, each with its own letters:
-            // put back if a move to the trash, which takes them all, is
-            // taken back.)
-            let mut labels: Vec<(String, Vec<String>)> = Vec::new();
-            if gmail {
-                for l in letters().filter(|l| !l.s.id.is_empty()) {
-                    for c in l.copies.iter().filter(|c| role_of(c.folder) == Role::Other) {
-                        match labels.iter_mut().find(|(n, _)| *n == name(c.folder)) {
-                            Some((_, ids)) => ids.push(l.s.id.clone()),
-                            None => labels.push((name(c.folder), vec![l.s.id.clone()])),
-                        }
-                    }
-                }
-            }
+            // Trash removes every Gmail label, including All Mail.
+            // Remember only copies we saw on the letters of this move.
+            let to_trash = gmail && !copy && self.folder_of(t.account, Role::Trash).as_deref() == Some(to);
             by_folder
                 .into_iter()
-                .map(|(f, ls)| What::Move {
-                    account: id.clone(),
-                    from: name(f),
-                    validity: validity(f),
-                    to: to.to_owned(),
-                    uids: ls.iter().filter_map(|l| l.copies.iter().find(|c| c.folder == f).map(|c| c.uid)).filter(|u| *u > 0).collect(),
-                    ids: ls.iter().map(|l| l.s.id.clone()).filter(|i| !i.is_empty()).collect(),
-                    letters: ls.iter().map(|l| l.key.clone()).collect(),
-                    copy,
-                    labels: labels.clone(),
+                .map(|(f, ls)| {
+                    let mut labels: Vec<(String, Vec<String>)> = Vec::new();
+                    if to_trash {
+                        for letter in ls.iter().filter(|l| !l.s.id.is_empty()) {
+                            for c in letter.copies.iter().filter(|c| c.folder != f && !matches!(role_of(c.folder), Role::Virtual | Role::Trash)) {
+                                let Some(label) = a.folders.get(c.folder) else { continue };
+                                match labels.iter_mut().find(|(n, _)| *n == label.name) {
+                                    Some((_, ids)) => ids.push(letter.s.id.clone()),
+                                    None => labels.push((label.name.clone(), vec![letter.s.id.clone()])),
+                                }
+                            }
+                        }
+                    }
+                    What::Move {
+                        account: id.clone(),
+                        from: name(f),
+                        validity: validity(f),
+                        to: to.to_owned(),
+                        uids: ls.iter().filter_map(|l| l.copies.iter().find(|c| c.folder == f).map(|c| c.uid)).filter(|u| *u > 0).collect(),
+                        ids: ls.iter().map(|l| l.s.id.clone()).filter(|i| !i.is_empty()).collect(),
+                        letters: ls.iter().map(|l| l.key.clone()).collect(),
+                        copy,
+                        labels,
+                    }
                 })
                 .collect()
         };
@@ -1331,7 +1368,7 @@ impl Mail {
             }
             Action::Star(false) => flag("\\Flagged", false, &|l| l.s.flags.flagged),
             Action::Archive => {
-                let to = need(Role::Archive, "Archive")?;
+                let to = need(Role::Archive, mailboxes::label(Gathered::Archive))?;
                 moving(&|f| role_of(f) == Role::Inbox, &to, false)
             }
             Action::Trash => {
@@ -1339,8 +1376,7 @@ impl Mail {
                 // Undo; the server can't find it to move: Astra's review.
                 // One with a copy there, moved, and its record let go of
                 // too, or it came back from the draft command.)
-                let records: Vec<(String, olo_mail::store::Draft)> =
-                    letters().filter(|l| l.s.flags.draft).filter_map(|l| self.drafts.iter().find(|d| d.id == l.s.id && a.account.is(&d.account)).map(|d| (l.key.clone(), d.clone()))).collect();
+                let records: Vec<(String, olo_mail::store::Draft)> = letters().filter(|l| l.s.flags.draft).filter_map(|l| self.local_draft(l).map(|d| (l.key.clone(), d.clone()))).collect();
                 let local: Vec<What> = records.iter().map(|(_, d)| What::Draft { draft: Box::new(d.clone()), on: false }).collect();
                 let only_here = letters().all(|l| l.copies.iter().all(|c| c.uid == 0));
                 if only_here && !local.is_empty() {
@@ -1374,7 +1410,7 @@ impl Mail {
                     out.extend(local);
                     out
                 } else {
-                    let to = need(Role::Trash, "Trash")?;
+                    let to = need(Role::Trash, mailboxes::label(Gathered::Trash))?;
                     let mut out = moving(&|f| !matches!(role_of(f), Role::Trash | Role::Virtual), &to, false);
                     out.extend(local);
                     out
@@ -1404,7 +1440,7 @@ impl Mail {
                 }
             }
             Action::ToInbox => {
-                let to = need(Role::Inbox, "Inbox")?;
+                let to = need(Role::Inbox, olo_kit::words::tr("Inbox"))?;
                 // (Gmail's archive put back: a copy into the inbox, All
                 // Mail keeping it; out of the trash, moved.)
                 let mut out = moving(&|f| matches!(role_of(f), Role::Trash | Role::Junk) || !gmail && matches!(role_of(f), Role::Archive | Role::Other), &to, false);
@@ -1445,41 +1481,10 @@ impl Mail {
                 let gmail = self.accounts.iter().any(|a| a.is(&account) && a.provider == Provider::Gmail);
                 let at = self.book.account(&account);
                 let all = at.and_then(|i| self.folder_of(i, Role::All));
-                let trash = at.and_then(|i| self.folder_of(i, Role::Trash));
                 // (Gmail's archive taken back is a copy into the inbox;
                 // that taken back, a move out of it again.)
                 let back_copy = gmail && !copy && all.as_deref() == Some(to.as_str());
-                let back = What::Move {
-                    account: account.clone(),
-                    from: to.clone(),
-                    validity: 0,
-                    to: from.clone(),
-                    uids: Vec::new(),
-                    ids: ids.clone(),
-                    letters: letters.clone(),
-                    copy: back_copy,
-                    labels: Vec::new(),
-                };
-                // (Gmail's trash takes every label: taken back, each put
-                // back too, a copy into it.)
-                if gmail && !copy && trash.as_deref() == Some(to.as_str()) && labels.iter().any(|(l, _)| *l != from) {
-                    let mut steps = vec![back];
-                    for (l, on) in labels.iter().filter(|(l, _)| *l != from) {
-                        steps.push(What::Move {
-                            account: account.clone(),
-                            from: from.clone(),
-                            validity: 0,
-                            to: l.clone(),
-                            uids: Vec::new(),
-                            ids: on.clone(),
-                            letters: letters.iter().filter(|k| self.book.letter(k).is_some_and(|i| on.contains(&self.book.letters[i].s.id))).cloned().collect(),
-                            copy: true,
-                            labels: Vec::new(),
-                        });
-                    }
-                    return What::Steps(steps);
-                }
-                back
+                What::Move { account: account.clone(), from: to.clone(), validity: 0, to: from.clone(), uids: Vec::new(), ids: ids.clone(), letters: letters.clone(), copy: back_copy, labels }
             }
             What::Draft { draft, on } => What::Draft { draft, on: !on },
             What::Snooze { snooze, on } => What::Snooze { snooze, on: !on },
@@ -1534,9 +1539,10 @@ impl Mail {
                     jobs.extend(self.send_act(account, Act::Flag { folder, validity, uids, flag: flag.to_string(), on: *on }, cx));
                 }
             }
-            What::Move { account, from, validity, to, uids, ids, letters, copy, .. } => {
+            What::Move { account, from, validity, to, uids, ids, letters, copy, labels } => {
                 let gmail = self.accounts.iter().any(|a| a.is(account) && a.provider == Provider::Gmail);
-                let to_trash = self.book.account(account).and_then(|i| self.folder_of(i, Role::Trash)).as_deref() == Some(to.as_str());
+                let trash = self.book.account(account).and_then(|i| self.folder_of(i, Role::Trash));
+                let to_trash = trash.as_deref() == Some(to.as_str());
                 for l in letters {
                     if gmail && to_trash {
                         // (Gmail's trash: out of every label.)
@@ -1581,30 +1587,38 @@ impl Mail {
                 for (act, tracking) in acts {
                     jobs.extend(self.send_act_tracked(account, act, tracking, cx));
                 }
+                // Keep restored labels with their move so that Redo and
+                // another Undo use the same snapshot. The account worker
+                // processes the move before the copies.
+                if gmail && !copy && trash.as_deref() == Some(from.as_str()) {
+                    for (label, members) in labels {
+                        let restore = Act::MoveIds { from: to.clone(), ids: members.clone(), to: label.clone(), copy: true };
+                        jobs.extend(self.send_act(account, restore, cx));
+                        for key in letters.iter().filter(|k| self.book.letter(k).is_some_and(|i| members.contains(&self.book.letters[i].s.id))) {
+                            ops.push(Op::Move { letter: key.clone(), from: None, to: Some(label.clone()) });
+                        }
+                    }
+                }
             }
             What::Draft { draft, on } => {
                 // (Its record let go of, or put back, here: the book read
                 // again after.)
                 self.jobs += 1;
                 let job = self.jobs;
-                let (store, draft, on) = (self.store.clone(), (**draft).clone(), *on);
-                cx.work(move || if on { store.save_draft(&draft) } else { store.remove_draft(&draft.id) }.map(|()| Done::default()).map_err(|e| e.to_string()), move |r| Msg::Done(job, r));
+                self.write_local(job, LocalChange::Draft(draft.clone()), *on, cx)?;
                 self.draft_jobs.insert(job);
+                self.holding.insert(job, composer::Held::new(&composer::SAVING));
+                self.act_withdraw(cx);
                 jobs.push(job);
             }
             What::Snooze { snooze, on } => {
+                self.jobs += 1;
+                let job = self.jobs;
+                self.write_local(job, LocalChange::Snooze(snooze.clone()), *on, cx)?;
                 self.snoozed.retain(|s| !(s.account == snooze.account && s.reach == snooze.reach && s.ids == snooze.ids));
                 if *on {
                     self.snoozed.push(snooze.clone());
                 }
-                // (Read afresh and written while held: a snooze the service
-                // woke meanwhile isn't put back, nor another's change lost;
-                // and in the order made, one after another: a snooze and
-                // its Undo at once wrote the other way round, and the snooze
-                // came back: Astra's review.)
-                self.jobs += 1;
-                let job = self.jobs;
-                self.snoozes(job, snooze.clone(), *on, cx);
                 jobs.push(job);
                 self.book_edits += 1;
                 Arc::make_mut(&mut self.book).snooze(&self.snoozed);
@@ -1625,29 +1639,43 @@ impl Mail {
         Ok(jobs)
     }
 
-    /// A snooze written (`on`), or let go of, after those asked before it:
-    /// one thread writes them all, in turn.
-    fn snoozes(&mut self, job: u64, snooze: Snooze, on: bool, cx: &mut Cx<Self>) {
-        let tx = self.snooze_tx.get_or_insert_with(|| {
-            let (tx, rx) = std::sync::mpsc::channel::<(u64, Snooze, bool, Messenger<Msg>)>();
+    /// Another Mail window or the service can change the same file.
+    /// Each operation checks its copy under the store lock.
+    fn write_local(&mut self, job: u64, change: LocalChange, on: bool, cx: &mut Cx<Self>) -> Result<(), String> {
+        if self.local_tx.is_none() {
+            let (tx, rx) = std::sync::mpsc::channel::<LocalWrite>();
             let store = self.store.clone();
-            let _ = std::thread::Builder::new().name("mail-snoozes".into()).spawn(move || {
-                for (job, snooze, on, send) in rx {
-                    let r = store
-                        .change_snoozed(|all| {
-                            all.retain(|s| !(s.account == snooze.account && s.reach == snooze.reach && s.ids == snooze.ids));
-                            if on {
-                                all.push(snooze);
+            std::thread::Builder::new()
+                .name("mail-local".into())
+                .spawn(move || {
+                    for (job, change, on, send) in rx {
+                        let r = match change {
+                            LocalChange::Snooze(snooze) => store
+                                .change_snoozed(|all| {
+                                    all.retain(|s| !(s.account == snooze.account && s.reach == snooze.reach && s.ids == snooze.ids));
+                                    if on {
+                                        all.push(snooze);
+                                    }
+                                })
+                                .map(|_| ())
+                                .map_err(|e| e.to_string()),
+                            LocalChange::Draft(draft) => {
+                                let result = if on { store.save_draft_at(&draft, None) } else { store.remove_draft_at(&draft.id, draft.rev) };
+                                result.map_err(|e| composer::draft_error(e, &draft.subject).to_string())
                             }
-                        })
-                        .map(|_| Done::default())
-                        .map_err(|e| e.to_string());
-                    send.send(Msg::Done(job, r));
-                }
-            });
-            tx
-        });
-        let _ = tx.send((job, snooze, on, cx.messenger()));
+                        }
+                        .map(|_| Done::default());
+                        send.send(Msg::Done(job, r));
+                    }
+                })
+                .map_err(|e| e.to_string())?;
+            self.local_tx = Some(tx);
+        }
+        if let Err(e) = self.local_tx.as_ref().unwrap().send((job, change, on, cx.messenger())) {
+            self.local_tx = None;
+            return Err(e.to_string());
+        }
+        Ok(())
     }
 
     /// A change sent to an account's worker (by the account's id), its
@@ -1859,8 +1887,9 @@ impl Mail {
         let doomed = self.doomed(&in_trash);
         self.deleting = Some((in_trash.clone(), doomed));
         let asked = cx.msg_with(|choice: &Option<usize>| Msg::Asked(*choice));
-        let what = if in_trash.len() == 1 { olo_kit::words::tr("Delete this conversation for good?").to_owned() } else { olo_kit::tr!("Delete {} conversations for good?", in_trash.len()) };
-        olo_kit::widgets::open_alert(cx, "Mail", "warning", &format!("{what}\n\nIt goes from the server's trash, and nothing brings it back."), &["Cancel", "Delete"], asked);
+        let what = olo_kit::words::count(in_trash.len() as u64, "Delete this conversation for good?", "Delete {n} conversations for good?");
+        let effect = olo_kit::words::tr("Mail will remove the selected messages from the server’s Trash. You can’t undo this.");
+        olo_kit::widgets::open_alert(cx, "Mail", "warning", &format!("{what}\n\n{effect}"), &["Cancel", "Delete"], asked);
     }
 
     /// The trash's letters of `keys` gone for good: those numbered there
@@ -2210,9 +2239,13 @@ impl Mail {
     /// conversation chosen that isn't a draft of the person's own, once
     /// it's read whole.
     pub fn reply(&mut self, how: composer::How, cx: &mut Cx<Self>) {
-        let Some(t) = self.thread().cloned() else { return };
-        let letter = t.letters.iter().rev().map(|&l| &self.book.letters[l]).find(|l| !l.s.flags.draft).unwrap_or(self.book.newest(&t)).key.clone();
+        let Some(t) = self.thread() else { return };
+        let letter = self.reply_letter(t);
         self.reply_to(&letter, how, cx);
+    }
+
+    fn reply_letter(&self, t: &Thread) -> String {
+        t.letters.iter().rev().map(|&l| &self.book.letters[l]).find(|l| !l.s.flags.draft).unwrap_or(self.book.newest(t)).key.clone()
     }
 
     /// A reply (or to all, or a forward) to `letter` (its key), once it's
@@ -2243,11 +2276,12 @@ impl Mail {
     }
 
     pub fn open_composer(&mut self, opening: composer::Opening, cx: &mut Cx<Self>) {
-        if self.leaving || self.quitting.is_some() || resident::quit_pending() {
+        let recovering = opening.unsaved.is_some();
+        if self.leaving || self.quitting.is_some() || !recovering && resident::quit_pending() {
             return;
         }
-        if self.accounts.is_empty() {
-            olo_kit::widgets::open_alert(cx, "Mail", "info", "There's no account to send from yet: connect one in Preferences ▸ Integrations.", &["OK"], |_, _| {});
+        if !recovering && opening.local_rev.is_none() && self.accounts.is_empty() {
+            olo_kit::widgets::open_alert(cx, "Mail", "info", "To send mail, connect an account in Preferences ▸ Integrations.", &["OK"], |_, _| {});
             return;
         }
         self.composers.retain(|(_, c)| c.is_open());
@@ -2256,6 +2290,10 @@ impl Mail {
         let handle = composer::Composer::open(opening, self.next_composer, self.store.clone(), cx.messenger());
         self.composers.push((self.next_composer, handle));
         self.act_opened(self.next_composer, cx);
+    }
+
+    fn local_draft(&self, letter: &olo_mail::book::Letter) -> Option<&Draft> {
+        self.drafts.iter().find(|d| d.id == letter.s.id && d.account_index(self.book.accounts.iter().map(|a| &a.account)) == Some(letter.account))
     }
 
     /// What draft `key`'s words are read from now (as [`reader::Reading`]'s
@@ -2269,8 +2307,7 @@ impl Mail {
         if let Some(c) = l.copies.iter().find(|c| c.uid > 0) {
             return Some(u64::from(c.uid));
         }
-        let a = &self.book.accounts[l.account];
-        self.drafts.iter().find(|d| d.id == l.s.id && a.account.is(&d.account)).map(local_revision)
+        self.local_draft(l).map(local_revision)
     }
 
     /// The draft conversation `key` is, where Drafts is shown and this
@@ -2285,7 +2322,7 @@ impl Mail {
             return None;
         }
         let t = &self.book.threads[self.book.thread(key)?];
-        t.letters.iter().rev().map(|&l| &self.book.letters[l]).filter(|l| l.s.flags.draft).find_map(|l| self.drafts.iter().find(|d| d.id == l.s.id).map(|d| d.id.clone()))
+        t.letters.iter().rev().map(|&l| &self.book.letters[l]).filter(|l| l.s.flags.draft).find_map(|l| self.local_draft(l).map(|d| d.id.clone()))
     }
 
     /// A draft opened again in the composer (one open already: that one
@@ -2397,6 +2434,28 @@ impl Mail {
         self.replying.is_empty() && self.holding.is_empty() && composer::SENDING.load(SeqCst) == 0 && composer::SAVING.load(SeqCst) == 0
     }
 
+    /// A local draft or an outgoing reply still needs attention. Keep
+    /// Mail open even if the user asked to leave while the worker ran.
+    fn stay_after_failure(&mut self, cx: &mut Cx<Self>) {
+        if let Some(ending) = self.session_agreed.take() {
+            save_all::answer_session(ending, olo_kit::SessionEndAnswer::Refused);
+        }
+        if self.act_is_session() {
+            self.act_cancel(cx);
+        }
+        if let Some((_, failed)) = &mut self.withdrawn {
+            *failed = true;
+        }
+        if self.quitting.is_some() || self.closing {
+            self.act_cancel(cx);
+            if self.quitting.is_some() {
+                self.message(Msg::QuitCancelled(self.quitting), cx);
+            }
+            self.closing = false;
+            self.clear_quit_notices();
+        }
+    }
+
     /// Something Mail waited on to quit is done: it quits, if it's quitting
     /// and that was the last.
     fn released(&mut self, cx: &mut Cx<Self>) {
@@ -2503,8 +2562,8 @@ impl Mail {
         let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let history: Vec<olo_ai::Turn> = self.turns.iter().filter(|t| !t.failed && !t.answer.is_empty()).map(|t| olo_ai::Turn { question: t.question.clone(), answer: t.answer.clone() }).collect();
         let open = self.thread().map(|t| {
-            let texts: Vec<String> = t.letters.iter().filter_map(|&l| self.reading.bodies.get(&self.book.letters[l].key).map(|r| r.mail.text.clone())).collect();
-            (t.key.clone(), texts)
+            let texts = t.letters.iter().filter_map(|&l| self.reading.bodies.get(&self.book.letters[l].key).map(|r| r.mail.text.as_str()));
+            (t.key.clone(), assistant::open_text(texts))
         });
         let given = assistant::Given { book: self.book.clone(), place: self.settings.place.clone(), open, now: now(), h24: self.h24 };
         let send = cx.messenger();
@@ -2551,7 +2610,7 @@ impl Mail {
             return;
         }
         let Some(ti) = self.book.thread(&p.thread) else {
-            self.set_proposal(id, assistant::State::Failed(olo_kit::words::tr("That conversation isn't here any more.").into()));
+            self.set_proposal(id, assistant::State::Failed(olo_kit::words::tr("That conversation isn’t here any more.").into()));
             return;
         };
         let key = self.book.threads[ti].key.clone();
@@ -2568,11 +2627,11 @@ impl Mail {
                 // (The message it answers still where the card found it,
                 // in an account still set up.)
                 let Some(account) = self.accounts.iter().find(|a| a.is(&r.account)).cloned() else {
-                    self.set_proposal(id, assistant::State::Failed(olo_kit::words::tr("Its account isn't set up any more: nothing was sent.").into()));
+                    self.set_proposal(id, assistant::State::Failed(olo_kit::words::tr("Its account isn’t set up any more. Nothing was sent.").into()));
                     return;
                 };
                 if self.book.letter(&r.letter).is_none() {
-                    self.set_proposal(id, assistant::State::Failed(olo_kit::words::tr("The message it answers isn't here any more: nothing was sent.").into()));
+                    self.set_proposal(id, assistant::State::Failed(olo_kit::words::tr("The original message is gone. Nothing was sent.").into()));
                     return;
                 }
                 self.set_proposal(id, assistant::State::Doing);
@@ -2591,7 +2650,7 @@ impl Mail {
                     // good kept Mail from quitting.)
                     let sent = || {
                         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| assistant::send_reply(&account, &store, &r, now, h24, |a| accounts().iter().any(|b| b.is(&a.id())))))
-                            .unwrap_or_else(|_| Err(olo_kit::words::tr("Mail went wrong while sending it: it may have been sent").into()))
+                            .unwrap_or_else(|_| Err(composer::SEND_INTERRUPTED.into()))
                     };
                     #[cfg(test)]
                     let result = save_all::tests_seam::reply(sent);
@@ -2643,13 +2702,13 @@ impl Mail {
     /// A reply's sending done: its card says how it went; failed, Try
     /// Again only where it surely wasn't sent (one that may have gone,
     /// sent again, went twice).
-    fn proposal_sent(&mut self, id: u64, r: Result<String, String>) {
+    fn proposal_sent(&mut self, id: u64, r: Result<String, String>, uncertain: Option<&str>) {
         match r {
             Ok(said) => self.set_proposal(id, assistant::State::Done(said)),
             Err(e) => {
-                let retry = !e.contains(olo_mail::smtp::MAYBE_SENT);
-                self.set_proposal(id, assistant::State::Failed(olo_kit::tr!("It wasn’t sent: {}", e)));
-                self.set_retry(id, retry);
+                let why = uncertain.map(str::to_owned).unwrap_or_else(|| olo_kit::tr!("It wasn’t sent: {}", e));
+                self.set_proposal(id, assistant::State::Failed(why));
+                self.set_retry(id, uncertain.is_none());
             }
         }
     }
@@ -2732,11 +2791,9 @@ impl Mail {
                 olo_kit::tr!(
                     "Updated {}",
                     olo_kit::ago::ago(at, |age| match age.as_secs() {
-                        s if s < 60 => "just now".into(),
-                        s if s < 120 => "a minute ago".into(),
-                        s if s < 3600 => format!("{} minutes ago", s / 60),
-                        s if s < 7200 => "an hour ago".into(),
-                        s => format!("{} hours ago", s / 3600),
+                        s if s < 60 => olo_kit::words::tr("just now").into(),
+                        s if s < 3600 => olo_kit::words::count(s / 60, "a minute ago", "{n} minutes ago"),
+                        s => olo_kit::words::count(s / 3600, "an hour ago", "{n} hours ago"),
                     })
                 ),
                 false,
@@ -2831,7 +2888,8 @@ impl Mail {
                 .item("Reply All", "reply-all")
                 .keys("A")
                 .enabled(one)
-                .item("Forward", "forward-message")
+                .item(reader::forward_label(), "forward-message")
+                .english("Forward")
                 .keys("F")
                 .enabled(one)
                 .separator()
@@ -2944,7 +3002,7 @@ impl View for Mail {
 
     fn message(&mut self, message: Msg, cx: &mut Cx<Self>) {
         match message {
-            Msg::Loaded(n, accounts, book, snoozed, drafts) => {
+            Msg::Loaded(n, accounts, book, snoozed, drafts, mut unkept, served) => {
                 self.loaded_n = n;
                 let first = self.loading;
                 self.loading = false;
@@ -2965,7 +3023,8 @@ impl View for Mail {
                 }
                 // (An account moved to another server is the same account,
                 // by its address: what it reaches says it moved.)
-                if changed_accounts || first || moved {
+                if changed_accounts || first || moved || served != self.served {
+                    self.served = served;
                     self.connect(cx);
                 }
                 let restored = first && self.quiet_open;
@@ -3008,25 +3067,27 @@ impl View for Mail {
                     }
                     // (Composers open before an upgrade in place, opened
                     // again: each saved here as it went.)
+                    if !unkept.is_empty() {
+                        self.stay_after_failure(cx);
+                    }
                     for id in std::mem::take(&mut self.restore_composers) {
-                        match self.carried.iter().position(|(d, _)| d.id == id) {
+                        match unkept.iter().position(|u| u.draft.id == id) {
                             Some(i) => {
-                                let (d, why) = self.carried.remove(i);
-                                let opening = composer::Opening { unsaved: Some(why), ..composer::Opening::draft(&self.accounts, &d) };
+                                let Unkept { draft, base, error } = unkept.remove(i);
+                                let opening = composer::Opening::recovered(&self.accounts, &draft, base, &error);
                                 self.open_composer(opening, cx);
                             }
                             None => self.open_draft(&id, cx),
                         }
                     }
+                    if self.restoring.take().is_some() {
+                        self.released(cx);
+                    }
                 }
             }
             Msg::Kept => {
-                // (The service started, or stopped: its lock file's in the
-                // store's own folder, watched. The window's watches let go
-                // of, or started.)
-                if service::running(&self.store) != self.served {
-                    self.connect(cx);
-                }
+                // The store worker also checks whether a service started
+                // or stopped while the window was open.
                 self.load(cx);
                 return;
             }
@@ -3053,8 +3114,12 @@ impl View for Mail {
                     Told::Progress(p) => s.progress = Some(p),
                     Told::Synced(synced) => {
                         s.progress = None;
-                        s.error = None;
-                        s.synced = Some(SystemTime::now());
+                        if synced.partial.is_empty() {
+                            s.error = None;
+                            s.synced = Some(SystemTime::now());
+                        } else {
+                            s.error = Some(synced.partial.iter().map(|(folder, why)| format!("{folder}: {why}")).collect::<Vec<_>>().join(" · "));
+                        }
                         if !synced.new.is_empty() && !self.active && self.notifier.is_some() {
                             let check = id.clone();
                             let origin = reach.clone();
@@ -3103,8 +3168,10 @@ impl View for Mail {
                 }
             }
             Msg::Done(job, result) => {
-                // (What's left of filing a message sent, done: no longer
-                // waited on to quit.)
+                let draft = self.draft_jobs.remove(&job);
+                if draft && result.is_err() {
+                    self.stay_after_failure(cx);
+                }
                 if self.holding.remove(&job).is_some() {
                     self.released(cx);
                 }
@@ -3118,7 +3185,7 @@ impl View for Mail {
                 }
                 // (A draft's record let go of or put back: the book read
                 // again with it.)
-                if result.is_ok() && self.draft_jobs.remove(&job) {
+                if draft && result.is_ok() {
                     self.load(cx);
                 }
                 if let Ok(done) = &result {
@@ -3225,12 +3292,16 @@ impl View for Mail {
             Msg::Sent(answered, outstanding) => {
                 // (The message answered, marked so in its own account,
                 // whichever this was sent from.)
-                if let Some(letter) = answered
-                    && let Some(li) = self.book.letter(&letter)
+                if let Some(original) = answered
+                    && let Some(li) = self.book.letter(&original.key)
                 {
                     let l = &self.book.letters[li];
                     let a = &self.book.accounts[l.account];
-                    if let Some((c, f)) = l.copies.iter().find(|c| c.uid > 0).and_then(|c| Some((c, a.folders.get(c.folder)?))) {
+                    if a.account.id() == original.account
+                        && a.reach == original.reach
+                        && (original.reach.is_some() || !original.account.starts_with("imap:"))
+                        && let Some((c, f)) = l.copies.iter().find(|c| c.uid > 0).and_then(|c| Some((c, a.folders.get(c.folder)?)))
+                    {
                         let act = Act::Flag { folder: f.name.clone(), validity: f.validity, uids: vec![c.uid], flag: "\\Answered".into(), on: true };
                         let id = a.account.id();
                         self.send_act(&id, act, cx);
@@ -3284,17 +3355,20 @@ impl View for Mail {
                                 self.holding.insert(job, composer::Held::new(&composer::SENDING));
                             }
                         }
-                        if let Some(id) = filing.local {
+                        if let Some((id, rev)) = filing.local {
                             let store = self.store.clone();
                             let held = composer::Held::new(&composer::SENDING);
+                            let send = cx.messenger();
                             cx.work(
                                 move || {
                                     let _held = held;
-                                    store.remove_draft(&id).map_err(|e| e.to_string())
+                                    store.remove_sent_draft(&id, rev)
                                 },
-                                |r| match r {
-                                    Ok(()) => Msg::Drafted,
-                                    Err(e) => Msg::Say(olo_kit::tr!("A message sent is still in Drafts here (its record couldn’t be let go of: {}): delete it, don’t send it again.", e)),
+                                move |result| {
+                                    if let Err(e) = result {
+                                        send.send(Msg::Say(olo_kit::tr!("A message sent is still in Drafts here (its record couldn’t be let go of: {}): delete it, don’t send it again.", e)));
+                                    }
+                                    Msg::Drafted
                                 },
                             );
                         }
@@ -3431,35 +3505,23 @@ impl View for Mail {
             Msg::Proposed(id, r) => {
                 self.replying.remove(&id);
                 let failed = r.is_err();
-                // (The session's end waited for it: refused, its card
-                // saying why, as a Quit is; and so while its act still
-                // counts the composers or asks about them.)
-                if failed && let Some(ending) = self.session_agreed.take() {
-                    save_all::answer_session(ending, olo_kit::SessionEndAnswer::Refused);
-                }
-                if failed && self.act_is_session() {
-                    self.act_cancel(cx);
-                }
-                // (Failed before Mail is asked again: refused then.)
-                if failed && let Some((_, failed)) = &mut self.withdrawn {
-                    *failed = true;
+                let uncertain = r.as_ref().err().and_then(|e| composer::uncertain_send(e));
+                let quitting = self.quitting.is_some();
+                let closing = self.closing;
+                if failed {
+                    self.stay_after_failure(cx);
                 }
                 if self.proposal(id).is_some_and(|p| p.state == assistant::State::Doing) {
-                    self.proposal_sent(id, r);
+                    self.proposal_sent(id, r, uncertain.as_deref());
                 }
                 // (Quitting or closing, and it failed: Mail stays, its card
                 // saying so; it went with the card unseen: Neon's review,
                 // and the lead's of Close. The act is given up too: its
                 // question goes, and the next Quit or Close asks again.)
-                if failed && (self.quitting.is_some() || self.closing) {
-                    let quitting = self.quitting;
-                    self.act_cancel(cx);
-                    // (With no act on, nothing above cancelled the quit.)
-                    if quitting.is_some() {
-                        self.message(Msg::QuitCancelled(quitting), cx);
-                    }
-                    self.closing = false;
-                    if quitting.is_some() {
+                if failed && (quitting || closing) {
+                    if let Some(why) = uncertain {
+                        self.say(why, cx);
+                    } else if quitting {
                         self.say(olo_kit::words::tr("Mail didn’t quit: a reply wasn’t sent (its card says why)."), cx);
                     } else {
                         self.say(olo_kit::words::tr("Mail didn’t close: a reply wasn’t sent (its card says why)."), cx);

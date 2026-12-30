@@ -6,7 +6,7 @@
 (BUILD: the folder with olo-armada, olo-armadad and oa, the dev build if not
 said: `tools/dev/dev-build -p olo-armada -p olo-armadad`.)
 
-Starts a daemon of its own (HOME a folder of its own under /var/tmp) with two
+Starts a daemon with its own HOME and two
 agents that are shells, each in a folder of its own, two Codex agents that are
 never started (Codex not signed in there), and two items in the tree's vault;
 then a headless session ("armfocus-UID") with the app in it, talking to its
@@ -46,23 +46,15 @@ file a shell makes, a row that moves), never by a click in the terminal first:
 (Ben, 2026-12-07: "when i change tabs it doesn't auto-focus the terminal".)
 """
 import runpy
-import json, os, shutil, socket, subprocess, sys, threading, time
+import json, os, socket, subprocess, sys, threading, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 TS = [sys.executable, os.path.join(ROOT, "tools/dev/tsession")]
-# (The account's own: test desktops of every account on this host share one folder, and
-# another's session of the same name can't be started over.)
 N = f"armfocus-{os.getuid()}"
-SCRATCH = f"/var/tmp/olo-armada-focus-{os.getpid()}"
-HOME = os.path.join(SCRATCH, "home")
-STATE = os.path.join(HOME, ".armada-focus")
 BUILD = sys.argv[1] if len(sys.argv) > 1 else str(runpy.run_path(os.path.join(ROOT, "tools/dev/dev-build"))["bin_dir"]())
 TREE = "focus"
 # evdev's codes.
 ENTER, TAB, CTRL, SHIFT, UP, DOWN = "28", "15", "29", "42", "103", "108"
-ENV = {"OLO_ARMADA_STATE_DIR": STATE, "OLO_ARMADA_SOCK": os.path.join(STATE, "armadad.sock")}
-# (The app's way to its daemon: the relay's.)
-RELAY = os.path.join(SCRATCH, "relay.sock")
 # evdev's codes, more of them.
 A_KEY, BACKSPACE = "30", "14"
 
@@ -421,7 +413,7 @@ def main():
             got = value_of(w, "Board Entry", "abcdef")
             check(got == "abcdef", f"the field kept the keyboard through the push ({got!r})")
 
-        print("A confirmation asked and cancelled:")
+        print("A confirmation asked and canceled:")
         ask(w["pid"], {"invoke": "tab.vault"})
         alpha = find(w, lambda x: x.get("role") == "Row" and (x.get("name") or "").startswith("Alpha Login"))
         check(alpha is not None, "the vault's items are listed")
@@ -440,7 +432,7 @@ def main():
                 time.sleep(0.6)
                 beta = find(w, lambda x: x.get("role") == "Row" and (x.get("name") or "").startswith("Beta Login") and x.get("selected"), 3.0)
                 picked = [n.get("name") for n in nodes(w["pid"]) if n.get("role") == "Row" and n.get("selected")]
-                check(beta is not None, f"cancelled, Down moves the items' selection: the list has the keyboard back ({picked})")
+                check(beta is not None, f"canceled, Down moves the items' selection: the list has the keyboard back ({picked})")
 
         print("The message bar:")
         ask(w["pid"], {"invoke": "tab.agent"})
@@ -627,12 +619,16 @@ def main():
             daemon.wait(10)
         except subprocess.TimeoutExpired:
             daemon.kill()
-        shutil.rmtree(SCRATCH, ignore_errors=True)
     if failures:
         sys.exit(f"{len(failures)} failed")
     print("all as they should be")
 
 
 if __name__ == "__main__":
-    os.makedirs(SCRATCH, exist_ok=True)
-    main()
+    with runpy.run_path(os.path.join(ROOT, "tools/dev/tsession-paths"))["check_folders"](N) as check_dirs:
+        SCRATCH = check_dirs.work
+        HOME = os.path.join(SCRATCH, "home")
+        STATE = os.path.join(HOME, ".armada-focus")
+        ENV = {"OLO_ARMADA_STATE_DIR": STATE, "OLO_ARMADA_SOCK": os.path.join(STATE, "armadad.sock")}
+        RELAY = os.path.join(SCRATCH, "relay.sock")
+        main()

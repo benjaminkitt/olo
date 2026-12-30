@@ -3,10 +3,9 @@
 
   own-input-check [--cost N]
 
-Starts a headless session of its own ("owninput", HOME a folder of its own
-under /var/tmp; TSESSION_PROFILE says which build, dev if not said) and
-speaks to its app_server as a viewer that has taken control of a screen
-does:
+Starts a headless session with a private home, bus and sockets under
+TMPDIR or /var/tmp. TSESSION_PROFILE selects the build. The checker
+speaks to app_server as a viewer that has taken control of a screen does.
 
   a connection that says `own_input`, presses Shift, and ends without
   letting it go (as a viewer killed outright would): Shift is let go;
@@ -28,20 +27,16 @@ With `--cost N`: times N batches of a key pressed and let go through one
 connection that owns its input and one that doesn't (the same build), and
 prints the microseconds a batch for each: what owning costs a batch.
 """
-import json, os, shutil, socket, struct, subprocess, sys, time
+import json, os, shlex, socket, struct, subprocess, sys, tempfile, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 TS = [sys.executable, os.path.join(ROOT, "tools/dev/tsession")]
-# (A name and a folder of this run's own: two runs at once don't stop each other's desktop.)
-# (The name by the clock too: a number of a process is given out again.)
-N = f"owninput-{os.getpid()}-{time.time_ns() % 1_000_000}"
-SCRATCH = f"/var/tmp/olo-own-input-{os.getpid()}-{time.time_ns()}"
-HOME = os.path.join(SCRATCH, "home")
+N = "owninput"
 SHIFT, A = 42, 30
 
 
 def ts(*a):
-    return subprocess.run(TS + list(a), capture_output=True, text=True)
+    return subprocess.run(TS + list(a), capture_output=True, text=True, timeout=180)
 
 
 class Conn:
@@ -64,7 +59,7 @@ class Conn:
             env = open(f"/proc/{pid}/environ", "rb").read().split(b"\0")
         except OSError:
             began, env = None, []
-        if Conn.pinned is None and began and f"HOME={os.path.abspath(HOME)}".encode() in env:
+        if Conn.pinned is None and began and b"HOME=" + os.fsencode(HOME) in env:
             Conn.pinned = (pid, began)
         if Conn.pinned is None or Conn.pinned != (pid, began):
             self.s.close()
@@ -112,18 +107,19 @@ def key(code, pressed):
 
 
 def main():
-    os.makedirs(HOME)
-    started = ts("start", N, "1280x800", "--home", HOME, "--owner", "none")
     try:
+        started = ts("start", N, "1280x800", "--home", HOME, "--owner", str(os.getpid()))
+        if started.returncode:
+            sys.exit(f"own-input-check: startup failed: {started.stdout}{started.stderr}")
         env = {}
         for line in ts("env", N).stdout.splitlines():
-            if "=" in line:
-                k, v = line.replace("export ", "", 1).split("=", 1)
-                env[k.strip()] = v.strip().strip("'\"")
+            words = shlex.split(line)
+            if len(words) == 2 and words[0] == "export" and "=" in words[1]:
+                k, v = words[1].split("=", 1)
+                env[k] = v
         sock = env.get("OLO_SOCKET")
-        # (The test desktop's own, never the person's: this shell may have theirs in its environment.)
-        theirs = (os.environ.get("OLO_SOCKET"), os.environ.get("WAYLAND_DISPLAY"))
-        if started.returncode != 0 or not sock or sock == theirs[0] or env.get("WAYLAND_DISPLAY") in (None, theirs[1]):
+        runtime = os.path.join(os.environ["TSESSION_DIR"], "run")
+        if not sock or os.path.dirname(sock) != runtime or env.get("XDG_RUNTIME_DIR") != runtime or not env.get("WAYLAND_DISPLAY"):
             sys.exit(f"own-input-check: no test desktop of its own ({sock!r}): {started.stdout}{started.stderr}")
 
         def shift_down():
@@ -238,9 +234,17 @@ def main():
                 sys.exit(f"own-input-check: FAILED: a key two owners both pressed stayed down after both ended (the {'first' if first_to_end == 0 else 'second'} to press ending first)")
         print("ok: a key two owners both pressed is let go when both have ended, in either order")
     finally:
-        ts("stop", N)
-        shutil.rmtree(SCRATCH, ignore_errors=True)
+        stopped = ts("stop", N)
+        if stopped.returncode:
+            sys.exit(f"own-input-check: cleanup failed: {stopped.stdout}{stopped.stderr}")
 
 
 if __name__ == "__main__":
-    main()
+    base = os.path.realpath(os.environ.get("TMPDIR") or "/var/tmp")
+    # Leave room for desks/owninput/armada/armadad.sock in sockaddr_un.
+    if base == "/tmp" or base.startswith("/tmp/") or len(os.fsencode(base)) > 60:
+        base = "/var/tmp"
+    with tempfile.TemporaryDirectory(prefix="oi-", dir=base) as scratch:
+        os.environ["TSESSION_DIR"] = scratch
+        HOME = os.path.join(scratch, "home")
+        main()

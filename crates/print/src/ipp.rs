@@ -310,6 +310,11 @@ pub fn print_document(printer: &str, document: &[u8], format: &str, job: &Job) -
 }
 
 #[cfg(test)]
+#[allow(dead_code)]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -355,8 +360,8 @@ mod tests {
     #[test]
     fn talks_to_cups() {
         use std::io::Read;
-        let dir = std::env::temp_dir().join(format!("olo-ipp-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let scratch = super::test_dir::with_limit("olo-ipp-", 107 - "/cups.sock".len());
+        let dir = scratch.path();
         let path = dir.join("cups.sock");
         let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
         let printed = std::sync::Arc::new(olo_sync::Mutex::new(Vec::<u8>::new()));
@@ -421,6 +426,5 @@ mod tests {
         assert_eq!(u16::from_be_bytes([sent[2], sent[3]]), 0x0002);
         assert!(sent.ends_with(b"%PDF-1.7 test"));
         assert!(sent.windows(b"printer-uri".len()).any(|w| w == b"printer-uri"));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

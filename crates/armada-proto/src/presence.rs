@@ -66,8 +66,8 @@ pub struct Presenting {
     /// `conn`, as its app was told it): let go at once.
     #[serde(default)]
     pub replaces: Option<u64>,
-    /// What it draws when asked ([`DRAWS_PIN`]: a pin, for its agent:
-    /// `ServerPush::PinDraw`). An older app draws nothing, and is never asked.
+    /// What the viewer supports, including [`DRAWS_PIN`]. A QUIC bridge
+    /// can also request [`PTY_RECEIPTS`] on its local socket.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub draws: Vec<String>,
     /// Deliver agent terminal pushes only for agents attached on this channel
@@ -79,6 +79,24 @@ pub struct Presenting {
 
 /// [`Presenting::draws`]: it draws a pin as its Pins tab would, asked.
 pub const DRAWS_PIN: &str = "pin";
+
+/// A new viewer adds this word after `AUTH token PRESENT`. Only after
+/// [`PTY_READY`] does it open `AUTH token PTY_OUT_1 index` on the same
+/// QUIC connection. The index names the original bidirectional stream.
+pub const PTY_OUT: &str = "PTY_OUT_1";
+/// A bridge offers this capability on the daemon socket. Both hops
+/// keep the original JSON stream unless their peer opts in too.
+pub const PTY_RECEIPTS: &str = "pty_receipts";
+/// Outside JSON. Only the local daemon socket follows this byte with
+/// the channel number in eight bytes, most significant first.
+pub const PTY_READY: u8 = b'+';
+/// Only the daemon socket prefixes numbered terminal changes with this
+/// byte. The two QUIC streams carry the original JSON lines.
+pub const PTY_LINE: u8 = b'>';
+pub const RECEIPT_BYTES: u64 = 64 << 10;
+/// Each pump stops starting terminal lines here. One line can take it
+/// over the limit. Control messages can still pass.
+pub const PTY_WINDOW: u64 = 4 * RECEIPT_BYTES;
 
 /// How a person's app reaches the host.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -150,6 +168,9 @@ pub enum PresenceSays {
     Viewing { place: Place, visit: u64, showing: Option<crate::quick::Showing> },
     /// What it has in front of it now.
     Place { place: Place },
+    /// Cumulative terminal bytes the QUIC bridge has sent on this
+    /// channel, including newlines and excluding the local line tags.
+    Received { conn: u64, bytes: u64 },
     /// A line of a newer app's: nothing.
     #[serde(other)]
     Unknown,

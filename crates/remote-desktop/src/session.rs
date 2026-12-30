@@ -81,6 +81,8 @@ pub struct Session {
     /// person signed in, and whether its connection is still open (its
     /// last word comes before it closes).
     pub signed_in: AtomicBool,
+    /// app_server couldn't give this device a screen after sign-in.
+    pub enter_failed: AtomicBool,
     pub login_open: watch::Sender<bool>,
     /// It came to the login screen.
     pub at_login: AtomicBool,
@@ -138,6 +140,7 @@ impl Session {
             attach: Mutex::new(None),
             place: watch::channel(Place::Nowhere).0,
             signed_in: AtomicBool::new(false),
+            enter_failed: AtomicBool::new(false),
             login_open: watch::channel(false).0,
             at_login: AtomicBool::new(false),
             scale: Mutex::new(None),

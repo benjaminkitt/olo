@@ -5,7 +5,7 @@
    reading is the one in front (its tab yellow: the one yellow on the
    screen). Deskbar sits top right. Every picture of Olo is shown at its
    own size, one of its pixels to a device pixel, but the desktop's plate.
-   Colours: the brand's (docs/BRAND.md) and Olo's own palette (olo_theme:
+   Colors: the brand's (docs/BRAND.md) and Olo's own palette (olo_theme:
    the window tab's yellow and its bevel). Type: Sora for the brand's
    voice, Noto Sans and Noto Sans Mono as Olo's UI sets its text. */
 
@@ -54,7 +54,7 @@
   --tab-off-shadow: #A0A4AA;
   --tab-off-ink: #4A4F58;
   --sel: #D3E1F7;                /* a chosen row */
-  --band: #CDD2DA;               /* Deskbar's workspace row: grey, a chosen row blue */
+  --band: #CDD2DA;               /* Deskbar's workspace row: gray, a chosen row blue */
   --button-top: #FFFFFF;
   --button-bottom: #E4E8EF;
   --button-edge: #6E7787;
@@ -177,7 +177,7 @@ p { margin: 0; }
 .tab-zoom::before, .tab-zoom::after { content: ""; position: absolute; border: 1px solid var(--tab-box); background: linear-gradient(135deg, var(--tab-light), var(--tab)); }
 .tab-zoom::before { right: 0; bottom: 0; width: 9px; height: 9px; }
 .tab-zoom::after { left: 0; top: 0; width: 7px; height: 7px; }
-/* Behind: grey, as a window that isn't the one you're in. */
+/* Behind: gray, as a window that isn't the one you're in. */
 .js .sec:not(.is-front) .win-tab, .has-dialog .sec .win-tab { background: var(--tab-off); color: var(--tab-off-ink); border-color: var(--tab-off-shadow); box-shadow: inset 1px 1px 0 var(--tab-off-light), inset -1px 0 0 var(--tab-off-shadow); }
 .js .sec:not(.is-front) .win-tab .tab-box,
 .js .sec:not(.is-front) .win-tab .tab-zoom::before,
@@ -210,7 +210,7 @@ h3 { font-size: 19px; line-height: 1.3; font-weight: 700; letter-spacing: -.01em
 .shot.blue { max-width: none; display: grid; place-items: center; background: #336698; border-color: var(--frame-in); }
 .nb { white-space: nowrap; }
 
-/* ---------- Buttons: Olo's, bevelled ---------- */
+/* ---------- Buttons: Olo's, beveled ---------- */
 .button {
   display: inline-flex; align-items: center; justify-content: center;
   min-height: 40px; padding: 0 20px;
@@ -315,7 +315,7 @@ html:not(.js) .deskbar .db-fold { display: none; }
    lossless, to 3840), its dunes along the foot, the words in its sky. */
 .hero-wall { position: absolute; inset: 0; z-index: -2; background: var(--wall-ground) 30% 100% / cover no-repeat; }
 /* (Its pictures, by look and by the width drawn: under the phones' rules below.) */
-/* The wallpaper goes on under the windows: the desktop's own colour. */
+/* The wallpaper goes on under the windows: the desktop's own color. */
 .hero::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 24%; z-index: -1; background: linear-gradient(to bottom, transparent, var(--desk)); pointer-events: none; }
 .hero-logo { position: absolute; top: clamp(20px, 3vw, 36px); left: max(var(--gutter), (100cqw - var(--col)) / 2); display: flex; align-items: center; gap: 14px; text-decoration: none; --cap: 30px; }
 .logo-mark { width: calc(var(--cap) * 1.9); height: calc(var(--cap) * 1.9); }
@@ -421,7 +421,7 @@ h1 { font-size: clamp(38px, 4.2vw, 62px); line-height: 1.03; font-weight: 800; l
 .plate { margin: 0; }
 .plate-pic { position: relative; margin: 34px 0 0; border: 1px solid var(--frame-in); background: var(--well); }
 /* Where the window's inside is narrower than the notes on its left reach
-   out (44 points), the plate stands in from both sides alike, centred on
+   out (44 points), the plate stands in from both sides alike, centered on
    its column, so those notes keep 12 points from the window's frame as
    they do at 1280 (under 1274 points wide: an iPad, a phone on its side).
    (A phone's own, smaller notes: below.) */
@@ -548,10 +548,6 @@ h1 { font-size: clamp(38px, 4.2vw, 62px); line-height: 1.03; font-weight: 800; l
 .feature-text h3 + p { margin-top: -4px; }
 .code { margin: 6px 0 0; padding: 11px 13px; overflow-x: auto; background: var(--code-bg); color: var(--ink); font: 400 12.5px/1.6 var(--f-mono); border: 1px solid; border-color: var(--frame-in) var(--rule) var(--rule) var(--frame-in); box-shadow: inset 1px 1px 0 var(--frame-soft); scrollbar-width: thin; }
 .code .p, .code .c { color: var(--ink-3); user-select: none; }
-/* (Agents' listings half a point smaller from 1200 to 1299 points, where
-   "olo-screen run agent olo-styled-edit" ran to 2 points from the frame;
-   on their lines of 20 still, so nothing under them moves.) */
-@media (min-width: 1200px) and (max-width: 1299px) { #agents .code { font-size: 12px; line-height: 20px; } }
 
 /* ---------- Measured ---------- */
 .ledger { list-style: none; margin: 0; padding: 0; border-bottom: 1px solid var(--rule); }
@@ -621,7 +617,7 @@ h1 { font-size: clamp(38px, 4.2vw, 62px); line-height: 1.03; font-weight: 800; l
 .icons-row { margin-top: 40px; align-items: start; }
 .looks-pick .lk.lk-set { grid-template-columns: 1fr; }
 .iconset-icons { list-style: none; margin: 0; padding: 16px 6px 12px; display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); row-gap: 14px; background: var(--surface); }
-.iconset-icons li { display: grid; justify-items: center; gap: 6px; min-width: 0; }
+.iconset-icons li { display: grid; justify-items: center; align-content: start; gap: 6px; min-width: 0; }
 .iconset-icons i { display: block; width: 64px; height: 64px; background: 0 0 / 1024px 64px no-repeat; background-position: calc(var(--i) * -64px) 0; }
 /* Each set's strip, every address written out as Dunes' are (a plain
    url(), -webkit-image-set(), image-set()): through a custom property, an
@@ -656,7 +652,7 @@ h1 { font-size: clamp(38px, 4.2vw, 62px); line-height: 1.03; font-weight: 800; l
   background-image: -webkit-image-set(url(img/iconset-flat-1x.webp) 1x, url(img/iconset-flat-2x.webp) 2x);
   background-image: image-set(url(img/iconset-flat-1x.webp) 1x, url(img/iconset-flat-2x.webp) 2x);
 }
-.iconset-icons span { font-size: 12.5px; line-height: 1.2; color: var(--ink-2); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.iconset-icons span { font-size: 12.5px; line-height: 1.2; color: var(--ink-2); max-width: 100%; text-align: center; text-wrap: balance; }
 .iconset-about { margin-top: 14px; font-size: 14.5px; color: var(--ink-3); max-width: 70ch; }
 .iconset-about b { color: var(--ink-2); }
 @media (max-width: 719px) { .iconset-icons { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
@@ -680,7 +676,12 @@ h1 { font-size: clamp(38px, 4.2vw, 62px); line-height: 1.03; font-weight: 800; l
 .get { align-items: start; margin-bottom: clamp(36px, 4.4vw, 52px); }
 .get-button { display: grid; gap: 14px; justify-items: start; }
 .get-button .button { margin-left: 3px; }
-.install-cmd .term-body { white-space: pre; overflow-x: auto; }
+/* Beside a 688-point picture, a command can have less room on a desktop
+   than on a phone. Indent wrapped lines to match the installer URL. */
+.code, .install-cmd .term-body { white-space: normal; }
+.code .ln, .install-cmd .ln { display: block; white-space: pre-wrap; overflow-wrap: anywhere; padding-left: 4ch; text-indent: -4ch; }
+/* The URL starts with spaces for Copy. Its padding gives it that indent here. */
+.install-cmd .ln.cont { white-space: normal; text-indent: 0; }
 .install-cmd .cmd { display: block; padding-left: 2ch; text-indent: -2ch; overflow-wrap: normal; }
 .install-cmd .cmd + .cmd { margin-top: 8px; }
 .install-cmd .cmd.cont { margin-top: 0; padding-left: 2ch; text-indent: 0; }
@@ -772,7 +773,7 @@ h1 { font-size: clamp(38px, 4.2vw, 62px); line-height: 1.03; font-weight: 800; l
 .menubar { position: relative; z-index: 5; display: flex; align-items: center; height: 22px; padding: 0 3px; background: var(--wf-face); border-bottom: 1px solid var(--wf-face); }
 :root[data-theme="dark"] .menubar, :root[data-theme="night"] .menubar, :root[data-theme="dark"] .menu-list, :root[data-theme="night"] .menu-list { background: #232A38; }
 .menu { position: relative; }
-/* (Open, over its neighbours: their titles' reach on a touch screen hangs
+/* (Open, over its neighbors: their titles' reach on a touch screen hangs
    into the top of its first command.) */
 .menu.open { z-index: 2; }
 .menu-title { height: 20px; padding: 0 9px; border: 0; border-radius: 0; background: none; color: var(--ink); font: 400 13px/20px var(--f-text); cursor: default; }
@@ -787,7 +788,7 @@ h1 { font-size: clamp(38px, 4.2vw, 62px); line-height: 1.03; font-weight: 800; l
 .menu-list hr { margin: 3px 0; border: 0; border-top: 1px solid var(--rule); }
 .menu-list .done { color: var(--ink-3); }
 
-/* The default button: Olo's grey face, its bevel, and the default ring round it in Olo blue. */
+/* The default button: Olo's gray face, its bevel, and the default ring round it in Olo blue. */
 .button { min-height: 32px; padding: 0 16px; font-size: 15px; }
 .button.small { min-height: 24px; padding: 0 10px; font-size: 13px; }
 .button.big { min-height: 34px; padding: 0 18px; font-size: 15.5px; font-weight: 700; }
@@ -921,7 +922,7 @@ h1 { font-size: clamp(38px, 4.2vw, 62px); line-height: 1.03; font-weight: 800; l
 .icons button[data-app] { cursor: pointer; }
 /* Narrower than the picture and its words side by side: the words, then
    the picture at its own size, inset as they are (in a well it scrolls
-   sideways in where it is wider, centred where narrower), then the
+   sideways in where it is wider, centered where narrower), then the
    buttons, held at the window's foot over a line while the rest scrolls.
    The page under it dimmer, so no window's tab behind reads as its own. */
 @media (max-width: 1239px) {
@@ -995,7 +996,7 @@ h1 { font-size: clamp(38px, 4.2vw, 62px); line-height: 1.03; font-weight: 800; l
   --m-full: #0A0E17;
   --m-chrome-ink: #F2EEE6;
   --m-chrome-ink-2: #C7C2B8;
-  --m-bar: #262D3A;              /* Olo's blue-grey panel */
+  --m-bar: #262D3A;              /* Olo's blue-gray panel */
   --m-bar-light: rgba(255, 255, 255, .13);
   --m-bar-dark: #0B0E14;
   position: fixed; inset: 0; width: 100vw; max-width: none; height: 100dvh; max-height: none;
@@ -1036,14 +1037,14 @@ h1 { font-size: clamp(38px, 4.2vw, 62px); line-height: 1.03; font-weight: 800; l
 .mn-top .button, .mn-bot .button, .mn-plate-bar .button { min-height: 28px; padding: 0 12px; font-size: 13px; }
 .mn-bot .button { min-width: 104px; }
 .mn-tray { display: inline-grid; grid-template-columns: repeat(3, auto); gap: 2px; padding: 2px; border-radius: 3px; background: rgba(0, 0, 0, .35); box-shadow: inset 1px 1px 0 rgba(0, 0, 0, .4), inset -1px -1px 0 rgba(255, 255, 255, .08); }
-/* (The page's one switch, as Deskbar's: on the bar's slate, its second ink cool, not the book's warm grey.) */
+/* (The page's one switch, as Deskbar's: on the bar's slate, its second ink cool, not the book's warm gray.) */
 .mn-tray button { height: 24px; padding: 0 9px; border: 0; border-radius: 2px; background: none; color: #AEB7C6; font: 600 12px/1 var(--f-text); cursor: pointer; }
 .mn-tray button:hover { color: #fff; background: rgba(255, 255, 255, .1); }
 .mn-tray button[aria-pressed="true"] { color: #fff; background: #2D4466; box-shadow: inset 1px 1px 0 rgba(0, 0, 0, .45), inset -1px -1px 0 rgba(255, 255, 255, .1); }
 .mn-progress { min-width: 0; overflow: hidden; margin: 0; text-align: center; font: 600 13px/1.25 var(--f-text); color: var(--m-chrome-ink); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .mn-progress small { display: block; font-weight: 400; font-size: 11.5px; color: var(--m-chrome-ink-2); overflow: hidden; text-overflow: ellipsis; max-width: 34em; }
 .mn-live { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-/* The arrows: Olo's bevelled buttons, tall, 16 points from the screen's
+/* The arrows: Olo's beveled buttons, tall, 16 points from the screen's
    edge, in the middle of the stage under the bar. */
 .mn-arrow {
   position: absolute; top: calc(50% + 24px); z-index: 6; width: 36px; height: 72px; margin-top: -36px; padding: 0;
@@ -1204,7 +1205,7 @@ h1 { font-size: clamp(38px, 4.2vw, 62px); line-height: 1.03; font-weight: 800; l
    they sit in. Where Olo's look is smaller (its menu titles, the plate's
    numbers, Install's disclosure, Copy, a window's close box, Deskbar's
    fold button), it keeps its size and takes the tap from round it, each
-   reach clear of its neighbours'. (A reach is measured from inside a
+   reach clear of its neighbors'. (A reach is measured from inside a
    control's border.) */
 @media (pointer: coarse) {
   .button, .button.big, .button.small, .about-links .button, .mn-alert-acts .button,
@@ -1229,7 +1230,7 @@ h1 { font-size: clamp(38px, 4.2vw, 62px); line-height: 1.03; font-weight: 800; l
 }
 /* (Under 700 points the numbers on the plate's top edge are close, 3 and 4
    a few points apart: their reach up and down only, never over a
-   neighbour.) */
+   neighbor.) */
 @media (pointer: coarse) and (max-width: 699px) { .note.top b::before { inset: -8px 0; border-radius: 0; } }
 
 /* ---------- A picture wider than its column, in its well ---------- */
@@ -1258,14 +1259,6 @@ h1 { font-size: clamp(38px, 4.2vw, 62px); line-height: 1.03; font-weight: 800; l
   .about-links { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .about-links .button { padding: 0 8px; }
   .about-links .button:last-child { grid-column: 1 / -1; }
-  /* The commands wrap, never cut: each line on its own, what runs past the
-     edge 4 characters in, as a line that goes on the one before is. (An
-     address breaks after a slash: <wbr> in it.) */
-  .code, .install-cmd .term-body { white-space: normal; }
-  .code .ln, .install-cmd .ln { display: block; white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere; padding-left: 4ch; text-indent: -4ch; }
-  /* (A line that goes on the one before, indented: its indent from here, not
-     its spaces, which a long word after them would leave on a line alone.) */
-  .code .ln.cont, .install-cmd .ln.cont { white-space: normal; padding-left: 4ch; text-indent: 0; }
   .tracker-status { gap: 12px; }
   /* What You See / What It Reads across the column, two halves alike. */
   .xray-switch { justify-self: stretch; grid-auto-columns: minmax(0, 1fr); }

@@ -27,7 +27,7 @@ struct State {
 pub(crate) struct Questions(Mutex<State>);
 
 pub(crate) fn stale() -> Refusal {
-    ("vault_question_closed".into(), "This signing request expired or was cancelled.".into())
+    ("vault_question_closed".into(), "This signing request expired or was canceled.".into())
 }
 
 impl Questions {

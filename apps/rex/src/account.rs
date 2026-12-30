@@ -70,6 +70,13 @@ impl Live {
         self.host(&key)
     }
 
+    fn shown_for(&mut self, key: &str) -> Option<&mut Host> {
+        if key.is_empty() || self.window.as_deref() != Some(key) {
+            return None;
+        }
+        self.host(key)
+    }
+
     /// A number no item has had.
     fn fresh(&mut self) -> u64 {
         self.runs += 1;
@@ -97,6 +104,10 @@ fn live() -> olo_sync::MutexGuard<'static, Live> {
 /// being done to its account).
 pub fn current() -> Option<Shown> {
     live().shown().map(|host| host.shown.clone())
+}
+
+pub fn selected(key: &str) -> bool {
+    live().shown_for(key).is_some()
 }
 
 /// This computer's name and address for git, from git's own files (the
@@ -151,7 +162,7 @@ pub fn open(hub: &Arc<RexHub>, key: &str, name: &str) {
         }
         crate::ui::account_changed();
     });
-    check(hub);
+    check_for(hub, key);
 }
 
 /// The demo's window in a state of its own, for its pictures
@@ -204,12 +215,18 @@ pub fn close() {
 /// Asks the window's host again how its account stands (and whether
 /// the skill is there).
 pub fn check(hub: &Arc<RexHub>) {
+    let key = live().window.clone();
+    if let Some(key) = key {
+        check_for(hub, &key);
+    }
+}
+
+pub fn check_for(hub: &Arc<RexHub>, expected: &str) -> bool {
     let key = {
         let mut live = live();
-        let Some(host) = live.shown().filter(|host| !host.shown.checking) else { return };
-        // (The demo's "asking" stays asking: there is nobody to answer.)
-        if crate::server::demo_mode() {
-            return;
+        let Some(host) = live.shown_for(expected) else { return false };
+        if host.shown.checking || crate::server::demo_mode() {
+            return true;
         }
         host.shown.checking = true;
         host.shown.key.clone()
@@ -225,14 +242,16 @@ pub fn check(hub: &Arc<RexHub>) {
             crate::ui::account_changed();
         });
     });
+    true
 }
 
 /// `items` done on the window's host, one after another, behind
 /// whatever is being done there already.
-pub fn run(hub: &Arc<RexHub>, items: &[Item]) {
+/// Check the displayed key under the lock that guards the queue.
+pub fn run_for(hub: &Arc<RexHub>, items: &[Item], expected: &str) -> bool {
     let key = {
         let mut live = live();
-        let Some(host) = live.shown() else { return };
+        let Some(host) = live.shown_for(expected) else { return false };
         let shown = &mut host.shown;
         if !shown.busy() {
             shown.ran = 0;
@@ -247,14 +266,18 @@ pub fn run(hub: &Arc<RexHub>, items: &[Item]) {
         shown.key.clone()
     };
     next(hub, &key);
+    true
 }
 
 /// The skill taken off the window's host (the one thing here that is).
-pub fn remove_skill(hub: &Arc<RexHub>) {
+pub fn remove_skill(hub: &Arc<RexHub>, expected: &str) -> bool {
     let (key, n) = {
         let mut live = live();
         let n = live.fresh();
-        let Some(host) = live.shown().filter(|host| !host.shown.busy()) else { return };
+        let Some(host) = live.shown_for(expected) else { return false };
+        if host.shown.busy() {
+            return true;
+        }
         host.shown.doing = Some(Doing { item: Item::Skill, line: String::new(), removing: true, of: None });
         host.shown.failed.retain(|(i, _)| *i != Item::Skill);
         host.run = n;
@@ -263,6 +286,7 @@ pub fn remove_skill(hub: &Arc<RexHub>) {
     crate::ui::account_changed();
     let (of, again) = (key.clone(), hub.clone());
     hub.change_host(&key, HostThing::Skill, HostOp::Remove, move |result| ended(&again, &of, n, Item::Skill, result));
+    true
 }
 
 /// `item`, begun on the host `key` as number `n`, ended: how, and on to
@@ -294,7 +318,7 @@ fn ended(hub: &Arc<RexHub>, key: &str, n: u64, item: Item, result: Result<(), St
     // item's doing changes another's standing: the skill's set-up
     // writes into the settings that were just copied.)
     if ask {
-        check(hub);
+        check_for(hub, key);
     }
     next(hub, key);
 }
@@ -368,25 +392,32 @@ fn next(hub: &Arc<RexHub>, key: &str) {
 /// behind it let go; the host asked how things stand now. Another
 /// host's work goes on.
 pub fn stop(hub: &Arc<RexHub>) {
+    let key = live().window.clone();
+    if let Some(key) = key {
+        stop_for(hub, &key);
+    }
+}
+
+pub fn stop_for(hub: &Arc<RexHub>, expected: &str) -> bool {
     {
         let mut live = live();
         let n = live.fresh();
-        if let Some(host) = live.shown() {
-            // (The skill's file is a moment's work with no stop of its
-            // own: it ends by itself.)
-            if host.shown.doing.as_ref().is_some_and(|doing| matches!(doing.item, Item::Step(_) | Item::Repos | Item::Sessions)) {
-                host.shown.doing = None;
-                // (Its end, if it still comes, is no longer this host's.)
-                host.run = n;
-                if let Some(stop) = host.stop.take() {
-                    stop.abort();
-                }
+        let Some(host) = live.shown_for(expected) else { return false };
+        // (The skill's file is a moment's work with no stop of its
+        // own: it ends by itself.)
+        if host.shown.doing.as_ref().is_some_and(|doing| matches!(doing.item, Item::Step(_) | Item::Repos | Item::Sessions)) {
+            host.shown.doing = None;
+            // (Its end, if it still comes, is no longer this host's.)
+            host.run = n;
+            if let Some(stop) = host.stop.take() {
+                stop.abort();
             }
-            host.shown.queue.clear();
         }
+        host.shown.queue.clear();
     }
     crate::ui::account_changed();
-    check(hub);
+    check_for(hub, expected);
+    true
 }
 
 #[cfg(test)]
@@ -434,6 +465,57 @@ pub(crate) mod tests {
         let mut live = live();
         live.hosts.clear();
         live.window = None;
+    }
+
+    // Keep the private manage socket's hosts busy so Clone can only
+    // queue work. Neither host has a transport or a worker.
+    pub(crate) fn busy_accounts(hub: &RexHub) {
+        for key in ["alpha", "beta"] {
+            hub.state.lock().unwrap_or_else(|e| e.into_inner()).hosts.insert(key.into(), HostRuntime::test_connected(key, HashMap::new()));
+            live().hosts.push(Host::of(Shown {
+                key: key.into(),
+                name: "Build".into(),
+                checking: true,
+                doing: Some(Doing { item: Item::Step(Step::Codex), line: String::new(), removing: false, of: None }),
+                ..Shown::default()
+            }));
+        }
+    }
+
+    pub(crate) fn busy_alpha(hub: &RexHub) {
+        busy_accounts(hub);
+        live().window = Some("alpha".into());
+    }
+
+    #[test]
+    fn a_repositories_click_cannot_follow_the_account_window_to_another_host() {
+        use olo_rex_panels::repos_panel::ReposAsk;
+        let _turn = turn();
+        let hub = RexHub::test_offline(|_| {});
+        // Both hosts have an item in flight. A request may only enter
+        // their queues. The offline hub has no targets or transports.
+        let busy =
+            |key: &str| Host::of(Shown { key: key.into(), name: key.into(), doing: Some(Doing { item: Item::Step(Step::Codex), line: String::new(), removing: false, of: None }), ..Shown::default() });
+        let previous = std::mem::replace(&mut *live(), Live { hosts: vec![busy("alpha"), busy("beta")], window: Some("alpha".into()), runs: 0 });
+        // Repositories prepares its Clone action while it says "On alpha".
+        // Before the action reaches the app another window shows beta.
+        let request = |host: &str| {
+            assert_eq!(current().unwrap().key, host);
+            serde_json::to_value(ReposAsk::CloneOn { host: host.into() }).unwrap()
+        };
+        let from_alpha = request("alpha");
+        live().window = Some("beta".into());
+        let stale = crate::asks::repos_ask(&hub, serde_json::from_value(from_alpha).unwrap());
+        let unbound = crate::asks::repos_ask(&hub, ReposAsk::Clone);
+        let after_old = current().unwrap().queue;
+        let from_beta = request("beta");
+        let fresh = crate::asks::repos_ask(&hub, serde_json::from_value(from_beta).unwrap());
+        let after_fresh = current().unwrap().queue;
+        *live() = previous;
+        assert!(stale.is_err() && unbound.is_err());
+        assert!(fresh.is_ok());
+        assert_eq!(after_fresh, [Item::Repos], "the current host's own request must work");
+        assert!(after_old.is_empty(), "a click for alpha enqueued a clone on beta: {after_old:?}");
     }
 
     /// A far host's SSH port, the test's own on loopback, that never
@@ -531,7 +613,7 @@ pub(crate) mod tests {
         let claude = Item::Step(Step::Claude);
         let begin = |key: &str, port: &Port| {
             reach(key, Some(port));
-            run(&hub, &[claude]);
+            assert!(run_for(&hub, &[claude], key));
             reach(key, None);
         };
         open(&hub, "a", "Alpha");

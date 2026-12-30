@@ -91,10 +91,21 @@ pub(crate) fn pointer_id(id: u64) -> String {
 }
 
 impl Remote {
-    fn new_source(&mut self) -> u64 {
+    pub(crate) fn new_source(&mut self) -> u64 {
         let id = self.next;
         self.next += 1;
         id
+    }
+
+    /// Raw IPC keys share the keyboard's hold. While a translated
+    /// keysym or a remote device also holds the key, only `local`
+    /// distinguishes the keyboard's hold from those other sources.
+    pub(crate) fn local_key_down(&self, key: u32, keymap_down: impl FnOnce() -> bool) -> bool {
+        if self.keys.iter().any(|&(_, k)| k == key) { self.local.contains(&key) } else { keymap_down() }
+    }
+
+    pub(crate) fn local_keysym_down(&self, keysym: u32) -> bool {
+        self.keysyms.iter().any(|k| k.connection.is_none() && k.keysym == keysym)
     }
 
     /// The keymap sees one press and one release, even when several
@@ -446,7 +457,7 @@ impl<B: Backend> AnvilState<B> {
     /// let go of another key and left the first down.
     pub(crate) fn keysym_input(&mut self, keysym: u32, pressed: bool, remote: Option<u64>) {
         use crate::keymap::code::{LEFTSHIFT, RIGHTSHIFT};
-        let send = |this: &mut Self, source, key, pressed| this.synthetic_input_from(S::Key { key, pressed }, crate::swipe::Hand::Anyone, Some(source));
+        let send = |this: &mut Self, source, key, pressed| this.deliver_synthetic(S::Key { key, pressed }, crate::swipe::Hand::Anyone, Some(source));
         let held = self.remote.keysyms.iter().position(|k| k.connection == remote && k.keysym == keysym);
         if !pressed {
             if let Some(i) = held {

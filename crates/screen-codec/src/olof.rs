@@ -41,11 +41,6 @@ fn open_regular_ro(path: &Path) -> Option<std::fs::File> {
     Some(file)
 }
 
-/// True only when `dir` exists as a real directory (not a symlink).
-fn is_real_dir(dir: &Path) -> bool {
-    std::fs::symlink_metadata(dir).is_ok_and(|m| m.file_type().is_dir())
-}
-
 const MAGIC: &[u8; 8] = b"OLOFRM1\n";
 pub(crate) const TILE: usize = 64;
 const KEY_EVERY: Duration = Duration::from_secs(30);
@@ -199,15 +194,25 @@ impl FrameIndex {
     }
 }
 
-fn segments_in(dir: &Path) -> Vec<PathBuf> {
-    if !is_real_dir(dir) {
-        return Vec::new();
+fn checked_segments_in(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
+    if !std::fs::symlink_metadata(dir)?.is_dir() {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "recording directory is not a real directory"));
     }
-    let mut v: Vec<PathBuf> = std::fs::read_dir(dir)
-        .map(|d| d.flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_file())).map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "olof")).collect())
-        .unwrap_or_default();
+    let mut v = Vec::new();
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        let path = entry.path();
+        if path.extension().is_some_and(|e| e == "olof") && entry.file_type()?.is_file() {
+            v.push(path);
+        }
+    }
     v.sort();
-    v
+    Ok(v)
+}
+
+/// Playback can show an empty index. Recording and retention need a complete list.
+fn segments_in(dir: &Path) -> Vec<PathBuf> {
+    checked_segments_in(dir).unwrap_or_default()
 }
 
 /// The timestamp in a recorder segment's filename.
@@ -219,8 +224,7 @@ pub fn segment_start(path: &Path) -> Option<u64> {
     digits.parse().ok()
 }
 
-fn retention_segments(dir: &Path) -> Vec<PathBuf> {
-    let mut segments = segments_in(dir);
+fn retention_segments(mut segments: Vec<PathBuf>) -> Vec<PathBuf> {
     segments.retain(|path| segment_start(path).is_some());
     segments.sort_by_key(|path| segment_start(path));
     segments
@@ -265,7 +269,11 @@ fn project_index(segments: &mut Vec<Segment>) -> bool {
 /// segments, symlinks, and non-regular files are omitted so segment search
 /// stays monotonic and never hangs on a FIFO.
 pub fn index_dir(dir: &Path) -> Vec<Segment> {
-    let mut segments = segments_in(dir)
+    index_paths(segments_in(dir))
+}
+
+fn index_paths(paths: Vec<PathBuf>) -> Vec<Segment> {
+    let mut segments = paths
         .into_iter()
         .filter_map(|path| {
             let frames = index_segment_entries(&path)?;
@@ -289,12 +297,17 @@ pub fn index_known_in(dir: &Path, known: &mut HashMap<PathBuf, (u64, Vec<Entry>)
             if !meta.file_type().is_file() {
                 return None;
             }
-            let len = meta.len();
+            // Keep the original cache type. Replacing a segment can keep
+            // its length while changing all of its timestamps.
+            use std::hash::{Hash as _, Hasher as _};
+            let mut hasher = std::hash::DefaultHasher::new();
+            (file_identity(&meta), meta.len(), meta.mtime(), meta.mtime_nsec(), meta.ctime(), meta.ctime_nsec()).hash(&mut hasher);
+            let stamp = hasher.finish();
             let frames = match known.get(&path) {
-                Some((l, frames)) if *l == len => frames.clone(),
+                Some((previous, frames)) if *previous == stamp => frames.clone(),
                 _ => {
                     let frames = index_segment_entries(&path)?;
-                    known.insert(path.clone(), (len, frames.clone()));
+                    known.insert(path.clone(), (stamp, frames.clone()));
                     frames
                 }
             };
@@ -550,7 +563,7 @@ fn apply_from(f: &mut std::fs::File, offset: u64, frame: &mut Frame) -> Option<u
     if rec_end > file_len {
         return None;
     }
-    let mut rec = vec![0u8; rec_len];
+    let mut rec = [0u8; RECORD_HEADER_BYTES];
     f.read_exact(&mut rec).ok()?;
     let at = u64::from_le_bytes(rec.get(0..8)?.try_into().ok()?);
     let (w, h) = (u32::from_le_bytes(rec.get(8..12)?.try_into().ok()?) as usize, u32::from_le_bytes(rec.get(12..16)?.try_into().ok()?) as usize);
@@ -558,7 +571,9 @@ fn apply_from(f: &mut std::fs::File, offset: u64, frame: &mut Frame) -> Option<u
     let keyframe = rec[16] == 1;
     let tiles = u32::from_le_bytes(rec.get(17..21)?.try_into().ok()?) as usize;
     let grid_count = canonical_grid_count(w, h);
-    if tiles > grid_count || tiles > (rec.len() - RECORD_HEADER_BYTES) / 12 {
+    let payload = rec_len - RECORD_HEADER_BYTES;
+    let max_tile = 12 + zstd::zstd_safe::compress_bound(TILE * TILE * 4);
+    if tiles > grid_count || tiles > payload / 12 || payload > tiles.checked_mul(max_tile)? {
         return None;
     }
     let size_mismatch = frame.width != w || frame.height != h || frame.rgba.len() != frame_bytes;
@@ -572,11 +587,13 @@ fn apply_from(f: &mut std::fs::File, offset: u64, frame: &mut Frame) -> Option<u
     if !keyframe && size_mismatch && tiles != grid_count {
         return None;
     }
+    let mut rec = vec![0u8; payload];
+    f.read_exact(&mut rec).ok()?;
     let u16_at = |p: usize| rec.get(p..p.checked_add(2)?).map(|b| u16::from_le_bytes([b[0], b[1]]) as usize);
     // Validate every tile header on the canonical 64x64 grid (no duplicates,
     // exact grid bounds) and compressed slice before allocating or decompressing.
     let mut seen = vec![0u64; grid_count.div_ceil(64)];
-    let mut p = RECORD_HEADER_BYTES;
+    let mut p = 0usize;
     let mut expect_total = 0usize;
     for _ in 0..tiles {
         let (x, y, tw, th) = (u16_at(p)?, u16_at(p.checked_add(2)?)?, u16_at(p.checked_add(4)?)?, u16_at(p.checked_add(6)?)?);
@@ -601,7 +618,7 @@ fn apply_from(f: &mut std::fs::File, offset: u64, frame: &mut Frame) -> Option<u
     let mut tile_buf = Vec::new();
     let mut decoded_pixels = Vec::new();
     let mut decoded_rects = Vec::with_capacity(tiles);
-    let mut p = RECORD_HEADER_BYTES;
+    let mut p = 0usize;
     for _ in 0..tiles {
         let (x, y, tw, th) = (u16_at(p)?, u16_at(p + 2)?, u16_at(p + 4)?, u16_at(p + 6)?);
         let clen = u32::from_le_bytes(rec[p + 8..p + 12].try_into().ok()?) as usize;
@@ -829,10 +846,11 @@ fn timestamp_after(at: u64, previous: Option<u64>) -> std::io::Result<u64> {
     next_timestamp(at, previous).ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "no recording timestamp left"))
 }
 
-fn latest_recorded_time(dir: &Path) -> Option<u64> {
-    let indexed = index_dir(dir).last().and_then(|segment| segment.frames.last()).map(|entry| entry.at);
-    let latest_start = retention_segments(dir).iter().filter_map(|path| segment_start(path)).max();
-    indexed.max(latest_start)
+fn latest_recorded_time(dir: &Path) -> std::io::Result<Option<u64>> {
+    let paths = checked_segments_in(dir)?;
+    let latest_start = paths.iter().filter_map(|path| segment_start(path)).max();
+    let indexed = index_paths(paths).last().and_then(|segment| segment.frames.last()).map(|entry| entry.at);
+    Ok(indexed.max(latest_start))
 }
 
 fn create_segment(dir: &Path, mut start: u64) -> std::io::Result<(std::fs::File, u64)> {
@@ -898,7 +916,7 @@ impl Writer {
             }
             std::fs::create_dir_all(&self.dir)?;
             if self.file.is_none() {
-                at = timestamp_after(at, latest_recorded_time(&self.dir))?;
+                at = timestamp_after(at, latest_recorded_time(&self.dir)?)?;
             }
             let (file, start) = create_segment(&self.dir, at)?;
             at = start;
@@ -962,19 +980,23 @@ impl Writer {
         if self.max_bytes == u64::MAX {
             return;
         }
-        let segs = retention_segments(&self.dir);
+        let Ok(paths) = checked_segments_in(&self.dir) else { return };
+        let segs = retention_segments(paths);
         let keep = self.active_segment_start().map(|start| segment_path(&self.dir, start)).filter(|path| segs.contains(path)).or_else(|| segs.last().cloned());
-        let size = |p: &Path| std::fs::metadata(p).map(|m| m.len()).unwrap_or(0);
-        let mut total: u64 = segs.iter().map(|p| size(p)).sum();
-        for p in &segs {
+        let sizes = segs.iter().map(|p| std::fs::symlink_metadata(p).ok().filter(|m| m.is_file()).map(|m| m.len())).collect::<Option<Vec<_>>>();
+        let Some(sizes) = sizes else { return };
+        let mut total = sizes.iter().copied().fold(0u64, u64::saturating_add);
+        for (p, size) in segs.iter().zip(sizes) {
             if total <= self.max_bytes {
                 break;
             }
             if keep.as_ref() == Some(p) {
                 continue;
             }
-            total -= size(p);
-            let _ = std::fs::remove_file(p);
+            if std::fs::remove_file(p).is_err() {
+                break;
+            }
+            total = total.saturating_sub(size);
         }
     }
 }
@@ -983,7 +1005,8 @@ impl Writer {
 /// gap after a recording, and overlapping records can have later times.
 /// Keep the open writer's segment and any incomplete or unknown recording.
 pub fn prune(dir: &Path, cutoff: u64, active_start: Option<u64>) {
-    let segs = retention_segments(dir);
+    let Ok(paths) = checked_segments_in(dir) else { return };
+    let segs = retention_segments(paths.clone());
     let active = active_start.map(|start| segment_path(dir, start));
     let candidates: Vec<_> = segs.windows(2).filter(|pair| active.as_ref() != Some(&pair[0]) && segment_start(&pair[1]).is_some_and(|next| next < cutoff)).collect();
     if candidates.is_empty() {
@@ -991,7 +1014,7 @@ pub fn prune(dir: &Path, cutoff: u64, active_start: Option<u64>) {
     }
     let mut segments = Vec::new();
     let mut original = HashMap::new();
-    for path in segments_in(dir) {
+    for path in paths {
         let Some(scan) = scan_segment_from(&path, 0) else {
             // Unrelated .olof files may be invalid. An unreadable recorder
             // segment could have shifted the projected times of its successors.
@@ -1064,6 +1087,27 @@ mod tests {
         assert_eq!(frame_at(&segments, 100), Some((100, first)));
         assert_eq!(frame_at(&segments, 200), Some((200, second)));
         assert_eq!(frame_at(&segments, next), Some((next, third)));
+    }
+
+    #[test]
+    fn a_recorder_cannot_restart_before_history_it_cannot_list() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let folder = crate::test_dir::new("olof-unlisted-");
+        let dir = folder.path();
+        Writer::write_frames(dir, vec![(frame(1, 1, 1), 500, true)]).unwrap();
+        let permissions = std::fs::metadata(dir).unwrap().permissions();
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o300)).unwrap();
+        let listed = std::fs::read_dir(dir).is_ok();
+        let result = Writer::new(dir.to_owned(), u64::MAX).add(frame(1, 1, 2), 100);
+        std::fs::set_permissions(dir, permissions).unwrap();
+        if listed {
+            // A privileged test process can still read the old timeline.
+            result.unwrap();
+            assert_eq!(index_dir(dir)[1].frames[0].at, 501);
+        } else {
+            assert!(result.is_err());
+            assert_eq!(index_dir(dir).len(), 1);
+        }
     }
 
     #[test]
@@ -1600,6 +1644,14 @@ mod tests {
         let segs = vec![Segment { path: p_dim, frames: vec![Entry { at: 2_000, key: true, offset: 8 }] }];
         assert!(frame_at(&segs, 2_000).is_none());
 
+        // Even if the file is large enough, reject the dimensions before reading the payload.
+        let padded = write_raw_segment(dir, "frames-0002b.olof", &rec, Some(1 << 20));
+        let mut file = std::fs::OpenOptions::new().read(true).write(true).open(padded).unwrap();
+        file.set_len(8 + 4 + (1 << 20)).unwrap();
+        assert!(apply_from(&mut file, 8, &mut dst).is_none());
+        assert!(file.stream_position().unwrap() <= 8 + 4 + RECORD_HEADER_BYTES as u64);
+        assert_eq!(dst, keep);
+
         // 3. Record names tile_count or tile clen bigger than the record holds.
         let mut rec = Vec::new();
         rec.extend_from_slice(&3_000u64.to_le_bytes());
@@ -1763,6 +1815,25 @@ mod tests {
         assert_eq!(p.at(300), None);
         // Seeking A again must return A's pixels, NOT B's poisoned pixels!
         assert_eq!(p.at(100), Some((100, &a)));
+    }
+
+    #[test]
+    fn indexing_an_equal_sized_replacement_picks_up_its_new_timestamp() {
+        let folder = crate::test_dir::new("olof-same-size-");
+        let dir = folder.path();
+        let image = frame(2, 2, 7);
+        Writer::write_frames(dir, vec![(image.clone(), 100, true)]).unwrap();
+        let mut known = HashMap::new();
+        let old = index_known_in(dir, &mut known);
+        let mut cache = SegmentCache::new();
+        assert_eq!(cache.scan(dir).segments, old);
+        let replacement = dir.join("new");
+        Writer::write_frames(&replacement, vec![(image, 200, true)]).unwrap();
+        let path = segment_path(&replacement, 200);
+        assert_eq!(path.metadata().unwrap().len(), old[0].path.metadata().unwrap().len());
+        std::fs::rename(path, &old[0].path).unwrap();
+        assert_eq!(cache.scan(dir).segments[0].frames[0].at, 200);
+        assert_eq!(index_known_in(dir, &mut known)[0].frames[0].at, 200);
     }
 
     #[test]

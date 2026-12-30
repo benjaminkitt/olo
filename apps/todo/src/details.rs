@@ -244,7 +244,7 @@ fn attachments(t: &ToDo, cx: &mut Cx<ToDoApp>) -> Element {
         SMALL,
         Look::Raised,
         cx.listener(|_: &mut ToDoApp, e: &MouseDownEvent, cx| {
-            let menu = olo_kit::Menu::new("Attach").item("File…", "attach-file").item("Link…", "attach-link").separator().item("What's on the Clipboard", "paste-attachment");
+            let menu = olo_kit::Menu::new("Attach").item("File…", "attach-file").item("Link…", "attach-link").separator().item("What’s on the Clipboard", "paste-attachment");
             let view = cx.view_ref();
             olo_kit::menu::context_menu(cx, menu, e.position, move |cmd, cx| {
                 let cmd = cmd.to_owned();
@@ -287,10 +287,15 @@ pub fn pane(v: &mut ToDoApp, alone: bool, width: f32, height: f32, cx: &mut Cx<T
     };
     let t = &item.todo;
     let inner = width - 2.0 * INSET;
+    // The menu and editable fields share one physical column.
+    let scale = cx.scale_factor();
+    let sections = places::sections(&v.book, &item.list);
+    let labels = if sections.is_empty() { &["List:", "Due:", "Time:", "Remind:"][..] } else { &["List:", "Section:", "Due:", "Time:", "Remind:"][..] };
+    let divider = (DIVIDER.max(olo_kit::widgets::divider_for(labels)) * scale).ceil() / scale;
     let row = || div().w_full().flex().flex_row().items_center().gap(px(m::TIGHT));
     // Its check, and its title: a heading, typed in where it is.
     let hue = p.hue(v.hue_of(&item.list));
-    let (checked, uid) = (!t.open(), t.uid.clone());
+    let (checked, task) = (!t.open(), crate::TaskId::of(&item));
     let check = canvas(move |g, b| {
         let p = theme::palette();
         let c = Bounds { origin: point(b.left(), b.top() + px(1.0)), size: size(px(list::CHECK), px(list::CHECK)) };
@@ -301,7 +306,7 @@ pub fn pane(v: &mut ToDoApp, alone: bool, width: f32, height: f32, cx: &mut Cx<T
     .w(px(list::CHECK))
     .h(px(list::CHECK + 2.0))
     .flex_shrink_0()
-    .on_mouse_down(MouseButton::Left, cx.listener(move |_: &mut ToDoApp, _: &MouseDownEvent, cx| cx.send(Msg::Check(uid.clone()))));
+    .on_mouse_down(MouseButton::Left, cx.listener(move |_: &mut ToDoApp, _: &MouseDownEvent, cx| cx.send(Msg::Check(task.clone()))));
     let title = div().w_full().flex_shrink_0().flex().flex_row().items_start().gap(px(10.0)).child(check).child(div().flex_1().min_w_0().child(&v.title));
     // Where it lives: its list, and its section where the list has any.
     let lists = v.lists();
@@ -313,13 +318,12 @@ pub fn pane(v: &mut ToDoApp, alone: bool, width: f32, height: f32, cx: &mut Cx<T
         .flex()
         .flex_col()
         .gap(px(m::STACK))
-        .child(MenuField::new("todo-list", list_names, list_at).label("List:").divider(DIVIDER).width(inner).enabled(lists.len() > 1).on_change(cx.msg_with(|i: &usize| Msg::MoveTo(*i))));
-    let sections = places::sections(&v.book, &item.list);
+        .child(MenuField::new("todo-list", list_names, list_at).label("List:").divider(divider).width(inner).enabled(lists.len() > 1).on_change(cx.msg_with(|i: &usize| Msg::MoveTo(*i))));
     if !sections.is_empty() {
         let mut names: Vec<SharedString> = vec!["None".into()];
         names.extend(sections.iter().map(|s| SharedString::from(s.clone())));
         let section_at = t.section.as_ref().and_then(|s| sections.iter().position(|o| o == s)).map_or(0, |i| i + 1);
-        where_ = where_.child(MenuField::new("todo-section", names, section_at).label("Section:").divider(DIVIDER).width(inner).on_change(cx.msg_with(|i: &usize| Msg::Section(*i))));
+        where_ = where_.child(MenuField::new("todo-section", names, section_at).label("Section:").divider(divider).width(inner).on_change(cx.msg_with(|i: &usize| Msg::Section(*i))));
     }
     // When: its due (a day and a time, typed; the usual days and a month
     // behind the small calendar beside them), and its reminder.
@@ -358,7 +362,6 @@ pub fn pane(v: &mut ToDoApp, alone: bool, width: f32, height: f32, cx: &mut Cx<T
         .map_or_else(|| olo_kit::words::tr("Any time").to_owned(), |d| words::time(d.moment(&v.zone).time(), v.h24));
     let font = style::ui_font(FontWeight::NORMAL);
     let well_width = |text| f32::from(style::text_width(text, style::PLAIN_SIZE, font.clone())).ceil() + 2.0 * m::TEXT_INSET + 1.0;
-    let divider = DIVIDER.max(TextControl::label_room("Due:"));
     let time_width = TIME.max(well_width(time_text));
     let row_room = inner - olo_kit::widgets::scroll::SCROLL_BAR;
     let time_beside = divider + well_width(date_text) + time_width + m::CONTROL_HEIGHT + 2.0 * m::TIGHT <= row_room;
@@ -368,11 +371,10 @@ pub fn pane(v: &mut ToDoApp, alone: bool, width: f32, height: f32, cx: &mut Cx<T
     }
     let mut when = div().w_full().flex_shrink_0().flex().flex_col().gap(px(m::STACK)).child(day_row.child(more));
     if !time_beside {
-        let time_divider = divider.max(TextControl::label_room("Time:"));
-        when = when.child(TextControl::new(cx, &v.due_time).label("Time:").divider(time_divider).width(time_divider + time_width));
+        when = when.child(TextControl::new(cx, &v.due_time).label("Time:").divider(divider).width(divider + time_width));
     }
     if let Some(wrong) = &v.due_wrong {
-        when = when.child(div().pl(px(divider)).child(StringView::new(wrong.clone()).small(true).wrap(true).color(style::c(p.failure))));
+        when = when.child(div().pl(px(divider)).child(StringView::new(wrong.clone()).small(true).wrap(true).color(style::failure_ink(&p, p.panel_background))));
     }
     let today = v.now.date();
     if v.month_open {
@@ -432,7 +434,7 @@ pub fn pane(v: &mut ToDoApp, alone: bool, width: f32, height: f32, cx: &mut Cx<T
     when = when.child(
         MenuField::new("todo-remind", names, at)
             .label("Remind:")
-            .divider(DIVIDER)
+            .divider(divider)
             .width(inner)
             .enabled(t.open() && (t.due.is_some() || t.remind.is_some()))
             .on_change(cx.msg_with(|i: &usize| Msg::Remind(*i))),
@@ -467,7 +469,7 @@ pub fn pane(v: &mut ToDoApp, alone: bool, width: f32, height: f32, cx: &mut Cx<T
     // (All of it scrolls where the window is too short for it: a tile a
     // third of a screen's height. With room, it's as tall as the pane,
     // and its notes take what's left.)
-    let uid = t.uid.clone();
+    let task = crate::TaskId::of(&item);
     let room = height - FOOT - 1.0 - if alone { view::HEADER } else { 0.0 };
     let all = div()
         .w_full()
@@ -533,7 +535,7 @@ pub fn pane(v: &mut ToDoApp, alone: bool, width: f32, height: f32, cx: &mut Cx<T
         .flex()
         .flex_col()
         // (Files dropped on it are attached to it.)
-        .on_drop(cx.listener(move |_: &mut ToDoApp, paths: &olo_kit::ExternalPaths, cx| cx.send(Msg::Attach(uid.clone(), paths.paths().to_vec()))))
+        .on_drop(cx.listener(move |_: &mut ToDoApp, paths: &olo_kit::ExternalPaths, cx| cx.send(Msg::Attach(task.clone(), paths.paths().to_vec()))))
         .children(head)
         .child(div().flex_1().min_h_0().child(ScrollView::new(&v.details_scroll).border(false).auto_hide(true).child(all)))
         .child(div().w_full().h(px(1.0)).flex_shrink_0())

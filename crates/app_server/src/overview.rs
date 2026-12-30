@@ -807,8 +807,18 @@ impl<B: Backend + 'static> AnvilState<B> {
                 let (geo, area) = (self.space.output_geometry(&output)?, self.usable_area(&output)?);
                 // Each display has its own workspaces.
                 let current = self.showing(&output);
-                let here: Vec<&WindowElement> =
-                    windows.iter().filter(|w| w.alive() && !w.meta().minimized.get() && !(w.decorated() && w.decoration().behind)).filter(|w| self.display_of(w).as_ref() == Some(&output)).collect();
+                let here: Vec<&WindowElement> = windows.iter().filter(|w| {
+                    if !w.alive() || w.meta().minimized.get() || w.meta().no_buffer.get() {
+                        return false;
+                    }
+                    if w.decorated() {
+                        let d = w.decoration();
+                        if d.behind || d.fronting.is_some() {
+                            return false;
+                        }
+                    }
+                    self.display_of(w).as_ref() == Some(&output)
+                }).collect();
                 // (Every app's count for New Workspace: an empty workspace,
                 // never one of another app's.)
                 let taken: Vec<u32> = here.iter().map(|w| self.workspace_of(w)).collect();
@@ -1259,6 +1269,12 @@ impl<B: Backend + 'static> AnvilState<B> {
         o.swallowed.push(key);
         // Swallowed with ⌘ held: letting go of ⌘ is no tap of it.
         self.keymap.command_used();
+        // Only Control modifies a pick. Keep other shortcuts from
+        // choosing a window or reaching the program under the overview.
+        let chord = self.keymap.chord_now(key);
+        if (chord.alt || chord.cmd || chord.shift) && (matches!(key, RETURN | KP_ENTER) || self.keymap.letter(key).is_some()) {
+            return true;
+        }
         let Some(o) = self.overview.as_mut() else { return true };
         match key {
             ESC => self.close_overview(None),

@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use olo_armada_proto::{Request, ResponseData, VaultFieldPayload, VaultItemSummary};
 use olo_kit::{
-    Child, Cx, Element, IntoElement as _, ParentElement as _, Styled as _, View, WindowOptions, div, metrics as m, open_window, px,
+    Child, Cx, Element, InteractiveElement as _, IntoElement as _, ParentElement as _, Styled as _, View, WindowOptions, div, metrics as m, open_window, px,
     widgets::{Button, StringView, TextControl, TextField, TextFieldEvent, button_row, divider_for, inline_error},
 };
 
@@ -192,7 +192,12 @@ impl View for VaultAddDialog {
             .child(TextControl::new(cx, &self.password).label(password).divider(div_x))
             .child(TextControl::new(cx, &self.url).label("URL:").divider(div_x));
         // (Whose it will be, said before anything is typed, as the host has it.)
-        let mut col = div().w_full().flex().flex_col().gap(px(m::SPACING)).p(px(m::WINDOW_INSET));
+        let mut col = div().w_full().flex().flex_col().gap(px(m::SPACING)).p(px(m::WINDOW_INSET)).on_window_key_down(cx.listener(|_: &mut Self, e: &olo_kit::KeyDownEvent, cx| {
+            if e.keystroke.key == "escape" && !e.keystroke.modifiers.modified() && !e.is_held {
+                cx.stop_propagation();
+                cx.send(VaultAddMsg::Cancel);
+            }
+        }));
         if let Some(said) = self.reach.adding() {
             col = col.child(StringView::new(said).wrap(true));
         }
@@ -215,6 +220,29 @@ mod tests {
     use super::*;
 
     const HANG_GUARD: std::time::Duration = std::time::Duration::from_secs(60);
+
+    #[test]
+    fn escape_cancels_add_to_the_vault_without_submitting_the_item() {
+        use crate::projects::test_host::{WAIT, ask};
+        let _lint = olo_kit::lint::Lint::new();
+        let (sent, asked) = std::sync::mpsc::channel();
+        let window = open_window(VaultAddDialog::options(), move |cx| {
+            let call: Caller = Arc::new(move |_| {
+                let _ = sent.send(());
+                Err("unexpected submission".into())
+            });
+            VaultAddDialog::new(call, "website".into(), VaultReach::Project, Arc::new(|_| {}), cx)
+        });
+        ask(&window, |d, cx| {
+            d.title.update(cx, |f, cx| f.set_text("Draft", cx));
+            d.username.update(cx, |f, cx| f.set_text("dana", cx));
+            d.username.focus(cx);
+            cx.invalidate();
+        });
+        olo_kit::lint::settle(&window);
+        ask(&window, |_, cx| cx.headless_key("escape")).recv_timeout(WAIT).unwrap();
+        assert_eq!(asked.recv_timeout(std::time::Duration::from_secs(5)), Err(std::sync::mpsc::RecvTimeoutError::Disconnected), "Escape should close the draft");
+    }
 
     /// A password typed into Add goes to the host in the item's password field, and is in
     /// nothing else: not in what agents read of the window (a password field gave its text

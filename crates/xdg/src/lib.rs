@@ -191,6 +191,14 @@ fn find_embedded_icon(name: &str) -> Option<&'static [u8]> {
     EMBEDDED_ICONS.get()?.iter().find(|&&(n, _)| n == name).map(|&(_, b)| b)
 }
 
+/// How far the kit and app_server thicken small text, in points.
+/// OLO_TEXT_DARKEN sets the amount at 12 pt. It tapers to zero at 24 pt.
+pub fn text_darkening(points: f32) -> f32 {
+    static AT_12: OnceLock<f32> = OnceLock::new();
+    let at_12 = *AT_12.get_or_init(|| std::env::var("OLO_TEXT_DARKEN").ok().and_then(|v| v.parse::<f32>().ok()).filter(|v| v.is_finite()).unwrap_or(0.1).max(0.));
+    at_12 * ((24. - points) / 12.).clamp(0., 1.)
+}
+
 /// Olo's own fonts (`data/fonts`: Noto Sans and the faces that fill in
 /// its symbols), from the first data directory that has them.
 pub fn fonts_dir() -> Option<PathBuf> {
@@ -295,6 +303,41 @@ pub struct Image {
     pub height: u32,
     pub rgba: Vec<u8>,
     pub premultiplied: bool,
+}
+
+/// A screenshot has one device pixel per sample. Record the display's
+/// density so documents can place the same region at the same size.
+pub fn write_screenshot_png(out: impl io::Write, (width, height): (u32, u32), rgba: &[u8], scale: f64) -> io::Result<()> {
+    let mut encoder = png::Encoder::new(out, width, height);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder.set_compression(png::Compression::Fast);
+    encoder.set_filter(png::Filter::Adaptive);
+    let ppm = (96.0 * scale / 0.0254).round() as u32;
+    if ppm > 0 {
+        encoder.set_pixel_dims(Some(png::PixelDimensions { xppu: ppm, yppu: ppm, unit: png::Unit::Meter }));
+    }
+    let mut writer = encoder.write_header()?;
+    writer.write_image_data(rgba)?;
+    writer.finish()?;
+    Ok(())
+}
+
+pub struct PngSize {
+    pub pixels: (u32, u32),
+    pub per_metre: Option<(u32, u32)>,
+}
+
+/// Read up to the image data. A unitless pHYs gives only the pixel
+/// aspect ratio, so it cannot tell us the size on paper.
+pub fn png_size(input: impl io::BufRead + Seek) -> Option<PngSize> {
+    let mut decoder = png::Decoder::new(input);
+    decoder.set_ignore_text_chunk(true);
+    decoder.set_ignore_iccp_chunk(true);
+    let reader = decoder.read_info().ok()?;
+    let info = reader.info();
+    let per_metre = info.pixel_dims.filter(|d| d.unit == png::Unit::Meter && d.xppu > 0 && d.yppu > 0).map(|d| (d.xppu, d.yppu));
+    Some(PngSize { pixels: info.size(), per_metre })
 }
 
 impl Image {
@@ -863,7 +906,7 @@ fn replace_file_with(path: &Path, bytes: &[u8], after_write: impl FnOnce()) -> s
 
 /// [`replace_file`], where nothing is at `path` yet: what is there, or comes
 /// before the new file does, stays and is an `AlreadyExists` error.
-pub(crate) fn new_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub fn new_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     write_whole(path, bytes, || (), rustix::fs::RenameFlags::NOREPLACE)
 }
 
@@ -1317,6 +1360,15 @@ pub fn screens_state_dir() -> PathBuf {
     given.filter(|_| still).unwrap_or_else(|| state_dir().join("screens"))
 }
 
+/// Where Agent Screens lists the sessions it started. A test desktop
+/// shares Wayland's runtime with other desktops. Its screen registry
+/// stays private until a child gets its own runtime, as Armada agents do.
+pub fn screens_runtime_dir(runtime: &Path) -> PathBuf {
+    let test =
+        std::env::var_os("OLO_TEST_SCREENS_RUNTIME").map(PathBuf::from).filter(|p| p.is_absolute() && std::env::var_os("OLO_TEST_SCREENS_RUNTIME_FOR").as_deref().map(Path::new) == Some(runtime));
+    legacy::runtime_file(test.as_deref().unwrap_or(runtime), "olo-screens")
+}
+
 /// The agent screen this process is on (`OLO_SCREEN`; None: the person's
 /// own session, or a test's).
 pub fn screen() -> Option<String> {
@@ -1335,6 +1387,38 @@ pub fn session_state_dir() -> PathBuf {
         Some(name) => screens_state_dir().join(name),
         None => state_dir(),
     }
+}
+
+/// An app's working file on the current Agent Screen. Only a process
+/// without a screen may use its usual file. If the screen or one of
+/// its folders is unusable, the app can keep working in memory.
+pub fn screen_work_path(relative: impl AsRef<Path>) -> io::Result<Option<PathBuf>> {
+    use std::os::unix::fs::MetadataExt;
+    let Some(name) = std::env::var_os("OLO_SCREEN") else { return Ok(None) };
+    let bytes = name.as_encoded_bytes();
+    let relative = relative.as_ref();
+    if bytes.len() > 40
+        || !bytes.first().is_some_and(u8::is_ascii_alphanumeric)
+        || !bytes.iter().all(|b| b.is_ascii_alphanumeric() || matches!(*b, b'-' | b'_'))
+        || relative.components().any(|c| !matches!(c, std::path::Component::Normal(_)))
+    {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let mut path = screens_state_dir();
+    if name == "olo" && (path.join(&name) == state_dir() || path.join(&name) == config_dir()) {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let mut parts = std::iter::once(name.as_os_str()).chain(relative.iter()).peekable();
+    while let Some(part) = parts.next() {
+        path.push(part);
+        match std::fs::symlink_metadata(&path) {
+            Ok(m) if m.is_dir() || (parts.peek().is_none() && m.is_file() && m.nlink() == 1) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+            Ok(_) => return Err(io::ErrorKind::InvalidData.into()),
+        }
+    }
+    Ok(Some(path))
 }
 
 /// A nameless file on disk to gather bytes in rather than memory (not in
@@ -1468,47 +1552,7 @@ pub(crate) fn in_private_config(cases: &[&str], run: impl FnOnce(&str, &Path)) {
 
 #[cfg(test)]
 pub(crate) fn in_private_config_with(cases: &[&str], config: impl Fn(&str, &Path) -> PathBuf, run: impl FnOnce(&str, &Path)) {
-    const CASE: &str = "OLO_TEST_XDG_CONFIG_READ";
-    if let Ok(case) = std::env::var(CASE) {
-        let root = std::env::current_dir().unwrap();
-        assert_eq!(std::env::var_os("HOME").map(PathBuf::from), Some(root.join("home")));
-        assert_eq!(std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from), Some(config(&case, &root)));
-        assert_eq!(std::env::var_os("OLO_DATA").map(PathBuf::from), Some(root.join("data")));
-        run(&case, &root);
-        return;
-    }
-
-    for case in cases {
-        let scratch = crate::test_dir::new("xdg-config-");
-        let root = scratch.path();
-        let mut command = std::process::Command::new(std::env::current_exe().unwrap());
-        command
-            .args(["--exact", std::thread::current().name().unwrap(), "--nocapture"])
-            .current_dir(root)
-            .env_clear()
-            .env(CASE, case)
-            .env("HOME", root.join("home"))
-            .env("XDG_CONFIG_HOME", config(case, root))
-            .env("OLO_DATA", root.join("data"))
-            .env("TMPDIR", root);
-        let mut child = {
-            let _spawning = TEST_CHILD_SPAWN.lock().unwrap();
-            command.spawn().unwrap()
-        };
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        loop {
-            if let Some(status) = child.try_wait().unwrap() {
-                assert!(status.success(), "{case}: {status}");
-                break;
-            }
-            if std::time::Instant::now() >= deadline {
-                let _ = child.kill();
-                child.wait().unwrap();
-                panic!("{case}: the test did not return");
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-    }
+    in_environment(cases, |case, root| config_env(root, config(case, root)), run);
 }
 
 /// Run `run` in a child of this test for each of `cases`, with only the
@@ -1592,7 +1636,12 @@ pub(crate) fn in_environment(cases: &[&str], env: impl Fn(&str, &Path) -> Vec<(&
 /// folder of its own under `root`.
 #[cfg(test)]
 pub(crate) fn private_env(root: &Path) -> Vec<(&'static str, std::ffi::OsString)> {
-    vec![("HOME", root.join("home").into()), ("XDG_CONFIG_HOME", root.join("config").into()), ("OLO_DATA", root.join("data").into())]
+    config_env(root, root.join("config"))
+}
+
+#[cfg(test)]
+fn config_env(root: &Path, config: PathBuf) -> Vec<(&'static str, std::ffi::OsString)> {
+    vec![("HOME", root.join("home").into()), ("XDG_CONFIG_HOME", config.into()), ("OLO_DATA", root.join("data").into())]
 }
 
 /// Put `bytes` in `path`'s place as a new file with the old one's
@@ -1609,6 +1658,44 @@ pub(crate) fn replace_keeping_time(path: &Path, bytes: &[u8]) {
 #[cfg(test)]
 mod user_dir_tests {
     use super::*;
+
+    #[test]
+    fn screen_work_never_follows_an_alias_to_personal_state() {
+        crate::in_environment(
+            &["screen", "other home", "invalid", "alias", "link", "blocked"],
+            |case, root| {
+                let mut env = private_env(root);
+                let name = match case {
+                    "invalid" => "../terminal",
+                    "alias" => "olo",
+                    _ => "study",
+                };
+                env.push(("OLO_SCREEN", name.into()));
+                env.push((SCREENS_STATE_ENV, root.join(if case == "alias" { "home/.local/state" } else { "screens" }).into()));
+                if case == "other home" {
+                    env.push(("XDG_STATE_HOME", root.join("other").into()));
+                }
+                env
+            },
+            |case, root| {
+                let personal = state_dir().join("terminal");
+                std::fs::create_dir_all(&personal).unwrap();
+                let screen = root.join("screens/study");
+                std::fs::create_dir_all(&screen).unwrap();
+                match case {
+                    "link" => std::os::unix::fs::symlink(&personal, screen.join("terminal")).unwrap(),
+                    "blocked" => std::fs::write(screen.join("terminal"), "unrelated").unwrap(),
+                    _ => {}
+                }
+                let file = screen_work_path("terminal/windows.json");
+                match case {
+                    "screen" => assert_eq!(file.unwrap(), Some(screen.join("terminal/windows.json"))),
+                    "other home" => assert_eq!(file.unwrap(), Some(root.join("other/olo/screens/study/terminal/windows.json"))),
+                    _ => assert!(file.is_err()),
+                }
+            },
+        );
+    }
 
     /// A program we start finds ours first. Its PATH comes back through a pipe its shell is
     /// handed, read to its end, which comes as the shell ends, having written or not: a

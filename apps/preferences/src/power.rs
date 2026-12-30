@@ -126,6 +126,28 @@ impl Facts {
         self.plan.set_nvidia_sleeps(chosen);
     }
 
+    fn add_gpu(&mut self, gpu: &olo_system::gpus::Gpu, ports: &[String]) {
+        let status = if gpu_tuning::asleep(gpu) {
+            olo_kit::tr!("asleep").to_owned()
+        } else if gpu_tuning::power_failed(gpu) || (gpu.vendor == 0x10de && olo_system::gpu_load::unloading(Path::new("/sys"))) {
+            olo_kit::tr!("Unavailable").to_owned()
+        } else if !ports.is_empty() {
+            olo_kit::tr!(
+                "driving {}",
+                ports.iter().map(|p| if p.starts_with("eDP") || p.starts_with("LVDS") { olo_kit::words::tr("the built-in display").to_owned() } else { p.clone() }).collect::<Vec<_>>().join(", ")
+            )
+        } else if gpu_tuning::kept_awake_by_driver(gpu) {
+            // (Why it's awake with nothing on it: its driver's own
+            // word, read from /proc, never asked of the card.)
+            olo_kit::words::tr("awake: its driver doesn’t power it down when idle").to_owned()
+        } else {
+            olo_kit::tr!("awake").into()
+        };
+        // (A display controller, with no GPU of its own, by what it is:
+        // an Apple silicon Mac's beside its GPU, both Apple's.)
+        self.hardware.push((if gpu.scanout_only { "Display".into() } else { gpu.maker().into() }, status));
+    }
+
     fn read(details: bool) -> Self {
         if demo() {
             // The Power demo can show a partial change, lost readings or
@@ -219,23 +241,7 @@ impl Facts {
                 })
                 .cloned()
                 .collect();
-            let status = if gpu_tuning::asleep(&gpu) {
-                olo_kit::tr!("asleep").to_owned()
-            } else if !ports.is_empty() {
-                olo_kit::tr!(
-                    "driving {}",
-                    ports.iter().map(|p| if p.starts_with("eDP") || p.starts_with("LVDS") { olo_kit::words::tr("the built-in display").to_owned() } else { p.clone() }).collect::<Vec<_>>().join(", ")
-                )
-            } else if gpu_tuning::kept_awake_by_driver(&gpu) {
-                // (Why it's awake with nothing on it: its driver's own
-                // word, read from /proc, never asked of the card.)
-                olo_kit::words::tr("awake: its driver doesn’t power it down when idle").to_owned()
-            } else {
-                olo_kit::tr!("awake").into()
-            };
-            // (A display controller, with no GPU of its own, by what it is:
-            // an Apple silicon Mac's beside its GPU, both Apple's.)
-            f.hardware.push((if gpu.scanout_only { "Display".into() } else { gpu.maker().into() }, status));
+            f.add_gpu(&gpu, &ports);
         }
         let cooling = fans::look(&fans::Places::here())
             .and_then(|f| {
@@ -377,7 +383,12 @@ pub fn duration_text(d: Duration) -> String {
     }
 }
 
-/// "87% — 2 h 10 min remaining" and friends.
+fn battery_level(percent: u32, detail: &str) -> String {
+    let level = olo_kit_base::numbers::percent(f64::from(percent), 0);
+    if detail.is_empty() { level } else { olo_kit::tr!("{} · {}", level, detail) }
+}
+
+/// The battery level and the available charge or runtime estimate.
 pub fn summary(b: &Battery) -> String {
     let detail = match b.state {
         Charge::Full => olo_kit::words::tr("fully charged").to_owned(),
@@ -396,7 +407,7 @@ pub fn summary(b: &Battery) -> String {
         },
         Charge::Unknown => String::new(),
     };
-    if detail.is_empty() { format!("{}%", b.percent) } else { format!("{}% — {detail}", b.percent) }
+    battery_level(b.percent, &detail)
 }
 
 /// What the charge limit's box says when a change to it didn't go
@@ -708,7 +719,7 @@ fn mode_choices(ui: &mut Ui, power: Option<&PowerStatus>, facts: Option<&Facts>,
         for mode in Mode::ALL {
             let enabled = modes.is_some_and(|m| m.available.contains(&mode));
             let server = server.clone();
-            let description = if !enabled && modes.is_some() { "Unavailable with this computer's power driver." } else { mode.about() };
+            let description = if !enabled && modes.is_some() { "Unavailable with this computer’s power driver." } else { mode.about() };
             ui.add(
                 // (A mode the person changed says so, whichever is in use.)
                 RadioButton::new(
@@ -763,7 +774,7 @@ fn mode_choices(ui: &mut Ui, power: Option<&PowerStatus>, facts: Option<&Facts>,
         let at_once = ui.collect(|ui| {
             ui.check("Limit the built-in display to 60 Hz", power.limits_refresh(mode), move |s, v| s.power.choose(mode, |c| c.limit_refresh = Some(v)));
             ui.check("Dim the built-in display when idle", power.dims_at_rest(mode), move |s, v| s.power.choose(mode, |c| c.dim_at_rest = Some(v)));
-            ui.check_wrapped("Favour the front app as you type and click", power.boosts_after_input(mode), move |s, v| s.power.choose(mode, |c| c.boost_after_input = Some(v)));
+            ui.check_wrapped("Favor the front app as you type and click", power.boosts_after_input(mode), move |s, v| s.power.choose(mode, |c| c.boost_after_input = Some(v)));
         });
         crate::windows::section(ui, "Apply immediately", at_once);
     }
@@ -808,7 +819,7 @@ fn idle_ui(ui: &mut Ui, facts: Option<&Facts>, st: &State) {
             let limit = f.limit.as_ref().filter(|_| f.battery.is_some());
             if let Some(b) = &f.battery {
                 if b.state == Charge::NotCharging && limit.is_some_and(|l| l.enabled && l.end.is_some_and(|end| b.percent + 2 >= end)) {
-                    ui.label(format!("{}% · {}", b.percent, olo_kit::words::tr("Plugged in")));
+                    ui.label(battery_level(b.percent, olo_kit::words::tr("Plugged in")));
                 } else {
                     ui.label(summary(b));
                 }
@@ -902,7 +913,7 @@ fn idle_ui(ui: &mut Ui, facts: Option<&Facts>, st: &State) {
             // under the box's words where it shows.)
             if let Some(why) = failure {
                 let indent = if limit.is_some() { m::MARK_SIZE + m::MARK_GAP } else { 0.0 };
-                ui.add(div().pl(px(indent)).child(StringView::new(why).wrap(true).color(olo_kit::style::c(olo_kit::theme::palette().failure))));
+                ui.add(div().pl(px(indent)).child(StringView::new(why).wrap(true).color(crate::form::problem_ink())));
             }
         }
     });
@@ -990,7 +1001,7 @@ fn presence_box(ui: &mut Ui, sensor: Option<bool>) {
     let presence = ui.collect(|ui| {
         ui.check("Wake the display when you come back", p.wake_on_return, |s, v| s.power.wake_on_return = v);
         ui.check("Dim the display while you look away", p.dim_when_looking_away, |s, v| s.power.dim_when_looking_away = v);
-        ui.note(if readable { "This computer's sensor sees when someone is in front of it." } else { "Olo can't read the sensor yet: Olo Doctor installs what it needs." });
+        ui.note(if readable { "This computer’s sensor sees when someone is in front of it." } else { "Olo can't read the sensor yet: Olo Doctor installs what it needs." });
     });
     crate::windows::section(ui, "Presence", presence);
 }
@@ -1020,8 +1031,67 @@ fn curve_fault(fault: &olo_system::fans::CurveFault) -> String {
 }
 
 #[cfg(test)]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    fn gpu_facts(state: &str) -> Facts {
+        let dir = test_dir::new("power-gpu-");
+        std::fs::create_dir(dir.path().join("power")).unwrap();
+        std::fs::write(dir.path().join("power/runtime_status"), state).unwrap();
+        let gpu = olo_system::gpus::Gpu {
+            pci: "0000:ff:1f.7".into(),
+            vendor: 0x10de,
+            device: 0,
+            driver: "nvidia".into(),
+            name: "Test GPU".into(),
+            maker: "NVIDIA",
+            boot: false,
+            card: None,
+            render: None,
+            scanout_only: false,
+            connectors: vec!["HDMI-A-1".into()],
+            sysfs: dir.path().to_owned(),
+        };
+        let mut facts = Facts::default();
+        facts.add_gpu(&gpu, &gpu.connectors);
+        facts
+    }
+
+    #[test]
+    fn failed_gpu_power_is_not_reported_as_awake() {
+        for (state, expected) in [("suspended", "asleep"), ("error", "Unavailable")] {
+            assert_eq!(gpu_facts(state).hardware, [("NVIDIA".into(), olo_kit::words::tr(expected).to_owned())]);
+        }
+    }
+
+    #[test]
+    #[ignore = "live: rendering, headless windows"]
+    fn ui_lint_power_distinguishes_an_unavailable_gpu_from_an_idle_one() {
+        let mut lint = olo_kit::lint::Lint::new();
+        crate::set_for_tests(crate::lint::fresh_prefs());
+        let panel = crate::Panel::Power;
+        let (w, h) = panel.design();
+        let options = olo_kit::WindowOptions::new(panel.window_title(), w, h).fits_content();
+        for (state, status) in [("suspended", "asleep"), ("error", "Unavailable")] {
+            let facts = gpu_facts(state);
+            let nodes = lint.tree_after(
+                &options,
+                move |cx| PanelView::new(panel, Settings::default(), cx),
+                move |view, cx| {
+                    let crate::panel::State::Power(st) = &mut view.state else { unreachable!() };
+                    st.details = true;
+                    st.facts = Arc::new(Mutex::new(Some(facts)));
+                    cx.notify();
+                },
+            );
+            let card = nodes.iter().find(|n| n.name.as_deref() == Some("NVIDIA") && !n.offscreen).expect("visible NVIDIA row");
+            assert!(nodes.iter().any(|n| !n.offscreen && n.name.as_deref() == Some(olo_kit::words::tr(status)) && n.x > card.x && (n.y - card.y).abs() < 1.0), "missing {status} beside NVIDIA");
+        }
+    }
 
     #[test]
     #[ignore = "live: rendering, headless windows"]
@@ -1198,14 +1268,24 @@ mod tests {
     }
 
     #[test]
+    fn battery_percentages_follow_the_language_with_or_without_a_status() {
+        crate::test_language::in_locale("de", "UTC", &[("OLO_POWER_DEMO_LIMIT", "")], || {
+            assert_eq!(summary(&b(42, Charge::Unknown)), "42\u{a0}%");
+            assert_eq!(summary(&b(100, Charge::Full)), "100\u{a0}% · voll geladen");
+            let nodes = power_panel_with_health(None);
+            assert!(nodes.iter().any(|node| node.name.as_deref() == Some("79\u{a0}% · Im Netzbetrieb")));
+        });
+    }
+
+    #[test]
     fn summaries() {
-        assert_eq!(summary(&b(100, Charge::Full)), "100% — fully charged");
+        assert_eq!(summary(&b(100, Charge::Full)), "100% · fully charged");
         let mut d = b(57, Charge::Discharging);
         d.time_to_empty = Some(Duration::from_secs(2 * 3600 + 600));
-        assert_eq!(summary(&d), "57% — 2 h 10 min remaining");
+        assert_eq!(summary(&d), "57% · 2 h 10 min remaining");
         let mut l = b(80, Charge::NotCharging);
         l.charge_limit = Some(80);
-        assert_eq!(summary(&l), "80% — plugged in, charge limit 80%");
+        assert_eq!(summary(&l), "80% · plugged in, charge limit 80%");
         assert_eq!(minutes_text(120u32), "2 hours");
         assert_eq!(minutes_text(0u32), "Never");
     }

@@ -127,6 +127,9 @@ enum Said {
     /// The main check box: a change that couldn't be saved.
     Settings,
     Password,
+    /// Show or Copy found the keyring locked. Unlocking clears this
+    /// message without repeating either request.
+    LockedPassword,
     BeforeSignIn,
 }
 
@@ -158,6 +161,7 @@ trait Io: Send + 'static {
     fn follow(&self, again: Box<dyn Fn() + Send + Sync>);
     fn read(&self) -> Reading;
     fn save(&self, settings: &Settings) -> std::io::Result<()>;
+    fn locked(&self) -> bool;
     fn password(&self) -> Result<Option<Zeroizing<String>>, String>;
     /// A new password, stored in the keyring.
     fn renew(&self) -> Result<Zeroizing<String>, String>;
@@ -172,7 +176,7 @@ impl Io for System {
     fn follow(&self, again: Box<dyn Fn() + Send + Sync>) {
         // The service's files, the certificate, who is enrolled, and
         // olo-login's socket (it comes and goes with the login screen).
-        let followed = [Settings::path(), Published::path(), Recent::path(), cert_path(), olo_greet::remote::enrolled_path(Path::new("/")), PathBuf::from(olo_greet::remote::SOCKET)];
+        let followed = [Settings::path(), Published::path(), Recent::path(), cert_path(), olo_greet::remote::enrolled_path(Path::new("/")), PathBuf::from(olo_greet::remote::SOCKET), olo_xdg::runtime_dir().join("olo-secrets.json")];
         // (The app's for as long as it runs, as the link is.)
         std::mem::forget(olo_kit::watch::watch(followed, move |_| again()));
     }
@@ -183,6 +187,10 @@ impl Io for System {
 
     fn save(&self, settings: &Settings) -> std::io::Result<()> {
         settings.save()
+    }
+
+    fn locked(&self) -> bool {
+        olo_system::secrets::locked()
     }
 
     fn password(&self) -> Result<Option<Zeroizing<String>>, String> {
@@ -319,13 +327,11 @@ fn cert_path() -> PathBuf {
 /// The certificate's SHA-256 as `AA:BB:…`, as the service gives it. None
 /// for anything that isn't a certificate's PEM, an empty one too.
 fn fingerprint_of(pem: &str) -> Option<String> {
-    use base64::Engine as _;
+    use rustls::pki_types::{CertificateDer, pem::PemObject as _};
     use sha2::Digest as _;
-    let mut lines = pem.lines().skip_while(|l| !l.starts_with("-----BEGIN CERTIFICATE"));
-    lines.next()?;
-    let body: String = lines.take_while(|l| !l.starts_with("-----END")).collect();
-    let der = base64::engine::general_purpose::STANDARD.decode(body.trim()).ok().filter(|der| !der.is_empty())?;
-    Some(sha2::Sha256::digest(&der).iter().map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(":"))
+    let cert = CertificateDer::from_pem_slice(pem.as_bytes()).ok()?;
+    rustls::server::ParsedCertificate::try_from(&cert).ok()?;
+    Some(sha2::Sha256::digest(cert.as_ref()).iter().map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(":"))
 }
 
 /// `user`'s home folder is one systemd-homed keeps locked until sign-in.
@@ -353,9 +359,10 @@ impl Reading {
         // newer than what it listens with, after a restore.)
         let (fingerprint, certificate) = match &published.fingerprint {
             Some(print) => (Some(print.clone()), true),
-            None => match std::fs::read_to_string(cert_path()) {
-                Ok(pem) => (fingerprint_of(&pem), true),
-                Err(e) => (None, e.kind() != std::io::ErrorKind::NotFound),
+            None => match olo_system::remote_desktop::read_identity_file(&cert_path()) {
+                Ok(Some(pem)) => (fingerprint_of(&pem), true),
+                Ok(None) => (None, false),
+                Err(_) => (None, true),
             },
         };
         let user = olo_system::auth::current_user().unwrap_or_default();
@@ -502,8 +509,19 @@ fn work(shared: &Mutex<Shared>, proxy: &olo_kit::Proxy, tell: mpsc::Sender<Job>,
     };
     // (A Show or a Copy that worked takes back what the last one said.)
     let unsaid = |s: &mut Shared, what: Said| {
-        if s.said.as_ref().is_some_and(|(w, _)| *w == what) {
+        if s.said.as_ref().is_some_and(|(w, _)| *w == what || *w == Said::LockedPassword && what == Said::Password) {
             s.said = None;
+        }
+    };
+    let password = || {
+        if io.locked() {
+            return Err(Said::LockedPassword);
+        }
+        match io.password() {
+            Ok(Some(value)) => Ok(value),
+            // The keyring may have locked since the first check.
+            Err(_) if io.locked() => Err(Said::LockedPassword),
+            _ => Err(Said::Password),
         }
     };
     // The service reads its password again; the settings are left as
@@ -522,9 +540,14 @@ fn work(shared: &Mutex<Shared>, proxy: &olo_kit::Proxy, tell: mpsc::Sender<Job>,
             Job::Read => {
                 reading.store(false, Ordering::Release);
                 let now = io.read();
+                let waiting = matches!(shared.lock().unwrap().said, Some((Said::LockedPassword, _)));
+                let unlocked = waiting && !io.locked();
                 let holds = {
                     let mut s = shared.lock().unwrap();
                     now.apply(&mut s);
+                    if unlocked {
+                        unsaid(&mut s, Said::LockedPassword);
+                    }
                     std::mem::take(&mut s.holds)
                 };
                 proxy.send(Msg::Redraw);
@@ -564,28 +587,28 @@ fn work(shared: &Mutex<Shared>, proxy: &olo_kit::Proxy, tell: mpsc::Sender<Job>,
                 drop(running);
             }
             Job::Show(asked) => {
-                let read = io.password();
+                let read = password();
                 let mut s = shared.lock().unwrap();
                 // (Hidden since, turned off, or its window closed.)
                 if s.shows != asked || !s.settings.enabled {
                     continue;
                 }
                 match read {
-                    Ok(Some(p)) => {
+                    Ok(p) => {
                         s.password = Some(p);
                         unsaid(&mut s, Said::Password);
                     }
-                    _ => s.said = Some((Said::Password, unreadable())),
+                    Err(what) => s.said = Some((what, unreadable())),
                 }
                 drop(s);
                 proxy.send(Msg::Redraw);
             }
-            Job::Copy(seconds) => match io.password() {
-                Ok(Some(p)) => {
+            Job::Copy(seconds) => match password() {
+                Ok(p) => {
                     let told = tell.clone();
                     olo_kit::copy::secret(&p, Duration::from_secs(u64::from(seconds)), move |went| _ = told.send(Job::Copied(went.map_err(|e| e.to_string()))));
                 }
-                _ => said(Said::Password, unreadable()),
+                Err(what) => said(what, unreadable()),
             },
             Job::Copied(Ok(())) => {
                 unsaid(&mut shared.lock().unwrap(), Said::Password);
@@ -657,7 +680,7 @@ fn enrol(link: &'static Link) {
     });
     // (Olo Doctor was never asked: the box can be ticked again.)
     if let Err(e) = started {
-        tracing::warn!("remote desktop: the enrolment can't be started: {e}");
+        tracing::warn!("remote desktop: the enrollment can't be started: {e}");
         let mut s = link.shared.lock().unwrap();
         s.enrolling = false;
         s.said = failed();
@@ -1066,7 +1089,7 @@ fn to_connect(
         let user = div().h(px(ROW)).flex().items_center().child(StringView::new(me.to_owned()).color(ink));
         rows.push(connect_row("User name:", label_w, user.into_element(), Vec::new()));
         if never {
-            let made = |t: &str| div().h(px(ROW)).flex().items_center().child(StringView::new(t.to_owned()).color(style::disabled_text(&p))).into_element();
+            let made = |t: &'static str| div().min_h(px(ROW)).flex().items_center().child(StringView::new(t).color(style::disabled_text(&p)).wrap(true)).into_element();
             rows.push(connect_row("Password:", label_w, made("Made when Remote Desktop is first turned on"), Vec::new()));
             rows.push(connect_row("Fingerprint:", label_w, made("Made with the password"), Vec::new()));
         } else {
@@ -1132,11 +1155,11 @@ fn to_connect(
             // (Where a problem's note goes, with its button at the right as
             // the rows have theirs, the words beside it on its line.)
             let again = Button::new("Try Again").small().on_click(move |_, _| link.tell_again());
-            let words = StringView::new("The new password is saved, but Remote Desktop still accepts only the old one.").color(style::c(p.failure)).wrap(true);
+            let words = StringView::new("The new password is saved, but Remote Desktop still accepts only the old one.").color(crate::form::problem_ink()).wrap(true);
             let words = div().flex_1().min_w_0().min_h(px(ROW)).flex().items_center().child(words);
             ui.add(div().mt(px(m::TIGHT - m::STACK)).flex().flex_row().items_start().gap(px(m::SPACING)).child(words).child(div().flex_shrink_0().child(again)));
         }
-        if let Some((Said::Password, text)) = said {
+        if let Some((Said::Password | Said::LockedPassword, text)) = said {
             ui.problem_note(text.clone());
         }
         ui.note("The app on the other device shows a fingerprint the first time it connects. Check that it matches this one.");
@@ -1218,7 +1241,8 @@ fn listen_on(
                 let where_ = match address {
                     Some(a) => StringView::new(a).mono(true),
                     None => StringView::new("Not connected").dim(true),
-                };
+                }
+                .height(m::MARK_ROW);
                 div()
                     .h(px(NETWORK_ROW))
                     .px(px(m::CELL_INSET))
@@ -1399,12 +1423,71 @@ fn recent_connections(ui: &mut Ui, st: &mut State, recent: &Recent, published: &
 }
 
 #[cfg(test)]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
     /// The longest a test waits for the worker: a hang guard, which only a
     /// broken test reaches.
     const HANG: Duration = Duration::from_secs(75);
+
+    #[test]
+    fn translated_layout_aligns_disconnected_networks_at_fractional_scales() {
+        crate::test_language::in_language("fr", || {
+            use olo_kit::lint::{Lint, drawn, settle};
+            let _lint = Lint::new();
+            crate::set_for_tests(crate::lint::fresh_prefs());
+            {
+                let mut s = link(olo_kit::Proxy::new(|_| {})).shared.lock().unwrap();
+                s.settings = Settings::default();
+                s.published = Published::default();
+            }
+            let panel = crate::Panel::RemoteDesktop;
+            let (w, h) = panel.design();
+            let options = olo_kit::WindowOptions::new(panel.window_title(), w, h).fits_content();
+            let window = olo_kit::open_window(options, move |cx| PanelView::new(panel, olo_protocol::Settings::default(), cx));
+            for scale in [1.25, 1.75] {
+                window.with(move |cx| cx.set_headless_scale(scale));
+                settle(&window);
+                let lines = drawn(&window, olo_kit::review::drawn_lines);
+                let unavailable = olo_kit::words::tr("Not connected");
+                let positions = lines.iter().filter_map(|(label, y, _)| (label == unavailable).then_some(*y)).collect::<Vec<_>>();
+                for network in ["Tailscale", olo_kit::words::tr("Ethernet")] {
+                    let row = lines.iter().find(|(name, ..)| name == network).unwrap();
+                    assert!(positions.iter().any(|y| (*y - row.1).abs() < 0.01), "{network} at {scale}× has baseline {}, status baselines {positions:?}", row.1);
+                }
+            }
+            window.close();
+        });
+    }
+
+    #[test]
+    fn a_new_remote_desktop_explains_the_password_and_fingerprint_in_german() {
+        crate::test_language::in_language("de", || {
+            let mut lint = olo_kit::lint::Lint::new();
+            crate::set_for_tests(crate::lint::fresh_prefs());
+            {
+                let mut s = link(olo_kit::Proxy::new(|_| {})).shared.lock().unwrap();
+                s.certificate = false;
+                s.fingerprint = None;
+                s.password = None;
+                s.settings.enabled = false;
+                s.published = Published::default();
+            }
+            let panel = crate::Panel::RemoteDesktop;
+            let (w, h) = panel.design();
+            let options = olo_kit::WindowOptions::new(panel.window_title(), w, h).fits_content();
+            let nodes = lint.tree_after(&options, move |cx| PanelView::new(panel, olo_protocol::Settings::default(), cx), |_, _| {});
+            for hint in ["Made when Remote Desktop is first turned on", "Made with the password"] {
+                let translated = olo_kit::words::tr(hint);
+                assert_ne!(translated, hint);
+                assert!(nodes.iter().any(|n| n.name.as_deref() == Some(translated)), "missing {translated}");
+            }
+        });
+    }
 
     /// The disk and the keyring for the worker in a test: the settings in
     /// a file of the test's own, and each answer held until the test lets
@@ -1449,6 +1532,10 @@ mod tests {
 
         fn password(&self) -> Result<Option<Zeroizing<String>>, String> {
             if self.hold("password") { Ok(Some(Zeroizing::new("K7QMW-9RTXA-3FHJP-VC4ND".into()))) } else { Err("the keyring is locked".into()) }
+        }
+
+        fn locked(&self) -> bool {
+            self.settings.with_extension("locked").is_file()
         }
 
         fn renew(&self) -> Result<Zeroizing<String>, String> {
@@ -1521,6 +1608,48 @@ mod tests {
         fn on_disk(&self) -> Settings {
             Settings::read_from(&self.settings).unwrap()
         }
+    }
+
+    #[test]
+    fn unlocking_clears_only_the_password_read_error_without_showing_the_password() {
+        let p = Panel::open(Some(&Settings { enabled: true, ..Settings::default() }));
+        let locked = p.settings.with_extension("locked");
+        std::fs::write(&locked, b"").unwrap();
+        p.answered("read", true);
+        p.link.show_or_hide();
+        // The worker must skip the password request while locked.
+        p.link.read_again();
+        p.answered("read", true);
+        let failed = || p.with(|s| s.said.as_ref().map(|(_, text)| text.clone()));
+        assert_eq!(failed(), Some(unreadable()));
+        std::fs::remove_file(&locked).unwrap();
+        p.link.read_again();
+        p.answered("read", true);
+        assert_eq!(failed(), None);
+        assert!(p.with(|s| s.password.is_none()));
+
+        // The keyring can lock while the read itself is under way.
+        p.link.show_or_hide();
+        p.reached("password");
+        std::fs::write(&locked, b"").unwrap();
+        p.go(false);
+        p.link.read_again();
+        p.answered("read", true);
+        assert_eq!(failed(), Some(unreadable()));
+        std::fs::remove_file(&locked).unwrap();
+        p.link.read_again();
+        p.answered("read", true);
+        assert_eq!(failed(), None, "the warning survived the unlock");
+        assert!(p.with(|s| s.password.is_none()));
+
+        std::fs::write(&locked, b"").unwrap();
+        p.link.jobs.send(Job::Copied(Err("clipboard unavailable".into()))).unwrap();
+        p.link.read_again();
+        p.answered("read", true);
+        std::fs::remove_file(&locked).unwrap();
+        p.link.read_again();
+        p.answered("read", true);
+        assert!(failed().unwrap().contains("clipboard unavailable"));
     }
 
     /// Nothing can be changed before the settings are read, and a change
@@ -1667,18 +1796,60 @@ mod tests {
         assert!(!s.untold, "service restart clears untold");
     }
 
-    /// The fingerprint the panel shows is the one the service gives
-    /// devices: the SHA-256 of the certificate's DER, as `AA:BB:…`. A
-    /// panel that hashed the PEM's text would show a fingerprint no
-    /// device ever matches, and one that hashed nothing (a file that
-    /// isn't a certificate) would show the same made-up one on every
-    /// computer.
     #[test]
     fn the_fingerprint_is_the_certificates_sha256() {
-        let pem = "-----BEGIN CERTIFICATE-----\nAAEC\n-----END CERTIFICATE-----\n";
-        // SHA-256 of the bytes 00 01 02.
-        assert_eq!(fingerprint_of(pem).as_deref(), Some("AE:4B:32:80:E5:6E:2F:AF:83:F4:14:A6:E3:DA:BE:9D:5F:BE:18:97:65:44:C0:5F:ED:12:1A:CC:B8:5B:53:FC"));
-        assert_eq!(fingerprint_of("no certificate here\n"), None, "a file without one");
-        assert_eq!(fingerprint_of("-----BEGIN CERTIFICATE-----\n-----END CERTIFICATE-----\n"), None, "an empty one");
+        use base64::Engine as _;
+        let home = test_dir::new("remote-fingerprint-");
+        if olo_kit::lint::own_program_with("remote_desktop::tests::the_fingerprint_is_the_certificates_sha256", |child| {
+            child.env_clear().env("OLO_REMOTE_DESKTOP_DEMO", "1");
+            for key in ["HOME", "TMPDIR", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "XDG_STATE_HOME"] {
+                child.env(key, home.path());
+            }
+        })
+        .is_some()
+        {
+            return;
+        }
+        let path = cert_path();
+        assert!(path.starts_with(std::env::var_os("HOME").unwrap()));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let made = olo_pqc::tls::generate_mldsa87_self_signed("desktop.test").unwrap();
+        let expected = made.sha256_hex.as_bytes().chunks_exact(2).map(|pair| std::str::from_utf8(pair).unwrap().to_ascii_uppercase()).collect::<Vec<_>>().join(":");
+        let body = base64::engine::general_purpose::STANDARD.encode(made.cert.as_ref());
+        let start = format!("-----BEGIN CERTIFICATE-----\n{body}\n");
+        let target = path.with_extension("kept");
+        std::fs::write(&target, format!("{start}-----END CERTIFICATE-----\n")).unwrap();
+        std::os::unix::fs::symlink(&target, &path).unwrap();
+        assert_eq!(Reading::now().fingerprint.as_deref(), Some(expected.as_str()));
+        let mut failures = Vec::new();
+        for (problem, bad) in [
+            ("missing header", "no certificate here"),
+            ("empty", "-----BEGIN CERTIFICATE-----\n-----END CERTIFICATE-----\n"),
+            ("invalid certificate", "-----BEGIN CERTIFICATE-----\nAAEC\n-----END CERTIFICATE-----\n"),
+            ("missing end", start.as_str()),
+        ] {
+            std::fs::write(&target, bad).unwrap();
+            let reading = Reading::now();
+            if !reading.certificate || reading.fingerprint.is_some() {
+                failures.push(problem);
+            }
+        }
+        // A restored file may start with a complete certificate but
+        // have far more data than the identity reader can accept.
+        std::fs::write(&target, format!("{start}-----END CERTIFICATE-----\n")).unwrap();
+        std::fs::File::options().write(true).open(&target).unwrap().set_len(olo_system::remote_desktop::MAX_IDENTITY_BYTES + 1).unwrap();
+        let reading = Reading::now();
+        if !reading.certificate || reading.fingerprint.is_some() {
+            failures.push("oversized file");
+        }
+        std::fs::remove_file(target).unwrap();
+        let reading = Reading::now();
+        if !reading.certificate || reading.fingerprint.is_some() {
+            failures.push("dangling link");
+        }
+        assert!(failures.is_empty(), "the panel failed to recognize a damaged certificate: {failures:?}");
+        // The listener may still be using the valid certificate it loaded earlier.
+        Published { pid: std::process::id(), fingerprint: Some(expected.clone()), ..Default::default() }.save_to(&Published::path()).unwrap();
+        assert_eq!(Reading::now().fingerprint, Some(expected));
     }
 }

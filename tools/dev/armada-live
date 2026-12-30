@@ -1715,6 +1715,41 @@ def trust_own_repository(c):
     return "answered; at its prompt"
 
 
+@contextlib.contextmanager
+def app_desktop(name, *options):
+    """Keep this case's display, menu sockets and cleanup in the same private folder."""
+    paths = runpy.run_path(REPO / "tools/dev/tsession-paths")
+    root = paths["check_root"](name)
+    desks, _ = paths["paths"](os.getuid(), root)
+    home, rt = pathlib.Path(root) / "app-home", pathlib.Path(root) / "app-rt"
+    # Only the app gets this run's agent and pool settings.
+    plain = {k: v for k, v in os.environ.items() if k not in POOL_VARS and not k.startswith(("OLO_ARMADA_", "OLO_POOL"))}
+    plain["TSESSION_DIR"] = root
+
+    def ts(*args, timeout=120, check=False):
+        return subprocess.run([sys.executable, str(REPO / "tools/dev/tsession"), *args], env=plain, capture_output=True, text=True, timeout=timeout, check=check)
+
+    try:
+        home.mkdir()
+        rt.mkdir(mode=0o700)
+        started = ts("start", name, *options, "--home", str(home), "--owner", str(os.getpid()))
+        if started.returncode:
+            raise Failed(f"its test desktop didn't start: {started.stderr.strip()[-300:]}")
+        said = json.loads((pathlib.Path(desks) / name / "env.json").read_text())
+        yield ts, home, rt, said
+    finally:
+        stopped = ts("stop", name)
+        if stopped.returncode:
+            raise Failed(f"couldn't stop the test desktop in {root}: {stopped.stderr.strip()[-300:]}")
+        shutil.rmtree(root)
+
+
+def start_app_desktop(c, name):
+    stack = contextlib.ExitStack()
+    c.cleanups.append(stack.close)
+    return stack.enter_context(app_desktop(name, "2560x1600"))
+
+
 @case("claude")
 def mark_turns(c):
     """An agent at work, as the app shows it (Ben's request 58: "the status icons for the
@@ -1732,17 +1767,7 @@ def mark_turns(c):
         raise NotTried(f"the app or app_server isn't built in {app.parent}. Run `{BUILD_APP} -p app_server`.")
     h = c.start()
     desk = f"armlive-{os.getuid()}-{os.getpid()}"
-    # (tsession itself with nothing of an agent's or the pool's: the app is given the run's.)
-    plain = {k: v for k, v in os.environ.items() if k not in POOL_VARS and not k.startswith(("OLO_ARMADA_", "OLO_POOL"))}
-    ts = lambda *a: subprocess.run([sys.executable, str(REPO / "tools/dev/tsession"), *a], env=plain, capture_output=True, text=True, timeout=120)
-    home, rt = c.dir / "app-home", c.dir / "app-rt"
-    home.mkdir(exist_ok=True)
-    rt.mkdir(mode=0o700, exist_ok=True)
-    started = ts("start", desk, "2560x1600", "--home", str(home))
-    if started.returncode != 0:
-        raise Failed(f"its test desktop didn't start: {started.stderr.strip()[-300:]}")
-    c.cleanups.append(lambda: (ts("stop", desk), shutil.rmtree(pathlib.Path("/var/tmp/olo-dev") / desk, ignore_errors=True), shutil.rmtree(rt, ignore_errors=True), shutil.rmtree(home, ignore_errors=True)))
-    said = json.loads((pathlib.Path("/var/tmp/olo-dev") / desk / "env.json").read_text())
+    ts, home, rt, said = start_app_desktop(c, desk)
     # (The display by its whole path: the app's runtime folder is the run's, not the
     # desktop's. On the Vault tab: no terminal of the agent's drawn as it writes. A made-up
     # person's, armada-lint's: its pictures, kept, don't carry the account's name.)
@@ -2236,16 +2261,8 @@ def term_copy(c):
     c.run.type(h, "Without using any tool, write the numbers from one to three hundred in words, one per line, and nothing else.")
     c.run.until(h, lambda a: a["state"].get("kind") == "working" or None, 90, "its turn begun")
     desk = f"armlive-{os.getuid()}-{os.getpid()}"
-    plain = {k: v for k, v in os.environ.items() if k not in POOL_VARS and not k.startswith(("OLO_ARMADA_", "OLO_POOL"))}
-    ts = lambda *a: subprocess.run([sys.executable, str(REPO / "tools/dev/tsession"), *a], env=plain, capture_output=True, text=True, timeout=120)
-    home, rt, dump = c.dir / "app-home", c.dir / "app-rt", c.dir / "copy.json"
-    home.mkdir(exist_ok=True)
-    rt.mkdir(mode=0o700, exist_ok=True)
-    started = ts("start", desk, "2560x1600", "--home", str(home))
-    if started.returncode != 0:
-        raise Failed(f"its test desktop didn't start: {started.stderr.strip()[-300:]}")
-    c.cleanups.append(lambda: (ts("stop", desk), shutil.rmtree(pathlib.Path("/var/tmp/olo-dev") / desk, ignore_errors=True), shutil.rmtree(rt, ignore_errors=True), shutil.rmtree(home, ignore_errors=True)))
-    said = json.loads((pathlib.Path("/var/tmp/olo-dev") / desk / "env.json").read_text())
+    ts, home, rt, said = start_app_desktop(c, desk)
+    dump = c.dir / "copy.json"
     ts("run", desk, f"HOME={home}", f"XDG_RUNTIME_DIR={rt}", "USER=dana", "LOGNAME=dana", f"WAYLAND_DISPLAY={said['XDG_RUNTIME_DIR']}/{said['WAYLAND_DISPLAY']}", f"OLO_ARMADA_STATE_DIR={c.run.state}", f"OLO_ARMADA_SOCK={c.run.sock}", f"OLO_ARMADA_TERM_DUMP={dump}", str(app), "--agent", h)
 
     def copy():
@@ -3658,7 +3675,7 @@ def full_permissions_asked(c):
         raise Failed(f"its box raised for a person though its hook was asked ({len(allowed)} allow, its words the {box.get('words_from')!r}): {box.get('summary')!r} ({made()})")
     no = [e for e in auto_answered(c, h, before) if (e.get("payload") or {}).get("answer") == "no" and (e.get("payload") or {}).get("kept_prompt")]
     if not allowed and not no:
-        raise NotTried(f"Claude Code asked no one of the command its ask rule names: no box kept, and its hook not asked; the rule not honoured with Full Permissions ({made()})")
+        raise NotTried(f"Claude Code asked no one of the command its ask rule names: no box kept, and its hook not asked; the rule not honored with Full Permissions ({made()})")
     if not allowed:
         raise Failed(f"Auto Approve's No told {len(no)} times with no allow of its hook's: {no[0]['summary'][:120]}")
     if len(allowed) != 1 or KEPT not in json.dumps(allowed[0].get("payload") or {}):
@@ -6153,11 +6170,8 @@ class PersonsApp:
     """The person's app in its session ([`persons_app`]): its window, what it shows (its
     tree, as an agent of the desktop reads it), a click in it and a picture of it."""
 
-    def __init__(self, tsession, name, home, rt):
-        self.tsession, self.name, self.home, self.rt = tsession, name, home, rt
-
-    def ts(self, *args):
-        return subprocess.run([*self.tsession, *args], capture_output=True, text=True, timeout=120)
+    def __init__(self, ts, name, home, rt):
+        self.ts, self.name, self.home, self.rt = ts, name, home, rt
 
     def window(self):
         listed = json.loads(self.ts("ipc", self.name, json.dumps({"type": "list_windows"})).stdout or "{}").get("windows", [])
@@ -6227,23 +6241,15 @@ def persons_app(c):
     app = dev_bin() / "olo-armada"
     if not app.exists():
         raise Failed(f"the app isn't built here ({app}). Run `{BUILD_APP}`.")
-    tsession = ["/usr/bin/python3", str(REPO / "tools" / "dev" / "tsession")]
     name = f"al-pin-{os.getpid()}"
-    home, rt = c.dir / "app-home", c.dir / "app-rt"
-    home.mkdir(parents=True, exist_ok=True)
-    rt.mkdir(mode=0o700, exist_ok=True)
-    subprocess.run([*tsession, "start", name, "1400x900", "--scale", "2", "--light", "--home", str(home), "--owner", str(os.getpid())], capture_output=True, text=True, timeout=120, check=True)
-    try:
+    with app_desktop(name, "1400x900", "--scale", "2", "--light") as (ts, home, rt, said):
         # (As a person made up for it, as armada-lint runs it: the run's People, its events
         # and any picture of the session carry no account's name. The display by its whole
         # path: the app's runtime folder, where its sockets go, is the run's.)
-        said = json.loads((pathlib.Path("/var/tmp/olo-dev") / name / "env.json").read_text())
         restore = c.dir / "app-restore.json"
         restore.write_text(json.dumps({"host_id": "local", "tree_id": c.run.tree, "agent_handle": None, "tab": "pins", "sidebar_width": None, "sidebar_collapsed": False}))
-        subprocess.run(
-            [*tsession, "run", name, f"HOME={home}", f"XDG_RUNTIME_DIR={rt}", "USER=dana", "LOGNAME=dana", f"WAYLAND_DISPLAY={said['XDG_RUNTIME_DIR']}/{said['WAYLAND_DISPLAY']}", f"OLO_ARMADA_STATE_DIR={c.run.state}", f"OLO_ARMADA_SOCK={c.run.sock}", f"OLO_RESTORE={restore}", str(app), "--tab", "pins"],
-            capture_output=True,
-            text=True,
+        ts(
+            "run", name, f"HOME={home}", f"XDG_RUNTIME_DIR={rt}", "USER=dana", "LOGNAME=dana", f"WAYLAND_DISPLAY={said['XDG_RUNTIME_DIR']}/{said['WAYLAND_DISPLAY']}", f"OLO_ARMADA_STATE_DIR={c.run.state}", f"OLO_ARMADA_SOCK={c.run.sock}", f"OLO_RESTORE={restore}", str(app), "--tab", "pins",
             timeout=60,
             check=True,
         )
@@ -6253,9 +6259,7 @@ def persons_app(c):
             time.sleep(0.5)
         if "nobody is connected" in c.run.oa("who", c.run.tree):
             raise Failed("the app never came to the run's daemon (90 s)")
-        yield PersonsApp(tsession, name, home, rt)
-    finally:
-        subprocess.run([*tsession, "stop", name], capture_output=True, text=True, timeout=60)
+        yield PersonsApp(ts, name, home, rt)
 
 
 def removes_its_pin(name):
@@ -8076,7 +8080,7 @@ def self_test_kept(scratch):
         ("(i) kept", [("working", None, [], []), ("waiting_approval", "hook", [], []), ("waiting_approval", "hook", [allow(5033)], []), ("waiting_approval", "hook", [no], []), ("working", None, [], ["after.txt"]), ("idle", None, [idle], [])], [called, told], "PASS", "its hook asked and allowed after its countdown, 5.0 s, its box kept all the same"),
         ("(ii) run 1208-230332", [("working", None, [], []), ("waiting_approval", "hook", [], []), ("working", None, [allow(5033)], ["kept.txt", "after.txt"]), ("idle", None, [idle], [])], [called], "PASS", "with Full Permissions, Claude Code asked of a command; Auto Approve allowed it through its hook after its countdown, 5.0 s; it ran; nobody was raised"),
         ("(ii) allowed early", [("working", None, [], []), ("waiting_approval", "hook", [], []), ("working", None, [allow(3000)], ["kept.txt", "after.txt"]), ("idle", None, [idle], [])], [called], "FAIL", "Auto Approve's allow given 3.00 s after its call, before its countdown (5 s"),
-        ("(iii) asked no one", [("working", None, [], []), ("working", None, [], ["kept.txt", "after.txt"]), ("idle", None, [idle], [])], [], "NOT-TRIED", "no box kept, and its hook not asked; the rule not honoured with Full Permissions (kept.txt made)"),
+        ("(iii) asked no one", [("working", None, [], []), ("working", None, [], ["kept.txt", "after.txt"]), ("idle", None, [idle], [])], [], "NOT-TRIED", "no box kept, and its hook not asked; the rule not honored with Full Permissions (kept.txt made)"),
         ("(iv) a box, no hook", [("working", None, [], []), ("waiting_approval", "hook_silent", [], []), ("waiting_approval", "hook_silent", [needed], [])], [], "NOT-TRIED", "its hook never asked of it"),
     ]
     for n, (name, steps, transcript, verdict, words) in enumerate(ways):

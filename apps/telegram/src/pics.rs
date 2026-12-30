@@ -12,7 +12,7 @@ use std::{
 };
 
 use olo_kit::{Proxy, RenderImage};
-use olo_tg::{Backend, Cmd, Pic};
+use olo_tg::{AttachmentId, Backend, ChatId, Cmd, MsgId, Pic};
 
 /// A picture decoded on a worker (sent to the app).
 pub struct Decoded(pub Pic, pub Result<Arc<RenderImage>, String>);
@@ -26,6 +26,7 @@ enum Slot {
 
 pub struct Pics {
     slots: HashMap<Pic, Slot>,
+    attachments: HashMap<(ChatId, MsgId), Option<AttachmentId>>,
     files: HashMap<Pic, PathBuf>,
     /// Downloads under way: how far.
     pub progress: HashMap<Pic, f32>,
@@ -67,11 +68,12 @@ impl Pics {
                 }
             });
         }
-        Pics { slots: HashMap::new(), files: HashMap::new(), progress: HashMap::new(), work }
+        Pics { slots: HashMap::new(), attachments: HashMap::new(), files: HashMap::new(), progress: HashMap::new(), work }
     }
 
     /// `pic` once it's here (asked for the first time it's wanted).
     pub fn get(&mut self, pic: &Pic, backend: &Backend) -> Option<Arc<RenderImage>> {
+        self.track(pic);
         if !self.slots.contains_key(pic) {
             self.slots.insert(pic.clone(), Slot::Fetching);
             backend.send(Cmd::Fetch(pic.clone()));
@@ -84,22 +86,37 @@ impl Pics {
     }
 
     /// The backend has it, at `path`.
-    pub fn fetched(&mut self, pic: Pic, path: PathBuf) {
+    pub fn fetched(&mut self, pic: Pic, path: PathBuf) -> bool {
+        if !self.waiting(&pic) {
+            return false;
+        }
         self.progress.remove(&pic);
         self.files.insert(pic.clone(), path.clone());
         if matches!(pic, Pic::File(..)) {
-            return;
+            return true;
         }
         self.slots.insert(pic.clone(), Slot::Decoding);
         let _ = self.work.send((pic, path));
+        true
     }
 
-    pub fn fetch_failed(&mut self, pic: Pic) {
-        self.progress.remove(&pic);
-        self.slots.insert(pic, Slot::Failed);
+    fn waiting(&self, pic: &Pic) -> bool {
+        self.progress.contains_key(pic) || matches!(self.slots.get(pic), Some(Slot::Fetching))
+    }
+
+    pub fn fetch_failed(&mut self, pic: &Pic) -> bool {
+        if !self.waiting(pic) {
+            return false;
+        }
+        self.progress.remove(pic);
+        self.slots.insert(pic.clone(), Slot::Failed);
+        true
     }
 
     pub fn decoded(&mut self, d: Decoded) {
+        if !matches!(self.slots.get(&d.0), Some(Slot::Decoding)) {
+            return;
+        }
         let slot = match d.1 {
             Ok(image) => Slot::Ready(image),
             Err(e) => {
@@ -117,6 +134,7 @@ impl Pics {
 
     /// Ask for a whole file (to open, play or save).
     pub fn fetch_file(&mut self, pic: Pic, backend: &Backend) {
+        self.track(&pic);
         if self.files.contains_key(&pic) || self.progress.contains_key(&pic) {
             return;
         }
@@ -124,8 +142,40 @@ impl Pics {
         backend.send(Cmd::Fetch(pic));
     }
 
-    /// Forget a chat's avatar (its picture changed).
+    fn track(&mut self, pic: &Pic) {
+        if let Pic::Thumb(chat, id, file) | Pic::File(chat, id, file) = *pic {
+            self.changed(chat, id, file);
+            self.attachments.entry((chat, id)).or_insert(file);
+        }
+    }
+
+    /// A message can change attachments without changing its message ID.
+    pub fn changed(&mut self, chat: ChatId, id: MsgId, file: Option<AttachmentId>) -> bool {
+        if self.attachments.get(&(chat, id)).is_some_and(|old| *old != file) {
+            self.forget_message(chat, id);
+            return true;
+        }
+        false
+    }
+
+    pub fn deleted(&mut self, chat: Option<ChatId>, ids: &[MsgId]) -> Vec<(ChatId, MsgId)> {
+        let gone: Vec<_> = self.attachments.keys().copied().filter(|&(c, id)| chat.map_or_else(|| !olo_tg::is_channel_peer(c), |target| target == c) && ids.contains(&id)).collect();
+        for &(c, id) in &gone {
+            self.forget_message(c, id);
+        }
+        gone
+    }
+
+    fn forget_message(&mut self, chat: ChatId, id: MsgId) {
+        if let Some(file) = self.attachments.remove(&(chat, id)) {
+            self.forget(&Pic::Thumb(chat, id, file));
+            self.forget(&Pic::File(chat, id, file));
+        }
+    }
+
     pub fn forget(&mut self, pic: &Pic) {
         self.slots.remove(pic);
+        self.progress.remove(pic);
+        self.files.remove(pic);
     }
 }

@@ -18,6 +18,7 @@ use olo_interface::{
     Bounds, Child, ClipboardItem, ContentMask, CursorStyle, Cx, Element, Hsla, InteractiveElement as _, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Painter,
     ParentElement as _, Pixels, ShapedLine, SharedString, Styled as _, TextInput, TextRun, TimerId, UnderlineStyle, View, WrappedLine, clipboard, div, point, px, size,
 };
+use olo_protocol::screen_fill::SecretText;
 use unicode_segmentation::UnicodeSegmentation as _;
 
 use crate::{style, theme};
@@ -91,11 +92,9 @@ pub struct TextField {
     reversed: bool,
     /// What an input method is composing.
     marked: Option<Range<usize>>,
-    /// The text and selection from before the input method began
-    /// composing: what it ends with goes in over that selection, one undo
-    /// step back to them, and a composition taken away leaves them as
-    /// they were. None for a password, which keeps no copies.
-    before_marked: Option<(String, Range<usize>)>,
+    /// Only the selection displaced by the composition. It can contain
+    /// a password, so erase it on commit, cancellation or field teardown.
+    before_marked: Option<SecretText>,
     font_size: f32,
     /// Its face, if not the UI's (a PDF form's text).
     font: Option<olo_interface::Font>,
@@ -150,7 +149,6 @@ pub struct TextField {
     pass_empty_up_down: bool,
     /// The window handles Paste for this field.
     window_handles_paste: bool,
-    trim_pasted_line_endings: bool,
     /// The view that owns this field pastes into it.
     owner_pastes: bool,
     /// A multi-line field's paragraphs as drawn, the line height, and how
@@ -271,7 +269,6 @@ impl TextField {
             keeps_enter: false,
             pass_empty_up_down: false,
             window_handles_paste: false,
-            trim_pasted_line_endings: false,
             owner_pastes: false,
             paragraphs: RefCell::new(Vec::new()),
             line_height: Cell::new(px(style::PLAIN_SIZE * style::LINE_HEIGHT)),
@@ -357,10 +354,9 @@ impl TextField {
         self
     }
 
-    /// Drop trailing CR and LF when pasting into a single-line field.
-    /// A copied path can end in a newline. Spaces before it belong to the name.
-    pub fn trim_pasted_line_endings(mut self) -> Self {
-        self.trim_pasted_line_endings = true;
+    /// Kept for existing callers. Every single-line field now drops
+    /// line breaks at the ends of pasted text.
+    pub fn trim_pasted_line_endings(self) -> Self {
         self
     }
 
@@ -413,11 +409,10 @@ impl TextField {
         self
     }
 
-    /// Its text is a secret also while the person has it shown
-    /// ([`password`](Self::password) off: a password's Show). Shown or
-    /// not, agents read [`MASKED`](crate::agent::MASKED) in its place, or
-    /// nothing while it's empty; shown, it is drawn as any text is, but no
-    /// tip has it, no review record, and no cache of laid-out text. The
+    /// Its text stays private while the person has it shown
+    /// ([`password`](Self::password) off). Agents read a password field
+    /// without a value either way. No tip, review record or cache of
+    /// laid-out text retains it. The
     /// input method gets none of it either way, and is told it is a
     /// password; what is copied or cut from it is a secret on the
     /// clipboard ([`crate::copy::secret_for_chosen_time`]). (For a field of
@@ -432,7 +427,6 @@ impl TextField {
         if self.password != on {
             self.password = on;
             if on {
-                self.forget_before_marked();
                 // (The input method had what was shown, and would keep it
                 // until the caret next moved.)
                 if cx.is_focused() {
@@ -482,21 +476,13 @@ impl TextField {
         self.redo.clear();
         self.selected = 0..0;
         self.marked = None;
-        self.forget_before_marked();
+        self.before_marked = None;
         cx.notify();
     }
 
     /// What it shows: its text, or a bullet for each character.
     fn shown(&self) -> String {
         if self.password { std::iter::repeat_n(BULLET, self.text.chars().count()).collect() } else { self.text.clone() }
-    }
-
-    /// What agents read of its text.
-    fn said(&self) -> String {
-        match (self.secret, self.text.is_empty()) {
-            (true, false) => crate::agent::MASKED.to_owned(),
-            _ => self.shown(),
-        }
     }
 
     /// Where byte `i` of the text is in what's shown.
@@ -613,7 +599,7 @@ impl TextField {
             self.written += 1;
             *self.text = text;
             self.marked = None;
-            self.forget_before_marked();
+            self.before_marked = None;
         }
         self.move_to(self.text.len(), cx);
         cx.notify();
@@ -655,11 +641,10 @@ impl TextField {
         if !self.password && !self.secret && self.replace_next_typed.take().is_some_and(|test| text.starts_with(test)) { 0..self.text.len() } else { range }
     }
 
-    /// Its own Undo and Redo, for an app's menus (the palette, agents):
-    /// what ⌘Z and ⇧⌘Z do in it. Neither while an input method composes:
-    /// the input method ends its own composition first.
+    /// Undo cancels a composition before it touches earlier edits.
+    /// Redo waits for the composition to end.
     pub fn can_undo(&self) -> bool {
-        self.marked.is_none() && !self.undo.is_empty()
+        self.marked.is_some() || !self.undo.is_empty()
     }
 
     pub fn can_redo(&self) -> bool {
@@ -968,6 +953,10 @@ impl TextField {
     /// (A secret goes from the field only once it is on the clipboard: what
     /// couldn't be put there stays.)
     fn cut(&mut self, cx: &mut Cx<Self>) {
+        if self.password {
+            return;
+        }
+        self.stop_for_edit(cx);
         if !self.copyable() {
             return;
         }
@@ -1015,6 +1004,7 @@ impl TextField {
     }
 
     fn paste_text(&mut self, cx: &mut Cx<Self>) {
+        self.stop_for_edit(cx);
         if self.owner_pastes {
             return cx.emit(PasteAsked);
         }
@@ -1026,15 +1016,12 @@ impl TextField {
         });
     }
 
-    /// Paste `text` over the selection. In a single-line field each
-    /// remaining line break becomes one space.
+    /// Paste `text` over the selection. In a single-line field drop
+    /// line breaks at the ends and replace interior breaks with spaces.
+    /// Ordinary spaces at either end can belong to a file name.
     pub fn insert(&mut self, text: &str, cx: &mut Cx<Self>) {
-        let text = if self.multiline {
-            text.replace("\r\n", "\n").replace('\r', "\n").into()
-        } else {
-            let text = if self.trim_pasted_line_endings { text.trim_end_matches(['\r', '\n']) } else { text };
-            crate::style::one_line(text)
-        };
+        self.stop_for_edit(cx);
+        let text = if self.multiline { text.replace("\r\n", "\n").replace('\r', "\n").into() } else { crate::style::one_line(text.trim_matches(['\r', '\n', '\u{2028}', '\u{2029}'])) };
         self.replace(self.selected.clone(), &text, cx);
     }
 
@@ -1157,7 +1144,7 @@ impl TextField {
         let p = &paragraphs[k];
         let rows = row_starts(p);
         let row = rows.iter().rposition(|&r| r <= local).unwrap_or(0);
-        let x = p.unwrapped_layout.x_for_index(local) - p.unwrapped_layout.x_for_index(rows[row]);
+        let x = p.unwrapped_layout.x_for_index(local) - p.unwrapped_layout.logical_x_for_index(rows[row]);
         Some(point(x, top + self.line_height.get() * row as f32))
     }
 
@@ -1207,9 +1194,8 @@ impl TextField {
     }
 
     fn undo(&mut self, cx: &mut Cx<Self>) {
-        // (Nothing while an input method composes: the text, what it
-        // marks and both stacks stay as they are.)
         if self.marked.is_some() {
+            self.stop_composition(cx);
             return;
         }
         self.typed = None;
@@ -1354,7 +1340,12 @@ impl TextField {
     fn key_down(&mut self, e: &KeyDownEvent, cx: &mut Cx<Self>) {
         let key = chord(e);
         let area = self.multiline;
+        // A terminal gets the same Ctrl+Shift+Z for Undo and Redo.
+        // The matching compositor event carries the physical modifiers.
+        // Leave shortcuts with an extra Control to the window.
         match key.as_str() {
+            "ctrl-a" | "ctrl-c" | "ctrl-x" | "ctrl-v" | "ctrl-z" | "ctrl-y" if matches!(cx.terminal_command_modifiers(), Some((true, _))) => return,
+            "ctrl-z" if cx.terminal_command_modifiers() == Some((false, true)) => self.redo(cx),
             "backspace" | "shift-backspace" => self.backspace(cx),
             "delete" => self.delete(cx),
             "ctrl-backspace" | "alt-backspace" => self.delete_word_left(cx),
@@ -1409,26 +1400,49 @@ impl TextField {
 }
 
 impl TextField {
-    /// Ends what the input method was composing with nothing put in: the
-    /// text and selection from before it began come back, and the range
-    /// what it ends with goes in over. (A password, which keeps no copy
-    /// of them: the composition taken out, and its place.)
+    fn stop_composition(&mut self, cx: &mut Cx<Self>) {
+        if cx.is_focused() {
+            cx.stop_ime();
+        }
+        self.typed = None;
+        self.delete_marked_text(cx);
+    }
+
+    /// Cut and Paste act on the original selection. If the user moved
+    /// the caret or selected other text since the last Mark, keep that
+    /// selection across the change in length when the mark comes out.
+    fn stop_for_edit(&mut self, cx: &mut Cx<Self>) {
+        let Some(marked) = self.marked.clone() else { return };
+        let chosen = self.selected.clone();
+        self.stop_composition(cx);
+        if chosen != (marked.end..marked.end) {
+            let restored = self.selected.clone();
+            let position = |byte: usize, through: bool| {
+                if byte <= marked.start {
+                    byte
+                } else if byte >= marked.end {
+                    restored.end + (byte - marked.end)
+                } else if through {
+                    restored.end
+                } else {
+                    restored.start
+                }
+            };
+            self.selected = position(chosen.start, false)..position(chosen.end, !chosen.is_empty());
+        }
+    }
+
+    /// Restore the selection before a cancellation or a final commit.
+    /// Only a commit can create an undo step, and passwords keep none.
     fn end_marked(&mut self) -> Range<usize> {
         self.written += 1;
-        let marked = self.marked.take();
-        match (self.before_marked.take(), marked) {
-            (Some((text, selected)), _) => {
-                *self.text = text;
-                self.selected = selected.clone();
-                selected
-            }
-            (None, Some(marked)) => {
-                self.text.replace_range(marked.clone(), "");
-                self.selected = marked.start..marked.start;
-                marked.start..marked.start
-            }
-            (None, None) => self.selected.clone(),
+        if let Some(marked) = self.marked.take() {
+            let before = self.before_marked.take();
+            let selected = before.as_ref().map_or("", |s| s.0.as_str());
+            self.selected = marked.start..marked.start + selected.len();
+            self.text.replace_range(marked, selected);
         }
+        self.selected.clone()
     }
 
     /// What an input method commits, put in as an undo step of its own:
@@ -1457,14 +1471,6 @@ impl TextField {
         }
     }
 
-    /// Lets the text from before a composition go, leaving no copy of it
-    /// in freed memory (it may be a password's).
-    fn forget_before_marked(&mut self) {
-        if let Some((mut text, _)) = self.before_marked.take() {
-            // SAFETY: zero bytes keep the string valid UTF-8.
-            unsafe { text.as_bytes_mut().fill(0) };
-        }
-    }
 }
 
 impl TextInput for TextField {
@@ -1492,8 +1498,8 @@ impl TextInput for TextField {
         if text.is_empty() {
             return self.delete_marked_text(cx);
         }
-        if self.marked.is_none() && !self.password {
-            self.before_marked = Some((self.text.clone(), self.selected.clone()));
+        if self.marked.is_none() && !self.selected.is_empty() {
+            self.before_marked = Some(SecretText(self.text[self.selected.clone()].to_owned()));
         }
         let range = self.marked.clone().unwrap_or(self.selected.clone());
         self.written += 1;
@@ -1507,9 +1513,9 @@ impl TextInput for TextField {
     /// held to the field's limit, an undo step back to the text from
     /// before it began, and said as a change.
     fn unmark_text(&mut self, cx: &mut Cx<Self>) {
-        let Some(composed) = self.marked.clone().and_then(|marked| self.text.get(marked).map(str::to_owned)) else { return };
+        let Some(composed) = self.marked.clone().and_then(|marked| self.text.get(marked).map(|s| SecretText(s.to_owned()))) else { return };
         let range = self.end_marked();
-        self.commit(range, &composed, cx);
+        self.commit(range, &composed.0, cx);
     }
 
     fn delete_marked_text(&mut self, cx: &mut Cx<Self>) {
@@ -1614,8 +1620,9 @@ impl View for TextField {
             // the pointer.)
             .on_drag_move(cx.listener(Self::on_mouse_move))
             .child(cx.canvas(Self::paint).size_full());
+        let secret = self.password || self.secret;
         if !self.unlabelled {
-            root = root.agent("TextInput", self.name.clone()).agent_value(self.said()).agent_clickable(true);
+            root = if secret { root.agent("PasswordInput", self.name.clone()) } else { root.agent("TextInput", self.name.clone()).agent_value(self.text.clone()) }.agent_clickable(true);
         }
         if let Some(handle) = self.scroller.clone().filter(|_| self.multiline) {
             root = self.scrolled(root, &handle, cx);
@@ -1624,7 +1631,7 @@ impl View for TextField {
             // (A secret's is a password's while it shows too: with none of
             // its text offered, an accent picked for a held letter would be
             // dropped, so the letter repeats as in any password field.)
-            let purpose = if self.password || self.secret { olo_interface::TextPurpose::Password } else { olo_interface::TextPurpose::Normal };
+            let purpose = if secret { olo_interface::TextPurpose::Password } else { olo_interface::TextPurpose::Normal };
             root = root.cursor(CursorStyle::IBeam).tab_stop().on_text_input(cx.text_input()).text_purpose(purpose);
         }
         root
@@ -1752,7 +1759,9 @@ impl TextField {
         // A long line scrolls from the left edge in every alignment.
         let left = match field.align {
             Align::Center if !over => bounds.center().x - line.width * 0.5,
-            Align::Right if !over => bounds.right() - line.width,
+            // The caret after the last character starts where the text
+            // ends. Leave its width inside the field, even on an empty line.
+            Align::Right if !over => bounds.right() - line.width - if focused { caret_w } else { px(0.) },
             _ => bounds.origin.x - scroll_x,
         };
         let left = style::snap_coord(g, left);
@@ -1790,13 +1799,23 @@ impl TextField {
         // (A line longer than the field scrolls across it: what the field
         // cuts is scrolled out of sight, not cut off.)
         crate::review::scroll_area(g, bounds);
-        g.with_content_mask(Some(ContentMask { bounds }), |g| {
+        // Stop before a dot that would be cut in half. Keep the full line
+        // for clicks and let it scroll to the caret while editing.
+        let mut visible = bounds;
+        if field.password
+            && !focused
+            && let Some(end) = line.index_for_x((bounds.right() - left).max(px(0.)))
+        {
+            visible.size.width = (style::snap_coord(g, left + line.x_for_index(end)) - bounds.left()).clamp(px(0.), bounds.size.width);
+        }
+        g.with_content_mask(Some(ContentMask { bounds: visible }), |g| {
             if !selected.is_empty() {
-                let x0 = left + painted.x_for_index(gap.map_or(selected.start, |g| g.visible(selected.start, false)));
-                let x1 = left + painted.x_for_index(gap.map_or(selected.end, |g| g.visible(selected.end, true)));
-                let sel = Bounds::from_corners(point(x0, top), point(x1, top + height));
-                // The kit's selection: the highlight, see-through.
-                style::fill_rect(g, sel, style::selection_behind(&palette, focused));
+                let start = gap.map_or(selected.start, |g| g.visible(selected.start, false));
+                let end = gap.map_or(selected.end, |g| g.visible(selected.end, true));
+                for span in painted.x_ranges(start..end) {
+                    let sel = Bounds::from_corners(point(left + span.start, top), point(left + span.end, top + height));
+                    style::fill_rect(g, sel, style::selection_behind(&palette, focused));
+                }
             }
             let _ = cut.as_ref().unwrap_or(&line).paint(point(left, top), height, g);
             if cut.is_none() && !bare {
@@ -1804,17 +1823,24 @@ impl TextField {
             }
             if text.is_empty() && !hint.is_empty() && marked.is_none() {
                 let ink = field.hint_ink(&palette);
+                // Keep one device pixel between the caret and the hint,
+                // even during the part of the blink when the caret is hidden.
+                let gap = if focused && field.enabled { caret_w + px(1.0 / g.scale_factor()) } else { px(0.) };
                 let (x, align) = match field.align {
-                    Align::Left => (bounds.left(), style::Align::Left),
+                    Align::Left => (bounds.left() + gap, style::Align::Left),
                     Align::Center => (bounds.center().x, style::Align::Center),
-                    Align::Right => (bounds.right(), style::Align::Right),
+                    Align::Right => (bounds.right() - gap, style::Align::Right),
                 };
-                style::label(g, x, bounds.center().y, align, hint.clone(), size_px, style::ui_font(olo_interface::FontWeight::NORMAL), ink);
+                let font = style::ui_font(olo_interface::FontWeight::NORMAL);
+                if gap > px(0.) && field.align != Align::Center {
+                    style::label_fit(g, x, bounds.center().y, align, hint.clone(), size_px, font, ink, bounds.size.width - gap);
+                } else {
+                    style::label(g, x, bounds.center().y, align, hint.clone(), size_px, font, ink);
+                }
             }
             if focused && selected.is_empty() && caret_on {
-                let x = style::snap_coord(g, left + line.x_for_index(caret));
-                let w = style::hairline(g);
-                style::fill_rect(g, Bounds { origin: point(x, top), size: size(w, height) }, style::c(palette.navigation_base));
+                let x = style::snap_coord(g, (left + line.x_for_index(caret)).min(bounds.right() - caret_w));
+                style::fill_rect(g, Bounds { origin: point(x, top), size: size(caret_w, height) }, style::c(palette.navigation_base));
             }
             // A tip gives the whole value unless the field holds a secret.
             if tip && !bare {
@@ -1888,10 +1914,15 @@ impl TextField {
                     if lo > hi || (lo == hi && !(lo == a && hi < b_nl)) {
                         continue;
                     }
-                    let x = |i: usize| p.unwrapped_layout.x_for_index(i.min(start + p.len()) - start) - p.unwrapped_layout.x_for_index(rs);
-                    let x1 = if hi > b { x(b) + px(4.0) } else { x(hi) };
+                    let left = p.unwrapped_layout.logical_x_for_index(rs);
                     let y = top + lh * r as f32;
-                    bands.push(Bounds::from_corners(point(x(lo), y), point(x1, y + lh)));
+                    for span in p.unwrapped_layout.x_ranges(lo - start..hi.min(b) - start) {
+                        bands.push(Bounds::from_corners(point(span.start - left, y), point(span.end - left, y + lh)));
+                    }
+                    if hi > b {
+                        let end = p.unwrapped_layout.x_for_index(re) - left;
+                        bands.push(Bounds::from_corners(point(end, y), point(end + px(4.0), y + lh)));
+                    }
                 }
             }
         }

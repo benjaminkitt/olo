@@ -144,7 +144,7 @@ pub(crate) enum HelpStep {
 impl AgyAuthManager {
     fn admit(&self, cli: CliKind) -> Result<Option<std::fs::File>, String> {
         let Some(engine) = self.engine.get() else { return Ok(None) };
-        engine.upgrade().ok_or("Cancelled")?.admit_program(cli)
+        engine.upgrade().ok_or("Canceled")?.admit_program(cli)
     }
 
     pub(crate) fn cancel_program(&self, cli: CliKind) {
@@ -376,6 +376,7 @@ impl AgyAuthManager {
             detail: Some(format!("Starting {} sign-in…", cli_display_name(cli))),
             error: None,
             warning: None,
+            restarting_agents: None,
         };
         let active = Arc::new(ActiveLogin {
             cli,
@@ -396,7 +397,7 @@ impl AgyAuthManager {
                 cleanup_session(&active);
                 let mut snap = active.snapshot.lock().unwrap().clone();
                 snap.state = AgyLoginState::Cancelled;
-                snap.detail = Some(cancelled_detail(cli));
+                snap.detail = Some(SIGN_IN_REPLACED.into());
                 return Ok(snap);
             }
             self.sessions.lock().unwrap().insert(login_id.clone(), active.clone());
@@ -413,7 +414,8 @@ impl AgyAuthManager {
             self.sessions.lock().unwrap().remove(&login_id);
             active.cancelled.store(true, Ordering::SeqCst);
             cleanup_session(&active);
-            return Err(format!("start {} sign-in: {e}", cli_display_name(cli)));
+            tracing::warn!(?e, "could not start the provider sign-in worker");
+            return Err("The host couldn’t start sign-in. Try again in a moment.".into());
         }
 
         // Wait briefly so the initial RPC reply already includes the OAuth URL / device code when CLI responds fast.
@@ -428,14 +430,27 @@ impl AgyAuthManager {
         Ok(active.snapshot.lock().unwrap().clone())
     }
 
+    fn login(&self, login_id: &str) -> Result<Arc<ActiveLogin>, String> {
+        self.sessions.lock().unwrap().get(login_id).cloned().ok_or_else(|| "This sign-in is no longer available. Start a new sign-in.".into())
+    }
+
     /// Return the current snapshot of a login session.
     pub fn poll_login(&self, login_id: &str) -> Result<AgyLoginSession, String> {
-        let active = self.sessions.lock().unwrap().get(login_id).cloned().ok_or_else(|| format!("unknown provider login session {login_id}"))?;
+        let active = self.login(login_id)?;
         Ok(active.snapshot.lock().unwrap().clone())
     }
 
     /// Submit the OAuth authorization code pasted by the operator (`agy` / `claude`).
     pub fn submit_code(&self, login_id: &str, code: &str) -> Result<AgyLoginSession, String> {
+        let active = self.login(login_id)?;
+        // The browser can complete sign-in before the operator pastes a code.
+        let outcome = || {
+            let snap = active.snapshot.lock().unwrap();
+            finished(snap.state).then(|| snap.clone())
+        };
+        if let Some(done) = outcome() {
+            return Ok(done);
+        }
         let trimmed = code.trim();
         if trimmed.is_empty() {
             return Err("Authorization code cannot be empty.".into());
@@ -443,18 +458,22 @@ impl AgyAuthManager {
         if trimmed.chars().any(|c| c.is_control()) {
             return Err("Authorization code must be a single line without control characters.".into());
         }
-        let active = self.sessions.lock().unwrap().get(login_id).cloned().ok_or_else(|| format!("unknown provider login session {login_id}"))?;
+        // Linux's canonical terminal line holds 4096 bytes including Return.
+        if trimmed.len() > 4095 {
+            return Err("The authorization code is too long. Copy only the code from the browser.".into());
+        }
 
         let admitted = self.admit(active.cli)?;
-        let pty = active.pty.lock().unwrap().clone().ok_or_else(|| format!("{} sign-in session is no longer running.", cli_display_name(active.cli)))?;
-
-        if !pty.is_alive() {
-            return Err(format!("{} sign-in process already exited. Start a new sign-in.", cli_display_name(active.cli)));
-        }
+        let pty = active.pty.lock().unwrap().clone();
+        let Some(pty) = pty.filter(|p| p.is_alive()) else {
+            return outcome().ok_or_else(|| format!("{} sign-in has ended. Start a new sign-in.", cli_display_name(active.cli)));
+        };
 
         let mut payload = trimmed.as_bytes().to_vec();
         payload.push(b'\r');
-        pty.write_input(payload).map_err(|e| format!("send authorization code: {e}"))?;
+        if pty.write_input(payload).is_err() {
+            return outcome().ok_or_else(|| "The host couldn’t send the code to the sign-in program. Start a new sign-in.".into());
+        }
         active.code_submitted.store(true, Ordering::SeqCst);
         drop(admitted);
         {
@@ -479,17 +498,17 @@ impl AgyAuthManager {
 
     /// Cancel an active sign-in session and delete its staging directory without touching existing credentials.
     pub fn cancel_login(&self, login_id: &str) -> Result<AgyLoginSession, String> {
-        let active = self.sessions.lock().unwrap().get(login_id).cloned().ok_or_else(|| format!("unknown provider login session {login_id}"))?;
+        let active = self.login(login_id)?;
         let snap = {
             // (Under the lock an install holds: a cancel that comes first rules the install
             // out, and one that comes after leaves it Completed.)
-            let _current = self.current.lock().unwrap();
+            let current = self.current.lock().unwrap();
             active.cancelled.store(true, Ordering::SeqCst);
             let mut snap = active.snapshot.lock().unwrap();
             // (A finished sign-in keeps its outcome.)
             if !finished(snap.state) {
                 snap.state = AgyLoginState::Cancelled;
-                snap.detail = Some(cancelled_detail(active.cli));
+                snap.detail = Some(if current.as_deref() == Some(login_id) { cancelled_detail(active.cli) } else { SIGN_IN_REPLACED.into() });
             }
             snap.clone()
         };
@@ -502,11 +521,12 @@ impl AgyAuthManager {
     /// and the file the browser shim writes the link to.
     fn spawn_login(&self, cli: CliKind, login_id: &str, bin_path: PathBuf, prefix: Vec<String>, staging_dir: &Path) -> Result<(Arc<PtySession>, bool, PathBuf), String> {
         let bin_dir = staging_dir.join("bin");
-        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&bin_dir).map_err(|e| format!("create staging dir: {e}"))?;
+        let setup_error = "The host couldn’t create a private sign-in folder. Check the folder’s permissions and free space.";
+        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&bin_dir).map_err(|_| setup_error)?;
 
         let url_file = staging_dir.join("auth-url.txt");
         let shim_path = bin_dir.join("xdg-open");
-        write_xdg_open_shim(&shim_path, &url_file)?;
+        write_xdg_open_shim(&shim_path, &url_file).map_err(|_| setup_error)?;
 
         let mut env = BTreeMap::new();
         env.insert("HOME".into(), staging_dir.to_string_lossy().to_string());
@@ -527,7 +547,8 @@ impl AgyAuthManager {
         let mut cfg = login_config(cli, bin_path, staging_dir.to_owned(), env, Default::default(), line_mode);
         cfg.argv.splice(1..1, prefix);
 
-        let pty = PtySession::spawn("provider-auth".into(), login_id.to_owned(), &cfg, None).map_err(|e| format!("spawn {} sign-in: {e}", cli_display_name(cli)))?;
+        let pty = PtySession::spawn("provider-auth".into(), login_id.to_owned(), &cfg, None)
+            .map_err(|_| format!("The host couldn’t start {}. Check that the program is installed and can run.", cli_display_name(cli)))?;
         Ok((pty, line_mode, url_file))
     }
 
@@ -535,15 +556,33 @@ impl AgyAuthManager {
     /// replaced it, and records how it ended. It holds the current sign-in's lock throughout:
     /// a cancel or a newer start either comes first and rules the install out, or waits until
     /// the sign-in has Completed or Failed.
-    fn install_signed_in(&self, active: &ActiveLogin, staged: Staged) {
-        let completed = {
-            let admitted = self.admit(active.cli);
+    fn install_signed_in(&self, active: &ActiveLogin, staged: Staged, deadline: Instant) {
+        let engine = self.engine.get().and_then(|e| e.upgrade());
+        let mut targets = Vec::new();
+        let completed = loop {
+            // Keep Poll and Cancel available while Token Manager answers.
+            // Check the answer against the settings at admission.
+            let before = engine.as_ref().map(|eng| eng.sign_in_revision());
+            let pooled = engine.as_ref().is_some_and(|eng| eng.provider_pool_enabled(active.cli));
+            if active.cancelled.load(Ordering::SeqCst) {
+                return;
+            }
+            let mut admitted = self.admit(active.cli);
             let current = self.current.lock().unwrap();
+            if Instant::now() >= deadline {
+                admitted = Err(format!("{} sign-in timed out after 10 minutes.", cli_display_name(active.cli)));
+            } else if admitted.is_ok() && before != engine.as_ref().map(|eng| eng.sign_in_revision()) {
+                continue;
+            }
             let mut snap = active.snapshot.lock().unwrap();
             let name = cli_display_name(active.cli);
-            if active.cancelled.load(Ordering::SeqCst) || current.as_deref() != Some(snap.login_id.as_str()) {
+            if active.cancelled.load(Ordering::SeqCst) {
+                // Cancel recorded why this sign-in ended under the same lock.
+                return;
+            }
+            if current.as_deref() != Some(snap.login_id.as_str()) {
                 snap.state = AgyLoginState::Cancelled;
-                snap.detail = Some(cancelled_detail(active.cli));
+                snap.detail = Some(SIGN_IN_REPLACED.into());
                 return;
             }
             // (The admission is held until what the program reads has been checked below.)
@@ -564,6 +603,9 @@ impl AgyAuthManager {
             // with a warning.)
             let in_use = installed.is_ok() || reads_now(&self.home_dir, active.cli).is_some_and(|bytes| bytes == staged.token);
             if in_use {
+                if !pooled && let Some(eng) = &engine {
+                    targets = eng.sign_in_restarts(active.cli);
+                }
                 snap.detail = Some(match staged.meta.email {
                     Some(ref em) => format!("Signed in to {name} as {em}."),
                     None => format!("Signed in to {name}."),
@@ -572,19 +614,20 @@ impl AgyAuthManager {
                 snap.email = staged.meta.email;
                 snap.error = None;
                 snap.warning = installed.err().map(|missed| missed.warning());
-                true
+                snap.restarting_agents = Some(targets.len());
+                break true;
             } else {
                 snap.state = AgyLoginState::Failed;
                 snap.error = installed.err().map(|missed| missed.failure(active.cli));
                 snap.detail = Some(format!("Existing {name} account was left untouched."));
-                false
+                break false;
             }
         };
         // (The restart is this install's alone, so it runs once for each sign-in, for whoever
         // started it, whoever asks next or if nobody does. Every lock and the admission are
         // dropped by now.)
-        if completed && let Some(engine) = self.engine.get().and_then(|e| e.upgrade()) {
-            engine.restart_after_sign_in(active.cli, active.caller.clone());
+        if completed && let Some(engine) = engine {
+            engine.restart_after_sign_in(targets, active.caller.clone());
         }
     }
 
@@ -997,13 +1040,12 @@ fn extract_jwt_email(jwt: &str) -> Option<String> {
     val.get("email").and_then(|s| s.as_str()).map(str::trim).filter(|s| !s.is_empty()).map(ToOwned::to_owned)
 }
 
-fn write_xdg_open_shim(shim_path: &Path, url_file: &Path) -> Result<(), String> {
+fn write_xdg_open_shim(shim_path: &Path, url_file: &Path) -> std::io::Result<()> {
     let url_quoted = shell_single_quote(&url_file.to_string_lossy());
     let tmp_quoted = shell_single_quote(&format!("{}.tmp", url_file.display()));
     let script = format!("#!/bin/sh\ncase \"$1\" in\n  https://*|http://*)\n    printf '%s\\n' \"$1\" > {tmp_quoted} && mv -f {tmp_quoted} {url_quoted}\n    ;;\nesac\nexit 0\n");
-    std::fs::write(shim_path, script).map_err(|e| format!("write xdg-open shim: {e}"))?;
-    std::fs::set_permissions(shim_path, std::fs::Permissions::from_mode(0o755)).map_err(|e| format!("chmod xdg-open shim: {e}"))?;
-    Ok(())
+    std::fs::write(shim_path, script)?;
+    std::fs::set_permissions(shim_path, std::fs::Permissions::from_mode(0o755))
 }
 
 fn shell_single_quote(s: &str) -> String {
@@ -1035,7 +1077,7 @@ fn drive_login_session(active: Arc<ActiveLogin>, url_file: PathBuf, manager: &Ag
         if !active.line_mode
             && let Ok(Some(staged)) = written()
         {
-            manager.install_signed_in(&active, staged);
+            manager.install_signed_in(&active, staged, deadline);
             cleanup_session(&active);
             return;
         }
@@ -1088,7 +1130,7 @@ fn drive_login_session(active: Arc<ActiveLogin>, url_file: PathBuf, manager: &Ag
                     snap.detail = Some(if snap.device_code.is_some() {
                         "Open the URL in your browser and enter the one-time code shown above. Sign-in finishes automatically.".into()
                     } else {
-                        "Open the URL in your browser, sign in, and paste the authorization code below.".into()
+                        PASTE_CODE.into()
                     });
                 }
             }
@@ -1101,7 +1143,7 @@ fn drive_login_session(active: Arc<ActiveLogin>, url_file: PathBuf, manager: &Ag
             if !active.line_mode || code == 0 {
                 match written() {
                     Ok(Some(staged)) => {
-                        manager.install_signed_in(&active, staged);
+                        manager.install_signed_in(&active, staged, deadline);
                         cleanup_session(&active);
                         return;
                     }
@@ -1121,10 +1163,21 @@ fn drive_login_session(active: Arc<ActiveLogin>, url_file: PathBuf, manager: &Ag
             return;
         }
 
+        if active.line_mode
+            && active.code_submitted.load(Ordering::SeqCst)
+            && let Some((before, _)) = screen.rsplit_once("Paste the authorization code")
+            && agy_line_error(before) == Some(AGY_CODE_REFUSED)
+        {
+            // Some versions ask again after the rejection and never exit.
+            fail(AGY_CODE_REFUSED.into());
+            cleanup_session(&active);
+            return;
+        }
         if active.code_submitted.load(Ordering::SeqCst) && !active.line_mode && (screen.contains("invalid_grant") || screen.contains("Failed to exchange") || screen.contains("authentication failed")) {
             let mut snap = active.snapshot.lock().unwrap();
             if matches!(snap.state, AgyLoginState::Exchanging) {
                 snap.state = AgyLoginState::AwaitingCode;
+                snap.detail = Some(PASTE_CODE.into());
                 snap.error = Some("Provider rejected that authorization code. Try signing in again or paste a fresh code.".into());
                 active.code_submitted.store(false, Ordering::SeqCst);
             }
@@ -1143,6 +1196,7 @@ fn drive_login_session(active: Arc<ActiveLogin>, url_file: PathBuf, manager: &Ag
     cleanup_session(&active);
 }
 
+const PASTE_CODE: &str = "Open the URL in your browser, sign in, and paste the authorization code below.";
 /// What the sign-in says when agy asks which plan to use for the account.
 const AGY_PLAN_ERROR: &str = "Antigravity asks which plan to use for this Google account, and this sign-in cannot ask you yet. Run “agy login” in a terminal on this host to sign in and choose a plan.";
 /// What the sign-in says when Google refused the code.
@@ -1203,11 +1257,16 @@ fn extract_oauth_url_from_screen(screen: &str) -> Option<String> {
         if !url.is_empty() && (part.contains(' ') || part.starts_with('─') || part.starts_with("Copy ") || part.starts_with('(')) {
             break;
         }
+        if let Some((link, _)) = part.split_once(char::is_whitespace) {
+            url.push_str(link);
+            break;
+        }
         url.push_str(part);
         if part.len() < 70 {
             break;
         }
     }
+    url.truncate(url.trim_end_matches(['.', ',', ';', ':', '!', '?', ')', ']', '>', '"', '。', '，']).len());
     (url.starts_with("https://") && url.len() > 20).then_some(url)
 }
 
@@ -1288,8 +1347,8 @@ impl Missed {
     fn failure(&self, cli: CliKind) -> String {
         match self {
             Missed::Place(why) => why.clone(),
-            Missed::Sync(e) => format!("sync provider config dir: {e}"),
-            Missed::Remove(_, e) => format!("An old {} sign-in file could not be removed: {e}.", cli_display_name(cli)),
+            Missed::Sync(_) => format!("The host couldn’t save the {} sign-in folder to disk. Check the disk and try again.", cli_display_name(cli)),
+            Missed::Remove(rel, _) => format!("The host couldn’t remove ~/{rel}. Check the folder’s permissions and try again."),
         }
     }
 
@@ -1309,32 +1368,91 @@ impl Missed {
 
 fn install_token_atomic(real_home: &Path, rel_path: &str, token_bytes: &[u8]) -> Result<(), Missed> {
     let target = real_home.join(rel_path);
-    let parent = target.parent().ok_or_else(|| Missed::Place("invalid token path".to_owned()))?;
-    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(parent).map_err(|e| Missed::Place(format!("create provider config dir: {e}")))?;
+    let cannot_save = || Missed::Place(format!("The host couldn’t save ~/{rel_path}. Check the folder’s permissions and free space."));
+    let parent = target.parent().ok_or_else(cannot_save)?;
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(parent).map_err(|_| cannot_save())?;
 
     // (A name of its own, made new, never through a link: one guessed and left there as a
     // link had this write go to whatever it led to.)
     let tmp = parent.join(format!(".armada-auth-token.tmp.{}", new_id()));
-    let placed = {
-        use std::io::Write;
-        let mut f = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .custom_flags(libc::O_NOFOLLOW)
-            .mode(0o600)
-            .open(&tmp)
-            .map_err(|e| Missed::Place(format!("create temp token file: {e}")))?;
-        f.write_all(token_bytes)
-            .map_err(|e| format!("write temp token file: {e}"))
-            .and_then(|()| f.sync_all().map_err(|e| format!("sync temp token file: {e}")))
-            .and_then(|()| std::fs::rename(&tmp, &target).map_err(|e| format!("install provider token: {e}")))
-    };
-    if placed.is_err() {
-        // (Made by this call, so it is ours to remove: no copy of a token stays behind.)
+    use std::io::Write;
+    let mut f = std::fs::OpenOptions::new().write(true).create_new(true).custom_flags(libc::O_NOFOLLOW).mode(0o600).open(&tmp).map_err(|_| cannot_save())?;
+    let placed = (|| {
+        f.write_all(token_bytes).and_then(|()| f.sync_all()).map_err(|_| cannot_save())?;
+        if rel_path == AGY_TOKEN_REL {
+            return publish_legacy(real_home, &tmp, &f, &target, parent);
+        }
+        std::fs::rename(&tmp, &target).map_err(|_| cannot_save())?;
+        sync_dir(parent)
+    })();
+    if placed.is_err() && same_file(&tmp, &f) {
         let _ = std::fs::remove_file(&tmp);
     }
-    placed.map_err(Missed::Place)?;
-    sync_dir(parent)
+    placed
+}
+
+fn same_file(path: &Path, file: &std::fs::File) -> bool {
+    use std::os::unix::fs::MetadataExt as _;
+    matches!((path.symlink_metadata(), file.metadata()), (Ok(a), Ok(b)) if (a.dev(), a.ino()) == (b.dev(), b.ino()))
+}
+
+/// agy keeps reading the unified account until its marker is gone. Keep
+/// the previous legacy file until the switch has succeeded too.
+fn publish_legacy(home: &Path, tmp: &Path, file: &std::fs::File, target: &Path, parent: &Path) -> Result<(), Missed> {
+    use std::io::ErrorKind::NotFound;
+    let marker = home.join(AGY_UNIFIED_MARKER_REL);
+    let cannot_save = || Missed::Place(format!("The host couldn’t save ~/{AGY_TOKEN_REL}. Check the folder’s permissions and free space."));
+    match marker.symlink_metadata() {
+        Err(e) if e.kind() == NotFound => {
+            std::fs::rename(tmp, target).map_err(|_| cannot_save())?;
+            return sync_dir(parent);
+        }
+        Err(e) => return Err(Missed::Remove(AGY_UNIFIED_MARKER_REL, e)),
+        Ok(_) => {}
+    }
+    let previous = parent.join(format!(".armada-previous.{}", new_id()));
+    let saved = match std::fs::OpenOptions::new().read(true).custom_flags(libc::O_PATH | libc::O_NOFOLLOW).open(target) {
+        Ok(old) if old.metadata().is_ok_and(|m| m.is_file()) => {
+            std::fs::hard_link(target, &previous).map_err(|_| cannot_save())?;
+            if !same_file(&previous, &old) {
+                return Err(cannot_save());
+            }
+            Some(old)
+        }
+        Err(e) if e.kind() == NotFound => None,
+        Ok(_) | Err(_) => return Err(cannot_save()),
+    };
+    let remove_saved = || {
+        if let Some(old) = &saved {
+            if !same_file(&previous, old) {
+                return Err(cannot_save());
+            }
+            std::fs::remove_file(&previous).map_err(|_| cannot_save())?;
+        }
+        Ok(())
+    };
+    if !same_file(tmp, file) || saved.as_ref().is_some_and(|old| !same_file(target, old)) || std::fs::rename(tmp, target).is_err() {
+        remove_saved()?;
+        return Err(cannot_save());
+    }
+    let switched = sync_dir(parent).and_then(|()| remove_stale(home, AGY_UNIFIED_MARKER_REL));
+    // A failed stat is not proof that the marker went away. Restore
+    // the previous file only while both names still belong to this switch.
+    if switched.is_err() && !matches!(marker.symlink_metadata(), Err(e) if e.kind() == NotFound) && same_file(target, file) {
+        if let Some(old) = &saved {
+            if !same_file(&previous, old) {
+                return Err(cannot_save());
+            }
+            std::fs::rename(&previous, target).map_err(|_| cannot_save())?;
+        } else {
+            std::fs::remove_file(target).map_err(|_| cannot_save())?;
+        }
+        sync_dir(parent)?;
+    } else if saved.is_some() {
+        remove_saved()?;
+        sync_dir(parent)?;
+    }
+    switched
 }
 
 /// Makes the names in `dir` durable: a rename or a removal there is on disk.
@@ -1386,10 +1504,7 @@ fn install_agy(home: &Path, staged: &Staged) -> Result<(), Missed> {
             install_token_atomic(home, AGY_UNIFIED_MARKER_REL, marker)?;
             remove_stale(home, AGY_TOKEN_REL)
         }
-        None => {
-            remove_stale(home, AGY_UNIFIED_MARKER_REL)?;
-            remove_stale(home, AGY_UNIFIED_TOKEN_REL)
-        }
+        None => remove_stale(home, AGY_UNIFIED_TOKEN_REL),
     }
 }
 
@@ -1403,9 +1518,10 @@ fn remove_stale(home: &Path, rel: &'static str) -> Result<(), Missed> {
     }
 }
 
-/// What a sign-in says when it was cancelled, by a person or by a newer sign-in.
+const SIGN_IN_REPLACED: &str = "A new sign-in replaced this one.";
+
 fn cancelled_detail(cli: CliKind) -> String {
-    format!("Sign-in cancelled. Existing {} account unchanged.", cli_display_name(cli))
+    format!("Sign-in canceled. Existing {} account unchanged.", cli_display_name(cli))
 }
 
 #[cfg(test)]
@@ -1434,6 +1550,11 @@ IFS= read -r _choice
 xdg-open "https://accounts.google.com/o/oauth2/auth?client_id=test&state=xyz123"
 echo "Paste the authorization code below:"
 IFS= read -r code
+if [ "$code" = "REFUSED" ]; then
+  echo "Failed to exchange code: invalid_grant"
+  echo "Paste the authorization code below:"
+  IFS= read -r code
+fi
 if [ "$code" = "VALID-CODE-42" ]; then
   mkdir -p "$HOME/.gemini/antigravity-cli"
   printf '{"token":{"access_token":"tok_secret_123","refresh_token":"ref_456","expiry":"2026-12-31T00:00:00Z"},"auth_method":"consumer","id_token_email":"sam@example.com"}' > "$HOME/.gemini/antigravity-cli/antigravity-oauth-token"
@@ -1456,6 +1577,12 @@ exit 1
         assert_eq!(started.state, AgyLoginState::AwaitingCode, "expected AwaitingCode: {started:?}");
         assert_eq!(started.auth_url.as_deref(), Some("https://accounts.google.com/o/oauth2/auth?client_id=test&state=xyz123"));
 
+        mgr.submit_code(&started.login_id, "REFUSED").unwrap();
+        let again = settled(&mgr, &started.login_id);
+        assert_eq!(again.state, AgyLoginState::AwaitingCode);
+        assert!(again.error.is_some());
+        assert_eq!(again.detail, started.detail, "the host still says it is exchanging a rejected code");
+
         // (The code's answer may come after submit_code's own wait, on a busy host: the app
         // polls for it then, as here.)
         let mut done = mgr.submit_code(&started.login_id, "VALID-CODE-42").unwrap();
@@ -1466,6 +1593,9 @@ exit 1
         }
         assert_eq!(done.state, AgyLoginState::Completed, "expected Completed: {done:?}");
         assert_eq!(done.email.as_deref(), Some("sam@example.com"));
+        assert_eq!(done.restarting_agents, Some(0));
+        let late = mgr.submit_code(&started.login_id, "late").unwrap();
+        assert_eq!((late.state, late.email), (done.state, done.email));
 
         let after = mgr.status();
         assert!(after.signed_in);
@@ -1517,7 +1647,7 @@ fi
 [ "$1 $2" = "login --no-browser" ] || { echo "started as: $*"; exit 2; }
 echo "Open this URL in a browser to sign in with Google:"
 echo
-echo "  LONG_URL"
+if [ -f "$d/inline" ]; then echo '  https://accounts.google.com/test?state=s1. Open this link in a browser.'; else echo "  LONG_URL"; fi
 echo
 echo "Paste the authorization code (or full callback URL) and press Enter:"
 IFS= read -r code
@@ -1532,6 +1662,7 @@ case "$code" in
   plan) token planned@example.com > "$dir/antigravity-oauth-token-unified"; : > "$HOME/.gemini/antigravity-unified-session"
     echo "Select a plan:"; echo "  1. Plan A"; echo "  2. Plan B"; printf "Enter plan number (1-2, or q to cancel): "; IFS= read -r n; exit 1;;
   bad) echo 'Error: token exchange failed: oauth2: "invalid_grant" "Malformed auth code."'; exit 1;;
+  retry) echo 'Error: invalid_grant'; echo 'Paste the authorization code:'; IFS= read -r again; exit 1;;
   offline) echo 'Error: token exchange failed: Post "https://oauth2.googleapis.com/token": dial tcp: lookup oauth2.googleapis.com: no such host'; exit 1;;
   *) echo "Error: could not use $code"; exit 1;;
 esac
@@ -1554,6 +1685,38 @@ esac
         let mgr = AgyAuthManager::with_agy_binary(state_dir, home_dir.clone(), fake_line_agy(root));
         mgr.set_help_guard(guard, guard);
         (Arc::new(mgr), home_dir)
+    }
+
+    #[test]
+    fn a_sign_in_link_ends_before_the_sentence_beside_it() {
+        let root = crate::engine::tests::short_test_dir("inline");
+        let (mgr, _) = line_manager(&root);
+        std::fs::write(root.join("inline"), "").unwrap();
+        let started = settled(&mgr, &mgr.start_login().unwrap().login_id);
+        mgr.cancel_login(&started.login_id).unwrap();
+        assert_eq!(started.auth_url.as_deref(), Some("https://accounts.google.com/test?state=s1"));
+    }
+
+    #[test]
+    fn a_code_too_long_for_the_terminal_never_submits_its_prefix() {
+        let root = crate::engine::tests::short_test_dir("long-code");
+        let (mgr, _) = line_manager(&root);
+        let started = settled(&mgr, &mgr.start_login().unwrap().login_id);
+        let refused = mgr.submit_code(&started.login_id, &"é".repeat(2048)).is_err();
+        let ended = mgr.cancel_login(&started.login_id).unwrap();
+        assert!(refused, "a 4096-byte code reached the terminal");
+        assert_eq!(ended.state, AgyLoginState::Cancelled);
+    }
+
+    #[test]
+    fn a_line_mode_rejection_does_not_wait_for_the_program_to_exit() {
+        let root = crate::engine::tests::short_test_dir("line-retry");
+        let (mgr, _) = line_manager(&root);
+        let started = settled(&mgr, &mgr.start_login().unwrap().login_id);
+        let refused = mgr.submit_code(&started.login_id, "retry").unwrap();
+        mgr.cancel_login(&started.login_id).unwrap();
+        assert_eq!(refused.error.as_deref(), Some(AGY_CODE_REFUSED));
+        assert_ne!(refused.state, AgyLoginState::Exchanging);
     }
 
     /// A fifo at `path` that nothing writes to, until a test opens it.
@@ -1704,11 +1867,14 @@ esac
 
         // (A folder in the marker's place, which agy takes for the marker.)
         std::fs::remove_dir(&legacy).unwrap();
+        std::fs::write(&legacy, old).unwrap();
         std::fs::remove_file(&marker).unwrap();
         std::fs::create_dir(&marker).unwrap();
         let done = line_sign_in(&mgr, "legacy:later@example.com");
         assert_eq!(done.state, AgyLoginState::Failed, "agy still reads the account before: {done:?}");
         assert_eq!(mgr.status().email.as_deref(), Some("new@example.com"));
+        assert_eq!(std::fs::read(&legacy).unwrap(), old, "the failed switch replaced the earlier file");
+        assert!(done.error.as_deref().is_some_and(|e| e.contains(AGY_UNIFIED_MARKER_REL)));
     }
 
     /// agy's help holds up no sign-in, and only a whole answer is kept for the program. A
@@ -1827,9 +1993,10 @@ esac
     #[test]
     fn a_cancelled_sign_in_gets_no_link_after_its_end() {
         let root = crate::engine::tests::short_test_dir("ag");
-        gate(&root.join("gate"));
         let fake = root.join("fake-codex");
-        let script = "#!/bin/sh\nd=$(dirname \"$0\")\nexec 3<>\"$d/gate\"\nread -r x <&3\necho 'Open this link: https://auth.openai.com/codex/device'\necho 'Enter this one-time code: WXYZ-98765'\nread -r x <&3\n";
+        // The terminal buffers input even before the child starts reading.
+        // The old FIFO could have no reader when cancellation won the race.
+        let script = "#!/bin/sh\nread -r ready || exit 1\necho 'Open this link: https://auth.openai.com/codex/device'\necho 'Enter this one-time code: WXYZ-98765'\nread -r finish\n";
         std::fs::write(&fake, script).unwrap();
         std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
         let (state_dir, home_dir) = (root.join("state"), root.join("home"));
@@ -1848,16 +2015,16 @@ esac
             snap.state = AgyLoginState::Cancelled;
             snap.detail = Some(said.clone());
         }
-        release(&root.join("gate"));
         // (The link and the code on the program's screen, then the program's end: the driver
         // reads that screen at least once before it removes the staging.)
         let pty = active.pty.lock().unwrap().clone().unwrap();
+        pty.write_input(b"\n".to_vec()).unwrap();
         let guard = Instant::now() + Duration::from_secs(75);
         while !pty.plain_text(48).contains("WXYZ-98765") {
             assert!(Instant::now() < guard, "the program never printed its code");
             std::thread::sleep(Duration::from_millis(20));
         }
-        release(&root.join("gate"));
+        pty.write_input(b"\n".to_vec()).unwrap();
         while active.staging_dir.exists() {
             assert!(Instant::now() < guard, "the sign-in never ended");
             std::thread::sleep(Duration::from_millis(20));
@@ -1875,7 +2042,9 @@ esac
         let (mgr, _) = line_manager(&root);
         // (The tenth start finds nine finished, one more than are kept.)
         let ids: Vec<String> = (0..KEPT_FINISHED + 2).map(|_| line_sign_in(&mgr, "bad").login_id).collect();
-        assert!(mgr.poll_login(&ids[0]).is_err(), "the oldest finished sign-in was kept");
+        for error in [mgr.poll_login(&ids[0]).unwrap_err(), mgr.cancel_login(&ids[0]).unwrap_err(), mgr.submit_code(&ids[0], "late").unwrap_err()] {
+            assert!(!error.contains(&ids[0]), "the expired sign-in's internal ID reached the caller");
+        }
         for id in &ids[1..] {
             let kept = mgr.poll_login(id).unwrap();
             assert_eq!((kept.state, kept.error.as_deref()), (AgyLoginState::Failed, Some(AGY_CODE_REFUSED)), "{kept:?}");
@@ -1913,5 +2082,16 @@ esac
         mgr.submit_code(&second.login_id, "unified:second@example.com").unwrap();
         assert_eq!(settled(&mgr, &second.login_id).state, AgyLoginState::Completed);
         assert_eq!(mgr.status().email.as_deref(), Some("second@example.com"));
+
+        // A replacement must also be explained when the older dialog already has its link.
+        let linked = settled(&mgr, &mgr.start_login().unwrap().login_id);
+        assert_eq!(linked.state, AgyLoginState::AwaitingCode);
+        let last = mgr.start_login().unwrap();
+        let cancelled = mgr.cancel_login(&last.login_id).unwrap();
+        let replaced = mgr.poll_login(&linked.login_id).unwrap();
+        assert_eq!(replaced.state, AgyLoginState::Cancelled);
+        assert_eq!(first.detail.as_deref(), Some("A new sign-in replaced this one."));
+        assert_eq!(replaced.detail, first.detail);
+        assert_eq!(cancelled.detail.as_deref(), Some("Sign-in canceled. Existing Antigravity account unchanged."));
     }
 }

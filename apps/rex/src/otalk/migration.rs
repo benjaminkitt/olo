@@ -159,7 +159,7 @@ impl Picker {
             let result = match prepared {
                 Ok(Ok(folder)) => anchor.start(&hub, program, &folder, &cancel).await.and_then(|tab| {
                     if cancel.load(Ordering::Acquire) {
-                        return Err("Opening the agent was cancelled.".into());
+                        return Err("Opening the agent was canceled.".into());
                     }
                     monitor.opened(&tab)?;
                     Ok(tab)

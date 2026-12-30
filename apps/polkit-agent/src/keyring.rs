@@ -38,12 +38,17 @@ pub struct Ask {
     focus: FocusHandle,
 }
 
+/// Secrets sends Olo's English words. Other keyrings supply their own.
+fn shown(props: &Props, text: &str) -> String {
+    if props.title == "Programs’ Secrets" || props.title == "Unlock Keyring" && props.message == "Authentication required" { olo_kit::words::of_said(text) } else { text.to_owned() }
+}
+
 /// The window's height: the title, the description, the fields and the
 /// check box, the note under them, and the buttons.
 fn height(kind: Kind, props: &Props) -> f32 {
     let mut h = 2.0 * m::WINDOW_INSET + m::LABEL_ROW + m::TIGHT + m::LABEL_ROW + m::SPACING + m::CONTROL_HEIGHT;
     if !props.description.is_empty() {
-        h += paragraph_height(&props.description, COLUMN) + m::SPACING;
+        h += paragraph_height(&shown(props, &props.description), COLUMN) + m::SPACING;
     }
     if kind == Kind::Password {
         h += (m::CONTROL_HEIGHT + m::SPACING) * if props.password_new { 2.0 } else { 1.0 };
@@ -55,7 +60,7 @@ fn height(kind: Kind, props: &Props) -> f32 {
 }
 
 fn title(props: &Props) -> String {
-    if props.title.is_empty() { "Keyring".to_owned() } else { props.title.clone() }
+    if props.title.is_empty() { olo_kit::tr!("Keyring").to_owned() } else { shown(props, &props.title) }
 }
 
 /// What the keyring asks or says.
@@ -128,7 +133,7 @@ impl Ask {
             Kind::Confirm => Answer::Continue,
             Kind::Password => {
                 if self.props.password_new && self.password.read(cx).text() != self.confirm.read(cx).text() {
-                    self.error = "The passwords don't match.".into();
+                    self.error = olo_kit::tr!("The two passwords aren’t the same.").into();
                     self.confirm.update(cx, |f, cx| f.clear_secret(cx));
                     self.confirm.focus(cx);
                     cx.invalidate();
@@ -202,10 +207,10 @@ impl View for Ask {
 
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {
         let p = theme::palette();
-        let message = if self.props.message.is_empty() { "Authentication required".to_owned() } else { self.props.message.clone() };
+        let message = if self.props.message.is_empty() { olo_kit::tr!("Authentication required").to_owned() } else { shown(&self.props, &self.props.message) };
         let mut frame = AlertFrame::new(ICON).child(widgets::alert_title(message)).child(div().h(px(m::TIGHT)));
         if !self.props.description.is_empty() {
-            frame = frame.child(paragraph(SharedString::from(self.props.description.clone()))).child(div().h(px(m::SPACING)));
+            frame = frame.child(paragraph(SharedString::from(shown(&self.props, &self.props.description)))).child(div().h(px(m::SPACING)));
         }
         let mut form = div().flex().flex_col().gap(px(m::SPACING));
         if self.kind == Kind::Password {
@@ -220,21 +225,25 @@ impl View for Ask {
         let note = if self.checking {
             Some((olo_kit::tr!("Checking…").to_owned(), style::disabled_text(&p)))
         } else if !self.error.is_empty() {
-            Some((self.error.clone(), style::c(p.failure)))
+            Some((self.error.clone(), style::failure_ink(&p, p.panel_background)))
         } else if !self.props.warning.is_empty() {
             let warning = match olo_system::auth::also_asked(&self.props.warning) {
                 Some(question) => olo_kit::tr!("Your password can’t be checked here, because this computer also asks “{}”.", question),
-                None => self.props.warning.clone(),
+                None => {
+                    let warning = &self.props.warning;
+                    let (first, rest) = warning.split_at(warning.find('\n').unwrap_or(warning.len()));
+                    if first == "Incorrect password" { format!("{}{rest}", shown(&self.props, first)) } else { warning.clone() }
+                }
             };
-            Some((warning, style::c(p.failure)))
+            Some((warning, style::failure_ink(&p, p.panel_background)))
         } else {
             None
         };
         if let Some((note, color)) = note {
             form = form.child(StringView::new(note).color(color).wrap(true));
         }
-        let go = if self.props.continue_label.is_empty() { "Continue".to_owned() } else { self.props.continue_label.clone() };
-        let stop = if self.props.cancel_label.is_empty() { "Cancel".to_owned() } else { self.props.cancel_label.clone() };
+        let go = if self.props.continue_label.is_empty() { olo_kit::tr!("Continue").to_owned() } else { shown(&self.props, &self.props.continue_label) };
+        let stop = if self.props.cancel_label.is_empty() { olo_kit::tr!("Cancel").to_owned() } else { shown(&self.props, &self.props.cancel_label) };
         let can = self.can_answer(cx);
         div()
             .size_full()
@@ -268,7 +277,15 @@ fn the_warning_is_there_whole() {
     use olo_kit::lint::{Lint, assert_clean};
     test_language::in_language("de", || {
         let warning = olo_system::auth::AuthError::Asks("Verification code".into()).to_string();
-        let props = Props { title: "Programs’ Secrets".into(), message: "Unlock the secrets programs keep".into(), description: "Type your login password.".into(), warning, ..Props::default() };
+        let props = Props {
+            title: "Unlock Keyring".into(),
+            message: "Authentication required".into(),
+            description: "A program needs the secrets in “Save”. Type your password to unlock the keyring.".into(),
+            warning,
+            continue_label: "Unlock".into(),
+            cancel_label: "Cancel".into(),
+            ..Props::default()
+        };
         let options = WindowOptions::alert(title(&props), WIDTH, height(Kind::Password, &props));
         let mut lint = Lint::new();
         let ask = move |cx: &mut Cx<Ask>| Ask::new(1, Kind::Password, props.clone(), cx);
@@ -277,7 +294,10 @@ fn the_warning_is_there_whole() {
         let says = "Ihr Passwort kann hier nicht geprüft werden, weil dieser Computer auch nach „Verification code“ fragt.";
         let label = nodes.iter().find(|n| n.name.as_deref() == Some(says)).expect("the warning in German");
         assert!(label.height > m::LABEL_ROW, "cut to one row");
-        let button = nodes.iter().find(|n| n.name.as_deref() == Some("Cancel")).expect("its button");
+        let button = nodes.iter().find(|n| n.name.as_deref() == Some("Abbrechen")).expect("Cancel in German");
+        for text in ["Entsperren", "Authentifizierung erforderlich", "Ein Programm benötigt die Geheimnisse in „Save“. Geben Sie Ihr Passwort ein, um den Schlüsselbund zu entsperren."] {
+            assert!(nodes.iter().any(|n| n.name.as_deref() == Some(text)), "missing {text:?}");
+        }
         assert!(button.y - (label.y + label.height) >= m::SPACING, "right on the buttons");
     });
 }

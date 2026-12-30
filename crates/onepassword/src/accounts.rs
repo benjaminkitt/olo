@@ -118,13 +118,17 @@ pub fn write_fixture(db: &Path, accounts: &[Account]) -> rusqlite::Result<()> {
 }
 
 #[cfg(test)]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn lists_the_apps_accounts() {
-        let dir = std::env::temp_dir().join(format!("olo-1p-accounts-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let scratch = super::test_dir::new("olo-1p-accounts-");
+        let dir = scratch.path();
         let db = dir.join("1password.sqlite");
         let a = |uuid: &str, name: &str| Account { uuid: uuid.into(), name: name.into(), email: "user@example.com".into(), address: "example.1password.com".into() };
         write_fixture(&db, &[a("BBBBBBBBBBBBBBBBBBBBBBBBBB", "work"), a("AAAAAAAAAAAAAAAAAAAAAAAAAA", "Family")]).unwrap();
@@ -132,7 +136,7 @@ mod tests {
         assert_eq!(got.len(), 2);
         assert!(got.contains(&a("BBBBBBBBBBBBBBBBBBBBBBBBBB", "work")));
         // SAFETY: only this test reads the variable.
-        unsafe { std::env::set_var("OLO_1PASSWORD_DATA", &dir) };
+        unsafe { std::env::set_var("OLO_1PASSWORD_DATA", dir) };
         let names: Vec<String> = local().into_iter().map(|a| a.name).collect();
         assert_eq!(names, ["Family", "work"]);
         // An individual account with no team name.
@@ -140,6 +144,5 @@ mod tests {
         let p = account("C".into(), s);
         assert_eq!((p.name.as_str(), p.address.as_str()), ("Personal", "my.1password.com"));
         assert!(read(&dir.join("missing.sqlite")).unwrap().is_empty());
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

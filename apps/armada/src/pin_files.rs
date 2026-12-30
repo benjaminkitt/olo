@@ -12,8 +12,9 @@ use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use olo_armada_proto::PinFile;
-use olo_armada_proto::files::{Delivery, DeliveryKind, DeliveryOwner, NOTE_MAX, size_said};
+use olo_armada_proto::files::{Delivery, DeliveryKind, DeliveryOwner, NOTE_MAX};
 use olo_kit::widgets::{SMALL_BUTTON_HEIGHT, button_width};
+use olo_kit_base::files::format_size;
 
 use super::*;
 use crate::activity_tab::{SavedKey, SavedProbe, SavedReceipt, SavingEnd};
@@ -28,8 +29,8 @@ pub(crate) struct PinFiles {
     /// Where each was saved on this computer (by its item), as Activity's record has it for
     /// the host and project shown: read again each time the tab is drawn.
     pub(crate) saved: HashMap<String, std::path::PathBuf>,
-    /// The save under way: one at a time in the tab.
-    pub(crate) saving: Option<PinSaving>,
+    /// Each pin can save one batch. The application's workers run them.
+    saving: Vec<PinSaving>,
     /// The files a block of the pin being drawn has placed, by key: the rest go under its
     /// blocks.
     placed: Vec<String>,
@@ -57,12 +58,12 @@ pub(crate) enum FilesMsg {
     /// A worker's answer to either: the file, whether it was still there, and what came of
     /// opening or showing it.
     Opened(SavedKey, SavedProbe, bool, Result<(), String>),
-    Stop,
-    Progress(Progress),
+    Stop(Arc<AtomicBool>),
+    Progress(Arc<AtomicBool>, Progress),
     /// One file saved and recorded, as the rest go on.
     Saved(SavedReceipt),
     /// The actual folder used, or why saving stopped.
-    Ended(SavingEnd),
+    Ended(Arc<AtomicBool>, SavingEnd),
 }
 
 impl PinsPane {
@@ -116,15 +117,19 @@ impl PinsPane {
             let label = if pr.count > 1 { olo_kit::tr!("Saving {} of {}: {}…", pr.index, pr.count, pr.name) } else { olo_kit::tr!("Saving {}…", pr.name) };
             let fraction = if pr.total > 0 { pr.done as f32 / pr.total as f32 } else { 0.0 };
             let p = theme::palette();
-            let bar = olo_kit::widgets::StatusBar::new(fraction).label(label).trailing(olo_kit::tr!("{} of {}", size_said(pr.done), size_said(pr.total))).color(style::neutral_bar(&p)).bar_height(8.0);
-            let stop = Button::new("Stop").id(format!("pin {} files stop", pin.name)).small().tip("Stop saving: what was saved is kept, the file being saved isn’t.").on_click(cx.msg(H::pin_msg(PinsMsg::Files(FilesMsg::Stop))));
+            let bar = olo_kit::widgets::StatusBar::new(fraction).label(label).trailing(olo_kit_base::files::format_progress(pr.done, pr.total)).color(style::neutral_bar(&p)).bar_height(8.0);
+            let stop = Button::new("Stop")
+                .id(format!("pin {} files stop", pin.name))
+                .small()
+                .tip("Stop saving: what was saved is kept, the file being saved isn’t.")
+                .on_click(cx.msg(H::pin_msg(PinsMsg::Files(FilesMsg::Stop(saving.stop.clone())))));
             col = col.child(div().flex().flex_row().items_end().gap(px(m::SPACING)).w_full().child(div().flex_1().min_w_0().child(bar)).child(div().flex_shrink_0().child(stop)));
         } else if unsaved.len() >= 2 {
             let n = unsaved.len() as u64;
             let all = Button::new("Save All")
                 .id(format!("pin {} files save all", pin.name))
                 .small()
-                .enabled(self.conn.is_some() && self.files.saving.is_none())
+                .enabled(self.conn.is_some() && self.saving_of(pin).is_none())
                 .tip(olo_kit::words::count(n, "Save the 1 file of this pin not saved yet.", "Save the {n} files of this pin not saved yet."))
                 .on_click(cx.msg(H::pin_msg(PinsMsg::Files(FilesMsg::Save(pin.name.clone(), unsaved)))));
             col = col.child(div().flex().flex_row().w_full().child(div().flex_1()).child(div().flex_shrink_0().child(all)));
@@ -134,8 +139,8 @@ impl PinsPane {
 
     /// The save under way, where it is of `pin`: the pin of that name in the save's project
     /// on its host. (By the name alone, a pin of that name in another project showed it.)
-    fn saving_of(&self, pin: &PinInfo) -> Option<&PinSaving> {
-        self.files.saving.as_ref().filter(|s| s.pin == pin.name && s.tree == pin.tree_id && s.host == self.host)
+    pub(super) fn saving_of(&self, pin: &PinInfo) -> Option<&PinSaving> {
+        self.files.saving.iter().find(|s| s.pin == pin.name && s.tree == pin.tree_id && s.host == self.host)
     }
 
     /// Whether a file's buttons stand beside its name in a pin `width` across (its name
@@ -151,7 +156,7 @@ impl PinsPane {
     #[allow(clippy::too_many_arguments)]
     fn file_row<H: PinHost>(&mut self, cx: &mut Cx<H>, pin: &PinInfo, file: &PinFile, note: Option<String>, beside: bool, place: words::WordsAt, width: f32) -> Element {
         let id = format!("pin {} file {}", pin.name, file.key);
-        let idle = self.conn.is_some() && self.files.saving.is_none();
+        let idle = self.conn.is_some() && self.saving_of(pin).is_none();
         let size = if beside { style::PLAIN_SIZE } else { style::SMALL_SIZE };
         let mut buttons = div().flex().flex_row().gap(px(m::TIGHT)).flex_shrink_0();
         if self.files.saved.contains_key(&file.item_id) {
@@ -179,8 +184,14 @@ impl PinsPane {
         }
         // (Its name as text, never a link: cut, its whole in its tip and to agents.)
         let name = div().flex_1().min_w_0().child(StringView::new(clean(&file.name, 255)).name(true).height(SMALL_BUTTON_HEIGHT));
-        let facts = div().flex_1().min_w_0().child(StringView::new(format!("{} · {}", size_said(file.size), crate::board::said_when(file.at_ms))).small(true).dim(true).cut_words(true).height(if beside { m::LABEL_ROW } else { SMALL_BUTTON_HEIGHT }));
-        let (mut name_line, mut facts_line) = (div().flex().flex_row().items_center().gap(px(m::TIGHT)).w_full().child(name), div().flex().flex_row().items_center().gap(px(m::TIGHT)).w_full().child(facts));
+        let facts =
+            div().flex_1().min_w_0().child(StringView::new(format!("{} · {}", format_size(file.size), crate::board::said_when(file.at_ms))).small(true).dim(true).cut_words(true).height(if beside {
+                m::LABEL_ROW
+            } else {
+                SMALL_BUTTON_HEIGHT
+            }));
+        let (mut name_line, mut facts_line) =
+            (div().flex().flex_row().items_center().gap(px(m::TIGHT)).w_full().child(name), div().flex().flex_row().items_center().gap(px(m::TIGHT)).w_full().child(facts));
         if beside {
             name_line = name_line.child(buttons);
         } else {
@@ -267,14 +278,7 @@ impl ArmadaApp {
         self.pin_file_keys(self.pins_shown())
     }
 
-    /// Whether the save under way is stopped from here: View ▸ Actions ▸ Stop Saving is
-    /// offered, and a Stop is taken. On the save's host, either its pin is shown now (where
-    /// its Stop is drawn), or its pin has gone from the pins and Agent Pins is in front in
-    /// the save's project (no row is left to stop it from, and no other Save is offered
-    /// until it ends). A save goes on when the person turns to another project, host or
-    /// tab, and nothing there stops it.
-    pub(crate) fn pin_save_stops_here(&self) -> bool {
-        let Some(saving) = &self.pins_pane.files.saving else { return false };
+    fn can_stop_pin_save(&self, saving: &PinSaving) -> bool {
         if self.helm.active || saving.host != self.host_key() {
             return false;
         }
@@ -282,11 +286,23 @@ impl ArmadaApp {
         self.pins_shown().any(its_pin) || (self.tab == MainTab::Pins && self.active_tree.as_deref() == Some(saving.tree.as_str()) && !self.pins.iter().any(its_pin))
     }
 
+    /// The menu can stop a save whose pin disappeared. Where several
+    /// are running, only the focused pin identifies which one to stop.
+    pub(super) fn pin_save_to_stop(&self, cx: &Cx<Self>) -> Option<Arc<AtomicBool>> {
+        let mut here = self.pins_pane.files.saving.iter().filter(|s| self.can_stop_pin_save(s));
+        let first = here.next()?;
+        if here.next().is_none() {
+            return Some(first.stop.clone());
+        }
+        let pin = self.pins_pane.focused_pin(cx)?;
+        self.pins_pane.files.saving.iter().find(|s| s.pin == pin.name && self.can_stop_pin_save(s)).map(|s| s.stop.clone())
+    }
+
     /// Whether pin `pin` of project `tree`, on the host shown, is the pin of the save under
     /// way, its removal not said yet: the pins that come without it will say so
     /// ([`Self::pin_of_save_gone`]).
     pub(crate) fn pin_save_will_say_gone(&self, pin: &str, tree: &str) -> bool {
-        self.pins_pane.files.saving.as_ref().is_some_and(|saving| !saving.removed_said && saving.pin == pin && saving.tree == tree && saving.host == self.host_key())
+        self.pins_pane.files.saving.iter().any(|saving| !saving.removed_said && saving.pin == pin && saving.tree == tree && saving.host == self.host_key())
     }
 
     /// The pins came without the pin of the save under way, with the save's host and
@@ -295,13 +311,21 @@ impl ArmadaApp {
     /// in front (Activity's Stop Saving is for Activity's own saves).
     pub(crate) fn pin_of_save_gone(&mut self, cx: &mut Cx<Self>) {
         let host = self.host_key();
-        let Some(saving) = &mut self.pins_pane.files.saving else { return };
-        if saving.removed_said || saving.host != host || self.active_tree.as_deref() != Some(saving.tree.as_str()) || self.pins.iter().any(|pin| pin.name == saving.pin && pin.tree_id == saving.tree) {
-            return;
+        let mut notices = Vec::new();
+        for saving in &mut self.pins_pane.files.saving {
+            if saving.removed_said
+                || saving.host != host
+                || self.active_tree.as_deref() != Some(saving.tree.as_str())
+                || self.pins.iter().any(|pin| pin.name == saving.pin && pin.tree_id == saving.tree)
+            {
+                continue;
+            }
+            saving.removed_said = true;
+            notices.push(olo_kit::tr!("The pin was removed while “{}” was being saved. To stop saving, choose View ▸ Actions ▸ Stop Saving on Agent Pins.", saving.progress.name));
         }
-        saving.removed_said = true;
-        let said = olo_kit::tr!("The pin was removed while “{}” was being saved. To stop saving, choose View ▸ Actions ▸ Stop Saving on Agent Pins.", saving.progress.name);
-        self.say_for(said, false, crate::FAILED_FOR, cx);
+        for said in notices {
+            self.say_for(said, false, crate::FAILED_FOR, cx);
+        }
     }
 
     /// A saved file opened (or shown in its folder, `show`) by a worker, once it has found
@@ -331,59 +355,54 @@ impl ArmadaApp {
         match msg {
             FilesMsg::Save(pin, items) => {
                 let Some(conn) = self.conn.clone() else { return };
-                if self.pins_pane.files.saving.is_some() {
-                    return;
-                }
                 self.pin_files_known();
                 let saved = &self.pins_pane.files.saved;
                 let Some(info) = self.pins.iter().find(|p| p.name == pin) else { return };
                 let tree = info.tree_id.clone();
+                let host = self.host_key();
+                if self.pins_pane.files.saving.iter().any(|s| s.pin == pin && s.tree == tree && s.host == host) {
+                    return;
+                }
                 let files: Vec<Delivery> = info.files.iter().filter(|f| items.contains(&f.item_id) && !saved.contains_key(&f.item_id)).map(|f| item_of(&tree, &pin, f)).collect();
                 let Some(first) = files.first() else { return };
                 let stop = Arc::new(AtomicBool::new(false));
                 let progress = Progress { name: first.name.clone(), index: 1, count: files.len(), done: 0, total: files.iter().map(|f| f.size).sum() };
-                let host = self.host_key();
                 let writer = self.activity.saved.writer();
-                self.pins_pane.files.saving = Some(PinSaving { host: host.clone(), tree: tree.clone(), pin, stop: stop.clone(), progress, removed_said: false });
+                self.pins_pane.files.saving.push(PinSaving { host: host.clone(), tree: tree.clone(), pin, stop: stop.clone(), progress, removed_said: false });
                 let label = self.saves_under();
                 let to = cx.messenger();
-                let worker = std::thread::Builder::new().name("armada-pin-save".into()).spawn(move || {
-                    let finish = |ended| {
-                        to.send(Msg::Pins(PinsMsg::Files(FilesMsg::Ended(ended))));
-                    };
-                    if stop.load(Ordering::Relaxed) {
-                        finish(SavingEnd::Stopped);
-                        return;
-                    }
-                    let folder = saving::save_folder(&label);
-                    if stop.load(Ordering::Relaxed) {
-                        finish(SavingEnd::Stopped);
-                        return;
-                    }
-                    let (told, saved_to) = (to.clone(), to.clone());
-                    let failed = saving::save_items(
-                        &conn,
-                        &files,
-                        &folder,
-                        &stop,
-                        &mut |file, path| {
-                            let key = SavedKey { host: host.clone(), tree: file.tree_id.clone(), item: file.item_id.clone() };
-                            saved_to.send(Msg::Pins(PinsMsg::Files(FilesMsg::Saved(writer.record(key, path)))));
-                        },
-                        &mut |p| {
-                            told.send(Msg::Pins(PinsMsg::Files(FilesMsg::Progress(p))));
-                        },
-                    );
-                    let ended = match failed {
-                        Some(why) => SavingEnd::Failed(why),
-                        None if stop.load(Ordering::Relaxed) => SavingEnd::Stopped,
-                        None => SavingEnd::Saved(folder),
-                    };
-                    finish(ended);
-                });
-                if let Err(e) = worker {
-                    cx.send(Msg::Pins(PinsMsg::Files(FilesMsg::Ended(SavingEnd::Failed(e.to_string())))));
-                }
+                let token = stop.clone();
+                cx.work(
+                    move || {
+                        if stop.load(Ordering::Relaxed) {
+                            return SavingEnd::Stopped;
+                        }
+                        let folder = saving::save_folder(&label);
+                        if stop.load(Ordering::Relaxed) {
+                            return SavingEnd::Stopped;
+                        }
+                        let (told, saved_to) = (to.clone(), to.clone());
+                        let failed = saving::save_items(
+                            &conn,
+                            &files,
+                            &folder,
+                            &stop,
+                            &mut |file, path| {
+                                let key = SavedKey { host: host.clone(), tree: file.tree_id.clone(), item: file.item_id.clone() };
+                                saved_to.send(Msg::Pins(PinsMsg::Files(FilesMsg::Saved(writer.record(key, path)))));
+                            },
+                            &mut |p| {
+                                told.send(Msg::Pins(PinsMsg::Files(FilesMsg::Progress(stop.clone(), p))));
+                            },
+                        );
+                        match failed {
+                            Some(why) => SavingEnd::Failed(why),
+                            None if stop.load(Ordering::Relaxed) => SavingEnd::Stopped,
+                            None => SavingEnd::Saved(folder),
+                        }
+                    },
+                    move |ended| Msg::Pins(PinsMsg::Files(FilesMsg::Ended(token, ended))),
+                );
                 cx.invalidate();
             }
             FilesMsg::Open(item) => self.open_pin_file(item, false, cx),
@@ -402,15 +421,13 @@ impl ArmadaApp {
                     self.say(why, true, cx);
                 }
             }
-            FilesMsg::Stop => {
-                if self.pin_save_stops_here()
-                    && let Some(saving) = &self.pins_pane.files.saving
-                {
-                    saving.stop.store(true, Ordering::Relaxed);
+            FilesMsg::Stop(token) => {
+                if self.pins_pane.files.saving.iter().any(|s| Arc::ptr_eq(&s.stop, &token) && self.can_stop_pin_save(s)) {
+                    token.store(true, Ordering::Relaxed);
                 }
             }
-            FilesMsg::Progress(progress) => {
-                if let Some(saving) = &mut self.pins_pane.files.saving {
+            FilesMsg::Progress(token, progress) => {
+                if let Some(saving) = self.pins_pane.files.saving.iter_mut().find(|s| Arc::ptr_eq(&s.stop, &token)) {
                     saving.progress = progress;
                     cx.invalidate();
                 }
@@ -420,8 +437,8 @@ impl ArmadaApp {
                 self.pin_files_known();
                 cx.invalidate();
             }
-            FilesMsg::Ended(ended) => {
-                self.pins_pane.files.saving = None;
+            FilesMsg::Ended(token, ended) => {
+                self.pins_pane.files.saving.retain(|s| !Arc::ptr_eq(&s.stop, &token));
                 match ended {
                     SavingEnd::Failed(why) => self.say(why, true, cx),
                     SavingEnd::Stopped => self.say(olo_kit::tr!("Saving stopped: what was saved before is kept.").to_owned(), false, cx),
@@ -442,9 +459,6 @@ pub(crate) mod tests {
     use sha2::Digest as _;
     use std::path::{Path, PathBuf};
 
-    /// Where the test run again in a process of its own has its home.
-    const CHILD_HOME: &str = "OLO_ARMADA_TEST_PIN_FILES_HOME";
-
     /// A file of pin docs's.
     fn file(key: &str, name: &str, bytes: &[u8], note: &str) -> PinFile {
         let sha256 = sha2::Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect();
@@ -455,12 +469,13 @@ pub(crate) mod tests {
     /// state) is a folder of the test's: that home, there, where the test goes on; none
     /// here, once that run has passed.
     pub(crate) fn in_a_home_of_its_own(name: &str) -> Option<std::path::PathBuf> {
-        if let Some(home) = std::env::var_os(CHILD_HOME) {
-            return Some(home.into());
+        let invocation = crate::test_invocation::Invocation { marker: "OLO_ARMADA_TEST_PIN_FILES_HOME", test: name, args: &[name, "--exact", "--nocapture", "--test-threads", "1"] };
+        if invocation.is_child() {
+            return Some(std::env::var_os("HOME").unwrap().into());
         }
         let home = crate::test_dir::TestDir::new("pin-files-home");
         let mut run = std::process::Command::new(std::env::current_exe().unwrap());
-        run.args([name, "--exact", "--nocapture", "--test-threads", "1"]).env(CHILD_HOME, &*home).env("HOME", &*home);
+        invocation.prepare(&mut run).env("HOME", &*home);
         for (variable, folder) in [("XDG_CONFIG_HOME", "config"), ("XDG_STATE_HOME", "state"), ("XDG_DATA_HOME", "data"), ("XDG_CACHE_HOME", "cache")] {
             run.env(variable, home.join(folder));
         }
@@ -576,7 +591,7 @@ pub(crate) mod tests {
     fn stop_saving(app: &mut ArmadaApp, cx: &mut Cx<ArmadaApp>) -> (bool, bool) {
         let offered = app.pin_actions(olo_kit::Menu::new("Actions"), cx).find_action("pins.stop_save").is_some_and(|a| a.enabled);
         app.pin_action_command("pins.stop_save", cx);
-        (offered, app.pins_pane.files.saving.as_ref().is_some_and(|s| s.stop.load(Ordering::Relaxed)))
+        (offered, app.pins_pane.files.saving.iter().any(|s| s.stop.load(Ordering::Relaxed)))
     }
 
     /// The same from another host's pins, the window put back after.
@@ -676,6 +691,37 @@ pub(crate) mod tests {
         assert_eq!((open, show, opened_gone), ((Ok(false), Ok(false)), (Ok(true), Ok(false)), false), "Open and Show: what was done, and whether on the window's thread; a file gone opened");
     }
 
+    #[test]
+    fn a_second_pin_can_save_its_file_while_the_first_one_is_waiting() {
+        let Some(home) = in_a_home_of_its_own("pins::pin_files::tests::a_second_pin_can_save_its_file_while_the_first_one_is_waiting") else { return };
+        let _lint = olo_kit::lint::Lint::new();
+        let folder = choose_downloads(&home, "Inbound").join("Olo Agent Armada/olo-armadad");
+        let sock = home.join("d.sock");
+        let (_asked, fetched) = pins_host(&sock, vec![("i-report".into(), b"report".to_vec()), ("i-note".into(), b"note".to_vec())], 0);
+        let conn = conn_to(&sock);
+        let mut draft = pin("draft", "Draft", false, serde_json::json!({"type":"text","text":"For review"}), Value::Null, 2);
+        draft.files = vec![file("note", "note.md", b"note", "")];
+        let window = olo_kit::open_window(WindowOptions::new("Olo Agent Armada", 1060.0, 760.0), move |cx| on_pins(vec![pin_with_report(), draft], Some(conn), cx));
+        let (entered, release) = saved_io_test::hold(folder.clone());
+        window.update(save_report);
+        assert_eq!(fetched.recv_timeout(WAIT).unwrap(), "i-report");
+        entered.recv_timeout(WAIT).unwrap();
+        let nodes = until_nodes(&window, "the report's Stop button", |nodes| named(nodes, "Button", "Stop").len() == 1);
+        let draft = named(&nodes, "Group", "Draft")[0];
+        let save = named(&nodes, "Button", "Save").into_iter().find(|node| inside(node, draft)).unwrap();
+        assert!(save.enabled, "the report's transfer disabled Save on the other pin");
+        click(&window, save);
+        assert_eq!(fetched.recv_timeout(WAIT).unwrap(), "i-note");
+        until_nodes(&window, "the saved note and the report's Stop button", |nodes| named(nodes, "Button", "Open").len() == 1 && named(nodes, "Button", "Stop").len() == 1);
+        let stopped = ask(&window, stop_saving);
+        release.send(()).unwrap();
+        until_nodes(&window, "the first transfer to stop", |nodes| named(nodes, "Button", "Stop").is_empty());
+        window.close();
+        assert_eq!(stopped, (true, true));
+        assert_eq!(std::fs::read(folder.join("note.md")).unwrap(), b"note");
+        assert!(!folder.join("report.md").exists());
+    }
+
     /// A save's progress and Stop show on the pin it is of, on its host and in its project,
     /// and View ▸ Actions ▸ Stop Saving stops it only where that pin is shown. (Faults: kept
     /// by the pin's name alone, they showed on a pin of that name in another project; and
@@ -704,7 +750,7 @@ pub(crate) mod tests {
         });
         let from_its_own = ask(&window, stop_saving);
         release.send(()).unwrap();
-        olo_kit::lint::until_drawn(&window, "the pin-file save to finish", |app, _| app.pins_pane.files.saving.is_none());
+        olo_kit::lint::until_drawn(&window, "the pin-file save to finish", |app, _| app.pins_pane.files.saving.is_empty());
         window.close();
         assert_eq!((on_its_own, drawn, on_the_other), (1, 1, 0), "Stop on the save's own pin; the other project's pin drawn; Stop on it");
         assert_eq!(
@@ -795,7 +841,7 @@ pub(crate) mod tests {
         let from_another_host = ask(&window, stop_saving_from_another_host);
         let from_its_own = ask(&window, stop_saving);
         release.send(()).unwrap();
-        olo_kit::lint::until_drawn(&window, "the pin-file save to end", |app, _| app.pins_pane.files.saving.is_none());
+        olo_kit::lint::until_drawn(&window, "the pin-file save to end", |app, _| app.pins_pane.files.saving.is_empty());
         let left = std::fs::read_dir(&folder).map_or(0, |files| files.count());
         window.close();
         assert_eq!(
@@ -817,10 +863,10 @@ pub(crate) mod tests {
         fn looked_and_stopped(app: &mut ArmadaApp, cx: &mut Cx<ArmadaApp>) -> (usize, bool) {
             let stop = Arc::new(AtomicBool::new(false));
             let progress = Progress { name: "report.md".into(), index: 1, count: 1, done: 0, total: 6 };
-            app.pins_pane.files.saving = Some(PinSaving { host: String::new(), tree: "t".into(), pin: "docs".into(), stop: stop.clone(), progress, removed_said: false });
+            app.pins_pane.files.saving.push(PinSaving { host: String::new(), tree: "t".into(), pin: "docs".into(), stop: stop.clone(), progress, removed_said: false });
             olo_kit::View::window_activated(app, true, cx);
-            app.message(Msg::Pins(PinsMsg::Files(FilesMsg::Stop)), cx);
-            app.pins_pane.files.saving = None;
+            app.pin_action_command("pins.stop_save", cx);
+            app.pins_pane.files.saving.clear();
             (app.activity.checks_under_way(), stop.load(Ordering::Relaxed))
         }
         let _lint = olo_kit::lint::Lint::new();
@@ -908,7 +954,7 @@ pub(crate) mod tests {
             app.toast.clone()
         });
         release.send(()).unwrap();
-        olo_kit::lint::until_drawn(&window, "the pin-file save to end", |app, _| app.pins_pane.files.saving.is_none());
+        olo_kit::lint::until_drawn(&window, "the pin-file save to end", |app, _| app.pins_pane.files.saving.is_empty());
         window.close();
         let said = Some((removed_while_saving(), false));
         assert_eq!((answered, told), (said.clone(), said), "what the window says once Remove Pin is answered, and once the host has told of the pins too");
@@ -944,13 +990,13 @@ pub(crate) mod tests {
         let (window, release, _folder, _host) = a_held_save_on(&home, with_pins_unlisted);
         window.update(|app, cx| app.refresh_project(cx));
         olo_kit::lint::until_drawn(&window, "the project read again", |app, _| app.last_updated.is_some());
-        let unlisted = ask(&window, |app, _| (app.toast.take(), app.pins_pane.files.saving.as_ref().is_some_and(|saving| saving.removed_said)));
+        let unlisted = ask(&window, |app, _| (app.toast.take(), app.pins_pane.files.saving.iter().any(|saving| saving.removed_said)));
         let removed = ask(&window, |app, cx| {
             app.message(no_pins_left(), cx);
             app.toast.clone()
         });
         release.send(()).unwrap();
-        olo_kit::lint::until_drawn(&window, "the pin-file save to end", |app, _| app.pins_pane.files.saving.is_none());
+        olo_kit::lint::until_drawn(&window, "the pin-file save to end", |app, _| app.pins_pane.files.saving.is_empty());
         window.close();
         assert_eq!(
             (unlisted, removed),
@@ -975,11 +1021,11 @@ pub(crate) mod tests {
         window.update(save_report);
         let resolver = entered.recv_timeout(WAIT).unwrap();
         if resolver != looper {
-            assert!(ask(&window, |app, _| app.pins_pane.files.saving.is_some()));
+            assert!(ask(&window, |app, _| !app.pins_pane.files.saving.is_empty()));
         }
         release.send(()).unwrap();
         assert_eq!(fetched.recv_timeout(WAIT).unwrap(), "i-report");
-        olo_kit::lint::until_drawn(&window, "the pin-file save to finish", |app, _| app.pins_pane.files.saving.is_none());
+        olo_kit::lint::until_drawn(&window, "the pin-file save to finish", |app, _| app.pins_pane.files.saving.is_empty());
         saved_io_test::unwatch(&config);
         assert_eq!(std::fs::read(folder.join("report.md")).unwrap(), b"report");
         window.close();
@@ -1023,7 +1069,7 @@ pub(crate) mod tests {
             assert_eq!(app.saves_under(), "Beta");
         });
         release.send(()).unwrap();
-        olo_kit::lint::until_drawn(&window, "the original pin-file save to finish", |app, _| app.pins_pane.files.saving.is_none());
+        olo_kit::lint::until_drawn(&window, "the original pin-file save to finish", |app, _| app.pins_pane.files.saving.is_empty());
         let notice = ask(&window, |app, _| app.toast.clone()).unwrap();
         assert_eq!(std::fs::read(folder.join("report.md")).unwrap(), b"report");
         assert!(!other.exists());
@@ -1054,11 +1100,11 @@ pub(crate) mod tests {
         window.update(move |app, cx| app.message(Msg::Pins(PinsMsg::Files(FilesMsg::Save("docs".into(), items))), cx));
         entered.recv_timeout(WAIT).unwrap();
         ask(&window, |app, cx| {
-            assert!(app.pins_pane.files.saving.is_some());
-            app.message(Msg::Pins(PinsMsg::Files(FilesMsg::Stop)), cx);
+            assert!(!app.pins_pane.files.saving.is_empty());
+            app.pin_action_command("pins.stop_save", cx);
         });
         release.send(()).unwrap();
-        olo_kit::lint::until_drawn(&window, "the stopped pin-file save to release its slot", |app, _| app.pins_pane.files.saving.is_none());
+        olo_kit::lint::until_drawn(&window, "the stopped pin-file save to release its slot", |app, _| app.pins_pane.files.saving.is_empty());
         let (notice, saved_first, saved_empty) =
             ask(&window, |app, _| (app.toast.clone().unwrap(), app.activity.saved.get("", "t", "i-report").cloned(), app.activity.saved.get("", "t", "i-empty").cloned()));
         let state = crate::activity_tab::Saved::file_in(&olo_kit::state_dir());

@@ -5,7 +5,7 @@
 //! half a minute.
 
 use std::{
-    io::{Read as _, Write as _},
+    io::{Read, Write},
     net::{Shutdown, SocketAddr, TcpStream},
     thread::JoinHandle,
     time::Duration,
@@ -22,6 +22,8 @@ pub(crate) enum Event {
     Said(Value),
     /// It closed the channel.
     Closed,
+    /// The connection failed while receiving or acknowledging an event.
+    Lost(String),
 }
 
 pub(crate) struct Events {
@@ -32,43 +34,52 @@ pub(crate) struct Events {
 impl Events {
     /// Connected and listening until dropped; `heard` is called on the
     /// channel's own thread.
-    pub fn connect(to: SocketAddr, mut cipher: Cipher, wait: Duration, mut heard: impl FnMut(Event) + Send + 'static) -> std::io::Result<Events> {
+    pub fn connect(to: SocketAddr, cipher: Cipher, wait: Duration, heard: impl FnMut(Event) + Send + 'static) -> std::io::Result<Events> {
         let stream = TcpStream::connect_timeout(&to, wait)?;
         let _ = stream.set_nodelay(true);
-        let mut ours = stream.try_clone()?;
-        let thread = std::thread::Builder::new().name("airplay-events".into()).spawn(move || {
-            let (mut came, mut buf) = (Vec::new(), [0u8; 4096]);
-            'reading: while let Ok(n @ 1..) = ours.read(&mut buf) {
-                let Ok(plain) = cipher.open(&buf[..n]) else { break };
-                came.extend(plain);
-                while let Some((first, head, body, used)) = request(&came) {
-                    came.drain(..used);
-                    // Answered before it's acted on: what it said may end
-                    // the session ("stopped"), and the one watching may then
-                    // close this channel before an answer written after it
-                    // went out (and a receiver kept waiting on what we do
-                    // with its news has no reason to be).
-                    let protocol = first.split(' ').nth(2).unwrap_or("RTSP/1.0");
-                    let mut reply = format!("{protocol} 200 OK\r\nContent-Length: 0\r\nAudio-Latency: 0");
-                    for name in ["server", "cseq"] {
-                        if let Some((_, value)) = head.iter().find(|(n, _)| n == name) {
-                            reply.push_str(&format!("\r\n{}: {value}", if name == "cseq" { "CSeq" } else { "Server" }));
-                        }
-                    }
-                    reply.push_str("\r\n\r\n");
-                    if ours.write_all(&cipher.seal(reply.as_bytes())).is_err() {
-                        break 'reading;
-                    }
-                    if let Some(said) = pl::read(&body) {
-                        // (Its player's news comes wrapped: a list inside a list.)
-                        let inner = pl::at(&said, &["params", "data"]).and_then(Value::as_data).and_then(pl::read);
-                        heard(Event::Said(inner.unwrap_or(said)));
+        let ours = stream.try_clone()?;
+        let thread = std::thread::Builder::new().name("airplay-events".into()).spawn(move || Self::listen(ours, cipher, heard))?;
+        Ok(Events { stream, thread: Some(thread) })
+    }
+
+    pub(crate) fn listen(mut ours: impl Read + Write, mut cipher: Cipher, mut heard: impl FnMut(Event)) {
+        let (mut came, mut buf) = (Vec::new(), [0u8; 4096]);
+        let end = 'reading: loop {
+            let n = match ours.read(&mut buf) {
+                Ok(0) if came.is_empty() => break Event::Closed,
+                Ok(0) => break Event::Lost("the receiver closed an unfinished event".into()),
+                Ok(n) => n,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(e) => break Event::Lost(e.to_string()),
+            };
+            let Ok(plain) = cipher.open(&buf[..n]) else { break Event::Lost("the receiver sent an unreadable event".into()) };
+            came.extend(plain);
+            while let Some((first, head, body, used)) = request(&came) {
+                came.drain(..used);
+                // Answered before it's acted on: what it said may end
+                // the session ("stopped"), and the one watching may then
+                // close this channel before an answer written after it
+                // went out (and a receiver kept waiting on what we do
+                // with its news has no reason to be).
+                let protocol = first.split(' ').nth(2).unwrap_or("RTSP/1.0");
+                let mut reply = format!("{protocol} 200 OK\r\nContent-Length: 0\r\nAudio-Latency: 0");
+                for name in ["server", "cseq"] {
+                    if let Some((_, value)) = head.iter().find(|(n, _)| n == name) {
+                        reply.push_str(&format!("\r\n{}: {value}", if name == "cseq" { "CSeq" } else { "Server" }));
                     }
                 }
+                reply.push_str("\r\n\r\n");
+                if let Err(e) = ours.write_all(&cipher.seal(reply.as_bytes())) {
+                    break 'reading Event::Lost(e.to_string());
+                }
+                if let Some(said) = pl::read(&body) {
+                    // (Its player's news comes wrapped: a list inside a list.)
+                    let inner = pl::at(&said, &["params", "data"]).and_then(Value::as_data).and_then(pl::read);
+                    heard(Event::Said(inner.unwrap_or(said)));
+                }
             }
-            heard(Event::Closed);
-        })?;
-        Ok(Events { stream, thread: Some(thread) })
+        };
+        heard(end);
     }
 }
 
@@ -122,6 +133,7 @@ mod tests {
             let _ = tx.send(match e {
                 Event::Said(v) => pl::text(&v, &["type"]).unwrap_or("?").to_owned(),
                 Event::Closed => "closed".to_owned(),
+                Event::Lost(why) => panic!("unexpected event channel failure: {why}"),
             });
         })
         .unwrap();

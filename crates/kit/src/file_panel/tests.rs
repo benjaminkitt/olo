@@ -167,7 +167,10 @@ fn select_waits_until_the_folder_can_be_listed() {
     crate::test_language::in_language("de", || {
         let _lint = crate::lint::Lint::new();
         let dir = crate::test_dir::new("panel-unavailable-");
-        let missing = dir.path().join("Archive");
+        let disk = dir.path().join("Disk");
+        let away = dir.path().join("Away");
+        std::fs::create_dir(&disk).unwrap();
+        let missing = disk.join("Archive");
         let panel = FilePanel::folder(dir.path());
         let (send, chosen) = std::sync::mpsc::channel();
         let window = crate::open_window(window_options("Select"), move |cx| PanelView::new(panel.clone(), Box::new(move |a| send.send(a.result).unwrap()), cx));
@@ -181,8 +184,13 @@ fn select_waits_until_the_folder_can_be_listed() {
         drawn_panel(&window, |v, cx| v.message(PanelMsg::Ok, cx));
         assert!(chosen.try_recv().is_err());
         std::fs::create_dir(&missing).unwrap();
-        window.update(|v, cx| v.message(PanelMsg::Changed, cx));
         crate::lint::until_drawn(&window, "the restored folder", |v, _| v.error.is_none() && !v.listing);
+        std::fs::rename(&disk, &away).unwrap();
+        crate::lint::until_drawn(&window, "the folder's parent to move", |v, _| v.error.is_some() && !v.listing);
+        drawn_panel(&window, |v, cx| v.message(PanelMsg::Ok, cx));
+        assert!(chosen.try_recv().is_err(), "Select returned a path whose parent moved");
+        std::fs::rename(away, disk).unwrap();
+        crate::lint::until_drawn(&window, "the parent to return", |v, _| v.error.is_none() && !v.listing);
         window.update(|v, cx| v.message(PanelMsg::Ok, cx));
         assert_eq!(chosen.recv_timeout(crate::lint::DRAWN_GUARD).unwrap(), PanelResult::Chosen(missing));
     });
@@ -896,6 +904,55 @@ fn window_says(window: &WindowHandle<PanelView>, why: &'static str) -> bool {
 }
 
 #[test]
+fn a_slow_show_in_tracker_does_not_hold_up_cancel() {
+    use olo_kit_base::{
+        Proxy,
+        instance::{Launch, Listener},
+        tracker::COMMAND,
+    };
+
+    let home = crate::test_dir::with_limit("panel-reveal-", 107 - "/olo.tracker-panel-test.sock".len());
+    in_home_with(
+        home.path(),
+        |cmd| {
+            cmd.env("XDG_RUNTIME_DIR", home.path()).env("TMPDIR", home.path()).env("WAYLAND_DISPLAY", "panel-test").env_remove(olo_xdg::NEW_INSTANCE);
+        },
+        || {
+            let _lint = crate::lint::Lint::new();
+            let (reveal, received) = std::sync::mpsc::channel();
+            Listener::new("olo.tracker").unwrap().listen(Proxy::new(move |m| {
+                let _ = reveal.send(m.downcast::<Launch>().unwrap());
+            }));
+            let files = crate::test_dir::new("panel-reveal-files-");
+            let file = files.path().join("Note.txt");
+            std::fs::write(&file, "A").unwrap();
+            let panel = FilePanel::open(files.path()).preselect([file.clone()]);
+            let (done, result) = std::sync::mpsc::channel();
+            let window = crate::open_window(window_options("Open"), move |cx| {
+                PanelView::new(
+                    panel,
+                    Box::new(move |a| {
+                        let _ = done.send(a.result);
+                    }),
+                    cx,
+                )
+            });
+            crate::lint::until_drawn(&window, "the file to be listed", |v, _| !v.loading);
+            window.update(|v, cx| v.message(PanelMsg::Context(point(px(70.), px(90.))), cx));
+            crate::lint::until_drawn(&window, "the context menu", |_, cx| menu::shown(cx).is_some());
+            window.with(|cx| assert!(menu::choose_shown(cx, COMMAND)));
+            let request = received.recv_timeout(crate::lint::DRAWN_GUARD).unwrap();
+            window.update(|v, cx| v.message(PanelMsg::Cancel, cx));
+            // Acknowledge before the three-second launch deadline, even on failure.
+            let cancelled = result.recv_timeout(std::time::Duration::from_secs(1));
+            assert!(request.take());
+            assert_eq!(request.args, ["--reveal", file.to_str().unwrap()]);
+            assert_eq!(cancelled, Ok(PanelResult::Cancelled), "the panel waited for Tracker's reply");
+        },
+    );
+}
+
+#[test]
 fn a_context_menu_keeps_the_exact_file_through_an_identical_refresh() {
     use olo_interface::MouseButton;
     use olo_kit_base::{instance::Listener, tracker::COMMAND};
@@ -939,7 +996,7 @@ fn a_context_menu_keeps_the_exact_file_through_an_identical_refresh() {
                     v.list.row_bounds(row).center()
                 });
                 drawn_panel(&window, move |_, cx| cx.headless_button(at, MouseButton::Right, true)).recv_timeout(wait).unwrap();
-                assert!(crate::lint::drawn(&window, |cx| menu::shown(cx).is_some()));
+                crate::lint::until_drawn(&window, "the context menu", |_, cx| menu::shown(cx).is_some());
             };
             open_menu("A.txt");
             window.update(move |v, cx| v.message(PanelMsg::Listed(v.visit, v.panel.dir.clone(), Ok(rows)), cx));
@@ -1368,11 +1425,16 @@ fn german_folder_kinds_and_a_relisting_keep_the_open_panels_selection() {
         for file in ["a.bin", "b.png", "c.zip"] {
             std::fs::write(dir.path().join(file), [0; 16]).unwrap();
         }
-        let filters = vec![Filter::new("All").glob("*"), Filter::new("Original files").glob("*.bin").glob("*.png").glob("c.zip")];
+        let launcher = "[Desktop Entry]\nType=Application\nName=An unrelated label\nExec=/bin/sh\n";
+        std::fs::write(dir.path().join("Reader.desktop"), launcher).unwrap();
+        std::fs::write(dir.path().join("Gone.desktop"), launcher.replace("/bin/sh", "/nonexistent/reader")).unwrap();
+        std::fs::write(dir.path().join("Notes.desktop"), "an ordinary note").unwrap();
+        let filters = vec![Filter::new("All").glob("*"), Filter::new("Without d.zip").glob("*.bin").glob("*.png").glob("c.zip").glob("*.desktop").glob("*.crdownload")];
         let panel = FilePanel::open(dir.path()).multiple().filters(filters, 0);
         let listing = read(dir.path(), &panel.filters).unwrap();
         // Both selected rows move down when the new archive appears.
         std::fs::write(dir.path().join("d.zip"), [0; 16]).unwrap();
+        std::fs::write(dir.path().join("Z.zip.crdownload"), [0; 16]).unwrap();
         let refreshed = read(dir.path(), &panel.filters).unwrap();
         let (restored, selection) = std::sync::mpsc::channel();
         let nodes = lint.tree_after(
@@ -1406,9 +1468,18 @@ fn german_folder_kinds_and_a_relisting_keep_the_open_panels_selection() {
             },
         );
         let rows = nodes.iter().filter(|node| node.role == "Row").filter_map(|node| node.name.as_deref()).collect::<Vec<_>>();
-        assert_eq!(rows.len(), 3);
-        for (row, kind) in rows.iter().zip(["Archiv", "Bild", "Dokument"]) {
-            assert!(row.contains(kind), "expected {kind} in {row}");
+        let expected = [
+            ("c.zip", "Archiv"),
+            ("b.png", "Bild"),
+            ("Gone.desktop", "Defekter Starter"),
+            ("a.bin", "Dokument"),
+            ("Reader.desktop", "Starter"),
+            ("Notes.desktop", "Text"),
+            ("Z.zip.crdownload", "Wird heruntergeladen"),
+        ];
+        assert_eq!(rows.len(), expected.len());
+        for (row, (name, kind)) in rows.iter().zip(expected) {
+            assert!(row.contains(name) && row.contains(kind), "expected {name} and {kind} in {row}");
         }
         for (paths, anchor, cursor, focused) in selection.try_recv().unwrap() {
             assert_eq!(paths, [dir.path().join("b.png"), dir.path().join("a.bin")]);
@@ -1883,38 +1954,43 @@ fn in_home(home: &Path, run: impl FnOnce()) {
 }
 
 fn in_home_with(home: &Path, configure: impl FnOnce(&mut std::process::Command), run: impl FnOnce()) {
-    const CHILD: &str = "OLO_TEST_HOME_CHILD";
-    if std::env::var_os(CHILD).is_some() {
-        return crate::test_language::in_language("en", run);
-    }
-    let name = std::thread::current().name().unwrap().to_owned();
-    let mut command = std::process::Command::new(std::env::current_exe().unwrap());
-    command.args(["--exact", &name, "--nocapture"]).env(CHILD, "1").env("HOME", home).env("XDG_CONFIG_HOME", home.join(".config")).stdout(std::process::Stdio::piped());
-    configure(&mut command);
-    let mut child = command.spawn().unwrap();
-    let mut stdout = child.stdout.take().unwrap();
-    let reader = std::thread::spawn(move || {
-        let mut out = String::new();
-        let _ = std::io::Read::read_to_string(&mut stdout, &mut out);
-        out
-    });
-    const HANG_GUARD: std::time::Duration = std::time::Duration::from_secs(75);
-    let started = std::time::Instant::now();
-    let status = loop {
-        if let Some(status) = child.try_wait().unwrap()
-            && reader.is_finished()
-        {
-            break status;
-        }
-        if started.elapsed() >= HANG_GUARD {
-            let _ = child.kill();
-            let _ = child.wait();
-            panic!("{name} did not finish within {HANG_GUARD:?}");
-        }
-        std::thread::sleep(std::time::Duration::from_millis(10));
+    let thread = std::thread::current();
+    let setup = |cmd: &mut std::process::Command| {
+        cmd.env("HOME", home).env("XDG_CONFIG_HOME", home.join(".config")).env("OLO_LANGUAGE", "en").env("LC_ALL", "en_US.UTF-8").env("TZ", "UTC");
+        configure(cmd);
     };
-    let report = reader.join().unwrap();
-    assert!(status.success() && report.contains("1 passed"), "{name} ({status})\n{report}");
+    if crate::lint::own_program_with(thread.name().unwrap(), setup).is_none() {
+        crate::words::set("en");
+        run();
+    }
+}
+
+#[test]
+fn reopening_a_save_cannot_confirm_a_path_in_the_name_field() {
+    let home = crate::test_dir::new("panel-reopen-");
+    in_home_with(
+        home.path(),
+        |cmd| {
+            cmd.env("XDG_RUNTIME_DIR", home.path()).env("TMPDIR", home.path());
+        },
+        || {
+            let mut lint = crate::lint::Lint::new();
+            let here = super::home();
+            std::fs::create_dir(here.join("Other")).unwrap();
+            let other = here.join("Other/Notes.txt");
+            std::fs::write(&other, "theirs").unwrap();
+            for name in [Path::new("Other/Notes.txt"), other.as_path()] {
+                let panel = FilePanel::save(&here, name.as_os_str());
+                for panel in [panel.clone().asking_replace(), panel.checking_again()] {
+                    let (_, answer) = driven(&mut lint, panel, |v, cx| {
+                        v.message(PanelMsg::Save, cx);
+                        Vec::new()
+                    });
+                    assert!(answer.is_none(), "Return confirmed a file outside the shown folder: {answer:?}");
+                }
+            }
+        },
+    );
 }
 
 /// A Save panel opened again with a question about a name in a folder

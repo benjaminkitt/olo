@@ -270,12 +270,37 @@ pub fn key() -> Result<Key, String> {
     }
 }
 
-/// Keep the key in the login keyring.
-pub fn keep_key(key: &Key) -> Result<(), String> {
+/// Setup needs to distinguish a missing key from one we can't read.
+/// An ambiguous match must not be replaced.
+pub fn setup_key() -> Result<Option<Key>, String> {
+    if let Some(value) = std::env::var_os("OLO_DISKBACKUP_KEY") {
+        return value.to_str().and_then(Key::from_hex).map(Some).ok_or_else(|| "OLO_DISKBACKUP_KEY isn’t a key.".into());
+    }
+    let value = secrets::find(secrets::DISKBACKUP_KEY.attributes).map_err(|e| olo_kit::tr!("The keyring couldn’t be read ({}).", olo_kit::words::of_said(secrets::trouble(&e))))?;
+    value.map(|bytes| Key::from_hex(&String::from_utf8_lossy(&bytes)).ok_or_else(|| olo_kit::tr!("Its key is damaged.").to_owned())).transpose()
+}
+
+pub fn lock_setup(file: &std::fs::File) -> Result<(), String> {
+    file.try_lock().map_err(|e| match e {
+        std::fs::TryLockError::WouldBlock => olo_kit::tr!("DiskBackup is already setting up a backup. Try again when it finishes.").to_owned(),
+        std::fs::TryLockError::Error(e) => e.to_string(),
+    })
+}
+
+/// Every destination uses the same keyring item. Serialize the short
+/// read and write even when two different folders are being set up.
+pub fn keep_key(key: &Key, before: Option<&Key>) -> Result<(), String> {
+    use std::os::unix::fs::OpenOptionsExt;
+
     if std::env::var_os("OLO_DISKBACKUP_KEY").is_some() {
         return Ok(());
     }
-    secrets::store(secrets::DISKBACKUP_KEY.label, secrets::DISKBACKUP_KEY.attributes, key.to_hex().as_bytes()).map_err(|e| olo_kit::en!("the keyring can't keep it: {}", e))
+    let path = olo_protocol::diskbackup::socket().with_extension("setup-key.lock");
+    let lock = std::fs::OpenOptions::new().write(true).create(true).truncate(false).mode(0o600).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path).map_err(|e| e.to_string())?;
+    lock_setup(&lock)?;
+    let expected = before.map(Key::to_hex);
+    secrets::put(secrets::DISKBACKUP_KEY.label, secrets::DISKBACKUP_KEY.attributes, expected.as_deref().map(str::as_bytes), key.to_hex().as_bytes())
+        .map_err(|e| olo_kit::tr!("Couldn’t keep the key in the login keyring: {}", olo_kit::words::of_said(secrets::trouble(&e))))
 }
 
 /// The key's item in Passwords.

@@ -29,14 +29,19 @@
 //!
 //! When app_server goes (a reload, an upgrade), the showing waits for it
 //! and captures again what `Capture::again` says (`reconnect`); the
-//! receiver keeps the last picture meanwhile. Signals as `play` takes
-//! them: Ctrl-C or SIGTERM stops (`olo-airplay stop`), SIGUSR1 pauses,
-//! SIGUSR2 goes on. Where Deskbar's tray finds
-//! it: `$XDG_RUNTIME_DIR/olo-airplay/PID.json` (`olo_protocol::airplay`),
-//! its state "showing" or "paused".
+//! receiver keeps the last picture meanwhile. Ctrl-C or SIGTERM stops it.
+//! Each live show takes Pause and Resume in order through a private pipe.
+//! Earlier controllers can still send SIGUSR1 and SIGUSR2. Deskbar reads
+//! "showing" or "paused" in this play's file (`olo_protocol::airplay`).
 
 use std::{
-    os::fd::{AsRawFd as _, FromRawFd as _, OwnedFd, RawFd},
+    fs::{File, Metadata},
+    io::{self, Read as _, Write as _},
+    os::{
+        fd::{AsRawFd as _, FromRawFd as _, OwnedFd, RawFd},
+        unix::fs::{FileTypeExt as _, MetadataExt as _, OpenOptionsExt as _},
+    },
+    path::{Path, PathBuf},
     sync::{
         Arc, Condvar, Mutex, OnceLock,
         atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::SeqCst},
@@ -65,13 +70,91 @@ static PAUSED: AtomicBool = AtomicBool::new(false);
 /// Where the signals sent to this come (`signalfd`).
 static SIGNALS: OnceLock<OwnedFd> = OnceLock::new();
 
-/// How many times it was told to pause or to go on by now, in turn: an
-/// odd number, and it's paused. Every signal sent before this is asked is
-/// counted, though the thread that waits for them hasn't got to it.
+/// Linux keeps only one pending signal of each number. Two pending
+/// signals cannot distinguish Pause, Resume from Pause, Resume, Pause.
+static ORDERS: OnceLock<File> = OnceLock::new();
+
+fn orders_path(pid: u32, started: u64) -> PathBuf {
+    airplay::dir().join(format!("{pid}.{started}.controls"))
+}
+
+fn private_fifo(meta: &Metadata) -> bool {
+    // SAFETY: geteuid has no arguments.
+    meta.file_type().is_fifo() && meta.nlink() == 1 && meta.uid() == unsafe { libc::geteuid() } && meta.mode() & 0o777 == 0o600
+}
+
+fn orders_file(path: &Path, expected: &Metadata, listen: bool) -> io::Result<File> {
+    if private_fifo(expected) {
+        // Linux lets the reader hold both ends, so it gets no hangup
+        // between writers. Neither end waits for the other to open.
+        let file = File::options().read(listen).write(true).custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW | libc::O_NOCTTY).open(path)?;
+        let actual = file.metadata()?;
+        if private_fifo(&actual) && (expected.dev(), expected.ino()) == (actual.dev(), actual.ino()) {
+            return Ok(file);
+        }
+    }
+    Err(io::Error::other("not this live show's private control pipe"))
+}
+
+struct Orders(PathBuf, Metadata);
+
+impl Orders {
+    fn listen(pid: u32, started: u64) -> io::Result<Self> {
+        std::fs::create_dir_all(airplay::dir())?;
+        let path = orders_path(pid, started);
+        let name = std::ffi::CString::new(path.as_os_str().as_encoded_bytes())?;
+        // SAFETY: the terminated path lives through mkfifo. A previous
+        // show's pipe, even after a crash, must never be opened for input.
+        if unsafe { libc::mkfifo(name.as_ptr(), 0o600) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let meta = path.symlink_metadata()?;
+        let guard = Self(path, meta);
+        let file = orders_file(&guard.0, &guard.1, true)?;
+        ORDERS.set(file).map_err(|_| io::Error::other("already showing a screen"))?;
+        Ok(guard)
+    }
+}
+
+impl Drop for Orders {
+    fn drop(&mut self) {
+        if self.1.file_type().is_fifo() && self.0.symlink_metadata().is_ok_and(|m| (m.dev(), m.ino()) == (self.1.dev(), self.1.ino())) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+}
+
+/// Stop, films and earlier live shows still take signals.
+pub(super) fn order(play: &Playing, signal: i32) -> io::Result<bool> {
+    if !play.live || !matches!(signal, libc::SIGUSR1 | libc::SIGUSR2) {
+        return Ok(false);
+    }
+    let path = orders_path(play.pid, play.started);
+    let meta = match path.symlink_metadata() {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            if airplay::all().iter().any(|p| p.pid == play.pid && p.live && p.started == play.started) {
+                return Ok(false);
+            }
+            return Err(io::Error::other("that live show has ended"));
+        }
+        result => result?,
+    };
+    orders_file(&path, &meta, false)?.write_all(&[signal as u8])?;
+    Ok(true)
+}
+
+/// Count transitions, including those the waiting thread has not read
+/// yet. An odd count means paused. Any transition invalidates a frame
+/// captured before the request, even when the show resumes immediately.
 fn told() -> u32 {
     static TIMES: Mutex<u32> = Mutex::new(0);
     let mut times = TIMES.lock().unwrap_or_else(|e| e.into_inner());
     let Some(signals) = SIGNALS.get() else { return *times };
+    let mut pause = |signal| {
+        if (signal == libc::SIGUSR1) == times.is_multiple_of(2) {
+            *times = times.wrapping_add(1);
+        }
+    };
     loop {
         // SAFETY: a signal read into one of ours, whole or not at all.
         let mut signal: libc::signalfd_siginfo = unsafe { std::mem::zeroed() };
@@ -80,13 +163,27 @@ fn told() -> u32 {
             break;
         }
         match signal.ssi_signo as i32 {
-            libc::SIGUSR1 => *times += u32::from(times.is_multiple_of(2)),
-            libc::SIGUSR2 => *times += u32::from(!times.is_multiple_of(2)),
+            sig @ (libc::SIGUSR1 | libc::SIGUSR2) => pause(sig),
             _ => STOP.store(true, SeqCst),
+        }
+    }
+    if let Some(mut orders) = ORDERS.get() {
+        let mut bytes = [0; 256];
+        while let Ok(n @ 1..) = orders.read(&mut bytes) {
+            for &byte in &bytes[..n] {
+                if let sig @ (libc::SIGUSR1 | libc::SIGUSR2) = i32::from(byte) {
+                    pause(sig);
+                }
+            }
         }
     }
     PAUSED.store(!times.is_multiple_of(2), SeqCst);
     *times
+}
+
+fn wait_for_control() {
+    wait(SIGNALS.get().unwrap().as_raw_fd(), ORDERS.get().unwrap().as_raw_fd(), None);
+    told();
 }
 
 /// What is shown, and how it's named to the person.
@@ -106,7 +203,7 @@ pub(crate) struct What {
 /// name (as Agent Screens list them).
 fn agent_screen(name: &str) -> Option<(String, bool)> {
     let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    let file = olo_xdg::legacy::runtime_file(&runtime, "olo-screens").join(format!("{name}.json"));
+    let file = olo_xdg::screens_runtime_dir(&runtime).join(format!("{name}.json"));
     let said: serde_json::Value = serde_json::from_slice(&std::fs::read(file).ok()?).ok()?;
     Some((said.get("wayland_display")?.as_str()?.to_owned(), said.get("sound").and_then(serde_json::Value::as_bool).unwrap_or(false)))
 }
@@ -247,11 +344,15 @@ const GONE_AFTER: Duration = Duration::from_secs(2);
 /// again.
 fn reconnect(old: &Capture, display: Option<&str>, screen: Screen, wake: &Wake) -> Result<Capture, String> {
     let source = old.again();
+    source.check_retry()?;
     let until = Instant::now() + Duration::from_secs(30);
     let mut why = String::from("stopped");
     while Instant::now() < until && !STOP.load(SeqCst) {
         wait(-1, wake.read.as_raw_fd(), Some(Duration::from_millis(250)));
         wake.drain();
+        if STOP.load(SeqCst) {
+            break;
+        }
         // (This display's by its direct socket, as at first.)
         let opened = match display {
             Some(display) => Capture::on(Some(display), &source, true),
@@ -265,7 +366,7 @@ fn reconnect(old: &Capture, display: Option<&str>, screen: Screen, wake: &Wake) 
             Err(e) => why = e,
         }
     }
-    Err(why)
+    Err(format!("the shared source did not return after the reload ({why})"))
 }
 
 /// A frame waiting for the encoder: its rows (or, lent, its buffer on
@@ -366,13 +467,14 @@ fn shown(args: &[String], receiver: &str, target: &Target<'_>) -> Result<(), Str
         }
         OwnedFd::from_raw_fd(fd)
     };
-    let signals = SIGNALS.get_or_init(|| signals).as_raw_fd();
+    SIGNALS.get_or_init(|| signals);
+    let (pid, started) = (std::process::id(), airplay::now_ms() / 1000);
+    let _orders = Orders::listen(pid, started).map_err(|e| format!("couldn't open the live screen controls: {e}"))?;
     {
         let poke = poke.clone();
         std::thread::spawn(move || {
             loop {
-                wait(signals, -1, None);
-                told();
+                wait_for_control();
                 poke();
             }
         });
@@ -445,7 +547,6 @@ fn shown(args: &[String], receiver: &str, target: &Target<'_>) -> Result<(), Str
             }
         }
     };
-    let (pid, started) = (std::process::id(), airplay::now_ms() / 1000);
     let publish = |paused: bool| {
         let p = Playing {
             pid,
@@ -461,10 +562,22 @@ fn shown(args: &[String], receiver: &str, target: &Target<'_>) -> Result<(), Str
             as_of: airplay::now_ms(),
             started,
             live: true,
+            source: Some(if what.screen.is_some() { airplay::LiveSource::AgentScreen } else { airplay::LiveSource::Desktop }),
         };
-        let _ = p.write();
+        p.write().map_err(|e| format!("couldn't publish the live screen status: {e}"))
     };
     let mut conn = capture.fd()?;
+    struct Published(u32, u64);
+    impl Drop for Published {
+        fn drop(&mut self) {
+            airplay::unpublish(self.0, self.1);
+        }
+    }
+    publish(false)?;
+    let published = Published(pid, started);
+    if what.screen.is_none() {
+        olo_kit_base::notify::before_sharing()?;
+    }
 
     // The encoder's worker, on the GPU that draws the frames if it can
     // (they're lent to it then, never copied).
@@ -492,7 +605,6 @@ fn shown(args: &[String], receiver: &str, target: &Target<'_>) -> Result<(), Str
     };
 
     // Anyone acting on the first line must be able to stop this showing.
-    publish(false);
     say("showing", None);
 
     // The sound, as it comes: on the TV only, else the computer's as it
@@ -553,7 +665,7 @@ fn shown(args: &[String], receiver: &str, target: &Target<'_>) -> Result<(), Str
                 let again = match reconnect(&capture, what.display.as_deref(), screen, &wake) {
                     Ok(again) => again,
                     Err(_) if STOP.load(SeqCst) => return Ok(None),
-                    Err(why) => return Err(format!("app_server didn't come back ({why})")),
+                    Err(why) => return Err(why),
                 };
                 capture = again;
                 conn = capture.fd()?;
@@ -584,7 +696,7 @@ fn shown(args: &[String], receiver: &str, target: &Target<'_>) -> Result<(), Str
                     if let Some(Heard::Tv(tv)) = &sound {
                         tv.pause(paused);
                     }
-                    publish(paused);
+                    publish(paused)?;
                     say(if paused { "paused" } else { "showing" }, None);
                 }
                 // (What waits for the encoder is from before.)
@@ -668,9 +780,9 @@ fn shown(args: &[String], receiver: &str, target: &Target<'_>) -> Result<(), Str
     }
     drop(sound);
     let encoded = worker.join();
-    let _ = std::fs::remove_file(airplay::path_of(pid));
     let reason = mirror.end_reason();
     drop(mirror);
+    drop(published);
     match outcome(result, reason, encoded) {
         Ok(None) => {
             say("stopped", None);
@@ -911,8 +1023,107 @@ fn encode(
 }
 
 #[cfg(test)]
+#[path = "../../../../../tools/dev/test_child.rs"]
+mod test_child;
+#[cfg(test)]
+#[path = "../../../../../tools/dev/test_invocation.rs"]
+mod test_invocation;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_live_show_keeps_the_order_of_pause_and_resume() {
+        use std::{
+            os::unix::{fs::symlink, process::CommandExt as _},
+            process::Command,
+        };
+
+        let thread = std::thread::current();
+        let test = thread.name().unwrap();
+        let run = test_invocation::Invocation { marker: "OLO_TEST_SHOW_ORDER", test, args: &["--exact", test, "--nocapture"] };
+        // SAFETY: initialize the mask here. Only the isolated child blocks signals.
+        let set = unsafe {
+            let mut set = std::mem::zeroed();
+            libc::sigemptyset(&mut set);
+            libc::sigaddset(&mut set, libc::SIGUSR1);
+            libc::sigaddset(&mut set, libc::SIGUSR2);
+            libc::sigaddset(&mut set, libc::SIGTERM);
+            set
+        };
+        if !run.is_child() {
+            let dir = tempfile::tempdir().unwrap();
+            let play = dir.path().join("olo-airplay");
+            symlink(std::env::current_exe().unwrap(), &play).unwrap();
+            let mut command = Command::new(play);
+            command.env_clear().current_dir(dir.path()).env("OLO_AIRPLAY_DIR", dir.path()).env("HOME", dir.path());
+            // SAFETY: sigprocmask is async-signal-safe. Every thread libtest
+            // starts in this child inherits the mask.
+            unsafe {
+                command.pre_exec(move || if libc::sigprocmask(libc::SIG_BLOCK, &set, std::ptr::null_mut()) == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) });
+            }
+            let mut child = run.prepare(&mut command).spawn().unwrap();
+            assert!(test_child::wait(&mut child, Instant::now() + Duration::from_secs(5)).success());
+            assert!(dir.path().join("checked").exists());
+            return;
+        }
+        let pid = std::process::id();
+        assert_eq!(airplay::dir(), std::env::current_dir().unwrap());
+        assert!(airplay::alive(pid));
+        // SAFETY: this process owns the new descriptor and reads only its own signals.
+        unsafe {
+            let fd = libc::signalfd(-1, &set, libc::SFD_CLOEXEC | libc::SFD_NONBLOCK);
+            assert!(fd >= 0);
+            SIGNALS.set(OwnedFd::from_raw_fd(fd)).unwrap();
+        }
+        let play: Playing = serde_json::from_value(serde_json::json!({
+            "pid": pid, "receiver": "Room", "title": "Window", "state": "showing", "started": 1, "live": true
+        }))
+        .unwrap();
+        play.write().unwrap();
+        let tell = |signal| super::super::tell_plays(&["--pid".into(), pid.to_string()], signal).unwrap();
+
+        // A controller still reaches an earlier show.
+        tell(libc::SIGUSR1);
+        assert_eq!(told(), 1);
+        tell(libc::SIGUSR2);
+        assert_eq!(told(), 2);
+
+        // A stale file or link must neither take the command nor trigger
+        // the fallback for an older show.
+        let path = orders_path(pid, play.started);
+        std::fs::write(&path, b"kept").unwrap();
+        assert!(order(&play, libc::SIGUSR1).is_err());
+        assert!(Orders::listen(pid, play.started).is_err());
+        std::fs::rename(&path, "file").unwrap();
+        symlink("file", &path).unwrap();
+        assert!(order(&play, libc::SIGUSR1).is_err());
+        assert_eq!(std::fs::read("file").unwrap(), b"kept");
+        std::fs::remove_file(&path).unwrap();
+        let orders = Orders::listen(pid, play.started).unwrap();
+        assert_eq!(path.metadata().unwrap().mode() & 0o777, 0o600);
+        assert!(Orders::listen(pid, play.started + 1).is_err());
+        assert!(!orders_path(pid, play.started + 1).exists(), "failed setup left a pipe behind");
+        let stale = Playing { started: play.started - 1, ..play.clone() };
+        assert!(order(&stale, libc::SIGUSR1).is_err());
+
+        // All three requests arrive before capture can read the first one.
+        tell(libc::SIGUSR1);
+        tell(libc::SIGUSR2);
+        tell(libc::SIGUSR1);
+        wait_for_control();
+        assert_eq!(told(), 5, "the last Pause left the screen visible");
+        // A controller from before the upgrade can still resume this show.
+        assert_eq!(unsafe { libc::kill(pid as i32, libc::SIGUSR2) }, 0);
+        assert_eq!(told() % 2, 0);
+        tell(libc::SIGTERM);
+        wait_for_control();
+        assert!(STOP.load(SeqCst));
+        drop(orders);
+        assert!(!path.exists());
+        std::fs::write("checked", []).unwrap();
+    }
 
     #[test]
     fn show_keeps_the_receiver_name_and_literal_title() {

@@ -17,6 +17,7 @@ use olo_kit::{
     Child, Cx, ParentElement as _, SharedString, Styled as _, div, metrics as m, px,
     widgets::{Button, MenuField, Slider, TabView, TextControl, TextField},
 };
+use olo_kit_base::keys;
 use olo_protocol::{
     Client, CommandKey, Event, EventKind, KeyboardLayouts, KeyboardProfile, KeyboardSettings, OutputInfo, Platform, PowerStatus, Reply, Request, Settings,
     shortcuts::{HyperKey, HyperTap},
@@ -246,7 +247,7 @@ fn known_keyboard(ui: &mut Ui, model: &'static olo_protocol::keyboards::Model, n
     .flex_shrink_0();
     let touch_id = model.touch_id.map(|t| match t {
         olo_protocol::keyboards::TouchId::SealedToAMac => {
-            "Touch ID isn't used here: its sensor works only with the Mac it's paired to, whose Secure Enclave alone can read what it senses. Use the computer's own fingerprint reader, or your password."
+            "Touch ID isn’t used here: its sensor works only with the Mac it’s paired to, whose Secure Enclave alone can read what it senses. Use the computer’s own fingerprint reader, or your password."
         }
     });
     let globe = model.fn_row && std::mem::take(globe);
@@ -330,7 +331,7 @@ fn keyboards(ui: &mut Ui, st: &State) {
             });
         }
     });
-    ui.note("On a PC keyboard, Alt is where a Mac's ⌘ is: swapped, the key beside the space bar is ⌘ (with the Mac profile) and the Windows key is Option. Each keyboard keeps its own setting, so an Apple keyboard plugged in stays as it is.");
+    ui.note("On a PC keyboard, Alt is where a Mac’s ⌘ is: swapped, the key beside the space bar is ⌘ (with the Mac profile) and the Windows key is Option. Each keyboard keeps its own setting, so an Apple keyboard plugged in stays as it is.");
 }
 
 pub fn ui(ui: &mut Ui, outputs: &[OutputInfo], power: Option<&PowerStatus>, server: &Server, st: &mut State) {
@@ -464,7 +465,7 @@ fn power_button(ui: &mut Ui) {
         }
     });
     if ui.s.keyboard.power_button.wants_helper() && !helper_installed() {
-        ui.note("Immediately needs a small helper that only the administrator can install. Until it's installed, Immediately restarts or shuts down as Restart and Shut Down do.");
+        ui.note("Immediately needs a small helper that only the administrator can install. Until it’s installed, Immediately restarts or shuts down as Restart and Shut Down do.");
         ui.button("Install the Helper…", |_, _cx| {
             let proxy = olo_kit::proxy();
             // (Olo Doctor's fix: polkit asks for the password.)
@@ -478,7 +479,7 @@ fn power_button(ui: &mut Ui) {
             });
         });
     }
-    ui.note("Restart and Shut Down end every program and stop the system in order, as Deskbar's menu does; Immediately doesn't wait for that. Held long, most computers' own firmware cuts the power whatever is set here (often after 4 to 10 seconds).");
+    ui.note("Restart and Shut Down end every program and stop the system in order, as Deskbar’s menu does; Immediately doesn’t wait for that. Held long, most computers' own firmware cuts the power whatever is set here (often after 4 to 10 seconds).");
 }
 
 /// The profile box's title row is as tall as its Reset link, 4 points
@@ -619,7 +620,7 @@ pub fn profile(ui: &mut Ui, saving: Option<&Child<TextField>>) {
     // (Each said whole: a key's name put into a sentence stayed
     // English in every language, and in none does it take the case
     // the sentence wants.)
-    let tap = if k.profile.platform == Platform::Windows { "Tap the Windows key on its own for the command palette" } else { "Tap ⌘ (the Super key) on its own for the command palette" };
+    let tap = keys::setting_name(keys::TAP_SUPER, k.profile.platform);
     ui.check_wrapped(tap, k.profile.palette_on_tap, |s, v| {
         if s.keyboard.profile.palette_on_tap != v {
             s.keyboard.profile.palette_on_tap = v;
@@ -665,7 +666,7 @@ fn hyper_key(ui: &mut Ui, profile: &KeyboardProfile, divider: f32, width: f32) {
             },
         );
     });
-    let shift = if platform == Platform::Mac { "The Hyper key (✦) includes ⇧ Shift" } else { "The Hyper key (✦) includes Shift" };
+    let shift = keys::setting_name(keys::HYPER_SHIFT, platform);
     ui.enabled_if(hyper.key != HyperKey::Off, |ui| {
         ui.check(shift, hyper.shift, |s, v| {
             if s.keyboard.profile.hyper.shift != v {

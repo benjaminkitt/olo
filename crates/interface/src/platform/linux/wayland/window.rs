@@ -1,4 +1,5 @@
 mod frames;
+mod opacity;
 
 use std::{
     cell::{Cell, Ref, RefCell, RefMut},
@@ -215,14 +216,17 @@ struct External {
     viewport: wp_viewport::WpViewport,
     /// Where it shows, in the window's logical pixels (None: hidden).
     place: Option<Bounds<i32>>,
+    /// Bind a control only when the picture first needs dimming.
+    opacity: Option<(u32, opacity::Control)>,
     /// The buffers made of the pictures that came (by id and size), the
     /// newest last: each is made once, the producer drawing into a few
     /// in turn.
     imported: Vec<(u64, u32, u32, wl_buffer::WlBuffer)>,
-    /// The picture to show.
-    shown: Option<crate::ExternalBuffer>,
+    /// A picture waiting for a place. Once attached, the wl_buffer
+    /// holds its release callback until the compositor lets it go.
+    pending: Option<crate::ExternalBuffer>,
     frames: frames::Frames,
-    /// `shown` is attached.
+    /// The surface has content, even if the compositor copied it already.
     attached: bool,
 }
 
@@ -231,27 +235,29 @@ struct External {
 const EXTERNAL_KEEP: usize = 6;
 
 impl External {
-    /// Attach `shown` (made into a buffer the first time) and commit.
+    /// Attach the pending picture, importing its buffer the first time.
     fn attach(&mut self, dmabuf: Option<&super::dmabuf::Dmabuf>, qh: &wayland_client::QueueHandle<WaylandClientStatePtr>) {
-        let Some(b) = self.shown.as_ref() else { return };
+        let Some(b) = self.pending.take() else { return };
         let made = self.imported.iter().find(|(id, w, h, _)| (*id, *w, *h) == (b.id, b.width, b.height)).map(|(.., buffer)| buffer.clone());
         let buffer = match made {
             Some(buffer) => buffer,
             None => {
-                let Some(params) = dmabuf.and_then(|dmabuf| dmabuf.params(b, qh, ())) else {
-                    return self.shown.take().unwrap().refuse();
+                let Some(params) = dmabuf.and_then(|dmabuf| dmabuf.params(&b, qh, ())) else {
+                    return b.refuse();
                 };
-                let release = crate::platform::linux::wayland::ExternalRelease { id: b.id, released: b.released.clone() };
-                let buffer = params.create_immed(b.width as i32, b.height as i32, b.fourcc, zwp_linux_buffer_params_v1::Flags::empty(), qh, release);
+                let buffer = params.create_immed(b.width as i32, b.height as i32, b.fourcc, zwp_linux_buffer_params_v1::Flags::empty(), qh, frames::Consumer::default());
                 params.destroy();
                 if self.imported.len() >= EXTERNAL_KEEP {
                     let (.., old) = self.imported.remove(0);
-                    old.destroy();
+                    frames::retire(old);
                 }
                 self.imported.push((b.id, b.width, b.height, buffer.clone()));
                 buffer
             }
         };
+        if !frames::hold_picture(&buffer, b) {
+            return;
+        }
         self.surface.attach(Some(&buffer), 0, 0);
         self.surface.damage_buffer(0, 0, i32::MAX, i32::MAX);
         self.surface.commit();
@@ -262,7 +268,7 @@ impl External {
         // A synchronized attachment may still be waiting for the parent
         // to draw. Commit the detach independently so even a skipped
         // parent frame lets the compositor return the old buffer.
-        if self.frames.has_attachment() {
+        if self.attached || self.frames.has_attachment() {
             self.sub.set_desync();
         }
         self.frames.hide();
@@ -274,17 +280,17 @@ impl External {
     }
 
     fn destroy(mut self) {
-        if self.frames.has_attachment() {
+        if self.attached || self.frames.has_attachment() {
             self.hide();
         }
         for (.., buffer) in self.imported {
-            buffer.destroy();
+            frames::retire(buffer);
         }
+        drop(self.opacity);
         self.viewport.destroy();
         self.sub.destroy();
         self.surface.destroy();
-        // (Its buffers' releases won't come now.)
-        if let Some(b) = self.shown {
+        if let Some(b) = self.pending {
             (b.released)(b.id);
         }
     }
@@ -496,7 +502,7 @@ impl WaylandWindowState {
         let region = g.compositor.create_region(&g.qh, ());
         surface.set_input_region(Some(&region));
         region.destroy();
-        self.externals.insert(key, External { surface, sub, viewport, place: None, imported: Vec::new(), shown: None, frames: frames::Frames::default(), attached: false });
+        self.externals.insert(key, External { surface, sub, viewport, place: None, opacity: None, imported: Vec::new(), pending: None, frames: frames::Frames::default(), attached: false });
         true
     }
 
@@ -2632,43 +2638,35 @@ impl PlatformWindow for WaylandWindow {
         state.surface.commit();
     }
 
-    fn place_externals(&self, places: &[(u64, Bounds<Pixels>)]) {
+    fn place_externals(&self, places: &[crate::ExternalPlacement]) {
         let mut state = self.borrow_mut();
         let state = &mut *state;
         for (key, e) in state.externals.iter_mut() {
-            if !places.iter().any(|(k, _)| k == key) {
+            if !places.iter().any(|p| p.key == *key) {
                 e.hide();
             }
         }
-        for (key, bounds) in places {
-            if !state.make_external(*key) {
+        for &crate::ExternalPlacement { key, bounds, opacity } in places {
+            if !state.make_external(key) {
                 return;
             }
             let place = Bounds::new(
                 crate::point(bounds.origin.x.0.round() as i32, bounds.origin.y.0.round() as i32),
                 crate::size(bounds.size.width.0.round().max(1.0) as i32, bounds.size.height.0.round().max(1.0) as i32),
             );
-            let e = state.externals.get_mut(key).unwrap();
-            if e.place == Some(place) {
+            let e = state.externals.get_mut(&key).unwrap();
+            if !e.place(place, opacity, |surface| opacity::Control::bind(&state.globals, surface)) {
                 continue;
             }
-            // Moved with the frame being drawn: synchronized until it's
-            // committed, so the two change together.
-            e.sub.set_sync();
-            e.sub.set_position(place.origin.x, place.origin.y);
-            e.viewport.set_destination(place.size.width, place.size.height);
-            e.place = Some(place);
             if e.frames.waiting() {
-                e.try_attach(&state.globals, state.surface.id(), *key);
+                e.try_attach(&state.globals, state.surface.id(), key);
                 if e.frames.waiting() {
                     e.surface.commit();
                 }
-            } else if e.attached || e.shown.is_none() {
-                e.surface.commit();
-            } else {
+            } else if e.pending.is_some() {
                 e.attach(state.globals.linux_dmabuf.as_ref(), &state.globals.qh);
             }
-            state.externals_synced.push(*key);
+            state.externals_synced.push(key);
         }
     }
 
@@ -2699,15 +2697,12 @@ impl PlatformWindow for WaylandWindow {
             return buffer.refuse();
         }
         let e = state.externals.get_mut(&key).unwrap();
-        // One never shown never will be now.
-        if let Some(old) = e.shown.take()
-            && !e.attached
+        if let Some(old) = e.pending.take()
             && old.id != buffer.id
         {
             (old.released)(old.id);
         }
-        e.shown = Some(buffer);
-        e.attached = false;
+        e.pending = Some(buffer);
         if e.place.is_some() {
             e.attach(state.globals.linux_dmabuf.as_ref(), &state.globals.qh);
         }
@@ -2956,6 +2951,11 @@ impl PlatformWindow for WaylandWindow {
             state.client.clone()
         };
         client.update_ime_surrounding(&self.0);
+    }
+
+    fn stop_ime(&self) {
+        let client = self.borrow().client.clone();
+        client.stop_ime(&self.0);
     }
 
     fn set_text_input(&self, purpose: Option<crate::TextPurpose>) {

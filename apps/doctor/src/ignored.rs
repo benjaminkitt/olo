@@ -12,7 +12,12 @@
 //! (`doctor`, `suggestions`): both are read as one, and the next change
 //! writes them as one (`doctor`).
 
-use std::{collections::BTreeSet, path::PathBuf};
+use std::{
+    collections::BTreeSet,
+    io,
+    os::unix::fs::OpenOptionsExt as _,
+    path::{Path, PathBuf},
+};
 
 use serde::{Deserialize, Serialize};
 
@@ -30,7 +35,18 @@ pub fn path() -> PathBuf {
 }
 
 pub fn load() -> Ignored {
-    olo_kit_base::store::load(&path()).unwrap_or_default()
+    read(&path()).unwrap_or_default()
+}
+
+/// A scan can show every finding if the list is unreadable. An edit
+/// must preserve the existing list, including both older sections.
+fn read(path: &Path) -> io::Result<Ignored> {
+    match std::fs::File::options().read(true).custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY).open(path) {
+        Ok(file) if file.metadata()?.is_file() => Ok(serde_json::from_reader(io::BufReader::new(file))?),
+        Ok(_) => Err(io::ErrorKind::InvalidInput.into()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Ignored::default()),
+        Err(e) => Err(e),
+    }
 }
 
 impl Ignored {
@@ -57,13 +73,14 @@ pub fn all() -> BTreeSet<String> {
 }
 
 /// Ignore finding `id` (`on`), or stop.
-pub fn set(id: &str, on: bool) -> std::io::Result<()> {
-    let old = load();
+pub fn set(id: &str, on: bool) -> io::Result<()> {
+    let path = path();
+    let old = read(&path)?;
     let new = old.with(id, on);
     if new == old {
         return Ok(());
     }
-    olo_kit_base::store::write(&path(), &serde_json::to_vec_pretty(&new).unwrap_or_default())
+    olo_kit_base::store::write(&path, &serde_json::to_vec_pretty(&new)?)
 }
 
 #[cfg(test)]

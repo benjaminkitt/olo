@@ -26,7 +26,7 @@
 #   1. The Pages project (OLO_SITE_PROJECT, default "olo-desktop") is
 #      there: made with `cf pages create` if not, a Direct Upload project
 #      whose production branch is "main".
-#   2. What is served (index.html, index.md, llms.txt, assets/) is staged
+#   2. What is served (index.html, index.md, llms.txt, assets/, armada/) is staged
 #      from website/ into a private directory under /var/tmp for upload (or
 #      into website/dist with --build; --check verifies sources without
 #      writing anything). The site needs no build.
@@ -109,14 +109,43 @@ limited() {
 # Temporary files/directories cleaned up on exit or termination signals.
 tmp_err=""
 tmp_stage=""
+upload_pid=""
+interrupted=""
+interrupt() {
+  # A signal can arrive between starting the upload and saving $!.
+  if [ "$upload_pid" = starting ]; then interrupted=$1; else exit "$1"; fi
+}
+wait_upload() {
+  local result=0 deadline
+  wait "$upload_pid" || result=$?
+  # GNU timeout signals the upload group but waits only for its first child.
+  # npx can exit successfully on TERM while Wrangler still reads the stage.
+  deadline=$((SECONDS + 15))
+  while kill -0 -- "-$upload_pid" 2>/dev/null; do
+    if (( SECONDS >= deadline )); then
+      kill -KILL -- "-$upload_pid" 2>/dev/null || true
+      result=124
+      break
+    fi
+    sleep 0.05
+  done
+  upload_pid=""
+  return "$result"
+}
 cleanup() {
+  trap '' INT TERM HUP
+  if [[ $upload_pid =~ ^[0-9]+$ ]]; then
+    # timeout forwards TERM to its group, with the same kill deadline.
+    kill -TERM "$upload_pid" 2>/dev/null || kill -TERM -- "-$upload_pid" 2>/dev/null || true
+    wait_upload || true
+  fi
   if [ -n "$tmp_err" ]; then rm -f "$tmp_err"; fi
   if [ -n "$tmp_stage" ]; then rm -rf "$tmp_stage"; fi
 }
 trap cleanup EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
-trap 'exit 129' HUP
+trap 'interrupt 130' INT
+trap 'interrupt 143' TERM
+trap 'interrupt 129' HUP
 
 # Single manifest of served files/directories used by both --check and staging.
 # (`armada`: Olo Agent Armada's own page, olo-desktop.com/armada.)
@@ -276,7 +305,7 @@ ok "cf is signed in to the site's account: \"$name\" ($want)"
 # wrangler: signed in, and to the same account. In --check mode, avoid
 # downloading wrangler into the npm cache via `npx --yes` when not installed.
 if [ "$mode" = check ] && [ "$wr_installed" = 0 ]; then
-  todo "wrangler isn't installed locally (a deploy would fetch wrangler@4 via npx)"
+  todo "Skipped the Wrangler account check. Wrangler is missing from PATH. A deployment would run wrangler@4 through npx."
 else
   wwho=$(run_wrangler whoami 2>&1) || true
   echo "$wwho" | grep -q "You are logged in" || fail "wrangler isn't signed in (or Cloudflare didn't answer): wrangler login"
@@ -336,13 +365,17 @@ else
   stage_into "$tmp_stage"
   ok "staged: $files files, $size"
   ask "Deploy staged website/ to $where?" || fail "not deployed"
-  # (The upload is given ten minutes, not `limited`'s two.)
-  out=$(cd "$site" && timeout -k 15 600 "${wr[@]}" pages deploy "$tmp_stage" --project-name "$project" --branch "$branch" \
-    --commit-hash "$commit" --commit-message "$message" --commit-dirty="$dirty" 2>&1) || {
-    echo "$out" >&2
+  # Bash handles signals during wait, but defers them in a command substitution.
+  upload_pid=starting
+  (cd "$site" && exec timeout -k 15 600 "${wr[@]}" pages deploy "$tmp_stage" --project-name "$project" --branch "$branch" \
+    --commit-hash "$commit" --commit-message "$message" --commit-dirty="$dirty") >"$err" 2>&1 &
+  upload_pid=$!
+  [ -z "$interrupted" ] || exit "$interrupted"
+  wait_upload || {
+    cat "$err" >&2
     fail "wrangler pages deploy failed"
   }
-  url=$(echo "$out" | grep -Eo 'https://[a-z0-9.-]+\.pages\.dev' | tail -1 || true)
+  url=$(grep -Eo 'https://[a-z0-9.-]+\.pages\.dev' "$err" | tail -1 || true)
   ok "deployed${url:+: $url}"
 fi
 

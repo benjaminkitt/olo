@@ -16,6 +16,8 @@ use serde::{Deserialize, Serialize};
 pub const CONTROL_BUS: &str = "org.freedesktop.Notifications";
 pub const CONTROL_PATH: &str = "/com/olodesktop/Notifications";
 pub const CONTROL: &str = "com.olodesktop.Notifications1";
+/// The service can hide an app's banners until it finishes taking a picture.
+pub const CAPTURE_HOLD: &str = "x-olo-capture-hold";
 
 /// Older releases stored mute rules and history under this sender name.
 pub const TOKEN_MANAGER_SENDER: &str = "Token Pool";
@@ -196,19 +198,54 @@ impl NotificationSettings {
         olo_xdg::config_dir().join("notifications.json")
     }
 
-    pub fn load() -> NotificationSettings {
-        std::fs::read_to_string(Self::path()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+    // Large enough for thousands of application rules. Check the bytes
+    // read as well as the size reported before the read.
+    const MAX_BYTES: u64 = 8 * 1024 * 1024;
+
+    /// A missing file means the defaults. A failed read must stop an
+    /// edit before it overwrites settings the caller couldn't read.
+    pub fn try_load() -> std::io::Result<Self> {
+        use std::{
+            fs::File,
+            io::{self, Read as _},
+            os::unix::fs::OpenOptionsExt as _,
+        };
+        let file = match File::options().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(Self::path()) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Self::default()),
+            result => result?,
+        };
+        let meta = file.metadata()?;
+        if !meta.is_file() || meta.len() > Self::MAX_BYTES {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        let mut bytes = Vec::new();
+        file.take(Self::MAX_BYTES + 1).read_to_end(&mut bytes)?;
+        if bytes.len() as u64 > Self::MAX_BYTES {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        Ok(serde_json::from_slice(&bytes)?)
     }
 
-    /// Write them (atomically: readers never see half a file).
+    pub fn load() -> NotificationSettings {
+        Self::try_load().unwrap_or_default()
+    }
+
+    /// Publish a complete file. Editors hold the folder lock from the
+    /// read through this rename.
     pub fn save(&self) -> std::io::Result<()> {
+        use std::io::ErrorKind;
         let path = Self::path();
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
+        match path.symlink_metadata() {
+            Ok(meta) if meta.is_file() => {}
+            Ok(_) => return Err(ErrorKind::InvalidData.into()),
+            Err(e) if e.kind() == ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
         }
-        let tmp = path.with_extension("json.new");
-        std::fs::write(&tmp, serde_json::to_string_pretty(self).unwrap_or_default())?;
-        std::fs::rename(tmp, path)
+        let bytes = serde_json::to_vec_pretty(self)?;
+        if bytes.len() as u64 > Self::MAX_BYTES {
+            return Err(ErrorKind::InvalidData.into());
+        }
+        crate::updates::write_atomic(&path, &bytes)
     }
 }
 
@@ -226,6 +263,9 @@ pub mod hint {
     pub const FIELDS: &str = "x-olo-fields";
     /// A picture (a path) to show large: a screenshot, a photo.
     pub const IMAGE: &str = "x-olo-image";
+    /// The local connector a saved capture came from. Older services
+    /// ignore this hint and show the banner on the main display.
+    pub const OUTPUT: &str = "x-olo-output";
     /// How it is laid out: [`NoteStyle`]'s names.
     pub const STYLE: &str = "x-olo-style";
     /// How big a card it wants in the history: [`CardSize`]'s names.
@@ -440,6 +480,15 @@ impl CardSize {
     }
 }
 
+/// A recording whose contents the notification service checked against
+/// the saved file. The name can have any extension.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SavedRecording {
+    Mp4,
+    Gif,
+}
+
 /// What a notification says about how it looks, from its hints (and,
 /// for a browser's, from the website it came from).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -468,6 +517,8 @@ pub struct NoteLook {
     pub file: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub file_id: Option<FileId>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recording: Option<SavedRecording>,
     /// The action that stands apart at the start of its row
     /// ([`hint::APART`]).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -497,10 +548,8 @@ impl NoteLook {
     /// The file its large picture, dragged out, is (and that file as the
     /// notification came): its own file where it says one
     /// ([`hint::FILE`]), else the picture's. None for a picture that
-    /// isn't shown large, a file that isn't a picture or a video by its
-    /// name ([`shows_as_media`]), or one not known as it came (kept from
-    /// before files were, or not there yet when it came): nothing says
-    /// it may be dragged that can't be.
+    /// isn't shown large or a file whose identity is unknown. The service
+    /// checks the contents of recordings that have no media extension.
     pub fn dragged(&self) -> Option<(&str, FileId)> {
         // (Shown only, its sender couldn't vouch for it: never handed on.)
         if self.shown_only {
@@ -512,7 +561,8 @@ impl NoteLook {
             None => (self.image.as_deref()?, self.image_id),
         };
         let id = id?;
-        (path.starts_with('/') && shows_as_media(std::path::Path::new(path))).then_some((path, id))
+        let recording = self.file.is_some() && self.recording.is_some();
+        (path.starts_with('/') && (recording || shows_as_media(std::path::Path::new(path)))).then_some((path, id))
     }
 
     /// Its large picture as a card of Deskbar's Inbox shows it, small,

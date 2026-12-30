@@ -21,8 +21,9 @@ use olo_kit_base::metrics as m;
 use super::{TextControl, TextField, TextFieldEvent};
 use crate::{style, theme};
 
-/// Width of the number fields with their labels.
-const FIELD_W: f32 = 96.0;
+const LABELS: [&str; 3] = ["Red:", "Green:", "Blue:"];
+/// The well has room for three digits and both text insets.
+const VALUE_WIDTH: f32 = 40.0;
 /// Three rows of fields: the control's height.
 fn height() -> f32 {
     3.0 * m::CONTROL_HEIGHT + 2.0 * m::TIGHT
@@ -51,6 +52,11 @@ pub struct ColorControl {
 impl ColorControl {
     pub fn new(id: impl Into<SharedString>, rgb: [u8; 3]) -> Self {
         ColorControl { id: id.into(), rgb, ramp_width: 256.0 + 4.0, enabled: true, on_change: None }
+    }
+
+    /// The width to reserve beside the ramps for all three labeled fields.
+    pub fn fields_width() -> f32 {
+        LABELS.into_iter().map(|label| TextControl::label_room(crate::words::tr(label)) + VALUE_WIDTH).fold(96.0, f32::max)
     }
 
     /// Width of the ramps (the fields come after).
@@ -160,9 +166,13 @@ impl ColorControl {
                 })
                 .on_window_mouse_up(move |_, _| up.lane.set(None));
         }
-        let numbers = div().flex().flex_col().gap(px(m::TIGHT)).w(px(FIELD_W)).children(
-            state.fields.iter().zip(["Red:", "Green:", "Blue:"]).map(|(f, label)| TextControl::new(cx, f).label(label).divider(FIELD_W - 40.0).width(FIELD_W).into_element()).collect::<Vec<_>>(),
-        );
+        let width = Self::fields_width();
+        let numbers = div()
+            .flex()
+            .flex_col()
+            .gap(px(m::TIGHT))
+            .w(px(width))
+            .children(state.fields.iter().zip(LABELS).map(|(f, label)| TextControl::new(cx, f).label(label).divider(width - VALUE_WIDTH).width(width).into_element()).collect::<Vec<_>>());
         let _ = id;
         div().flex().flex_row().gap(px(m::SPACING)).child(ramps).child(numbers)
     }
@@ -209,7 +219,7 @@ fn paint_ramps(g: &mut Painter, b: Bounds<Pixels>, rgb: [u8; 3], enabled: bool) 
     style::sunken(g, b, &p, false);
     g.agent(agent::Node {
         role: "ColorWell",
-        name: Some("Colour".into()),
+        name: Some("Color".into()),
         value: Some(format!("{} {} {}", rgb[0], rgb[1], rgb[2]).into()),
         bounds: b,
         enabled,

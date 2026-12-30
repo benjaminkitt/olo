@@ -705,6 +705,12 @@ impl<B: Backend + 'static> AnvilState<B> {
             // (No tap of Control's, for its next two presses.)
             self.keymap.ctrl_used();
         }
+        // The overlay owns the key, but only a bare letter or Control
+        // with a letter chooses a hint.
+        let chord = self.keymap.chord_now(key);
+        if chord.alt || chord.cmd || chord.shift {
+            return true;
+        }
         if let Some(node) = self.hints.showing().get(pick).cloned() {
             // With Control held, another window is made the main one, if
             // its tiles are Main and Stack's; else picked as ever.

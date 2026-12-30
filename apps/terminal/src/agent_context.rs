@@ -17,7 +17,7 @@
 //! when they change: each tab's shell's pid, group, folder and agent),
 //! which the hook reads: Claude Code runs it under the tab's shell (its
 //! pid is an ancestor), Codex in its daemon, so there the tab is found
-//! by the session's folder (one running Codex first).
+//! by the session's folder when it identifies a single candidate.
 //!
 //! The same hook tells them to keep their tab's title current when that
 //! setting is on (agent_title.rs: at the start, then a line with each
@@ -376,23 +376,32 @@ fn parent(pid: i32) -> Option<i32> {
     stat.rsplit_once(')')?.1.split_whitespace().nth(1)?.parse().ok()
 }
 
-/// The tab the agent is in: the one whose shell is an ancestor of this
-/// process (`ancestors`), else one in the session's folder (`cwd`): one
-/// running this agent (`agent`, "Codex", as the tab says it) first, then
-/// one running any agent, then any; then likewise one in a folder above
-/// or below it.
-pub fn tab_of<'a>(s: &'a Snapshot, ancestors: &[i32], cwd: Option<&Path>, agent: Option<&str>) -> Option<&'a TabInfo> {
-    if let Some(t) = s.tabs.iter().find(|t| t.shell.is_some_and(|p| ancestors.contains(&p))) {
+/// Find the tab by its shell, then by the session's folder. Look
+/// above or below that folder only when it has no tab of its own.
+pub fn tab_of<'a>(s: &'a Snapshot, asker: &Asker, cwd: Option<&Path>) -> Option<&'a TabInfo> {
+    if let Some(t) = s.tabs.iter().find(|t| t.shell.is_some_and(|p| asker.lineage.contains(&p))) {
         return Some(t);
     }
     let cwd = cwd?;
+    let agent = asker.agent;
     let here = |t: &&TabInfo| t.cwd.as_deref() == Some(cwd);
     let near = |t: &&TabInfo| t.cwd.as_deref().is_some_and(|c| cwd.starts_with(c) || c.starts_with(cwd));
+    if asker.shared {
+        // A new session's shell can appear before its agent's name.
+        // Until that name rules the tab out, it can be the caller.
+        let exact = s.tabs.iter().any(|t| here(&t));
+        let mut candidates = s.tabs.iter().filter(|t| if exact { here(t) } else { near(t) }).filter(|t| agent.is_none() || t.agent.is_none() || t.agent.as_deref() == agent);
+        let tab = candidates.next()?;
+        return candidates.next().is_none().then_some(tab);
+    }
     let pick = |place: &dyn Fn(&&TabInfo) -> bool| {
         let mut at = s.tabs.iter().filter(|t| place(t));
         at.clone().find(|t| agent.is_some() && t.agent.as_deref() == agent).or_else(|| at.clone().find(|t| t.agent.is_some())).or_else(|| at.next())
     };
-    pick(&here).or_else(|| pick(&near))
+    let tab = pick(&here).or_else(|| pick(&near))?;
+    // Don't break a tie between tabs of the same agent by list order.
+    let ambiguous = s.tabs.iter().any(|other| !std::ptr::eq(other, tab) && other.cwd == tab.cwd && other.agent == tab.agent);
+    (!ambiguous).then_some(tab)
 }
 
 /// The coding agent this process runs under (its nearest ancestor that is
@@ -460,14 +469,14 @@ pub fn run() -> std::process::ExitCode {
     // (This hook is the asker: under its tab's shell, or started by a
     // server all its agent's sessions share, where only the session's
     // folder says which tab.)
-    let Asker { lineage: ancestors, agent, .. } = asker(std::process::id() as i32);
+    let caller = asker(std::process::id() as i32);
     let read = read_all;
     // A tab just opened may not be in it yet (it's kept every two
     // seconds): a moment's grace, at the start only, where the tab is
     // wanted (Agent Screens' words aren't the tab's).
     let mut snapshot = read();
     let deadline = std::time::Instant::now() + Duration::from_millis(2500);
-    while event == "SessionStart" && snapshot.as_ref().is_some_and(|s| (s.groups || s.titles) && tab_of(s, &ancestors, cwd.as_deref(), agent).is_none()) && std::time::Instant::now() < deadline {
+    while event == "SessionStart" && snapshot.as_ref().is_some_and(|s| (s.groups || s.titles) && tab_of(s, &caller, cwd.as_deref()).is_none()) && std::time::Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(250));
         snapshot = read();
     }
@@ -482,7 +491,7 @@ pub fn run() -> std::process::ExitCode {
     if s.groups && event == "SessionStart" && olo_system::env::in_memory(Path::new("/tmp")) {
         said.push(SCRATCH.to_owned());
     }
-    let Some(tab) = tab_of(&s, &ancestors, cwd.as_deref(), agent) else {
+    let Some(tab) = tab_of(&s, &caller, cwd.as_deref()) else {
         if !said.is_empty() {
             println!("{}", said.join("\n\n"));
         }
@@ -519,6 +528,10 @@ mod tests {
         TabInfo { shell: Some(shell), group: group.map(String::from), cwd: Some(cwd.into()), agent: agent.map(String::from), display: None }
     }
 
+    fn under(lineage: &[i32]) -> Asker {
+        Asker { lineage: lineage.to_vec(), ..Default::default() }
+    }
+
     fn place(p: &Path) -> Place {
         Place { path: p.to_path_buf(), describe: format!("{} (repository {})", p.display(), p.file_name().unwrap().to_string_lossy()) }
     }
@@ -550,34 +563,34 @@ mod tests {
             ..Default::default()
         };
         // Under shell 11's tab: its group, each place once, its own marked.
-        let t = tab_of(&s, &[999, 11, 1], None, None).unwrap();
+        let t = tab_of(&s, &under(&[999, 11, 1]), None).unwrap();
         let text = block(&s, t, &place).unwrap();
         assert!(text.contains("tab group named \"payments\""), "{text}");
         assert_eq!(text.lines().filter(|l| l.starts_with("- ")).count(), 2, "{text}");
         assert!(text.contains("- /src/web (repository web) ← this session's") && text.contains("- /src/api (repository api)\n"), "{text}");
-        // Codex in its daemon: by folder, the tab running an agent first.
-        let t = tab_of(&s, &[], Some(Path::new("/src/api")), None).unwrap();
+        // A caller outside its tab prefers the tab running an agent.
+        let t = tab_of(&s, &Asker::default(), Some(Path::new("/src/api"))).unwrap();
         assert_eq!(t.shell, Some(10));
         // In no group, or a group in one place: nothing.
-        assert_eq!(block(&s, tab_of(&s, &[13], None, None).unwrap(), &place), None);
-        assert_eq!(block(&s, tab_of(&s, &[14], None, None).unwrap(), &place), None);
-        assert!(tab_of(&s, &[], Some(Path::new("/elsewhere")), None).is_none());
+        assert_eq!(block(&s, tab_of(&s, &under(&[13]), None).unwrap(), &place), None);
+        assert_eq!(block(&s, tab_of(&s, &under(&[14]), None).unwrap(), &place), None);
+        assert!(tab_of(&s, &Asker::default(), Some(Path::new("/elsewhere"))).is_none());
     }
 
     #[test]
     fn an_agent_outside_its_tab_finds_its_own_agents_tab() {
-        // Claude Code and Codex in tabs in one folder: Codex's server (in
-        // its daemon, by folder) takes Codex's, whichever is first.
+        // An individual caller prefers the tab running its own agent.
         let s = Snapshot {
             tabs: vec![tab(20, None, "/src/olo", None), tab(21, None, "/src/olo", Some("Claude Code")), tab(22, None, "/src/olo", Some("Codex")), tab(23, None, "/src", Some("Codex"))],
             ..Default::default()
         };
-        let at = |agent| tab_of(&s, &[], Some(Path::new("/src/olo")), agent).and_then(|t| t.shell);
+        let at = |agent| tab_of(&s, &Asker { agent, ..Default::default() }, Some(Path::new("/src/olo"))).and_then(|t| t.shell);
         assert_eq!(at(Some("Codex")), Some(22));
         assert_eq!(at(Some("Claude Code")), Some(21));
         assert_eq!(at(None), Some(21));
         // Under a folder of the tab's: the nearby Codex tab.
-        assert_eq!(tab_of(&s, &[], Some(Path::new("/src/olo/crates")), Some("Codex")).and_then(|t| t.shell), Some(22));
+        let caller = Asker { agent: Some("Codex"), ..Default::default() };
+        assert_eq!(tab_of(&s, &caller, Some(Path::new("/src/olo/crates"))).and_then(|t| t.shell), Some(22));
     }
 
     /// What asks through a server all an agent's sessions share isn't,
@@ -597,10 +610,31 @@ mod tests {
         // So two Codex tabs in two folders, the server born in the first:
         // by what is left of the family nothing; by the folder given, its own.
         let s = Snapshot { tabs: vec![tab(20, Some("api"), "/src/api", Some("Codex")), tab(50, Some("jato"), "/src/jato", Some("Codex"))], ..Default::default() };
-        let lineage = before_shared(&family[1..], &|p| p == 30);
-        assert_eq!(tab_of(&s, &family[1..], Some(Path::new("/src/jato")), Some("Codex")).and_then(|t| t.shell), Some(20), "as it was: the first window's tab, whatever the folder");
-        assert_eq!(tab_of(&s, &lineage, Some(Path::new("/src/jato")), Some("Codex")).and_then(|t| t.shell), Some(50));
-        assert!(tab_of(&s, &lineage, None, Some("Codex")).is_none(), "and with no folder given, none: asked for, not guessed");
+        let server = Asker { lineage: before_shared(&family[1..], &|p| p == 30), agent: Some("Codex"), shared: true, own: None };
+        let cwd = Some(Path::new("/src/jato"));
+        let asking = |s: &Snapshot| tab_of(s, &server, cwd).and_then(|t| t.shell);
+        assert_eq!(tab_of(&s, &under(&family[1..]), cwd).and_then(|t| t.shell), Some(20), "as it was: the first window's tab, whatever the folder");
+        assert_eq!(asking(&s), Some(50));
+        assert!(tab_of(&s, &server, None).is_none(), "and with no folder given, none: asked for, not guessed");
+
+        let mut same_folder = s;
+        same_folder.tabs.push(tab(60, Some("other"), "/src/jato", Some("Codex")));
+        assert_eq!(asking(&same_folder), None, "a folder shared by two sessions cannot identify a tab");
+        assert_eq!(tab_of(&same_folder, &under(&[61, 60]), cwd).and_then(|t| t.shell), Some(60));
+
+        // The new shell can reach Terminal's snapshot before the watcher
+        // names the agent running in it. Don't tell it the other group.
+        same_folder.tabs[2].agent = None;
+        assert_eq!(asking(&same_folder), None, "the new tab hasn't reported its agent");
+        same_folder.tabs.swap(1, 2);
+        assert_eq!(asking(&same_folder), None);
+        assert_eq!(tab_of(&same_folder, &under(&[61, 60]), cwd).and_then(|t| t.shell), Some(60));
+        same_folder.tabs[1].agent = Some("Claude Code".into());
+        assert_eq!(asking(&same_folder), Some(50));
+        same_folder.tabs.pop();
+        assert_eq!(asking(&same_folder), None, "the only tab here runs Claude Code");
+        same_folder.tabs[1].agent = None;
+        assert_eq!(asking(&same_folder), Some(60), "a single shell in this folder");
     }
 
     #[test]

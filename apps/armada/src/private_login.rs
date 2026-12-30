@@ -1,17 +1,21 @@
-//! The sign-in window has its own terminal and no saved state. Disposing
-//! it drops the connection and the only copy of the reconnect key here.
+//! The sign-in window has its own terminal and no saved state. Closing
+//! it cancels the sign-in before the app gives up the reconnect key.
 use crate::{terminal_view::TerminalView, transport::ArmadaConn};
-use olo_armada_proto::{CliKind, account_login::{Kind, MAX_BYTES}};
-use olo_kit::{
-    Child, Cx, Element, InteractiveElement as _, IntoElement as _, ParentElement as _, Styled as _, View, WindowOptions,
-    div, metrics as m, open_window, px, widgets::{Button, StringView, button_row},
+use olo_armada_proto::{
+    CliKind,
+    account_login::{self as wire, Kind, MAX_BYTES},
 };
+use olo_kit::{
+    Child, Cx, Element, InteractiveElement as _, IntoElement as _, ParentElement as _, Styled as _, View, WindowOptions, div, metrics as m, open_window, px,
+    widgets::{Button, StringView, button_row},
+};
+use olo_rex_term::settings::TermLook;
 use std::{
     io,
     net::Shutdown,
     os::unix::net::UnixStream,
     rc::Rc,
-    sync::{Arc, Mutex, mpsc::{self, SyncSender}},
+    sync::{Arc, Mutex, Weak, mpsc},
     thread,
 };
 use zeroize::Zeroizing;
@@ -19,18 +23,63 @@ use zeroize::Zeroizing;
 type Bytes = Zeroizing<Vec<u8>>;
 type Dial = Arc<dyn Fn() -> io::Result<UnixStream> + Send + Sync>;
 
+fn terminal_size(cols: u16, rows: u16) -> Bytes {
+    Zeroizing::new([cols.to_be_bytes(), rows.to_be_bytes()].concat())
+}
+
 // What goes to the daemon: a queue, and the word that ends the sign-in,
 // which the writer sends ahead of anything still queued.
 struct Sender {
-    queue: SyncSender<(Kind, Bytes)>,
+    queue: wire::WriteQueue,
     last: Arc<Mutex<Option<Kind>>>,
+}
+
+impl Sender {
+    fn discard(&self, kind: Kind) {
+        let mut last = self.last.lock().unwrap();
+        if last.is_some() {
+            return;
+        }
+        *last = Some(kind);
+        // Wake an idle writer. A busy one sees the request before its next write.
+        self.queue.push(kind, Zeroizing::new(Vec::new()));
+    }
+}
+
+// The window owns the connection. A lost connection drops the sender
+// and leaves the window free to reconnect with its key.
+struct Writing {
+    sender: Weak<Sender>,
+    ended: mpsc::Receiver<()>,
+}
+
+static WRITERS: Mutex<Vec<Writing>> = Mutex::new(Vec::new());
+
+/// On the way out, or just before exec, cancel every connected sign-in.
+/// All writers share one deadline, even if a host stops reading.
+pub(super) fn finish() {
+    finish_within(std::time::Duration::from_secs(1));
+}
+
+fn finish_within(limit: std::time::Duration) -> bool {
+    let writers = std::mem::take(&mut *WRITERS.lock().unwrap());
+    let deadline = std::time::Instant::now() + limit;
+    for writer in &writers {
+        if let Some(sender) = writer.sender.upgrade() {
+            sender.discard(Kind::Cancel);
+        }
+    }
+    writers.into_iter().all(|w| {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        !matches!(w.ended.recv_timeout(left), Err(mpsc::RecvTimeoutError::Timeout))
+    })
 }
 
 struct Dialog {
     program: CliKind,
     dial: Dial,
     terminal: Child<TerminalView>,
-    sender: Option<Sender>,
+    sender: Option<Arc<Sender>>,
     phase: Kind,
     key: Option<Bytes>,
     epoch: u64,
@@ -38,6 +87,7 @@ struct Dialog {
     // The program ended without an account, and the terminal keeps what
     // it printed.
     refused: bool,
+    reason: Option<wire::Failure>,
 }
 
 #[derive(Clone)]
@@ -59,27 +109,58 @@ fn options(program: CliKind) -> WindowOptions {
     WindowOptions { fixed: true, ..WindowOptions::new(title(program), 660., 120.).dialog().child().fits_content() }
 }
 
+pub(super) struct LoginWindow {
+    host: crate::config::HostEntry,
+    user: olo_armada_proto::UserIdentity,
+    program: CliKind,
+    window: olo_kit::WindowHandle<Dialog>,
+}
+
 // The reconnect key stays here. Providers supplies the current presence
 // ticket for the same host and operator on every dial.
-pub(super) fn open(program: CliKind, connection: impl Fn() -> Option<(Arc<ArmadaConn>, String)> + Send + Sync + 'static) {
+pub(super) fn open(
+    windows: &mut Vec<LoginWindow>,
+    program: CliKind,
+    look: TermLook,
+    host: crate::config::HostEntry,
+    user: olo_armada_proto::UserIdentity,
+    connection: impl Fn(&crate::config::HostEntry, &olo_armada_proto::UserIdentity) -> Option<(Arc<ArmadaConn>, String, Option<u8>)> + Send + Sync + 'static,
+) {
+    windows.retain(|w| w.window.is_open());
+    let existing = windows.iter().find(|w| w.program == program && w.host == host && w.user == user);
+    if olo_kit::raise(existing.map(|w| &w.window)) {
+        return;
+    }
+    let (original, owner) = (host.clone(), user.clone());
     let dial = Arc::new(move || {
-        let (conn, ticket) = connection().ok_or(io::ErrorKind::NotConnected)?;
-        conn.open_login(ticket, program).map_err(|_| io::ErrorKind::NotConnected.into())
+        let (conn, ticket, version) = connection(&original, &owner).ok_or(io::ErrorKind::NotConnected)?;
+        conn.open_login(ticket, program, version).map_err(|_| io::ErrorKind::NotConnected.into())
     });
-    open_window(options(program), move |cx| Dialog::new(program, dial, cx));
+    let window = open_window(options(program), move |cx| {
+        let dialog = Dialog::new(program, dial, cx);
+        dialog.terminal.update(cx, |view, cx| view.set_look(look, cx));
+        dialog
+    });
+    windows.push(LoginWindow { host, user, program, window });
+}
+
+impl Drop for Dialog {
+    fn drop(&mut self) {
+        self.discard(Kind::Cancel);
+    }
 }
 
 impl Dialog {
     fn new(program: CliKind, dial: Dial, cx: &mut Cx<Self>) -> Self {
         let (typed, resized) = (cx.view_ref(), cx.view_ref());
-        let terminal = cx.new_view(move |_| TerminalView::new(
-            Some(Rc::new(move |bytes, _, wcx| typed.send(wcx, Msg::Send(Kind::Input, Zeroizing::new(bytes))))),
-            Some(Rc::new(move |cols, rows, wcx| {
-                let bytes = [cols.to_be_bytes(), rows.to_be_bytes()].concat();
-                resized.send(wcx, Msg::Send(Kind::Size, Zeroizing::new(bytes)));
-            })),
-        ).without_debug_dump());
-        let mut dlg = Self { program, dial, terminal, sender: None, phase: Kind::Start, key: None, epoch: 0, disconnected: false, refused: false };
+        let terminal = cx.new_view(move |_| {
+            TerminalView::new(
+                Some(Rc::new(move |bytes, _, wcx| typed.send(wcx, Msg::Send(Kind::Input, Zeroizing::new(bytes))))),
+                Some(Rc::new(move |cols, rows, wcx| resized.send(wcx, Msg::Send(Kind::Size, terminal_size(cols, rows))))),
+            )
+            .without_debug_dump()
+        });
+        let mut dlg = Self { program, dial, terminal, sender: None, phase: Kind::Start, key: None, epoch: 0, disconnected: false, refused: false, reason: None };
         dlg.connect(cx);
         dlg
     }
@@ -89,21 +170,33 @@ impl Dialog {
         self.phase = Kind::Start;
         self.disconnected = false;
         self.refused = false;
+        self.reason = None;
         let (epoch, dial, key, inbox) = (self.epoch, self.dial.clone(), self.key.clone(), cx.messenger());
-        let (tx, rx) = mpsc::sync_channel::<(Kind, Bytes)>(16);
+        let (tx, rx) = wire::write_queue();
         let last = Arc::new(Mutex::new(None));
-        self.sender = Some(Sender { queue: tx, last: last.clone() });
+        let sender = Arc::new(Sender { queue: tx, last: last.clone() });
+        let (done, ended) = mpsc::channel();
+        {
+            let mut writers = WRITERS.lock().unwrap();
+            writers.retain(|w| matches!(w.ended.try_recv(), Err(mpsc::TryRecvError::Empty)));
+            writers.push(Writing { sender: Arc::downgrade(&sender), ended });
+        }
+        self.sender = Some(sender);
         thread::spawn(move || {
             let _ = (|| -> io::Result<()> {
                 let mut stream = dial()?;
                 if let Some(key) = key {
                     Kind::Attach.send(&mut stream, &key)?;
+                } else if last.lock().unwrap().is_some() {
+                    return Ok(());
                 } else {
                     Kind::Start.send(&mut stream, &[])?;
                 }
                 let mut writer = stream.try_clone()?;
                 thread::spawn(move || {
-                    while let Ok((kind, bytes)) = rx.recv() {
+                    // Dropping this wakes finish, including on a failed dial or write.
+                    let _done = done;
+                    for (kind, bytes) in rx {
                         // (The last word goes in place of what is still queued.)
                         let word = *last.lock().unwrap();
                         let sent = match word {
@@ -138,11 +231,9 @@ impl Dialog {
     // has nothing to tell. The daemon ends the sign-in's terminal at its
     // deadline, and a save the pool has a receipt for stays for a retry.)
     fn discard(&mut self, kind: Kind) {
-        let Some(sender) = self.sender.take() else { return };
-        *sender.last.lock().unwrap() = Some(kind);
-        // (This wakes a writer waiting on an empty queue. With the queue
-        // full the writer is busy, and finds the word before its next.)
-        let _ = sender.queue.try_send((kind, Zeroizing::new(Vec::new())));
+        if let Some(sender) = self.sender.take() {
+            sender.discard(kind);
+        }
     }
 
     // Whether the dialog shows the terminal, not a card.
@@ -178,13 +269,11 @@ impl Dialog {
     }
 
     fn queue(&mut self, kind: Kind, data: Bytes, cx: &mut Cx<Self>) {
-        let Some(Sender { queue: tx, .. }) = &self.sender else { return };
-        let sent = if kind == Kind::Input {
-            data.chunks(MAX_BYTES).all(|chunk| tx.try_send((kind, Zeroizing::new(chunk.to_vec()))).is_ok())
-        } else {
-            tx.try_send((kind, data)).is_ok()
-        };
-        if !sent { self.disconnect(cx); }
+        let Some(Sender { queue: tx, .. }) = self.sender.as_deref() else { return };
+        let sent = if kind == Kind::Input { data.chunks(MAX_BYTES).all(|chunk| tx.push(kind, Zeroizing::new(chunk.to_vec()))) } else { tx.push(kind, data) };
+        if !sent {
+            self.disconnect(cx);
+        }
     }
 }
 
@@ -217,11 +306,21 @@ impl View for Dialog {
 
     fn message(&mut self, message: Msg, cx: &mut Cx<Self>) {
         use Kind::*;
+        let page = |d: &Dialog| (!d.shows_terminal()).then_some((d.phase, d.disconnected));
+        let before = page(self);
         match message {
             Msg::Incoming(epoch, kind, bytes) if epoch == self.epoch => match kind {
                 Key => {
                     self.key = Some(bytes);
-                    self.terminal.update(cx, |term, cx| term.load_content(&[], cx));
+                    // The blank terminal keeps its size to itself. If the window
+                    // already drew, the first resize happened before the key arrived.
+                    let grid = self.terminal.update(cx, |term, cx| {
+                        term.load_content(&[], cx);
+                        term.grid()
+                    });
+                    if let Some((cols, rows)) = grid {
+                        self.queue(Size, terminal_size(cols, rows), cx);
+                    }
                     self.terminal.focus(cx);
                 }
                 Output => self.terminal.update(cx, |term, cx| term.write_vt(&bytes, cx)),
@@ -237,6 +336,7 @@ impl View for Dialog {
                 // a terminal with nothing to read.)
                 NoAccount if self.phase == Start && self.key.is_some() && self.terminal.read(cx).holds_text() => {
                     self.phase = NoAccount;
+                    self.reason = wire::Failure::read(&bytes);
                     self.refused = true;
                     self.key = None;
                     self.sender = None;
@@ -246,6 +346,7 @@ impl View for Dialog {
                 }
                 Standby | SaveFailed | NoAccount | AlreadyActive | InUse | Added => {
                     self.phase = kind;
+                    self.reason = wire::Failure::read(&bytes);
                     self.terminal.update(cx, |term, cx| term.empty(cx));
                     if !matches!(kind, Standby | SaveFailed) {
                         self.key = None;
@@ -267,6 +368,9 @@ impl View for Dialog {
             Msg::Dismiss => cx.close_window(),
             _ => return,
         }
+        if page(self) != before {
+            olo_kit::reset_frame_scroll(cx);
+        }
         cx.invalidate();
     }
 
@@ -280,7 +384,7 @@ impl View for Dialog {
         let escape = match self.phase {
             _ if self.refused || self.disconnected => Some(Msg::Dismiss),
             Start | Exited | SaveFailed => Some(Msg::Discard(Cancel)),
-            NoAccount => Some(Msg::Dismiss),
+            NoAccount | AlreadyActive | InUse | Added => Some(Msg::Dismiss),
             // (The standby question's buttons take Esc themselves.)
             _ => None,
         };
@@ -294,40 +398,45 @@ impl View for Dialog {
                 }
             });
         }
-        let again = |dismiss, retry| button_row().child(cancel(dismiss))
-            .child(Button::new("Try Again").default(true).on_click(cx.msg(retry)));
+        let again = |dismiss, retry| button_row().child(cancel(dismiss)).child(Button::new("Try Again").default(true).on_click(cx.msg(retry)));
+        let no_account = match self.reason {
+            Some(wire::Failure::TimedOut) => "Sign-in timed out after 10 minutes.",
+            Some(wire::Failure::Stopped) => "The scheduler stopped sign-in.",
+            Some(wire::Failure::CouldNotStart) => "The sign-in program couldn’t start.",
+            None => "No account added",
+        };
         if self.shows_terminal() {
             let (heading, buttons) = match self.phase {
-                _ if self.refused => ("No account added", again(Msg::Dismiss, Msg::Again)),
-                Exited => ("Sign-in ended", button_row().child(cancel(Msg::Discard(Cancel)))
-                    .child(Button::new("Save Account").default(true).on_click(cx.msg(send(Close))))),
+                _ if self.refused => (no_account, again(Msg::Dismiss, Msg::Again)),
+                Exited => ("Sign-in ended", button_row().child(cancel(Msg::Discard(Cancel))).child(Button::new("Save Account").default(true).on_click(cx.msg(send(Close))))),
                 _ => ("Signing in", button_row().child(cancel(Msg::Discard(Cancel)))),
             };
-            col = col.child(StringView::new(heading).bold(true))
-                .child(div().h(px(256.)).w_full().child(self.terminal.element()))
-                .child(buttons);
+            col = col.child(StringView::new(heading).bold(true).wrap(true)).child(div().h(px(256.)).w_full().child(self.terminal.element())).child(buttons);
         } else {
             let close = || button_row().child(Button::new("Close").default(true).on_click(cx.msg(Msg::Dismiss)));
             let (title, detail, buttons) = if self.disconnected {
-                ("The sign-in terminal disconnected.", "Reconnect before the sign-in expires to continue.",
-                    button_row().child(cancel(Msg::Dismiss)).child(Button::new("Reconnect").default(true).on_click(cx.msg(Msg::Again))))
+                (
+                    "The sign-in terminal disconnected.",
+                    "Reconnect before the sign-in expires to continue.",
+                    button_row().child(cancel(Msg::Dismiss)).child(Button::new("Reconnect").default(true).on_click(cx.msg(Msg::Again))),
+                )
             } else {
                 match self.phase {
                     SaveFailed => ("Account Pool couldn’t save this sign-in.", "Cancel discards the unsaved sign-in.", again(Msg::Discard(Cancel), send(Retry))),
-                    Standby => ("Replace the sign-in for this standby account?", "Account Pool will discard the old sign-in. The account will stay on standby.",
-                        crate::keep_or_go(cx, Button::new("Replace").on_click(cx.msg(send(Confirm))), "Cancel", Msg::Discard(Decline))),
+                    Standby => (
+                        "Replace the sign-in for this standby account?",
+                        "Account Pool will discard the old sign-in. The account will stay on standby.",
+                        crate::keep_or_go(cx, Button::new("Replace").on_click(cx.msg(send(Confirm))), "Cancel", Msg::Discard(Decline)),
+                    ),
                     AlreadyActive => ("This account is already active.", "Account Pool kept the existing sign-in.", close()),
                     InUse => ("A running program is using this account.", "The program keeps its account and continues working.", close()),
                     Added => ("Account added", "Running programs keep their current accounts.", close()),
-                    NoAccount => ("No account added", "Try Again opens a new sign-in terminal.", again(Msg::Dismiss, Msg::Again)),
+                    NoAccount => (no_account, "Try Again opens a new sign-in terminal.", again(Msg::Dismiss, Msg::Again)),
                     _ => unreachable!(),
                 }
             };
-            let (icon, accent) = if !self.disconnected && matches!(self.phase, AlreadyActive | Added) {
-                ("info", crate::theme::palette().keyboard_navigation)
-            } else {
-                ("warning", olo_kit::widgets::WARNING_AMBER)
-            };
+            let (icon, accent) =
+                if !self.disconnected && matches!(self.phase, AlreadyActive | Added) { ("info", crate::theme::palette().keyboard_navigation) } else { ("warning", olo_kit::widgets::WARNING_AMBER) };
             let body = vec![StringView::new(detail).wrap(true).into_element()];
             col = col.child(crate::beos_alert_card("private-login-outcome", icon, accent, title, body, buttons));
         }
@@ -341,18 +450,24 @@ fn private_bytes_never_go_with_a_window_on_move_or_reload() {
     const HANG_GUARD: Duration = Duration::from_secs(75);
     // TerminalView reads the dump setting once per process.
     #[cfg(debug_assertions)]
-    if std::env::var_os("ARMADA_TEST_LOGIN_DUMP").is_none() {
+    const TEST: &str = "private_login::private_bytes_never_go_with_a_window_on_move_or_reload";
+    #[cfg(debug_assertions)]
+    let invocation = crate::test_invocation::Invocation { marker: "ARMADA_TEST_LOGIN_DUMP", test: TEST, args: &["--exact", TEST] };
+    #[cfg(debug_assertions)]
+    if !invocation.is_child() {
         use tokio::io::AsyncReadExt as _;
-        const TEST: &str = "private_login::private_bytes_never_go_with_a_window_on_move_or_reload";
         let home = crate::test_dir::TestDir::new("login");
         let dump = home.join("screen.json");
         let mut command = tokio::process::Command::new(std::env::current_exe().unwrap());
-        command.args(["--exact", TEST])
-            .env_clear().current_dir(&*home)
-            .env("HOME", &*home).env("TMPDIR", &*home)
-            .env("CODEX_HOME", home.join("codex")).env("CLAUDE_CONFIG_DIR", home.join("claude"))
+        invocation.prepare(command.as_std_mut().env_clear());
+        command
+            .current_dir(&*home)
+            .env("HOME", &*home)
+            .env("TMPDIR", &*home)
+            .env("CODEX_HOME", home.join("codex"))
+            .env("CLAUDE_CONFIG_DIR", home.join("claude"))
             .env("XDG_RUNTIME_DIR", &*home)
-            .env("ARMADA_TEST_LOGIN_DUMP", "1").env("OLO_ARMADA_TERM_DUMP", &dump)
+            .env("OLO_ARMADA_TERM_DUMP", &dump)
             .stdout(std::process::Stdio::piped());
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         runtime.block_on(async {
@@ -495,6 +610,18 @@ fn a_sign_in_the_daemon_refuses_keeps_what_the_program_printed_and_tries_again()
     assert_eq!(Kind::read(&mut again).unwrap().0, Kind::Start);
     let buttons = crate::projects::test_host::dialog_buttons(&win, csd);
     assert_eq!(buttons, [tr("Cancel")]);
+    // Try Again uses a new terminal on the host even if the window never resized.
+    let (tx, rx) = mpsc::channel();
+    win.update(move |dlg, cx| {
+        let grid = dlg.terminal.read(cx).grid();
+        dlg.message(Msg::Incoming(dlg.epoch, Kind::Key, Zeroizing::new(vec![8; 32])), cx);
+        dlg.message(Msg::Send(Kind::Input, Zeroizing::new(b"x".to_vec())), cx);
+        tx.send(grid).unwrap();
+    });
+    let (cols, rows) = rx.recv_timeout(HANG_GUARD).unwrap().expect("measured sign-in terminal");
+    let (kind, size) = Kind::read(&mut again).unwrap();
+    assert_eq!(kind, Kind::Size);
+    assert_eq!(size, terminal_size(cols, rows));
     win.update(|_, cx| cx.close_window());
 }
 
@@ -536,7 +663,9 @@ fn cancel_discards_the_sign_in_and_closes_in_one_press() {
         rx.recv_timeout(HANG_GUARD).unwrap();
         let cancel = olo_kit::lint::nodes(&win).into_iter().find(|n| n.role == "Button" && n.name.as_deref() == Some(tr("Cancel"))).expect("a Cancel button");
         let at = olo_kit::point(olo_kit::px(cancel.x + cancel.width / 2.), olo_kit::px(cancel.y + cancel.height / 2.));
-        win.update(move |_, cx| cx.headless_click(at));
+        win.update(move |_, cx| {
+            cx.headless_click(at);
+        });
         loop {
             let (kind, _) = Kind::read(&mut server).unwrap();
             if kind == Kind::Size { continue }
@@ -550,11 +679,10 @@ fn cancel_discards_the_sign_in_and_closes_in_one_press() {
     }
 }
 
-#[test]
-fn cancel_reaches_the_daemon_ahead_of_a_full_queue() {
+#[cfg(test)]
+fn blocked_login_writer() -> (olo_kit::WindowHandle<Dialog>, UnixStream, usize) {
     use std::{io::Read, os::fd::AsRawFd, time::Duration};
     const HANG_GUARD: Duration = Duration::from_secs(75);
-    let _lint = olo_kit::lint::Lint::new();
     let (app, mut server) = UnixStream::pair().unwrap();
     server.set_read_timeout(Some(HANG_GUARD)).unwrap();
     // (The app's end holds little unread, so its writer waits inside a
@@ -587,15 +715,51 @@ fn cancel_reaches_the_daemon_ahead_of_a_full_queue() {
         assert_eq!(head[0], Kind::Input as u8);
         break len;
     };
+    (win, server, long)
+}
+
+#[test]
+fn keys_typed_while_a_sign_in_paste_is_sending_arrive_in_order() {
+    use std::io::Read as _;
+    let _lint = olo_kit::lint::Lint::new();
+    let (win, mut server, long) = blocked_login_writer();
+    const KEYS: &[u8] = b"abcdefghijklmnopqrstuvwxyz\r";
+    win.update(|dlg, cx| {
+        for &key in KEYS {
+            dlg.message(Msg::Send(Kind::Input, Zeroizing::new(vec![key])), cx);
+        }
+    });
+    olo_kit::lint::settle(&win);
+    server.read_exact(&mut vec![0; long]).unwrap();
+    let mut heard = Vec::new();
+    while heard.len() < KEYS.len() {
+        let Ok((kind, bytes)) = Kind::read(&mut server) else { break };
+        if kind == Kind::Input {
+            heard.extend_from_slice(&bytes);
+        }
+    }
+    win.close();
+    assert_eq!(heard, KEYS, "typing disconnected the sign-in");
+}
+
+#[test]
+fn cancel_reaches_the_daemon_ahead_of_a_full_queue() {
+    use std::{io::Read, time::Duration};
+    const HANG_GUARD: Duration = Duration::from_secs(75);
+    let _lint = olo_kit::lint::Lint::new();
+    let (win, mut server, long) = blocked_login_writer();
     // Typing fills the queue behind it, then Cancel (what its button sends).
     let (tx, rx) = mpsc::channel();
     win.update(move |dlg, cx| {
         let queue = &dlg.sender.as_ref().expect("connected").queue;
-        while queue.try_send((Kind::Input, Zeroizing::new(b"q".to_vec()))).is_ok() {}
+        while queue.push(Kind::Input, Zeroizing::new(vec![b'q'; MAX_BYTES])) {}
         dlg.message(Msg::Discard(Kind::Cancel), cx);
         tx.send(()).unwrap();
     });
     rx.recv_timeout(HANG_GUARD).unwrap();
+    // The socket still cannot take the rest of the first write. An app
+    // leaving now must be able to stop waiting for it.
+    assert!(!finish_within(Duration::ZERO));
     server.read_exact(&mut vec![0; long]).unwrap();
     let mut after = Vec::new();
     loop {
@@ -736,6 +900,53 @@ mod edit_keys {
         }
     }
 
+    #[test]
+    fn no_account_explains_failure_and_keeps_the_programs_output() {
+        let _lint = olo_kit::lint::Lint::new();
+        for (cause, expected, printed) in [
+            (None, "No account added", false),
+            (Some(1), "Sign-in timed out after 10 minutes.", true),
+            (Some(2), "The scheduler stopped sign-in.", true),
+            (Some(3), "The sign-in program couldn’t start.", false),
+        ] {
+            let (win, _peers) = dialog(CliKind::Claude, 1);
+            from_daemon(&win, Kind::Key, &[7; 32]);
+            if printed {
+                from_daemon(&win, Kind::Output, b"Waiting for a reply\r\n");
+            }
+            from_daemon(&win, Kind::NoAccount, cause.as_slice());
+            let nodes = olo_kit::lint::nodes(&win);
+            let tr = olo_kit::words::tr;
+            assert!(nodes.iter().any(|n| n.name.as_deref() == Some(tr(expected))), "missing message for cause {cause:?}");
+            assert!(nodes.iter().any(|n| n.name.as_deref() == Some(tr("Try Again")) && n.enabled));
+            assert_eq!(nodes.iter().any(|n| n.role == "Terminal"), printed);
+            win.close();
+        }
+    }
+
+    #[test]
+    fn closing_armada_after_a_reconnect_cancels_the_private_sign_in() {
+        let _lint = olo_kit::lint::Lint::new();
+        let (win, mut peers) = dialog(CliKind::Codex, 2);
+        from_daemon(&win, Kind::Key, &[7; 32]);
+        drop(peers.remove(0));
+        olo_kit::lint::until_drawn(&win, "the lost connection", |dlg, _| dlg.disconnected);
+        on(&win, |dlg, cx| dlg.message(Msg::Again, cx));
+        assert_eq!(heard(&mut peers[0]), (Kind::Attach, vec![7; 32]));
+        from_daemon(&win, Kind::Key, &[7; 32]);
+        // Closing the whole app disposes the dialog without its Cancel button.
+        win.close();
+        assert_eq!(heard(&mut peers[0]).0, Kind::Cancel);
+
+        // During an upgrade exec replaces the app with the dialog still open.
+        let (win, mut peers) = dialog(CliKind::Codex, 1);
+        from_daemon(&win, Kind::Key, &[8; 32]);
+        assert!(on(&win, |dlg, cx| dlg.save_state(cx).is_none()));
+        finish();
+        assert_eq!(heard(&mut peers[0]).0, Kind::Cancel);
+        win.close();
+    }
+
     // Lists each Edit menu item by its command, with whether it is on and
     // the chord that presses it under the current key profile.
     fn edit_items(win: &WindowHandle<Dialog>) -> Vec<(String, bool, String)> {
@@ -790,6 +1001,49 @@ mod edit_keys {
         rx.recv_timeout(WAIT) == Err(mpsc::RecvTimeoutError::Disconnected)
     }
 
+    #[test]
+    fn escape_closes_all_the_final_sign_in_cards() {
+        let _lint = olo_kit::lint::Lint::new();
+        let mut stayed = Vec::new();
+        for result in [Kind::Added, Kind::AlreadyActive, Kind::InUse] {
+            let (win, _server) = dialog(CliKind::Claude, 1);
+            from_daemon(&win, Kind::Key, &[7; 32]);
+            from_daemon(&win, Kind::Exited, &[]);
+            from_daemon(&win, result, &[]);
+            key(&win, "escape");
+            if !closed(&win) {
+                stayed.push(result);
+                win.close();
+            }
+        }
+        assert!(stayed.is_empty(), "Escape left these cards open: {stayed:?}");
+    }
+
+    #[test]
+    fn the_sign_in_outcome_starts_at_the_left_edge_after_scrolling_the_terminal() {
+        let _lint = olo_kit::lint::Lint::new();
+        let (app, mut server) = UnixStream::pair().unwrap();
+        server.set_read_timeout(Some(WAIT)).unwrap();
+        let socket = Mutex::new(Some(app));
+        let mut opts = options(CliKind::Claude);
+        // Exceed the headless screen's width as the dialog does on a
+        // narrow display. The Frame supplies the horizontal scroll bar.
+        opts.size.0 = 1600.0;
+        let win = open_window(opts, move |cx| Dialog::new(CliKind::Claude, Arc::new(move || socket.lock().unwrap().take().ok_or(io::ErrorKind::NotConnected.into())), cx));
+        assert_eq!(Kind::read(&mut server).unwrap().0, Kind::Start);
+        from_daemon(&win, Kind::Key, &[7; 32]);
+        from_daemon(&win, Kind::Exited, &[]);
+        olo_kit::lint::settle(&win);
+        let offset = || olo_kit::lint::drawn(&win, |cx| olo_kit::lint::frame_scroll(cx.window_id()).unwrap().0.x);
+        on(&win, |_, cx| cx.headless_wheel(olo_kit::point(px(30.), px(32.)), olo_kit::point(px(320.), px(0.)))).recv_timeout(WAIT).unwrap();
+        assert_ne!(offset(), px(0.), "the terminal never scrolled");
+        from_daemon(&win, Kind::NoAccount, &[]);
+        olo_kit::lint::settle(&win);
+        let card = offset();
+        win.close();
+        assert_eq!(card, px(0.), "the outcome inherited the terminal's scroll position");
+    }
+
     fn items(on: [bool; 3]) -> Vec<(String, bool)> {
         EDIT.into_iter().zip(on).map(|(c, on)| (c.to_owned(), on)).collect()
     }
@@ -841,7 +1095,7 @@ mod edit_keys {
         // daemon nothing. Esc now belongs to the dialog, so Cancel is the
         // next message the daemon hears.
         from_daemon(&win, Kind::Exited, &[]);
-        reply(Some(olo_kit::ClipboardItem::new_string("fictional-late".into())));
+        reply(crate::transfers::Clipboard::Text("fictional-late".into()));
         on(&win, |_, _| ());
         assert_eq!(enabled(&win), items([true, false, true]));
         assert!(!agent_runs(&win, "terminal.paste"), "an agent's Paste in an ended sign-in");

@@ -308,7 +308,7 @@ pub fn host_page(ui: &mut Ui, st: &mut State, far: bool, settings: Vec<Element>)
     // wait for root's look at the host or a change of its settings, and
     // ended with it.)
     use olo_rex_panels::records::Stage;
-    let waited_for = st.detail == Some(6) && matches!(page.tweaks.as_ref().map(|t| &t.stage), Some(Stage::Looking | Stage::Working { .. }));
+    let waited_for = st.detail == Some(6) && matches!(page.visible_tweaks().map(|t| &t.stage), Some(Stage::Looking | Stage::Working { .. }));
     match (waited_for, st.live.tick) {
         (true, None) => {
             st.live.phase = 0.0;
@@ -409,9 +409,12 @@ pub fn host_page(ui: &mut Ui, st: &mut State, far: bool, settings: Vec<Element>)
     } else {
         None
     };
+    // Capture the displayed question here. The live page may already
+    // have changed by the time the click reaches Rex.
+    let answer = page.tweak_answer();
     let (body, footer) =
-        host_panel::render_host_panel(ui.cx, &mut st.live.choices, &page.stands, &page.shown, page.managed, screens, page.tweaks.as_ref(), backups, st.live.phase, lead, move |what, cx| {
-            asked(what, cx)
+        host_panel::render_host_panel(ui.cx, &mut st.live.choices, &page.stands, &page.shown, page.managed, screens, page.visible_tweaks(), backups, st.live.phase, lead, move |what, cx| {
+            asked(if matches!(what, HostDo::Tweak(olo_rex_panels::server_panel::ServerDo::Go)) { &answer } else { what }, cx)
         });
     st.live.footer = Some(footer);
     body
@@ -783,6 +786,7 @@ fn forward(ui: &mut Ui, st: &mut State, from: &[(String, String)]) {
     let enabled = ui.enabled();
     ui.bbox("Forward a Port", |ui| {
         ui.enabled_if(can, |ui| {
+            field.update(ui.cx, |f, cx| f.set_enabled(enabled && can, cx));
             let port = TextControl::new(ui.cx, field).label("Port:").divider(divider).width(divider + 96.0);
             let menu = MenuField::new("rex-forward-from", names, chosen).label("From:").divider(divider).enabled(enabled && can).on_change(on_from);
             ui.add(menu);

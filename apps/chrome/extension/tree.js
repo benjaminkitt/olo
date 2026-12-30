@@ -6,7 +6,9 @@
 // element), which its frame reports, so background.js can put the
 // frame's nodes inside the iframe's. Passwords' values are never read.
 
-(async () => {
+// Chrome serializes this function for a focus-only request. Keep its
+// helpers inside it so that both kinds of read use the same page rules.
+async function readOloPage(focusOnly) {
   const MAX = 4000;
   const TEXT_MAX = 300;
   // A paragraph is read whole (an agent quotes from it): what a page
@@ -16,6 +18,9 @@
   const TOLD_WAIT = 150;
   const nodes = [];
   let next = 1;
+  let incomplete = false;
+
+  if (focusOnly && window !== window.top && !document.hasFocus()) return null;
 
   // Which iframe this frame is (content.js listens too, so it's usually
   // known already).
@@ -28,7 +33,10 @@
         }
       };
       addEventListener("message", told);
-      setTimeout(done, TOLD_WAIT);
+      setTimeout(() => {
+        removeEventListener("message", told);
+        done();
+      }, TOLD_WAIT);
     });
   }
 
@@ -81,22 +89,23 @@
   const LANDMARKS = new Set(["Dialog", "AlertDialog", "Navigation", "Main", "Banner", "Search", "Form", "Menu", "MenuBar", "TabList", "List", "ListBox", "Table", "Grid", "Tree", "Row"]);
 
   const clip = (s) => {
-    s = (s || "").replace(/\s+/g, " ").trim();
+    if (typeof s !== "string") return "";
+    s = s.replace(/\s+/g, " ").trim();
     return s.length > TEXT_MAX ? s.slice(0, TEXT_MAX - 1) + "…" : s;
   };
 
   function roleOf(e) {
+    if (e.localName === "input" && e.type === "password") return "PasswordInput";
+    if (e.localName === "input" && e.type === "hidden") return null;
+    // The frame is a container even if its author called it a textbox.
+    if (e.localName === "iframe" || e.localName === "frame") return "Iframe";
     const aria = (e.getAttribute("role") || "").split(/\s+/)[0];
-    if (ARIA_ROLES[aria]) return ARIA_ROLES[aria];
+    if (Object.hasOwn(ARIA_ROLES, aria)) return ARIA_ROLES[aria];
     const tag = e.localName;
     switch (tag) {
       case "a": return e.hasAttribute("href") ? "Link" : null;
       case "button": case "summary": return "Button";
-      case "input": {
-        const t = (e.type || "text").toLowerCase();
-        if (t === "hidden") return null;
-        return INPUT_ROLES[t] || (t === "password" ? "PasswordInput" : "TextInput");
-      }
+      case "input": return INPUT_ROLES[e.type] || "TextInput";
       case "textarea": return "MultilineTextInput";
       case "select": return e.multiple ? "ListBox" : "ComboBox";
       case "option": return "ListBoxOption";
@@ -115,7 +124,6 @@
       case "label": return "Label";
       case "progress": return "ProgressIndicator";
       case "video": case "audio": return "Video";
-      case "iframe": case "frame": return "Iframe";
     }
     if (e.isContentEditable && (!e.parentElement || !e.parentElement.isContentEditable)) return "MultilineTextInput";
     return null;
@@ -149,6 +157,15 @@
 
   function valueOf(e, role) {
     if (role === "PasswordInput") return e.value ? "••••••••" : "";
+    if (role === "Link" && e.localName === "a") {
+      const href = e.getAttribute("href");
+      if (!href || href.length > 4096) return "";
+      try {
+        const url = new URL(href, e.baseURI);
+        if (["http:", "https:"].includes(url.protocol) && !url.username && !url.password && url.href.length <= 4096) return url.href;
+      } catch {}
+      return "";
+    }
     if (e.localName === "select") return clip(Array.from(e.selectedOptions).map((o) => o.text).join(", "));
     if (e.localName === "input" || e.localName === "textarea") {
       if (["checkbox", "radio", "button", "submit", "reset", "image", "file"].includes(e.type)) return "";
@@ -169,7 +186,10 @@
   // over the page as it scrolls (a sticky header, a fixed banner, a
   // dialog's backdrop).
   function layerOf(h) {
+    const seen = new Set();
     for (let a = h; a && a !== document.documentElement; a = a.parentElement) {
+      if (seen.has(a)) return null;
+      seen.add(a);
       const p = getComputedStyle(a).position;
       if (p === "fixed" || p === "sticky") return a;
     }
@@ -183,8 +203,8 @@
   // holding `e` itself: a control drawn over its own input (a check
   // box's box, a field's floating label) is that control to a person.
   function coveredBy(e, r) {
-    const x = r.left + r.width / 2;
-    const y = r.top + r.height / 2;
+    const x = (Math.max(0, r.left) + Math.min(innerWidth, r.left + r.width)) / 2;
+    const y = (Math.max(0, r.top) + Math.min(innerHeight, r.top + r.height)) / 2;
     if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) return null;
     const root = e.getRootNode();
     const h = (root.elementFromPoint ? root : document).elementFromPoint(x, y);
@@ -266,12 +286,24 @@
   // of already (they aren't said again; a link in it is still a node).
   function walk(e, parent, inNamed, covered) {
     if (nodes.length >= MAX) return;
+    // A control can disappear during inspection, or a form can shadow
+    // DOM methods with named fields. Keep reading its siblings.
+    try {
+      visit(e, parent, inNamed, covered);
+    } catch {
+      incomplete = true;
+    }
+  }
+
+  function visit(e, parent, inNamed, covered) {
+    if (e.localName === "input" && e.type === "hidden") return;
     const r = e.getBoundingClientRect();
     let role = roleOf(e);
     if (!role && !inNamed && shown(e, r) && generic(e)) role = "Clickable";
     // display: contents and the like have no box but do have children.
     const visible = shown(e, r) || getComputedStyle(e).display === "contents";
     if (!visible) return;
+    if (focusOnly && (!role || role === "Label" || !shown(e, r))) return;
     let mine = parent;
     let named = inNamed;
     // A control's label: its words are the control's name already.
@@ -285,7 +317,7 @@
         const over = coveredBy(e, r);
         if (over) extra.covered = over;
       }
-      if (document.activeElement === e) extra.focused = true;
+      if (focusOnly || document.activeElement === e) extra.focused = true;
       if (e.localName === "input" && (e.type === "checkbox" || e.type === "radio")) extra.checked = e.checked;
       else if (e.hasAttribute("aria-checked")) extra.checked = e.getAttribute("aria-checked") === "true";
       if (e.hasAttribute("aria-selected")) extra.selected = e.getAttribute("aria-selected") === "true";
@@ -301,6 +333,7 @@
       }
       const leaf = !LANDMARKS.has(role) && role !== "ListItem" && role !== "Cell" && role !== "ColumnHeader";
       mine = push(e, r, role, nameOf(e, role), parent, extra);
+      if (focusOnly) return;
       // Inside a named control its words are its name already.
       if (leaf) named = true;
       // (And an item's or a cell's name is its words: what runs in
@@ -318,14 +351,37 @@
     if (e.shadowRoot) for (const c of e.shadowRoot.children) walk(c, mine, named, false);
   }
 
-  if (document.body) walk(document.body, 0, false, false);
+  if (focusOnly) {
+    if (document.hasFocus()) {
+      let active = document.activeElement;
+      const seen = new Set();
+      while (active?.shadowRoot?.activeElement) {
+        if (seen.has(active)) return null;
+        seen.add(active);
+        active = active.shadowRoot.activeElement;
+      }
+      if (active && (active !== document.body || active.isContentEditable)) {
+        // The full walk already stops before a hidden ancestor.
+        seen.clear();
+        for (let p = active; p; p = p.parentElement || p.getRootNode().host) {
+          if (seen.has(p) || p.getAttribute("aria-hidden") === "true") return null;
+          seen.add(p);
+        }
+        walk(active, 0, false, false);
+      }
+    }
+  } else if (document.body) walk(document.body, 0, false, false);
   return {
     title: document.title,
     url: location.href,
     width: innerWidth,
     height: innerHeight,
     nodes,
-    truncated: nodes.length >= MAX,
+    truncated: incomplete || nodes.length >= MAX,
     frame: window.__oloFrame || null,
   };
-})();
+}
+
+// A file injection reads the whole page. The extension worker imports
+// the same local script to supply the function above to executeScript.
+if (typeof window !== "undefined") readOloPage(false);

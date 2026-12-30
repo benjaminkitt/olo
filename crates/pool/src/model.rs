@@ -303,7 +303,7 @@ impl Outcome {
             Outcome::Completed => "Completed",
             Outcome::RateLimited => "Rate limited",
             Outcome::Failed => "Failed",
-            Outcome::Cancelled => "Cancelled",
+            Outcome::Cancelled => "Canceled",
         }
     }
 }
@@ -539,6 +539,29 @@ pub struct ClearedScope {
     pub cleared_windows: Vec<String>,
 }
 
+impl ClearedScope {
+    // Claude's representative meter gets the refusal's exact deadline
+    // in header_windows. Another shared meter can run out separately.
+    pub(crate) fn covers_account_hold(&self, a: &Account, credit: &ResetCredit) -> bool {
+        if !self.cleared_shared {
+            return false;
+        }
+        if a.provider != Provider::Claude || credit.clears.is_empty() {
+            return true;
+        }
+        let full = credit.clears.iter().any(|c| c == "five_hour") && (credit.gives_back_weekly || credit.clears.iter().any(|c| c == "seven_day"));
+        full || a.windows.iter().any(|w| w.is_shared() && w.resets_at == a.cooldown_until && credit.clears(a.provider, w))
+    }
+
+    pub(crate) fn covers_model(&self, family: &str) -> bool {
+        self.cleared_models.iter().any(|scope| family_matches(scope, family))
+    }
+
+    pub(crate) fn covers_paid(&self, credit: &ResetCredit, meter: &str) -> bool {
+        self.cleared_shared && (self.cleared_windows.iter().any(|w| w == meter) || credit.clears.is_empty() || (credit.gives_back_weekly && meter == "seven_day"))
+    }
+}
+
 /// Distinct result returned by a keeper pool for a delegated reset request:
 /// never conflates an actual credit redemption with an already-ready account.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -622,6 +645,21 @@ pub struct PendingRemoteClaim {
     pub asked_ms: i64,
 }
 
+/// The limits a pending grant can reset. The next quota report can
+/// omit a used grant before Token Manager gets the answer to its claim.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct PendingGrant {
+    pub request: String,
+    pub id: String,
+    /// A later sign-in may need a profile read to identify the
+    /// organization. Only its own grant list can settle this request.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub org: Option<String>,
+    pub asked_ms: i64,
+    pub clears: Vec<String>,
+    pub gives_back_weekly: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Account {
     /// Random, stable.
@@ -702,6 +740,8 @@ pub struct Account {
     /// a retry after an unclear outcome can't redeem twice.
     #[serde(default)]
     pub redeeming: Option<(String, String)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) pending_grant: Option<PendingGrant>,
     /// The last time a credit was redeemed for it automatically, or tried.
     #[serde(default)]
     pub redeem_tried: Option<i64>,
@@ -747,6 +787,47 @@ pub fn next_login(was: i64) -> i64 {
 }
 
 impl Account {
+    pub(crate) fn start_claim(&mut self, credit: &ResetCredit, request: &str) {
+        if self.pending_grant.as_ref().is_none_or(|g| g.id != credit.id || g.request != request) {
+            self.pending_grant = Some(PendingGrant {
+                request: request.into(),
+                id: credit.id.clone(),
+                org: self.org.clone(),
+                asked_ms: now_ms(),
+                clears: credit.clears.clone(),
+                gives_back_weekly: credit.gives_back_weekly,
+            });
+        }
+        self.redeeming = Some((credit.id.clone(), request.into()));
+    }
+
+    pub(crate) fn claim_org(&self) -> Option<&str> {
+        let (id, request) = self.redeeming.as_ref()?;
+        self.pending_grant.as_ref().filter(|grant| &grant.id == id && &grant.request == request)?.org.as_deref()
+    }
+
+    /// Until the original organization answers, keep its last credit list
+    /// for reconciliation. Another login cannot display or spend it.
+    pub(crate) fn credits_match_login(&self) -> bool {
+        self.claim_org().is_none_or(|org| self.org.as_deref() == Some(org))
+    }
+
+    pub(crate) fn login_credits(&self) -> &[ResetCredit] {
+        if self.credits_match_login() { &self.credits } else { &[] }
+    }
+
+    pub(crate) fn hide_pending_grant(&mut self) {
+        if !self.credits_match_login() {
+            self.credits.clear();
+        }
+        self.pending_grant = None;
+    }
+
+    pub(crate) fn end_claim(&mut self) {
+        self.redeeming = None;
+        self.pending_grant = None;
+    }
+
     /// Whether `c` can be redeemed manually right now: either already usable
     /// now, or a `needs_limit` credit whose cleared window is currently exhausted.
     pub fn credit_claimable_now(&self, c: &ResetCredit, now: i64) -> bool {
@@ -758,7 +839,7 @@ impl Account {
     /// giving back most now, then narrowest, then soonest to expire. Shared by
     /// the UI menu/confirmation and `redeem_locked(Why::Asked)`.
     pub fn manual_credit(&self, now: i64) -> Option<&ResetCredit> {
-        self.credits
+        self.login_credits()
             .iter()
             .filter(|c| self.credit_claimable_now(c, now))
             .map(|c| (c, self.claim_worth(c, now, now)))
@@ -787,6 +868,45 @@ impl Account {
         self.claims_for(family, now).into_iter().next()
     }
 
+    // A sparse usage report can omit a meter whose refusal still stands.
+    // Use the same scope to choose a grant and to apply its reply.
+    pub(crate) fn grant_scope(&self, credit: &ResetCredit) -> ClearedScope {
+        let mut scope = ClearedScope {
+            cleared_shared: self.provider == Provider::Codex || credit.clears.is_empty() || credit.clears.iter().any(|c| c == "five_hour" || c == "seven_day") || credit.gives_back_weekly,
+            ..Default::default()
+        };
+        for w in self.windows.iter().filter(|w| credit.clears(self.provider, w)) {
+            scope.cleared_shared |= w.is_shared();
+            scope.cleared_windows.push(w.name.clone());
+            scope.cleared_models.extend(w.scoped_models());
+        }
+        for name in &credit.clears {
+            if !scope.cleared_windows.contains(name) {
+                scope.cleared_windows.push(name.clone());
+            }
+            if name == "seven_day_overage_included" && !scope.cleared_models.iter().any(|m| m == "fable") {
+                scope.cleared_models.push("fable".to_owned());
+            }
+        }
+        scope
+    }
+
+    pub(crate) fn grant_lifts_holds(&self, credit: &ResetCredit, family: &str, now: i64) -> bool {
+        if self.cooldown_until.is_none_or(|t| t <= now) && self.model_cooldowns.is_empty() && self.paid.is_none() && self.model_paid.is_empty() && self.bucket_refusals.is_empty() {
+            return true;
+        }
+        let scope = self.grant_scope(credit);
+        let covered = |key: &str| !family_matches(key, family) || scope.covers_model(key);
+        (self.cooldown_until.is_none_or(|t| t <= now) || scope.covers_account_hold(self, credit))
+            && self.model_cooldowns.iter().all(|(key, &t)| t <= now || covered(key))
+            && self.paid.as_ref().is_none_or(|p| p.until <= now || scope.covers_paid(credit, &p.meter))
+            && self.model_paid.iter().all(|(key, p)| p.until <= now || covered(key))
+            && self
+                .bucket_refusals
+                .iter()
+                .all(|(name, r)| r.until <= now || !r.covers(family) || scope.cleared_windows.contains(name) || (scope.cleared_shared && scope.cleared_windows.is_empty() && r.models.is_empty()))
+    }
+
     /// Every credit that would let a request of `family` through now, as
     /// `claim_for` ranks them (the first is its choice): one refused, the
     /// next.
@@ -804,9 +924,9 @@ impl Account {
         // (One that clears every limit that's out for it: one that leaves
         // another standing lets the request through no more than before.)
         let mut all: Vec<(&ResetCredit, f64)> = self
-            .credits
+            .login_credits()
             .iter()
-            .filter(|c| c.usable_at_limit(now) && out.iter().all(|w| c.clears(self.provider, w)))
+            .filter(|c| c.usable_at_limit(now) && out.iter().all(|w| c.clears(self.provider, w)) && self.grant_lifts_holds(c, family, now))
             .map(|c| (c, out.iter().filter(|w| c.clears(self.provider, w)).map(|w| w.reset_worth(self.provider, now, now)).fold(0.0, f64::max)))
             .filter(|(_, worth)| *worth >= WORTH_REDEEMING)
             .collect();
@@ -824,7 +944,7 @@ impl Account {
         // (Each about to expire weighed: one worth nothing never hides
         // another worth claiming; of those due now, the one that gives back
         // most, the soonest to expire of those as good.)
-        self.credits
+        self.login_credits()
             .iter()
             .filter(|c| c.expires_at.is_some_and(|e| e - now <= EXPIRY_LOOKAHEAD))
             .filter_map(|c| {
@@ -878,6 +998,7 @@ impl Account {
             org: None,
             credits: Vec::new(),
             redeeming: None,
+            pending_grant: None,
             redeem_tried: None,
             recent: VecDeque::new(),
             kept_on: None,

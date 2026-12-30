@@ -260,7 +260,7 @@ mod tests {
         // Gone: said too.
         h.done("Rename", Change::Moved(vec![(d.join("a"), d.join("gone"))]));
         let o = turn(&mut h, false);
-        assert!(o.error.as_deref().is_some_and(|e| e.contains("isn't there any more")), "{o:?}");
+        assert!(o.error.as_deref().is_some_and(|e| e.contains("isn’t there any more")), "{o:?}");
     }
 
     // Run each case in its own process so no other worker shares its Trash.
@@ -292,7 +292,7 @@ mod tests {
         replace(&original, slot, &record);
         let before = (sfs::read(slot).unwrap(), sfs::read(&record).unwrap());
         let o = turn(&mut history, false);
-        assert!(o.error.as_deref().is_some_and(|e| e.contains("isn't in the Trash any more")), "Undo took a replacement: {o:?}");
+        assert!(o.error.as_deref().is_some_and(|e| e.contains("isn’t in the Trash any more")), "Undo took a replacement: {o:?}");
         assert!(!original.exists() && !history.can_redo() && !history.can_undo());
         assert_eq!((sfs::read(slot).unwrap(), sfs::read(record).unwrap()), before);
     }

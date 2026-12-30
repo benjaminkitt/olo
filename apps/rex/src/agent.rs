@@ -6,7 +6,7 @@
 use std::time::{Duration, Instant};
 
 pub use olo_agent_screen::{AUTO_APPROVE_AFTER, Agent, State};
-use olo_agent_screen::{approvable_for, at_prompt, classify, field_empty, fingerprint};
+use olo_agent_screen::{approvable_for, classify, field_empty_drawn, fingerprint};
 use olo_rex_client::{ProgramPriority, ProgramStatusRecord};
 
 /// High-level agent state shown on tab icons, pane headers, Activity sidebar,
@@ -108,8 +108,8 @@ pub struct Help {
     /// agent leaves the pane.
     #[serde(default)]
     pub by_default: bool,
-    /// The question the person stopped (its key): still theirs when
-    /// seen again.
+    /// A Stop on this pane. Keep the saved key for older versions.
+    /// Some(0) means the person typed before the choices appeared.
     #[serde(default)]
     pub theirs: Option<u64>,
 }
@@ -180,10 +180,6 @@ pub fn which_agent(program: Option<&str>, exe: &str, args: &[String], screen: &s
 pub struct Pending {
     /// Which question (`olo_agent_screen::Ask::key`).
     pub key: u64,
-    /// The key it had before a box with no command of its own was keyed
-    /// by what it asks about (`olo_agent_screen::Ask::was`): what a Stop
-    /// holds by, while the box stands.
-    was: u64,
     pub question: String,
     /// When it answers.
     pub due: Instant,
@@ -191,10 +187,19 @@ pub struct Pending {
     pub stopped: bool,
     /// Looks once due that didn't find it (a screen read as it's drawn).
     misses: u32,
-    /// Its mark was moved down to its yes for this once (a question
-    /// whose yes isn't the first answer): Return follows only once the
-    /// mark is seen to stand there.
-    moved: bool,
+    /// Distance to the safe answer at the start of the countdown.
+    down: usize,
+    /// Once Rex sends Down, remember the furthest row seen. The agent
+    /// can draw each step separately or redraw the destination once.
+    progress: Option<usize>,
+}
+
+impl Pending {
+    /// A manual move onto Yes also takes the question out of the queue.
+    /// Only the arrows sent by this countdown may move the mark.
+    pub fn matches(&self, ask: &olo_agent_screen::Ask) -> bool {
+        self.key == ask.key && ((self.down == ask.down && self.progress.unwrap_or_default() == 0) || (self.progress.is_some() && ask.down == 0))
+    }
 }
 
 /// After the pointer did something a chooser may answer to (a press, a
@@ -246,14 +251,12 @@ pub struct Watch {
     /// agent's session in all.
     row: u32,
     session: u32,
-    /// The person typed here and what they typed has not been seen to
-    /// go (the agent set to work, or its field empty again): the field
-    /// may hold words of theirs, which Keep It Going's Return would send.
-    draft: bool,
     /// The person typed here since Keep It Going last spoke, and the
     /// agent has not been seen at work since: the work that follows is
     /// for them, and the times in a row are counted from nothing by it.
     person_typed: bool,
+    /// A question may already be visible before the chooser is complete.
+    asking: bool,
     pub pending: Option<Pending>,
     /// How many questions it has answered.
     pub approved: u32,
@@ -274,7 +277,7 @@ pub enum Do {
 
 impl Watch {
     pub fn new(now: Instant) -> Watch {
-        Watch { agent: None, state: None, print: 0, since: now, looked: None, said: None, worked: None, row: 0, session: 0, draft: false, person_typed: false, pending: None, approved: 0 }
+        Watch { agent: None, state: None, print: 0, since: now, looked: None, said: None, worked: None, row: 0, session: 0, person_typed: false, asking: false, pending: None, approved: 0 }
     }
 
     /// Its screen read again (`agent`: which agent runs there): what it
@@ -292,17 +295,11 @@ impl Watch {
         }
         self.agent = agent;
         self.state = agent.map(|a| classify(a, screen));
-        match (agent, self.state) {
-            (_, Some(State::Working)) => {
-                self.worked = Some(now);
-                self.draft = false;
-                // (Set to work by the person: counted from nothing.)
-                if std::mem::take(&mut self.person_typed) {
-                    self.row = 0;
-                }
+        if self.state == Some(State::Working) {
+            self.worked = Some(now);
+            if std::mem::take(&mut self.person_typed) {
+                self.row = 0;
             }
-            (Some(a), _) if self.draft && field_empty(a, screen) => self.draft = false,
-            _ => {}
         }
         let print = fingerprint(screen);
         if print != self.print {
@@ -312,21 +309,42 @@ impl Watch {
         let before = self.pending.as_ref().map(|p| (p.key, p.stopped));
         match (help.auto_approve, self.state, agent.and_then(|a| approvable_for(a, screen))) {
             (true, Some(State::Blocked), Some(ask)) => {
-                if self.pending.as_ref().is_none_or(|p| p.key != ask.key) {
-                    // (A question the person stopped stays theirs for as long as what stands is the same by
-                    // the key it had before: its newer key is of the rows read of it, and a pane made
-                    // narrower or shorter under a standing box reads other rows. The countdown goes by the
-                    // newer key; a Stop is never lost to it. Another box in a stopped one's place that
-                    // shares the older key is held too: Auto Approve held back, never let go.)
-                    let held = self.pending.as_ref().is_some_and(|p| p.stopped && p.was == ask.was);
-                    let stopped = held || help.theirs == Some(ask.key) || help.theirs == Some(ask.was);
-                    self.pending = Some(Pending { key: ask.key, was: ask.was, question: ask.question, due: now + after, stopped, misses: 0, moved: false });
+                if let Some(p) = self.pending.as_mut().filter(|p| p.key == ask.key) {
+                    if help.theirs.is_some() || !p.matches(&ask) {
+                        p.stopped = true;
+                    } else if p.progress.is_some() && ask.down == 0 {
+                        p.progress = Some(p.down);
+                    }
+                } else {
+                    // A resize or a redraw may replace every row of the
+                    // chooser. Only a return to the agent's field ends Stop.
+                    let stopped = help.theirs.is_some() || self.pending.as_ref().is_some_and(|p| p.stopped);
+                    self.pending = Some(Pending { key: ask.key, question: ask.question, due: now + after, stopped, misses: 0, down: ask.down, progress: None });
                 }
             }
-            // (Asking, but not yet read whole: the one waiting stays.)
-            (true, Some(State::Blocked), None) => {}
+            // A different mark can make the chooser ineligible. Leave
+            // that question to the person even if they move back to Yes.
+            // A partial repaint without a mark tells us nothing.
+            (true, Some(State::Blocked), None) => {
+                if let Some(p) = self.pending.as_mut().filter(|p| !p.stopped)
+                    && let Some(a) = agent
+                    && let Some(at) = olo_agent_screen::parse_folder_trust_for(a, screen)
+                        .filter(|trust| trust.marked && trust.whole && trust.question == p.question)
+                        .map(|trust| trust.selected_index)
+                        .or_else(|| olo_agent_screen::parse_approval(a, screen).filter(|ask| ask.key == p.key).and_then(|ask| ask.selected_index))
+                {
+                    if p.progress.is_some_and(|seen| (seen..=p.down).contains(&at)) {
+                        p.progress = Some(at);
+                    } else {
+                        p.stopped = true;
+                    }
+                }
+            }
             _ => self.pending = None,
         }
+        self.asking = help.auto_approve
+            && (self.state == Some(State::Blocked)
+                || (self.state == Some(State::Idle) && agent.is_some_and(|a| !olo_agent_screen::at_prompt(a, screen) && olo_agent_screen::unread_box_question_for(a, screen).is_some())));
         before != self.pending.as_ref().map(|p| (p.key, p.stopped))
     }
 
@@ -374,14 +392,13 @@ impl Watch {
     pub fn typed(&mut self, now: Instant) -> Option<u64> {
         self.since = now;
         self.person_typed = true;
-        self.draft = true;
-        self.stop()
+        self.stop().or_else(|| (self.asking && self.pending.is_none()).then_some(0))
     }
 
     /// Keep It Going's counts from nothing: turned on by the person, or
     /// another agent's session in the pane.
     pub fn begin_again(&mut self) {
-        (self.row, self.session, self.said, self.worked, self.looked, self.draft, self.person_typed) = (0, 0, None, None, None, false, false);
+        (self.row, self.session, self.said, self.worked, self.looked, self.person_typed) = (0, 0, None, None, None, false);
     }
 
     /// Whether the agent did nothing for what Keep It Going last said:
@@ -462,8 +479,14 @@ impl Watch {
     /// them); at most `going.row` times in a row to an agent that does
     /// nothing for it, and `going.session` times to one session.
     pub fn due(&mut self, help: &Help, screen: &str, going: &Going, now: Instant) -> Option<Do> {
+        self.due_drawn(help, screen, screen, going, now)
+    }
+
+    /// A client can reconnect to an existing draft. Only text the
+    /// program draws faintly can be treated as a Claude suggestion.
+    pub fn due_drawn(&mut self, help: &Help, screen: &str, unfaint: &str, going: &Going, now: Instant) -> Option<Do> {
         if let Some(p) = self.pending.as_mut().filter(|p| help.auto_approve && !p.stopped && now >= p.due) {
-            match self.agent.and_then(|a| approvable_for(a, screen)).filter(|a| a.key == p.key) {
+            match self.agent.and_then(|a| approvable_for(a, screen)).filter(|a| p.matches(a)) {
                 Some(ask) if ask.down == 0 => {
                     self.pending = None;
                     self.approved += 1;
@@ -471,8 +494,8 @@ impl Watch {
                 }
                 // Its yes is further down: the mark goes there, once,
                 // and the screen is read again before Return.
-                Some(ask) if !p.moved => {
-                    p.moved = true;
+                Some(ask) if p.progress.is_none() => {
+                    p.progress = Some(0);
                     p.due = now + Duration::from_millis(350);
                     return Some(Do::Down(ask.down));
                 }
@@ -493,7 +516,7 @@ impl Watch {
             // worked on after the last one is counted from nothing.)
             let row = if self.idle_since_said(going) { self.row } else { 0 };
             let says = going.says.trim();
-            let free = self.agent.is_some_and(|a| classify(a, screen) == State::Idle && at_prompt(a, screen) && !(self.draft && !field_empty(a, screen)));
+            let free = self.agent.is_some_and(|a| classify(a, screen) == State::Idle && field_empty_drawn(a, screen, unfaint));
             if free && row < going.row && !says.is_empty() {
                 (self.row, self.session) = (row + 1, self.session + 1);
                 // (What it does next is for this, not for what was typed before.)
@@ -561,12 +584,25 @@ mod tests {
         assert_eq!(w.due(&help, &claude_asks_to_read(0), &going(""), t0 + after), Some(Do::Down(3)));
         assert_eq!(w.approved, 0);
         // (The screen read again as the mark moves: the same question, still waiting.)
+        let mut stepwise = w.clone();
+        for at in 1..=3 {
+            stepwise.looked(Some(Agent::Claude), &claude_asks_to_read(at), &help, after, t0 + after);
+        }
         assert!(!w.looked(Some(Agent::Claude), &claude_asks_to_read(3), &help, after, t0 + after));
         let soon = t0 + after + Duration::from_millis(350);
         assert_eq!(w.next(&help, &going("")), Some(soon));
+        let mut reversed = stepwise.clone();
+        assert_eq!(stepwise.due(&help, &claude_asks_to_read(3), &going(""), soon), Some(Do::Return));
         // Seen there: Return.
         assert_eq!(w.due(&help, &claude_asks_to_read(3), &going(""), soon), Some(Do::Return));
         assert_eq!((w.approved, w.pending.is_none()), (1, true));
+
+        // Rex sent only Down. Another client moved back up, then down
+        // again before Return. The final mark alone cannot tell us that.
+        for at in [2, 3] {
+            reversed.looked(Some(Agent::Claude), &claude_asks_to_read(at), &help, after, soon - Duration::from_millis(50));
+        }
+        assert_eq!(reversed.due(&help, &claude_asks_to_read(3), &going(""), soon), None, "somebody moved back up");
 
         // The mark that doesn't come to stand there is never answered with Return.
         let mut w = Watch::new(t0);
@@ -583,6 +619,21 @@ mod tests {
         let mut w = Watch::new(t0);
         assert!(!w.looked(Some(Agent::Claude), &claude_asks_to_read(2), &help, after, t0));
         assert!(w.pending.is_none());
+    }
+
+    #[test]
+    fn a_person_moving_the_mark_even_onto_yes_keeps_the_question() {
+        let now = Instant::now();
+        let help = Help { auto_approve: true, ..Help::default() };
+        let after = Duration::from_secs(30);
+        for mark in [1, 3] {
+            let mut watch = Watch::new(now);
+            watch.looked(Some(Agent::Claude), &claude_asks_to_read(0), &help, after, now);
+            watch.looked(Some(Agent::Claude), &claude_asks_to_read(mark), &help, after, now + Duration::from_secs(1));
+            assert!(watch.counting(now).is_none(), "the choice moved to row {}", mark + 1);
+            watch.looked(Some(Agent::Claude), &claude_asks_to_read(0), &help, after, now + Duration::from_secs(2));
+            assert_eq!(watch.due(&help, &claude_asks_to_read(0), &going(""), now + after), None);
+        }
     }
 
     /// A click in the pane, or the wheel's arrows, is not typing: the
@@ -655,6 +706,16 @@ mod tests {
         let soon = t0 + after + Duration::from_millis(350);
         assert_eq!(w.due(&help, &trust(true), &going(""), soon), Some(Do::Return));
         assert_eq!(w.approved, 1);
+        // Antigravity starts on Yes. Moving back to it leaves the
+        // question to the person who chose No.
+        let yes = "Accessing workspace:\n/var/tmp/new\nDo you trust the contents of this project?\n> Yes, I trust this folder\n  No, exit\n  ↑/↓ Navigate · enter Confirm\n";
+        let no = yes.replace("> Yes", "  Yes").replace("  No,", "> No,");
+        let mut w = Watch::new(t0);
+        assert!(w.looked(Some(Agent::Antigravity), yes, &help, after, t0));
+        w.looked(Some(Agent::Antigravity), &no, &help, after, t0 + Duration::from_secs(1));
+        w.looked(Some(Agent::Antigravity), yes, &help, after, t0 + Duration::from_secs(2));
+        assert!(w.counting(t0 + after).is_none(), "the user moved the folder choice");
+        assert_eq!(w.due(&help, yes, &going(""), t0 + after), None);
         // With Auto Approve off, nothing.
         let mut w = Watch::new(t0);
         assert!(!w.looked(Some(Agent::Claude), &trust(false), &Help::default(), after, t0));
@@ -959,11 +1020,20 @@ mod tests {
         w.typed(cleared);
         w.looked(Some(Agent::Claude), &claude_at_rest("Done."), &help, AUTO_APPROVE_AFTER, cleared);
         assert_eq!(w.due(&help, &claude_at_rest("Done."), &go, cleared + quiet), Some(Do::Say("go on".into())));
-        // (Words in the field that nobody typed here, the agent's own
-        // suggestion of what to say next, are typed over as before.)
         let mut w = Watch::new(t0);
         w.looked(Some(Agent::Claude), &draft, &help, AUTO_APPROVE_AFTER, t0);
-        assert_eq!(w.due(&help, &draft, &go, t0 + quiet), Some(Do::Say("go on".into())));
+        assert_eq!(w.due_drawn(&help, &draft, &claude_at_rest("Done."), &go, t0 + quiet), Some(Do::Say("go on".into())), "dim suggestion");
+
+        // A reconnected client never saw the person type this draft.
+        for (agent, screen) in [
+            (Agent::Claude, draft),
+            (Agent::Antigravity, format!("● Done.\n{RULE}\n> Draft for later\n{RULE}\n? for shortcuts        accept-edits · gemini-4-neon\n")),
+            (Agent::Codex, "• Did it.\n\n› Draft for later\n\n  GPT-6.2-Astra max · /work · Context 52% left\n".to_owned()),
+        ] {
+            let mut w = Watch::new(t0);
+            w.looked(Some(agent), &screen, &help, AUTO_APPROVE_AFTER, t0);
+            assert_eq!(w.due(&help, &screen, &go, t0 + quiet), None, "{agent:?}");
+        }
     }
 
     /// Which agent a pane's program is: by its name or its arguments,

@@ -509,6 +509,9 @@ impl Drive {
 impl Store for Drive {
     fn put(&self, name: &str, data: &[u8]) -> io::Result<()> {
         let existing = self.id_of(name)?;
+        if name == "config" && existing.is_some() {
+            return Err(io::ErrorKind::AlreadyExists.into());
+        }
         let id = if data.len() < SIMPLE { self.put_simple(name, data, existing.as_deref())? } else { self.put_resumable(name, data, existing.as_deref())? };
         if let Ok(mut ids) = self.ids.lock()
             && !id.is_empty()

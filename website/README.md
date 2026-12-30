@@ -46,7 +46,7 @@ deploys it to Cloudflare (below).
   the page stays where it is.
 - **Apps** is a Tracker icon view: an app pointed at says what it does on
   the status line; chosen, its Get Info window opens in front (a
-  `<dialog>`, the page's tabs grey behind it), with the app's own window
+  `<dialog>`, the page's tabs gray behind it), with the app's own window
   at its own size, on made-up data (below), its icon, and more about
   it; Previous and Next (and the arrow keys) go through all of them.
 - **Looks** has each look's picture and, under it, its icons: sixteen of
@@ -134,7 +134,7 @@ counters, headless: `--long`, below).
 
 The book is in the top layer, over the page's night light, so at night it
 warms its own pixels, its pictures with the rest (`#mn-warm`, the night
-light's multiply of `#FFB46B` at 80% as a colour matrix), fading as the
+light's multiply of `#FFB46B` at 80% as a color matrix), fading as the
 night light does. Its backdrop is solid, the desk out of sight. Its bar has
 Light, Dark and Night of its own, and its buttons are Olo's dark ones in
 every look.
@@ -146,13 +146,16 @@ phone: a page that runs over its foot is cut. All website and guide copy
 follows the plain-writing rule in `CLAUDE.md` ("Plain, concrete writing"):
 concrete facts over brochure platitudes, active voice, no inanimate human
 verbs, no colon reveals, no binary contrasts, no dramatic fragments, no
-decorative mid-sentence bold, and zero em dashes in short copy. Keep `en-GB`
-spelling (`colour`, `licence`, `customise`, except `MIT License` as the
-proper name). Its copy was originally drafted with an Antigravity agent
+decorative mid-sentence bold, and zero em dashes in short copy. Use American
+English (`en-US`) in the site and guide, including image descriptions
+and control labels. Write `color`, `license` and `customize`. Keep proper
+names such as `MIT License` as written.
+
+The copy was originally drafted with an Antigravity agent
 (Gemini 4 Neon) from an outline of facts checked in Olo's code, and edited
 against `no-ai-slop` in December 2026.
 
-Its behaviour is checked in a headless Chrome, which the check starts
+Its behavior is checked in a headless Chrome, which the check starts
 itself (`$CHROME`, else Playwright's `chrome-headless-shell`, else a
 Chromium on the PATH), serving `website/` on a free port of 127.0.0.1:
 
@@ -239,7 +242,7 @@ top and past it, then opened and folded by its button (on a phone, by a
 tap on the page it dims), open never taller than the screen and its
 User's Guide brought up by its own scroll and opening the guide; every
 window's every menu, on the screen top to foot as it opens and never
-under Deskbar's bar, over its neighbours, opened by a tap from another
+under Deskbar's bar, over its neighbors, opened by a tap from another
 open title (a mouse's move on a desktop), and on the screen again when
 the screen turns with it open; every look (its picture there, in the
 page's mode; Tokyo Night under its line, or beside Aqua two to a row)
@@ -321,7 +324,7 @@ the Get Info pictures').
 - **The icon sets.** Build the renderer with `jato dev build --cargo-profile
   --message-format=json-render-diagnostics -p olo-xdg --example svgicon`.
   Set `SVGICON` to the [executable path Jato reports](../docs/HACKING.md#finding-the-dev-programs-for-tsession).
-  It draws each icon as Olo does, in each set's colours, one strip
+  It draws each icon as Olo does, in each set's colors, one strip
   per set at 64 points, 1× and 2×.
 - **Each app's Get Info picture**: `OLO_SHOTS_OUT=DIR tools/dev/readme-shots
   website-apps` (`OLO_SHOTS_APPS=rex,todo` for some) pictures each app
@@ -415,31 +418,31 @@ host`) taught (2026-11-27):
 
 ## Deploying
 
-`tools/deploy-website.sh` deploys it to Cloudflare Pages, and sets up
-what isn't there yet. It needs Cloudflare's `cf` and `wrangler`, each
-signed in (`cf auth login`, `wrangler login`): `cf` does the setting up,
-and `wrangler` the upload (`cf` has no command that uploads a Pages
-deployment's files).
+`tools/deploy-website.sh` stages `index.html`, `index.md`, `llms.txt`,
+`assets/` and `armada/`. Only `--build` writes these to `website/dist`.
+For a preview or production upload, the script copies them to a private
+directory under `/var/tmp` and removes it when the upload ends.
 
 ```sh
-tools/deploy-website.sh --check    # what is set up, what a deploy would do; changes nothing
+tools/deploy-website.sh --build    # stage website/dist locally without contacting Cloudflare
+tools/deploy-website.sh --check    # check the site and account without staging files
 tools/deploy-website.sh            # check, set up, stage, deploy (asks before each change)
 tools/deploy-website.sh --preview  # to a preview URL instead of the site
 tools/deploy-website.sh --yes      # don't ask
 ```
 
-At its start it checks that the commands are there and that both are
-signed in to the site's account: the one whose id is
-`CLOUDFLARE_ACCOUNT_ID`, else the id kept in `website/.cloudflare-account`
-(not in git; the first run asks before keeping it). Then, each only if
-it isn't so already: the Pages project `olo-desktop` (production branch
-`main`); `website/dist` staged from what is served (`index.html`,
-`index.md`, `llms.txt`, `assets/`; `--build` does only this); the
-deployment; and each domain (`olo-desktop.com`, `www.olo-desktop.com`)
-attached to the project, with a proxied CNAME to the project's
-`pages.dev` name where its zone is in the account (a record that is
-there already is never changed). Run again, it changes nothing but the
-deployment.
+Sign in to Cloudflare with `cf auth login` for setup and `wrangler login`
+for uploads. Before deploying, the script checks both against the account
+in `CLOUDFLARE_ACCOUNT_ID` or, if unset, `website/.cloudflare-account`.
+The first run asks before saving an account ID there. If only `npx` is
+available, `--check` reports that it skipped the Wrangler account check.
+A deployment runs `wrangler@4` through `npx` and checks the account.
+
+The script creates the Pages project `olo-desktop` if needed, with `main`
+as its production branch. After a production upload it attaches
+`olo-desktop.com` and `www.olo-desktop.com`. Where the account owns
+the zone, the script adds a proxied CNAME to the project's `pages.dev`
+name. It leaves existing records alone.
 
 ## Left to do
 

@@ -158,12 +158,12 @@ fn run_through(way: Way, steps: &[Step], progress: &mut dyn FnMut(String)) -> Re
     match rx.recv() {
         Ok(Some(FromHelper::Ready)) => {}
         Ok(Some(_)) => return Err("the administrator's helper didn't start: it said something else first.".into()),
-        Ok(None) | Err(_) => return Err(helper.why_gone(way)),
+        Ok(None) | Err(_) => return Err(helper.why_gone()),
     }
     helper.send(&ToHelper::Run { id: 1, steps: steps.to_vec() });
     loop {
         match rx.recv() {
-            Ok(Some(FromHelper::Done { id: 1, results, undo, kept })) => return Ok(Ran { results, undo, kept }),
+            Ok(Some(FromHelper::Done { id: 1, results, undo, kept })) if !results.is_empty() || steps.is_empty() => return Ok(Ran { results, undo, kept }),
             Ok(Some(FromHelper::Progress { id: 1, text })) => progress(text),
             Ok(Some(_)) => return Err(olo_kit::en!("the request failed").to_owned()),
             _ => return Err("the administrator's helper stopped.".into()),
@@ -225,9 +225,9 @@ fn serve_on(input: impl BufRead, out: impl Write, closed: &dyn Fn() -> bool) {
 
 /// The app's end of a running helper.
 pub struct Helper {
-    // The reader also waits for the child. Dropping this handle detaches
-    // the thread. Only the command line needs its exit status.
-    reader: Option<std::thread::JoinHandle<Option<std::process::ExitStatus>>>,
+    way: Way,
+    // The reader reaps the child even if the caller has stopped waiting.
+    exit: Option<std::sync::mpsc::Receiver<std::process::ExitStatus>>,
     input: Arc<Mutex<ChildStdin>>,
     heard: Arc<dyn Fn(Option<FromHelper>) + Send + Sync>,
 }
@@ -243,10 +243,27 @@ fn failed(id: u64, why: String) -> FromHelper {
 
 impl Helper {
     #[cfg(test)]
+    pub(crate) fn pkexec_exit(code: i32, heard: impl Fn(Option<FromHelper>) + Send + Sync + 'static) -> Self {
+        Self::launch(Way::Pkexec, || Command::new("/bin/sh").env_clear().args(["-c", "exit \"$1\"", "fixture", &code.to_string()]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn(), heard).unwrap()
+    }
+
+    #[cfg(test)]
     pub(crate) fn broken_pipe(heard: impl Fn(Option<FromHelper>) + Send + Sync + 'static) -> Self {
         let (_, writer) = std::io::pipe().unwrap();
         let input = ChildStdin::from(std::os::fd::OwnedFd::from(writer));
-        Self { reader: None, input: Arc::new(Mutex::new(input)), heard: Arc::new(heard) }
+        Self { way: Way::Direct, exit: None, input: Arc::new(Mutex::new(input)), heard: Arc::new(heard) }
+    }
+
+    pub(crate) fn for_window(heard: impl Fn(Option<FromHelper>) + Send + Sync + 'static) -> Result<Helper, &'static str> {
+        let way = way();
+        Self::start(way, heard).map_err(|error| {
+            tracing::warn!("doctor: could not start the administrator helper: {error}");
+            if way == Way::Off && std::env::var("OLO_DOCTOR_HELPER").as_deref() != Ok("off") {
+                olo_kit::en!("Not changed: changes as an administrator are made in the person’s own session.")
+            } else {
+                olo_kit::en!("Olo Doctor couldn’t start the administrator helper.")
+            }
+        })
     }
 
     /// Start it (pkexec asks for the password on polkit's schedule while
@@ -284,10 +301,10 @@ impl Helper {
                 return Err(std::io::Error::other(why));
             }
         };
-        Self::launch(|| cmd.arg("--helper").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn(), heard)
+        Self::launch(way, || cmd.arg("--helper").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn(), heard)
     }
 
-    fn launch(start: impl FnOnce() -> std::io::Result<Child>, heard: impl Fn(Option<FromHelper>) + Send + Sync + 'static) -> std::io::Result<Helper> {
+    fn launch(way: Way, start: impl FnOnce() -> std::io::Result<Child>, heard: impl Fn(Option<FromHelper>) + Send + Sync + 'static) -> std::io::Result<Helper> {
         // Reserve the reader before starting a process. If no thread
         // can start, there is no child to reap on the window looper.
         let (give, take) = std::sync::mpsc::channel::<Child>();
@@ -297,8 +314,9 @@ impl Helper {
         if tests::REFUSE_READER.get() {
             return Err(std::io::Error::from_raw_os_error(libc::EAGAIN));
         }
-        let reader = std::thread::Builder::new().name("doctor-helper".into()).spawn(move || {
-            let mut child = take.recv().ok()?;
+        let (ended, exit) = std::sync::mpsc::channel();
+        std::thread::Builder::new().name("doctor-helper".into()).spawn(move || {
+            let Ok(mut child) = take.recv() else { return };
             let stdout = child.stdout.take().expect("piped");
             for line in BufReader::new(stdout).lines() {
                 let Ok(line) = line else { break };
@@ -311,12 +329,14 @@ impl Helper {
             }
             // The caller may need this notice to close the input.
             reply(None);
-            child.wait().ok()
+            if let Ok(status) = child.wait() {
+                let _ = ended.send(status);
+            }
         })?;
         let mut child = start()?;
         let input = Arc::new(Mutex::new(child.stdin.take().expect("piped")));
         give.send(child).expect("the reader waits for this child");
-        Ok(Helper { reader: Some(reader), input, heard })
+        Ok(Helper { way, exit: Some(exit), input, heard })
     }
 
     /// Why a helper that ended before it was ready ended, once it has:
@@ -325,15 +345,31 @@ impl Helper {
     /// is: a helper that couldn't start (pkexec's 127: not authorized, or
     /// an error) was taken for a cancelled password, and Preferences said
     /// nothing.
-    fn why_gone(self, way: Way) -> String {
+    pub(crate) fn why_gone(self) -> String {
         // A helper whose first reply we couldn't read may still be waiting for input.
         drop(self.input);
-        let status = self.reader.and_then(|reader| reader.join().ok().flatten());
+        let status = self.exit.and_then(|exit| exit.recv_timeout(std::time::Duration::from_secs(1)).ok());
         match status {
-            Some(s) if way == Way::Pkexec && s.code() == Some(126) => PASSWORD_NOT_GIVEN.into(),
+            Some(s) if self.way == Way::Pkexec && s.code() == Some(126) => PASSWORD_NOT_GIVEN.into(),
             Some(s) => format!("the administrator's helper didn't start ({s})."),
             None => "the administrator's helper didn't start.".into(),
         }
+    }
+
+    /// Run on a worker. EOF can arrive before pkexec has reported
+    /// whether the person dismissed its prompt.
+    pub(crate) fn window_error(helper: Option<Self>, ready: bool) -> &'static str {
+        if ready {
+            return olo_kit::en!("Olo Doctor’s administrator helper stopped.");
+        }
+        if let Some(helper) = helper {
+            let reason = helper.why_gone();
+            if reason == PASSWORD_NOT_GIVEN {
+                return olo_kit::en!("The request was canceled.");
+            }
+            tracing::warn!("doctor: {reason}");
+        }
+        olo_kit::en!("Olo Doctor couldn’t start the administrator helper.")
     }
 
     /// Callers waiting for a reply also need one if submission itself fails.
@@ -399,6 +435,7 @@ mod tests {
             let mut started = false;
             REFUSE_READER.set(true);
             let result = Helper::launch(
+                Way::Direct,
                 || {
                     let child = waiting_child()?;
                     started = true;
@@ -418,11 +455,33 @@ mod tests {
     }
 
     #[test]
+    fn an_unreadable_first_reply_returns_even_if_the_helper_is_still_running() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let helper = Helper::launch(Way::Direct, waiting_child, move |m| {
+            let _ = tx.send(m);
+        })
+        .unwrap();
+        // A second writer keeps the stand-in waiting after its bad reply.
+        let held = helper.input.clone();
+        writeln!(held.lock().unwrap(), "not a reply").unwrap();
+        assert!(rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap().is_none());
+        let (send, returned) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = send.send(helper.why_gone());
+        });
+        let answer = returned.recv_timeout(std::time::Duration::from_secs(4));
+        drop(held);
+        assert!(matches!(rx.recv_timeout(std::time::Duration::from_secs(10)), Err(std::sync::mpsc::RecvTimeoutError::Disconnected)));
+        assert_ne!(answer.expect("the failed request waited for the process to exit"), PASSWORD_NOT_GIVEN);
+    }
+
+    #[test]
     fn the_reader_reaps_a_waiting_child_on_drop() {
         use olo_kit::lint::HANG_GUARD;
         let (sent, replies) = std::sync::mpsc::channel();
         let mut pid = 0;
         let helper = Helper::launch(
+            Way::Direct,
             || {
                 let child = waiting_child()?;
                 pid = child.id();

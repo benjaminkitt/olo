@@ -8,8 +8,8 @@ use crate::{
     session::{Library, Store, Writers},
 };
 use olo_browser::profiles::Folder;
-use olo_browser_engine::{Action, Change, Command, Engine, Event, Frame, Identity, Launch, PageTheme, Viewport};
-use olo_kit::{ExternalBuffer, ExternalFrame, ExternalMemory, ExternalPlane, Messenger, settings::light_sites};
+use olo_browser_engine::{Action, Backend, Change, Command, Engine, Event, Failure, Frame, Identity, Launch, PageTheme, Viewport};
+use olo_kit::{ExternalBuffer, ExternalFrame, ExternalMemory, ExternalPlane, Messenger, settings::light_sites, words::tr};
 use std::{
     collections::{HashMap, HashSet},
     fs::File,
@@ -94,7 +94,6 @@ struct Routes {
 
 pub struct Profile {
     pub folder: Arc<Folder>,
-    directory: PathBuf,
     pub number: u64,
     pub watch: Arc<crate::watchdog::Watch>,
     pub private: bool,
@@ -102,7 +101,6 @@ pub struct Profile {
     pub store: Option<Store>,
     pub recent: crate::passwords::Recent,
     pub hub: AtomicU32,
-    pub gpu: AtomicBool,
     pub high_resolution: AtomicBool,
     pub agent: bool,
     #[cfg(any(debug_assertions, feature = "development"))]
@@ -154,6 +152,7 @@ fn leave<E>(routes: &Mutex<Routes>, engine: &Mutex<Option<Running<E>>>, transfer
 pub struct Presentation {
     pub viewport: Viewport,
     pub frame: ExternalFrame,
+    pub memory: ExternalMemory,
     #[cfg(any(debug_assertions, feature = "development"))]
     pub ticket: Option<crate::trace::Ticket>,
 }
@@ -219,13 +218,11 @@ impl Profile {
             agent,
             #[cfg(any(debug_assertions, feature = "development"))]
             trace: crate::trace::Trace::open(private, agent),
-            directory: if private { olo_xdg::runtime_dir() } else { folder.root.join("Profile") },
             folder,
             store,
             recent: Default::default(),
             transfers: Transfers::new(number, reports),
             hub: AtomicU32::new(0),
-            gpu: AtomicBool::new(false),
             high_resolution: AtomicBool::new(false),
             engine: Mutex::default(),
             routes,
@@ -285,20 +282,30 @@ impl Profile {
     }
 
     fn launch(&self, root: PathBuf, dark: bool) -> Launch {
-        // The pages are painted in another program and shown here from
-        // GPU memory, so they need the desktop's own GPU and its layouts.
-        let olo_kit::ExternalLayouts { mut modifiers, gpu } = olo_kit::external_layouts(u32::from_le_bytes(*b"XR24"));
+        // The first profile can exist before the desktop sends its settings.
+        // Tabs wait for that answer before starting a worker.
+        let backend = preferences::backend();
+        let olo_kit::ExternalLayouts { mut modifiers, mut gpu, bitmap_only } = olo_kit::external_layouts(u32::from_le_bytes(*b"XR24"));
+        // A list from an unnamed device cannot establish that the engine
+        // would render on the compositor's GPU.
+        if bitmap_only || gpu.is_none() || modifiers.is_empty() {
+            gpu = None;
+            modifiers.clear();
+        }
         // The desktop's favourites come first.
         modifiers.truncate(olo_browser_engine::MAX_MODIFIERS);
         Launch {
+            backend,
             root,
-            profile: self.directory.clone(),
+            // The engine allocates a fresh directory for each private run.
+            profile: if self.private { olo_xdg::runtime_dir() } else { self.folder.engine_profile(backend) },
             memory_limit_mib: 0,
             private: self.private,
             agent: self.agent,
             spelling: !self.private && !self.agent,
             dark,
             language: olo_kit::words::current().code.to_owned(),
+            software: Some(modifiers.is_empty()),
             modifiers,
             gpu,
         }
@@ -306,7 +313,7 @@ impl Profile {
 
     // Called with the engine's lock held.
     fn start(self: &Arc<Self>, check: Option<olo_browser_engine::Verification>) -> io::Result<Running> {
-        let root = engine_directory()?;
+        let root = engine_directory().map_err(|error| io::Error::new(error.kind(), verification_error(error)))?;
         let theme = preferences::page_theme(self.light_sites.hosts().unwrap_or_default());
         let options = self.launch(root, theme.dark);
         let generation = next_id();
@@ -319,6 +326,7 @@ impl Profile {
             generation,
             buffers: HashMap::new(),
             members: Vec::new(),
+            gpu: options.gpu,
             modifiers: options.modifiers.clone(),
         };
         let watch = self.watch.clone();
@@ -377,6 +385,7 @@ struct Receiver {
     owner: Weak<Profile>,
     generation: u64,
     members: Vec<olo_browser_engine::Member>,
+    gpu: Option<u64>,
     modifiers: Vec<u64>,
     buffers: HashMap<(u64, i32), u64>,
 }
@@ -385,6 +394,44 @@ impl Drop for Receiver {
     fn drop(&mut self) {
         self.video(crate::media::Event::Disconnected);
     }
+}
+
+// Hub leaves a PID file while it owns the profile. It can survive a crash,
+// so verify the profile argument and the live chain back to a different
+// Browser. Taking Hub's own lock here could interrupt a handoff.
+fn other_browser(profile: &std::path::Path) -> Option<i32> {
+    use olo_protocol::program::born;
+    use rustix::fs::{Mode, OFlags, open};
+    use std::io::Read;
+
+    let flags = OFlags::RDONLY | OFlags::NONBLOCK | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NOCTTY;
+    let file = File::from(open(profile.join("runtime/Ladybird.pid"), flags, Mode::empty()).ok()?);
+    let mut text = String::new();
+    if !file.metadata().ok()?.is_file() || file.take(17).read_to_string(&mut text).ok()? > 16 {
+        return None;
+    }
+    let hub = text.trim().parse::<i32>().ok().filter(|&pid| pid > 1)?;
+    let hub_id @ (worker, _) = born(hub).ok()??;
+    let worker_id @ (browser, _) = born(worker).ok()??;
+    if browser <= 1 || browser == std::process::id() as i32 {
+        return None;
+    }
+    for (pid, name) in [(hub, "ladybird-hub"), (worker, "olo-browser-engine"), (browser, "olo-browser")] {
+        if std::fs::read_link(format!("/proc/{pid}/exe")).ok()?.file_name()?.to_str()?.trim_end_matches(" (deleted)") != name {
+            return None;
+        }
+    }
+    let mut args = Vec::new();
+    File::open(format!("/proc/{hub}/cmdline")).ok()?.take(128 * 1024).read_to_end(&mut args).ok()?;
+    let path = profile.as_os_str().as_encoded_bytes();
+    if !args.ends_with(&[0]) || !args.split(|&b| b == 0).any(|arg| arg.strip_prefix(b"--profile-path=") == Some(path)) {
+        return None;
+    }
+    (born(worker).ok()?? == worker_id && born(hub).ok()?? == hub_id).then_some(browser)
+}
+
+fn verification_error(error: io::Error) -> String {
+    if error.kind() == io::ErrorKind::NotFound { tr("Reinstall Browser to restore the missing engine.").to_owned() } else { crate::about::failed_verification(preferences::backend()) }
 }
 
 impl Receiver {
@@ -400,23 +447,49 @@ impl Receiver {
             if running.as_ref().is_none_or(|r| r.generation != self.generation) {
                 return false;
             }
-            if let Change::Lost(error) = event.change {
+            if let Change::Lost(failure) = event.change {
                 // The run ends under the lock that begins the next one, and its downloads
                 // go with it.
                 let ended = running.take();
                 owner.transfers.end();
-                owner.hub.store(0, Ordering::Release);
+                let starting = owner.hub.swap(0, Ordering::AcqRel) == 0;
                 drop(running);
                 drop(ended);
+                let backend = preferences::backend();
+                let error = match failure {
+                    Failure::Missing => crate::about::missing_engine(backend),
+                    Failure::Verification(error) => verification_error(error),
+                    Failure::Other(error) => error.to_string(),
+                    Failure::Exited(exit) => {
+                        let busy = starting
+                            && !owner.private
+                            && match (backend, exit.code()) {
+                                // Ladybird reports any startup failure as exit 1.
+                                (Backend::Ladybird, Some(1)) => other_browser(&owner.folder.engine_profile(backend)).is_some(),
+                                // Chromium reports a locked profile or a running process it notified.
+                                (Backend::Chromium, Some(21 | 24)) => true,
+                                _ => false,
+                            };
+                        if busy {
+                            tr("Another copy of Browser is using this profile. Close that copy, then reload the page.").to_owned()
+                        } else {
+                            olo_kit::tr!("{} stopped ({}).", backend.name(), exit)
+                        }
+                    }
+                };
                 owner.broadcast(|| Msg::DownloadsChanged(true));
                 owner.broadcast(|| Msg::Lost(self.generation, error.clone()));
                 return false;
             }
-            if let Change::Ready { hub, gpu } = event.change {
+            if let Change::AppGpuPaintingChanged { .. } = event.change {
+                // A worker can report acceleration and still deliver
+                // bitmaps. The window reports the frames it receives.
+                return true;
+            }
+            if let Change::Ready { hub, .. } = event.change {
                 // Kept under the lock, so an ended run's late word cannot follow the next
                 // run's.
                 owner.hub.store(hub, Ordering::Release);
-                owner.gpu.store(gpu, Ordering::Release);
                 drop(running);
                 owner.broadcast(|| Msg::Ready);
                 return true;
@@ -572,7 +645,7 @@ impl Receiver {
             }
             route.send(Msg::Rejected(id, view, memory, viewport));
         });
-        let frame = ExternalFrame::checked(buffer, memory, [frame.width, frame.height], frame.damage, reject)?;
+        let frame = ExternalFrame::checked(buffer, memory, [frame.width, frame.height], frame.damage, reject)?.for_compositor(self.gpu);
         #[cfg(any(debug_assertions, feature = "development"))]
         let frame = match ticket {
             Some(ticket) => frame.on_submit(move |_| ticket.mark("submitted")).on_presentation(move |outcome| ticket.presentation(outcome)),
@@ -581,6 +654,7 @@ impl Receiver {
         Ok(Presentation {
             viewport,
             frame,
+            memory,
             #[cfg(any(debug_assertions, feature = "development"))]
             ticket,
         })
@@ -598,6 +672,30 @@ mod tests {
 
     // Ends a broken test. Nothing here is timed.
     const HANG_GUARD: Duration = Duration::from_secs(75);
+
+    #[test]
+    fn a_later_engine_setting_leaves_ordinary_and_private_launches_on_the_startup_engine() {
+        use olo_protocol::browser::Engine;
+        let Some(opened) = crate::window_test::open("profile::tests::a_later_engine_setting_leaves_ordinary_and_private_launches_on_the_startup_engine") else { return };
+        let mut settings = olo_protocol::Settings::default();
+        settings.browser.engine = Some(Engine::Chromium);
+        preferences::received(Some(settings.clone()));
+        let first = opened.with(|browser, _| browser.profile.launch("/engine".into(), false));
+        assert_eq!(first.backend, Backend::Chromium);
+        assert_eq!(first.profile, olo_xdg::data_dir().join("Browser/Chromium"));
+
+        settings.browser.engine = Some(Engine::Ladybird);
+        preferences::received(Some(settings));
+        let (restart, private) = opened.with(|browser, _| {
+            let private = Profile::new(true, browser.profile.folder.clone(), &mut Writers::default(), Arc::default(), Arc::default());
+            (browser.profile.launch("/engine".into(), false), private.launch("/engine".into(), false))
+        });
+        assert_eq!((restart.backend, restart.profile), (Backend::Chromium, first.profile));
+        assert_eq!(private.backend, Backend::Chromium);
+        assert!(private.private && !private.spelling);
+        assert_eq!(private.profile, olo_xdg::runtime_dir());
+        opened.close();
+    }
 
     /// Stands in for an engine. Its end tells the test and then waits to be let go.
     struct Held {

@@ -91,6 +91,17 @@ pub fn menu_items(menu: Menu, entries: &[Entry]) -> Menu {
     menu
 }
 
+/// Both the archive window and a folder use the command's translated
+/// name as the title. German leaves a space before the ellipsis.
+pub(crate) fn extract_folder(dir: PathBuf, chosen: impl FnOnce(PathBuf) + Send + 'static) {
+    let title = olo_kit::words::tr("Extract To…").trim_end_matches('…').trim_end();
+    file_panel::show(title.to_owned(), FilePanel::folder(dir), move |a| {
+        if let PanelResult::Chosen(into) = a.result {
+            chosen(into);
+        }
+    });
+}
+
 /// Run a menu's command on what's selected (`origin`: the window), or
 /// say it isn't one of these.
 pub fn command(command: &str, selected: Vec<PathBuf>, dir: PathBuf, origin: u64) -> bool {
@@ -107,10 +118,8 @@ pub fn command(command: &str, selected: Vec<PathBuf>, dir: PathBuf, origin: u64)
         "extract-here" => job(ops::Kind::Extract, None, Vec::new()),
         "extract-to" => {
             let sources = selected;
-            file_panel::show("Extract To", FilePanel::folder(dir), move |a| {
-                if let PanelResult::Chosen(into) = a.result {
-                    to_hub(ToHub::ArchiveJob { kind: ops::Kind::Extract, sources, dest: Some(into), targets: Vec::new(), origin: Some(origin), password: None, keep: false });
-                }
+            extract_folder(dir, move |into| {
+                to_hub(ToHub::ArchiveJob { kind: ops::Kind::Extract, sources, dest: Some(into), targets: Vec::new(), origin: Some(origin), password: None, keep: false });
             });
         }
         _ => return false,
@@ -409,7 +418,7 @@ impl View for CompressAs {
             col = col.child(StringView::new("Only Zip and 7-Zip archives can have a password.").dim(true).small(true));
         }
         if let Some(n) = &self.note {
-            col = col.child(StringView::new(n.clone()).color(olo_kit::style::c(p.failure)).wrap(true));
+            col = col.child(StringView::new(n.clone()).color(olo_kit::style::failure_ink(&p, p.panel_background)).wrap(true));
         }
         col.child(button_row().child(Button::new("Cancel").on_click(cx.msg(AsMsg::Cancel))).child(Button::new("Compress").id("compress").default(true).on_click(cx.msg(AsMsg::Go)))).into_element()
     }
@@ -426,6 +435,33 @@ mod tests {
     };
 
     use olo_keychain::{Request, Response};
+
+    #[test]
+    fn the_extract_panel_uses_the_german_command_without_its_ellipsis() {
+        let dir = crate::test_dir::new("tracker-extract-");
+        if olo_kit::lint::own_program_with(std::thread::current().name().unwrap(), |child| {
+            child
+                .env_clear()
+                .env("HOME", dir.path())
+                .env("XDG_RUNTIME_DIR", dir.path())
+                .env("TMPDIR", dir.path())
+                .env("OLO_LANGUAGE", "de")
+                .env("OLO_DATA", concat!(env!("CARGO_MANIFEST_DIR"), "/../../data"));
+        })
+        .is_some()
+        {
+            return;
+        }
+        let _lint = olo_kit::lint::Lint::new();
+        assert_ne!(olo_kit::words::tr("Extract To…"), "Extract To…", "the test needs the German catalog");
+        assert!(super::command("extract-to", vec![dir.path().join("Fotos.zip")], dir.path().to_owned(), 1));
+        let titles = olo_kit::ask_windows(std::time::Duration::from_secs(10), |cx| {
+            let title = cx.window_title().to_string();
+            cx.close_window();
+            Some(title)
+        });
+        assert_eq!(titles, ["Entpacken nach"]);
+    }
 
     /// Passwords kept and read for an archive, through a stand-in for
     /// Passwords on a socket of the test's own (never the person's).

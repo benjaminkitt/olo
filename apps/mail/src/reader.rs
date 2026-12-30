@@ -37,6 +37,7 @@ pub struct Read {
     pub blocks: Vec<Block>,
     pub tail: Option<usize>,
     pub raw: Arc<Vec<u8>>,
+    cost: usize,
 }
 
 impl Read {
@@ -44,16 +45,20 @@ impl Read {
         let mail = mime::read(&raw);
         let blocks = rich::blocks(&mail);
         let tail = rich::quoted_tail(&blocks);
-        Read { mail, blocks, tail, raw: Arc::new(raw) }
-    }
-
-    /// What keeping it costs, about: its bytes, its words read out (text,
-    /// HTML) and its blocks (the bytes alone were counted, and one
-    /// conversation's letters, decoded, held many times the budget:
-    /// Astra's review).
-    pub fn cost(&self) -> usize {
-        let blocks: usize = self.blocks.iter().map(|b| b.runs.iter().map(|r| r.text.len() + 48).sum::<usize>() + 64).sum();
-        self.raw.len() + self.mail.text.len() + self.mail.html.as_ref().map_or(0, String::len) + blocks
+        // Estimate the retained bytes once, on the same worker that
+        // decoded the message. Each run can hold a copy of a long URL.
+        let mut cost = raw.capacity() + mail.text.capacity() + mail.html.as_ref().map_or(0, String::capacity);
+        cost += std::mem::size_of_val(blocks.as_slice()) + std::mem::size_of_val(mail.attachments.as_slice());
+        for block in &blocks {
+            cost += block.mark.capacity() + std::mem::size_of_val(block.runs.as_slice());
+            for run in &block.runs {
+                cost += run.text.capacity() + run.link.as_ref().map_or(0, String::capacity);
+            }
+        }
+        for file in &mail.attachments {
+            cost += file.name.capacity() + file.kind.capacity() + std::mem::size_of_val(file.part.as_slice());
+        }
+        Read { mail, blocks, tail, raw: Arc::new(raw), cost }
     }
 }
 
@@ -96,11 +101,11 @@ impl Reading {
     /// longest ago let go of (not this conversation's). Each kept for
     /// the window's life, a run of big PDFs stayed in memory whole.
     pub fn keep(&mut self, key: String, read: Arc<Read>) {
-        self.bodies.remove(&key);
+        self.laid.get_mut().remove(&key);
         self.order.retain(|k| *k != key);
         self.bodies.insert(key.clone(), read);
         self.order.push(key);
-        let mut held: usize = self.bodies.values().map(|r| r.cost()).sum();
+        let mut held: usize = self.bodies.values().map(|r| r.cost).sum();
         let mut i = 0;
         while held > MOST_HELD && i < self.order.len() {
             let k = self.order[i].clone();
@@ -109,7 +114,8 @@ impl Reading {
                 continue;
             }
             if let Some(r) = self.bodies.remove(&k) {
-                held = held.saturating_sub(r.cost());
+                held = held.saturating_sub(r.cost);
+                self.laid.get_mut().remove(&k);
             }
             self.order.remove(i);
         }
@@ -121,7 +127,8 @@ impl Reading {
             let k = self.order.remove(0);
             self.expanded.remove(&k);
             if let Some(r) = self.bodies.remove(&k) {
-                held = held.saturating_sub(r.cost());
+                held = held.saturating_sub(r.cost);
+                self.laid.get_mut().remove(&k);
             }
         }
     }
@@ -226,6 +233,11 @@ pub fn select_all(v: &mut crate::Mail) {
     }
 }
 
+/// Forward a message. The Go menu has its own Forward for navigation.
+pub fn forward_label() -> &'static str {
+    olo_kit::words::tr_keyed("Mail Forward", "Forward")
+}
+
 /// The reader's header: its actions, as many as there's room for; the
 /// rest behind » (they went without a trace in a narrow window). Over a
 /// column centred in a wide pane, its edges the column's (`margin` in
@@ -251,7 +263,7 @@ fn header(v: &mut crate::Mail, width: f32, margin: f32, bar: f32, alone: bool, c
         })));
         used += 24.0 + m::TIGHT;
     }
-    let first: [(&str, &str, bool); 3] = [("Reply", "reply", has), ("Reply All", "reply-all", has), ("Forward", "forward-message", has)];
+    let first: [(&str, &str, bool); 3] = [("Reply", "reply", has), ("Reply All", "reply-all", has), (forward_label(), "forward-message", has)];
     let after: [(&str, &str, bool); 2] = [("Archive", "archive", in_inbox), (if in_trash { "Delete" } else { "Trash" }, "trash", some)];
     let w = |label: &str| button_width(label, false);
     let button = |label: &'static str, command: &'static str, on: bool, cx: &mut Cx<crate::Mail>| {
@@ -293,21 +305,19 @@ fn header(v: &mut crate::Mail, width: f32, margin: f32, bar: f32, alone: bool, c
         row = row.child(button(label, command, on, cx));
     }
     if !hidden.is_empty() {
-        let items: Vec<(String, String, bool)> = hidden.iter().map(|(l, c, on)| ((*l).to_owned(), (*c).to_owned(), *on)).collect();
-        let view = cx.view_ref();
-        row = row.child(Button::new("»").min_width(more_width()).id("more-actions").enabled(some).tip(olo_kit::words::tr("More")).on_click(move |e: &ClickEvent, cx| {
-            let mut menu = olo_kit::Menu::new("More");
-            for (label, command, on) in &items {
-                menu = menu.item(label.clone(), command.clone()).enabled(*on);
-            }
-            olo_kit::menu::context_menu(cx, menu, e.position(), move |cmd, cx| {
-                let cmd = cmd.to_owned();
-                view.update(cx, move |v: &mut crate::Mail, cx| {
-                    use olo_kit::View as _;
-                    v.command(&cmd, cx);
-                });
-            });
-        }));
+        row = row.child(Button::new("»").min_width(more_width()).id("more-actions").enabled(some).tip(olo_kit::words::tr("More")).on_click(cx.listener(
+            move |v: &mut crate::Mail, e: &ClickEvent, cx| {
+                let mut menu = olo_kit::Menu::new("More");
+                // Pass the same static labels as the buttons so the menu translates them too.
+                for &(label, command, on) in &hidden {
+                    menu = menu.item(label, command).enabled(on);
+                    if command == "forward-message" {
+                        menu = menu.english("Forward");
+                    }
+                }
+                crate::list::context(v, menu, e.position(), cx);
+            },
+        )));
     }
     row.into_element()
 }
@@ -420,7 +430,7 @@ pub fn pane(v: &mut crate::Mail, width: f32, alone: bool, cx: &mut Cx<crate::Mai
         } else {
             Vec::new()
         };
-        let to_said = (!to.is_empty()).then(|| olo_kit::tr!("To {}", to.join(", ")));
+        let to_said = (!to.is_empty()).then(|| olo_kit::tr!("To: {}", to.join(", ")));
         let head_key = style::key((&from, &when, unread, draft, open, &l.s.snippet, &to_said, clip));
         let (f2, w2, snippet) = (from.clone(), when.clone(), l.s.snippet.clone());
         let tall = HEAD + if to_said.is_some() { TO_PITCH } else { 0.0 };
@@ -624,7 +634,7 @@ fn attachments(key: &str, files: &[&mime::Attachment], read: &Arc<Read>, width: 
     // name, its size), a click opening it in Quick Look. (Button-faced,
     // the files read as commands; under the signature they ran into it.)
     let sizes: Vec<usize> = files.iter().map(|a| a.size).collect();
-    let all: Vec<(Vec<u16>, String)> = files.iter().map(|a| (a.part.clone(), a.name.clone())).collect();
+    let all: Vec<(Vec<usize>, String)> = files.iter().map(|a| (a.part.clone(), a.name.clone())).collect();
     let raw = read.raw.clone();
     // (The window's one size of button: it was a smaller one: Opus's look.)
     let save = Button::new(if files.len() == 1 { "Save…" } else { "Save All…" }).id(format!("save-{key}")).on_click(cx.listener(move |_: &mut crate::Mail, _: &ClickEvent, cx| {
@@ -686,7 +696,7 @@ fn attachments(key: &str, files: &[&mime::Attachment], read: &Arc<Read>, width: 
 }
 /// Part `part` of `raw` written to `dir` as `name` (another name if one
 /// is there): where it went.
-fn save_to(dir: &std::path::Path, raw: &[u8], part: &[u16], name: &str, private: bool) -> Option<std::path::PathBuf> {
+fn save_to(dir: &std::path::Path, raw: &[u8], part: &[usize], name: &str, private: bool) -> Option<std::path::PathBuf> {
     use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
     let (_, bytes) = mime::part(raw, part)?;
     if private {

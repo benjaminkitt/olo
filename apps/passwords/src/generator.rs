@@ -134,7 +134,7 @@ impl GeneratorView {
     }
 
     fn copy(&self) {
-        app().copy_secret("the password", &self.generator.password);
+        app().copy_secret(olo_kit::words::tr("password"), &self.generator.password);
     }
 }
 
@@ -220,7 +220,7 @@ impl View for GeneratorView {
                 .child(slider("gen-words", "Words:", r.words, range, |r, v| r.words = v))
                 .child(menu("gen-sep", "Separator:", &SEPARATORS, r.separator, |r, i| r.separator = i))
                 .child(menu("gen-list", "Made of:", &WORD_LISTS, r.word_list, |r, i| r.word_list = i))
-                .child(check("gen-capitalize", "Capitalise", r.capitalize, |r, on| r.capitalize = on)),
+                .child(check("gen-capitalize", "Capitalize", r.capitalize, |r, on| r.capitalize = on)),
             2 => form.child(slider("gen-pin", "Digits:", r.pin, 4.0..=12.0, |r, v| r.pin = v)),
             _ => form.child(slider("gen-length", "Characters:", r.length, 8.0..=64.0, |r, v| r.length = v)).child(
                 div()

@@ -2021,16 +2021,14 @@ fn split_complete_lines(bytes: &[u8]) -> (Vec<String>, Vec<u8>) {
 mod tests {
     use super::*;
 
-    fn scratch(name: &str) -> Places {
-        let d = PathBuf::from(format!("/var/tmp/olo-rex-link-act-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
-        Places { claude: d.join(".claude"), codex: d.join(".codex"), home: d }
+    fn scratch(name: &str) -> (tempfile::TempDir, Places) {
+        let (fixture, d) = crate::scratch::new(name);
+        (fixture, Places { claude: d.join(".claude"), codex: d.join(".codex"), home: d })
     }
 
     #[test]
     fn discovers_native_claude_codex_and_agy_subagents() {
-        let places = scratch("native");
+        let (_fixture, places) = scratch("native");
         let now = Some(SystemTime::now());
         // 1. Claude native subagents: running (missing `finished` + tool_use), waiting (AskUserQuestion), failed (parent task-notification), done (end_turn + finished)
         let c_sid = "11111111-0000-4000-8000-000000000010";
@@ -2154,7 +2152,6 @@ mod tests {
         assert_eq!(astate(a_done), "done");
         assert_eq!(astate(a_wait), "waiting");
 
-        let _ = std::fs::remove_dir_all(&places.home);
     }
 
     #[test]
@@ -2166,9 +2163,7 @@ mod tests {
 
     #[test]
     fn initial_tail_skips_claude_telemetry_blobs_to_preserve_conversation() {
-        let dir = PathBuf::from(format!("/var/tmp/olo-rex-link-tail-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let (_fixture, dir) = crate::scratch::new("rex-link-tail");
         let path = dir.join("sub.jsonl");
         let mut raw = String::new();
         for i in 0..40 {
@@ -2197,6 +2192,5 @@ mod tests {
         assert!(is_tail_noise_line(br#"{"type":"api-request-blob","data":"..."}"#));
         assert!(is_tail_noise_line(br#"{"type":"attachment","attachment":{"type":"deferred"}}"#));
 
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

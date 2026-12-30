@@ -28,7 +28,10 @@ mod month;
 mod preview;
 mod service;
 mod sync;
+#[cfg(test)]
+mod tests;
 mod view;
+mod wake;
 mod week;
 mod words;
 
@@ -39,7 +42,10 @@ use std::{
 };
 
 use jiff::{Zoned, civil::Date, tz::TimeZone};
-use olo_calendar::{dav, event::{GuestEdit, GuestUndo, When}};
+use olo_calendar::{
+    dav,
+    event::{GuestEdit, GuestUndo, When},
+};
 use olo_kit::{
     Cx, Element, ScrollHandle, View, WindowOptions,
     due::Due,
@@ -49,15 +55,20 @@ use olo_theme::Hue;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    model::{Book, Cal, Choices, Shown},
+    model::{Book, Cal, CalendarId, Choices, Shown},
     sync::Source,
 };
 
 pub const APP_ID: &str = "olo.calendar";
-/// How often the servers are asked what changed, while the window's open.
-const SYNC_EVERY: Duration = Duration::from_secs(15 * 60);
+/// Seconds between refreshes in the window and the reminder service.
+const SYNC_EVERY: i64 = 15 * 60;
 /// Coming back to the window after this long asks at once.
-const SYNC_ON_RETURN: Duration = Duration::from_secs(2 * 60);
+const SYNC_ON_RETURN: i64 = 2 * 60;
+
+// After a backward clock change the previous deadline can be hours away.
+fn sync_due(last: i64, now: i64) -> bool {
+    now < last || now - last >= SYNC_EVERY
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -98,11 +109,14 @@ pub struct Settings {
     pub choices: Choices,
     /// The calendar the last new event went in (its address).
     pub calendar: Option<String>,
+    /// Older versions remembered only the collection URL.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub calendar_account: Option<String>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { mode: Mode::Month, week_start: None, sidebar: true, assistant: false, preview: true, choices: Choices::default(), calendar: None }
+        Settings { mode: Mode::Month, week_start: None, sidebar: true, assistant: false, preview: true, choices: Choices::default(), calendar: None, calendar_account: None }
     }
 }
 
@@ -118,13 +132,17 @@ fn month_first() -> bool {
 /// Now, on the person's clock (`OLO_CALENDAR_NOW=2026-11-18T10:30`: a
 /// test's own now, so its pictures are the same every day).
 pub fn now(zone: &TimeZone) -> Zoned {
+    now_at(zone, jiff::Timestamp::now())
+}
+
+fn now_at(zone: &TimeZone, at: jiff::Timestamp) -> Zoned {
     if let Ok(fixed) = std::env::var("OLO_CALENDAR_NOW")
         && let Ok(at) = fixed.parse::<jiff::civil::DateTime>()
         && let Ok(z) = at.to_zoned(zone.clone())
     {
         return z;
     }
-    Zoned::now().with_time_zone(zone.clone())
+    Zoned::new(at, zone.clone())
 }
 
 /// How an account's calendars stand with its server.
@@ -137,7 +155,7 @@ pub struct Standing {
 }
 
 /// What tells one occurrence shown from another.
-pub type Key = (usize, Arc<str>, jiff::civil::DateTime);
+pub type Key = (Arc<CalendarId>, Arc<str>, jiff::civil::DateTime);
 
 #[derive(Clone)]
 pub enum Msg {
@@ -154,13 +172,14 @@ pub enum Msg {
     Shown(u64, Date, Date, Arc<Vec<Shown>>),
     /// The clock's 12- or 24-hour style.
     Clock(bool),
+    Wake,
     Mode(Mode),
     /// Show this day.
     Go(Date),
     /// The small month turned to this year and month.
     Mini(i16, i8),
-    /// A calendar (by its place) shown or not.
-    Show(usize, bool),
+    /// A calendar shown or hidden for the selected account.
+    Show(Arc<CalendarId>, bool),
     Select(Option<Key>),
     /// The list of accounts changed (Preferences ▸ Integrations).
     Accounts,
@@ -179,7 +198,7 @@ pub enum Msg {
     Wrote(String, Arc<Cal>, Result<Vec<GuestUndo>, dav::Error>, Option<u64>, Option<ReplyStep>),
     /// Show this occurrence (its event's address, its start on the
     /// person's clock): a reminder's Show.
-    Reveal(String, jiff::civil::DateTime),
+    Reveal(String, jiff::civil::DateTime, Option<String>),
     /// The occurrence dragged among the hours, let go: it starts then
     /// (the person's clock), as long as it was.
     Move(Key, jiff::civil::DateTime),
@@ -247,6 +266,8 @@ struct PendingWrite {
     job: sync::Job,
     proposal: Option<u64>,
     reply: Option<ReplyStep>,
+    /// The step already recorded for this change, if any.
+    step: Option<u64>,
 }
 
 /// An event being dragged among the hours (the week's, the day's).
@@ -299,9 +320,12 @@ pub struct DayDrag {
 }
 
 /// `--show HREF START` among a launch's arguments: the occurrence to show.
-fn to_reveal(args: &[String]) -> Option<(String, jiff::civil::DateTime)> {
+type Reveal = (String, jiff::civil::DateTime, Option<String>);
+
+fn to_reveal(args: &[String]) -> Option<Reveal> {
     let at = args.iter().position(|a| a == "--show")?;
-    Some((args.get(at + 1)?.clone(), args.get(at + 2)?.parse().ok()?))
+    let account = if args.get(at + 3).is_some_and(|a| a == "--account") { Some(args.get(at + 4)?.clone()) } else { None };
+    Some((args.get(at + 1)?.clone(), args.get(at + 2)?.parse().ok()?, account))
 }
 
 /// A change waiting for the person's answer: which occurrences of a
@@ -309,10 +333,7 @@ fn to_reveal(args: &[String]) -> Option<(String, jiff::civil::DateTime)> {
 /// assistant's proposal it's for, if it's one (its card done or
 /// dismissed by the answer).
 enum Waiting {
-    /// Its calendar by its address too: the calendars read again while
-    /// the question was open, its place was another's, and the answer
-    /// wrote there (Astra's review).
-    Save(editor::Saving, Option<u64>, String),
+    Save(editor::Saving, Option<u64>),
     /// A repeating event's occurrence: only it, or all.
     DeleteWhich(Deletion, Option<u64>),
     GuestSave(editor::Invitation, GuestEdit),
@@ -356,11 +377,13 @@ pub struct Calendar {
     shown_for: u64,
     asking: u64,
     pub selected: Option<Key>,
+    /// Keep the first click's target in place while a second can follow.
+    preview_after: Option<Instant>,
     /// The preview pane, and what it was last told (`preview.rs`).
     pub preview: olo_kit::Child<preview::Pane>,
     pub preview_told: preview::Told,
     /// An occurrence to select once it's among those shown ([`Msg::Reveal`]).
-    reveal: Option<(String, jiff::civil::DateTime)>,
+    reveal: Option<Reveal>,
     /// An event pressed among the hours, dragged to another time or day.
     pub drag: Option<Drag>,
     /// An event being dragged among the days.
@@ -426,25 +449,25 @@ pub struct Calendar {
     pub standing: HashMap<String, Standing>,
     /// Nothing's been read from disk yet.
     pub loading: bool,
-    last_sync: Option<Instant>,
+    last_sync: Option<i64>,
+    alarm: Option<wake::Alarm>,
     due: Due,
     pub calendars_scroll: ScrollHandle,
+    /// A short sidebar scrolls its month along with its calendars.
+    pub sidebar_scroll: ScrollHandle,
     pub hours_scroll: ScrollHandle,
     hours_placed: bool,
     pub agenda_scroll: ScrollHandle,
     editor: Option<olo_kit::WindowHandle<editor::Editor>>,
     /// The accounts' file followed (kept while the window is).
-    _accounts: Option<olo_kit::watch::Watch>,
+    _accounts: Arc<std::sync::OnceLock<olo_kit::watch::Watch>>,
     waiting: Option<Waiting>,
     /// Repeating events' questions waiting for the one open to be answered
     /// (a card's, the editor's): asked in turn. One asked over another
     /// took its place, and the first's answer wrote the second (Astra's and
     /// Neon's reviews).
     asking_next: std::collections::VecDeque<Waiting>,
-    /// The numbers of Edit ▸ Undo's steps as they stand, the last on top,
-    /// and the last number given.
-    undo_tokens: Vec<u64>,
-    redo_tokens: Vec<u64>,
+    /// Last number assigned to an Undo step.
     tokens: u64,
     /// What's to be written, in order: the calendar's account and
     /// address, and the job. One at a time an account, and never while
@@ -467,10 +490,30 @@ struct Saved {
     /// its words are.)
     #[serde(default)]
     turns: Vec<(String, String, bool)>,
+    /// Only unwritten drafts awaiting approval. Never retry an action
+    /// that may already have reached the server.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    creates: Vec<SavedCreate>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct SavedCreate {
+    turn: usize,
+    calendar: CalendarId,
+    title: String,
+    start: String,
+    end: String,
+    all_day: bool,
+    location: String,
+    notes: String,
 }
 
 impl Calendar {
     fn new(cx: &mut Cx<Self>) -> Calendar {
+        Self::with_state(cx, olo_kit::restored_state())
+    }
+
+    fn with_state(cx: &mut Cx<Self>, state: Option<String>) -> Calendar {
         let demo = sync::demo();
         let mut settings: Settings = if demo { Settings::default() } else { olo_kit::store::load(&settings_path()).unwrap_or_default() };
         let zone = TimeZone::system();
@@ -478,12 +521,38 @@ impl Calendar {
         let mut cursor = today;
         let mut finding = String::new();
         let mut turns: Vec<assistant::Turn> = Vec::new();
+        let mut proposals = 100;
         let mut demo_due = demo;
-        if let Some(saved) = olo_kit::restored_state().and_then(|s| serde_json::from_str::<Saved>(&s).ok()) {
+        if let Some(saved) = state.and_then(|s| serde_json::from_str::<Saved>(&s).ok()) {
             settings.mode = saved.mode;
             cursor = saved.cursor.parse().unwrap_or(today);
             finding = saved.finding;
             turns = saved.turns.into_iter().map(|(question, answer, failed)| assistant::Turn { question, answer, failed, ..Default::default() }).collect();
+            for draft in saved.creates {
+                let Some(turn) = turns.get_mut(draft.turn) else { continue };
+                let (Ok(start), Ok(end)) = (draft.start.parse(), draft.end.parse()) else { continue };
+                if end <= start || draft.title.trim().is_empty() || turn.failed {
+                    continue;
+                }
+                proposals += 1;
+                turn.proposals.push(assistant::Proposal {
+                    id: proposals,
+                    change: assistant::Change::Create,
+                    title: draft.title,
+                    start,
+                    end,
+                    all_day: draft.all_day,
+                    location: draft.location,
+                    notes: draft.notes,
+                    state: assistant::State::Waiting,
+                    before: None,
+                    dest: Some(Arc::new(draft.calendar)),
+                    undo: None,
+                    retry: false,
+                    reopen: false,
+                    undoing: false,
+                });
+            }
             demo_due = false;
         }
         // The assistant's field: Return asks.
@@ -497,7 +566,24 @@ impl Calendar {
         olo_kit::settings::watch(move |s| {
             clock.send(Msg::Clock(s.clock.twenty_four_hour));
         });
-        cx.work(move || sync::load(today), |(sources, cals)| Msg::Loaded(sources, cals.into_iter().map(Arc::new).collect()));
+        let accounts = Arc::new(std::sync::OnceLock::new());
+        let registered = accounts.clone();
+        let changed = cx.messenger();
+        cx.work(
+            move || {
+                // Follow Preferences changes before the first read. Even
+                // a slow account directory must let the window open.
+                if !demo
+                    && let Some(watch) = olo_kit::watch::watch(olo_calendar::account::watched(), move |_| {
+                        changed.send(Msg::Accounts);
+                    })
+                {
+                    let _ = registered.set(watch);
+                }
+                sync::load(today)
+            },
+            |(sources, cals)| Msg::Loaded(sources, cals.into_iter().map(Arc::new).collect()),
+        );
         // Find: what's typed is looked for as it's typed; Return goes to
         // the one chosen (the first, with none).
         let search = olo_kit::search::search_field(cx, "Search");
@@ -537,6 +623,7 @@ impl Calendar {
             shown_for: 0,
             asking: 0,
             selected: None,
+            preview_after: None,
             preview: preview::Pane::new(cx),
             preview_told: None,
             reveal: None,
@@ -549,7 +636,7 @@ impl Calendar {
             approving: Vec::new(),
             shown_range: None,
             writing_for: None,
-            proposals: 100,
+            proposals,
             chat_scroll: ScrollHandle::new(),
             chat_bar: false,
             chat_end_due: false,
@@ -573,33 +660,26 @@ impl Calendar {
             standing: HashMap::new(),
             loading: true,
             last_sync: None,
+            alarm: wake::Alarm::new(cx.messenger()).inspect_err(|e| tracing::warn!("calendar: wall clock: {e}")).ok(),
             due: Due::default(),
             calendars_scroll: ScrollHandle::new(),
+            sidebar_scroll: ScrollHandle::new(),
             hours_scroll: ScrollHandle::new(),
             hours_placed: false,
             editor: None,
-            _accounts: None,
+            _accounts: accounts,
             waiting: None,
             asking_next: Default::default(),
-            undo_tokens: Vec::new(),
-            redo_tokens: Vec::new(),
             tokens: 0,
             writes: Default::default(),
             writing: 0,
             agenda_scroll: ScrollHandle::new(),
         };
         v.place_hours(cx);
-        // An account added or removed in Preferences shows here at once.
-        if !demo {
-            let changed = cx.messenger();
-            v._accounts = olo_kit::watch::watch(olo_calendar::account::watched(), move |_| {
-                changed.send(Msg::Accounts);
-            });
-        }
         v.wake_when_due(cx);
         // Started to show something (a reminder's Show, the window shut).
-        if let Some((href, start)) = to_reveal(&std::env::args().skip(1).collect::<Vec<_>>()) {
-            v.reveal = Some((href, start));
+        if let Some((href, start, account)) = to_reveal(&std::env::args().skip(1).collect::<Vec<_>>()) {
+            v.reveal = Some((href, start, account));
             v.go(start.date(), cx);
         }
         v
@@ -609,9 +689,13 @@ impl Calendar {
     /// shown; asked for and not there (deleted meanwhile, its calendar
     /// hidden), it's let go when its day has been worked out.
     fn try_reveal(&mut self) {
-        let Some((href, start)) = &self.reveal else { return };
-        if let Some(s) = self.shown.iter().find(|s| &*s.href == href.as_str() && s.start == *start) {
-            self.selected = Some(s.key());
+        let Some((href, start, account)) = &self.reveal else { return };
+        let mut matches = self.shown.iter().filter(|s| &*s.href == href.as_str() && s.start == *start && account.as_ref().is_none_or(|a| *a == s.calendar.account));
+        if let Some(s) = matches.next() {
+            // A launch from an older version did not say whose copy to open.
+            if account.is_some() || !matches.any(|other| other.calendar.account != s.calendar.account) {
+                self.selected = Some(s.key());
+            }
             self.reveal = None;
         } else if !self.loading && self.covered.is_some_and(|(from, to, generation)| generation == self.generation && from <= start.date() && start.date() <= to) && self.shown_for == self.generation {
             self.reveal = None;
@@ -636,10 +720,28 @@ impl Calendar {
         self.hours_scroll.reveal(cx, olo_kit::px(at - week::HOUR / 2.0), olo_kit::px(at + week::HOUR));
     }
 
-    /// The calendars a new event can go in: those shown that may be
-    /// written to, by their place in the book.
-    fn writable(&self) -> Vec<(usize, String)> {
-        self.book.cals.iter().enumerate().filter(|(_, c)| c.kept.writable && !self.settings.choices.hidden.contains(&c.kept.href)).map(|(i, c)| (i, c.kept.name.clone())).collect()
+    fn account_name(&self, id: &str) -> String {
+        let Some(source) = self.sources.iter().find(|s| s.account.id() == id) else { return id.to_owned() };
+        let account = &source.account;
+        let mut others = self.sources.iter().filter(|s| s.account.address == account.address && &s.account != account).peekable();
+        if others.peek().is_none() {
+            return account.address.clone();
+        }
+        let provider = if others.any(|s| s.account.provider == account.provider) { account.server.as_str() } else { account.provider.name() };
+        format!("{} ({provider})", account.address)
+    }
+
+    fn calendar_name(&self, id: &CalendarId) -> String {
+        let Some(cal) = self.book.cals.iter().find(|c| *c.id == *id) else { return String::new() };
+        if self.book.cals.iter().any(|c| *c.id != *id && c.kept.name == cal.kept.name) { format!("{} ({})", cal.kept.name, self.account_name(&id.account)) } else { cal.kept.name.clone() }
+    }
+
+    fn writable(&self) -> Vec<(Arc<CalendarId>, String)> {
+        self.book.cals.iter().filter(|c| c.kept.writable && self.settings.choices.shows(&c.id)).map(|c| (c.id.clone(), self.calendar_name(&c.id))).collect()
+    }
+
+    fn preferred(&self, writable: &[(Arc<CalendarId>, String)]) -> usize {
+        writable.iter().position(|(id, _)| self.settings.calendar.as_ref() == Some(&id.href) && self.settings.calendar_account.as_ref().is_none_or(|account| *account == id.account)).unwrap_or(0)
     }
 
     /// The editor, for a new event starting at `start`.
@@ -660,7 +762,7 @@ impl Calendar {
             return None;
         }
         // The calendar the last one went in, if it's still there.
-        let calendar = self.settings.calendar.as_ref().and_then(|href| calendars.iter().position(|(i, _)| self.book.cals[*i].kept.href == *href)).unwrap_or(0);
+        let calendar = self.preferred(&calendars);
         let opening = editor::Opening {
             target: editor::Target::New,
             draft: edit::Draft::new(start, all_day),
@@ -713,9 +815,9 @@ impl Calendar {
         (draft.start, draft.end) = (new_start, new_end);
         // (An event by itself is told from others by when it starts: the
         // one selected is this one, when it starts then.)
-        self.moved_to = (self.selected.as_ref() == Some(key) && shown.id.is_none()).then(|| (key.0, key.1.clone(), start));
+        self.moved_to = (self.selected.as_ref() == Some(key) && shown.id.is_none()).then(|| (key.0.clone(), key.1.clone(), start));
         self.naming = Some(("Move".to_owned(), olo_kit::undo::Purpose::Do));
-        cx.send(Msg::Save(Box::new(editor::Saving { target: opening.target, draft, cal: shown.cal })));
+        cx.send(Msg::Save(Box::new(editor::Saving { target: opening.target, draft, cal: shown.calendar })));
     }
 
     /// Ask what's typed in the assistant's field.
@@ -755,7 +857,7 @@ impl Calendar {
             let shown = book.shown(from, to, &zone, &me, &choices);
             let name = |s: &Shown| book.cals.get(s.cal).map(|c| c.kept.name.clone()).unwrap_or_default();
             let (events, index) = assistant::listing(&shown, name);
-            let calendars: Vec<String> = book.cals.iter().filter(|c| !choices.hidden.contains(&c.kept.href)).map(|c| c.kept.name.clone()).collect();
+            let calendars: Vec<String> = book.cals.iter().filter(|c| choices.shows(&c.id)).map(|c| c.kept.name.clone()).collect();
             let system = assistant::system(now, zone.iana_name().unwrap_or("the system's"), &calendars, &events, h24);
             let calendars: Vec<(String, bool)> = book.cals.iter().map(|c| (c.kept.name.clone(), c.kept.writable)).collect();
             (system, Box::new(move |answer| assistant::read(answer, &index, &shown, &calendars, h24)))
@@ -801,9 +903,7 @@ impl Calendar {
 
     /// The occurrence a change or a deletion is of, if it's shown.
     fn proposal_key(&self, p: &assistant::Proposal) -> Option<Key> {
-        let (assistant::Change::Edit { href, from } | assistant::Change::Delete { href, from }) = &p.change else { return None };
-        // (By which of a repeating event's it is: Astra's review.)
-        self.shown.iter().find(|s| *s.href == **href && s.key().2 == *from).map(|s| s.key())
+        p.occurrence(&self.shown).map(Shown::key)
     }
 
     /// A repeating event's question answered: written as asked, where its
@@ -811,15 +911,7 @@ impl Calendar {
     /// one made read-only was written to all the same: Neon's review).
     fn answered(&mut self, answered: Option<Waiting>, choice: Option<usize>, cx: &mut Cx<Self>) {
         match (answered, choice) {
-            (Some(Waiting::Save(mut saving, for_, href)), Some(c @ (1 | 2))) => {
-                let Some(cal) = self.book.cals.iter().position(|k| k.kept.href == href) else { return self.gone_meanwhile(for_) };
-                if !self.book.cals[cal].kept.writable {
-                    return self.read_only_meanwhile(for_, cx);
-                }
-                saving.cal = cal;
-                if let editor::Target::Existing { cal: at, .. } = &mut saving.target {
-                    *at = cal;
-                }
+            (Some(Waiting::Save(saving, for_)), Some(c @ (1 | 2))) => {
                 self.writing_for = for_;
                 self.save_event(saving, c == 2, cx);
             }
@@ -827,7 +919,7 @@ impl Calendar {
                 self.delete_event(target, c == 2, for_, cx);
             }
             (Some(Waiting::GuestSave(invitation, edit)), Some(scope @ (1 | 2))) => self.write_guest_save(invitation, edit, scope == 2, cx),
-            (Some(Waiting::Save(_, Some(id), _) | Waiting::DeleteWhich(_, Some(id))), _) => self.set_proposal(id, assistant::State::Cancelled),
+            (Some(Waiting::Save(_, Some(id)) | Waiting::DeleteWhich(_, Some(id))), _) => self.set_proposal(id, assistant::State::Cancelled),
             _ => {}
         }
     }
@@ -870,15 +962,16 @@ impl Calendar {
         let dest = self.new_destination();
         for p in proposals {
             match &p.change {
-                assistant::Change::Create => p.dest = dest.as_ref().map(|(_, _, href)| href.clone()),
-                assistant::Change::Edit { href, from } | assistant::Change::Delete { href, from } => {
-                    if let Some(s) = self.shown.iter().find(|s| *s.href == **href && s.key().2 == *from) {
+                assistant::Change::Create => p.dest = dest.clone(),
+                assistant::Change::Edit { .. } | assistant::Change::Delete { .. } => {
+                    if let Some(s) = p.occurrence(&self.shown) {
                         p.before = Some(assistant::Before {
+                            id: s.calendar.clone(),
                             title: s.title.to_string(),
                             start: s.start,
                             end: s.end,
                             all_day: s.all_day,
-                            calendar: self.book.cals.get(s.cal).map(|c| c.kept.name.clone()).unwrap_or_default(),
+                            calendar: self.calendar_name(&s.calendar),
                             read_only: !s.editable,
                         });
                     }
@@ -889,11 +982,10 @@ impl Calendar {
 
     /// Where a new event goes: the calendar the last one went in, where
     /// it's still shown and can be written, else the first such (as the
-    /// editor chooses): its place, name and address.
-    fn new_destination(&self) -> Option<(usize, String, String)> {
+    /// editor chooses).
+    fn new_destination(&self) -> Option<Arc<CalendarId>> {
         let writable = self.writable();
-        let at = self.settings.calendar.as_ref().and_then(|href| writable.iter().position(|(i, _)| self.book.cals[*i].kept.href == *href)).unwrap_or(0);
-        writable.get(at).map(|(i, name)| (*i, name.clone(), self.book.cals[*i].kept.href.clone()))
+        writable.get(self.preferred(&writable)).map(|(id, _)| id.clone())
     }
 
     /// `day` shown, to do what waited for it: gone to, or, the day shown
@@ -962,9 +1054,8 @@ impl Calendar {
         let mut opening = self.opening_new(p.start, p.all_day, cx)?;
         // (The calendar its card named, or none: another chosen was
         // written to without its card saying so: Astra's review.)
-        if let Some(dest) = &p.dest {
-            opening.calendar = opening.calendars.iter().position(|(i, _)| self.book.cals[*i].kept.href == *dest)?;
-        }
+        let dest = p.dest.as_ref()?;
+        opening.calendar = opening.calendars.iter().position(|(id, _)| id == dest)?;
         // (A whole day's ends, as people say it, on its last day.)
         let end = if p.all_day { p.end.date().yesterday().unwrap_or(p.end.date()).max(p.start.date()).at(0, 0, 0, 0) } else { p.end };
         let start = if p.all_day { p.start.date().at(0, 0, 0, 0) } else { p.start };
@@ -1024,7 +1115,7 @@ impl Calendar {
         match &p.change {
             assistant::Change::Create => match self.proposed_new(&p, cx) {
                 Some(opening) => {
-                    let cal = opening.calendars.get(opening.calendar).map_or(0, |(c, _)| *c);
+                    let cal = opening.calendars[opening.calendar].0.clone();
                     self.set_proposal(id, assistant::State::Doing);
                     self.save_asked(editor::Saving { target: editor::Target::New, draft: opening.draft, cal }, Some(id), cx);
                 }
@@ -1057,7 +1148,7 @@ impl Calendar {
             return assistant::State::Failed(olo_kit::words::tr("That event's calendar can't be changed here.").into());
         }
         match &p.change {
-            assistant::Change::Edit { .. } => match (self.proposed_edit(p, key), self.shown.iter().find(|s| s.key() == *key).map(|s| s.cal)) {
+            assistant::Change::Edit { .. } => match (self.proposed_edit(p, key), self.shown.iter().find(|s| s.key() == *key).map(|s| s.calendar.clone())) {
                 (Some(opening), Some(cal)) => {
                     self.save_asked(editor::Saving { target: opening.target, draft: opening.draft, cal }, Some(id), cx);
                     assistant::State::Doing
@@ -1085,13 +1176,12 @@ impl Calendar {
         match &saving.target {
             editor::Target::Existing { id: Some(_), repeats: true, .. } => {
                 let title = if saving.draft.title.trim().is_empty() { olo_kit::words::tr("This event").to_owned() } else { format!("“{}”", saving.draft.title.trim()) };
-                let href = self.book.cals.get(saving.cal).map(|c| c.kept.href.clone()).unwrap_or_default();
                 // (Another's question open: asked after it.)
                 if self.waiting.is_some() {
-                    self.asking_next.push_back(Waiting::Save(saving, for_, href));
+                    self.asking_next.push_back(Waiting::Save(saving, for_));
                     return;
                 }
-                self.waiting = Some(Waiting::Save(saving, for_, href));
+                self.waiting = Some(Waiting::Save(saving, for_));
                 let asked = cx.msg_with(|choice: &Option<usize>| Msg::Asked(*choice));
                 olo_kit::widgets::open_alert(
                     cx,
@@ -1144,7 +1234,7 @@ impl Calendar {
     }
 
     fn invitation(&self, shown: &Shown) -> Option<editor::Invitation> {
-        let cal = &self.book.cals.get(shown.cal)?.kept;
+        let cal = &self.book.cals.get(self.book.position(&shown.calendar)?)?.kept;
         let answer = shown.going.filter(|_| cal.writable)?;
         let (id, ask_scope) = self.book.invitation_occurrence(shown);
         Some(editor::Invitation { account: cal.account.clone(), calendar: cal.href.clone(), href: shown.href.to_string(),
@@ -1211,7 +1301,7 @@ impl Calendar {
         let Ok(new_end) = draft.end.checked_add(by) else { return };
         draft.end = new_end;
         self.naming = Some(("Resize".to_owned(), olo_kit::undo::Purpose::Do));
-        cx.send(Msg::Save(Box::new(editor::Saving { target: opening.target, draft, cal: shown.cal })));
+        cx.send(Msg::Save(Box::new(editor::Saving { target: opening.target, draft, cal: shown.calendar.clone() })));
     }
 
     /// What the editor is opened with for the occurrence `key`: what it
@@ -1232,14 +1322,14 @@ impl Calendar {
             _ => None,
         };
         let (start, end) = (its(shown.start), its(shown.end));
-        let name = self.book.cals.get(shown.cal).map(|c| c.kept.name.clone()).unwrap_or_default();
-        let target = editor::Target::Existing { cal: shown.cal, href: shown.href.to_string(), id: shown.id.clone(), from: start, repeats: shown.repeats };
+        let name = self.calendar_name(&shown.calendar);
+        let target = editor::Target::Existing { href: shown.href.to_string(), id: shown.id.clone(), from: start, repeats: shown.repeats };
         // (How it repeats is the event's own, whichever occurrence is opened.)
         let series = edit::Draft::of(&stored.event, start, end);
         let draft = edit::Draft { repeat: series.repeat, until: series.until, ..edit::Draft::of(event, start, end) };
         // Who's asked, and what each has answered: who asks first, then
         // the person, then the others by name.
-        let own = &self.book.cals.get(shown.cal)?.kept;
+        let own = &self.book.cals.get(self.book.position(&shown.calendar)?)?.kept;
         let owner = self.sources.iter().find(|s| s.account.id() == own.account).map(|s| s.account.address.as_str());
         let is_me = |address: &str| owner.is_some_and(|owner| owner.eq_ignore_ascii_case(address));
         let asks = |address: &str| event.organizer.as_ref().is_some_and(|o| o.address.eq_ignore_ascii_case(address));
@@ -1256,14 +1346,40 @@ impl Calendar {
         // by address, without themselves.
         let editable = shown.editable;
         let deletion = if let Some(guest) = &invitation {
-            Some(Deletion { account: guest.account.clone(), calendar: guest.calendar.clone(), href: guest.href.clone(),
-                id: guest.id.clone().filter(|_| guest.ask_scope), title: guest.title.clone(), guest: true })
+            Some(Deletion {
+                account: guest.account.clone(),
+                calendar: guest.calendar.clone(),
+                href: guest.href.clone(),
+                id: guest.id.clone().filter(|_| guest.ask_scope),
+                title: guest.title.clone(),
+                guest: true,
+            })
         } else {
-            editable.then(|| Deletion { account: own.account.clone(), calendar: own.href.clone(), href: shown.href.to_string(),
-                id: shown.id.clone().filter(|_| shown.repeats), title: shown.title.to_string(), guest: false })
+            editable.then(|| Deletion {
+                account: own.account.clone(),
+                calendar: own.href.clone(),
+                href: shown.href.to_string(),
+                id: shown.id.clone().filter(|_| shown.repeats),
+                title: shown.title.to_string(),
+                guest: false,
+            })
         };
         let invite = editable.then(|| event.attendees.iter().filter(|p| !is_me(&p.address)).map(|p| p.address.clone()).collect());
-        Some(editor::Opening { target, draft, calendars: vec![(shown.cal, name)], calendar: 0, today: self.today, h24: self.h24, month_first: month_first(), clock, guests, invitation, editable, invite, deletion })
+        Some(editor::Opening {
+            target,
+            draft,
+            calendars: vec![(shown.calendar, name)],
+            calendar: 0,
+            today: self.today,
+            h24: self.h24,
+            month_first: month_first(),
+            clock,
+            guests,
+            invitation,
+            editable,
+            invite,
+            deletion,
+        })
     }
 
     fn open_editor(&mut self, opening: editor::Opening, cx: &mut Cx<Self>) {
@@ -1314,13 +1430,15 @@ impl Calendar {
             }
         };
         let mut reply = None;
+        let mut step = None;
         if let sync::Job::Reply(href, _) = &job {
             reply = Some(ReplyStep { href: href.clone(), name, purpose });
         } else if let Some(back) = back {
             self.tokens += 1;
             let token = self.tokens;
             let (calendar, account) = (c.kept.href.clone(), c.kept.account.clone());
-            self.record(purpose, name, Change { calendar, account, back, token });
+            self.history.record(purpose, name, Change { calendar, account, back, token });
+            step = Some(token);
             // (A card's change: the step it made, by its number, for its
             // card's Undo; its change taken back, none.)
             if let Some(id) = self.writing_for
@@ -1329,8 +1447,7 @@ impl Calendar {
                 p.undo = (purpose == olo_kit::undo::Purpose::Do).then_some(token);
             }
         }
-        let Some(c) = self.book.cals.get(cal) else { return };
-        self.writes.push_back(PendingWrite { account: c.kept.account.clone(), calendar: c.kept.href.clone(), job, proposal: self.writing_for.take(), reply });
+        self.writes.push_back(PendingWrite { account: c.kept.account.clone(), calendar: c.kept.href.clone(), job, proposal: self.writing_for.take(), reply, step });
         self.run_writes(cx);
     }
 
@@ -1344,31 +1461,12 @@ impl Calendar {
             return;
         }
         let Some(step) = (if redo { self.history.take_redo() } else { self.history.take_undo() }) else { return };
-        if redo {
-            self.redo_tokens.pop();
-        } else {
-            self.undo_tokens.pop();
-        }
         self.undo_step(step, redo, cx);
-    }
-
-    /// A step put on Edit ▸ Undo's lists, its number with it.
-    fn record(&mut self, purpose: olo_kit::undo::Purpose, name: String, change: Change) {
-        use olo_kit::undo::Purpose;
-        match purpose {
-            Purpose::Do => {
-                self.redo_tokens.clear();
-                self.undo_tokens.push(change.token);
-            }
-            Purpose::Redo => self.undo_tokens.push(change.token),
-            Purpose::Undo => self.redo_tokens.push(change.token),
-        }
-        self.history.record(purpose, name, change);
     }
 
     /// The number of the step Edit ▸ Undo takes back next.
     pub fn undo_top(&self) -> Option<u64> {
-        self.history.can_undo().then(|| self.undo_tokens.last().copied()).flatten()
+        self.history.next_undo().map(|step| step.change.token)
     }
 
     /// A step taken back (`redo`: made again): written as a change is.
@@ -1391,20 +1489,27 @@ impl Calendar {
     /// The first job in line whose account is free is done, on a worker.
     fn run_writes(&mut self, cx: &mut Cx<Self>) {
         let Some(at) = self.writes.iter().position(|write| !self.standing.get(&write.account).is_some_and(|s| s.syncing)) else { return };
-        let Some(PendingWrite { account, calendar, job, proposal, reply }) = self.writes.remove(at) else { return };
-        let (Some(source), Some(kept)) = (self.sources.iter().find(|s| s.account.id() == account).cloned(),
-            self.book.cals.iter().find(|c| c.kept.href == calendar && c.kept.account == account).map(|c| c.kept.clone())) else {
-            if let Some(id) = proposal {
-                self.set_proposal(id, assistant::State::Failed(olo_kit::words::tr("Its calendar isn't here any more.").into()));
-            } else if reply.is_some() {
-                olo_kit::widgets::open_alert(cx, "Calendar", "stop", "This calendar is no longer available.", &["OK"], |_, _| {});
+        let Some(PendingWrite { account, calendar, job, proposal, reply, step }) = self.writes.remove(at) else { return };
+        let source = self.sources.iter().find(|s| s.account.id() == account);
+        let kept = self.book.cals.iter().find(|c| c.kept.href == calendar && c.kept.account == account).map(|c| &c.kept);
+        let (source, kept) = match (source, kept) {
+            (Some(source), Some(kept)) if kept.writable => (source.clone(), kept.clone()),
+            (source, kept) => {
+                // Sync may have removed the calendar or revoked write access
+                // while this job waited. There is no change to undo.
+                if let Some(token) = step {
+                    self.history.retain(|change| change.token != token);
+                }
+                if source.is_some() && kept.is_some() {
+                    self.read_only_meanwhile(proposal, cx);
+                } else if let Some(id) = proposal {
+                    self.gone_meanwhile(Some(id));
+                } else {
+                    olo_kit::widgets::open_alert(cx, "Calendar", "stop", "This calendar is no longer available.", &["OK"], |_, _| {});
+                }
+                return self.run_writes(cx);
             }
-            return self.run_writes(cx);
         };
-        if reply.is_some() && !kept.writable {
-            self.read_only_meanwhile(proposal, cx);
-            return self.run_writes(cx);
-        }
         self.standing.entry(account.clone()).or_default().syncing = true;
         self.writing += 1;
         let zone = self.zone.clone();
@@ -1418,13 +1523,21 @@ impl Calendar {
         let zone = self.zone.clone();
         let mut draft = saving.draft;
         // Who invites: the address its calendar's account is signed in with.
-        let cal = match &saving.target {
-            editor::Target::New => saving.cal,
-            editor::Target::Existing { cal, .. } => *cal,
+        let Some(cal) = self.book.position(&saving.cal) else {
+            self.naming = None;
+            let for_ = self.writing_for.take();
+            if for_.is_none() {
+                olo_kit::widgets::open_alert(cx, "Calendar", "stop", "This calendar is no longer available.", &["OK"], |_, _| {});
+            }
+            return self.gone_meanwhile(for_);
         };
+        if !self.book.cals[cal].kept.writable {
+            self.naming = None;
+            let for_ = self.writing_for.take();
+            return self.read_only_meanwhile(for_, cx);
+        }
         if let Some(invite) = draft.invite.as_mut() {
-            let account = self.book.cals.get(cal).map(|c| c.kept.account.clone()).unwrap_or_default();
-            invite.organizer = self.sources.iter().find(|s| s.account.id() == account).map(|s| s.account.address.clone()).unwrap_or_default();
+            invite.organizer = self.sources.iter().find(|s| s.account.id() == saving.cal.account).map(|s| s.account.address.clone()).unwrap_or_default();
             invite.guests.retain(|g| !g.eq_ignore_ascii_case(&invite.organizer));
         }
         match saving.target {
@@ -1433,13 +1546,12 @@ impl Calendar {
                 let day = olo_calendar::event::When::Date(draft.start.date());
                 let mut event = olo_calendar::event::Event::new(&olo_calendar::event::new_uid(), "", day.clone(), day);
                 draft.apply(&mut event, draft.start, draft.end, &zone);
-                if let Some(c) = self.book.cals.get(saving.cal) {
-                    self.settings.calendar = Some(c.kept.href.clone());
-                    self.save();
-                }
-                self.write(saving.cal, sync::Job::Create(Box::new(event)), cx);
+                self.settings.calendar = Some(saving.cal.href.clone());
+                self.settings.calendar_account = Some(saving.cal.account.clone());
+                self.save();
+                self.write(cal, sync::Job::Create(Box::new(event)), cx);
             }
-            editor::Target::Existing { cal, href, id, from, .. } => {
+            editor::Target::Existing { href, id, from, .. } => {
                 let which = id.clone();
                 let job = match id.filter(|_| only_this) {
                     Some(id) => sync::Job::Change(href, Box::new(move |c| edit::change_one(c, &id, &draft, &zone))),
@@ -1621,7 +1733,7 @@ impl Calendar {
         let Some(s) = self.found.get(i).cloned() else { return };
         self.search.update(cx, |f, cx| f.set_text("", cx));
         self.find(String::new(), cx);
-        cx.send(Msg::Reveal(s.href.to_string(), s.start));
+        cx.send(Msg::Reveal(s.href.to_string(), s.start, Some(s.calendar.account.clone())));
     }
 
     /// Ask an account's server what changed, on a worker (one asking an
@@ -1640,7 +1752,7 @@ impl Calendar {
     }
 
     pub fn sync_all(&mut self, cx: &mut Cx<Self>) {
-        self.last_sync = Some(Instant::now());
+        self.last_sync = Some(jiff::Timestamp::now().as_second());
         for id in self.sources.iter().map(|s| s.account.id()).collect::<Vec<_>>() {
             self.sync(&id, cx);
         }
@@ -1650,17 +1762,30 @@ impl Calendar {
     /// One timer for what's next: the day turning, or the servers asked
     /// again.
     fn wake_when_due(&mut self, cx: &mut Cx<Self>) {
-        let now = now(&self.zone);
+        let wall = jiff::Timestamp::now();
+        let unix = wall.as_second();
+        let now = now_at(&self.zone, wall);
         let midnight = now.date().tomorrow().ok().and_then(|d| d.at(0, 0, 1, 0).to_zoned(self.zone.clone()).ok());
-        let to_midnight = midnight.and_then(|m| m.duration_since(&now).try_into().ok()).unwrap_or(Duration::from_secs(3600));
-        let to_sync = self.last_sync.map_or(SYNC_EVERY, |at| SYNC_EVERY.saturating_sub(at.elapsed())).max(Duration::from_secs(1));
-        self.due.at(Some(Instant::now() + to_midnight.min(to_sync)), cx, |v: &mut Calendar, cx| v.woken(cx));
+        // A demo's date can be fixed. Wait the distance to its midnight
+        // on the real clock so an old demo date never causes a busy loop.
+        let mut delay = midnight.map_or(3600, |m| m.timestamp().as_second() - now.timestamp().as_second());
+        if !self.sources.is_empty()
+            && let Some(last) = self.last_sync
+        {
+            delay = delay.min(last + SYNC_EVERY - unix);
+        }
+        let delay = delay.max(1);
+        if let Some(alarm) = &self.alarm {
+            alarm.at(unix + delay);
+        } else {
+            self.due.at(Some(Instant::now() + Duration::from_secs(delay as u64)), cx, |v: &mut Calendar, cx| v.woken(jiff::Timestamp::now(), cx));
+        }
     }
 
     /// The timer's, and the window's coming forward: the day may have
     /// turned, the servers may be due.
-    fn woken(&mut self, cx: &mut Cx<Self>) {
-        let today = now(&self.zone).date();
+    fn woken(&mut self, at: jiff::Timestamp, cx: &mut Cx<Self>) {
+        let today = now_at(&self.zone, at).date();
         if today != self.today {
             // (Still on today: today it stays.)
             if self.cursor == self.today {
@@ -1671,10 +1796,11 @@ impl Calendar {
             self.look(cx);
             cx.invalidate();
         }
-        if !self.loading && self.last_sync.is_none_or(|at| at.elapsed() >= SYNC_EVERY) {
+        if !self.loading && self.last_sync.is_none_or(|last| sync_due(last, at.as_second())) {
             self.sync_all(cx);
+        } else {
+            self.wake_when_due(cx);
         }
-        self.wake_when_due(cx);
     }
 
     pub fn go(&mut self, day: Date, cx: &mut Cx<Self>) {
@@ -1701,8 +1827,12 @@ impl Calendar {
         self.go(to, cx);
     }
 
+    fn can_view(&self) -> bool {
+        self.loading || !self.sources.is_empty()
+    }
+
     pub fn set_mode(&mut self, mode: Mode, cx: &mut Cx<Self>) {
-        if mode != self.settings.mode {
+        if self.can_view() && mode != self.settings.mode {
             self.settings.mode = mode;
             self.save();
             self.place_hours(cx);
@@ -1800,6 +1930,7 @@ impl Calendar {
                 // and what's found is a list, with no next to go to.)
                 .item("Find…", "find")
                 .key("f")
+                .enabled(self.can_view())
                 .separator()
                 .item("Edit Event…", "edit-event")
                 .key("e")
@@ -1825,15 +1956,19 @@ impl Calendar {
                 .item("Day", "mode:day")
                 .key("1")
                 .checked(mode == Mode::Day)
+                .enabled(self.can_view())
                 .item("Week", "mode:week")
                 .key("2")
                 .checked(mode == Mode::Week)
+                .enabled(self.can_view())
                 .item("Month", "mode:month")
                 .key("3")
                 .checked(mode == Mode::Month)
+                .enabled(self.can_view())
                 .item("Agenda", "mode:agenda")
                 .key("4")
                 .checked(mode == Mode::Agenda)
+                .enabled(self.can_view())
                 .separator()
                 .item("Today", "today")
                 .key("t")
@@ -1862,6 +1997,8 @@ impl View for Calendar {
             Msg::Loaded(sources, cals) => {
                 self.sources = sources;
                 self.loading = false;
+                let available = self.can_view();
+                self.search.update(cx, |field, cx| field.set_enabled(available, cx));
                 let order: Vec<String> = self.sources.iter().map(|s| s.account.id()).collect();
                 self.book = Arc::new(Book::new(cals, &order));
                 self.changed(cx);
@@ -2026,11 +2163,6 @@ impl View for Calendar {
                     return;
                 }
                 let Some(step) = self.history.take_undo() else { return };
-                self.undo_tokens.pop();
-                if step.change.token != token {
-                    self.record(olo_kit::undo::Purpose::Redo, step.name, step.change);
-                    return;
-                }
                 if let Some(p) = self.turns.iter_mut().flat_map(|t| &mut t.proposals).find(|p| p.id == id) {
                     p.state = assistant::State::Doing;
                     p.undo = None;
@@ -2088,13 +2220,14 @@ impl View for Calendar {
                 self.found_chosen = Some(i);
             }
             Msg::FoundOpen(i) => return self.open_found(i, cx),
-            Msg::Reveal(href, start) => {
+            Msg::Reveal(href, start, account) => {
                 // (From the assistant in front of the days: the days.)
                 self.assistant_pane.show_rest();
-                self.reveal = Some((href, start));
+                self.reveal = Some((href, start, account));
                 self.go(start.date(), cx);
                 self.try_reveal();
             }
+            Msg::Wake => return self.woken(jiff::Timestamp::now(), cx),
             Msg::Clock(h24) => {
                 if self.h24 == h24 {
                     return;
@@ -2112,10 +2245,8 @@ impl View for Calendar {
                 self.mini = (year, month);
                 self.look(cx);
             }
-            Msg::Show(i, on) => {
-                let Some(href) = self.book.cals.get(i).map(|c| c.kept.href.clone()) else { return };
-                let changed = if on { self.settings.choices.hidden.remove(&href) } else { self.settings.choices.hidden.insert(href) };
-                if !changed {
+            Msg::Show(id, on) => {
+                if self.book.position(&id).is_none() || !self.settings.choices.show(&id, on) {
                     return;
                 }
                 self.save();
@@ -2125,6 +2256,7 @@ impl View for Calendar {
                 if self.selected == key {
                     return;
                 }
+                self.preview_after = (self.selected.is_none() && key.is_some()).then(|| Instant::now() + olo_kit::DOUBLE_CLICK_INTERVAL);
                 self.selected = key;
             }
             Msg::Accounts => {
@@ -2136,6 +2268,7 @@ impl View for Calendar {
                 return;
             }
             Msg::Open(key) => {
+                self.preview_after = None;
                 self.selected = Some(key.clone());
                 self.open_event(&key, cx);
             }
@@ -2155,7 +2288,7 @@ impl View for Calendar {
                     && let Some(next) = self.asking_next.pop_front()
                 {
                     match next {
-                        Waiting::Save(saving, for_, _) => self.save_asked(saving, for_, cx),
+                        Waiting::Save(saving, for_) => self.save_asked(saving, for_, cx),
                         Waiting::GuestSave(invitation, edit) => self.ask_guest_save(invitation, edit, cx),
                         Waiting::DeleteWhich(target, for_) => self.ask_delete(target, for_, cx),
                     }
@@ -2192,12 +2325,11 @@ impl View for Calendar {
                     && !statuses.is_empty()
                 {
                     self.tokens += 1;
-                    self.record(step.purpose, step.name, Change {
-                        calendar: cal.kept.href.clone(),
-                        account: account.clone(),
-                        back: Back::Reply { href: step.href, statuses: statuses.clone() },
-                        token: self.tokens,
-                    });
+                    self.history.record(
+                        step.purpose,
+                        step.name,
+                        Change { calendar: cal.kept.href.clone(), account: account.clone(), back: Back::Reply { href: step.href, statuses: statuses.clone() }, token: self.tokens },
+                    );
                 }
                 // The calendar as it is now: with the change, or, changed
                 // somewhere else meanwhile, with that one.
@@ -2256,7 +2388,7 @@ impl View for Calendar {
                 self.ask_delete(target, None, cx);
             }
             // (⌘F: the caret in the search field.)
-            "find" => self.search.update(cx, |f, cx| f.focus(cx)),
+            "find" if self.can_view() => self.search.update(cx, |f, cx| f.focus(cx)),
             "undo" => self.undo(false, cx),
             "redo" => self.undo(true, cx),
             // (An agent's: a new event at a time, as 2026-11-20T14:00.)
@@ -2339,7 +2471,7 @@ impl View for Calendar {
                     self.ask_guest_save(invitation, GuestEdit { answer: Some(answer), reminder: None }, cx);
                 }
             }
-            c if c.starts_with("mode:") => match Mode::ALL.into_iter().find(|m| m.name().eq_ignore_ascii_case(&c[5..])) {
+            c if c.starts_with("mode:") && self.can_view() => match Mode::ALL.into_iter().find(|m| m.name().eq_ignore_ascii_case(&c[5..])) {
                 Some(mode) => self.set_mode(mode, cx),
                 None => return false,
             },
@@ -2358,8 +2490,12 @@ impl View for Calendar {
             },
             // (An agent's: a calendar by its name, shown or not.)
             c if c.starts_with("show:") || c.starts_with("hide:") => {
-                let Some(i) = self.book.cals.iter().position(|cal| cal.kept.name.eq_ignore_ascii_case(&c[5..])) else { return false };
-                cx.send(Msg::Show(i, c.starts_with("show:")));
+                let mut matches = self.book.cals.iter().filter(|cal| cal.kept.name.eq_ignore_ascii_case(&c[5..]) || self.calendar_name(&cal.id).eq_ignore_ascii_case(&c[5..]));
+                let Some(cal) = matches.next() else { return false };
+                if matches.next().is_some() {
+                    return false;
+                }
+                cx.send(Msg::Show(cal.id.clone(), c.starts_with("show:")));
             }
             _ => return false,
         }
@@ -2374,15 +2510,32 @@ impl View for Calendar {
         if !active {
             return;
         }
-        if !self.loading && self.last_sync.is_some_and(|at| at.elapsed() >= SYNC_ON_RETURN) {
+        if !self.loading && self.last_sync.is_some_and(|at| jiff::Timestamp::now().as_second() - at >= SYNC_ON_RETURN) {
             self.sync_all(cx);
         }
-        self.woken(cx);
+        self.woken(jiff::Timestamp::now(), cx);
     }
 
     fn save_state(&mut self, _: &mut Cx<Self>) -> Option<String> {
         let turns = self.turns.iter().map(|t| (t.question.clone(), t.answer.clone(), t.failed)).collect();
-        serde_json::to_string(&Saved { cursor: self.cursor.to_string(), mode: self.settings.mode, finding: self.finding.clone(), turns }).ok()
+        let mut creates = Vec::new();
+        for (turn, t) in self.turns.iter().enumerate() {
+            for p in &t.proposals {
+                if let (assistant::Change::Create, assistant::State::Waiting, Some(calendar)) = (&p.change, &p.state, &p.dest) {
+                    creates.push(SavedCreate {
+                        turn,
+                        calendar: (**calendar).clone(),
+                        title: p.title.clone(),
+                        start: p.start.to_string(),
+                        end: p.end.to_string(),
+                        all_day: p.all_day,
+                        location: p.location.clone(),
+                        notes: p.notes.clone(),
+                    });
+                }
+            }
+        }
+        serde_json::to_string(&Saved { cursor: self.cursor.to_string(), mode: self.settings.mode, finding: self.finding.clone(), turns, creates }).ok()
     }
 }
 
@@ -2457,8 +2610,8 @@ fn main() -> std::process::ExitCode {
         olo_kit::message_handler(app, move |message, _| {
             if let Ok(launch) = message.downcast::<Launch>() {
                 olo_kit::raise(Some(&window));
-                if let Some((href, start)) = to_reveal(&launch.args) {
-                    window.messenger().send(Msg::Reveal(href, start));
+                if let Some((href, start, account)) = to_reveal(&launch.args) {
+                    window.messenger().send(Msg::Reveal(href, start, account));
                 }
             }
         });

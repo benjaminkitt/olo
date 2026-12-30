@@ -23,7 +23,11 @@ from pathlib import Path
 if "--version" in sys.argv:
     print("codex-cli 0.177.1")
     sys.exit(0)
-assert Path(os.environ["HOME"]).resolve() == Path.cwd().parent / "home"
+home = Path(os.environ["HOME"])
+if home == Path.cwd().parent / os.fsdecode(b"home-\xff"):
+    assert home.resolve() == Path.cwd()
+else:
+    assert home.resolve() == Path.cwd().parent / "home"
 assert Path(os.environ["CODEX_HOME"]).resolve() == Path.cwd().parent / "codex"
 Path("start-effort").write_text(next((arg for arg in sys.argv if arg.startswith("model_reasoning_effort=")), "default"))
 quiet = [k for k in ("DISABLE_AUTOUPDATER", "CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY") if os.getenv(k) == "1"]
@@ -281,6 +285,8 @@ enum Opening {
     Prompt,
     WithRule,
     Menu,
+    LongRelativeHome,
+    NonUtf8Home,
 }
 
 struct HeldDelivery<'a>(&'a deliver::AgentHold);
@@ -298,11 +304,19 @@ impl CodexWaitPty {
     fn launch(cli: CliKind, auto_approve: bool, menu: &str, custom_keys: bool, opening: Opening) -> Self {
         let dir = short_test_dir("ow");
         let work = dir.join("work");
-        let home = dir.join("home");
         let run = dir.join("run");
         std::os::unix::fs::DirBuilderExt::mode(std::fs::DirBuilder::new().recursive(true), 0o700).create(&run).unwrap();
         std::fs::create_dir_all(&work).unwrap();
-        std::fs::create_dir_all(&home).unwrap();
+        let home = if matches!(opening, Opening::NonUtf8Home) {
+            use std::os::unix::ffi::OsStrExt as _;
+            let home = dir.join(std::ffi::OsStr::from_bytes(b"home-\xff"));
+            std::os::unix::fs::symlink(&work, &home).unwrap();
+            home
+        } else {
+            let home = dir.join("home");
+            std::fs::create_dir_all(&home).unwrap();
+            home
+        };
         let prompt = if cli == CliKind::Claude { CLAUDE_PROMPT.lines().skip(4).collect::<Vec<_>>().join("\n").replace("half typed words, theirs", "") } else { PROMPT.trim().into() };
         std::fs::write(work.join("prompt"), prompt).unwrap();
         std::fs::write(work.join("menu"), menu).unwrap();
@@ -330,10 +344,24 @@ impl CodexWaitPty {
         manifest.policy.auto_approve_after_secs = 1;
         let codex_home = dir.join("codex");
         std::fs::create_dir_all(&codex_home).unwrap();
-        if custom_keys {
+        if matches!(opening, Opening::NonUtf8Home) {
+            manifest.cwd.clear();
+            std::fs::create_dir(work.join(".codex")).unwrap();
+            if custom_keys {
+                std::fs::write(work.join(".codex/config.toml"), REMAP_ACCEPT).unwrap();
+            }
+        } else if custom_keys {
             std::fs::write(codex_home.join("config.toml"), REMAP_ACCEPT).unwrap();
         }
-        manifest.env.insert("CODEX_HOME".into(), codex_home.to_string_lossy().into_owned());
+        let home = if matches!(opening, Opening::LongRelativeHome) {
+            // Opening config.toml from work succeeds. Adding work's full
+            // path to that name would put it over the kernel's limit.
+            manifest.cwd.push_str(&"/.".repeat(1300));
+            format!("{}../codex", "./".repeat(800))
+        } else {
+            codex_home.to_string_lossy().into_owned()
+        };
+        manifest.env.insert("CODEX_HOME".into(), home);
         let rig = Self { eng, dir };
         let reply = ask(&rig.eng, &CallerContext::operator(), Request::AgentUpsert { manifest, start_now: true });
         assert!(reply.ok, "{:?}", reply.error);
@@ -1250,6 +1278,42 @@ fn an_unclear_codex_list_or_a_number_that_names_two_rows_gets_no_key() {
 }
 
 #[test]
+fn codex_checks_the_shortcut_in_its_long_relative_home() {
+    let rig = CodexWaitPty::launch(CliKind::Codex, false, SKILLS, false, Opening::LongRelativeHome);
+    let id = rig.question("menu");
+    let agent = rig.eng.db.get_agent("site", "builder").unwrap();
+    let home = rig.eng.store_of(&agent.manifest).codex;
+    assert!(home.join("config.toml").as_os_str().len() >= libc::PATH_MAX as usize);
+    assert_eq!(agent.lineage.started_with.unwrap().codex_default_keys, Some(true));
+    let keys = rig.dir.join("codex/config.toml");
+    std::fs::write(&keys, REMAP_ACCEPT).unwrap();
+    assert!(!rig.answer(&id, "2").ok);
+    assert!(rig.all_queued_bytes().is_empty());
+    std::fs::write(keys, "model = \"test\"\n").unwrap();
+    let accepted = rig.answer(&id, "2");
+    assert!(accepted.ok, "{accepted:?}");
+    assert_eq!(rig.all_queued_bytes(), b"2");
+}
+
+#[test]
+fn codex_checks_the_project_keymap_in_a_home_the_manifest_cannot_name() {
+    for at_start in [false, true] {
+        let rig = CodexWaitPty::launch(CliKind::Codex, false, SKILLS, at_start, Opening::NonUtf8Home);
+        let id = rig.question("menu");
+        assert!(rig.eng.db.get_agent("site", "builder").unwrap().manifest.cwd.is_empty());
+        let keys = rig.dir.join("work/.codex/config.toml");
+        if at_start {
+            std::fs::remove_file(keys).unwrap();
+        } else {
+            std::fs::write(keys, REMAP_ACCEPT).unwrap();
+        }
+        let result = rig.answer(&id, "2");
+        assert!(!result.ok, "sent a rebound key, remapped at startup: {at_start}");
+        assert!(rig.all_queued_bytes().is_empty());
+    }
+}
+
+#[test]
 fn codex_declines_an_unproved_shortcut_even_if_the_keymap_file_was_removed() {
     let rig = CodexWaitPty::new(CliKind::Codex, false, SKILLS, true);
     let id = rig.question("menu");
@@ -1591,6 +1655,45 @@ fn codex_releases_the_inbox_even_if_no_running_clock_was_drawn() {
 }
 
 #[test]
+fn codex_drains_a_large_inline_review_and_the_messages_behind_it_at_the_prompt() {
+    let rig = CodexWaitPty::new(CliKind::Codex, false, "", false);
+    rig.draw("startup");
+    until("the empty Codex prompt", HANG_GUARD_SECS, &|| rig.visible(|s| s.contains("Setting up") && s.contains("Ask Codex to do anything")));
+    assert!(!rig.agent_view().delivers_natively);
+    // The review alone exceeds the normal size of a batch. All three
+    // deliveries must come from the watcher after the writer is free.
+    let review = (0..900).map(|n| format!("Review the pending change to the build script {n}.\n")).collect::<String>();
+    let expected = review.clone();
+    let writer = rig.eng.with_run(&("site".into(), "builder".into()), |m| m.codex_send.clone());
+    let (first, second, third) = std::thread::scope(|scope| {
+        let _busy = writer.lock().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let rig = &rig;
+        scope.spawn(move || {
+            let receipts = (rig.send(&review), rig.send("Check the package"), rig.send("Report the result"));
+            tx.send(receipts).unwrap();
+        });
+        rx.recv_timeout(Duration::from_secs(HANG_GUARD_SECS)).expect("the writer is busy but Tell still accepts the review")
+    });
+    for receipt in [&first, &second, &third] {
+        assert_eq!(receipt.status, DeliveryStatus::StoredInInbox, "{receipt:?}");
+    }
+    until("the review reached Codex", HANG_GUARD_SECS, &|| rig.visible(|s| s.contains(&first.msg_id)));
+    rig.draw("done");
+    until("the next batch reached Codex after the review", HANG_GUARD_SECS, &|| rig.visible(|s| s.contains(&second.msg_id)));
+    let bytes = rig.all_queued_bytes();
+    let typed = String::from_utf8_lossy(&bytes);
+    // The reminder to answer quotes the beginning of the message.
+    // Count the complete review, including the numbered lines at its end.
+    assert_eq!(typed.matches(expected.trim_end()).count(), 1);
+    assert_eq!(typed.matches("Check the package").count(), 1);
+    assert_eq!(typed.matches("Report the result").count(), 1);
+    assert!(typed.find("Check the package") < typed.find("Report the result"));
+    assert_eq!(typed.matches('\r').count(), 2);
+    assert!(kept_ids(&rig.eng, "builder").is_empty());
+}
+
+#[test]
 fn the_watcher_drains_codexs_inbox_when_both_senders_found_the_writer_busy() {
     let rig = CodexWaitPty::new(CliKind::Codex, false, "", false);
     rig.draw("startup");
@@ -1692,10 +1795,7 @@ fn a_codex_picker_between_paste_and_return_keeps_the_brief_or_message_first() {
         } else {
             assert!(matches!(state, AgentState::Working), "{case}: {state:?}");
             assert_eq!(next.status, DeliveryStatus::StoredInInbox, "{case}");
-            // (Its reason isn't pinned: it is NotTaken today, given after the
-            // typed road waits out the first input's line still in flight,
-            // though this message is never typed. It is to be BehindKept, a
-            // fix of its own.)
+            assert_eq!(next.kept_because, Some(KeptBecause::BehindKept), "{case}");
         }
         let keys = rig.all_queued_bytes();
         let typed = String::from_utf8_lossy(&keys);
@@ -2512,7 +2612,7 @@ mod quick {
 
     fn hand_over_reader(rig: &CodexWaitPty) {
         let held = rig.hold_watcher();
-        let (turns, agy) = rig.eng.open_turns();
+        let (turns, agy, pi) = rig.eng.open_turns();
         let pty = rig.eng.ptys.get("site", "builder").unwrap();
         assert!(turns.contains_key(&pty.pty_id));
         // Hand over only the turn reader. The same test PTY keeps
@@ -2522,7 +2622,7 @@ mod quick {
             "pid":pty.pid,"cols":80,"rows":24,"master_fd":-1
         }))
         .unwrap();
-        rig.eng.take_up_turns(&[entry], turns, agy);
+        rig.eng.take_up_turns(&[entry], turns, agy, pi);
         drop(held);
         rig.wait_for_redraw_check();
         assert!(rig.visible(|s| s.contains("Which plot?")));

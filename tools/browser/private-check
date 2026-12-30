@@ -22,6 +22,7 @@ import time
 HERE = Path(__file__).resolve().parent
 helper = runpy.run_path(HERE / "desktop.py")
 site = runpy.run_path(HERE / "fixture-site")
+engines = runpy.run_path(HERE / "backend-check")["ENGINES"]
 until = helper["until"]
 MARK = "sextant-canyon-90624"
 # Ends a broken run. No step is timed against it.
@@ -73,8 +74,9 @@ class Journal(site["Site"]):
         return self.send(f"""<!doctype html><title>{mark}</title>
             <h1>Field journal</h1><p>Notes from the southern ridge</p>
             <script>
-            const previous = [document.cookie, localStorage.journal || '']
+            const previous = [document.cookie ? document.cookie.split('; ').sort() : [], localStorage.journal || '']
             document.cookie = 'entry={mark}; SameSite=Strict'
+            document.cookie = 'saved={mark}; SameSite=Strict; Max-Age=86400'
             localStorage.journal = '{mark}'
             const db = indexedDB.open('journal', 1)
             db.onupgradeneeded = () => db.result.createObjectStore('field')
@@ -104,7 +106,7 @@ class Journal(site["Site"]):
         self.send(b"")
 
 
-def force(reason, browser, tree, active, descriptors, send, burst=None, hold=None):
+def force(reason, browser, tree, active, descriptors, send, burst=None, hold=None, *, worker=None, renderers=()):
     """Signal Browser's own processes for one way of ending it.
 
     TREE and ACTIVE are samples of Browser's process tree from before and after DESCRIPTORS were opened.
@@ -112,15 +114,23 @@ def force(reason, browser, tree, active, descriptors, send, burst=None, hold=Non
     number to a stranger, and its descriptor would then be the stranger's. Everything done to a
     process goes through its descriptor, never through its number.
     """
-    def own(name):
-        process, = [i for i in descriptors if tree[i]["name"] == name]
-        if process not in active:
+    def own(name, process=None):
+        if process is None:
+            process, = [i for i in descriptors if tree[i]["name"] == name]
+        if process not in active or process not in descriptors:
             raise RuntimeError(f"{name} quit before the check could signal it")
         return process
 
     if any((active[i]["born"], active[i]["parent"]) != (tree[i]["born"], tree[i]["parent"])
            for i in active.keys() & descriptors.keys()):
         raise RuntimeError("The process tree changed during cleanup")
+    own("Browser", browser)
+    if reason == "renderer":
+        if not renderers:
+            raise RuntimeError("No page renderer under the private Browser")
+        targets = [own("Page renderer", child) for child in renderers]
+        for child in targets:
+            send(descriptors[child], signal.SIGKILL)
     hub = own("ladybird-hub") if reason in ("backlog", "watcher") else None
     if reason == "backlog":
         send(descriptors[hub], signal.SIGSTOP)
@@ -129,7 +139,7 @@ def force(reason, browser, tree, active, descriptors, send, burst=None, hold=Non
         finally:
             send(descriptors[hub], signal.SIGCONT)
     if reason in ("adapter", "both", "backlog", "watcher"):
-        adapter = own("olo-browser-eng")
+        adapter = own("olo-browser-eng", worker)
         if reason == "watcher":
             hold(hub, adapter)
         if reason == "both":
@@ -234,8 +244,13 @@ def sleeping(process, thread):
     return asleep, int(fields["voluntary_ctxt_switches"])
 
 
-def exercise(desk, server, destination):
-    binary = Path(os.environ["OLO_BROWSER_ENGINE"]) / "bin/olo-browser"
+def exercise(desk, server, destination, requested):
+    package = Path(os.environ["OLO_BROWSER_ENGINE"]).resolve(strict=True)
+    binary = package / "bin/olo-browser"
+    engine = requested or desk.ipc("get_settings")["settings"]["browser"]["engine"]
+    options = ["--engine", engine] if requested else []
+    worker = package / engines[engine][0]
+    print(f"Checking {engine} on the private desktop", flush=True)
     origin = f"http://127.0.0.1:{server.server_port}"
     runtime = Path(desk.ts["RUNTIME"])
     if runtime.parent != Path(os.environ["TSESSION_DIR"]):
@@ -244,13 +259,18 @@ def exercise(desk, server, destination):
     def start(private, prior):
         path = "/" + MARK if private else "/regular"
         before = len(server.entries)
-        desk.command("run", binary, *(["--private"] if private else []), origin + path)
+        desk.command("run", binary, *options, *(["--private"] if private else []), origin + path)
         window = until(desk.window, 25)
         pid = window["pid"]
         if not Path(f"/proc/{pid}/exe").samefile(binary):
             raise RuntimeError("The display launched another Browser")
         until(lambda: len(server.entries) > before, 30)
-        expected = ["entry=" + prior if prior else "", prior, prior, MARK if private else "ordinary"]
+        # Chromium drops session cookies on Close. Both engines must keep
+        # the persistent cookie in the ordinary profile alone.
+        cookies = ["saved=" + prior] if prior else []
+        if prior and engine == "ladybird":
+            cookies.insert(0, "entry=" + prior)
+        expected = [cookies, prior, prior, MARK if private else "ordinary"]
         actual = server.entries[before:]
         if actual != [expected]:
             kind = "private" if private else "ordinary"
@@ -265,9 +285,41 @@ def exercise(desk, server, destination):
                 raise RuntimeError("A private window allowed remote actions")
         return pid
 
+    def sample(pid, reason):
+        tree = desk.sample(pid)["tree"]
+        if Path(f"/proc/{pid}/exe").readlink() != binary:
+            raise RuntimeError("The display launched another Browser")
+        workers, pages = [], set()
+        for child, row in tree.items():
+            if child == pid:
+                continue
+            proc = Path("/proc", str(child))
+            try:
+                exe = (proc / "exe").readlink()
+                if row["parent"] == pid and exe == worker:
+                    workers.append(child)
+                if row["name"] == "ladybird-hub" and exe != package / "libexec/ladybird-hub":
+                    raise RuntimeError("The Hub came from another package")
+                if reason != "renderer":
+                    continue
+                if engine == "ladybird" and exe == package / "libexec/ladybird-render":
+                    pages.add(child)
+                if engine == "chromium" and exe == package / "lib/chromium/olo-cef":
+                    # The zygote can replace argv with a single process title.
+                    title, _, tail = (proc / "cmdline").read_bytes().partition(b"\0")
+                    prefix = os.fsencode(exe) + b" "
+                    args = title[len(prefix):].split() if title.startswith(prefix) else tail.split(b"\0")
+                    if args[:1] == [b"--type=renderer"] and b"--extension-process" not in args:
+                        pages.add(child)
+            except (FileNotFoundError, ProcessLookupError):
+                continue
+        if len(workers) != 1:
+            raise RuntimeError(f"Expected one {engine} worker under this Browser, found {len(workers)}")
+        return tree, workers[0], pages
+
     def end(pid, reason):
         with contextlib.ExitStack() as stack:
-            tree = desk.sample(pid)["tree"]
+            tree, adapter, pages = sample(pid, reason)
             descriptors = {}
             for child in tree:
                 try:
@@ -276,7 +328,10 @@ def exercise(desk, server, destination):
                     continue
                 descriptors[child] = handle
                 stack.callback(os.close, handle)
-            active = desk.sample(pid)["tree"]
+            active, current, renderers = sample(pid, reason)
+            if current != adapter or current not in descriptors:
+                raise RuntimeError("The engine worker changed during cleanup")
+            pages.intersection_update(renderers, descriptors)
             # The copies of the engine worker's sockets close when this stack does, or sooner.
             watcher = dict(kept=stack.enter_context(contextlib.ExitStack()))
 
@@ -346,8 +401,13 @@ def exercise(desk, server, destination):
                         "The check held its connection open, so only the watcher could end it. "
                         "The watcher has to wait its whole ten seconds however many signals it handles.")
 
-            force(reason, pid, tree, active, descriptors, signal.pidfd_send_signal, burst, hold)
+            force(reason, pid, tree, active, descriptors, signal.pidfd_send_signal, burst, hold,
+                  worker=adapter, renderers=pages)
             forced = time.monotonic()
+            if reason == "renderer":
+                until(lambda: all(select.select([descriptors[child]], [], [], 0)[0] for child in pages))
+                if select.select([descriptors[pid], descriptors[adapter]], [], [], 0)[0]:
+                    raise RuntimeError("Losing the private page also ended Browser or its engine worker")
             if reason == "watcher":
                 interrupt()
                 # The Hub now reads the end of its connection and quits like any other.
@@ -372,7 +432,10 @@ def exercise(desk, server, destination):
         return hub_lasted
 
     def remains():
-        return [p.relative_to(runtime) for p in runtime.rglob("OloProfile")]
+        # A session can still contain a late startup.lock after removal
+        # has reached its profile marker.
+        root = runtime / f"olo-browser-private-{os.getuid()}"
+        return [p.relative_to(runtime) for p in root.iterdir()] if root.is_dir() else []
 
     def keep(burst):
         """Open a page that sets this round's cookie, and return Browser's PID."""
@@ -381,7 +444,7 @@ def exercise(desk, server, destination):
         server.go.clear()
         server.after.clear()
         prior = len(server.kept)
-        desk.command("run", binary, f"{origin}/kept/{prior + 1}")
+        desk.command("run", binary, *options, f"{origin}/kept/{prior + 1}")
         pid = until(desk.window, 25)["pid"]
         if not Path(f"/proc/{pid}/exe").samefile(binary):
             raise RuntimeError("The display launched another Browser")
@@ -427,7 +490,8 @@ def exercise(desk, server, destination):
     # has to be there after the last one. The round counts signals and
     # never measures the ten seconds. It can fail falsely only on a
     # host that needs more than ten seconds to deliver them.
-    for round, reason in ((1, "backlog"), (2, "backlog"), (3, "watcher")):
+    hub_rounds = ((1, "backlog"), (2, "backlog"), (3, "watcher")) if engine == "ladybird" else ()
+    for round, reason in hub_rounds:
         hub_lasted = end(keep(reason == "backlog"), reason)
         if stored() != [("kept", str(round), 1)]:
             raise RuntimeError(f"Browser lost the cookie of round {round}, set as its engine worker ended")
@@ -445,12 +509,15 @@ def exercise(desk, server, destination):
             print(f"Round {round} kept a cookie set as the engine worker ended, and closed the database.",
                   flush=True)
     end(keep(False), "close")
+    if engine == "chromium":
+        # Reopen the ordinary profile to check the cookie set just before Close.
+        end(keep(False), "close")
     end(start(False, ""), "close")
-    for reason in ["close", "window", "adapter", "both"]:
+    for reason in ["close", "renderer", "window", "adapter", "both"]:
         pid = start(True, "")
         if reason == "close":
             desk.shot(destination / "journal.png")
-        if not remains():
+        if not any((runtime / item / "Profile/OloProfile").is_file() for item in remains()):
             raise RuntimeError("The private page did not create its temporary profile")
         end(pid, reason)
         if reason != "both" and remains():
@@ -467,11 +534,12 @@ def exercise(desk, server, destination):
                     if MARK.encode() in prior + chunk:
                         raise RuntimeError(f"Private site data persisted in {path.name}")
                     prior = chunk[-len(MARK):]
-    print("Only the ordinary origin kept its cookie, local storage and IndexedDB record.")
+    print("Only the ordinary profile kept its persistent cookie, local storage and IndexedDB record.")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--engine", choices=engines, help="Override the private desktop's engine setting")
     parser.add_argument("destination", type=Path)
     args = parser.parse_args()
     args.destination.mkdir(parents=True, exist_ok=False)
@@ -482,7 +550,7 @@ def main():
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
             with helper["private"]() as desk:
-                exercise(desk, server, args.destination)
+                exercise(desk, server, args.destination, args.engine)
         finally:
             server.shutdown()
 

@@ -35,6 +35,7 @@ pub(super) type PresentationCallback = Box<dyn FnOnce(FramePresentation) + Send 
 pub struct ExternalFrame {
     pub(crate) buffer: ExternalBuffer,
     pub(crate) memory: ExternalMemory,
+    pub(crate) gpu: Option<u64>,
     pub(crate) size: [u32; 2],
     pub(crate) damage: [i32; 4],
     pub(crate) submitted: Option<Box<dyn FnOnce(u64) + Send + Sync>>,
@@ -49,6 +50,15 @@ impl Drop for ExternalFrame {
 }
 
 impl ExternalFrame {
+    /// Reject a DMA-BUF if the compositor has moved to another GPU
+    /// since the producer chose its device. Bitmaps work on any GPU.
+    pub fn for_compositor(mut self, gpu: Option<u64>) -> Self {
+        if self.memory == ExternalMemory::DmaBuf {
+            self.gpu = gpu;
+        }
+        self
+    }
+
     /// Observe submission to the display, for example to diagnose late frames.
     /// A discarded or rejected frame never calls this. Submission does not
     /// mean that the display has shown or finished reading the buffer.
@@ -70,7 +80,7 @@ impl ExternalFrame {
     /// rectangle requests a full redraw. A failed import calls `failed`
     /// before the producer gets the buffer back.
     pub fn checked(buffer: ExternalBuffer, memory: ExternalMemory, size: [u32; 2], damage: [i32; 4], failed: Arc<dyn Fn(u64) + Send + Sync>) -> io::Result<Self> {
-        let mut frame = Self { buffer, memory, size, damage, failed, submitted: None, presentation: None };
+        let mut frame = Self { buffer, memory, size, damage, failed, gpu: None, submitted: None, presentation: None };
         let b = &frame.buffer;
         let invalid = || io::Error::new(io::ErrorKind::InvalidData, "Invalid external frame");
         let [width, height] = size;

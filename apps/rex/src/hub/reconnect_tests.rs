@@ -687,7 +687,7 @@ async fn key_probe(hub: &Arc<RexHub>, link: &Link, server: &Server) {
         || RexKeyEvent { key: "key_a".into(), mods: "ctrl".into(), consumed_mods: String::new(), text: String::new(), unshifted_codepoint: 97, composing: false, action: "press".into() };
 
     let marker = server.dir.join("unix-key");
-    hub.send_rex_key(&local_pane, modified_key());
+    hub.send_rex_key(&local_pane, modified_key(), None);
     hub.send_input(&local_pane, format!("printf ok > {}\r", shell_quote(&marker.to_string_lossy())).into_bytes());
     until("local keys written", || marker.exists().then_some(())).await;
     assert_eq!(link.pongs.load(Ordering::SeqCst), 0);
@@ -695,7 +695,7 @@ async fn key_probe(hub: &Arc<RexHub>, link: &Link, server: &Server) {
     hub.send_input(&remote_pane, b"x".to_vec());
     until("probe for remote text", || (link.pongs.load(Ordering::SeqCst) == 1).then_some(())).await;
     remote.session_view(&remote_pane.session_id).await.unwrap();
-    hub.send_rex_key(&remote_pane, modified_key());
+    hub.send_rex_key(&remote_pane, modified_key(), None);
     until("probe for remote modified key", || (link.pongs.load(Ordering::SeqCst) == 2).then_some(())).await;
     remote.session_view(&remote_pane.session_id).await.unwrap();
 
@@ -893,6 +893,75 @@ async fn network_change(hub: &Arc<RexHub>, server: &Server) {
     assert_eq!(unsafe { libc::kill(server.child.id() as i32, libc::SIGCONT) }, 0);
     found.expect("a network change asks a host connected over it whether it still is");
     eprintln!("A silent host was found gone {:.3} s after the network changed.", start.elapsed().as_secs_f64());
+}
+
+/// Three terminal connections share a healthy control connection. One
+/// goes silent without EOF, one breaks during the probe, and one works.
+async fn data_network_change(hub: &Arc<RexHub>, server: &Server) {
+    let local = until("local connection", || control(hub)).await;
+    let key = session(hub, &local).await;
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let socket = server.dir.join("backend.sock");
+    let (opened, mut streams) = tokio::sync::mpsc::unbounded_channel();
+    tokio::spawn(async move {
+        while let Ok((mut tcp, _)) = listener.accept().await {
+            let mut unix = UnixStream::connect(&socket).await.unwrap();
+            let opened = opened.clone();
+            tokio::spawn(async move {
+                let mut header = Vec::new();
+                while !header.ends_with(b"\r\n\r\n") {
+                    assert!(header.len() < 8192);
+                    let Ok(b) = tcp.read_u8().await else { return };
+                    header.push(b);
+                }
+                unix.write_all(&header).await.unwrap();
+                let terminal = String::from_utf8_lossy(&header).contains("rex.data.terminal.v1");
+                let (hold, mut signal) = watch::channel(false);
+                let (paused, ready) = tokio::sync::oneshot::channel();
+                if terminal {
+                    let _ = opened.send((hold, ready));
+                }
+                tokio::select! {
+                    _ = tokio::io::copy_bidirectional(&mut tcp, &mut unix) => return,
+                    Ok(()) = signal.changed(), if terminal => {}
+                }
+                let cut_on_ping = *signal.borrow_and_update();
+                let _ = paused.send(());
+                // Only a WebSocket ping can release the early connection.
+                if !cut_on_ping || !matches!(tcp.read_u8().await, Ok(byte) if byte & 15 == 9) {
+                    // Neither end gets EOF, even while Rex opens the replacement.
+                    let _ = signal.changed().await;
+                }
+            });
+        }
+    });
+    hub.add_and_connect_host("loopback".into(), "Remote fixture".into(), format!("http://{address}"), false);
+    let ready = |count| {
+        let st = hub.state.lock().unwrap();
+        (st.blocks.iter().filter(|(k, b)| k.host_key == "loopback" && b.lock().unwrap().input_ready).count() == count).then(|| st.hosts["loopback"].control.clone()).flatten()
+    };
+    let remote = until("remote screen", || ready(1)).await;
+    for count in 2..=3 {
+        remote.session_new_split(&key.session_id, Some(&key.block_id), "right", None).await.unwrap();
+        until("split screen", || ready(count)).await;
+    }
+    let (silent, held) = streams.recv().await.unwrap();
+    let (breaks, waiting) = streams.recv().await.unwrap();
+    let (healthy, _) = streams.recv().await.unwrap();
+    silent.send(false).unwrap();
+    breaks.send(true).unwrap();
+    held.await.unwrap();
+    waiting.await.unwrap();
+    olo_net::pretend_change(true, None);
+    remote.server_status().await.unwrap();
+    let (early, _) = timeout(Duration::from_secs(4), streams.recv()).await.expect("the broken stream should reconnect before the silent one times out").unwrap();
+    until("the replacement screen", || ready(3)).await;
+    timeout(Duration::from_secs(10), streams.recv()).await.expect("the silent stream should reconnect without EOF").unwrap();
+    let current = until("three working terminals", || ready(3)).await;
+    assert!(current.same_connection(&remote));
+    assert_eq!(healthy.receiver_count(), 1, "the healthy reader was replaced");
+    assert_eq!(early.receiver_count(), 1, "a late timeout closed the replacement");
 }
 
 /// The size the server's terminal has now (its PTY's), and its owner.
@@ -1521,6 +1590,7 @@ fn fixture(case: &str) {
                 "programs_are_told_the_panes_colours" => colours_told(&hub, &link).await,
                 "a_stream_lost_while_connected" => stream_lost(&hub, &link, &server).await,
                 "a_network_change_asks_at_once" => network_change(&hub, &server).await,
+                "a_network_change_checks_terminal_streams_even_when_control_answers" => data_network_change(&hub, &server).await,
                 "private_resize_across_data_and_control_loss" => interrupted_resize(&hub, &link, &server).await,
                 "sizes_in_a_row_end_at_the_last" => sizes_in_a_row(&hub, &link, &server).await,
                 "the_tab_in_front_is_taken" => tab_in_front_taken(&hub, &server).await,
@@ -1582,6 +1652,12 @@ fn a_stream_lost_while_connected() {
 #[test]
 fn a_network_change_asks_at_once() {
     fixture("a_network_change_asks_at_once")
+}
+
+#[ignore = "live: rex, a real server over sockets"]
+#[test]
+fn a_network_change_checks_terminal_streams_even_when_control_answers() {
+    fixture("a_network_change_checks_terminal_streams_even_when_control_answers")
 }
 
 #[ignore = "private: bind a pinned server inside the disposable terminal namespace"]

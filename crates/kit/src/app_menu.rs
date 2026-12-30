@@ -250,15 +250,14 @@ impl Menu {
         // (In the person's language, the app's name as its catalog has
         // it; the English kept for the menus' check.)
         let name = app_name();
-        let about = crate::tr!("About {}", crate::words::of_text(&name)).to_string();
-        let mut m = self.item(about, ABOUT).english(format!("About {name}")).separator();
+        // A name can change the words before it, as in “À propos d’Olo”.
+        let english = format!("About {name}");
+        let about = crate::words::lookup(&english).map(str::to_owned).unwrap_or_else(|| crate::tr!("About {}", crate::words::of_text(&name)));
+        let mut m = self.item(about, ABOUT).english(english).separator();
         if let Some(pane) = pane {
             m = m.item(PREFERENCES, settings_command(pane)).key(",");
         }
-        // (The catalogs have "Keyboard Shortcuts": its words in the
-        // person's language with the ellipsis after them.)
-        let shortcuts = olo_kit_base::words::fill("{}…", &[&crate::words::of_text("Keyboard Shortcuts")]);
-        m = m.item(shortcuts, SHORTCUTS).english("Keyboard Shortcuts…");
+        m = m.item("Keyboard Shortcuts…", SHORTCUTS);
         if let Some(keys) = shortcuts_keys() {
             m = m.keys(keys);
         }
@@ -382,7 +381,7 @@ fn spawn(command: &str) {
 /// About the app, over its window: its icon and name, and Olo's version;
 /// About Olo Desktop… opens Preferences' About.
 fn about(cx: &mut WindowCx) {
-    let message = format!("Part of Olo Desktop, version {}.", env!("CARGO_PKG_VERSION"));
+    let message = crate::tr!("Part of Olo Desktop, version {}.", env!("CARGO_PKG_VERSION"));
     crate::widgets::open_alert(cx, &app_name(), &app_icon(), &message, &["About Olo Desktop…", "OK"], |chosen, _| {
         if *chosen == Some(0) {
             spawn("olo-preferences about");
@@ -517,15 +516,19 @@ pub fn review(menus: &[Menu]) -> Vec<(String, String)> {
             say(text);
         }
     }
-    // No two of a window's items pressed with the same keys.
-    let mut seen: Vec<(&str, &str)> = Vec::new();
+    // An app can reuse a global shortcut unless the window offers
+    // both commands. The two can even have the same translated label.
+    let mut seen: Vec<&crate::menu::Action> = Vec::new();
     for menu in menus {
         for a in actions(menu).into_iter().filter(|a| a.enabled) {
-            let Some(keys) = a.keys.as_ref().map(|k| k.as_ref()).filter(|_| a.shortcut.is_some()) else { continue };
-            match seen.iter().find(|(k, _)| *k == keys) {
-                Some((_, other)) if *other != a.label.as_ref() => say(format!("{keys} is both {other} and {}", a.label)),
+            let Some(keys) = a.keys.as_ref().filter(|_| a.shortcut.is_some()) else { continue };
+            match seen.iter().find(|other| other.shortcut == a.shortcut) {
+                Some(other) if other.command != a.command && other.label == a.label => {
+                    say(format!("{keys} is both {} ({}) and {} ({})", other.label, other.command, a.label, a.command));
+                }
+                Some(other) if other.command != a.command => say(format!("{keys} is both {} and {}", other.label, a.label)),
                 Some(_) => {}
-                None => seen.push((keys, a.label.as_ref())),
+                None => seen.push(a),
             }
         }
     }
@@ -535,6 +538,26 @@ pub fn review(menus: &[Menu]) -> Vec<(String, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "lint")]
+    #[test]
+    fn armadas_french_about_and_german_shortcuts_match_their_menu_labels() {
+        if crate::lint::own_program_with(std::thread::current().name().unwrap(), |child| {
+            child.env("OLO_DATA", concat!(env!("CARGO_MANIFEST_DIR"), "/../../data"));
+        })
+        .is_some()
+        {
+            return;
+        }
+        set_app_name("Olo Agent Armada".into());
+        crate::words::set("fr");
+        let menu = Menu::new("Armada").app_items(None);
+        let about = &menu.find_action(ABOUT).unwrap().label;
+        crate::words::set("de");
+        let german = Menu::new("Armada").app_items(None);
+        let shortcuts = &german.find_action(SHORTCUTS).unwrap().label;
+        assert_eq!((about.as_str(), shortcuts.as_str()), ("À propos d’Olo Agent Armada", "Tastenkürzel …"));
+    }
 
     #[test]
     fn losing_the_document_disables_find_even_after_a_match() {
@@ -546,6 +569,13 @@ mod tests {
     #[cfg(feature = "lint")]
     #[test]
     fn about_uses_the_chosen_window_and_keeps_the_default_alert_for_others() {
+        if crate::lint::own_program_with(std::thread::current().name().unwrap(), |child| {
+            child.env("OLO_LANGUAGE", "de").env("OLO_DATA", concat!(env!("CARGO_MANIFEST_DIR"), "/../../data"));
+        })
+        .is_some()
+        {
+            return;
+        }
         use crate::{
             Cx, Element, View, WindowOptions,
             lint::{Lint, on},
@@ -565,25 +595,27 @@ mod tests {
         let alerts = || {
             olo_interface::ask_windows_with(std::time::Duration::from_secs(5), |cx, reply| {
                 cx.flush_then(move |cx| {
-                    let generic = crate::agent::tree(cx).nodes.iter().any(|node| node.name.as_deref() == Some(crate::words::tr("About Olo Desktop…")));
-                    if generic {
+                    let nodes = crate::agent::tree(cx).nodes;
+                    let message = nodes.iter().any(|node| node.name.as_deref() == Some("Über Olo Desktop…")).then(|| {
                         cx.close_window();
-                    }
-                    let _ = reply.send(generic);
+                        nodes.iter().find(|node| node.role == "Label").and_then(|node| node.name.clone()).unwrap_or_default()
+                    });
+                    let _ = reply.send(message);
                 });
             })
             .into_iter()
-            .filter(|shown| *shown)
-            .count()
+            .flatten()
+            .collect::<Vec<_>>()
         };
+        let version = format!("Teil von Olo Desktop, Version {}.", env!("CARGO_PKG_VERSION"));
         on(&custom, |cx| on_about(cx, |cx| cx.set_window_title("About Log"))).unwrap();
         assert_eq!(on(&custom, |cx| run(ABOUT, cx) && cx.window_title().as_ref() == "About Log"), Some(true));
-        assert_eq!(alerts(), 0);
+        assert!(alerts().is_empty());
         assert_eq!(on(&ordinary, |cx| run(ABOUT, cx)), Some(true));
-        assert_eq!(alerts(), 1);
+        assert_eq!(alerts(), [version.clone()]);
         on(&custom, clear_about).unwrap();
         assert_eq!(on(&custom, |cx| run(ABOUT, cx)), Some(true));
-        assert_eq!(alerts(), 1);
+        assert_eq!(alerts(), [version]);
         custom.close();
         ordinary.close();
     }
@@ -707,5 +739,27 @@ mod tests {
         crate::menu::resolve(&mut menus, false);
         let found: Vec<String> = review(&menus).into_iter().map(|(_, t)| t).collect();
         assert!(found.iter().any(|t| t.contains("is both Rescan and Rotate Right")), "{found:?}");
+    }
+
+    #[cfg(feature = "lint")]
+    #[test]
+    fn a_global_shortcut_and_an_apps_own_can_clash_under_the_same_label() {
+        use olo_protocol::shortcuts::{KeyboardProfile, Platform};
+        if crate::lint::own_program(std::thread::current().name().unwrap()).is_some() {
+            return;
+        }
+        olo_kit_base::keys::set_app_id("olo.tracker");
+        for platform in Platform::ALL {
+            olo_kit_base::keys::set(&KeyboardProfile::builtin(platform));
+            for enabled in [false, true] {
+                let mut menus = [Menu::new("File").app_items(None).item("Refresh", "reload").close_quit(), Menu::new("View").item("Refresh", "refresh").key("r").enabled(enabled)];
+                crate::menu::resolve(&mut menus, false);
+                let found = review(&menus);
+                assert_eq!(found.len(), usize::from(enabled), "{platform:?}: {found:?}");
+                if enabled {
+                    assert!(found[0].1.contains("reload") && found[0].1.contains("refresh"), "{found:?}");
+                }
+            }
+        }
     }
 }

@@ -72,9 +72,14 @@ fn free_part(screen: Bounds<Pixels>, free: Option<Bounds<Pixels>>, spot: Spot) -
     r
 }
 
+/// A panel can leave less room than one complete cell on a small screen.
+fn cell_size(room: Bounds<Pixels>) -> olo_kit::Size<Pixels> {
+    size(px(ICON_CELL.0).min(room.size.width).max(px(0.)), px(ICON_CELL.1).min(room.size.height).max(px(0.)))
+}
+
 /// Trash sits at the bottom right unless Deskbar takes that corner.
 fn trash_cell(free: Bounds<Pixels>, spot: Spot) -> Bounds<Pixels> {
-    let cell = size(px(ICON_CELL.0), px(ICON_CELL.1));
+    let cell = cell_size(free);
     let right = match spot {
         Spot::BottomRight => free.right() - px(RIGHT_COLUMNS),
         _ => free.right(),
@@ -143,7 +148,10 @@ fn grid_slot(k: usize, screen: Bounds<Pixels>) -> Bounds<Pixels> {
     };
     let (col, row) = (k / rows, k % rows);
     let right = screen.right() - px(EDGE + (col as f32 + half.0) * ICON_CELL.0);
-    Bounds { origin: point((right - px(ICON_CELL.0)).max(screen.left()), screen.top() + px(EDGE + (row as f32 + half.1) * ICON_CELL.1)), size: size(px(ICON_CELL.0), px(ICON_CELL.1)) }
+    let top = screen.top() + px(EDGE + (row as f32 + half.1) * ICON_CELL.1);
+    let cell = cell_size(screen);
+    let y = top.min(screen.bottom() - cell.height).max(screen.top());
+    Bounds::new(point((right - cell.width).max(screen.left()), y), cell)
 }
 
 /// How many whole cells of the grid fit in `room`: its rows, then its
@@ -266,6 +274,8 @@ fn refresh_launchers(launchers: &mut HashMap<PathBuf, Entry>, items: &mut [Item]
 
 /// What the desktop is told: by the app, by itself later.
 pub enum DesktopMsg {
+    /// The first listing, taken after watch registration.
+    First(Box<FirstListing>),
     /// Changes seen on disk.
     Changed(Arc<Vec<watch::Change>>),
     Reload,
@@ -297,6 +307,7 @@ pub enum DesktopMsg {
 pub struct Desktop {
     /// The app's number for this window.
     id: u64,
+    opening: Option<Opening>,
     items: Vec<Item>,
     /// Trash starts in the bottom right and can be dragged elsewhere.
     trash: Item,
@@ -537,7 +548,12 @@ impl Places {
     /// around the others as before. Returns what would move, with each
     /// icon's place before and after, and changes nothing.
     fn tidied(&self, screen: Bounds<Pixels>, grid: &Grid, shown: &[Shown]) -> Placed {
-        let (placed, others): (Vec<_>, Vec<_>) = shown.iter().partition(|(k, _)| self.icons.contains_key(k));
+        // An icon displaced by a panel, Trash or a smaller screen still
+        // owns its original place. Reserve its temporary cell for now.
+        let (placed, others): (Vec<_>, Vec<_>) = shown.iter().partition(|(k, c)| same_place(self.icons.get(k).copied(), Some(Places::offset(screen, c.origin))));
+        if placed.is_empty() {
+            return Vec::new();
+        }
         let taken: Vec<Bounds<Pixels>> = others.iter().map(|(_, c)| *c).collect();
         let asks: Vec<(Point<Pixels>, bool)> = placed.iter().map(|(k, c)| (c.origin, k == TRASH_KEY)).collect();
         grid.nearest_free(&taken, &asks)
@@ -561,6 +577,35 @@ impl Places {
         olo_kit::store::load(&places_path()).unwrap_or_default()
     }
 
+    /// Older files used the replacement character for invalid bytes.
+    /// Move an old position only when exactly one item can own it.
+    fn recover_names<'a>(&mut self, paths: impl Iterator<Item = &'a PathBuf>) {
+        if !self.icons.keys().any(|name| name.contains(char::REPLACEMENT_CHARACTER)) {
+            return;
+        }
+        let mut matches = HashMap::new();
+        for path in paths {
+            let old = place_name(path).to_string_lossy();
+            if old.contains(char::REPLACEMENT_CHARACTER) && self.icons.contains_key(old.as_ref()) {
+                matches.entry(old).and_modify(|candidate| *candidate = None).or_insert(Some(path));
+            }
+        }
+        let mut changed = false;
+        for (old, path) in matches {
+            let Some(path) = path else { continue };
+            let key = place_key(path);
+            if !self.icons.contains_key(&key)
+                && let Some(at) = self.icons.remove(old.as_ref())
+            {
+                self.icons.insert(key, at);
+                changed = true;
+            }
+        }
+        if changed {
+            self.save();
+        }
+    }
+
     /// Written on a worker (nothing waits for the disk).
     fn save(&self) {
         olo_kit::store::save(places_path(), self);
@@ -573,18 +618,23 @@ pub type Placed = Vec<(String, Option<[f32; 2]>, Option<[f32; 2]>)>;
 
 /// Only the system Trash uses "Trash". Keep the full path for a desktop
 /// item of that name, as for Home and volumes. Other items use their names.
-fn place_key(path: &Path) -> String {
+fn place_name(path: &Path) -> &Path {
     // (Both found once: this is asked for each icon whenever the desktop
     // says what it shows, as a band is drawn at every move.)
     static DIRS: std::sync::OnceLock<(PathBuf, PathBuf)> = std::sync::OnceLock::new();
     let (trash, desktop) = DIRS.get_or_init(|| (fs::trash_files(), desktop_dir()));
     if path == trash {
-        return TRASH_KEY.into();
+        return Path::new(TRASH_KEY);
     }
     match path.strip_prefix(desktop) {
-        Ok(name) if !name.as_os_str().is_empty() && name != Path::new(TRASH_KEY) => name.to_string_lossy().into_owned(),
-        _ => path.to_string_lossy().into_owned(),
+        Ok(name) if !name.as_os_str().is_empty() && name != Path::new(TRASH_KEY) => name,
+        _ => path,
     }
+}
+
+/// A file URI preserves every byte and cannot be a basename or an absolute path.
+fn place_key(path: &Path) -> String {
+    place_name(path).to_str().map(str::to_owned).unwrap_or_else(|| olo_kit_base::files::file_uri(path))
 }
 
 /// The desktop's surface: a layer behind every window, over the whole
@@ -636,20 +686,52 @@ fn desktop_selection<'a>(visible: impl Iterator<Item = &'a PathBuf>, selected: &
     indices
 }
 
+struct Opening {
+    selected: Vec<PathBuf>,
+    pending: Vec<DesktopMsg>,
+}
+
+struct Listing {
+    fixed: Vec<Item>,
+    files: Option<Vec<Entry>>,
+    trash: Item,
+}
+
+impl Listing {
+    fn read() -> Self {
+        let mut fixed = Vec::new();
+        for (label, path, icon) in fs::volumes() {
+            if let Some(entry) = fs::entry(&path) {
+                fixed.push(Item { entry, label, icon: icon.into() });
+            }
+        }
+        if let Some(entry) = fs::entry(&fs::home()) {
+            fixed.push(Item { entry, label: "Home".into(), icon: "home".into() });
+        }
+        Self { fixed, files: fs::list_quick(&desktop_dir(), false).ok(), trash: trash_item() }
+    }
+}
+
+pub struct FirstListing(Places, Listing);
+
+pub fn first_listing() -> DesktopMsg {
+    let _ = std::fs::create_dir_all(desktop_dir());
+    DesktopMsg::First(Box::new(FirstListing(Places::load(), Listing::read())))
+}
+
 impl Desktop {
     pub fn new(id: u64, selected: Vec<PathBuf>, cx: &mut Cx<Self>) -> Self {
-        // Made up front so it can be watched from the start.
-        let _ = std::fs::create_dir_all(desktop_dir());
-        let mut d = Desktop {
+        Desktop {
             id,
+            opening: Some(Opening { selected, pending: Vec::new() }),
             items: Vec::new(),
-            trash: trash_item(),
+            trash: trash_icon(None, "trash-empty"),
             selected: BTreeSet::new(),
             waiting: BTreeSet::new(),
             band: None,
             editing: None,
             focus_after_edit: false,
-            places: Places::load(),
+            places: Places::default(),
             pending_drops: HashMap::new(),
             screen: Bounds::default(),
             laid_deskbar: None,
@@ -667,24 +749,16 @@ impl Desktop {
             launchers: HashMap::new(),
             launcher_generation: olo_xdg::experimental::generation(),
             reading: BTreeSet::new(),
-        };
-        d.reload();
-        d.select_paths(&selected);
-        d
+        }
     }
 
     pub fn reload(&mut self) {
+        self.listed(Listing::read());
+    }
+
+    fn listed(&mut self, Listing { fixed: mut items, files, trash }: Listing) {
         let selected = self.selected_paths();
-        let mut items = Vec::new();
-        for (label, path, icon) in fs::volumes() {
-            if let Some(entry) = fs::entry(&path) {
-                items.push(Item { entry, label, icon: icon.into() });
-            }
-        }
-        if let Some(entry) = fs::entry(&fs::home()) {
-            items.push(Item { entry, label: "Home".into(), icon: "home".into() });
-        }
-        if let Ok(list) = fs::list_quick(&desktop_dir(), false) {
+        if let Some(list) = files {
             let mut unread = Vec::new();
             let present: std::collections::HashSet<_> = list.iter().map(|e| &e.path).collect();
             self.launchers.retain(|p, _| present.contains(p));
@@ -699,16 +773,16 @@ impl Desktop {
         // UI thread so a menu finds it at once.
         let kinds: std::collections::BTreeSet<String> = items.iter().map(|it| olo_xdg::open::kind_of(&it.entry.name, it.entry.is_dir)).collect();
         std::thread::spawn(move || olo_xdg::open::warm(kinds));
-        if self.press.is_some() || self.last_click.is_some() {
+        if self.press.is_some() || self.last_click.is_some() || self.drop_on.is_some() {
             let current: HashMap<_, _> = items.iter().map(|it| (&it.entry.path, it.entry.ident)).collect();
             for old in std::mem::take(&mut self.items) {
                 if current.get(&old.entry.path) != Some(&old.entry.ident) {
-                    self.cancel_click(&old.entry.path);
+                    self.cancel_gestures(&old.entry.path);
                 }
             }
         }
         self.items = items;
-        self.trash = trash_item();
+        self.trash = trash;
         self.items_changed(&selected);
     }
 
@@ -815,7 +889,7 @@ impl Desktop {
                     if let Some(i) = at
                         && entry.as_ref().is_none_or(|e| self.items[i].entry.ident != e.ident)
                     {
-                        self.cancel_click(path);
+                        self.cancel_gestures(path);
                     }
                     match (at, entry) {
                         (Some(i), Some(e)) => {
@@ -845,7 +919,13 @@ impl Desktop {
 
     /// The watcher can coalesce removal and replacement into one update.
     /// A new file at the same path cannot inherit a click or join a drag.
-    fn cancel_click(&mut self, path: &Path) {
+    fn cancel_gestures(&mut self, path: &Path) {
+        if let Some(band) = &mut self.band {
+            band.paths.remove(path);
+        }
+        if self.drop_on.as_deref() == Some(path) {
+            self.spring.rest(None);
+        }
         if self.press.as_ref().and_then(|p| p.item.as_deref()) == Some(path) {
             self.press = None;
         } else if let Some(press) = &mut self.press {
@@ -870,7 +950,16 @@ impl Desktop {
     fn invalidate_layout(&mut self) {
         self.laid_deskbar = None;
         self.drop_on = None;
-        self.spring.rest(None);
+    }
+
+    /// A timer can fire between a folder change and the next frame.
+    /// Wait for that frame to confirm the folder under the pointer.
+    fn open_resting_folder(&mut self) {
+        if self.drop_on.is_some()
+            && let Some(dir) = self.spring.due()
+        {
+            to_hub(FolderAsk::Open { path: dir, from: None });
+        }
     }
 
     fn index(&self, path: &Path) -> Option<usize> {
@@ -925,6 +1014,9 @@ impl Desktop {
     }
 
     pub fn selected_paths(&self) -> Vec<PathBuf> {
+        if let Some(opening) = &self.opening {
+            return opening.selected.clone();
+        }
         self.selected_entries().into_iter().map(|e| e.path).collect()
     }
 
@@ -1145,7 +1237,7 @@ impl Desktop {
 
     /// Opens `e`: a folder's window, a file by what opens its kind.
     fn open(&self, e: &Entry) {
-        if e.is_dir {
+        if e.is_dir && !e.is_link {
             to_hub(FolderAsk::Open { path: e.path.clone(), from: None });
         } else {
             fs::open(e);
@@ -1232,7 +1324,7 @@ impl Desktop {
                         self.reload();
                         self.edit_name(&p, cx);
                     }
-                    Err(e) => self.error(olo_kit::tr!("Couldn't create a folder: {}", e), cx),
+                    Err(e) => self.error(olo_kit::tr!("Couldn’t create a folder: {}", e), cx),
                 }
             }
             "empty-trash" => crate::confirm_empty_trash(cx, self.id),
@@ -1261,7 +1353,7 @@ impl Desktop {
     /// Clean Up, as Tracker's does.
     fn menu(&self, hit: Option<usize>, shift: bool) -> Menu {
         match hit {
-            Some(i) if i == self.items.len() => Menu::new("").item("Open", "open").key("o").item("Empty Trash", "empty-trash").enabled(!fs::trash_is_empty()),
+            Some(i) if i == self.items.len() => Menu::new("").item("Open", "open").key("o").item("Empty Trash", "empty-trash").enabled(olo_kit::tracker::can_empty_trash() && !fs::trash_is_empty()),
             Some(i) => {
                 let mut m = launchers::action_items(Menu::new("").item("Open", "open").key("o"), &self.selected_entries());
                 // A running app of ours can open another window.
@@ -1542,7 +1634,30 @@ impl View for Desktop {
     type Message = DesktopMsg;
 
     fn message(&mut self, message: DesktopMsg, cx: &mut Cx<Self>) {
+        if let Some(opening) = &mut self.opening
+            && !matches!(message, DesktopMsg::First(_))
+        {
+            match message {
+                DesktopMsg::Select(paths) => opening.selected = paths,
+                // The watch thread sends the listing before it reads
+                // any changes that came during or after that listing.
+                DesktopMsg::Changed(_) | DesktopMsg::Refresh => {}
+                other => opening.pending.push(other),
+            }
+            return;
+        }
         match message {
+            DesktopMsg::First(first) => {
+                let Some(opening) = self.opening.take() else { return };
+                let FirstListing(places, listing) = *first;
+                self.places = places;
+                self.listed(listing);
+                self.places.recover_names(self.items.iter().map(|it| &it.entry.path).chain(&self.reading));
+                self.select_paths(&opening.selected);
+                for pending in opening.pending {
+                    self.message(pending, cx);
+                }
+            }
             DesktopMsg::Changed(changes) => {
                 if !self.apply(&changes) {
                     return;
@@ -1586,6 +1701,9 @@ impl View for Desktop {
     }
 
     fn command(&mut self, command: &str, cx: &mut Cx<Self>) -> bool {
+        if self.opening.is_some() {
+            return false;
+        }
         Desktop::command(self, command, cx);
         true
     }
@@ -1609,13 +1727,15 @@ impl View for Desktop {
     }
 
     fn takes_drops(&self) -> bool {
-        true
+        self.opening.is_none()
     }
 
     fn drop_over(&mut self, offer: Option<&DropOffer>, at: Point<Pixels>, cx: &mut Cx<Self>) -> Option<DropAccept> {
         let bar = self.geometry(cx);
+        if offer.is_some() && self.laid_deskbar.is_none() {
+            return None;
+        }
         let was = self.drop_on.take();
-        let offer = offer.filter(|_| self.laid_deskbar.is_some());
         let Some(o) = offer else {
             self.spring.rest(None);
             if was.is_some() {
@@ -1639,10 +1759,10 @@ impl View for Desktop {
         if self.spring.rest(self.drop_on.as_deref()) {
             cx.after_do(items::SPRING + Duration::from_millis(10), |d, cx| {
                 d.geometry(cx);
-                if let Some(dir) = d.spring.due() {
-                    to_hub(FolderAsk::Open { path: dir, from: None });
-                }
+                d.open_resting_folder();
             });
+        } else {
+            self.open_resting_folder();
         }
         if self.drop_on != was {
             cx.invalidate();
@@ -1718,6 +1838,9 @@ impl View for Desktop {
     }
 
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {
+        if self.opening.is_some() {
+            return div().size_full().into_any_element();
+        }
         let generation = olo_xdg::experimental::generation();
         if self.launcher_generation != generation {
             self.launcher_generation = generation;
@@ -1804,8 +1927,12 @@ fn trash_item() -> Item {
     let path = fs::trash_files();
     let _ = std::fs::create_dir_all(&path);
     let icon = if fs::trash_is_empty() { "trash-empty" } else { "trash-full" };
-    let entry = fs::entry(&path).unwrap_or(Entry {
-        path: path.clone(),
+    trash_icon(fs::entry(&path), icon)
+}
+
+fn trash_icon(entry: Option<Entry>, icon: &str) -> Item {
+    let entry = entry.unwrap_or_else(|| Entry {
+        path: fs::trash_files(),
         name: "Trash".into(),
         is_dir: true,
         is_link: false,
@@ -1924,6 +2051,16 @@ mod tests {
         // A screen with room for one row and one column.
         let tiny = room(Bounds { origin: point(px(0.0), px(0.0)), size: size(px(300.0), px(130.0)) }, Spot::TopRight, false);
         assert_eq!(grid_slot(7, tiny), grid_slot(0, tiny));
+        // With Deskbar in a row, even that one cell can lose its margins.
+        let tiny = Bounds::new(point(px(0.), px(0.)), size(px(120.), px(124.)));
+        for spot in [Spot::Top, Spot::Bottom] {
+            let free = free_part(tiny, None, spot);
+            let grid = Grid::new(tiny, None, spot, false);
+            let snapped = grid.nearest_free(&[], &[(tiny.center(), false)])[0].unwrap();
+            for cell in [snapped, grid.corner] {
+                assert_eq!(cell.intersect(&free), cell, "{spot:?}");
+            }
+        }
     }
 
     #[test]
@@ -2199,10 +2336,25 @@ mod tests {
     // Run the desktop with a private home. Its window receives real watch
     // messages and drops. Record the requests it sends to Tracker.
     fn desktop_test(test: &str, names: &[&str], run: impl FnOnce(&olo_kit::WindowHandle<Desktop>, std::sync::mpsc::Receiver<Request>)) {
-        let home = tempfile::tempdir().unwrap();
+        desktop_test_with(
+            test,
+            || {
+                for name in names {
+                    std::fs::create_dir_all(desktop_dir().join(name)).unwrap();
+                }
+            },
+            run,
+        );
+    }
+
+    fn desktop_test_with(test: &str, prepare: impl FnOnce(), run: impl FnOnce(&olo_kit::WindowHandle<Desktop>, std::sync::mpsc::Receiver<Request>)) {
+        let home = crate::test_dir::new("tracker-desktop-");
         if olo_kit::lint::own_program_with(&format!("desktop::tests::{test}"), |child| {
             child
+                .env_clear()
                 .env("HOME", home.path())
+                .env("TMPDIR", home.path())
+                .env("XDG_RUNTIME_DIR", home.path())
                 .env("XDG_CONFIG_HOME", home.path().join("config"))
                 .env("XDG_DATA_HOME", home.path().join("data"))
                 .env("XDG_CACHE_HOME", home.path().join("cache"))
@@ -2248,11 +2400,11 @@ mod tests {
                 }
             });
         });
-        for name in names {
-            std::fs::create_dir_all(desktop_dir().join(name)).unwrap();
-        }
-        let window = olo_kit::open_window(WindowOptions::new("Desktop", 1280., 800.), |cx| {
+        prepare();
+        let first = first_listing();
+        let window = olo_kit::open_window(WindowOptions::new("Desktop", 1280., 800.), move |cx| {
             let mut d = Desktop::new(1, vec![], cx);
+            d.message(first, cx);
             d.items.retain(|it| it.entry.path.parent() == Some(&desktop_dir()));
             d
         });
@@ -2280,6 +2432,84 @@ mod tests {
         let path = desktop_dir().join(name);
         std::fs::create_dir(&path).unwrap();
         arrived(fs::entry(&path).unwrap())
+    }
+
+    #[test]
+    fn desktop_and_trash_include_changes_before_their_watches_start() {
+        check_first_listing(false);
+    }
+
+    #[test]
+    fn desktop_still_opens_when_the_trash_watch_is_refused() {
+        check_first_listing(true);
+    }
+
+    fn check_first_listing(refuse_trash: bool) {
+        use std::{fs as disk, sync::mpsc};
+        let home = crate::test_dir::new("tracker-registration-");
+        if olo_kit::lint::own_program_with(std::thread::current().name().unwrap(), |child| {
+            let root = home.path();
+            child.env_clear().env("HOME", root).env("TMPDIR", root).env("XDG_DATA_HOME", root.join("data")).env("XDG_RUNTIME_DIR", root).current_dir(root);
+        })
+        .is_some()
+        {
+            return;
+        }
+        let _lint = olo_kit::lint::Lint::new();
+        olo_folder_view::set_holder(crate::holder::Tracker { hosted: false });
+        let [desk, trash] = watched();
+        disk::create_dir_all(&desk).unwrap();
+        disk::create_dir_all(&trash).unwrap();
+        disk::write(desk.join("Old.txt"), "old").unwrap();
+        let new = desk.join("Friday.txt");
+        // Hold the watch thread on an earlier registration until the
+        // desktop has drawn its first frame.
+        let marker = fs::home().join("Hold");
+        disk::create_dir(&marker).unwrap();
+        let (send, events) = mpsc::channel();
+        let (release, held) = mpsc::channel();
+        let block = marker.clone();
+        let mut watcher = watch::Watcher::new(move |batch| {
+            if !batch.iter().any(|c| matches!(c, watch::Change::Watched(_))) {
+                return;
+            }
+            let wait = batch.iter().any(|c| matches!(c, watch::Change::Watched(d) if d == &block));
+            let _ = send.send(batch);
+            if wait {
+                held.recv_timeout(GUARD).unwrap();
+            }
+        })
+        .unwrap();
+        watcher.set([marker].into());
+        events.recv_timeout(GUARD).unwrap();
+        let mut hub = crate::Hub::new(Default::default(), Some(watcher), crate::Notifier::unconnected());
+        hub.open_desktop(vec![new.clone()]);
+        let window = hub.desktop().unwrap();
+        olo_kit::lint::settle(window);
+        disk::remove_file(desk.join("Old.txt")).unwrap();
+        disk::write(&new, "Friday").unwrap();
+        if refuse_trash {
+            disk::remove_dir(&trash).unwrap();
+            // IN_ONLYDIR refuses a regular file.
+            disk::write(&trash, "not a folder").unwrap();
+        } else {
+            disk::write(trash.join("Notes"), "notes").unwrap();
+        }
+        release.send(()).unwrap();
+        let batch = events.recv_timeout(GUARD).unwrap();
+        assert!(batch.iter().any(|c| matches!(c, watch::Change::Watched(d) if d == &desk)));
+        assert_eq!(batch.iter().any(|c| matches!(c, watch::Change::Watched(d) if d == &trash)), !refuse_trash);
+        let (shown, icon, selected) = on_desktop(window, move |d, cx| {
+            d.message(DesktopMsg::Changed(batch.into()), cx);
+            let shown = d.items.iter().filter(|it| it.entry.path.parent() == Some(&desk)).map(|it| it.entry.path.clone()).collect::<Vec<_>>();
+            (shown, d.trash.icon.clone(), d.selected_paths())
+        });
+        window.close();
+        assert_eq!(shown, [new.clone()]);
+        if !refuse_trash {
+            assert_eq!(icon, "trash-full");
+        }
+        assert_eq!(selected, [new]);
     }
 
     #[test]
@@ -2602,6 +2832,32 @@ mod tests {
                 d.selected_paths()
             });
             assert_eq!(selected, [desktop_dir().join("Photos")]);
+            on_desktop(window, |d, cx| {
+                let photos = desktop_dir().join("Photos");
+                std::fs::rename(&photos, fs::home().join("Original")).unwrap();
+                d.message(DesktopMsg::Changed(Arc::new(vec![watch::Change::Item { dir: desktop_dir(), path: photos, entry: None }])), cx);
+                d.message(new_folder("Photos"), cx);
+            });
+            olo_kit::lint::settle(window);
+            let selected = on_desktop(window, |d, cx| {
+                d.moved(&MouseMoveEvent { position: point(px(60.), px(60.)), pressed_button: Some(MouseButton::Left), ..Default::default() }, cx);
+                d.selected_paths()
+            });
+            assert!(selected.is_empty(), "A new folder inherited a band selection: {selected:?}");
+        });
+    }
+
+    #[test]
+    fn a_stationary_drag_opens_its_folder_only_once_across_unrelated_changes() {
+        desktop_test("a_stationary_drag_opens_its_folder_only_once_across_unrelated_changes", &["Photos"], |window, heard| {
+            let at = on_desktop(window, |d, _| d.layouts.borrow()[0].icon.center());
+            let offer = DropOffer { types: vec!["text/uri-list".into()], copy: true, ..Default::default() };
+            on_desktop(window, move |_, cx| cx.headless_drop(olo_kit::FileDropEvent::Offered { position: at, offer })).recv_timeout(GUARD).unwrap();
+            assert_eq!(heard.recv_timeout(GUARD).unwrap(), Request::Open(desktop_dir().join("Photos")));
+            let change = new_folder("Trips");
+            on_desktop(window, move |d, cx| d.message(change, cx));
+            olo_kit::lint::settle(window);
+            assert_eq!(heard.recv_timeout(items::SPRING + Duration::from_millis(250)), Err(std::sync::mpsc::RecvTimeoutError::Timeout));
         });
     }
 
@@ -2713,6 +2969,37 @@ mod tests {
                 assert!(d.places.icons.contains_key("New"));
             });
         });
+    }
+
+    #[test]
+    fn desktop_names_with_distinct_bytes_keep_their_own_positions() {
+        use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+        let paths = || [b"file\xff".as_slice(), b"file\xfe", "file�".as_bytes(), b"old\xff"].map(|name| desktop_dir().join(OsStr::from_bytes(name)));
+        desktop_test_with(
+            "desktop_names_with_distinct_bytes_keep_their_own_positions",
+            move || {
+                for path in paths() {
+                    std::fs::create_dir_all(path).unwrap();
+                }
+                std::fs::create_dir_all(places_path().parent().unwrap()).unwrap();
+                std::fs::write(places_path(), r#"{"icons":{"file�":[350,400],"old�":[650,400]}}"#).unwrap();
+            },
+            move |window, _| {
+                on_desktop(window, move |d, _| {
+                    let origins = |d: &Desktop| {
+                        let cells = d.cells(deskbar());
+                        paths().map(|path| cells[d.index(&path).unwrap()].origin)
+                    };
+                    let before = origins(d);
+                    let kept = [point(px(930.), px(400.)), point(px(630.), px(400.))];
+                    assert_eq!(before[2..], kept);
+                    let slots = [cell_at(4, 2), cell_at(6, 2)].map(|p| Bounds::new(p, size(px(ICON_CELL.0), px(ICON_CELL.1))));
+                    d.place_outputs(paths().into_iter().take(2), slots.to_vec());
+                    d.places = serde_json::from_str(&serde_json::to_string(&d.places).unwrap()).unwrap();
+                    assert_eq!(origins(d), [slots[0].origin, slots[1].origin, kept[0], kept[1]]);
+                });
+            },
+        );
     }
 
     #[test]
@@ -2888,6 +3175,7 @@ mod tests {
                 }
                 assert_eq!(moved[1], before[1]);
                 assert_eq!(moved[3], before[3]);
+                assert!(d.clean_up().is_empty(), "Clean Up saved a temporary position");
                 d.area.exclusions.clear();
                 assert_eq!(d.cells(bar), before);
                 assert_eq!(d.places.icons["C"], [600., 300.]);

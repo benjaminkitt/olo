@@ -82,6 +82,7 @@ const LOOK_EVERY: Duration = Duration::from_millis(100);
 /// a small buffer made there and let go of at once (only its exported
 /// file keeps it), which a device can take in whenever a bind is wanted
 /// (the worker's, to free what it let go of; the renderer's, asked).
+#[cfg(feature = "udev")]
 fn own_display(node: &std::path::Path) -> Option<(EGLDisplay, Option<Dmabuf>)> {
     use smithay::backend::allocator::{
         Fourcc,
@@ -181,7 +182,8 @@ impl Drop for Image {
 
 /// What the worker tells the loop.
 pub enum Answer {
-    /// Buffer `id` was checked: whether the driver took it.
+    /// Whether the primary EGL display could import buffer `id`. Smithay
+    /// can also import it on another GPU and copy it to the primary.
     Checked { id: u64, ok: bool },
     /// Buffers wait to be freed, the renderer having let them go, but no
     /// buffer came in since: a bind in the renderer is wanted
@@ -341,7 +343,7 @@ pub struct Checks {
 impl Checks {
     /// A worker answering through `done` (a channel in the event loop,
     /// which hands each answer to [`Checks::finish`]), on `node` opened
-    /// again ([`own_display`]), or, if that can't be, on the renderer's
+    /// again (`own_display`), or, if that can't be, on the renderer's
     /// `display` (as it was: holding its buffers then frees nothing
     /// elsewhere).
     pub fn new(display: EGLDisplay, node: Option<PathBuf>, done: channel::Sender<Answer>) -> Checks {
@@ -350,7 +352,13 @@ impl Checks {
         let spare = Arc::new(Mutex::new(None));
         let (seen, shared, renderer) = (frames.clone(), spare.clone(), display.clone());
         let worker = std::thread::Builder::new().name("dmabuf check".into()).spawn(move || {
+            #[cfg(feature = "udev")]
             let (display, spare) = node.as_deref().and_then(own_display).unwrap_or((display, None));
+            #[cfg(not(feature = "udev"))]
+            let spare = {
+                let _ = node;
+                None::<Dmabuf>
+            };
             *shared.lock().unwrap() = spare.clone();
             let mut worker = Worker { display, spare, kept: Vec::new(), waiting: None, look_until: None };
             let mut next = None;

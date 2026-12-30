@@ -56,6 +56,34 @@ impl LeaveList {
     pub fn excepts(&self, asked: &str) -> Option<&str> {
         self.patterns.iter().find(|(_, re)| re.is_match(asked)).map(|(said, _)| said.as_str())
     }
+
+    /// Claude Code can wrap a method name or URL in the middle of a
+    /// word. Keep every exception on the original text. A second
+    /// reading can only send the question back to the caller.
+    pub(super) fn excepts_subject(&self, subject: &str, command: Option<&str>) -> bool {
+        let spaced = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+        if self.excepts(&spaced(subject)).is_some() {
+            return true;
+        }
+        if !subject.split_whitespace().collect::<String>().contains("(MCP)") {
+            return false;
+        }
+        // The parser keeps the heading and the arguments together in
+        // the subject. Require one call heading above those arguments.
+        let Some(args) = command else { return true };
+        let Some(header) = subject.strip_suffix(args).and_then(|s| s.strip_suffix('\n')) else { return true };
+        let (prefix, header) = header.strip_prefix("Tool use\n").map_or(("", header), |label| ("Tool use ", label));
+        let join_rows = |s: &str| s.lines().map(str::trim).collect::<String>();
+        let label = join_rows(header);
+        let Some(call) = label.strip_suffix("(MCP)") else { return true };
+        let method = call.rsplit_once(" - ").map_or(call, |(_, method)| method).trim();
+        if call.contains("(MCP)") || method.is_empty() || !method.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.')) {
+            return true;
+        }
+        let args = spaced(&join_rows(args));
+        let joined = spaced(&format!("{prefix}{label} {args}"));
+        self.excepts(method).is_some() || self.excepts(&args).is_some() || self.excepts(&joined).is_some() || self.excepts(&joined[prefix.len()..]).is_some()
+    }
 }
 
 /// Command-executing tools whose approval prompt MUST include the non-empty

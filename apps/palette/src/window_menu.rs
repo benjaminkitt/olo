@@ -651,17 +651,38 @@ fn of_group(command: &str) -> Option<(bool, bool)> {
     }
 }
 
-/// The windows of `window`'s group a group command acts on: the others
-/// in the order listed, then (`all`) the one asked on, last, so what it
-/// shows stays put while the rest go. None for a window in no group.
-/// (`windows`: each one's id and group.)
-fn group_targets(windows: &[(u64, Option<u64>)], window: u64, all: bool) -> Vec<u64> {
-    let Some(group) = windows.iter().find(|(id, _)| *id == window).and_then(|(_, g)| *g) else { return Vec::new() };
-    let mut ids: Vec<u64> = windows.iter().filter(|(id, g)| *g == Some(group) && *id != window).map(|(id, _)| *id).collect();
+/// One request lets each app ask about unsaved documents once. Cancel
+/// keeps all of that app's windows open.
+fn close_windows(c: &mut Client, ids: &[u64]) {
+    if !ids.is_empty()
+        && let Err(error) = c.close_all(ids)
+    {
+        tracing::warn!("Close All: {error}");
+    }
+}
+
+fn perform_group(c: &mut Client, window: u64, close: bool, all: bool) {
+    let Ok(Reply::Windows { windows }) = c.request(&Request::ListWindows) else { return };
+    let Some(group) = windows.iter().find(|w| w.id == window).and_then(|w| w.group) else { return };
+    let mut ids: Vec<_> = windows.iter().filter(|w| w.group == Some(group) && w.id != window).map(|w| w.id).collect();
     if all {
+        // Leave the tab that opened the menu in place until the others go.
         ids.push(window);
     }
-    ids
+    if close {
+        close_windows(c, &ids);
+    } else {
+        for id in ids {
+            let _ = c.request(&Request::Minimize { id });
+        }
+    }
+}
+
+fn quit_windows(c: &mut Client, window: u64, pid: Option<u32>, app_id: &str) {
+    let Ok(Reply::Windows { windows }) = c.request(&Request::ListWindows) else { return };
+    let same = |w: &WindowInfo| w.id == window || (!app_id.is_empty() && w.app_id == app_id) || (pid.is_some() && w.pid.map(|p| p as u32) == pid);
+    let ids: Vec<_> = windows.iter().filter(|w| same(w)).map(|w| w.id).collect();
+    close_windows(c, &ids);
 }
 
 /// Do `command` to `window` (of `app`), off the UI thread.
@@ -680,31 +701,20 @@ pub fn perform(window: u64, app: &Owner, command: &str) {
         });
         return;
     }
-    // The other windows of its group, or all of them (the others first,
-    // the one asked on last): each closed as its own close box closes it
-    // (an app that asks first, unsaved work or a program running, still
-    // asks), or hidden as Hide hides it.
+    // Resolve the group again in case a tab moved while the menu was open.
     if let Some((close, all)) = of_group(command) {
         let _ = std::thread::Builder::new().name("window-menu-do".into()).spawn(move || {
             let Ok(mut c) = Client::connect() else { return };
-            let Ok(Reply::Windows { windows }) = c.request(&Request::ListWindows) else { return };
-            let listed: Vec<(u64, Option<u64>)> = windows.iter().map(|w| (w.id, w.group)).collect();
-            for id in group_targets(&listed, window, all) {
-                let _ = c.request(&if close { Request::Close { id } } else { Request::Minimize { id } });
-            }
+            perform_group(&mut c, window, close, all);
         });
         return;
     }
-    // Another program quit: each of its windows closed.
+    // Quit for an app without its own menu command.
     if command == "quit-all" {
         let (pid, app_id) = (app.pid, app.app_id.clone());
         let _ = std::thread::Builder::new().name("window-menu-do".into()).spawn(move || {
             let Ok(mut c) = Client::connect() else { return };
-            let Ok(Reply::Windows { windows }) = c.request(&Request::ListWindows) else { return };
-            let same = |w: &olo_protocol::WindowInfo| w.id == window || (!app_id.is_empty() && w.app_id == app_id) || (pid.is_some() && w.pid.map(|p| p as u32) == pid);
-            for w in windows.iter().filter(|w| same(w)) {
-                let _ = c.request(&Request::Close { id: w.id });
-            }
+            quit_windows(&mut c, window, pid, &app_id);
         });
         return;
     }
@@ -1042,8 +1052,82 @@ pub fn open(Learned { mut facts, connection }: Learned) -> WindowHandle<Layer> {
 }
 
 #[cfg(test)]
+#[path = "../../../tools/dev/test_language.rs"]
+mod test_language;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    fn requests_from(action: impl FnOnce(&mut Client)) -> Vec<Request> {
+        use std::io::{BufRead, BufReader, Write};
+        use std::os::unix::net::UnixStream;
+        use std::time::{Duration, Instant};
+
+        let (client, server) = UnixStream::pair().unwrap();
+        let guard = Duration::from_secs(5);
+        server.set_read_timeout(Some(guard)).unwrap();
+        server.set_write_timeout(Some(guard)).unwrap();
+        let mut client = Client::from_connected_until(client, Instant::now() + guard).unwrap();
+        let peer = std::thread::spawn(move || {
+            let windows = [(1, 7, "editor", 10), (2, 8, "files", 20), (3, 7, "editor", 11), (4, 9, "document", 11), (5, 7, "files", 20)]
+                .into_iter()
+                .map(|(id, group, app, pid)| {
+                    serde_json::from_value(serde_json::json!({
+                        "id": id, "app_id": app, "pid": pid, "title": "Draft", "group": (id != 2).then_some(group),
+                        "workspace": 0, "minimized": false, "focused": false
+                    }))
+                    .unwrap()
+                })
+                .collect();
+            let listed = serde_json::to_string(&Reply::Windows { windows }).unwrap();
+            let ok = serde_json::to_string(&Reply::Ok).unwrap();
+            let mut reader = BufReader::new(server);
+            let mut requests = Vec::new();
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap() == 0 {
+                    return requests;
+                }
+                let request = serde_json::from_str::<Request>(&line).unwrap();
+                let reply = if request == Request::ListWindows { &listed } else { &ok };
+                writeln!(reader.get_mut(), "{reply}").unwrap();
+                requests.push(request);
+            }
+        });
+        action(&mut client);
+        drop(client);
+        peer.join().unwrap()
+    }
+
+    #[test]
+    fn quit_without_an_app_menu_closes_only_that_apps_windows_together() {
+        let requests = requests_from(|c| quit_windows(c, 3, Some(11), "editor"));
+        assert_eq!(requests, [Request::ListWindows, Request::CloseAll { ids: vec![1, 3, 4] }]);
+    }
+
+    #[test]
+    fn close_others_and_close_all_send_one_request_for_the_selected_tabs() {
+        let requests = requests_from(|c| {
+            for (window, command) in [(3, "close-others"), (3, "close-all"), (2, "close-all"), (3, "hide-others")] {
+                let (close, all) = of_group(command).unwrap();
+                perform_group(c, window, close, all);
+            }
+        });
+        assert_eq!(
+            requests,
+            [
+                Request::ListWindows,
+                Request::CloseAll { ids: vec![1, 5] },
+                Request::ListWindows,
+                Request::CloseAll { ids: vec![1, 5, 3] },
+                Request::ListWindows,
+                Request::ListWindows,
+                Request::Minimize { id: 1 },
+                Request::Minimize { id: 5 },
+            ]
+        );
+    }
 
     #[test]
     fn the_authoring_group_before_close_belongs_to_the_clicked_tab() {
@@ -1102,17 +1186,11 @@ mod tests {
         }
     }
 
-    #[test]
-    fn asks_and_items() {
-        let args: Vec<String> = ["--window-menu", "7", "120", "40.5", "HEADLESS-1"].iter().map(|s| s.to_string()).collect();
-        let ask = Ask::parse(&args).unwrap();
-        assert_eq!(ask, Ask { show: false, ticket: None, window: 7, at: (120.0, 40.5), output: Some("HEADLESS-1".into()) });
-        assert_eq!(Ask::parse(&args[..4]).unwrap().output, None);
-        // Every item is a shortcut app_server knows, or one of ours.
+    fn window_facts(ask: Ask) -> Facts {
         let mut changed = KeyboardProfile::default();
         changed.shortcuts.insert("zoom".into(), vec!["Ctrl+Cmd+Z".into()]);
         changed.shortcuts.insert("center".into(), vec![]);
-        let facts = Facts {
+        Facts {
             tabs: Some(TabMenu::Bundle { count: 3, outside: vec![], put: None }),
             ask,
             title: "Notes".into(),
@@ -1158,7 +1236,38 @@ mod tests {
             }]),
             airplay: vec![olo_protocol::airplay::Paired { device_id: "AA:BB:CC:DD:EE:FF".into(), name: "Front Room".into(), ..Default::default() }],
             capture: Some(true),
-        };
+        }
+    }
+
+    #[test]
+    fn the_slot_and_pin_menu_keeps_its_english_commands_in_german() {
+        test_language::in_language("de", || {
+            let facts = Facts { auto: true, locked_slot: Some(Tile::Left), place: Some(Tile::TopLeft), ..window_facts(Ask::default()) };
+            let menu = build(&facts);
+            assert!(menu.items.iter().any(|i| matches!(i, menu::MenuItem::Submenu(s) if s.title == "Auf Bereich festlegen")));
+            assert!(menu.items.iter().any(|i| matches!(i, menu::MenuItem::Action(a)
+                if a.label == "„Linke Hälfte“ freigeben" && a.english == "Unlock from Left Half" && a.command == "lock-slot:none")));
+            let pin = menu
+                .items
+                .iter()
+                .find_map(|i| match i {
+                    menu::MenuItem::Submenu(s) if s.title == "Anheften" => Some(s),
+                    _ => None,
+                })
+                .unwrap();
+            assert!(pin.items.iter().any(|i| matches!(i, menu::MenuItem::Action(a)
+                if a.label == "Immer im oberen linken Viertel öffnen" && a.english == "Always Open in Top Left Quarter" && a.command == "app-pin:part:4")));
+        });
+    }
+
+    #[test]
+    fn asks_and_items() {
+        let args: Vec<String> = ["--window-menu", "7", "120", "40.5", "HEADLESS-1"].iter().map(|s| s.to_string()).collect();
+        let ask = Ask::parse(&args).unwrap();
+        assert_eq!(ask, Ask { show: false, ticket: None, window: 7, at: (120.0, 40.5), output: Some("HEADLESS-1".into()) });
+        assert_eq!(Ask::parse(&args[..4]).unwrap().output, None);
+        // Every item is a shortcut app_server knows, or one of ours.
+        let facts = window_facts(ask);
         fn commands(m: &Menu, out: &mut Vec<String>) {
             for item in &m.items {
                 match item {
@@ -1497,13 +1606,6 @@ mod tests {
         let kit_menu = build(&kit);
         assert_eq!(said(within(&kit_menu, "Close")), [item("Close Tab", "app-close", Some("⌘W")), item("Close Others", "close-others", None), item("Close All", "close-all", None)]);
         assert_eq!(said(&kit_menu).last(), Some(&item("Quit Terminal", "app-quit", Some("⌘Q"))));
-        // Whom a group's commands act on: the others as listed, then, for
-        // All, the one asked on; nobody for a window in no group.
-        let listed = [(1, Some(7)), (2, None), (3, Some(7)), (4, Some(9)), (5, Some(7))];
-        assert_eq!(group_targets(&listed, 3, false), [1, 5]);
-        assert_eq!(group_targets(&listed, 3, true), [1, 5, 3]);
-        assert_eq!(group_targets(&listed, 2, true), Vec::<u64>::new());
-        assert_eq!((of_group("close-all"), of_group("hide-others"), of_group("close")), (Some((true, true)), Some((false, false)), None));
         // Its groups as every menu's are (the kit's rule: no "Move ▸ Move
         // to …"), whatever the window.
         for f in [&facts, &Facts { auto: true, ..facts.clone() }, &Facts { floating: true, focus: true, ..facts.clone() }] {

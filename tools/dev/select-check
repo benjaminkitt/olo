@@ -15,7 +15,7 @@ nothing a person did let go of it (`BlockRuntime::press_report`, whose own
 test has the rule; this tries the whole way, a key and a button to the
 picture, which that can't).
 
-In a headless session and a Rex server of its own (scratch under /var/tmp,
+In a headless session and a Rex server of its own (private scratch,
 removed after; --keep leaves both up), with no agents service (a mock
 helper): one pane, its program asking for the mouse. Then, as a person
 would, looking at the pane's first lines each time:
@@ -29,28 +29,20 @@ would, looking at the pane's first lines each time:
 Exits 1 when a step shows otherwise.
 """
 import runpy
-import importlib.machinery
-import importlib.util
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 import time
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
-spec = importlib.util.spec_from_loader("tsession", importlib.machinery.SourceFileLoader("tsession", str(HERE / "tsession")))
-ts = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(ts)
 
 NAME = f"select-check-{os.getpid()}"
-SCRATCH = Path(f"/var/tmp/olo-select-check-{os.getpid()}")
 ARGS = sys.argv[1:]
 PROGRAM = Path(next((a for a in ARGS if not a.startswith("--")), runpy.run_path(ROOT / "tools/dev/dev-build")["bin_dir"]() / "olo-rex")).resolve()
 SHELL = "com.superlogical.terminal.shell"
-RUNTIME = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
 # evdev's codes: the command key (the keyboard profile a session starts
 # with is a Mac's), A, the left Shift.
 CMD, KEY_A, SHIFT = 125, 30, 42
@@ -76,7 +68,7 @@ def tsession(*args):
 
 
 def ipc(request):
-    return ts.ipc(NAME, request) or {}
+    return ts["ipc"](NAME, request) or {}
 
 
 def chord(*codes):
@@ -102,7 +94,7 @@ def until(found, seconds=20.0, every=0.1):
 def ask_app(pid, request):
     """What a kit program says of itself (its agent tree), or None."""
     import socket
-    path = os.path.join(RUNTIME, f"olo-menus-{pid}.sock")
+    path = os.path.join(folders.runtime, f"olo-menus-{pid}.sock")
     if not os.path.exists(path):
         return None
     s = socket.socket(socket.AF_UNIX)
@@ -121,8 +113,7 @@ def main():
     from PIL import Image, ImageChops
     if not PROGRAM.is_file():
         sys.exit(f"select-check: no Rex binary at {PROGRAM} (build it, or name one)")
-    keep = "--keep" in ARGS
-    shutil.rmtree(SCRATCH, ignore_errors=True)
+    keep = folders.keep
     for folder in ("run", "home", "agents", "out"):
         (SCRATCH / folder).mkdir(parents=True, mode=0o700)
     sock = SCRATCH / "rex.sock"
@@ -213,7 +204,7 @@ def main():
                 tsession("stop", NAME)
         finally:
             if keep:
-                print(f"kept: tsession {NAME}, {SCRATCH} and its Rex server (pid {server.pid}): `tsession stop {NAME}`, kill the server and remove the folder when done")
+                print(f"kept: tsession {NAME}, {SCRATCH} and its Rex server (pid {server.pid}). Stop that desktop and its server before removing the folder.")
             else:
                 server.terminate()
                 try:
@@ -221,12 +212,15 @@ def main():
                 except subprocess.TimeoutExpired:
                     server.kill()
                     server.wait(timeout=5)
-                if not failed:
-                    shutil.rmtree(SCRATCH, ignore_errors=True)
+                if failed:
+                    folders.keep = True
     if failed:
         sys.exit(f"select-check: failed: {', '.join(failed)} (what it saw is in {SCRATCH}/out)")
     print("select-check: what is selected shows at once, and a click or a step of the wheel the program takes lets go of it")
 
 
 if __name__ == "__main__":
-    main()
+    with runpy.run_path(HERE / "tsession-paths")["check_folders"](NAME, keep="--keep" in sys.argv[1:]) as folders:
+        SCRATCH = Path(folders.work)
+        ts = runpy.run_path(HERE / "tsession")
+        main()

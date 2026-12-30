@@ -79,6 +79,8 @@ struct Ctx {
     /// The person's changes not yet in Telegram (`outbox`), and what
     /// wakes the task sending them.
     outbox: Mutex<Outbox>,
+    /// Wake the updates stream when there's a route again.
+    route_ready: tokio::sync::Notify,
     outbox_due: tokio::sync::Notify,
     /// How many there were when the sending began (for "3 of 7").
     outbox_total: AtomicI64,
@@ -94,34 +96,96 @@ struct Ctx {
     /// refreshes (`apply_reactions`, `Cmd::Edit`) so stale snapshots waiting on
     /// `by_ids` or `fetch_replies` can never overwrite newer ones.
     refreshes: RefreshTracker,
+    /// The order in which messages are published must also be their order on disk.
+    history_writes: tokio::sync::Mutex<()>,
+    /// The conversation has one destination, even if the person picks
+    /// another quote while Telegram is still answering the first.
+    jump: Mutex<Option<(ChatId, MsgId)>>,
+    #[cfg(test)]
+    history_reader: Option<tokio::sync::mpsc::UnboundedSender<tests::PageRead>>,
+}
+
+#[derive(Clone, Copy)]
+enum Publication {
+    New,
+    Sent(u64),
+    Edit,
 }
 
 #[derive(Default)]
 struct RefreshState {
     next_seq: u64,
-    /// Per-message `(last_emitted_seq, in_flight_count)` while any refresh is active.
+    /// Last committed sequence and number of outstanding reads.
     active: HashMap<(ChatId, MsgId), (u64, usize)>,
-    /// Messages recently mutated or deleted by a local command (`apply_reactions`,
-    /// `Cmd::Edit`, `Cmd::PinMessage`, `Cmd::Delete`) so a queued `UpdateEditMessage`
-    /// carrying a pre-mutation/pre-delete snapshot re-fetches current server state.
-    recent_mutations: HashMap<(ChatId, MsgId), std::time::Instant>,
-    /// Non-channel message IDs recently deleted via peerless `UpdateDeleteMessages`.
-    recent_peerless_deletes: HashMap<MsgId, std::time::Instant>,
+    /// A queued update doesn't say whether it precedes a local write.
+    /// Once we've changed a message, read it again on any such edit.
+    mutated: HashSet<(ChatId, MsgId)>,
+    deleted: HashSet<(Option<ChatId>, MsgId)>,
+    pages: HashMap<u64, PendingPage>,
+    /// Telegram can omit our selections on a partial reaction list.
+    choices: HashMap<(ChatId, MsgId), Vec<ReactionChoice>>,
+    retry: HashMap<(ChatId, MsgId), u8>,
 }
 
-const RECENT_MUTATION_WINDOW: Duration = Duration::from_secs(60);
+const PAGE: i32 = 40;
 
-/// Orders concurrent refreshes of the same `(ChatId, MsgId)` without retaining
-/// active entries once all in-flight refreshes finish.
-///
-/// Tracks the highest *emitted* (or invalidated-by-delete) sequence rather than
-/// the highest started sequence, so a newer refresh that fails can never
-/// suppress an earlier successful snapshot, and a command refresh that is
-/// superseded only skips emission once the newer snapshot has already been
-/// published.
+#[derive(Default)]
+struct PendingPage {
+    chat: ChatId,
+    topic: Option<MsgId>,
+    /// Live changes and rows a newer page has already supplied.
+    changed: HashMap<MsgId, Message>,
+    supersede: Option<tokio::sync::oneshot::Sender<()>>,
+}
+
+impl RefreshState {
+    fn removed(&self, (chat, id): (ChatId, MsgId)) -> bool {
+        self.deleted.contains(&(Some(chat), id)) || (!is_channel_peer(chat) && self.deleted.contains(&(None, id)))
+    }
+
+    fn reactions(&mut self, m: &mut Message) {
+        let key = (m.chat, m.id);
+        // A saved partial page can still carry a selection from the last
+        // full answer. Only another full answer can clear that selection.
+        if !m.partial_reactions {
+            self.choices.remove(&key);
+        }
+        for reaction in &mut m.reactions {
+            if self.choices.get(&key).is_some_and(|choices| choices.iter().any(|c| c.matches(reaction))) {
+                reaction.mine = true;
+            } else if reaction.mine {
+                self.choices.entry(key).or_default().push(ReactionChoice::from_reaction(reaction));
+            }
+        }
+    }
+
+    fn record(&mut self, m: &mut Message, from_page: Option<u64>) {
+        self.reactions(m);
+        if from_page.is_none() {
+            self.retry.remove(&(m.chat, m.id));
+        }
+        for (&seq, page) in &mut self.pages {
+            if page.chat != m.chat || (page.topic.is_some() && page.topic != m.topic) || from_page.is_some_and(|origin| origin <= seq) || page.supersede.is_none() {
+                continue;
+            }
+            if page.changed.len() >= PAGE as usize && !page.changed.contains_key(&m.id) {
+                // Never evict just one change. An old page could then
+                // silently replace that edit in the chat and on disk.
+                page.changed.clear();
+                if let Some(cancel) = page.supersede.take() {
+                    let _ = cancel.send(());
+                }
+            } else {
+                page.changed.insert(m.id, m.clone());
+            }
+        }
+    }
+}
+
 #[derive(Default)]
 struct RefreshTracker {
     state: Mutex<RefreshState>,
+    retry_due: tokio::sync::Notify,
 }
 
 struct RefreshTicket<'a> {
@@ -131,10 +195,37 @@ struct RefreshTicket<'a> {
     had_concurrent: bool,
 }
 
+struct ReceivedPage {
+    msgs: Vec<Message>,
+    media: Vec<Option<tl::enums::MessageMedia>>,
+    more: bool,
+}
+
+struct PageTicket<'a> {
+    tracker: &'a RefreshTracker,
+    seq: u64,
+    superseded: tokio::sync::oneshot::Receiver<()>,
+}
+
+impl Drop for PageTicket<'_> {
+    fn drop(&mut self) {
+        self.tracker.state.lock().unwrap().pages.remove(&self.seq);
+    }
+}
+
 impl RefreshTracker {
+    fn page(&self, chat: ChatId, topic: Option<MsgId>) -> PageTicket<'_> {
+        let mut s = self.state.lock().unwrap();
+        s.next_seq += 1;
+        let seq = s.next_seq;
+        let (supersede, superseded) = tokio::sync::oneshot::channel();
+        s.pages.insert(seq, PendingPage { chat, topic, supersede: Some(supersede), ..Default::default() });
+        PageTicket { tracker: self, seq, superseded }
+    }
+
     fn begin(&self, key: (ChatId, MsgId)) -> RefreshTicket<'_> {
         let mut s = self.state.lock().unwrap();
-        s.next_seq = s.next_seq.wrapping_add(1);
+        s.next_seq += 1;
         let seq = s.next_seq;
         let entry = s.active.entry(key).or_insert((0, 0));
         entry.1 += 1;
@@ -143,54 +234,32 @@ impl RefreshTracker {
     }
 
     fn mark_mutated(&self, key: (ChatId, MsgId)) {
-        let now = std::time::Instant::now();
         let mut s = self.state.lock().unwrap();
-        s.recent_mutations.retain(|_, at| now.saturating_duration_since(*at) < RECENT_MUTATION_WINDOW);
-        s.recent_mutations.insert(key, now);
+        s.mutated.insert(key);
+        let before = s.next_seq;
+        if let Some(active) = s.active.get_mut(&key) {
+            active.0 = before;
+        }
     }
 
-    fn was_recently_mutated(&self, key: (ChatId, MsgId)) -> bool {
-        let now = std::time::Instant::now();
+    fn needs_read(&self, key: (ChatId, MsgId)) -> bool {
         let s = self.state.lock().unwrap();
-        if s.recent_mutations.get(&key).is_some_and(|at| now.saturating_duration_since(*at) < RECENT_MUTATION_WINDOW) {
-            return true;
-        }
-        !is_channel_peer(key.0) && s.recent_peerless_deletes.get(&key.1).is_some_and(|at| now.saturating_duration_since(*at) < RECENT_MUTATION_WINDOW)
+        s.mutated.contains(&key) || s.removed(key)
     }
 
-    /// Invalidate every in-flight refresh for deleted message(s), record the
-    /// deletions so queued pre-delete edits verify server existence before
-    /// publishing, and execute `f` (emitting `Event::Deleted`) under the same lock.
     fn invalidate_deleted(&self, chat: Option<ChatId>, ids: &[MsgId], f: impl FnOnce()) {
-        let now = std::time::Instant::now();
         let mut s = self.state.lock().unwrap();
-        s.next_seq = s.next_seq.wrapping_add(1);
-        let seq = s.next_seq;
-        for (&(c, id), entry) in s.active.iter_mut() {
-            let matches_chat = match chat {
-                Some(target) => c == target,
-                None => !is_channel_peer(c),
-            };
-            if matches_chat && ids.contains(&id) {
-                entry.0 = entry.0.max(seq);
-            }
-        }
-        s.recent_mutations.retain(|_, at| now.saturating_duration_since(*at) < RECENT_MUTATION_WINDOW);
-        s.recent_peerless_deletes.retain(|_, at| now.saturating_duration_since(*at) < RECENT_MUTATION_WINDOW);
-        match chat {
-            Some(target) => {
-                for &id in ids {
-                    s.recent_mutations.insert((target, id), now);
-                }
-            }
-            None => {
-                for &id in ids {
-                    s.recent_peerless_deletes.insert(id, now);
-                }
-            }
-        }
+        s.deleted.extend(ids.iter().map(|id| (chat, *id)));
+        let keep = |&(c, id): &(ChatId, MsgId)| !matches_deletion(chat, ids, c, id);
+        s.mutated.retain(keep);
+        s.choices.retain(|k, _| keep(k));
+        s.retry.retain(|k, _| keep(k));
         f();
     }
+}
+
+fn matches_deletion(chat: Option<ChatId>, ids: &[MsgId], c: ChatId, id: MsgId) -> bool {
+    chat.map_or_else(|| !is_channel_peer(c), |target| target == c) && ids.contains(&id)
 }
 
 impl RefreshTicket<'_> {
@@ -198,15 +267,24 @@ impl RefreshTicket<'_> {
         self.had_concurrent
     }
 
-    /// Run `f` under the tracker lock iff no newer refresh (or deletion) for
-    /// `self.key` has already been committed. Never call async code inside `f`.
-    fn run_if_current(&self, f: impl FnOnce()) -> bool {
+    fn retry(&self, left: u8) {
         let mut s = self.tracker.state.lock().unwrap();
-        if let Some(entry) = s.active.get_mut(&self.key)
+        if left != 0 && !s.removed(self.key) && s.active.get(&self.key).is_some_and(|entry| self.seq > entry.0) {
+            s.retry.insert(self.key, left);
+            self.tracker.retry_due.notify_one();
+        }
+    }
+
+    /// Commit in answer order. A failed, newer read doesn't discard
+    /// a useful answer from the earlier one.
+    fn run_if_current(&self, f: impl FnOnce(&mut RefreshState)) -> bool {
+        let mut s = self.tracker.state.lock().unwrap();
+        if !s.removed(self.key)
+            && let Some(entry) = s.active.get_mut(&self.key)
             && self.seq > entry.0
         {
             entry.0 = self.seq;
-            f();
+            f(&mut s);
             true
         } else {
             false
@@ -496,7 +574,7 @@ fn read_moves_on(c: &Chat, up_to: MsgId) -> bool {
 /// chat list read whole is all that's needed.
 const CATCH_UP_SECS: i64 = 6 * 3600;
 
-async fn run(mut from: UnboundedReceiver<Cmd>, sink: Sink) {
+async fn run(from: UnboundedReceiver<Cmd>, sink: Sink) {
     let api = match blocking(account::api).await {
         Ok(Some(api)) => api,
         Ok(None) => {
@@ -524,28 +602,11 @@ async fn run(mut from: UnboundedReceiver<Cmd>, sink: Sink) {
     }
     sink(Event::Status(Status::Connecting));
     let (client, updates) = connect(store.clone(), &api);
-    let ctx = Arc::new(Ctx {
-        client,
-        sink: sink.clone(),
-        store: store.clone(),
-        me: AtomicI64::new(store.me().map_or(0, |m| m.id)),
-        who: Mutex::new(HashMap::new()),
-        chats: Mutex::new(HashMap::new()),
-        loading: tokio::sync::Mutex::new(()),
-        cache_due: tokio::sync::Notify::new(),
-        cache_soon: tokio::sync::Notify::new(),
-        cache_ready: std::sync::atomic::AtomicBool::new(false),
-        media: Mutex::new(HashMap::new()),
-        fetching: Mutex::new(HashSet::new()),
-        confirming: Mutex::new(HashSet::new()),
-        confirm_due: tokio::sync::Notify::new(),
-        outbox: Mutex::new(blocking(Outbox::load).await),
-        outbox_due: tokio::sync::Notify::new(),
-        outbox_total: AtomicI64::new(0),
-        list_whole: std::sync::atomic::AtomicBool::new(false),
-        react_queues: Mutex::new(HashMap::new()),
-        refreshes: RefreshTracker::default(),
-    });
+    serve_account(store, client, updates, from, sink).await;
+}
+
+async fn serve_account(store: Arc<Store>, client: Client, updates: tokio::sync::mpsc::Receiver<grammers_session::updates::UpdatesLike>, mut from: UnboundedReceiver<Cmd>, sink: Sink) {
+    let ctx = Arc::new(Ctx::new(client, sink.clone(), store.clone()).await);
     ctx.emit_sync(None);
     // The account's own archive settings, for the log: Telegram archives
     // (and keeps archived) by itself as they say.
@@ -563,17 +624,7 @@ async fn run(mut from: UnboundedReceiver<Cmd>, sink: Sink) {
             }
         });
     }
-    // A network again (a change, or one back): what's waiting to go, now.
-    olo_net::on_change({
-        let ctx = Arc::downgrade(&ctx);
-        move || {
-            if olo_net::online()
-                && let Some(ctx) = ctx.upgrade()
-            {
-                ctx.outbox_due.notify_one();
-            }
-        }
-    });
+    ctx.watch_network();
     // Chats' states as Telegram has them now, for those updates changed.
     {
         let ctx = ctx.clone();
@@ -616,15 +667,39 @@ async fn run(mut from: UnboundedReceiver<Cmd>, sink: Sink) {
                 tokio::time::sleep(Duration::from_secs(1)).await;
                 if ctx.cache_ready.load(Ordering::Relaxed) {
                     let chats: Vec<Chat> = ctx.chats.lock().unwrap().values().cloned().collect();
-                    blocking(move || Ctx::cache_chats(chats)).await;
+                    let _ = ctx.with_cache(move || Ctx::cache_chats(chats)).await;
                 }
             }
         });
     }
-    // Who we are, retried until Telegram answers.
-    let mut wait = 1;
+    // Preserve command order until Telegram identifies the account.
+    // A sign-out or a closed window can't depend on that reply.
+    let mut early = VecDeque::new();
+    let mut wait = 0;
     loop {
-        match ctx.client.get_me().await {
+        let delay = Duration::from_secs(wait);
+        let attempt = async {
+            if !delay.is_zero() {
+                tokio::time::sleep(delay).await;
+            }
+            ctx.client.get_me().await
+        };
+        tokio::pin!(attempt);
+        let answer = loop {
+            tokio::select! {
+                reply = &mut attempt => break reply,
+                cmd = from.recv() => match cmd {
+                    None => return,
+                    Some(Cmd::SignOut) => {
+                        if ctx.sign_out().await {
+                            return;
+                        }
+                    }
+                    Some(cmd) => early.push_back(cmd),
+                }
+            }
+        };
+        match answer {
             Ok(user) => {
                 let u = &user.raw;
                 ctx.remember_users(std::slice::from_ref(u)).await;
@@ -638,13 +713,12 @@ async fn run(mut from: UnboundedReceiver<Cmd>, sink: Sink) {
             Err(e) if matches!(&e, InvocationError::Rpc(r) if r.name == "AUTH_KEY_UNREGISTERED" || r.name == "SESSION_REVOKED" || r.name == "USER_DEACTIVATED") => {
                 sink(Event::Status(Status::SignedOut));
                 sink(Event::Error(explain(&e)));
-                let _ = blocking(account::forget_session).await;
+                let _ = blocking(move || store.forget()).await;
                 return idle(from).await;
             }
             Err(e) => {
                 sink(Event::Status(Status::Offline(explain(&e))));
-                tokio::time::sleep(Duration::from_secs(wait)).await;
-                wait = (wait * 2).min(60);
+                wait = (wait * 2).clamp(1, 60);
             }
         }
     }
@@ -669,6 +743,22 @@ async fn run(mut from: UnboundedReceiver<Cmd>, sink: Sink) {
                 let s = store.clone();
                 if let Err(e) = blocking(move || s.save(false)).await {
                     tracing::warn!("telegram: the session couldn’t be saved: {e}");
+                }
+            }
+        });
+    }
+    // Retry a failed read, never the accepted write. An empty queue sleeps
+    // until a new failure. Several changes to a message share one retry.
+    {
+        let ctx = ctx.clone();
+        tokio::spawn(async move {
+            loop {
+                ctx.refreshes.retry_due.notified().await;
+                tokio::time::sleep(Duration::from_secs(2)).await;
+                let pending = std::mem::take(&mut ctx.refreshes.state.lock().unwrap().retry);
+                for (key, left) in pending {
+                    let ticket = ctx.refreshes.begin(key);
+                    ctx.read_message(&ticket, left - 1).await;
                 }
             }
         });
@@ -712,22 +802,18 @@ async fn run(mut from: UnboundedReceiver<Cmd>, sink: Sink) {
                             tracing::warn!("telegram: the updates' state couldn't be kept: {e}");
                         }
                     }
-                    Err(e) => {
-                        (ctx.sink)(Event::Status(Status::Offline(explain(&e))));
-                        // No network: until there's one (not every 2 s).
-                        if !olo_net::online() {
-                            let _ = tokio::task::spawn_blocking(|| olo_net::wait_online(None, &|| false)).await;
-                        }
-                        tokio::time::sleep(Duration::from_secs(2)).await;
-                        (ctx.sink)(Event::Status(Status::Online));
-                        // Back: the changes waiting go now.
-                        ctx.outbox_due.notify_one();
-                    }
+                    Err(e) => ctx.resume_updates(explain(&e)).await,
                 }
             }
         });
     }
-    while let Some(cmd) = from.recv().await {
+    while let Some(cmd) = if early.is_empty() { from.recv().await } else { early.pop_front() } {
+        if matches!(cmd, Cmd::SignOut) {
+            if ctx.sign_out().await {
+                return;
+            }
+            continue;
+        }
         if let Cmd::React { chat, id, reactions, seq } = cmd {
             // Enqueue synchronously in exact receive order; only spawn a
             // drainer when no worker is already running for `(chat, id)`.
@@ -749,14 +835,7 @@ async fn run(mut from: UnboundedReceiver<Cmd>, sink: Sink) {
             }
             continue;
         }
-        let ctx = ctx.clone();
-        tokio::spawn(async move {
-            if let Err(e) = ctx.handle(cmd).await {
-                (ctx.sink)(Event::Error(e));
-            }
-            // What the person changed is on disk in a moment.
-            ctx.cache_soon.notify_one();
-        });
+        ctx.dispatch(cmd);
     }
     let _ = blocking(move || store.save(false)).await;
 }
@@ -776,6 +855,114 @@ fn safe_name(name: &str) -> String {
 }
 
 impl Ctx {
+    /// Only a successful sign-out ends the account's runtime.
+    async fn sign_out(&self) -> bool {
+        match self.handle(Cmd::SignOut).await {
+            Ok(()) => true,
+            Err(e) => {
+                self.emit(Event::Error(e));
+                false
+            }
+        }
+    }
+
+    fn watch_network(self: &Arc<Self>) {
+        let ctx = Arc::downgrade(self);
+        olo_net::on_change(move || {
+            if olo_net::online()
+                && let Some(ctx) = ctx.upgrade()
+            {
+                ctx.route_ready.notify_one();
+                ctx.outbox_due.notify_one();
+            }
+        });
+    }
+
+    async fn resume_updates(&self, why: String) {
+        self.emit(Event::Status(Status::Offline(why)));
+        // Sign-out drops this task even if the network never comes back.
+        loop {
+            while !olo_net::online() {
+                self.route_ready.notified().await;
+            }
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            if olo_net::online() {
+                break;
+            }
+        }
+        self.emit(Event::Status(Status::Online));
+        self.outbox_due.notify_one();
+    }
+
+    async fn new(client: Client, sink: Sink, store: Arc<Store>) -> Self {
+        let owner = store.clone();
+        Self {
+            client,
+            sink,
+            store: store.clone(),
+            me: AtomicI64::new(store.me().map_or(0, |m| m.id)),
+            who: Mutex::new(HashMap::new()),
+            chats: Mutex::new(HashMap::new()),
+            loading: tokio::sync::Mutex::new(()),
+            cache_due: tokio::sync::Notify::new(),
+            cache_soon: tokio::sync::Notify::new(),
+            cache_ready: std::sync::atomic::AtomicBool::new(false),
+            media: Mutex::new(HashMap::new()),
+            fetching: Mutex::new(HashSet::new()),
+            confirming: Mutex::new(HashSet::new()),
+            confirm_due: tokio::sync::Notify::new(),
+            outbox: Mutex::new(blocking(move || owner.hold_cache().map(|_held| Outbox::load()).unwrap_or_default()).await),
+            route_ready: tokio::sync::Notify::new(),
+            outbox_due: tokio::sync::Notify::new(),
+            outbox_total: AtomicI64::new(0),
+            list_whole: std::sync::atomic::AtomicBool::new(false),
+            react_queues: Mutex::new(HashMap::new()),
+            refreshes: RefreshTracker::default(),
+            history_writes: tokio::sync::Mutex::new(()),
+            jump: Mutex::new(None),
+            #[cfg(test)]
+            history_reader: None,
+        }
+    }
+
+    fn dispatch(self: &Arc<Self>, cmd: Cmd) {
+        if let Cmd::Around { chat, id } = cmd {
+            // Record the click in command order, before spawning any work.
+            if self.jump.lock().unwrap().replace((chat, id)).is_none() {
+                let ctx = self.clone();
+                tokio::spawn(async move { ctx.read_jumps().await });
+            }
+            return;
+        }
+        let ctx = self.clone();
+        tokio::spawn(async move {
+            if let Err(e) = ctx.handle(cmd).await {
+                (ctx.sink)(Event::Error(e));
+            }
+            // What the person changed is on disk in a moment.
+            ctx.cache_soon.notify_one();
+        });
+    }
+
+    async fn read_jumps(&self) {
+        loop {
+            let (chat, id) = self.jump.lock().unwrap().expect("a pending jump");
+            // Dropping a call doesn't retract it from the sender pool.
+            // Finish this read or reach its deadline before sending another.
+            let result = tokio::time::timeout(Duration::from_secs(10), self.handle(Cmd::Around { chat, id })).await;
+            let mut jump = self.jump.lock().unwrap();
+            if *jump == Some((chat, id)) {
+                *jump = None;
+                match result {
+                    Ok(Ok(())) => {}
+                    Ok(Err(e)) => self.emit(Event::Error(e)),
+                    Err(_) => self.emit(Event::Error(explain(&InvocationError::Io(std::io::ErrorKind::TimedOut.into())))),
+                }
+                return;
+            }
+        }
+    }
+
     async fn apply_reactions(&self, chat: ChatId, id: MsgId, reactions: Vec<ReactionChoice>) -> Result<(), String> {
         let peer = self.peer(chat).await?;
         send_reactions_with_retry(&reactions, |list| {
@@ -798,34 +985,114 @@ impl Ctx {
         })
         .await
         .map_err(|e| explain(&e))?;
+        self.after_write(chat, id).await
+    }
+
+    /// Read back an accepted reaction, pin or text edit. Failure here
+    /// must never tell the sender to repeat the write.
+    async fn after_write(&self, chat: ChatId, id: MsgId) -> Result<(), String> {
         self.refreshes.mark_mutated((chat, id));
         let ticket = self.refreshes.begin((chat, id));
-        let (msgs, raw_media) = self.by_ids_for_refresh(chat, &[id]).await?;
-        self.publish_refreshed(&ticket, msgs, raw_media);
+        self.read_message(&ticket, 3).await;
         Ok(())
     }
 
-    fn publish_refreshed(&self, ticket: &RefreshTicket<'_>, msgs: Vec<Message>, raw_media: Vec<Option<tl::enums::MessageMedia>>) {
-        if msgs.is_empty() {
+    async fn read_message(&self, ticket: &RefreshTicket<'_>, retries: u8) {
+        let (chat, id) = ticket.key;
+        if self.refreshes.state.lock().unwrap().removed(ticket.key) {
             return;
         }
-        ticket.run_if_current(|| {
-            for (m, raw_md) in msgs.into_iter().zip(raw_media) {
-                {
-                    let mut media = self.media.lock().unwrap();
-                    match raw_md {
-                        Some(md) => {
-                            media.insert((m.chat, m.id), md);
-                        }
-                        None => {
-                            media.remove(&(m.chat, m.id));
+        match self.by_ids_for_refresh(chat, &[id]).await {
+            Ok((msgs, media)) if msgs.iter().any(|m| (m.chat, m.id) == ticket.key) => self.publish_refreshed(ticket, msgs, media).await,
+            _ => ticket.retry(retries),
+        }
+    }
+
+    async fn publish_refreshed(&self, ticket: &RefreshTicket<'_>, msgs: Vec<Message>, raw_media: Vec<Option<tl::enums::MessageMedia>>) {
+        if let Some((m, raw)) = msgs.into_iter().zip(raw_media).find(|(m, _)| (m.chat, m.id) == ticket.key) {
+            self.publish_message(ticket, m, raw, Publication::Edit).await;
+        }
+    }
+
+    fn keep_media(&self, key: (ChatId, MsgId), raw: Option<tl::enums::MessageMedia>) {
+        let mut media = self.media.lock().unwrap();
+        if let Some(raw) = raw {
+            media.insert(key, raw);
+        } else {
+            media.remove(&key);
+        }
+    }
+
+    async fn publish_message(&self, ticket: &RefreshTicket<'_>, mut m: Message, raw: Option<tl::enums::MessageMedia>, kind: Publication) {
+        let _writing = self.history_writes.lock().await;
+        let new = !matches!(kind, Publication::Edit);
+        if ticket.run_if_current(|state| {
+            state.record(&mut m, None);
+            self.keep_media(ticket.key, raw);
+            self.touch_chat(&m, new);
+            self.emit(match kind {
+                Publication::New => Event::New(m.clone()),
+                Publication::Sent(local) => Event::Sent { local, msg: m.clone() },
+                Publication::Edit => Event::Edited(m.clone()),
+            });
+        }) {
+            let _ = self
+                .with_cache(move || {
+                    let Some(mut saved) = Self::cached_messages(m.chat) else { return };
+                    let chat = m.chat;
+                    match saved.binary_search_by_key(&m.id, |other| other.id) {
+                        Ok(i) if saved[i] == m => return,
+                        Ok(i) => saved[i] = m,
+                        Err(i) if new => saved.insert(i, m),
+                        Err(_) => return,
+                    }
+                    Self::cache_messages(chat, &saved);
+                })
+                .await;
+        } else if let Publication::Sent(local) = kind {
+            // A separate update already supplied the current row or deleted it.
+            self.emit(Event::SendConfirmed { local });
+        }
+    }
+
+    async fn delete_messages(&self, chat: Option<ChatId>, ids: Vec<MsgId>) {
+        let _writing = self.history_writes.lock().await;
+        self.refreshes.invalidate_deleted(chat, &ids, || {
+            self.media.lock().unwrap().retain(|&(c, id), _| !matches_deletion(chat, &ids, c, id));
+            let mut chats = self.chats.lock().unwrap();
+            for c in chats.values_mut() {
+                if c.last.as_ref().is_some_and(|last| matches_deletion(chat, &ids, c.id, last.id)) {
+                    c.last = None;
+                    self.emit(Event::Chat(c.clone()));
+                    self.cache_due.notify_one();
+                }
+            }
+            self.emit(Event::Deleted { chat, ids: ids.clone() });
+        });
+        let _ = self
+            .with_cache(move || {
+                let evict = |c| {
+                    let Some(mut page) = Self::cached_messages(c) else { return };
+                    let n = page.len();
+                    page.retain(|m| !ids.contains(&m.id));
+                    if page.len() != n {
+                        Self::cache_messages(c, &page);
+                    }
+                };
+                if let Some(c) = chat {
+                    evict(c);
+                } else if let Ok(files) = std::fs::read_dir(account::dir().join("chats")) {
+                    for entry in files.flatten() {
+                        if let Some(c) = entry.file_name().to_str().and_then(|n| n.strip_suffix(".json")).and_then(|n| n.parse::<ChatId>().ok())
+                            && !is_channel_peer(c)
+                            && entry.file_type().is_ok_and(|t| t.is_file())
+                        {
+                            evict(c);
                         }
                     }
                 }
-                self.touch_chat(&m, false);
-                self.emit(Event::Edited(m));
-            }
-        });
+            })
+            .await;
     }
 
     fn me(&self) -> i64 {
@@ -999,11 +1266,13 @@ impl Ctx {
                         reply_to,
                         forwarded,
                         media,
+                        attachment: m.media.as_ref().and_then(attachment_id),
                         reactions,
                         views: m.views.map(|v| v.max(0) as u32),
                         replies,
                         topic,
                         service: None,
+                        partial_reactions: min_reactions,
                         reactions_are_possible: false,
                         pinned: m.pinned,
                         mentioned: m.mentioned,
@@ -1032,6 +1301,7 @@ impl Ctx {
                         out: s.out,
                         reactions,
                         service: Some(self.describe(&actor, &s.action)),
+                        partial_reactions: min_reactions,
                         reactions_are_possible: s.reactions_are_possible,
                         topic,
                         ..Message::default()
@@ -1047,7 +1317,7 @@ impl Ctx {
     fn convert(&self, raw: &tl::enums::Message) -> Option<Message> {
         let (msg, raw_media, _) = self.convert_parts(raw)?;
         if let Some(md) = raw_media {
-            self.media.lock().unwrap().insert((msg.chat, msg.id), md);
+            self.media.lock().unwrap().entry((msg.chat, msg.id)).or_insert(md);
         }
         Some(msg)
     }
@@ -1244,7 +1514,7 @@ impl Ctx {
             let mut media = self.media.lock().unwrap();
             for (m, raw_md) in msgs.iter().zip(raw_media) {
                 if let Some(md) = raw_md {
-                    media.insert((m.chat, m.id), md);
+                    media.entry((m.chat, m.id)).or_insert(md);
                 }
             }
         }
@@ -1296,10 +1566,15 @@ impl Ctx {
         }
     }
 
-    async fn history(&self, chat: ChatId, topic: Option<MsgId>, before: Option<MsgId>, around: bool) -> Result<(Vec<Message>, bool), String> {
+    async fn history(&self, chat: ChatId, topic: Option<MsgId>, before: Option<MsgId>, around: bool) -> Result<Option<ReceivedPage>, String> {
+        #[cfg(test)]
+        if let Some(reader) = &self.history_reader {
+            let (answer, reply) = tokio::sync::oneshot::channel();
+            assert!(reader.send(tests::PageRead { before, answer }).is_ok());
+            return reply.await.map(Some).map_err(|_| "The test reader stopped.".to_owned());
+        }
         let peer = self.peer(chat).await?;
         let input = Self::input_peer(&peer);
-        const PAGE: i32 = 40;
         let (offset_id, add_offset) = match (before, around) {
             (Some(id), true) => (id, -PAGE / 2),
             (Some(id), false) => (id, 0),
@@ -1310,7 +1585,10 @@ impl Ctx {
             None => self.client.invoke(&tl::functions::messages::GetHistory { peer: input, offset_id, offset_date: 0, add_offset, limit: PAGE, max_id: 0, min_id: 0, hash: 0 }).await,
         }
         .map_err(|e| explain(&e))?;
-        let (mut msgs, _) = self.messages_of(r).await;
+        if matches!(r, tl::enums::messages::Messages::NotModified(_)) {
+            return Ok(None);
+        }
+        let (mut msgs, media, _) = self.messages_of_parts(r).await;
         // A topic's own first message counts as in it.
         if let Some(t) = topic {
             for m in &mut msgs {
@@ -1321,7 +1599,107 @@ impl Ctx {
         }
         self.fetch_replies(chat, &mut msgs).await;
         let more = msgs.len() as i32 >= PAGE / 2 && msgs.first().is_some_and(|m| m.id > 1);
-        Ok((msgs, more))
+        Ok(Some(ReceivedPage { msgs, media, more }))
+    }
+
+    async fn read_page(&self, chat: ChatId, topic: Option<MsgId>, before: Option<MsgId>, around: Option<MsgId>) -> Result<(), String> {
+        let mut ticket = self.refreshes.page(chat, topic);
+        if before.is_none() && around.is_none() && topic.is_none() {
+            let _writing = self.history_writes.lock().await;
+            if let Ok(Some(mut msgs)) = self.with_cache(move || Self::cached_messages(chat)).await {
+                let mut state = self.refreshes.state.lock().unwrap();
+                let pending = &state.pages[&ticket.seq];
+                if pending.supersede.is_none() {
+                    self.emit(Event::HistoryEnded { chat, topic, older: false });
+                    return Ok(());
+                }
+                msgs.retain(|m| !state.removed((chat, m.id)) && !pending.changed.contains_key(&m.id));
+                for m in &mut msgs {
+                    if !state.choices.contains_key(&(chat, m.id)) {
+                        state.reactions(m);
+                    }
+                }
+                self.emit(Event::CachedMessages { chat, msgs });
+            }
+        }
+        let answer = tokio::select! {
+            _ = &mut ticket.superseded => {
+                self.page_superseded(chat,topic,around);
+                return Ok(());
+            }
+            result = self.history(chat, topic, around.map(|id| id.saturating_add(1)).or(before), around.is_some()) => result,
+        };
+        match answer {
+            Ok(Some(page)) => self.publish_page(&ticket, before, around, page).await,
+            other => {
+                if around.is_none() {
+                    self.emit(Event::HistoryEnded { chat, topic, older: before.is_some() });
+                }
+                other?;
+            }
+        }
+        Ok(())
+    }
+
+    fn page_superseded(&self, chat: ChatId, topic: Option<MsgId>, around: Option<MsgId>) {
+        if around.is_none() {
+            // No attempt to reach older messages failed. The view can
+            // ask again using the oldest row it now has.
+            self.emit(Event::HistoryEnded { chat, topic, older: false });
+        }
+    }
+
+    /// Merge at one point for the view, the media lookup and the saved page.
+    async fn publish_page(&self, ticket: &PageTicket<'_>, before: Option<MsgId>, around: Option<MsgId>, page: ReceivedPage) {
+        let _writing = self.history_writes.lock().await;
+        let latest = before.is_none() && around.is_none();
+        let (chat, topic, msgs) = {
+            let mut state = self.refreshes.state.lock().unwrap();
+            let Some(PendingPage { chat, topic, mut changed, supersede }) = state.pages.remove(&ticket.seq) else { return };
+            if supersede.is_none() {
+                self.page_superseded(chat, topic, around);
+                return;
+            }
+            let jump = around.map(|_| self.jump.lock().unwrap());
+            if let (Some(id), Some(current)) = (around, &jump)
+                && **current != Some((chat, id))
+            {
+                return;
+            }
+            let mut merged = Vec::with_capacity(page.msgs.len());
+            for (mut m, raw) in page.msgs.into_iter().zip(page.media) {
+                let key = (m.chat, m.id);
+                if m.chat != chat || state.removed(key) {
+                    continue;
+                }
+                if let Some(current) = changed.remove(&m.id) {
+                    merged.push(current);
+                    continue;
+                }
+                if let Some(active) = state.active.get_mut(&key) {
+                    active.0 = active.0.max(ticket.seq);
+                }
+                state.record(&mut m, Some(ticket.seq));
+                self.keep_media(key, raw);
+                merged.push(m);
+            }
+            if latest && !changed.is_empty() {
+                merged.extend(changed.into_values().filter(|m| !state.removed((chat, m.id))));
+                merged.sort_unstable_by_key(|m| m.id);
+            }
+            if let Some(id) = around {
+                self.emit(Event::Around { chat, id, msgs: merged, more: page.more });
+                return;
+            }
+            (chat, topic, merged)
+        };
+        let more = page.more;
+        if latest && topic.is_none() {
+            self.emit(Event::Messages { chat, topic, msgs: msgs.clone(), more, before });
+            let _ = self.with_cache(move || Self::cache_messages(chat, &msgs)).await;
+        } else {
+            self.emit(Event::Messages { chat, topic, msgs, more, before });
+        }
     }
 
     async fn topics(&self, chat: ChatId) -> Result<Vec<Topic>, String> {
@@ -1354,6 +1732,15 @@ impl Ctx {
             .collect())
     }
 
+    async fn with_cache<T: Send + 'static>(&self, work: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
+        let store = self.store.clone();
+        blocking(move || {
+            let _held = store.hold_cache()?;
+            Ok(work())
+        })
+        .await
+    }
+
     fn cached_chats() -> Option<Vec<Chat>> {
         serde_json::from_slice(&std::fs::read(account::dir().join("chats.json")).ok()?).ok()
     }
@@ -1372,7 +1759,7 @@ impl Ctx {
         if let Ok(d) = account::private_dir() {
             let d = d.join("chats");
             let _ = std::fs::create_dir_all(&d);
-            let keep = &msgs[msgs.len().saturating_sub(40)..];
+            let keep = &msgs[msgs.len().saturating_sub(PAGE as usize)..];
             let _ = account::private_write(&d.join(format!("{chat}.json")), &serde_json::to_vec(keep).unwrap_or_default());
         }
     }
@@ -1459,38 +1846,27 @@ impl Ctx {
         use tl::enums::Update as U;
         match update {
             U::NewMessage(tl::types::UpdateNewMessage { message, .. }) | U::NewChannelMessage(tl::types::UpdateNewChannelMessage { message, .. }) => {
-                if let Some(mut m) = self.convert(&message) {
+                if let Some((mut m, raw, _)) = self.convert_parts(&message) {
+                    let ticket = self.refreshes.begin((m.chat, m.id));
                     self.fetch_replies(m.chat, std::slice::from_mut(&mut m)).await;
-                    self.touch_chat(&m, true);
-                    self.emit(Event::New(m));
+                    self.publish_message(&ticket, m, raw, Publication::New).await;
                 }
             }
             U::EditMessage(tl::types::UpdateEditMessage { message, .. }) | U::EditChannelMessage(tl::types::UpdateEditChannelMessage { message, .. }) => {
                 if let Some((mut m, raw_media, min_reactions)) = self.convert_parts(&message) {
                     let key = (m.chat, m.id);
                     let ticket = self.refreshes.begin(key);
-                    let need_server_read = min_reactions || ticket.had_concurrent() || self.refreshes.was_recently_mutated(key);
+                    let need_server_read = min_reactions || ticket.had_concurrent() || self.refreshes.needs_read(key);
                     if need_server_read {
-                        if let Ok((msgs, raws)) = self.by_ids_for_refresh(m.chat, &[m.id]).await {
-                            self.publish_refreshed(&ticket, msgs, raws);
-                        }
+                        self.read_message(&ticket, 3).await;
                     } else {
                         self.fetch_replies(m.chat, std::slice::from_mut(&mut m)).await;
-                        self.publish_refreshed(&ticket, vec![m], vec![raw_media]);
+                        self.publish_message(&ticket, m, raw_media, Publication::Edit).await;
                     }
                 }
             }
-            U::DeleteMessages(d) => {
-                self.refreshes.invalidate_deleted(None, &d.messages, || {
-                    self.emit(Event::Deleted { chat: None, ids: d.messages.clone() });
-                });
-            }
-            U::DeleteChannelMessages(d) => {
-                let chat = -1_000_000_000_000 - d.channel_id;
-                self.refreshes.invalidate_deleted(Some(chat), &d.messages, || {
-                    self.emit(Event::Deleted { chat: Some(chat), ids: d.messages.clone() });
-                });
-            }
+            U::DeleteMessages(d) => self.delete_messages(None, d.messages).await,
+            U::DeleteChannelMessages(d) => self.delete_messages(Some(-1_000_000_000_000 - d.channel_id), d.messages).await,
             U::ReadHistoryInbox(r) => self.read(id_of(&r.peer), false, r.max_id, Some(r.still_unread_count)),
             U::ReadChannelInbox(r) => self.read(-1_000_000_000_000 - r.channel_id, false, r.max_id, Some(r.still_unread_count)),
             U::ReadHistoryOutbox(r) => self.read(id_of(&r.peer), true, r.max_id, None),
@@ -1511,9 +1887,7 @@ impl Ctx {
                 // Fetch the message again, to show it with its reactions.
                 let chat = id_of(&r.peer);
                 let ticket = self.refreshes.begin((chat, r.msg_id));
-                if let Ok((msgs, raws)) = self.by_ids_for_refresh(chat, &[r.msg_id]).await {
-                    self.publish_refreshed(&ticket, msgs, raws);
-                }
+                self.read_message(&ticket, 3).await;
             }
             U::DraftMessage(d) => {
                 let chat = id_of(&d.peer);
@@ -1634,7 +2008,7 @@ impl Ctx {
     /// The whole chat list (the main list, then the archive), in pages.
     async fn load_chats(&self, cached_first: bool) -> Result<(), String> {
         let _one = self.loading.lock().await;
-        if cached_first && let Some(mut c) = blocking(Self::cached_chats).await {
+        if cached_first && let Some(mut c) = self.with_cache(Self::cached_chats).await? {
             {
                 let o = self.outbox.lock().unwrap();
                 for chat in &mut c {
@@ -1794,7 +2168,9 @@ impl Ctx {
                 self.outbox_total.store(0, Ordering::Relaxed);
             }
             o.push(change);
-            o.save();
+            if let Ok(_held) = self.store.hold_cache() {
+                o.save();
+            }
         }
         self.outbox_total.fetch_add(1, Ordering::Relaxed);
         if let Some(c) = self.known_chat(chat) {
@@ -1873,7 +2249,9 @@ impl Ctx {
         {
             let mut o = self.outbox.lock().unwrap();
             o.sent(done);
-            o.save();
+            if let Ok(_held) = self.store.hold_cache() {
+                o.save();
+            }
         }
         for c in done {
             self.confirm(c.chat());
@@ -2033,20 +2411,14 @@ impl Ctx {
             }
         }
         for (i, s) in sent.iter().enumerate() {
-            if let Some(mut m) = self.convert(&s.raw) {
-                if m.chat == 0 {
-                    m.chat = out.chat;
-                }
+            if let Some((mut m, raw, _)) = self.convert_parts(&s.raw) {
                 m.chat = out.chat;
                 m.out = true;
                 m.topic = m.topic.or(out.topic);
+                let ticket = self.refreshes.begin((m.chat, m.id));
                 self.fetch_replies(out.chat, std::slice::from_mut(&mut m)).await;
-                self.touch_chat(&m, true);
-                if i + 1 == sent.len() {
-                    self.emit(Event::Sent { local: out.local, msg: m });
-                } else {
-                    self.emit(Event::New(m));
-                }
+                let kind = if i + 1 == sent.len() { Publication::Sent(out.local) } else { Publication::New };
+                self.publish_message(&ticket, m, raw, kind).await;
             }
         }
         Ok(())
@@ -2063,11 +2435,15 @@ impl Ctx {
                 let auth = info.auth();
                 let peer = PeerRef { id, auth: auth.unwrap_or_default() };
                 let loc = tl::enums::InputFileLocation::InputPeerPhotoFileLocation(tl::types::InputPeerPhotoFileLocation { big: false, peer: (&peer).into(), photo_id: photo });
-                Some((dir.join(format!("avatar-{chat}-{photo}.jpg")), Loc { loc, size: None }))
+                Some((dir.join(format!("avatar-{chat}-{photo}.jpg")), Loc { loc, size: None, legacy: None }))
             }
-            Pic::Thumb(chat, id) | Pic::File(chat, id) => {
+            Pic::Thumb(chat, id, expected) | Pic::File(chat, id, expected) => {
                 let media = self.media.lock().unwrap().get(&(*chat, *id)).cloned()?;
                 let whole = matches!(pic, Pic::File(..));
+                if expected.is_none() || *expected != attachment_id(&media) {
+                    return None;
+                }
+                let file = |name: String, loc, size, dc| Some((media_path(*expected, whole, &name), Loc { loc, size: Some(size), legacy: Some((dc, dir.join(name))) }));
                 match media {
                     tl::enums::MessageMedia::Photo(p) => {
                         let tl::enums::Photo::Photo(photo) = p.photo? else { return None };
@@ -2078,7 +2454,7 @@ impl Ctx {
                             file_reference: photo.file_reference.clone(),
                             thumb_size: size.0,
                         });
-                        Some((dir.join(format!("{chat}-{id}-{}.jpg", if whole { "full" } else { "thumb" })), Loc { loc, size: Some(size.1) }))
+                        file(format!("{chat}-{id}-{}.jpg", if whole { "full" } else { "thumb" }), loc, size.1, photo.dc_id)
                     }
                     tl::enums::MessageMedia::Document(d) => {
                         let tl::enums::Document::Document(doc) = d.document? else { return None };
@@ -2095,11 +2471,11 @@ impl Ctx {
                             });
                             let ext =
                                 name.as_deref().and_then(|n| n.rsplit_once('.')).map(|(_, e)| e.to_owned()).or_else(|| ext_for(&doc.mime_type).map(str::to_owned)).unwrap_or_else(|| "bin".into());
-                            let file = match name {
+                            let leaf = match name {
                                 Some(n) => format!("{chat}-{id}-{}", safe_name(&n)),
                                 None => format!("{chat}-{id}.{ext}"),
                             };
-                            Some((dir.join(file), Loc { loc, size: Some(doc.size as usize) }))
+                            file(leaf, loc, usize::try_from(doc.size).ok()?, doc.dc_id)
                         } else {
                             let size = best_size(doc.thumbs.as_deref().unwrap_or(&[]), 800)?;
                             let loc = tl::enums::InputFileLocation::InputDocumentFileLocation(tl::types::InputDocumentFileLocation {
@@ -2108,7 +2484,7 @@ impl Ctx {
                                 file_reference: doc.file_reference.clone(),
                                 thumb_size: size.0,
                             });
-                            Some((dir.join(format!("{chat}-{id}-thumb.jpg")), Loc { loc, size: Some(size.1) }))
+                            file(format!("{chat}-{id}-thumb.jpg"), loc, size.1, doc.dc_id)
                         }
                     }
                     _ => None,
@@ -2130,73 +2506,118 @@ impl Ctx {
         Ok(())
     }
 
-    async fn fetch_now(&self, pic: &Pic) -> Result<PathBuf, String> {
-        let (path, loc) = self.locate(pic).ok_or("There’s nothing to download.")?;
-        if path.exists() {
-            return Ok(path);
+    /// Before the network reply a saved page can still be opened offline.
+    /// An old, untagged file belongs only to the matching old page.
+    async fn stored_file(&self, pic: &Pic) -> Option<PathBuf> {
+        let (chat, id, attachment, whole) = match *pic {
+            Pic::Avatar(_) => return None,
+            Pic::File(c, i, a) => (c, i, a, true),
+            Pic::Thumb(c, i, a) => (c, i, a, false),
+        };
+        if self.refreshes.state.lock().unwrap().removed((chat, id)) || self.media.lock().unwrap().contains_key(&(chat, id)) {
+            return None;
         }
-        let _ = account::private_dir();
-        tokio::fs::create_dir_all(media_dir()).await.map_err(|e| e.to_string())?;
-        let part = path.with_extension("part");
-        let total = loc.size;
-        let mut it = self.client.iter_download(&loc);
-        let mut file = tokio::fs::File::create(&part).await.map_err(|e| e.to_string())?;
-        let mut got = 0usize;
-        let mut last = std::time::Instant::now();
-        loop {
-            match it.next().await {
-                Ok(Some(chunk)) => {
-                    use tokio::io::AsyncWriteExt;
-                    file.write_all(&chunk).await.map_err(|e| e.to_string())?;
-                    got += chunk.len();
-                    if let Some(t) = total
-                        && last.elapsed() > Duration::from_millis(100)
-                    {
-                        last = std::time::Instant::now();
-                        self.emit(Event::Progress { pic: Some(pic.clone()), local: None, done: got as f32 / t.max(1) as f32 });
-                    }
-                }
-                Ok(None) => break,
-                Err(e) => {
-                    let _ = tokio::fs::remove_file(&part).await;
-                    return Err(explain(&e));
-                }
-            }
-        }
-        drop(file);
-        tokio::fs::rename(&part, &path).await.map_err(|e| e.to_string())?;
-        Ok(path)
+        self.with_cache(move || {
+            let message = Self::cached_messages(chat)?.into_iter().find(|m| m.id == id && m.attachment == attachment)?;
+            let media = message.media.as_ref()?;
+            let file = match media {
+                Media::Photo { .. } => format!("{chat}-{id}-{}.jpg", if whole { "full" } else { "thumb" }),
+                Media::Sticker { animated: false, .. } => format!("{chat}-{id}.webp"),
+                _ if !whole => format!("{chat}-{id}-thumb.jpg"),
+                Media::Video { name: Some(n), .. } | Media::Audio { name: Some(n), .. } | Media::File { name: n, .. } => format!("{chat}-{id}-{}", safe_name(n)),
+                Media::Voice { .. } => format!("{chat}-{id}.ogg"),
+                Media::Video { .. } => format!("{chat}-{id}.mp4"),
+                Media::Audio { .. } => format!("{chat}-{id}.mp3"),
+                Media::Sticker { animated: true, .. } => format!("{chat}-{id}.tgs"),
+                _ => return None,
+            };
+            let path = media_path(attachment, whole, &file);
+            path.symlink_metadata().is_ok_and(|s| s.is_file()).then_some(path)
+        })
+        .await
+        .ok()
+        .flatten()
     }
 
+    async fn fetch_now(&self, pic: &Pic) -> Result<PathBuf, String> {
+        use tokio::io::{AsyncSeekExt, AsyncWriteExt};
+        let Some((path, loc)) = self.locate(pic) else {
+            return self.stored_file(pic).await.ok_or_else(|| "There’s nothing to download.".to_owned());
+        };
+        let target = path.clone();
+        let legacy = loc.legacy.clone();
+        let total = loc.size;
+        let opened = self
+            .with_cache(move || -> std::io::Result<_> {
+                if target.symlink_metadata().is_ok_and(|s| s.is_file()) {
+                    return Ok(None);
+                }
+                let folder = target.parent().unwrap();
+                std::fs::create_dir_all(folder)?;
+                let (file, part) = tempfile::NamedTempFile::new_in(folder)?.into_parts();
+                let old = legacy.and_then(|(dc, path)| {
+                    let size = total?;
+                    let meta = path.symlink_metadata().ok()?;
+                    if !meta.is_file() || size == 0 || meta.len() != size as u64 {
+                        return None;
+                    }
+                    Some((dc, std::fs::File::open(path).ok()?, size))
+                });
+                Ok(Some((part, file, old)))
+            })
+            .await?
+            .map_err(|e| e.to_string())?;
+        let Some((part, file, old)) = opened else { return Ok(path) };
+        let mut file = tokio::fs::File::from_std(file);
+        let copied = if let Some((dc, old, size)) = old {
+            let location = &loc.loc;
+            let valid =
+                copy_verified(old, size, &mut file, |offset| async move { self.client.invoke_in_dc(dc, &tl::functions::upload::GetFileHashes { location: location.clone(), offset }).await.ok() })
+                    .await;
+            if !valid {
+                file.set_len(0).await.map_err(|e| e.to_string())?;
+                file.rewind().await.map_err(|e| e.to_string())?;
+            }
+            valid
+        } else {
+            false
+        };
+        if !copied {
+            let mut it = self.client.iter_download(&loc);
+            let mut got = 0usize;
+            let mut last = std::time::Instant::now();
+            while let Some(chunk) = it.next().await.map_err(|e| explain(&e))? {
+                file.write_all(&chunk).await.map_err(|e| e.to_string())?;
+                got += chunk.len();
+                if let Some(t) = total
+                    && last.elapsed() > Duration::from_millis(100)
+                {
+                    last = std::time::Instant::now();
+                    self.emit(Event::Progress { pic: Some(pic.clone()), local: None, done: got as f32 / t.max(1) as f32 });
+                }
+            }
+            if total.is_some_and(|n| n > 0 && n != got) {
+                return Err(std::io::ErrorKind::UnexpectedEof.to_string());
+            }
+        }
+        file.flush().await.map_err(|e| e.to_string())?;
+        drop(file);
+        let target = path.clone();
+        self.with_cache(move || part.persist(&target)).await?.map_err(|e| e.to_string())?;
+        Ok(path)
+    }
     async fn handle(&self, cmd: Cmd) -> Result<(), String> {
         match cmd {
             Cmd::Chats => self.load_chats(true).await?,
             Cmd::Open { chat, topic } => {
-                if topic.is_none()
-                    && let Some(msgs) = blocking(move || Self::cached_messages(chat)).await
-                {
-                    let more = msgs.first().is_some_and(|m| m.id > 1);
-                    self.emit(Event::Messages { chat, topic, msgs, more, before: None });
-                }
-                let (msgs, more) = self.history(chat, topic, None, false).await?;
-                if topic.is_none() {
-                    let keep = msgs.clone();
-                    blocking(move || Self::cache_messages(chat, &keep)).await;
-                }
-                self.emit(Event::Messages { chat, topic, msgs, more, before: None });
+                self.read_page(chat, topic, None, None).await?;
                 if topic.is_none() && self.known_chat(chat).is_some_and(|c| c.kind == ChatKind::Forum) {
                     let topics = self.topics(chat).await?;
                     self.emit(Event::Topics { chat, topics });
                 }
             }
-            Cmd::Older { chat, topic, before } => {
-                let (msgs, more) = self.history(chat, topic, Some(before), false).await?;
-                self.emit(Event::Messages { chat, topic, msgs, more, before: Some(before) });
-            }
-            Cmd::Around { chat, id } => {
-                let (msgs, more) = self.history(chat, None, Some(id + 1), true).await?;
-                self.emit(Event::Around { chat, id, msgs, more });
-            }
+            Cmd::Older { chat, topic, before } => self.read_page(chat, topic, Some(before), None).await?,
+            Cmd::Around { chat, id } => self.read_page(chat, None, None, Some(id)).await?,
             Cmd::Send(out) => {
                 let (local, chat) = (out.local, out.chat);
                 if let Err(why) = self.send(out).await {
@@ -2207,10 +2628,7 @@ impl Ctx {
                 let peer = self.peer(chat).await?;
                 let ents: Vec<tl::enums::MessageEntity> = entities.iter().filter_map(|e| entity_to_raw(&text, e)).collect();
                 self.client.edit_message(peer, id, InputMessage::new().text(text).fmt_entities(ents)).await.map_err(|e| explain(&e))?;
-                self.refreshes.mark_mutated((chat, id));
-                let ticket = self.refreshes.begin((chat, id));
-                let (msgs, raws) = self.by_ids_for_refresh(chat, &[id]).await?;
-                self.publish_refreshed(&ticket, msgs, raws);
+                self.after_write(chat, id).await?;
             }
             Cmd::Delete { chat, ids, everyone } => {
                 let peer = self.peer(chat).await?;
@@ -2219,17 +2637,15 @@ impl Ctx {
                 } else {
                     self.client.invoke(&tl::functions::messages::DeleteMessages { revoke: false, id: ids.clone() }).await.map_err(|e| explain(&e))?;
                 }
-                self.refreshes.invalidate_deleted(Some(chat), &ids, || {
-                    self.emit(Event::Deleted { chat: Some(chat), ids: ids.clone() });
-                });
+                self.delete_messages(Some(chat), ids).await;
             }
             Cmd::Forward { from, ids, to } => {
                 let (src, dst) = (self.peer(from).await?, self.peer(to).await?);
                 let got = self.client.forward_messages(dst, &ids, src).await.map_err(|e| explain(&e))?;
                 for m in got.into_iter().flatten() {
-                    if let Some(m) = self.convert(&m.raw) {
-                        self.touch_chat(&m, true);
-                        self.emit(Event::New(m));
+                    if let Some((m, raw, _)) = self.convert_parts(&m.raw) {
+                        let ticket = self.refreshes.begin((m.chat, m.id));
+                        self.publish_message(&ticket, m, raw, Publication::New).await;
                     }
                 }
             }
@@ -2296,14 +2712,11 @@ impl Ctx {
                 } else {
                     self.client.unpin_message(peer, id).await.map_err(|e| explain(&e))?;
                 }
-                self.refreshes.mark_mutated((chat, id));
-                let ticket = self.refreshes.begin((chat, id));
-                let (msgs, raws) = self.by_ids_for_refresh(chat, &[id]).await?;
-                self.publish_refreshed(&ticket, msgs, raws);
+                self.after_write(chat, id).await?;
             }
             Cmd::Fetch(pic) => self.fetch(pic).await?,
-            Cmd::SaveFile { chat, id, to } => {
-                let path = self.fetch_now(&Pic::File(chat, id)).await?;
+            Cmd::SaveFile { chat, id, attachment, to } => {
+                let path = self.fetch_now(&Pic::File(chat, id, attachment)).await?;
                 let dest = to.clone();
                 blocking(move || std::fs::copy(&path, &dest)).await.map_err(|e| format!("Couldn’t save {} ({e}).", to.display()))?;
                 self.emit(Event::Saved { to });
@@ -2406,19 +2819,90 @@ impl Ctx {
                 self.emit(Event::Resolved { username, chat });
             }
             Cmd::SignOut => {
-                let _ = self.client.sign_out().await;
-                blocking(account::forget_session).await?;
+                // Revoke local access first. The client still has its
+                // in-memory session for the same ten-second attempt as
+                // Preferences, even if a new login starts meanwhile.
+                let store = self.store.clone();
+                blocking(move || store.forget()).await?;
                 self.emit(Event::Status(Status::SignedOut));
+                let _ = tokio::time::timeout(Duration::from_secs(10), self.client.sign_out()).await;
             }
         }
         Ok(())
     }
 }
 
+fn attachment_id(media: &tl::enums::MessageMedia) -> Option<AttachmentId> {
+    match media {
+        tl::enums::MessageMedia::Photo(p) => match p.photo.as_ref()? {
+            tl::enums::Photo::Photo(photo) => Some(AttachmentId::Photo(photo.id)),
+            _ => None,
+        },
+        tl::enums::MessageMedia::Document(d) => match d.document.as_ref()? {
+            tl::enums::Document::Document(doc) => Some(AttachmentId::Document(doc.id)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn media_path(attachment: Option<AttachmentId>, whole: bool, file: &str) -> PathBuf {
+    let dir = media_dir();
+    let name = match attachment {
+        Some(AttachmentId::Photo(id)) => format!("photo-{id}"),
+        Some(AttachmentId::Document(id)) => format!("document-{id}"),
+        None => return dir.join(file),
+    };
+    dir.join(name).join(if whole { "file" } else { "preview" }).join(file)
+}
+
+/// Compare a download from before filenames included Telegram's attachment
+/// ID. Copy the bytes verified here into the pending file, so a change to
+/// the old path after verification can't replace what we open.
+async fn copy_verified<F, Fut>(old: std::fs::File, size: usize, out: &mut tokio::fs::File, mut hashes: F) -> bool
+where
+    F: FnMut(i64) -> Fut,
+    Fut: Future<Output = Option<Vec<tl::enums::FileHash>>>,
+{
+    use sha2::{Digest, Sha256};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let mut input = tokio::fs::File::from_std(old);
+    let mut at = 0usize;
+    let mut buf = vec![0u8; 64 * 1024];
+    while at < size {
+        let Some(batch) = hashes(at as i64).await else { return false };
+        if batch.is_empty() {
+            return false;
+        }
+        for tl::enums::FileHash::Hash(entry) in batch {
+            if entry.offset != at as i64 || entry.limit <= 0 || entry.limit as usize > size - at {
+                return false;
+            }
+            let mut digest = Sha256::new();
+            let mut left = entry.limit as usize;
+            while left != 0 {
+                let count = left.min(buf.len());
+                if input.read_exact(&mut buf[..count]).await.is_err() || out.write_all(&buf[..count]).await.is_err() {
+                    return false;
+                }
+                digest.update(&buf[..count]);
+                left -= count;
+                at += count;
+            }
+            if entry.hash.as_slice() != digest.finalize().as_slice() {
+                return false;
+            }
+        }
+    }
+    size > 0
+}
+
 /// Where a file is, for grammers' downloader.
 struct Loc {
     loc: tl::enums::InputFileLocation,
     size: Option<usize>,
+    legacy: Option<(i32, PathBuf)>,
 }
 
 impl grammers_client::media::Downloadable for Loc {
@@ -2692,6 +3176,412 @@ fn pack_waveform(samples: &[u8]) -> Vec<u8> {
 mod tests {
     use super::*;
 
+    fn offline<F: Future<Output = ()>>(run: impl FnOnce(Ctx, std::sync::mpsc::Receiver<Event>) -> F) {
+        account::in_private_account(|_| {
+            tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap().block_on(async {
+                let store = Store::fresh();
+                let pool = SenderPool::with_configuration(store.clone(), 12345, params());
+                // The runner is the only thing that could connect to Telegram.
+                drop(pool.runner);
+                let (tx, events) = std::sync::mpsc::channel();
+                let ctx = Ctx::new(Client::new(pool.handle), Arc::new(move |e| tx.send(e).unwrap()), store).await;
+                run(ctx, events).await;
+            });
+        });
+    }
+
+    fn delete_42() -> tl::enums::Update {
+        tl::enums::Update::DeleteMessages(tl::types::UpdateDeleteMessages { messages: vec![42], pts: 2, pts_count: 1 })
+    }
+
+    #[test]
+    fn offline_sign_out_and_close_do_not_wait_for_the_first_account_reply() {
+        account::in_private_account(|_| {
+            olo_net::testing::seed_offline();
+            for sign_out in [true, false] {
+                tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap().block_on(async {
+                    let store = Store::fresh();
+                    store.set_me(Me { id: 7, ..Default::default() });
+                    store.save(true).unwrap();
+                    let pool = SenderPool::with_configuration(store.clone(), 12345, params());
+                    let (send, from) = tokio::sync::mpsc::unbounded_channel();
+                    let (tx, mut events) = tokio::sync::mpsc::unbounded_channel();
+                    let task = tokio::spawn(serve_account(store, Client::new(pool.handle), pool.updates, from, Arc::new(move |e| tx.send(e).unwrap())));
+                    assert!(send.send(Cmd::Chats).is_ok());
+                    let limit = Duration::from_secs(3);
+                    assert!(matches!(tokio::time::timeout(limit, events.recv()).await.unwrap(), Some(Event::Sync { .. })));
+                    if sign_out {
+                        assert!(send.send(Cmd::SignOut).is_ok());
+                        let answer = tokio::time::timeout(limit, events.recv()).await.expect("sign-out waited for Telegram to identify the account");
+                        assert!(matches!(answer, Some(Event::Status(Status::SignedOut))));
+                        drop(pool.runner);
+                    } else {
+                        drop(send);
+                    }
+                    tokio::time::timeout(limit, task).await.expect("the old connection survived its window").unwrap();
+                    assert_eq!(account::signed_in().unwrap().is_none(), sign_out);
+                });
+            }
+        });
+    }
+
+    #[test]
+    fn offline_updates_resume_on_a_new_route_and_release_the_backend_on_sign_out() {
+        account::in_private_account(|_| {
+            olo_net::testing::seed_offline();
+            let (tx, events) = std::sync::mpsc::channel();
+            let (stop, sign_out) = tokio::sync::oneshot::channel();
+            let (done, closed) = std::sync::mpsc::channel();
+            let worker = std::thread::spawn(move || {
+                tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap().block_on(async {
+                    let store = Store::fresh();
+                    store.save(true).unwrap();
+                    let pool = SenderPool::with_configuration(store.clone(), 12345, params());
+                    drop(pool.runner);
+                    let ctx = Arc::new(Ctx::new(Client::new(pool.handle), Arc::new(move |e| tx.send(e).unwrap()), store).await);
+                    ctx.watch_network();
+                    ctx.resume_updates("First interruption".into()).await;
+                    olo_net::pretend_change(false, None);
+                    let updates = ctx.clone();
+                    tokio::spawn(async move { updates.resume_updates("Second interruption".into()).await });
+                    ctx.handle(sign_out.await.unwrap()).await.unwrap();
+                });
+                let _ = done.send(());
+            });
+            let next = || events.recv_timeout(Duration::from_secs(5)).expect("the backend stopped reporting status");
+            assert!(matches!(next(), Event::Status(Status::Offline(_))));
+            olo_net::pretend_change(true, None);
+            assert!(matches!(next(), Event::Status(Status::Online)));
+            assert!(matches!(next(), Event::Status(Status::Offline(_))));
+            assert!(stop.send(Cmd::SignOut).is_ok());
+            assert!(matches!(next(), Event::Status(Status::SignedOut)));
+            let finished = closed.recv_timeout(Duration::from_secs(3));
+            if finished.is_err() {
+                olo_net::pretend_change(true, None);
+            }
+            finished.expect("sign-out left the backend waiting for a network");
+            worker.join().unwrap();
+        });
+    }
+
+    #[test]
+    fn signing_out_revokes_the_local_login_even_when_the_server_never_answers() {
+        account::in_private_account(|root| {
+            tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap().block_on(async {
+                let store = Store::fresh();
+                store.set_me(Me { id: 7, ..Default::default() });
+                store.save(true).unwrap();
+                // Hold the request receiver open. Never run its connection worker.
+                let pool = SenderPool::with_configuration(store.clone(), 12345, params());
+                let (tx, mut events) = tokio::sync::mpsc::unbounded_channel();
+                let ctx = Ctx::new(Client::new(pool.handle), Arc::new(move |e| tx.send(e).unwrap()), store.clone()).await;
+                let stop = tokio::spawn(async move { ctx.handle(Cmd::SignOut).await });
+                let status = tokio::time::timeout(Duration::from_secs(3), events.recv()).await.expect("sign-out waited for the server before revoking the local login");
+                assert!(matches!(status, Some(Event::Status(Status::SignedOut))));
+                assert!(Store::load().unwrap().is_none() && !root.join("cache").exists());
+                let next = Store::fresh();
+                next.set_me(Me { id: 8, ..Default::default() });
+                next.save(true).unwrap();
+                store.set_me(Me { id: 7, name: "Late update".into(), ..Default::default() });
+                assert!(store.save(false).is_err());
+                tokio::time::timeout(Duration::from_secs(12), stop).await.expect("the sign-out worker remained stuck on the server").unwrap().unwrap();
+                assert_eq!(account::signed_in().unwrap().unwrap().id, 8);
+                drop(pool.runner);
+            });
+        });
+    }
+
+    pub(super) struct PageRead {
+        pub(super) before: Option<MsgId>,
+        pub(super) answer: tokio::sync::oneshot::Sender<ReceivedPage>,
+    }
+
+    fn page(text: &str, id: MsgId) -> ReceivedPage {
+        ReceivedPage { msgs: vec![Message { chat: 10, id, text: text.into(), ..Default::default() }], media: vec![None], more: false }
+    }
+
+    #[test]
+    fn offline_jumps_keep_only_the_latest_destination_and_its_live_edits() {
+        offline(|mut ctx, events| async move {
+            let (reader, mut reads) = tokio::sync::mpsc::unbounded_channel();
+            ctx.history_reader = Some(reader);
+            let ctx = Arc::new(ctx);
+            tokio::time::timeout(Duration::from_secs(5), async {
+                ctx.dispatch(Cmd::Around { chat: 10, id: 10 });
+                let first = reads.recv().await.unwrap();
+                ctx.dispatch(Cmd::Around { chat: 10, id: 20 });
+                ctx.dispatch(Cmd::Around { chat: 10, id: 30 });
+                let _ = first.answer.send(page("obsolete", 10));
+                let last = reads.recv().await.unwrap();
+                assert_eq!(last.before, Some(31), "requested a superseded jump");
+                let live = Message { chat: 10, id: 30, text: "edited while waiting".into(), ..Default::default() };
+                ctx.publish_message(&ctx.refreshes.begin((10, 30)), live.clone(), None, Publication::Edit).await;
+                assert!(matches!(events.try_recv(), Ok(Event::Edited(_))), "the old jump moved the chat");
+                assert!(last.answer.send(page("stale", 30)).is_ok());
+                let received = blocking(move || events.recv_timeout(Duration::from_secs(2))).await.unwrap();
+                let Event::Around { id, msgs, .. } = received else { panic!("the destination is missing") };
+                assert_eq!(id, 30);
+                assert_eq!(msgs, [live]);
+                assert!(reads.try_recv().is_err());
+            })
+            .await
+            .expect("waiting for the last jump");
+        });
+    }
+
+    #[test]
+    fn offline_jumps_retire_a_silent_read_before_requesting_another() {
+        offline(|mut ctx, events| async move {
+            let (reader, mut reads) = tokio::sync::mpsc::unbounded_channel();
+            ctx.history_reader = Some(reader);
+            let ctx = Arc::new(ctx);
+            tokio::time::timeout(Duration::from_secs(15), async {
+                ctx.dispatch(Cmd::Around { chat: 10, id: 10 });
+                let silent = reads.recv().await.unwrap();
+                ctx.dispatch(Cmd::Around { chat: 10, id: 20 });
+                let next = reads.recv().await.unwrap();
+                assert!(silent.answer.is_closed(), "the first unanswered request still owns its page");
+                assert!(next.answer.send(page("wanted", 20)).is_ok());
+                let received = blocking(move || events.recv_timeout(Duration::from_secs(2))).await.unwrap();
+                assert!(matches!(received, Event::Around { id: 20, .. }));
+            })
+            .await
+            .expect("a silent read stopped later jumps");
+        });
+    }
+
+    #[test]
+    fn offline_jumps_discard_an_overrun_page_without_losing_newer_messages() {
+        offline(|ctx, events| async move {
+            let pending = ctx.refreshes.page(10, None);
+            Ctx::cache_messages(10, &[]);
+            // More than a whole page arrived while Telegram was preparing an older answer.
+            for id in 1..=41 {
+                let live = Message { chat: 10, id, text: format!("live {id}"), ..Default::default() };
+                ctx.publish_message(&ctx.refreshes.begin((10, id)), live, None, Publication::New).await;
+            }
+            ctx.publish_page(&pending, None, None, page("old page", 42)).await;
+            let rows = Ctx::cached_messages(10).unwrap();
+            assert_eq!(rows.first().unwrap().id, 2);
+            assert_eq!(rows.last().unwrap().text, "live 41");
+            assert!(matches!(events.try_iter().last(), Some(Event::HistoryEnded { chat: 10, .. })));
+        });
+    }
+
+    #[test]
+    fn offline_a_missing_readback_does_not_reject_an_accepted_write() {
+        offline(|ctx, events| async move {
+            // Telegram accepted the reaction, but the chat can't be looked up again.
+            ctx.after_write(10, 42).await.expect("a failed read reported the write as rejected");
+            assert!(!events.try_iter().any(|e| matches!(e, Event::Error(_))));
+        });
+    }
+
+    fn service(min: bool, chosen: bool, count: i32) -> tl::enums::Message {
+        tl::enums::Message::Service(tl::types::MessageService {
+            out: false,
+            mentioned: false,
+            media_unread: false,
+            reactions_are_possible: true,
+            silent: false,
+            post: false,
+            legacy: false,
+            id: 42,
+            from_id: None,
+            peer_id: tl::enums::Peer::User(tl::types::PeerUser { user_id: 10 }),
+            saved_peer_id: None,
+            reply_to: None,
+            date: 99,
+            action: tl::enums::MessageAction::PinMessage,
+            ttl_period: None,
+            reactions: Some(tl::enums::MessageReactions::Reactions(tl::types::MessageReactions {
+                min,
+                can_see_list: false,
+                reactions_as_tags: false,
+                recent_reactions: None,
+                top_reactors: None,
+                results: vec![tl::enums::ReactionCount::Count(tl::types::ReactionCount {
+                    chosen_order: chosen.then_some(0),
+                    reaction: tl::enums::Reaction::Emoji(tl::types::ReactionEmoji { emoticon: "👍".into() }),
+                    count,
+                })],
+            })),
+        })
+    }
+
+    #[test]
+    fn offline_a_delayed_new_after_a_delete_cannot_make_a_chat_unread() {
+        offline(|ctx, events| async move {
+            ctx.update(delete_42()).await;
+            ctx.update(tl::enums::Update::NewMessage(tl::types::UpdateNewMessage { message: service(false, false, 2), pts: 1, pts_count: 1 })).await;
+            assert!(!events.try_iter().any(|e| matches!(e, Event::New(_) | Event::Chat(_))));
+            assert!(ctx.known_chat(10).is_none());
+        });
+    }
+
+    #[test]
+    fn offline_partial_reactions_keep_our_choice_until_a_full_answer() {
+        offline(|ctx, events| async move {
+            for (min, chosen, count, expect) in [(false, true, 2, true), (true, false, 3, true), (true, false, 4, true), (false, false, 3, false)] {
+                let answer = tl::enums::messages::Messages::Messages(tl::types::messages::Messages { messages: vec![service(min, chosen, count)], topics: vec![], chats: vec![], users: vec![] });
+                let ticket = ctx.refreshes.begin((10, 42));
+                let (msgs, media, _) = ctx.messages_of_parts(answer).await;
+                ctx.publish_refreshed(&ticket, msgs, media).await;
+                let Event::Edited(m) = events.try_recv().unwrap() else { panic!("the edited message is missing") };
+                assert_eq!((m.reactions[0].count, m.reactions[0].mine), (count as u32, expect));
+            }
+        });
+    }
+
+    #[test]
+    fn offline_partial_reactions_keep_our_choice_across_a_restart() {
+        offline(|ctx, events| async move {
+            let (mut previous, _, _) = ctx.convert_parts(&service(true, false, 3)).unwrap();
+            previous.reactions[0].mine = true;
+            Ctx::cache_messages(10, &[previous]);
+            assert!(ctx.read_page(10, None, None, None).await.is_err());
+            assert!(matches!(events.try_recv(), Ok(Event::CachedMessages { msgs, .. }) if msgs[0].reactions[0].mine));
+            assert!(matches!(events.try_recv(), Ok(Event::HistoryEnded { .. })));
+
+            let (m, media, _) = ctx.convert_parts(&service(true, false, 4)).unwrap();
+            let ticket = ctx.refreshes.begin((10, 42));
+            ctx.publish_refreshed(&ticket, vec![m], vec![media]).await;
+            let Event::Edited(current) = events.try_recv().unwrap() else { panic!("the updated reaction count is missing") };
+            assert_eq!((current.reactions[0].count, current.reactions[0].mine), (4, true));
+            assert_eq!(Ctx::cached_messages(10).unwrap(), [current]);
+        });
+    }
+
+    #[test]
+    fn offline_an_older_page_keeps_its_download_but_a_new_id_needs_matching_bytes() {
+        offline(|ctx, _events| async move {
+            use sha2::{Digest, Sha256};
+            use tl::enums::FileHash;
+
+            let chat = 10;
+            let msg = Message { chat, id: 42, media: Some(Media::Photo { w: 20, h: 20, thumb: None }), ..Default::default() };
+            let mut old = serde_json::to_value([msg]).unwrap();
+            let fields = old[0].as_object_mut().unwrap();
+            fields.remove("attachment");
+            fields.remove("partial_reactions");
+            let pages = account::dir().join("chats");
+            std::fs::create_dir_all(&pages).unwrap();
+            std::fs::write(pages.join("10.json"), serde_json::to_vec(&old).unwrap()).unwrap();
+            std::fs::create_dir_all(media_dir()).unwrap();
+            let legacy = media_dir().join("10-42-full.jpg");
+            std::fs::write(&legacy, b"abcdef").unwrap();
+            assert_eq!(ctx.fetch_now(&Pic::File(10, 42, None)).await.unwrap(), legacy);
+            assert!(ctx.fetch_now(&Pic::File(10, 42, Some(AttachmentId::Photo(9)))).await.is_err());
+
+            // Two ranges as returned by upload.getFileHashes. Equal lengths
+            // alone cannot establish which photo is in the old cache.
+            for (tail, matches) in [(b"def", true), (b"deX", false)] {
+                let input = std::fs::File::open(&legacy).unwrap();
+                let output = media_dir().join("pending");
+                let mut temp = tokio::fs::File::create(&output).await.unwrap();
+                let valid = copy_verified(input, 6, &mut temp, |offset| {
+                    let bytes = if offset == 0 { b"abc" } else { tail };
+                    let hash = Sha256::digest(bytes).to_vec();
+                    std::future::ready(Some(vec![FileHash::Hash(tl::types::FileHash { offset, limit: 3, hash })]))
+                })
+                .await;
+                assert_eq!(valid, matches);
+                if valid {
+                    tokio::io::AsyncWriteExt::flush(&mut temp).await.unwrap();
+                    assert_eq!(std::fs::read(&output).unwrap(), b"abcdef");
+                }
+            }
+            assert_eq!(std::fs::read(legacy).unwrap(), b"abcdef");
+        });
+    }
+
+    #[test]
+    fn offline_a_replacement_photo_cannot_open_the_previous_file() {
+        offline(|ctx, _events| async move {
+            let install = |id| {
+                let photo = tl::types::Photo {
+                    has_stickers: false,
+                    id,
+                    access_hash: 0,
+                    file_reference: vec![],
+                    date: 1,
+                    sizes: vec![tl::enums::PhotoSize::Size(tl::types::PhotoSize { r#type: "m".into(), w: 20, h: 20, size: 3 })],
+                    video_sizes: None,
+                    dc_id: 1,
+                };
+                let media =
+                    tl::enums::MessageMedia::Photo(tl::types::MessageMediaPhoto { spoiler: false, live_photo: false, photo: Some(tl::enums::Photo::Photo(photo)), ttl_seconds: None, video: None });
+                ctx.media.lock().unwrap().insert((10, 42), media);
+                Pic::File(10, 42, Some(AttachmentId::Photo(id)))
+            };
+            let previous = install(100);
+            let path = ctx.locate(&previous).unwrap().0;
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, b"old").unwrap();
+            assert_eq!(ctx.fetch_now(&install(100)).await.unwrap(), path);
+            let replacement = install(200);
+            assert!(!ctx.locate(&replacement).unwrap().0.exists(), "a different photo inherited the download");
+            assert!(ctx.locate(&previous).is_none(), "the old request switched to the replacement");
+            assert_eq!(std::fs::read(path).unwrap(), b"old");
+        });
+    }
+
+    #[test]
+    fn offline_peerless_deletion_evicts_only_matching_saved_messages() {
+        offline(|ctx, events| async move {
+            let channel = -1_001_234_567_890;
+            for chat in [10, channel] {
+                Ctx::cache_messages(chat, &[Message { chat, id: 42, ..Default::default() }, Message { chat, id: 43, ..Default::default() }]);
+            }
+            ctx.update(delete_42()).await;
+            assert!(matches!(events.try_recv(), Ok(Event::Deleted { chat: None, .. })));
+            let ids = |chat| Ctx::cached_messages(chat).unwrap().iter().map(|m| m.id).collect::<Vec<_>>();
+            assert_eq!(ids(channel), [42, 43]);
+            assert_eq!(ids(10), [43]);
+        });
+    }
+
+    #[test]
+    fn offline_an_edit_queued_before_deletion_cannot_recreate_its_preview() {
+        offline(|ctx, events| async move {
+            ctx.put_chat(Chat { id: 10, ..Default::default() });
+            ctx.update(delete_42()).await;
+            let ticket = ctx.refreshes.begin((10, 42));
+            ctx.publish_refreshed(&ticket, vec![Message { chat: 10, id: 42, text: "removed".into(), ..Default::default() }], vec![None]).await;
+            assert!(ctx.known_chat(10).unwrap().last.is_none());
+            assert!(!events.try_iter().any(|event| matches!(event, Event::Edited(_))));
+        });
+    }
+
+    #[test]
+    fn offline_an_edit_survives_reopening_the_saved_page() {
+        offline(|ctx, events| async move {
+            let mut m = Message { chat: 10, id: 42, text: "original".into(), ..Default::default() };
+            Ctx::cache_messages(10, &[m.clone()]);
+            m.text = "edited".into();
+            let ticket = ctx.refreshes.begin((10, 42));
+            ctx.publish_refreshed(&ticket, vec![m.clone()], vec![None]).await;
+            assert!(matches!(events.try_recv(), Ok(Event::Edited(_))));
+            assert_eq!(Ctx::cached_messages(10).unwrap(), [m]);
+        });
+    }
+
+    #[test]
+    fn offline_a_late_page_publishes_and_saves_the_same_live_messages() {
+        offline(|ctx, events| async move {
+            let msg = |id, text: &str| Message { chat: 10, id, text: text.into(), ..Default::default() };
+            let page = ctx.refreshes.page(10, None);
+            let original = ReceivedPage { msgs: vec![msg(42, "deleted"), msg(43, "old")], media: vec![None, None], more: false };
+            ctx.update(delete_42()).await;
+            ctx.publish_message(&ctx.refreshes.begin((10, 43)), msg(43, "edited"), None, Publication::Edit).await;
+            ctx.publish_message(&ctx.refreshes.begin((10, 44)), msg(44, "new"), None, Publication::New).await;
+            ctx.publish_page(&page, None, None, original).await;
+            let shown = events.try_iter().find_map(|e| if let Event::Messages { msgs, .. } = e { Some(msgs) } else { None }).unwrap();
+            assert_eq!(shown, [msg(43, "edited"), msg(44, "new")]);
+            assert_eq!(Ctx::cached_messages(10).unwrap(), shown);
+        });
+    }
+
     /// Moving a chat: Telegram's answer names the folder it's in now, for
     /// that chat only; an answer without it says nothing (and the chat is
     /// asked about again).
@@ -2905,7 +3795,7 @@ mod replay_tests {
     }
 
     #[test]
-    fn refresh_tracker_orders_handles_failures_deletes_and_recent_mutations() {
+    fn refresh_tracker_orders_handles_failures_deletes_and_local_mutations() {
         let tracker = RefreshTracker::default();
         let emitted: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
 
@@ -2914,9 +3804,9 @@ mod replay_tests {
         let update_ticket = tracker.begin((10, 42));
         let cmd_ticket = tracker.begin((10, 42));
         assert!(cmd_ticket.had_concurrent());
-        assert!(cmd_ticket.run_if_current(|| emitted.lock().unwrap().push("cmd")));
+        assert!(cmd_ticket.run_if_current(|_| emitted.lock().unwrap().push("cmd")));
         drop(cmd_ticket);
-        assert!(!update_ticket.run_if_current(|| emitted.lock().unwrap().push("stale_update")));
+        assert!(!update_ticket.run_if_current(|_| emitted.lock().unwrap().push("stale_update")));
         drop(update_ticket);
         assert_eq!(*emitted.lock().unwrap(), vec!["cmd"]);
         assert!(tracker.state.lock().unwrap().active.is_empty(), "tracker must drop entry once in-flight refreshes finish");
@@ -2927,7 +3817,7 @@ mod replay_tests {
         let good_edit = tracker.begin((10, 42));
         let failed_newer = tracker.begin((10, 42));
         drop(failed_newer);
-        assert!(good_edit.run_if_current(|| emitted.lock().unwrap().push("good_edit")));
+        assert!(good_edit.run_if_current(|_| emitted.lock().unwrap().push("good_edit")));
         drop(good_edit);
         assert_eq!(*emitted.lock().unwrap(), vec!["good_edit"]);
         assert!(tracker.state.lock().unwrap().active.is_empty());
@@ -2937,8 +3827,8 @@ mod replay_tests {
         emitted.lock().unwrap().clear();
         let older_cmd = tracker.begin((10, 42));
         let newer_update = tracker.begin((10, 42));
-        assert!(older_cmd.run_if_current(|| emitted.lock().unwrap().push("cmd_first")));
-        assert!(newer_update.run_if_current(|| emitted.lock().unwrap().push("update_second")));
+        assert!(older_cmd.run_if_current(|_| emitted.lock().unwrap().push("cmd_first")));
+        assert!(newer_update.run_if_current(|_| emitted.lock().unwrap().push("update_second")));
         drop(older_cmd);
         drop(newer_update);
         assert_eq!(*emitted.lock().unwrap(), vec!["cmd_first", "update_second"]);
@@ -2950,25 +3840,25 @@ mod replay_tests {
         let dm_refresh = tracker.begin((10, 42));
         let chan_refresh = tracker.begin((-1_001_234_567_890, 42));
         tracker.invalidate_deleted(None, &[42], || emitted.lock().unwrap().push("deleted_non_channel"));
-        assert!(!dm_refresh.run_if_current(|| emitted.lock().unwrap().push("resurrected_dm")));
-        assert!(chan_refresh.run_if_current(|| emitted.lock().unwrap().push("chan_survives")));
+        assert!(!dm_refresh.run_if_current(|_| emitted.lock().unwrap().push("resurrected_dm")));
+        assert!(chan_refresh.run_if_current(|_| emitted.lock().unwrap().push("chan_survives")));
         drop(dm_refresh);
         drop(chan_refresh);
         assert_eq!(*emitted.lock().unwrap(), vec!["deleted_non_channel", "chan_survives"]);
         assert!(tracker.state.lock().unwrap().active.is_empty());
 
-        // Scenario 5: recent local mutation AND deletion both mark the key so a
+        // Scenario 5: a local mutation AND deletion both mark the key so a
         // queued pre-mutation/pre-delete UpdateEditMessage verifies server state
         // before publishing (never resurrecting a deleted message), while
         // peerless deletes mark only the non-channel namespace.
-        assert!(!tracker.was_recently_mutated((10, 99)));
+        assert!(!tracker.needs_read((10, 99)));
         tracker.mark_mutated((10, 99));
-        assert!(tracker.was_recently_mutated((10, 99)));
+        assert!(tracker.needs_read((10, 99)));
         tracker.invalidate_deleted(Some(10), &[100], || {});
-        assert!(tracker.was_recently_mutated((10, 100)), "local delete must force queued edits to verify server existence");
+        assert!(tracker.needs_read((10, 100)), "local delete must force queued edits to verify server existence");
         tracker.invalidate_deleted(None, &[101], || {});
-        assert!(tracker.was_recently_mutated((10, 101)), "peerless delete must mark non-channel IDs");
-        assert!(!tracker.was_recently_mutated((-1_001_234_567_890, 101)), "peerless delete must not mark channel peers");
+        assert!(tracker.needs_read((10, 101)), "peerless delete must mark non-channel IDs");
+        assert!(!tracker.needs_read((-1_001_234_567_890, 101)), "peerless delete must not mark channel peers");
     }
 
     #[test]

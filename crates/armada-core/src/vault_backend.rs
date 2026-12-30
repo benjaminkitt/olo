@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock, mpsc};
 use std::time::Duration;
 
-use olo_armada_proto::{EventKind, ServerPush, VaultStorage, now_ms};
+use olo_armada_proto::{EventKind, VaultStorage, now_ms};
 
 use crate::engine::ArmadaEngine;
 use crate::vault::VaultCrypto;
@@ -17,7 +17,7 @@ pub(crate) type Refusal = (String, String);
 pub(crate) enum Backend {
     Legacy(VaultCrypto),
     Moving(Installation),
-    Service(Installation),
+    Service(Arc<Installation>),
     Unavailable,
 }
 
@@ -27,6 +27,8 @@ pub(crate) mod questions;
 pub(crate) struct Vault {
     pub(crate) questions: questions::Questions,
     pub(crate) backend: RwLock<Backend>,
+    /// The latest list in progress for each project's subscribers.
+    pub(crate) publishing: std::sync::Mutex<std::collections::HashMap<String, Arc<()>>>,
     wake: mpsc::SyncSender<()>,
     pub(crate) service_update: AtomicBool,
     /// Attachments on their way in, until the import that names them.
@@ -55,17 +57,35 @@ impl Vault {
             let _ = wake.try_send(());
         }
         Ok((
-            Self { questions: Default::default(), backend: RwLock::new(backend), wake, service_update: AtomicBool::new(false), uploads: Default::default(), listed_by_name: Default::default() },
+            Self {
+                questions: Default::default(),
+                backend: RwLock::new(backend),
+                publishing: Default::default(),
+                wake,
+                service_update: AtomicBool::new(false),
+                uploads: Default::default(),
+                listed_by_name: Default::default(),
+            },
             receiver,
         ))
+    }
+
+    fn switch(&self, backend: &mut Backend, next: Backend) {
+        let mut publishing = self.publishing.lock().unwrap();
+        *backend = next;
+        publishing.clear();
+    }
+
+    pub(crate) fn current(&self, service: &Arc<Installation>) -> bool {
+        matches!(&*self.backend.read().unwrap(), Backend::Service(now) if Arc::ptr_eq(now, service))
     }
 
     pub(crate) fn activate(&self, state: &Path) -> Result<(), Refusal> {
         let mut backend = self.backend.write().unwrap();
         if !matches!(*backend, Backend::Moving(_)) {
-            let installation = installation_for(state).map_err(|_| unavailable())?
-                .ok_or_else(|| ("vault_setup_required".into(), "Set Up has not installed the Vault service for this daemon.".into()))?;
-            *backend = Backend::Moving(installation);
+            let installation =
+                installation_for(state).map_err(|_| unavailable())?.ok_or_else(|| ("vault_setup_required".into(), "Set Up has not installed the Vault service for this daemon.".into()))?;
+            self.switch(&mut backend, Backend::Moving(installation));
             self.questions.cancel(None, None);
         }
         self.wake();
@@ -111,6 +131,9 @@ impl Backend {
                     Call::PublicKey { .. } | Call::SigningGrant { .. } | Call::RequestSignature { .. } => "Release signing requires the Vault service. A legacy Vault offers release keys to SSH.",
                     Call::Reserve { .. } => "Set up the Vault service before importing a release key. A legacy Vault cannot keep it out of SSH.",
                     Call::AllowSsh { .. } => "Only the Vault service keeps release key fingerprints for SSH. This host still uses the legacy Vault.",
+                    Call::Edit { options, .. } if options.tags.is_some() || options.key_use.is_some() || options.ask_before_signing.is_some() => {
+                        "Set up the Vault service to change tags, Key Use or Ask Before Signing."
+                    }
                     _ => "Set up the Vault service to share individual items.",
                 };
                 Err(("vault_setup_required".into(), why.into()))
@@ -129,7 +152,7 @@ fn installation_for(state: &Path) -> std::io::Result<Option<Installation>> {
     Ok(Installation::active()?.filter(|installed| installed.daemon_uid == uid && installed.state_dir == state))
 }
 
-fn call(installation: &Installation, request: Call) -> Result<Reply, Refusal> {
+pub(crate) fn call(installation: &Installation, request: Call) -> Result<Reply, Refusal> {
     match installation.connect().and_then(|stream| vault_wire::ask(stream, request)) {
         Ok(Reply::Refused { code, message }) => Err((code, message)),
         Ok(reply) => Ok(reply),
@@ -193,7 +216,7 @@ pub(crate) fn worker(engine: &Arc<ArmadaEngine>, receiver: mpsc::Receiver<()>) -
                     _ => Err(crate::vault_store::VaultError::Invalid("The Vault service is unavailable.")),
                 };
                 if let Err(why) = result {
-                    *engine.vault.backend.write().unwrap() = Backend::Unavailable;
+                    engine.vault.switch(&mut engine.vault.backend.write().unwrap(), Backend::Unavailable);
                     if retry.is_none() {
                         tracing::warn!("Armada could not move the Vault: {why}");
                         engine.broadcast_vaults();
@@ -201,11 +224,22 @@ pub(crate) fn worker(engine: &Arc<ArmadaEngine>, receiver: mpsc::Receiver<()>) -
                     retry = Some((retry.unwrap_or(Duration::from_millis(500)) * 2).min(Duration::from_secs(60)));
                     continue;
                 }
-                *engine.vault.backend.write().unwrap() = Backend::Service(installation);
+                engine.vault.switch(&mut engine.vault.backend.write().unwrap(), Backend::Service(Arc::new(installation)));
                 engine.broadcast_vaults();
             }
             retry = None;
-            let expired = engine.vault.backend.read().unwrap().call(Call::Expire);
+            let service = match &*engine.vault.backend.read().unwrap() {
+                Backend::Service(service) => service.clone(),
+                _ => {
+                    next = None;
+                    continue;
+                }
+            };
+            let expired = call(&service, Call::Expire);
+            if !engine.vault.current(&service) {
+                next = None;
+                continue;
+            }
             match expired {
                 Ok(Reply::Expired { items, next: end }) => {
                     let mut trees = std::collections::BTreeSet::new();
@@ -219,16 +253,14 @@ pub(crate) fn worker(engine: &Arc<ArmadaEngine>, receiver: mpsc::Receiver<()>) -
                         trees.insert(item.tree_id);
                     }
                     for tree in trees {
-                        if let Ok(snapshot) = engine.build_vault_snapshot(&tree, false) {
-                            engine.broadcast(ServerPush::VaultUpdated(snapshot));
-                        }
+                        engine.broadcast_vault(&tree);
                     }
                     next = end;
                 }
                 _ => {
                     let mut backend = engine.vault.backend.write().unwrap();
-                    if matches!(*backend, Backend::Service(_)) {
-                        *backend = Backend::Unavailable;
+                    if matches!(&*backend, Backend::Service(now) if Arc::ptr_eq(now, &service)) {
+                        engine.vault.switch(&mut backend, Backend::Unavailable);
                         engine.vault.questions.cancel(None, None);
                         drop(backend);
                         engine.broadcast_vaults();

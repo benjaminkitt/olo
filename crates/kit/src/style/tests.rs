@@ -156,6 +156,22 @@ fn a_selection_without_the_keyboard_stands_out_less_but_is_seen() {
     }
 }
 
+#[test]
+fn a_custom_dark_look_keeps_dark_text_readable_on_a_pale_selection() {
+    use olo_theme::{ThemeMode, contrast, looks};
+
+    let mut custom = looks::Custom::default();
+    for (role, color) in [("ink", "#102030"), ("panel", "#efefef"), ("document", "#ffffff"), ("highlight", "#b6d2f0")] {
+        custom.dark.insert(role.into(), color.into());
+    }
+    let p = looks::customized("classic", &custom, ThemeMode::Dark);
+    let ink = selection_text(&p, p.list_item_text, true);
+    for ground in [p.list_selected_background, selection_ground(&p, p.list_background, true), selection_ground(&p, p.panel_background, true)] {
+        let ratio = contrast(ink, ground);
+        assert!(ratio >= 4.5, "{ink:?} on {ground:?} reads at {ratio:.2} to 1");
+    }
+}
+
 /// A card's quiet words (a caption under a figure, a label beside its
 /// value) read at 4.5 to 1 on the card, on the card under the pointer
 /// and in the gutter, and are quieter than its text, in every look,
@@ -190,6 +206,25 @@ fn reads(ink: Hsla, ground: olo_theme::Rgba) -> (olo_theme::Rgba, f32) {
     let [r, g, b, a] = [ink.r, ink.g, ink.b, ink.a].map(|v| (v * 255.0).round() as u8);
     let shown = olo_theme::mix(ground, [r, g, b, 255], f32::from(a) / 255.0);
     (shown, olo_theme::contrast(shown, ground))
+}
+
+/// In light AmigaOS a password error read at 2.94 to 1 on the panel
+/// and the Failed status in Rex's menu at 4.08 to 1.
+#[test]
+fn error_text_reads_on_password_prompts_menus_and_save_all_lists() {
+    use olo_theme::{ThemeMode, contrast};
+    for theme in olo_theme::looks::THEMES {
+        for mode in [ThemeMode::Light, ThemeMode::Dark] {
+            let p = olo_theme::looks::palette(theme.id, mode);
+            for (place, ground) in [("prompt", p.panel_background), ("menu", crate::menu::menu_ground(&p)), ("list", p.list_background)] {
+                let (ink, ratio) = reads(failure_ink(&p, ground), ground);
+                assert!(ratio >= 4.5, "{} {mode:?} {place} error text reads at {ratio:.2} to 1", theme.id);
+                if contrast(p.failure, ground) >= 4.5 {
+                    assert_eq!(ink, p.failure, "{} {mode:?} {place}", theme.id);
+                }
+            }
+        }
+    }
 }
 
 /// A day heading's words ("Today") read at 4.5 to 1 on their pill in a
@@ -496,6 +531,57 @@ fn cut_short_at_a_word() {
     assert_eq!(cut_short("— x", "—".len()), "—…");
 }
 
+#[test]
+#[cfg(feature = "lint")]
+fn the_counts_and_segmented_labels_keep_their_column_at_fractional_scales() {
+    use crate::{Cx, Element, ParentElement as _, Styled as _, View, WindowOptions, div, lint, metrics as m, open_window, review, widgets::StringView};
+    const LABELS: [&str; 15] = [
+        "Beside a name", "In a segment", "In a menu field", "On an icon", "Beside buttons", "Beside small ones",
+        "Marks and a count", "The other chosen", "In a 224-point sidebar", "In a 204-point one", "Names only", "Three", "Three, the middle", "Four", "Not enabled",
+    ];
+    struct Labels;
+    impl View for Labels {
+        type Message = ();
+        fn body(&mut self, _: &mut Cx<Self>) -> Element {
+            div().size_full().p(px(m::WINDOW_INSET)).flex().flex_col().children(LABELS.map(|name| div().w(px(120.)).child(StringView::new(name).dim(true))))
+        }
+    }
+    let _lint = lint::Lint::new();
+    let window = open_window(WindowOptions::new("Labels", 300., 420.), |_| Labels);
+    let mut shifted = Vec::new();
+    for scale in [1., 1.25, 1.5, 1.75, 2.] {
+        lint::drawn(&window, move |cx| cx.set_headless_scale(scale));
+        lint::until_drawn(&window, "the scaled labels", move |_, cx| cx.scale_factor() == scale);
+        let lines = lint::drawn(&window, review::drawn_text);
+        assert_eq!(lines.len(), LABELS.len(), "a clipped label at {scale}×");
+        for line in lines {
+            if (line.left * scale).round() != (m::WINDOW_INSET * scale).round() {
+                shifted.push((scale, line.label, line.left));
+            }
+        }
+    }
+    window.close();
+    assert!(shifted.is_empty(), "labels off the left edge of their column {shifted:?}");
+}
+
+#[test]
+fn mixed_language_sentences_keep_the_words_that_fit_before_the_ellipsis() {
+    let ts = crate::thread_text_system();
+    let font = ui_font(FontWeight::NORMAL);
+    let width = |line: &str| text_width(line.to_owned(), PLAIN_SIZE, font.clone());
+    let check = |message: &str, through: &str, expected: &str| {
+        let room = width(&format!("{through}…")) + px(0.25);
+        let shown = fit_words_with(&ts, message.to_owned().into(), PLAIN_SIZE, &font, room);
+        assert_eq!(shown.as_ref(), expected, "{message}");
+        assert!(width(&shown) <= room);
+    };
+    check("Token Managerがアップロードしたファイルは開けません。", "Token Managerがアップロードした", "Token Managerがアップロードした…");
+    check("Token Manager上传的文件已损坏，请重新下载。", "Token Manager上传的文件已损坏，", "Token Manager上传的文件已损坏…");
+    check("Token Managerは「請求書」をアップロードできません。", "Token Managerは「", "Token Managerは…");
+    check("Token Managerの残りは12\u{202f}345\u{a0}MBです。", "Token Managerの残りは12\u{202f}3", "Token Managerの残りは…");
+    check("Der Upload von „Rechnung“ ist fehlgeschlagen.", "Der Upload von „Rechnung“ ist fehlge", "Der Upload von „Rechnung“ ist…");
+}
+
 /// A sentence cut where there is no painter is whole where it fits,
 /// else ends with the last word that fits, and before a bracket the
 /// cut would leave open. Token Manager's footer cuts its notes with
@@ -509,4 +595,16 @@ fn a_sentence_is_cut_where_a_word_ends_without_a_painter() {
     assert_eq!(fit_words_with(&ts, said.clone(), SMALL_SIZE, &font, width(&said)), said);
     assert_eq!(fit_words_with(&ts, said.clone(), SMALL_SIZE, &font, width("Codex uses Token Manager no")).as_ref(), "Codex uses Token Manager…");
     assert_eq!(fit_words_with(&ts, said.clone(), SMALL_SIZE, &font, width("Codex uses Token Manager now (its serv")).as_ref(), "Codex uses Token Manager now…");
+
+    let note: SharedString = "The accent color of “Cédar Market Customers” is blue.".into();
+    for last in ["Céd", "Cédar Market Custo"] {
+        let expected = format!("The accent color of “{last}…”");
+        let shown = fit_words_with(&ts, note.clone(), SMALL_SIZE, &font, width(&expected));
+        assert_eq!(shown.as_ref(), expected);
+    }
+    assert_eq!(fit_words_with(&ts, note, SMALL_SIZE, &font, width("The accent color of “Cé…”")).as_ref(), "The accent color of…");
+    let name: SharedString = "“Ce\u{301}dar Market Customers” is blue.".into();
+    assert_eq!(fit_words_with(&ts, name.clone(), SMALL_SIZE, &font, width("“Cé…”")).as_ref(), "…");
+    let kept = "“Ce\u{301}d…”";
+    assert_eq!(fit_words_with(&ts, name, SMALL_SIZE, &font, width(kept)).as_ref(), kept);
 }

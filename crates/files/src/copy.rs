@@ -60,23 +60,73 @@ pub fn copy_data(src: &File, dst: &File, len: u64, progress: &Progress, cancel: 
 /// part way, nothing is left at `to`.
 pub fn copy_file(from: &Path, to: &Path, md: &std::fs::Metadata, progress: &Progress, cancel: &AtomicBool) -> io::Result<()> {
     let src = File::open(from)?;
-    let dst = std::fs::OpenOptions::new().write(true).create_new(true).open(to)?;
-    let r = copy_data(&src, &dst, md.len(), progress, cancel);
-    if r.is_err() {
-        drop(dst);
-        let _ = std::fs::remove_file(to);
-        return r;
-    }
-    dst.set_permissions(md.permissions())?;
-    let times = std::fs::FileTimes::new().set_modified(md.modified()?).set_accessed(md.accessed()?);
-    let _ = dst.set_times(times);
+    let parent = to.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    let name = to.file_name().ok_or(io::ErrorKind::InvalidInput)?;
+    crate::trash::save_new(parent, name, crate::trash::Collision::Refuse, |dst| {
+        copy_data(&src, dst, md.len(), progress, cancel)?;
+        dst.set_permissions(md.permissions())?;
+        let times = std::fs::FileTimes::new().set_modified(md.modified()?).set_accessed(md.accessed()?);
+        let _ = dst.set_times(times);
+        if cancel.load(Ordering::Acquire) { Err(cancelled()) } else { Ok(()) }
+    })?;
     Ok(())
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt as _;
+
+    /// A full pipe becomes writable on the first read. Hold the end
+    /// of the input until the other writer has taken the name.
+    pub(crate) fn during_copy<T: Send + 'static>(copy: impl FnOnce(&Path) -> io::Result<T> + Send + 'static, change: impl FnOnce()) -> (io::Result<T>, Vec<u8>) {
+        let (source, mut writer) = std::io::pipe().unwrap();
+        let fd = writer.as_raw_fd();
+        // SAFETY: the pipe descriptor is open. F_GETPIPE_SZ takes no argument.
+        let capacity = unsafe { libc::fcntl(fd, libc::F_GETPIPE_SZ) };
+        assert!(capacity > 0);
+        let mut body = vec![b'x'; capacity as usize];
+        writer.write_all(&body).unwrap();
+        let from = std::path::PathBuf::from(format!("/proc/self/fd/{}", source.as_raw_fd()));
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || drop(tx.send(copy(&from))));
+        let mut poll = libc::pollfd { fd, events: libc::POLLOUT, revents: 0 };
+        // SAFETY: poll points to one valid entry for the open writer.
+        assert_eq!(unsafe { libc::poll(&mut poll, 1, 10_000) }, 1, "waiting for the first read");
+        change();
+        // Wake a read that began before Stop, so the copy can check it.
+        writer.write_all(b"!").unwrap();
+        body.push(b'!');
+        drop(writer);
+        (rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap(), body)
+    }
+
+    #[test]
+    fn stopping_a_copy_keeps_the_file_that_took_its_place() {
+        use std::{fs, os::unix::fs::MetadataExt as _, sync::Arc};
+        let scratch = crate::test_dir::new("tracker-copy-stop-");
+        let dir = scratch.path();
+        let to = dir.join("Notes.txt");
+        let other = dir.join("other");
+        fs::write(&other, "Someone else's notes").unwrap();
+        let held = File::open(&other).unwrap();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let stop = cancel.clone();
+        let target = to.clone();
+        // Tracker has already measured the file when copying starts.
+        let md = held.metadata().unwrap();
+        let (result, _) = during_copy(
+            move |from| copy_file(from, &target, &md, &Progress::default(), &cancel),
+            || {
+                fs::rename(&other, &to).unwrap();
+                stop.store(true, Ordering::Release);
+            },
+        );
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::Interrupted);
+        assert_eq!(fs::metadata(&to).unwrap().ino(), held.metadata().unwrap().ino());
+        assert_eq!(fs::read_to_string(to).unwrap(), "Someone else's notes");
+        assert_eq!(fs::read_dir(dir).unwrap().count(), 1);
+    }
 
     /// A copy stopped leaves nothing at its name (no half a file that looks
     /// whole), and a copy let run has the bytes, mode and date of its source.

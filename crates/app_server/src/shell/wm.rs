@@ -268,7 +268,9 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             return;
         }
         let PointerFocusTarget::WlSurface(surface) = target else { return };
-        if !content {
+        // A grab that clears pointer focus would also release the
+        // client's pointer lock or confinement on the first press.
+        if !content || smithay::wayland::pointer_constraints::with_pointer_constraint(&surface, &pointer, |c| c.is_some_and(|c| c.is_active())) {
             return;
         }
         let mut root = surface.clone();
@@ -382,14 +384,39 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     /// right-click on the tab did).
     pub fn send_to_back(&mut self, window: &WindowElement) {
         self.space.lower_element(window);
+        if !self.has_keyboard(window) {
+            return;
+        }
         // Focus follows the new front-most window, as `focus_topmost`
         // chooses it: never picture in picture, nor a window of an act
         // not raised yet or a superseded one's not placed yet
         // (`passed_over`). With none, it stays.
-        let front = self.space.elements().rev().find(|w| *w != window && crate::shell::live(w) && !w.meta().pip.get() && !self.passed_over(w)).cloned();
+        let front = self.space.elements().rev().find(|w| *w != window && self.can_return_keyboard_to(w)).cloned();
         if let Some(front) = front {
             self.focus_window(&front);
         }
+    }
+
+    /// Raise a window and return the question that should take the
+    /// keyboard over it, whether chosen by a press or by a command.
+    pub(crate) fn raise_with_alert(&mut self, window: &WindowElement) -> Option<WindowElement> {
+        // Kept back no longer, it and the windows over it: given the
+        // keyboard, a folder brings its alert up with it.
+        window.meta().kept_back.set(false);
+        if let Some(surface) = window.wl_surface() {
+            for w in self.space.elements().filter(|w| w.0.toplevel().and_then(|t| t.parent()).as_ref() == Some(&*surface)) {
+                w.meta().kept_back.set(false);
+            }
+        }
+        // A question over the window still needs its answer, including
+        // when the window gets the keyboard back from a sibling alert.
+        let alert = self.alert_over(window).filter(live);
+        self.space.raise_element(window, alert.is_none());
+        self.finish_launch(window);
+        if let Some(alert) = &alert {
+            self.space.raise_element(alert, true);
+        }
+        alert
     }
 
     #[track_caller]
@@ -401,16 +428,8 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         // (Who brought it forward: a window over its group's front
         // mid-drag is found by this.)
         tracing::debug!(window = window.id(), app_id = window.app_id(), by = %std::panic::Location::caller(), "focused, to the front");
-        // Kept back no longer, it and the windows over it: given the
-        // keyboard, a folder brings its alert up with it.
-        window.meta().kept_back.set(false);
-        if let Some(surface) = window.wl_surface() {
-            for w in self.space.elements().filter(|w| w.0.toplevel().and_then(|t| t.parent()).as_ref() == Some(&*surface)) {
-                w.meta().kept_back.set(false);
-            }
-        }
-        self.space.raise_element(window, true);
-        self.finish_launch(window);
+        let alert = self.raise_with_alert(window);
+        let window = alert.as_ref().unwrap_or(window);
         // What's under the pointer may have changed.
         self.repoint_soon();
         // Alerts stay over auto-tiled tiles and Focus's window (no other

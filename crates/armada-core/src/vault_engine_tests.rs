@@ -17,6 +17,20 @@ mod vault_service_tests {
     }
 
     #[test]
+    fn a_vault_add_cannot_leave_an_item_for_a_future_project() {
+        let (eng, _dir) = two_projects();
+        let person = CallerContext::operator();
+        for service in [false, true] {
+            let _service = service.then(|| Service::start(&eng, false));
+            let mut item = login(None);
+            item.tree_id = "not-created".into();
+            let refused = ask(&eng, &person, item.request(true));
+            assert_eq!(refused.error_code.as_deref(), Some("not_found"));
+            assert!(eng.db.list_vault_items("not-created").unwrap().is_empty());
+        }
+    }
+
+    #[test]
     fn managed_integration_stops_using_a_field_when_its_share_ends() {
         use olo_armada_proto::integrations::{Auth, Binding, Mcp, Scope, Transport};
         let (eng, dir) = two_projects();
@@ -191,6 +205,24 @@ mod vault_service_tests {
     }
 
     #[test]
+    fn a_legacy_vault_explains_which_edits_need_the_service() {
+        use olo_armada_proto::{VaultKeyUse, VaultOptions};
+
+        let (eng, _dir) = two_projects();
+        let person = person("sam");
+        for (options, field) in [
+            (VaultOptions { key_use: Some(VaultKeyUse::Ssh), ..Default::default() }, "Key Use"),
+            (VaultOptions { tags: Some(vec![]), ..Default::default() }, "tags"),
+            (VaultOptions { ask_before_signing: Some(false), ..Default::default() }, "Ask Before Signing"),
+        ] {
+            let reply = ask(&eng, &person, Request::VaultEdit { tree_id: "website".into(), item_ids: vec!["key".into()], options });
+            assert_eq!(reply.error_code.as_deref(), Some("vault_setup_required"));
+            let why = reply.error.unwrap();
+            assert!(why.contains("Vault service") && why.contains(field), "{why}");
+        }
+    }
+
+    #[test]
     fn an_hour_still_shares_a_password_while_the_vault_service_needs_an_update() {
         use olo_armada_proto::{VaultOptions, VaultSharing};
 
@@ -212,6 +244,82 @@ mod vault_service_tests {
         assert!((start..=now_ms()).contains(&(end - 3_600_000)));
     }
 
+    #[test]
+    fn an_older_vault_list_cannot_hide_a_second_import() {
+        held_vault_list(false);
+    }
+
+    #[test]
+    fn a_new_vault_setup_can_finish_while_the_previous_service_owes_a_list() {
+        held_vault_list(true);
+    }
+
+    fn held_vault_list(setup: bool) {
+        let (eng, _dir) = two_projects();
+        let (held, list) = std::sync::mpsc::channel();
+        let _service = Service::with_held_list(&eng, false, Some(held));
+        let updates = eng.subscribe_push();
+        let first = eng.clone();
+        let (done, finished) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            let added = ask(&first, &CallerContext::operator(), Request::VaultImportPrivate(login(None))).ok;
+            let _ = done.send(added);
+        });
+        let (mut stream, reply) = list.recv_timeout(HANG_GUARD).expect("the first import listed one item");
+        if setup {
+            assert!(ask(&eng, &CallerContext::operator(), Request::VaultActivate).ok);
+            let deadline = std::time::Instant::now() + HANG_GUARD;
+            loop {
+                let left = deadline.saturating_duration_since(std::time::Instant::now());
+                if let ServerPush::VaultUpdated(snapshot) = updates.recv_timeout(left).expect("the new service to come up")
+                    && snapshot.tree_id == "website"
+                    && snapshot.storage == VaultStorage::Service
+                {
+                    assert_eq!(snapshot.items.len(), 1);
+                    break;
+                }
+            }
+        } else {
+            let second = VaultPrivateImport { title: "Another login".into(), ..login(None) };
+            assert!(ask(&eng, &CallerContext::operator(), Request::VaultImportPrivate(second)).ok);
+        }
+        stream.write_all(&reply).unwrap();
+        assert!(finished.recv_timeout(HANG_GUARD).expect("the first import finished"));
+        worker.join().unwrap();
+        let sizes: Vec<_> = updates
+            .try_iter()
+            .filter_map(|push| match push {
+                ServerPush::VaultUpdated(snapshot) if snapshot.tree_id == "website" => Some(snapshot.items.len()),
+                _ => None,
+            })
+            .collect();
+        if setup {
+            assert!(sizes.is_empty(), "the previous service sent a list after setup");
+        } else {
+            assert_eq!(sizes.last(), Some(&2), "the subscriber saw {sizes:?} items");
+        }
+    }
+
+    // Keep the first completed list at the service boundary. A second
+    // connection can import and list another item before this reply arrives.
+    struct Buffered(UnixStream, Vec<u8>);
+
+    impl std::io::Read for Buffered {
+        fn read(&mut self, bytes: &mut [u8]) -> std::io::Result<usize> {
+            std::io::Read::read(&mut self.0, bytes)
+        }
+    }
+
+    impl Write for Buffered {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.1.write(bytes)
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
     struct Service {
         socket: PathBuf,
         clock: Arc<AtomicI64>,
@@ -220,6 +328,10 @@ mod vault_service_tests {
 
     impl Service {
         fn start(eng: &Arc<ArmadaEngine>, miss_first: bool) -> Self {
+            Self::with_held_list(eng, miss_first, None)
+        }
+
+        fn with_held_list(eng: &Arc<ArmadaEngine>, miss_first: bool, mut hold: Option<std::sync::mpsc::Sender<(UnixStream, Vec<u8>)>>) -> Self {
             let socket = eng.state_dir.join("v.sock");
             let listener = UnixListener::bind(&socket).unwrap();
             let store = VaultStore::open(&eng.state_dir.join("service")).unwrap();
@@ -237,6 +349,16 @@ mod vault_service_tests {
                     }
                     if miss_first {
                         vault_wire::serve_one(&store, stream).unwrap();
+                    } else if hold.is_some() {
+                        let mut buffered = Buffered(stream, Vec::new());
+                        vault_wire::serve_with_move_limit(&store, &mut buffered, usize::MAX, || time.load(Ordering::Acquire)).unwrap();
+                        let Buffered(mut stream, bytes) = buffered;
+                        // The first four bytes carry the frame length.
+                        if matches!(serde_json::from_slice(&bytes[4..]), Ok(vault_wire::Reply::List(items)) if items.len() == 1 && items[0].tree_id == "website") {
+                            hold.take().unwrap().send((stream, bytes)).unwrap();
+                        } else {
+                            stream.write_all(&bytes).unwrap();
+                        }
                     } else {
                         vault_wire::serve_with_move_limit(&store, stream, usize::MAX, || time.load(Ordering::Acquire)).unwrap();
                     }

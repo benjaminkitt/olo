@@ -63,6 +63,15 @@ impl<T: Clone + PartialEq> History<T> {
         self.places[self.at] = place;
     }
 
+    /// Follow a rename in past and future visits. If adjacent visits now
+    /// lead to the same place, keep one and leave the cursor on its place.
+    pub fn remap(&mut self, change: impl FnMut(&mut T)) {
+        self.places.iter_mut().for_each(change);
+        let merged = self.places[..=self.at].windows(2).filter(|pair| pair[0] == pair[1]).count();
+        self.at -= merged;
+        self.places.dedup();
+    }
+
     pub fn can_back(&self) -> bool {
         self.at > 0
     }

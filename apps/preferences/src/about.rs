@@ -586,23 +586,19 @@ fn restart(pid: i32) -> Result<(), String> {
 }
 
 pub fn uptime_text(d: Duration) -> String {
+    use olo_kit::words::count;
     let s = d.as_secs();
     let (days, hours, mins, secs) = (s / 86400, s / 3600 % 24, s / 60 % 60, s % 60);
-    let unit = |n: u64, w: &str| format!("{n} {w}{}", if n == 1 { "" } else { "s" });
-    let mut parts = Vec::new();
     if days > 0 {
-        parts.push(unit(days, "day"));
+        let days = count(days, "1 day", "{n} days");
+        return if hours == 0 { days } else { olo_kit::tr!("{}, {}", days, count(hours, "1 hour", "{n} hours")) };
     }
+    let minutes = count(mins, "1 minute", "{n} minutes");
     if hours > 0 {
-        parts.push(unit(hours, "hour"));
+        olo_kit::tr!("{}, {}", count(hours, "1 hour", "{n} hours"), minutes)
+    } else {
+        olo_kit::tr!("{}, {}", minutes, count(secs, "1 second", "{n} seconds"))
     }
-    if days == 0 {
-        parts.push(unit(mins, "minute"));
-    }
-    if days == 0 && hours == 0 {
-        parts.push(unit(secs, "second"));
-    }
-    parts.join(", ")
 }
 
 /// How long until what the window says of time changes: its uptime
@@ -732,8 +728,8 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
     // A restart takes a moment; don't let clicks pile up meanwhile.
     let settling = st.restarted.is_some_and(|t| t.elapsed() < Duration::from_secs(5));
     let note = match (&st.error, pid, settling) {
-        (Some(e), _, _) => olo_kit::tr!("Couldn't reload: {}", e),
-        (None, None, _) if !st.demo => olo_kit::words::tr("Not running under olo-session.").to_owned(),
+        (Some(e), _, _) => olo_kit::tr!("Couldn’t reload: {}", e),
+        (None, None, _) if !st.demo => tr("Software updates and Reload Olo need an Olo session.").to_owned(),
         (None, Some(_), true) => olo_kit::words::tr("Reloading…").to_owned(),
         _ => String::new(),
     };
@@ -913,7 +909,7 @@ fn software_update(ui: &mut Ui, st: &mut State) {
             ui.add(StringView::new("A new build of Olo is ready.").bold(true));
             let what = listing(&upgrade_names(&available_programs(available), olo_xdg::experimental::otalk_enabled()));
             let detail = if !u.closing.is_empty() {
-                olo_kit::tr!("Includes {}. Installing it restarts the window server. Olo's windows stay open, but {} will close.", what, listing(&u.closing))
+                olo_kit::tr!("Includes {}. Installing it restarts the window server. Olo’s windows stay open, but {} will close.", what, listing(&u.closing))
             } else {
                 olo_kit::tr!("Includes {}. Your windows stay open.", what)
             };

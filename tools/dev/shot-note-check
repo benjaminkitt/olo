@@ -3,7 +3,9 @@
 through apps/notifications), tried in a headless desktop of its own with the
 notifications service on that desktop's own bus.
 
-  shot-note-check [N]
+  shot-note-check [N] [--fast-poll]
+
+  --fast-poll looks for a banner every 5 ms to exercise its first resize.
 
   a shot by the shortcut's command (`olo-screenshot --silent`) is told of in a
   notification in the screen's lower right: Screenshot's, its picture the file
@@ -57,37 +59,21 @@ its own for what it makes (only that one is ever removed: when every check
 passes; kept when one fails, for looking at). Its programs keep their state,
 caches and data in its own home there, whatever the environment says.
 """
+import argparse
 import runpy
 import glob, json, os, secrets, shlex, shutil, socket, subprocess, sys, tempfile, time
 from PIL import Image, ImageChops
 
 TREE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-N = int(sys.argv[1]) if len(sys.argv) > 1 else 12
+POLL = 0.05
 TS = ["/usr/bin/python3", os.path.join(TREE, "tools/dev/tsession")]
 NAME = f"{os.environ.get('SHOT_NOTE_NAME') or 'shotnote'}-{os.getpid()}-{secrets.token_hex(3)}"
-BASE = os.environ.get("SHOT_NOTE_SCRATCH") or "/var/tmp"
-os.makedirs(BASE, exist_ok=True)
-# (A folder of this run's own, made new: whatever else is in BASE is never touched.)
-SCRATCH = tempfile.mkdtemp(prefix="olo-shot-note-", dir=BASE)
-HOME = os.path.join(SCRATCH, "home")
-OUT = os.path.join(SCRATCH, "out")
 BUILT = str(runpy.run_path(os.path.join(TREE, "tools/dev/dev-build"))["bin_dir"]())
-RUNTIME = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
 SCREEN = (1280, 800)
 # The notifications' banners stand this far from the screen's right and bottom (`GAP`).
 GAP = 10
 # The screen's lower right, where banners stand (points, scale 1).
 CORNER = (900, 300, 380, 500)
-# What the programs of this run keep, where (its home's, never the caller's: an exported XDG_STATE_HOME
-# would have had the test's record of what Screenshot saved, its posters and its Trash in the caller's).
-XDG = {"XDG_STATE_HOME": f"{HOME}/.local/state", "XDG_CACHE_HOME": f"{HOME}/.cache", "XDG_DATA_HOME": f"{HOME}/.local/share"}
-# (Olo's icons and words where the programs are built away from the tree.)
-ENV = [f"OLO_DATA={TREE}/data", *(f"{k}={v}" for k, v in XDG.items())]
-# The folder the notifications centre runs from (`centre_folder`), what Screenshot's helpers it started said
-# as they ended (a line each: the exit status and the arguments), and what the test's viewer was given.
-BIN = os.path.join(SCRATCH, "bin")
-HELPED = os.path.join(SCRATCH, "helped.txt")
-OPENED = os.path.join(SCRATCH, "opened.txt")
 
 
 def centre_folder():
@@ -163,9 +149,9 @@ def opened():
         return []
 
 
-def ts(*a, check=False):
+def ts(*a, check=False, timeout=90):
     # (No call waits for ever: a desktop that doesn't answer is a failure.)
-    r = subprocess.run(TS + list(a), capture_output=True, text=True, timeout=90)
+    r = subprocess.run(TS + list(a), capture_output=True, text=True, timeout=timeout)
     if check and r.returncode != 0:
         sys.exit(f"tsession {a}: {r.stdout}{r.stderr}")
     return r
@@ -191,26 +177,25 @@ def corner(path):
     return Image.open(path).convert("RGB").crop((CORNER[0], CORNER[1], CORNER[0] + CORNER[2], CORNER[1] + CORNER[3]))
 
 
-def screen_corner(name):
-    path = os.path.join(OUT, name)
-    ts("shot", NAME, path, *map(str, CORNER), check=True)
-    return Image.open(path).convert("RGB")
+def screen_corner(name, *, as_shown=True, timeout=10):
+    """Read the headless display for input checks. Compare saved files in sRGB."""
+    path = os.path.abspath(os.path.join(OUT, name))
+    reply = ipc({"type": "screenshot", "path": path, "as_shown": as_shown}, timeout=timeout)
+    if reply.get("type") != "ok":
+        sys.exit(f"FAILED: could not read the screen for {name}: {reply}")
+    image = corner(path)
+    image.save(path)
+    return image
 
 
 def differs(a, b):
     return ImageChops.difference(a, b).getbbox() is not None
 
 
-def drawn(n, base):
-    """Banner node `n` (in the screen's points, or None) once the screen shows it: its place no longer
-    as it was before any banner (`base`). What the tree has laid out is on the screen only once the
-    surface's buffer of that size is: until then a press there is the desktop's."""
-    if not n:
-        return None
-    box = (int(n["x"]), int(n["y"]), max(1, int(n["width"])), max(1, int(n["height"])))
-    now = screen_corner("acting-on.png").crop((box[0] - CORNER[0], box[1] - CORNER[1], box[0] - CORNER[0] + box[2], box[1] - CORNER[1] + box[3]))
-    was = base.crop((box[0] - CORNER[0], box[1] - CORNER[1], box[0] - CORNER[0] + box[2], box[1] - CORNER[1] + box[3]))
-    return n if differs(now, was) else None
+def inside(node, tree):
+    return (not node.get("offscreen") and node["width"] > 0 and node["height"] > 0
+            and 0 <= node["x"] <= tree["width"] - node["width"]
+            and 0 <= node["y"] <= tree["height"] - node["height"])
 
 
 def shots():
@@ -278,22 +263,46 @@ class Desk:
         if r.returncode != 0:
             sys.exit(f"FAILED: PutAway({app}): {r.stderr}")
 
-    def banner(self, name):
+    def banner(self, name, timeout=6):
         """The node of the banners' surface whose name starts with `name`, in the screen's points, once it
         lies wholly inside the surface as the tree has it. (The surface stands in the screen's lower right,
         `GAP` in. It opens a point tall and is sized to its cards a configure later: meanwhile the tree has
         the cards laid out for their height on a surface of the old one, and a place worked out from that
         is under the screen's bottom edge: a click or a drag there went nowhere, under load.)"""
-        for t in ask_app(self.pid, {"tree": True}) or []:
+        for t in ask_app(self.pid, {"tree": True}, timeout=timeout) or []:
             if t.get("layer") != "notifications":
                 continue
-            n = next((n for n in t.get("nodes", []) if (n.get("name") or "").startswith(name)), None)
-            # (Inside on every side, and of some size: a node hanging off the left or the top would pass
-            # a check of the right and the bottom alone, its middle outside the surface.)
-            if not n or n["width"] <= 0 or n["height"] <= 0 or n["x"] < 0 or n["y"] < 0 or n["x"] + n["width"] > t["width"] or n["y"] + n["height"] > t["height"]:
-                return None
-            return dict(n, x=n["x"] + SCREEN[0] - GAP - t["width"], y=n["y"] + SCREEN[1] - GAP - t["height"])
+            n = next((n for n in t.get("nodes", []) if (n.get("name") or "").startswith(name) and inside(n, t)), None)
+            if n:
+                return dict(n, x=n["x"] + SCREEN[0] - GAP - t["width"], y=n["y"] + SCREEN[1] - GAP - t["height"], surface=t.get("surface"))
         return None
+
+    def visible_banner(self, prefix, base, name="acting-on.png", *, hold=False, role=None):
+        """Wait for the named banner to reach the display and still be there after readback."""
+        end = time.monotonic() + 10
+
+        def left():
+            remaining = end - time.monotonic()
+            if remaining <= 0:
+                sys.exit(f"FAILED: waited 10 s for {prefix} on the display")
+            return remaining
+
+        while True:
+            node = self.banner(prefix, timeout=left())
+            if node and (role is None or node["role"] == role):
+                x, y = int(node["x"]) - CORNER[0], int(node["y"]) - CORNER[1]
+                box = (x, y, x + max(1, int(node["width"])), y + max(1, int(node["height"])))
+                if not (0 <= x < box[2] <= CORNER[2] and 0 <= y < box[3] <= CORNER[3]):
+                    sys.exit(f"FAILED: {prefix} is outside the sampled corner")
+                # Hover keeps the card alive while we take the picture for a click or drag.
+                # Leave it alone in the tests that wait for a banner to expire by itself.
+                if hold:
+                    ts("move", NAME, *map(str, middle(node)), check=True, timeout=left())
+                now = screen_corner(name, timeout=left())
+                if differs(now.crop(box), base.crop(box)) and node == self.banner(prefix, timeout=left()):
+                    left()
+                    return node
+            time.sleep(min(POLL, left()))
 
     def cards(self, name):
         """How many nodes of the banners' surface have a name starting with `name` (0 with no surface)."""
@@ -315,19 +324,31 @@ class Desk:
         return was[0]
 
     def menu_items(self):
-        """The items of a menu of the service's that's up (a card's, opened with a right click), by name."""
-        return [n.get("name") for t in ask_app(self.pid, {"tree": True}) or [] for n in t.get("nodes", []) if n.get("role") == "MenuItem"]
+        """The rows in the popup opened by right-clicking a card."""
+        # The banner layer also lists actions that lack buttons as MenuItems
+        # for agents. Those entries stay in its tree when the popup closes.
+        return [n.get("name") for t in ask_app(self.pid, {"tree": True}) or [] if not t.get("layer")
+                for n in t.get("nodes", []) if n.get("role") == "MenuItem"]
 
-    def window(self, title, name):
-        """A node of window `title`'s agent tree whose name starts with `name`, in the screen's points."""
-        wins = {w.get("title"): w for w in ipc({"type": "list_windows"}).get("windows", []) if w.get("pid") == self.pid}
+    def history_picture(self, name):
+        """Read the card and the drop exclusion from the same settled History window."""
+        def history():
+            return next((w for w in ipc({"type": "list_windows"}).get("windows", [])
+                         if w.get("pid") == self.pid and w.get("title") == "Notifications"
+                         and w.get("content") and w.get("surface") and not w.get("settling")), None)
+
+        w = history()
+        if not w or not (ask_app(self.pid, {"window_picture": w["surface"]}) or {}).get("ready"):
+            return None
+        content = w["content"]
         for t in ask_app(self.pid, {"tree": True}) or []:
-            w = wins.get(t.get("title"))
-            if not w or t.get("layer"):
+            if t.get("surface") != w["surface"] or t.get("layer") or (t["width"], t["height"]) != (content["width"], content["height"]):
                 continue
             for n in t.get("nodes", []):
-                if (n.get("name") or "").startswith(name):
-                    return dict(n, x=n["x"] + w["content"]["x"], y=n["y"] + w["content"]["y"])
+                if (n.get("name") or "").startswith(name) and inside(n, t):
+                    after = history()
+                    if after and after["surface"] == w["surface"] and after["content"] == content:
+                        return content, dict(n, x=n["x"] + content["x"], y=n["y"] + content["y"])
         return None
 
 
@@ -351,9 +372,9 @@ def ask_app(pid, req, timeout=6):
         s.close()
 
 
-def ipc(req):
+def ipc(req, timeout=90):
     try:
-        return json.loads(ts("ipc", NAME, json.dumps(req)).stdout or "{}")
+        return json.loads(ts("ipc", NAME, json.dumps(req), timeout=timeout).stdout or "{}")
     except ValueError:
         return {}
 
@@ -403,18 +424,36 @@ def drag(frm, to, steps=10):
         time.sleep(0.05)
 
 
-def main():
+def require_programs():
     missing = [p for p in ("olo-app-server", "olo-bus", "olo-notifications", "olo-screenshot", "olo-tracker", "olo-deskbar", "olo-pbcopy", "olo-pbpaste") if not os.path.exists(os.path.join(BUILT, p))]
     if missing:
         sys.exit(f"shot-note-check: not built in {BUILT}: {', '.join(missing)} (tools/dev/dev-build -p app_server -p olo-bus -p olo-notifications -p olo-screenshot -p olo-tracker -p olo-deskbar -p olo-pb)")
     if not shutil.which("gdbus"):
         sys.exit("shot-note-check: needs gdbus (glib2)")
+
+
+def main():
     os.makedirs(HOME)
     os.makedirs(OUT)
-    ts("start", NAME, "1280x800", "--light", "--scale", "1", "--home", HOME, check=True)
     passed = False
     try:
-        env = {l.split("=", 1)[0].removeprefix("export "): l.split("=", 1)[1] for l in ts("env", NAME, check=True).stdout.splitlines() if l.startswith("export ") and "=" in l}
+        # A wallpaper can finish loading between two shots. Keep the
+        # workspace colour fixed so only the banners change this corner.
+        settings = {}
+        if given := os.environ.get("TSESSION_SETTINGS"):
+            with open(given) as f:
+                settings.update(json.load(f))
+        settings.update(wallpaper=None, workspace_colors=[[51, 102, 152]])
+        os.environ["TSESSION_SETTINGS"] = os.path.join(SCRATCH, "settings.json")
+        with open(os.environ["TSESSION_SETTINGS"], "w") as f:
+            json.dump(settings, f)
+        ts("start", NAME, "1280x800", "--light", "--scale", "1", "--home", HOME, check=True)
+        env = {}
+        for line in ts("env", NAME, check=True).stdout.splitlines():
+            if line.startswith("export "):
+                assignment, = shlex.split(line.removeprefix("export "))
+                key, value = assignment.split("=", 1)
+                env[key] = value
         bus, display = env["DBUS_SESSION_BUS_ADDRESS"], env["WAYLAND_DISPLAY"]
         viewer(env.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config"))
         desk = Desk(bus, run(centre_folder(), "--bus", bus), env)
@@ -428,10 +467,16 @@ def main():
         into_tracker = (int(tw["x"] + tw["width"] / 2), int(tw["y"] + tw["height"] * 0.6))
         ts("move", NAME, "640", "560")
         base = screen_corner("base.png")
+        saved_base = screen_corner("base-srgb.png", as_shown=False)
+
+        def visible(shot, name):
+            return desk.visible_banner(f"Picture: {os.path.basename(shot)} (drag it out", base, name)
 
         # 1. A shot is told of, in the lower right, as Screenshot's; its actions carry the very file saved.
         first = shoot()
-        until("its banner on the screen", lambda: differs(screen_corner("first.png"), base))
+        if differs(corner(first), saved_base):
+            sys.exit(f"FAILED: {os.path.basename(first)} differs from the clear corner before any banner appeared")
+        visible(first, "first.png")
         n = until("its notification", lambda: desk.note_of(first))
         look = n["look"]
         runs = {k: a for k, a in n.get("runs", [])}
@@ -444,10 +489,11 @@ def main():
         print(f"ok: {os.path.basename(first)} is told of in a notification in the lower right, Screenshot's, its picture the file, its actions its receipt ({receipt})")
 
         # 2. Shots in a row, each while the banner before it is up: none has it in its picture; each told of.
+        newest = first
         for i in range(N):
-            until("the banner of the one before on the screen", lambda: differs(screen_corner(f"before-{i}.png"), base), 10)
+            visible(newest, f"before-{i}.png")
             newest = shoot()
-            if differs(corner(newest), base):
+            if differs(corner(newest), saved_base):
                 corner(newest).save(os.path.join(OUT, f"with-banner-{i}.png"))
                 sys.exit(f"FAILED: {os.path.basename(newest)} has the banner of the one before in it (kept in {OUT})")
             until(f"{os.path.basename(newest)}'s own notification", lambda: desk.note_of(newest), 10)
@@ -456,17 +502,18 @@ def main():
         # 3. Another app's notification up too: the next picture has it, and not Screenshot's.
         # (The last one's banner up first: an app's new banners wait a moment after it puts its banners away,
         # its picture being taken; gone before it came up was no "gone by itself".)
-        until("the last shot's banner on the screen", lambda: differs(screen_corner("last-up.png"), base), 10)
+        visible(newest, "last-up.png")
         until("Screenshot's banners gone by themselves", lambda: not differs(screen_corner("settled.png"), base), 20)
         other = gdbus_notify(bus, "Mail", "Lunch?", "With Ann at one", "[]", "{}", 0)
         time.sleep(1.0)
         with_other = screen_corner("with-other.png")
         if not differs(with_other, base):
             sys.exit("FAILED: another app's notification didn't show")
+        saved_other = screen_corner("with-other-srgb.png", as_shown=False)
         shoot()
         until("Screenshot's banner beside the other", lambda: differs(screen_corner("both.png"), with_other), 10)
         newest = shoot()
-        if differs(corner(newest), with_other):
+        if differs(corner(newest), saved_other):
             corner(newest).save(os.path.join(OUT, "stacked.png"))
             sys.exit(f"FAILED: with another app's notification up, {os.path.basename(newest)} isn't the screen with that one alone (kept in {OUT})")
         desk.cli("--dismiss", str(other))
@@ -478,7 +525,7 @@ def main():
         had = set(shots())
         ts("run", NAME, *ENV, "olo-screenshot", "--silent", "--no-notification", check=True)
         quiet = whole(until("the picture", lambda: next((s for s in shots() if s not in had), None)))
-        if differs(corner(quiet), base):
+        if differs(corner(quiet), saved_base):
             sys.exit("FAILED: the picture taken with --no-notification has a banner in it")
         time.sleep(1.0)
         if told := desk.told_since(before):
@@ -490,7 +537,7 @@ def main():
         until("no banner", lambda: not differs(screen_corner("clear.png"), base), 20)
         clear = desk.clear("clear-5.png")
         shot = shoot()
-        picture = until("its banner's picture on the screen", lambda: drawn(desk.banner(f"Picture: {os.path.basename(shot)} (drag it out"), clear), 10)
+        picture = desk.visible_banner(f"Picture: {os.path.basename(shot)} (drag it out", clear, hold=True)
         drag(middle(picture), into_tracker)
         ts("shot", NAME, os.path.join(OUT, "dragging.png"), "--pointer")
         ts("up", NAME, check=True)
@@ -505,7 +552,7 @@ def main():
         # viewer (the test's own, for a PNG), the note read and off the screen, no file dragged.
         clear = desk.clear("clear-5b.png")
         shot = shoot()
-        picture = until("its banner's picture on the screen", lambda: drawn(desk.banner(f"Picture: {os.path.basename(shot)} (drag it out"), clear), 10)
+        picture = desk.visible_banner(f"Picture: {os.path.basename(shot)} (drag it out", clear, hold=True)
         held = set(os.listdir(drop))
         at = middle(picture)
         ts("move", NAME, *map(str, at), check=True)
@@ -525,11 +572,11 @@ def main():
         # (This shot's own card, and the only one: the Delete of an older card left up would open a menu
         # just like it, and the step would pass on the wrong card.)
         until("this shot's card, alone", lambda: desk.banner(f"Picture: {os.path.basename(shot)} (drag it out") and desk.cards("Picture: ") == 1 and desk.cards("Delete") == 1, 10)
-        delete = until("its banner's Delete on the screen", lambda: drawn((lambda b: b and b.get("role") == "Button" and b)(desk.banner("Delete")), clear), 10)
+        delete = desk.visible_banner("Delete", clear, hold=True, role="Button")
         ts("click", NAME, *map(str, middle(delete)), "right", check=True)
         items = until("the card's menu", lambda: desk.menu_items(), 5)
         ts("shot", NAME, os.path.join(OUT, "right-click-delete.png"), check=True)
-        if not ("Copy" in items and items[-1] == "Delete"):
+        if not ("Copy" in items and items.count("Show in Tracker") == 1 and items[-1] == "Delete"):
             sys.exit(f"FAILED: a right click on Delete didn't open the card's menu, its actions in it and Delete last: {items}")
         # (Escape: the menu goes, nothing chosen.)
         ts("key", NAME, "1")
@@ -548,7 +595,7 @@ def main():
         n = until("its notification", lambda: desk.note_of(shot))
         until("Screenshot holding the clipboard", lambda: mine("--silent"), 10)
         # (Something else copied in the desktop: what holds it is the desktop's, ended with it.)
-        ts("run", NAME, "sh", "-c", f"printf 'something else' | {os.path.join(BUILT, 'olo-pbcopy')}", check=True)
+        ts("run", NAME, "/bin/sh", "-c", "printf 'something else' | \"$1\"", "sh", os.path.join(BUILT, "olo-pbcopy"), check=True)
         wl = dict(desk.env, WAYLAND_DISPLAY=display)
         until("Screenshot to end, its clipboard taken", lambda: not mine("--silent"), 10)
         until("its note no longer open at Screenshot", lambda: not (desk.note_of(shot) or {}).get("live", True), 10)
@@ -577,7 +624,7 @@ def main():
         direct = subprocess.run([os.path.join(BUILT, "olo-screenshot"), *old], capture_output=True, text=True, timeout=30, env=desk.env)
         if old[:3] != ["--saved", "delete", again] or direct.returncode != 1 or "left alone" not in direct.stderr or not os.path.exists(again):
             sys.exit(f"FAILED: Screenshot asked to delete with the old file's receipt ({old}) said {direct.returncode}: {direct.stderr}")
-        print("ok: the next picture given a deleted one's name is left alone by the old note's Delete (its receipt is the old file's), through the centre and asked directly")
+        print("ok: the next picture given a deleted one's name is left alone by the old note's Delete (its receipt is the old file's), through the center and asked directly")
 
         # 7. A note anyone sends saying it's Screenshot's: its Delete names a file Screenshot never saved, and
         # deletes nothing; another of Screenshot's modes as an action is dropped by the centre.
@@ -590,7 +637,7 @@ def main():
         # note came with no file; and Record is another of Screenshot's modes.)
         sn = until("the spoofed note no longer open at its sender", lambda: (lambda n: n and not n["live"] and n)(desk.note_by_id(spoof)), 10)
         if sn.get("runs"):
-            sys.exit(f"FAILED: the centre kept an action for a file the note didn't come with, or another of Screenshot's modes: {sn.get('runs')}")
+            sys.exit(f"FAILED: the center kept an action for a file the note didn't come with, or another of Screenshot's modes: {sn.get('runs')}")
         desk.cli("--dismiss", str(spoof))
         # One that names the file as its own, its receipt the file's very identity (anyone may stat it): the
         # centre keeps its Delete, and Screenshot, asked, leaves the file alone (it never saved it): its helper
@@ -600,7 +647,7 @@ def main():
         named = gdbus_notify(bus, "Screenshot", "Nothing to see", "", "['delete', 'Delete']", hints, 0)
         nn = until("the note naming the file no longer open at its sender", lambda: (lambda n: n and not n["live"] and n)(desk.note_by_id(named)), 10)
         if [k for k, _ in nn.get("runs", [])] != ["delete"]:
-            sys.exit(f"FAILED: the centre dropped a Delete naming the note's own file and its receipt ({fid}): this check can't be made: {nn.get('runs')}")
+            sys.exit(f"FAILED: the center dropped a Delete naming the note's own file and its receipt ({fid}): this check can't be made: {nn.get('runs')}")
         since = checkpoint()
         desk.invoke(named, "delete")
         ended = until("its Delete to have run", lambda: helped("delete", precious, fid, since), 15)
@@ -642,26 +689,18 @@ def main():
         print(f"ok: a recording made as a GIF is told of, its picture {os.path.basename(poster)} and its length, the GIF its file; put away, no longer shown")
 
         # 9. The History window in Cards: a card's picture dragged onto Tracker is the file there.
-        conf = os.path.join("/var/tmp/olo-dev", NAME, "config", "olo", "notifications.json")
+        conf = os.path.join(env["XDG_CONFIG_HOME"], "olo", "notifications.json")
         settings = json.load(open(conf)) if os.path.exists(conf) else {}
         settings["view"] = "cards"
         os.makedirs(os.path.dirname(conf), exist_ok=True)
         json.dump(settings, open(conf, "w"))
         desk.cli("--history")
         latest = shots()[-1]
-        card = until("a card's picture in the History window", lambda: desk.window("Notifications", f"Picture: {os.path.basename(latest)} (drag it out"), 15)
+        hist, card = until("a card's picture in the settled History window", lambda: desk.history_picture(f"Picture: {os.path.basename(latest)} (drag it out"), 15)
         gone = os.path.join(drop, os.path.basename(latest))
         if os.path.exists(gone):
             os.remove(gone)
-        # (Onto Tracker where the History window doesn't cover it: where that window is once it has
-        # settled there, the same twice running.)
-        def history_at():
-            return next((w["content"] for w in ipc({"type": "list_windows"}).get("windows", []) if w.get("pid") == desk.pid and w.get("title") == "Notifications"), None)
-        def settled():
-            a = history_at()
-            time.sleep(0.3)
-            return a if a and a.get("width", 0) > 0 and a == history_at() else None
-        hist = until("the History window where it stays", settled, 10)
+        # Drop onto the part of Tracker that History leaves visible.
         covered = lambda x, y: hist["x"] <= x <= hist["x"] + hist["width"] and hist["y"] <= y <= hist["y"] + hist["height"]
         spots = [(int(tw["x"] + tw["width"] * fx), int(tw["y"] + tw["height"] * fy)) for fx in (0.15, 0.3, 0.5, 0.7, 0.85) for fy in (0.6, 0.8, 0.4)]
         onto = next((s for s in spots if not covered(*s)), None)
@@ -712,15 +751,40 @@ def main():
         print("ok: on an Agent Screen a shot tells nothing")
         passed = True
     finally:
+        folders.keep = not passed
         ts("stop", NAME)
-        # (Its desktop's folder, logs and all, is this run's own, named for it: gone with the rest when
-        # every check passed, kept beside what it saw when one didn't.)
-        desk_dir = os.path.join("/var/tmp/olo-dev", NAME)
         if passed:
-            shutil.rmtree(SCRATCH, ignore_errors=True)
-            shutil.rmtree(desk_dir, ignore_errors=True)
+            shutil.rmtree(SCRATCH)
         else:
-            print(f"(what it saw is kept in {OUT}; its desktop's logs in {desk_dir})")
+            print(f"Pictures kept in {OUT}. Desktop logs kept in {os.path.join(folders.desks, NAME)}.")
 
 
-main()
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Check screenshot notifications on a private desktop.")
+    parser.add_argument("N", nargs="?", type=int, default=12, help="number of repeated screenshots")
+    parser.add_argument("--fast-poll", action="store_true", help="check banner readiness every 5 ms")
+    args = parser.parse_args()
+    N = args.N
+    if args.fast_poll:
+        POLL = 0.005
+    if "/" in NAME:
+        sys.exit("SHOT_NOTE_NAME must be a desktop name without a path.")
+    require_programs()
+    with runpy.run_path(os.path.join(TREE, "tools/dev/tsession-paths"))["check_folders"](NAME) as folders:
+        RUNTIME = folders.runtime
+        base = os.environ.get("SHOT_NOTE_SCRATCH") or folders.work
+        os.makedirs(base, exist_ok=True)
+        SCRATCH = tempfile.mkdtemp(prefix="olo-shot-note-", dir=base)
+        HOME = os.path.join(SCRATCH, "home")
+        OUT = os.path.join(SCRATCH, "out")
+        # What the programs of this run keep, where (its home's, never the caller's: an exported XDG_STATE_HOME
+        # would have had the test's record of what Screenshot saved, its posters and its Trash in the caller's).
+        XDG = {"XDG_STATE_HOME": f"{HOME}/.local/state", "XDG_CACHE_HOME": f"{HOME}/.cache", "XDG_DATA_HOME": f"{HOME}/.local/share"}
+        # (Olo's icons and words where the programs are built away from the tree.)
+        ENV = [f"OLO_DATA={TREE}/data", *(f"{k}={v}" for k, v in XDG.items())]
+        # The folder the notifications centre runs from (`centre_folder`), what Screenshot's helpers it started said
+        # as they ended (a line each: the exit status and the arguments), and what the test's viewer was given.
+        BIN = os.path.join(SCRATCH, "bin")
+        HELPED = os.path.join(SCRATCH, "helped.txt")
+        OPENED = os.path.join(SCRATCH, "opened.txt")
+        main()

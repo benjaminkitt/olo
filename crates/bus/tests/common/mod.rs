@@ -53,7 +53,25 @@ impl Drop for Bus {
 pub fn bus(name: &str, within: Duration) -> Option<(Bus, String)> {
     let socket = socket(name);
     let address = format!("unix:path={socket}");
-    let mut child = Command::new(env!("CARGO_BIN_EXE_olo-bus")).args([address.as_str(), "--ready"]).stdout(Stdio::piped()).spawn().expect("olo-bus");
+    let (bus, ready) = start_at(socket, &address, within)?;
+    ready.then_some((bus, address))
+}
+
+pub fn start_at(socket: String, address: &str, within: Duration) -> Option<(Bus, bool)> {
+    let home = Path::new(&socket).parent().unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_olo-bus"))
+        .args([address, "--ready"])
+        .env_clear()
+        .env("HOME", home)
+        .env("XDG_RUNTIME_DIR", home)
+        .env("XDG_STATE_HOME", home)
+        .env("OLO_CRASH_JOURNAL", home.join("no-journal"))
+        .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=absent")
+        .env("DBUS_SYSTEM_BUS_ADDRESS", "unix:path=absent")
+        .current_dir(home)
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("olo-bus");
     let out = child.stdout.take().unwrap();
     let bus = Bus(child, socket);
     let (tx, rx) = mpsc::channel();
@@ -62,5 +80,6 @@ pub fn bus(name: &str, within: Duration) -> Option<(Bus, String)> {
         let _ = BufReader::new(out).read_line(&mut line);
         let _ = tx.send(line);
     });
-    (rx.recv_timeout(within).ok()?.trim() == "ready").then_some((bus, address))
+    let ready = rx.recv_timeout(within).ok()?.trim() == "ready";
+    Some((bus, ready))
 }

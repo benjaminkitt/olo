@@ -1040,7 +1040,7 @@ impl View for Review {
                 if dnf::real() && arch::real() && olo_system::env::at_the_computer() {
                     cx.work(|| olo_system::power::reboot().map_err(|e| e.to_string()), |_| Msg::Close);
                 } else {
-                    self.to_main.send(AppMsg::Note(olo_kit::words::tr("This isn't the session at the computer, so the computer isn't restarted.").into(), true));
+                    self.to_main.send(AppMsg::Note(olo_kit::words::tr("This isn’t the session at the computer, so the computer isn’t restarted.").into(), true));
                     cx.close_window();
                 }
             }
@@ -1124,8 +1124,8 @@ impl View for Review {
                     }
                 }
                 if !r.problems.is_empty() {
-                    let color = if r.ok() { p.panel_text } else { p.failure };
-                    col = col.child(StringView::new(r.problems.join("\n")).wrap(true).color(style::c(color)));
+                    let color = if r.ok() { style::c(p.panel_text) } else { style::failure_ink(&p, p.panel_background) };
+                    col = col.child(StringView::new(r.problems.join("\n")).wrap(true).color(color));
                 }
                 let items = self.items_list(cx);
                 col = col.child(div().flex_1().min_h_0().child(items));

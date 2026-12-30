@@ -261,7 +261,9 @@ pub struct Source {
 fn agent() -> ureq::Agent {
     olo_pqc::tls::install_default();
     let tls = ureq::tls::TlsConfig::builder().root_certs(ureq::tls::RootCerts::PlatformVerifier).build();
-    ureq::Agent::config_builder().tls_config(tls).max_redirects(10).user_agent("Olo").timeout_connect(Some(Duration::from_secs(30))).timeout_per_read(Some(Duration::from_secs(60))).build().into()
+    let config =
+        ureq::Agent::config_builder().tls_config(tls).max_redirects(10).user_agent("Olo").timeout_connect(Some(Duration::from_secs(30))).timeout_per_read(Some(Duration::from_secs(60))).build();
+    olo_net::http::download_agent(config)
 }
 
 /// This computer's architecture, as release files are named.
@@ -674,7 +676,12 @@ pub fn parts(sums: &str, name: &str) -> Vec<(String, String)> {
 /// it doesn't download them (the Installer's `--without-wallpapers`).
 pub fn left_out(src: &Source, prefixes: &[&str]) -> Result<Vec<String>, String> {
     let sums = read_sums(&src.sums)?;
-    Ok(parts(&sums, &src.name).into_iter().filter(|(name, _)| prefixes.iter().any(|p| name.starts_with(p))).map(|(_, hash)| hash).collect())
+    Ok(omitted_parts(src, &sums, prefixes))
+}
+
+/// Use the same checksum file for the selection and the download.
+pub fn omitted_parts(src: &Source, sums: &str, prefixes: &[impl AsRef<str>]) -> Vec<String> {
+    parts(sums, &src.name).into_iter().filter(|(name, _)| prefixes.iter().any(|p| name.starts_with(p.as_ref()))).map(|(_, hash)| hash).collect()
 }
 
 impl Origin {
@@ -831,6 +838,12 @@ impl<R: Read> Read for Counting<'_, R> {
         (self.progress)(self.before + self.read, self.total);
         Ok(n)
     }
+}
+
+/// Setup and the updater unpack before they can take the placement
+/// lock. Each attempt owns its files through the last installation step.
+pub fn staging_dir(cache: &Path) -> Result<tempfile::TempDir, String> {
+    std::fs::create_dir_all(cache).and_then(|()| tempfile::Builder::new().prefix("install-").tempdir_in(cache)).map_err(|e| format!("{}: {e}", cache.display()))
 }
 
 /// The archives (Olo's, then its parts) unpacked into `into` (made empty
@@ -1004,6 +1017,12 @@ pub struct Installed {
     pub sums: Vec<String>,
 }
 
+/// Older Setup versions recorded the entire release even when the
+/// user left out the wallpaper pack. An empty folder cannot supply it.
+fn has_wallpapers(share: &Path) -> bool {
+    std::fs::read_dir(share.join("wallpapers")).is_ok_and(|mut files| files.any(|entry| entry.is_ok()))
+}
+
 /// What's installed under `prefix`.
 pub fn installed_in(prefix: &Path) -> Installed {
     let share = prefix.join("share/olo");
@@ -1016,15 +1035,10 @@ pub fn installed_in(prefix: &Path) -> Installed {
         .filter(|e| e.file_name().to_string_lossy().starts_with("olo-"))
         .filter_map(|e| e.metadata().ok()?.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok().map(|d| d.as_secs()))
         .max();
-    let sums = std::fs::read_to_string(share.join("release.sha256")).map(|t| sums_of(&t).into_iter().map(|(h, _)| h).collect()).unwrap_or_default();
-    Installed {
-        version,
-        committed: record["committed"].as_u64(),
-        published: record["published"].as_u64(),
-        repo: record["repo"].as_str().filter(|s| !s.is_empty()).map(str::to_owned),
-        at,
-        sums,
-    }
+    let sums = std::fs::read_to_string(share.join("release.sha256"))
+        .map(|t| sums_of(&t).into_iter().filter(|(_, name)| !name.starts_with("olo-wallpapers-") || has_wallpapers(&share)).map(|(h, _)| h).collect())
+        .unwrap_or_default();
+    Installed { version, committed: record["committed"].as_u64(), published: record["published"].as_u64(), repo: record["repo"].as_str().filter(|s| !s.is_empty()).map(str::to_owned), at, sums }
 }
 
 /// Whether `release` is newer than what's `installed`: not the version
@@ -1088,10 +1102,18 @@ fn read_full(f: &mut std::fs::File, buf: &mut [u8]) -> std::io::Result<usize> {
 /// The programs that changed, by name. `progress` gets (files so far,
 /// of how many).
 pub fn place_prefix(olo: &Path, prefix: &Path, retire: &[String], release: Option<&Release>, progress: &mut dyn FnMut(u64, u64)) -> Result<Vec<String>, String> {
-    place_locked(olo, prefix, retire, release, progress, Placement::lock(prefix)?)
+    place_locked(olo, prefix, retire, release, &[], progress, Placement::lock(prefix)?)
 }
 
-fn place_locked(olo: &Path, prefix: &Path, retire: &[String], release: Option<&Release>, progress: &mut dyn FnMut(u64, u64), lock: browser::InstallLock) -> Result<Vec<String>, String> {
+fn place_locked(
+    olo: &Path,
+    prefix: &Path,
+    retire: &[String],
+    release: Option<&Release>,
+    skipped: &[String],
+    progress: &mut dyn FnMut(u64, u64),
+    lock: browser::InstallLock,
+) -> Result<Vec<String>, String> {
     let (bin, share) = (prefix.join("bin"), prefix.join("share/olo"));
     let err = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
     std::fs::create_dir_all(&bin).map_err(|e| err(&bin, e))?;
@@ -1144,7 +1166,7 @@ fn place_locked(olo: &Path, prefix: &Path, retire: &[String], release: Option<&R
             let _ = std::os::unix::fs::symlink(ours, &link);
         }
     }
-    placement.record_install(release)?;
+    placement.record_install_skipping(release, skipped)?;
     Ok(changed)
 }
 
@@ -1183,6 +1205,12 @@ impl Placement {
 
     /// Older sessions still read the version file. Publish the receipt last.
     pub fn record_install(self, release: Option<&Release>) -> Result<(), String> {
+        self.record_install_skipping(release, &[])
+    }
+
+    /// Store only the parts installed here. Keep the full checksum
+    /// file on the Release so it still identifies the reviewed download.
+    pub fn record_install_skipping(self, release: Option<&Release>, skipped: &[String]) -> Result<(), String> {
         use olo_protocol::updates::write_atomic;
         let Self { prefix, version, share_lock, browser } = self;
         let share = prefix.join("share/olo");
@@ -1196,7 +1224,17 @@ impl Placement {
         }
         let put = |name: &str, body: &str| write_atomic(&share.join(name), body.as_bytes()).map_err(|e| format!("{name}: {e}"));
         let previous = ["version", "release.sha256"].map(|name| (share.join(name), std::fs::read(share.join(name)).ok()));
-        put("release.sha256", release.map_or("", |r| r.sums.as_str()))?;
+        let sums: String = release
+            .map(|r| {
+                r.sums
+                    .split_inclusive('\n')
+                    .filter(|line| {
+                        sums_of(line).first().is_none_or(|(hash, name)| *name == r.source.name || (!skipped.contains(hash) && (!name.starts_with("olo-wallpapers-") || has_wallpapers(&share))))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        put("release.sha256", &sums)?;
         if let Err(e) = put("version", &format!("{version}\n")).and_then(|_| put("release.json", &record.to_string())) {
             for (path, old) in previous {
                 if let Some(bytes) = old {
@@ -1275,8 +1313,7 @@ pub fn install_checked(
 #[derive(Debug)]
 pub enum NotInstalled<E> {
     /// Its `before_placing` refused, and what it gave as the reason.
-    /// Nothing under the prefix changed. (A prefix inside `upgrade` in the
-    /// cache is the exception: see [`install_repo_checking`].)
+    /// Nothing under the prefix changed.
     Refused(E),
     /// Anything else, in the words [`install`] has for it. Where it failed
     /// while Olo was being put, some of it may be put already: the next
@@ -1294,15 +1331,9 @@ impl<E> From<String> for NotInstalled<E> {
 /// and unpacked, as the last thing before anything under `prefix` changes.
 /// A fetch takes minutes, and what was true when it began (no screen runs
 /// on the Olo there) need not be true any more. Refused, the install ends
-/// there ([`NotInstalled::Refused`]) and `prefix` is as it was. What it
-/// unpacked stays in the cache until the next install, as after any
-/// install that failed. An archive it fetched stays too, and the next
-/// install of that release uses it again. Any other failure may have
-/// changed `prefix`.
-///
-/// `upgrade` in the cache is where installs unpack, and each one clears it
-/// first. A prefix or a given archive inside that folder is removed then,
-/// before `before_placing` is asked.
+/// there ([`NotInstalled::Refused`]) and `prefix` is as it was. Downloaded
+/// archives stay in the cache for another try. Each attempt removes its
+/// own unpacked files. Other failures may have changed `prefix`.
 pub fn install_repo_checking<E>(
     prefix: &Path,
     repo: Option<&str>,
@@ -1350,9 +1381,9 @@ fn install_checking<E>(
         Some(r) => r.sums.clone(),
         None => read_sums(&source.sums)?,
     };
-    if !ask.without.is_empty() {
-        installed.sums.extend(parts(&sums, &source.name).into_iter().filter(|(name, _)| ask.without.iter().any(|w| name.starts_with(w.as_str()))).map(|(_, hash)| hash));
-    }
+    let mut skipped = omitted_parts(&source, &sums, &ask.without);
+    skipped.retain(|hash| !installed.sums.contains(hash));
+    installed.sums.extend_from_slice(&skipped);
     // (Bytes across all the files: the archive, and the parts it hasn't.)
     let total: u64 = release.as_ref().map_or(0, |r| r.download_bytes(&installed));
     let mut before = 0u64;
@@ -1366,15 +1397,12 @@ fn install_checking<E>(
         let (done, all) = if total > 0 { (before + got, total) } else { (got, of) };
         tell("downloading", done, all);
     })?;
-    let stage = cache.join("upgrade");
-    let olo = unpack_telling(&archives, &stage, cancel, Box::new(|done, all| tell("unpacking", done, all)))?;
+    let stage = staging_dir(cache)?;
+    let olo = unpack_telling(&archives, &stage.path().join("unpacked"), cancel, Box::new(|done, all| tell("unpacking", done, all)))?;
     let version = version_of(&olo);
     if cancel.load(std::sync::atomic::Ordering::Relaxed) || release.as_ref().is_some_and(|r| r.version != version) {
         return Err(NotInstalled::Failed("The installation stopped before any programs were replaced.".into()));
     }
-    // (Refused, nothing is removed: what was unpacked stays as after any
-    // install that failed, and the next one's unpacking clears it. Another
-    // install of this account may be putting Olo from the same folder.)
     // Start holds the same directory shared until its screen is listed.
     // Keep it locked from the final inventory through the last replacement.
     // A first install must still leave an absent prefix alone on refusal.
@@ -1391,12 +1419,8 @@ fn install_checking<E>(
             lock
         }
     };
-    let changed = place_locked(&olo, prefix, &ask.retire, release.as_ref(), &mut |done, all| tell("installing", done, all), lock)?;
-    // What was unpacked and downloaded is only kept until Olo is in place.
-    // (An archive that was given is the giver's to keep, in the cache
-    // folder too. Only `upgrade` is the installs' own, cleared above before
-    // anything is unpacked into it.)
-    let _ = std::fs::remove_dir_all(&stage);
+    let changed = place_locked(&olo, prefix, &ask.retire, release.as_ref(), &skipped, &mut |done, all| tell("installing", done, all), lock)?;
+    // Given archives belong to the caller, even in the cache.
     if matches!(source.archive, Origin::Url(_)) {
         for a in archives.iter().filter(|a| a.starts_with(cache)) {
             let _ = std::fs::remove_file(a);
@@ -1439,6 +1463,29 @@ mod tests {
     /// Made new and removed when dropped, as the usual one is.
     fn utf8_scratch(prefix: &str) -> tempfile::TempDir {
         if crate::test_dir::root().to_str().is_some() { crate::test_dir::new(prefix) } else { crate::test_dir::create(Path::new("/var/tmp"), prefix, 6) }
+    }
+
+    #[test]
+    fn a_concurrent_install_cannot_replace_the_archive_already_checked() {
+        let dir = utf8_scratch("release-staging-");
+        let root = dir.path();
+        let make = |version: &str| {
+            let name = format!("olo-{version}-x86_64.tar.zst");
+            let sum = archive_in(root, &name, &[("olo/VERSION", version, 0o644), ("olo/bin/olo-session", version, 0o755)]);
+            std::fs::write(root.join(format!("{name}.sha256")), format!("{sum}  {name}\n")).unwrap();
+            Install { from: Some(root.join(name).to_str().unwrap().to_owned()), ..Default::default() }
+        };
+        let (first, next) = (make("8"), make("9"));
+        let (prefix, cache, stop) = (root.join("first"), root.join("cache"), AtomicBool::new(false));
+        let (_, version) = install_checking(&prefix, None, &first, &cache, &stop, &mut |_, _, _| {}, None, &mut || {
+            let other = install_checking(&root.join("second"), None, &next, &cache, &stop, &mut |_, _, _| {}, None, &mut || Err("busy"));
+            assert!(matches!(other, Err(NotInstalled::Refused("busy"))));
+            Ok::<(), ()>(())
+        })
+        .unwrap();
+        assert_eq!(version, "8");
+        assert_eq!(std::fs::read_to_string(prefix.join("bin/olo-session")).unwrap(), "8");
+        assert_eq!(installed_in(&prefix).version.as_deref(), Some("8"));
     }
 
     /// Two installs at once for one account, each for a prefix of its own.
@@ -1533,9 +1580,10 @@ mod tests {
         // Refused once it is unpacked (a Rex host's screens began to run
         // meanwhile): nothing is put.
         let mut asked = 0;
-        let refused = install_checking(&host, None, &ask, &cache, &stop, &mut |_, _, _| {}, None, &mut || {
+        let unpacked = std::cell::Cell::new(false);
+        let refused = install_checking(&host, None, &ask, &cache, &stop, &mut |stage, _, _| unpacked.set(stage == "unpacking"), None, &mut || {
             asked += 1;
-            assert!(cache.join("upgrade/olo/bin/olo-session").is_file() && !host.join("bin").exists(), "asked after the unpacking, before anything is put");
+            assert!(unpacked.get() && !host.join("bin").exists(), "asked after the unpacking, before anything is put");
             Err("a screen runs")
         });
         assert!(matches!(refused, Err(NotInstalled::Refused("a screen runs"))), "{refused:?}");
@@ -1553,7 +1601,7 @@ mod tests {
         assert!(!host.join("share/olo/wallpapers").exists(), "the part left out");
         assert_eq!(installed_in(&host).version.as_deref(), Some("9"));
         assert!(dir.join("olo-9-x86_64.tar.zst").is_file(), "an archive given is the giver's to keep");
-        assert!(!cache.join("upgrade").exists(), "what was unpacked is cleared away");
+        assert!(std::fs::read_dir(&cache).unwrap().next().is_none(), "what was unpacked is cleared away");
         // Another screen can't start between the final inventory and
         // placement, even when this archive matches what's installed.
         let may_start = || std::fs::File::open(host.join("share/olo")).unwrap().try_lock_shared();
@@ -1865,6 +1913,14 @@ mod tests {
         assert!(is_newer(&r, &installed), "made after the programs here were put here");
         let (a_size, w_size) = (std::fs::metadata(&a).unwrap().len(), std::fs::metadata(&w).unwrap().len());
         assert_eq!(r.download_bytes(&installed), a_size + w_size);
+        // Setup installed only the main archive. A later full install
+        // still needs the pack, including after an older Setup recorded it.
+        let bare = dir.join("without-wallpapers");
+        place_prefix(&dir.join("src/olo"), &bare, &[], Some(&r), &mut |_, _| {}).unwrap();
+        let receipt = bare.join("share/olo/release.sha256");
+        assert_eq!(sums_of(&std::fs::read_to_string(&receipt).unwrap()), [(sha512_of(&a).unwrap(), main.as_str())]);
+        std::fs::write(&receipt, &r.sums).unwrap();
+        assert_eq!(r.download_bytes(&installed_in(&bare)), a_size + w_size);
         // Fetched, unpacked, put in place.
         let stop = AtomicBool::new(false);
         let archives = fetch_into(&r.source, &installed.sums, &dir.join("cache"), &stop, &mut |_, _, _, _| {}).unwrap();

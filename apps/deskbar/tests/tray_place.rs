@@ -7,7 +7,8 @@
 //! own both count. Then that display is drawn at 1.5× and turned, once in
 //! its settings and once by a tablet's sensor, which leaves the settings
 //! as they are. Each time the bar goes along its bottom and into each
-//! corner.
+//! corner. Finally another panel reserves the bottom edge and moves
+//! Deskbar without changing the size of either surface.
 
 use std::{
     io::{BufRead, BufReader, Write},
@@ -20,8 +21,11 @@ use std::{
 
 use serde_json::{Value, json};
 
+#[expect(dead_code, reason = "This test uses with_limit instead of new to leave room for Deskbar’s menu socket.")]
 #[path = "../../../tools/dev/test_dir.rs"]
 mod test_dir;
+#[path = "../../../tools/dev/test_invocation.rs"]
+mod test_invocation;
 #[path = "../../../tools/dev/test_live.rs"]
 mod test_live;
 
@@ -31,6 +35,26 @@ const TITLE: &str = "Tray Test";
 const LEFT: u32 = 0x110;
 const RIGHT: u32 = 0x111;
 const MIDDLE: u32 = 0x112;
+const PANEL: i32 = 26;
+
+struct Panel;
+
+impl olo_kit::View for Panel {
+    type Message = ();
+
+    fn body(&mut self, _: &mut olo_kit::Cx<Self>) -> olo_kit::Element {
+        olo_kit::div()
+    }
+}
+
+struct RunningPanel(std::process::Child);
+
+impl Drop for RunningPanel {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
 
 /// A tray item that says what was done to it, and where it was told it is.
 struct Item {
@@ -134,6 +158,18 @@ impl Events {
 #[test]
 #[ignore = "live: Deskbar on a private desktop, with app_server and olo-bus built"]
 fn a_tray_item_is_told_where_it_is_on_the_screen() {
+    let test = "a_tray_item_is_told_where_it_is_on_the_screen";
+    let invocation = test_invocation::Invocation { marker: "OLO_TRAY_TEST_PANEL", test, args: &["--ignored", "--exact", test, "--nocapture", "--test-threads=1"] };
+    if invocation.is_child() {
+        return olo_kit::run("olo.test.panel", |_| {
+            let anchor = olo_protocol::deskbar::Spot::Bottom.anchor();
+            let options = olo_kit::WindowOptions::new("Panel", 1., PANEL as f32).layer("test-panel", olo_kit::LayerShellLayer::Top, anchor).layer_options(|l| {
+                l.output = Some("HEADLESS-2".into());
+                l.exclusive_zone = PANEL;
+            });
+            olo_kit::open_window(options, |_| Panel);
+        });
+    }
     let target = test_live::desktop_target();
     for name in ["olo-app-server", "olo-bus"] {
         assert!(target.join("debug").join(name).is_file(), "missing {name}, run tools/dev/test-changed for this module");
@@ -305,6 +341,24 @@ fn a_tray_item_is_told_where_it_is_on_the_screen() {
             told(button, what, (x, y), shown);
         }
         assert_eq!(second()["rotation"], if by_sensor { 0 } else { 90 }, "the rotation in the display's settings");
+    }
+    // Deskbar is in the bottom left of the rotated display. Its corner
+    // now follows the panel, including when the panel goes away.
+    let bottom = room().unwrap()[3];
+    let mut child = Command::new(std::env::current_exe().unwrap());
+    child
+        .env_clear()
+        .envs(env.as_object().unwrap().iter().filter_map(|(key, value)| Some((key, value.as_str()?))))
+        .env("TMPDIR", dir)
+        .env("DBUS_SYSTEM_BUS_ADDRESS", format!("unix:path={}/no-system-bus", dir.display()))
+        .env("PULSE_SERVER", format!("unix:{}/no-sound", dir.display()))
+        .env("OLO_REALTIME", "0");
+    let mut panel = Some(RunningPanel(invocation.prepare(&mut child).spawn().unwrap()));
+    for edge in [bottom - i64::from(PANEL), bottom] {
+        events.until("the bottom edge after the panel changed", || room().filter(|r| r[3] == edge));
+        let shown = events.until("the tray above the bottom edge", item);
+        told(LEFT, "Activate", (left, edge - shown.bar.1), shown);
+        drop(panel.take());
     }
     session(&["stop", "s"]);
 }

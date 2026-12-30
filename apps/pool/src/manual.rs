@@ -68,7 +68,7 @@ impl ManualSignInSheet {
         on_done: Arc<dyn Fn(Found) + Send + Sync>,
     ) -> Result<WindowHandle<ManualSignInSheet>, String> {
         pool.check_sign_in(provider).map_err(|e| olo_kit::words::of_said(&e))?;
-        let flow = Arc::new(ManualFlow::begin(provider, hint.as_deref(), &Pages::default())?);
+        let flow = Arc::new(ManualFlow::begin(provider, hint.as_deref(), &Pages::default()).map_err(|why| olo_kit::words::of_said(&why))?);
         Ok(Self::open_flow(flow, host, target_name, demo, None, on_done, Some(pool)))
     }
 
@@ -83,7 +83,7 @@ impl ManualSignInSheet {
     ) -> WindowHandle<ManualSignInSheet> {
         let provider = flow.provider();
         let title = match &target_name {
-            Some(name) => olo_kit::tr!("Sign In Again — {}", name).to_string(),
+            Some(name) => olo_kit::tr!("Sign In to {} Again", name).to_string(),
             None => olo_kit::tr!("Sign In to {} with Link", provider.client()).to_string(),
         };
         olo_kit::open_window(WindowOptions::new(title, WIDTH, 260.0).dialog().child(), move |cx| {
@@ -113,12 +113,12 @@ impl ManualSignInSheet {
             return;
         }
         if self.demo {
-            self.failed = Some(olo_kit::words::tr("This is a preview with sample accounts: sign-in is disabled in demo mode.").to_string());
+            self.failed = Some(olo_kit::words::tr("You can’t sign in with the sample accounts in this preview.").to_string());
             return;
         }
         // Validate syntax up front so a bad paste gives instant feedback without a network round-trip.
         if let Err(why) = self.flow.parse_code(&input) {
-            self.failed = Some(why);
+            self.failed = Some(olo_kit::words::of_said(&why));
             return;
         }
         self.exchanging = true;
@@ -167,7 +167,7 @@ impl View for ManualSignInSheet {
             }
             ManualMsg::Exchanged(Err(why)) => {
                 self.exchanging = false;
-                self.failed = Some(why);
+                self.failed = Some(olo_kit::words::of_said(&why));
                 self.code_field.update(cx, |f, cx| f.set_enabled(true, cx));
                 self.code_field.focus(cx);
             }
@@ -193,13 +193,13 @@ impl View for ManualSignInSheet {
             (None, Some(host)) => olo_kit::tr!("Sign in to {} on {}", client, host).to_string(),
             (None, None) => olo_kit::tr!("Sign in to {}", client).to_string(),
         };
-        let step1 = olo_kit::words::tr("1. Copy this link and open it in any browser (for example, a private window or another profile) to sign in:").to_string();
+        let step1 = olo_kit::words::tr("1. Copy this link and open it in a browser to sign in. You can use a private window or another profile.").to_string();
         let step2 = match provider {
-            Provider::Claude => olo_kit::words::tr("2. After signing in, paste the authentication code shown on the page below:").to_string(),
+            Provider::Claude => olo_kit::words::tr("2. After you sign in, paste the code shown in the browser.").to_string(),
             Provider::Codex => {
-                olo_kit::words::tr("2. After signing in, your browser redirects to a local address (the page won’t load). Paste that full URL from the address bar — or its code — below:").to_string()
+                olo_kit::words::tr("2. After you sign in, the browser opens a local address that won’t load. Paste the full URL from the address bar or the code from that URL.").to_string()
             }
-            Provider::Antigravity => olo_kit::words::tr("2. After signing in, paste the authorization code or callback URL below:").to_string(),
+            Provider::Antigravity => olo_kit::words::tr("2. After you sign in, paste the authorization code or callback URL.").to_string(),
         };
 
         // Read-only sunken URL well matching TextField's chrome, clickable to copy.
@@ -256,7 +256,7 @@ impl View for ManualSignInSheet {
             .child(small(where_note).color(sec));
 
         if let Some(why) = &self.failed {
-            frame = frame.child(gap(m::SPACING)).child(small(why.clone()).color(style::c(p.failure)));
+            frame = frame.child(gap(m::SPACING)).child(small(why.clone()).color(style::failure_ink(&p, p.panel_background)));
         }
 
         let sign_in_w = button_width("Sign In", true).max(button_width("Signing In…", true));
@@ -284,7 +284,7 @@ pub fn demo(mode: &str) -> Option<WindowHandle<ManualSignInSheet>> {
     let (provider, err) = match mode {
         "claude" => (Provider::Claude, None),
         "codex" => (Provider::Codex, None),
-        "error" => (Provider::Claude, Some("That code is from a different sign-in link. Copy the link above and sign in from it.".to_owned())),
+        "error" => (Provider::Claude, Some(olo_kit::words::tr("That code is from a different sign-in link. Copy the link above and sign in from it.").to_owned())),
         _ => return None,
     };
     let host = crate::aggregate::demo_host();

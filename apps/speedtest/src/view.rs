@@ -388,7 +388,7 @@ impl Speed {
     fn progress(&self) -> (f32, String) {
         let Some(running) = &self.running else {
             return match (&self.results, &self.error) {
-                (_, Some(e)) => (0.0, olo_kit::tr!("The test didn't finish: {}.", e)),
+                (_, Some(e)) => (0.0, olo_kit::tr!("The test didn’t finish: {}.", e)),
                 (Some(r), _) => (0.0, olo_kit::ago::ago_secs(r.when as i64, |d| if r.stopped { olo_kit::tr!("Stopped part way, {}", ago(d)) } else { olo_kit::tr!("Tested {}", ago(d)) })),
                 _ => (0.0, olo_kit::words::tr("Not tested yet.").into()),
             };
@@ -504,7 +504,7 @@ impl Speed {
 
         // Connection.
         let (place_figure, place_caption) = match &self.place {
-            Some((_, place, _)) if !place.colo.is_empty() => (place.colo.clone(), olo_kit::tr!("{}’s data centre", self.config.server.host)),
+            Some((_, place, _)) if !place.colo.is_empty() => (place.colo.clone(), olo_kit::tr!("{}’s data center", self.config.server.host)),
             Some(_) => ("–".into(), self.config.server.host.clone()),
             None => ("–".into(), self.config.server.host.clone()),
         };

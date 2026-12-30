@@ -47,6 +47,12 @@ pub fn color(id: i64, dark: bool) -> (Hsla, Hsla) {
 /// A person's or chat's picture: their photo when it's here, else their
 /// initials on their colour, round.
 pub fn picture(gr: &mut Painter, r: Bounds<Pixels>, id: i64, name: &str, img: Option<&Arc<RenderImage>>, dark: bool) {
+    picture_on_line(gr, r, id, name, img, dark);
+}
+
+/// Draw the picture and return the baseline for a name beside it.
+/// Initials set the baseline. A photo centers a plain label.
+pub fn picture_on_line(gr: &mut Painter, r: Bounds<Pixels>, id: i64, name: &str, img: Option<&Arc<RenderImage>>, dark: bool) -> Pixels {
     let r = style::snap(gr, r);
     let radius = r.size.width.min(r.size.height) / 2.0;
     let c = r.center();
@@ -54,7 +60,7 @@ pub fn picture(gr: &mut Painter, r: Bounds<Pixels>, id: i64, name: &str, img: Op
         let _ = gr.paint_image(r, Corners::all(radius), img.clone(), 0, false);
         let hair = style::hairline(gr);
         gr.paint_sector(c, radius - hair, radius, 0.0, std::f32::consts::TAU, hsla(0.0, 0.0, 0.0, 30.0 / 255.0));
-        return;
+        return style::baseline_at(gr, c.y, style::PLAIN_SIZE);
     }
     let (fill, _) = color(id, dark);
     gr.paint_sector(c, px(0.0), radius, 0.0, std::f32::consts::TAU, fill);
@@ -64,6 +70,7 @@ pub fn picture(gr: &mut Painter, r: Bounds<Pixels>, id: i64, name: &str, img: Op
     let h = f32::from(r.size.height);
     let size = (h * if letters.chars().count() > 1 { 0.38 } else { 0.44 }).round();
     style::label(gr, c.x, c.y, Align::Center, letters, size, style::ui_font(FontWeight::BOLD), white());
+    style::baseline_at(gr, c.y, size)
 }
 
 /// Somebody with no name known (a number, an address): a head and

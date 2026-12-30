@@ -1,0 +1,299 @@
+diff --git a/Libraries/LibRequests/RequestClient.cpp b/Libraries/LibRequests/RequestClient.cpp
+--- a/Libraries/LibRequests/RequestClient.cpp
++++ b/Libraries/LibRequests/RequestClient.cpp
+@@ -179,10 +179,12 @@
+         (*on_answer)(is_known);
+ }
+
+-void RequestClient::cache_cleared()
+-{
++void RequestClient::cache_cleared(u64 clear_cache_request_id)
++{
++    // ResourceLoader clears the cache on the page or worker that uses it. Other clients have no such cache.
+     if (on_cache_cleared)
+         on_cache_cleared();
++    async_acknowledge_cache_clear(clear_cache_request_id);
+ }
+
+ void RequestClient::request_requires_network(u64 request_id)
+diff --git a/Libraries/LibRequests/RequestClient.h b/Libraries/LibRequests/RequestClient.h
+--- a/Libraries/LibRequests/RequestClient.h
++++ b/Libraries/LibRequests/RequestClient.h
+@@ -76,7 +76,7 @@
+ private:
+     virtual void die() override;
+
+-    virtual void cache_cleared() override;
++    virtual void cache_cleared(u64 clear_cache_request_id) override;
+     virtual void request_requires_network(u64 request_id) override;
+     virtual void request_upload_progress(u64 request_id, u64 bytes_sent) override;
+     virtual void request_started(u64 request_id, IPC::File) override;
+diff --git a/Services/RequestServer/RequestClient.ipc b/Services/RequestServer/RequestClient.ipc
+--- a/Services/RequestServer/RequestClient.ipc
++++ b/Services/RequestServer/RequestClient.ipc
+@@ -29,5 +29,5 @@
+     websocket_closed(u64 websocket_id, u16 code, ByteString reason, bool clean) =|
+     websocket_ready_state_changed(u64 websocket_id, u32 ready_state) =|
+     websocket_subprotocol(u64 websocket_id, ByteString subprotocol) =|
+-    cache_cleared() =|
++    cache_cleared(u64 clear_cache_request_id) =|
+ }
+diff --git a/Services/RequestServer/RequestServer.ipc b/Services/RequestServer/RequestServer.ipc
+--- a/Services/RequestServer/RequestServer.ipc
++++ b/Services/RequestServer/RequestServer.ipc
+@@ -41,4 +41,5 @@
+     websocket_send_shared(u64 websocket_id, bool is_text, Core::AnonymousBuffer data) =|
+     websocket_close(u64 websocket_id, u16 code, ByteString reason) =|
+
++    acknowledge_cache_clear(u64 clear_cache_request_id) =|
+ }
+diff --git a/Services/RequestServer/Rust/src/server.rs b/Services/RequestServer/Rust/src/server.rs
+--- a/Services/RequestServer/Rust/src/server.rs
++++ b/Services/RequestServer/Rust/src/server.rs
+@@ -59,6 +59,9 @@
+ const NETWORK_USAGE_REPORT_INTERVAL: std::time::Duration = std::time::Duration::from_millis(500);
+
+ const IDLE_MEMORY_COLLECTION_DELAY: std::time::Duration = std::time::Duration::from_secs(1);
++
++const MAX_PENDING_CACHE_CLEARS: usize = 16;
++const CACHE_CLEAR_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
+ const MAX_WEBSOCKETS_PER_CLIENT: usize = 256;
+ const MAX_WEBSOCKETS: usize = 1024;
+@@ -182,6 +185,12 @@
+     WebSocket(Weak<WebSocket>),
+ }
+
++struct CacheClear {
++    waiting: HashSet<i32>,
++    deadline: tokio::time::Instant,
++    timer: tokio::task::JoinHandle<()>,
++}
++
+ pub struct Server {
+     control: Arc<Transport>,
+     is_control_open: Cell<bool>,
+@@ -200,6 +209,7 @@
+     idle_memory_collection_timer: RefCell<Option<tokio::task::JoinHandle<()>>>,
+
+     clients: RefCell<HashMap<i32, Rc<Client>>>,
++    cache_clears: RefCell<HashMap<u64, CacheClear>>,
+     transfer_leases: RefCell<HashMap<TransferLeaseKey, TransferLease>>,
+
+     /// What libcurl is working on, by easy handle.
+@@ -483,6 +493,52 @@
+     fn control_did_misbehave(&self, message: &str) {
+         ak::warnln!("RequestServer: The UI process misbehaved ({message}), disconnecting.");
+         self.control.close();
++    }
++
++    fn report_cache_clear(&self, clear_cache_request_id: u64, success: bool) {
++        self.post_to_control(request_server_control_client::messages::RemovedCacheEntries {
++            clear_cache_request_id,
++            success,
++        });
++    }
++
++    fn finish_cache_clear(&self, id: u64, success: bool) {
++        let Some(clear) = self.cache_clears.borrow_mut().remove(&id) else {
++            return;
++        };
++        clear.timer.abort();
++        // A queued reply can reach the event loop after the deadline but before its timer runs.
++        self.report_cache_clear(id, success && tokio::time::Instant::now() < clear.deadline);
++    }
++
++    fn clear_memory_caches(&self, id: u64, disk_cleared: bool) {
++        // A busy page or worker can still use its cached responses until it handles the clear.
++        // Wait for each client on this site, including those in private sessions.
++        let mut waiting = HashSet::new();
++        if self.process_top_level_site.borrow().is_some() {
++            for client in self.clients.borrow().values() {
++                waiting.insert(client.id);
++                client.post(request_client::messages::CacheCleared {
++                    clear_cache_request_id: id,
++                });
++            }
++        }
++        if !disk_cleared || waiting.is_empty() {
++            self.report_cache_clear(id, disk_cleared);
++            return;
++        }
++
++        let deadline = tokio::time::Instant::now() + CACHE_CLEAR_TIMEOUT;
++        let this = self.this.clone();
++        let timer = tokio::task::spawn_local(async move {
++            tokio::time::sleep_until(deadline).await;
++            if let Some(server) = this.upgrade() {
++                server.finish_cache_clear(id, false);
++            }
++        });
++        self.cache_clears
++            .borrow_mut()
++            .insert(id, CacheClear { waiting, deadline, timer });
+     }
+
+     fn handle_control_message(self: &Rc<Self>, message: request_server_control::Message) {
+@@ -748,6 +804,14 @@
+                 });
+             }
+             Message::RemoveCacheEntriesAccessedSince(message) => {
++                if self.cache_clears.borrow().contains_key(&message.clear_cache_request_id) {
++                    self.control_did_misbehave("reused pending cache clear ID");
++                    return;
++                }
++                if self.cache_clears.borrow().len() >= MAX_PENDING_CACHE_CLEARS {
++                    self.report_cache_clear(message.clear_cache_request_id, false);
++                    return;
++                }
+                 let success = match self.disk_cache_or_reopen(CACHE_OPEN_TIMEOUT_MS) {
+                     Some(cache) => cache.remove_entries_accessed_since(message.since.cache_cutoff()),
+                     None => self.unopened_disk_cache.borrow().is_none(),
+@@ -755,17 +819,7 @@
+                 self.alternative_services
+                     .borrow_mut()
+                     .remove_entries_received_since(message.since.0);
+-                // Each renderer and worker keeps its own fresh responses, even in private sessions.
+-                // Notify them on the site's own connections before acknowledging the clear.
+-                if self.process_top_level_site.borrow().is_some() {
+-                    for client in self.clients.borrow().values() {
+-                        client.post(request_client::messages::CacheCleared);
+-                    }
+-                }
+-                self.post_to_control(request_server_control_client::messages::RemovedCacheEntries {
+-                    clear_cache_request_id: message.clear_cache_request_id,
+-                    success,
+-                });
++                self.clear_memory_caches(message.clear_cache_request_id, success);
+             }
+             Message::SetDiskCacheSettings(message) => {
+                 if let Some(disk_cache) = self.disk_cache.get() {
+@@ -844,6 +898,18 @@
+
+         match message {
+             Message::GetClientId(_) => client.post(GetClientIdResponse { client_id: client.id }),
++            Message::AcknowledgeCacheClear(message) => {
++                // Only this connection can answer for its own cache. Ignore duplicate and late replies.
++                let id = message.clear_cache_request_id;
++                let last = self
++                    .cache_clears
++                    .borrow_mut()
++                    .get_mut(&id)
++                    .is_some_and(|clear| clear.waiting.remove(&client.id) && clear.waiting.is_empty());
++                if last {
++                    self.finish_cache_clear(id, true);
++                }
++            }
+             Message::StartRequest(request) => self.start_request(&client, request),
+             Message::AdoptRequest(request) => self.adopt_request(&client, &request),
+             Message::ReleaseRequestTransferLease(request) => {
+@@ -1372,6 +1438,17 @@
+             return;
+         };
+
++        // Losing a connection before its answer leaves the state of that agent's cache unknown.
++        let interrupted: Vec<_> = self
++            .cache_clears
++            .borrow()
++            .iter()
++            .filter_map(|(&id, clear)| clear.waiting.contains(&client_id).then_some(id))
++            .collect();
++        for id in interrupted {
++            self.finish_cache_clear(id, false);
++        }
++
+         self.transfer_leases.borrow_mut().retain(|_, lease| {
+             // A designation ends with the client it names.
+             if lease.adopter_client_id == Some(client_id) {
+@@ -1558,6 +1635,7 @@
+         performance_timer: RefCell::default(),
+         idle_memory_collection_timer: RefCell::default(),
+         clients: RefCell::default(),
++        cache_clears: RefCell::default(),
+         transfer_leases: RefCell::default(),
+         transfers: RefCell::default(),
+         event_loop_watch: Rc::default(),
+@@ -1633,6 +1711,9 @@
+             if arrival.is_over {
+                 taken_messages.remove(&None);
+                 server.is_control_open.set(false);
++                for (_, clear) in server.cache_clears.borrow_mut().drain() {
++                    clear.timer.abort();
++                }
+                 server.set_performance_monitor_enabled(false);
+                 // Lookups that are still waiting on the UI process will never be answered.
+                 server.system_resolutions.borrow_mut().clear();
+diff --git a/Services/RequestServer/Rust/src/tests/site_binding.rs b/Services/RequestServer/Rust/src/tests/site_binding.rs
+--- a/Services/RequestServer/Rust/src/tests/site_binding.rs
++++ b/Services/RequestServer/Rust/src/tests/site_binding.rs
+@@ -205,6 +205,70 @@
+ }
+
+ #[test]
++fn a_site_cache_clear_needs_each_clients_own_reply() {
++    use crate::ipc_types::{RequestServer_IsPrivate, UnixDateTime, request_client};
++
++    async fn notice(client: &mut TestClient) -> u64 {
++        client
++            .wait_for(|message| match message {
++                request_client::Message::CacheCleared(clear) => Some(clear.clear_cache_request_id),
++                _ => None,
++            })
++            .await
++    }
++    async fn result(service: &mut TestService) -> (u64, bool) {
++        service
++            .wait_for(|message| match message {
++                request_server_control_client::Message::RemovedCacheEntries(clear) => {
++                    Some((clear.clear_cache_request_id, clear.success))
++                }
++                _ => None,
++            })
++            .await
++    }
++    let clear = |clear_cache_request_id| request_server_control::messages::RemoveCacheEntriesAccessedSince {
++        clear_cache_request_id,
++        since: UnixDateTime(libhttp_rust::time::UnixDateTime::EARLIEST),
++    };
++    let answer = |clear_cache_request_id| request_server::messages::AcknowledgeCacheClear { clear_cache_request_id };
++
++    run_test(default_options(), async move |mut service| {
++        service.post(request_server_control::messages::SetTopLevelSite {
++            top_level_site: "https://example.org".into(),
++        });
++        let mut page = service
++            .connect_client_with_privacy(RequestServer_SiteBinding::Bound, RequestServer_IsPrivate::Yes)
++            .await;
++        let mut worker = service
++            .connect_client_with_privacy(RequestServer_SiteBinding::Bound, RequestServer_IsPrivate::Yes)
++            .await;
++
++        for id in [1, 2] {
++            service.post(clear(id));
++            assert_eq!(notice(&mut page).await, id);
++            assert_eq!(notice(&mut worker).await, id);
++        }
++        // A second answer from the page cannot stand in for a worker still busy with its first task.
++        page.post(answer(1));
++        page.post(answer(1));
++        page.post(answer(2));
++        worker.post(answer(2));
++        assert_eq!(result(&mut service).await, (2, true));
++        drop(worker);
++        assert_eq!(result(&mut service).await, (1, false));
++
++        service.post(clear(3));
++        assert_eq!(notice(&mut page).await, 3);
++        assert_eq!(result(&mut service).await, (3, false));
++        service.post(clear(4));
++        assert_eq!(notice(&mut page).await, 4);
++        page.post(answer(3));
++        page.post(answer(4));
++        assert_eq!(result(&mut service).await, (4, true));
++    });
++}
++
++#[test]
+ fn site_of_a_request_server_arrives_before_any_client() {
+     run_test(default_options(), async |mut service| {
+         service.post(request_server_control::messages::SetTopLevelSite {

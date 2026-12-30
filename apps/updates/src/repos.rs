@@ -705,7 +705,7 @@ impl View for AddRepo {
         }
         if let Some((t, failed)) = &self.note {
             let mut s = StringView::new(t.clone()).wrap(true);
-            s = if *failed { s.color(style::c(p.failure)) } else { s.dim(true) };
+            s = if *failed { s.color(style::failure_ink(&p, p.panel_background)) } else { s.dim(true) };
             col = col.child(s);
         }
         if let Some((name, _, sections)) = &self.found {

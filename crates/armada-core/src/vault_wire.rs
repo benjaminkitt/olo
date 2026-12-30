@@ -395,7 +395,7 @@ mod tests {
     use crate::{Db, VaultCrypto, vault::KEY_FILE};
 
     fn scratch() -> TestDir {
-        TestDir(std::env::temp_dir().join(format!("armada-vault-test-{}", olo_armada_proto::new_id())))
+        crate::engine::tests::short_test_dir("vault")
     }
 
     fn with_service<T>(store: &VaultStore, ask: impl FnOnce(UnixStream) -> T) -> T {
@@ -734,7 +734,7 @@ mod tests {
     #[test]
     fn a_secret_username_kept_in_plain_text_is_taken_out_when_the_store_opens() {
         let test = scratch();
-        std::fs::create_dir_all(&test.0).unwrap();
+        std::fs::create_dir_all(&test).unwrap();
         let (old, dir) = (test.join("old"), test.join("new"));
         let named = |title: &str, username: &str| olo_armada_proto::VaultItemSummary { username: Some(username.into()), ..new_item("site", title) };
         let plain = |key: &str, value: &str| {
@@ -825,7 +825,7 @@ mod tests {
     #[test]
     fn a_field_with_a_public_keys_name_is_still_read_as_itself() {
         let test = scratch();
-        std::fs::create_dir_all(&test.0).unwrap();
+        std::fs::create_dir_all(&test).unwrap();
         let store = VaultStore::open(&test.join("vault")).unwrap();
         let id = added(&store, "site", "Deploy", &[field("private_key", &ssh_pem()), field("Private_Key_Public", "a note")]);
         let person = VaultAccess { reported_actor: "Dana".into(), agent: false };
@@ -851,7 +851,7 @@ mod tests {
     #[test]
     fn fields_kept_under_one_key_are_each_read_by_a_key_of_their_own() {
         let test = scratch();
-        std::fs::create_dir_all(&test.0).unwrap();
+        std::fs::create_dir_all(&test).unwrap();
         let store = VaultStore::open(&test.join("vault")).unwrap();
         let values = ["one", "two", "three", "four"];
         let kept: Vec<_> = ["totp", "totp", "totp_2", "TOTP"].iter().zip(values).map(|(key, value)| field(key, value)).collect();

@@ -72,19 +72,18 @@ pub fn rule(p: &olo_theme::Palette) -> Hsla {
 
 /// The rows' look, for a row to know when it must be drawn again.
 pub fn row_key(v: &ToDoApp, i: usize) -> u64 {
-    let selected = |uid: &str| v.selected.as_deref() == Some(uid);
     match v.rows.get(i) {
         Some(Row::ToDo(n)) => match v.book.items.get(*n) {
             Some(item) => style::key((
                 &item.todo.title,
                 item.todo.open(),
-                v.lingering.contains_key(&item.todo.uid),
+                v.lingering.contains_key(&item.file),
                 due_said(v, item),
                 item.todo.remind.is_some(),
                 item.todo.attachments.len(),
                 item.todo.notes.is_empty(),
                 v.hue_of(&item.list),
-                selected(&item.todo.uid),
+                v.chosen(item),
                 v.book.list(&item.list).map(|l| &l.name),
                 (v.due_col.to_bits(), v.list_col.to_bits()),
             )),
@@ -182,7 +181,7 @@ pub fn paint_new_circle(g: &mut Painter, r: Bounds<Pixels>, across: f32, ink: Hs
 /// heading is the day they were done); what's done at the end of a list's
 /// own place says when it was, as its card does on the board.
 pub fn due_said(v: &ToDoApp, item: &olo_todo::Item) -> Option<(String, bool)> {
-    let settled = !item.todo.open() && !v.lingering.contains_key(&item.todo.uid);
+    let settled = !item.todo.open() && !v.lingering.contains_key(&item.file);
     if let (Place::List(_), true, Some(at)) = (&v.place, settled, item.todo.done_at) {
         return Some((olo_kit::tr!("Done {}", words::in_words(at.to_zoned(v.zone.clone()).date(), v.now.date())), false));
     }
@@ -238,7 +237,7 @@ pub fn columns(v: &ToDoApp) -> (f32, f32) {
         let Row::ToDo(n) = row else { continue };
         let Some(item) = v.book.items.get(*n) else { continue };
         let t = &item.todo;
-        let done_on = t.done_at.filter(|_| !t.open() && matches!(v.place, Place::List(_)) && !v.lingering.contains_key(&t.uid));
+        let done_on = t.done_at.filter(|_| !t.open() && matches!(v.place, Place::List(_)) && !v.lingering.contains_key(&item.file));
         let shape = match (done_on, &t.due) {
             (Some(at), _) => (true, at.to_zoned(zone.clone()).date(), None),
             (None, Some(due)) if due.is_date() => (false, olo_todo::view::due_day(due, zone), None),
@@ -332,7 +331,7 @@ fn paint_row(v: &ToDoApp, g: &mut Painter, r: Bounds<Pixels>, i: usize) {
         Some(Row::ToDo(n)) => {
             let Some(item) = v.book.items.get(*n) else { return };
             let t = &item.todo;
-            let selected = v.selected.as_deref() == Some(t.uid.as_str());
+            let selected = v.chosen(item);
             // (Struck and quiet the moment it's checked, while it lingers
             // too: what happened is seen before it goes.)
             let done = !t.open();
@@ -507,10 +506,10 @@ pub fn view(v: &mut ToDoApp, cx: &mut Cx<ToDoApp>) -> Element {
     let entry = (v.place != Place::Done).then(|| entry_row(v, cx));
     let body = if n == 0 && !v.loading {
         let (text, detail) = match &v.place {
-            Place::Today => ("Nothing due today", "What's due today, and anything overdue, shows here."),
+            Place::Today => ("Nothing due today", "What’s due today, and anything overdue, shows here."),
             Place::Upcoming => ("Nothing coming up", "To-dos due after today show here, by day."),
-            Place::All => ("Nothing to do", "Every list's to-dos show here."),
-            Place::Done => ("Nothing done yet", "What's checked off shows here, the newest first."),
+            Place::All => ("Nothing to do", "Every list’s to-dos show here."),
+            Place::Done => ("Nothing done yet", "What’s checked off shows here, the newest first."),
             Place::List(_) => ("Nothing to do here", "Type a to-do above, and press Return."),
         };
         EmptyState::new(text).icon("todo").detail(detail).into_element()
@@ -538,9 +537,9 @@ pub fn view(v: &mut ToDoApp, cx: &mut Cx<ToDoApp>) -> Element {
             // (Files dropped on a to-do are attached to it.)
             .on_drop(cx.listener(|v: &mut ToDoApp, paths: &olo_kit::ExternalPaths, cx| {
                 let at = cx.mouse_position();
-                if let Some(uid) = row_at(v, at).and_then(|(row, _)| uid_at(v, row)) {
-                    v.select(Some(uid.clone()), cx);
-                    cx.send(Msg::Attach(uid, paths.paths().to_vec()));
+                if let Some(task) = row_at(v, at).and_then(|(row, _)| task_at(v, row)) {
+                    v.select(Some(task.clone()), cx);
+                    cx.send(Msg::Attach(task, paths.paths().to_vec()));
                 }
             }));
         ScrollView::new(&v.list_scroll).border(false).auto_hide(true).child(inner).into_element()
@@ -566,9 +565,9 @@ fn row_at(v: &ToDoApp, at: olo_kit::Point<Pixels>) -> Option<(usize, bool)> {
     Some((row, (CHECK_X - 6.0..=CHECK_X + CHECK + 6.0).contains(&x)))
 }
 
-fn uid_at(v: &ToDoApp, row: usize) -> Option<String> {
+fn task_at(v: &ToDoApp, row: usize) -> Option<crate::TaskId> {
     match v.rows.get(row)? {
-        Row::ToDo(n) => v.book.items.get(*n).map(|i| i.todo.uid.clone()),
+        Row::ToDo(n) => v.book.items.get(*n).map(crate::TaskId::of),
         Row::Heading(_) | Row::Nothing => None,
     }
 }
@@ -581,12 +580,12 @@ fn press(v: &mut ToDoApp, e: &MouseDownEvent, cx: &mut Cx<ToDoApp>) {
         v.select(None, cx);
         return;
     };
-    let Some(uid) = uid_at(v, row) else { return };
+    let Some(task) = task_at(v, row) else { return };
     if on_check {
-        v.check(&uid, cx);
+        v.check(&task, cx);
         return;
     }
-    v.select(Some(uid), cx);
+    v.select(Some(task), cx);
     // (Twice: its details, the caret in its title.)
     if e.click_count >= 2 {
         v.details_pane.show_pane();
@@ -602,8 +601,8 @@ fn press(v: &mut ToDoApp, e: &MouseDownEvent, cx: &mut Cx<ToDoApp>) {
 /// A to-do's menu (a secondary click): what the menus say of it.
 fn menu(v: &mut ToDoApp, e: &MouseDownEvent, cx: &mut Cx<ToDoApp>) {
     let Some((row, _)) = row_at(v, e.position) else { return };
-    let Some(uid) = uid_at(v, row) else { return };
-    v.select(Some(uid), cx);
+    let Some(task) = task_at(v, row) else { return };
+    v.select(Some(task), cx);
     let done = v.selected_item().is_some_and(|i| !i.todo.open());
     let menu = olo_kit::Menu::new("To-Do")
         .item(if done { "Mark as Not Done" } else { "Mark as Done" }, "check")

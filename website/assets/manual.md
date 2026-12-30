@@ -9,7 +9,7 @@ This is the guide that olo-desktop.com opens as a book (`#manual`), as Markdown 
 
 ## About This Book
 
-This guide is written for anyone sitting down at Olo for the first time, whether you are coming from a Mac, Windows, another Linux desktop or an old favourite from the 1990s. Six short chapters walk through Olo in the order you will meet it: the desktop itself, your files, terminals and coding agents, everyday apps, personalising your setup, and a quick reference at the back.
+This guide is written for anyone sitting down at Olo for the first time, whether you are coming from a Mac, Windows, another Linux desktop or an old favorite from the 1990s. Six short chapters walk through Olo in the order you will meet it: the desktop itself, your files, terminals and coding agents, everyday apps, personalizing your setup, and a quick reference at the back.
 
 Read straight through from page 4, or click any chapter tab along the page edge (or open the Contents, page 3) to turn directly to what you need. Keep this guide near your computer.
 
@@ -41,7 +41,7 @@ Every screenshot in this guide was captured directly from Olo’s own applicatio
   - Passwords, Telegram and Your Phone: page 20
   - Weather, Screenshot and the Toolbox: page 21
 - Chapter 5. Making Olo Yours: page 22. Switch classic looks, tune night light and displays, and keep Olo healthy.
-  - Looks, Colour Schemes and Icon Sets: page 23
+  - Looks, Color Schemes and Icon Sets: page 23
   - Light, Dark and Night; Displays and Sound: page 24
   - Upgrades, Olo Doctor and Olo Rescue: page 25
 - Chapter 6. Quick Reference: page 26. Keyboard shortcut cards, how agents read Olo, the index and colophon.
@@ -67,9 +67,9 @@ Olo
 
 ## How to Use This Guide
 
-You do not need to memorise anything before you begin. Most chapters include a short step you can try straight away, and Chapter 6 gathers every essential shortcut onto two quick-reference cards (pages 26–27).
+You do not need to memorize anything before you begin. Most chapters include a short step you can try straight away, and Chapter 6 gathers every essential shortcut onto two quick-reference cards (pages 26–27).
 
-Olo ships with the Mac keyboard profile. In it, ⌘ is the Super key (carrying the Windows logo on most PC keyboards), and Caps Lock acts as a second Control key. Every shortcut in this guide uses that default profile. Prefer Windows or BeOS bindings? Open **Preferences ▸ Keyboard** to switch profiles, enable opening the command palette with a single tap of ⌘, or click Save As… to keep a customised profile under its own name; edit any binding under Shortcuts.
+Olo ships with the Mac keyboard profile. In it, ⌘ is the Super key (carrying the Windows logo on most PC keyboards), and Caps Lock acts as a second Control key. Every shortcut in this guide uses that default profile. Prefer Windows or BeOS bindings? Open **Preferences ▸ Keyboard** to switch profiles, enable opening the command palette with a single tap of ⌘, or click Save As… to keep a customized profile under its own name; edit any binding under Shortcuts.
 
 Olo starts on the keyboard layout your computer is set to. To use another, open **Preferences ▸ Keyboard ▸ Typing** and choose it from Keyboard layout; Other Layouts… there searches every layout by language, country or name. Shortcuts go by the letter, so on Dvorak ⌘C is the key that types C.
 
@@ -78,7 +78,7 @@ Olo starts on the keyboard layout your computer is set to. To use another, open 
 - **Figure 2-1** and **(page 11)**: Numbered screenshots (one with the mark at the end of its caption opens whole) and page cross-references.
 - **Try This**: A quick, safe exercise you can test on your desktop right now.
 - **Tip**: A faster key, hidden preference or workflow worth keeping up your sleeve.
-- **Note**: A piece of craft or history from Olo and its BeOS lineage, or a plain word about beta behaviour.
+- **Note**: A piece of craft or history from Olo and its BeOS lineage, or a plain word about beta behavior.
 - **Shortcuts**: The keys you will reach for most in that section, one to a row.
 
 ## Chapter 1. First Steps on Your Olo Desktop
@@ -104,14 +104,16 @@ This chapter covers the basics of Olo’s desktop: window tabs and menu bars, **
 
 *Page 7*
 
-The desktop itself belongs to Tracker, holding your disks, your Home folder and any files you keep within reach.
+Tracker shows your disks, Home folder and desktop files.
 
-At the top right of every display sits Deskbar: the **Olo** menu (your apps and any AppImages in `~/AppImages`), a clock showing upcoming Calendar events, a tray for network, battery, volume, notifications, upgrades and **Olo Doctor**, optional live system meters and App Glances, and each workspace’s open windows. Need full width? Press ⌃⌘D to fold it away (at the top right, where it covers no window), and again whenever you want it back. **Preferences ▸ Deskbar ▸ Place** puts it in another corner, or as a row along the top or bottom edge.
+Deskbar starts at the top right of each display. The **Olo** menu lists apps and AppImages in `~/AppImages`. The clock shows upcoming Calendar events. Check the tray for network, battery, volume, notifications, upgrades and **Olo Doctor**. Deskbar lists each workspace’s open windows and can show live meters and App Glances.
+
+Press ⌃⌘D to fold or unfold Deskbar at the top right. In **Preferences ▸ Deskbar ▸ Layout**, choose another corner, the top or bottom edge, or the main display only.
 
 ![Full Olo desktop shown reduced with coding agents running beside Tracker previewing a picture, Calendar in Month view, desktop icons and Deskbar with live meters at the top right.](img/desktop-1920.webp)
 *Figure 1-1. The Olo desktop at work, shown reduced, with numbered callouts to its main landmarks*
 
-1. Window tab: yellow on the active window, grey on the rest, with close and zoom boxes.
+1. Window tab: yellow on the active window, gray on the rest, with close and zoom boxes.
 2. Window menu bar: every window carries its own menus right above the work they act on.
 3. Desktop icons: your disks, Home and desktop files, managed directly by Tracker.
 4. Deskbar: the Olo menu, clock with upcoming events, status tray, live meters and open windows.
@@ -122,7 +124,7 @@ At the top right of every display sits Deskbar: the **Olo** menu (your apps and 
 
 *Page 8*
 
-Every window puts its title on a tab along its top edge, yellow on the active window and grey on the rest, with a close box at the left and a zoom box at the right. Double-click any tab (or press ⌃⌘M) to roll the window up to its tab alone. Windows can share one tab bar as a group (⌃Tab steps between them), and every window keeps its own menu bar right above its content.
+Every window puts its title on a tab along its top edge, yellow on the active window and gray on the rest, with a close box at the left and a zoom box at the right. Double-click any tab (or press ⌃⌘M) to roll the window up to its tab alone. Windows can share one tab bar as a group (⌃Tab steps between them), and every window keeps its own menu bar right above its content.
 
 To tidy a busy desk, **Fan Out** (⌃⌘/) lays every tab side by side, **Cascade** (⌃⌘\) stacks windows in order, and ⌃⌘Z undoes the arrangement. Hide a window (⌘M), hide an app (⌘H), or show the desktop (⌘F3).
 
@@ -137,15 +139,21 @@ Press ⌘Space to open the **command palette**. Type to search apps, the front a
 
 *Page 9*
 
-Each display keeps its own workspaces (**Preferences ▸ Workspaces**). Switch with ⌃← and ⌃→, or go straight to one with ⌃1 to ⌃9; add ⇧ to take the active window along. Press ⌃↑ for **Overview**, showing every workspace with a jump letter on each window. Press ⌘Tab for **Twitcher**, ⌥Tab for apps on visible workspaces, or ⌘` for windows of the current app.
+Each display has its own workspaces (**Preferences ▸ Workspaces**). Switch with ⌃←, ⌃→ or ⌃1 to ⌃9. Add ⇧ to take the active window along. Press ⌃↑ for **Overview**, then type a window’s letter. Use ⌘Tab for **Twitcher**, ⌥Tab for apps on visible workspaces and ⌘` for this app’s windows.
 
-In **Deskbar**’s tray, each workspace chooses Standard, **Focus** (⌃⌥⌘O, one zoomed window at a time), or **Auto-Tiling** (⌃⌥⌘T), with seven layouts: Main and Stack, Halves, Columns, Rows, Grid, Spiral and Scrolling (⌃⌥⌘Space cycles them; ⌃⌥⌘ with H, J, K or L moves between tiles, as Vim’s keys do). In any mode, tile a window by hand: ⌃⌥← and ⌃⌥→ for halves; ⌃⌥ with U, I, J or K for quarters, or D, F or G for thirds; ⌃⌥Return to zoom and ⌃⌥⌫ to restore. Every Olo app fits down to a quarter screen. To drag inside a window, choose Left Alt or Super in **Preferences ▸ Windows ▸ Dragging a Window**. Hold the key and drag with the left button to move or the right button to resize. Apps don’t get left or right clicks made with the key held. New windows open in a cascade from the top left. To centre them, choose **Preferences ▸ Windows ▸ New Windows in Standard Mode ▸ In the middle of the screen**. New windows, including floating windows, open in the middle of the space left by Deskbar and other panels. If the middle is taken, the next window opens a step down and to the right.
+In **Deskbar**’s tray, choose Standard, **Focus** (⌃⌥⌘O, one zoomed window) or **Auto-Tiling** (⌃⌥⌘T) for each workspace. Hold ⌃⌥⌘ and press Space to cycle layouts or H, J, K or L to move between tiles.
+
+In any mode, hold ⌃⌥. Use ← or → for halves, U, I, J or K for quarters and D, F or G for thirds. Return zooms and ⌫ restores.
+
+In **Preferences ▸ Windows ▸ Placement & Dragging**, choose Left Alt or Super for **Drag inside windows**. Hold it and drag with the left button to move or the right to resize. Apps won’t receive those clicks.
+
+New windows cascade from the top left. On the same tab, **In the middle of the screen** centers standard and floating windows clear of panels. If the center is taken, the next window opens a step down and right.
 
 *Figure 1-3. Olo’s seven auto-tiling layouts, chosen per workspace*: Main and Stack, Halves, Columns, Rows, Grid, Spiral and Scrolling.
 
 > **Tip:** Reach any button without a mouse
 >
-> Tick Press Control twice for keyboard hints in **Preferences ▸ Keyboard ▸ Typing**, then press ⌃ twice. Yellow key caps appear over every control; type a letter to pick it, or press Esc to clear them.
+> In **Preferences ▸ Keyboard ▸ Typing**, tick “Press Control twice for keyboard hints”. Tap ⌃ twice, then type the letter on a yellow hint. Esc hides the hints.
 
 ## Chapter 2. Files, Folders and Finding Things
 
@@ -208,7 +216,7 @@ Archives need no helper app either: Tracker opens zip, tar, 7z, RAR, ISO, UDF an
 
 *Page 13*
 
-When storage grows tight, open **DiskUsage** from the **Olo** menu. It scans your drive and draws a ring chart showing which folders take up space. Click a ring to step into a folder, the centre to step back out, and drag what you don’t need into the **Collector** at the bottom. From there, Move to Trash can be undone; Delete… removes the files for good.
+When storage grows tight, open **DiskUsage** from the **Olo** menu. It scans your drive and draws a ring chart showing which folders take up space. Click a ring to step into a folder, the center to step back out, and drag what you don’t need into the **Collector** at the bottom. From there, Move to Trash can be undone; Delete… removes the files for good.
 
 ![DiskUsage’s ring chart of Home, 417 MB, in shades of blue, beside a list of its folders and files: .local, .cache, Pictures, Downloads and more.](img/app-disk-usage-light-2x.webp)
 *Figure 2-3. DiskUsage drawing a Home folder of 417 MB as rings, beside its folders and files*
@@ -327,7 +335,7 @@ Olo ships 24 native apps built on the same kit, so menus, keys, scrolling and da
 **Calendar** brings Google, Fastmail and CalDAV calendars (Nextcloud, iCloud or any standard server) into Day, Week, Month and Agenda views backed by lossless iCalendar storage. Drag events to move them, or let its assistant draft an event that waits for your click. To reply to an invitation, set **Going** and click **Save**. For a repeating invitation, choose **Only This One** or **All of Them**. Upcoming events appear right under **Deskbar**’s clock.
 
 ![Calendar’s sidebar list of calendars: Family in orange, Holidays in purple, Personal in green and Work in blue, each ticked.](img/app-calendar-light-2x.webp)
-*Figure 4-1. Calendar’s four calendars, each in its own colour, ticked to show in the week*
+*Figure 4-1. Calendar’s four calendars, each in its own color, ticked to show in the week*
 
 **To-Do** keeps your tasks as plain `.ics` files, in Today, Upcoming, All, Done and lists of your own, as a list or a Kanban board, with quick entry in plain words, reminders and attachments. Connect Google, Fastmail, CalDAV, GitHub and Telegram accounts once in **Preferences ▸ Integrations**.
 
@@ -351,9 +359,9 @@ Olo ships 24 native apps built on the same kit, so menus, keys, scrolling and da
 
 *Page 21*
 
-**Weather** draws hour-by-hour forecasts from tomorrow.io in forty-four layers, down to the cloud base. Ask its assistant when to go for a run and it marks the best hours on the charts; a forecast can sit in **Deskbar** too.
+**Weather** shows 44 hourly forecast layers from tomorrow.io, down to cloud base. Ask its assistant to mark good times for a run. You can show the forecast in **Deskbar** too.
 
-**Screenshot** takes the whole screen, the active window or an area you drag, and records MP4 video (H.264, AV1, or HEVC where the graphics card has it) of just the frames that changed. A picture just taken can be dragged straight out of its notification, or out of its card in Deskbar’s Inbox, into any app.
+**Screenshot** captures the screen, active window or a selection. Drag pictures from the banner or Deskbar’s Inbox. MP4 recordings save changed frames in H.264, AV1 or HEVC where supported.
 
 ![Screenshot’s options: Capture active window, Include window border, Include mouse pointer, and Delay set to 0 seconds.](img/app-screenshot-light-2x.webp)
 *Figure 4-4. Screenshot’s options: the active window and its border, the pointer, and a delay before it takes*
@@ -388,7 +396,7 @@ Twenty-nine **Preferences** panels cover themes, displays, sound, Bluetooth, pow
 
 **In This Chapter**
 
-- Looks, Colour Schemes and Icon Sets: page 23
+- Looks, Color Schemes and Icon Sets: page 23
 - Light, Dark and Night; Displays and Sound: page 24
 - Upgrades, Olo Doctor and Olo Rescue: page 25
 
@@ -396,18 +404,18 @@ Twenty-nine **Preferences** panels cover themes, displays, sound, Bluetooth, pow
 >
 > Press ⌘Space, type `night` (or any setting name), and press Return. Olo opens **Preferences ▸ Appearance** and highlights **Night Mode**.
 
-### Looks, Colour Schemes and Icon Sets
+### Looks, Color Schemes and Icon Sets
 
 *Page 23*
 
-Open **Preferences ▸ Themes** and you can change the look of the entire desktop with a single click. Olo ships five classic looks, each bringing its own window frames, icons and paired 4K wallpaper, alongside twenty-three colour schemes (including Catppuccin, GitHub, One Dark Pro, Dracula, Tokyo Night, Solarized, Gruvbox, Nord, Rosé Pine and Kanagawa), all using Classic’s icons.
+Open **Preferences ▸ Themes** and you can change the look of the entire desktop with a single click. Olo ships five classic looks, each bringing its own window frames, icons and paired 4K wallpaper, alongside twenty-three color schemes (including Catppuccin, GitHub, One Dark Pro, Dracula, Tokyo Night, Solarized, Gruvbox, Nord, Rosé Pine and Kanagawa), all using Classic’s icons.
 
-Six icon sets come built in: Classic, Platinum, BeOS, AmigaOS, Aqua and Flat, which suits any look. Click Customize… to edit any theme’s colours, icon set or wallpaper live, and GTK, Qt and Chrome follow straight away. Alongside classic systems’ tiled patterns redrawn for 4K, Olo includes six wallpapers of its own (Orbit, Halo, Ribbons, Shapes, Glass and Dunes). Olo renders every window pixel-exact at 1×, 1.25×, 1.5×, 1.75×, and 2× without bitmap resampling.
+Six icon sets come built in: Classic, Platinum, BeOS, AmigaOS, Aqua and Flat, which suits any look. Click Customize… to edit any theme’s colors, icon set or wallpaper live, and GTK, Qt and Chrome follow straight away. Alongside classic systems’ tiled patterns redrawn for 4K, Olo includes six wallpapers of its own (Orbit, Halo, Ribbons, Shapes, Glass and Dunes). Olo renders every window pixel-exact at 1×, 1.25×, 1.5×, 1.75×, and 2× without bitmap resampling.
 
 - [Classic](img/look-classic-1to1-2x.webp): After BeOS, Olo’s own
 - [Platinum](img/look-platinum-1to1-2x.webp): After Mac OS 9
 - [BeOS](img/look-beos-1to1-2x.webp): R5’s palette and icons
-- [AmigaOS](img/look-amigaos-1to1-2x.webp): Workbench 3 flat chrome
+- [AmigaOS](img/look-amigaos-1to1-2x.webp): Workbench 3
 - [Aqua](img/look-aqua-1to1-2x.webp): Early Mac OS X gel
 - [Tokyo Night](img/look-tokyo-night-1to1-2x.webp): One of 23 schemes
 
@@ -424,7 +432,7 @@ Six icon sets come built in: Classic, Platinum, BeOS, AmigaOS, Aqua and Flat, wh
 
 *Page 24*
 
-In **Preferences ▸ Appearance**, choose Light, Dark or Automatic, which switches to Dark between your scheduled night hours. **Night Mode** can be Off, On or Scheduled between From and To, warming the screen from 2500 K to 6000 K and shifting gradually over one minute to three hours. Because Olo warms the display output directly rather than tinting windows, screenshots stay colour-true, and transitions fade over a second and a half.
+In **Preferences ▸ Appearance**, choose Light, Dark or Automatic, which switches to Dark between your scheduled night hours. **Night Mode** can be Off, On or Scheduled between From and To, warming the screen from 2500 K to 6000 K and shifting gradually over one minute to three hours. Because Olo warms the display output directly rather than tinting windows, screenshots stay color-true, and transitions fade over a second and a half.
 
 | Setting | Choices |
 |---|---|
@@ -493,7 +501,7 @@ Keep these two cards handy while the keys settle in. Each is the default Mac pro
 
 *Page 27*
 
-These window, tiling and standard app shortcuts work consistently across Olo, and every binding can be customised in **Preferences ▸ Keyboard ▸ Shortcuts**. A virtual machine or a remote desktop viewer can ask for every key you press in its window. Olo asks you first.
+These window, tiling and standard app shortcuts work consistently across Olo, and every binding can be customized in **Preferences ▸ Keyboard ▸ Shortcuts**. A virtual machine or a remote desktop viewer can ask for every key you press in its window. Olo asks you first.
 
 **Windows and tiling**
 
@@ -501,7 +509,7 @@ These window, tiling and standard app shortcuts work consistently across Olo, an
 |---|---|
 | ⌃⌥← | Left half (⌃⌥→ right) |
 | ⌃⌥U | Top left quarter (I, J, K the others) |
-| ⌃⌥D | Left third (F centre, G right) |
+| ⌃⌥D | Left third (F center, G right) |
 | ⌃⌥Return | Zoom or unzoom |
 | ⌃⌥⌫ | Back to its own size |
 | ⌃⌘M | Roll up or down |
@@ -578,7 +586,7 @@ At rest, Olo does no background work. **DeskCalc**’s `1000 ÷ 120` is the 8.3 
 - Claude Code: 14, 17
 - Codex: 14, 17
 - Collector: 13
-- Colour schemes: 23
+- Color schemes: 23
 - Column view: 7, 11
 - Command palette: 8, 18, 22
 - Customize…: 23

@@ -67,6 +67,8 @@ const LEAVE_GUARD: Duration = Duration::from_secs(30);
 /// How long the socket's reader may take to see a socket it has cut
 /// off end: only a hang guard.
 const CUT_GUARD: Duration = Duration::from_secs(5);
+/// A display can need both waits before the next device can enter.
+pub(crate) const GIVE_BACK_GUARD: Duration = LEAVE_GUARD.saturating_add(CUT_GUARD);
 /// How long a device turned away may stay before its connection is
 /// closed anyway: only a guard for the disconnect already sent.
 const DENIED_GUARD: Duration = Duration::from_secs(30);
@@ -155,7 +157,10 @@ impl RdpServerDisplay for Display {
         }
         let scale = self.session.scale.lock().unwrap().map_or(1.0, |s| f64::from(s) / 100.0);
         let asked = fitted(self.size.width, self.size.height, scale);
-        let failed = |e| <ironrdp_server::ServerError as ironrdp_server::ServerErrorExt>::reason("app_server", e);
+        let failed = |e| {
+            self.session.enter_failed.store(true, SeqCst);
+            <ironrdp_server::ServerError as ironrdp_server::ServerErrorExt>::reason("app_server", e)
+        };
         let device = self.session.device();
         let attach = self.session.attach.lock().unwrap().take();
         // (At app_server from the ask on: the next device waits until the
@@ -357,6 +362,7 @@ fn conduct(session: Arc<Session>, conducting: Conducting, desktop: Desktop, pipe
             match Desktop::enter(&socket, session.device(), size).await {
                 Ok((d, _)) => desktop = Some(d),
                 Err(e) => {
+                    session.enter_failed.store(true, SeqCst);
                     eprintln!("olo-remote-desktop: the device can't follow into the session signed in to: {e}");
                     break;
                 }

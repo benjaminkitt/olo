@@ -192,23 +192,62 @@ pub(crate) fn field_type(t: ItemFieldType) -> &'static str {
     }
 }
 
-fn find<'a, T>(list: impl Iterator<Item = &'a T> + Clone, key: &str, id: impl Fn(&T) -> &str, name: impl Fn(&T) -> &str) -> Result<&'a T, String>
-where
-    T: 'a,
-{
-    if let Some(x) = list.clone().find(|x| id(x) == key) {
-        return Ok(x);
-    }
-    let named: Vec<&T> = list.filter(|x| name(x).eq_ignore_ascii_case(key)).collect();
-    match named[..] {
-        [x] => Ok(x),
-        [] => Err("not found".into()),
-        _ => Err("more than one matches; use its ID".into()),
+/// Only a missing name lets a caller try another store. Keep the
+/// distinction until the whole reference has been checked.
+enum LookupError {
+    Missing(String),
+    Failed(String),
+}
+
+impl LookupError {
+    fn message(self) -> String {
+        match self {
+            Self::Missing(message) | Self::Failed(message) => message,
+        }
     }
 }
 
+impl From<String> for LookupError {
+    fn from(message: String) -> Self {
+        Self::Failed(message)
+    }
+}
+
+/// Older callers take the first match by ID, or the first field or
+/// file by name. A local-first lookup needs one unambiguous match.
+fn first_match<T>(mut matches: impl Iterator<Item = T>, local_first: bool) -> Result<Option<T>, LookupError> {
+    let first = matches.next();
+    if local_first && first.is_some() && matches.next().is_some() {
+        return Err(LookupError::Failed("more than one matches. Use its ID.".into()));
+    }
+    Ok(first)
+}
+
+fn find<'a, T: 'a>(
+    list: impl Iterator<Item = &'a T> + Clone,
+    key: &str,
+    id: impl Fn(&T) -> &str,
+    name: impl Fn(&T) -> &str,
+    local_first: bool,
+    what: impl FnOnce() -> String,
+) -> Result<&'a T, LookupError> {
+    if let Some(x) = first_match(list.clone().filter(|x| id(x) == key), local_first)? {
+        return Ok(x);
+    }
+    let mut named = list.filter(|x| name(x).eq_ignore_ascii_case(key));
+    match (named.next(), named.next()) {
+        (Some(x), None) => Ok(x),
+        (None, _) => Err(LookupError::Missing(format!("{}: not found", what()))),
+        _ => Err(LookupError::Failed(format!("{}: more than one matches; use its ID", what()))),
+    }
+}
+
+fn lookup_vault<'a>(data: &'a Data, key: &str, local_first: bool) -> Result<&'a VaultOverview, LookupError> {
+    find(data.vaults.iter(), key, |v| &v.id, |v| &v.title, local_first, || format!("\"{key}\" isn't a vault in this account"))
+}
+
 pub(crate) fn vault<'a>(data: &'a Data, key: &str) -> Result<&'a VaultOverview, String> {
-    find(data.vaults.iter(), key, |v| &v.id, |v| &v.title).map_err(|e| format!("\"{key}\" isn't a vault in this account: {e}"))
+    lookup_vault(data, key, false).map_err(LookupError::message)
 }
 
 fn item<'a>(data: &'a Data, vault_key: Option<&str>, key: &str) -> Result<&'a Entry, String> {
@@ -218,21 +257,23 @@ fn item<'a>(data: &'a Data, vault_key: Option<&str>, key: &str) -> Result<&'a En
 /// An item by its ID or name, in a vault or any, the archived too where
 /// asked (`--include-archive`).
 pub(crate) fn item_in<'a>(data: &'a Data, vault_key: Option<&str>, key: &str, include_archive: bool) -> Result<&'a Entry, String> {
-    let in_vault = match vault_key {
-        Some(v) => Some(vault(data, v)?.id.clone()),
-        None => None,
-    };
-    let list =
-        data.entries.iter().filter(move |e| e.state == ItemState::Active || include_archive && e.state == ItemState::Archived).filter(move |e| in_vault.as_ref().is_none_or(|v| &e.item.vault_id == v));
-    find(list, key, |e| &e.item.id, |e| &e.item.title).map_err(|e| {
-        format!(
-            "\"{key}\" isn't an item{}: {e}",
-            match vault_key {
-                Some(v) => format!(" in vault {v}"),
-                None => String::new(),
-            }
-        )
-    })
+    lookup_item(data, vault_key, key, include_archive, false).map_err(LookupError::message)
+}
+
+fn lookup_item<'a>(data: &'a Data, vault_key: Option<&str>, key: &str, include_archive: bool, local_first: bool) -> Result<&'a Entry, LookupError> {
+    let in_vault = vault_key.map(|v| lookup_vault(data, v, local_first)).transpose()?;
+    let list = data.entries.iter().filter(|e| e.state == ItemState::Active || include_archive && e.state == ItemState::Archived).filter(|e| in_vault.is_none_or(|v| e.item.vault_id == v.id));
+    find(
+        list,
+        key,
+        |e| &e.item.id,
+        |e| &e.item.title,
+        local_first,
+        || {
+            let location = vault_key.map(|v| format!(" in vault {v}")).unwrap_or_default();
+            format!("\"{key}\" isn't an item{location}")
+        },
+    )
 }
 
 fn vault_name(data: &Data, id: &str) -> String {
@@ -411,6 +452,29 @@ pub fn full(data: &Data, e: &Entry) -> Value {
     v
 }
 
+fn named_file<'a>(i: &'a Item, r: &reference::SecretReference, local_first: bool) -> Result<Option<&'a onepassword::FileAttributes>, LookupError> {
+    // FileGet accepts either an ID or a name for a section. Do not
+    // offer a file if that request could reach two sections.
+    if local_first
+        && let Some(s) = &r.section
+        && first_match(i.sections.iter().filter(|x| x.id == *s || x.title.eq_ignore_ascii_case(s)), true)?.is_none()
+    {
+        return Ok(None);
+    }
+    let in_section = |id: &str| match &r.section {
+        None => true,
+        Some(s) => i.sections.iter().any(|x| x.id == id && (x.id == *s || x.title.eq_ignore_ascii_case(s))),
+    };
+    let files = || i.document.iter().filter(|_| r.section.is_none()).chain(i.files.iter().filter(|f| in_section(&f.section_id)).map(|f| &f.attributes));
+    if let Some(f) = first_match(files().filter(|f| f.id == r.field), local_first)? {
+        return Ok(Some(f));
+    }
+    if let Some(f) = first_match(files().filter(|f| f.name == r.field), local_first)? {
+        return Ok(Some(f));
+    }
+    first_match(files().filter(|f| f.name.eq_ignore_ascii_case(&r.field)), local_first)
+}
+
 /// The file an `op://` reference names, `(its id, its name)`: one of the
 /// item's attachments (in the section it names, if it names one), or a
 /// Document item's file, by ID, else by name.
@@ -418,12 +482,7 @@ pub fn attachment(data: &Data, text: &str) -> Result<(String, String), String> {
     let r = reference::validate(text).map_err(|e| e.to_string())?;
     let e = item(data, Some(&r.vault), &r.item)?;
     let i = &e.item;
-    let in_section = |id: &str| match &r.section {
-        None => true,
-        Some(s) => i.sections.iter().any(|x| x.id == id && (x.id == *s || x.title.eq_ignore_ascii_case(s))),
-    };
-    let files: Vec<&onepassword::FileAttributes> = i.document.iter().filter(|_| r.section.is_none()).chain(i.files.iter().filter(|f| in_section(&f.section_id)).map(|f| &f.attributes)).collect();
-    let found = files.iter().find(|f| f.id == r.field).or_else(|| files.iter().find(|f| f.name == r.field)).or_else(|| files.iter().find(|f| f.name.eq_ignore_ascii_case(&r.field)));
+    let found = named_file(i, &r, false).map_err(LookupError::message)?;
     found.map(|f| (f.id.clone(), f.name.clone())).ok_or_else(|| format!("{text}: no field or file \"{}\" in item \"{}\"", r.field, i.title))
 }
 
@@ -431,43 +490,88 @@ pub fn attachment(data: &Data, text: &str) -> Result<(String, String), String> {
 pub fn resolve(data: &Data, text: &str) -> Result<String, String> {
     let r = reference::validate(text).map_err(|e| e.to_string())?;
     let e = item(data, Some(&r.vault), &r.item)?;
-    let i = &e.item;
-    let not_found = || format!("{text}: no field \"{}\" in item \"{}\"", r.field, i.title);
-    // The notes, which aren't a field in Passwords.
+    field_value(&e.item, text, &r, false).map_err(LookupError::message)
+}
+
+fn local_value(data: &Data, text: &str) -> Result<Value, LookupError> {
+    let r = reference::validate(text).map_err(|e| e.to_string())?;
+    if r.openssh && !matches!(r.attribute, None | Some(reference::Attribute::Value)) {
+        return Err(format!("{text}: ssh-format requires the value of an SSH key").into());
+    }
+    let i = &lookup_item(data, Some(&r.vault), &r.item, false, true)?.item;
+    // FileGet takes an explicit content request even when a field has
+    // the same name. Otherwise a field, including an empty one, wins.
+    let content = r.attribute == Some(reference::Attribute::Content);
+    if content && named_file(i, &r, true)?.is_some() {
+        return Ok(json!({"attachment": true}));
+    }
+    match field_value(i, text, &r, true) {
+        Ok(value) => Ok(Value::String(value)),
+        Err(LookupError::Missing(_)) if !content && named_file(i, &r, true)?.is_some() => {
+            if r.attribute.is_some() || r.openssh {
+                return Err(format!("{text}: the requested format requires a field").into());
+            }
+            Ok(json!({"attachment": true}))
+        }
+        Err(e) => Err(e),
+    }
+}
+
+/// A key that could not be read is a local failure. Trying the
+/// connected desktop in that case could return a different key.
+fn local_derived(i: &Item, name: &str, in_section: impl Fn(&ItemField) -> bool) -> Result<Option<ItemField>, LookupError> {
+    use crate::agent::{FINGERPRINT, KEY_TYPE, PUBLIC_KEY};
+    if !matches!(name, PUBLIC_KEY | FINGERPRINT | KEY_TYPE) && !["public key", "fingerprint", "key type"].iter().any(|label| label.eq_ignore_ascii_case(name)) {
+        return Ok(None);
+    }
+    let keys = i.fields.iter().filter(|f| f.field_type == ItemFieldType::SshKey && in_section(f));
+    let Some(key) = first_match(keys, true)? else { return Ok(None) };
+    let derived = crate::agent::derived(&key.value).ok_or_else(|| LookupError::Failed("could not read the item's SSH key".into()))?;
+    Ok(crate::agent::derived_fields(i, key, &derived).into_iter().find(|f| f.id == name || f.title.eq_ignore_ascii_case(name)))
+}
+
+fn field_value(i: &Item, text: &str, r: &reference::SecretReference, local_first: bool) -> Result<String, LookupError> {
+    // The notes aren't a field in Passwords.
     if r.section.is_none() && (r.field == "notesPlain" || r.field.eq_ignore_ascii_case("notes")) {
+        if local_first && (r.openssh || !matches!(r.attribute, None | Some(reference::Attribute::Value))) {
+            return Err(format!("{text}: the requested format requires a field").into());
+        }
         return Ok(i.notes.clone());
     }
-    // Sections and fields are taken by ID, else by name; when several
-    // share a name, every one is looked in and the first match wins.
     let sections: Option<Vec<&str>> = match &r.section {
         Some(s) => {
             let by_id: Vec<&str> = i.sections.iter().filter(|x| x.id == *s).map(|x| x.id.as_str()).collect();
             let found = if by_id.is_empty() { i.sections.iter().filter(|x| x.title.eq_ignore_ascii_case(s)).map(|x| x.id.as_str()).collect() } else { by_id };
             if found.is_empty() {
-                return Err(format!("{text}: no section \"{s}\" in item \"{}\"", i.title));
+                return Err(LookupError::Missing(format!("{text}: no section \"{s}\" in item \"{}\"", i.title)));
+            }
+            if local_first && found.len() > 1 {
+                return Err(format!("{text}: more than one section matches. Use its ID.").into());
             }
             Some(found)
         }
         None => None,
     };
-    let candidates = || i.fields.iter().filter(|f| sections.as_ref().is_none_or(|ids| f.section_id.as_deref().is_some_and(|id| ids.contains(&id))));
-    // (Else one 1Password works out from an SSH key: `public key`,
-    // `fingerprint`, `key type`.)
+    let in_section = |f: &ItemField| sections.as_ref().is_none_or(|ids| f.section_id.as_deref().is_some_and(|id| ids.contains(&id)));
+    let candidates = || i.fields.iter().filter(|f| in_section(f));
+    let stored = match first_match(candidates().filter(|f| f.id == r.field), local_first)? {
+        Some(f) => Some(f),
+        None => first_match(candidates().filter(|f| f.title.eq_ignore_ascii_case(&r.field)), local_first)?,
+    };
     let derived;
-    let field = match candidates().find(|f| f.id == r.field).or_else(|| candidates().find(|f| f.title.eq_ignore_ascii_case(&r.field))) {
-        Some(f) => f,
-        None => {
-            derived = crate::agent::derived_field(i, &r.field).filter(|f| sections.as_ref().is_none_or(|ids| f.section_id.as_deref().is_some_and(|id| ids.contains(&id)))).ok_or_else(not_found)?;
-            &derived
-        }
+    let field = if let Some(field) = stored {
+        field
+    } else {
+        derived = if local_first { local_derived(i, &r.field, in_section)? } else { crate::agent::derived_field(i, &r.field).filter(in_section) };
+        derived.as_ref().ok_or_else(|| LookupError::Missing(format!("{text}: no field \"{}\" in item \"{}\"", r.field, i.title)))?
     };
     // An SSH key in OpenSSH's own format, as `ssh` and `ssh-add` read it
     // (1Password keeps keys as PKCS#8, which OpenSSH reads for RSA alone).
     if r.openssh {
         if field.field_type != ItemFieldType::SshKey {
-            return Err(format!("{text}: ssh-format is only for an SSH key's private key"));
+            return Err(format!("{text}: ssh-format is only for an SSH key's private key").into());
         }
-        return openssh(&field.value).map_err(|e| format!("{text}: {e}"));
+        return openssh(&field.value).map_err(|e| LookupError::Failed(format!("{text}: {e}")));
     }
     Ok(match r.attribute {
         Some(reference::Attribute::Otp) => Totp::parse(&field.value).map_err(|e| format!("{text}: {e}"))?.now().0,
@@ -479,7 +583,7 @@ pub fn resolve(data: &Data, text: &str) -> Result<String, String> {
             (true, "password") => "PASSWORD".into(),
             _ => String::new(),
         },
-        Some(reference::Attribute::Content) => return Err(format!("{text}: names a file, which only op read gives")),
+        Some(reference::Attribute::Content) => return Err(format!("{text}: names a file, which only op read gives").into()),
         Some(reference::Attribute::Value) | None => field.value.clone(),
     })
 }
@@ -503,7 +607,20 @@ pub fn answer(data: &Data, query: &CliQuery) -> Response {
             Ok(Value::Array(list.into_iter().map(|e| overview(data, e)).collect()))
         })(),
         CliQuery::Item { vault: v, item: key, include_archive } => item_in(data, v.as_deref(), key, *include_archive).map(|e| full(data, e)),
-        CliQuery::Resolve { references } => references.iter().map(|r| resolve(data, r).map(Value::String)).collect::<Result<Vec<_>, _>>().map(Value::Array),
+        CliQuery::Resolve { references, local_first } => references
+            .iter()
+            .map(|text| {
+                if !*local_first {
+                    return resolve(data, text).map(Value::String);
+                }
+                match local_value(data, text) {
+                    Ok(value) => Ok(value),
+                    Err(LookupError::Missing(_)) => Ok(Value::Null),
+                    Err(LookupError::Failed(why)) => Err(why),
+                }
+            })
+            .collect::<Result<Vec<_>, _>>()
+            .map(Value::Array),
         CliQuery::Template { category: Some(c) } => crate::cli_write::category_named(c).map(crate::cli_write::template),
         CliQuery::Template { category: None } => Ok(crate::cli_write::templates()),
         CliQuery::Documents { vault, include_archive } => crate::cli_write::documents(data, vault.as_deref(), *include_archive),
@@ -566,7 +683,7 @@ mod tests {
         };
         let mut data = Data::default();
         data.vaults.push(vault);
-        data.entries.push(Entry { item, state: ItemState::Active, remote: None, dirty: false, rev: 1 });
+        data.entries.push(Entry { item, state: ItemState::Active, remote: None, dirty: false, rev: 1, added: None });
         data
     }
 
@@ -604,7 +721,7 @@ mod tests {
         item.sections = vec![];
         item.notes = String::new();
         item.fields = vec![ItemField::new("private_key", "private key", ItemFieldType::SshKey, pkcs8.as_str())];
-        d.entries.push(Entry { item, state: ItemState::Active, remote: None, dirty: false, rev: 1 });
+        d.entries.push(Entry { item, state: ItemState::Active, remote: None, dirty: false, rev: 1, added: None });
         let public = key.public_key().to_openssh().unwrap();
         let public = public.trim_end();
         assert_eq!(resolve(&d, "op://Developers/Deploy/public key").unwrap(), public);
@@ -647,6 +764,95 @@ mod tests {
         assert!(attachment(&d, "op://v1/i1/s1/notes.txt").is_err(), "a file was found outside the section named");
         // (A field is still a field: `op read` asks for a file only where no field has the name.)
         assert!(attachment(&d, "op://v1/i1/password").is_err());
+    }
+
+    #[test]
+    fn local_first_resolve_marks_only_absent_parts_and_local_files_in_order() {
+        use onepassword::{FileAttributes, ItemFile};
+        let mut d = data();
+        let i = &mut d.entries[0].item;
+        i.fields.push(ItemField::new("empty", "Empty", ItemFieldType::Text, ""));
+        let file = |id: &str, name: &str| FileAttributes { id: id.into(), name: name.into(), size: 1 };
+        i.files.push(ItemFile { attributes: file("fa", "cert.der"), section_id: "s1".into(), field_id: String::new() });
+        i.document = Some(file("document", "username"));
+        let query = CliQuery::Resolve {
+            references: [
+                "op://Developers/App Env/username",
+                "op://other/i1/username",
+                "op://v1/other/username",
+                "op://v1/i1/other/username",
+                "op://v1/i1/other",
+                "op://v1/i1/empty",
+                "op://v1/i1/ai/cert.der",
+                "op://v1/i1/old/cert.der",
+                "op://v1/i1/fa",
+                "op://v1/i1/username?attribute=content",
+                "op://v1/i1/username",
+            ]
+            .map(String::from)
+            .into(),
+            local_first: true,
+        };
+        let encoded = serde_json::to_value(&query).unwrap();
+        assert!(encoded["local_first"] == true && !query.writes());
+        let Response::Cli { ref json } = answer(&d, &query) else { panic!("one miss failed the batch") };
+        let Some(results) = json.as_array() else { panic!("missing result array") };
+        assert_eq!(results.len(), 11);
+        assert!(results[0].as_str().is_some_and(|v| !v.is_empty()) && results[0] == results[10]);
+        assert!([1, 2, 3, 4, 7].into_iter().all(|n| results[n].is_null()));
+        assert!(results[5].as_str() == Some(""));
+        assert!([6, 8, 9].into_iter().all(|n| results[n] == json!({"attachment": true})));
+    }
+
+    #[test]
+    fn local_first_resolve_refuses_ambiguity_and_calculation_errors() {
+        use onepassword::{FileAttributes, ItemFile};
+        let mut d = data();
+        let i = &mut d.entries[0].item;
+        i.fields.push(ItemField::new("bad", "Bad", ItemFieldType::Totp, ""));
+        i.fields.push(ItemField::new("key", "Key", ItemFieldType::SshKey, "invalid"));
+        for id in ["a", "b"] {
+            i.files.push(ItemFile { attributes: FileAttributes { id: id.into(), name: "same".into(), size: 0 }, section_id: "s1".into(), field_id: String::new() });
+        }
+        i.sections.push(ItemSection { id: "s3".into(), title: "old".into() });
+        let mut second = d.entries[0].clone();
+        second.item.id = "i2".into();
+        d.entries.push(second);
+        let mut other = d.vaults[0].clone();
+        other.id = "v2".into();
+        d.vaults.push(other);
+        for (n, reference) in [
+            "invalid",
+            "op://v1/i1/username?attribute=unknown",
+            "op://v1/i1/bad?attribute=otp",
+            "op://v1/i1/username?ssh-format=openssh",
+            "op://v1/i1/key?ssh-format=openssh",
+            "op://v1/i1/fingerprint",
+            "op://v1/i1/username?attribute=content",
+            "op://Developers/i1/username",
+            "op://v1/App Env/username",
+            "op://v1/i1/OPENAI_API_KEY",
+            "op://v1/i1/ai/same",
+            "op://v1/i1/old/absent",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let query = CliQuery::Resolve { references: vec!["op://v1/i1/username".into(), reference.into()], local_first: true };
+            assert!(matches!(answer(&d, &query), Response::Error { .. }), "case {n} did not stop the batch");
+        }
+    }
+
+    #[test]
+    fn resolve_from_an_older_sender_still_requires_every_reference() {
+        let d = data();
+        let old = json!({"kind": "resolve", "references": ["op://v1/i1/username"]});
+        let query: CliQuery = serde_json::from_value(old.clone()).unwrap();
+        assert!(serde_json::to_value(&query).unwrap() == old);
+        assert!(matches!(answer(&d, &query), Response::Cli { ref json } if json[0].is_string()));
+        let missing = "op://v1/i1/missing";
+        let batch = CliQuery::Resolve { references: vec!["op://v1/i1/username".into(), missing.into()], local_first: false };
+        assert!(matches!(answer(&d, &batch), Response::Error { ref message } if message == "op://v1/i1/missing: no field \"missing\" in item \"App Env\""));
     }
 
     #[test]

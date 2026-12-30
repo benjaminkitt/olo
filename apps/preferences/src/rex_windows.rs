@@ -29,11 +29,12 @@ use olo_kit::{
 };
 use olo_rex_manage::Page;
 use olo_rex_panels::{
-    account_panel::{self, AccountDo},
+    account_panel::{self, AccountAction, AccountDo},
     carry::CarryAsk,
     carry_panel::{self, CarryDo, ChangeRow, RememberedRow},
     move_panel::{self, MoveDo},
     moving,
+    records::RestoreTarget,
     repos_panel::{self, RepoRow, ReposAsk, ReposDo},
     setup,
     setup_panel::{self, SetupAsk, SetupDo},
@@ -183,16 +184,9 @@ impl View for AccountWindow {
             AccountMsg::Changed => cx.set_window_title(account_title()),
             // (Windows of this pane's own: opened here.)
             AccountMsg::Do(AccountDo::Repos) => open_repos(),
-            AccountMsg::Do(AccountDo::Carry) => {
-                if let Of::Said(page) = rex_live::account() {
-                    open_carry(&page.shown.key);
-                }
-            }
-            AccountMsg::Do(AccountDo::Host) => {
-                if let Of::Said(page) = rex_live::account() {
-                    // (The host's own page, in the pane.)
-                    crate::prefs().handle_args(&["rex".to_owned(), "--tab".to_owned(), format!("host:{}", page.shown.key)]);
-                }
+            AccountMsg::Do(AccountDo::OnHost { host, action: AccountAction::Carry }) => open_carry(&host),
+            AccountMsg::Do(AccountDo::OnHost { host, action: AccountAction::Host }) => {
+                crate::prefs().handle_args(&["rex".to_owned(), "--tab".to_owned(), format!("host:{host}")]);
             }
             AccountMsg::Do(what) => rex_live::account_do(&what),
         }
@@ -217,10 +211,11 @@ pub enum CarryMsg {
     Changed,
     ChangesChosen,
     RememberedChosen,
-    Do(CarryDo),
+    Do(String, CarryDo),
 }
 
 pub struct CarryWindow {
+    host: Option<String>,
     changes_list: ListModel,
     changes_rows: Rc<Vec<ChangeRow>>,
     remembered_list: ListModel,
@@ -270,6 +265,7 @@ impl CarryWindow {
         }
         cx.send(CarryMsg::Changed);
         CarryWindow {
+            host: None,
             changes_list,
             changes_rows: Rc::default(),
             remembered_list,
@@ -308,34 +304,35 @@ impl View for CarryWindow {
                 self.there_scroll.set_offset(cx, point(px(0.0), px(0.0)));
             }
             CarryMsg::RememberedChosen => {}
-            CarryMsg::Do(what) => match what {
+            CarryMsg::Do(host, _) if !rex_live::carry_selected(&host) => {}
+            CarryMsg::Do(host, what) => match what {
                 CarryDo::Tab(i) => {
-                    rex_live::carry_ask(&CarryAsk::Tab(i));
+                    rex_live::carry_ask(&host, &CarryAsk::Tab(i));
                     if i == 0 {
                         self.changes_list.focus(cx);
                     } else {
                         self.remembered_list.focus(cx);
                     }
                 }
-                CarryDo::Check => rex_live::carry_ask(&CarryAsk::Check),
+                CarryDo::Check => rex_live::carry_ask(&host, &CarryAsk::Check),
                 CarryDo::SelectAll => {
                     let len = self.changes_rows.len();
                     self.changes_list.state_mut().select_all(len);
                     self.changes_list.focus(cx);
                 }
                 // (Which rows a choice is for is this window's to say.)
-                CarryDo::SetChoice(choice) => rex_live::carry_ask(&CarryAsk::SetChoice { ids: self.chosen_changes(), choice }),
-                CarryDo::SetRemember(remember) => rex_live::carry_ask(&CarryAsk::SetRemember { ids: self.chosen_changes(), remember }),
-                CarryDo::SetPreviewResult(result) => rex_live::carry_ask(&CarryAsk::SetPreviewResult(result)),
-                CarryDo::Apply => rex_live::carry_ask(&CarryAsk::Apply),
+                CarryDo::SetChoice(choice) => rex_live::carry_ask(&host, &CarryAsk::SetChoice { ids: self.chosen_changes(), choice }),
+                CarryDo::SetRemember(remember) => rex_live::carry_ask(&host, &CarryAsk::SetRemember { ids: self.chosen_changes(), remember }),
+                CarryDo::SetPreviewResult(result) => rex_live::carry_ask(&host, &CarryAsk::SetPreviewResult(result)),
+                CarryDo::Apply => rex_live::carry_ask(&host, &CarryAsk::Apply),
                 CarryDo::Close => cx.request_close(),
                 CarryDo::ForgetSelected => {
                     let ids: Vec<String> = self.remembered_list.state().selected.iter().filter_map(|&i| self.remembered_rows.get(i).map(|r| r.id.clone())).collect();
                     if !ids.is_empty() {
-                        rex_live::carry_ask(&CarryAsk::Forget { items: Some(ids) });
+                        rex_live::carry_ask(&host, &CarryAsk::Forget { items: Some(ids) });
                     }
                 }
-                CarryDo::ForgetAll => rex_live::carry_ask(&CarryAsk::Forget { items: None }),
+                CarryDo::ForgetAll => rex_live::carry_ask(&host, &CarryAsk::Forget { items: None }),
             },
         }
         cx.invalidate();
@@ -346,6 +343,16 @@ impl View for CarryWindow {
             Of::Said(shown) => shown,
             said => return no_page(matches!(said, Of::Other), Page::Carry, "Olo Rex Client isn’t running. It compares the host’s agent settings with this computer’s: open it, and this fills in."),
         };
+        if self.host.as_deref().is_some_and(|key| key != shown.key) {
+            for list in [&self.changes_list, &self.remembered_list] {
+                let mut state = list.state_mut();
+                state.selected.clear();
+                state.anchor = None;
+                state.cursor = None;
+            }
+        }
+        self.host = Some(shown.key.clone());
+        let host = shown.key.clone();
         self.changes_rows = Rc::new(carry_panel::change_rows(&shown));
         self.remembered_rows = Rc::new(carry_panel::remembered_rows(&shown));
         // (The rows chosen: those still there; the first of the
@@ -393,7 +400,7 @@ impl View for CarryWindow {
                 &there_scroll,
                 cx.msg_with(|_: &()| CarryMsg::ChangesChosen),
                 cx.msg_with(|_: &()| CarryMsg::RememberedChosen),
-                cx.msg_with(|what: &CarryDo| CarryMsg::Do(what.clone())),
+                cx.msg_with(move |what: &CarryDo| CarryMsg::Do(host.clone(), what.clone())),
             ))
     }
 }
@@ -403,7 +410,7 @@ impl View for CarryWindow {
 pub enum ReposMsg {
     Changed,
     Chosen,
-    Do(ReposDo),
+    Do(ReposDo, String),
 }
 
 pub struct ReposWindow {
@@ -466,10 +473,11 @@ impl View for ReposWindow {
 
     fn message(&mut self, message: ReposMsg, cx: &mut Cx<Self>) {
         match message {
-            ReposMsg::Changed | ReposMsg::Chosen => {}
-            ReposMsg::Do(ReposDo::Add) => open_repo_form(None),
-            ReposMsg::Do(ReposDo::Edit(i)) => open_repo_form(Some(i)),
-            ReposMsg::Do(ReposDo::Remove(i)) => {
+            ReposMsg::Changed => {}
+            ReposMsg::Chosen => rex_live::forget(Page::Repos),
+            ReposMsg::Do(ReposDo::Add, _) => open_repo_form(None),
+            ReposMsg::Do(ReposDo::Edit(i), _) => open_repo_form(Some(i)),
+            ReposMsg::Do(ReposDo::Remove(i), _) => {
                 if let Of::Said(page) = rex_live::repos() {
                     let mut repos = page.repos;
                     if i < repos.len() {
@@ -478,7 +486,7 @@ impl View for ReposWindow {
                     }
                 }
             }
-            ReposMsg::Do(ReposDo::Clone) => rex_live::repos_ask(&ReposAsk::Clone),
+            ReposMsg::Do(ReposDo::Clone, host) => rex_live::repos_ask(&ReposAsk::CloneOn { host }),
         }
         cx.invalidate();
     }
@@ -520,8 +528,15 @@ impl View for ReposWindow {
             to_clone,
             set_up_only,
             failed_line,
+            match rex_live::said(Page::Repos) {
+                Some(rex_live::Said::Problem(title, _)) if title == "not understood" => {
+                    Some(words::tr("Olo Rex Client and Preferences are of different releases. Quit both and open them again.").into())
+                }
+                Some(rex_live::Said::Problem(title, why)) => Some(why.unwrap_or(title)),
+                _ => None,
+            },
             cx.msg_with(|_: &()| ReposMsg::Chosen),
-            cx.msg_with(|what: &ReposDo| ReposMsg::Do(what.clone())),
+            cx.msg_with(move |what: &ReposDo| ReposMsg::Do(what.clone(), shown.key.clone())),
         ))
     }
 }
@@ -531,10 +546,13 @@ pub enum RepoFormMsg {
     Again,
     /// Done (true), or cancelled.
     Done(bool),
+    Answered(u64, Option<String>),
 }
 
 pub struct RepoForm {
     fields: [Child<TextField>; 3],
+    saving: Option<u64>,
+    problem: Option<String>,
 }
 
 pub(crate) fn repo_form_options() -> WindowOptions {
@@ -564,6 +582,7 @@ impl RepoForm {
                 TextFieldEvent::Entered => cx.send(RepoFormMsg::Done(true)),
                 TextFieldEvent::Changed => {
                     // (The folder an empty field comes to, as its hint.)
+                    w.problem = None;
                     let typed = repos_panel::typed(cx, &w.fields);
                     let hint = if typed.url.is_empty() || typed.wrong().is_some() { "~/src/project".to_owned() } else { place(&olo_rex_client::repos::Repo { folder: String::new(), ..typed }) };
                     w.fields[1].update(cx, |f, cx| f.set_hint(hint, cx));
@@ -572,7 +591,14 @@ impl RepoForm {
                 _ => {}
             });
         }
-        RepoForm { fields: [address, folder, setup] }
+        RepoForm { fields: [address, folder, setup], saving: None, problem: None }
+    }
+
+    fn saving(&mut self, id: Option<u64>, cx: &mut Cx<Self>) {
+        self.saving = id;
+        for field in &self.fields {
+            field.update(cx, |field, cx| field.set_enabled(id.is_none(), cx));
+        }
     }
 
     /// The form for a new repository, or for the one at a place in the
@@ -607,6 +633,8 @@ impl View for RepoForm {
     fn message(&mut self, message: RepoFormMsg, cx: &mut Cx<Self>) {
         match message {
             RepoFormMsg::Again => {
+                self.saving(None, cx);
+                self.problem = None;
                 let was = Self::was();
                 let folder_hint = if was.url.is_empty() { "~/src/project".to_owned() } else { place(&olo_rex_client::repos::Repo { folder: String::new(), ..was.clone() }) };
                 for (field, text) in self.fields.iter().zip([was.url.clone(), if was.folder.is_empty() { String::new() } else { place(&was) }, was.setup.clone()]) {
@@ -615,20 +643,42 @@ impl View for RepoForm {
                 self.fields[1].update(cx, |f, cx| f.set_hint(folder_hint, cx));
                 cx.set_window_title(words::tr(if repos_panel::editing().is_some() { "Edit Repository" } else { "Add Repository" }));
             }
+            RepoFormMsg::Answered(id, problem) => {
+                if self.saving != Some(id) {
+                    return;
+                }
+                self.saving(None, cx);
+                self.problem = problem;
+                if self.problem.is_none() {
+                    cx.request_close();
+                }
+            }
             RepoFormMsg::Done(false) => cx.request_close(),
+            RepoFormMsg::Done(true) if self.saving.is_some() => return,
             RepoFormMsg::Done(true) => {
                 // (Kept, in its place or at the list's end, where nothing
                 // is wrong with it; the app asks the host again how they
                 // stand.)
                 let repo = repos_panel::typed(cx, &self.fields);
-                let (Of::Said(page), None) = (rex_live::repos(), repos_panel::wrong(&repo, &Self::others())) else { return };
+                if repos_panel::wrong(&repo, &Self::others()).is_some() {
+                    return;
+                }
+                let Of::Said(page) = rex_live::repos() else {
+                    self.problem = Some(words::tr("Olo Rex Client isn’t running").into());
+                    cx.invalidate();
+                    return;
+                };
                 let mut repos = page.repos;
                 match repos_panel::editing().filter(|i| *i < repos.len()) {
                     Some(i) => repos[i] = repo,
                     None => repos.push(repo),
                 }
-                rex_live::repos_ask(&ReposAsk::Set(repos));
-                cx.request_close();
+                self.problem = None;
+                match rex_live::save_repo(repos, cx.messenger()) {
+                    Ok(Some(id)) => self.saving(Some(id), cx),
+                    Ok(None) => cx.request_close(),
+                    Err(why) => self.problem = Some(why),
+                }
             }
         }
         cx.invalidate();
@@ -644,7 +694,7 @@ impl View for RepoForm {
                     cx.send(RepoFormMsg::Done(false));
                 }
             }))
-            .child(repos_panel::render_form(cx, &self.fields, &others, repos_panel::editing().is_none(), cx.msg_with(|done: &bool| RepoFormMsg::Done(*done))))
+            .child(repos_panel::render_form(cx, &self.fields, &others, repos_panel::editing().is_none(), self.problem.clone(), cx.msg_with(|done: &bool| RepoFormMsg::Done(*done))))
     }
 }
 
@@ -664,6 +714,7 @@ pub enum AddHostMsg {
 pub struct AddHostWindow {
     name: Child<TextField>,
     address: Child<TextField>,
+    steps_scroll: ScrollHandle,
     /// How Rex runs on the host, and whether to set it up.
     mode: olo_rex_client::ServerMode,
     set_up: bool,
@@ -717,7 +768,7 @@ impl AddHostWindow {
         });
         // (Told as a change is: a stage that waits moves its bar.)
         cx.send(AddHostMsg::Changed);
-        AddHostWindow { name, address, mode: Default::default(), set_up: true, saved_only: false, added: false, phase: 0.0, tick: None }
+        AddHostWindow { name, address, steps_scroll: ScrollHandle::new(), mode: Default::default(), set_up: true, saved_only: false, added: false, phase: 0.0, tick: None }
     }
 
     #[cfg(test)]
@@ -790,6 +841,7 @@ impl View for AddHostWindow {
                 if matches!(kind, setup::Address::Ssh(_) | setup::Address::Other) && !self.added {
                     let text = |field: &Child<TextField>| field.read(cx).text().trim().to_owned();
                     let over_ssh = matches!(kind, setup::Address::Ssh(_));
+                    self.steps_scroll = ScrollHandle::new();
                     rex_live::setup_ask(&SetupAsk::Begin { name: text(&self.name), address: text(&self.address), mode: self.mode, set_up: self.set_up && over_ssh });
                     // (One set up first stays, and shows how it goes.)
                     self.added = !(over_ssh && self.set_up);
@@ -809,7 +861,6 @@ impl View for AddHostWindow {
     }
 
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {
-        let p = theme::palette();
         let said = if self.saved_only { Of::Nothing } else { rex_live::setup() };
         if !self.saved_only && (matches!(said, Of::Other) || rex_live::from_before(Page::Setup) || !rex_live::there()) {
             return no_page(matches!(said, Of::Other), Page::Setup, "Olo Rex Client isn’t running. It adds the host, sets it up and connects to it: open it, then add the host here.");
@@ -817,7 +868,9 @@ impl View for AddHostWindow {
         // (It fills its window: an alert shorter than the window's least
         // height has its stripe to the window's foot, not to its own.)
         let page = match &said {
-            Of::Said(setup) => setup_panel::render_setup_panel(setup, self.phase, cx.msg_with(|what: &SetupDo| AddHostMsg::Do(*what)), cx.msg_with(|i: &usize| AddHostMsg::Key(*i))),
+            Of::Said(setup) => {
+                setup_panel::render_setup_panel(setup, self.phase, &self.steps_scroll, cx.msg_with(|what: &SetupDo| AddHostMsg::Do(*what)), cx.msg_with(|i: &usize| AddHostMsg::Key(*i)))
+            }
             _ => {
                 let form = setup_panel::render_add_host_panel(
                     cx,
@@ -840,7 +893,7 @@ impl View for AddHostWindow {
                                 None => title,
                             })
                             .size(style::SMALL_SIZE)
-                            .color(style::c(p.failure))
+                            .color(crate::form::problem_ink())
                             .wrap(true),
                         ),
                     ),
@@ -994,21 +1047,17 @@ impl View for MoveWindow {
 
 pub enum BackupRestoreMsg {
     Changed,
-    SelectSnap(usize),
     SelectFile,
-    OpenFile(usize),
-    Up,
-    RestoreHere,
-    RestoreTo,
-    Stop,
-    ConfirmReplace(Option<usize>),
+    Do(RestoreTarget, olo_diskbackup_ui::restore::RestoreUiAct),
+    ConfirmReplace(RestoreTarget, Option<usize>),
 }
 
 pub struct BackupRestoreWindow {
     snap_list: ListModel,
     file_list: ListModel,
     dest_field: Child<TextField>,
-    prompted_confirm: Option<olo_rex_panels::records::RestoreConfirm>,
+    last_page: Option<RestoreTarget>,
+    prompted_confirm: Option<RestoreTarget>,
 }
 
 fn backup_restore_title() -> String {
@@ -1038,7 +1087,7 @@ impl BackupRestoreWindow {
             }
         });
         cx.send(BackupRestoreMsg::Changed);
-        BackupRestoreWindow { snap_list: ListModel::new(false), file_list: ListModel::new(true), dest_field, prompted_confirm: None }
+        BackupRestoreWindow { snap_list: ListModel::new(false), file_list: ListModel::new(true), dest_field, last_page: None, prompted_confirm: None }
     }
 
     #[cfg(test)]
@@ -1067,82 +1116,105 @@ impl View for BackupRestoreWindow {
     }
 
     fn message(&mut self, msg: BackupRestoreMsg, cx: &mut Cx<Self>) {
+        use olo_diskbackup_ui::restore::RestoreUiAct;
         use olo_rex_panels::records::BackupRestoreDo;
         match msg {
             BackupRestoreMsg::Changed => {
                 cx.set_window_title(backup_restore_title());
                 if let Of::Said(page) = rex_live::backup_restore() {
+                    let target = page.target();
+                    if let Some(last) = &self.last_page {
+                        if last.host != target.host {
+                            self.snap_list.state_mut().selected.clear();
+                            self.dest_field.update(cx, |field, cx| field.set_text("", cx));
+                        }
+                        if last.host != target.host || last.snapshot != target.snapshot || last.dir != target.dir {
+                            let mut state = self.file_list.state_mut();
+                            state.selected.clear();
+                            state.anchor = None;
+                            state.cursor = None;
+                        }
+                    }
+                    self.last_page = Some(target.clone());
                     if let Some(sel) = &page.selected_snapshot
                         && let Some(idx) = page.snapshots.iter().position(|s| &s.id == sel)
                         && self.snap_list.state().single() != Some(idx)
                     {
                         self.snap_list.state_mut().select(idx);
                     }
-                    if let Some(confirm) = &page.confirm_replace {
-                        if self.prompted_confirm.as_ref() != Some(confirm) {
-                            self.prompted_confirm = Some(confirm.clone());
-                            let body = if confirm.existing.len() == 1 {
-                                olo_kit::tr!("“{}” is already on {}. Replace it, or keep both?", confirm.existing[0], page.host_name)
-                            } else {
-                                olo_kit::tr!("{} of these are already on {}. Replace them, or keep both?", confirm.existing.len(), page.host_name)
-                            };
-                            let on_choice = cx.msg_with(|choice: &Option<usize>| BackupRestoreMsg::ConfirmReplace(*choice));
-                            let _ = olo_kit::widgets::open_alert(cx, "Restore", "diskbackup", &body, &["Cancel", "Keep Both", "Replace"], on_choice);
+                    if let Some(confirm) = &page.confirm_replace
+                        && self.prompted_confirm.is_none()
+                    {
+                        let body = if confirm.existing.len() == 1 {
+                            olo_kit::tr!("“{}” is already on {}. Replace it, or keep both?", confirm.existing[0], page.host_name)
+                        } else {
+                            olo_kit::tr!("{} of these are already on {}. Replace them, or keep both?", confirm.existing.len(), page.host_name)
+                        };
+                        let asked = target.clone();
+                        let on_choice = cx.msg_with(move |choice: &Option<usize>| BackupRestoreMsg::ConfirmReplace(asked.clone(), *choice));
+                        if olo_kit::widgets::open_alert(cx, "Restore", "diskbackup", &body, &["Cancel", "Keep Both", "Replace"], on_choice).is_some() {
+                            self.prompted_confirm = Some(target);
                         }
-                    } else {
-                        self.prompted_confirm = None;
                     }
-                }
-            }
-            BackupRestoreMsg::SelectSnap(i) => {
-                if let Of::Said(page) = rex_live::backup_restore()
-                    && let Some(snap) = page.snapshots.get(i)
-                {
-                    self.file_list.state_mut().selected.clear();
-                    rex_live::backup_restore_do(&BackupRestoreDo::SelectSnapshot { id: snap.id.clone() });
                 }
             }
             BackupRestoreMsg::SelectFile => {}
-            BackupRestoreMsg::OpenFile(i) => {
-                if let Of::Said(page) = rex_live::backup_restore()
-                    && let Some(entry) = page.entries.get(i)
-                    && entry.is_dir
-                {
-                    let base = page.dir.trim_end_matches('/');
-                    let next = if base.is_empty() { format!("/{}", entry.name) } else { format!("{base}/{}", entry.name) };
-                    self.file_list.state_mut().selected.clear();
-                    rex_live::backup_restore_do(&BackupRestoreDo::ListDir { path: next });
+            BackupRestoreMsg::Do(target, action) => {
+                let Of::Said(page) = rex_live::backup_restore() else { return };
+                if page.target() != target {
+                    return;
                 }
-            }
-            BackupRestoreMsg::Up => {
-                self.file_list.state_mut().selected.clear();
-                rex_live::backup_restore_do(&BackupRestoreDo::Up);
-            }
-            BackupRestoreMsg::RestoreHere => {
-                if let Of::Said(page) = rex_live::backup_restore() {
-                    let names = self.selected_names(&page);
-                    if !names.is_empty() {
-                        rex_live::backup_restore_do(&BackupRestoreDo::RestoreHere { names });
+                let request = match action {
+                    RestoreUiAct::SelectSnapshot(i) => {
+                        let Some(snap) = page.snapshots.get(i) else { return };
+                        self.file_list.state_mut().selected.clear();
+                        BackupRestoreDo::SelectSnapshot { id: snap.id.clone() }
                     }
-                }
-            }
-            BackupRestoreMsg::RestoreTo => {
-                if let Of::Said(page) = rex_live::backup_restore() {
-                    let names = self.selected_names(&page);
-                    let dest_dir = self.dest_field.read(cx).text().trim().to_owned();
-                    if !names.is_empty() && !dest_dir.is_empty() {
-                        rex_live::backup_restore_do(&BackupRestoreDo::RestoreTo { names, dest_dir });
+                    RestoreUiAct::OpenDir(i) => {
+                        let Some(entry) = page.entries.get(i).filter(|e| e.is_dir) else { return };
+                        let base = page.dir.trim_end_matches('/');
+                        self.file_list.state_mut().selected.clear();
+                        BackupRestoreDo::ListDir { path: format!("{base}/{}", entry.name) }
                     }
-                }
+                    RestoreUiAct::Up => {
+                        self.file_list.state_mut().selected.clear();
+                        BackupRestoreDo::Up
+                    }
+                    RestoreUiAct::RestoreHere => {
+                        let names = self.selected_names(&page);
+                        if names.is_empty() {
+                            return;
+                        }
+                        BackupRestoreDo::RestoreHere { names }
+                    }
+                    RestoreUiAct::RestoreTo => {
+                        let names = self.selected_names(&page);
+                        let dest_dir = self.dest_field.read(cx).text().trim().to_owned();
+                        if names.is_empty() || dest_dir.is_empty() {
+                            return;
+                        }
+                        BackupRestoreDo::RestoreTo { names, dest_dir }
+                    }
+                    RestoreUiAct::Stop => BackupRestoreDo::Stop,
+                };
+                rex_live::backup_restore_do(&target, &request);
             }
-            BackupRestoreMsg::Stop => rex_live::backup_restore_do(&BackupRestoreDo::Stop),
-            BackupRestoreMsg::ConfirmReplace(choice) => {
+            BackupRestoreMsg::ConfirmReplace(target, choice) => {
+                if self.prompted_confirm.as_ref() != Some(&target) {
+                    return;
+                }
                 self.prompted_confirm = None;
-                match choice {
-                    Some(1) => rex_live::backup_restore_do(&BackupRestoreDo::ConfirmRestore { keep_both: true }),
-                    Some(2) => rex_live::backup_restore_do(&BackupRestoreDo::ConfirmRestore { keep_both: false }),
-                    _ => rex_live::backup_restore_do(&BackupRestoreDo::CancelConfirm),
+                if !rex_live::restore_selected(&target) {
+                    // Another question arrived while the alert was open.
+                    cx.send(BackupRestoreMsg::Changed);
+                    return;
                 }
+                let answer = match choice {
+                    Some(1) => BackupRestoreDo::ConfirmRestore { keep_both: true },
+                    Some(2) => BackupRestoreDo::ConfirmRestore { keep_both: false },
+                    _ => BackupRestoreDo::CancelConfirm,
+                };
+                rex_live::backup_restore_do(&target, &answer);
             }
         }
         cx.invalidate();
@@ -1152,6 +1224,7 @@ impl View for BackupRestoreWindow {
         use olo_diskbackup_ui::restore::{RestoreSnapshot, RestoreUiAct, render_restore};
         match rex_live::backup_restore() {
             Of::Said(page) => {
+                let target = page.target();
                 let snapshots: Rc<Vec<RestoreSnapshot>> = Rc::new(page.snapshots.iter().map(|s| RestoreSnapshot { id: s.id.clone(), time: s.time, files: s.files, new_bytes: s.new_bytes }).collect());
                 let entries = Rc::new(page.entries.clone());
                 let can_up = !page.dir.is_empty() && page.dir != "/" && std::path::Path::new(&page.dir).parent().is_some();
@@ -1169,14 +1242,7 @@ impl View for BackupRestoreWindow {
                     page.restoring,
                     Some(&self.dest_field),
                     cx.msg_with(|_: &()| BackupRestoreMsg::SelectFile),
-                    cx.msg_with(|act: &RestoreUiAct| match act {
-                        RestoreUiAct::SelectSnapshot(i) => BackupRestoreMsg::SelectSnap(*i),
-                        RestoreUiAct::OpenDir(i) => BackupRestoreMsg::OpenFile(*i),
-                        RestoreUiAct::Up => BackupRestoreMsg::Up,
-                        RestoreUiAct::RestoreHere => BackupRestoreMsg::RestoreHere,
-                        RestoreUiAct::RestoreTo => BackupRestoreMsg::RestoreTo,
-                        RestoreUiAct::Stop => BackupRestoreMsg::Stop,
-                    }),
+                    cx.msg_with(move |act: &RestoreUiAct| BackupRestoreMsg::Do(target.clone(), act.clone())),
                 )
             }
             said => no_page(matches!(said, Of::Other), Page::BackupRestore, "Olo Rex Client isn’t running. Open it to browse and restore backups on this host."),

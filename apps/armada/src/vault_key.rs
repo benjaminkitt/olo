@@ -143,7 +143,7 @@ enum Edit {
 }
 
 impl Editor {
-    fn open(item: VaultItemSummary, generation: u64, send: olo_kit::Messenger<Msg>) {
+    fn open(item: VaultItemSummary, generation: u64, send: olo_kit::Messenger<Msg>) -> olo_kit::WindowHandle<Self> {
         // (Fixed, as every short form is: HACKING, "Windows fit what they show".)
         open_window(WindowOptions { fixed: true, ..WindowOptions::new("Edit Vault Item", 520.0, 1.0).dialog().child().fits_content() }, move |cx| {
             let tags = cx.new_view(|_| TextField::new().name("Tags").hint("Separate tags with commas").with_text(item.tags.join(", ")));
@@ -156,8 +156,46 @@ impl Editor {
                 shared: item.share.allows(olo_armada_proto::now_ms()),
             };
             Self { original: item.clone(), tags, choice, generation, send: send.clone() }
-        });
+        })
     }
+}
+
+#[test]
+fn vault_edit_applies_the_new_tags_on_return() {
+    use crate::projects::test_host::{WAIT, ask, serve};
+    let _lint = olo_kit::lint::Lint::new();
+    let dir = crate::test_dir::TestDir::new("vault-tags");
+    let sock_path = dir.join("peer");
+    let (tx, edits) = std::sync::mpsc::channel();
+    let _requests = serve(&sock_path, move |request| {
+        if let Request::VaultEdit { options, .. } = request {
+            tx.send(options.tags.clone()).unwrap();
+        }
+        Ok(ResponseData::Ok)
+    });
+    let config = ClientConfig { hosts: Vec::new(), active_host_id: None, ..Default::default() };
+    let window = open_window(WindowOptions::new("Olo Agent Armada", 900., 680.), move |cx| ArmadaApp::with_config(None, config, cx));
+    let editor = ask(&window, move |app, cx| {
+        let user = UserIdentity { handle: "sam".into(), email: String::new(), display_name: String::new(), auth_level: AuthLevel::LocalPeer { uid: 0 } };
+        app.conn = Some(Arc::new(ArmadaConn::LocalUnix { sock_path, user, next_id: Default::default(), wait: crate::transport::ANSWER_WAIT }));
+        app.active_tree = Some("t".into());
+        let item: VaultItemSummary = serde_json::from_value(serde_json::json!({
+            "item_id":"v1","tree_id":"t","title":"Deploy","category":"login","created_by":"sam","created_at":0,"updated_at":0
+        }))
+        .unwrap();
+        app.vault = VaultSnapshot { tree_id: "t".into(), items: vec![item.clone()], supports_key_use: true, ..Default::default() };
+        Editor::open(item, app.project_generation, cx.messenger())
+    });
+    ask(&editor, |e, cx| {
+        e.tags.update(cx, |field, cx| field.set_text("release, staging", cx));
+        e.tags.focus(cx);
+    });
+    let (tx, key) = std::sync::mpsc::channel();
+    editor.update(move |_, cx| tx.send(cx.headless_key("enter")).unwrap());
+    key.recv_timeout(WAIT).unwrap().recv_timeout(WAIT).unwrap();
+    let result = edits.recv_timeout(std::time::Duration::from_secs(5));
+    window.close();
+    assert_eq!(result.unwrap().unwrap(), ["release", "staging"]);
 }
 
 impl View for Editor {
@@ -200,7 +238,7 @@ impl View for Editor {
             .child(StringView::new(self.original.title.clone()).bold(true).cut_words(true))
             .child(TextControl::new(cx, &self.tags).label("Tags:").divider(divider))
             .child(self.choice.controls(cx, Edit::Change, divider, true, true))
-            .child(button_row().child(Button::new("Cancel").on_click(cx.msg(Edit::Cancel))).child(Button::new("Apply").on_click(cx.msg(Edit::Apply))));
+            .child(button_row().child(Button::new("Cancel").on_click(cx.msg(Edit::Cancel))).child(Button::new("Apply").default(true).on_click(cx.msg(Edit::Apply))));
         crate::dialog_csd_wrap(olo_kit::words::tr("Edit Vault Item"), "vault-edit", body.into_element(), cx)
     }
 }

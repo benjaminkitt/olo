@@ -45,7 +45,7 @@ use std::{
 use olo_kit::{
     RaiseGroup, WindowHandle, WindowOptions,
     instance::{self, Launch},
-    notify::{Note, NoteEvent, NoteId, Notifier},
+    notify::{NoteEvent, NoteId, Notifier},
     widgets::{AlertChain, AppAlert, open_app_alert},
     workspaces,
 };
@@ -154,6 +154,15 @@ pub enum ToHub {
     /// A window to another display has its copy there: it goes here.
     Gone(u64),
     ShowTrash(PathBuf, bool),
+    /// FileManager1 can carry Unix names that launch arguments cannot.
+    RevealPaths(Vec<PathBuf>),
+    /// A folder looked up off the hub. Keep the source for Back and
+    /// the notification's activation token until its window is known.
+    FolderReady {
+        path: PathBuf,
+        from: Option<PathBuf>,
+        token: Option<String>,
+    },
     /// What a folder window (or what it shares with the app) asks.
     Asked(FolderAsk),
 }
@@ -389,8 +398,12 @@ pub struct Shows {
     /// or it is a host's path that couldn't be asked about, Rex not
     /// running or the host gone, whose window opens and says why).
     folders: Vec<(PathBuf, Vec<PathBuf>)>,
-    /// Paths on a host with nothing there, as the person reads them.
+    /// Paths with nothing there, as the person reads them.
     nothing: Vec<String>,
+    /// Connection names for the first listing only.
+    via: HashMap<PathBuf, String>,
+    changed_host: bool,
+    needs_armada: bool,
     /// Every folder of the request read so far, in its order, and
     /// whether it was asked for itself (no file of it was): those of
     /// `folders`, and an earlier part's, whose windows this part's act
@@ -403,6 +416,9 @@ pub struct Shows {
 enum Found {
     Folder(PathBuf),
     File { folder: PathBuf, file: PathBuf },
+    Via { folder: PathBuf, file: Option<PathBuf>, source: String },
+    ChangedHost,
+    NeedsArmada,
     Unreachable(PathBuf),
     Nothing(String),
 }
@@ -413,20 +429,38 @@ impl Shows {
         let mut shows = Shows::default();
         let (mut at, mut seen) = (HashMap::new(), HashSet::new());
         for found in found {
-            let (folder, file) = match found {
+            let (folder, file, via) = match found {
                 // (A host's path that couldn't be asked about, in its place
                 // among the folders: its window comes up where the request
                 // names it.)
-                Found::Folder(folder) | Found::Unreachable(folder) => (folder, None),
-                Found::File { folder, file } => (folder, Some(file)),
+                Found::Folder(folder) | Found::Unreachable(folder) => (folder, None, None),
+                Found::File { folder, file } => (folder, Some(file), None),
+                Found::Via { folder, file, source } => (folder, file, Some(source)),
+                Found::NeedsArmada => {
+                    shows.needs_armada = true;
+                    continue;
+                }
+                Found::ChangedHost => {
+                    shows.changed_host = true;
+                    continue;
+                }
                 Found::Nothing(said) => {
                     shows.nothing.push(said);
                     continue;
                 }
             };
             let i = match at.get(&folder) {
+                Some(_) if shows.via.get(&folder) != via.as_ref() => {
+                    // An entry from another connection cannot ride along
+                    // with this folder's already requested selection.
+                    shows.changed_host = true;
+                    continue;
+                }
                 Some(&i) => i,
                 None => {
+                    if let Some(host) = via {
+                        shows.via.insert(folder.clone(), host);
+                    }
                     at.insert(folder.clone(), shows.folders.len());
                     shows.folders.push((folder, Vec::new()));
                     shows.folders.len() - 1
@@ -451,7 +485,8 @@ impl Shows {
             let (folder, named) = match found {
                 Found::Folder(folder) | Found::Unreachable(folder) => (folder, true),
                 Found::File { folder, .. } => (folder, false),
-                Found::Nothing(_) => continue,
+                Found::Via { folder, file, .. } => (folder, file.is_none()),
+                Found::Nothing(_) | Found::ChangedHost | Found::NeedsArmada => continue,
             };
             match at.get(folder) {
                 Some(&i) => act[i].1 &= named,
@@ -470,10 +505,31 @@ impl Shows {
 /// call it from a worker.
 fn found(path: &Path, in_parent: bool) -> Found {
     if let Some(rp) = fs::rex_path(path) {
+        if rp.scheme == fs::RemoteScheme::Armada {
+            return Found::NeedsArmada;
+        }
         if let Some(local) = rp.local_path() {
             return found(&local, in_parent);
         }
-        return match rex::stat(&rp) {
+        let answer = rex::stat(&rp);
+        if let Some(name) = olo_kit_base::tracker::reveal_name(&rp.host) {
+            // Never retry this reveal as a new, unguarded folder lookup.
+            let Ok(st) = answer else { return Found::ChangedHost };
+            if st.host != rp.host {
+                return Found::ChangedHost;
+            }
+            let path = fs::RexPath::new(name, &st.resolved);
+            if !st.exists {
+                return Found::Nothing(path.to_uri());
+            }
+            let parent = path.parent().filter(|_| in_parent || !st.entry.as_ref().is_some_and(|e| e.is_dir));
+            let (folder, file) = match parent {
+                Some(parent) => (parent.to_path_buf(), Some(path.to_path_buf())),
+                None => (path.to_path_buf(), None),
+            };
+            return Found::Via { folder, file, source: rp.host };
+        }
+        return match answer {
             Ok(st) if st.exists => {
                 let canon = fs::RexPath::new(&st.host, &st.resolved);
                 let is_dir = st.entry.as_ref().is_some_and(|e| e.is_dir);
@@ -488,9 +544,17 @@ fn found(path: &Path, in_parent: bool) -> Found {
             Err(_) => Found::Unreachable(rp.to_path_buf()),
         };
     }
+    // A dangling link is still a selectable entry. A file that
+    // vanished after a notification went out has no row to select.
+    let is_dir = match std::fs::symlink_metadata(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Found::Nothing(fs::display_path(path)),
+        Ok(meta) if meta.is_symlink() => !in_parent && path.is_dir(),
+        Ok(meta) => meta.is_dir(),
+        Err(_) => false,
+    };
     let canonical = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_owned());
     match (path.parent(), path.file_name()) {
-        (Some(dir), Some(name)) if in_parent || !path.is_dir() => {
+        (Some(dir), Some(name)) if in_parent || !is_dir => {
             let folder = canonical(dir);
             let file = folder.join(name);
             Found::File { folder, file }
@@ -504,12 +568,12 @@ fn found(path: &Path, in_parent: bool) -> Found {
 /// computer's by Rex) as it answers, in the order the hosts first come.
 fn parts(paths: &[PathBuf]) -> Vec<Vec<usize>> {
     let mut here = Vec::new();
-    let mut hosts: Vec<(String, Vec<usize>)> = Vec::new();
+    let mut hosts: Vec<(fs::RexPath, Vec<usize>)> = Vec::new();
     for (i, path) in paths.iter().enumerate() {
         match fs::rex_path(path).filter(|rp| rp.local_path().is_none()) {
-            Some(rp) => match hosts.iter_mut().find(|(host, _)| host.eq_ignore_ascii_case(&rp.host)) {
+            Some(rp) => match hosts.iter_mut().find(|(host, _)| host.same_host(&rp)) {
                 Some((_, part)) => part.push(i),
-                None => hosts.push((rp.host.clone(), vec![i])),
+                None => hosts.push((rp, vec![i])),
             },
             None => here.push(i),
         }
@@ -621,58 +685,84 @@ impl Hub {
         SHOWS_DESKTOP.store(true, Ordering::Release);
         let id = self.take_id();
         let window = olo_kit::open_window(desktop::options(), move |cx| Desktop::new(id, selected, cx));
+        let desktop = window.messenger();
         self.windows.push(Shown { id, win: Win::Desktop(window), path: None });
         self.sync_watches();
-    }
-
-    /// The folder's window, brought forward, if it has one on this
-    /// workspace; else a new one here (each workspace has its own).
-    fn open_folder(&mut self, path: &Path) -> u64 {
-        let local_unwrapped = fs::rex_path(path).and_then(|r| r.local_path());
-        let path = local_unwrapped.as_deref().unwrap_or(path);
-        let path = if fs::is_remote(path) {
-            fs::rex_path(path).map_or_else(|| path.to_owned(), |r| r.to_path_buf())
-        } else {
-            let p = path.canonicalize().unwrap_or_else(|_| path.to_owned());
-            // A recent folder now, for the Go menu and file panels (off the
-            // looper).
-            let visited = p.clone();
-            std::thread::spawn(move || olo_folder_view::visited(&visited));
-            p
+        let read = move || {
+            desktop.send(desktop::first_listing());
         };
-        self.open_resolved_folder(path)
+        if let Some(watcher) = &self.watcher {
+            watcher.after_set(read);
+        } else {
+            olo_kit::pool::run(read).detach();
+        }
     }
 
-    fn open_resolved_folder(&mut self, path: PathBuf) -> u64 {
+    fn open_folder(path: PathBuf, from: Option<PathBuf>, token: Option<String>) {
+        let path = match fs::rex_path(&path) {
+            Some(rp) if rp.scheme == fs::RemoteScheme::Armada => return error(olo_folder_view::remote::armada_address_error().to_owned()),
+            Some(rp) => rp.local_path().unwrap_or_else(|| rp.to_path_buf()),
+            None => path,
+        };
+        if fs::is_remote(&path) {
+            return to_hub(ToHub::FolderReady { path, from, token });
+        }
+        olo_kit::app_kit::pool::run(move || {
+            #[cfg(test)]
+            hosted_tests::before_open();
+            Self::local_folder(path, from, token);
+        })
+        .detach();
+    }
+
+    /// Resolve links on the worker before matching open windows.
+    fn local_folder(path: PathBuf, from: Option<PathBuf>, token: Option<String>) {
+        let path = path.canonicalize().unwrap_or(path);
+        to_hub(ToHub::FolderReady { path: path.clone(), from, token });
+        olo_folder_view::visited(&path);
+    }
+
+    fn open_resolved_folder(&mut self, path: PathBuf, token: Option<String>) -> u64 {
         if let Some(id) = self.folder_window(&path) {
-            if let Some(s) = self.shown(id) {
-                s.raise();
+            if let Some(f) = self.folder(id) {
+                f.messenger().send(FolderMsg::Activate(token));
             }
             return id;
         }
-        self.new_folder_window(path, self.default_view, (560, 380), None, |_| {})
+        self.new_folder_window(path, self.default_view, (560, 380), None, None, |_| {})
     }
 
     /// `path`'s window as a place in `act`: one open where a new one
     /// would open ([`Hub::folder_window`]) is added to it (the act brings
     /// it up, from behind another window, minimized or a tab at the back,
     /// with no raise of its own), else a new one opens in it.
-    fn reveal_folder(&mut self, path: PathBuf, act: &mut RaiseGroup) -> u64 {
+    fn reveal_folder(&mut self, path: PathBuf, act: &mut RaiseGroup, source: Option<(String, Vec<PathBuf>)>) -> u64 {
         // (Past the act's last place: brought forward as without one.)
-        if act.is_full() {
-            return self.open_resolved_folder(path);
+        if act.is_full() && source.is_none() {
+            return self.open_resolved_folder(path, None);
         }
         if let Some(id) = self.folder_window(&path)
             && let Some(f) = self.folder(id)
         {
             act.add(f);
+            if let Some((host, files)) = source {
+                f.messenger().send(FolderMsg::RevealFrom { folder: path, host, files });
+            }
             return id;
         }
-        self.new_folder_window(path, self.default_view, (560, 380), Some(act), |_| {})
+        self.new_folder_window(path, self.default_view, (560, 380), (!act.is_full()).then_some(act), source, |_| {})
     }
 
     /// A new folder window, at the next place of `act` if given.
-    fn new_folder_window(&mut self, path: PathBuf, view: ViewMode, (w, h): (u32, u32), act: Option<&mut RaiseGroup>, setup: impl FnOnce(&mut FolderWin) + Send + 'static) -> u64 {
+    fn new_folder_window(
+        &mut self,
+        path: PathBuf,
+        view: ViewMode,
+        (w, h): (u32, u32),
+        act: Option<&mut RaiseGroup>,
+        source: Option<(String, Vec<PathBuf>)>,
+        setup: impl FnOnce(&mut FolderWin) + Send + 'static,
+    ) -> u64 {
         let id = self.take_id();
         let (hidden, opened) = (hidden(), path.clone());
         let mut options = WindowOptions::new(fs::display_name(&path), w as f32, h as f32).min_size(240.0, 160.0);
@@ -680,7 +770,7 @@ impl Hub {
             options = options.raised_with(act);
         }
         let window = olo_kit::open_window(options, move |cx| {
-            let mut f = FolderWin::new(id, opened, view, hidden, cx);
+            let mut f = FolderWin::new_for_reveal(id, opened, view, hidden, source, cx);
             // (Its size as it's opened: what it keeps for an upgrade
             // before it has drawn and found out.)
             f.size = (w, h);
@@ -813,7 +903,29 @@ impl Hub {
     /// (OK hands the keyboard to it, and they close with it), unless a
     /// newer request has been asked meanwhile.
     fn show_now(&mut self, asked: u64, shows: Shows, done: bool) {
-        let shows = self.reveals.take(asked, shows, done);
+        let mut shows = self.reveals.take(asked, shows, done);
+        let mut alerts: Vec<AppAlert> = shows.nothing.iter().map(|shown| AppAlert::new("Tracker", "warning", &olo_kit::tr!("There’s nothing at {}.", shown), &["OK"], |_| {})).collect();
+        if shows.needs_armada {
+            alerts.push(AppAlert::new("Tracker", "warning", olo_folder_view::remote::armada_address_error(), &["OK"], |_| {}));
+        }
+        if shows.changed_host {
+            alerts.push(AppAlert::new("Tracker", "warning", olo_kit::words::tr("The host or its connection changed. Choose the host again."), &["OK"], |_| {}));
+        }
+        // The View setting may have changed while Rex was answering.
+        // Select the visible files together and say why the others have no row.
+        if !hidden() {
+            for (folder, files) in &mut shows.folders {
+                if !fs::is_remote(folder) {
+                    continue;
+                }
+                files.retain(|path| {
+                    let Some(file) = fs::rex_path(path).filter(|file| file.file_name().starts_with('.')) else { return true };
+                    let message = olo_kit::tr!("“{}” is hidden. Turn on View ▸ Show Hidden Files.", file.file_name());
+                    alerts.push(AppAlert::new("Tracker", "warning", &message, &["OK"], |_| {}));
+                    false
+                });
+            }
+        }
         let mut request = self.revealing.remove(&asked).unwrap_or_default();
         let mut act = request.acts.pop_front().unwrap_or_default();
         let visited: Vec<PathBuf> = shows.folders.iter().map(|(folder, _)| folder.clone()).filter(|folder| !fs::is_remote(folder)).collect();
@@ -842,18 +954,15 @@ impl Hub {
                 None => request.windows.get(&folder).copied().filter(|&id| self.shows_folder(id, &folder)).map(Slot::Again),
             })
             .collect();
-        let alerts: Vec<AppAlert> = shows.nothing.iter().map(|shown| AppAlert::new("Tracker", "warning", &olo_kit::tr!("There’s nothing at {}.", shown), &["OK"], |_| {})).collect();
         if slots.is_empty() {
-            // With no folder, what isn't there opens as Tracker's other
-            // alerts do, over the window with the keyboard (or over the
-            // request's alerts still open). They come up as this part's
-            // act, so the keyboard goes to the front one alone, not
-            // through each as it opens. Not once a newer request is
-            // asked: its act may have come up, and this older one would
-            // then raise nothing, its alerts behind (app_server keeps the
-            // newer request's windows in front). They open outside the
-            // act then, each taking the keyboard as it opens.
-            let alerts = if self.reveals.asked > asked { alerts } else { alerts.into_iter().map(|alert| alert.at(act.place())).collect() };
+            // With no folder of their own the alerts open over the
+            // active window. A newer request can have raised it since
+            // we started reading. Give the alerts a fresh group then
+            // so only the front one takes the keyboard.
+            if self.reveals.asked > asked && !alerts.is_empty() {
+                act = RaiseGroup::new();
+            }
+            let alerts = alerts.into_iter().map(|alert| alert.at(act.place())).collect();
             request.alerts.open(None::<&WindowHandle<FolderWin>>, alerts);
         } else {
             // In front: this part's alerts (their places now, their
@@ -864,8 +973,9 @@ impl Hub {
             let mut first = None;
             for slot in slots {
                 match slot {
-                    Slot::Open(folder, files) => {
-                        let id = self.reveal_folder(folder.clone(), &mut act);
+                    Slot::Open(folder, mut files) => {
+                        let source = shows.via.remove(&folder).map(|via| (via, std::mem::take(&mut files)));
+                        let id = self.reveal_folder(folder.clone(), &mut act, source);
                         request.windows.insert(folder, id);
                         first.get_or_insert(id);
                         if !files.is_empty()
@@ -987,7 +1097,7 @@ impl Hub {
             let location = f.location_path();
             let selected = f.selected_paths();
             let sort = f.own_sort.then_some(f.sort);
-            self.new_folder_window(root, f.view, f.size, None, move |w| {
+            self.new_folder_window(root, f.view, f.size, None, None, move |w| {
                 if sort.is_some() {
                     w.sort = sort;
                 }
@@ -1005,6 +1115,7 @@ impl Hub {
             return;
         }
         let mut opened = false;
+        let mut local = Vec::new();
         // What one request asks to show, shown together once it is read.
         let mut reveals: Vec<PathBuf> = Vec::new();
         let mut left = args.iter();
@@ -1027,25 +1138,39 @@ impl Hub {
                 FILE_MANAGER_ARG => {}
                 // Another window, always (not one brought forward): home.
                 "--new-window" => {
-                    self.new_folder_window(fs::home(), self.default_view, (560, 380), None, |_| {});
+                    self.new_folder_window(fs::home(), self.default_view, (560, 380), None, None, |_| {});
                     opened = true;
                 }
                 p => {
                     let path = PathBuf::from(p);
                     if fs::is_remote(&path) {
                         reveals.push(path);
-                    } else if path.is_dir() {
-                        self.open_folder(&path);
-                    } else if let Some(e) = fs::entry(&path) {
-                        fs::open(&e);
+                    } else {
+                        local.push(path);
                     }
                     opened = true;
                 }
             }
         }
+        if !local.is_empty() {
+            // Keep launch order without waiting for a mount on the hub.
+            olo_kit::app_kit::pool::run(move || {
+                for path in local {
+                    #[cfg(test)]
+                    hosted_tests::before_open();
+                    let Some(entry) = fs::entry(&path) else { continue };
+                    if entry.is_dir {
+                        Self::local_folder(path, None, None);
+                    } else {
+                        fs::open(&entry);
+                    }
+                }
+            })
+            .detach();
+        }
         self.reveal_all(reveals, false);
         if !opened && !args.iter().any(|a| a == "--desktop" || a == FILE_MANAGER_ARG) {
-            self.open_folder(&fs::home());
+            Self::open_folder(fs::home(), None, None);
         }
     }
 
@@ -1188,8 +1313,7 @@ impl Hub {
         // (What it does is a step Undo takes back; emptying the Trash, permanent
         // remote deletes, and remote copies/cross-host moves aren't.)
         let any_remote = sources.iter().any(|s| fs::is_remote(s)) || dest.as_deref().is_some_and(fs::is_remote);
-        let same_host_move =
-            kind == ops::Kind::Move && dest.as_deref().and_then(fs::rex_path).is_some_and(|dr| sources.iter().all(|s| fs::rex_path(s).is_some_and(|sr| sr.host.eq_ignore_ascii_case(&dr.host))));
+        let same_host_move = kind == ops::Kind::Move && dest.as_deref().and_then(fs::rex_path).is_some_and(|dr| sources.iter().all(|s| fs::rex_path(s).is_some_and(|sr| sr.same_host(&dr))));
         let record = (kind != ops::Kind::EmptyTrash && kind != ops::Kind::Delete && (!any_remote || same_host_move)).then(|| (undo::name_of(kind).to_owned(), undo::Purpose::Do));
         self.run_job(kind, sources, dest, ops::Targets::Paths(Vec::new()), origin, record);
     }
@@ -1250,9 +1374,6 @@ impl Hub {
         self.next_job += 1;
         let preview_name = save.preview_name().to_owned();
         let initial_len = save.raw_len() as u64;
-        let to = format!(" to “{}”", fs::display_name(&dir));
-        let title = format!("Saving “{preview_name}”{to}");
-        let finished = format!("Finished saving “{preview_name}”{to}");
         let progress = Arc::new(ops::Progress::default());
         progress.total_bytes.store(initial_len, Ordering::Relaxed);
         progress.total_items.store(1, Ordering::Relaxed);
@@ -1265,8 +1386,8 @@ impl Hub {
         let job = Arc::new(ops::Job {
             id,
             kind: ops::Kind::Copy,
-            title,
-            finished,
+            folder: Some(ops::Destination::new(&dir)),
+            saving: Some(preview_name.clone()),
             dest: Some(dir),
             sources: vec![PathBuf::from(&preview_name)],
             progress: progress.clone(),
@@ -1406,9 +1527,7 @@ impl Hub {
         // A long job may have been left to run in the background: say it's
         // done.
         if stayed.is_none() && outcome.error.is_none() && !outcome.cancelled && job.started.elapsed() >= notify_after() {
-            let note = Note::new(&job.finished);
-            let note = if job.dest.is_some() { note.action("default", "Show") } else { note };
-            let n = self.notes.show(None, note);
+            let n = self.notes.show(None, job.notification());
             if let Some(d) = job.dest.clone() {
                 self.note_dirs.insert(n, d);
             }
@@ -1438,8 +1557,7 @@ impl Hub {
                 error(e);
                 return;
             }
-            let what = job.title.chars().next().map(|c| c.to_lowercase().chain(job.title.chars().skip(1)).collect::<String>());
-            error(olo_kit::tr!("An error occurred while {}: {}", what.unwrap_or_default(), e));
+            error(format!("{}\n\n{}", job.title(), olo_kit::tr!("Error: {}", e)));
         }
     }
 
@@ -1473,15 +1591,7 @@ impl Hub {
                 match *e {
                     NoteEvent::Action { id, token, .. } => {
                         if let Some(dir) = self.note_dirs.remove(&id) {
-                            let path = dir.canonicalize().unwrap_or(dir);
-                            match self.folder_window(&path).and_then(|k| self.folder(k)) {
-                                Some(f) => {
-                                    f.messenger().send(FolderMsg::Activate(token));
-                                }
-                                None => {
-                                    self.open_folder(&path);
-                                }
-                            }
+                            Self::open_folder(dir, None, token);
                         }
                     }
                     NoteEvent::Closed { id } => {
@@ -1541,8 +1651,9 @@ impl Hub {
                 shared().infos.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
                 self.sync_watches();
             }
-            ToHub::Asked(FolderAsk::Open { path, from }) => {
-                let id = self.open_folder(&path);
+            ToHub::Asked(FolderAsk::Open { path, from }) => Self::open_folder(path, from, None),
+            ToHub::FolderReady { path, from, token } => {
+                let id = self.open_resolved_folder(path, token);
                 if let (Some(from), Some(f)) = (from, self.folder(id)) {
                     f.messenger().send(FolderMsg::CameFrom(from));
                 }
@@ -1551,14 +1662,13 @@ impl Hub {
                 Some(f) => {
                     f.send(FolderMsg::GoTo(path));
                 }
-                None => {
-                    self.open_folder(&path);
-                }
+                None => Self::open_folder(path, None, None),
             },
             ToHub::Asked(FolderAsk::NewWindow(path, view)) => {
-                self.new_folder_window(path, view.unwrap_or(self.default_view), (560, 380), None, |_| {});
+                self.new_folder_window(path, view.unwrap_or(self.default_view), (560, 380), None, None, |_| {});
             }
             ToHub::Asked(FolderAsk::Reveal(path, in_parent)) => self.reveal(&path, in_parent),
+            ToHub::RevealPaths(paths) => self.reveal_all(paths, false),
             ToHub::Show(asked, shows, done) => self.show(asked, shows, done),
             ToHub::ShowQueued(asked) => self.show_queued(asked),
             ToHub::RemoteRenamed { win, old, result } => {
@@ -1676,7 +1786,7 @@ impl Hub {
                 };
             }
             ToHub::ShowTrash(path, ask) => {
-                let id = self.open_resolved_folder(path);
+                let id = self.open_resolved_folder(path, None);
                 if ask && let Some(f) = self.folder(id) {
                     f.messenger().send(FolderMsg::AskEmptyTrash);
                 }
@@ -1822,7 +1932,7 @@ pub fn standalone() {
     // (Tracker holds its folder windows, and reaches `rex://` through Rex.)
     olo_folder_view::set_holder(holder::Tracker { hosted: false });
     olo_folder_view::remote::set(olo_kit_base::tracker::RemoteScheme::Rex, holder::Rex);
-    olo_kit::run(APP_ID, move |app| {
+    olo_kit::run_with_settings(APP_ID, move |app, initial| {
         olo_kit::tracker::listen_trash(olo_kit::proxy());
         olo_kit::menu::on_quit_shortcut(quit);
         instance::listen(APP_ID, olo_kit::proxy());
@@ -1847,12 +1957,9 @@ pub fn standalone() {
         workspaces::follow();
         thumbs::init(olo_kit::proxy());
         let watcher = watch::Watcher::new(|changes| to_hub(ToHub::Changed(changes)));
-        // Folders opened at startup can't wait for the watcher's first
-        // read: how they show, whether Navigator shows, how wide their columns
-        // are, where Deskbar sits, and Tracker's own workspace. (Read
-        // before the watch starts, so a newer setting it reads is never
-        // put back to this.)
-        let current = olo_kit_base::settings::current().unwrap_or_default();
+        // Open the first folders with the Kit's settings. The watcher
+        // takes over once it has read its own snapshot.
+        let current = initial.unwrap_or_default();
         *OWN_WORKSPACE.lock().unwrap_or_else(|e| e.into_inner()) = current.tiling.app_workspace(APP_ID);
         olo_kit_base::settings::watch(|s| {
             if let Ok(mut u) = fs::UNGROUPED.lock() {
@@ -1948,9 +2055,8 @@ pub fn standalone() {
             // runs, or one D-Bus started for it (`filemanager`).
             let proxy = olo_kit::proxy();
             let _ = std::thread::Builder::new().name("tracker-filemanager".into()).spawn(move || {
-                let reveal = move |paths: Vec<PathBuf>| {
-                    let args = paths.into_iter().flat_map(|p| ["--reveal".to_owned(), p.display().to_string()]).collect();
-                    proxy.send(Launch::new(args, None));
+                let reveal = move |paths| {
+                    proxy.send(ToHub::RevealPaths(paths));
                 };
                 match filemanager::serve(reveal) {
                     Ok((_conn, ours)) => {
@@ -2011,6 +2117,18 @@ mod reveal_tests {
         let shows = Shows::of(asked.iter().map(|path| found(path, false)));
         let real = real.canonicalize().unwrap();
         assert_eq!(shows.folders, [(real.clone(), vec![real.join("Budget.txt")])]);
+    }
+
+    #[test]
+    fn a_missing_local_file_is_reported_but_a_dangling_link_can_still_be_shown() {
+        let scratch = crate::test_dir::new("reveal-gone-");
+        let folder = scratch.path().canonicalize().unwrap();
+        let missing = folder.join("report.txt");
+        let link = folder.join("reference");
+        std::os::unix::fs::symlink(&missing, &link).unwrap();
+        let shows = Shows::of([found(&missing, false), found(&link, false)]);
+        assert_eq!(shows.nothing, [fs::display_path(&missing)]);
+        assert_eq!(shows.folders, [(folder, vec![link])]);
     }
 
     /// A request read after a newer one leaves the folders the newer one

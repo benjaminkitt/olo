@@ -407,13 +407,17 @@ impl TurnRecord {
     /// still accepts a correction when Codex writes the final words.
     pub(crate) fn end_saved(&mut self, from_record: bool) {
         self.mark_told();
-        if !self.agy {
+        if self.cli == super::CliKind::Codex {
             self.last.end = match self.last.end {
                 End::Cancelled => End::Open,
                 _ if from_record => End::Answered,
                 _ => End::Screen(None),
             };
         }
+    }
+
+    pub(crate) fn screen_event(&self) -> Option<u64> {
+        if let End::Screen(event) = self.last.end { event } else { None }
     }
 
     pub(crate) fn screen_announced(&mut self, seq: u64) {

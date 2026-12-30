@@ -13,7 +13,7 @@ ureq = ["dep:ureq"]
 olo-sync.workspace = true
 libc = "0.2"
 tracing.workspace = true
-ureq = { version = "3", default-features = false, optional = true }
+ureq = { version = "3.5", default-features = false, features = ["rustls-no-provider"], optional = true }
 
 [dev-dependencies]
 ureq = { version = "3", default-features = false }

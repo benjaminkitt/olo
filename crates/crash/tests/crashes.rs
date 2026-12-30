@@ -6,7 +6,7 @@ use std::{
     fs::Permissions,
     io::Read as _,
     os::unix::{
-        fs::{PermissionsExt as _, symlink},
+        fs::{MetadataExt as _, PermissionsExt as _, symlink},
         net::UnixListener,
         process::{CommandExt as _, ExitStatusExt as _},
     },
@@ -95,10 +95,22 @@ fn run(how: &str, state: &Path, stderr: Stdio, journal: Option<&Path>) -> std::p
     c.status().unwrap()
 }
 
+fn pending(path: &Path) -> bool {
+    let exe = std::env::current_exe().unwrap();
+    let marker = format!(".prune-{}", exe.file_name().unwrap().to_str().unwrap());
+    if path.file_name().is_none_or(|n| n != marker.as_str()) {
+        return false;
+    }
+    let metadata = std::fs::symlink_metadata(path).unwrap();
+    assert!(metadata.is_file());
+    assert_eq!((metadata.uid(), metadata.mode() & 0o777, metadata.len()), (uid(), 0o600, 0));
+    true
+}
+
 /// The reports in `state`'s crashes folder, as text.
 fn reports(state: &Path) -> Vec<String> {
     let dir = state.join("olo/crashes");
-    let mut names: Vec<PathBuf> = std::fs::read_dir(&dir).map(|r| r.flatten().map(|e| e.path()).collect()).unwrap_or_default();
+    let mut names: Vec<PathBuf> = std::fs::read_dir(&dir).map(|r| r.flatten().map(|e| e.path()).filter(|p| !pending(p)).collect()).unwrap_or_default();
     names.sort();
     names.iter().map(|p| std::fs::read_to_string(p).unwrap()).collect()
 }
@@ -163,7 +175,8 @@ fn folder(path: &Path, mode: u32) {
 /// else is there is named).
 fn modes(dir: &Path) -> String {
     let mode = |path: &Path| std::fs::symlink_metadata(path).map_or(0, |m| m.permissions().mode() & 0o7777);
-    let files: Vec<String> = names(dir).iter().map(|n| if n.starts_with("crashes-") && n.ends_with(".json") { format!("{:o}", mode(&dir.join(n))) } else { n.clone() }).collect();
+    let files: Vec<String> =
+        names(dir).iter().filter(|n| !pending(&dir.join(n))).map(|n| if n.starts_with("crashes-") && n.ends_with(".json") { format!("{:o}", mode(&dir.join(n))) } else { n.clone() }).collect();
     format!("{:o} with {files:?}", mode(dir))
 }
 
@@ -280,6 +293,25 @@ fn a_folder_others_can_read_is_made_private_and_one_they_can_write_to_is_refused
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+fn the_next_start_prunes_a_programs_signal_reports() {
+    let scratch = test_dir::new("olo-crash-signal-count-");
+    let dir = scratch.path().join("olo/crashes");
+    folder(&dir, 0o700);
+    let program = std::env::current_exe().unwrap().file_name().unwrap().to_str().unwrap().to_owned();
+    for at in 1..=olo_crash::KEPT + 2 {
+        std::fs::write(dir.join(format!("{program}-77-{at}.json")), r#"{"kind":"signal"}"#).unwrap();
+    }
+    let marker = dir.join(format!(".prune-{program}"));
+    std::fs::write(&marker, b"").unwrap();
+    std::fs::set_permissions(&marker, Permissions::from_mode(0o600)).unwrap();
+    assert!(run("where", scratch.path(), Stdio::null(), Some(&scratch.path().join("journal"))).success());
+    assert_eq!(names(&dir).len(), olo_crash::KEPT);
+    assert!(!marker.exists());
+    assert!(!dir.join(format!("{program}-77-2.json")).exists());
+    assert!(dir.join(format!("{program}-77-3.json")).is_file());
 }
 
 /// The oldest of a program's reports go as it leaves another, and no

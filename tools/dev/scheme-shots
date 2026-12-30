@@ -1,6 +1,6 @@
 #!/usr/bin/python3
 """Every theme at a look: one headless session, a few apps in it
-(Tracker on a sample home, Terminal showing its sixteen colours and some
+(Tracker on a sample home, Terminal showing its sixteen colors and some
 text, Preferences ▸ Themes), and a picture of the screen in each theme
 (`olo_theme::looks::THEMES`), light and dark. The pictures go in OUT
 (THEME-MODE.png), with sheets of them at half size, three themes a
@@ -10,7 +10,7 @@ sheet (sheet-N.png).
 
 Needs a release build. Its session is its own (`tsession`), ended after.
 """
-import json, os, subprocess, sys, time
+import json, os, runpy, subprocess, sys, time
 from PIL import Image, ImageDraw
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -18,7 +18,6 @@ TARGET = os.path.abspath(os.environ.get("CARGO_TARGET_DIR", os.path.join(ROOT, "
 RELEASE = os.path.join(TARGET, "release")
 T = ["/usr/bin/python3", os.path.join(ROOT, "tools/dev/tsession")]
 NAME = f"schemes-{os.getpid()}"
-ENV = dict(os.environ, TSESSION_PROFILE="release")
 
 # What Terminal shows: the sixteen as text and as grounds, a prompt, a
 # listing, a diff: what colours are for in one.
@@ -118,4 +117,7 @@ def main():
         t("stop", NAME)
 
 
-main()
+if __name__ == "__main__":
+    with runpy.run_path(os.path.join(ROOT, "tools/dev/tsession-paths"))["check_folders"](NAME):
+        ENV = dict(os.environ, TSESSION_PROFILE="release")
+        main()

@@ -217,6 +217,17 @@ fn conn_state_str(s: &HostConnState) -> (&'static str, Option<String>) {
     }
 }
 
+/// Connection counters start again with each Rex process. An older
+/// reveal cannot use the counters of a process started by an upgrade.
+pub(crate) fn reveal_host(host: &crate::hub::HostRuntime) -> Option<String> {
+    static SERVICE: OnceLock<u128> = OnceLock::new();
+    if host.is_local || host.host_instance_id == 0 || host.screens_conn_id == 0 || host.control.is_none() || host.conn_state != HostConnState::Connected {
+        return None;
+    }
+    let service = *SERVICE.get_or_init(|| uuid::Uuid::new_v4().as_u128());
+    Some(olo_kit_base::tracker::reveal_host(service, host.host_instance_id, host.screens_conn_id, &host.key))
+}
+
 /// The host a `rex://HOST/…` names: the host of the key it names where
 /// it is tagged as one (`id:KEY`, as Rex names a host whose label
 /// doesn't name it alone: `hub::tracker_authority`), exactly; else as
@@ -225,6 +236,10 @@ fn conn_state_str(s: &HostConnState) -> (&'static str, Option<String>) {
 /// that other, Astra R2 #2): a host's label, as written, then in any
 /// case, then its key.
 fn find_host_key(st: &HubState, host: &str) -> Option<String> {
+    if let Some(name) = olo_kit_base::tracker::reveal_name(host) {
+        let h = st.hosts.get(name.strip_prefix(crate::hub::KEY_AUTHORITY)?)?;
+        return (reveal_host(h)?.as_str() == host).then(|| h.key.clone());
+    }
     if let Some(key) = host.strip_prefix(crate::hub::KEY_AUTHORITY) {
         return st.hosts.get(key).filter(|h| !h.is_local).map(|h| h.key.clone());
     }
@@ -376,6 +391,9 @@ fn decode_write_payload(raw_field: Option<&str>) -> Result<Vec<u8>, String> {
 fn resolve_host(state: &Arc<Mutex<HubState>>, host: &str) -> Result<ResolvedHost, String> {
     let st = state.lock().unwrap_or_else(|e| e.into_inner());
     let Some(key) = find_host_key(&st, host) else {
+        if olo_kit_base::tracker::reveal_name(host).is_some() {
+            return Err(olo_kit::words::tr("The host or its connection changed. Choose the host again.").to_owned());
+        }
         return Err(format!("“{host}” isn’t one of Rex’s hosts."));
     };
     let h = &st.hosts[&key];
@@ -391,12 +409,15 @@ fn resolve_host(state: &Arc<Mutex<HubState>>, host: &str) -> Result<ResolvedHost
     };
     let helper_ready = helper_is_current(&h.helper, h.helper_current);
     let policy = helper_policy(st.settings.host_helper, st.settings.helper_hosts.get(&key).map(String::as_str));
-    let authority = if host.starts_with(crate::hub::KEY_AUTHORITY) { format!("{}{key}", crate::hub::KEY_AUTHORITY) } else { crate::hub::tracker_authority(&st.hosts, h) };
+    let authority = if host.starts_with(crate::hub::KEY_AUTHORITY) { host.to_owned() } else { crate::hub::tracker_authority(&st.hosts, h) };
     Ok(ResolvedHost { key, label: h.label.clone(), authority, target, pool, askpass, helper_ready, helper_policy: policy })
 }
 
 fn host_same_endpoint(st: &HubState, host: &ResolvedHost) -> bool {
     st.hosts.get(&host.key).is_some_and(|hr| {
+        if olo_kit_base::tracker::reveal_name(&host.authority).is_some() && reveal_host(hr).as_ref() != Some(&host.authority) {
+            return false;
+        }
         matches!(
             &hr.endpoint,
             Some(RexEndpoint::Ssh { target, pool, .. }) if *target == host.target && Arc::ptr_eq(pool, &host.pool)
@@ -1265,7 +1286,7 @@ async fn wait_for_hup(stream: &UnixStream) {
     // SAFETY: `epoll_create1(EPOLL_CLOEXEC)` returns a fresh owned fd or -1.
     let raw_epfd = unsafe { libc::epoll_create1(libc::EPOLL_CLOEXEC) };
     if raw_epfd < 0 {
-        tracing::warn!("Rex files_sock wait_for_hup epoll_create1 failed: {}; cancelling safely", io::Error::last_os_error());
+        tracing::warn!("Rex files_sock wait_for_hup epoll_create1 failed: {}; canceling safely", io::Error::last_os_error());
         return;
     }
     // SAFETY: `raw_epfd >= 0` is a newly created fd exclusively owned here.
@@ -1275,14 +1296,14 @@ async fn wait_for_hup(stream: &UnixStream) {
     // entire duration of this function, and `ev` points to a valid epoll_event.
     if unsafe { libc::epoll_ctl(epfd.as_raw_fd(), libc::EPOLL_CTL_ADD, sock_fd, &mut ev) } != 0 {
         if !fd_peer_hung_up(sock_fd) {
-            tracing::warn!("Rex files_sock wait_for_hup epoll_ctl failed: {}; cancelling safely", io::Error::last_os_error());
+            tracing::warn!("Rex files_sock wait_for_hup epoll_ctl failed: {}; canceling safely", io::Error::last_os_error());
         }
         return;
     }
     // SAFETY: `epfd` is an exclusively owned valid `OwnedFd` whose lifetime
     // matches the returned `AsyncFd`.
     let Ok(async_epfd) = (unsafe { tokio::io::unix::AsyncFd::register_with_interest(epfd, tokio::io::Interest::READABLE) }) else {
-        tracing::warn!("Rex files_sock wait_for_hup AsyncFd registration failed; cancelling safely");
+        tracing::warn!("Rex files_sock wait_for_hup AsyncFd registration failed; canceling safely");
         return;
     };
     loop {
@@ -1731,9 +1752,21 @@ async fn run_one_shot_fs_op(
             };
             tokio::select! {
                 res = work => match res {
+                    Ok(_) if olo_kit_base::tracker::reveal_name(host_name).is_some()
+                        && !host_same_endpoint(&state.lock().unwrap_or_else(|e| e.into_inner()), &host) => {
+                        json!({ "ok": false, "error": olo_kit::words::tr("The host or its connection changed. Choose the host again.") })
+                    }
                     Ok((mut v, verified)) => {
                         if attach_host {
-                            v["host"] = json!(host.authority);
+                            // Older Trackers list the host that stat returned.
+                            // Keep the pin through that listing, then name the
+                            // folder and its entries by their usual authority.
+                            let name = if subcmd.starts_with("list ") {
+                                olo_kit_base::tracker::reveal_name(&host.authority).unwrap_or(&host.authority)
+                            } else {
+                                &host.authority
+                            };
+                            v["host"] = json!(name);
                             v["endpoint_id"] = json!(format_verified_identity(&host.target, verified.as_ref()));
                         }
                         v

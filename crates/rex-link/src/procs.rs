@@ -19,6 +19,7 @@ pub(crate) fn unhex(s: &str) -> Option<Vec<u8>> {
 pub(crate) struct Proc {
     pub pid: i32,
     pub ppid: i32,
+    pub start_ticks: u64,
     #[cfg_attr(not(feature = "move"), allow(dead_code))]
     pub(crate) uid: u32,
     pub comm: String,
@@ -29,19 +30,25 @@ pub(crate) struct Proc {
 }
 
 pub(crate) fn proc_stat_of(pid: i32) -> Option<Proc> {
-    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    let (open, close) = (stat.find('(')?, stat.rfind(')')?);
-    let comm = stat[open + 1..close].to_owned();
-    let mut rest = stat[close + 2..].split_whitespace();
+    let stat = std::fs::read(format!("/proc/{pid}/stat")).ok()?;
+    // Linux permits parentheses, line breaks and non-UTF-8 bytes in comm.
+    // The numeric fields start after the final closing parenthesis.
+    let open = stat.iter().position(|&b| b == b'(')?;
+    let close = stat.iter().rposition(|&b| b == b')')?;
+    let comm = String::from_utf8_lossy(stat.get(open + 1..close)?).into_owned();
+    let mut rest = std::str::from_utf8(&stat[close + 1..]).ok()?.split_ascii_whitespace();
     let state = rest.next()?.chars().next()?;
     let ppid = rest.next()?.parse().ok()?;
-    Some(Proc { pid, ppid, uid: 0, comm, state, user_manager: false })
+    // Field 22 identifies the process even after the kernel reuses its PID.
+    let start_ticks = rest.nth(17)?.parse().ok()?;
+    Some(Proc { pid, ppid, start_ticks, uid: 0, comm, state, user_manager: false })
 }
 
 pub(crate) fn proc_of(pid: i32) -> Option<Proc> {
     let mut p = proc_stat_of(pid)?;
-    let status = std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
-    p.uid = status.lines().find_map(|l| l.strip_prefix("Uid:"))?.split_whitespace().next()?.parse().ok()?;
+    let status = std::fs::read(format!("/proc/{pid}/status")).ok()?;
+    let ids = status.rsplit(|&b| b == b'\n').find_map(|line| line.strip_prefix(b"Uid:"))?;
+    p.uid = std::str::from_utf8(ids).ok()?.split_ascii_whitespace().next()?.parse().ok()?;
     // (The account's own systemd: `systemd --user`.)
     p.user_manager = p.comm == "systemd" && std::fs::read(format!("/proc/{pid}/cmdline")).is_ok_and(|c| c.split(|&b| b == 0).any(|w| w == b"--user"));
     Some(p)

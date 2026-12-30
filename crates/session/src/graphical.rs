@@ -29,15 +29,24 @@ const OLD_TARGET: &str = "tabula-session.target";
 /// The worker can still be waiting for D-Bus when the session ends.
 /// Finish publishing a file or starting the target before teardown,
 /// and let no later write bring it back.
-static ENDING: std::sync::Mutex<bool> = std::sync::Mutex::new(false);
+enum Login {
+    Running,
+    Unverified,
+    Ending,
+}
+
+fn login() -> std::sync::MutexGuard<'static, Login> {
+    static LOGIN: std::sync::Mutex<Login> = std::sync::Mutex::new(Login::Running);
+    LOGIN.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 pub fn ending() -> bool {
-    *ENDING.lock().unwrap_or_else(|e| e.into_inner())
+    matches!(*login(), Login::Ending)
 }
 
 fn during_session<T>(publish: impl FnOnce() -> T) -> Option<T> {
-    let ending = ENDING.lock().unwrap_or_else(|e| e.into_inner());
-    (!*ending).then(publish)
+    let login = login();
+    matches!(*login, Login::Running).then(publish)
 }
 
 const TARGET_UNIT: &str = "\
@@ -341,7 +350,7 @@ pub(crate) fn unreachable(path: &Path) -> Option<(&Path, &'static str, std::io::
 /// thread), after the environment is exported, so the portals it lets
 /// start find our display.
 pub fn start() {
-    if ending() {
+    if !matches!(*login(), Login::Running) {
         return;
     }
     let Some((config, data)) = homes() else { return };
@@ -489,6 +498,11 @@ fn name(service: &Service, bin: &Path, runtime: &Path) -> Option<bool> {
 pub fn take_over(display: &str) {
     if let Err(e) = olo_xdg::session::mark_real(display) {
         log(format!("could not say this is the person's session ({}): {e}", olo_xdg::session::real_session_file().display()));
+        if e.kind() == std::io::ErrorKind::InvalidData {
+            // An earlier login may still need its services.
+            *login() = Login::Unverified;
+            return;
+        }
     }
     if crate::exe().parent().is_some_and(|bin| name_first(bin, &crate::runtime_dir())) {
         reload_bus();
@@ -544,14 +558,13 @@ fn take_dconf(bin: &Path, runtime: &Path) {
     }
 }
 
-/// This session is the person's no more: its mark says nothing now, and what
-/// it named for D-Bus is named no longer. No file is moved or removed, so one
-/// that a new Olo session writes meanwhile is there from then on. Once that is
-/// the person's session, it relies on what is named, whoever wrote it, and
-/// does this in turn as it ends.
+/// Give up this login's claim on the display and its D-Bus services.
+/// Another login can still use those services, even if it started
+/// earlier. Only the last verified logout may stop them.
 fn step_down() -> bool {
     if let Err(e) = olo_xdg::session::unmark_real() {
-        log(format!("could not empty {}: {e}", olo_xdg::session::real_session_file().display()));
+        log(format!("could not update {}: {e}", olo_xdg::session::real_session_file().display()));
+        return false;
     }
     let runtime = crate::runtime_dir();
     let services = || [&DCONF, &FILE_MANAGER, &KEYRING].into_iter().chain(&PROMPTERS);
@@ -583,7 +596,9 @@ fn step_down() -> bool {
 /// take away the colours GTK 4 imports while Olo runs (app_server's
 /// toolkits.rs).
 pub fn stop() {
-    *ENDING.lock().unwrap_or_else(|e| e.into_inner()) = true;
+    if !matches!(std::mem::replace(&mut *login(), Login::Ending), Login::Running) {
+        return;
+    }
     if !step_down() {
         return;
     }
@@ -941,7 +956,17 @@ mod tests {
             std::io::stdin().read_line(&mut String::new()).unwrap();
             return stop();
         }
-        crate::children_tests::in_children(&["it has its mark", "it can't leave its mark", "its mark is a link", "a third can't leave its mark"], alone, |case, root| {
+        let cases = [
+            "it has its mark",
+            "it ends first",
+            "it replaces an older release",
+            "it cannot verify the old login",
+            "its predecessor's PID was reused",
+            "it can't leave its mark",
+            "its mark is a link",
+            "a third can't leave its mark",
+        ];
+        crate::children_tests::in_children(&cases, alone, |case, root| {
             // SAFETY: a plain system call.
             if case.ends_with("can't leave its mark") && unsafe { libc::geteuid() } == 0 {
                 return; // (Every folder is root's to write in.)
@@ -964,7 +989,9 @@ mod tests {
                 assert!(said.any(|line| line == NAMED));
                 writable(0o700);
                 let names = named();
-                assert!(names.iter().all(|text| text.starts_with(&format!("# Written by olo-session {} ", next.id()))), "{names:?}");
+                if case != "it cannot verify the old login" {
+                    assert!(names.iter().all(|text| text.starts_with(&format!("# Written by olo-session {} ", next.id()))), "{names:?}");
+                }
                 (next, said)
             };
             let end = |(mut next, said): (std::process::Child, _)| {
@@ -976,10 +1003,35 @@ mod tests {
             name_first(bin, &run);
             let olo_s = started();
             assert!(olo_s.iter().all(Option::is_some));
-            olo_xdg::session::mark_real("wayland-1").unwrap();
+            let mark = olo_xdg::session::real_session_file();
+            if matches!(case, "it replaces an older release" | "it cannot verify the old login") {
+                let pid = std::process::id();
+                std::fs::write(&mark, format!("wayland-1\n{pid}\n")).unwrap();
+                if case == "it cannot verify the old login" {
+                    let before = named();
+                    let next = start(true);
+                    let during = named();
+                    end(next);
+                    assert_eq!(during, before);
+                    assert_eq!(named(), before);
+                    assert_eq!(std::fs::read_to_string(&mark).unwrap(), format!("wayland-1\n{pid}\n"));
+                    return;
+                }
+                std::fs::write(run.join("olo-session-wayland-1.pid"), pid.to_string()).unwrap();
+            } else {
+                olo_xdg::session::mark_real("wayland-1").unwrap();
+            }
             let marks = case != "it can't leave its mark";
             let next = start(marks);
-            let mark = olo_xdg::session::real_session_file();
+            if case == "its predecessor's PID was reused" {
+                let list = mark.with_extension("logins");
+                let saved = std::fs::read_to_string(&list).unwrap();
+                let (_, active) = saved.split_once('\n').unwrap();
+                std::fs::write(&list, format!("{} 1 wayland-1\n{active}", std::process::id())).unwrap();
+                end(next);
+                assert_eq!(olo_xdg::session::real_display(), None, "an unrelated login inherited the earlier mark");
+                return;
+            }
             if marks {
                 // (Both started at once, and this one's was the last to come.)
                 PROMPTERS[0].add(&run, bin).unwrap();
@@ -993,6 +1045,18 @@ mod tests {
             let shared = [run.join("olo/gtk-4.0.css"), run.join(olo_xdg::legacy::OLD).join("gtk-4.0.css"), portal_drop_in(&run), gio_drop_in_path(&run)];
             for path in &shared {
                 put(path, "for both logins").unwrap();
+            }
+            if matches!(case, "it ends first" | "it replaces an older release") {
+                end(next);
+                assert_eq!(olo_xdg::session::real_display().as_deref(), Some("wayland-1"));
+                assert_eq!(std::fs::read_to_string(&mark).unwrap(), format!("wayland-1\n{}\n", std::process::id()));
+                assert_eq!(started(), olo_s, "the second logout took the first login's bus names");
+                assert!(shared.iter().all(|path| path.is_file()), "the second logout tore down the first login");
+                stop();
+                assert_eq!(olo_xdg::session::real_display(), None);
+                assert_eq!(started(), [None, None, None]);
+                assert!(shared.iter().all(|path| !path.exists()));
+                return;
             }
             stop();
             if marks && case != "its mark is a link" {

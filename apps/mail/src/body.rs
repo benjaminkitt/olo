@@ -74,7 +74,7 @@ pub fn lay(blocks: &[Block], width: f32, p: &olo_theme::Palette) -> Laid {
     let mut text = String::new();
     let gap = (SIZE * 0.6).round();
     for (i, b) in blocks.iter().enumerate() {
-        if i > 0 {
+        if i > 0 && !b.continuation {
             // (Inside a list, an item a line's pitch under the one before,
             // 20 points: at a paragraph's, 26, the bullets fell apart:
             // Opus's look.)
@@ -254,6 +254,16 @@ mod tests {
         let written = "HTTPS://news.example/story file:///fixture/report.txt webcal://example.test/feed mailto:desk@example.test";
         let links: Vec<_> = found_links(written).into_iter().map(|(_, target)| target).collect();
         assert_eq!(links, ["HTTPS://news.example/story", "mailto:desk@example.test"]);
+    }
+
+    #[test]
+    fn copying_a_long_paragraph_keeps_only_the_original_line_breaks() {
+        let text = format!("{}last line", "On the water. ".repeat(320));
+        let palette = olo_theme::looks::palette(olo_theme::looks::THEMES[0].id, olo_theme::ThemeMode::Light);
+        for blocks in [olo_mail::rich::from_html(&format!("<p>{text}</p>")), olo_mail::rich::from_text(&text)] {
+            let laid = lay(&blocks, 440.0, &palette);
+            assert_eq!(laid.text, text);
+        }
     }
 
     #[test]

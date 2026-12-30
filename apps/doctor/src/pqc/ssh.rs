@@ -6,11 +6,12 @@ use crate::{
     checks::{Fix, Roots, Severity},
     fix::Step,
 };
+use sha2::Digest as _;
 use std::{
     fs::{self, File, OpenOptions},
     io::{self, Read, Write},
     os::{
-        fd::OwnedFd,
+        fd::{AsRawFd as _, OwnedFd},
         unix::{
             fs::{OpenOptionsExt, PermissionsExt},
             net::UnixStream,
@@ -95,9 +96,13 @@ const LISTS: [(&str, &str); 3] = [("KexAlgorithms", "kex"), ("Ciphers", "cipher"
 
 /// Preserve Doctor's order. Never put a name supplied by the process into a file.
 fn fitted(root: &Path, guard: Duration) -> Option<String> {
+    select_names(|_, category| query(&root.join(CLIENT), &["-Q", category], "", guard).ok())
+}
+
+fn select_names(mut available: impl FnMut(&str, &str) -> Option<String>) -> Option<String> {
     let mut body = String::new();
     for (key, category) in LISTS {
-        let answer = query(&root.join(CLIENT), &["-Q", category], "", guard).ok()?;
+        let answer = available(key, category)?;
         let names = answer.strip_suffix('\n')?.split('\n').collect::<Vec<_>>();
         if names.iter().any(|name| name.is_empty() || name.len() > 128 || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-@".contains(&b))) {
             return None;
@@ -124,10 +129,35 @@ fn header(server: bool) -> &'static str {
     template(server).split_once("KexAlgorithms ").unwrap().0
 }
 
-// Even a single name removed from a list may be a local policy decision.
-// Only the two historical files and the exact current output belong to Doctor.
-fn original(server: bool, text: &str) -> bool {
-    text == template(server) || text == legacy(server)
+// Doctor may have installed a shorter list when an earlier OpenSSH
+// lacked some names. A local edit can look the same. Remember the bytes
+// on the staged inode, leaving systems without xattrs on manual review.
+const RECEIPT: &std::ffi::CStr = c"user.olo.doctor.ssh";
+
+fn remember(file: &File, text: &str) {
+    let digest = sha2::Sha256::digest(text.as_bytes());
+    // SAFETY: the file stays open and the digest stays valid for this call.
+    unsafe { libc::fsetxattr(file.as_raw_fd(), RECEIPT.as_ptr(), digest.as_ptr().cast(), digest.len(), 0) };
+}
+
+fn original(file: &File, server: bool, text: &str) -> bool {
+    // Both complete templates predate receipts.
+    if text == template(server) || text == legacy(server) {
+        return true;
+    }
+    let mut stored = [0u8; 32];
+    // SAFETY: the descriptor is the one we read. The buffer has
+    // the size passed to fgetxattr.
+    let n = unsafe { libc::fgetxattr(file.as_raw_fd(), RECEIPT.as_ptr(), stored.as_mut_ptr().cast(), stored.len()) };
+    if n != stored.len() as isize || stored[..] != sha2::Sha256::digest(text.as_bytes())[..] {
+        return false;
+    }
+    // A matching receipt alone cannot establish ownership. Rebuild the
+    // entire file from our current template and compare every byte.
+    let Some(body) = text.strip_prefix(header(server)) else { return false };
+    let mut lines = body.split_inclusive('\n');
+    let expected = select_names(|key, _| Some(lines.next()?.strip_prefix(key)?.strip_prefix(' ')?.replace(',', "\n")));
+    expected.as_deref() == Some(body)
 }
 
 const LEGACY_CLIENT: &str = "\
@@ -151,23 +181,30 @@ pub(super) fn legacy(server: bool) -> &'static str {
     if server { LEGACY_SERVER } else { LEGACY_CLIENT }
 }
 
-fn read(path: &Path) -> io::Result<Option<String>> {
-    let file = match OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path) {
+fn read(path: &Path, server: bool) -> io::Result<(Option<String>, bool)> {
+    let file = match OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY).open(path) {
         Ok(file) => file,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok((None, false)),
         Err(e) => return Err(e),
     };
     use std::os::unix::fs::MetadataExt;
     let meta = file.metadata()?;
-    if !meta.is_file() || meta.mode() & 0o022 != 0 || (!cfg!(test) && meta.uid() != 0) {
+    // SAFETY: geteuid has no preconditions. Fixtures belong to the test account.
+    let owner = if cfg!(test) { unsafe { libc::geteuid() } } else { 0 };
+    if !meta.is_file() || meta.mode() & 0o022 != 0 || meta.uid() != owner {
         return Err(io::ErrorKind::InvalidData.into());
     }
     let mut text = String::new();
-    file.take(CONFIG_LIMIT as u64 + 1).read_to_string(&mut text)?;
+    (&file).take(CONFIG_LIMIT as u64 + 1).read_to_string(&mut text)?;
     if text.len() > CONFIG_LIMIT {
         return Err(io::ErrorKind::InvalidData.into());
     }
-    Ok(Some(text))
+    let ours = original(&file, server, &text);
+    let current = fs::symlink_metadata(path)?;
+    if (current.dev(), current.ino(), current.ctime(), current.ctime_nsec()) != (meta.dev(), meta.ino(), meta.ctime(), meta.ctime_nsec()) {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    Ok((Some(text), ours))
 }
 
 fn accepts(root: &Path, candidate: &str, guard: Duration) -> bool {
@@ -402,7 +439,7 @@ fn check_with_config(roots: &Roots, out: &mut PqcAudit, scan: &mut ConfigScan, g
         let name = if server { "OpenSSH server" } else { "OpenSSH client" };
         let kind = if server { "server" } else { "client" };
         let mut manual = |why: &str| out.ssh_manual.push(super::SshReview { id: format!("pqc:openssh-{kind}-review"), name: name.into(), detail: why.into() });
-        let before = match read(&path) {
+        let (before, ours) = match read(&path, server) {
             Ok(contents) => contents,
             Err(e) => {
                 manual(if server && e.kind() == io::ErrorKind::PermissionDenied && fs::read_dir(path.parent().unwrap()).is_err() { ADMIN } else { CHECK });
@@ -414,7 +451,7 @@ fn check_with_config(roots: &Roots, out: &mut PqcAudit, scan: &mut ConfigScan, g
             continue;
         };
         let candidate = format!("{}{body}", header(server));
-        if before.as_deref().is_some_and(|s| s != candidate && !original(server, s)) {
+        if before.as_deref().is_some_and(|s| s != candidate && !ours) {
             manual(EDITED);
             continue;
         }
@@ -495,7 +532,7 @@ fn change(root: &Path, server: bool, before: Option<&str>, after: Option<&str>, 
     let path = location(root, server);
     let dir = path.parent().unwrap();
     let candidate = format!("{}{}", header(server), fitted(root, SSH_CHECK_GUARD).ok_or(CHECK)?);
-    if before == after || before.is_some_and(|s| s != candidate && !original(server, s)) || after.is_some_and(|s| s != candidate) || (server && !accepts(root, &candidate, SSH_CHECK_GUARD)) {
+    if before == after || after.is_some_and(|s| s != candidate) || (server && !accepts(root, &candidate, SSH_CHECK_GUARD)) {
         return Err(CHECK.into());
     }
     // Only one Doctor change in this folder can be in flight. Check the
@@ -510,7 +547,8 @@ fn change(root: &Path, server: bool, before: Option<&str>, after: Option<&str>, 
     }
     let folder = File::open(dir).map_err(io_err)?;
     folder.try_lock().map_err(|_| CHECK)?;
-    if read(&path).map_err(io_err)?.as_deref() != before {
+    let (current, ours) = read(&path, server).map_err(io_err)?;
+    if current.as_deref() != before || before.is_some_and(|s| s != candidate && !ours) {
         return Err(CHECK.into());
     }
     // A private hard link keeps the old inode, permissions and label for
@@ -527,6 +565,7 @@ fn change(root: &Path, server: bool, before: Option<&str>, after: Option<&str>, 
             crate::fix::set_selinux_label(staged.path(), &label);
         }
         staged.as_file().set_permissions(fs::Permissions::from_mode(0o644)).map_err(io_err)?;
+        remember(staged.as_file(), text);
         staged.persist(&path).map_err(|e| e.error.to_string())?;
     } else {
         fs::remove_file(&path).map_err(io_err)?;
@@ -694,6 +733,34 @@ esac"#,
         assert!(clean.os_upgrades.is_empty() && clean.ssh_manual.is_empty());
         assert_eq!(clean.os_protected.len(), 2);
         assert_eq!(fs::read_to_string(root.join("validated")).unwrap(), "checked\n");
+
+        // OpenSSH gained support for two names. Both files still hold
+        // the exact settings Doctor installed with the earlier version.
+        fs::write(root.join("kex"), names).unwrap();
+        let update = scan(root, true);
+        assert_eq!(update.os_upgrades.len(), 2);
+        for server in [false, true] {
+            let path = location(root, server);
+            let saved = without(template(server));
+            let [Step::OpenSsh { before: Some(previous), after: Some(next), .. }] = update.os_upgrades[server as usize].fix.steps.as_slice() else { panic!("missing OpenSSH update") };
+            assert_eq!(previous, &saved);
+            assert_eq!(next, template(server));
+            if server {
+                change(root, server, Some(previous), Some(next), |_, _| true).unwrap();
+                assert_eq!(fs::read_to_string(path).unwrap(), *next);
+            } else {
+                // A replacement between the scan and Apply can have the
+                // same contents without belonging to Doctor.
+                fs::remove_file(&path).unwrap();
+                settings(&path, &saved);
+                assert!(change(root, server, Some(previous), Some(next), |_, _| unreachable!()).is_err());
+                assert_eq!(fs::read_to_string(path).unwrap(), saved);
+            }
+        }
+        let after = scan(root, true);
+        assert!(after.os_upgrades.is_empty());
+        assert_eq!(after.ssh_manual.len(), 1);
+        assert_eq!(after.os_protected.len(), 1);
     }
 
     #[test]
@@ -765,7 +832,7 @@ esac"#,
                 fs::remove_file(&path).unwrap();
             }
             assert!(change(root, true, previous, proposed, |_, _| panic!("invalid configuration restarted")).is_err());
-            assert_eq!(read(&path).unwrap().as_deref(), previous);
+            assert_eq!(read(&path, true).unwrap().0.as_deref(), previous);
         }
         assert_eq!(fs::read_to_string(root.join("validated")).unwrap().lines().count(), 3);
     }
@@ -808,14 +875,19 @@ esac"#,
         let root = dir.path();
         let path = location(root, false);
         let shortened = SSH_CLIENT_PQC_CONF.replace(",aes128-ctr", "");
+        // A local edit in place keeps the receipt for the previous bytes.
+        change(root, false, None, Some(SSH_CLIENT_PQC_CONF), |_, _| unreachable!()).unwrap();
         settings(&path, &shortened);
         assert!(scan(root, false).os_upgrades.is_empty());
         assert!(change(root, false, Some(&shortened), Some(SSH_CLIENT_PQC_CONF), |_, _| unreachable!()).is_err());
         let local = format!("{SSH_CLIENT_PQC_CONF}Host *\n  ConnectTimeout 20\n");
         settings(&path, &local);
+        // Even a matching receipt cannot make an extra directive ours.
+        remember(&File::open(&path).unwrap(), &local);
         let report = scan(root, false);
         assert!(report.os_upgrades.is_empty());
         assert_eq!(report.ssh_manual.len(), 1);
+        assert!(change(root, false, Some(&local), None, |_, _| unreachable!()).is_err());
         assert!(change(root, false, Some(SSH_CLIENT_PQC_CONF), None, |_, _| unreachable!()).is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), local);
         let outside = root.join("outside");

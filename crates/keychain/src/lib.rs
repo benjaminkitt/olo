@@ -111,14 +111,13 @@ pub enum Request {
     /// gives them (2 and 4: RSA with SHA-256 or SHA-512); once unlocked and
     /// the asking program's terminal session is allowed.
     SshSign { key: String, data: String, flags: u32 },
-    /// [`Request::SshKeys`] for a program on another machine (`origin`),
-    /// carried here by Rex for a host's terminals (SSH's agent
-    /// forwarding): answered to Rex alone.
+    /// Rex or Armada requests the public keys and item titles for a host.
+    /// Passwords checks the same host permission as [`Request::SshSignFor`]
+    /// and asks for approval on the first request if needed.
     SshKeysFor { origin: SshOrigin },
-    /// [`Request::SshSign`] for a program on another machine: once
-    /// unlocked and the person has allowed that machine (asked as a
-    /// terminal session is, by its name and address, and allowed
-    /// without asking while the tray says so). Answered to Rex alone.
+    /// Rex or Armada requests a signature for a host. Passwords asks by
+    /// name and address once unlocked, unless the host already has
+    /// permission or automatic approval covers this request.
     SshSignFor { origin: SshOrigin, key: String, data: String, flags: u32 },
     /// What's shared with agent screens (Agent Screens' Passwords tab and
     /// Shared with Every Screen), with every item it could share: once
@@ -246,6 +245,12 @@ pub enum CliQuery {
     /// `op://` references' values, in order.
     Resolve {
         references: Vec<String>,
+        /// A local lookup can leave missing references for the connected
+        /// desktop. Only a miss gives JSON null. A local attachment gives
+        /// `{"attachment":true}` so `op read` can ask FileGet for its bytes.
+        /// Older callers expect strings or a single error for the batch.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        local_first: bool,
     },
     /// `op item create`: an item made in `vault` (else where new items
     /// go), or what it would be (`dry_run`), answered as `Item` is. Olo's
@@ -1042,6 +1047,11 @@ pub fn rp_id_fits(rp_id: &str, url: &str) -> bool {
 }
 
 #[cfg(test)]
+#[allow(dead_code)]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
+#[cfg(test)]
 mod tests {
     use super::Assignment;
 
@@ -1161,8 +1171,8 @@ mod tests {
 
     #[test]
     fn service() {
-        let dir = std::env::temp_dir().join(format!("keychain-test-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let scratch = super::test_dir::with_limit("keychain-test-", 107 - "/k.sock".len());
+        let dir = scratch.path();
         // SAFETY: tests in this module don't read the environment concurrently.
         unsafe { std::env::set_var("OLO_KEYCHAIN_SOCKET", dir.join("k.sock")) };
         serve(|incoming| {
@@ -1176,7 +1186,6 @@ mod tests {
         // The test binary isn't called olo-*, so it's refused.
         let r = call(&Request::Logins { url: "https://a.example/".into() });
         assert!(matches!(r, Ok(Response::Error { .. })), "{r:?}");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 

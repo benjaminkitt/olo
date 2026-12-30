@@ -312,7 +312,7 @@ fn install_checked<E>(
         return Err(CHANGED.into());
     }
     if cancel.load(Ordering::Acquire) {
-        return Err("Cancelled before changing Rex.".into());
+        return Err("Canceled before changing Rex.".into());
     }
     progress("Installing Rex…".into());
     let uncertain = || format!("Check PackageKit and the recovery copy in {} before retrying.", recovery.display());
@@ -337,7 +337,7 @@ pub(crate) async fn apply(plan: Plan, cancel: Arc<AtomicBool>, progress: impl Fn
     let recovery = crate::alternate::profile().ok_or(ADMIN)?.join(format!("rex-recovery-{}", uuid::Uuid::new_v4()));
     let updated = tokio::task::spawn_blocking(move || {
         if cancel.load(Ordering::Acquire) {
-            return Err("Cancelled before changing Rex.".into());
+            return Err("Canceled before changing Rex.".into());
         }
         progress("Saving the old configuration…".into());
         backup(&plan.before, &recovery).map_err(|_| SAVING)?;
@@ -486,7 +486,7 @@ mod tests {
             let error = result.err().expect("no verified installation");
             match case {
                 "service" => assert_eq!(error, CHANGED),
-                "cancel" => assert_eq!(error, "Cancelled before changing Rex."),
+                "cancel" => assert_eq!(error, "Canceled before changing Rex."),
                 _ => assert_eq!(error, "Check PackageKit and the recovery copy in /private/backup before retrying."),
             }
         }

@@ -52,7 +52,7 @@ it becomes the first section of what you add to `docs/HACKING.md`.
 | Which computer | `/sys/class/dmi/id/{sys_vendor,product_name,product_family,product_version,board_name,bios_version}` |
 | Processor, its kinds of core | `/proc/cpuinfo`, `/sys/devices/system/cpu/cpu*/topology/`, `cpufreq/` (driver, `energy_performance_preference`), `/sys/devices/system/cpu/types` |
 | Graphics | `/sys/class/drm/card*/device/{vendor,device,driver}`, each connector's `status`, `edid`, `modes`; which GPU drives which connector |
-| The panel | its EDID and DisplayID (`olo_system::edid`): size, native mode, refresh rates, VRR range, HDR (static metadata, peak luminance), colour primaries; `/sys/class/backlight/*` (which one moves it, its range) |
+| The panel | its EDID and DisplayID (`olo_system::edid`): size, native mode, refresh rates, VRR range, HDR (static metadata, peak luminance), color primaries; `/sys/class/backlight/*` (which one moves it, its range) |
 | Keyboard, special keys | `/proc/bus/input/devices`; each key's code with `libinput debug-events` or `evtest` read-only: brightness, volume, microphone mute, keyboard light, display switch, airplane mode, the Fn row; LEDs under `/sys/class/leds/` |
 | Touchpad, pointing stick, touch screen, pen | `/proc/bus/input/devices` (names, properties), `libinput list-devices`; whether the pad reports pressure and contact size (`ABS_MT_PRESSURE`, `ABS_MT_TOUCH_MAJOR`); its size and resolution |
 | Sound | `/proc/asound/cards`, `pw-dump` (cards, profiles, which is chosen), whether the speakers need a UCM profile or SOF firmware; the microphone's mute LED |

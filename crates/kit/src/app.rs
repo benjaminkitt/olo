@@ -448,6 +448,10 @@ pub enum FrameMessage {
     BarOpened,
     /// What it shows needs this height (`set_content_height`).
     ContentHeight(Option<f32>),
+    /// The app measured new widths for a fixed window.
+    FittedWidth { width: f32, narrowest: f32 },
+    /// A new page replaces the one the user scrolled.
+    ResetScroll,
     /// A control here is lit for a moment (`spotlight::show`).
     Light(Bounds<Pixels>),
     /// The lit control's moment is over.
@@ -769,19 +773,33 @@ impl Frame {
             // laid out at it, or at what the compositor gave instead; or
             // it never comes, and the window is shown as it is after
             // `RESIZE_WAIT`.)
-            if fit.resizing.is_some_and(|(then, at)| then != now || at.elapsed() > RESIZE_WAIT) {
+            let timed_out = fit.resizing.is_some_and(|(then, at)| then == now && at.elapsed() > RESIZE_WAIT);
+            if timed_out || fit.resizing.is_some_and(|(then, _)| then != now) {
                 fit.resizing = None;
             }
             if off && fit.asked != Some((w, h)) {
-                fit.asked = Some((w, h));
+                // The view may already have asked for a size that fits
+                // the new display. A height cap based on the old viewport
+                // would undo its new width. Give that request the same
+                // bounded wait as one made here.
+                let waiting_for_view = !fit.fixed && fit.asked.is_none() && cx.resize_pending() && !timed_out;
+                if waiting_for_view && fit.resizing.is_some() {
+                    return;
+                }
+                if !waiting_for_view {
+                    fit.asked = Some((w, h));
+                    cx.resize_window(size(px(w), px(h)));
+                }
                 fit.resizing = Some((now, Instant::now()));
-                cx.resize_window(size(px(w), px(h)));
                 cx.hold_commit(RESIZE_WAIT);
                 // (Followed again once the wait is up: a resize refused, the
                 // size never changing, sent nothing else to follow, and its
                 // bars stayed as for the size asked for, what it shows out
                 // of reach: review, 2026-11-28.)
                 cx.after(RESIZE_WAIT + Duration::from_millis(2), FrameMessage::HoldLetGo);
+                if waiting_for_view {
+                    return;
+                }
             } else if off && fit.resizing.is_none() {
                 // Given another size than asked, and that's that (fitted
                 // beside Deskbar, onto a smaller display): scrolled as it
@@ -865,6 +883,19 @@ impl View for Frame {
                     cx.invalidate();
                 }
             }
+            FrameMessage::FittedWidth { width, narrowest } => {
+                if let Some(fit) = self.fit.as_mut()
+                    && fit.fixed
+                    && (fit.design.0 != width || fit.narrowest != narrowest)
+                {
+                    fit.design.0 = width;
+                    fit.narrowest = narrowest;
+                    fit.asked = None;
+                    cx.invalidate();
+                    self.follow(cx);
+                }
+            }
+            FrameMessage::ResetScroll => self.scroll.set_offset(cx, olo_interface::point(px(0.), px(0.))),
             FrameMessage::Light(bounds) => {
                 self.lit = Some((bounds, Instant::now()));
                 cx.after(crate::spotlight::LIT, FrameMessage::Unlit);
@@ -954,12 +985,19 @@ impl Frame {
             })
             // A chord's menus said as it comes, before anything in the
             // window has it (`menu::chord_coming`).
-            .capture_key_down(crate::menu::chord_coming)
+            .capture_key_down(|e, cx| {
+                if !e.is_held {
+                    crate::tip::key_down(cx);
+                }
+                crate::menu::chord_coming(e, cx);
+            })
             // The menu bar's keys, when nothing in the window took them
             // (a text field's ⌘C is its own).
             .on_key_down(|e, cx| {
-                if let Some((command, on_command)) = crate::menu::bar_shortcut(cx, &e.keystroke) {
-                    on_command(&command, cx);
+                if let Some((choice, on_command)) = crate::menu::bar_shortcut(cx, &e.keystroke) {
+                    if let crate::menu::TerminalShortcut::Command(command) = choice {
+                        on_command(&command, cx);
+                    }
                     cx.stop_propagation();
                     return;
                 }
@@ -1088,6 +1126,22 @@ impl Frame {
 /// (`WindowOptions::content_height`, changed as what it shows changes).
 pub fn set_content_height(cx: &mut WindowCx, height: Option<f32>) {
     cx.send_root::<Frame>(FrameMessage::ContentHeight(height));
+}
+
+/// Update the design width of a fixed window that fits its content,
+/// for example after a change of language. Give the same minimum width
+/// as at opening, or None for a layout that needs its full width.
+/// The frame still respects a tile or zoom. Other windows keep their size.
+pub fn set_fitted_width(cx: &mut WindowCx, width: f32, minimum: Option<f32>) {
+    let width = width.max(1.0);
+    let narrowest = minimum.unwrap_or(width).clamp(1.0, width);
+    cx.send_root::<Frame>(FrameMessage::FittedWidth { width, narrowest });
+}
+
+/// Show the top left of a new page in a fitted window. Scroll views
+/// inside the page keep their own positions.
+pub fn reset_frame_scroll(cx: &mut WindowCx) {
+    cx.send_root::<Frame>(FrameMessage::ResetScroll);
 }
 
 /// Moves the window with the pointer, as if dragged by its tab, while the
@@ -1418,6 +1472,13 @@ pub fn before_connecting(f: impl FnOnce() + Send + 'static) {
 /// program quits: when its last window closes, unless it's
 /// [`stay_resident`].
 pub fn run(app_id: &str, build: impl FnOnce(&mut AppCx)) {
+    run_with_settings(app_id, move |app, _| build(app));
+}
+
+/// Like [`run`], with the settings the Kit received before opening
+/// any windows. The snapshot can be missing if app_server was unavailable.
+/// Use [`crate::settings::watch`] to follow later changes.
+pub fn run_with_settings(app_id: &str, build: impl FnOnce(&mut AppCx, Option<olo_protocol::Settings>)) {
     // (A question, `--help`, never opens a window. Read as bytes: a first
     // argument that isn't UTF-8, a file's name, panicked in `args()`.)
     olo_kit_base::instance::no_window_for_a_question(app_id, std::env::args_os().nth(1).as_ref().and_then(|a| a.to_str()));
@@ -1447,7 +1508,7 @@ pub fn run(app_id: &str, build: impl FnOnce(&mut AppCx)) {
         before();
     }
     // (This waits for app_server too, for 3 s at most.)
-    theme::init();
+    let settings = theme::init();
     // (Quit with what it copied still on the clipboard, it runs on for
     // that alone: launches start a copy of their own meanwhile, and what
     // it keeps is on disk.)
@@ -1459,12 +1520,12 @@ pub fn run(app_id: &str, build: impl FnOnce(&mut AppCx)) {
     // (A listed app goes from Deskbar when its looper ends, before it
     // may linger for the clipboard.)
     olo_interface::on_looper_exit(|| crate::roster::withdraw());
-    olo_interface::run(app_id, |app| {
+    olo_interface::run(app_id, move |app| {
         crate::kept::start(olo_interface::has_compositor());
         crate::agent::init();
         crate::upgrade::init();
         carry_messages(app);
-        build(app)
+        build(app, settings)
     });
     // (Launches from now on start a copy of their own at once.) What the
     // app saved (`store::save`), and how its windows were left, is on

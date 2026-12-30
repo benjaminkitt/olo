@@ -185,6 +185,12 @@ pub struct Unit {
     /// Its span ([`Laid::inks`]).
     pub span: u16,
     pub kind: Kind,
+    /// The beginning of this cluster is on its right.
+    pub rtl: bool,
+}
+
+fn neighbours(a: &Unit, b: &Unit) -> bool {
+    a.rtl == b.rtl && if a.rtl { (b.x + b.adv - a.x).abs() < 0.01 } else { (a.x + a.adv - b.x).abs() < 0.01 }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -236,6 +242,9 @@ pub struct Laid {
     pub rows: Vec<Row>,
     /// Its rows' widths added up (as wide as it would be unwrapped).
     pub natural: f32,
+    bidi: Option<Arc<olo_interface::BidiLayout>>,
+    /// Unit indices from left to right, allocated only for mixed or RTL text.
+    visual: Vec<usize>,
     /// Each row's glyphs as last painted, to paint again from (scrolled,
     /// they are the same a whole number of pixels away).
     painted: Painted,
@@ -293,8 +302,10 @@ pub fn shape(shaper: &dyn Shaper, text: &str, spans: &[Span]) -> Laid {
     // The shaped glyphs, in order, and the units they make.
     let mut glyphs: Vec<Glyph> = Vec::new();
     let mut units: Vec<Unit> = Vec::new();
+    let mut bidi = None;
     if !text.is_empty() {
         let line = shaper.layout(text, first_size, &runs);
+        bidi = line.bidi().cloned();
         // (index, x) of every glyph, and its glyph.
         let mut flat: Vec<(usize, f32, Glyph)> = Vec::new();
         for run in &line.runs {
@@ -307,13 +318,14 @@ pub fn shape(shaper: &dyn Shaper, text: &str, spans: &[Span]) -> Laid {
         let mut k = 0;
         while k < flat.len() {
             let byte = flat[k].0;
-            let x0 = flat[k].1;
+            let edges = bidi.as_ref().and_then(|b| b.cluster_bounds(byte));
+            let x0 = edges.as_ref().map_or(flat[k].1, |x| f32::from(x.start));
             let mut j = k + 1;
             while j < flat.len() && flat[j].0 == byte {
                 j += 1;
             }
             let end = flat.get(j).map_or(text.len(), |f| f.0);
-            let next_x = flat.get(j).map_or(width, |f| f.1);
+            let next_x = edges.map_or_else(|| flat.get(j).map_or(width, |f| f.1), |x| f32::from(x.end));
             let g0 = glyphs.len() as u32;
             for f in &flat[k..j] {
                 glyphs.push(Glyph { dx: f.1 - x0, ..f.2 });
@@ -335,7 +347,7 @@ pub fn shape(shaper: &dyn Shaper, text: &str, spans: &[Span]) -> Laid {
                 None if hidden => 0.0,
                 None => (next_x - x0).max(0.0),
             };
-            units.push(Unit { byte, end, glyphs: g0..glyphs.len() as u32, x: 0.0, adv, span: span.min(u16::MAX as usize) as u16, kind });
+            units.push(Unit { byte, end, glyphs: g0..glyphs.len() as u32, x: 0.0, adv, span: span.min(u16::MAX as usize) as u16, kind, rtl: false });
             k = j;
         }
         // Bytes before the first glyph (none, but for safety) join it.
@@ -344,14 +356,14 @@ pub fn shape(shaper: &dyn Shaper, text: &str, spans: &[Span]) -> Laid {
         }
     }
 
-    Laid { len: text.len(), units, glyphs, inks, rows: Vec::new(), natural: 0.0, painted: Painted::default() }
+    Laid { len: text.len(), units, glyphs, inks, rows: Vec::new(), natural: 0.0, bidi, visual: Vec::new(), painted: Painted::default() }
 }
 
 impl Laid {
     /// This shaped paragraph ([`shape`]), of `text`, placed in rows by
     /// `p`: shaped once, set again at each width (a window being resized).
     pub fn placed(&self, text: &str, p: &Params) -> Laid {
-        let mut laid = Laid { len: self.len, units: self.units.clone(), glyphs: self.glyphs.clone(), inks: self.inks.clone(), rows: Vec::new(), natural: 0.0, painted: Painted::default() };
+        let mut laid = Laid { len: self.len, units: self.units.clone(), glyphs: self.glyphs.clone(), inks: self.inks.clone(), bidi: self.bidi.clone(), ..Default::default() };
         laid.place(text, p);
         laid
     }
@@ -442,6 +454,23 @@ impl Laid {
                 }
                 row.left += shift;
                 row.right += shift;
+            }
+        }
+        if let Some(bidi) = &self.bidi {
+            self.visual.clear();
+            for row in &rows {
+                let mut x = row.left;
+                if row.units.end < n && bidi.is_rtl() {
+                    // The wrapping spaces hang to the left of the words.
+                    x -= self.units[row.units.clone()].iter().rev().take_while(|u| u.kind == Kind::Space).map(|u| u.adv).sum::<f32>();
+                }
+                for (index, rtl) in bidi.visual_order(row.units.clone()) {
+                    let unit = &mut self.units[index];
+                    unit.x = x;
+                    unit.rtl = rtl;
+                    x += unit.adv;
+                    self.visual.push(index);
+                }
             }
         }
         // Heights: what's on each row, its baseline below the tallest.
@@ -558,15 +587,16 @@ impl Laid {
         let us = &self.units[row.units.clone()];
         for u in us {
             if at <= u.byte {
-                return u.x;
+                return if u.rtl { u.x + u.adv } else { u.x };
             }
             if at < u.end {
                 // Inside a cluster: a share of it by characters.
                 let all = u.end - u.byte;
-                return u.x + u.adv * (at - u.byte) as f32 / all.max(1) as f32;
+                let part = if u.rtl { u.end - at } else { at - u.byte };
+                return u.x + u.adv * part as f32 / all.max(1) as f32;
             }
         }
-        us.last().map_or(row.left, |u| u.x + u.adv)
+        us.last().map_or(row.left, |u| if u.rtl { u.x } else { u.x + u.adv })
     }
 
     /// The byte nearest `(x, y)` in the paragraph's box, and whether it is
@@ -579,6 +609,14 @@ impl Laid {
     /// The byte nearest `x` on row `r`.
     pub fn byte_in_row(&self, r: usize, x: f32) -> (usize, bool) {
         let Some(row) = self.rows.get(r) else { return (0, false) };
+        if !self.visual.is_empty() {
+            let order = &self.visual[row.units.clone()];
+            if let Some(&index) = order.get(order.partition_point(|&i| self.units[i].x + self.units[i].adv <= x).min(order.len().saturating_sub(1))) {
+                let u = &self.units[index];
+                let at = if (x < u.x + u.adv / 2.0) != u.rtl { u.byte } else { u.end };
+                return (at, r > 0 && self.row_start(r) == at);
+            }
+        }
         for (k, u) in self.units[row.units.clone()].iter().enumerate() {
             if x < u.x + u.adv / 2.0 {
                 return (u.byte, k == 0 && r > 0);
@@ -592,13 +630,31 @@ impl Laid {
     /// box); `past`: it goes on past the paragraph, so its last row's end
     /// shows a sliver (the paragraph's newline).
     pub fn range_rects(&self, range: Range<usize>, past: bool) -> Vec<(f32, f32, f32, f32)> {
-        let mut out = Vec::new();
+        let mut out: Vec<(f32, f32, f32, f32)> = Vec::new();
         for (r, row) in self.rows.iter().enumerate() {
             let (a, b) = (self.row_start(r), self.row_end(r));
             let last = r + 1 == self.rows.len();
             // A row's end counts when the range goes on past it.
             let on = if last { past } else { range.end > b };
             if range.start > b || range.end < a || (range.start == b && !on) {
+                continue;
+            }
+            if !self.visual.is_empty() {
+                for &i in &self.visual[row.units.clone()] {
+                    let u = &self.units[i];
+                    if u.byte >= range.end || u.end <= range.start || u.adv == 0.0 {
+                        continue;
+                    }
+                    if let Some(rect) = out.last_mut() && rect.1 == row.top && rect.2 == u.x {
+                        rect.2 = u.x + u.adv;
+                    } else {
+                        out.push((u.x, row.top, u.x + u.adv, row.top + row.height));
+                    }
+                }
+                if last && past {
+                    let end = self.x_in_row(r, b);
+                    out.push((end, row.top, end + row.height * 0.5, row.top + row.height));
+                }
                 continue;
             }
             let x0 = self.x_in_row(r, range.start.max(a));
@@ -633,12 +689,13 @@ impl Laid {
                     continue;
                 };
                 let mut j = k + 1;
-                while j < us.len() && us[j].kind != Kind::Hidden && self.inks[us[j].span as usize].background == Some(bg) {
+                while j < us.len() && neighbours(&us[j - 1], &us[j]) && us[j].kind != Kind::Hidden && self.inks[us[j].span as usize].background == Some(bg) {
                     j += 1;
                 }
                 let pad = (ink.size * 0.18).round().max(1.0);
                 let base = row.top + row.ascent;
-                let (x0, x1) = (us[k].x - pad, us[j - 1].x + us[j - 1].adv + pad);
+                let (left, right) = if us[k].rtl { (&us[j - 1], &us[k]) } else { (&us[k], &us[j - 1]) };
+                let (x0, x1) = (left.x - pad, right.x + right.adv + pad);
                 out.push(((x0, base - ink.metrics.ascent - 1.0, x1, base + ink.metrics.descent + 1.0), bg));
                 k = j;
             }
@@ -698,7 +755,7 @@ impl Laid {
                     continue;
                 }
                 let mut j = k + 1;
-                while j < us.len() && us[j].span == us[k].span {
+                while j < us.len() && neighbours(&us[j - 1], &us[j]) && us[j].span == us[k].span {
                     j += 1;
                 }
                 // (Not under the spaces a row ends with.)
@@ -706,7 +763,8 @@ impl Laid {
                 while e > k + 1 && us[e - 1].kind == Kind::Space {
                     e -= 1;
                 }
-                let (x0, x1) = (ox + us[k].x, ox + us[e - 1].x + us[e - 1].adv);
+                let (left, right) = if us[k].rtl { (&us[e - 1], &us[k]) } else { (&us[k], &us[e - 1]) };
+                let (x0, x1) = (ox + left.x, ox + right.x + right.adv);
                 let c = ink.color.unwrap_or(color);
                 let thick = snap((ink.size / 14.0).max(1.0 / s), s).max(1.0 / s);
                 if ink.underline {
@@ -753,6 +811,25 @@ mod tests {
 
     fn params() -> Params {
         Params { wrap: Some(200.0), width: 200.0, first: 0.0, align: Align::Left, justify: false, tabs: TabStops::every(36.0) }
+    }
+
+    #[test]
+    fn bidi_editor_clicks_and_highlights_use_the_same_row_as_its_glyphs() {
+        let ts = TextSystem::standalone();
+        let text = "אב גד";
+        let laid = lay_out(&*ts, text, &[Span::new(text.len(), style::ui_font(FontWeight::NORMAL), 16.0)], &params());
+        let first = laid.range_rects(0..4, false);
+        let second = laid.range_rects(5..text.len(), false);
+        assert!(matches!((&first[..], &second[..]), ([(left, _, right, _)], [(_, _, end, _)]) if right > left && left > end), "{first:?}, {second:?}");
+        for at in text.char_indices().map(|(at, _)| at).chain([text.len()]) {
+            let x = laid.x_in_row(0, at);
+            assert_eq!(laid.byte_in_row(0, x).0, at, "caret at byte {at}");
+        }
+        let room = laid.natural + 0.1;
+        let text = "אב גד הו";
+        let wrapped = lay_out(&*ts, text, &[Span::new(text.len(), style::ui_font(FontWeight::NORMAL), 16.0)], &Params { wrap: Some(room), width: room, ..params() });
+        assert_eq!(wrapped.row_start(1), 10);
+        assert!(wrapped.x_in_row(0, 0) <= room, "the first letter extends beyond the margin");
     }
 
     #[test]

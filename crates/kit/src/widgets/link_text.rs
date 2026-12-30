@@ -482,7 +482,7 @@ impl View for LinkText {
         if self.words.links.is_empty() {
             return d.into_element();
         }
-        d.track_focus(&self.focus)
+        d.with_focus_handle(&self.focus)
             .tab_stop()
             .on_focus_changed(cx.listener(|v: &mut Self, on: &bool, cx| {
                 if !*on {

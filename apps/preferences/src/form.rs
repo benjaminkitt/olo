@@ -75,6 +75,12 @@ pub const SETTING_GAP: f32 = 14.0;
 /// ≥20 pt gutters in two-column tiling layouts").
 pub const COLUMN_GAP: f32 = 20.0;
 
+/// Error text on a Preferences panel.
+pub(super) fn problem_ink() -> olo_kit::Hsla {
+    let p = olo_kit::theme::palette();
+    olo_kit::style::failure_ink(&p, p.panel_background)
+}
+
 /// A section's Reset where it isn't its probes' to say
 /// ([`Ui::settings_section_with_reset`]).
 #[derive(Clone, Copy)]
@@ -202,7 +208,7 @@ impl<'a, 'b, 'c> Ui<'a, 'b, 'c> {
     /// control's label, else its box's title), and (with `run`, for a
     /// slider or a field) the run it's part of.
     fn step(&self, label: Option<&str>, run: bool) -> (String, String) {
-        let label = label.map(|l| l.trim().trim_end_matches(':').trim().to_owned()).filter(|l| !l.is_empty());
+        let label = label.map(|l| olo_kit::words::label_name(l.trim_start())).filter(|l| !l.is_empty());
         let name = match (&label, self.titles.iter().rev().find(|t| !t.is_empty())) {
             (Some(l), _) => format!("“{l}”"),
             (None, Some(t)) => format!("“{t}”"),
@@ -459,7 +465,7 @@ impl<'a, 'b, 'c> Ui<'a, 'b, 'c> {
         let set_in = if under_mark { m::MARK_SIZE + m::MARK_GAP } else { 0.0 };
         let mut words = match (self.enabled, problem) {
             (false, _) => StringView::new(text).color(olo_kit::style::disabled_text(&olo_kit::theme::palette())),
-            (true, true) => StringView::new(text).color(olo_kit::style::c(olo_kit::theme::palette().failure)),
+            (true, true) => StringView::new(text).color(problem_ink()),
             (true, false) => StringView::new(text).dim(true),
         };
         if self.small_notes {

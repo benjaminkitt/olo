@@ -322,7 +322,7 @@ impl MonthGrid {
     /// `year`'s `month` (1 to 12), with `today` marked.
     pub fn new(name: impl Into<SharedString>, year: i32, month: u8, today: Day) -> MonthGrid {
         MonthGrid {
-            name: name.into(),
+            name: words::of_name(name),
             year,
             month: month.clamp(1, 12),
             today,
@@ -516,18 +516,31 @@ impl IntoElement for MonthGrid {
                 let line = px(s.round().max(1.0) / s);
                 // Its box: a point in from the cell's sides and top.
                 let mark = style::snap(g, Bounds { origin: point(cell.left() + px(BOX_IN), cell.top() + px(marks.top)), size: size(cell.size.width - px(2.0 * BOX_IN), px(marks.box_h)) });
+                let hovered = hover == Some(Part::Day(day)) && pickable && enabled;
+                // In a compact row, today's inner line touched the selected number.
+                // Give the double outline the full row height. Keep the number
+                // level with its neighbors and the dot in its usual place.
+                let full = compact && reserve_dots && is_today && picked;
+                let face = if full { Bounds::from_corners(point(mark.left(), cell.top()), point(mark.right(), cell.bottom())) } else { mark };
                 if picked {
-                    style::fill_rect(g, mark, chosen_ground);
-                } else if hover == Some(Part::Day(day)) && pickable && enabled {
+                    style::fill_rect(g, face, chosen_ground);
+                } else if hovered {
                     style::fill_rect(g, mark, style::shade(&p, p.list_background, 0.93));
                 }
+                if reserve_dots && (picked || hovered) {
+                    // Keep the number band on the same snapped center as the
+                    // rest of the week. Only the outline grows to the row edges.
+                    let height = if full { px(pitch) } else { mark.size.height };
+                    let top = mark.center().y - height / 2.0;
+                    let number = size(mark.size.width, height - px(marks.under + DOT));
+                    crate::review::band(g, Bounds { origin: point(mark.left(), top), size: number });
+                }
                 if is_today {
-                    // Today: its box outlined in the look's highlight;
-                    // chosen too, a device pixel of the list's ground
-                    // inside the outline, so the two are still both seen.
-                    g.paint_quad(olo_interface::outline(mark, style::c(p.control_highlight), Default::default()).border_widths(line));
+                    // When today is selected, put a line of the list's color
+                    // immediately inside the highlight.
+                    g.paint_quad(olo_interface::outline(face, style::c(p.control_highlight), Default::default()).border_widths(line));
                     if picked {
-                        let gap = style::inset(g, mark, s.round().max(1.0));
+                        let gap = face.inset(line);
                         g.paint_quad(olo_interface::outline(gap, style::c(p.list_background), Default::default()).border_widths(style::hairline(g)));
                     }
                 }
@@ -639,6 +652,42 @@ impl IntoElement for MonthGrid {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_selected_day_sits_level_with_its_neighbours_above_the_event_dots() {
+        use crate::{Cx, View, WindowOptions, lint, open_window, review};
+        struct November {
+            compact: bool,
+        }
+        impl View for November {
+            type Message = ();
+
+            fn body(&mut self, _: &mut Cx<Self>) -> Element {
+                let today = Day::new(2026, 11, 18);
+                MonthGrid::new("Month", 2026, 11, today).compact(self.compact).week_start(0).chosen(today, today).marked(vec![today]).on_pick(|_, _| {}).into_element()
+            }
+        }
+        let _lint = lint::Lint::new();
+        for (compact, height, row) in [(false, HEIGHT, ROW), (true, COMPACT_HEIGHT, COMPACT_ROW)] {
+            let window = open_window(WindowOptions::new("Month", WIDTH, height), move |_| November { compact });
+            for scale in [1.0, 1.25, 1.5, 1.75, 2.0] {
+                lint::drawn(&window, move |cx| cx.set_headless_scale(scale));
+                lint::until_drawn(&window, "the month at its new scale", move |_, cx| cx.scale_factor() == scale);
+                let (baselines, day, findings) = lint::drawn(&window, |cx| {
+                    let mut parts = review::drawn_parts(cx);
+                    let baselines = ["17", "18", "19"].map(|day| parts.texts.iter().find(|t| t.label == day).unwrap().baseline);
+                    let day = cx.agent_nodes().into_iter().find(|n| n.selected == Some(true)).unwrap();
+                    let (review, _) = review::review_parts(cx, false, &mut parts);
+                    (baselines, day, review.findings)
+                });
+                assert_eq!(baselines, [baselines[0]; 3]);
+                assert!(day.clickable && day.bounds.size.width == px(COLUMN));
+                assert!((f32::from(day.bounds.size.height) - row).abs() * scale < 1.0);
+                assert!(findings.iter().all(|f| f.kind != "off-centre" && f.kind != "cramped"), "{compact}, {scale}×: {findings:?}");
+            }
+            window.close();
+        }
+    }
 
     #[test]
     fn date_picker_reserves_room_only_for_dots_in_the_six_visible_weeks() {

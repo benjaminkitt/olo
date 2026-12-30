@@ -640,6 +640,24 @@ fn a_layout_that_does_not_load_leaves_the_keyboard_it_was() {
     });
 }
 
+#[test]
+fn a_layout_added_in_a_new_xkb_folder_loads_without_restarting() {
+    isolated("input_handler::keyboard_layout_tests::a_layout_added_in_a_new_xkb_folder_loads_without_restarting", || {
+        let mut rig = Rig::start();
+        let mut settings = rig.state.told_settings();
+        settings.keyboard.layout = "mine".into();
+        settings.keyboard.layout_from_computer = Some(false);
+        rig.state.set_settings(settings);
+        assert_eq!(typed(&mut rig), [Letters::default()]);
+
+        // The user creates the whole xkb folder after login. The
+        // original context only knew directories that existed then.
+        std::fs::write(symbols_folder().join("mine"), "xkb_symbols \"basic\" { include \"de(basic)\" };\n").unwrap();
+        rig.state.load_layout();
+        assert_eq!(typed(&mut rig), crate::letters::layouts(&xkb_keymap("de", "")));
+    });
+}
+
 /// The keys someone recorded on a German keyboard before shortcuts went by
 /// the layout keep doing what they did, once: read again at the next start
 /// they would move to other keys.
@@ -684,15 +702,13 @@ fn command_keys(rig: &Rig) -> Vec<String> {
     rig.state.commands.iter().map(|c| c.keys.join(", ")).collect()
 }
 
-/// A release from before command shortcuts had a file of their own, on a
-/// German keyboard: this one is on ß there.
+/// Builds before PR #70 merged could write commands here. Hand-edited
+/// settings can contain them too. This key is ß on a German keyboard.
 const OLD_COMMANDS: &str = r#"{"keyboard":{"layout":"de","commands":[{"name":"Read","command":"/bin/true","keys":["Cmd+Minus"]}]}}"#;
 
-/// Someone who skipped the releases that moved their command shortcuts out
-/// of the settings file keeps them, on their keys, though they can't be
-/// written to their own file and the keyboard gets another layout meanwhile.
-/// No change of a setting writes that file: a slider would wait for the disk
-/// at each step.
+/// Inline commands keep their keys across a layout change even if
+/// app_server cannot create the separate file. Changing a setting must
+/// not write the file on every step of a slider.
 #[test]
 fn commands_in_an_old_releases_settings_survive_the_upgrade() {
     isolated("input_handler::keyboard_layout_tests::commands_in_an_old_releases_settings_survive_the_upgrade", || {
@@ -769,7 +785,8 @@ fn commands_that_cannot_be_read_are_not_lost() {
                 drop(last.take());
                 let mut rig = Rig::start();
                 assert_eq!(command_keys(&rig), [""; 0], "{unread}");
-                assert!(matches!(rig.replace_commands(vec![write()]), Reply::Error { .. }), "{unread}: saved over what is there");
+                let reply = rig.replace_commands(vec![write()]);
+                assert!(matches!(reply, Reply::Error { message } if message.contains(path.to_str().unwrap())), "{unread}: the refusal must name the unreadable file");
                 let settings = sent(&rig.state.told_settings(), &[("layout", layout.into())]);
                 rig.state.set_settings(settings);
                 settled();
@@ -823,6 +840,33 @@ fn commands_that_cannot_be_read_are_not_lost() {
 
 /// Settings that nobody wrote again.
 const AS_IT_WAS: &str = r#"{"as":"it was"}"#;
+
+#[test]
+fn restoring_commands_keeps_the_last_working_shortcuts_on_a_read_error() {
+    isolated("input_handler::keyboard_layout_tests::restoring_commands_keeps_the_last_working_shortcuts_on_a_read_error", || {
+        let mut rig = Rig::start();
+        let reload = |rig: &mut Rig| {
+            let (conn, peer) = crate::ipc::Conn::test_pair();
+            rig.state.handle_ipc(Request::ReloadCommands, &conn).unwrap_or_else(|| read_reply(rig, &peer))
+        };
+        let restored = r#"[{"name":"Read","command":"/bin/true","keys":["Cmd+F7"],"recorded_on":[],"category":"book"}]"#;
+        std::fs::create_dir_all(commands_path().parent().unwrap()).unwrap();
+        std::fs::write(commands_path(), restored).unwrap();
+        assert_eq!(reload(&mut rig), Reply::Ok);
+        assert_eq!(std::fs::read_to_string(commands_path()).unwrap(), restored);
+        assert_eq!(rig.state.told_settings().keyboard.command_keys, ["Cmd+F7"]);
+        std::fs::write(commands_path(), "[").unwrap();
+        assert!(matches!(reload(&mut rig), Reply::Error { .. }));
+        assert_eq!(std::fs::read_to_string(commands_path()).unwrap(), "[");
+        assert_eq!(rig.state.told_settings().keyboard.command_keys, ["Cmd+F7"]);
+        std::fs::remove_file(commands_path()).unwrap();
+        assert!(matches!(reload(&mut rig), Reply::Error { .. }));
+        assert_eq!(rig.state.told_settings().keyboard.command_keys, ["Cmd+F7"]);
+        std::fs::write(commands_path(), "[]").unwrap();
+        assert_eq!(reload(&mut rig), Reply::Ok);
+        assert!(rig.state.told_settings().keyboard.command_keys.is_empty());
+    });
+}
 
 /// Another program puts other commands in their file while Olo is up, as a
 /// restored backup does, or takes the file away. A change that a client makes
@@ -1180,6 +1224,34 @@ fn commands_stay_in_the_settings_no_longer_than_they_must() {
             assert_eq!((rig.replace_commands(new_command()), in_settings()), (Reply::Ok, false), "closed: {closed}");
             assert_eq!(path.is_symlink(), closed);
         }
+    });
+}
+
+#[test]
+fn future_keyboard_choices_leave_the_lock_settings_and_file_intact() {
+    isolated("input_handler::keyboard_layout_tests::future_keyboard_choices_leave_the_lock_settings_and_file_intact", || {
+        let path = config_path();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let text = r#"{
+            "workspace_count": 7,
+            "security": {"never_lock_by_itself": true, "passwords": {"lock_minutes": 3}},
+            "keyboard": {
+                "profile": {"name": "Personal", "platform": "future", "hyper": {"key": "future"}},
+                "profiles": [{"name": "Office", "command_key": "future", "hyper": {"tap": "future"}}]
+            }
+        }"#;
+        std::fs::write(&path, text).unwrap();
+        let mut rig = Rig::start();
+        let mut settings = rig.state.told_settings();
+        assert_eq!(settings.workspace_count, 7);
+        assert_eq!(settings.security.never_lock_by_itself, Some(true));
+        assert_eq!(settings.security.passwords.lock_minutes, 3);
+        assert_eq!(settings.keyboard.profile.name, "Personal");
+        assert_eq!(settings.keyboard.profiles[0].name, "Office");
+        settings.workspace_count = 6;
+        rig.state.set_settings(settings);
+        drop(rig);
+        assert_eq!(std::fs::read_to_string(path).unwrap(), text);
     });
 }
 
@@ -1732,6 +1804,13 @@ fn a_command_changed_all_over_keeps_its_number_or_is_refused() {
         // The first has all this Olo doesn't know as the second has it.
         assert!(change(&|commands| commands[0].others = commands[1].others.clone()));
         assert_eq!(numbers(), are(&[("Read 1", '1'), ("Read 2", '2'), ("Read 3", '3')]));
+        // A client edits one field on a key still waiting for its layout.
+        assert!(change(&|commands| {
+            let key = &mut commands[2].recorded_on.as_mut().unwrap()[0];
+            key.others.insert("kind".into(), "chapter".into());
+        }));
+        assert_eq!(numbers(), are(&[("Read 1", '1'), ("Read 2", '2'), ("Read 3", '3')]));
+        assert_eq!(written(commands_path())[2]["recorded_on"][0]["kind"], "chapter");
         assert!(change(&|commands| (1..).zip(&mut commands[1..]).for_each(|(n, c)| renamed(c, n))));
         assert_eq!(numbers(), are(&[("Read 1", '1'), ("Other 1", '2'), ("Other 2", '3')]));
 
@@ -1783,10 +1862,15 @@ fn no_command_gets_the_number_of_another() {
         let twins = [("A", "Cmd+F7", one.as_str()), ("A", "Cmd+F8", two.as_str())];
         let parts = [since(1, "").replace("\"since\":", r#""later":{"b":1,"n":"#) + "}", since(2, "").replace("\"since\":", r#""later":{"b":1,"n":"#) + "}"];
         let parts = [("A", "Cmd+F7", parts[0].as_str()), ("B", "Cmd+F8", parts[1].as_str())];
+        let copied = [("A", "Cmd+F7", r#","later":{"copied":1,"own":184467440737095516161}"#), ("B", "Cmd+F8", r#","later":{"copied":184467440737095516162,"own":184467440737095516162}"#)];
+        let copy_one_field = |commands: &mut Vec<CommandShortcut>| {
+            let value = commands[1].others["later"]["copied"].clone();
+            commands[0].others.get_mut("later").unwrap()["copied"] = value;
+        };
         // What changes, the commands before, the change, and the numbers' last
         // digits after it (None: it is refused).
         type Case<'a> = (&'a str, [(&'a str, &'a str, &'a str); 2], &'a dyn Fn(&mut Vec<CommandShortcut>), Option<&'a str>);
-        let table: [Case<'_>; 12] = [
+        let table: [Case<'_>; 14] = [
             ("the name and the program of one that has no number", [("A", "Cmd+F7", ""), two_numbers[1]], &becomes("A", "A", "Cmd+F8"), Some("2")),
             ("of one that has a number", two_numbers, &becomes("A", "A", "Cmd+F8"), None),
             ("the name of one of its kind", of_a_kind, &becomes("A", "C", "Cmd+F9"), None),
@@ -1798,6 +1882,16 @@ fn no_command_gets_the_number_of_another() {
             ("the keys of both", twins, &|c| (0..2).for_each(|n| c[n].keys = vec![["Cmd+F9", "Cmd+F10"][n].into()]), None),
             ("one of two that look the same goes", [twins[0], ("A", "Cmd+F7", two.as_str())], &|c| drop(c.remove(0)), None),
             ("a part of what this Olo doesn't know", parts, &|c| c[1].others.get_mut("later").unwrap()["b"] = 2.into(), Some("12")),
+            ("copy one field and keep the other", copied, &copy_one_field, Some("2122")),
+            (
+                "copy a field and rename the command",
+                copied,
+                &|rows| {
+                    copy_one_field(rows);
+                    rows[0].name = "Renamed".into();
+                },
+                Some("2122"),
+            ),
             ("everything, and only spaces differ", [("A", "Cmd+F7", r#","later":{"a":1}"#), ("B", "Cmd+F8", r#","later":{ "a": 1 }"#)], &|c| be(&mut c[1], "C", "C", "Cmd+F9"), Some("--")),
         ];
         std::fs::create_dir_all(config_path().parent().unwrap()).unwrap();
@@ -1824,6 +1918,16 @@ fn no_command_gets_the_number_of_another() {
             match expected {
                 Some(expected) => assert_eq!(digits(&file()), expected, "{case}"),
                 None => assert_eq!(file(), had, "{case}"),
+            }
+            if case == "a part of what this Olo doesn't know" {
+                // Reverting the edit makes the two rounded values equal.
+                // The original digits still belong to different commands.
+                let mut back = rig.state.commands.clone();
+                back[1].others.get_mut("later").unwrap()["b"] = 1.into();
+                back.reverse();
+                assert_eq!(rig.replace_commands(back), Reply::Ok);
+                assert_eq!(digits(&file()), "21");
+                assert_eq!(written(commands_path())[0]["later"]["b"], 1);
             }
         }
         // Their keys get other names as they are brought up to date.

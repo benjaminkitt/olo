@@ -201,6 +201,7 @@ struct Client {
     seat: Option<wl_seat::WlSeat>,
     /// Configures received, by the window's number, not yet answered.
     configures: Vec<(usize, u32)>,
+    sizes: Vec<(ObjectId, i32, i32)>,
     synced: usize,
     /// The surfaces the pointer and the keyboard are on.
     pointer_on: Option<ObjectId>,
@@ -272,10 +273,15 @@ impl Dispatch<wl_callback::WlCallback, ()> for Client {
     }
 }
 
-// (The windows draw the size they choose: a floating window's configure
-// leaves it to them.)
+impl Dispatch<xdg_toplevel::XdgToplevel, ()> for Client {
+    fn event(c: &mut Self, top: &xdg_toplevel::XdgToplevel, event: xdg_toplevel::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+        if let xdg_toplevel::Event::Configure { width, height, .. } = event {
+            c.sizes.push((top.id(), width, height));
+        }
+    }
+}
+
 delegate_noop!(Client: ignore xdg_activation_v1::XdgActivationV1);
-delegate_noop!(Client: ignore xdg_toplevel::XdgToplevel);
 delegate_noop!(Client: ignore xdg_popup::XdgPopup);
 delegate_noop!(Client: xdg_positioner::XdgPositioner);
 delegate_noop!(Client: ignore wl_seat::WlSeat);
@@ -343,6 +349,13 @@ impl App {
     }
 
     fn open_with_token(&mut self, app_id: &str, size: (i32, i32), parent: Option<usize>, token: Option<String>) -> usize {
+        let n = self.begin(app_id, size, parent, token);
+        self.draw(n, size);
+        n
+    }
+
+    /// A window as [`Self::open_with_token`]'s, before its first content.
+    fn begin(&mut self, app_id: &str, size: (i32, i32), parent: Option<usize>, token: Option<String>) -> usize {
         let qh = self.queue.handle();
         let n = self.windows.len();
         let surface = self.client.compositor.as_ref().unwrap().create_surface(&qh, ());
@@ -362,7 +375,7 @@ impl App {
             self.client.activation.as_ref().unwrap().activate(token, &surface);
         }
         self.windows.push(Window { surface, xdg, toplevel, size });
-        self.draw(n, size);
+        self.sync();
         n
     }
 
@@ -536,6 +549,108 @@ fn new_windows_open_where_the_setting_says() {
     let smaller = server.frame("olo.test.nwp.grows");
     assert!(smaller.width < moved.width && smaller.height < moved.height);
     assert_eq!((smaller.x, smaller.y), (moved.x, moved.y));
+}
+
+#[test]
+#[ignore = "live: a fixed Wayland panel and a panel that resizes only across"]
+fn place_moves_a_fixed_panel_and_respects_each_size_limit() {
+    const ID: &str = "olo.test.nwp.fixed";
+    let server = Server::start("2560x1600");
+    let mut app = App::connect(&server, "fixed");
+    let n = app.begin(ID, (300, 200), None, None);
+    let top = app.windows[n].toplevel.clone();
+    top.set_min_size(300, 200);
+    top.set_max_size(300, 200);
+    app.draw(n, (300, 200));
+    let first = server.frame(ID);
+    let id = server.id(ID);
+    let place = |frame| assert!(matches!(server.request(&Request::Place { id, frame }), Reply::Ok));
+    let big = Frame { x: 39, y: 41, width: 1010, height: 741 };
+    app.client.sizes.clear();
+    place(big);
+    app.sync();
+    // Like a fixed Preferences panel, acknowledge without drawing when
+    // the content hasn't changed. No later commit will finish the move.
+    if let Some((_, serial)) = app.client.configures.pop() {
+        app.windows[n].xdg.ack_configure(serial);
+        app.sync();
+    }
+    let Reply::Windows { windows } = server.request(&Request::ListWindows) else { panic!("no windows") };
+    let panel = windows.iter().find(|w| w.id == id).unwrap();
+    assert_eq!(panel.frame, Some(Frame { x: big.x, y: big.y, ..first }));
+    assert!(!panel.settling, "the panel cannot draw the requested size: {:?}", app.client.sizes);
+
+    // The panel can now change width within a range, still at its own height.
+    top.set_max_size(420, 200);
+    app.draw(n, (300, 200));
+    for (asked, width) in [(big, 420), (Frame { width: 1, height: 1, ..big }, 300)] {
+        app.client.sizes.clear();
+        place(asked);
+        app.sync();
+        assert_eq!(app.client.sizes, [(top.id(), width, 200)]);
+        let (_, serial) = app.client.configures.pop().unwrap();
+        app.windows[n].xdg.ack_configure(serial);
+        app.draw(n, (width, 200));
+        assert_eq!(server.frame(ID).width, first.width + width - 300);
+    }
+
+    // The old size still shows while the panel prepares a wider buffer.
+    // Placing it back at the old size must cancel that pending resize.
+    app.client.sizes.clear();
+    place(big);
+    app.sync();
+    let (_, serial) = app.client.configures.pop().unwrap();
+    app.windows[n].xdg.ack_configure(serial);
+    app.sync();
+    place(first);
+    app.sync();
+    assert_eq!(app.client.sizes, [(top.id(), 420, 200), (top.id(), 300, 200)]);
+    app.draw(n, (300, 200));
+    assert_eq!(server.frame(ID), first);
+}
+
+#[test]
+#[ignore = "live: a Wayland window that sizes itself between two Place requests"]
+fn a_repeated_place_resizes_a_window_that_grew_on_its_own() {
+    const ID: &str = "olo.test.nwp.grows";
+    let server = Server::start("2560x1600");
+    let mut app = App::connect(&server, "grows");
+    let n = app.open(ID, (300, 200), None);
+    let first = server.frame(ID);
+    let frame = Frame { x: 92, y: 128, width: first.width - 50, height: first.height - 40 };
+    let id = server.id(ID);
+    let place = || assert!(matches!(server.request(&Request::Place { id, frame }), Reply::Ok));
+    let settling = || {
+        let Reply::Windows { windows } = server.request(&Request::ListWindows) else { panic!("no windows") };
+        windows.iter().find(|w| w.id == id).unwrap().settling
+    };
+    for attempt in 1..=2 {
+        if attempt == 2 {
+            // Quick Look takes a new size of its own after a scale change.
+            app.draw(n, (340, 220));
+            assert!(server.frame(ID).width > first.width);
+        }
+        app.client.sizes.clear();
+        place();
+        place(); // The first request is still on its way.
+        app.sync();
+        assert_eq!(app.client.sizes, [(app.windows[n].toplevel.id(), 250, 160)], "Place {attempt}");
+        assert!(settling(), "Place {attempt} still awaits an answer");
+        let (_, serial) = app.client.configures.pop().expect("the size has a configure serial");
+        app.client.sizes.clear();
+        app.windows[n].xdg.ack_configure(serial);
+        app.sync();
+        place();
+        app.sync();
+        assert!(app.client.sizes.is_empty(), "the client has acknowledged the size but has yet to draw it");
+        assert!(settling(), "Place {attempt} still awaits a buffer");
+        app.draw(n, (250, 160));
+        assert_eq!(server.frame(ID), frame);
+    }
+    app.client.sizes.clear();
+    place();
+    app.sync();
+    assert!(app.client.sizes.is_empty(), "the window already fits");
 }
 
 #[test]
@@ -769,4 +884,54 @@ fn a_window_in_the_middle_keeps_its_top_once_it_is_in_use() {
     app.draw(window, (300, 250));
     let pressed = server.frame("olo.test.use.middle");
     assert_eq!((pressed.x, pressed.y), (untouched.x, untouched.y), "pressed, it keeps its top and middle across: {untouched:?} to {pressed:?}");
+}
+
+#[test]
+#[ignore = "live: a launch token and an app's own workspace"]
+fn a_handed_token_takes_the_display_to_the_apps_workspace() {
+    const ASSIGNED: &str = "olo.test.nwp.assigned";
+    let server = Server::start("1280x800");
+    let Reply::Settings { mut settings, .. } = server.request(&Request::GetSettings) else { panic!("no settings") };
+    settings.tiling.app_workspaces = vec![olo_protocol::AppWorkspace { app_id: ASSIGNED.into(), workspace: 2 }];
+    assert!(matches!(server.request(&Request::SetSettings { settings }), Reply::Ok));
+    let current = || match server.request(&Request::Workspaces) {
+        Reply::Workspaces { current, .. } => current,
+        other => panic!("no workspaces: {other:?}"),
+    };
+    let token = || match server.request(&Request::ActivationToken) {
+        Reply::ActivationToken { token } => Some(token),
+        other => panic!("no token: {other:?}"),
+    };
+    let mut here = App::connect(&server, "here");
+    here.open("olo.test.nwp.here", (300, 200), None);
+
+    // Started with no click behind it: the window waits on its workspace.
+    App::connect(&server, "quiet").open(ASSIGNED, (300, 200), None);
+    assert_eq!(current(), 0);
+
+    // A window clicked while the program is starting: the display stays
+    // with it.
+    let mut slow = App::connect(&server, "slow");
+    let window = slow.begin(ASSIGNED, (300, 200), None, token());
+    server.click("olo.test.nwp.here", (150., 100.));
+    slow.draw(window, (300, 200));
+    assert_eq!(current(), 0);
+
+    // Started from a notification's action, say: the display follows.
+    let shown = token();
+    let mut asked = App::connect(&server, "asked");
+    asked.open_with_token(ASSIGNED, (300, 200), None, shown.clone());
+    assert_eq!(current(), 2);
+
+    // The token is spent. A program that was started with it hands it on
+    // in its environment, and a child that sends it later does nothing.
+    assert!(matches!(server.request(&Request::SwitchWorkspace { index: 0, output: None }), Reply::Ok));
+    asked.open_with_token(ASSIGNED, (300, 200), None, shown);
+    assert_eq!(current(), 0);
+
+    // A desktop launch's token (from Deskbar, say) leaves the display alone.
+    let app = olo_protocol::launch::DesktopApp { id: ASSIGNED.into(), startup_wm_class: None };
+    let Reply::ActivationToken { token } = server.request(&Request::DesktopActivationToken { app }) else { panic!("no desktop token") };
+    App::connect(&server, "launched").open_with_token(ASSIGNED, (300, 200), None, Some(token));
+    assert_eq!(current(), 0);
 }

@@ -822,7 +822,7 @@ impl Doc {
                 let model = v.update(cx, |v, cx| v.edits_to_save(cx));
                 v.update(cx, |v, _| v.save_put(to, model, false, put, Some(stop)))
             }
-            _ => return report.failed_as(olo_kit::words::tr("This PDF can't be edited, so it can't be saved.")),
+            _ => return report.failed_as(olo_kit::words::tr("This PDF can’t be edited, so it can’t be saved.")),
         };
         match id {
             Ok(id) => {

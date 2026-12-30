@@ -60,7 +60,7 @@ pub enum Error {
     Invalid,
     #[error("Narrow the selection and try again.")]
     Limit,
-    #[error("The request was cancelled.")]
+    #[error("The request was canceled.")]
     Cancelled,
     #[error("The request timed out.")]
     Timeout,

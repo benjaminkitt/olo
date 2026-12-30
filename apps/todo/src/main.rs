@@ -219,12 +219,8 @@ fn last_words(text: &str, n: usize) -> Option<std::ops::Range<usize>> {
 /// What a change wrote, kept to take it back (Edit ▸ Undo).
 #[derive(Debug, Clone, PartialEq)]
 pub enum Back {
-    /// A file put back as it was (its path, its text).
-    Put(PathBuf, String),
-    /// A file made, taken away again.
-    Remove(PathBuf),
-    /// A to-do moved to another list: moved back (from, to the list).
-    Move(PathBuf, String),
+    /// The original task, guarded by the version written by this job.
+    Task(store::TaskChange),
     /// A list's name, colour and sections as they were.
     List(List),
     /// A new list, taken away again.
@@ -239,7 +235,7 @@ pub enum Job {
     Create(String, Box<ToDo>),
     Change(Box<Item>, Box<ToDo>),
     Remove(Box<Item>),
-    Move(Box<Item>, String, Box<ToDo>),
+    Move(Box<Item>, String, Option<String>, i64),
     /// Files attached to a to-do (copied into its list's keeping), or
     /// bytes as a file called so (a picture pasted).
     Attach(Box<Item>, Vec<PathBuf>),
@@ -261,49 +257,104 @@ pub struct Did {
     pub new_list: Option<String>,
 }
 
+/// Put back an edited task with the kit’s checked exchange. On a race,
+/// leave the other task visible under its name or a free name in its list.
+fn restore_task(path: &std::path::Path, meta: Option<&std::fs::Metadata>, old: Option<&str>, access: &store::TaskAccess) -> std::io::Result<()> {
+    use olo_kit::files::{
+        Identity,
+        entry::{self, Entry, Held, Refused},
+    };
+    use olo_xdg::file::rename_new;
+    use std::io::Error;
+    use store::Conflict;
+
+    let changed = || Error::other(Conflict::Changed);
+    let folder = path.parent().ok_or_else(changed)?;
+    let entry = Entry::leaf(folder, path.file_name().ok_or_else(changed)?)?;
+    let read = meta.map(Identity::of);
+    if entry.look()? != read.map_or(Held::Nothing, Held::File) {
+        return Err(changed());
+    }
+    let spare = || entry.folder().join(format!("task-{}.ics", &olo_calendar::event::new_uid()[..8]));
+    if let Some(old) = old {
+        let mut draft = entry.draft(0o600)?;
+        draft.write(old.as_bytes())?;
+        access.apply(draft.file())?;
+        draft.seal(None)?;
+        let result = match read {
+            Some(known) => entry.replace(draft, &known, &entry::System),
+            None => entry.put_new(draft, &entry::System),
+        };
+        return match result {
+            Err(Refused::Taken) => Err(Error::other(Conflict::Occupied)),
+            Ok(_) => Ok(()),
+            Err(Refused::Failed { error, .. }) => Err(error),
+            Err(Refused::Unfinished { displaced, .. }) => {
+                let hidden = entry.folder().join(displaced);
+                let name = spare();
+                let kept = if std::fs::symlink_metadata(&hidden).is_ok_and(|m| m.is_file()) && rename_new(&hidden, &name).is_ok() { name } else { hidden };
+                Err(Error::other(Conflict::Kept(kept)))
+            }
+            Err(_) => Err(changed()),
+        };
+    }
+    // Undo Add. If interrupted before the final unlink, the file is
+    // still a readable task in its list. Never unlink a replacement.
+    let read = read.ok_or_else(changed)?;
+    let name = spare();
+    let original = entry.path();
+    rename_new(&original, &name)?;
+    let remove = || {
+        if Identity::at(&name)? != Some(read) {
+            return Err(changed());
+        }
+        std::fs::remove_file(&name)
+    };
+    if let Err(e) = remove() {
+        rename_new(&name, &original).map_err(|_| Error::other(Conflict::Kept(name)))?;
+        return Err(e);
+    }
+    Ok(())
+}
+
 fn run(root: &std::path::Path, job: Job) -> Result<Did, String> {
-    let e = |e: std::io::Error| e.to_string();
+    let e = |e: std::io::Error| {
+        use store::Conflict;
+        match e.get_ref().and_then(|cause| cause.downcast_ref::<Conflict>()) {
+            Some(Conflict::Kept(file)) => olo_kit::tr!("The original file was kept as “{}”.", file.display()),
+            Some(Conflict::Changed) => olo_kit::words::tr("Another program changed this to-do.").to_owned(),
+            Some(Conflict::Occupied) => olo_kit::words::tr("This list already has that to-do.").to_owned(),
+            Some(Conflict::Rescheduled) => olo_kit::words::tr("The due date or reminder changed.").to_owned(),
+            Some(Conflict::Repeating) => olo_kit::words::tr("A repeating to-do can’t be due before it starts.").to_owned(),
+            None => olo_kit::tr!("Couldn’t save the change: {}", e),
+        }
+    };
+    let task = |saved: store::TaskChange| {
+        let mut paths = vec![saved.path.clone()];
+        if let (Some(from), Some(name)) = (saved.moved_from(), saved.path.file_name()) {
+            paths.push(root.join(from).join(name));
+            paths.push(root.to_path_buf());
+        }
+        Did { paths, back: vec![Back::Task(saved)], new_list: None }
+    };
     let list_dir = |id: &str| root.join(id);
     Ok(match job {
-        Job::Create(list, todo) => {
-            let path = store::create(root, &list, &todo).map_err(e)?;
-            Did { paths: vec![path.clone()], back: vec![Back::Remove(path)], new_list: None }
-        }
-        Job::Change(item, todo) => {
-            let was = store::change(&item, &todo).map_err(e)?;
-            Did { paths: vec![item.file.clone()], back: vec![Back::Put(item.file.clone(), was)], new_list: None }
-        }
-        Job::Remove(item) => {
-            let was = store::remove(&item).map_err(e)?;
-            Did { paths: vec![item.file.clone()], back: vec![Back::Put(item.file.clone(), was)], new_list: None }
-        }
-        Job::Move(item, list, todo) => {
-            let to = store::move_to(root, &item, &list).map_err(e)?;
-            let mut back = vec![Back::Move(to.clone(), item.list.clone())];
-            // (Its section, its place, as it goes.)
-            if let Some(moved) = std::fs::read_to_string(&to).ok().and_then(|t| olo_todo::item::read_file(&t)).map(|(t, _)| t)
-                && (moved.section != todo.section || moved.order != todo.order)
-            {
-                let at = Item { list: list.clone(), file: to.clone(), changed: None, todo: moved };
-                let was = store::change(&at, &todo).map_err(e)?;
-                back.insert(0, Back::Put(to.clone(), was));
-            }
-            Did { paths: vec![item.file.clone(), to, root.to_path_buf()], back, new_list: None }
-        }
+        Job::Create(list, todo) => task(store::create_with_undo(root, &list, &todo).map_err(e)?),
+        Job::Change(item, todo) => task(store::change_with_undo(&item, &todo).map_err(e)?),
+        Job::Remove(item) => task(store::remove_with_undo(&item).map_err(e)?),
+        Job::Move(item, list, section, order) => task(store::move_into(root, &item, &list, section, order).map_err(e)?),
         Job::Attach(item, files) => {
             let mut todo = item.todo.clone();
             for f in &files {
                 let mime = olo_xdg::open::Target::Path(f.clone()).mime();
                 todo.attachments.push(store::attach(root, &item.list, &item.todo.uid, f, Some(&mime)).map_err(e)?);
             }
-            let was = store::change(&item, &todo).map_err(e)?;
-            Did { paths: vec![item.file.clone()], back: vec![Back::Put(item.file.clone(), was)], new_list: None }
+            task(store::change_with_undo(&item, &todo).map_err(e)?)
         }
         Job::AttachBytes(item, name, bytes, mime) => {
             let mut todo = item.todo.clone();
             todo.attachments.push(store::attach_bytes(root, &item.list, &item.todo.uid, &name, &bytes, mime.as_deref()).map_err(e)?);
-            let was = store::change(&item, &todo).map_err(e)?;
-            Did { paths: vec![item.file.clone()], back: vec![Back::Put(item.file.clone(), was)], new_list: None }
+            task(store::change_with_undo(&item, &todo).map_err(e)?)
         }
         Job::NewList(name, hue) => {
             let list = store::create_list(root, &name, hue).map_err(e)?;
@@ -319,26 +370,7 @@ fn run(root: &std::path::Path, job: Job) -> Result<Did, String> {
             Did { paths: vec![root.to_path_buf()], back: vec![Back::Untrash(id, went)], new_list: None }
         }
         Job::Back(step) => match step {
-            Back::Put(path, text) => {
-                let now = std::fs::read_to_string(&path).ok();
-                store::put_back(&path, &text).map_err(e)?;
-                let back = match now {
-                    Some(t) => Back::Put(path.clone(), t),
-                    None => Back::Remove(path.clone()),
-                };
-                Did { paths: vec![path], back: vec![back], new_list: None }
-            }
-            Back::Remove(path) => {
-                let was = std::fs::read_to_string(&path).map_err(e)?;
-                std::fs::remove_file(&path).map_err(e)?;
-                Did { paths: vec![path.clone()], back: vec![Back::Put(path, was)], new_list: None }
-            }
-            Back::Move(from, list) => {
-                let book = Book::load(root);
-                let item = book.items.iter().find(|i| i.file == from).cloned().ok_or("it's gone")?;
-                let to = store::move_to(root, &item, &list).map_err(e)?;
-                Did { paths: vec![from, to.clone(), root.to_path_buf()], back: vec![Back::Move(to, item.list)], new_list: None }
-            }
+            Back::Task(saved) => task(saved.undo(root, restore_task).map_err(e)?),
             Back::List(list) => {
                 let was = Book::load(root).list(&list.id).cloned();
                 store::change_list(root, was.as_ref(), &list).map_err(e)?;
@@ -368,9 +400,9 @@ pub enum Msg {
     Did(Result<Did, String>, Option<(String, Purpose)>),
     Clock(bool),
     Choose(Place),
-    Select(Option<String>),
+    Select(Option<TaskId>),
     /// A to-do checked off, or back on.
-    Check(String),
+    Check(TaskId),
     /// What's typed in the new to-do's field changed, or Return in it.
     EntryChanged,
     EntryEntered,
@@ -381,9 +413,9 @@ pub enum Msg {
     KeepTyped,
     /// A to-do dropped: where it goes (its list, its section, its place
     /// among that section's).
-    Drop(String, String, Option<String>, usize),
+    Drop(TaskId, Option<String>, usize),
     /// A to-do dropped on a board's Done lane: it's done.
-    DropDone(String),
+    DropDone(TaskId),
     /// A list dragged to another place among them (from, to).
     Reorder(usize, usize),
     /// A list of no sections given three to start a board with.
@@ -403,14 +435,14 @@ pub enum Msg {
     MoveTo(usize),
     Section(usize),
     /// Show the to-do with this UID (a reminder's Show, the palette).
-    Reveal(String),
+    Reveal(TaskId),
     /// Files attached to a to-do (chosen in the panel, dropped on it).
-    Attach(String, Vec<PathBuf>),
+    Attach(TaskId, Vec<PathBuf>),
     /// A link attached to a to-do: its address as typed.
-    AddLink(String, String),
+    AddLink(TaskId, String),
     /// What the clipboard held, for a to-do: a picture, files, or an
     /// address (its type, its bytes).
-    Pasted(String, Option<(String, Vec<u8>)>),
+    Pasted(TaskId, Option<(String, Vec<u8>)>),
     /// The chosen to-do's attachment (by its place) taken off, or opened.
     Detach(usize),
     OpenAttachment(usize),
@@ -430,7 +462,7 @@ pub enum Lane {
 /// A to-do being dragged (a card on the board, a row down the list).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Drag {
-    pub uid: String,
+    pub task: TaskId,
     /// Where the press was.
     pub from: olo_kit::Point<olo_kit::Pixels>,
     /// Where the pointer is, once it's a drag (past a few points).
@@ -439,18 +471,55 @@ pub struct Drag {
     pub to: Option<(Lane, usize)>,
 }
 
+/// A launch has at most a list and a UID. Once a row is known, keep
+/// its path too. An imported copy can have both the same UID and list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TaskId {
+    list: String,
+    uid: String,
+    file: Option<PathBuf>,
+}
+
+impl TaskId {
+    fn of(item: &Item) -> Self {
+        Self { list: item.list.clone(), uid: item.todo.uid.clone(), file: Some(item.file.clone()) }
+    }
+
+    fn matches(&self, item: &Item) -> bool {
+        self.list == item.list && self.uid == item.todo.uid && self.file.as_ref().is_none_or(|file| *file == item.file)
+    }
+
+    fn find<'a>(&self, book: &'a Book) -> Option<&'a Item> {
+        let mut matches = book.items.iter().filter(|item| self.matches(item));
+        let first = matches.next()?;
+        (self.file.is_some() || matches.next().is_none()).then_some(first)
+    }
+}
+
 /// What a window keeps across an upgrade.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 struct Saved {
     selected: Option<String>,
+    selected_list: Option<String>,
+    /// Only when an import left more than one file with this UID.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    selected_file: Option<String>,
     entry: String,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Detail {
+    Title,
+    Notes,
+    Due,
 }
 
 pub struct ToDoApp {
     pub root: PathBuf,
     pub book: Arc<Book>,
     pub loading: bool,
+    reveal_after_load: Option<TaskId>,
     pub settings: Settings,
     pub place: Place,
     /// What the place shows, worked out when anything it goes by changed.
@@ -482,13 +551,13 @@ pub struct ToDoApp {
     pub counts: Counts,
     /// Each lane's scrolling.
     pub column_scrolls: std::cell::RefCell<HashMap<Lane, ScrollHandle>>,
-    pub selected: Option<String>,
+    pub selected: Option<TaskId>,
     pub zone: TimeZone,
     pub now: Zoned,
     pub h24: bool,
     pub month_first: bool,
     /// To-dos just checked off, still shown where they were until then.
-    pub lingering: HashMap<String, Instant>,
+    pub lingering: HashMap<PathBuf, Instant>,
     pub history: History<Back>,
     /// Jobs in line, one at a time on a worker (each sees the last's
     /// files), with the name of the change each is.
@@ -516,8 +585,8 @@ pub struct ToDoApp {
     pub notes_scroll: ScrollHandle,
     pub due_day: Child<TextField>,
     pub due_time: Child<TextField>,
-    pub editing: Option<String>,
-    pub typed_pending: bool,
+    pub editing: Option<TaskId>,
+    edited: std::collections::HashSet<Detail>,
     /// The fields are being filled from the to-do (not typed in).
     filling: bool,
     pub due_wrong: Option<String>,
@@ -565,11 +634,11 @@ impl ToDoApp {
         let due_time = field(cx, "Due Time", "Any time");
         let notes_scroll = ScrollHandle::new();
         let notes = text_field(cx, |f| f.name("Notes").multiline(false).scrolled_by(&notes_scroll));
-        for f in [&title, &notes, &due_day, &due_time] {
-            cx.subscribe(f, |v: &mut ToDoApp, e: &TextFieldEvent, cx| match e {
+        for (f, field) in [(&title, Detail::Title), (&notes, Detail::Notes), (&due_day, Detail::Due), (&due_time, Detail::Due)] {
+            cx.subscribe(f, move |v: &mut ToDoApp, e: &TextFieldEvent, cx| match e {
                 TextFieldEvent::Changed => {
                     if v.editing.is_some() && !v.filling {
-                        v.typed_pending = true;
+                        v.edited.insert(field);
                         v.keep_due.at(Some(Instant::now() + KEEP_TYPED), cx, |v: &mut ToDoApp, cx| v.keep_typed(cx));
                     }
                 }
@@ -578,6 +647,11 @@ impl ToDoApp {
             });
         }
         let root = store::root();
+        let selected = saved.selected.map(|uid| {
+            let list = saved.selected_list.unwrap_or_default();
+            let file = saved.selected_file.map(|name| root.join(&list).join(name));
+            TaskId { uid, list, file }
+        });
         let at = root.clone();
         let demo_now = now(&zone);
         cx.work(
@@ -603,6 +677,7 @@ impl ToDoApp {
             root,
             book: Arc::new(Book::default()),
             loading: true,
+            reveal_after_load: None,
             settings,
             place,
             rows: Arc::new(Vec::new()),
@@ -617,7 +692,7 @@ impl ToDoApp {
             lane_layouts: Default::default(),
             counts: Counts::default(),
             column_scrolls: Default::default(),
-            selected: saved.selected,
+            selected,
             zone,
             now,
             h24: olo_kit::when::twenty_four_hour(),
@@ -640,7 +715,7 @@ impl ToDoApp {
             due_day,
             due_time,
             editing: None,
-            typed_pending: false,
+            edited: Default::default(),
             due_wrong: None,
             month: None,
             month_open: false,
@@ -690,7 +765,32 @@ impl ToDoApp {
     }
 
     pub fn selected_item(&self) -> Option<&Item> {
-        self.selected.as_deref().and_then(|uid| self.book.item(uid))
+        self.visible_item(self.selected.as_ref()?)
+    }
+
+    fn chosen(&self, item: &Item) -> bool {
+        self.selected.as_ref().is_some_and(|s| s.matches(item))
+    }
+
+    fn visible(&self) -> impl Iterator<Item = &Item> {
+        self.rows.iter().filter_map(|row| match row {
+            Row::ToDo(i) => self.book.items.get(*i),
+            _ => None,
+        })
+    }
+
+    fn visible_item(&self, task: &TaskId) -> Option<&Item> {
+        self.visible().find(|item| task.matches(item))
+    }
+
+    /// An older saved selection, or a command, has only a UID.
+    fn visible_uid(&self, uid: &str) -> Option<TaskId> {
+        let mut rows = self.visible().filter(|i| i.todo.uid == uid);
+        let first = rows.next()?;
+        if rows.next().is_some() || self.book.items.iter().any(|i| i.todo.uid == uid && i.list == first.list && i.file != first.file) {
+            return None;
+        }
+        Some(TaskId::of(first))
     }
 
     /// The list a new to-do goes in: the place's, else the one the last
@@ -712,7 +812,7 @@ impl ToDoApp {
         // with them changed: that was five thousand to-dos copied at each
         // check.)
         let (shown, lingering) = (&*self.book, &self.lingering);
-        let is_open = |item: &Item| item.todo.open() || lingering.contains_key(&item.todo.uid);
+        let is_open = |item: &Item| item.todo.open() || lingering.contains_key(&item.file);
         self.counts = Counts::of(&self.book, &self.now);
         self.board_version += 1;
         self.rows = Arc::new(places::rows_where(shown, &self.place, &self.now, done, &is_open));
@@ -731,28 +831,30 @@ impl ToDoApp {
             _ => Vec::new(),
         });
         (self.due_col, self.list_col) = list::columns(self);
-        // (What was chosen and is gone isn't chosen.)
-        if let Some(uid) = &self.selected
-            && self.book.item(uid).is_none()
-            && !self.loading
+        // Moves, filters and the end of a check mark's linger can all
+        // remove a row while the task still exists in another place.
+        if !self.loading
+            && let Some(saved) = &self.selected
+            && saved.file.is_none()
         {
+            self.selected = if saved.list.is_empty() { self.visible_uid(&saved.uid) } else { saved.find(&self.book).map(TaskId::of) };
+        }
+        if !self.loading && self.selected.is_some() && self.selected_item().is_none() {
             self.selected = None;
         }
         self.fill_details(cx);
         cx.invalidate();
     }
 
-    /// The chosen to-do's fields hold what it says (unless they hold it
-    /// already, with what's typed in them still to be kept).
+    /// Keep pending input in its own fields. Other fields can change on
+    /// disk even while one of them has the keyboard.
     pub fn fill_details(&mut self, cx: &mut Cx<Self>) {
-        let uid = self.selected.clone();
-        if self.editing == uid && (self.typed_pending || self.any_field_focused(cx)) {
-            return;
-        }
-        if self.editing != uid && self.typed_pending {
+        let task = self.selected.clone();
+        if self.editing != task {
             self.keep_typed(cx);
+            self.due_wrong = None;
         }
-        self.editing = uid;
+        self.editing = task;
         let (title, notes, day, time) = match self.selected_item() {
             Some(item) => {
                 let t = &item.todo;
@@ -769,42 +871,48 @@ impl ToDoApp {
             None => Default::default(),
         };
         self.filling = true;
-        for (field, text) in [(&self.title, title), (&self.notes, notes), (&self.due_day, day), (&self.due_time, time)] {
+        for (part, field, text) in [(Detail::Title, &self.title, title), (Detail::Notes, &self.notes, notes), (Detail::Due, &self.due_day, day), (Detail::Due, &self.due_time, time)] {
+            if self.edited.contains(&part) || (part == Detail::Due && self.due_wrong.is_some()) {
+                continue;
+            }
             if field.read(cx).text() != text {
                 field.update(cx, |f, cx| f.set_text(text, cx));
             }
         }
         self.filling = false;
-        self.due_wrong = None;
-    }
-
-    fn any_field_focused(&self, cx: &Cx<Self>) -> bool {
-        [&self.title, &self.notes, &self.due_day, &self.due_time].iter().any(|f| f.read(cx).is_focused())
     }
 
     /// What's typed in the chosen to-do's fields, kept: its title, notes
     /// and due as they read.
     pub fn keep_typed(&mut self, cx: &mut Cx<Self>) {
         self.keep_due.at(None, cx, |_, _| {});
-        if !self.typed_pending {
+        if self.edited.is_empty() {
             return;
         }
-        self.typed_pending = false;
-        let Some(item) = self.editing.as_deref().and_then(|uid| self.book.item(uid)).cloned() else { return };
+        let title = self.edited.remove(&Detail::Title);
+        let notes = self.edited.remove(&Detail::Notes);
+        let due = self.edited.remove(&Detail::Due);
+        let Some(item) = self.editing.as_ref().and_then(|task| task.find(&self.book)).cloned() else { return };
         let mut todo = item.todo.clone();
-        todo.title = self.title.read(cx).text().trim().to_owned();
-        if todo.title.is_empty() {
-            todo.title = item.todo.title.clone();
-        }
-        todo.notes = self.notes.read(cx).text().trim_end().to_owned();
-        match details::read_due(self, cx) {
-            Ok(due) => {
-                self.due_wrong = None;
-                if due != todo.due {
-                    details::set_due(&mut todo, due);
-                }
+        if title {
+            let text = self.title.read(cx).text().trim().to_owned();
+            if !text.is_empty() {
+                todo.title = text;
             }
-            Err(wrong) => self.due_wrong = Some(wrong),
+        }
+        if notes {
+            todo.notes = self.notes.read(cx).text().trim_end().to_owned();
+        }
+        if due {
+            match details::read_due(self, cx) {
+                Ok(due) => {
+                    self.due_wrong = None;
+                    if due != todo.due {
+                        details::set_due(&mut todo, due);
+                    }
+                }
+                Err(wrong) => self.due_wrong = Some(wrong),
+            }
         }
         if todo != item.todo {
             self.change(&item, todo, "Typing", cx);
@@ -871,7 +979,7 @@ impl ToDoApp {
     /// `todo` (the to-do in `item`, changed) written, and shown so at once.
     pub fn change(&mut self, item: &Item, todo: ToDo, name: &str, cx: &mut Cx<Self>) {
         let book = Arc::make_mut(&mut self.book);
-        if let Some(i) = book.items.iter_mut().find(|i| i.todo.uid == item.todo.uid) {
+        if let Some(i) = book.items.iter_mut().find(|i| i.file == item.file) {
             i.todo = todo.clone();
         }
         self.job(Job::Change(Box::new(item.clone()), Box::new(todo)), Some((name.to_owned(), Purpose::Do)), cx);
@@ -879,8 +987,8 @@ impl ToDoApp {
     }
 
     /// A to-do checked off, or back on.
-    pub fn check(&mut self, uid: &str, cx: &mut Cx<Self>) {
-        let Some(item) = self.book.item(uid).cloned() else { return };
+    pub fn check(&mut self, task: &TaskId, cx: &mut Cx<Self>) {
+        let Some(item) = self.visible_item(task).cloned() else { return };
         let mut todo = item.todo.clone();
         if todo.open() {
             todo.status = olo_todo::Status::Done;
@@ -891,13 +999,13 @@ impl ToDoApp {
             // (Still shown where it was, a moment, struck through: what
             // happened is seen before it goes to where done ones are.)
             if self.place != Place::Done {
-                self.lingering.insert(uid.to_owned(), Instant::now() + LINGER);
+                self.lingering.insert(item.file.clone(), Instant::now() + LINGER);
             }
             self.change(&item, todo, "Done", cx);
         } else {
             todo.status = olo_todo::Status::Open;
             todo.done_at = None;
-            self.lingering.remove(uid);
+            self.lingering.remove(&item.file);
             self.change(&item, todo, "Not Done", cx);
         }
         self.wake_when_due(cx);
@@ -959,19 +1067,26 @@ impl ToDoApp {
 
     /// The chosen to-do removed (Edit ▸ Delete; Undo brings it back).
     pub fn delete_selected(&mut self, cx: &mut Cx<Self>) {
+        self.keep_typed(cx);
         let Some(item) = self.selected_item().cloned() else { return };
-        let next = self.neighbour(&item.todo.uid);
-        Arc::make_mut(&mut self.book).items.retain(|i| i.todo.uid != item.todo.uid);
+        let next = self.neighbour(&item);
+        Arc::make_mut(&mut self.book).items.retain(|i| i.file != item.file);
         self.job(Job::Remove(Box::new(item)), Some(("Delete".into(), Purpose::Do)), cx);
         self.selected = next;
         self.rework(cx);
     }
 
-    /// The to-do after `uid` among the rows (or before it, at the end).
-    fn neighbour(&self, uid: &str) -> Option<String> {
-        let todos: Vec<&str> = self.rows.iter().filter_map(|r| if let Row::ToDo(i) = r { self.book.items.get(*i).map(|i| i.todo.uid.as_str()) } else { None }).collect();
-        let at = todos.iter().position(|u| *u == uid)?;
-        todos.get(at + 1).or_else(|| at.checked_sub(1).and_then(|p| todos.get(p))).map(|s| (*s).to_owned())
+    /// The next row after this to-do, or the previous one at the end.
+    fn neighbour(&self, item: &Item) -> Option<TaskId> {
+        let mut previous = None;
+        let mut rows = self.visible();
+        while let Some(row) = rows.next() {
+            if row.file == item.file {
+                return rows.next().or(previous).map(TaskId::of);
+            }
+            previous = Some(row);
+        }
+        None
     }
 
     /// On a board, the chosen one stepped up or down its lane (`across`
@@ -981,8 +1096,7 @@ impl ToDoApp {
     /// first lane's first.
     pub fn step_board(&mut self, by: isize, across: bool, cx: &mut Cx<Self>) {
         let columns = self.columns.clone();
-        let uid_of = |i: usize| self.book.items.get(i).map(|item| item.todo.uid.clone());
-        let at = self.selected.as_deref().and_then(|s| columns.iter().enumerate().find_map(|(k, (_, items))| items.iter().position(|&i| uid_of(i).as_deref() == Some(s)).map(|n| (k, n))));
+        let at = columns.iter().enumerate().find_map(|(k, (_, items))| items.iter().position(|&i| self.book.items.get(i).is_some_and(|item| self.chosen(item))).map(|n| (k, n)));
         let to = match at {
             None => columns.iter().find_map(|(_, items)| items.first().copied()),
             Some((k, n)) if !across => {
@@ -1003,45 +1117,43 @@ impl ToDoApp {
                 found
             }
         };
-        if let Some(uid) = to.and_then(uid_of) {
-            self.select(Some(uid), cx);
+        if let Some(item) = to.and_then(|i| self.book.items.get(i)) {
+            self.select(Some(TaskId::of(item)), cx);
         }
     }
 
     /// The chosen one stepped up or down the rows.
     pub fn step(&mut self, by: isize, cx: &mut Cx<Self>) {
-        // (Its to-dos by their places among the book's: none copied.)
-        let uid_of = |row: &Row| if let Row::ToDo(i) = row { self.book.items.get(*i).map(|i| i.todo.uid.as_str()) } else { None };
-        let count = self.rows.iter().filter(|r| matches!(r, Row::ToDo(_))).count();
+        let count = self.visible().count();
         if count == 0 {
             return;
         }
-        let at = self.selected.as_deref().and_then(|s| self.rows.iter().filter_map(uid_of).position(|u| u == s));
+        let at = self.visible().position(|item| self.chosen(item));
         let to = match at {
             Some(a) => (a as isize + by).clamp(0, count as isize - 1) as usize,
             None if by < 0 => count - 1,
             None => 0,
         };
-        let Some(uid) = self.rows.iter().filter_map(uid_of).nth(to).map(str::to_owned) else { return };
-        self.select(Some(uid), cx);
+        let task = self.visible().nth(to).map(TaskId::of);
+        self.select(task, cx);
         list::reveal(self, to);
     }
 
-    pub fn select(&mut self, uid: Option<String>, cx: &mut Cx<Self>) {
-        if self.selected == uid {
+    pub fn select(&mut self, task: Option<TaskId>, cx: &mut Cx<Self>) {
+        if self.selected == task {
             return;
         }
-        if self.typed_pending {
+        if !self.edited.is_empty() {
             self.keep_typed(cx);
         }
-        self.selected = uid;
+        self.selected = task;
         self.month = None;
         self.fill_details(cx);
         cx.invalidate();
     }
 
     pub fn choose(&mut self, place: Place, cx: &mut Cx<Self>) {
-        if self.typed_pending {
+        if !self.edited.is_empty() {
             self.keep_typed(cx);
         }
         self.place = place.clone();
@@ -1050,14 +1162,7 @@ impl ToDoApp {
         self.drag = None;
         self.entry_section = None;
         self.list_scroll.set_offset(cx, olo_kit::point(olo_kit::px(0.0), olo_kit::px(0.0)));
-        // (The one chosen stays chosen where it's shown here.)
         self.rework(cx);
-        if let Some(uid) = &self.selected
-            && !self.rows.iter().any(|r| matches!(r, Row::ToDo(i) if self.book.items.get(*i).is_some_and(|i| &i.todo.uid == uid)))
-        {
-            self.selected = None;
-            self.fill_details(cx);
-        }
         // (In front of it in a narrow window: the place is what shows now.)
         self.sidebar_pane.show_rest();
     }
@@ -1114,39 +1219,35 @@ impl ToDoApp {
         self.rework(cx);
     }
 
-    /// The to-do `uid` dropped into list `list`'s section `section`, at
+    /// A to-do dropped into list `list`'s section `section`, at
     /// `index` among that section's to-dos.
-    pub fn drop_into(&mut self, uid: &str, list: &str, section: Option<String>, index: usize, cx: &mut Cx<Self>) {
-        let Some(item) = self.book.item(uid).cloned() else { return };
-        // (Among those still to do: what a board's lanes hold.)
+    pub fn drop_into(&mut self, task: &TaskId, list: &str, section: Option<String>, index: usize, cx: &mut Cx<Self>) {
+        if !self.edited.is_empty() {
+            self.keep_typed(cx);
+        }
+        let Some(item) = self.visible_item(task).cloned() else { return };
         let others: Vec<usize> = places::columns(&self.book, list)
             .into_iter()
             .find(|(s, _)| *s == section)
-            .map(|(_, items)| items.into_iter().filter(|&i| self.book.items[i].todo.uid != uid).collect())
+            .map(|(_, items)| items.into_iter().filter(|&i| self.book.items[i].file != item.file).collect())
             .unwrap_or_default();
-        let orders = places::place(&self.book, &others, index, uid);
+        let (order, changes) = places::place(&self.book, &others, index);
         let mut todo = item.todo.clone();
         todo.section = section;
-        for (u, order) in &orders {
-            if u == uid {
-                todo.order = *order;
-            }
-        }
-        // (Its neighbours numbered again where there was no room.)
-        for (u, order) in orders.iter().filter(|(u, _)| u != uid) {
-            if let Some(other) = self.book.item(u).cloned() {
-                let mut t = other.todo.clone();
-                t.order = *order;
-                self.change(&other, t, "Move", cx);
-            }
+        todo.order = order;
+        for (i, order) in changes {
+            let other = self.book.items[i].clone();
+            let mut changed = other.todo.clone();
+            changed.order = order;
+            self.change(&other, changed, "Move", cx);
         }
         if item.list != list {
             let book = Arc::make_mut(&mut self.book);
-            if let Some(i) = book.items.iter_mut().find(|i| i.todo.uid == uid) {
+            if let Some(i) = book.items.iter_mut().find(|i| i.file == item.file) {
                 i.list = list.to_owned();
                 i.todo = todo.clone();
             }
-            self.job(Job::Move(Box::new(item), list.to_owned(), Box::new(todo)), Some(("Move".into(), Purpose::Do)), cx);
+            self.job(Job::Move(Box::new(item), list.to_owned(), todo.section, todo.order), Some(("Move".into(), Purpose::Do)), cx);
             self.rework(cx);
         } else if todo != item.todo {
             self.change(&item, todo, "Move", cx);
@@ -1155,7 +1256,7 @@ impl ToDoApp {
 
     /// The last change taken back (`redo`: made again).
     fn undo(&mut self, redo: bool, cx: &mut Cx<Self>) {
-        if self.typed_pending {
+        if !self.edited.is_empty() {
             self.keep_typed(cx);
         }
         let Some(step) = (if redo { self.history.take_redo() } else { self.history.take_undo() }) else { return };
@@ -1285,6 +1386,9 @@ impl View for ToDoApp {
                 }
                 self.watch(cx);
                 self.rework(cx);
+                if let Some(target) = self.reveal_after_load.take() {
+                    self.message(Msg::Reveal(target), cx);
+                }
                 let paths = std::mem::take(&mut self.changed_meanwhile);
                 if !paths.is_empty() {
                     self.refresh(paths, cx);
@@ -1337,7 +1441,7 @@ impl View for ToDoApp {
             Msg::Clock(h24) => {
                 if self.h24 != h24 {
                     self.h24 = h24;
-                    if !self.typed_pending {
+                    if self.edited.is_empty() {
                         self.editing = None;
                         self.fill_details(cx);
                     }
@@ -1345,8 +1449,8 @@ impl View for ToDoApp {
                 }
             }
             Msg::Choose(place) => self.choose(place, cx),
-            Msg::Select(uid) => self.select(uid, cx),
-            Msg::Check(uid) => self.check(&uid, cx),
+            Msg::Select(target) => self.select(target, cx),
+            Msg::Check(target) => self.check(&target, cx),
             Msg::EntryChanged => {
                 self.literal = false;
                 self.read_entry(cx);
@@ -1358,22 +1462,17 @@ impl View for ToDoApp {
                 self.read_entry(cx);
                 cx.invalidate();
             }
-            Msg::KeepTyped => {
-                self.typed_pending = true;
-                self.keep_typed(cx);
-            }
-            Msg::Drop(uid, list, section, index) => {
-                // (Out of the Done lane: to do again, there.)
-                if self.book.item(&uid).is_some_and(|i| !i.todo.open()) {
-                    self.check(&uid, cx);
+            Msg::KeepTyped => self.keep_typed(cx),
+            Msg::Drop(task, section, index) => {
+                if self.visible_item(&task).is_some_and(|i| !i.todo.open()) {
+                    self.check(&task, cx);
                 }
-                self.drop_into(&uid, &list, section, index, cx);
+                self.drop_into(&task, &task.list, section, index, cx);
             }
-            Msg::DropDone(uid) => {
-                if self.book.item(&uid).is_some_and(|i| i.todo.open()) {
-                    self.check(&uid, cx);
-                    // (It's in its lane at once: nowhere to linger.)
-                    self.lingering.remove(&uid);
+            Msg::DropDone(task) => {
+                if let Some(file) = self.visible_item(&task).filter(|i| i.todo.open()).map(|i| i.file.clone()) {
+                    self.check(&task, cx);
+                    self.lingering.remove(&file);
                     self.rework(cx);
                 }
             }
@@ -1417,7 +1516,7 @@ impl View for ToDoApp {
             Msg::Recolour(id, hue) => {
                 let Some(mut list) = self.book.list(&id).cloned() else { return };
                 list.hue = hue;
-                self.change_list(list, "Colour", cx);
+                self.change_list(list, "Color", cx);
             }
             Msg::AddSection(id, name) => {
                 let Some(mut list) = self.book.list(&id).cloned() else { return };
@@ -1459,11 +1558,13 @@ impl View for ToDoApp {
                 }
             }
             Msg::Due(due) => {
+                // The picker replaces only the typed date and time.
+                self.edited.remove(&Detail::Due);
+                self.keep_typed(cx);
                 let Some(item) = self.selected_item().cloned() else { return };
                 let mut todo = item.todo.clone();
                 details::set_due(&mut todo, due);
                 self.editing = None;
-                self.typed_pending = false;
                 self.change(&item, todo, "Due Date", cx);
                 self.fill_details(cx);
             }
@@ -1479,8 +1580,7 @@ impl View for ToDoApp {
                 let Some(item) = self.selected_item().cloned() else { return };
                 let Some(list) = self.lists().get(i).map(|l| l.id.clone()) else { return };
                 if list != item.list {
-                    let uid = item.todo.uid.clone();
-                    self.drop_into(&uid, &list, None, 0, cx);
+                    self.drop_into(&TaskId::of(&item), &list, None, 0, cx);
                 }
             }
             Msg::Section(i) => {
@@ -1489,19 +1589,18 @@ impl View for ToDoApp {
                 // (The first offered is none.)
                 let section = i.checked_sub(1).and_then(|i| sections.get(i).cloned());
                 if section != item.todo.section {
-                    let uid = item.todo.uid.clone();
-                    self.drop_into(&uid, &item.list.clone(), section, 0, cx);
+                    self.drop_into(&TaskId::of(&item), &item.list, section, 0, cx);
                 }
             }
-            Msg::Attach(uid, files) => {
-                let Some(item) = self.book.item(&uid).cloned() else { return };
+            Msg::Attach(task, files) => {
+                let Some(item) = task.find(&self.book).cloned() else { return };
                 let files: Vec<PathBuf> = files.into_iter().filter(|f| f.is_file()).collect();
                 if !files.is_empty() {
                     self.job(Job::Attach(Box::new(item), files), Some(("Attach".into(), Purpose::Do)), cx);
                 }
             }
-            Msg::AddLink(uid, address) => {
-                let Some(item) = self.book.item(&uid).cloned() else { return };
+            Msg::AddLink(task, address) => {
+                let Some(item) = task.find(&self.book).cloned() else { return };
                 let Some(uri) = details::link(&address) else { return };
                 let mut todo = item.todo.clone();
                 if todo.attachments.iter().any(|a| a.uri == uri) {
@@ -1510,8 +1609,8 @@ impl View for ToDoApp {
                 todo.attachments.push(olo_todo::Attachment { name: details::link_name(&uri), uri, mime: None });
                 self.change(&item, todo, "Attach", cx);
             }
-            Msg::Pasted(uid, held) => {
-                let Some(item) = self.book.item(&uid).cloned() else { return };
+            Msg::Pasted(task, held) => {
+                let Some(item) = task.find(&self.book).cloned() else { return };
                 match held {
                     Some((mime, bytes)) if mime.starts_with("image/") => {
                         let ext = mime.trim_start_matches("image/").split(['+', ';']).next().unwrap_or("png").replace("jpeg", "jpg");
@@ -1521,12 +1620,12 @@ impl View for ToDoApp {
                     Some((mime, bytes)) if mime == "text/uri-list" => {
                         let files: Vec<PathBuf> =
                             String::from_utf8_lossy(&bytes).lines().filter_map(|l| l.trim().strip_prefix("file://")).map(|p| PathBuf::from(olo_todo::item::percent_decode(p))).collect();
-                        cx.send(Msg::Attach(uid, files));
+                        cx.send(Msg::Attach(task, files));
                     }
                     Some((_, bytes)) => {
                         let text = String::from_utf8_lossy(&bytes).trim().to_owned();
                         if details::link(&text).is_some() && !text.contains(char::is_whitespace) {
-                            cx.send(Msg::AddLink(uid, text));
+                            cx.send(Msg::AddLink(task, text));
                         }
                     }
                     None => {}
@@ -1553,16 +1652,21 @@ impl View for ToDoApp {
                 return;
             }
             Msg::Opened => return,
-            Msg::Reveal(uid) => {
+            Msg::Reveal(target) => {
                 if self.loading {
-                    self.selected = Some(uid);
+                    self.reveal_after_load = Some(target);
                     return;
                 }
-                let Some(item) = self.book.item(&uid).cloned() else { return };
-                let place = if item.todo.open() { Place::List(item.list.clone()) } else { Place::Done };
-                self.choose(place, cx);
-                self.select(Some(uid.clone()), cx);
-                if let Some(at) = self.rows.iter().filter(|r| matches!(r, Row::ToDo(_))).position(|r| matches!(r, Row::ToDo(i) if self.book.items[*i].todo.uid == uid)) {
+                let mut matches = self.book.items.iter().filter(|i| i.todo.uid == target.uid && (target.list.is_empty() || target.list == i.list));
+                let task = matches.next().filter(|_| matches.next().is_none()).map(|i| (TaskId::of(i), i.todo.open()));
+                let Some((task, open)) = task else {
+                    self.select(None, cx);
+                    return;
+                };
+                self.choose(if open { Place::List(task.list.clone()) } else { Place::Done }, cx);
+                self.select(Some(task.clone()), cx);
+                let at = self.visible().position(|item| task.matches(item));
+                if let Some(at) = at {
                     list::reveal(self, at);
                 }
                 self.details_pane.show_pane();
@@ -1601,36 +1705,36 @@ impl View for ToDoApp {
             }
             "delete" => self.delete_selected(cx),
             "attach-file" => {
-                let Some(uid) = self.selected.clone() else { return false };
+                let Some(target) = self.selected.clone() else { return false };
                 let home = std::env::var_os("HOME").map_or_else(|| PathBuf::from("/"), PathBuf::from);
                 let to = cx.messenger();
                 olo_kit::file_panel::show("Attach", olo_kit::file_panel::FilePanel::open(home).multiple(), move |a| match a.result {
                     olo_kit::file_panel::PanelResult::Chosen(f) => {
-                        to.send(Msg::Attach(uid, vec![f]));
+                        to.send(Msg::Attach(target, vec![f]));
                     }
                     olo_kit::file_panel::PanelResult::Several(files) => {
-                        to.send(Msg::Attach(uid, files));
+                        to.send(Msg::Attach(target, files));
                     }
                     olo_kit::file_panel::PanelResult::Cancelled => {}
                 });
             }
             "attach-link" => {
-                let Some(uid) = self.selected.clone() else { return false };
-                view::Naming::ask(self, view::Asking::Link(uid), cx);
+                let Some(target) = self.selected.clone() else { return false };
+                view::Naming::ask(self, view::Asking::Link(target), cx);
             }
             "paste-attachment" => {
-                let Some(uid) = self.selected.clone() else { return false };
+                let Some(target) = self.selected.clone() else { return false };
                 let to = cx.messenger();
                 let wanted = ["image/png", "image/jpeg", "image/webp", "image/gif", "text/uri-list", "text/plain;charset=utf-8", "text/plain"].map(str::to_owned).to_vec();
                 olo_kit::clipboard::paste_as(wanted, move |held| {
-                    to.send(Msg::Pasted(uid, held));
+                    to.send(Msg::Pasted(target, held));
                 });
             }
             "undo" => self.undo(false, cx),
             "redo" => self.undo(true, cx),
             "check" => {
-                let Some(uid) = self.selected.clone() else { return false };
-                self.check(&uid, cx);
+                let Some(target) = self.selected.clone() else { return false };
+                self.check(&target, cx);
             }
             "show-done" => {
                 self.settings.show_done = !self.settings.show_done;
@@ -1658,7 +1762,7 @@ impl View for ToDoApp {
                 cx.invalidate();
             }
             "close" | "quit" => {
-                if self.typed_pending {
+                if !self.edited.is_empty() {
                     self.keep_typed(cx);
                 }
                 olo_kit::quit();
@@ -1702,7 +1806,19 @@ impl View for ToDoApp {
             }
             // (An agent's: a to-do by its UID, chosen; or one added, as typed.)
             // ("select:" alone: none chosen.)
-            c if c.starts_with("select:") => self.select(Some(c[7..].to_owned()).filter(|uid| !uid.is_empty()), cx),
+            c if c.starts_with("select:") => match &c[7..] {
+                "" => self.select(None, cx),
+                uid => {
+                    if let Some(task) = self.visible_uid(uid) {
+                        self.select(Some(task), cx);
+                    } else {
+                        self.message(Msg::Reveal(TaskId { uid: uid.to_owned(), list: String::new(), file: None }), cx);
+                        if self.selected.is_none() && !self.loading {
+                            return false;
+                        }
+                    }
+                }
+            },
             c if c.starts_with("add:") => {
                 let typed = c[4..].to_owned();
                 self.entry.update(cx, |f, cx| f.set_text(typed, cx));
@@ -1719,7 +1835,7 @@ impl View for ToDoApp {
 
     fn window_activated(&mut self, active: bool, cx: &mut Cx<Self>) {
         if !active {
-            if self.typed_pending {
+            if !self.edited.is_empty() {
                 self.keep_typed(cx);
             }
             return;
@@ -1731,10 +1847,19 @@ impl View for ToDoApp {
     }
 
     fn save_state(&mut self, cx: &mut Cx<Self>) -> Option<String> {
-        if self.typed_pending {
+        if !self.edited.is_empty() {
             self.keep_typed(cx);
         }
-        serde_json::to_string(&Saved { selected: self.selected.clone(), entry: self.entry.read(cx).text().to_owned() }).ok()
+        serde_json::to_string(&Saved {
+            selected: self.selected.as_ref().map(|s| s.uid.clone()),
+            selected_list: self.selected.as_ref().map(|s| s.list.clone()),
+            selected_file: self.selected.as_ref().and_then(|task| {
+                let file = task.file.as_ref()?;
+                if self.book.items.iter().any(|i| i.list == task.list && i.todo.uid == task.uid && i.file != *file) { file.file_name()?.to_str().map(str::to_owned) } else { None }
+            }),
+            entry: self.entry.read(cx).text().to_owned(),
+        })
+        .ok()
     }
 }
 
@@ -1836,10 +1961,15 @@ fn add(args: &[String]) -> std::process::ExitCode {
 /// reminder's Done, Deskbar's check).
 pub fn done(uid: &str) -> std::process::ExitCode {
     let book = Book::load(&store::root());
-    let Some(item) = book.item(uid) else {
+    let mut matches = book.items.iter().filter(|i| i.todo.uid == uid);
+    let Some(item) = matches.next() else {
         eprintln!("olo-todo: no to-do {uid}");
         return std::process::ExitCode::FAILURE;
     };
+    if matches.next().is_some() {
+        eprintln!("olo-todo: more than one to-do has the UID {uid}");
+        return std::process::ExitCode::FAILURE;
+    }
     let mut todo = item.todo.clone();
     todo.status = olo_todo::Status::Done;
     todo.done_at = Some(now(&TimeZone::system()).timestamp());
@@ -1852,10 +1982,27 @@ pub fn done(uid: &str) -> std::process::ExitCode {
     }
 }
 
-/// The to-do a launch asks to be shown (`--show UID`).
-fn to_reveal(args: &[String]) -> Option<String> {
-    let at = args.iter().position(|a| a == "--show")?;
-    args.get(at + 1).cloned()
+/// A widget or reminder knows the list as well as the UID. Keep
+/// --show UID first so earlier versions still understand the launch.
+fn show_args(uid: &str, list: &str) -> Vec<String> {
+    vec!["--show".into(), uid.into(), "--list".into(), list.into()]
+}
+
+/// --show uses the list's exact folder ID. A bare UID, as in an older
+/// launch or saved selection, needs one match across all lists.
+fn to_reveal(args: &[String]) -> Option<TaskId> {
+    let mut args = args.iter();
+    let mut list = String::new();
+    let mut uid = None;
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--show" if uid.is_none() => uid = Some(args.next()?.clone()),
+            "--list" if list.is_empty() => list = args.next().filter(|s| !s.is_empty())?.clone(),
+            "--show" | "--list" => return None,
+            _ => {}
+        }
+    }
+    Some(TaskId { uid: uid?, list, file: None })
 }
 
 fn main() -> std::process::ExitCode {
@@ -1878,17 +2025,21 @@ fn main() -> std::process::ExitCode {
     if instance::forward(APP_ID, &args) {
         return std::process::ExitCode::SUCCESS;
     }
+    // An in-place upgrade carries the original launch arguments, even
+    // after the user has selected another task. Earlier builds may
+    // supply only the saved state. Check both before the kit claims them.
+    let restoring = std::env::var_os(olo_kit::restore::ENV).is_some() || std::env::var_os(olo_kit::restore::RESTARTED_ENV).is_some();
     olo_kit::run(APP_ID, |app| {
         let window = olo_kit::open_window(WindowOptions::new("To-Do", 1100.0, 700.0).min_size(view::MIN_WIDTH, view::MIN_HEIGHT).keep_size("main"), ToDoApp::new);
-        if let Some(uid) = to_reveal(&std::env::args().skip(1).collect::<Vec<_>>()) {
-            window.messenger().send(Msg::Reveal(uid));
+        if !restoring && let Some(target) = to_reveal(&args) {
+            window.messenger().send(Msg::Reveal(target));
         }
         instance::listen(APP_ID, olo_kit::proxy());
         olo_kit::message_handler(app, move |message, _| {
             if let Ok(launch) = message.downcast::<Launch>() {
                 olo_kit::raise(Some(&window));
-                if let Some(uid) = to_reveal(&launch.args) {
-                    window.messenger().send(Msg::Reveal(uid));
+                if let Some(target) = to_reveal(&launch.args) {
+                    window.messenger().send(Msg::Reveal(target));
                 }
             }
         });
@@ -1897,8 +2048,580 @@ fn main() -> std::process::ExitCode {
 }
 
 #[cfg(test)]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
+#[cfg(test)]
+#[allow(dead_code)]
+#[path = "../../../tools/dev/test_language.rs"]
+mod test_language;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+    use olo_kit::{lint, point, px};
+
+    fn private_tasks(test: impl FnOnce(&std::path::Path)) {
+        private_tasks_with_state(None, test);
+    }
+
+    fn private_tasks_with_state(saved: Option<&str>, test: impl FnOnce(&std::path::Path)) {
+        let folder = test_dir::with_limit("todo-selection-", 78);
+        let home = folder.path().to_str().unwrap();
+        let lists = format!("{home}/lists");
+        let socket = format!("{home}/unused");
+        let restore = format!("{home}/saved.json");
+        let mut env = vec![
+            ("HOME", home),
+            ("XDG_CONFIG_HOME", home),
+            ("XDG_DATA_HOME", home),
+            ("XDG_STATE_HOME", home),
+            ("XDG_RUNTIME_DIR", home),
+            ("OLO_SOCKET", &socket),
+            ("OLO_TODO_DIR", &lists),
+            ("OLO_TODO_NOW", "2026-11-18T10:00"),
+            ("DBUS_SESSION_BUS_ADDRESS", "disabled:"),
+        ];
+        if let Some(state) = saved {
+            std::fs::write(&restore, state).unwrap();
+            env.push(("OLO_RESTORE", &restore));
+        }
+        test_language::in_locale("en", "UTC", &env, || {
+            let root = store::root();
+            for list in ["Home", "Work"] {
+                std::fs::create_dir_all(root.join(list)).unwrap();
+            }
+            store::create(&root, "Home", &ToDo::new("prints", "Order prints")).unwrap();
+            store::create(&root, "Work", &ToDo::new("call", "Call Alex")).unwrap();
+            test(&root);
+        });
+    }
+
+    #[test]
+    fn a_duplicate_uid_is_not_enough_for_the_done_command() {
+        private_tasks(|root| {
+            store::create(root, "Work", &ToDo::new("prints", "Send invoice")).unwrap();
+            assert_eq!(done("prints"), std::process::ExitCode::FAILURE);
+            assert!(Book::load(root).items.iter().all(|i| i.todo.open()));
+            assert_eq!(done("call"), std::process::ExitCode::SUCCESS);
+            assert!(!Book::load(root).item("call").unwrap().todo.open());
+        });
+    }
+
+    #[test]
+    fn a_detail_edit_belongs_to_the_clicked_list() {
+        private_tasks(|root| {
+            store::create(root, "Work", &ToDo::new("prints", "Send invoice")).unwrap();
+            let _lint = lint::Lint::new();
+            let window = olo_kit::open_window(WindowOptions::new("To-Do", 1100., 700.), ToDoApp::new);
+            lint::until_drawn(&window, "lists", |app, _| !app.loading);
+            window.update(|app, cx| assert!(app.command("place:Work", cx)));
+            let click = |role: &str, name: &str| {
+                lint::settle(&window);
+                let row = lint::nodes(&window).into_iter().find(|n| n.role == role && n.name.as_deref() == Some(name)).unwrap();
+                let at = point(px(row.x + row.width / 2.), px(row.y + row.height / 2.));
+                lint::drawn(&window, move |cx| cx.headless_click(at)).recv_timeout(lint::HANG_GUARD).unwrap();
+            };
+            click("ListItem", "Send invoice");
+            click("TextInput", "Notes");
+            lint::drawn(&window, |cx| cx.headless_key("x->x")).recv_timeout(lint::HANG_GUARD).unwrap();
+            lint::settle(&window);
+            assert!(lint::nodes(&window).iter().any(|n| n.role == "TextInput" && n.name.as_deref() == Some("Notes") && n.value.as_deref() == Some("x")));
+            click("ListItem", "Call Alex");
+            lint::until_drawn(&window, "note saved", |app, _| !app.working && app.selected_item().is_some_and(|i| i.todo.uid == "call"));
+            let book = Book::load(root);
+            let task = |list: &str| &book.items.iter().find(|i| i.list == list && i.todo.uid == "prints").unwrap().todo;
+            assert_eq!(task("Work").notes, "x");
+            assert_eq!(task("Home").title, "Order prints");
+            assert!(task("Home").notes.is_empty());
+            window.close();
+        });
+    }
+
+    #[test]
+    fn choosing_a_due_date_keeps_typed_notes_and_the_refreshed_title() {
+        private_tasks(|root| {
+            let _lint = lint::Lint::new();
+            let window = olo_kit::open_window(WindowOptions::new("To-Do", 1100., 700.), ToDoApp::new);
+            lint::until_drawn(&window, "lists", |app, _| !app.loading);
+            window.update(|app, cx| assert!(app.command("select:prints", cx)));
+            lint::settle(&window);
+            let notes = lint::nodes(&window).into_iter().find(|n| n.role == "TextInput" && n.name.as_deref() == Some("Notes")).unwrap();
+            let at = point(px(notes.x + notes.width / 2.), px(notes.y + notes.height / 2.));
+            lint::drawn(&window, move |cx| cx.headless_click(at)).recv_timeout(lint::HANG_GUARD).unwrap();
+            let task = || Book::load(root).item("prints").unwrap().clone();
+            let original = task();
+            let mut renamed = original.todo.clone();
+            renamed.title = "Order glossy prints".into();
+            store::change(&original, &renamed).unwrap();
+            lint::until_drawn(&window, "refresh after rename", |app, _| app.selected_item().is_some_and(|i| i.todo.title == "Order glossy prints"));
+            assert!(lint::nodes(&window).iter().any(|n| n.role == "TextInput" && n.name.as_deref() == Some("Title") && n.value.as_deref() == Some("Order glossy prints")));
+            for (key, due, expected) in [("x->x", "due:2026-11-21", "x"), ("backspace", "due:none", "")] {
+                lint::drawn(&window, move |cx| cx.headless_key(key)).recv_timeout(lint::HANG_GUARD).unwrap();
+                lint::settle(&window);
+                window.update(move |app, cx| assert!(app.command(due, cx)));
+                lint::until_drawn(&window, "due saved", move |app, _| !app.working && app.selected_item().is_some_and(|i| i.todo.due.is_some() == (due != "due:none")));
+                let saved = task().todo;
+                assert_eq!(saved.title, "Order glossy prints");
+                assert_eq!(saved.notes, expected);
+                assert_eq!(saved.due.is_some(), due != "due:none");
+            }
+            window.close();
+        });
+    }
+
+    #[test]
+    fn an_upgrade_restores_the_selected_copy_of_an_imported_task() {
+        let saved = r#"{"selected":"prints","selected_list":"Home","selected_file":"imported.ics","entry":"Draft"}"#;
+        private_tasks_with_state(Some(saved), |root| {
+            let other = olo_todo::item::new_file(&ToDo::new("prints", "Order cards"), jiff::Timestamp::now());
+            std::fs::write(root.join("Home/imported.ics"), other).unwrap();
+            let settings = settings_path();
+            std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
+            std::fs::write(settings, r#"{"place":{"is":"list","id":"Home"}}"#).unwrap();
+            let _lint = lint::Lint::new();
+            let window = olo_kit::open_window(WindowOptions::new("To-Do", 1100., 700.), ToDoApp::new);
+            lint::until_drawn(&window, "both tasks", |app, _| !app.loading);
+            let tree = lint::nodes(&window);
+            for (title, selected) in [("Order cards", true), ("Order prints", false)] {
+                assert!(tree.iter().any(|n| n.role == "ListItem" && n.name.as_deref() == Some(title) && n.selected == Some(selected)), "{title}");
+            }
+            assert!(tree.iter().any(|n| n.role == "TextInput" && n.value.as_deref() == Some("Draft")));
+            window.close();
+        });
+    }
+
+    #[test]
+    fn a_second_file_with_the_same_uid_cannot_take_over_the_selected_row() {
+        private_tasks(|root| {
+            let _lint = lint::Lint::new();
+            let window = olo_kit::open_window(WindowOptions::new("To-Do", 1100., 700.), ToDoApp::new);
+            lint::until_drawn(&window, "lists", |app, _| !app.loading);
+            window.update(|app, cx| assert!(app.command("place:Home", cx)));
+            let click = |name: &str| {
+                lint::settle(&window);
+                let row = lint::nodes(&window).into_iter().find(|n| n.role == "ListItem" && n.name.as_deref() == Some(name)).unwrap();
+                let at = point(px(row.x + row.width / 2.), px(row.y + row.height / 2.));
+                lint::drawn(&window, move |cx| cx.headless_click(at)).recv_timeout(lint::HANG_GUARD).unwrap();
+            };
+            click("Order prints");
+            let task = Book::load(root).item("prints").unwrap().clone();
+            let panel = TaskId::of(&task);
+            let other = root.join("Home/imported.ics");
+            let incoming = olo_todo::item::new_file(&ToDo::new("prints", "Order cards"), jiff::Timestamp::now());
+            std::fs::write(&other, &incoming).unwrap();
+            lint::until_drawn(&window, "imported task", |app, _| app.book.items.iter().any(|i| i.todo.title == "Order cards"));
+            let selected = |name: &str| lint::nodes(&window).iter().any(|n| n.role == "ListItem" && n.name.as_deref() == Some(name) && n.selected == Some(true));
+            assert!(selected("Order prints") && !selected("Order cards"));
+            // Finish a panel opened on the first task after the import.
+            window.update(move |app, cx| app.message(Msg::AddLink(panel, "https://example.invalid/prints".into()), cx));
+            lint::until_drawn(&window, "link saved", |app, _| !app.working);
+            assert!(std::fs::read_to_string(&task.file).unwrap().contains("example.invalid/prints"));
+            assert_eq!(std::fs::read_to_string(&other).unwrap(), incoming);
+
+            let args = ["--show", "prints", "--list", "Home"].map(str::to_owned);
+            window.update(move |app, cx| app.message(Msg::Reveal(to_reveal(&args).unwrap()), cx));
+            lint::settle(&window);
+            assert!(!selected("Order prints") && !selected("Order cards"));
+            click("Order cards");
+            assert!(selected("Order cards") && !selected("Order prints"));
+            lint::drawn(&window, |cx| cx.headless_key("delete")).recv_timeout(lint::HANG_GUARD).unwrap();
+            lint::until_drawn(&window, "delete", |app, _| !app.working);
+            assert!(task.file.exists() && !other.exists());
+            window.update(|app, cx| assert!(app.command("undo", cx)));
+            lint::until_drawn(&window, "undo", |app, _| !app.working);
+            assert_eq!(std::fs::read_to_string(&other).unwrap(), incoming);
+            assert!(std::fs::read_to_string(&task.file).unwrap().contains("example.invalid/prints"));
+            window.close();
+        });
+    }
+
+    #[test]
+    fn a_refresh_cannot_transfer_selection_to_the_same_uid_in_another_list() {
+        private_tasks(|root| {
+            let _lint = lint::Lint::new();
+            let window = olo_kit::open_window(WindowOptions::new("To-Do", 1100., 700.), ToDoApp::new);
+            lint::until_drawn(&window, "lists", |app, _| !app.loading);
+            window.update(|app, cx| assert!(app.command("place:all", cx)));
+            lint::settle(&window);
+            let row = lint::nodes(&window).into_iter().find(|n| n.role == "ListItem" && n.name.as_deref() == Some("Order prints")).unwrap();
+            let at = point(px(row.x + row.width / 2.), px(row.y + row.height / 2.));
+            lint::drawn(&window, move |cx| cx.headless_click(at)).recv_timeout(lint::HANG_GUARD).unwrap();
+            lint::until_drawn(&window, "chosen", |app, _| app.selected_item().is_some_and(|i| i.list == "Home"));
+            // Deliver both changes together as a single directory refresh.
+            let mut refreshed = Book::load(root);
+            let old = refreshed.items.iter_mut().find(|i| i.list == "Home").unwrap();
+            old.todo.title = "Send invoice".into();
+            old.list = "Work".into();
+            old.file = root.join("Work/prints.ics");
+            window.update(move |app, cx| app.message(Msg::Refreshed(app.refreshing, Arc::new(refreshed)), cx));
+            lint::settle(&window);
+            let invoice = lint::nodes(&window).into_iter().find(|n| n.role == "ListItem" && n.name.as_deref() == Some("Send invoice")).unwrap();
+            assert_eq!(invoice.selected, Some(false));
+            window.close();
+        });
+    }
+
+    #[test]
+    fn undo_and_redo_follow_the_task_back_through_a_move() {
+        let folder = test_dir::new("olo-todo-history-");
+        let root = folder.path();
+        let work = store::create_list(root, "Work", Hue::Blue).unwrap();
+        let home = store::create_list(root, "Home", Hue::Green).unwrap();
+        let perform = |job| run(root, job).unwrap().back.remove(0);
+        let task = || Box::new(Book::load(root).items.remove(0));
+        let add = perform(Job::Create(work.id.clone(), Box::new(ToDo::new("one", "Order prints"))));
+        let mut edited = task().todo;
+        edited.notes = "Two copies".into();
+        let edit = perform(Job::Change(task(), Box::new(edited)));
+        let moved = perform(Job::Move(task(), home.id.clone(), Some("Later".into()), 1024));
+        let removed = perform(Job::Remove(task()));
+        let mut undo = Vec::new();
+        for step in [removed, moved, edit, add] {
+            undo.push(perform(Job::Back(step)));
+        }
+        assert!(Book::load(root).items.is_empty());
+        for step in undo.into_iter().rev().take(3) {
+            perform(Job::Back(step));
+        }
+        let back = task();
+        assert_eq!(back.list, home.id);
+        assert_eq!(back.todo.notes, "Two copies");
+        assert_eq!(back.todo.section.as_deref(), Some("Later"));
+    }
+
+    #[test]
+    fn a_private_task_stays_private_on_move_and_restore() {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = test_dir::new("olo-todo-mode-");
+        let root = folder.path();
+        let path = store::create(root, "Home", &ToDo::new("one", "Order prints")).unwrap();
+        let task = || Box::new(Book::load(root).items.remove(0));
+        let perform = |job| run(root, job).unwrap().back.remove(0);
+        let restrict = |file: &std::path::Path| std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let mode = |file: &std::path::Path| std::fs::metadata(file).unwrap().permissions().mode() & 0o777;
+        restrict(&path);
+        let removed = perform(Job::Remove(task()));
+        perform(Job::Back(removed));
+        let restored = mode(&path);
+        restrict(&path);
+        let moved = perform(Job::Move(task(), "Work".into(), Some("Later".into()), 1024));
+        let there = mode(&task().file);
+        restrict(&task().file);
+        perform(Job::Back(moved));
+        assert_eq!((restored, there, mode(&path)), (0o600, 0o600, 0o600));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_task_never_inherits_another_lists_readers_when_rewritten() {
+        use std::os::{fd::AsRawFd, unix::fs::MetadataExt};
+        // A single-user namespace maps only the owner and group. Give
+        // the list’s group a default grant that the task lacks.
+        let acl = |named: (u16, u16, u32)| {
+            let mut bytes = Vec::from(2u32.to_le_bytes());
+            let mut entries = [(1u16, 6u16, u32::MAX), named, (4, 0, u32::MAX), (16, 4, u32::MAX), (32, 0, u32::MAX)];
+            entries.sort_by_key(|e| e.0);
+            for (tag, rights, who) in entries {
+                bytes.extend(tag.to_le_bytes());
+                bytes.extend(rights.to_le_bytes());
+                bytes.extend(who.to_le_bytes());
+            }
+            bytes
+        };
+        let access = c"system.posix_acl_access";
+        let default = c"system.posix_acl_default";
+        let set = |file: &std::fs::File, key: &std::ffi::CStr, bytes: &[u8]| {
+            // SAFETY: the file, attribute name and byte slice remain valid for this call.
+            let result = unsafe { libc::fsetxattr(file.as_raw_fd(), key.as_ptr(), bytes.as_ptr().cast(), bytes.len(), 0) };
+            if result == 0 {
+                return true;
+            }
+            let e = std::io::Error::last_os_error();
+            assert_eq!(e.raw_os_error(), Some(libc::EOPNOTSUPP), "{e}");
+            false
+        };
+        let folder = test_dir::new("olo-todo-readers-");
+        let root = folder.path();
+        let task = || Box::new(Book::load(root).items.remove(0));
+        let perform = |job| run(root, job).unwrap().back.remove(0);
+        let path = store::create(root, "Home", &ToDo::new("one", "Order prints")).unwrap();
+        std::fs::create_dir(root.join("Work")).unwrap();
+        let meta = std::fs::metadata(&path).unwrap();
+        let reader = acl((2, 4, meta.uid()));
+        if !set(&std::fs::File::open(&path).unwrap(), access, &reader) {
+            return;
+        }
+        for list in ["Home", "Work"] {
+            assert!(set(&std::fs::File::open(root.join(list)).unwrap(), default, &acl((8, 4, meta.gid()))));
+        }
+        let check = |step| {
+            let file = std::fs::File::open(task().file).unwrap();
+            let mut actual = [0u8; 128];
+            // SAFETY: the open file, name and destination buffer are all valid.
+            let n = unsafe { libc::fgetxattr(file.as_raw_fd(), access.as_ptr(), actual.as_mut_ptr().cast(), actual.len()) };
+            assert_eq!(n, reader.len() as isize, "{step}");
+            assert_eq!(&actual[..n as usize], &reader, "{step}");
+        };
+        let mut edited = task().todo;
+        edited.notes = "Two copies".into();
+        let undo = perform(Job::Change(task(), Box::new(edited)));
+        check("Edit");
+        perform(Job::Back(undo));
+        check("Undo Edit");
+        let moved = perform(Job::Move(task(), "Work".into(), Some("Later".into()), 1024));
+        check("Move");
+        perform(Job::Back(moved));
+        check("Undo Move");
+        let removed = perform(Job::Remove(task()));
+        perform(Job::Back(removed));
+        check("Undo Delete");
+    }
+
+    #[test]
+    fn undo_edit_keeps_the_permissions_now_on_the_task() {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = test_dir::new("olo-todo-private-");
+        let root = folder.path();
+        let path = store::create(root, "Home", &ToDo::new("one", "Order prints")).unwrap();
+        let original = Box::new(Book::load(root).items.remove(0));
+        let mut edited = original.todo.clone();
+        edited.notes = "Two copies".into();
+        let mut step = run(root, Job::Change(original, Box::new(edited))).unwrap().back.remove(0);
+        for (mode, note) in [(0o600, ""), (0o640, "Two copies")] {
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+            step = run(root, Job::Back(step)).unwrap().back.remove(0);
+            assert_eq!(Book::load(root).items.remove(0).todo.notes, note);
+            assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, mode);
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_refused_undo_never_moves_the_replacement_out_of_its_list() {
+        use std::{
+            io::Read,
+            os::{
+                fd::{AsRawFd, FromRawFd},
+                unix::ffi::OsStrExt,
+            },
+        };
+        let folder = test_dir::new("olo-todo-watched-");
+        let root = folder.path();
+        let add = run(root, Job::Create("Home".into(), Box::new(ToDo::new("one", "Order prints")))).unwrap();
+        let path = &add.paths[0];
+        let replacement = olo_todo::item::new_file(&ToDo::new("two", "Send invoice"), jiff::Timestamp::now());
+        std::fs::write(path, &replacement).unwrap();
+        // A second reader must never even briefly see its file go missing.
+        let name = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+        // SAFETY: the new descriptor has one owner and the path is a live C string.
+        let mut events = unsafe {
+            let fd = libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC);
+            assert!(fd >= 0);
+            let events = std::fs::File::from_raw_fd(fd);
+            assert!(libc::inotify_add_watch(events.as_raw_fd(), name.as_ptr(), libc::IN_MOVE_SELF | libc::IN_DELETE_SELF) >= 0);
+            events
+        };
+        assert!(run(root, Job::Back(add.back.into_iter().next().unwrap())).is_err());
+        assert_eq!(std::fs::read_to_string(path).unwrap(), replacement);
+        assert!(matches!(events.read(&mut [0; 1024]), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock));
+    }
+
+    #[test]
+    fn undo_does_not_overwrite_another_writers_task() {
+        let folder = test_dir::new("olo-todo-undo-");
+        let root = folder.path();
+        for operation in ["add", "edit", "delete"] {
+            let task = ToDo::new(operation, "Order prints");
+            let job = if operation == "add" {
+                Job::Create("Home".into(), Box::new(task))
+            } else {
+                store::create(root, "Home", &task).unwrap();
+                let original = Box::new(Book::load(root).item(operation).unwrap().clone());
+                if operation == "edit" {
+                    let mut edited = task;
+                    edited.title = "Order glossy prints".into();
+                    Job::Change(original, Box::new(edited))
+                } else {
+                    Job::Remove(original)
+                }
+            };
+            let undo = run(root, job).unwrap().back.remove(0);
+            let path = root.join("Home").join(store::file_name(operation));
+            let uid = if operation == "edit" { operation } else { "replacement" };
+            let replacement = olo_todo::item::new_file(&ToDo::new(uid, "Send invoice"), jiff::Timestamp::now());
+            std::fs::write(&path, &replacement).unwrap();
+            assert!(run(root, Job::Back(undo)).is_err(), "Undo {operation}");
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), replacement);
+        }
+    }
+
+    #[test]
+    fn board_setup_keeps_both_actions_and_the_instructions_in_reach() {
+        private_tasks(|_| {
+            let _lint = lint::Lint::new();
+            let mut issues = Vec::new();
+            for (width, height) in [(1254., 227.), (1100., 700.)] {
+                let window = olo_kit::open_window(WindowOptions::new("To-Do", width, height), ToDoApp::new);
+                lint::until_drawn(&window, "lists", |app, _| !app.loading);
+                window.update(|app, cx| {
+                    assert!(app.command("place:Home", cx));
+                    assert!(app.command("layout:board", cx));
+                });
+                lint::settle(&window);
+                let nodes = lint::nodes(&window);
+                let setup = nodes.iter().find(|n| !n.offscreen && n.role == "Button" && n.name.as_deref() == Some("Start with To Do and Doing")).unwrap();
+                let shown = nodes.iter().any(|n| !n.offscreen && n.role == "Label" && n.name.as_deref().is_some_and(|text| text.ends_with("Drag to-dos between them.")));
+                let explained = setup.value.as_deref().is_some_and(|text| text.ends_with("Drag to-dos between them."));
+                if (height == 227. && !explained) || (height == 700. && !shown) {
+                    issues.push((height, "missing instructions"));
+                }
+                if nodes.iter().any(|n| n.name.as_deref() == Some("Scroll Right")) {
+                    issues.push((height, "horizontal overflow"));
+                }
+                if !nodes.iter().any(|n| !n.offscreen && n.role == "Button" && n.name.as_deref() == Some("Add a Section…") && n.height >= 23.) {
+                    issues.push((height, "Add a Section is cut off"));
+                }
+                window.close();
+            }
+            assert!(issues.is_empty(), "{issues:?}");
+        });
+    }
+
+    #[test]
+    fn the_time_hint_and_reminder_start_at_the_same_pixel() {
+        private_tasks(|_| {
+            let _lint = lint::Lint::new();
+            let window = olo_kit::open_window(WindowOptions::new("To-Do", 1100., 700.), ToDoApp::new);
+            lint::until_drawn(&window, "lists", |app, _| !app.loading);
+            window.update(|app, cx| assert!(app.command("select:prints", cx)));
+            for scale in [1., 1.25, 1.5, 1.75, 2.] {
+                lint::drawn(&window, move |cx| cx.set_headless_scale(scale));
+                lint::until_drawn(&window, "scaled details", move |_, cx| cx.scale_factor() == scale);
+                let text = lint::drawn(&window, olo_kit::review::drawn_text);
+                let left = |value: &str| (text.iter().find(|t| t.label == value).unwrap().left * scale).round();
+                assert_eq!(left("Any time"), left("None"), "{scale}×");
+            }
+            window.close();
+        });
+    }
+
+    #[test]
+    fn delete_after_a_move_leaves_the_hidden_task_alone() {
+        private_tasks(|root| {
+            let _lint = lint::Lint::new();
+            let window = olo_kit::open_window(WindowOptions::new("To-Do", 1100., 700.), ToDoApp::new);
+            lint::until_drawn(&window, "lists", |app, _| !app.loading);
+            window.update(|app, cx| {
+                assert!(app.command("place:Home", cx));
+                assert!(app.command("details", cx));
+            });
+            lint::settle(&window);
+            let row = lint::nodes(&window).into_iter().find(|n| n.role == "ListItem" && n.name.as_deref() == Some("Order prints")).unwrap();
+            let at = point(px(row.x + row.width / 2.), px(row.y + row.height / 2.));
+            lint::drawn(&window, move |cx| cx.headless_click(at)).recv_timeout(lint::HANG_GUARD).unwrap();
+            window.update(|app, cx| assert!(app.command("move-to:1", cx)));
+            lint::until_drawn(&window, "move to Work", |app, _| !app.working && app.book.item("prints").is_some_and(|i| i.file.ends_with("Work/prints.ics")));
+            assert!(!lint::nodes(&window).iter().any(|n| n.role == "ListItem" && n.name.as_deref() == Some("Order prints")));
+            lint::drawn(&window, |cx| cx.headless_key("delete")).recv_timeout(lint::HANG_GUARD).unwrap();
+            lint::until_drawn(&window, "file changes", |app, _| !app.working);
+            assert!(root.join("Work/prints.ics").exists());
+            assert!(root.join("Work/call.ics").exists());
+            window.close();
+        });
+    }
+
+    #[test]
+    fn a_task_launch_stays_with_the_list_that_supplied_it() {
+        private_tasks(|root| {
+            store::create(root, "Work", &ToDo::new("prints", "Send invoice")).unwrap();
+            // A renamed list may even take another list's folder name.
+            std::fs::write(root.join("Home/displayname"), "Work").unwrap();
+            std::fs::write(root.join("Work/displayname"), "Studio").unwrap();
+            let _lint = lint::Lint::new();
+            let window = olo_kit::open_window(WindowOptions::new("To-Do", 1100., 700.), |cx| {
+                let mut app = ToDoApp::new(cx);
+                let args = ["--show", "prints", "--list", "Work"].map(str::to_owned);
+                app.message(Msg::Reveal(to_reveal(&args).unwrap()), cx);
+                app
+            });
+            lint::until_drawn(&window, "lists", |app, _| !app.loading);
+            let selected = |name: &str| lint::nodes(&window).iter().any(|n| n.role == "ListItem" && n.name.as_deref() == Some(name) && n.selected == Some(true));
+            assert!(selected("Studio") && selected("Send invoice"));
+
+            // Later launches use the running window. A stale link cannot
+            // open a different list's task, even if it is now unique.
+            let open = |args: &[&str]| {
+                let target = to_reveal(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>()).unwrap();
+                window.update(move |app, cx| app.message(Msg::Reveal(target), cx));
+                lint::settle(&window);
+            };
+            open(&["--show", "call", "--list", "Home"]);
+            assert!(!selected("Send invoice") && !selected("Call Alex"));
+            open(&["--list", "Home", "--show", "prints"]);
+            assert!(selected("Work") && selected("Order prints"));
+            open(&["--show", "prints"]);
+            assert!(!selected("Order prints") && !selected("Send invoice"));
+            open(&["--show", "call"]);
+            assert!(selected("Call Alex"));
+            window.close();
+        });
+    }
+
+    #[test]
+    fn a_reveal_during_startup_opens_the_tasks_list() {
+        private_tasks(|_| {
+            let _lint = lint::Lint::new();
+            let window = olo_kit::open_window(WindowOptions::new("To-Do", 1100., 700.), |cx| {
+                let mut app = ToDoApp::new(cx);
+                app.message(Msg::Reveal(to_reveal(&["--show".into(), "prints".into()]).unwrap()), cx);
+                app
+            });
+            lint::until_drawn(&window, "lists", |app, _| !app.loading);
+            let nodes = lint::nodes(&window);
+            for name in ["Home", "Order prints"] {
+                assert!(nodes.iter().any(|n| n.role == "ListItem" && n.name.as_deref() == Some(name) && n.selected == Some(true)), "{name} is not selected");
+            }
+            window.close();
+        });
+    }
+
+    #[test]
+    fn moving_into_a_section_keeps_the_attachment_and_another_edit() {
+        let folder = test_dir::new("olo-todo-section-");
+        let root = folder.path();
+        let from = store::create_list(root, "Work", Hue::Blue).unwrap();
+        let to = store::create_list(root, "Home", Hue::Green).unwrap();
+        let mut todo = ToDo::new("one", "Order prints");
+        todo.attachments.push(store::attach_bytes(root, &from.id, &todo.uid, "size.txt", b"A4", None).unwrap());
+        store::create(root, &from.id, &todo).unwrap();
+        let item = Book::load(root).items.remove(0);
+        let mut edited = item.todo.clone();
+        edited.notes = "Two copies".into();
+        store::change(&item, &edited).unwrap();
+        todo.section = Some("Saturday".into());
+        todo.order = 2048;
+        let moved = run(root, Job::Move(Box::new(item), to.id.clone(), todo.section, todo.order)).unwrap();
+        let check = |list: &str, notes: &str| {
+            let item = Book::load(root).items.remove(0);
+            assert_eq!(item.list, list);
+            let path = item.todo.attachments[0].path().unwrap();
+            assert_eq!(path, store::files_dir(root, list, "one").join("size.txt"));
+            assert_eq!(std::fs::read(path).unwrap(), b"A4");
+            assert_eq!(item.todo.notes, notes);
+            item
+        };
+        let here = check(&to.id, "Two copies");
+        assert_eq!(here.todo.section.as_deref(), Some("Saturday"));
+        assert_eq!(here.todo.order, 2048);
+        let mut latest = here.todo.clone();
+        latest.notes = "Three copies".into();
+        store::change(&here, &latest).unwrap();
+        let redo = run(root, Job::Back(moved.back.into_iter().next().unwrap())).unwrap();
+        assert!(check(&from.id, "Three copies").todo.section.is_none());
+        run(root, Job::Back(redo.back.into_iter().next().unwrap())).unwrap();
+        assert_eq!(check(&to.id, "Three copies").todo.section.as_deref(), Some("Saturday"));
+    }
 
     /// The words read as a new to-do's due are the last of what's typed:
     /// where they are in it, however it's spaced, to colour them.

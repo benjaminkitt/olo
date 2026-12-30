@@ -8,8 +8,8 @@ it automatically"), tried in a headless session.
   float-check [--keep]
 
 Dev builds (`tools/dev/dev-build -p app_server -p olo-tracker -p olo-preferences`).
-In a session of its own (a new name each run, a scratch home under
-/var/tmp, removed after; --keep leaves both for a look): Tracker, which
+In a session of its own (a fresh home each run, removed afterwards
+unless you pass --keep), the check opens Tracker, which
 tiles, and Preferences, which floats (a window of a fixed size), with
 auto-tiling on. After each step the windows are read back, front first:
 
@@ -31,11 +31,8 @@ auto-tiling on. After each step the windows are read back, front first:
 Exits 1 on a mismatch.
 """
 import runpy
-import importlib.machinery
-import importlib.util
 import json
 import os
-import shutil
 import socket
 import sys
 import time
@@ -43,12 +40,8 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 DEV_BIN = runpy.run_path(os.path.join(ROOT, "tools/dev/dev-build"))["bin_dir"]()
-spec = importlib.util.spec_from_loader("tsession", importlib.machinery.SourceFileLoader("tsession", os.path.join(HERE, "tsession")))
-ts = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(ts)
 
 NAME = f"float-check-{os.getpid()}"
-HOME = f"/var/tmp/olo-float-check-{os.getpid()}"
 failed = []
 
 
@@ -59,7 +52,7 @@ def run(*args):
 
 
 def ipc(request):
-    return ts.ipc(NAME, request) or {}
+    return ts["ipc"](NAME, request) or {}
 
 
 def windows():
@@ -108,7 +101,7 @@ def invoke(pid, command):
     s = socket.socket(socket.AF_UNIX)
     s.settimeout(6)
     try:
-        s.connect(f"/run/user/{os.getuid()}/olo-menus-{pid}.sock")
+        s.connect(f"{folders.runtime}/olo-menus-{pid}.sock")
         s.sendall((json.dumps({"invoke": command}) + "\n").encode())
         return json.loads(s.makefile().readline() or "null")
     except (OSError, ValueError) as e:
@@ -118,8 +111,7 @@ def invoke(pid, command):
 
 
 def main():
-    keep = "--keep" in sys.argv[1:]
-    shutil.rmtree(HOME, ignore_errors=True)
+    keep = folders.keep
     os.makedirs(f"{HOME}/Stuff")
     print(run("start", NAME, "1600x1000", "--light", "--scale", "1", "--home", HOME).strip(), flush=True)
     try:
@@ -213,10 +205,12 @@ def main():
             print(f"kept: tsession {NAME}, {HOME}")
         else:
             run("stop", NAME)
-            shutil.rmtree(HOME, ignore_errors=True)
     print("PASS" if not failed else f"FAIL: {len(failed)}")
     sys.exit(1 if failed else 0)
 
 
 if __name__ == "__main__":
-    main()
+    with runpy.run_path(os.path.join(HERE, "tsession-paths"))["check_folders"](NAME, keep="--keep" in sys.argv[1:]) as folders:
+        HOME = folders.work
+        ts = runpy.run_path(os.path.join(HERE, "tsession"))
+        main()

@@ -42,9 +42,16 @@ pub struct Kept {
     pub speaks: Speaks,
 }
 
+// Olo before Cast rewrites every row with just its ID, name and key
+// string. Empty means Cast to later readers. A dash keeps a damaged
+// AirPlay pairing identifiable and cannot parse as either type of key.
+const MISSING_KEY: &str = "-";
+
 impl From<Written> for Kept {
     fn from(w: Written) -> Kept {
-        Kept { speaks: w.speaks(), name: legible(&w.name), device_id: w.device_id, credentials: w.credentials.unwrap_or_default() }
+        let speaks = w.speaks();
+        let credentials = w.credentials.filter(|key| !speaks.is_airplay() || key != MISSING_KEY).unwrap_or_default();
+        Kept { speaks, name: legible(&w.name), device_id: w.device_id, credentials }
     }
 }
 
@@ -53,7 +60,8 @@ impl From<Kept> for Written {
         // (A pairing with its keys is written as it was before
         // Chromecasts; without them it has to say what it is.)
         let speaks = (!k.speaks.is_airplay() || k.credentials.is_empty()).then_some(k.speaks);
-        Written { device_id: k.device_id, name: k.name, credentials: Some(k.credentials), speaks }
+        let key = if k.speaks.is_airplay() && k.credentials.is_empty() { MISSING_KEY.to_owned() } else { k.credentials };
+        Written { device_id: k.device_id, name: k.name, credentials: Some(key), speaks }
     }
 }
 
@@ -107,10 +115,12 @@ fn read(text: &str) -> io::Result<Vec<Kept>> {
 /// its name only, and the one kept without an id where there is one:
 /// that's its key (`olo_protocol::airplay::key_of`), and another has its
 /// id for one.
-pub fn among(all: Vec<Kept>, which: &str) -> Vec<Kept> {
+pub fn among(mut all: Vec<Kept>, which: &str) -> Vec<Kept> {
     let (cast, name) = which.strip_prefix(CAST_NAME).map_or((false, which), |name| (true, name));
-    if let Some(one) = all.iter().find(|k| !cast && !k.device_id.is_empty() && k.device_id.eq_ignore_ascii_case(which)) {
-        return vec![one.clone()];
+    let by_id = |k: &Kept| k.device_id.eq_ignore_ascii_case(which);
+    if !cast && !which.is_empty() && all.iter().any(by_id) {
+        all.retain(by_id);
+        return all;
     }
     let lower = name.to_lowercase();
     let mut all: Vec<Kept> = all.into_iter().filter(|k| k.name.to_lowercase() == lower && (!cast || k.speaks == Speaks::Cast)).collect();
@@ -225,6 +235,19 @@ pub fn forget(speaks: Speaks, device_id: &str, name: &str) -> io::Result<bool> {
     Ok(true)
 }
 
+/// A typed command can name either protocol. Under the writer's lock,
+/// check that it still selects exactly the pairing the command saw.
+pub fn forget_selected(which: &str, selected: &Kept) -> io::Result<bool> {
+    let _alone = alone()?;
+    let mut all = written()?;
+    if among(all.clone(), which).as_slice() != std::slice::from_ref(selected) {
+        return Ok(false);
+    }
+    all.retain(|k| k != selected);
+    write(&all)?;
+    Ok(true)
+}
+
 /// The file's to change, by no one else till this is dropped: what two
 /// programs add at once is all kept. (A file of its own is locked: the
 /// list's is another each time it's written.)
@@ -306,14 +329,22 @@ mod tests {
             name: String,
             credentials: String,
         }
-        let all = [kept("AA:BB", "Front Room"), cast("0123abcd", "Den")];
+        let missing: Kept = serde_json::from_str(r#"{"device_id":"AA:CC","name":"Hall"}"#).unwrap();
+        assert_eq!(missing.speaks, Speaks::AirPlay);
+        assert!(missing.proof().is_none());
+        let all = [kept("AA:BB", "Front Room"), cast("0123abcd", "Den"), missing];
         let text = serde_json::to_string(&all).unwrap();
         assert_eq!(read(&text).unwrap(), all);
-        assert_eq!(text.matches("speaks").count(), 1);
         let before: Vec<Before> = serde_json::from_str(&text).unwrap();
+        assert!(Credentials::from_line(&before[2].credentials).is_none());
+        assert!(older::Credentials::from_line(&before[2].credentials).is_none());
         let text = serde_json::to_string(&before).unwrap();
-        assert!(!text.contains("speaks"));
-        assert_eq!(read(&text).unwrap(), all);
+        let menus: Vec<olo_protocol::airplay::Paired> = serde_json::from_str(&text).unwrap();
+        assert_eq!(menus[2].speaks, Speaks::AirPlay);
+        let back = read(&text).unwrap();
+        assert_eq!(back[2].speaks, Speaks::AirPlay, "a lost key turned Hall into a Chromecast");
+        assert!(back[2].proof().is_none());
+        assert_eq!(back, all);
     }
 
     /// A receiver there is the one kept by its id; by its name alone

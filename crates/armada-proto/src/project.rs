@@ -42,7 +42,7 @@ pub fn accent_after(kept: Option<String>, asked: Option<&str>) -> Result<Option<
     if asked.eq_ignore_ascii_case(NO_ACCENT) {
         return Ok(None);
     }
-    ACCENTS.iter().find(|name| name.eq_ignore_ascii_case(asked)).map(|name| Some((*name).to_owned())).ok_or_else(|| format!("There’s no accent colour “{asked}”. Choose teal, purple, pink or none."))
+    ACCENTS.iter().find(|name| name.eq_ignore_ascii_case(asked)).map(|name| Some((*name).to_owned())).ok_or_else(|| format!("There’s no accent color “{asked}”. Choose teal, purple, pink or none."))
 }
 
 /// `name` as it is kept: in Unicode's composed form (NFC: "é" one letter, however typed),

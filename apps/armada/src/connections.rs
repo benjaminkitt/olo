@@ -16,8 +16,13 @@ pub(super) struct Connections {
     pub(super) probes: usize,
 }
 
+type Notices = std::sync::Mutex<Vec<olo_armada_proto::QueuedNotification>>;
+
 struct Host {
     entry: HostEntry,
+    /// Hello drains the host's queue before the first listing can fail.
+    /// Keep its batch across retries for this host and user only.
+    notices: Arc<Notices>,
     book: helm::Book,
     user: LocalUserConfig,
     generation: u64,
@@ -56,6 +61,8 @@ struct Live {
     ready: Option<olo_armada_proto::quick::Notice>,
     ports: Option<Box<ServerPush>>,
     dirty_trees: bool,
+    /// The window left during a project read or before a failed read was retried.
+    incomplete_project: bool,
     dirty_jobs: bool,
     dirty_slots: bool,
     unread: bool,
@@ -108,43 +115,33 @@ struct ProjectTerminals {
 
 impl ProjectTerminals {
     fn matches(&self, a: &AgentView) -> bool {
-        self.members.get(&a.agent_id).is_some_and(|m| {
-            m.handle == a.handle && m.parent == a.parent_handle && m.pty == a.pty_id && m.live == a.state.is_live()
-        })
+        self.members.get(&a.agent_id).is_some_and(|m| m.handle == a.handle && m.parent == a.parent_handle && m.pty == a.pty_id && m.live == a.state.is_live())
     }
 
     fn new(agents: &[AgentView]) -> Self {
-        let handles: HashSet<_> = agents.iter().map(|a| a.handle.as_str()).collect();
-        let mut children = HashMap::<_, Vec<_>>::new();
-        let mut members = HashMap::new();
-        for a in agents {
-            let parent = a.parent_handle.as_deref().filter(|p| handles.contains(p));
-            children.entry(parent).or_default().push(a);
-            members.insert(a.agent_id.clone(), Member {
-                handle: a.handle.clone(), parent: a.parent_handle.clone(), pty: a.pty_id.clone(), live: a.state.is_live(),
-            });
-        }
         // Pushes can arrive in a different order from a fresh listing.
-        for siblings in children.values_mut() {
-            siblings.sort_unstable_by(|a, b| olo_kit_base::files::natural_cmp(&a.handle, &b.handle));
-        }
-        // Remove a branch as we visit it so a malformed tree cannot send us around a cycle.
-        let mut keys = Vec::new();
-        let mut stack = children.remove(&None).unwrap_or_default();
-        stack.reverse();
-        while let Some(a) = stack.pop() {
-            if let Some(tile) = terminal(a) {
-                keys.push(tile);
-            }
-            if let Some(branch) = children.remove(&Some(a.handle.as_str())) {
-                stack.extend(branch.into_iter().rev());
-            }
+        let tree = crate::sidebar_filter::TreeLinks::new(agents, |a| (&a.handle, a.parent_handle.as_ref()), |a, b| olo_kit_base::files::natural_cmp(&a.handle, &b.handle));
+        let keys = tree.ordered().filter_map(|(i, _)| terminal(&agents[i])).collect();
+        let mut members = HashMap::with_capacity(agents.len());
+        for a in agents {
+            members.insert(a.agent_id.clone(), Member { handle: a.handle.clone(), parent: a.parent_handle.clone(), pty: a.pty_id.clone(), live: a.state.is_live() });
         }
         Self { members, keys }
     }
 }
 
 impl Connections {
+    /// A local installation can finish while the daemon is reconnecting.
+    /// Its next accepted connection will ask for a fresh inventory.
+    pub(super) fn refresh_after_local_setup(&mut self, id: &str) {
+        if let Some(host) = self.hosts.get_mut(id)
+            && host.entry.is_local()
+            && matches!(host.state, State::Waiting(..) | State::Queued | State::Dialing | State::Failed(_))
+        {
+            host.retry_host_sync = true;
+        }
+    }
+
     #[cfg(test)]
     pub(super) fn watch_counts(&self, id: &str) -> (usize, usize) {
         let State::Live(live) = &self.hosts[id].state else { panic!("host disconnected") };
@@ -364,6 +361,7 @@ impl Live {
                 snap.pins.clone_from(pins);
                 snap.pin_bands.clone_from(bands);
                 snap.pins_failed = false;
+                snap.busy.pin_bands = false;
             }
             ServerPush::VaultUpdated(v) => snap.vault.clone_from(v),
             _ => {}
@@ -400,7 +398,7 @@ impl Live {
                 self.dirty_trees = true;
             }
             ServerPush::BoardUpdated { tree_id, entries } if ours(&tree_id) => snap.board = entries,
-            ServerPush::PinsUpdated { tree_id, pins, bands } if ours(&tree_id) => (snap.pins, snap.pin_bands, snap.pins_failed) = (pins, bands, false),
+            ServerPush::PinsUpdated { tree_id, pins, bands } if ours(&tree_id) => (snap.pins, snap.pin_bands, snap.pins_failed, snap.busy.pin_bands) = (pins, bands, false, false),
             ServerPush::VaultUpdated(vault) if ours(&vault.tree_id) => snap.vault = vault,
             ServerPush::PoolUpdated(pool) => snap.pool = pool,
             ServerPush::ProvidersUpdated(providers) => snap.providers = providers,
@@ -489,7 +487,15 @@ impl Live {
     }
 }
 
-fn dial(host: HostEntry, user: LocalUserConfig, sign_in: &transport::SignIn, active_tree: Option<String>, replaces: Option<u64>, helm_only: bool) -> Result<Box<ConnectedPayload>, String> {
+fn dial(
+    host: HostEntry,
+    user: LocalUserConfig,
+    sign_in: &transport::SignIn,
+    active_tree: Option<String>,
+    replaces: Option<u64>,
+    helm_only: bool,
+    notices: &Notices,
+) -> Result<Box<ConnectedPayload>, String> {
     let deadline = Instant::now() + transport::CONNECT_WAIT;
     let conn = Arc::new(ArmadaConn::connect_until(&host, &user, sign_in, deadline)?);
     // A local daemon counts an accepted socket as a request until its
@@ -500,16 +506,19 @@ fn dial(host: HostEntry, user: LocalUserConfig, sign_in: &transport::SignIn, act
     } else {
         None
     };
-    // Hello drains this person's queued notifications. A background dial
-    // only reads the protocol version and the authenticated user's profile.
-    let (status, profile) = if helm_only || sign_in.background.load(std::sync::atomic::Ordering::Acquire) {
-        let ResponseData::DaemonStatus(status) = conn.read_until(Request::DaemonStatus, sign_in, deadline)? else { return Err("expected daemon status".into()) };
-        if status.protocol_version != olo_armada_proto::PROTOCOL_VERSION {
-            return Err(format!("expected protocol {}, got {}", olo_armada_proto::PROTOCOL_VERSION, status.protocol_version));
-        }
-        (status, None)
+    // Only a foreground dial with no outstanding batch should drain
+    // notices. A retry can read the profile that Hello already created.
+    let (status, profile) = if helm_only || sign_in.background.load(std::sync::atomic::Ordering::Acquire) || !notices.lock().unwrap().is_empty() {
+        (conn.status_until(sign_in, deadline)?, None)
     } else {
-        let ResponseData::Hello { status, profile, .. } = conn.hello(sign_in, deadline)? else { return Err("unexpected Hello response from olo-armadad".into()) };
+        let ResponseData::Hello { status, profile, mut queued_notifications, .. } = conn.hello(sign_in, deadline)? else { return Err("unexpected Hello response from olo-armadad".into()) };
+        queued_notifications.truncate(200);
+        if !queued_notifications.is_empty() {
+            // Bound the batch even if a canceled dial finishes during a retry.
+            let mut pending = notices.lock().unwrap();
+            let room = 200usize.saturating_sub(pending.len());
+            pending.extend(queued_notifications.into_iter().take(room));
+        }
         (status, Some(profile))
     };
     conn.set_daemon_wire(status.wire);
@@ -692,6 +701,7 @@ impl ArmadaApp {
         for entry in &self.config.hosts {
             let slot = self.connections.hosts.entry(entry.id.clone()).or_insert_with(|| Host {
                 entry: entry.clone(),
+                notices: Arc::default(),
                 book: Default::default(),
                 user: self.config.user.clone(),
                 project: None,
@@ -733,10 +743,11 @@ impl ArmadaApp {
             slot.sign_in.background.store(helm_only || chosen != Some(id.as_str()), std::sync::atomic::Ordering::Release);
             let sign_in = slot.sign_in.clone();
             let user = slot.user.clone();
+            let notices = slot.notices.clone();
             let replaces = slot.replaces;
             let project = if self.connected_host_id.as_ref().or(self.restored_host.as_ref()) == Some(&id) { self.active_tree.clone() } else { slot.project.clone() };
             self.connections.dialing += 1;
-            cx.work(move || dial(host, user, &sign_in, project, replaces, helm_only), move |done| Msg::Connected(id, generation, done));
+            cx.work(move || dial(host, user, &sign_in, project, replaces, helm_only, &notices), move |done| Msg::Connected(id, generation, done));
         }
     }
 
@@ -812,6 +823,7 @@ impl ArmadaApp {
                     ready: None,
                     ports: None,
                     dirty_trees: false,
+                    incomplete_project: false,
                     dirty_jobs: false,
                     dirty_slots: false,
                     unread: false,
@@ -1069,9 +1081,16 @@ impl ArmadaApp {
             return;
         };
         let returned = first.is_none();
-        let heard =
+        let mut heard =
             first.unwrap_or_else(|| live.present.map(|conn| ServerPush::Present { conn }).into_iter().chain(live.ready.clone().map(ServerPush::Quick)).chain(live.ports.as_deref().cloned()).collect());
+        // Deliver the saved batch once, ahead of any live pushes. Both
+        // use the same visibility and grouping rules.
+        let queued = std::mem::take(&mut *slot.notices.lock().unwrap());
+        if !queued.is_empty() {
+            heard = queued.into_iter().map(ServerPush::Notification).chain(heard).collect();
+        }
         let dirty_trees = std::mem::take(&mut live.dirty_trees);
+        let incomplete_project = std::mem::take(&mut live.incomplete_project);
         let dirty_jobs = std::mem::take(&mut live.dirty_jobs);
         let dirty_slots = std::mem::take(&mut live.dirty_slots);
         let dirty_unread = std::mem::take(&mut live.unread);
@@ -1101,8 +1120,10 @@ impl ArmadaApp {
             self.probe_pool(crate::providers::Asked::WithListing, cx);
         }
         self.sync_screens_visibility(cx);
-        // (Left before its host could say its pins: asked again.)
-        if returned && self.pins_pane.unsure {
+        // A push can supply the pins while the agents are still missing.
+        if returned && incomplete_project {
+            self.message(Msg::ReadProjectAgain, cx);
+        } else if returned && self.pins_pane.unsure {
             self.refresh_project(cx);
         }
         if dirty_trees {
@@ -1139,6 +1160,7 @@ impl ArmadaApp {
                 // A lost foreground visit can outlast a new connection to the same host.
                 if self.conn.as_ref().is_some_and(|conn| Arc::ptr_eq(conn.calls(), live.payload.conn.calls())) {
                     host.project = self.active_tree.clone();
+                    live.incomplete_project = self.reading_project || self.project_unread.is_some();
                     // Carry deferred or in-flight jobs/slots refreshes onto the parked host so
                     // returning via `SelectHost` flushes them once Board > Jobs/Fleet is open.
                     let pending_reload = self.board_pane.fleet.has_pending_reload();
@@ -1198,6 +1220,7 @@ impl ArmadaApp {
         self.place_said = None;
         self.people = Default::default();
         self.pushed = Default::default();
+        self.refreshed_through = 0;
         self.reading_for = None;
         self.forget_accounts(cx);
         self.ports = Default::default();
@@ -1502,6 +1525,14 @@ impl ArmadaApp {
         }
     }
 
+    pub(super) fn host_waiting_for_network(&self, id: &str) -> bool {
+        self.network_known && !self.online && self.connections.hosts.get(id).is_some_and(|slot| !slot.entry.is_local() && matches!(slot.state, State::Queued))
+    }
+
+    pub(super) fn waiting_for_network(&self) -> bool {
+        self.connecting && self.config.active_host_id.as_deref().is_some_and(|id| self.host_waiting_for_network(id))
+    }
+
     /// What the network is as the window opens: the remote hosts that waited to know are
     /// dialed if there is a way out. Nothing changed, so no host is probed and no dial is
     /// marked as begun on another network.
@@ -1509,6 +1540,7 @@ impl ArmadaApp {
         self.network_known = true;
         self.online = online;
         self.pump(cx);
+        cx.invalidate();
     }
 
     pub(super) fn network_changed(&mut self, online: bool, cx: &mut Cx<Self>) {
@@ -1543,6 +1575,7 @@ impl ArmadaApp {
             }
             self.pump(cx);
         }
+        cx.invalidate();
     }
 }
 
@@ -1633,7 +1666,7 @@ mod tests {
         });
         let sign_in = transport::SignIn::default().next(&entry);
         let user = LocalUserConfig { handle: "dana".into(), ..Default::default() };
-        let payload = dial(entry, user, &sign_in, None, None, false).unwrap();
+        let payload = dial(entry, user, &sign_in, None, None, false, &Notices::default()).unwrap();
         assert!(payload.snapshot.screens_inventory_revision.is_some_and(|stamp| stamp > carried), "the new dial baseline predates carried helper rows");
         assert!(!payload.snapshot.screen_completeness.account_complete);
         assert!(payload.snapshot.screens_helper_revision.is_none(), "an incomplete dial claimed fresh account evidence");
@@ -1830,28 +1863,38 @@ mod fix2_tests {
         let entry: HostEntry = serde_json::from_value(serde_json::json!({"id":"A","label":"Studio","address":"local","socket_path":sock})).unwrap();
         let user = LocalUserConfig { handle: "dana".into(), ..Default::default() };
         let sign_in = transport::SignIn::default();
-        let payload = dial(entry, user, &sign_in, Some("site".into()), None, false).expect("dial succeeds");
+        let payload = dial(entry, user, &sign_in, Some("site".into()), None, false, &Notices::default()).expect("dial succeeds");
         assert!(status_calls.load(Ordering::SeqCst) >= 1, "dial must read post-subscribe DaemonStatus");
         assert!(!payload.status.system_elevation, "dial must use authoritative post-subscribe DaemonStatus");
     }
 
-    #[test]
-    fn hidden_window_keeps_foreground_preview_hidden_across_trees_and_present() {
-        let _lint = olo_kit::lint::Lint::new();
-        let dir = crate::test_dir::TestDir::new("hidden-preview-shown");
-        let sock = dir.join("host.sock");
-        let _asked = crate::projects::test_host::serve(&sock, move |req| {
+    fn preview_host(
+        sock: &std::path::Path,
+        first_listing: impl FnOnce() -> bool + Send + 'static,
+        queued: impl Fn() -> Vec<olo_armada_proto::QueuedNotification> + Send + Sync + 'static,
+    ) -> std::sync::mpsc::Receiver<Request> {
+        let first = std::sync::Mutex::new(Some(first_listing));
+        crate::projects::test_host::serve(sock, move |req| {
             let mut st = crate::projects::test_host::status(true);
             st.helm_preview = olo_armada_proto::helm_preview::VERSION;
             let trees = vec![crate::projects::test_host::project("site", "Site", 1)];
             let ag: AgentView = serde_json::from_value(serde_json::json!({
                 "agent_id": "id-a", "handle": "lead", "tree_id": "site", "cli": CliKind::Claude,
                 "cwd": "/tmp/site", "state": AgentState::Working, "has_pty": true, "pty_id": "p1", "updated_at": 100
-            })).unwrap();
+            }))
+            .unwrap();
             Ok(match req {
-                Request::Hello { .. } => ResponseData::Hello { status: st, profile: Default::default(), trees, presence: Vec::new(), queued_notifications: Vec::new() },
+                Request::Hello { .. } => ResponseData::Hello { status: st, profile: Default::default(), trees, presence: Vec::new(), queued_notifications: queued() },
+                Request::ProfileGet { .. } => ResponseData::Profile(Default::default()),
+                Request::ActivityList { .. } => ResponseData::Activity(Default::default()),
                 Request::DaemonStatus => ResponseData::DaemonStatus(st),
-                Request::TreeList => ResponseData::Trees(trees),
+                Request::TreeList => {
+                    let admit = first.lock().unwrap().take();
+                    if admit.is_some_and(|admit| !admit()) {
+                        return Err(("busy".into(), "Try again".into()));
+                    }
+                    ResponseData::Trees(trees)
+                }
                 Request::AgentList { .. } => ResponseData::Agents(vec![ag]),
                 Request::BoardGet { .. } => ResponseData::Board(Vec::new()),
                 Request::JobList { .. } => ResponseData::Jobs(Vec::new()),
@@ -1866,7 +1909,166 @@ mod fix2_tests {
                 Request::PresenceList => ResponseData::Presence(Vec::new()),
                 _ => ResponseData::Ok,
             })
+        })
+    }
+
+    #[test]
+    fn set_up_leaves_queued_notices_for_the_next_connection() {
+        let dir = crate::test_dir::TestDir::new("setup-notices");
+        let sock = dir.join("host.sock");
+        let notice = olo_armada_proto::QueuedNotification { id: 7, ts: 0, tree_id: "site".into(), handle: Some("lead".into()), title: "Site".into(), body: "ready".into(), urgent: false };
+        let waiting = std::sync::Mutex::new(Some(notice));
+        let _asked = preview_host(
+            &sock,
+            || true,
+            move || {
+                let Some(notice) = waiting.lock().unwrap().take() else { return Vec::new() };
+                // One more than the daemon's limit. Keep the oldest 200.
+                (7..=207).map(|id| olo_armada_proto::QueuedNotification { id, ..notice.clone() }).collect()
+            },
+        );
+        let host: HostEntry = serde_json::from_value(serde_json::json!({"id":"A","label":"Studio","address":"local","socket_path":sock})).unwrap();
+        let user = LocalUserConfig { handle: "dana".into(), ..Default::default() };
+
+        drop(ArmadaConn::verify_setup(&host, &user).expect("Set Up verifies the host"));
+        let connect = || {
+            let notices = Notices::default();
+            let _connected = dial(host.clone(), user.clone(), &transport::SignIn::default(), Some("site".into()), None, false, &notices).unwrap();
+            notices.into_inner().unwrap()
+        };
+        let first = connect();
+        assert!(matches!(first.first(), Some(n) if n.id == 7 && n.body == "ready"), "Set Up took the notice");
+        assert_eq!(first.iter().map(|n| n.id).collect::<Vec<_>>(), (7..=206).collect::<Vec<_>>());
+        assert!(connect().is_empty(), "the app got the notice twice");
+    }
+
+    #[test]
+    fn a_queued_notice_follows_its_host_once_and_uses_the_agent_now_in_front() {
+        notice_after_switch(false, Listing::Ready);
+    }
+
+    #[test]
+    fn a_queued_notice_never_follows_a_change_of_user() {
+        notice_after_switch(true, Listing::Ready);
+    }
+
+    #[test]
+    fn a_queued_notice_survives_a_failed_listing_for_the_same_user() {
+        notice_after_switch(false, Listing::Refused);
+    }
+
+    #[test]
+    fn a_queued_notice_from_a_failed_listing_never_follows_a_change_of_user() {
+        notice_after_switch(true, Listing::Refused);
+    }
+
+    #[test]
+    fn a_queued_notice_survives_reconnecting_while_the_first_listing_is_pending() {
+        notice_after_switch(false, Listing::Reconnect);
+    }
+
+    #[derive(Clone, Copy)]
+    enum Listing {
+        Ready,
+        Refused,
+        Reconnect,
+    }
+
+    fn notice_after_switch(change_user: bool, listing: Listing) {
+        use crate::projects::test_host::{WAIT, ask};
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("queued-host-notice");
+        let (a, b) = (dir.join("a.sock"), dir.join("b.sock"));
+        let (asked, entered) = std::sync::mpsc::channel();
+        let (release, wait) = std::sync::mpsc::channel();
+        let gate = std::sync::Mutex::new(Some(wait));
+        let (listing_started, pending) = std::sync::mpsc::channel();
+        let (finish, held) = std::sync::mpsc::channel();
+        let first_listing = move || {
+            if matches!(listing, Listing::Reconnect) {
+                listing_started.send(()).unwrap();
+                held.recv_timeout(WAIT).expect("release the first listing");
+            }
+            !matches!(listing, Listing::Refused)
+        };
+        let first = preview_host(&a, first_listing, move || {
+            let Some(wait) = gate.lock().unwrap().take() else { return Vec::new() };
+            asked.send(()).unwrap();
+            wait.recv_timeout(WAIT).expect("release the first host");
+            let notice =
+                |tree: &str, id| olo_armada_proto::QueuedNotification { id, ts: 0, tree_id: tree.into(), handle: Some("lead".into()), title: tree.into(), body: "ready".into(), urgent: false };
+            vec![notice("site", 1), notice("garden", 2)]
         });
+        let _second = preview_host(&b, || true, Vec::new);
+        let host = |id: &str, sock: &std::path::Path| serde_json::from_value(serde_json::json!({"id":id,"label":id,"address":"local","socket_path":sock})).unwrap();
+        let config =
+            ClientConfig { active_host_id: Some("A".into()), hosts: vec![host("A", &a), host("B", &b)], user: LocalUserConfig { handle: "dana".into(), ..Default::default() }, ..Default::default() };
+        let window = open_window(WindowOptions::new("Queued notices", 1060., 680.), move |cx| ArmadaApp::with_config(None, config, cx));
+        entered.recv_timeout(WAIT).expect("the first host received Hello");
+        ask(&window, |app, cx| app.connect_host("B", cx));
+        release.send(()).unwrap();
+        if matches!(listing, Listing::Reconnect) {
+            pending.recv_timeout(WAIT).expect("the host received the listing request after Hello");
+            ask(&window, |app, cx| {
+                app.disconnect_host("A", cx);
+                app.retry_for_visit("A", cx);
+            });
+            finish.send(()).unwrap();
+        }
+        let both_hosts = || {
+            let until = Instant::now() + WAIT;
+            while !ask(&window, |app, _| app.connected_host_id.as_deref() == Some("B") && app.connections.route("A").is_some()) {
+                assert!(Instant::now() < until, "waiting for both private hosts");
+            }
+        };
+        both_hosts();
+        if !matches!(listing, Listing::Ready) {
+            // A canceled listing may finish after the replacement dial.
+            let until = Instant::now() + WAIT;
+            let mut lists = 0;
+            while lists < 2 {
+                if matches!(first.recv_timeout(until.saturating_duration_since(Instant::now())).expect("the app retried the listing"), Request::TreeList) {
+                    lists += 1;
+                }
+            }
+        }
+        if change_user {
+            ask(&window, |app, cx| {
+                let user = LocalUserConfig { handle: "sam".into(), ..Default::default() };
+                app.message(Msg::HostsUpdated(app.config.hosts.clone(), Some("B".into()), user, crate::host_dialog::Change::Save), cx);
+            });
+            both_hosts();
+        }
+        let (before, shown, tree, agent, again, live) = ask(&window, |app, cx| {
+            let notice = |app: &ArmadaApp| app.toast.as_ref().map(|(text, _)| text.clone()).filter(|line| line.starts_with("site: ") || line.starts_with("garden: "));
+            let before = notice(app);
+            app.connect_host("A", cx);
+            let shown = notice(app);
+            let tree = app.active_tree.clone();
+            let agent = app.agent_in_front().map(str::to_owned);
+            app.connect_host("B", cx);
+            app.connect_host("A", cx);
+            let again = notice(app);
+            let fresh = olo_armada_proto::QueuedNotification { id: 3, ts: 0, tree_id: "garden".into(), handle: Some("lead".into()), title: "garden".into(), body: "done".into(), urgent: false };
+            let generation = app.connections.generation("A").unwrap();
+            app.message(Msg::HostPush("A".into(), generation, Box::new(ServerPush::Notification(fresh))), cx);
+            (before, shown, tree, agent, again, notice(app))
+        });
+        window.close();
+        assert_eq!(tree.as_deref(), Some("site"));
+        assert_eq!(agent.as_deref(), Some("lead"));
+        assert_eq!(before, None, "A's notices appeared on B");
+        assert_eq!(shown.as_deref(), (!change_user).then_some("garden: ready"), "the notice belongs to the first user and the other project's lead");
+        assert_eq!(again, None, "returning to A repeated a notice");
+        assert_eq!(live.as_deref(), Some("garden: done"), "the next live notice was missed");
+    }
+
+    #[test]
+    fn hidden_window_keeps_foreground_preview_hidden_across_trees_and_present() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("hidden-preview-shown");
+        let sock = dir.join("host.sock");
+        let _asked = preview_host(&sock, || true, Vec::new);
         let entry: HostEntry = serde_json::from_value(serde_json::json!({"id":"A","label":"Studio","address":"local","socket_path":sock})).unwrap();
         let config = ClientConfig { active_host_id: Some("A".into()), hosts: vec![entry], user: LocalUserConfig { handle: "dana".into(), ..Default::default() }, ..Default::default() };
         let window = open_window(WindowOptions::new("Hidden Preview", 1060., 680.), move |cx| ArmadaApp::with_config(None, config, cx));

@@ -190,7 +190,7 @@ impl AccountTemp {
         let Some(name) = run_name(agent_id) else { return Vec::new() };
         let Ok(root) = open_quietly(&self.root) else { return Vec::new() };
         let Ok(runs) = runs_folder(&root, false) else { return Vec::new() };
-        remove_in(&runs, &name, &self.root.join(RUNS_FOLDER))
+        remove_in(&runs, &name, &self.root.join(RUNS_FOLDER), true)
     }
 
     /// Agent `agent_id`'s own folder and what it holds ([`usage_in`]), where it is there:
@@ -725,16 +725,16 @@ pub(crate) fn remove_file_from(parent: &Path, name: &str) -> Option<String> {
 /// what is left, in words. `parent` is opened as it is, no link followed at its end.
 pub(crate) fn remove_from(parent: &Path, name: &str) -> Vec<String> {
     match open_quietly(parent) {
-        Ok(folder) => remove_in(&folder, name, parent),
+        Ok(folder) => remove_in(&folder, name, parent, false),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
         Err(e) => vec![format!("{} wasn\u{2019}t removed: {}", parent.join(name).display(), said(&e))],
     }
 }
 
 /// `name` in `folder` (whose path is `at`) gone, as [`remove_from`] says.
-fn remove_in(folder: &HeldDir, name: &str, at: &Path) -> Vec<String> {
+fn remove_in(folder: &HeldDir, name: &str, at: &Path, temporary: bool) -> Vec<String> {
     let mut left = Vec::new();
-    if let Err(e) = remove_tree(folder, name, dev_of(folder), at, 0, &mut left) {
+    if let Err(e) = remove_tree(folder, name, dev_of(folder), at, 0, temporary, &mut left) {
         tracing::warn!("{} wasn't removed: {e}", at.join(name).display());
         return vec![format!("{} wasn\u{2019}t removed: {e}", at.join(name).display())];
     }
@@ -748,7 +748,7 @@ fn remove_in(folder: &HeldDir, name: &str, at: &Path) -> Vec<String> {
 /// one bound in: [`mounted`], [`open_within`]) is left as it is, never walked into or
 /// unmounted, and its path put in `left`; the folders above it stay, as it keeps them from
 /// being empty.
-fn remove_tree(folder: &HeldDir, name: &str, dev: u64, at: &Path, depth: usize, left: &mut Vec<PathBuf>) -> std::io::Result<()> {
+fn remove_tree(folder: &HeldDir, name: &str, dev: u64, at: &Path, depth: usize, temporary: bool, left: &mut Vec<PathBuf>) -> std::io::Result<()> {
     use std::os::fd::AsRawFd as _;
     let c = HeldDir::name(name)?;
     let Some(st) = stat_at(folder, name) else { return Ok(()) };
@@ -770,14 +770,30 @@ fn remove_tree(folder: &HeldDir, name: &str, dev: u64, at: &Path, depth: usize, 
             }
             other => other?,
         };
-        if dev_of(&inner) != dev {
+        let Some(opened) = stat_of(&inner).filter(|st| st.st_dev == dev) else {
             left.push(at.join(name));
             return Ok(());
+        };
+        // An agent can leave read-only test folders. Give the owner
+        // write access on this open folder only while removing its contents.
+        let set_mode = |mode: libc::mode_t| {
+            // SAFETY: inner is the directory opened above without following a link.
+            if unsafe { libc::fchmod(inner.0.as_raw_fd(), mode) } != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        };
+        // SAFETY: geteuid has no preconditions.
+        let restore = temporary && opened.st_mode & 0o200 == 0 && opened.st_uid == unsafe { libc::geteuid() };
+        if restore {
+            set_mode(opened.st_mode | 0o200)?;
         }
         let before = left.len();
-        for inside in inner.names() {
-            remove_tree(&inner, &inside, dev, &at.join(name), depth + 1, left)?;
+        let result = inner.names().into_iter().try_for_each(|inside| remove_tree(&inner, &inside, dev, &at.join(name), depth + 1, temporary, left));
+        if restore {
+            set_mode(opened.st_mode)?;
         }
+        result?;
         if left.len() > before {
             return Ok(());
         }
@@ -931,7 +947,7 @@ mod tests {
         }
         let dir = PathBuf::from("/dev/shm").join(format!("olo-armada-temp-{what}-{}", olo_armada_proto::new_id()));
         std::fs::create_dir(&dir).ok()?;
-        Some(crate::engine::tests::TestDir(dir))
+        Some(crate::engine::tests::TestDir::at(dir))
     }
 
     /// An emptied folder goes by when something was last put in it or taken out, never by
@@ -1026,7 +1042,7 @@ mod tests {
             let runs = HeldDir::open(&temp.root().join(RUNS_FOLDER)).unwrap();
             let name = own.file_name().unwrap().to_str().unwrap().to_owned();
             let mut left = Vec::new();
-            remove_tree(&runs, &name, dev_of(&runs).wrapping_add(1), &temp.root().join(RUNS_FOLDER), 0, &mut left).unwrap();
+            remove_tree(&runs, &name, dev_of(&runs).wrapping_add(1), &temp.root().join(RUNS_FOLDER), 0, true, &mut left).unwrap();
             assert_eq!(left, std::slice::from_ref(&own));
             assert!(own.join("theirs").exists(), "nothing on another device is walked into");
             let _ = std::fs::remove_dir_all(&home);

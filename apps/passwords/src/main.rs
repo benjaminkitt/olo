@@ -25,6 +25,7 @@ mod edit;
 mod generator;
 mod launch;
 mod lock;
+mod logout;
 mod merge;
 mod merge_dialog;
 #[cfg(test)]
@@ -319,6 +320,18 @@ struct Allowing {
     _waits: allow::Waits,
     command: String,
     ssh: bool,
+}
+
+fn legacy_key_note(title: &str, algorithm: &str) -> Note {
+    let signed_in = olo_kit::tr!("Signed in with a legacy {} key. Your connection was not blocked.", algorithm);
+    let advice = olo_kit::words::tr("Open Olo Doctor’s Post-Quantum Transition Wizard to generate an Ed25519 replacement.");
+    let mut note = Note::new(olo_kit::tr!("Weak SSH key used: {}", title))
+        .body(format!("{signed_in} {advice}"))
+        .badge(olo_kit::words::tr("Legacy Crypto"))
+        .apart(format!("weak-ssh-key:{title}"))
+        .action("pqc-wizard", olo_kit::words::tr("Transition Wizard"));
+    note.silent = true;
+    note
 }
 
 /// Said in a notification that makes no sound.
@@ -723,6 +736,7 @@ pub struct Passwords {
     revealed: HashSet<(String, String)>,
     pub editor: Option<Editor>,
     discarding: Option<Discarding>,
+    logout: logout::Logout,
     /// Where the person goes once the editor's Save is answered, and when
     /// they are asked if it still isn't.
     going: Option<(Then, Instant)>,
@@ -754,13 +768,13 @@ pub struct Passwords {
     pub unlocked: bool,
     /// Other apps' requests waiting for an unlock or the item list.
     pub waiting: Vec<Incoming>,
-    /// `op`'s, waiting for the person to allow their sessions.
+    /// SSH and `op` requests waiting for approval of a host or terminal session.
     cli_waiting: Vec<(cli::Session, Incoming)>,
     /// `op`'s changes waiting for the person (one asked about at a time
     /// for each session: `writing_shown`).
     cli_writing: Vec<(cli::Session, Incoming)>,
     writing_shown: HashMap<cli::Session, Question>,
-    /// The terminal sessions allowed to use `op`.
+    /// Approved terminal sessions and SSH hosts.
     grants: cli::Grants,
     /// The programs allowed an item for good (Approve Always), as the
     /// vault keeps them (File ▸ Apps Allowed… shows and takes them back).
@@ -874,6 +888,7 @@ impl Passwords {
     /// it shows again), and what's next due is looked at on the app's
     /// looper.
     pub fn changed(&self) {
+        self.check_logout_agreement();
         if let Some(w) = &self.main {
             w.messenger().send(MainMsg::Refresh);
         }
@@ -1230,8 +1245,9 @@ impl Passwords {
         }
         self.close_editor();
         self.source = source;
-        self.keep_selection_listed();
+        // Choosing the first item in a new vault updates its own visit.
         self.places.visit(self.place());
+        self.keep_selection_listed();
         self.changed();
     }
 
@@ -1394,7 +1410,10 @@ impl Passwords {
         }
         self.sync_asked = Some(Instant::now());
         self.sync_due = None;
-        self.store.send(Job::Sync { accounts });
+        // Account removal must see the request even before the
+        // store worker reports that it has started.
+        self.sync = Some(SyncState::Running);
+        self.store.sync(accounts);
     }
 
     /// Sync now because the person asked: its changes open for review.
@@ -1580,8 +1599,12 @@ impl Passwords {
     }
 
     fn link_accounts(&mut self, removed: Vec<Linked>, keep: Vec<Linked>) {
+        if !removed.is_empty() && self.sync == Some(SyncState::Running) {
+            self.show_error(olo_kit::words::tr("Wait for the sync to finish, then remove the account.").into());
+            return;
+        }
         for l in &removed {
-            self.store.send(Job::RemoveAccount { account: l.id.clone() });
+            self.store.remove_account(l.id.clone());
         }
         let first = self.settings.accounts.is_empty() && !self.settings.local_only;
         self.settings.accounts = keep;
@@ -1619,8 +1642,8 @@ impl Passwords {
     }
 
     /// Says `text` in the status line for a few seconds.
-    fn flash(&mut self, text: impl Into<String>) {
-        self.status.say(text.into(), STATUS_FOR);
+    fn flash(&mut self, text: impl Into<SharedString>) {
+        self.status.say(text, STATUS_FOR);
     }
 
     fn save_settings(&self) {
@@ -1676,13 +1699,14 @@ impl Passwords {
                 return;
             }
         }
-        if matches!(incoming.request, Request::SshKeys | Request::SshSign { .. } | Request::SshKeysFor { .. } | Request::SshSignFor { .. }) && !self.security.ssh_agent {
+        let host_ssh = matches!(incoming.request, Request::SshKeysFor { .. } | Request::SshSignFor { .. });
+        if (host_ssh || matches!(incoming.request, Request::SshKeys | Request::SshSign { .. })) && !self.security.ssh_agent {
             let message = "Passwords isn’t the SSH agent (Preferences ▸ Security).".into();
             return incoming.reply(Response::Error { message });
         }
         // A host's request is Rex's or Armada's to carry and nobody
         // else's ([`host_carrier`]).
-        if matches!(incoming.request, Request::SshKeysFor { .. } | Request::SshSignFor { .. }) && host_carrier(incoming.exe.as_deref()).is_none() {
+        if host_ssh && host_carrier(incoming.exe.as_deref()).is_none() {
             return incoming.reply(Response::Error { message: "only Olo Rex Client and Olo Agent Armada ask for a host".into() });
         }
         if !self.set_up() {
@@ -1719,7 +1743,7 @@ impl Passwords {
             self.waiting.push(incoming);
             return;
         }
-        let checked = matches!(incoming.request, Request::SshSign { .. } | Request::SshSignFor { .. } | Request::Cli { .. } | Request::Reference { .. } | Request::BackgroundReference { .. });
+        let checked = host_ssh || matches!(incoming.request, Request::SshSign { .. } | Request::Cli { .. } | Request::Reference { .. } | Request::BackgroundReference { .. });
         let incoming = if checked && decision.is_none() && !on_screen() {
             let Some(caller) = self.ask_server(incoming) else { return };
             caller
@@ -1771,16 +1795,13 @@ impl Passwords {
                 }
                 return;
             }
-            Request::Shares | Request::SetShares { .. } | Request::SshKeys | Request::SshKeysFor { .. } => {
+            Request::Shares | Request::SetShares { .. } | Request::SshKeys => {
                 return self.store.send(Job::Keychain { incoming: Box::new(incoming), candidates: Vec::new(), vault: String::new() });
             }
-            // A signature for a program on a host, carried here by Rex:
-            // once the person has allowed that host, as a terminal
-            // session of this computer is allowed (asked by the host's
-            // name and address; for 10 minutes after its last request,
-            // 12 hours at most, until Passwords locks; without asking
-            // while the tray says so).
-            Request::SshSignFor { origin, .. } => {
+            // SSH usually asks for the list before it requests a signature.
+            // Both requests need the same host's permission because the
+            // list includes public keys and item titles.
+            Request::SshKeysFor { origin } | Request::SshSignFor { origin, .. } => {
                 let session = cli::Session::of_host(&origin.address);
                 if automatic {
                     let Some(app) = host_carrier(incoming.exe.as_deref()) else { return incoming.reply(Response::Declined) };
@@ -2326,13 +2347,13 @@ impl Passwords {
         self.asking.remove(&session);
         self.cli_waiting.retain(|(s, i)| *s != session || !i.gone());
         let Some(pid) = self.cli_waiting.iter().find(|(s, _)| *s == session).map(|(_, i)| i.pid) else { return };
-        let ssh = self.cli_waiting.iter().any(|(s, i)| *s == session && matches!(i.request, Request::SshSign { .. } | Request::SshSignFor { .. }));
         // (A host's terminals, through Rex or Armada: asked by the
         // host's name and address, not by the carrier's command line.)
         let host = self.cli_waiting.iter().find_map(|(s, i)| match &i.request {
-            Request::SshSignFor { origin, .. } if *s == session => Some((origin.clone(), host_carrier(i.exe.as_deref()).unwrap_or("Olo Rex Client"))),
+            Request::SshKeysFor { origin } | Request::SshSignFor { origin, .. } if *s == session => Some((origin.clone(), host_carrier(i.exe.as_deref()).unwrap_or("Olo Rex Client"))),
             _ => None,
         });
+        let ssh = host.is_some() || self.cli_waiting.iter().any(|(s, i)| *s == session && matches!(i.request, Request::SshSign { .. }));
         let own = if session == cli::Session::of_olo() { olos_own(pid) } else { None };
         let asker = match (&host, own) {
             (Some((origin, _)), _) => cli::Asker { command: host_named(origin), parent: None, cwd: None },
@@ -2400,6 +2421,7 @@ impl Passwords {
     /// Retire the questions before closing their windows. A callback
     /// may already be queued on another looper.
     fn close_questions(&mut self) {
+        self.logout.questions_closed();
         self.questions.retire();
         self.discarding = None;
         self.lock.cancel();
@@ -2486,8 +2508,7 @@ impl Passwords {
         let seconds = u64::from(self.security.clear_seconds);
         let clear_after = Duration::from_secs(seconds);
         self.secret_until = self.secret_until.max(Some(Instant::now() + clear_after));
-        let said = olo_kit::tr!("Copied {}. It leaves the clipboard in {} seconds.", what, seconds);
-        let what = what.strip_prefix("the ").unwrap_or(what);
+        let said = olo_kit::tr!("Copied the {}. It leaves the clipboard in {} seconds.", what, seconds);
         olo_kit::copy::secret(text, clear_after, self.tells_copied(what, said, Some(clear_after)));
     }
 
@@ -2526,10 +2547,10 @@ impl Passwords {
     /// for a website.
     pub fn dragged_field(&self, item: &str, field: &str) -> Option<(String, String)> {
         match field.strip_prefix("url:") {
-            Some(url) => Some((url.to_owned(), "website".to_owned())),
+            Some(url) => Some((url.to_owned(), olo_kit::words::tr("website").to_owned())),
             None => {
                 let f = self.details.get(item).and_then(|i| i.field(field).cloned().or_else(|| agent::derived_field(i, field)))?;
-                let label = if f.title.is_empty() { edit::kind_label(f.field_type).to_lowercase() } else { f.title.clone() };
+                let label = edit::copy_label(&f);
                 let value = match f.field_type {
                     ItemFieldType::Totp => otp_code(&f.value).or_else(|| f.otp().and_then(|o| o.code.clone()))?,
                     _ => f.value.clone(),
@@ -2541,19 +2562,20 @@ impl Passwords {
 
     pub fn copy_field(&mut self, item: &str, field: &str) {
         if let Some(url) = field.strip_prefix("url:") {
-            return self.copy_plain("website", olo_kit::words::tr("Copied the website.").to_string(), url.to_owned());
+            let website = olo_kit::words::tr("website");
+            return self.copy_plain(website, olo_kit::tr!("Copied the {}.", website), url.to_owned());
         }
         // (Or one worked out from its SSH key: its public key, fingerprint
         // or type.)
         let Some(f) = self.details.get(item).and_then(|i| i.field(field).cloned().or_else(|| agent::derived_field(i, field))) else { return };
-        let label = if f.title.is_empty() { edit::kind_label(f.field_type).to_lowercase() } else { f.title.clone() };
+        let label = edit::copy_label(&f);
         match f.field_type {
             ItemFieldType::Totp => {
                 if let Some(code) = otp_code(&f.value).or_else(|| f.otp().and_then(|o| o.code.clone())) {
-                    self.copy_secret("the one-time password", &code);
+                    self.copy_secret(olo_kit::words::tr("one-time password"), &code);
                 }
             }
-            t if edit::concealed(t) || t == ItemFieldType::CreditCardNumber => self.copy_secret(&format!("the {label}"), &f.value),
+            t if edit::concealed(t) || t == ItemFieldType::CreditCardNumber => self.copy_secret(&label, &f.value),
             _ => self.copy_plain(&label, olo_kit::tr!("Copied the {}.", label), f.value.clone()),
         }
     }
@@ -2581,16 +2603,12 @@ impl Passwords {
         let Some(i) = self.details.get(item).cloned() else { return };
         let vault = self.vaults.iter().find(|v| v.id == i.vault_id).map_or_else(|| i.vault_id.clone(), |v| v.title.clone());
         let found = match field {
-            Some("notesPlain") => Some((cli::notes_reference(&vault, &i), "notes".to_owned())),
-            Some(f) => i
-                .field(f)
-                .cloned()
-                .or_else(|| agent::derived_field(&i, f))
-                .map(|f| (cli::reference(&vault, &i, &f), if f.title.is_empty() { edit::kind_label(f.field_type).to_lowercase() } else { f.title.clone() })),
-            None => cli::main_field(&i).map(|f| (cli::reference(&vault, &i, f), if f.title.is_empty() { edit::kind_label(f.field_type).to_lowercase() } else { f.title.clone() })),
+            Some("notesPlain") => Some((cli::notes_reference(&vault, &i), olo_kit::words::tr("notes").to_owned())),
+            Some(f) => i.field(f).cloned().or_else(|| agent::derived_field(&i, f)).map(|f| (cli::reference(&vault, &i, &f), edit::copy_label(&f))),
+            None => cli::main_field(&i).map(|f| (cli::reference(&vault, &i, f), edit::copy_label(f))),
         };
         match found {
-            Some((reference, what)) => self.copy_plain("reference", olo_kit::tr!("Copied the reference to “{}”’s {}.", i.title, what), reference),
+            Some((reference, what)) => self.copy_plain(olo_kit::words::tr("reference"), olo_kit::tr!("Copied the reference to “{}”’s {}.", i.title, what), reference),
             None => {
                 self.flash(olo_kit::tr!("“{}” has nothing to refer to.", i.title));
                 self.changed();
@@ -2615,7 +2633,14 @@ impl Passwords {
         };
         match field {
             Some(f) => self.copy_field(&item.id, &f.id.clone()),
-            None => self.flash(olo_kit::tr!("“{}” has no {}.", item.title, if kind == "otp" { "one-time password" } else { kind })),
+            None => {
+                let what = match kind {
+                    "username" => olo_kit::words::tr("username"),
+                    "password" => olo_kit::words::tr("password"),
+                    _ => olo_kit::words::tr("one-time password"),
+                };
+                self.flash(olo_kit::tr!("“{}” has no {}.", item.title, what));
+            }
         }
         self.changed();
     }
@@ -2623,7 +2648,7 @@ impl Passwords {
     pub fn open_website(&mut self) {
         let Some(url) = self.selected.as_ref().and_then(|s| self.overview(s)).and_then(|o| o.websites.first()).map(|w| w.url.clone()) else { return };
         open_url(&url);
-        self.flash(format!("Opening {}", host(&url).unwrap_or(url)));
+        self.flash(olo_kit::tr!("Opening {}", host(&url).unwrap_or(url)));
         self.changed();
     }
 
@@ -2750,7 +2775,7 @@ impl Passwords {
 
     /// Says what was done, unless the status line has just said that it took
     /// the item a draft was open on.
-    fn done(&mut self, text: impl Into<String>) {
+    fn done(&mut self, text: impl Into<SharedString>) {
         let took = self.editor.as_ref().and_then(|e| e.gone.as_ref()).is_some_and(|g| self.status.says(&deleted_elsewhere(&g.title)));
         if !took {
             self.flash(text);
@@ -2974,7 +2999,7 @@ impl Passwords {
         let Some(saving) = &editor.saving else { return };
         let name = match &saving.base {
             Some(base) => olo_kit::tr!("Changes to “{}”", base.title),
-            None => format!("New “{}”", saving.item.title),
+            None => olo_kit::tr!("New “{}”", saving.item.title),
         };
         let tag = store::Tag { purpose: olo_kit::undo::Purpose::Do, name, before: None };
         let Some(job) = editor.save_job(Some(tag)) else { return };
@@ -3221,7 +3246,7 @@ impl Passwords {
                     if e.title.trim().is_empty() && !name.is_empty() {
                         e.change(|e| e.title = name);
                     }
-                    self.flash(olo_kit::words::tr("Imported the key."));
+                    self.flash("Imported the key.");
                     Ok(key)
                 }
                 Err(sshkey::Refused::Passphrase { wrong }) => {
@@ -3378,6 +3403,9 @@ impl Passwords {
     /// The review's Apply or Cancel.
     pub fn answer_review(&mut self, apply: bool) {
         let Some(plan) = self.review.as_ref().map(|r| r.plan) else { return };
+        if apply {
+            self.sync = Some(SyncState::Running);
+        }
         self.store.send(if apply { Job::Approve { plan } } else { Job::Decline });
         self.end_review();
     }
@@ -3403,9 +3431,9 @@ impl Passwords {
             return;
         }
         let name = if targets.len() == 1 { olo_kit::tr!("Archive “{}”", targets[0].title) } else { olo_kit::words::count(targets.len() as u64, "Archive 1 Item", "Archive {n} Items") };
-        let ids = targets.into_iter().map(|o| o.id).collect();
+        let targets = targets.iter().map(undo::Target::from).collect();
         let tag = Some(store::Tag { purpose: olo_kit::undo::Purpose::Do, name, before: None });
-        self.store.send(Job::ArchiveItems { ids, tag });
+        self.store.send(Job::ArchiveItems { targets, tag });
     }
 
     pub fn unarchive_selected(&mut self) {
@@ -3417,9 +3445,9 @@ impl Passwords {
             return;
         }
         let name = if targets.len() == 1 { olo_kit::tr!("Unarchive “{}”", targets[0].title) } else { olo_kit::words::count(targets.len() as u64, "Unarchive 1 Item", "Unarchive {n} Items") };
-        let ids = targets.into_iter().map(|o| o.id).collect();
+        let targets = targets.iter().map(undo::Target::from).collect();
         let tag = Some(store::Tag { purpose: olo_kit::undo::Purpose::Do, name, before: None });
-        self.store.send(Job::UnarchiveItems { ids, tag });
+        self.store.send(Job::UnarchiveItems { targets, tag });
     }
 
     pub fn move_selected_to(&mut self, vault_id: &str) {
@@ -3433,10 +3461,15 @@ impl Passwords {
             self.flash(olo_kit::tr!("Already in {}.", to_title));
             return;
         }
-        let name = if targets.len() == 1 { olo_kit::tr!("Move “{}” to {}", targets[0].title, to_title) } else { olo_kit::tr!("Move {} Items to {}", targets.len(), to_title) };
-        let ids = targets.into_iter().map(|o| o.id).collect();
+        let name = if targets.len() == 1 {
+            olo_kit::tr!("Move “{}” to {}", targets[0].title, to_title)
+        } else {
+            let label = olo_kit::words::count(targets.len() as u64, "Move 1 Item to {}", "Move {n} Items to {}");
+            olo_kit::words::fill(&label, &[&to_title])
+        };
+        let targets = targets.iter().map(undo::Target::from).collect();
         let tag = Some(store::Tag { purpose: olo_kit::undo::Purpose::Do, name, before: None });
-        self.store.send(Job::MoveItems { ids, to_vault: dest.id, to_title, unarchive: true, tag });
+        self.store.send(Job::MoveItems { targets, to_vault: dest.id, to_title, unarchive: true, tag });
     }
 
     pub fn open_merge(&mut self) {
@@ -3450,7 +3483,7 @@ impl Passwords {
         // Pick the most recently updated active item as the default primary (or most recent overall).
         let primary_idx = targets.iter().enumerate().max_by_key(|(_, o)| (o.state == ItemState::Active, o.updated_at)).map(|(i, _)| i).unwrap_or(0);
         let primary = &targets[primary_idx];
-        let vault_idx = self.vaults.iter().position(|v| v.id == primary.vault_id).unwrap_or(0);
+        let vault = primary.vault_id.clone();
         let initial_title = primary.title.clone();
         // Fetch full details for any selected items not already cached.
         let missing: Vec<(String, String)> = targets.iter().filter(|o| !self.details.contains_key(&o.id)).map(|o| (o.vault_id.clone(), o.id.clone())).collect();
@@ -3460,8 +3493,8 @@ impl Passwords {
         if let Some(w) = self.merge_window.take() {
             w.close();
         }
-        let ids: Vec<String> = targets.into_iter().map(|o| o.id).collect();
-        self.merge_window = Some(merge_dialog::MergeDialog::open(ids, primary_idx, initial_title, vault_idx));
+        let targets = targets.iter().map(undo::Target::from).collect();
+        self.merge_window = Some(merge_dialog::MergeDialog::open(targets, primary_idx, initial_title, vault));
     }
 
     pub fn merge_closed(&mut self) {
@@ -3485,10 +3518,10 @@ impl Passwords {
             } else {
                 olo_kit::tr!("Delete “{}” for good? Its attached files can’t come back.", o.title)
             };
-            let tag = back.then(|| store::Tag { purpose: olo_kit::undo::Purpose::Do, name: format!("Delete “{}”", o.title), before: None });
+            let tag = back.then(|| store::Tag { purpose: olo_kit::undo::Purpose::Do, name: olo_kit::tr!("Delete “{}”", o.title), before: None });
             self.alert("Delete Item", "warning", message, &["Cancel", "Delete"], move |a, choice| {
                 if choice == Some(1) {
-                    a.store.send(Job::DeleteItems { ids: vec![o.id.clone()], tag: tag.clone() });
+                    a.store.send(Job::DeleteItems { targets: vec![undo::Target::from(&o)], tag: tag.clone() });
                 }
             });
             return;
@@ -3496,15 +3529,21 @@ impl Passwords {
         let n = targets.len();
         let back = targets.iter().all(|o| self.details.get(&o.id).is_none_or(undo::can_come_back) && self.index.get(&o.id).is_none_or(|s| !s.files));
         let message = if back {
-            olo_kit::tr!("Delete {} items? Edit ▸ Undo makes them again until Passwords locks.", n)
+            let question =
+                olo_kit::words::grouped_count(n as u64, "Delete 1 item? You can restore it with {} until Passwords locks.", "Delete {n} items? You can restore them with {} until Passwords locks.");
+            olo_kit::words::fill(&question, &[&olo_kit::words::menu_path(&["Edit", "Undo"])])
         } else {
-            olo_kit::tr!("Delete {} items for good? Items with attached files can’t come back.", n)
+            olo_kit::words::grouped_count(
+                n as u64,
+                "Delete 1 item permanently? It contains a file. You can’t undo this deletion.",
+                "Delete {n} items permanently? At least one contains a file. You can’t undo this deletion.",
+            )
         };
-        let ids: Vec<String> = targets.iter().map(|o| o.id.clone()).collect();
+        let targets: Vec<_> = targets.iter().map(undo::Target::from).collect();
         let tag = back.then(|| store::Tag { purpose: olo_kit::undo::Purpose::Do, name: olo_kit::words::count(n as u64, "Delete 1 Item", "Delete {n} Items"), before: None });
         self.alert("Delete Items", "warning", message, &["Cancel", "Delete"], move |a, choice| {
             if choice == Some(1) {
-                a.store.send(Job::DeleteItems { ids: ids.clone(), tag: tag.clone() });
+                a.store.send(Job::DeleteItems { targets: targets.clone(), tag: tag.clone() });
             }
         });
     }
@@ -3681,6 +3720,9 @@ impl Passwords {
 
     /// Ask about unsaved changes before closing the windows.
     pub fn close_requested(&mut self) -> bool {
+        if self.logout.pending() {
+            return false;
+        }
         if self.draft_unfinished() {
             self.leave_editor(Then::Close);
             return false;
@@ -3705,14 +3747,7 @@ impl Passwords {
             Reply::Allowed(list) => self.allowed = list,
             Reply::WeakSshKeyUsed { title, algorithm } => {
                 if self.warned_weak_ssh_keys.insert(title.clone()) {
-                    let mut note = Note::new(format!("Weak SSH key used: {title}"))
-                        .body(format!(
-                            "Signed in with a legacy {algorithm} key. Your connection was not blocked — open Olo Doctor’s Post-Quantum Transition Wizard to generate an Ed25519 replacement."
-                        ))
-                        .badge("Legacy Crypto")
-                        .apart(format!("weak-ssh-key:{title}"))
-                        .action("pqc-wizard", "Transition Wizard");
-                    note.silent = true;
+                    let note = legacy_key_note(&title, &algorithm);
                     self.notifier.show(None, note);
                 }
             }
@@ -3728,6 +3763,20 @@ impl Passwords {
             Reply::Locked(source, need) => self.needs(source, need),
             Reply::Cleanup(pending) => self.cleanup = recovery::Cleanup::from(pending),
             Reply::Renamed { old, new } => {
+                if let Some(window) = &self.merge_window
+                    && let Some(original) = self.overview(&old).map(undo::Target::from)
+                {
+                    let new = new.clone();
+                    window.update(move |dialog, cx| {
+                        dialog.renamed(&original, new);
+                        cx.invalidate();
+                    });
+                }
+                self.places.remap(|place| {
+                    if place.selected.as_ref() == Some(&old) {
+                        place.selected = Some(new.clone());
+                    }
+                });
                 if self.selected.as_deref() == Some(old.as_str()) {
                     self.selected = Some(new.clone());
                 }
@@ -3794,6 +3843,27 @@ impl Passwords {
                     }
                 };
                 follow(&mut self.source);
+                if !renamed.is_empty() {
+                    if let Some(window) = &self.merge_window {
+                        let changes = self
+                            .vaults
+                            .iter()
+                            .filter(|v| !ids.contains(v.id.as_str()))
+                            .filter_map(|v| renamed.get(&v.id).filter(|id| ids.contains(id.as_str())).map(|new| (v.id.clone(), new.clone())))
+                            .collect::<HashMap<_, _>>();
+                        window.update(move |dialog, cx| {
+                            dialog.vaults_renamed(&changes);
+                            cx.invalidate();
+                        });
+                    }
+                    self.places.remap(|place| {
+                        if let Source::Vault(id) = &mut place.source
+                            && let Some(new) = renamed.get(id).filter(|v| ids.contains(v.as_str()))
+                        {
+                            id.clone_from(new);
+                        }
+                    });
+                }
                 for then in self.ahead() {
                     if let Then::Source(source) = then {
                         follow(source);
@@ -3880,7 +3950,7 @@ impl Passwords {
                     self.show_saved(id, added);
                 }
                 if !told {
-                    self.flash(format!("Saved “{title}”."));
+                    self.flash(olo_kit::tr!("Saved “{}”.", title));
                 }
                 self.settle_import();
                 if next {
@@ -3974,7 +4044,7 @@ impl Passwords {
                 }
                 let row = self.visible().iter().position(|i| i.id == item);
                 if let Some(i) = self.items.iter().find(|i| i.id == item) {
-                    self.flash(format!("Deleted “{}”.", i.title));
+                    self.flash(olo_kit::tr!("Deleted “{}”.", i.title));
                 }
                 self.items.retain(|i| i.id != item);
                 self.details.remove(&item);
@@ -4371,6 +4441,10 @@ impl Passwords {
                 let Some(message) = self.questions.receive(*reply) else { return };
                 message
             }
+            Err(m) => m,
+        };
+        let msg = match msg.downcast::<store::DraftCheck>() {
+            Ok(checked) => return self.draft_checked(*checked),
             Err(m) => m,
         };
         let msg = match msg.downcast::<FromStore>() {
@@ -4944,6 +5018,7 @@ fn main() {
             revealed: HashSet::new(),
             editor: None,
             discarding: None,
+            logout: Default::default(),
             going: None,
             focus_title: false,
             focus_field: None,
@@ -5008,6 +5083,7 @@ fn main() {
         if APP.set(Mutex::new(app)).is_err() {
             return;
         }
+        olo_kit::on_session_ending(cx, |_, event| crate::app().session_event(event));
         {
             let mut app = crate::app();
             if show {
@@ -5113,6 +5189,74 @@ impl Served {
 #[cfg(test)]
 mod tests {
     use super::{command_name, unasked};
+
+    #[test]
+    fn the_key_notice_translates_the_warning_and_keeps_the_saved_title() {
+        crate::test_language::in_language("de", || {
+            let note = super::legacy_key_note("Open", "RSA (2048-bit)");
+            assert_eq!(note.summary, "Schwacher SSH-Schlüssel verwendet (Open)");
+            assert!(note.body.contains("RSA (2048-bit)") && note.body.contains("Die Verbindung wurde nicht blockiert.") && note.body.contains("Ed25519"), "{}", note.body);
+            assert_eq!(note.look.badge.as_deref(), Some("Veraltete Kryptografie"));
+            assert_eq!(note.look.apart.as_deref(), Some("weak-ssh-key:Open"));
+            assert_eq!(note.actions, [("pqc-wizard".to_owned(), "Umstiegsassistent".to_owned())]);
+            assert!(note.silent);
+        });
+    }
+
+    #[test]
+    fn forwarded_ssh_lists_wait_for_host_approval() {
+        use super::{Approval, Incoming, Job, Passwords, Request, Response, app, cli::Session, test_app};
+        use olo_keychain::{SshOrigin, read_reply};
+        use onepassword::{ItemCategory, ItemCreateParams, ItemField, ItemFieldType};
+        use std::io::Read;
+
+        const NAME: &str = "tests::forwarded_ssh_lists_wait_for_host_approval";
+        let Some(_main) = test_app::start_own(NAME, [1000, 700]) else { return };
+        let mut a = app();
+        a.security.ssh_agent = true;
+        let mut item = ItemCreateParams::new(ItemCategory::SshKey, a.new_item_vault().unwrap(), "Sample");
+        item.fields = vec![ItemField::new("private_key", "private key", ItemFieldType::SshKey, crate::agent::RSA_KEY)];
+        a.store.send(Job::Create { params: Box::new(item), editor: None, tag: None });
+
+        let list = |a: &mut Passwords, address: Option<&str>| {
+            let request = match address {
+                None => Request::SshKeys,
+                Some(address) => Request::SshKeysFor { origin: SshOrigin { host: "build".into(), address: address.into(), terminal: None } },
+            };
+            let (mut incoming, socket) = Incoming::local(request, "olo-rex".into(), std::process::id() as i32).unwrap();
+            incoming.exe = Some(std::env::current_exe().unwrap().with_file_name("olo-rex"));
+            socket.set_read_timeout(Some(olo_kit::lint::DRAWN_GUARD)).unwrap();
+            a.keychain(incoming);
+            socket
+        };
+        let ask = |a: &mut Passwords, address: &str| {
+            let socket = list(a, Some(address));
+            let session = Session::of_host(address);
+            let question = *a.asking.get(&session).expect("Passwords sent a host's key list to the store without asking");
+            a.approval(Approval { question, session, ways: Default::default() });
+            let prompt = &a.allow_shown[&session];
+            assert!(prompt.ssh && prompt.command.contains(address));
+            (socket, session, question)
+        };
+        let Some(Response::SshKeys { ref keys }) = read_reply(&list(&mut a, None)) else { panic!("the local agent could not list its keys") };
+        assert_eq!(keys.len(), 1);
+        let build = "sam@build.example";
+        let (socket, session, question) = ask(&mut a, build);
+        a.answer_cli(session, question, false, None);
+        assert!(matches!(read_reply(&socket), Some(Response::Error { .. } | Response::Declined)));
+
+        let (socket, session, question) = ask(&mut a, build);
+        a.answer_cli(session, question, true, None);
+        for socket in [socket, list(&mut a, Some(build))] {
+            assert!(matches!(read_reply(&socket), Some(Response::SshKeys { keys: ref listed }) if listed == keys));
+        }
+        // A second address with the same display name needs its own consent.
+        let (mut other, second, question) = ask(&mut a, "sam@staging.example");
+        a.do_lock();
+        a.answer_cli(second, question, true, None);
+        assert_eq!(other.read(&mut [0]).unwrap(), 0);
+        assert!(!a.grants.check(session) && !a.grants.check(second));
+    }
 
     /// A write's approval names the command, never its values.
     #[test]

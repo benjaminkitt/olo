@@ -358,7 +358,7 @@ mod tests {
 
     #[test]
     fn picture_and_file_uploads_keep_answers_paused_until_publication() {
-        let (eng, dir) = test_engine();
+        let (eng, _dir) = test_engine();
         add(&eng, "lead", None);
         add(&eng, "w", Some("lead"));
         set(&eng, Some("w"), "maps", None).unwrap();
@@ -376,7 +376,6 @@ mod tests {
         assert_eq!(progress(), Some(90));
         set(&eng, Some("w"), "maps", None).unwrap();
         assert_eq!(progress(), None);
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// Files on a pin are its owner's (and its project lead's) to put, take off and get, and
@@ -578,6 +577,5 @@ mod tests {
         // (A pin's item from before files could be put on one reads as a picture.)
         let old: Delivery = serde_json::from_value(serde_json::json!({ "item_id": "i", "tree_id": "t", "from_handle": "w", "at_ms": 1, "name": "a.png", "size": 1, "sha256": "00", "owner": { "of": "pin", "name": "shots" }, "pixels": [2, 2] })).unwrap();
         assert!(old.owner.is_picture_of(Some("shots")) && old.owner.pin_file().is_none());
-        let _ = std::fs::remove_dir_all(dir);
     }
 }

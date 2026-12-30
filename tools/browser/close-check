@@ -3,8 +3,10 @@
 
 import argparse
 from http.server import ThreadingHTTPServer
+import os
 from pathlib import Path
 import runpy
+import select
 import threading
 
 HERE = Path(__file__).resolve().parent
@@ -14,6 +16,41 @@ until = desktop["until"]
 
 class Notebook(runpy.run_path(HERE / "fixture-site")["Site"]):
     def do_GET(self):
+        if self.path.startswith("/checking?"):
+            self.server.checking.set()
+            if not self.server.answer.wait(3):
+                raise TimeoutError("Browser did not hide during beforeunload")
+            return self.send(b"ok", headers={"Cache-Control": "no-store", "Set-Cookie": "resume=" + self.path.partition("?")[2]})
+        if self.path == "/note":
+            return self.send(b"""<!doctype html><title>Starting</title><link rel=icon href="data:,">
+<style>button { position:fixed; inset:0 }</style><button>Write a note</button>
+<script>
+const note = document.querySelector("button")
+note.onclick = () => {
+    document.title = document.title === "Draft" ? "Saved" : "Draft"
+    note.textContent = document.title === "Draft" ? "Save note" : "Write a note"
+}
+let attempt = 0
+addEventListener("beforeunload", event => {
+    const url = "/checking?" + ++attempt
+    try {
+        const xhr = new XMLHttpRequest()
+        xhr.open("GET", url, false)
+        xhr.send()
+    } catch {
+        // Chromium disallows synchronous XHR during dismissal. Keep this
+        // handler open until the server sees the window hide.
+        fetch(url, {keepalive: true})
+        const deadline = performance.now() + 2400
+        while (document.cookie !== "resume=" + attempt && performance.now() < deadline) {}
+    }
+    if (document.title === "Draft") {
+        event.preventDefault()
+        event.returnValue = ""
+    }
+})
+requestAnimationFrame(() => requestAnimationFrame(() => document.title = "Ready"))
+</script>""")
         if self.path in ("/questions", "/answers"):
             title = self.path[1:].capitalize()
             return self.send(f"""<!doctype html><title>{title}</title>
@@ -194,6 +231,42 @@ def exercise(desk, base, folder):
     print("Each draft stayed editable until both pages could close.")
 
 
+def hide_during_close(desk, site):
+    """Hide after the page receives Close and before the page answers."""
+    site.checking = threading.Event()
+    site.answer = threading.Event()
+    window = desk.launch(f"http://127.0.0.1:{site.server_port}/note")
+    desk.wait_title("Ready")
+
+    def close():
+        site.checking.clear()
+        site.answer.clear()
+        try:
+            assert desk.ipc("close", id=window["id"])["type"] == "ok"
+            assert site.checking.wait(3), "Close did not reach the page"
+            assert desk.ipc("minimize", id=window["id"])["type"] == "ok"
+            until(lambda: any(t["selected"] and "Visible" not in t["name"] for t in desk.tabs()), 2)
+        finally:
+            site.answer.set()
+
+    fd = os.pidfd_open(window["pid"])
+    try:
+        desk.point(225, 300)
+        desk.wait_title("Draft")
+        close()
+        until(lambda: desk.window() and desk.control("Leave Page"))
+        desk.button("Cancel")
+        until(lambda: not desk.control("Leave Page"))
+        desk.point(225, 300)
+        desk.wait_title("Saved")
+        close()
+        assert select.select([fd], [], [], 15)[0], "Browser stayed open after the page agreed to close"
+        until(lambda: not desk.windows())
+    finally:
+        os.close(fd)
+    print("Hiding during Close kept the draft and closed the saved page.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("destination", type=Path)
@@ -204,6 +277,8 @@ def main():
         try:
             with desktop["private"]("1280x800") as desk:
                 exercise(desk, f"http://127.0.0.1:{site.server_port}", args.destination)
+            with desktop["private"]("1280x800") as desk:
+                hide_during_close(desk, site)
         finally:
             site.shutdown()
 

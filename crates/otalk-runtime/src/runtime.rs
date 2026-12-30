@@ -171,7 +171,7 @@ impl Runtime {
     /// pass `None` to take them from the host after it validates the program.
     pub fn configured_with_settings(program: Arc<Program>, mut host: Box<dyn Host>, clock: i64, seed: u64, zone: &str, cancel: Arc<AtomicBool>, settings: Option<BTreeMap<String, J>>) -> Res<Self> {
         if cancel.load(Ordering::Acquire) {
-            return stop("The action was cancelled.");
+            return stop("The action was canceled.");
         }
         host.set_cancel(cancel.clone());
         validate(&program, host.as_ref())?;
