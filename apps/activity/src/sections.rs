@@ -766,7 +766,7 @@ fn cpu(app: &Activity, me: &Me, inner: f32, cx: &Cx<Activity>, selection: Select
             let names: Vec<String> = sys.policies.iter().map(cluster_name).collect();
             let nk: Vec<&str> = names.iter().map(String::as_str).collect();
             let items = legend_items(app, &p, &fk, &nk);
-            let mut card = Card::new("frequencies", "Frequencies").caption_within("Each cluster's cores change speed together; the governor decides how", inner);
+            let mut card = Card::new("frequencies", "Frequencies").caption_within("Each cluster’s cores change speed together; the governor decides how", inner);
             let field_w = 220.0f32.min(inner);
             for (k, pol) in sys.policies.iter().enumerate() {
                 let label: SharedString = olo_kit::tr!("{}: {} to {}, now {}", names[k], ghz(pol.min), ghz(pol.max), ghz(pol.now)).into();
@@ -1091,7 +1091,7 @@ fn network(app: &Activity, me: &Me, inner: f32, cx: &Cx<Activity>, selection: Se
             .take(8)
             .map(|pr| (pr.id(), format!("{} ({})", pr.name, pr.pid), olo_kit::tr!("{} in · {} out", Unit::Rate.format(pr.received.unwrap_or(0.0)), Unit::Rate.format(pr.sent.unwrap_or(0.0)))))
             .collect();
-        let caption = if app.access == Access::Full { "TCP's bytes, each second" } else { "TCP's bytes, each second (other users' need full access)" };
+        let caption = if app.access == Access::Full { "TCP’s bytes, each second" } else { "TCP’s bytes, each second (other users' need full access)" };
         let mut card = Card::new("net-programs", "Programs Using the Network").caption_within(caption, inner);
         card =
             if rows.is_empty() { card.child(StringView::new("None just now").height(FACT_ROW).color(style::card_ink(&p).dim)) } else { card.child(process_rows(me, "Received and sent", rows, inner)) };
@@ -1100,7 +1100,7 @@ fn network(app: &Activity, me: &Me, inner: f32, cx: &Cx<Activity>, selection: Se
     if selection.wants("NetworkConnections") {
         // Connections: who talks to whom.
         let full = app.access == Access::Full;
-        let caption = if full { "Every program's" } else { "Programs of other users show no name without full access" };
+        let caption = if full { "Every program’s" } else { "Programs of other users show no name without full access" };
         let needle = olo_kit::search::Needle::new(app.connections_search.read(cx).text().trim());
         let mut rows: Vec<&crate::sample::Connection> =
             app.connections.iter().filter(|cn| needle.is_empty() || [cn.local.as_str(), &cn.remote, &cn.state, &cn.process, cn.proto.as_str()].iter().any(|f| needle.in_text(f))).collect();
@@ -1257,7 +1257,7 @@ fn gpu(app: &Activity, me: &Me, area: f32, inner: f32, cx: &Cx<Activity>, select
                 })
                 .collect();
             let caption = match (g.asleep, app.access == Access::Full) {
-                (true, _) => "Nothing: it's asleep",
+                (true, _) => "Nothing: it’s asleep",
                 (false, true) => "Its memory each holds",
                 (false, false) => "Its memory each holds (other users' need full access)",
             };
@@ -1321,7 +1321,7 @@ fn displays(app: &Activity, me: &Me, inner: f32, cx: &Cx<Activity>, selection: S
             out.push(
                 Card::new("displays-none", "Displays")
                     .caption("Nothing to show yet")
-                    .child(para("app_server hasn't said yet, or this session has no displays of its own (a headless one).", ink.dim))
+                    .child(para("app_server hasn’t said yet, or this session has no displays of its own (a headless one).", ink.dim))
                     .into_any_element(),
             );
         }
@@ -1568,9 +1568,9 @@ fn inputs(app: &Activity, inner: f32, cx: &Cx<Activity>, selection: Selection) -
             ];
             let figure = if h.reports_second > 0 { rate.clone() } else { tr("still").to_owned() };
             let caption = if h.gaps_minute > 0 {
-                "Reports going missing while the mouse moves: a receiver asleep (USB autosuspend; Olo's udev rule keeps it awake) or a 2.4 GHz link dropping packets (move the receiver nearer)"
+                "Reports going missing while the mouse moves: a receiver asleep (USB autosuspend; Olo’s udev rule keeps it awake) or a 2.4 GHz link dropping packets (move the receiver nearer)"
             } else {
-                "The mouse's reports arrive as they should"
+                "The mouse’s reports arrive as they should"
             };
             let mut card = Card::new("inputs-pointer", "Pointer").figure(figure).caption_within(caption, inner);
             if h.gaps_minute > 0 {
@@ -1590,7 +1590,7 @@ fn inputs(app: &Activity, inner: f32, cx: &Cx<Activity>, selection: Selection) -
                 if us < 1000 { olo_kit::tr!("{} µs", us) } else { olo_kit::tr!("{} ms", style::decimal(us as f64 / 1000.0)) }
             };
             let palms = if t.model && t.trained == 0 {
-                olo_kit::tr!("Olo's own palm model, made from {} touches of real hands (Preferences ▸ Touchpad & Mouse ▸ Touch trains one of yours)", style::integer(t.contacts))
+                olo_kit::tr!("Olo’s own palm model, made from {} touches of real hands (Preferences ▸ Touchpad & Mouse ▸ Touch trains one of yours)", style::integer(t.contacts))
             } else if t.model {
                 let when = jiff::Timestamp::from_second(t.trained as i64)
                     .ok()
@@ -1603,7 +1603,7 @@ fn inputs(app: &Activity, inner: f32, cx: &Cx<Activity>, selection: Selection) -
             } else if t.filter {
                 olo_kit::words::tr("By their size alone: the palm model is off (Preferences ▸ Touchpad & Mouse ▸ Touch)").into()
             } else {
-                olo_kit::words::tr("libinput's own: Olo's touch filter is off").into()
+                olo_kit::words::tr("libinput’s own: Olo’s touch filter is off").into()
             };
             let core = match t.util_min {
                 1024.. => olo_kit::words::tr("on a fast core at a high clock").to_owned(),
@@ -1657,13 +1657,13 @@ fn inputs(app: &Activity, inner: f32, cx: &Cx<Activity>, selection: Selection) -
             }
             rows.push((
                 olo_kit::words::tr("Runs on").into(),
-                olo_kit::tr!("app_server's main thread: nice {}{}, {}", t.nice, if t.realtime { format!(", {}", tr("realtime")) } else { String::new() }, core),
+                olo_kit::tr!("app_server’s main thread: nice {}{}, {}", t.nice, if t.realtime { format!(", {}", tr("realtime")) } else { String::new() }, core),
             ));
             // (Half a frame at 120 Hz: a touch waiting that long shows.)
             let slow = t.reports_minute > 0 && t.latency_p99_us > 4_000;
             let figure = if t.reports_minute > 0 { us(t.latency_p50_us) } else { tr("still").to_owned() };
             let caption = if slow {
-                "Some touches wait for app_server: the pad's reports are judged on the thread that draws, and it was busy"
+                "Some touches wait for app_server: the pad’s reports are judged on the thread that draws, and it was busy"
             } else if t.reports_minute > 0 {
                 "Touches reach app_server as they come"
             } else {
@@ -1692,7 +1692,7 @@ fn inputs(app: &Activity, inner: f32, cx: &Cx<Activity>, selection: Selection) -
             let a = &app.inputs;
             let rows: Vec<(String, String)> = vec![
                 (tr("Clicks").into(), olo_kit::tr!("{} in the last minute", style::integer(a.clicks_minute))),
-                (tr("Scrolling").into(), olo_kit::tr!("{} steps in the last minute (a wheel's notches, a touchpad's moves)", style::integer(a.scrolls_minute))),
+                (tr("Scrolling").into(), olo_kit::tr!("{} steps in the last minute (a wheel’s notches, a touchpad’s moves)", style::integer(a.scrolls_minute))),
                 (tr("Gestures").into(), olo_kit::tr!("{} begun in the last minute (swipes, pinches, holds)", style::integer(a.gestures_minute))),
                 (tr("Keys").into(), olo_kit::tr!("{} pressed in the last minute", style::integer(a.keys_minute))),
             ];
@@ -1861,7 +1861,7 @@ fn fan_words(cool: &crate::sample::Cooling) -> (String, Option<&'static str>, Op
             (olo_kit::tr!("{} profile · {}", tr(p.label()), short), Some(fact(p)), Some(level))
         }
         (None, "") => (String::new(), None, None),
-        (None, _) => (olo_kit::words::tr("Auto profile · the firmware's own curve").to_owned(), Some("Auto: the firmware's own curve"), None),
+        (None, _) => (olo_kit::words::tr("Auto profile · the firmware’s own curve").to_owned(), Some("Auto: the firmware’s own curve"), None),
     }
 }
 
@@ -1973,7 +1973,7 @@ fn system(app: &Activity, me: &Me, inner: f32, cx: &Cx<Activity>, selection: Sel
         let access = match app.access {
             Access::Full => tr("Full: every process, every setting"),
             Access::Asking => tr("Asking for the password…"),
-            Access::Mine => tr("This account's processes"),
+            Access::Mine => tr("This account’s processes"),
         };
         let rows: Vec<(String, String)> = vec![
             (tr("Model").into(), sys.model.clone()),
@@ -2259,6 +2259,7 @@ pub fn cpus_text(to: &str) -> String {
 pub fn why(l: &Lowered) -> String {
     match &l.started_by {
         Some(by) => olo_kit::tr!("background work started by {}", by),
+        None if l.why == "a terminal's job, busy for a minute and more" => olo_kit::words::tr("a terminal’s job, busy for a minute and more").into(),
         None => of_text(&l.why).to_string(),
     }
 }
@@ -2298,7 +2299,7 @@ fn supervisor(app: &Activity, me: &Me, inner: f32, _: &Cx<Activity>, selection: 
             vec![
                 (tr("Favored").into(), favoured),
                 (
-                    olo_kit::words::tr("Olo's own").into(),
+                    olo_kit::words::tr("Olo’s own").into(),
                     match st.raised.len() {
                         0 => olo_kit::words::tr("Each above everything else, as it started (rtkit)").to_owned(),
                         _ => st.raised.iter().map(|r| olo_kit::tr!("{} to nice {}", r.name, r.nice)).collect::<Vec<_>>().join(", "),

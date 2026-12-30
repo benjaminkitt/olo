@@ -913,6 +913,26 @@ fn detail_columns(menu: &Menu) -> (f32, f32) {
     (pref_w, stat_w)
 }
 
+/// Anchor the final digit of a count before snapping the rest of the
+/// number. Half a pixel of clearance keeps rounding the preceding digits
+/// from pushing the number past the right edge.
+fn count_position(g: &mut Painter, right: Pixels, text: &SharedString, font: &olo_interface::Font) -> Option<(Pixels, f32)> {
+    if !text.ends_with(|c: char| c.is_ascii_digit()) || !text.chars().all(|c| c.is_ascii_digit() || matches!(c, ',' | '.' | '\u{a0}' | '\u{202f}')) {
+        return None;
+    }
+    let run = olo_interface::TextRun { len: text.len(), font: font.clone(), color: Hsla::default(), background_color: None, underline: None, strikethrough: None, size: None };
+    let line = g.text_system().shape_line(text.clone(), px(style::SMALL_SIZE), &[run], None);
+    let before = line.x_for_index(text.len() - 1);
+    let scale = g.scale_factor();
+    let last = (f32::from(right - (line.width - before)) * scale - 0.5).floor();
+    // Spread the fractional advance over the gaps so the final glyph
+    // has the same subpixel position as a single digit.
+    let snapped = style::snap_coord(g, before);
+    let gaps = line.runs.iter().map(|run| run.glyphs.len()).sum::<usize>().saturating_sub(1);
+    let spacing = if gaps == 0 { 0. } else { f32::from(snapped - before) / gaps as f32 };
+    Some((px(last / scale) - snapped, spacing))
+}
+
 /// A popup's rows as they stand on the device's pixels, `scale` of them
 /// to a point: every item the same whole number of pixels tall, every
 /// separator too, and the pad over the first item, each row from where
@@ -1521,7 +1541,7 @@ fn open(cx: &mut WindowCx, menu: Menu, place: Place, on_choose: OnChoose, parent
             bar_root,
             sub: None,
             pressed_inside: false,
-            scroll,
+            scroll: Cell::new(scroll),
             height: h,
             scrolling: None,
             pointer: None,
@@ -1565,7 +1585,7 @@ pub struct MenuPopup {
     pressed_inside: bool,
     /// The window keeps its opening height. Moving to a different
     /// scale can change how far the rows scroll within it.
-    scroll: f32,
+    scroll: Cell<f32>,
     height: f32,
     /// Scrolling while the pointer rests on an arrow: which way, the
     /// ticks doing it and when the last was; and where the pointer last
@@ -1617,11 +1637,20 @@ struct ScrollEnds {
 }
 
 impl ScrollEnds {
-    fn new(menu: &Menu, pitch: Pitch, height: f32, counts: (usize, usize)) -> Self {
+    fn new(menu: &Menu, mut pitch: Pitch, height: f32, counts: (usize, usize)) -> Self {
         let scale = pitch.scale;
-        let bottom = (height * scale).round() - pitch.pad;
+        let pixels = (height * scale).round();
+        let content = (content_of(counts, &pitch) * scale).round();
+        // A popup keeps its height across a scale change. If rounding
+        // the two pads down keeps the last row visible, use those pixels
+        // before replacing a whole row with a scroll arrow.
+        let pad = ((pixels - content) / 2.).floor();
+        if pad >= (POPUP_PAD * scale).floor() {
+            pitch.pad = pitch.pad.min(pad);
+        }
+        let bottom = pixels - pitch.pad;
         let room = bottom - pitch.pad;
-        let max_scroll = ((content_of(counts, &pitch) * scale).round() - room).max(0.0) / scale;
+        let max_scroll = (content - room).max(0.0) / scale;
         let mut ends = Self { pitch, max_scroll, bottom: bottom / scale, first_bottom: bottom / scale, last_top: pitch.pad_points() };
         if max_scroll > 0.0 {
             let budget = room - (ARROW_HEIGHT * scale).round();
@@ -1708,7 +1737,7 @@ impl MenuPopup {
     /// How far down it's scrolled, kept within what it can scroll at its
     /// pitch now.
     fn scrolled(&self) -> f32 {
-        self.scroll.clamp(0.0, self.max_scroll())
+        self.scroll.get().clamp(0.0, self.max_scroll())
     }
 
     /// The exposed rows run from the bottom of Scroll Up to the top
@@ -1748,7 +1777,7 @@ impl MenuPopup {
     fn scroll_to(&mut self, to: f32) -> bool {
         let to = to.clamp(0.0, self.max_scroll());
         let moved = (to - self.scrolled()).abs() > 0.01;
-        self.scroll = to;
+        self.scroll.set(to);
         moved
     }
 
@@ -2063,10 +2092,13 @@ impl MenuPopup {
 
     fn paint(&self, g: &mut Painter, b: Bounds<Pixels>) {
         let p = theme::palette();
-        // (Its rows on this window's pixels, where the pointer finds them
-        // too.)
         if self.pitch().scale != g.scale_factor() {
-            self.ends.set(ScrollEnds::new(&self.menu, Pitch::at(g.scale_factor()), self.height, self.counts));
+            // Keep the last page at the bottom. A separator can grow by
+            // a pixel and put a scroll arrow over the final choice.
+            let at_bottom = self.max_scroll() > 0.0 && self.item_edges().1 == self.ends.get().bottom;
+            let ends = ScrollEnds::new(&self.menu, Pitch::at(g.scale_factor()), self.height, self.counts);
+            self.scroll.set(if at_bottom { ends.max_scroll } else { self.scrolled().min(ends.max_scroll) });
+            self.ends.set(ends);
         }
         let pitch = self.pitch();
         let menu = &self.menu;
@@ -2198,10 +2230,21 @@ impl MenuPopup {
                             let base = style::baseline_at(g, cy, style::PLAIN_SIZE);
                             let right_edge = row.right() - px(ITEM_RIGHT);
                             let status_x = right_edge - px(detail_stat_w);
-                            let prefix_x = status_x - px(if detail_pref_w > 0.0 && detail_stat_w > 0.0 { DETAIL_COL_GAP + detail_pref_w } else { detail_pref_w });
                             if !detail.prefix.is_empty() {
                                 let pref_ink = if lit { ink } else { style::secondary_text(&p) };
-                                style::label_on_baseline(g, prefix_x, base, style::Align::Left, detail.prefix.clone(), style::SMALL_SIZE, font.clone(), pref_ink);
+                                let (x, align, spacing) = if detail_stat_w > 0.0 {
+                                    (status_x - px(DETAIL_COL_GAP + detail_pref_w), style::Align::Left, 0.)
+                                } else if let Some((left, spacing)) = count_position(g, right_edge, &detail.prefix, &font) {
+                                    (left, style::Align::Left, spacing)
+                                } else {
+                                    (right_edge, style::Align::Right, 0.)
+                                };
+                                if spacing == 0. {
+                                    style::label_on_baseline(g, x, base, align, detail.prefix.clone(), style::SMALL_SIZE, font.clone(), pref_ink);
+                                } else {
+                                    let middle = base - px(style::SMALL_SIZE * style::CAP_HEIGHT / 2.);
+                                    style::label_spaced(g, x, middle, align, detail.prefix.clone(), style::SMALL_SIZE, font.clone(), pref_ink, spacing);
+                                }
                             }
                             if let Some((status_txt, tone)) = &detail.status {
                                 let status_ink = if lit {
@@ -4199,12 +4242,12 @@ mod tests {
     fn a_scrolling_menu_shows_whole_choices_at_both_ends() {
         let _lint = crate::lint::Lint::new();
         let window = fields();
-        asked(&window, |cx| {
+        let colors = asked(&window, |cx| {
             let mut menu = Menu::new("Colors").item("Default", "default").separator();
             for i in 1..=80 {
                 menu = menu.item(format!("Color {i}"), format!("color.{i}"));
             }
-            popup(cx, menu, Bounds::default(), Corner::BottomLeft, |_, _| ()).expect("the menu opens");
+            popup(cx, menu, Bounds::default(), Corner::BottomLeft, |_, _| ()).expect("the menu opens").handle(cx)
         });
         for arrow in ["Scroll Down", "Scroll Up"] {
             let nodes = menu_nodes(&window).expect("the menu is open");
@@ -4225,6 +4268,16 @@ mod tests {
             }
         }
         assert_eq!(lit(&window).as_deref(), Some("Color 80"), "Up reaches the last choice");
+        for scale in [1.25, 1.] {
+            asked(&colors, move |cx| cx.set_headless_scale(scale));
+            crate::lint::until_drawn(&colors, "the scrolling menu scale", move |_, cx| cx.scale_factor() == scale);
+            let nodes = menu_nodes(&window).expect("the menu stays open");
+            let last = nodes.iter().find(|n| n.name.as_deref() == Some("Color 80")).expect("the last choice");
+            assert!(!last.offscreen && last.selected == Some(true), "the selected last row disappeared at {scale}×");
+            assert!(!nodes.iter().any(|n| n.name.as_deref() == Some(crate::words::tr("Scroll Down"))), "the menu left the bottom at {scale}×");
+            let lines = crate::lint::drawn(&colors, crate::review::drawn_text);
+            assert!(lines.iter().any(|line| line.label == "Color 80"), "the last row was cut at {scale}×");
+        }
         press(&window, &["escape"]);
         window.close();
     }
@@ -4311,6 +4364,35 @@ mod tests {
             assert_eq!(wire.get("detail").map(|s| s.as_str().unwrap()), detail, "{name}");
         }
         press(&window, &["escape"]);
+        window.close();
+    }
+
+    #[test]
+    fn the_last_digit_of_each_menu_count_starts_on_the_same_pixel() {
+        let _lint = crate::lint::Lint::new();
+        let window = fields();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let menu = asked(&window, move |cx| {
+            let choices = Menu::new("").item("Stopped", "stop").detail("2").item("Working", "work").detail("12").item("Host", "host").detail("Offline");
+            popup(cx, choices, Bounds::default(), Corner::BottomLeft, move |id, _| tx.send(id.to_owned()).unwrap()).expect("the menu opens").handle(cx)
+        });
+        // Keep the same popup open as its display changes scale.
+        for scale in [1., 1.25, 1., 1.5, 1.75, 2., 1.25] {
+            asked(&menu, move |cx| cx.set_headless_scale(scale));
+            crate::lint::until_drawn(&menu, "the popup scale", move |_, cx| cx.scale_factor() == scale);
+            let (lines, right) = crate::lint::drawn(&menu, |cx| (crate::review::drawn_text(cx), f32::from(cx.viewport_size().width) - POPUP_BORDER - ITEM_RIGHT));
+            let label = |text: &str| lines.iter().find(|l| l.label == text).unwrap_or_else(|| panic!("missing {text} at {scale}× in {lines:?}"));
+            let (two, twelve, host) = (label("2"), label("12"), label("Offline"));
+            assert!(((two.rect.max.x - twelve.rect.max.x) * scale).abs() < 0.01, "the final 2 shifted at {scale}×");
+            for line in [two, twelve, host] {
+                assert!(line.rect.max.x <= right + 0.01, "{scale}×: {line:?} past {right}");
+            }
+            assert!((right - host.rect.max.x) * scale < 1., "{scale}×: the text detail moved away from its edge");
+        }
+        let nodes = menu_nodes(&window).expect("the menu is still open");
+        let host = nodes.iter().find(|n| n.detail.as_deref() == Some("Offline") && !n.offscreen).expect("the final item remains visible");
+        click(&menu, point(px(host.x + 8.), px(host.y + host.height / 2.)));
+        assert_eq!(rx.recv_timeout(HANG_GUARD).unwrap(), "host");
         window.close();
     }
 

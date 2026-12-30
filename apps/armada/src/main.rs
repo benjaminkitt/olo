@@ -383,7 +383,7 @@ enum AttachAnswer {
 }
 
 fn stopped_terminal(handle: &str) -> String {
-    format!("{}\r\n\x1b[?25l", olo_kit::tr!("{} isn't running. Start it to see its terminal.", handle))
+    format!("{}\r\n\x1b[?25l", olo_kit::tr!("{} isn’t running. Start it to see its terminal.", handle))
 }
 
 struct TerminalColors {

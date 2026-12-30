@@ -1840,4 +1840,6 @@
 ,{"time": "2026-12-29T17:26:07", "title": "Adding an SSH key in German", "caption": "The key lines up with the title. Passwords keeps the required field name and leaves the previous item unselected.", "image": "2026-12-29/172607-adding-an-ssh-key-in-german.png"}
 ,{"time": "2026-12-29T17:26:07", "title": "A folder named ~ inside a home folder", "caption": "Tracker shows the actual folder name in the tab and its path in the window. The file named note�.txt keeps its own address.", "image": "2026-12-29/172607-a-folder-named-inside-a-home-folder.png"}
 ,{"time": "2026-12-29T17:26:07", "title": "Armada in a horizontal third", "caption": "New Project and Hosts line up with Open Project. The project menu has room below the header.", "image": "2026-12-29/172607-armada-in-a-horizontal-third.png"}
+,{"time": "2026-12-29T17:43:19", "title": "Counts in a filter menu", "caption": "At 1.75×, the counts line up on the right. The menu has room for its last item.", "image": "2026-12-29/174319-counts-in-a-filter-menu.png"}
+,{"time": "2026-12-29T17:43:19", "title": "Moving a fixed panel", "caption": "Rex’s host panel keeps its own size when Place asks for a larger frame. The move finishes without another repaint.", "image": "2026-12-29/174319-moving-a-fixed-panel.png"}
 ]

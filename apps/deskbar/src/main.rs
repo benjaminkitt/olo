@@ -3427,7 +3427,7 @@ fn voice_items(m: Menu, v: &olo_protocol::voice::Settings) -> Menu {
         .separator()
         .item("Cancel Echo from the Speakers", flip("echo", v.echo_cancellation))
         .checked(v.echo_cancellation)
-        .item("Even Out the Voice's Level", flip("normalize", v.normalize))
+        .item("Even Out the Voice’s Level", flip("normalize", v.normalize))
         .checked(v.normalize);
     m.submenu(sub)
 }

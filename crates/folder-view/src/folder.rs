@@ -3793,7 +3793,7 @@ impl FolderWin {
             // Nothing goes into itself.
             if let Some(p) = paths.iter().find(|p| fs::starts_with_dir(dir, p) && (fs::is_remote(p) || p.is_dir())) {
                 let name = fs::leaf_name(p);
-                return Err(olo_kit::tr!("“{}” can't go inside itself.", name));
+                return Err(olo_kit::tr!("“{}” can’t go inside itself.", name));
             }
             if cut {
                 // Moved: the clipboard has them where they are now, copied.
@@ -3834,7 +3834,7 @@ impl FolderWin {
         } else {
             return Ok(());
         };
-        let path = saved.map_err(|e| olo_kit::tr!("Couldn't paste: {}", e))?;
+        let path = saved.map_err(|e| olo_kit::tr!("Couldn’t paste: {}", e))?;
         ask(FolderAsk::Made("Paste".into(), vec![path]));
         ask(FolderAsk::ReloadAll);
         Ok(())
@@ -4389,7 +4389,7 @@ fn local_path_error(target: &Path, err: &std::io::Error) -> String {
 fn local_list_error(err: &std::io::Error) -> String {
     match err.kind() {
         std::io::ErrorKind::NotFound => olo_kit::words::tr("This folder was moved or deleted.").to_owned(),
-        std::io::ErrorKind::PermissionDenied => olo_kit::words::tr("You don't have permission to see inside this folder.").to_owned(),
+        std::io::ErrorKind::PermissionDenied => olo_kit::words::tr("You don’t have permission to see inside this folder.").to_owned(),
         _ => err.to_string(),
     }
 }

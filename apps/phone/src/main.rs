@@ -12,6 +12,9 @@
 mod demo;
 #[cfg(test)]
 mod lint;
+#[cfg(test)]
+#[path = "../../../tools/dev/test_language.rs"]
+mod test_language;
 mod window;
 
 use olo_phone::codes;

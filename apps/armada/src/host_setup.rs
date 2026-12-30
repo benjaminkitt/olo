@@ -1201,7 +1201,7 @@ pub(crate) fn plan_setup_for_release(
     if probe.os != "Linux" {
         return Err(CantReason {
             title: olo_kit::tr!("{} hosts are not supported yet", system_name(&probe.os)),
-            detail: olo_kit::words::tr("Olo Agent Armada's host daemon (olo-armadad) runs on Linux with systemd. Choose a Linux host over SSH or run on a Linux machine.").into(),
+            detail: olo_kit::words::tr("Olo Agent Armada’s host daemon (olo-armadad) runs on Linux with systemd. Choose a Linux host over SSH or run on a Linux machine.").into(),
         });
     }
     let release_arch = match probe.arch.as_str() {

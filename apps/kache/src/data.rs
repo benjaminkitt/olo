@@ -179,7 +179,7 @@ pub fn causes(events: &mut [Event]) {
                 (Some(r), ..) if r != "other" => match r {
                     "unsupported" => olo_kit::en!("not supported by kache"),
                     "not-a-compile" => olo_kit::en!("not a compile"),
-                    _ => olo_kit::en!("kache's own reason"),
+                    _ => olo_kit::en!("kache’s own reason"),
                 },
                 _ if e.keys.is_empty() => olo_kit::en!("not recorded"),
                 (_, Some(j), _) => changed(&events[j].keys, &e.keys),
@@ -461,14 +461,14 @@ impl Live {
 
 /// A line of JSON to the daemon's socket, its line back.
 fn ask(socket: &std::path::Path, request: &Value, timeout: Duration) -> Result<Value, String> {
-    let s = std::os::unix::net::UnixStream::connect(socket).map_err(|e| olo_kit::tr!("kache's daemon isn't answering ({})", e))?;
+    let s = std::os::unix::net::UnixStream::connect(socket).map_err(|e| olo_kit::tr!("kache’s daemon isn’t answering ({})", e))?;
     let _ = s.set_read_timeout(Some(timeout));
     let _ = s.set_write_timeout(Some(timeout));
     let mut w = &s;
     w.write_all(format!("{request}\n").as_bytes()).map_err(|e| e.to_string())?;
     let mut line = String::new();
-    std::io::BufReader::new(&s).read_line(&mut line).map_err(|e| olo_kit::tr!("kache's daemon didn't answer ({})", e))?;
-    let v: Value = serde_json::from_str(&line).map_err(|e| olo_kit::tr!("kache's daemon answered something unreadable ({})", e))?;
+    std::io::BufReader::new(&s).read_line(&mut line).map_err(|e| olo_kit::tr!("kache’s daemon didn’t answer ({})", e))?;
+    let v: Value = serde_json::from_str(&line).map_err(|e| olo_kit::tr!("kache’s daemon answered something unreadable ({})", e))?;
     if v["ok"].as_bool() == Some(false) {
         return Err(v["error"].as_str().unwrap_or("kache's daemon refused").to_owned());
     }
@@ -703,7 +703,7 @@ pub fn service(method: &str) -> Result<UserUnit, String> {
     if demo() {
         return Ok(made_up(now_ms()).unit.unwrap_or_default());
     }
-    olo_system::systemd::user_job(UNIT, method).map_err(|e| olo_kit::tr!("kache's service: {}", e))
+    olo_system::systemd::user_job(UNIT, method).map_err(|e| olo_kit::tr!("kache’s service: {}", e))
 }
 
 /// A setting of kache's, as shown and edited (its `[cache]` key).
@@ -917,7 +917,7 @@ pub fn save_settings(values: &[Option<String>]) -> Result<(), String> {
 
 /// `values` set in config `text`: the new text.
 pub fn set_in(text: &str, values: &[Option<String>]) -> Result<String, String> {
-    let mut doc: toml_edit::DocumentMut = text.parse().map_err(|e| olo_kit::tr!("kache's settings file can't be read: {}", e))?;
+    let mut doc: toml_edit::DocumentMut = text.parse().map_err(|e| olo_kit::tr!("kache’s settings file can’t be read: {}", e))?;
     if !doc.contains_key("cache") {
         doc["cache"] = toml_edit::table();
     }

@@ -111,7 +111,7 @@ fn link(proxy: olo_kit::Proxy) -> &'static Link {
             .spawn(move || {
                 while let Ok(job) = rx.recv() {
                     let error = match job {
-                        Job::Save(s) => s.save().err().map(|e| olo_kit::tr!("Couldn't save: {}", e)),
+                        Job::Save(s) => s.save().err().map(|e| olo_kit::tr!("Couldn’t save: {}", e)),
                         Job::Reconnect => match phone::ask(&Request::Reconnect, Duration::from_secs(10)) {
                             Ok(r) if r.ok => None,
                             Ok(r) => r.error,

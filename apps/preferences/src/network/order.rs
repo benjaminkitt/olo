@@ -137,7 +137,7 @@ pub fn ui(ui: &mut Ui, st: &mut State, status: &Status, extra: &Extra, busy: boo
             .child(Button::new("Restore Order").enabled(!default && !busy).on_click(to_default))
             .into_element(),
     );
-    ui.note("Applying asks for an administrator's password once while this window is open.");
+    ui.note("Applying asks for an administrator’s password once while this window is open.");
     if let Some([candidate]) = extra.repairs.as_deref()
         && let Some(device) = status.devices.iter().find(|d| extra.candidate(d) == Some(candidate))
     {

@@ -173,7 +173,7 @@ pub fn ask_program(name: &str, args: &[&str]) -> Result<String, String> {
     let mut c = why.chars();
     Err(match c.next() {
         Some(first) => first.to_uppercase().chain(c).collect(),
-        None => olo_kit::words::tr("Olo Doctor couldn't set it.").to_owned(),
+        None => olo_kit::words::tr("Olo Doctor couldn’t set it.").to_owned(),
     })
 }
 
@@ -425,6 +425,12 @@ impl Prefs {
             let current = match label.as_str() {
                 "Colour" => "Color",
                 "Desktop Colour" => "Desktop Color",
+                "Olo's Choice" => "Olo’s Choice",
+                "Everything else's brightness" => "Everything else’s brightness",
+                "The kernel's own (recommended)" => "The kernel’s own (recommended)",
+                "Clean up the microphone's sound" => "Clean up the microphone’s sound",
+                "Even out the voice's level" => "Even out the voice’s level",
+                "A resting palm can't click (its pressure doesn't count)" => "A resting palm can’t click (its pressure doesn’t count)",
                 "Bell count colour" => "Bell count color",
                 "Favour the front app as you type and click" => "Favor the front app as you type and click",
                 "Fill the chosen tab with its group’s colour" => "Fill the chosen tab with its group’s color",
@@ -1024,6 +1030,7 @@ impl Destination {
 /// the visible words are translated. The arguments remain stable.
 fn destinations(query: &str, otalk_enabled: bool) -> Vec<Destination> {
     let query = query.trim().to_lowercase();
+    let query = if query.contains('\'') { query.replace('\'', "’") } else { query };
     if query.is_empty() {
         return Vec::new();
     }

@@ -239,7 +239,7 @@ impl RestoreWindow {
                     Ok(format!("Restored {files} ({}) from {}, {place}.", size(progress.bytes.load(Relaxed)), when(snap.time)).replace(&target::home().display().to_string(), "~"))
                 }
                 Err(olo_diskbackup::Error::Cancelled) => Err(olo_kit::words::tr("Stopped: what was restored so far is there.").into()),
-                Err(e) => Err(olo_kit::tr!("Couldn’t restore: {}.", olo_kit::words::of_said(&e.to_string()))),
+                Err(e) => Err(olo_kit::tr!("Couldn’t restore: {}.", olo_diskbackup_ui::words::service_error(&e.to_string()))),
             };
             proxy.send(Done::Restored(out));
         });
@@ -259,7 +259,7 @@ impl View for RestoreWindow {
                     self.choose_snapshot(0, cx);
                 }
             }
-            Done::Opened(Err(e)) => self.status = (olo_kit::tr!("The backup can’t be opened: {}.", olo_kit::words::of_said(&e)), true),
+            Done::Opened(Err(e)) => self.status = (olo_kit::tr!("The backup can’t be opened: {}.", olo_diskbackup_ui::words::service_error(&e)), true),
             Done::Listed(n, r) if n == self.listing => match r {
                 Ok(nodes) => {
                     self.nodes = nodes;

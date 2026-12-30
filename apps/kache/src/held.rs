@@ -93,7 +93,7 @@ pub fn end(dir: &Path, pid: i32) -> Result<(), String> {
     }
     // SAFETY: kill with a pid and a signal has no memory effects; the
     // kernel refuses another user's process (EPERM).
-    if unsafe { libc::kill(pid, libc::SIGTERM) } == 0 { Ok(()) } else { Err(olo_kit::tr!("it couldn't be ended: {}", std::io::Error::last_os_error())) }
+    if unsafe { libc::kill(pid, libc::SIGTERM) } == 0 { Ok(()) } else { Err(olo_kit::tr!("it couldn’t be ended: {}", std::io::Error::last_os_error())) }
 }
 
 #[cfg(test)]

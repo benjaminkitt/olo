@@ -2016,6 +2016,10 @@ impl Hub {
                 self.set_note(Some(
                     match r {
                         Ok(m) => (m, false),
+                        Err(e) if e == "This account's Claude organization isn't known: sign in again." => (
+                            olo_kit::words::tr_keyed("This account's Claude organization isn't known: sign in again.", "This account’s Claude organization isn’t known: sign in again.").to_owned(),
+                            true,
+                        ),
                         Err(e) => (olo_kit::words::of_said(&e), true),
                     }
                     .into(),
@@ -7005,6 +7009,9 @@ mod tests {
             let note = &hub.note.as_ref().unwrap().text;
             assert_eq!(note == &why, language == "en", "claim in {language}");
             assert!(note.contains(keeper), "{language}: {note}");
+            hub.handle(Box::new(Msg::Done(Err("This account's Claude organization isn't known: sign in again.".into()))));
+            let shown = &hub.note.as_ref().unwrap().text;
+            assert_eq!(shown == "This account’s Claude organization isn’t known: sign in again.", language == "en", "{language}: {shown}");
             let diagnostic = "HTTP 503 (X-test-id 2345)";
             hub.handle(Box::new(Msg::Done(Err(diagnostic.to_owned()))));
             assert_eq!(hub.note.as_ref().unwrap().text, diagnostic);

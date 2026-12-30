@@ -456,7 +456,7 @@ pub fn describe(code: u32) -> &'static str {
 }
 
 /// [`describe`] in the person's language (`describe` is the English, for
-/// the assistant and Edit ▸ Copy).
+/// the assistant and the command line).
 pub fn describe_said(code: u32) -> &'static str {
     olo_kit::words::tr(describe(code))
 }

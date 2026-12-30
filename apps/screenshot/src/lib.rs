@@ -223,7 +223,7 @@ impl RecordOptions {
                     .item("Record Active Window", "window")
                     .item("Record Region…", "region")
                     .separator()
-                    .item("Record the Computer's Sound", "sound-computer")
+                    .item("Record the Computer’s Sound", "sound-computer")
                     .checked(computer)
                     .enabled(!r.gif)
                     .item("Record the Microphone", "sound-microphone")

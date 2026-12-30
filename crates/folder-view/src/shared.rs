@@ -565,7 +565,7 @@ pub fn dropped_into_with_job(
             match fs::app_link_into(p, &dest) {
                 Ok(to) => names.extend(to.file_name().map(|n| n.to_string_lossy().into_owned())),
                 Err(e) => {
-                    failed = Some(olo_kit::tr!("Couldn't create a link: {}", e));
+                    failed = Some(olo_kit::tr!("Couldn’t create a link: {}", e));
                     break;
                 }
             }
@@ -599,14 +599,14 @@ pub fn dropped_into_with_job(
                 ask(FolderAsk::ReloadAll);
                 Ok(Vec::new())
             }
-            Some(Err(e)) => Err(olo_kit::tr!("Couldn't save what was dropped: {}", e)),
+            Some(Err(e)) => Err(olo_kit::tr!("Couldn’t save what was dropped: {}", e)),
             None => Ok(Vec::new()),
         };
     }
     // Nothing goes into itself.
     if let Some(p) = paths.iter().find(|p| (fs::is_remote(p) || p.is_dir()) && fs::starts_with_dir(&dest, p)) {
         let name = fs::leaf_name(p);
-        return Err(olo_kit::tr!("“{}” can't go inside itself.", name));
+        return Err(olo_kit::tr!("“{}” can’t go inside itself.", name));
     }
     let any_remote = fs::is_remote(&dest) || paths.iter().any(|p| fs::is_remote(p));
     let job = move |kind: JobKind, mut paths: Vec<PathBuf>, dest: PathBuf| {
@@ -639,7 +639,7 @@ pub fn dropped_into_with_job(
                             match fs::link_into(p, &dest) {
                                 Ok(l) => made.push(l),
                                 Err(e) => {
-                                    let _ = open_app_alert("Tracker", "about", &olo_kit::tr!("Couldn't create a link: {}", e), &["OK"], |_| {});
+                                    let _ = open_app_alert("Tracker", "about", &olo_kit::tr!("Couldn’t create a link: {}", e), &["OK"], |_| {});
                                     break;
                                 }
                             }

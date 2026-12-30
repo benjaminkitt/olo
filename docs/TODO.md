@@ -19685,13 +19685,8 @@ spaces when another filter changes. Four tests, each failing on main
 
 #### P3
 
-- **Armada Fleet, Helm and Status layout (P3).** Check Fleet’s
-  labels at 2× and the two-pixel offset between Show and the date.
-  Check Helm’s sidebar in a horizontal third and the Read only
-  label in a vertical half and a quarter. Look for a second copy
-  of “0 items” one pixel away in Status. Check single-digit filter
-  counts, the height of the empty Agent Screens list and whether
-  dragging the sidebar divider selects a terminal cell.
+- **Armada’s Agent Screens list (P3).** Check the height of the list
+  on a host with no screens.
 - **Armada host and project boundaries (P3).** Check which projects
   the cut-off strip describes, what Queued means on an offline
   start and how File Manager receives `go-to:PATH`. Decide whether
@@ -20130,7 +20125,6 @@ spaces when another filter changes. Four tests, each failing on main
   replace the ten-second wait and still exercise the actual timer.
 - **P3 (pre-existing, review) · Pre-existing rustfmt drift in `crates/kit/src/lint.rs:431` (`click_tab` closure):** Clean up formatting separately.
 - **P3 (pre-existing, review) · 53 pre-existing clippy warnings in `crates/kit` lib tests and Armada `tsession review` near-level findings:** Clean up old kit test clippy warnings and audit Armada near-level findings (`"With open requests"` / `"Projects (3)"`, `"Cedar Market"` / `"lead"` at 1.25×/1.75×, `"Manage Hosts…"` / `"Billing on This Computer"`, tile head `"Starting"` / `"Open"`, `"Agent (1)"` / `"lead"` in folded window).
-- **P3 (pre-existing layout, review) · Folded Armada agent page `"Agent"` field (`x 22`) and agent name (`x 26`) sit 4 pt apart on the left:** Near-miss alignment on `main` in every folded layout (also noted beside Helm `"With open requests"` / `"Projects (3)"` 6 px offset).
 - **P3 (feature follow-up, design review) · Tracker confirmation before one request opens many folder windows:** Rather than capping at 256 in `RaiseGroup`, ask before a single reveal/open request opens more than a reasonable threshold of folder windows.
 - **SSH certificate authorities.** `known_hosts` still ignores
   `@cert-authority` records. Supporting certificate-authority
@@ -20186,12 +20180,8 @@ spaces when another filter changes. Four tests, each failing on main
 - **Armada navigation and layout (P3).** Decide whether a second
   launch should open another window and whether Forward should
   reopen a screen or show its project’s Agent Screens page.
-  Check the two-pixel difference between the project switcher
-  and the headings for Pins, Activity, Vault, Agent Screens and
-  Providers in German and English. Check the repeated German
-  New Project tip in Helm and compare times with the selected
-  clock format. Verify that terminal selection survives rewrap
-  or clears and check wheel scrolling between rows.
+  Check the Providers heading beside the project picker in
+  German and English.
 - **Extra windows for Armada's layout checks.** Add `--open`
   targets for End Vault Share, Edit Vault Item, Review Signing
   and the elevation sign-in window.
@@ -20213,11 +20203,9 @@ spaces when another filter changes. Four tests, each failing on main
   `2.32.0`. Add `--strict`, `--no-warning` / `OP_INJECT_NO_WARNING`
   warnings, and env-file key variables (`${STAGE}_URL=...`) as a
   follow-up.
-- **Armada layout and focus after a late reply.** Check the German
-  closing quote on “other.txt”, the half-tile left edge at 2× and
-  sidebar baselines beside the project switcher. Verify that a
-  delayed terminal or lead reply leaves the keyboard in a field
-  where someone has since started typing.
+- **Armada switching pictures.** Check the German closing quote on
+  “other.txt” and the half-tile left edge at 2× in the original
+  switching case.
 - **Straight apostrophes in word catalogs (P3).** Review the
   remaining English keys with straight apostrophes between letters.
   When changing an interface message, update its callers and the
@@ -33048,6 +33036,45 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Armada’s project picker and late replies.**~~ On Pins, Activity,
+  Status and Vault, the first row lines up with the project picker.
+  The folded Agent page lines up the picker, status mark and terminal
+  on the left. The agent’s name follows the mark. A terminal or lead
+  that opens after you start typing leaves the keyboard in your draft
+  (`eebe9e275`).
+- ~~**Armada’s Status list and compact Helm sidebar.**~~ Status gives
+  the item count once, even on an empty list. Helm leaves room below
+  the project picker in a horizontal third. New Project and Hosts
+  line up with Open Project. Read only fits in both a
+  vertical half and a quarter, in English and German. Fleet’s labels
+  line up at 2×. Show sits beside the number of hidden agents, on the
+  same baseline at all five scales. In German, the quota date and
+  the time after Updated follow the desktop’s clock setting. The
+  tip for New Project no longer repeats its visible label over
+  the next action.
+- ~~**Armada terminal selection and scrolling.**~~ A host resize stops
+  a drag from selecting words on a different line. Text settles on
+  whole rows after the last wheel step or a touchpad gesture.
+  Dragging the Agents divider left Copy disabled until the user
+  selected text in the terminal.
+- ~~**Counts in filter menus.**~~ The Armada sidebar and the kit’s
+  filter menus show counts in the selected number format. A single
+  digit lines up on the right with larger counts. Keyboard shortcuts
+  and paired status columns keep their own alignment. Changing the
+  scale with a filter open no longer replaces its last choice with
+  an arrow when rounding the outside padding down would fit it.
+  A long menu scrolled to the last item stays there when the scale
+  changes.
+  See `b2869e21e` and `5f96670bf`.
+- ~~**Moving a fixed panel.**~~ Place now respects the minimum and
+  maximum size on each axis. A move at the same size no longer waits
+  for a repaint the panel will never send. A second Place can still
+  cancel a pending resize (`b080ee117`).
+- ~~**Apostrophes in translated messages.**~~ Controls and alerts use
+  typographic apostrophes. The corresponding entries in all twelve
+  translations moved with the English keys. Names, saved shortcuts
+  and command output keep their original spelling (`97f67051f`).
 
 - ~~**Rex file paths and canceled connections.**~~ Rex closes an
   abandoned SSH channel when its confirmation arrives (`36213bf99`).

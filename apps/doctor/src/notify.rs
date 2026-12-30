@@ -19,6 +19,7 @@
 
 use std::{collections::BTreeSet, os::unix::fs::DirBuilderExt as _, path::PathBuf, sync::mpsc, time::Duration};
 
+use olo_kit::words::{count, tr};
 use olo_kit_base::notify::{Note, NoteEvent, NoteId, Notifier};
 use serde::{Deserialize, Serialize};
 
@@ -103,6 +104,25 @@ fn open_doctor() {
     let _ = olo_xdg::open::spawn_app(&[exe.into_os_string()], "olo.doctor");
 }
 
+/// The background watcher has no window to follow language changes.
+/// Ask when there is news, on the worker already preparing the note.
+fn note_language() {
+    if let Some(settings) = olo_kit_base::settings::current() {
+        olo_kit::words::start(&settings.language);
+    }
+}
+
+fn finding_note(findings: &[&Finding]) -> Note {
+    let n = findings.len() as u64;
+    let (summary, icon) = match findings.first().map(|f| f.severity) {
+        Some(Severity::Suggestion) => (count(n, "Olo has a suggestion", "Olo has {n} suggestions"), "suggestions"),
+        Some(Severity::Critical) if n == 1 => (tr("Olo Doctor found a critical problem").to_owned(), "doctor"),
+        _ => (count(n, "Olo Doctor found a problem", "Olo Doctor found {n} problems"), "doctor"),
+    };
+    let body = findings.iter().map(|f| crate::app::curled(&f.title)).collect::<Vec<_>>().join("\n");
+    Note::new(summary).body(body).icon(icon).action("default", tr("Show")).action("show", tr("Show in Olo Doctor"))
+}
+
 /// Tell of the suggestions in `findings` not told before (one note,
 /// the suggestion box its picture).
 fn tell_suggestions(notes: &Notifier, findings: &[Finding]) {
@@ -112,9 +132,8 @@ fn tell_suggestions(notes: &Notifier, findings: &[Finding]) {
         return;
     }
     write_told(&told);
-    let summary = if new.len() == 1 { "Olo has a suggestion".to_owned() } else { format!("Olo has {} suggestions", new.len()) };
-    let body = new.iter().map(|f| crate::app::curled(&f.title)).collect::<Vec<_>>().join("\n");
-    notes.show(None, Note::new(summary).body(body).icon("suggestions").action("default", "Show").action("show", "Show in Olo Doctor"));
+    note_language();
+    notes.show(None, finding_note(&new));
 }
 
 /// What's waiting in Olo Doctor, as Deskbar's red dot and Notifications'
@@ -152,14 +171,8 @@ fn look(notes: &Notifier, suggestions: bool) -> bool {
     if new.is_empty() {
         return false;
     }
-    let critical = new.iter().any(|f| f.severity == Severity::Critical);
-    let summary = match (new.len(), critical) {
-        (1, true) => "Olo Doctor found a critical problem".to_owned(),
-        (1, false) => "Olo Doctor found a problem".to_owned(),
-        (n, _) => format!("Olo Doctor found {n} problems"),
-    };
-    let body = new.iter().map(|f| crate::app::curled(&f.title)).collect::<Vec<_>>().join("\n");
-    notes.show(None, Note::new(summary).body(body).icon("doctor").action("default", "Show").action("show", "Show in Olo Doctor"));
+    note_language();
+    notes.show(None, finding_note(&new));
     true
 }
 
@@ -331,19 +344,23 @@ fn tell_crashes(notes: &Notifier, shown: &Shown) {
     }
     told.crashes = remember;
     write_told(&told);
+    if new.is_empty() {
+        return;
+    }
+    note_language();
     if new.len() > CRASHES_AT_ONCE {
-        let names: BTreeSet<String> = new.iter().map(|c| crate::crashes::name(&c.program)).collect();
+        let names: BTreeSet<String> = new.iter().map(|c| crate::crashes::shown_name(&c.program).to_owned()).collect();
         let body = names.into_iter().collect::<Vec<_>>().join(", ");
-        let id = notes.show(None, Note::new(format!("{} crashes", new.len())).body(body).icon("doctor").action("default", "Show").action("show", "Show in Logs"));
+        let id = notes.show(None, Note::new(count(new.len() as u64, "1 crash", "{n} crashes")).body(body).icon("doctor").action("default", tr("Show")).action("show", tr("Show in Logs")));
         shown.lock().unwrap_or_else(|e| e.into_inner()).insert(id, new[0].clone());
         return;
     }
     for c in new {
-        let note = Note::new(format!("{} crashed", crate::crashes::name(&c.program)))
-            .body(crate::crashes::summary(&c))
+        let note = Note::new(olo_kit::tr!("{} crashed", crate::crashes::shown_name(&c.program)))
+            .body(crate::crashes::shown_summary(&c))
             .icon(crate::crashes::icon(&c.program))
-            .action("default", "Show")
-            .action("show", "Show in Logs");
+            .action("default", tr("Show"))
+            .action("show", tr("Show in Logs"));
         let id = notes.show(None, note);
         shown.lock().unwrap_or_else(|e| e.into_inner()).insert(id, c);
     }
@@ -357,23 +374,33 @@ fn open_logs(c: &crate::crashes::Crash) {
     let _ = olo_xdg::open::spawn_app(&[exe.into_os_string(), "--query".into(), crate::crashes::logs_query(c, now).into()], "olo.logs");
 }
 
+fn heal_note(h: &Heal) -> Option<Note> {
+    let bluetooth = h.interface.starts_with("hci") || h.driver.starts_with("bt");
+    let note = match (&h.rejoined, &h.error) {
+        (Some(_), _) if bluetooth => Note::new(tr("Olo fixed Bluetooth")).body(olo_kit::tr!("Bluetooth’s hardware had stopped answering ({}). Olo started it again: devices connect again.", h.why)),
+        (Some(network), _) => Note::new(tr("Olo fixed the Wi-Fi")).body(olo_kit::tr!("The Wi-Fi chip had stopped joining networks ({}). Olo started it again and joined {}.", h.why, network)),
+        (None, Some(e)) if bluetooth => Note::new(tr("Bluetooth isn’t answering")).body(format!("{e}.")),
+        (None, Some(e)) => Note::new(tr("Wi-Fi couldn’t join")).body(format!("{e}.")),
+        (None, None) => return None,
+    };
+    Some(note.icon("doctor").action("default", tr("Show")))
+}
+
 /// What the healer did since last told (Wi-Fi's or Bluetooth's), in a
 /// notification each.
 fn tell_heals(notes: &Notifier) {
     let Some(report) = std::fs::read_to_string(HEAL_REPORT).ok().and_then(|t| serde_json::from_str::<Heals>(&t).ok()) else { return };
     let mut told = read_told();
     let since = told.heals;
-    for h in report.heals.iter().filter(|h| h.at > since) {
-        let bluetooth = h.interface.starts_with("hci") || h.driver.starts_with("bt");
-        let note = match (&h.rejoined, &h.error) {
-            (Some(_), _) if bluetooth => Note::new("Olo fixed Bluetooth").body(format!("Bluetooth’s hardware had stopped answering ({}). Olo started it again: devices connect again.", h.why)),
-            (Some(network), _) => Note::new("Olo fixed the Wi-Fi").body(format!("The Wi-Fi chip had stopped joining networks ({}). Olo started it again and joined {network}.", h.why)),
-            (None, Some(e)) if bluetooth => Note::new("Bluetooth isn’t answering").body(format!("{e}.")),
-            (None, Some(e)) => Note::new("Wi-Fi couldn’t join").body(format!("{e}.")),
-            // Under way: told once it has come to something.
-            (None, None) => return,
-        };
-        notes.show(None, note.icon("doctor").action("default", "Show"));
+    let mut pending = report.heals.iter().filter(|h| h.at > since).peekable();
+    if pending.peek().is_none() {
+        return;
+    }
+    note_language();
+    for h in pending {
+        // Wait for an outcome before recording the reset as told.
+        let Some(note) = heal_note(h) else { return };
+        notes.show(None, note);
         told.heals = h.at;
         write_told(&told);
     }
@@ -553,6 +580,26 @@ mod tests {
 
     fn finding(id: &str, severity: Severity) -> Finding {
         Finding { id: id.into(), severity, title: id.into(), detail: String::new(), fix: None }
+    }
+
+    #[test]
+    fn doctor_notes_follow_the_language_and_keep_names_actions_and_history() {
+        crate::test_language::in_language("de", || {
+            let issue = Finding { title: "rtkit isn't running".into(), ..finding("rtkit", Severity::Problem) };
+            let other = finding("example", Severity::Problem);
+            let old = told_as(&issue);
+            let note = finding_note(&[&issue, &other]);
+            assert_eq!(note.summary, "Olo Doctor hat 2 Probleme gefunden");
+            assert_eq!(note.body, "rtkit läuft nicht\nexample");
+            assert_eq!(note.actions, [("default".to_owned(), "Zeigen".to_owned()), ("show".to_owned(), "In Olo Doctor anzeigen".to_owned())]);
+            let heal = Heal { why: "error 27".into(), rejoined: Some("O'Neil".into()), ..Default::default() };
+            let note = heal_note(&heal).unwrap();
+            assert_eq!(note.summary, "Olo hat das WLAN repariert");
+            assert!(note.body.contains("error 27") && note.body.contains("O'Neil"), "{}", note.body);
+            olo_kit::words::set("en");
+            assert_eq!(finding_note(&[&issue]).summary, "Olo Doctor found a problem");
+            assert_eq!(told_as(&issue), old);
+        });
     }
 
     /// What's waiting: the critical and the problems; what's recommended

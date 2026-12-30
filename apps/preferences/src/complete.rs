@@ -85,7 +85,7 @@ fn ask_stats() -> Option<Stats> {
 /// Turned on: saved, olo-complete started (if it isn't), its first
 /// fine-tune from the history asked for and waited for.
 fn turn_on() -> Result<(), String> {
-    Settings { enabled: true }.save().map_err(|e| olo_kit::tr!("Couldn't save the setting: {}", e))?;
+    Settings { enabled: true }.save().map_err(|e| olo_kit::tr!("Couldn’t save the setting: {}", e))?;
     if !protocol::running() {
         protocol::start();
         let since = Instant::now();
@@ -99,7 +99,7 @@ fn turn_on() -> Result<(), String> {
     match protocol::ask(&Request::Learn, Duration::from_secs(120)) {
         Some(Reply::Learned(_)) => Ok(()),
         Some(Reply::Error { message }) => Err(olo_kit::tr!("The first fine-tune failed: {}", message)),
-        _ => Err(olo_kit::words::tr("olo-complete didn't answer while learning.").into()),
+        _ => Err(olo_kit::words::tr("olo-complete didn’t answer while learning.").into()),
     }
 }
 
@@ -144,7 +144,7 @@ fn link(proxy: olo_kit::Proxy) -> &'static Link {
                             // (It reads the file again, finds itself off, goes.)
                             protocol::tell(&Request::Reload);
                             let mut s = sh.lock().unwrap();
-                            (s.on, s.stats, s.error) = (false, None, saved.err().map(|e| olo_kit::tr!("Couldn't save the setting: {}", e)));
+                            (s.on, s.stats, s.error) = (false, None, saved.err().map(|e| olo_kit::tr!("Couldn’t save the setting: {}", e)));
                         }
                     }
                     proxy.send(Msg::Redraw);

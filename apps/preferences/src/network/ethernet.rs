@@ -258,7 +258,7 @@ pub fn ui(ui: &mut Ui, st: &mut State, status: &Status, extra: &Extra, busy: boo
         ui.note(if profile.is_none() {
             "Connect it once to have settings of its own."
         } else {
-            "Leave the DNS servers empty to use the network's. DNS servers set for every link (the DNS tab) take the place of these."
+            "Leave the DNS servers empty to use the network’s. DNS servers set for every link (the DNS tab) take the place of these."
         });
         if let (true, Err(why)) = (changed, &valid) {
             ui.problem_note(why.clone());

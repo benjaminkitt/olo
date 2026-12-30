@@ -93,7 +93,7 @@ impl ArmadaApp {
         } else if agent.start_waits.is_some() || matches!(agent.state, AgentState::Starting) {
             Some(olo_kit::tr!("Starting the agent…").to_owned())
         } else if !agent.state.is_live() {
-            Some(olo_kit::tr!("{} isn't running. Start it to see its terminal.", agent.handle))
+            Some(olo_kit::tr!("{} isn’t running. Start it to see its terminal.", agent.handle))
         } else if self.conn.is_none() || !agent.has_pty || agent.pty_id.as_deref().is_none_or(|id| !self.term_sync.attached_to(id)) {
             Some(olo_kit::tr!("Not connected").to_owned())
         } else {

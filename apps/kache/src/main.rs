@@ -313,7 +313,7 @@ impl Kache {
             "open-log" => {
                 let log = data::cache_dir().join("daemon.log");
                 if let Err(e) = olo_xdg::spawn_detached(&format!("olo-logs '{}'", log.display().to_string().replace('\'', "'\\''"))) {
-                    self.say(olo_kit::tr!("The log can't be opened: {}", e), true);
+                    self.say(olo_kit::tr!("The log can’t be opened: {}", e), true);
                 }
             }
             "close" | "quit" => olo_kit::quit(),
@@ -349,7 +349,7 @@ impl Kache {
             view = view.item(s.name(), s.command()).checked(self.section == s);
         }
         vec![
-            Menu::new("File").app_items(None).item("Refresh", "refresh").key("r").separator().item("Open kache's Log", "open-log").close_quit(),
+            Menu::new("File").app_items(None).item("Refresh", "refresh").key("r").separator().item("Open kache’s Log", "open-log").close_quit(),
             Menu::new("Kache")
                 .item("Restart", "restart")
                 .enabled(!busy && running.is_some())
@@ -445,8 +445,8 @@ impl Kache {
                 if u.active == "failed" { olo_kit::words::tr("kache is stopped: it failed").to_owned() } else { olo_kit::words::tr("kache is stopped").to_owned() },
                 olo_kit::words::tr("Builds go on without the cache until it starts.").to_owned(),
             ),
-            Some(_) => (olo_kit::words::tr("kache isn't set up as a service").into(), olo_kit::tr!("No {} for this account.", data::UNIT)),
-            None => (olo_kit::words::tr("kache's service can't be asked").into(), olo_kit::words::tr("The user session's systemd didn't answer.").into()),
+            Some(_) => (olo_kit::words::tr("kache isn’t set up as a service").into(), olo_kit::tr!("No {} for this account.", data::UNIT)),
+            None => (olo_kit::words::tr("kache’s service can’t be asked").into(), olo_kit::words::tr("The user session’s systemd didn’t answer.").into()),
         };
         let running = self.running();
         let buttons = div()
@@ -507,7 +507,7 @@ impl Kache {
                 }
                 card.child(Facts::new(facts).stack_when_narrow())
             }
-            None => Card::new("kache-store", "Store").figure("—").caption("kache's daemon isn't answering").child(Facts::new(Vec::new())),
+            None => Card::new("kache-store", "Store").figure("—").caption("kache’s daemon isn’t answering").child(Facts::new(Vec::new())),
         };
         let day = &snap.day;
         let rate = day.rate().map_or("—".to_owned(), |r| style::percent((r * 100.0).round(), 0));
@@ -518,7 +518,7 @@ impl Kache {
         if day.incremental > 0 {
             facts.push((olo_kit::words::tr("Built incrementally").into(), style::thousands(day.incremental as usize).into()));
         }
-        facts.push((olo_kit::words::tr("Couldn't be cached").into(), style::thousands(day.others as usize).into()));
+        facts.push((olo_kit::words::tr("Couldn’t be cached").into(), style::thousands(day.others as usize).into()));
         if day.saved_ms > 0 {
             facts.push((olo_kit::words::tr("Time saved").into(), olo_kit::tr!("about {}", data::span(day.saved_ms)).into()));
         }
@@ -624,7 +624,7 @@ impl Kache {
                 .flex_shrink_0()
                 .gap(px(m::SPACING))
                 .child(div().min_w_0().child(Card::new("kache-projects", "Projects").caption("built most, the last 24 hours").child(Facts::new(projects))))
-                .child(div().min_w_0().child(Card::new("kache-slowest", "Slowest compiles").caption("a crate's misses together, the last 24 hours").child(Facts::new(slowest))))
+                .child(div().min_w_0().child(Card::new("kache-slowest", "Slowest compiles").caption("a crate’s misses together, the last 24 hours").child(Facts::new(slowest))))
                 .child(div().min_w_0().child(Card::new("kache-causes", "Why misses missed").caption("the last 24 hours").child(Facts::new(causes))))
         });
         // A crate and what came of it side by side, however narrow the
@@ -886,7 +886,7 @@ fn hour_colours(p: &olo_theme::Palette) -> [olo_kit::Hsla; 4] {
 /// window: a third of a screen).
 fn hours_legend(day: &data::Day) -> Element {
     let counts = [day.hits, day.misses, day.incremental, day.others];
-    const NAMES: [&str; 4] = ["Hits", "Misses", "Built incrementally", "Couldn't be cached"];
+    const NAMES: [&str; 4] = ["Hits", "Misses", "Built incrementally", "Couldn’t be cached"];
     let items = move |colours: [olo_kit::Hsla; 4]| -> Vec<olo_kit::widgets::charts::LegendItem> {
         (0..4).map(|i| olo_kit::widgets::charts::LegendItem { color: colours[i], name: NAMES[i].into(), value: style::thousands(counts[i] as usize).into() }).collect()
     };

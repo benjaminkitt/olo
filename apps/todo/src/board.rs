@@ -786,7 +786,7 @@ pub fn view(v: &mut ToDoApp, width: f32, height: f32, cx: &mut Cx<ToDoApp>) -> E
                 .flex()
                 .flex_col()
                 .gap(px(m::SPACING))
-                .child(StringView::new("A board's lanes are the list's sections, one for each stage of the work, and last what's done. Drag to-dos between them.").dim(true).wrap(true))
+                .child(StringView::new("A board’s lanes are the list’s sections, one for each stage of the work, and last what’s done. Drag to-dos between them.").dim(true).wrap(true))
                 .child(div().flex().child(
                     Button::new("Start with To Do and Doing").id("starter").min_width(wide).on_click(cx.listener(move |_: &mut ToDoApp, _: &ClickEvent, cx| cx.send(Msg::Starter(start_id.clone())))),
                 ))

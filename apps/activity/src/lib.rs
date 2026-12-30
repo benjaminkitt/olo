@@ -659,9 +659,9 @@ fn act_all(route: Route, access: Access, actions: Vec<Action>, cx: &mut WindowCx
     }
     if !needs.is_empty() {
         let message = if one {
-            olo_kit::tr!("{} Activity Monitor can do it once you give it full access, with an administrator's password.", why)
+            olo_kit::tr!("{} Activity Monitor can do it once you give it full access, with an administrator’s password.", why)
         } else {
-            olo_kit::tr!("{} of them belong to someone else. Activity Monitor can act on those once you give it full access, with an administrator's password.", needs.len())
+            olo_kit::tr!("{} of them belong to someone else. Activity Monitor can act on those once you give it full access, with an administrator’s password.", needs.len())
         };
         open_alert(cx, "Activity Monitor", "authentication", &message, &["Cancel", "Get Full Access…"], move |choice, _| {
             if *choice == Some(1) {
@@ -1861,7 +1861,7 @@ impl Hub {
                 self.helper = Some(h);
                 self.set_access(Access::Asking);
             }
-            Err(e) => self.alert(olo_kit::tr!("Full access couldn't be asked for. {}", e)),
+            Err(e) => self.alert(olo_kit::tr!("Full access couldn’t be asked for. {}", e)),
         }
     }
 

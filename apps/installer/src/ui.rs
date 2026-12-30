@@ -451,7 +451,7 @@ impl Setup {
             .flex_col()
             .gap(px(m::STACK))
             .child(choice(
-                CheckBox::new("Olo's login screen", ch.login_screen).id("login-screen").enabled(can).on_toggle(cx.msg_with(|on: &bool| Msg::LoginScreen(*on))),
+                CheckBox::new("Olo’s login screen", ch.login_screen).id("login-screen").enabled(can).on_toggle(cx.msg_with(|on: &bool| Msg::LoginScreen(*on))),
                 &updated(
                     had.login_screen,
                     if arch {
@@ -462,7 +462,7 @@ impl Setup {
                 ),
             ))
             .child(choice(
-                CheckBox::new("Olo's boot splash", ch.boot_splash).id("boot-splash").enabled(can).on_toggle(cx.msg_with(|on: &bool| Msg::BootSplash(*on))),
+                CheckBox::new("Olo’s boot splash", ch.boot_splash).id("boot-splash").enabled(can).on_toggle(cx.msg_with(|on: &bool| Msg::BootSplash(*on))),
                 &updated(had.boot_splash, olo_kit::tr!("Show Olo’s picture instead of the usual one when the computer starts.")),
             ));
         if !arch {

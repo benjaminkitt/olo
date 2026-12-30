@@ -394,7 +394,7 @@ pub const TUNABLES: &[(&str, &str)] = &[
     ("vm.overcommit_memory", "Memory overcommit (0 guess, 1 always, 2 never)"),
     ("vm.page-cluster", "Pages read from swap at once (2ⁿ)"),
     ("vm.min_free_kbytes", "Memory kept free (KB)"),
-    ("kernel.sched_autogroup_enabled", "Group a session's tasks for fairness"),
+    ("kernel.sched_autogroup_enabled", "Group a session’s tasks for fairness"),
     ("kernel.pid_max", "The highest process ID"),
     ("kernel.threads-max", "The most threads at once"),
     ("fs.file-max", "The most open files at once"),

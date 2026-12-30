@@ -204,7 +204,7 @@ pub(crate) fn keep_in_passwords() -> Result<(), String> {
     let request = olo_keychain::Request::KeepSecret {
         title: target::KEY_TITLE.into(),
         secret: key.to_hex(),
-        note: olo_kit::words::tr("The key to DiskBackup's backups: without it they can't be read. DiskBackup keeps a copy in this computer's keyring; on another computer, it reads it from here.")
+        note: olo_kit::words::tr("The key to DiskBackup’s backups: without it they can’t be read. DiskBackup keeps a copy in this computer’s keyring; on another computer, it reads it from here.")
             .into(),
     };
     match target::passwords(&request)? {

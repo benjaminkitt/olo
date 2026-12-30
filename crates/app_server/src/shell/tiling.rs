@@ -1031,6 +1031,38 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         self.space.output_under(pointer).next().cloned().or_else(|| self.main_output())
     }
 
+    /// An explicit Place moves a fixed panel and can resize a window
+    /// on either axis within the limits its client set.
+    pub(crate) fn place_frame(&mut self, window: &WindowElement, frame: olo_protocol::Frame) {
+        let least = super::groups::least_frame(window);
+        let most = most_frame(window);
+        let fit = |n: i32, min, max| {
+            let n = if max > 0 { n.min(max) } else { n };
+            n.max(min)
+        };
+        let size = (fit(frame.width, least.w, most.w), fit(frame.height, least.h, most.h));
+        let to = self.reachable(Rectangle::new((frame.x, frame.y).into(), size.into()));
+        // A fixed panel already at its size has nothing to redraw.
+        // If a different size is on the way, supersede it as usual.
+        let WindowSurface::Wayland(t) = window.0.underlying_surface();
+        if (least.w == most.w || least.h == most.h)
+            && window.geometry().size == to.size
+            && !self.glide_frames
+            && !self.gliding(window)
+            && !self.is_zoomed(window)
+            && !t.has_pending_changes()
+            && !super::grabs::size_in_flight(t)
+        {
+            self.unfollow(window);
+            self.space.relocate_element(window, to.loc);
+            return;
+        }
+        self.set_frame(window, to, false);
+        if !self.gliding(window) {
+            super::grabs::repeat_place_if_needed(window);
+        }
+    }
+
     /// Put a window's frame (tab and border included) at `frame`, no longer
     /// zoomed. `remember`: keep where it was, for Restore.
     pub fn set_frame(&mut self, window: &WindowElement, frame: Rectangle<i32, Logical>, remember: bool) {

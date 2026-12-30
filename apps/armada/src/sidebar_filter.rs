@@ -759,19 +759,6 @@ pub(crate) fn fold_summary_line(summary: &FoldSummary) -> String {
 
 // ---- Shared Filter Control (used by Sidebar and Agent Screens) -------------
 
-/// Format an integer count with thousands separators for menu key columns.
-fn count_label(n: usize) -> String {
-    let s = n.to_string();
-    let mut out = String::with_capacity(s.len() + s.len() / 3);
-    for (i, ch) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i) % 3 == 0 {
-            out.push(',');
-        }
-        out.push(ch);
-    }
-    out
-}
-
 fn chosen_facet_values(f: &Facet, q: &Query) -> Vec<String> {
     f.chosen(q).iter().map(|n| f.values.iter().find(|v| n.is(&v.value)).map_or_else(|| n.as_str().to_owned(), |v| v.value.clone())).collect()
 }
@@ -780,7 +767,7 @@ fn chosen_facet_values(f: &Facet, q: &Query) -> Vec<String> {
 pub(crate) fn build_filter_menu(query_text: &str, facets: &[Facet], show_stopped: bool, stopped_count: usize) -> Menu {
     let mut popup = Menu::new("Filter").item("Show Stopped", "toggle:stopped").checked(show_stopped);
     if stopped_count > 0 {
-        popup = popup.keys(count_label(stopped_count));
+        popup = popup.detail(style::thousands(stopped_count));
     }
 
     if !facets.is_empty() {
@@ -796,7 +783,7 @@ pub(crate) fn build_filter_menu(query_text: &str, facets: &[Facet], show_stopped
                 if let Some(n) = v.count
                     && n > 0
                 {
-                    popup = popup.keys(count_label(n));
+                    popup = popup.detail(style::thousands(n));
                 }
             }
         }
@@ -813,7 +800,7 @@ pub(crate) fn build_filter_menu(query_text: &str, facets: &[Facet], show_stopped
                     if let Some(n) = v.count
                         && n > 0
                     {
-                        sub = sub.keys(count_label(n));
+                        sub = sub.detail(style::thousands(n));
                     }
                 }
                 popup = popup.submenu(sub);
@@ -1253,6 +1240,24 @@ mod tests {
             assert_eq!(destinations.iter().filter(|d| *d == handle).count(), 1, "{destinations:?}");
             assert_eq!(ships.iter().filter(|s| **s == handle).count(), 1, "{ships:?}");
         }
+    }
+
+    #[test]
+    fn the_filter_menu_lines_up_single_and_double_digit_counts() {
+        let _lint = olo_kit::lint::Lint::new();
+        let mut agents: Vec<_> = (0..12).map(|i| make_agent(&format!("agent-{i}"), None, CliKind::Command, AgentState::Working)).collect();
+        agents.push(make_agent("idle", None, CliKind::Command, AgentState::Idle));
+        let window = open_with_agents(agents, None);
+        olo_kit::lint::settle(&window);
+        let lines = ask(&window, |app, cx| {
+            let popup = build_filter_menu("", &sidebar_facets(&app.agents, &[]), false, 0);
+            let anchor = Bounds::new(point(px(20.), px(60.)), olo_kit::size(px(100.), px(m::CONTROL_HEIGHT)));
+            let menu = menu::popup(cx, popup, anchor, Corner::BottomLeft, |_, _| {}).expect("the filter menu opens");
+            menu.with(cx, olo_kit::review::drawn_text).expect("the open menu draws")
+        });
+        window.close();
+        let right = |value: &str| lines.iter().find(|line| line.label == value).unwrap_or_else(|| panic!("missing {value} in {lines:?}")).rect.max.x;
+        assert!((right("1") - right("12")).abs() < 1., "the counts end at {} and {}", right("1"), right("12"));
     }
 
     /// Fault-first test: typing in the sidebar's filter field narrows the tree's rows and

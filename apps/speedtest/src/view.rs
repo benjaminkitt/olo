@@ -388,7 +388,7 @@ impl Speed {
     fn progress(&self) -> (f32, String) {
         let Some(running) = &self.running else {
             return match (&self.results, &self.error) {
-                (_, Some(e)) => (0.0, olo_kit::tr!("The test didn't finish: {}.", e)),
+                (_, Some(e)) => (0.0, olo_kit::tr!("The test didn’t finish: {}.", e)),
                 (Some(r), _) => (0.0, olo_kit::ago::ago_secs(r.when as i64, |d| if r.stopped { olo_kit::tr!("Stopped part way, {}", ago(d)) } else { olo_kit::tr!("Tested {}", ago(d)) })),
                 _ => (0.0, olo_kit::words::tr("Not tested yet.").into()),
             };
