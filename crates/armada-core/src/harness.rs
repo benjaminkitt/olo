@@ -3234,7 +3234,11 @@ pub(crate) fn classify_screen_with_clock(cli: CliKind, screen_text: &str, prev_s
             olo_agent_screen::State::Idle => (AgentState::Idle, compacted),
         }
     } else if cli == CliKind::Pi {
-        // First-class Pi TUI state detection (idle prompt vs active streaming/thinking spinner).
+        // Before Pi draws anything, its first prompt cannot end a turn.
+        // Counting it would hide the first answer in the new session.
+        if matches!(prev_state, AgentState::Starting) && screen_text.trim().is_empty() {
+            return (AgentState::Starting, compacted);
+        }
         let tail_lines: Vec<&str> = screen_text.lines().rev().take(8).collect();
         let active_spinner = tail_lines.iter().any(|l| {
             let t = l.trim();
