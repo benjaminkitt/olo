@@ -966,7 +966,7 @@ impl Glances {
                 card = card.part(Part::Rows { heading: None, rows });
             }
             Some(Body::Spans { spans, .. }) => {
-                let rows = spans.iter().map(|s| Row::new(s.label.clone(), format!("{} to {}", s.low_text, s.high_text))).collect();
+                let rows = spans.iter().map(|s| Row::new(s.label.clone(), olo_kit::tr!("{} to {}", s.low_text, s.high_text))).collect();
                 card = card.part(Part::Rows { heading: None, rows });
             }
             Some(Body::Lines { lines }) => {
@@ -1215,6 +1215,21 @@ mod tests {
         assert_eq!(stays_words(2, 1).as_deref(), Some("2 pinned and 1 waiting stay"));
     }
     use olo_protocol::glance::Entry;
+
+    #[test]
+    fn the_weather_card_shows_the_range_in_the_desktop_language() {
+        crate::test_language::in_language("de", || {
+            let mut gl = Glances::default();
+            let weather = Widget::new(1, Measure::App { app: "weather".into(), glance: "days".into(), options: Default::default() });
+            let span = g::Span { label: "Heute".into(), low: 6., high: 12., low_text: "6°".into(), high_text: "12°".into(), ..Default::default() };
+            let body = Body::Spans { spans: vec![span], min: 6., max: 12. };
+            let entry = Entry { from: 0, glance: Glance { body: Some(body), ..Default::default() } };
+            gl.timelines.insert(weather.id, Timeline { made: 0, entries: vec![entry] });
+            let card = gl.card(&weather);
+            let [Part::Rows { rows, .. }] = card.parts.as_slice() else { panic!("missing daily temperatures") };
+            assert_eq!((rows[0].name.as_str(), rows[0].value.as_str()), ("Heute", "6° bis 12°"));
+        });
+    }
 
     #[test]
     fn a_widget_turns_between_minute_ticks() {

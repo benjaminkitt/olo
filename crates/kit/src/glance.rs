@@ -1498,7 +1498,7 @@ fn paint_spans(g: &mut Painter, left: f32, right: f32, top: f32, spans: &[Span],
             let paint = linear_gradient(90.0, linear_color_stop(style::c(warmth(p, a)), 0.0), linear_color_stop(style::c(warmth(p, b)), 1.0));
             g.paint_quad(fill(seg, paint).corner_radii(px(thick / 2.0)));
         }
-        let value = format!("{} to {}", span.low_text, span.high_text);
+        let value = crate::tr!("{} to {}", span.low_text, span.high_text);
         agent::record(g, agent::Node { role: "ListItem", name: Some(span.label.clone().into()), value: Some(value.into()), bounds: row, enabled: true, ..Default::default() });
     }
 }
@@ -2157,14 +2157,18 @@ mod tests {
                 canvas(move |g, r| paint(g, r, &gl, Size::Medium, 9., Inbox::default())).size_full()
             }
         }
-        let _lint = lint::Lint::new();
-        for (width, expected) in [(metrics::DESKBAR_WIDTH, "Max. 12°, min. 6°"), (300., FULL)] {
-            let window = open_window(WindowOptions::new("Days", width, 100.), |_| Days);
-            let (labels, cut) = lint::drawn(&window, |cx| (cx.agent_nodes(), cx.cut_texts()));
-            window.close();
-            assert!(labels.iter().any(|n| n.name.as_ref().is_some_and(|s| s.as_str() == expected)), "{width} pt: {labels:?}");
-            assert!(cut.is_empty(), "{width} pt: {cut:?}");
-        }
+        crate::test_language::in_language("de", || {
+            let _lint = lint::Lint::new();
+            for (width, expected) in [(metrics::DESKBAR_WIDTH, "Max. 12°, min. 6°"), (300., FULL)] {
+                let window = open_window(WindowOptions::new("Days", width, 100.), |_| Days);
+                let (labels, cut) = lint::drawn(&window, |cx| (cx.agent_nodes(), cx.cut_texts()));
+                window.close();
+                assert!(labels.iter().any(|n| n.name.as_ref().is_some_and(|s| s.as_str() == expected)), "{width} pt: {labels:?}");
+                let day = labels.iter().find(|n| n.name.as_ref().is_some_and(|s| s.as_str() == "Heute")).unwrap();
+                assert_eq!(day.value.as_ref().map(|v| v.as_str()), Some("6° bis 12°"));
+                assert!(cut.is_empty(), "{width} pt: {cut:?}");
+            }
+        });
     }
 
     #[test]
