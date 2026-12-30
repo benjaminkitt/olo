@@ -6,6 +6,46 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-29
 
+### Ports in a background Rex pane
+
+*19:01*
+
+The port link in the lower right stays readable while the pane above it has the keyboard. The demo shows port 3000.
+
+![Ports in a background Rex pane](2026-12-29/190105-ports-in-a-background-rex-pane.png)
+
+### Clearing a Log Viewer search
+
+*19:01*
+
+The Clear link beside Time stays readable against the AmigaOS panel when the pointer is over it.
+
+![Clearing a Log Viewer search](2026-12-29/190105-clearing-a-log-viewer-search.png)
+
+### How Pi signs in
+
+*19:01*
+
+In Brazilian Portuguese, Pi’s endpoint settings fit the narrow Providers tab. The disabled Sign In button returns when the window is wider.
+
+![How Pi signs in](2026-12-29/190105-how-pi-signs-in.png)
+
+### A long project name on Agent Screens
+
+*19:01*
+
+The one-line heading leaves room for the instructions. Its tip and the control tree give the full project name.
+
+![A long project name on Agent Screens](2026-12-29/190105-a-long-project-name-on-agent-screens.png)
+
+### New Screen in a short tile
+
+*19:01*
+
+Armada keeps the name field and New Screen button below the instructions in a 346 × 230 tile. The host update still fits under the menu.
+
+![New Screen in a short tile](2026-12-29/190105-new-screen-in-a-short-tile.png)
+
 ### A match under Quick Look’s Find bar
 
 *18:32*
