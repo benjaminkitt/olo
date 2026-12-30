@@ -566,7 +566,7 @@ impl Piece {
                     // A sunken field needs space above the next strip or grid.
                     Self::Strip(marks) if !*across => {
                         let followed = !items.last().is_some_and(|last| std::ptr::eq(part, last));
-                        if followed && marks.iter().any(|m| matches!(m, Mark::Field(_) | Mark::Entry(_))) { m::CONTROL_HEIGHT + m::TIGHT } else { m::CONTROL_HEIGHT }
+                        if followed && marks.iter().any(|m| matches!(m, Mark::Field(_) | Mark::Entry(_) | Mark::Hint(..))) { m::CONTROL_HEIGHT + m::TIGHT } else { m::CONTROL_HEIGHT }
                     }
                     Self::Art(Scene::Reading(_, _, false, _)) if !*across && items.len() > 1 => m::LIST_ROW,
                     part if !*across && items.len() > 1 => part.sql_lines().map_or(0., |lines| (m::LIST_ROW * lines as f32 + m::TIGHT).min(len * 0.46)),

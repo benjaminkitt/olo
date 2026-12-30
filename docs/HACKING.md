@@ -5575,6 +5575,13 @@ it.
   field was cut at its edge mid-word (Agent Armada's Keep It Going
   words, 2026-12-08). ⌘↑ and ⌘↓ are left to
   the window's menu.
+- **A short hint for narrow fields.** Give a single-line text field
+  a second hint with `TextField::compact_hint` or update both with
+  `set_hints`. In OTalk, use `Field` with `hint` and `compact_hint`.
+  Font Book shows “A or U+0041” when the full prompt would cut off the
+  code point. If neither hint fits, the field stays blank. Rest the
+  pointer on an ordinary field to read the full hint. A field's name
+  still identifies it to agents.
 - **A key that types is typed where the keyboard is, before anything
   above that text sees it** (`olo_interface`'s key dispatch,
   `typed_by`). A press goes down to what has the keyboard

@@ -1037,7 +1037,8 @@ const PANES: &str = r#"app Accounts {
         Panel(density: .compact) {
             Split(balance: .even, density: .regular) {
                 Section(title: "Clients", name: "Filter pane") {
-                    Field(query, name: "Filter", id: "filter", hint: "Find a client", change: t => query = t)
+                    Field(query, name: "Filter", id: "filter", hint: "Find a client by name, email address or telephone number",
+                        compact_hint: "Find a client", change: t => query = t)
                 }
                 Section(title: "Notes", name: "Notes pane") {
                     Editor(note, id: "notes", name: "Notes editor", change: t => note = t,
@@ -2437,7 +2438,8 @@ const COMPONENTS: &str = r#"app Components {
             FontBrowser("specimen", change: s => label=s)
             PaintCanvas("brush/5", change: s => label=s)
             VaultModel(id: "private") {
-                VaultTools { VaultAction("new"); VaultAction("passwords") }
+                VaultNavigation(pages: ["history", "entries"])
+                VaultTools { VaultAction("new"); VaultAction("passwords"); VaultAction("history") }
                 VaultSearch()
                 VaultEntries(source: true)
                 VaultStatus()
@@ -2447,7 +2449,13 @@ const COMPONENTS: &str = r#"app Components {
             TerminalTool("quick-apply", data: to_text(label), name: "Apply")
             TerminalLayout(navigation: "sessions", setup: "welcome", resume: "welcome", session_color: "", change: s => label=s) {
                 RexVault(preview: true) {
-                    VaultLink()
+                    VaultLink(position: "top")
+                    VaultNavigation(pages: ["entries", "access", "hosts", "history"])
+                    VaultSearch()
+                    VaultTools {
+                        VaultAction("share"); VaultAction("access"); VaultAction("revoke")
+                        VaultAction("hosts"); VaultAction("history")
+                    }
                     VaultEntries()
                     VaultStatus()
                     VaultScope(all_hosts: true)

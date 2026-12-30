@@ -378,7 +378,9 @@ impl Inputs {
                             f.set_font((count || node.flag("mono")).then(|| style::mono_font(olo_kit::FontWeight::NORMAL)), node.font_size(), cx);
                         }
                         f.set_keeps_enter(count || node.callbacks.contains_key("enter"));
-                        f.set_hint(node.string("hint").to_owned(), cx);
+                        let hint = node.string("hint");
+                        let compact = if node.kind == "Field" && !hint.is_empty() { node.string("compact_hint") } else { "" };
+                        f.set_hints(hint.to_owned(), compact.to_owned(), cx);
                         if let Some(stepper) = &mut input.stepper {
                             f.set_unlabelled(node.flag("hidden"), cx);
                             stepper.update(node, f.text(), f.is_composing());

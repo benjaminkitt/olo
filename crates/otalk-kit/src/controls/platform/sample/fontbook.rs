@@ -25,7 +25,7 @@ pub(super) fn mark(n: &Node, mode: &str) -> Option<Mark> {
             };
             Group(vec![Text(tr(title).into()), Space, Action(tr("Cancel")), Action(tr("Use Sample"))])
         }
-        "GlyphSearch" if mode == "glyphs" => Group(vec![Tool("←", false), Text("1 / 16".into()), Tool("→", false), Field(tr("Name, character or U+0041").into()), Action(tr("Find"))]),
+        "GlyphSearch" if mode == "glyphs" => Group(vec![Tool("←", false), Text("1 / 16".into()), Tool("→", false), Hint(tr("Name, character or U+0041"), tr("A or U+0041")), Action(tr("Find"))]),
         "FontFileName" if mode == "info" => Text("NotoSans[wght].ttf".into()),
         "FontStatus" if mode == "glyphs" => Text(tr("Click a character to copy it.").into()),
         "FontStatus" => Text(format!("{} · {}", tr("Olo"), olo_kit::tr!("{} glyphs", style::thousands(1824)))),

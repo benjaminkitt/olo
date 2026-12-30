@@ -12,6 +12,7 @@ pub(super) enum Mark {
     Text(String),
     Field(String),
     Entry(String),
+    Hint(&'static str, &'static str),
     Action(&'static str),
     NavigationAction(olo_kit::SharedString),
     Toggle(&'static str, bool),
@@ -36,6 +37,7 @@ impl Mark {
         match self {
             Self::Text(s) => measure(s) + 2. * m::TIGHT,
             Self::Field(s) | Self::Entry(s) => (measure(s) + 2. * m::SPACING).max(48.),
+            Self::Hint(..) => 48.,
             Self::Action(s) => (measure(s) + 2. * m::SPACING).max(42.),
             Self::NavigationAction(s) => olo_kit::widgets::button_width_of(s.clone(), false),
             Self::Toggle(s, _) => m::LIST_ROW + measure(s) + 2. * m::TIGHT,
@@ -79,15 +81,24 @@ impl Mark {
             Self::Action(s) => action(g, cell, p, s),
             Self::NavigationAction(s) => action(g, cell, p, s.as_str()),
             Self::Toggle(s, on) => toggle(g, cell, p, s, *on),
-            Self::Field(s) | Self::Entry(s) => {
-                let frame = style::snap(g, cell.inset(px(1.)));
-                style::fill_rect(g, frame, style::c(p.document_background));
-                style::sunken(g, frame, p, false);
-                text(g, frame, s, style::Align::Left, false, style::c(p.document_text));
-                describe(g, frame, "Label", s, None);
-            }
+            Self::Field(s) | Self::Entry(s) => field(g, cell, p, s, None),
+            Self::Hint(full, short) => field(g, cell, p, full, Some(short)),
         }
     }
+}
+
+fn field(g: &mut Painter, cell: Rect, p: &Palette, value: &str, compact: Option<&str>) {
+    let frame = style::snap(g, cell.inset(px(1.)));
+    style::fill_rect(g, frame, style::c(p.document_background));
+    style::sunken(g, frame, p, false);
+    let (label, ink) = if let Some(short) = compact {
+        let Some(hint) = [value, short].into_iter().find(|s| px(measure(s) + 8.) <= frame.size.width) else { return };
+        (hint, style::secondary_on(p, p.document_background))
+    } else {
+        (value, style::c(p.document_text))
+    };
+    text(g, frame, label, style::Align::Left, false, ink);
+    describe(g, frame, "Label", label, None);
 }
 
 pub(super) fn action(g: &mut Painter, cell: Rect, p: &Palette, label: &str) {
@@ -225,13 +236,13 @@ pub(super) fn paint(g: &mut Painter, b: Rect, p: &Palette, items: &[Mark]) {
     }
     let extra = (f32::from(b.size.width) - width(items)).max(0.);
     let width = f32::from(b.size.width);
-    let gaps = items.iter().filter(|m| matches!(m, Mark::Entry(_) | Mark::Space)).count().max(1);
+    let gaps = items.iter().filter(|m| matches!(m, Mark::Entry(_) | Mark::Hint(..) | Mark::Space)).count().max(1);
     let mut next = 0.;
     for (i, mark) in items.iter().enumerate() {
         if i > 0 {
             next += gap(&items[i - 1], mark);
         }
-        let w = mark.width() + if matches!(mark, Mark::Entry(_) | Mark::Space) { extra / gaps as f32 } else { 0. };
+        let w = mark.width() + if matches!(mark, Mark::Entry(_) | Mark::Hint(..) | Mark::Space) { extra / gaps as f32 } else { 0. };
         if next + w > width + 0.01 {
             break;
         }

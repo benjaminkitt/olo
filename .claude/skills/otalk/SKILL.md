@@ -258,6 +258,10 @@ hides when the detail takes over. For commands or totals that must
 stay visible, put a `Toolbar()` directly in the workspace. Check both
 visibility and enabled state there.
 
+Give a single-line `Field` a stable `name`. If the hint contains an
+example, supply a `compact_hint` that still shows a complete example
+in a narrow tile, such as `"A or U+0041"` for a character search.
+
 Write layout, navigation, presets, workflow and rules in OTalk.
 Combine individual document controls in `DocumentModel`. Use
 `MonitorModel`, `FolderModel`, `UsageModel`, `DisplayModel`, capture

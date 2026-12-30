@@ -172,7 +172,7 @@ impl Workspace {
     fn empty(cx: &mut Cx<Self>) -> Self {
         let search = search_field(cx, "Find a font");
         let sample = cx.new_view(|_| TextField::new().name("Sample text").hint(preview::SAMPLE).max_len(studio::MAX_TEXT).no_controls());
-        let jump = cx.new_view(|_| TextField::new().name("Find character").hint("Name, character or U+0041").max_len(128).no_controls().keeps_enter());
+        let jump = cx.new_view(|_| TextField::new().name("Find character").hint("Name, character or U+0041").compact_hint("A or U+0041").max_len(128).no_controls().keeps_enter());
         cx.subscribe(&search, |v: &mut Self, event: &SearchEvent, cx| match event {
             SearchEvent::Changed => {
                 v.wanted = None;

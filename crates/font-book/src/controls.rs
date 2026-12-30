@@ -449,7 +449,9 @@ impl Workspace {
     fn glyphs(&self, cx: &Cx<Self>, sheet: &Sheet, room: f32) -> Element {
         let cols = glyph_columns(room);
         let width = ((room - 2. * m::TIGHT) / cols as f32).floor();
-        let mut grid = div().flex().flex_col().p(px(m::TIGHT));
+        // Each code point is centered in its cell independently of the status row.
+        let cells = canvas(|g, b| olo_kit::review::own_grid(g, b)).paint_key(0).absolute().inset_0();
+        let mut grid = div().relative().flex().flex_col().p(px(m::TIGHT)).child(cells);
         for line in sheet.glyphs.chunks(cols) {
             let mut row = div().flex().h(px(CELL)).flex_shrink_0();
             for (ch, image) in line {

@@ -1,6 +1,39 @@
 use super::*;
 
 #[test]
+fn a_search_field_uses_the_current_compact_hint_only_when_needed() {
+    let _lint = Lint::new();
+    let hub = open_source(
+        r#"app Fonts {
+            state query = ""
+            state prompt = "Find"
+            view { Panel {
+                Toolbar {
+                    Field(query, "Find a font family or style", text => query = text,
+                        name: "Font search", search: true, compact_hint: prompt)
+                    Button("By family", press: () => prompt = "Family")
+                }
+            } }
+        }"#,
+    );
+    let w = &hub.windows[&1];
+    let check = |width, expected: &str| {
+        let nodes = room(w, width, 220, 1.5);
+        let field = part(&nodes, "TextInput", "Font search");
+        assert!(field.enabled && field.value.is_none());
+        let ink = lint::drawn(w, review::drawn_text);
+        let hints = ink.iter().filter(|t| matches!(t.label.as_str(), "Find" | "Family" | "Find a font family or style")).map(|t| t.label.as_str()).collect::<Vec<_>>();
+        assert_eq!(hints, [expected], "{width} pt, {ink:?}");
+    };
+    check(320, "Find");
+    click_button(w, "By family");
+    check(320, "Family");
+    check(840, "Find a font family or style");
+    check(320, "Family");
+    w.close();
+}
+
+#[test]
 fn search_and_its_clear_button_share_the_toolbar_spacing() {
     let _lint = Lint::new();
     for density in ["compact", "regular", "relaxed"] {

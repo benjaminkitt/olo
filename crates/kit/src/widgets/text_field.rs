@@ -141,6 +141,7 @@ pub struct TextField {
     cleared: u64,
     /// Shown dim while it's empty ("Password").
     hint: SharedString,
+    compact_hint: SharedString,
     /// Can't be typed in now (a password while PAM checks the last).
     enabled: bool,
     /// Its text's colours, from its text (a search's filters).
@@ -288,6 +289,7 @@ impl TextField {
             cleared: 0,
             enabled: true,
             hint: SharedString::default(),
+            compact_hint: SharedString::default(),
             colors: None,
             multiline: false,
             enter_sends: false,
@@ -418,11 +420,26 @@ impl TextField {
         self
     }
 
+    /// In a single-line field, show this shorter hint if the full hint
+    /// would be cut off. Leave the field blank if neither fits.
+    pub fn compact_hint(mut self, hint: impl Into<SharedString>) -> Self {
+        self.compact_hint = crate::words::of(hint);
+        self
+    }
+
     /// Changes the hint (a composer's "Message" or "Edit message").
     pub fn set_hint(&mut self, hint: impl Into<SharedString>, cx: &mut Cx<Self>) {
+        self.set_hints(hint, SharedString::default(), cx);
+    }
+
+    /// Update both hints together. An empty compact hint restores the
+    /// normal single hint. The text and selection stay put.
+    pub fn set_hints(&mut self, hint: impl Into<SharedString>, compact: impl Into<SharedString>, cx: &mut Cx<Self>) {
         let hint = crate::words::of(hint);
-        if hint != self.hint {
+        let compact = crate::words::of(compact);
+        if hint != self.hint || compact != self.compact_hint {
             self.hint = hint;
+            self.compact_hint = compact;
             cx.notify();
         }
     }
@@ -1912,7 +1929,18 @@ impl TextField {
                     Align::Center => (bounds.center().x, style::Align::Center),
                     Align::Right => (bounds.right(), style::Align::Right),
                 };
-                style::label(g, x, bounds.center().y, align, hint.clone(), size_px, style::ui_font(olo_interface::FontWeight::NORMAL), ink);
+                let font = style::ui_font(olo_interface::FontWeight::NORMAL);
+                let shown = if field.compact_hint.is_empty() {
+                    Some(&hint)
+                } else {
+                    [&hint, &field.compact_hint].into_iter().find(|text| style::text_width((*text).clone(), size_px, font.clone()) <= bounds.size.width)
+                };
+                if shown != Some(&hint) && !bare && !field.password && !field.secret {
+                    g.note_cut(hint.clone(), bounds);
+                }
+                if let Some(shown) = shown {
+                    style::label(g, x, bounds.center().y, align, shown.clone(), size_px, font, ink);
+                }
             }
             if focused && selected.is_empty() && caret_on {
                 let x = style::snap_coord(g, left + line.x_for_index(caret));

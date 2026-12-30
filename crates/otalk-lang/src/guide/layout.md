@@ -123,6 +123,12 @@ shows it. When a long name won’t fit, the idle field shows both ends
 with an ellipsis in the middle. Hover or edit to see the full name.
 Checks and screen readers still get the full text.
 
+A short hint can keep an example legible in a narrow tile. For example,
+`Field(query, name: "Find character", hint: "Name, character or U+0041",
+compact_hint: "A or U+0041", change: text => query = text)` shows the
+full hint when it fits and the short one otherwise. If neither fits, the field stays blank. The
+field keeps its name as the window changes size.
+
 A `DatePicker` accepts a typed date or a day from the calendar. If the
 window has one date field and enough room, Olo can show the month
 below the field. Otherwise it opens a popup. Press Alt+Down to enter

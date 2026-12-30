@@ -896,8 +896,20 @@ fn a_found_glyph_stays_in_view_while_moving_between_displays() {
         v.open_files(vec![path], cx);
     });
     lint::until_drawn(&window, "the character grid", |v, _| v.sheet.as_ref().is_some_and(|s| !s.glyphs.is_empty()));
+    assert!(drawn(&window, olo_kit::review::drawn_text).iter().any(|t| t.label == "Name, character or U+0041"));
+    window.update(|v, cx| {
+        v.jump.focus(cx);
+        cx.resize_window(olo_kit::size(olo_kit::px(320.), olo_kit::px(500.)));
+    });
+    lint::until_drawn(&window, "the narrow glyph search", |v, cx| !cx.resize_pending() && v.room.width == olo_kit::px(320.));
+    assert!(drawn(&window, olo_kit::review::drawn_text).iter().any(|t| t.label == "A or U+0041"));
     window.update(|v, cx| {
         v.jump.update(cx, |field, cx| field.set_text("U+00E9", cx));
+        cx.resize_window(olo_kit::size(olo_kit::px(760.), olo_kit::px(500.)));
+    });
+    lint::until_drawn(&window, "the wider glyph search", |v, cx| !cx.resize_pending() && v.room.width == olo_kit::px(760.));
+    window.update(|v, cx| {
+        assert!(v.jump.is_focused(cx));
         v.find_character(cx);
     });
     for (scale, restore) in [(1., false), (1.75, false), (1., true)] {
