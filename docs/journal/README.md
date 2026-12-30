@@ -6,6 +6,22 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-29
 
+### Control on a German Agent Screen
+
+*16:50*
+
+The menu says “Steuerung”. The keyboard shortcut label for the Control key remains “Strg”.
+
+![Control on a German Agent Screen](2026-12-29/165026-control-on-a-german-agent-screen.png)
+
+### A new tab waiting for an image
+
+*16:50*
+
+Browser already shows the page address and lets you go back while the image loads.
+
+![A new tab waiting for an image](2026-12-29/165026-a-new-tab-waiting-for-an-image.png)
+
 ### A voice message at 1.5×
 
 *16:35*
