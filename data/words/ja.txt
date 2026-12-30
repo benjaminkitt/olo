@@ -12460,6 +12460,9 @@ Magic Keyboard with Touch ID and Numeric Keypad
 Magic Trackpad
 Magic Trackpad
 
+The messages moved, but Mail couldn’t restore every Gmail label.\n\n{}
+メッセージは移動しましたが、Mail ですべての Gmail ラベルを復元することはできませんでした。\n\n{}
+
 Mail
 Mail
 

@@ -42301,8 +42301,17 @@ every layout, light and dark.
   takes any of them back (`What`: by the messages' ids, wherever the
   server put them; Gmail's archive taken back is a copy into the inbox,
   as Gmail's own undo is); what's taken out of the place shown chooses
-  the next below. A change the server refuses is said, and what's kept
-  read again.
+  the next below. Mail reports a refusal and reads the account again.
+- **Gmail labels on Undo.** With `X-GM-EXT-1`, the account worker
+  reads each message’s Gmail ID and labels before moving the group
+  to Trash. It checks known All Mail copies separately. An incomplete
+  or ambiguous reply stops the move. Undo uses the confirmed IDs
+  even when Mail has no Message-ID header or only some destination
+  UIDs. It adds missing labels and keeps later additions. If the
+  messages moved but a label write failed, Mail reports both results.
+  Redo reads the labels again. The server can still change them
+  between FETCH and MOVE. A server without the Gmail extension uses
+  the copies Mail already knows about.
 - **Several conversations at once.** Archive, Star, Mark as Read,
   Snooze, Move To and Trash act on the highlighted rows. One Undo
   takes the change back. Move To requires a single account, even

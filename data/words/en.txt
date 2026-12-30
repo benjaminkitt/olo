@@ -4151,6 +4151,7 @@ Made {}
 Magenta
 Magic Keyboard with Touch ID and Numeric Keypad
 Magic Trackpad
+The messages moved, but Mail couldn’t restore every Gmail label.\n\n{}
 Mail
 Mail and Calendar sign in to Fastmail with an app password of each account’s own, with access to mail and calendars. Tick what each account is used for: Mail looks in its new mail for one-time codes, Calendar shows its calendars.
 Mail for {}

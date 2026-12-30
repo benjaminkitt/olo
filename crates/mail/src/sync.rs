@@ -502,16 +502,147 @@ pub enum Act {
     /// a move taken back, wherever the server numbered them (Gmail's
     /// archive taken back is a copy into the inbox: All Mail keeps it).
     MoveIds { from: String, ids: Vec<String>, to: String, copy: bool },
+    /// The move and copies of a Gmail Trash step. The same account worker
+    /// serves its Undo, even when requested before the move has answered.
+    GmailTrash { change: Box<Act>, labels: TrashLabels, restore: bool },
     /// Messages gone for good (from the trash).
     Delete { folder: String, validity: u32, uids: Vec<u32> },
+}
+
+/// Only the Undo step and the account worker hold these labels. Gmail's
+/// All Mail view need not be listed in X-GM-LABELS, so keep its known
+/// members separately, by Gmail message ID.
+#[derive(Debug, Clone)]
+pub struct TrashLabels {
+    all_mail: Option<String>,
+    members: Arc<[u64]>,
+    // Redo can queue before the preceding reply arrives. Share only the
+    // stable IDs across the chain. Every Trash gets a fresh label list.
+    identities: Arc<std::sync::OnceLock<Vec<u64>>>,
+    saved: Arc<std::sync::OnceLock<LabelSnapshot>>,
+}
+
+#[derive(Debug)]
+enum LabelSnapshot {
+    Unsupported,
+    Saved { names: HashMap<u64, Vec<String>>, all: Vec<u64> },
+}
+
+impl PartialEq for TrashLabels {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.saved, &other.saved)
+    }
+}
+
+impl Eq for TrashLabels {}
+
+impl TrashLabels {
+    pub fn new(all_mail: Option<String>, members: Vec<u64>) -> Self {
+        Self { all_mail, members: members.into(), identities: Arc::default(), saved: Arc::default() }
+    }
+
+    /// Redo needs a fresh snapshot in case another client changed labels.
+    pub fn fresh(&self) -> Self {
+        Self { saved: Arc::default(), ..self.clone() }
+    }
+
+    /// A partial COPYUID cannot safely split a single Gmail snapshot.
+    pub fn has_identities(&self) -> bool {
+        self.identities.get().is_some()
+    }
+
+    /// Without a confirmed server list, let the worker decide whether
+    /// the cached copy is needed when this job reaches the queue.
+    pub fn needs_cached_copies(&self) -> bool {
+        !matches!(self.saved.get(), Some(LabelSnapshot::Saved { .. }))
+    }
+
+    /// Whether the account confirmed this extra copy. Before the first
+    /// reply the window can show the move and defer the extra labels.
+    pub fn includes(&self, gm_id: Option<u64>, folder: &Folder) -> Option<bool> {
+        let LabelSnapshot::Saved { names, all } = self.saved.get()? else { return Some(true) };
+        let Some(gm) = gm_id else { return Some(false) };
+        if folder.role == Role::All {
+            return Some(all.contains(&gm));
+        }
+        let name = match folder.role {
+            Role::Inbox => "\\Inbox".to_owned(),
+            Role::Drafts => "\\Draft".to_owned(),
+            Role::Junk => "\\Spam".to_owned(),
+            Role::Sent => "\\Sent".to_owned(),
+            _ => crate::utf7::encode(&folder.name),
+        };
+        Some(names.get(&gm).is_some_and(|labels| labels.contains(&name)))
+    }
+
+    // All Mail can be absent from X-GM-LABELS. Check the known copies
+    // before selecting the move's source. A stale cache alone cannot
+    // authorize adding a copy on Undo.
+    fn in_all_mail(&self, s: &mut Session) -> Result<Vec<u64>, String> {
+        let mut all = Vec::new();
+        if let Some(name) = &self.all_mail
+            && !self.members.is_empty()
+        {
+            s.open_box(name, true)?;
+            for gm in self.members.iter() {
+                match s.search(&format!("X-GM-MSGID {gm}"))?.as_slice() {
+                    [] => {}
+                    [_] => all.push(*gm),
+                    _ => return Err("Gmail listed more than one copy of a message in All Mail".into()),
+                }
+            }
+        }
+        Ok(all)
+    }
+
+    fn restore(&self, s: &mut Session, to: &str, moved: &crate::imap::Moved, wanted: &HashMap<u64, (u32, Vec<String>)>) -> Result<(), String> {
+        let opened = s.open_box(to, false)?;
+        let mut dest = Vec::new();
+        for (&id, (uid, _)) in wanted {
+            if opened.validity != 0
+                && opened.validity == moved.validity
+                && let Some((_, new)) = moved.map.iter().find(|(old, _)| old == uid)
+            {
+                dest.push(*new);
+            } else {
+                let found = s.search(&format!("X-GM-MSGID {id}"))?;
+                let [new] = found.as_slice() else { return Err("Gmail couldn’t identify the moved message".into()) };
+                dest.push(*new);
+            }
+        }
+        let present = s.gmail_labels(&dest)?;
+        if !wanted.keys().all(|id| present.contains_key(id)) {
+            return Err("the destination contains a different Gmail message".into());
+        }
+        let mut all = Vec::new();
+        for (id, (_, names)) in wanted {
+            let (uid, now) = &present[id];
+            let missing: Vec<_> = names.iter().filter(|n| !now.contains(n)).map(String::as_str).collect();
+            s.add_gmail_labels(*uid, &missing)?;
+            if matches!(self.saved.get(), Some(LabelSnapshot::Saved { all, .. }) if all.contains(id)) {
+                all.push(*uid);
+            }
+        }
+        if let Some(name) = &self.all_mail
+            && name != to
+            && !all.is_empty()
+        {
+            s.transfer(&all, name, false)?;
+        }
+        Ok(())
+    }
 }
 
 /// What a change did: each message moved's UID and its new one, and the
 /// UIDVALIDITY of where they went (0: not said). `moved_keys`: the
 /// asker's own word on which letters those were (their keys, where they
 /// went, their UID there, their Message-IDs), for taking the move back.
+/// A zero UID tells the window to forget the previous mapping.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Done {
+    /// The move succeeded but a later Gmail label operation failed.
+    /// The UID mapping still applies. Never repeat the move.
+    pub unrestored_labels: Option<String>,
     pub moved: Vec<(u32, u32)>,
     pub validity: u32,
     pub moved_keys: Vec<(String, String, u32, String)>,
@@ -560,6 +691,23 @@ fn same_message(a: &Summary, b: &Summary) -> bool {
     }
 }
 
+fn message_uids(s: &mut Session, ids: &[String]) -> Result<Vec<u32>, String> {
+    let mut uids = Vec::new();
+    for mid in ids {
+        let found = s.search(&format!("HEADER Message-ID {}", crate::quoted(&format!("<{mid}>"))))?;
+        // (Each one message: more than one of the id there, which
+        // was moved isn't known, and every one would go.)
+        if found.len() > 1 {
+            return Err("more than one message there has its id: it’s left where it is".into());
+        }
+        uids.extend(found);
+    }
+    if uids.is_empty() {
+        return Err("it isn’t where it was put any more".into());
+    }
+    Ok(uids)
+}
+
 /// `act` made on the server with `s`, and what's kept changed to match
 /// (so the app's other windows, its service and Deskbar see it at once).
 pub fn act_in(s: &mut Session, account: &Account, store: &Store, act: &Act) -> Result<Done, String> {
@@ -568,6 +716,82 @@ pub fn act_in(s: &mut Session, account: &Account, store: &Store, act: &Act) -> R
     // account may be on Gmail's servers too.)
     let gmail = account.provider == crate::Provider::Gmail || s.can("X-GM-EXT-1");
     match act {
+        Act::GmailTrash { change, labels, restore } => {
+            if !restore && !labels.has_identities() && !s.can("X-GM-EXT-1") {
+                let _ = labels.saved.set(LabelSnapshot::Unsupported);
+            }
+            if matches!(labels.saved.get(), Some(LabelSnapshot::Unsupported)) {
+                return act_in(s, account, store, change);
+            }
+            if !s.can("X-GM-EXT-1") {
+                return Err("Gmail can’t check the message labels on this connection".into());
+            }
+            // Cached copies are the fallback for servers without the
+            // extension. The move itself restores the actual memberships.
+            if matches!(**change, Act::MoveIds { copy: true, .. }) {
+                return Ok(Done::default());
+            }
+            let all = if *restore { Vec::new() } else { labels.in_all_mail(s)? };
+            let (from, validity, uids, to) = match &**change {
+                Act::Move { from, validity, uids, to, copy: false } => {
+                    open_as_read(s, store, &id, from, *validity, false)?;
+                    (from, *validity, uids.clone(), to)
+                }
+                Act::MoveIds { from, ids, to, copy: false } => {
+                    let opened = s.open_box(from, false)?;
+                    let uids = if let Some(known) = labels.identities.get() {
+                        // The window may not have seen COPYUID yet. A
+                        // Message-ID can be shared or absent altogether.
+                        let mut uids = Vec::with_capacity(known.len());
+                        for gm in known {
+                            let found = s.search(&format!("X-GM-MSGID {gm}"))?;
+                            let [uid] = found.as_slice() else { return Err("Gmail couldn’t identify every message".into()) };
+                            uids.push(*uid);
+                        }
+                        uids
+                    } else {
+                        let uids = message_uids(s, ids)?;
+                        if ids.len() != uids.len() {
+                            return Err("Gmail couldn’t identify every message".into());
+                        }
+                        uids
+                    };
+                    (from, opened.validity, uids, to)
+                }
+                _ => return Err("Gmail needs a move to or from Trash".into()),
+            };
+            let mut before = s.gmail_labels(&uids)?;
+            if let Some(known) = labels.identities.get()
+                && (known.len() != before.len() || !known.iter().all(|gm| before.contains_key(gm)))
+            {
+                return Err("Gmail found a different set of messages".into());
+            }
+            if *restore {
+                let Some(LabelSnapshot::Saved { names: old, .. }) = labels.saved.get() else { return Err("Gmail didn’t confirm the move to Trash".into()) };
+                for (key, (_, now)) in &mut before {
+                    let Some(original) = old.get(key) else { return Err("the message in Trash has a different Gmail ID".into()) };
+                    for name in original {
+                        if !now.contains(name) {
+                            now.push(name.clone());
+                        }
+                    }
+                    now.retain(|name| !name.eq_ignore_ascii_case("\\Trash") && !name.eq_ignore_ascii_case("\\All"));
+                }
+            }
+            let moved = s.transfer(&uids, to, true)?;
+            let kept = keep_moved(store, s.reach(), account, from, validity, to, &uids, &moved, false);
+            if *restore {
+                if let Err(why) = labels.restore(s, to, &moved, &before) {
+                    return Ok(Done { moved: moved.map, validity: moved.validity, unrestored_labels: Some(why), ..Done::default() });
+                }
+            } else {
+                labels.identities.get_or_init(|| before.keys().copied().collect());
+                let names = before.into_iter().map(|(id, (_, names))| (id, names)).collect();
+                let _ = labels.saved.set(LabelSnapshot::Saved { names, all });
+            }
+            kept?;
+            Ok(Done { moved: moved.map, validity: moved.validity, ..Done::default() })
+        }
         Act::Flag { folder, validity, uids, flag, on } => {
             open_as_read(s, store, &id, folder, *validity, false)?;
             s.store_flags(uids, *on, &[flag.as_str()])?;
@@ -608,19 +832,7 @@ pub fn act_in(s: &mut Session, account: &Account, store: &Store, act: &Act) -> R
         }
         Act::MoveIds { from, ids, to, copy } => {
             let opened = s.open_box(from, false)?;
-            let mut uids = Vec::new();
-            for mid in ids {
-                let found = s.search(&format!("HEADER Message-ID {}", crate::quoted(&format!("<{mid}>"))))?;
-                // (Each one message: more than one of the id there, which
-                // was moved isn't known, and every one would go.)
-                if found.len() > 1 {
-                    return Err("more than one message there has its id: it’s left where it is".into());
-                }
-                uids.extend(found);
-            }
-            if uids.is_empty() {
-                return Err("it isn’t where it was put any more".into());
-            }
+            let uids = message_uids(s, ids)?;
             let moved = s.transfer(&uids, to, !copy)?;
             keep_moved(store, s.reach(), account, from, opened.validity, to, &uids, &moved, *copy)?;
             Ok(Done { moved: moved.map, validity: moved.validity, ..Done::default() })

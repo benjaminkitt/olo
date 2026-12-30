@@ -12787,6 +12787,9 @@ Magic Keyboard with Touch ID and Numeric Keypad
 Magic Trackpad
 Magic Trackpad
 
+The messages moved, but Mail couldn’t restore every Gmail label.\n\n{}
+Сообщения перемещены, но Mail не удалось восстановить все ярлыки Gmail.\n\n{}
+
 Mail
 Mail
 

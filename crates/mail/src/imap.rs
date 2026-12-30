@@ -64,6 +64,8 @@ pub struct Fetched {
     /// Gmail's: its conversation, and the message wherever it's labelled.
     pub thread: Option<u64>,
     pub gm_id: Option<u64>,
+    /// X-GM-LABELS as encoded by Gmail. An empty list is a complete answer.
+    pub gm_labels: Option<Vec<String>>,
 }
 
 /// The most lines a command's go-ahead or answer is waited through
@@ -175,6 +177,41 @@ impl<'a> Items<'a> {
         Some(String::from_utf8_lossy(&self.s[start..self.i]).into_owned())
     }
 
+    // Read each name in the list separately. A space in a quoted name
+    // belongs to the label, and a literal uses the next bytes of this FETCH.
+    fn gmail_labels(&mut self, literals: &mut std::slice::Iter<'_, Vec<u8>>) -> Option<Vec<String>> {
+        self.skip();
+        if self.s.get(self.i) != Some(&b'(') {
+            return None;
+        }
+        self.i += 1;
+        let mut labels = Vec::new();
+        loop {
+            self.skip();
+            if self.s.get(self.i) == Some(&b')') {
+                self.i += 1;
+                return Some(labels);
+            }
+            let start = self.i;
+            let name = match self.value()? {
+                Value::Atom(a) if !a.contains(['(', '{', '"']) => a,
+                Value::Quoted(q) if self.s.get(self.i - 1) == Some(&b'"') => q,
+                Value::Literal => String::from_utf8(literals.next()?.clone()).ok()?,
+                _ => return None,
+            };
+            if name.is_empty()
+                || !name.is_ascii()
+                || name.chars().any(char::is_control)
+                || utf7::encode(&utf7::decode(&name)) != name
+                || !matches!(self.s.get(self.i), Some(b' ' | b')'))
+                || self.s.get(start) == Some(&b'"') && crate::quoted(&name).as_bytes() != &self.s[start..self.i]
+            {
+                return None;
+            }
+            labels.push(name);
+        }
+    }
+
     fn value(&mut self) -> Option<Value> {
         self.skip();
         let c = *self.s.get(self.i)?;
@@ -246,19 +283,33 @@ impl<'a> Items<'a> {
     }
 }
 
+fn fetch_parts(line: &str) -> Option<(&str, &str)> {
+    let (seq, rest) = line.strip_prefix("* ")?.split_once(' ')?;
+    rest.get(..6)?.eq_ignore_ascii_case("FETCH ").then(|| (seq, &rest[6..]))
+}
+
 /// One FETCH response, read.
-fn fetched(u: &Untagged, summary: bool) -> Option<Fetched> {
-    let rest = u.text.strip_prefix("* ")?;
-    let (seq, rest) = rest.split_once(' ')?;
+fn fetched(u: &Untagged, summary: bool, labels: bool) -> Option<Fetched> {
+    let (seq, rest) = fetch_parts(&u.text)?;
     let seq: u32 = seq.parse().ok()?;
-    let rest = rest.get(..6).filter(|w| w.eq_ignore_ascii_case("FETCH ")).map(|_| &rest[6..])?;
     let inner = rest.trim_start().strip_prefix('(')?;
     let mut items = Items { s: inner.as_bytes(), i: 0 };
     let mut f = Fetched { seq, ..Fetched::default() };
     let mut literals = u.literals.iter();
+    let (mut uids, mut gm_ids) = (0, 0);
     while let Some(key) = items.key() {
+        if key.eq_ignore_ascii_case("X-GM-LABELS") {
+            if f.gm_labels.is_some() {
+                return None;
+            }
+            f.gm_labels = Some(items.gmail_labels(&mut literals)?);
+            continue;
+        }
         let Some(value) = items.value() else { break };
         let key = key.to_ascii_uppercase();
+        if labels && matches!(key.as_str(), "UID" | "X-GM-MSGID") && !matches!(&value, Value::Atom(n) if n.bytes().all(|b| b.is_ascii_digit())) {
+            return None;
+        }
         let text = match &value {
             Value::Atom(a) => a.clone(),
             Value::List(l) => l.clone(),
@@ -266,12 +317,18 @@ fn fetched(u: &Untagged, summary: bool) -> Option<Fetched> {
             Value::Literal => String::new(),
         };
         match (key.as_str(), value) {
-            ("UID", _) => f.uid = text.parse().unwrap_or(0),
+            ("UID", _) => {
+                uids += 1;
+                f.uid = text.parse().unwrap_or(0);
+            }
             ("FLAGS", _) => f.flags = Some(text.split_whitespace().map(str::to_owned).collect()),
             ("INTERNALDATE", _) => f.internal = crate::internal_date(&format!("INTERNALDATE \"{text}\"")),
             ("RFC822.SIZE", _) => f.size = text.parse().ok(),
             ("X-GM-THRID", _) => f.thread = text.parse().ok(),
-            ("X-GM-MSGID", _) => f.gm_id = text.parse().ok(),
+            ("X-GM-MSGID", _) => {
+                gm_ids += 1;
+                f.gm_id = text.parse().ok();
+            }
             (k, value) => {
                 let bytes = match value {
                     Value::Literal => literals.next().cloned(),
@@ -288,6 +345,14 @@ fn fetched(u: &Untagged, summary: bool) -> Option<Fetched> {
                     _ => {}
                 }
             }
+        }
+    }
+    // The server may split the labels and Gmail ID across FETCH rows.
+    // Each part needs its own UID. Unsolicited flag updates may omit it.
+    if labels {
+        let needs_uid = f.gm_labels.is_some() || gm_ids != 0 || uids != 0;
+        if uids > 1 || gm_ids > 1 || needs_uid && f.uid == 0 || gm_ids != 0 && f.gm_id.unwrap_or(0) == 0 || items.s.get(items.i..) != Some(b")") {
+            return None;
         }
     }
     Some(f)
@@ -419,7 +484,18 @@ impl Session {
         // whole read found nothing and a summary was kept blank: Astra's
         // review.)
         let mut out: Vec<Fetched> = Vec::new();
-        for f in answers.iter().filter_map(|u| fetched(u, summary)).filter(|f| f.uid > 0) {
+        let labels = items.contains("X-GM-LABELS");
+        for answer in &answers {
+            let Some(f) = fetched(answer, summary, labels) else {
+                // A later complete row must not hide conflicting identities.
+                if labels && fetch_parts(&answer.text).is_some() {
+                    return Err("Gmail gave conflicting message information".into());
+                }
+                continue;
+            };
+            if f.uid == 0 {
+                continue;
+            }
             match out.iter_mut().find(|o| o.uid == f.uid) {
                 Some(o) => {
                     o.flags = f.flags.or(o.flags.take());
@@ -428,7 +504,11 @@ impl Session {
                     o.header = o.header.take().or(f.header);
                     o.body = o.body.take().or(f.body);
                     o.thread = o.thread.or(f.thread);
+                    if labels && (o.gm_id.zip(f.gm_id).is_some_and(|(a, b)| a != b) || o.gm_labels.is_some() && f.gm_labels.is_some()) {
+                        return Err("Gmail gave conflicting message information".into());
+                    }
                     o.gm_id = o.gm_id.or(f.gm_id);
+                    o.gm_labels = o.gm_labels.take().or(f.gm_labels);
                 }
                 None => out.push(f),
             }
@@ -499,6 +579,36 @@ impl Session {
     /// Message `uid` of the mailbox open, whole (not marked as read).
     pub fn whole(&mut self, uid: u32) -> Result<Vec<u8>, String> {
         self.fetch_items(true, &uid.to_string(), "UID BODY.PEEK[]")?.into_iter().find(|f| f.uid == uid).and_then(|f| f.body).ok_or_else(|| "the message isn’t there any more".to_owned())
+    }
+
+    // Require one complete answer for every UID. A partial answer cannot
+    // safely describe what Undo must put back after Trash.
+    pub(crate) fn gmail_labels(&mut self, uids: &[u32]) -> Result<std::collections::HashMap<u64, (u32, Vec<String>)>, String> {
+        let mut by_id = std::collections::HashMap::new();
+        for row in self.fetch_items(true, &set_of(uids), "UID X-GM-MSGID X-GM-LABELS")? {
+            if uids.contains(&row.uid)
+                && let (Some(id), Some(labels)) = (row.gm_id.filter(|id| *id != 0), row.gm_labels)
+                && by_id.insert(id, (row.uid, labels)).is_some()
+            {
+                return Err("more than one message has the same Gmail ID".into());
+            }
+        }
+        if by_id.len() != uids.len() {
+            return Err("Gmail didn’t return every message ID and label list".into());
+        }
+        Ok(by_id)
+    }
+
+    pub(crate) fn add_gmail_labels(&mut self, uid: u32, missing: &[&str]) -> Result<(), String> {
+        if !missing.is_empty() {
+            // Keep modified UTF-7 intact. System labels are flag atoms.
+            let words: Vec<_> = missing
+                .iter()
+                .map(|name| if name.strip_prefix('\\').is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric())) { name.to_string() } else { crate::quoted(name) })
+                .collect();
+            self.command(&format!("UID STORE {uid} +X-GM-LABELS ({})", words.join(" ")))?;
+        }
+        Ok(())
     }
 
     /// Flags `flags` set on messages `uids` of the mailbox open (or, not
@@ -748,19 +858,19 @@ mod tests {
             text: "* 12 FETCH (UID 345 FLAGS (\\Seen \\Flagged $Forwarded) INTERNALDATE \"17-Nov-2026 13:45:02 +0000\" RFC822.SIZE 2345 X-GM-THRID 1784 X-GM-MSGID 99 BODY[HEADER.FIELDS (FROM SUBJECT)]<0> {12} BODY[]<0> {5})".into(),
             literals: vec![b"From: a\r\n\r\n".to_vec(), b"hello".to_vec()],
         };
-        let f = fetched(&u, false).unwrap();
+        let f = fetched(&u, false, false).unwrap();
         assert_eq!((f.seq, f.uid, f.size, f.thread, f.gm_id), (12, 345, Some(2345), Some(1784), Some(99)));
         assert_eq!(f.flags.unwrap(), ["\\Seen", "\\Flagged", "$Forwarded"]);
         assert_eq!(f.internal, Some(1_794_923_102));
         assert_eq!(f.header.as_deref(), Some(&b"From: a\r\n\r\n"[..]));
         assert_eq!(f.body.as_deref(), Some(&b"hello"[..]));
         let nil_body = Untagged { text: "* 2 FETCH (UID 42 BODY[HEADER.FIELDS (FROM SUBJECT)] {11} BODY[TEXT]<0> NIL)".into(), literals: vec![b"From: a\r\n\r\n".to_vec()] };
-        let f = fetched(&nil_body, true).unwrap();
+        let f = fetched(&nil_body, true, false).unwrap();
         assert_eq!(f.uid, 42);
         assert_eq!(f.header.as_deref(), Some(&b"From: a\r\n\r\n"[..]));
         assert_eq!(f.body, None);
         let quoted = Untagged { text: "* 4 FETCH (UID 43 BODY[HEADER.FIELDS (FROM)] \"From: b\" BODY[TEXT]<0> \"hi\")".into(), literals: vec![] };
-        let f = fetched(&quoted, true).unwrap();
+        let f = fetched(&quoted, true, false).unwrap();
         assert_eq!(f.header.as_deref(), Some(&b"From: b"[..]));
         assert_eq!(f.body.as_deref(), Some(&b"hi"[..]));
         let plain_items = summary_items_for(false);
@@ -774,27 +884,27 @@ mod tests {
         let gmail_items = summary_items_for(true);
         assert!(gmail_items.contains("X-GM-THRID X-GM-MSGID"));
         let flags_only = Untagged { text: "* 3 FETCH (FLAGS () UID 7)".into(), literals: vec![] };
-        let f = fetched(&flags_only, true).unwrap();
+        let f = fetched(&flags_only, true, false).unwrap();
         assert_eq!((f.uid, f.flags), (7, Some(vec![])));
-        assert!(fetched(&Untagged { text: "* 3 EXISTS".into(), literals: vec![] }, true).is_none());
+        assert!(fetched(&Untagged { text: "* 3 EXISTS".into(), literals: vec![] }, true, false).is_none());
     }
 
     #[test]
     fn nil_header_and_reordered_body_items() {
         let nil_header = Untagged { text: "* 5 FETCH (UID 50 BODY[HEADER.FIELDS (FROM SUBJECT)] NIL BODY[TEXT]<0> {5})".into(), literals: vec![b"hello".to_vec()] };
-        let f = fetched(&nil_header, true).unwrap();
+        let f = fetched(&nil_header, true, false).unwrap();
         assert_eq!(f.header, None);
         assert_eq!(f.body.as_deref(), Some(&b"hello"[..]));
 
         let reordered = Untagged { text: "* 6 FETCH (UID 51 BODY[TEXT]<0> {5} BODY[HEADER.FIELDS (FROM SUBJECT)] {11})".into(), literals: vec![b"hello".to_vec(), b"From: a\r\n\r\n".to_vec()] };
-        let f = fetched(&reordered, true).unwrap();
+        let f = fetched(&reordered, true, false).unwrap();
         assert_eq!(f.header.as_deref(), Some(&b"From: a\r\n\r\n"[..]));
         assert_eq!(f.body.as_deref(), Some(&b"hello"[..]));
     }
 
     // Send the replies as bytes. The server's own FETCH parser only
     // sends complete answers, in the order Mail asked for them.
-    fn summary_reply(reply: &'static [u8]) -> Result<Vec<Fetched>, String> {
+    fn fetch_reply<T>(reply: &'static [u8], fetch: impl FnOnce(&mut Session) -> Result<T, String>) -> Result<T, String> {
         use std::io::{BufRead, BufReader, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let server = crate::Server::Plain(listener.local_addr().unwrap().to_string());
@@ -807,9 +917,32 @@ mod tests {
             assert!(line.starts_with("o1 UID FETCH "));
             socket.write_all(reply).unwrap();
         });
-        let result = Session::greeted(&server).unwrap().summaries("1:4");
+        let result = fetch(&mut Session::greeted(&server).unwrap());
         peer.join().unwrap();
         result
+    }
+
+    fn summary_reply(reply: &'static [u8]) -> Result<Vec<Fetched>, String> {
+        fetch_reply(reply, |s| s.summaries("1:4"))
+    }
+
+    #[test]
+    fn gmail_trash_needs_one_unambiguous_identity_per_label_list() {
+        let labels = |reply: &'static [u8]| fetch_reply(reply, |s| s.gmail_labels(&[1]));
+        let got = labels(b"* 3 FETCH (X-GM-LABELS (\\Inbox \\Important \\Starred \"Team West\" Entw&APw-rfe {7}\r\nA and B) X-GM-MSGID 100 UID 1)\r\no1 OK done\r\n").unwrap();
+        assert_eq!(got[&100].1, ["\\Inbox", "\\Important", "\\Starred", "Team West", "Entw&APw-rfe", "A and B"]);
+        assert!(labels(b"* 3 FETCH (UID 1 X-GM-MSGID 100 X-GM-LABELS (Travel))\r\n* 3 FETCH (UID 1 X-GM-MSGID 200)\r\no1 OK done\r\n").is_err());
+        assert!(labels(b"* 3 FETCH (UID 1 X-GM-MSGID 100 X-GM-LABELS (Travel) X-GM-MSGID 200)\r\no1 OK done\r\n").is_err(), "the second Gmail ID replaced the first");
+        assert!(labels(b"* 3 FETCH (UID 2 X-GM-MSGID 200 X-GM-LABELS (Travel) UID 1)\r\no1 OK done\r\n").is_err(), "the second UID replaced the first");
+    }
+
+    #[test]
+    fn gmail_trash_checks_all_fetch_rows_for_a_message() {
+        let labels = |reply: &'static [u8]| fetch_reply(reply, |s| s.gmail_labels(&[1]));
+        let conflict = labels(b"* 3 FETCH (UID 1 X-GM-MSGID 100 X-GM-LABELS (Travel) X-GM-MSGID 200)\r\n* 3 FETCH (UID 1 X-GM-MSGID 200 X-GM-LABELS ())\r\no1 OK done\r\n");
+        assert!(conflict.is_err(), "a second FETCH hid conflicting IDs and lost a label");
+        let split = labels(b"* 3 FETCH (UID 1 FLAGS (\\Seen))\r\n* 3 FETCH (UID 1 X-GM-LABELS (Travel))\r\n* 3 FETCH (UID 1 X-GM-MSGID 100)\r\no1 OK done\r\n").unwrap();
+        assert_eq!(split[&100].1, ["Travel"]);
     }
 
     #[test]
