@@ -878,12 +878,22 @@ pub fn display_name(path: &Path) -> String {
     path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string())
 }
 
+fn demo_volume() -> Option<String> {
+    std::env::var("OLO_TRACKER_DEMO_VOLUME").ok().filter(|n| !n.trim().is_empty())
+}
+
+// readme-shots gives its Agent Screen both a disk name and a person's Deskbar.
+// Setting the name alone still leaves every other disk visible.
+fn picture_disks() -> bool {
+    olo_xdg::screen().is_some() && std::env::var_os("OLO_DESKBAR_DEMO_PERSON").is_some_and(|v| v == "1") && demo_volume().is_some()
+}
+
 /// The boot volume's name, as BeOS showed it on the desktop: the
 /// computer's. (`OLO_TRACKER_DEMO_VOLUME=NAME` gives it another, for
 /// pictures taken on a computer whose own name isn't theirs to show:
 /// tools/dev/readme-shots on a dev server.)
 pub fn volume_label() -> String {
-    if let Some(name) = std::env::var("OLO_TRACKER_DEMO_VOLUME").ok().filter(|n| !n.trim().is_empty()) {
+    if let Some(name) = demo_volume() {
         return name.trim().to_owned();
     }
     fs::read_to_string("/etc/hostname").ok().map(|s| s.trim().to_owned()).filter(|s| !s.is_empty() && s != "localhost").unwrap_or_else(|| "System".into())
@@ -1245,8 +1255,15 @@ pub fn dir_size(path: &Path, limit: &mut u32) -> (u64, u64) {
 /// Mounted volumes worth showing on the desktop: the root and anything
 /// under /run/media or /media.
 pub fn volumes() -> Vec<(String, PathBuf, &'static str)> {
+    desktop_volumes(Path::new("/proc/mounts"))
+}
+
+fn desktop_volumes(table: &Path) -> Vec<(String, PathBuf, &'static str)> {
     let mut v = vec![(volume_label(), PathBuf::from("/"), "disk")];
-    if let Ok(m) = fs::read_to_string("/proc/mounts") {
+    if picture_disks() {
+        return v;
+    }
+    if let Ok(m) = fs::read_to_string(table) {
         for line in m.lines() {
             let mut f = line.split_whitespace();
             let (_dev, mnt) = (f.next().unwrap_or(""), f.next().unwrap_or(""));
@@ -1259,6 +1276,15 @@ pub fn volumes() -> Vec<(String, PathBuf, &'static str)> {
         }
     }
     v
+}
+
+/// What the folder's status line shows. A download still checks the
+/// destination with [`fs_space`], even on the sample desktop.
+pub(crate) fn folder_free_bytes(path: &Path) -> Option<u64> {
+    if picture_disks() && !is_remote(path) {
+        return Some(142 << 30);
+    }
+    fs_space(path).map(|(free, _)| free)
 }
 
 /// Free / total bytes of the file system holding `path`.
@@ -1293,6 +1319,72 @@ pub fn permissions_string(mode: u32, is_dir: bool) -> String {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    fn picture_home(screen: bool, person: bool) -> Option<String> {
+        let mut scratch = None;
+        olo_kit::lint::own_program_with(std::thread::current().name().unwrap(), |child| {
+            let home = scratch.insert(crate::test_dir::new("tracker-picture-")).path();
+            child.env_clear().current_dir(home).env("HOME", home).env("XDG_RUNTIME_DIR", home).env("OLO_LANGUAGE", "en").env("OLO_TRACKER_DEMO_VOLUME", "Sample");
+            if screen {
+                child.env("OLO_SCREEN", "readme");
+            }
+            if person {
+                child.env("OLO_DESKBAR_DEMO_PERSON", "1");
+            }
+        })
+    }
+
+    #[test]
+    fn picture_volume_hides_extra_disks_after_mount_changes() {
+        if picture_home(true, true).is_some() {
+            return;
+        }
+        let table = home().join("mounts");
+        fs::write(&table, "disk /media/Archive ext4 rw 0 0\n").unwrap();
+        let expected = [("Sample".to_owned(), PathBuf::from("/"), "disk")];
+        assert_eq!(desktop_volumes(&table), expected);
+        fs::write(&table, "disk /run/media/sam/Photos ext4 rw 0 0\n").unwrap();
+        assert_eq!(desktop_volumes(&table), expected);
+    }
+
+    #[test]
+    fn picture_volume_label_alone_keeps_the_other_disks() {
+        check_extra_disks(false, false);
+    }
+
+    #[test]
+    fn picture_volume_label_on_an_ordinary_agent_screen_keeps_the_other_disks() {
+        check_extra_disks(true, false);
+    }
+
+    fn check_extra_disks(screen: bool, person: bool) {
+        if picture_home(screen, person).is_some() {
+            return;
+        }
+        let table = home().join("mounts");
+        fs::write(&table, "disk /media/Archive ext4 rw 0 0\ndisk /run/media/sam/Photos ext4 rw 0 0\n").unwrap();
+        let labels: Vec<_> = desktop_volumes(&table).into_iter().map(|(name, _, _)| name).collect();
+        assert_eq!(labels, ["Sample", "Archive", "Photos"]);
+    }
+
+    #[test]
+    fn picture_volume_free_space_appears_in_the_folder_only() {
+        use crate::{ViewMode, folder::FolderWin};
+        use olo_kit::lint;
+
+        if picture_home(true, true).is_some() {
+            return;
+        }
+        let _lint = lint::Lint::new();
+        let dir = home().join("Pictures");
+        fs::create_dir(&dir).unwrap();
+        fs::write(dir.join("Notes"), "A photo").unwrap();
+        assert_eq!(fs_space(&dir.join("missing")), None);
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Pictures", 560., 360.), move |cx| FolderWin::new(1, dir, ViewMode::List, false, cx));
+        lint::until_drawn(&window, "the folder's free space", |view, _| !view.loading && view.free_bytes.is_some());
+        let nodes = lint::drawn(&window, |cx| olo_kit::agent::tree(cx).nodes);
+        assert!(nodes.iter().any(|n| n.name.as_deref() == Some("142 GB free")));
+    }
 
     /// Rename never takes a name that is there, whatever is there: a link
     /// to nothing has the name too (looked for, it "wasn't there", and the

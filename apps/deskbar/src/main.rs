@@ -3081,13 +3081,30 @@ fn add_keys(menu: &mut Menu, profile: &KeyboardProfile) {
     }
 }
 
-/// Whether this is the Deskbar of an agent's screen (`OLO_SCREEN`): a
-/// desktop nobody sits at. (`OLO_DESKBAR_DEMO_PERSON=1`: a screen that
-/// stands for a person's desktop, for the README's pictures, which are
-/// taken on one, tools/dev/readme-shots: its Deskbar is as a person's.)
+/// tools/dev/readme-shots gives its Agent Screen the widgets of a
+/// regular desktop, with readings from the sample computer.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Desktop {
+    Session,
+    Agent,
+    Picture,
+}
+
+fn desktop() -> Desktop {
+    static DESKTOP: std::sync::OnceLock<Desktop> = std::sync::OnceLock::new();
+    *DESKTOP.get_or_init(|| {
+        if std::env::var_os("OLO_SCREEN").is_none_or(|s| s.is_empty()) {
+            Desktop::Session
+        } else if std::env::var_os("OLO_DESKBAR_DEMO_PERSON").is_some_and(|v| v == "1") {
+            Desktop::Picture
+        } else {
+            Desktop::Agent
+        }
+    })
+}
+
 fn on_an_agents_screen() -> bool {
-    static AGENTS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *AGENTS.get_or_init(|| std::env::var_os("OLO_SCREEN").is_some_and(|s| !s.is_empty()) && std::env::var_os("OLO_DESKBAR_DEMO_PERSON").is_none_or(|v| v != "1"))
+    desktop() == Desktop::Agent
 }
 
 /// The live widgets this Deskbar shows of those the person set: none on
@@ -5087,7 +5104,7 @@ impl Deskbar {
             // Calendar says is still to come, Calendar, the settings
             // (`coming`). Read as it's opened (a small file).
             let v = view.clone();
-            d.hits.push(hit(view, "clock", clock_row, Some(status::long_date(now_secs() as i64, true))).on_any_button(move |e, cx| {
+            d.hits.push(hit(view, "clock", clock_row, Some(day.named(false, true))).on_any_button(move |e, cx| {
                 if !matches!(button(e), MouseButton::Left | MouseButton::Right) {
                     return;
                 }
@@ -5095,7 +5112,7 @@ impl Deskbar {
                 let p = theme::palette();
                 let menu = coming::menu(
                     olo_protocol::calendar::Coming::read().as_ref(),
-                    &coming::Clock { now: now_secs() as i64, day: &status::local_day, time: &|t| status::time_of_day(t.max(0) as u64, &clock), date: &status::long_date, hue: &|hue| c(p.hue(hue)) },
+                    &coming::Clock { now: status::clock_now(), day: &status::local_day, time: &|t| status::time_of_day(t.max(0) as u64, &clock), date: &status::long_date, hue: &|hue| c(p.hue(hue)) },
                 );
                 let m2 = m.clone();
                 open_menu(cx, &v, "clock", clock_row, menu, move |cmd, cx| run(&m2, cmd, cx));
@@ -7286,7 +7303,10 @@ fn main() {
     olo_kit::run_with_settings("olo.deskbar", |app, initial| {
         let proxy = olo_kit::proxy();
         watch_server(proxy.clone());
-        std::thread::spawn(|| tell(Msg::Sources(olo_system::meters::sources())));
+        let picture = desktop() == Desktop::Picture;
+        if !picture {
+            std::thread::spawn(|| tell(Msg::Sources(olo_system::meters::sources())));
+        }
         // Applications installed or removed: listed again at once.
         let rescan = proxy.clone();
         if let Some(w) = olo_kit::watch::watch(desktop_entry::app_dirs(), move |_| rescan.send(Msg::Rescan)) {
@@ -7299,19 +7319,30 @@ fn main() {
         if let Some(w) = olo_kit::watch::watch([appimages::dir()], move |_| scan_appimages(rescan.clone())) {
             std::mem::forget(w);
         }
-        status::spawn(|s| tell(Msg::Status(s)));
-        let tray_host = sni::start(None, |items| tell(Msg::Tray(items)));
+        let tray_host = if picture {
+            sni::Host::none()
+        } else {
+            status::spawn(|s| tell(Msg::Status(s)));
+            sni::start(None, |items| tell(Msg::Tray(items)))
+        };
         let (order, restored_receipts) = olo_kit::restored_state().map(|s| SavedDeskbar::decode(&s)).unwrap_or_default();
         let mut glances = glances::Glances::new();
         glances.restore_receipts(restored_receipts);
         let spot = initial.as_ref().map(|s| s.deskbar.spot()).unwrap_or_default();
         let mut deskbar = Deskbar::new(order, spot, glances, home::Home::follow(proxy.clone()), tray_host);
+        if picture {
+            deskbar.status.battery = Some(status::Battery { percent: 82, plugged: false, charging: false });
+            deskbar.status.wifi = Some(status::Wifi { ssid: Some("Studio".into()), bars: 3 });
+            deskbar.status.notifications = Some(Default::default());
+        }
         // Wait for our own GetSettings reply before offering OTalk. The
         // independent theme watcher may still have the previous value.
         deskbar.launchers.rescan(proxy.clone());
         let model: Model = Arc::new(Mutex::new(deskbar));
         let (seconds, ticking) = mpsc::channel();
-        tick(ticking);
+        if !picture {
+            tick(ticking);
+        }
         // Keep the usual early bars. When the choice is unknown or only
         // the main display gets a bar, wait for app_server to name it.
         let bars = if initial.is_some_and(|s| !s.deskbar.main_display_only) {

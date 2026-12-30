@@ -12671,6 +12671,31 @@ the smallest tile, a sentence at y 210 to 225 where the page ends at
 206, 2026-12-09). Inside that box, it is in the innermost box it starts
 in, as before (a segmented control's slot, a well in the page).
 
+## README and website screenshots
+
+Run `/usr/bin/python3 tools/dev/readme-shots --list` to see the scenes.
+The driver starts an Agent Screen at 1920 × 1080 points at 2×. It
+needs Bubblewrap, user namespaces and Pillow for the system Python.
+Use a folder of complete programs for `OLO_SHOTS_BUILD`. The worker
+mounts it read-only as `/programs` and cannot follow links back to the
+checkout. For a CPU-only run, set `OLO_SHOTS_SOFTWARE=1`.
+
+The worker has a private home, network, process list and runtime
+directory. Keep `/usr/share` in its data search path so Vulkan can find
+the software renderer. The Terminal scene creates its repositories
+in that home with Git hooks and inherited settings disabled. The
+Deskbar widgets, disk space, date and transcript use sample data.
+Use `/usr/bin/python3 tools/dev/readme-shots-check` for the isolation
+and interrupted capture checks with stand-ins.
+
+Set `OLO_SHOTS_OUT` to an existing empty folder for review. Only one
+run can write to a folder at a time. The driver stages the whole set
+after the screens stop, then replaces each PNG atomically. If a
+rename fails, check which pictures reached the destination. A failed
+run prints the path to its private workspace. Inspect and remove
+that workspace after diagnosis. Check the pictures too. A valid PNG
+can still show the wrong panel or a window covering a control.
+
 ## Screenshot journal
 
 `docs/journal/` is Olo's visual history. Git LFS holds the images. When

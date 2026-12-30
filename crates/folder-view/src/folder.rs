@@ -1394,7 +1394,7 @@ impl FolderWin {
             let gen_for_space = self.root_generation;
             let to = self.loader.to.clone();
             std::thread::spawn(move || {
-                let free_bytes = fs::fs_space(&dir_for_space).map(|(f, _)| f);
+                let free_bytes = fs::folder_free_bytes(&dir_for_space);
                 to.send(FolderMsg::FreeSpace { path: dir_for_space, generation: Some(gen_for_space), seq: None, free_bytes });
             });
         }
@@ -3182,7 +3182,7 @@ impl FolderWin {
         let seq = self.free_refresh_seq;
         let to = self.loader.to.clone();
         std::thread::spawn(move || {
-            let free_bytes = fs::fs_space(&dir).map(|(f, _)| f);
+            let free_bytes = fs::folder_free_bytes(&dir);
             to.send(FolderMsg::FreeSpace { path: dir, generation: Some(target_gen), seq: Some(seq), free_bytes });
         });
     }
