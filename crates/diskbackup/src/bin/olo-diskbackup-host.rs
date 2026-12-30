@@ -1688,7 +1688,14 @@ fn handle_ask(ask: Ask, shared: &Arc<Shared>, tx: &mpsc::Sender<Event>, limits: 
         Ask::ListDir { snapshot, path } => list_dir(shared, limits, &snapshot, &path),
         Ask::CheckExists { paths } => {
             let home = host::home_dir();
-            let existing: Vec<String> = paths.into_iter().filter(|p| host::expand(p, &home).symlink_metadata().is_ok()).collect();
+            let mut existing = Vec::new();
+            for path in paths {
+                match host::expand(&path, &home).symlink_metadata() {
+                    Ok(_) => existing.push(path),
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                    Err(error) => return Err(format!("{path}: {error}")),
+                }
+            }
             Ok(json!({ "existing": existing }))
         }
         Ask::Restore { snapshot, pairs } => start_restore(shared.clone(), limits.clone(), snapshot, pairs),
@@ -1834,6 +1841,45 @@ fn keep_only_self() {
             }
         }
     }
+}
+
+#[cfg(test)]
+#[path = "../../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
+#[test]
+fn check_exists_distinguishes_missing_destinations_from_failed_lookups() {
+    let dir = test_dir::new("host-check-");
+    let path = |name: &str| dir.path().join(name).display().to_string();
+    let file = path("file");
+    fs::write(&file, b"already here").unwrap();
+    let link = path("dangling");
+    std::os::unix::fs::symlink("absent", &link).unwrap();
+
+    // Use the host's JSON handler on a private socket pair. There is
+    // no daemon, repository, transfer or restore worker.
+    let check = |request: Value| {
+        let (mut peer, host) = UnixStream::pair().unwrap();
+        for socket in [&peer, &host] {
+            socket.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+            socket.set_write_timeout(Some(Duration::from_secs(2))).unwrap();
+        }
+        let limits = Arc::new(Limits::new(None));
+        let shared = Shared::new(Settings::default(), State::default(), BTreeMap::new(), Vec::new(), limits.up.clone(), Arc::new(AtomicBool::new(false)));
+        let (tx, _) = mpsc::channel();
+        writeln!(peer, "{request}").unwrap();
+        handle_conn(host, shared, tx, limits);
+        serde_json::from_reader::<_, Value>(peer.take(16384)).unwrap()
+    };
+    assert!(check(json!({"do":"check_exists"}))["error"].is_string());
+    assert_eq!(check(json!({"do":"check_exists","paths":[path("missing")]})), json!({"existing":[]}));
+    assert_eq!(check(json!({"do":"check_exists","paths":[file,path("missing"),link]})), json!({"existing":[file,link]}));
+    // A file in place of a parent directory produces ENOTDIR even
+    // when the test runs with elevated filesystem permissions.
+    let blocked = path("file/child");
+    let reply = check(json!({"do":"check_exists","paths":[file,blocked]}));
+    assert!(reply["error"].as_str().is_some_and(|why| why.contains(&blocked)) && reply.get("existing").is_none(), "incomplete destination check: {reply}");
+    assert_eq!(fs::read(file).unwrap(), b"already here");
 }
 
 #[cfg(test)]

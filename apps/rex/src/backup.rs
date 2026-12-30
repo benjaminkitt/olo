@@ -375,8 +375,12 @@ struct Manager {
 
 static MANAGER: OnceLock<Mutex<Manager>> = OnceLock::new();
 
+fn manager() -> &'static Mutex<Manager> {
+    MANAGER.get_or_init(Default::default)
+}
+
 fn mgr() -> std::sync::MutexGuard<'static, Manager> {
-    MANAGER.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
+    manager().lock().unwrap_or_else(|e| e.into_inner())
 }
 
 fn notify() {
@@ -1104,22 +1108,47 @@ fn begin_restore_check(hub: &Arc<RexHub>, reach: Reach, key: String, snap: Strin
     let hub_c = hub.clone();
 
     hub.rt.spawn(async move {
-        let existing: Vec<String> = match ask(&reach, &Ask::CheckExists { paths: dest_paths }).await {
-            Ok(v) => serde_json::from_value(v["existing"].clone()).unwrap_or_default(),
-            Err(_) => Vec::new(),
-        };
-        if existing.is_empty() {
-            start_remote_restore(&hub_c, reach, key, snap, replace_pairs);
+        let reply = ask(&reach, &Ask::CheckExists { paths: dest_paths }).await;
+        let plan = RestoreConfirm { snapshot_id: snap, snapshot_time, existing: Vec::new(), replace_pairs, keep_both_pairs };
+        let ready = checked_destinations(manager(), &key, plan, reply);
+        if let Some(ready) = ready {
+            start_remote_restore(&hub_c, reach, key, ready.snapshot_id, ready.replace_pairs);
         } else {
-            {
-                let mut m = mgr();
-                if let Some(r) = m.restore.as_mut().filter(|r| r.host_key == key) {
-                    r.confirm_replace = Some(RestoreConfirm { snapshot_id: snap, snapshot_time, existing, replace_pairs, keep_both_pairs });
-                }
-            }
             notify();
         }
     });
+}
+
+/// A valid reply names the exact subset of destinations that exist.
+/// A missing field or an invalid path cannot authorize replacement.
+fn checked_destinations(manager: &Mutex<Manager>, key: &str, mut plan: RestoreConfirm, reply: Result<Value, String>) -> Option<RestoreConfirm> {
+    let checked = reply.and_then(|value| {
+        let unexpected = || olo_kit::words::tr("Unexpected reply from the host.").to_string();
+        if value.get("error").is_some() {
+            return Err(unexpected());
+        }
+        let paths = value["existing"].as_array().ok_or_else(unexpected)?;
+        if paths.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut requested: std::collections::HashSet<_> = plan.replace_pairs.iter().map(|(_, to)| to.as_str()).collect();
+        paths.iter().map(|path| path.as_str().filter(|p| requested.remove(*p)).map(str::to_owned).ok_or_else(unexpected)).collect()
+    });
+    let mut m = manager.lock().unwrap_or_else(|e| e.into_inner());
+    let page = m.restore.as_mut().filter(|r| r.host_key == key && r.selected_snapshot.as_deref() == Some(plan.snapshot_id.as_str()) && !r.restoring)?;
+    page.confirm_replace = None;
+    match checked {
+        Err(why) => {
+            page.status = (if why.trim().is_empty() { olo_kit::words::tr("The host didn’t answer").into() } else { why }, true);
+        }
+        Ok(paths) if paths.is_empty() => return Some(plan),
+        Ok(paths) => {
+            page.status = (String::new(), false);
+            plan.existing = paths;
+            page.confirm_replace = Some(plan);
+        }
+    }
+    None
 }
 
 fn start_remote_restore(hub: &Arc<RexHub>, reach: Reach, key: String, snapshot: String, pairs: Vec<(String, String)>) {
@@ -1179,6 +1208,55 @@ pub fn indicator_has(name: &str, stands: &Result<BackupStands, String>) -> crate
 mod tests {
     use super::*;
     use olo_protocol::diskbackup::Target;
+
+    #[test]
+    fn a_restore_needs_a_complete_destination_check() {
+        use serde_json::json;
+        // The real reply and page boundary, with no connection, worker
+        // or file operation. The returned plan would start the transfer.
+        let plan = RestoreConfirm {
+            snapshot_id: "morning".into(),
+            replace_pairs: vec![("/src/one".into(), "/dst/one".into()), ("/src/two".into(), "/dst/two".into())],
+            keep_both_pairs: vec![("/src/one".into(), "/dst/one copy".into()), ("/src/two".into(), "/dst/two copy".into())],
+            ..Default::default()
+        };
+        let check = |reply| {
+            let page = HostBackupRestorePage { host_key: "studio".into(), selected_snapshot: Some("morning".into()), ..Default::default() };
+            let state = Mutex::new(Manager { restore: Some(page), ..Default::default() });
+            let next = checked_destinations(&state, "studio", plan.clone(), reply);
+            (next, state.into_inner().unwrap().restore.unwrap())
+        };
+        let (next, clear) = check(Ok(json!({"existing":[]})));
+        assert_eq!(next.as_ref(), Some(&plan));
+        assert!(!clear.status.1 && clear.confirm_replace.is_none());
+        let (next, conflict) = check(Ok(json!({"existing":["/dst/two"]})));
+        assert!(next.is_none());
+        assert_eq!(conflict.confirm_replace, Some(RestoreConfirm { existing: vec!["/dst/two".into()], ..plan.clone() }));
+        for reply in [
+            Err("unreachable".into()),
+            Ok(json!({"existing":["/dst/one","/dst/one"]})),
+            Ok(json!({})),
+            Ok(json!({"existing":null})),
+            Ok(json!({"existing":[false]})),
+            Ok(json!({"existing":["/dst/other"]})),
+            Ok(json!({"existing":[],"error":true})),
+        ] {
+            let (next, page) = check(reply.clone());
+            assert!(next.is_none() && page.confirm_replace.is_none() && !page.restoring, "a failed check allowed a restore: {reply:?}");
+            assert!(page.status.1 && !page.status.0.is_empty(), "the Restore window did not explain {reply:?}");
+            if let Err(why) = reply {
+                assert_eq!(page.status.0, why);
+            }
+        }
+        // A valid result belongs only to the host and snapshot that
+        // requested it. A later selection must remain untouched.
+        for (key, snapshot) in [("studio", "evening"), ("elsewhere", "morning")] {
+            let old = HostBackupRestorePage { host_key: key.into(), selected_snapshot: Some(snapshot.into()), ..Default::default() };
+            let state = Mutex::new(Manager { restore: Some(old.clone()), ..Default::default() });
+            assert!(checked_destinations(&state, "studio", plan.clone(), Ok(json!({"existing":[]}))).is_none());
+            assert_eq!(state.into_inner().unwrap().restore, Some(old));
+        }
+    }
 
     #[test]
     fn host_backup_probe_parses_every_state_and_indicator() {
