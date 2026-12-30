@@ -319,7 +319,7 @@ struct Asker {
 
 impl Asker {
     fn connect() -> Result<Asker, String> {
-        let (sock, version) = connect()?;
+        let (sock, version) = connect_with_timeout(Some(OUTPUT_WITHIN))?;
         let clone = |s: &UnixStream| s.try_clone().map_err(|e| e.to_string());
         Ok(Asker { reader: BufReader::new(clone(&sock)?), _closer: Closer(clone(&sock)?), sock, version })
     }
@@ -327,22 +327,77 @@ impl Asker {
     /// The output named `name` (the one sounds play to, with none), a
     /// session's first waited for (`within`).
     fn sink(&mut self, name: Option<&CString>, within: std::time::Duration) -> Result<protocol::SinkInfo, String> {
-        let asked = std::time::Instant::now();
-        loop {
-            let q = protocol::GetSinkInfo { index: None, name: Some(name.cloned().unwrap_or_else(|| protocol::DEFAULT_SINK.to_owned())) };
-            protocol::write_command_message(&mut self.sock, SEQ_OUTPUT, &protocol::Command::GetSinkInfo(q), self.version).map_err(|e| e.to_string())?;
-            match protocol::read_reply_message::<protocol::SinkInfo>(&mut self.reader, self.version) {
-                Ok((_, sink)) => return Ok(sink),
-                Err(protocol::ProtocolError::ServerError(_)) if asked.elapsed() < within => std::thread::sleep(OUTPUT_ASKED),
-                Err(e) => return Err(format!("No output to play to: {e}")),
-            }
-        }
+        wait_for_output(&mut self.sock, &mut self.reader, self.version, name, within)
     }
 
     fn set_volume(&mut self, name: &CString, volume: protocol::ChannelVolume) -> Result<(), String> {
         let set = protocol::SetDeviceVolumeParams { device_index: None, device_name: Some(name.clone()), volume };
         protocol::write_command_message(&mut self.sock, SEQ_OTHER, &protocol::Command::SetSinkVolume(set), self.version).map_err(|e| e.to_string())?;
         protocol::read_ack_message(&mut self.reader).map(|_| ()).map_err(|e| e.to_string())
+    }
+}
+
+/// A socket timeout applies to one read. Keep the same deadline when
+/// an output reply comes in pieces or another query follows it.
+struct OutputReply<'a> {
+    reader: &'a mut BufReader<UnixStream>,
+    until: std::time::Instant,
+}
+
+impl OutputReply<'_> {
+    fn before_read(&self) -> std::io::Result<()> {
+        if self.reader.buffer().is_empty() {
+            let left = self.until.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() {
+                return Err(std::io::ErrorKind::TimedOut.into());
+            }
+            self.reader.get_ref().set_read_timeout(Some(left))?;
+        }
+        Ok(())
+    }
+}
+
+impl std::io::Read for OutputReply<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.before_read()?;
+        std::io::Read::read(self.reader, buf)
+    }
+}
+
+impl std::io::BufRead for OutputReply<'_> {
+    fn fill_buf(&mut self) -> std::io::Result<&[u8]> {
+        self.before_read()?;
+        std::io::BufRead::fill_buf(self.reader)
+    }
+
+    fn consume(&mut self, n: usize) {
+        std::io::BufRead::consume(self.reader, n);
+    }
+}
+
+fn wait_for_output(sock: &mut UnixStream, reader: &mut BufReader<UnixStream>, version: u16, name: Option<&CString>, within: std::time::Duration) -> Result<protocol::SinkInfo, String> {
+    // Restoring a lent volume asks once for the named output. No retries
+    // still allows that first answer to arrive.
+    let until = std::time::Instant::now() + if within.is_zero() { OUTPUT_WITHIN } else { within };
+    let mut reply = OutputReply { reader, until };
+    let q = protocol::GetSinkInfo { index: None, name: Some(name.cloned().unwrap_or_else(|| protocol::DEFAULT_SINK.to_owned())) };
+    let command = protocol::Command::GetSinkInfo(q);
+    loop {
+        let left = until.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            return Err("Timed out waiting for a sound output.".into());
+        }
+        sock.set_write_timeout(Some(left)).map_err(|e| e.to_string())?;
+        protocol::write_command_message(sock, SEQ_OUTPUT, &command, version).map_err(|e| e.to_string())?;
+        match protocol::read_reply_message::<protocol::SinkInfo>(&mut reply, version) {
+            Ok((_, sink)) => {
+                sock.set_read_timeout(Some(OUTPUT_WITHIN)).map_err(|e| e.to_string())?;
+                sock.set_write_timeout(Some(OUTPUT_WITHIN)).map_err(|e| e.to_string())?;
+                return Ok(sink);
+            }
+            Err(protocol::ProtocolError::ServerError(_)) if !within.is_zero() => std::thread::sleep(OUTPUT_ASKED.min(until.saturating_duration_since(std::time::Instant::now()))),
+            Err(e) => return Err(format!("No output to play to: {e}")),
+        }
     }
 }
 
@@ -478,7 +533,7 @@ impl Drop for Closer {
 fn run(input: &Input, playing: bool, loudness: Option<Loudness>, st: &State, tx: mpsc::Sender<Ev>, rx: mpsc::Receiver<Ev>) -> Result<(), String> {
     let (mut src, rate, duration) = Source::open(input)?;
     st.duration_ms.store((duration * 1000.0) as u64, Ordering::Relaxed);
-    let (mut sock, version) = connect()?;
+    let (mut sock, version) = connect_with_timeout(loudness.as_ref().map(|_| OUTPUT_WITHIN))?;
     // However this ends, the connection closes: its reader thread holds a
     // clone of the socket and would otherwise keep it (and itself) alive.
     let _closer = Closer(sock.try_clone().map_err(|e| e.to_string())?);
@@ -490,15 +545,7 @@ fn run(input: &Input, playing: bool, loudness: Option<Loudness>, st: &State, tx:
     // output's changes from here on.
     let mut level = 1.0;
     if let Some(loudness) = &loudness {
-        let asked = std::time::Instant::now();
-        let output = loop {
-            ask_output(&mut sock, version)?;
-            match protocol::read_reply_message::<protocol::SinkInfo>(&mut reader, version) {
-                Ok((_, sink)) => break output_of(&sink),
-                Err(protocol::ProtocolError::ServerError(_)) if asked.elapsed() < OUTPUT_WITHIN => std::thread::sleep(OUTPUT_ASKED),
-                Err(e) => return Err(format!("No output to play to: {e}")),
-            }
-        };
+        let output = output_of(&wait_for_output(&mut sock, &mut reader, version, None, OUTPUT_WITHIN)?);
         let Some(at) = loudness(output) else {
             tracing::info!(?output, "a sound of a set loudness: not played");
             st.finished.store(true, Ordering::Relaxed);
@@ -534,6 +581,9 @@ fn run(input: &Input, playing: bool, loudness: Option<Loudness>, st: &State, tx:
     let (stream, channels) = (info.stream_index, src.channels as u8);
     if loudness.is_some() {
         ask_output(&mut sock, version)?;
+        // A paused stream can be quiet indefinitely.
+        sock.set_read_timeout(None).map_err(|e| e.to_string())?;
+        sock.set_write_timeout(None).map_err(|e| e.to_string())?;
     }
     // Opened (the file read and probed, at its nice): from here this
     // thread only decodes what the server asks for, a fifth of a second
@@ -962,6 +1012,26 @@ mod tests {
             assert!(LiveSink::start_pinned(48_000, 2, name, || panic!()).is_err());
         }
         assert!(LiveSink::start_pinned(48_000, 3, "headset", || panic!()).is_err());
+    }
+
+    #[test]
+    fn a_partial_sound_reply_cannot_hold_the_startup_output_query() {
+        use std::{io::Write as _, time::Duration};
+
+        // Private sockets, starting at the first output query.
+        let (sock, mut peer) = UnixStream::pair().unwrap();
+        let mut asker = Asker { reader: BufReader::new(sock.try_clone().unwrap()), _closer: Closer(sock.try_clone().unwrap()), sock, version: protocol::MAX_VERSION };
+        peer.write_all(&[0, 0]).unwrap();
+        let (tx, rx) = mpsc::channel();
+        std::thread::scope(|s| {
+            s.spawn(move || {
+                let _ = tx.send(asker.sink(None, Duration::from_millis(75)).is_err());
+            });
+            let reply = rx.recv_timeout(Duration::from_secs(2));
+            // Even a failed check releases the reader before joining it.
+            drop(peer);
+            assert!(reply.expect("the startup output query waited past its deadline"));
+        });
     }
 
     #[test]
