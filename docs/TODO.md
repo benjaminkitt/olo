@@ -31990,6 +31990,21 @@ people.
 
 ## Done (most recently finished first)
 
+- ~~**Revert could leave a display in the trial resolution.**~~
+  Display reads the monitor’s modes again. If it still offers the
+  old size, Olo uses the closest refresh rate to the original.
+  Closing the last window lets the restore finish for up to three
+  seconds. A refusal or a different monitor cancels it. In a
+  private Linux guest, 3840 × 2560 appeared after the window
+  opened. Revert, timeout and closing the panel all restored
+  1920 × 1200. Issue #224 still needs the result on the original
+  hardware.
+- ~~**Deskbar’s CPU bars could disappear or touch.**~~ At 1× the
+  12-pixel chart showed five of eight cores. The Kit now reserves
+  a pixel per core before placing gaps. When there are more cores
+  than pixels, a column shows the busiest core in its group. The
+  1.5× check also caught two bars with no gap.
+
 - ~~**Older Armada Activity.**~~ People and the project lead
   can still read the whole history. If an old file, job or pin
   has only an agent handle, the agent that uses that handle
