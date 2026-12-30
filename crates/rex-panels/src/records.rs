@@ -450,6 +450,9 @@ pub struct ScreensThere {
     pub helper_follow: bool,
     /// Olo's version there; none: not there.
     pub installed: Option<String>,
+    /// Olo Desktop updates these tools. Older hosts have a separate bundle.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub desktop_managed: bool,
     /// When the release it was put from was made (its commit's time):
     /// by this, whether this Olo is newer.
     pub committed: Option<u64>,
@@ -594,6 +597,10 @@ pub struct Shown {
     /// Where an agent's screen opens there is being changed (to the
     /// host's own, `true`): shown as chosen until the host has answered.
     pub screens_default: Option<bool>,
+    /// A failed default choice and the host's explanation. Retrying
+    /// this choice must never install a bundle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screens_default_failed: Option<(bool, String)>,
     /// What is being done to which of the host's screens now.
     pub screen_doing: Vec<(String, ScreenDo)>,
     /// What couldn't be done to one of them last: its name, what wasn't
@@ -790,7 +797,8 @@ impl ScreensThere {
         if let Some(chrome) = &self.chrome {
             parts.push(format!("Chrome {}", chrome.split('.').next().unwrap_or(chrome)));
         }
-        if self.bytes > 0 {
+        // A live switch to the desktop can precede the next size report.
+        if !self.desktop_managed && self.bytes > 0 {
             parts.push(olo_kit::files::format_size(self.bytes));
         }
         Some(parts.join(", "))

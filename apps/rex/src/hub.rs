@@ -9185,7 +9185,27 @@ impl RexHub {
     /// said if it couldn't. The host is asked what it has again
     /// before that.
     pub fn change_host(&self, host_key: &str, thing: HostThing, op: HostOp, done: impl FnOnce(Result<(), String>) + Send + 'static) {
-        let sampled = self.inner.state.lock().unwrap_or_else(|e| e.into_inner()).hosts.get(host_key).and_then(|h| Some((h.endpoint.clone()?, h.host_instance_id)));
+        let (sampled, desktop_managed) = {
+            let state = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
+            let host = state.hosts.get(host_key);
+            let managed = thing == HostThing::Screens
+                && host.is_some_and(|h| {
+                    if let Some(tools) = &h.screens {
+                        return tools.desktop_managed;
+                    }
+                    // A live status can arrive before the first machine probe.
+                    state.host_screens.get(host_key).is_some_and(|live| {
+                        live.has_follow_snapshot && host_matches_pin_in(&state.hosts, host_key, live.host_instance_id, live.conn_id) && live.status.as_ref().is_some_and(|s| s.desktop_managed)
+                    })
+                });
+            (host.and_then(|h| Some((h.endpoint.clone()?, h.host_instance_id))), managed)
+        };
+        // An older Preferences window can still offer the host bundle's
+        // actions after the host has switched to the desktop.
+        if desktop_managed {
+            done(Err(olo_kit::words::tr("This host uses the Agent Screens tools from Olo Desktop.").into()));
+            return;
+        }
         let Some((RexEndpoint::Ssh { target, pool, askpass }, inst_id)) = sampled else {
             done(Err(olo_kit::words::tr("This host isn’t reached over SSH.").into()));
             return;
@@ -16605,11 +16625,17 @@ pub(crate) fn merge_live_screens_into_there(there: &mut crate::host_screens::Scr
     let Some(status) = live.status.as_ref() else { return false };
     let rows = crate::screens_sock::rex_screens_to_rows(&live.screens);
     let running: Vec<String> = rows.iter().filter(|r| r.running).map(|r| r.name.clone()).collect();
-    let changed =
-        !there.helper || there.installed != status.installed || there.committed != status.committed || there.on_host != status.default_on_host || there.running != running || there.rows != rows;
+    let changed = !there.helper
+        || there.installed != status.installed
+        || there.committed != status.committed
+        || there.desktop_managed != status.desktop_managed
+        || there.on_host != status.default_on_host
+        || there.running != running
+        || there.rows != rows;
     if changed {
         there.helper = true;
         there.installed = status.installed.clone();
+        there.desktop_managed = status.desktop_managed;
         there.committed = status.committed;
         there.on_host = status.default_on_host;
         there.running = running;

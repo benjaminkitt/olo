@@ -150,6 +150,7 @@ pub fn read(status: Option<u32>, output: &str) -> Option<ScreensThere> {
         helper: true,
         helper_follow,
         installed: said["installed"].as_str().map(str::to_owned),
+        desktop_managed: said["desktop_managed"].as_bool().unwrap_or(false),
         committed: said["committed"].as_u64(),
         chrome: said["chrome"].as_str().map(str::to_owned),
         missing: words(&said["missing"]),
@@ -298,6 +299,17 @@ mod tests {
         assert_eq!(there.update_said("2026.11.27-0a1b2c3d").as_deref(), Some("2026.11.26 → 2026.11.27"));
         assert_eq!(there.update_said("2026.11.26-0a1b2c3d").as_deref(), Some("2026.11.26-c2a7db3c → 2026.11.26-0a1b2c3d"));
         assert_eq!((there.lacking(), there.running_said()), (None, None));
+        // Older helpers did not report who updates the tools. The old
+        // Host page keeps its wire format for a separate bundle.
+        let legacy = serde_json::to_value(&there).unwrap();
+        assert!(legacy.get("desktop_managed").is_none());
+        assert_eq!(serde_json::from_value::<ScreensThere>(legacy).unwrap(), there);
+        let desktop = read(Some(0), r#"{"installed":"2026.11.26","desktop_managed":true,"default":"host"}"#).unwrap();
+        let page = serde_json::to_value(&desktop).unwrap();
+        assert_eq!(page["desktop_managed"], true);
+        assert_eq!(serde_json::from_value::<ScreensThere>(page).unwrap(), desktop);
+        assert!(desktop.on_host);
+
         let busy = read(Some(0), r#"{"installed":"2026.11.26-c2a7db3c","running":["review"]}"#).unwrap();
         assert_eq!(busy.running_said().as_deref(), Some("1 screen is running (review)."));
         let busier = ScreensThere { running: vec!["review".into(), "agent-2".into()], ..busy };

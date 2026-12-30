@@ -6,6 +6,30 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### Keep the selected screen after a retry
+
+*14:54*
+
+After the host accepts the new default, the error clears and the selected screen keeps its Look at Screen and Stop Screen buttons.
+
+![Keep the selected screen after a retry](2026-12-30/145446-keep-the-selected-screen-after-a-retry.png)
+
+### Retry the setting that failed
+
+*14:54*
+
+When the host doesn’t save where to open screens, Try Again retries that choice. It no longer starts an installation.
+
+![Retry the setting that failed](2026-12-30/145445-retry-the-setting-that-failed.png)
+
+### Rex recognizes the desktop’s Agent Screens tools
+
+*14:54*
+
+The Screens page identifies who supplies the tools. A desktop installation offers actions for the selected screen and leaves updates to Olo Desktop.
+
+![Rex recognizes the desktop’s Agent Screens tools](2026-12-30/145445-rex-recognizes-the-desktop-s-agent-screens-tools.png)
+
 ### Follow the end of a long folder name
 
 *14:50*

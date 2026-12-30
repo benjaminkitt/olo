@@ -132,21 +132,19 @@ pub fn check(hub: &Arc<RexHub>) {
 /// Where an agent's screen opens on the window's host when the agent
 /// doesn't say: the host's own (`true`), or this computer's.
 pub fn screens_default(hub: &Arc<RexHub>, on_host: bool) {
-    let key = {
+    let (key, instance) = {
         let mut live = live();
         let Some(shown) = live.as_mut().filter(|shown| shown.screens_default.is_none()) else { return };
         shown.screens_default = Some(on_host);
-        shown.failed.retain(|(t, ..)| *t != HostThing::Screens);
-        shown.key.clone()
+        shown.screens_default_failed = None;
+        (shown.key.clone(), shown.host_instance_id)
     };
     crate::ui::host_changed();
     let of = key.clone();
     hub.screens_default(&key, on_host, move |result| {
-        if let Some(shown) = live().as_mut().filter(|shown| shown.key == of) {
+        if let Some(shown) = live().as_mut().filter(|shown| shown.key == of && shown.host_instance_id == instance && shown.screens_default == Some(on_host)) {
             shown.screens_default = None;
-            if let Err(said) = result {
-                shown.failed.push((HostThing::Screens, HostOp::Update, said));
-            }
+            shown.screens_default_failed = result.err().map(|said| (on_host, said));
         }
         crate::ui::host_changed();
     });
@@ -254,6 +252,21 @@ mod tests {
         assert_eq!((tab_named("screens"), tab_named("Agent Screens")), (Some(3), Some(3)));
         assert_eq!((tab_named("tweaks"), tab_named("Tweaks")), (Some(TWEAKS), Some(TWEAKS)));
         assert_eq!(tab_named("ports"), None);
+    }
+
+    #[test]
+    fn a_failed_screen_default_is_not_an_update_to_retry() {
+        let _guard = TEST_LIVE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let hub = RexHub::test_offline(|_| {});
+        open("off", "offline", 1);
+        screens_default(&hub, true);
+        let shown = current().unwrap();
+        close();
+        assert_eq!(shown.failed(HostThing::Screens), None);
+        let page = serde_json::to_value(&shown).unwrap();
+        assert_eq!(page["screens_default_failed"][0], true);
+        assert_eq!(page["screens_default_failed"][1], olo_kit::words::tr("This host isn’t reached over SSH.").to_string());
+        assert_eq!(serde_json::from_value::<Shown>(page).unwrap(), shown);
     }
 
     /// The window is of one host at a time: opened on another, what
