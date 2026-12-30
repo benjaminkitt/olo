@@ -20390,12 +20390,6 @@ spaces when another filter changes. Four tests, each failing on main
      `olo-calendar`, `olo-fastmail`, `olo-terminal`, `olo-preferences`,
      `olo-viewer`, `olo-images`, `olo-fakesound`, `olo-todo`,
      `olo-palm`, `olo-watch`, `olo-appimage` (66).
-  10. Check the remaining `tools/dev` scripts for shared logs,
-      work folders and desktop names. Keep the original opt-in paths
-      and test each script's cleanup. The private path checks cover
-      `armada-live`, `bench`, `resize-cost`, `rex-slow/scrolled_menu.py`
-      and `armada-vm-loopback-check`. The benchmark now gives each
-      run its own home unless the caller sets `TSESSION_DIR`.
 - **Vault and face unlock installation decisions from December 11
   and 12.** Include the Vault service in the host update so the
   Vault tab doesn’t offer a second update. Decide how the face unlock installer
@@ -32054,6 +32048,17 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Test folders and logs in `tools/dev`.**~~ Checked all 98 paths
+  from the December survey. Default benchmark runs use
+  separate desktops and their own copies of reusable samples.
+  The word tools keep the previous lists if a lint fails. A second
+  private keyring test leaves the running one alone.
+- ~~**The Rex server in a test desktop.**~~ Both the Rex command
+  and Olo now use the test server when the parent shell names a
+  different one. A private desktop with its own home and another
+  with `--home` passed. A child chose the requested socket even
+  when its path contained a space.
 
 - ~~**Browser’s Vulkan driver search.**~~ When the desktop names an
   Intel GPU, Browser asks the Vulkan loader to skip NVIDIA’s standard
