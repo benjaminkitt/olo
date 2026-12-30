@@ -74,6 +74,7 @@ impl Rng {
 #[allow(dead_code)]
 enum CodexSseStep {
     SleepMs(u64),
+    Hold(Arc<tokio::sync::Notify>),
     Reasoning { chunks: Vec<String>, delay_ms: u64 },
     Message { phase: Option<String>, chunks: Vec<String>, delay_ms: u64 },
     ExecCommand { command: String, escalated: bool, reason: String },
@@ -439,6 +440,9 @@ async fn handle_mock_http(mut stream: TcpStream, state: Arc<std::sync::Mutex<Moc
                 match step {
                     CodexSseStep::SleepMs(ms) => {
                         tokio::time::sleep(Duration::from_millis(ms)).await;
+                    }
+                    CodexSseStep::Hold(release) => {
+                        tokio::time::timeout(Duration::from_secs(60), release.notified()).await.map_err(|_| std::io::ErrorKind::TimedOut)?;
                     }
                     CodexSseStep::DropMidStream => {
                         dropped = true;
@@ -1313,17 +1317,21 @@ fn live_mock_api_concurrent_3_harness_fuzz() {
         let rig = LiveRexHarness::start("fuzz3").await;
         let mut rng = Rng::new(0x2026_1126_F022);
 
-        // Enqueue randomized multi-step scenarios for ALL 3 harnesses simultaneously!
+        // Keep the expected command order and final message for each mock.
+        let mut plans = HashMap::new();
         let fuzz_cmds = ["sh -c \"echo 'FUZZ_SINGLE_QUOTE' && pwd\"", "sh -c \"printf 'line1\\nline2\\nline3\\n' | wc -l\"", "env | head -n 2"];
         for cli in ["claude", "codex", "agy"] {
-            let cmd = (*rng.pick(&fuzz_cmds)).to_owned();
-            let do_approve = rng.range(2) == 0;
-            rig.mock.push(cli, MockReply::RunCommand { command: cmd, reason: format!("Fuzz step for {cli}") });
-            if !do_approve {
-                // If denied, ask one more command and approve it!
-                rig.mock.push(cli, MockReply::RunCommand { command: format!("sh -c \"echo RECOVERED_{cli}\""), reason: "Recovery".into() });
+            let mut commands = VecDeque::from([(*rng.pick(&fuzz_cmds)).to_owned()]);
+            if rng.range(2) != 0 {
+                commands.push_back(format!("sh -c \"echo RECOVERED_{cli}\""));
             }
-            rig.mock.push(cli, MockReply::Text(format!("FUZZ_DONE_{cli}_SEED_{}", rng.next_u64() % 10000)));
+            for (index, command) in commands.iter().enumerate() {
+                let reason = if index == 0 { format!("Fuzz step for {cli}") } else { "Recovery".into() };
+                rig.mock.push(cli, MockReply::RunCommand { command: command.clone(), reason });
+            }
+            let message = format!("FUZZ_DONE_{cli}_SEED_{}", rng.next_u64() % 10000);
+            rig.mock.push(cli, MockReply::Text(message.clone()));
+            plans.insert(format!("fz-{cli}"), (commands, message));
         }
 
         // Launch ALL THREE CLIs CONCURRENTLY via real `olo agent start` (tests the concurrent-launch race too!).
@@ -1371,7 +1379,7 @@ fn live_mock_api_concurrent_3_harness_fuzz() {
         // Drive an event-driven orchestrator loop (`watch --all --since CURSOR`) until all 3 finish!
         let mut cursor: u64 = 0;
         let mut done_set: HashSet<String> = HashSet::new();
-        let mut approvals_handled = 0usize;
+        let mut answered = HashSet::new();
         let deadline = Instant::now() + Duration::from_secs(75);
 
         while done_set.len() < 3 && Instant::now() < deadline {
@@ -1380,28 +1388,42 @@ fn live_mock_api_concurrent_3_harness_fuzz() {
             let ev_cur = ev["cursor"].as_u64().unwrap();
             assert!(ev_cur > cursor, "cursor did not advance: {ev_cur} <= {cursor}");
             cursor = ev_cur;
-            let child_name = ev["name"].as_str().unwrap_or("").to_owned();
+            let child_name = ev["name"].as_str().expect("watch identifies the child");
+            let (commands, message) = plans.get_mut(child_name).expect("event for one of the three children");
             match ev["event"].as_str().unwrap_or("") {
                 "waiting_approval" => {
-                    // Verify safety invariant on every live approval event!
-                    if let Some(choices) = ev["approval"]["choices"].as_array() {
-                        assert_eq!(choices.iter().filter(|c| c["kind"] == "once").count(), 1, "unsafe choices in watch event: {ev}");
+                    let choices = ev["approval"]["choices"].as_array().expect("approval choices");
+                    assert_eq!(choices.iter().filter(|c| c["kind"] == "once").count(), 1, "unsafe choices in watch event: {ev}");
+                    // A queued event can describe a prompt the child has already
+                    // dismissed. Never answer a later prompt in its place.
+                    let key = ev["approval"]["box"].as_str().expect("approval box");
+                    let prompt = (child_name.to_owned(), key.to_owned());
+                    if answered.contains(&prompt) {
+                        continue;
                     }
-                    let ap = rig.run_olo_json(&["agent", "approve", &child_name, "--once", "--json"]).await;
+                    let status = rig.run_olo_json(&["agent", "status", child_name, "--json"]).await;
+                    if status["approval"]["box"] != key {
+                        continue;
+                    }
+                    let expected = commands.front().unwrap_or_else(|| panic!("unexpected approval for {child_name}: {ev}"));
+                    assert_eq!(status["approval"]["command"], expected.as_str(), "{status}");
+                    let ap = rig.run_olo_json(&["agent", "approve", child_name, "--once", "--box", key, "--json"]).await;
                     assert_eq!(ap["ok"], json!(true), "fuzz approve failed on {child_name}: {ap}");
-                    approvals_handled += 1;
+                    assert_eq!(ap["chosen_kind"], "once", "{ap}");
+                    answered.insert(prompt);
+                    commands.pop_front();
                 }
                 "done" | "idle" => {
-                    let st = rig.run_olo_json(&["agent", "status", &child_name, "--json"]).await;
-                    if st["last_message"].as_str().is_some_and(|m| m.contains("FUZZ_DONE_")) {
-                        done_set.insert(child_name);
+                    let st = rig.run_olo_json(&["agent", "status", child_name, "--json"]).await;
+                    if st["last_message"].as_str().is_some_and(|m| m.contains(message.as_str())) {
+                        assert!(commands.is_empty(), "{child_name} finished without approval for {commands:?}");
+                        done_set.insert(child_name.to_owned());
                     }
                 }
                 other => panic!("unexpected fuzz event `{other}` for {child_name}: {ev}"),
             }
         }
-        assert_eq!(done_set.len(), 3, "not all 3 harnesses completed fuzz loop: done={done_set:?}, approvals={approvals_handled}");
-        assert!(approvals_handled >= 3, "expected >=3 live approvals across 3 harnesses, got {approvals_handled}");
+        assert_eq!(done_set.len(), 3, "not all 3 harnesses completed fuzz loop: done={done_set:?}, remaining={plans:?}");
 
         // Stop all 3 cleanly!
         for cli in ["claude", "codex", "agy"] {
@@ -2069,24 +2091,30 @@ fn live_mock_api_an_agents_own_background_shell_is_listed() {
                 )
             })
             .collect();
-        // (And what runs under its tab at this moment, as the system has it: whether the shell is there and under what.)
-        let under = |pid: i64| String::from_utf8_lossy(&Command::new("ps").args(["-o", "pid,ppid,stat,comm,args", "--ppid", &pid.to_string()]).output().map(|o| o.stdout).unwrap_or_default()).lines().map(|l| l.chars().take(1500).collect::<String>()).collect::<Vec<_>>().join("\n    ");
-        let pid = status["pid"].as_i64().unwrap_or(0);
-        let all = String::from_utf8_lossy(&Command::new("ps").args(["-eo", "pid,ppid,stat,comm,args"]).output().map(|o| o.stdout).unwrap_or_default()).lines().filter(|l| l.contains("STARTED_WAITING") || l.contains("sleep 45")).map(|l| l.chars().take(170).collect::<String>()).collect::<Vec<_>>().join("\n    ");
-        assert_eq!(
-            shells.len(),
-            1,
-            "its one shell, once (not its `sleep` as another): {status}\nwhat the API was asked:\n  {}\nunder the pid status gives ({pid}):\n    {}\nevery process of this command on the machine:\n    {all}",
-            asked.join("\n  "),
-            under(pid)
-        );
+        assert_eq!(shells.len(), 1, "expected only the agent’s own shell: {status}\nmock requests: {asked:?}");
         let shell = &shells[0];
         assert_eq!((&shell["cmd"], &shell["kind"]), (&json!("echo STARTED_WAITING; sleep 45"), &json!("task")), "its own command, as it gave it: {shell}");
         assert_eq!(status["waiting_on"], "own_run", "{status}");
-        // Its output file, which has what it printed, and when that was written.
+        // The shell can open stdout and report its background job before echo runs.
+        // Check the first complete line, then compare a fresh status with that file.
         let output = shell["output"].as_str().unwrap_or_else(|| panic!("no output file: {shell}"));
-        assert_eq!(std::fs::read_to_string(output).unwrap().trim(), "STARTED_WAITING");
-        let wrote = shell["last_wrote_ms"].as_u64().unwrap();
+        let file = Path::new(output);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let text = std::fs::read_to_string(file).unwrap();
+            if text.contains('\n') {
+                assert_eq!(text.trim(), "STARTED_WAITING");
+                break;
+            }
+            assert!(Instant::now() < deadline, "the background shell did not write its first line: {shell}");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let latest = rig.run_olo_json(&["agent", "status", "waiter", "--json"]).await;
+        let same = &latest["background_shells"][0];
+        assert_eq!((&same["pid"], &same["output"]), (&shell["pid"], &shell["output"]), "{latest}");
+        let wrote = same["last_wrote_ms"].as_u64().unwrap();
+        let modified = file.metadata().unwrap().modified().unwrap().duration_since(std::time::UNIX_EPOCH).unwrap();
+        assert_eq!(wrote, modified.as_millis() as u64, "the shell’s last write: {latest}");
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
         assert!(wrote <= now && now - wrote < 60_000, "written just now: {wrote} against {now}");
         // The shell is a process under the agent's own.
@@ -2411,36 +2439,41 @@ fn live_codex_queued_message_stays_working_and_bg_or_resumed_rests() {
             args
         };
 
-        // Case A: tool running (`· 1 background terminal running`) + multi-line draft & Tab-queued follow-up.
+        // Case A: keep the turn open after the command yields. A background
+        // terminal alone also appears after the final answer in case B.
         rig.mock.clear_queues();
-        rig.mock
-            .push("codex", MockReply::CodexStream { steps: vec![CodexSseStep::ExecCommand { command: "sh -c \"sleep 14; echo TOOL_OK\"".into(), escalated: false, reason: "Run 14s tool".into() }] });
-        rig.mock.push("codex", MockReply::CodexStream { steps: vec![CodexSseStep::Message { phase: Some("final_answer".into()), chunks: vec!["TURN1_DONE".into()], delay_ms: 0 }] });
-        rig.mock.push("codex", MockReply::CodexStream { steps: vec![CodexSseStep::Message { phase: Some("final_answer".into()), chunks: vec!["TURN2_QUEUED_DONE".into()], delay_ms: 0 }] });
+        let finish = Arc::new(tokio::sync::Notify::new());
+        rig.mock.push("codex", MockReply::CodexStream { steps: vec![CodexSseStep::ExecCommandYield { command: "sh -c \"sleep 45; echo TOOL_OK\"".into(), yield_time_ms: 500 }] });
+        rig.mock.push(
+            "codex",
+            MockReply::CodexStream { steps: vec![CodexSseStep::Hold(finish.clone()), CodexSseStep::Message { phase: Some("final_answer".into()), chunks: vec!["TURN1_DONE".into()], delay_ms: 0 }] },
+        );
         let a = codex_start("queued-tool", &["--prompt", "Run the slow tool."]);
-        let _ = rig.run_olo_json(&a.iter().map(String::as_str).collect::<Vec<_>>()).await;
-        // Wait until the running command's status line shows `background terminal` on screen.
-        // (Twenty seconds for Codex to come up and begin, of a command that runs fourteen: with ten and
-        // eight, under a load of 120 here, Codex was not up in time, 2026-11-27.)
-        let dl = Instant::now() + Duration::from_secs(20);
-        let mut saw_bg_line = false;
-        while Instant::now() < dl {
-            let (_, scr, _) = rig.run_olo(&["agent", "read", "queued-tool", "--lines", "40"]).await;
-            if scr.contains("background terminal") {
-                saw_bg_line = true;
-                break;
+        rig.run_olo_json(&a.iter().map(String::as_str).collect::<Vec<_>>()).await;
+
+        // Observe what Codex rendered before sampling status. Never wait for
+        // the state being tested, which would hide a premature end of turn.
+        async fn see(rig: &LiveRexHarness, until: Instant, what: &str, visible: impl Fn(&str) -> bool) {
+            loop {
+                let (code, screen, err) = rig.run_olo(&["agent", "read", "queued-tool", "--lines", "40"]).await;
+                if code == 0 && visible(&screen) {
+                    return;
+                }
+                assert!(Instant::now() < until, "Codex did not show {what}: {screen} {err}");
+                tokio::time::sleep(Duration::from_millis(100)).await;
             }
-            tokio::time::sleep(Duration::from_millis(150)).await;
         }
-        assert!(saw_bg_line, "Codex never showed running command status line");
+        let until = Instant::now() + Duration::from_secs(35);
+        see(&rig, until, "a running terminal", |s| s.contains("background terminal")).await;
         let draft = "LINE_1: follow-up check\nLINE_2: second line\nLINE_3: third line\nLINE_4: fourth line\nLINE_5: fifth line\nLINE_6: sixth line\nLINE_7: seventh line\nLINE_8: eighth line";
         rig.run_olo_json(&["agent", "send", "queued-tool", draft, "--paste", "--json"]).await;
-        tokio::time::sleep(Duration::from_millis(300)).await;
+        see(&rig, until, "the eight-line draft", |s| s.contains("LINE_1: follow-up check") && s.contains("LINE_8: eighth line")).await;
         let st_draft = rig.run_olo_json(&["agent", "status", "queued-tool", "--json"]).await;
         rig.run_olo_json(&["agent", "send", "queued-tool", "--key", "Tab", "--json"]).await;
-        tokio::time::sleep(Duration::from_millis(300)).await;
+        see(&rig, until, "the queued draft", |s| olo_agent_screen::codex_holds(s, draft).is_some()).await;
         let st_queued = rig.run_olo_json(&["agent", "status", "queued-tool", "--json"]).await;
-        let _ = rig.run_olo(&["agent", "stop", "queued-tool", "--force", "--json"]).await;
+        rig.run_olo_json(&["agent", "stop", "queued-tool", "--force", "--json"]).await;
+        finish.notify_one();
         assert_eq!(st_draft["state"], "working", "working Codex with running tool + 8-line draft read as {}: {st_draft}", st_draft["state"]);
         assert_eq!(st_queued["state"], "working", "working Codex with running tool + Tab-queued message read as {}: {st_queued}", st_queued["state"]);
 
