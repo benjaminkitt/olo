@@ -14,10 +14,10 @@ days, which goes; and in another profile, one unused that a "build"
 holds the locks of, which stays until the build ends. (2026-11-19: the
 sweep took the stamp for a unit's last use and held no lock; at 00:37 on
 2026-11-18 it removed 4,284 live release units under a build that then
-failed to link.) Scratch in a folder of its own under /var/tmp, removed
+failed to link.) Scratch in a folder of its own under TMPDIR or /var/tmp, removed
 at the end. Exits 1 if anything's wrong.
 """
-import fcntl, os, shutil, subprocess, sys, time
+import fcntl, os, runpy, shutil, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SWEEP = os.path.join(HERE, "sweep")
@@ -53,9 +53,8 @@ def run(target):
 
 
 def main():
-    scratch = os.path.join("/var/tmp", f"olo-sweep-check-{os.getpid()}")
+    scratch = runpy.run_path(os.path.join(HERE, "tsession-paths"))["check_root"]("sweep")
     target = os.path.join(scratch, "target")
-    os.makedirs(target)
     failed = []
 
     def check(what, ok):
@@ -64,6 +63,7 @@ def main():
             failed.append(what)
 
     try:
+        os.makedirs(target)
         with open(os.path.join(target, "CACHEDIR.TAG"), "w") as f:
             f.write("Signature: 8a477f597d28d172789f06886806bc55\n")
         now = time.time()

@@ -43,7 +43,7 @@ measuring it, and comparing the drawing with it.
 A picture is any square one; coordinates are the
 drawing's: 0 to 64, x right, y down.
 """
-import os, subprocess, sys
+import os, subprocess, sys, tempfile
 from collections import deque
 from PIL import Image, ImageChops, ImageDraw, ImageFont
 
@@ -297,8 +297,11 @@ def render(svg, px, tmp):
 
 
 def cmd_compare(path, svg, out):
-    tmp = os.path.join(SCRATCH, f"icontrace-{os.getuid()}")
-    os.makedirs(tmp, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="icontrace-", dir=SCRATCH) as tmp:
+        compare(path, svg, out, tmp)
+
+
+def compare(path, svg, out, tmp):
     name = os.path.basename(svg)[:-4]
     pic_dir = os.path.dirname(os.path.dirname(path)) if os.path.basename(os.path.dirname(path)).isdigit() else None
     big_old, big_new = load(path), render(svg, 256, tmp)
@@ -335,8 +338,11 @@ def cmd_compare(path, svg, out):
 
 
 def cmd_review(out, names, root):
-    tmp = os.path.join(SCRATCH, f"icontrace-{os.getuid()}")
-    os.makedirs(tmp, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="icontrace-", dir=SCRATCH) as tmp:
+        review(out, names, root, tmp)
+
+
+def review(out, names, root, tmp):
     sizes = [64, 48, 32, 24, 20, 16]
     row_h = 136
     W = 16 + 2 * 136 + 2 * (sum(sizes) + len(sizes) * 10 + 32 + 16 + 40)
