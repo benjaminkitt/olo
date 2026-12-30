@@ -19675,7 +19675,7 @@ spaces when another filter changes. Four tests, each failing on main
   - Decide how Lock should start when PAM asks for a code first,
     and how Greeter should count security-key touches with several
     users.
-- **P3 · Preferences, Passwords, `olo-op`, Tracker, Deskbar, Notifications, Telegram, AirPlay/Cast, Screenshot, Viewer, Doctor, Supervisor, Portal, and Agent Screens follow-ups:** (a) Preferences: check the five-second ticks for display-off time and whether an offline Backup import can overwrite newer live settings. (c) Tracker and Deskbar. Decide how to place a group of desktop icons when the whole group cannot move by the same offset. Review the contrast of hovered Deskbar buttons in light mode. (d) AirPods, AirPlay and Cast. `olo-airpods` AVRCP Pause interaction and Bluetooth 2-player wear-sensor note; AirPlay/Cast shared colliding-suffix `Paired::label` (`protocol/src/airplay.rs:250`), `kept.rs` keyless old/new sentinel (`kept.rs:36-48`), `dns.rs`/`receiver.rs` RFC 6763 case-insensitive first-wins TXT keys and hex-only feature parsing (`dns.rs:144`, `receiver.rs:145,151`), `olo-airplay` non-UTF-8 args/JSON (`main.rs:98`), `show --at --notify` ordering (`main.rs:149-163`), `SIGINT` terminal-report recheck (`main.rs:806-821`), `timing.rs` `eventfd` wakeup on local IP loss, `older/live.rs` RFC 8216 playlist cadence and in-progress GET lock, `older/play.rs` `NaN` rate guard and pre-scrub `stopping` check, `receiver.rs` bit-4/bit-7 HLS `Show Display` and missing-AAC UX, `mirror/mod.rs` transport error vs clean stop, and `pairing/http.rs` `204` + `Content-Length` rejection; (e) Video: verify OpenH264 stderr during CPU export and the export documentation. Check leading empty edits, `av01` and `hvc1` fragment duration, `vp09` descriptions, zero durations, NAL validation, `next_time` and NVDEC picture timestamps. (f) Doctor, Supervisor, Crash, Portal, Agent Screens: Doctor `pqc.rs` native LUKS header inspection (`cryptsetup`); Supervisor alerts for processes that have exited (for design); `olo-portal` `inhibit.rs` startup `NameHasOwner` race, blocked D-Bus write past `COOKIES_OUT`, pending first-grant deadline across snapshot, retry disconnect during live share, and `stream.rs:187-199` prompt end and clearer message on ambiguous window match; Agent Screens cleanup. Use `style::warning_text(&p)` for the two compact warning labels in `crates/screen-pane/src/pane.rs`. Both already compute the same color.
+- **P3 · Preferences, Passwords, `olo-op`, Tracker, Deskbar, Notifications, Telegram, AirPlay/Cast, Screenshot, Viewer, Doctor, Supervisor, Portal, and Agent Screens follow-ups:** (a) Preferences: check the five-second ticks for display-off time and whether an offline Backup import can overwrite newer live settings. (c) Tracker and Deskbar. Decide how to place a group of desktop icons when the whole group cannot move by the same offset. Review the contrast of hovered Deskbar buttons in light mode. (d) AirPods, AirPlay and Cast. `olo-airpods` AVRCP Pause interaction and Bluetooth 2-player wear-sensor note; AirPlay/Cast shared colliding-suffix `Paired::label` (`protocol/src/airplay.rs:250`), `kept.rs` keyless old/new sentinel (`kept.rs:36-48`), `dns.rs`/`receiver.rs` RFC 6763 case-insensitive first-wins TXT keys and hex-only feature parsing (`dns.rs:144`, `receiver.rs:145,151`), `olo-airplay` non-UTF-8 args/JSON (`main.rs:98`), `show --at --notify` ordering (`main.rs:149-163`), `SIGINT` terminal-report recheck (`main.rs:806-821`), `timing.rs` `eventfd` wakeup on local IP loss, `older/live.rs` RFC 8216 playlist cadence and in-progress GET lock, `older/play.rs` `NaN` rate guard and pre-scrub `stopping` check, `receiver.rs` bit-4/bit-7 HLS `Show Display` and missing-AAC UX, `mirror/mod.rs` transport error vs clean stop, and `pairing/http.rs` `204` + `Content-Length` rejection; (e) Video design. Decide whether Trim and Export should write a leading empty edit to preserve a delay before the first picture or sound. (f) Doctor, Supervisor, Crash, Portal, Agent Screens: Doctor `pqc.rs` native LUKS header inspection (`cryptsetup`); Supervisor alerts for processes that have exited (for design); `olo-portal` `inhibit.rs` startup `NameHasOwner` race, blocked D-Bus write past `COOKIES_OUT`, pending first-grant deadline across snapshot, retry disconnect during live share, and `stream.rs:187-199` prompt end and clearer message on ambiguous window match; Agent Screens cleanup. Use `style::warning_text(&p)` for the two compact warning labels in `crates/screen-pane/src/pane.rs`. Both already compute the same color.
 - **Armada Status and Agent Pins (P3).** An ordinary Status draft
   follows the selection. A reply stays with its original recipient.
   Confirm that distinction and whether When should use the saved
@@ -19719,6 +19719,8 @@ spaces when another filter changes. Four tests, each failing on main
   - Consider a ring and "set by this host" for limits Olo cannot
     apply. Check whether each reason really means the host supplies
     the setting. A failed inspection can also block a change.
+  - Review the hue of the waiting ring on a light panel and the
+    wording of the different states before Apply.
   - Put the plain meaning before each command-line flag. Review the
     space below short confirmations and the vertical alignment of
     Apply Selected and Put Back in relation to each setting’s name
@@ -20958,11 +20960,12 @@ spaces when another filter changes. Four tests, each failing on main
     --no-lints`), and some are made as `String`s the words layer never
     sees (`providers.rs`, `program_row`). Gather, sweep, the 12
     translations, and a lint that keeps it so.
-  - [ ] Show Armada notices as desktop notifications. The status
-    bar already receives live notices and the batch saved while
-    the person was away. Check what happens if the host marks
-    that batch delivered and the connection fails before the
-    app finishes opening the host.
+  - [ ] Show Armada notices as desktop notifications. The host
+    marks a batch delivered before its Hello reply reaches the app.
+    Check what happens if the connection drops in transit.
+  - [x] Set Up leaves queued notices on the host. Once the app
+    receives them, a failed listing or a reconnect to the same
+    host keeps them for that user.
   - [x] The Claude Code and Codex prompt hooks tell the agent
     who typed in its terminal through Armada. A terminal’s own
     focus report counts as no one’s typing. Antigravity does not
@@ -21012,37 +21015,33 @@ spaces when another filter changes. Four tests, each failing on main
   - [x] `/var/tmp/.git` (empty, another account's), which made Claude
     Code take all of `/var/tmp` for one repository: Ben removed it
     (2026-12-08).
-  - [ ] **A Codex agent without Full Permissions can use no `oa`
-    command** (the lead's live run of ARMADA-HOST-2 A, 2026-12-08):
-    Codex's own command sandbox refuses the agent's socket ("can't
-    reach olo-armadad at …/d.sock: Operation not permitted"), and it
-    "automatically rejects requests to run commands outside the
-    sandbox". Every command the skill gives an agent fails for it,
-    and nothing says why. With ARMADA-HOST-1 C2.
+  - [x] Codex can run `oa` in auto mode without Full Permissions.
+    Only a person can set or change the agent’s sandbox.
   - [x] Stop and Start wait for an automatic restart of the same
     agent. The regression test checks both orders and counts the
     runs that survive.
   - [x] In manual mode, Claude Code can read the files a person
     pasted into that agent’s folder. That rule excludes links, other
     agents’ folders and writes.
+  - [x] Two Codex or Antigravity agents that start in the same
+    folder can each resume their own conversation. The daemon
+    checks which process holds the record and which folder the
+    record names.
   - [ ] **Reports from 2026-12-08** (items 29 to 41 in the HOST-6
-    file). A Codex or Antigravity
-    agent can be given another run's conversation (the search takes
-    any session file under the home; with C2); Rex's 34 `screens_sock`
-    tests cannot run in an agent's sandbox (root's folders read as
+    file). Rex's 34 `screens_sock` tests cannot run in an agent's
+    sandbox (root's folders read as
     nobody's there); the Providers tab's words are in no catalog; a
     kit list keeps its scroll offset when its view shrinks;
     every sandboxed Claude Code is PID 3 and they write one
-    `~/.claude/sessions/3.json` over each other's; the account's MCP
-    connectors start for every agent, unsaid (**Ben, 2026-12-08, D5:
-    none unless switched on for that agent**; the first builder's,
-    planned with ARMADA-HOST-1 D); Auto Approve off does not mean Claude Code
+    `~/.claude/sessions/3.json` over each other’s.
+    Auto Approve off does not mean Claude Code
     asks where the account's default mode is auto (with C2); "Claude
     Code's fullscreen renderer has repeatedly failed" on every live
-    agent's screen; the daemon's fallbacks for a missing HOME (this
-    account's home by name, `/tmp` for state); jato 0.22.32 aborted
-    once on a robust mutex; a standing box that one look of the watch
-    doesn't read is told as gone, then raised again.
+    agent’s screen. Jato 0.22.32 aborted once on a robust mutex.
+  - [x] Claude Code’s account connectors stay off unless a person
+    turns them on for that agent. A brief blank screen does not
+    dismiss an approval request. The daemon refuses to start
+    without an absolute HOME.
   - [ ] **One more, 2026-12-08** (item 42): the whole suite cannot
     pass in an agent's session, so a release cannot be made from one
     as the script stands (38 of 4,352 fail there, none for what it
@@ -21315,14 +21314,8 @@ spaces when another filter changes. Four tests, each failing on main
     from Claude Code’s hook. When the choices are unreadable,
     Armada directs the person to the terminal. The eight-row
     checks passed with and without Auto Approve.
-  - [ ] **A box drawn again waits 2 s for a hook's word that is not
-    coming** (B3's own; the one picture builder-2 couldn't explain,
-    BOX-narrow dark at 1×, twice). The lead's reading: a new screen
-    key starts `box_first_seen` again, its broken words match no
-    request, past 10 s from the ask that is `Silent`, and `hold_event`
-    keeps its state unsaved for `HOOK_GRACE`; the view shows the state
-    from before with the countdown by its words. Point 7 of B4: a
-    test that shows it or shows the lead wrong, then the mend.
+  - [x] When a held approval box changes width, Armada shows
+    the redrawn request immediately and keeps its countdown.
   - [ ] **Two things about a request held, to settle by a live run**
     (read by the lead in `auto_answer.rs`, both bounded by the
     countdown, neither types a key): every box of an agent is quiet
@@ -22169,122 +22162,6 @@ spaces when another filter changes. Four tests, each failing on main
     daemon delivers a message after a tool call or wakes the agent.
     Use `message_given` for the sender, time, first words and how
     the message arrived. Keep the notice out of the terminal.
-- **ARMADA-HOST-2: files both ways, and an Activity tab, first planned
-  as an Inbox (Ben, 2026-12-07:
-  "also, copy/pasting files from the user's desktop into an agent /
-  terminal needs to work. there also needs to be a way for an agent to
-  send files to the user. probably should have an Inbox tab in the app
-  where received items, like files, are stored.").** The plan agreed
-  on 2026-12-07 was pinned as `plan-host-2`. The item was recorded in
-  `/var/tmp/olo-armada-lead/items/ARMADA-HOST-2.md` on that host. The
-  measure is Rex: ⌘V of copied files or a picture and a drop on a pane
-  put each file on the host and type its path (`apps/rex/src/ui.rs`
-  `terminal.paste`, `dropped`; `hub.rs` `upload_files`), and `olo send`
-  saves a host's files in Downloads ▸ Rex ▸ HOST. Armada's terminal
-  pastes text only, takes no drop, and `oa` has no word for a file.
-  Wanted: files pasted or dropped on a terminal (and the Agent tab's
-  prompt) put in a folder of that agent's own and their paths typed;
-  `oa file send PATH… [--note TEXT]`, the agent's own `oa` reading the
-  file in its sandbox (the daemon opens no path an agent names), kept by
-  the daemon as items of the tree within limits; an Inbox tab, the
-  seventh, listing them with Save, Open, Show in Folder and Remove,
-  nothing fetched or opened before the person asks.
-  - [ ] **The Inbox is the Activity tab** (Ben, 2026-12-08: "instead of
-    being an "Inbox" let's just make it an "Activity" tab, and then all
-    the things can go in there, like when a pin is added or updated it
-    gets an activity item, or when a file is available for downloading
-    and so on. so just generalizing it a bit more and renaming it";
-    and of the list, on its plan's pin: "make sure the inbox has a way
-    to archive items and download all and multi-select and take actions
-    on stuff as well as select all etc"). One tab for what happened
-    that concerns the person: a file an agent sent or pinned (with
-    Save, as planned), a pin added, changed or asking, an agent that
-    wants the person, an agent that started, stopped or failed. The
-    daemon's record for the tree (one with its events, not a second),
-    a filter by kind, what is unseen marked and counted on the tab,
-    Archive, multi-select and Save All, `oa activity` for agents. The
-    word "Inbox" stays the daemon's for an agent's kept messages only.
-    builder-3 plans it apart (`PLAN ARMADA-HOST-2 B`).
-    **Started 12:41 on `armada-host-2b`, while ARMADA-HOST-8 A (coded,
-    unbuilt, set aside as `armada-host-8a-wip`) waits for its rebase.**
-    Its plan's changes read and agreed (12:45,
-    `items/ANSWER-PLAN-DELTA-2B.md`): the bar's attachments ride D's
-    entry (uploaded into the agent's own `files/`, named in a line of
-    the daemon's after the words, the same by every road); a pin's
-    changes are one event a minute with a count; events go by
-    retention alone. The lead's points: `Send { files }` carries bare
-    names and only a person's may carry any; a level in
-    `DaemonStatus` says the daemon takes them; a person's placing of
-    a pin is no event; what is counted is written as the daemon
-    stops; and no Read rule is added to Claude Code's settings unless
-    a read of that folder is seen to ask in auto mode. In 8 A as set
-    aside, an agent's running job is ended at an update (its launch
-    dies with the old daemon; only where it is still this process's
-    child by number and start) and says so; a job waiting its turn
-    ends "run it again". Both are queued again with part B's init
-    hunk.
-    **`READY ARMADA-HOST-2 B`, 14:34 UTC** (tree `861a32bb1c11`, the
-    lead's snapshot `ce953017c`; 45 files, +6,557 −155 against
-    `645b5a6d7`). **Read whole by the lead (`review-2b/`, nine parts,
-    notes in `findings.md`), every picture looked at
-    (`review-2b/pics/`), the 12 catalogs compared pair by pair (5,970
-    to 6,047 each, none lost or changed), `test-changed` and the
-    build passed, the whole live suite run. Sent back 14:52
-    (`FIX-builder-3-2B-1.md`):** (1) **one list costs more the more
-    a tree has done, under the database's one lock**: measured by the
-    lead on a made-up database, 170 ms with 270,000 events in the
-    tree and 0.9 s with 1,350,000 (fewer than 5,000 match, so every
-    event is read, a `LIKE` tried on each), and the app asks again
-    after every agent's turn's end; a list's cost bounded by what it
-    lists, the lock's time measured, the app's askings narrowed.
-    (2) **a pin's changes are one row a pin, seen or not** (the
-    lead's GO said "while unseen": once seen, "changed 3 times"
-    became two rows and a busy pin a row a minute), **and what is
-    still asked of the person is listed however far back** (a
-    decision still open fell out of the 5,000 once pins had changed
-    enough). (3) **no live case gives a real harness a message's
-    files**: cases for Claude Code by each road, Codex and
-    Antigravity, passing only on a word that is in the file. (4)
-    `tell_people` and its road are called by nothing: out. Small,
-    ten: no desktop note for what is in front where it is shown, and
-    notes whatever the filter; a refusal naming a file's id; the
-    list's rows synced every frame; `oa activity` for an agent; the
-    marks' tree; a test bound by wall time; an agent lost at the
-    daemon's restart is an item; the journal's last line end. At its
-    rebase: over ARMADA-HOST-15 the "restart it" refusal has no
-    sandbox behind it and the new live cases run under its rules;
-    over W a pin's pictures set are a change. Placed: Agent Pins'
-    "23 points" and "Sprint 12" sit 1 px off level, at every scale
-    (builder-3's find; builder-2's, with the pins work).
-    **The lead's whole live suite of that tree (run `1208-143944`,
-    ended 14:56): 36 passed, 2 failed, HOME as found; neither
-    failure the change's.** `long-at-tool-end` at 9,800: the real
-    Claude Code (Haiku 5.5) said the message "arrived inside tool
-    output rather than from you" and did not act on it; run again
-    three times on the same build, it passed three times (the
-    model's doubt of a hook-given message, one time in four today:
-    the first seen on the `tool_end` road since D). The other is the
-    Codex mock's known one (`own-conversation`).
-    **`READY` again 16:06 UTC as one commit (`e6a97b465` on
-    `1a3004bd9`, 47 files): read by the lead across its rebase, run,
-    and sent back 16:13 (`FIX-builder-3-2B-2.md`).** All four musts
-    done: what an event is to Activity is written with it (`act`,
-    `act_key`, `act_n`, `act_from`; a list of a tree with a million
-    other events in 2 ms), one row a pin's run with `PinNews`, the
-    live cases for a message's files (seven), `tell_people` gone. The
-    lead's run: 371 tests passed, none failed; **the whole live suite,
-    48 of 48, HOME as found (`1208-161000`)**. Back for one must:
-    `fill_activity` reads an older database's events once as the
-    columns are made, and this host has about 1,350,000: how long its
-    first start takes and what it holds in memory, measured, what an
-    app and a hook's `oa` see meanwhile, in batches that can be picked
-    up again if it is more than a few seconds, a line for the
-    release's notes. And six small (a standing count dropped by
-    `pin_changed`'s second arm; `ActivityMark.seqs` unbounded; a list
-    scrolled past 500 rows cut by a refresh; `oa send --attach`
-    removing files where no answer came; AGENT-NOTES' trace of a
-    daemon that can't be traced; "changed 2 times" where one was
-    another's). Lands after B3.
 
 - **Armada's live host tests: "the daemon still does not answer" right
   after a setup that said it answered**, twice in four runs of both VM
@@ -22330,10 +22207,10 @@ spaces when another filter changes. Four tests, each failing on main
   - Review `host-actions.patch`, `host-link.patch`, `host-passwords.patch`
     and `host-tweaks.patch` (5).
   - Check `account-data.patch`, `account-copy.patch`, `tracker.patch`,
-    `chrome-window.patch` and `screens-process.patch`. Check which
-    process changes are still needed. The layout check for Agent
-    Screens already opens a saved screen on the Passwords tab in
-    `tools/dev/ui-lint`.
+    `chrome-window.patch` and `screens-process.patch`. The old
+    patches are missing. Compare any recovered process cases
+    with `3f66b4dc6`. Updated helpers check the running screen’s
+    PID and start time. Keep the older helper path in the checks.
   - Recheck the keyboard labels from `keys-catalog.patch`.
 - **Calendar: a meeting's context menu, with its RSVP and Delete (Ben, 2026-12-01, CAL-RSVP):** "in calendar i need to be able to right click a meeting and change the rsvp status (and delete)". A right click (and the Menu key) on an event, in every view that shows one (day, week, month, the day list), opens a menu of that event: Going, Maybe, Not Going (the one it stands at checked; only for an event the person is invited to, and sent to its organiser as the editor's Going does), then Delete… (asked first; for a repeating event, this one or all, as the editor asks). The same commands in the Event menu for the event chosen, and for agents through the window's commands. A feature: after the bug fixes (CLAUDE.md, "The order of work").
 
@@ -22578,9 +22455,8 @@ spaces when another filter changes. Four tests, each failing on main
   (`astra-27bf8eb640`) listed findings 21, 23, 24 and 25 by number.
   The review file is missing. Recover the descriptions before
   marking them resolved.
-  - Compare the amber dot in light mode and the Server window link in
-    dark mode with their backgrounds. Check the wording for limits
-    that have not been applied.
+  - Check the Server window link against the dark panel after
+    applying limits to a shared Rex server that needs a restart.
 
 - **Agent work that can escape a status check.** The review of the
   missed shell and the working Codex (Astra 6.2, 2026-11-27,
@@ -23829,9 +23705,6 @@ spaces when another filter changes. Four tests, each failing on main
   - Check the Window Buffers offer on a computer with the matching
     Intel graphics hardware. The panel tests use a synthetic fixture.
 
-- **Menu and button checks.**
-  Review the open menu title against the selected menu row and
-  the contrast of a disabled button's frame in the dark look.
 - ~~**`op` writes too: items made, changed and deleted from the command
   line**~~ Done (2026-11-24; HACKING, "op: 1Password's command line",
   its changes and "From a host, through Rex's bridge"): `op item
@@ -32481,6 +32354,59 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Shortcut changes in Mail.**~~ The Message menu in a draft
+  includes About Mail, Preferences and Keyboard Shortcuts. Send
+  and Attach File use the chosen Mail shortcuts. Save Draft
+  follows Save. Checks covered the three built-in key sets and
+  one custom profile, including a command with no shortcut.
+- ~~**Today’s date in a short Calendar window.**~~ When today
+  is selected, the double outline leaves room for the number
+  and its event dot. All dates in that week still share one
+  baseline. The check covered five display scales.
+- ~~**Codex commands and Claude Code approvals in Armada.**~~ The
+  checks with Codex’s mock server verified that `oa whoami` reached
+  the daemon from a new agent’s shell. Only a person can change
+  the agent’s sandbox. Claude Code’s account connectors stay off
+  until a person enables them. A brief blank screen no longer
+  clears a request, and when a held approval box changes width
+  Armada shows it immediately with the original countdown.
+- ~~**Armada files and Activity.**~~ The earlier plan for an Inbox
+  shipped as Activity in `7c4b69f91`, `c5ab6fc57`, `ee8d25863`
+  and `a87a68556`. The upgrade reads older events in batches.
+  The file checks covered five Claude Code cases, Codex with a
+  mock server and Antigravity.
+
+- ~~**Choosing an Armada conversation.**~~ `oa session use` takes
+  one conversation ID or `--fresh`. If you supply both, in either
+  order, it leaves the next start unchanged. The help for
+  `oa inbox` now lists `--id` for checking the sender and reading
+  the full message.
+- ~~**Armada notices while connecting.**~~ Set Up checks the
+  host’s version without taking its notices. If the host cannot
+  list its projects, Armada keeps the notices it received and
+  shows them once when you reconnect. A different account
+  never sees them.
+- ~~**Open menu titles and disabled buttons.**~~ The open title in
+  Agent Screens and the selected row in Log Viewer use the same
+  highlight in the light, dark and night looks. In the dark look
+  the disabled button has a flat face. Its border color sits
+  halfway between the panel and the enabled border. Checked at
+  five scales from 1× to 2×.
+- ~~**Rex limits before Apply.**~~ Tweaks shows the current and
+  suggested amounts. It distinguishes “can’t apply here” from
+  “out of date”. A change that needs a restart names the limit
+  that will take effect. The amber ring measured 3.25 to 1
+  against the light panel at 1×, 1.5× and 2×.
+- ~~**MP4 playback and cuts.**~~ Preview uses the frame size and
+  color information in a VP9 video’s sample description, even when
+  the track lists only one. It skips damaged packets when choosing
+  a poster and checks the picture timing before offering Play.
+  Trim checks the packets needed for the cut before replacing an
+  earlier copy. A later cut can still start at an intact key frame.
+  Trim also checks for pictures shown before their decoding time,
+  even when the packet comes after the end of the cut.
+  A successful CPU export no longer prints encoder startup warnings.
 
 - ~~**An Armada terminal delayed the list of agents.**~~ An updated
   app, QUIC bridge and daemon use a separate stream for numbered
