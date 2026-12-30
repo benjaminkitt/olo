@@ -32,6 +32,9 @@ fn a_readout_translates_a_calculation_error_without_touching_the_expression() {
                     Readout(problem: note, id: "message") {
                         Field(note, name: "Original", change: t => note = t)
                     }
+                    Readout(problem: expression_error("cafe + 1", false), localize_problem: true, id: "unknown") {
+                        Field(note, name: "Name", change: t => note = t)
+                    }
                 } }
             }"#,
         );
@@ -43,6 +46,7 @@ fn a_readout_translates_a_calculation_error_without_touching_the_expression() {
         assert_eq!(readout.string("previous"), "Can’t divide by zero");
         assert_eq!(readout.children[0].text(), "Can’t divide by zero");
         assert_eq!(view.walk().find(|n| n.key == "message").unwrap().string("problem"), "Can’t divide by zero");
+        assert_eq!(view.walk().find(|n| n.key == "unknown").unwrap().string("problem"), olo_kit::tr!("“{}” isn’t known", "cafe"));
     });
 }
 

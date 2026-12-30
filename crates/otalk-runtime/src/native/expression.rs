@@ -39,7 +39,7 @@ fn lex(s: &str) -> Result<Vec<Tok>, String> {
                 }
             }
             let text: String = chars[start..i].iter().collect();
-            let n = text.parse::<f64>().map_err(|_| format!(/* words */ "“{text}” isn't a number"))?;
+            let n = text.parse::<f64>().map_err(|_| format!(/* words */ "“{text}” isn’t a number"))?;
             out.push(Tok::Num(n));
         } else if c.is_alphabetic() || c == 'π' {
             if c == 'π' {
@@ -59,7 +59,7 @@ fn lex(s: &str) -> Result<Vec<Tok>, String> {
                 '−' | '-' => '-',
                 '+' | '%' | '^' | '!' | '(' | ')' => c,
                 ',' => return Err(/* words */ "use . for decimals".into()),
-                _ => return Err(format!(/* words */ "“{c}” isn't understood")),
+                _ => return Err(format!(/* words */ "“{c}” isn’t understood")),
             };
             out.push(Tok::Op(op));
             i += 1;
@@ -198,7 +198,7 @@ impl Parser<'_> {
                         let x = self.power(depth + 1)?;
                         self.apply(f, x)
                     }
-                    other => Err(format!(/* words */ "“{other}” isn't known")),
+                    other => Err(format!(/* words */ "“{other}” isn’t known")),
                 }
             }
             Some(Tok::Op(c)) => Err(format!(/* words */ "Unexpected “{c}”")),
