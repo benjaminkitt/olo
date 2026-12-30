@@ -6,6 +6,70 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### Reading Log Viewer on white
+
+*01:47*
+
+The highlighted type names in these sample messages reach a contrast ratio of 4.86 to 1. Warnings and errors keep their own colors.
+
+![Reading Log Viewer on white](2026-12-30/014710-reading-log-viewer-on-white.png)
+
+### A Telegram save error
+
+*01:47*
+
+The notice stays opaque while the conversation scrolls behind it. The example shows a test chat in Night Light.
+
+![A Telegram save error](2026-12-30/014710-a-telegram-save-error.png)
+
+### Correcting a repository folder
+
+*01:47*
+
+Rex refused the folder because another repository already uses it. Preferences keeps the address, folder and setup command ready to edit.
+
+![Correcting a repository folder](2026-12-30/014710-correcting-a-repository-folder.png)
+
+### Checking two recording previews
+
+*01:47*
+
+These test recordings have distinct green and blue frames. If a file changes while its preview is waiting, Recordings drops the old result.
+
+![Checking two recording previews](2026-12-30/014710-checking-two-recording-previews.png)
+
+### Olo Doctor in German
+
+*01:47*
+
+In a narrow tile, the recommendation and its buttons fit the card. The example uses simulated system findings.
+
+![Olo Doctor in German](2026-12-30/014709-olo-doctor-in-german.png)
+
+### Sorting a numeric column
+
+*01:47*
+
+In this Kit example, the CPU heading stays above the right-aligned percentages. The arrow moves to the left of the heading.
+
+![Sorting a numeric column](2026-12-30/014709-sorting-a-numeric-column.png)
+
+### A recurring task in French
+
+*01:47*
+
+To-Do explains why the due date can’t precede the start of this imported series. The date and note stay in the window.
+
+![A recurring task in French](2026-12-30/014709-a-recurring-task-in-french.png)
+
+### To-Do in a horizontal third
+
+*01:47*
+
+A board without sections keeps both ways to start in reach. Add a section or start with To Do and Doing.
+
+![To-Do in a horizontal third](2026-12-30/014709-to-do-in-a-horizontal-third.png)
+
 ### An existing recording has that name
 
 *00:41*
